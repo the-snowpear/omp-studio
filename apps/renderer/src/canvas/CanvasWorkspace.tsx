@@ -8,6 +8,7 @@ import { hostErrorMessage } from "../hostError";
 import { takeCanvasIntent } from "../pageIntents";
 import { CanvasProjectList, Cover, projectName } from "./CanvasProjectList";
 import { CanvasDialog } from "./CanvasDialog";
+import { CanvasEditor } from "./CanvasEditor";
 import { useCanvasProjects } from "./useCanvasProjects";
 import "./canvas.css";
 
@@ -16,7 +17,7 @@ export default function CanvasWorkspace(props: Props) {
   const { preview } = usePreviewMode();
   return <Workspace key={String(preview)} {...props} preview={preview} />;
 }
-function Workspace({ client, preview }: Props & { preview: boolean }) {
+function Workspace({ client, preview, runtimeAvailable }: Props & { preview: boolean }) {
   const { t } = useI18n(), { marks } = usePreviewMode();
   const { projects, repository, unavailable, update, forget } = useCanvasProjects(client, preview);
   const memory = `omp.canvas.selected.${preview ? "preview" : "local"}`;
@@ -58,7 +59,7 @@ function Workspace({ client, preview }: Props & { preview: boolean }) {
     <main className="cv-main"><header className="cv-head">{collapsed && <button className="icon-btn" aria-label={t("canvas.showProjects")} onClick={() => setCollapsed(false)}><Icon name="panel" /></button>}
       <button className="cv-crumb" onClick={() => open(null)}><Icon name="canvas" />{t("nav.canvas")}</button>{current && <><Icon name="chevron-r" /><b>{projectName(current,t)}</b></>}{preview && marks && <small>{t("canvas.preview")}</small>}</header>
       {message && !dialog && <div className="cv-notice" role="alert">{message}</div>}
-      {current && entry?.project.projectId === selected ? <div className="cv-landing"><Cover project={current} preview={preview} /><h2>{projectName(current,t)}</h2><p>{t("canvas.nodes", {count:entry.document.nodes.length})}</p></div> :
+      {current && entry?.project.projectId === selected ? <CanvasEditor key={current.projectId} client={client} project={current} initial={entry.document} repository={repository} saved={update} runtimeAvailable={runtimeAvailable} /> :
       <section className="cv-landing">{unavailable ? <><Icon name="canvas" /><h2>{t("canvas.unavailable")}</h2><p>{hostErrorMessage(unavailable,t("canvas.unavailable"))}</p></> : !available || current ? <p>{t("canvas.loading")}</p> : <>
         <h1>{t("canvas.recent")}</h1>{projects?.length ? <div className="cv-gallery">{projects.map(p => <button key={p.projectId} onClick={() => open(p.projectId)}><Cover project={p} preview={preview}/><b>{projectName(p,t)}</b><small>{t("canvas.nodes", {count:p.nodeCount})}</small></button>)}</div> : <div className="cv-empty"><Icon name="canvas"/><h2>{t("canvas.empty")}</h2><p>{t("canvas.emptyHint")}</p>{newButton}</div>}</> }</section>}
     </main>{dialog && <CanvasDialog title={t(`canvas.${dialog.kind === "create" ? "create" : "remove"}`)} close={() => { if (!busy) setDialog(undefined); }}><form onSubmit={e => { e.preventDefault(); void submit(new FormData(e.currentTarget)); }}>

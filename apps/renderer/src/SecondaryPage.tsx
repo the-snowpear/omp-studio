@@ -129,7 +129,7 @@ export function SecondaryPage({
   };
 
   /* 返回按钮的提示跟随真实目标页，避免「回首页」却挂着「工作台」。 */
-  const backLabel = t(PAGE_NAV_DEFS.find((entry) => entry.id === backRoute)?.key ?? "nav.workbench");
+  const backLabel = backRoute === "workbench" ? t("nav.workbench") : t(PAGE_NAV_DEFS.find((entry) => entry.id === backRoute)?.key ?? "nav.workbench");
 
   return (
     <div className={className ? `page ${className}` : "page"} id="pageRoot">

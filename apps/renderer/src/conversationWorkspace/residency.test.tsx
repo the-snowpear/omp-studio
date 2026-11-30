@@ -81,7 +81,7 @@ async function select(index: number) {
   await waitFor(() => expect(row(index)?.classList.contains("active")).toBe(true));
 }
 
-function navigateTo(name: "Workbench" | "History") {
+function navigateTo(name: "Chat" | "History") {
   fireEvent.click(within(screen.getByRole("navigation", { name: "Primary" })).getByRole("button", { name }));
 }
 async function expectConversation(index: number) {
@@ -101,7 +101,7 @@ it.each([false, true])("honors Home on launch, then shows an explicitly opened o
   }
   await mount(fixture(), "home");
   expect(isInaccessible(document.querySelector("#pageBody")!)).toBe(false);
-  navigateTo("Workbench");
+  navigateTo("Chat");
   await waitFor(() => expect(row(1)).toBeDefined());
   expect(isInaccessible(row(1)!)).toBe(false);
   fireEvent.click(row(1)!);
