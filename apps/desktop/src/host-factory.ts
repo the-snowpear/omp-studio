@@ -600,9 +600,9 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
   });
   const github = createDesktopGithubService({ registry, runner: gitProcessRunner, queue: gitWriteQueue });
   let activeComposition: DesktopHostComposition | undefined;
-  const deleteSessions = async (cwd: string) => {
+  const deleteSessions = async (cwd: string, retainForWorkspace?: string) => {
     if (!activeComposition?.deleteWorkspaceSessions) throw new Error(desktopText("此 Host 无法删除项目会话", "Session cleanup is unavailable on this Host"));
-    return activeComposition.deleteWorkspaceSessions(cwd);
+    return activeComposition.deleteWorkspaceSessions(cwd, retainForWorkspace);
   };
   const stateRoot = desktopPaths().stateRoot;
   const canvas = new CanvasProjectStore(join(stateRoot, "canvas", "v1"), {

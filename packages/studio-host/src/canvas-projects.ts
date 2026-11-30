@@ -8,40 +8,83 @@ import { hostText } from "./locale.js";
 export interface CanvasProjectPorts {
   registerWorkspace(dir: string, name: string): Promise<string>;
   removeWorkspace(id: string): Promise<void>;
-  deleteSessions(cwd: string): Promise<{ deleted: number; warnings: number }>;
+  deleteSessions(cwd: string, retainForWorkspace: string): Promise<{ deleted: number; warnings: number }>;
   deleteArtifacts(workspaceId: string): Promise<void>;
   now?(): Date;
 }
 
 type Seed = { artifactId: string; kind: CanvasAssetKind; name: string; mimeType: string };
-const empty = (): CanvasDocument => ({ schemaVersion: 1, revision: 0, viewport: { x: 0, y: 0, zoom: 1 }, nodes: [], edges: [] });
-const kinds = new Set(["image", "audio", "video", "text", "gen.image", "gen.video", "gen.speech", "gen.transcribe"]);
+const empty = (): CanvasDocument => ({
+  schemaVersion: 1,
+  revision: 0,
+  viewport: { x: 0, y: 0, zoom: 1 },
+  nodes: [],
+  edges: [],
+});
+const kinds = new Set([
+  "image",
+  "audio",
+  "video",
+  "text",
+  "gen.image",
+  "gen.video",
+  "gen.speech",
+  "gen.transcribe",
+]);
 const ports = new Set(["prompt", "inputs", "firstFrame", "lastFrame", "references", "audio", "text", "result"]);
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === "ENOENT";
-const invalid = () => new Error(hostText("画布格式无效或超出大小限制", "Invalid canvas document or size limit exceeded"));
+const invalid = () =>
+  new Error(hostText("画布格式无效或超出大小限制", "Invalid canvas document or size limit exceeded"));
 const short = (s: unknown, max: number) => typeof s === "string" && s.length <= max;
 
 function checkDocument(d: CanvasDocument) {
-  if (d?.schemaVersion !== 1 || !Number.isSafeInteger(d.revision) || d.revision < 0 || !d.viewport ||
-    ![d.viewport.x, d.viewport.y, d.viewport.zoom].every(Number.isFinite) || !Array.isArray(d.nodes) || d.nodes.length > 2000 ||
-    !Array.isArray(d.edges) || d.edges.length > 4000 || Buffer.byteLength(JSON.stringify(d)) > 4 * 1024 * 1024) throw invalid();
+  if (
+    d?.schemaVersion !== 1 ||
+    !Number.isSafeInteger(d.revision) ||
+    d.revision < 0 ||
+    !d.viewport ||
+    ![d.viewport.x, d.viewport.y, d.viewport.zoom].every(Number.isFinite) ||
+    !Array.isArray(d.nodes) ||
+    d.nodes.length > 2000 ||
+    !Array.isArray(d.edges) ||
+    d.edges.length > 4000 ||
+    Buffer.byteLength(JSON.stringify(d)) > 4 * 1024 * 1024
+  )
+    throw invalid();
   const nodes = new Set<string>();
   const edges = new Set<string>();
   for (const n of d.nodes) {
-    if (!n?.id || !short(n.id, 64) || nodes.has(n.id) || !kinds.has(n.kind) || ![n.x, n.y].every(Number.isFinite) ||
-      [n.w, n.h].some(v => v !== undefined && !Number.isFinite(v)) || (n.text !== undefined && !short(n.text, 20000)) ||
-      (n.title !== undefined && !short(n.title, 200))) throw invalid();
+    if (
+      !n?.id ||
+      !short(n.id, 64) ||
+      nodes.has(n.id) ||
+      !kinds.has(n.kind) ||
+      ![n.x, n.y].every(Number.isFinite) ||
+      [n.w, n.h].some((v) => v !== undefined && !Number.isFinite(v)) ||
+      (n.text !== undefined && !short(n.text, 20000)) ||
+      (n.title !== undefined && !short(n.title, 200))
+    )
+      throw invalid();
     nodes.add(n.id);
   }
   for (const e of d.edges) {
-    if (!e?.id || !short(e.id, 64) || edges.has(e.id) || !nodes.has(e.source) || !nodes.has(e.target) || !ports.has(e.targetPort)) throw invalid();
+    if (
+      !e?.id ||
+      !short(e.id, 64) ||
+      edges.has(e.id) ||
+      !nodes.has(e.source) ||
+      !nodes.has(e.target) ||
+      !ports.has(e.targetPort)
+    )
+      throw invalid();
     edges.add(e.id);
   }
 }
 
 function projectName(value: string) {
   const name = typeof value === "string" ? value.trim() : "";
-  if (!name || name.length > 80) throw new Error(hostText("画布名称需要 1 到 80 个字符", "Use 1 to 80 characters for the canvas name"));
+  if (!name || name.length > 80)
+    throw new Error(hostText("画布名称需要 1 到 80 个字符", "Use 1 to 80 characters for the canvas name"));
   return name;
 }
 
@@ -49,34 +92,54 @@ async function writeJson(path: string, value: unknown) {
   const tmp = `${path}.${randomUUID()}.tmp`;
   const file = await open(tmp, "wx", 0o600);
   try {
-    try { await file.writeFile(JSON.stringify(value)); await file.sync(); } finally { await file.close(); }
+    try {
+      await file.writeFile(JSON.stringify(value));
+      await file.sync();
+    } finally {
+      await file.close();
+    }
     await rename(tmp, path);
-  } catch (error) { await unlink(tmp).catch(() => undefined); throw error; }
+  } catch (error) {
+    await unlink(tmp).catch(() => undefined);
+    throw error;
+  }
 }
 
 function summary(document: CanvasDocument) {
-  const coverArtifactId = document.nodes.find(n => n.kind === "image" && n.artifactId)?.artifactId;
+  const coverArtifactId = document.nodes.find((n) => n.kind === "image" && n.artifactId)?.artifactId;
   return { nodeCount: document.nodes.length, ...(coverArtifactId ? { coverArtifactId } : {}) };
 }
 
 export class CanvasProjectStore {
   #tail: Promise<unknown> = Promise.resolve();
-  constructor(private readonly root: string, private readonly ports: CanvasProjectPorts) {}
+  constructor(
+    private readonly root: string,
+    private readonly ports: CanvasProjectPorts,
+  ) {}
   #serial<T>(work: () => Promise<T>): Promise<T> {
     const next = this.#tail.then(work);
     this.#tail = next.catch(() => undefined);
     return next;
   }
-  #time() { return (this.ports.now?.() ?? new Date()).toISOString(); }
-  async #projects(): Promise<CanvasProject[]> {
-    try { return JSON.parse(await readFile(join(this.root, "projects.json"), "utf8")).projects; }
-    catch (e) { if (missing(e)) return []; throw e; }
+  #time() {
+    return (this.ports.now?.() ?? new Date()).toISOString();
   }
-  #index(projects: CanvasProject[]) { return writeJson(join(this.root, "projects.json"), { schemaVersion: 1, projects }); }
+  async #projects(): Promise<CanvasProject[]> {
+    try {
+      return JSON.parse(await readFile(join(this.root, "projects.json"), "utf8")).projects;
+    } catch (e) {
+      if (missing(e)) return [];
+      throw e;
+    }
+  }
+  #index(projects: CanvasProject[]) {
+    return writeJson(join(this.root, "projects.json"), { schemaVersion: 1, projects });
+  }
   async #locate(id: string) {
     const projects = await this.#projects();
-    const project = projects.find(p => p.projectId === id);
-    if (!project || !/^[\w-]{22}$/u.test(id)) throw new Error(hostText("画布项目不存在", "Canvas project does not exist"));
+    const project = projects.find((p) => p.projectId === id);
+    if (!project || !/^[\w-]{22}$/u.test(id))
+      throw new Error(hostText("画布项目不存在", "Canvas project does not exist"));
     const dir = join(this.root, id);
     if ((await lstat(dir)).isSymbolicLink()) throw invalid();
     return { projects, project, dir };
@@ -84,65 +147,113 @@ export class CanvasProjectStore {
   async #document(dir: string) {
     const path = join(dir, "canvas.json");
     let raw: string;
-    try { raw = await readFile(path, "utf8"); } catch (e) { if (missing(e)) return empty(); throw e; }
-    try { const doc = JSON.parse(raw) as CanvasDocument; checkDocument(doc); return doc; }
-    catch { await rename(path, `${path}.corrupt-${Date.now()}`); return empty(); }
-  }
-  list() { return this.#serial(async () => (await this.#projects()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))); }
-  read(id: string) { return this.#serial(async () => {
-    const { project, dir } = await this.#locate(id);
-    return { project, document: await this.#document(dir) };
-  }); }
-  create(input: { name: string; seedArtifacts?: Seed[] }) { return this.#serial(async () => {
-    const name = projectName(input.name);
-    const projectId = randomBytes(16).toString("base64url");
-    const dir = join(this.root, projectId), work = join(dir, "work");
-    const document = { ...empty(), nodes: (input.seedArtifacts ?? []).map((a, i) => ({ ...a, id: randomUUID(), x: i * 288, y: 0 })) };
-    checkDocument(document);
-    const projects = await this.#projects();
-    await mkdir(work, { recursive: true });
-    let workspaceId: string | undefined;
     try {
-      workspaceId = await this.ports.registerWorkspace(work, name);
-      const now = this.#time();
-      const project = { projectId, workspaceId, name, createdAt: now, updatedAt: now, ...summary(document) };
-      await writeJson(join(dir, "canvas.json"), document);
-      await this.#index([...projects, project]);
-      return project;
-    } catch (error) {
-      if (workspaceId) await this.ports.removeWorkspace(workspaceId);
-      await rm(dir, { recursive: true, force: true });
-      throw error;
+      raw = await readFile(path, "utf8");
+    } catch (e) {
+      if (missing(e)) return empty();
+      throw e;
     }
-  }); }
-  #update(id: string, patch: Partial<CanvasProject>) { return this.#serial(async () => {
-    const { projects, project } = await this.#locate(id);
-    const next = { ...project, ...patch, updatedAt: this.#time() };
-    await this.#index(projects.map(p => p === project ? next : p));
-    return next;
-  }); }
-  rename(id: string, name: string) { return this.#update(id, { name: projectName(name) }); }
-  bindSession(id: string, sessionId: string) { return this.#update(id, { sessionId }); }
-  save(id: string, input: CanvasDocument, baseRevision: number) { return this.#serial(async () => {
-    const { projects, project, dir } = await this.#locate(id);
-    const previous = await this.#document(dir);
-    if (baseRevision !== previous.revision) throw new StudioHostError("STATE_VERSION_CONFLICT", hostText("画布已在别处修改", "The canvas was edited elsewhere"));
-    const revision = baseRevision + 1, document = { ...input, revision };
-    checkDocument(document);
-    const { coverArtifactId: _cover, ...rest } = project;
-    const next = { ...rest, ...summary(document), updatedAt: this.#time() };
-    await writeJson(join(dir, "canvas.json"), document);
-    try { await this.#index(projects.map(p => p === project ? next : p)); }
-    catch (e) { await writeJson(join(dir, "canvas.json"), previous); throw e; }
-    return { project: next, revision };
-  }); }
-  delete(id: string, deleteArtifacts: boolean) { return this.#serial(async () => {
-    const { projects, project, dir } = await this.#locate(id);
-    const { warnings } = await this.ports.deleteSessions(join(dir, "work"));
-    if (warnings) throw new Error(hostText(`有 ${warnings} 条会话未清理，已保留画布。`, `Cleanup was incomplete for ${warnings} sessions. The canvas was kept.`));
-    if (deleteArtifacts === true) await this.ports.deleteArtifacts(project.workspaceId);
-    await this.ports.removeWorkspace(project.workspaceId);
-    await rm(dir, { recursive: true, force: true });
-    await this.#index(projects.filter(p => p !== project));
-  }); }
+    try {
+      const doc = JSON.parse(raw) as CanvasDocument;
+      checkDocument(doc);
+      return doc;
+    } catch {
+      await rename(path, `${path}.corrupt-${Date.now()}`);
+      return empty();
+    }
+  }
+  list() {
+    return this.#serial(async () =>
+      (await this.#projects()).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    );
+  }
+  read(id: string) {
+    return this.#serial(async () => {
+      const { project, dir } = await this.#locate(id);
+      return { project, document: await this.#document(dir) };
+    });
+  }
+  create(input: { name: string; seedArtifacts?: Seed[] }) {
+    return this.#serial(async () => {
+      const name = projectName(input.name);
+      const projectId = randomBytes(16).toString("base64url");
+      const dir = join(this.root, projectId),
+        work = join(dir, "work");
+      const document = {
+        ...empty(),
+        nodes: (input.seedArtifacts ?? []).map((a, i) => ({ ...a, id: randomUUID(), x: i * 288, y: 0 })),
+      };
+      checkDocument(document);
+      const projects = await this.#projects();
+      await mkdir(work, { recursive: true });
+      let workspaceId: string | undefined;
+      try {
+        workspaceId = await this.ports.registerWorkspace(work, name);
+        const now = this.#time();
+        const project = { projectId, workspaceId, name, createdAt: now, updatedAt: now, ...summary(document) };
+        await writeJson(join(dir, "canvas.json"), document);
+        await this.#index([...projects, project]);
+        return project;
+      } catch (error) {
+        if (workspaceId) await this.ports.removeWorkspace(workspaceId);
+        await rm(dir, { recursive: true, force: true });
+        throw error;
+      }
+    });
+  }
+  #update(id: string, patch: Partial<CanvasProject>) {
+    return this.#serial(async () => {
+      const { projects, project } = await this.#locate(id);
+      const next = { ...project, ...patch, updatedAt: this.#time() };
+      await this.#index(projects.map((p) => (p === project ? next : p)));
+      return next;
+    });
+  }
+  rename(id: string, name: string) {
+    return this.#update(id, { name: projectName(name) });
+  }
+  bindSession(id: string, sessionId: string) {
+    return this.#update(id, { sessionId });
+  }
+  save(id: string, input: CanvasDocument, baseRevision: number) {
+    return this.#serial(async () => {
+      const { projects, project, dir } = await this.#locate(id);
+      const previous = await this.#document(dir);
+      if (baseRevision !== previous.revision)
+        throw new StudioHostError(
+          "STATE_VERSION_CONFLICT",
+          hostText("画布已在别处修改", "The canvas was edited elsewhere"),
+        );
+      const revision = baseRevision + 1,
+        document = { ...input, revision };
+      checkDocument(document);
+      const { coverArtifactId: _cover, ...rest } = project;
+      const next = { ...rest, ...summary(document), updatedAt: this.#time() };
+      await writeJson(join(dir, "canvas.json"), document);
+      try {
+        await this.#index(projects.map((p) => (p === project ? next : p)));
+      } catch (e) {
+        await writeJson(join(dir, "canvas.json"), previous);
+        throw e;
+      }
+      return { project: next, revision };
+    });
+  }
+  delete(id: string, deleteArtifacts: boolean) {
+    return this.#serial(async () => {
+      const { projects, project, dir } = await this.#locate(id);
+      const { warnings } = await this.ports.deleteSessions(join(dir, "work"), project.workspaceId);
+      if (warnings)
+        throw new Error(
+          hostText(
+            `有 ${warnings} 条会话未清理，已保留画布。`,
+            `Cleanup was incomplete for ${warnings} sessions. The canvas was kept.`,
+          ),
+        );
+      if (deleteArtifacts === true) await this.ports.deleteArtifacts(project.workspaceId);
+      await this.ports.removeWorkspace(project.workspaceId);
+      await rm(dir, { recursive: true, force: true });
+      await this.#index(projects.filter((p) => p !== project));
+    });
+  }
 }

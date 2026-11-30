@@ -38,6 +38,10 @@ const CATALOG_MAX_BYTES = 32 * 1024 * 1024;
 const MAX_RECORDS = 50_000;
 const isMissing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
 
+export class RemovedArtifactRunError extends Error {
+  constructor() { super("This generated output was explicitly removed from the artifact library"); }
+}
+
 /** One desktop-owned instance, shared by every workspace and resident Runtime. */
 export class ArtifactLibrary {
   readonly #directory: string;
@@ -186,7 +190,7 @@ export class ArtifactLibrary {
             const record = entry.item.record;
             const policy = record.sessionId ? latest.sessionPolicies?.["session:" + record.sessionId] : undefined;
             if (record.runId && latest.removedRunIds?.includes(record.runId)) {
-              entry.reject(new Error("This generated output was explicitly removed from the artifact library"));
+              entry.reject(new RemovedArtifactRunError());
               continue;
             }
             if (policy === "delete") {
@@ -267,7 +271,7 @@ export class ArtifactLibrary {
   async findByRunId(runId: string): Promise<ArtifactRecord | undefined> {
     await this.#tail;
     const catalog = await this.#load();
-    if (catalog.removedRunIds?.includes(runId)) throw new Error("This generated output was explicitly removed from the artifact library");
+    if (catalog.removedRunIds?.includes(runId)) throw new RemovedArtifactRunError();
     const record = catalog.artifacts.find(item => item.record.runId === runId)?.record;
     return record ? structuredClone(record) : undefined;
   }

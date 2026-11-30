@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from "node
 import { join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { ArtifactLibrary } from "@omp-studio/studio-host";
+import { RemovedArtifactRunError, type ArtifactLibrary } from "@omp-studio/studio-host";
 import type { ArtifactRecord } from "@omp-studio/studio-protocol";
 
 const id = (value: string) => { if (!/^[a-f0-9-]{36}$/u.test(value)) throw new Error("Invalid private media identifier"); return value; };
@@ -41,11 +41,20 @@ export class RuntimeMediaFiles {
     finally { await unlink(temporary).catch(() => {}); }
     return { artifactId, transferId, bytes: source.record.bytes };
   }
-  promote(directory: string, sessionId: string, workspaceId: string | undefined, jobId: string, asset: RuntimeMediaAsset): Promise<ArtifactRecord> {
+  promote(directory: string, sessionId: string, workspaceId: string | undefined, jobId: string, asset: RuntimeMediaAsset): Promise<ArtifactRecord>;
+  promote(directory: string, sessionId: string, workspaceId: string | undefined, jobId: string, asset: RuntimeMediaAsset, skipRemoved: true): Promise<ArtifactRecord | undefined>;
+  async promote(directory: string, sessionId: string, workspaceId: string | undefined, jobId: string, asset: RuntimeMediaAsset, skipRemoved = false): Promise<ArtifactRecord | undefined> {
     const key = `media:${id(jobId)}:${id(asset.artifactId)}`;
-    const existing = this.#promoting.get(key); if (existing) return existing;
-    const work = this.#promote(directory, sessionId, workspaceId, key, asset);
-    this.#promoting.set(key, work); void work.finally(() => this.#promoting.delete(key)).catch(() => {}); return work;
+    let work = this.#promoting.get(key);
+    if (!work) {
+      work = this.#promote(directory, sessionId, workspaceId, key, asset).finally(() => this.#promoting.delete(key));
+      this.#promoting.set(key, work);
+    }
+    try { return await work; } catch (error) {
+      if (!skipRemoved || !(error instanceof RemovedArtifactRunError)) throw error;
+      await unlink(join(directory, "outputs", createHash("sha256").update(sessionId).digest("hex"), id(asset.artifactId) + ".bin")).catch(e => { if (e.code !== "ENOENT") throw e; });
+      return undefined;
+    }
   }
   async #promote(directory: string, sessionId: string, workspaceId: string | undefined, runId: string, asset: RuntimeMediaAsset): Promise<ArtifactRecord> {
     const previous = await this.library.findByRunId(runId); if (previous) return previous;
@@ -62,7 +71,7 @@ export class RuntimeMediaFiles {
     return record;
   }
   /** Called after the owning Runtime stops; retain promotes unviewed outputs before cleanup. */
-  async finishSession(directory: string, sessionId: string, cascade: boolean): Promise<void> {
+  async finishSession(directory: string, sessionId: string, cascade: boolean, workspaceId?: string): Promise<void> {
     const key = createHash("sha256").update(sessionId).digest("hex");
     const fences = join(directory, "deleted-sessions"); await mkdir(fences, { recursive: true, mode: 0o700 });
     await writeFile(join(fences, key + ".json"), JSON.stringify({ sessionId, cascade }), { mode: 0o600 });
@@ -73,7 +82,7 @@ export class RuntimeMediaFiles {
       if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 800000) continue;
       const stored = JSON.parse(await readFile(file, "utf8")) as { job?: { id?: string; sessionId?: string }; outputs?: RuntimeMediaAsset[] };
       if (!cascade && stored.job?.sessionId === sessionId && stored.job.id && Array.isArray(stored.outputs)) {
-        for (const output of stored.outputs) await this.promote(directory, sessionId, undefined, stored.job.id, output).catch(cause => { if (!(cause instanceof Error) || !cause.message.includes("explicitly removed")) throw cause; });
+        for (const output of stored.outputs) await this.promote(directory, sessionId, workspaceId, stored.job.id, output, true);
       }
       await unlink(file);
     }

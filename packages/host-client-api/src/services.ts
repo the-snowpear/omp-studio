@@ -763,7 +763,7 @@ export interface HostSemanticCommandService {
    * were removed and how many had incomplete deletion or cleanup. The
    * workspace adapter keeps the registry entry when there are warnings.
    */
-  deleteWorkspaceSessions?(cwd: string): Promise<{ readonly deleted: number; readonly warnings: number }>;
+  deleteWorkspaceSessions?(cwd: string, retainForWorkspace?: string): Promise<{ readonly deleted: number; readonly warnings: number }>;
 }
 
 /** Default diagnostics factory: real timestamps and random opaque entry ids. */

@@ -212,7 +212,7 @@ export function createDesktopSemanticCommands(options: {
   readonly makeDeleteService?: (cwd: string) => StudioSessionDeleteService;
   /** Shared by the root Host and all of its scoped conversation clients. */
   readonly sessionFileOperations?: Map<ThreadId, Promise<unknown>>;
-  readonly finishManagedArtifacts?: (sessionId: string, deleteManagedArtifacts: boolean) => Promise<void>;
+  readonly finishManagedArtifacts?: (sessionId: string, deleteManagedArtifacts: boolean, workspaceId?: string) => Promise<void>;
   /** Lazy telemetry store so deleted sessions leave no telemetry record. */
   readonly telemetryStore?: () => { readonly remove?: (sessionId: string) => Promise<void> | void };
   /** Thread -> Runtime binding registry; the deleted thread's entry is removed. */
@@ -264,6 +264,7 @@ export function createDesktopSemanticCommands(options: {
   async function deleteSessionFiles(
     service: StudioSessionDeleteService, sessionId: string, deleteManagedArtifacts: boolean, archivedOnly: boolean,
     evacuation?: { readonly replaceActive?: boolean },
+    retainForWorkspace?: string,
   ) {
     if (!archivedOnly) await releaseResidentSession(options, sessionId, evacuation);
     const removed = await service.delete(sessionId, { archivedOnly }).catch((error: unknown) => {
@@ -273,7 +274,7 @@ export function createDesktopSemanticCommands(options: {
       throw error;
     });
     let artifactsWarning = false;
-    await options.finishManagedArtifacts?.(sessionId, deleteManagedArtifacts).catch(() => { artifactsWarning = true; });
+    await options.finishManagedArtifacts?.(sessionId, deleteManagedArtifacts, retainForWorkspace).catch(() => { artifactsWarning = true; });
     // Best-effort residue cleanup: the transcript/artifacts are the primary
     // object; a failing related-record removal must not fail the delete.
     await Promise.resolve(options.telemetryStore?.().remove?.(sessionId)).catch(() => undefined);
@@ -307,7 +308,7 @@ export function createDesktopSemanticCommands(options: {
       return { applied: true, runtimeEffect: "immediate", message: messages.join(" "), cleanup };
     });
   };
-  const deleteWorkspaceSessions = async (cwd: string): Promise<{ readonly deleted: number; readonly warnings: number }> => {
+  const deleteWorkspaceSessions = async (cwd: string, retainForWorkspace?: string): Promise<{ readonly deleted: number; readonly warnings: number }> => {
     if (options.makeDeleteService === undefined) {
       throw new StudioHostError("CAPABILITY_UNAVAILABLE", desktopText("此 Host 无法清理项目会话记录。", "Session cleanup is not available on this Host."));
     }
@@ -318,7 +319,7 @@ export function createDesktopSemanticCommands(options: {
     for (const entry of catalog.sessions) {
       try {
         const { removed, artifactsWarning } = await withSessionFileOperation(threadIdFor(entry.sessionId), () =>
-          deleteSessionFiles(service, entry.sessionId, true, entry.archived, { replaceActive: false }),
+          deleteSessionFiles(service, entry.sessionId, retainForWorkspace === undefined, entry.archived, { replaceActive: false }, retainForWorkspace),
         );
         deleted += 1;
         if (removed.nativeCleanup.status === "partial" || removed.artifactsCleanupFailed || artifactsWarning) warnings += 1;
@@ -360,7 +361,7 @@ export function createDesktopSemanticCommands(options: {
       }
       return removeSession(input.threadId, false, true);
     },
-    deleteWorkspaceSessions: (cwd: string) => deleteWorkspaceSessions(cwd),
+    deleteWorkspaceSessions,
     create: async (input) => {
       if (input?.noContextFiles !== undefined && typeof input.noContextFiles !== "boolean") {
         throw new StudioHostError("INVALID_ARGUMENT", "Choose a boolean noContextFiles startup option");
@@ -624,7 +625,8 @@ export function createDesktopSemanticCommands(options: {
         const detail = receipt.result as MediaDetail;
         const outputs = [];
         for (const asset of detail.outputs) {
-          const record = await options.mediaFiles.promote(mediaDirectory, operation.sessionId, mediaWorkspaceId, detail.job.id, asset);
+          const record = await options.mediaFiles.promote(mediaDirectory, operation.sessionId, mediaWorkspaceId, detail.job.id, asset, true);
+          if (!record) continue;
           outputs.push({ artifactId: record.artifactId, kind: asset.kind, name: record.name, mimeType: record.mimeType, bytes: record.bytes, sha256: record.sha256 });
         }
         return { snapshot: latest, result: { ...detail, outputs } };

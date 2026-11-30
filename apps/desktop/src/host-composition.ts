@@ -874,9 +874,9 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       deleteService: currentDeleteService,
       makeDeleteService,
       sessionFileOperations: context.sessionFileOperations,
-      finishManagedArtifacts: async (sessionId, cascade) => {
+      finishManagedArtifacts: async (sessionId, cascade, workspaceId) => {
         const library = artifactLibraryForProfile(context.profileDirectory);
-        try { await runtimeMediaFilesForLibrary(library).finishSession(join(context.profileDirectory, "bridge", "media-v1"), sessionId, cascade); }
+        try { await runtimeMediaFilesForLibrary(library).finishSession(join(context.profileDirectory, "bridge", "media-v1"), sessionId, cascade, workspaceId); }
         finally { await library.finishSession(sessionId, cascade); }
       },
       telemetryStore: () => telemetryStore,
@@ -1193,8 +1193,10 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
           return projectModel(model);
         } } : {}),
         open: async ({ workspaceId }) => {
+          const model = await root.seams.workspaces!.list();
+          if (!model.workspaces.some(row => row.workspaceId === workspaceId)) throw new Error(desktopText("项目记录已不存在", "Project record no longer exists"));
           if (workspaceId !== workspace.current?.workspaceId) await selectWorkspace(workspaceId);
-          return list();
+          return projectModel(model);
         },
         pick: async input => {
           const model = await root.seams.workspaces!.pick(input);
@@ -1265,7 +1267,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
   #unsubscribeComputer: (() => void) | undefined;
   #closed = false;
   #shutdownStarted = false;
-  #deleteWorkspaceSessions: ((cwd: string) => Promise<{ readonly deleted: number; readonly warnings: number }>) | undefined;
+  #deleteWorkspaceSessions: ((cwd: string, retainForWorkspace?: string) => Promise<{ readonly deleted: number; readonly warnings: number }>) | undefined;
 
   constructor(options: {
     readonly facade: StudioHostClientFacade;
@@ -1275,7 +1277,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     readonly endpointLease: DesktopEndpointLease;
     readonly runtimeSession: DesktopRuntimeSessionPort | undefined;
     readonly sessionStarted: boolean;
-    readonly deleteWorkspaceSessions?: ((cwd: string) => Promise<{ readonly deleted: number; readonly warnings: number }>) | undefined;
+    readonly deleteWorkspaceSessions?: ((cwd: string, retainForWorkspace?: string) => Promise<{ readonly deleted: number; readonly warnings: number }>) | undefined;
   }) {
     this.#facade = options.facade;
     this.#status = options.status;
@@ -1581,11 +1583,11 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
    * project's conversations. Fails closed when the Host has no session cleanup
    * wired.
    */
-  deleteWorkspaceSessions(cwd: string): Promise<{ readonly deleted: number; readonly warnings: number }> {
+  deleteWorkspaceSessions(cwd: string, retainForWorkspace?: string): Promise<{ readonly deleted: number; readonly warnings: number }> {
     if (this.#deleteWorkspaceSessions === undefined) {
       return Promise.reject(new Error("Session cleanup is not available on this Host"));
     }
-    return this.#deleteWorkspaceSessions(cwd);
+    return this.#deleteWorkspaceSessions(cwd, retainForWorkspace);
   }
 
   /**

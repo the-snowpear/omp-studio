@@ -22,6 +22,7 @@ test("media input grants are independent and outputs promote once without resurr
     const [first, duplicate] = await Promise.all([bridge.promote(directory, "s", "w", jobId, output), bridge.promote(directory, "s", "w", jobId, output)]);
     assert.equal(first.artifactId, duplicate.artifactId); assert.equal((await library.list({})).total, 2);
     await library.remove(first.artifactId);
+    assert.equal(await bridge.promote(directory, "s", "w", jobId, output, true), undefined);
     await assert.rejects(() => bridge.promote(directory, "s", "w", jobId, output), /explicitly removed/u);
     assert.equal((await library.list({})).total, 1);
     await assert.rejects(() => bridge.stage(directory, "../../private"), /identifier/u);
@@ -38,12 +39,12 @@ test("session deletion promotes unread outputs by default and cascades private f
       const outputs = join(directory, "outputs", key), jobs = join(directory, "jobs", key);
       await mkdir(outputs, { recursive: true }); await mkdir(jobs, { recursive: true });
       await writeFile(join(outputs, artifactId + ".bin"), bytes); await writeFile(join(jobs, jobId + ".json"), JSON.stringify({ job: { id: jobId, sessionId }, outputs: [asset] }));
-      await bridge.finishSession(directory, sessionId, cascade); await library.finishSession(sessionId, cascade);
+      await bridge.finishSession(directory, sessionId, cascade, "canvas-project"); await library.finishSession(sessionId, cascade);
       await assert.rejects(readFile(join(outputs, artifactId + ".bin")), { code: "ENOENT" });
       await assert.rejects(readFile(join(jobs, jobId + ".json")), { code: "ENOENT" });
       assert.equal(JSON.parse(await readFile(join(directory, "deleted-sessions", key + ".json"), "utf8")).cascade, cascade);
     }
-    const retained = await library.list({}); assert.equal(retained.total, 1); assert.equal(retained.artifacts[0]!.sessionId, undefined);
+    const retained = await library.list({}); assert.equal(retained.total, 1); assert.equal(retained.artifacts[0]!.workspaceId, "canvas-project"); assert.equal(retained.artifacts[0]!.sessionId, undefined);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

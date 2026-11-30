@@ -68,7 +68,7 @@ export interface DesktopHostComposition {
    * helper for `workspace.remove` with `deleteSessions`; absent when the Host
    * has no session cleanup wired.
    */
-  deleteWorkspaceSessions?(cwd: string): Promise<{ readonly deleted: number; readonly warnings: number }>;
+  deleteWorkspaceSessions?(cwd: string, retainForWorkspace?: string): Promise<{ readonly deleted: number; readonly warnings: number }>;
   updateRestartBlocker?(): string | undefined;
   prepareUpdateRestart?(onShutdownStarted?: () => void): Promise<void>;
 }
