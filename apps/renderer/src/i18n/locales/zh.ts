@@ -2,6 +2,11 @@ type DeepString<T> = { readonly [K in keyof T]: T[K] extends string ? string : D
 
 const zhRaw = {
   canvas: {
+    nodeKeys: "按回车选择节点，按删除键移除。",
+    selectNode: "按回车选择节点。",
+    edgeKeys: "按回车选择连线，按删除键移除。",
+    port: "连线端口",
+    minimap: "画布缩略图",
     "create": "新建画布",
     "open": "打开无限画布",
     "projects": "我的画布",

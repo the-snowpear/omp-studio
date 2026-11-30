@@ -3067,7 +3067,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
               onOpenMain={() => go("workbench")}
             />
           ) : pageRoute === "canvas" ? (
-            <CanvasWorkspace key={executionTarget.id ?? "local"} client={client} runtimeAvailable={hubRuntimeConnected} />
+            <CanvasWorkspace key={executionTarget.id ?? "local"} client={fileTargets.client(executionTarget.id)} runtimeAvailable={hubRuntimeConnected || runtime?.classification === "managed"} />
           ) : pageRoute === "media" ? (
             <MediaPage remote={!!executionTarget.id} capabilities={capabilities} client={client} workspaceId={hubWorkspaceId} sessionId={snapshot?.sessionId} runtimeAvailable={hubRuntimeConnected} onInsert={insertPreparedPrompt} />
           ) : pageRoute === "evaluation" ? (

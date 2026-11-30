@@ -67,6 +67,8 @@ export const CORE_NODE_SUITES = [
 ];
 
 export const CORE_RENDERER_SUITES = [
+  "src/canvas/requests.test.ts",
+  "src/canvas/useCanvasJobs.test.ts",
   "src/conversationWorkspace/workspace.test.tsx",
   "src/conversationWorkspace/snap.test.ts",
   "src/conversationWorkspace/Workspace.integration.test.tsx",

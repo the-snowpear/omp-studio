@@ -2,6 +2,11 @@ import type { LocaleDictionary } from "./zh";
 
 export const en: LocaleDictionary = {
   canvas: {
+    nodeKeys: "Press Enter to select a node and Delete to remove it.",
+    selectNode: "Press Enter to select a node.",
+    edgeKeys: "Press Enter to select a connection and Delete to remove it.",
+    port: "Connection port",
+    minimap: "Canvas minimap",
     "create": "New canvas",
     "open": "Open canvas",
     "projects": "My canvases",
