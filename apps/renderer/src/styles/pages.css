@@ -50,6 +50,8 @@
   scrollbar-width: none;
 }
 .page-nav::-webkit-scrollbar { display: none; }
+/* 从画布（自带整窗外壳）回到普通页面时，页头展开回位。 */
+.page-head.is-returning { animation: var(--motion-unfold); }
 .page-nav a {
   height: 30px;
   display: inline-flex;

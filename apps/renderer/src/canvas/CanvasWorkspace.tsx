@@ -6,26 +6,32 @@ import { Icon } from "../icons";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { hostErrorMessage } from "../hostError";
 import { takeCanvasIntent } from "../pageIntents";
-import { CanvasProjectList, Cover, projectName } from "./CanvasProjectList";
+import { CanvasBar } from "./CanvasBar";
 import { CanvasDialog } from "./CanvasDialog";
 import { CanvasEditor } from "./CanvasEditor";
+import { CanvasHome, projectName } from "./CanvasHome";
 import { useCanvasProjects } from "./useCanvasProjects";
 import "./canvas.css";
 
-type Props = { client: StudioClient; runtimeAvailable: boolean };
+type Props = {
+  client: StudioClient;
+  runtimeAvailable: boolean;
+  theme: "light" | "dark";
+  onToggleTheme(): void;
+};
 export default function CanvasWorkspace(props: Props) {
   const { preview } = usePreviewMode();
   return <Workspace key={String(preview)} {...props} preview={preview} />;
 }
-function Workspace({ client, preview, runtimeAvailable }: Props & { preview: boolean }) {
+function Workspace({ client, preview, runtimeAvailable, theme, onToggleTheme }: Props & { preview: boolean }) {
   const { t } = useI18n(),
     { marks } = usePreviewMode();
   const { projects, repository, unavailable, update, forget } = useCanvasProjects(client, preview);
   const memory = `omp.canvas.selected.${preview ? "preview" : "local"}`;
   const [selected, setSelected] = useState<string | null>(() => sessionStorage.getItem(memory));
   const [entry, setEntry] = useState<{ project: CanvasProject; document: CanvasDocument }>();
-  const [collapsed, setCollapsed] = useState(() => window.innerWidth < 760),
-    [error, setError] = useState<unknown>();
+  const [error, setError] = useState<unknown>();
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [dialog, setDialog] = useState<
     { kind: "create"; seeds?: string[] } | { kind: "delete"; project: CanvasProject }
   >();
@@ -98,122 +104,83 @@ function Workspace({ client, preview, runtimeAvailable }: Props & { preview: boo
       setBusy(false);
     }
   }
+  const rename = async (p: CanvasProject, name: string) => {
+    try {
+      update(await repository.rename(p.projectId, name));
+    } catch (e) {
+      setError(e);
+    }
+  };
   const current = projects?.find((p) => p.projectId === selected);
-  const newButton = (
-    <button className="cv-primary" disabled={!available} onClick={() => setDialog({ kind: "create" })}>
-      <Icon name="plus" />
-      {t("canvas.create")}
-    </button>
-  );
   const message = error ? hostErrorMessage(error, t("canvas.error")) : "";
+  const ready = current && entry && entry.project.projectId === selected ? { current, entry } : undefined;
+  const editing = !!ready;
   return (
-    <section className="cv-workspace" data-collapsed={collapsed}>
-      {!collapsed && (
-        <aside className="cv-sidebar">
-          <header>
-            <b>{t("canvas.projects")}</b>
-            <button
-              className="icon-btn"
-              aria-label={t("canvas.hideProjects")}
-              onClick={() => setCollapsed(true)}
-            >
-              <Icon name="chevron-l" />
-            </button>
-          </header>
-          {newButton}
-          <CanvasProjectList
-            rows={projects ?? []}
-            selected={selected}
-            preview={preview}
-            open={open}
-            rename={async (p, name) => {
-              try {
-                update(await repository.rename(p.projectId, name));
-              } catch (e) {
-                setError(e);
-              }
-            }}
-            remove={(project) => setDialog({ kind: "delete", project })}
-          />
-        </aside>
-      )}
-      <main className="cv-main">
-        <header className="cv-head">
-          {collapsed && (
-            <button
-              className="icon-btn"
-              aria-label={t("canvas.showProjects")}
-              onClick={() => setCollapsed(false)}
-            >
-              <Icon name="panel" />
-            </button>
-          )}
-          <button className="cv-crumb" onClick={() => open(null)}>
-            <Icon name="canvas" />
-            {t("nav.canvas")}
+    <section className="cnv-studio" data-view={editing ? "editor" : "home"}>
+      <CanvasBar
+        project={current}
+        projects={projects ?? []}
+        preview={preview}
+        marks={marks}
+        theme={theme}
+        setSlot={setSlot}
+        home={() => open(null)}
+        open={open}
+        create={() => setDialog({ kind: "create" })}
+        rename={rename}
+        onToggleTheme={onToggleTheme}
+      />
+      {message && !dialog && (
+        <div className="cnv-banner" role="alert">
+          <Icon name="alert" extra="sm" />
+          {message}
+          <button type="button" className="cnv-icon-btn" aria-label={t("canvas.close")} onClick={() => setError(undefined)}>
+            <Icon name="x" extra="sm" />
           </button>
-          {current && (
-            <>
-              <Icon name="chevron-r" />
-              <b>{projectName(current, t)}</b>
-            </>
-          )}
-          {preview && marks && <small>{t("canvas.preview")}</small>}
-        </header>
-        {message && !dialog && (
-          <div className="cv-notice" role="alert">
-            {message}
-          </div>
-        )}
-        {current && entry?.project.projectId === selected ? (
+        </div>
+      )}
+      <div className="cnv-stage">
+        {ready ? (
           <CanvasEditor
-            key={current.projectId}
+            key={ready.current.projectId}
             client={client}
-            project={current}
-            initial={entry.document}
+            project={ready.current}
+            initial={ready.entry.document}
             repository={repository}
             saved={update}
             runtimeAvailable={runtimeAvailable}
+            statusSlot={slot}
           />
+        ) : unavailable ? (
+          <div className="cnv-state-page">
+            <span className="cnv-orb is-quiet" aria-hidden="true">
+              <Icon name="canvas" />
+            </span>
+            <h2>{t("canvas.unavailable")}</h2>
+            <p>{hostErrorMessage(unavailable, t("canvas.unavailable"))}</p>
+          </div>
+        ) : !available || current ? (
+          <div className="cnv-state-page" aria-busy="true">
+            <span className="cnv-spinner is-large" aria-hidden="true" />
+            <p>{t("canvas.loading")}</p>
+          </div>
         ) : (
-          <section className="cv-landing">
-            {unavailable ? (
-              <>
-                <Icon name="canvas" />
-                <h2>{t("canvas.unavailable")}</h2>
-                <p>{hostErrorMessage(unavailable, t("canvas.unavailable"))}</p>
-              </>
-            ) : !available || current ? (
-              <p>{t("canvas.loading")}</p>
-            ) : (
-              <>
-                <h1>{t("canvas.recent")}</h1>
-                {projects?.length ? (
-                  <div className="cv-gallery">
-                    {projects.map((p) => (
-                      <button key={p.projectId} onClick={() => open(p.projectId)}>
-                        <Cover project={p} preview={preview} />
-                        <b>{projectName(p, t)}</b>
-                        <small>{t("canvas.nodes", { count: p.nodeCount })}</small>
-                      </button>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="cv-empty">
-                    <Icon name="canvas" />
-                    <h2>{t("canvas.empty")}</h2>
-                    <p>{t("canvas.emptyHint")}</p>
-                    {newButton}
-                  </div>
-                )}
-              </>
-            )}
-          </section>
+          <CanvasHome
+            projects={projects ?? []}
+            preview={preview}
+            disabled={!available}
+            open={open}
+            create={() => setDialog({ kind: "create" })}
+            rename={rename}
+            remove={(project) => setDialog({ kind: "delete", project })}
+          />
         )}
-      </main>
+      </div>
       {dialog && (
         <CanvasDialog
-          title={t(`canvas.${dialog.kind === "create" ? "create" : "remove"}`)}
+          title={t(dialog.kind === "create" ? "canvas.create" : "canvas.remove")}
+          icon={dialog.kind === "create" ? "canvas" : "trash"}
+          {...(dialog.kind === "delete" ? { tone: "danger" as const } : {})}
           close={() => {
             if (!busy) setDialog(undefined);
           }}
@@ -225,8 +192,8 @@ function Workspace({ client, preview, runtimeAvailable }: Props & { preview: boo
             }}
           >
             {dialog.kind === "create" ? (
-              <label>
-                {t("canvas.name")}
+              <label className="cnv-field">
+                <span>{t("canvas.name")}</span>
                 <input
                   name="name"
                   defaultValue={t("canvas.untitled")}
@@ -238,20 +205,23 @@ function Workspace({ client, preview, runtimeAvailable }: Props & { preview: boo
               </label>
             ) : (
               <>
-                <strong>{projectName(dialog.project, t)}</strong>
-                <p>{t("canvas.removeHint")}</p>
-                <label className="cv-check">
-                  <input name="assets" type="checkbox" />
+                <p className="cnv-dialog-lead">
+                  <strong>{projectName(dialog.project, t)}</strong>
+                  {t("canvas.removeHint")}
+                </p>
+                <label className="cnv-check">
+                  <input name="assets" type="checkbox" className="cnv-switch" />
                   {t("canvas.removeAssets")}
                 </label>
               </>
             )}
-            {message && <p role="alert">{message}</p>}
+            {message && <p role="alert" className="cnv-gen-error">{message}</p>}
             <footer>
-              <button type="button" onClick={() => setDialog(undefined)} disabled={busy}>
+              <button type="button" className="cnv-ghost" onClick={() => setDialog(undefined)} disabled={busy}>
                 {t("canvas.cancel")}
               </button>
-              <button className="cv-primary" disabled={busy}>
+              <button className={dialog.kind === "delete" ? "cnv-danger" : "cnv-run"} disabled={busy}>
+                {busy && <span className="cnv-spinner" aria-hidden="true" />}
                 {t(dialog.kind === "create" ? "canvas.create" : "canvas.remove")}
               </button>
             </footer>

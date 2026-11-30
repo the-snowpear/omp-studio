@@ -6,10 +6,13 @@ import { useI18n } from "./i18n";
 export type PageRoute = "home" | "workbench" | "canvas" | "history" | "agent-hub" | "capabilities" | "model-config" | "settings" | "diagnostics" | "media" | "evaluation" | "statistics";
 
 /** The persistent AppNavRail is an additional entry point; the page header keeps
- *  the original full tab row so both surfaces stay in sync. */
+ *  the original full tab row so both surfaces stay in sync. Chat and Canvas are
+ *  the workbench's two modes, so the row has one 「工作台」 entry: it wears the
+ *  icon of the mode the user came from and leads back to it (`workbenchMode`). */
+export type WorkbenchMode = "workbench" | "canvas";
+const MODE_ICON: Record<WorkbenchMode, IconName> = { workbench: "workbench", canvas: "canvas" };
 const PAGE_NAV_DEFS: ReadonlyArray<{ id: PageRoute; icon: IconName; key: string }> = [
-  { id: "workbench", icon: "workbench", key: "nav.chat" },
-  { id: "canvas", icon: "canvas", key: "nav.canvas" },
+  { id: "workbench", icon: "workbench", key: "nav.workbench" },
   { id: "home", icon: "home", key: "nav.home" },
   { id: "history", icon: "history", key: "nav.history" },
   { id: "capabilities", icon: "package", key: "nav.capabilities" },
@@ -27,8 +30,16 @@ const PAGE_NAV_DEFS: ReadonlyArray<{ id: PageRoute; icon: IconName; key: string 
 function pageOrder(route: PageRoute): number {
   // Statistics opens from the home page's token card and returns to it.
   if (route === "statistics") return pageOrder("home") + 0.5;
+  // The canvas is the workbench's other mode: it sits where the workbench entry does.
+  if (route === "canvas") return pageOrder("workbench");
   const at = PAGE_NAV_DEFS.findIndex((item) => item.id === route);
   return at < 0 ? PAGE_NAV_DEFS.length : at;
+}
+
+/** Pages that bring their own chrome: the canvas is a workbench mode, so it
+ *  owns the whole window below the title bar and draws its own bar. */
+export function isImmersiveRoute(route: PageRoute): boolean {
+  return route === "canvas";
 }
 
 function isAppRoute(id: string): id is Exclude<PageRoute, "agent-hub"> {
@@ -44,6 +55,7 @@ export function SecondaryPage({
   onRoute,
   onToggleTheme,
   backRoute = "workbench",
+  workbenchMode = "workbench",
   children,
 }: {
   route: PageRoute;
@@ -55,6 +67,9 @@ export function SecondaryPage({
   onToggleTheme: () => void;
   /** 页头返回按钮的目标页。多数二级页回工作台；统计页由首页 Token 卡进入，回首页。 */
   backRoute?: PageRoute;
+  /** The workbench mode the user last left (chat or canvas): the 「工作台」
+   *  entry shows its icon and returns to it. */
+  workbenchMode?: WorkbenchMode;
   children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -68,6 +83,15 @@ export function SecondaryPage({
   const bodyMotionLive = useRef(false);
   if (!Object.is(route, shown)) bodyMotionLive.current = true;
   const bodyPhase = bodyMotionLive.current ? phase : null;
+  /* The header follows the page actually on screen, so it leaves and returns
+     with the body swap rather than ahead of it. Returning from the canvas it
+     unfolds back into place. */
+  const immersive = isImmersiveRoute(shown);
+  const wasImmersive = useRef(immersive);
+  const headReturning = wasImmersive.current && !immersive;
+  useLayoutEffect(() => {
+    wasImmersive.current = immersive;
+  }, [immersive]);
 
   useLayoutEffect(() => {
     const nav = navRef.current;
@@ -100,7 +124,7 @@ export function SecondaryPage({
       }
       return () => observer.disconnect();
     }
-  }, [route, t]);
+  }, [route, t, immersive]);
 
   const link = (id: (typeof PAGE_NAV_DEFS)[number]["id"], extra?: string) => {
     const item = PAGE_NAV_DEFS.find((entry) => entry.id === id);
@@ -119,36 +143,41 @@ export function SecondaryPage({
         aria-hidden={extra === "mirror" ? true : undefined}
         onClick={(event) => {
           event.preventDefault();
-          if (isAppRoute(item.id)) onRoute(item.id);
+          // 「工作台」 returns to whichever mode the user left: chat or canvas.
+          if (item.id === "workbench") onRoute(workbenchMode);
+          else if (isAppRoute(item.id)) onRoute(item.id);
         }}
       >
-        <Icon name={item.icon} extra="sm" />
+        <Icon name={item.id === "workbench" ? MODE_ICON[workbenchMode] : item.icon} extra="sm" />
         {label}
       </a>
     );
   };
 
-  /* 返回按钮的提示跟随真实目标页，避免「回首页」却挂着「工作台」。 */
-  const backLabel = backRoute === "workbench" ? t("nav.workbench") : t(PAGE_NAV_DEFS.find((entry) => entry.id === backRoute)?.key ?? "nav.workbench");
+  /* 返回按钮的提示跟随真实目标页，避免「回首页」却挂着「工作台」。画布是工作台的另一种模式，同样叫「工作台」。 */
+  const backLabel = backRoute === "workbench" || backRoute === "canvas" ? t("nav.workbench") : t(PAGE_NAV_DEFS.find((entry) => entry.id === backRoute)?.key ?? "nav.workbench");
+  const row = (extra?: string) => PAGE_NAV_DEFS.map((item) => link(item.id, extra));
 
   return (
-    <div className={className ? `page ${className}` : "page"} id="pageRoot">
-      <header className="page-head" id="pageHead">
-        <button className="icon-btn" data-tip={backLabel} aria-label={backLabel} onClick={() => onRoute(backRoute)}>
-          <Icon name="arrow-l" />
-        </button>
-        <span className="ph-title">{titleIcon ? <Icon name={titleIcon} extra="sm" /> : null}{title}</span>
-        <nav className={`page-nav${PAGE_NAV_DEFS.some((item) => item.id === route) ? "" : " no-bubble"}`} ref={navRef} aria-label={t("home.secondaryNav")}>
-          {PAGE_NAV_DEFS.map((item) => link(item.id))}
-          <span className="nav-window" ref={winRef} aria-hidden="true">
-            <span className="nav-mirror" ref={mirrorRef}>{PAGE_NAV_DEFS.map((item) => link(item.id, "mirror"))}</span>
-          </span>
-        </nav>
-        <span className="spacer" />
-        <button className="icon-btn" data-tip={t("shell.theme")} aria-label={t("shell.toggleTheme")} onClick={onToggleTheme}>
-          <Icon name={theme === "dark" ? "moon" : "light"} />
-        </button>
-      </header>
+    <div className={className ? `page ${className}` : "page"} id="pageRoot" data-immersive={immersive || undefined}>
+      {immersive ? null : (
+        <header className={headReturning ? "page-head is-returning" : "page-head"} id="pageHead">
+          <button className="icon-btn" data-tip={backLabel} aria-label={backLabel} onClick={() => onRoute(backRoute)}>
+            <Icon name="arrow-l" />
+          </button>
+          <span className="ph-title">{titleIcon ? <Icon name={titleIcon} extra="sm" /> : null}{title}</span>
+          <nav className={`page-nav${PAGE_NAV_DEFS.some((item) => item.id === route) ? "" : " no-bubble"}`} ref={navRef} aria-label={t("home.secondaryNav")}>
+            {row()}
+            <span className="nav-window" ref={winRef} aria-hidden="true">
+              <span className="nav-mirror" ref={mirrorRef}>{row("mirror")}</span>
+            </span>
+          </nav>
+          <span className="spacer" />
+          <button className="icon-btn" data-tip={t("shell.theme")} aria-label={t("shell.toggleTheme")} onClick={onToggleTheme}>
+            <Icon name={theme === "dark" ? "moon" : "light"} />
+          </button>
+        </header>
+      )}
       <div
         className={bodyPhase ? `page-body ${pagePhaseClass(bodyPhase)}` : "page-body"}
         data-page-axis="x"

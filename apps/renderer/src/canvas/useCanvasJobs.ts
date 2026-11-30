@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { CanvasNode, CanvasRunState, MediaDetail, MediaJob } from "@omp-studio/studio-protocol";
-import type { CanvasBuffer } from "./document";
+import { defaultWidth, type CanvasBuffer } from "./document";
 import type { CanvasMedia } from "./useCanvasSession";
 
 export const activeRun = (s?: string) => s === "queued" || s === "running" || s === "waiting";
@@ -19,7 +19,13 @@ export function runState(job: MediaJob): CanvasRunState {
 function results(detail: MediaDetail, parent: CanvasNode) {
   const nodes: CanvasNode[] = [];
   const add = (item: Pick<CanvasNode, "kind" | "artifactId" | "name" | "mimeType" | "text">) => {
-    nodes.push({ ...item, id: crypto.randomUUID(), x: parent.x + 320, y: parent.y + nodes.length * 280 });
+    // Results line up to the generator's right, clear of it and of each other.
+    nodes.push({
+      ...item,
+      id: crypto.randomUUID(),
+      x: parent.x + (parent.w ?? defaultWidth(parent.kind)) + 96,
+      y: parent.y + nodes.length * 300,
+    });
   };
   if (detail.job.type === "transcription" && detail.text !== undefined) {
     // Long transcripts become multiple editable text nodes, each within the document limit.

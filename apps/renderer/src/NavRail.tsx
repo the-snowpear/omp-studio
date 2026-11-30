@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Icon, type IconName } from "./icons";
 import { INSTANT_MS, MOTION_MS, MOTION_SLACK_MS, transitionMs } from "./motion";
 import { useI18n } from "./i18n";
@@ -17,13 +17,16 @@ export type NavRailRoute =
   | "model-config"
   | "settings";
 
-const NAV_RAIL_ITEMS: ReadonlyArray<{ route: NavRailRoute; icon: IconName; labelKey: string }> = [
+type NavRailItem = { route: NavRailRoute; icon: IconName; labelKey: string; group?: "workbench" };
+const NAV_RAIL_ITEMS: ReadonlyArray<NavRailItem> = [
   /* `workbench` is the prototype's `bench` mark (frame + left column + two right
      rows), not `layout`: the latter is the "toggle the left region" glyph in the
      titlebar and the View menu, and two identical marks in one window read as
-     the same command. */
-  { route: "workbench", icon: "workbench", labelKey: "nav.chat" },
-  { route: "canvas", icon: "canvas", labelKey: "nav.canvas" },
+     the same command.
+     Chat and Canvas are the workbench's two modes, not two more pages: they share
+     one well at the top of the rail, and the pages follow below a divider. */
+  { route: "workbench", icon: "workbench", labelKey: "nav.chat", group: "workbench" },
+  { route: "canvas", icon: "canvas", labelKey: "nav.canvas", group: "workbench" },
   { route: "home", icon: "home", labelKey: "nav.home" },
   { route: "history", icon: "history", labelKey: "nav.history" },
   { route: "capabilities", icon: "package", labelKey: "nav.capabilities" },
@@ -82,6 +85,9 @@ export function AppNavRail({
   const lineRef = useRef({ x: 0, top: 0, bottom: 0 });
   const firstMotion = useRef(true);
   const activeIndex = NAV_RAIL_ITEMS.findIndex((item) => item.route === activeRoute);
+  const activeInGroup = NAV_RAIL_ITEMS[activeIndex]?.group === "workbench";
+  const topRef = useRef<HTMLDivElement>(null);
+  const windowRef = useRef<HTMLSpanElement>(null);
   const updateLabel = update === null
     ? ""
     : `${t("appUpdate.foundNewVersion")}${update.version === undefined ? "" : ` v${update.version}`}${demo && marks ? ` ${t("appUpdate.demoUpdate")}` : ""}`;
@@ -178,7 +184,42 @@ export function AppNavRail({
     };
   }, []);
 
+  /* The highlight still travels on `translate` (compositor only), but the group
+     well and its divider make the steps uneven, so the offset is measured from
+     the active button rather than derived from its index. */
+  useLayoutEffect(() => {
+    const top = topRef.current;
+    const win = windowRef.current;
+    if (!top || !win) return;
+    const place = () => {
+      const button = top.querySelector<HTMLElement>(`.app-rail-btn[data-route="${activeRoute}"]`);
+      if (button) win.style.setProperty("--rail-active-y", `${button.offsetTop}px`);
+    };
+    place();
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
+    observer?.observe(top);
+    return () => observer?.disconnect();
+  }, [activeRoute]);
+
   const handleLabel = collapsed ? t("nav.expandRail") : t("nav.collapseRail");
+  const railButton = (item: NavRailItem) => {
+    const label = item.group ? `${t("nav.workbench")} · ${t(item.labelKey)}` : t(item.labelKey);
+    const active = activeRoute === item.route;
+    return (
+      <button
+        key={item.route}
+        type="button"
+        className={`app-rail-btn${active ? " active" : ""}`}
+        data-route={item.route}
+        data-tip={label}
+        aria-label={t(item.labelKey)}
+        aria-current={active ? "page" : undefined}
+        onClick={() => onNavigate(item.route)}
+      >
+        <Icon name={item.icon} extra="lg" />
+      </button>
+    );
+  };
 
   return (
     <div ref={railRef} className={`app-rail${collapsed ? " is-collapsed" : ""}`}>
@@ -187,30 +228,23 @@ export function AppNavRail({
           56px so the icons slide out from under the edge instead of reflowing. */}
       <div className="app-rail-clip" aria-hidden={collapsed || undefined} inert={collapsed}>
         <nav className="app-rail-nav" aria-label={t("nav.rail")}>
-          <div className="app-rail-top">
+          <div className="app-rail-top" ref={topRef}>
             <span
-              className={`app-rail-window${activeIndex < 0 ? " is-hidden" : ""}`}
+              ref={windowRef}
+              className={`app-rail-window${activeIndex < 0 ? " is-hidden" : ""}${activeInGroup ? " is-mode" : ""}`}
               style={{ "--rail-active-index": Math.max(activeIndex, 0) } as CSSProperties}
               aria-hidden="true"
             />
-            {NAV_RAIL_ITEMS.map((item) => {
-              const label = t(item.labelKey);
-              const active = activeRoute === item.route;
-              return (
-                <button
-                  key={item.route}
-                  type="button"
-                  className={`app-rail-btn${active ? " active" : ""}`}
-                  data-route={item.route}
-                  data-tip={label}
-                  aria-label={label}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => onNavigate(item.route)}
-                >
-                  <Icon name={item.icon} extra="lg" />
-                </button>
-              );
-            })}
+            <div
+              className="app-rail-group"
+              role="group"
+              aria-label={t("nav.workbench")}
+              data-active={activeInGroup || undefined}
+            >
+              {NAV_RAIL_ITEMS.filter((item) => item.group).map(railButton)}
+            </div>
+            <span className="app-rail-sep" aria-hidden="true" />
+            {NAV_RAIL_ITEMS.filter((item) => !item.group).map(railButton)}
           </div>
           <div className="app-rail-bottom">
             {update === null ? null : (

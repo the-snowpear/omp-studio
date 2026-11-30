@@ -1,13 +1,17 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useI18n } from "../i18n";
-import { Icon } from "../icons";
+import { Icon, type IconName } from "../icons";
 
 export function CanvasDialog({
   title,
+  icon,
+  tone,
   close,
   children,
 }: {
   title: string;
+  icon?: IconName;
+  tone?: "danger";
   close(): void;
   children: ReactNode;
 }) {
@@ -20,17 +24,32 @@ export function CanvasDialog({
   }, []);
   return (
     <dialog
-      className="cv-dialog"
+      className="cnv-dialog"
+      data-tone={tone}
       ref={ref}
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();
         close();
       }}
+      onPointerDown={(event) => {
+        // A press on the backdrop (the dialog element itself, outside its box) closes it.
+        if (event.target === ref.current) {
+          const box = ref.current.getBoundingClientRect();
+          const inside =
+            event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+          if (!inside) close();
+        }
+      }}
     >
       <header>
+        {icon && (
+          <span className="cnv-dialog-icon" aria-hidden="true">
+            <Icon name={icon} />
+          </span>
+        )}
         <h2>{title}</h2>
-        <button className="icon-btn" aria-label={t("canvas.close")} onClick={close}>
+        <button type="button" className="cnv-icon-btn" aria-label={t("canvas.close")} onClick={close}>
           <Icon name="x" />
         </button>
       </header>

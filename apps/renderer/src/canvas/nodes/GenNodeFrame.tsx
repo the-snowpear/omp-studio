@@ -1,19 +1,23 @@
-import { createContext, useContext, useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Handle, Position } from "@xyflow/react";
 import {
   mediaInputArtifacts,
   type CanvasGenKind,
   type CanvasNode,
+  type CanvasPort,
   type MediaModelChoice,
   type MediaRequest,
 } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../../AppSelect";
 import { useI18n } from "../../i18n";
 import { Icon } from "../../icons";
+import { LuxOrbit } from "../../lux/LuxOrbit";
 import { usePreviewMode } from "../../preview/PreviewContext";
-import { previewMediaUrl } from "../../preview/mediaFixtureUrls";
+import { canvasPreviewUrl } from "../../preview/canvasPreview";
 import { artifactUrl } from "../../media/artifactUrl";
 import { CanvasDialog } from "../CanvasDialog";
+import { useWireSource } from "../CanvasEdge";
+import { ACCEPTS, KIND } from "../kinds";
 import { inputs } from "../ports";
 import { buildMediaRequest } from "../requests";
 import { activeRun, resumable, runState } from "../useCanvasJobs";
@@ -41,12 +45,35 @@ const fieldNames = {
   speech: ["voice", "format", "speed", "instructions"],
   transcription: ["language", "timestamps"],
 };
+/** How many inputs a port takes, where the limit is worth showing. */
+const PORT_LIMIT: Partial<Record<CanvasPort, number>> = {
+  inputs: 8,
+  references: 8,
+  firstFrame: 1,
+  lastFrame: 1,
+  audio: 1,
+};
+
+function useElapsed(since: number | undefined, live: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!live) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [live]);
+  if (!live || since === undefined) return "";
+  const seconds = Math.max(0, Math.round((now - since) / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 export function GenNodeFrame({ item }: { item: CanvasNode }) {
   const { t } = useI18n(),
     { preview } = usePreviewMode();
   const buffer = useContext(BufferContext)!,
     gen = useContext(GenerationContext)!;
   const doc = useSyncExternalStore(buffer.subscribe, buffer.get);
+  const wire = useWireSource();
   const kind = item.kind as CanvasGenKind,
     type = mediaKind[kind],
     models = gen.models.filter((m) => m.kind === type),
@@ -58,6 +85,7 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
     canResume = resumable(item.run);
   const [review, setReview] = useState<MediaRequest>(),
     [busy, setBusy] = useState(false);
+  const elapsed = useElapsed(item.run?.startedAt, pending);
   const reason = gen.reason || ("error" in built ? t(built.error) : "");
   const setParam = (k: string, v: unknown) => {
     const p = { ...buffer.get().nodes.find((n) => n.id === item.id)?.params };
@@ -107,19 +135,72 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
             : [])
     ).includes(k),
   );
+  const setCount = fields.filter((k) => params[k] !== undefined && params[k] !== "").length;
+  const state = item.run?.state;
+  const tone =
+    state === "completed"
+      ? "ok"
+      : state === "failed" || state === "lost"
+        ? "bad"
+        : pending
+          ? "live"
+          : canResume || state === "paused" || state === "interrupted"
+            ? "hold"
+            : "idle";
   return (
-    <>
-      <div className="cv-ports">
-        {inputs[kind].map((port) => (
-          <div key={port}>
-            <Handle type="target" position={Position.Left} id={port} />
-            <span>{t(`canvas.${port}`)}</span>
-          </div>
-        ))}
+    <div className="cnv-gen" data-tone={tone}>
+      <LuxOrbit state={pending ? "running" : "idle"} />
+      <header className="cnv-gen-head">
+        <span className="cnv-tile cnv-tile-md" aria-hidden="true">
+          <Icon name={KIND[kind].icon} extra="sm" />
+        </span>
+        <span className="cnv-gen-title">
+          <b>{item.title ?? t(`canvas.${KIND[kind].label}`)}</b>
+          <small>{choice?.name ?? item.model ?? t(type === "video" ? "canvas.chooseModel" : "canvas.defaultModel")}</small>
+        </span>
+        {state && (
+          <span className="cnv-state" data-tone={tone} role="status">
+            <i aria-hidden="true" />
+            {state === "lost" ? t("canvas.lostShort") : t(`canvas.${state}`)}
+            {pending && elapsed && <em>{elapsed}</em>}
+          </span>
+        )}
+      </header>
+      <div className="cnv-ports">
+        {inputs[kind].map((port) => {
+          const linked = doc.edges.filter((e) => e.target === item.id && e.targetPort === port).length;
+          const limit = PORT_LIMIT[port];
+          const eligible =
+            wire && wire.handle === "source" && wire.node !== item.id
+              ? ACCEPTS[port].includes(wire.kind)
+                ? "yes"
+                : "no"
+              : undefined;
+          const hue = KIND[ACCEPTS[port][0] ?? "text"].hue;
+          return (
+            <div
+              key={port}
+              className="cnv-port"
+              data-eligible={eligible}
+              data-linked={linked > 0 || undefined}
+              style={{ "--p": hue } as CSSProperties}
+            >
+              <Handle type="target" position={Position.Left} id={port} />
+              <span>{t(`canvas.${port}`)}</span>
+              {limit && limit > 1 ? (
+                <em>
+                  {linked}/{limit}
+                </em>
+              ) : linked > 0 ? (
+                <Icon name="check" extra="sm" />
+              ) : null}
+            </div>
+          );
+        })}
       </div>
-      <div className="cv-gen nodrag nowheel">
-        <label>
-          {t("canvas.model")}
+      <div className="cnv-gen-body nodrag nowheel">
+        <label className="cnv-field">
+          <span>{t("canvas.model")}</span>
           <AppSelect
             value={item.model ?? ""}
             onChange={(e) => {
@@ -140,15 +221,22 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
         </label>
         {type !== "transcription" && (
           <DraftText
+            className="cnv-prompt"
             label={t(`canvas.${textKey}`)}
+            placeholder={t(kind === "gen.speech" ? "canvas.speechPlaceholder" : "canvas.promptPlaceholder")}
             value={String(params[textKey] ?? "")}
             commit={(v) => setParam(textKey, v)}
           />
         )}
         {fields.length > 0 && (
-          <details>
-            <summary>{t("canvas.parameters")}</summary>
-            <div className="cv-fields">
+          <details className="cnv-params">
+            <summary>
+              <Icon name="sliders" extra="sm" />
+              {t("canvas.parameters")}
+              {setCount > 0 && <em>{setCount}</em>}
+              <Icon name="chevron-d" extra="sm" />
+            </summary>
+            <div className="cnv-fields">
               {fields.map((k) => {
                 const options =
                   k === "format"
@@ -160,8 +248,8 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
                         : undefined;
                 const numeric = ["speed", "seed", "duration", "count"].includes(k);
                 return (
-                  <label key={k}>
-                    {t(`canvas.${k}`)}
+                  <label key={k} className={k === "generateAudio" ? "cnv-field cnv-field-inline" : "cnv-field"}>
+                    <span>{t(`canvas.${k}`)}</span>
                     {options ? (
                       <AppSelect
                         value={String(params[k] ?? (k === "format" ? "mp3" : k === "timestamps" ? "none" : ""))}
@@ -177,6 +265,7 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
                     ) : k === "generateAudio" ? (
                       <input
                         type="checkbox"
+                        className="cnv-switch"
                         checked={!!params[k]}
                         onChange={(e) => setParam(k, e.target.checked)}
                       />
@@ -199,82 +288,111 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
             </div>
           </details>
         )}
-        {item.run && (
-          <small role="status">
-            {t(`canvas.${item.run.state}`)}
-            {item.run.cost !== undefined && ` · $${item.run.cost}`}
-            {item.run.error && ` · ${item.run.error}`}
-          </small>
+        {item.run?.error && (
+          <p className="cnv-gen-error" role="alert">
+            <Icon name="alert" extra="sm" />
+            {item.run.error}
+          </p>
         )}
-        {canResume ? (
-          <div className="cv-run-actions">
-            <button disabled={!gen.media || busy} onClick={() => void action("resume")}>
-              {t("canvas.resume")}
+        {state === "lost" && <p className="cnv-gen-note">{t("canvas.lost")}</p>}
+        <footer className="cnv-gen-foot">
+          {canResume ? (
+            <>
+              <button type="button" className="cnv-ghost" disabled={!gen.media || busy} onClick={() => void action("close")}>
+                {t("canvas.closeJob")}
+              </button>
+              <button type="button" className="cnv-run" disabled={!gen.media || busy} onClick={() => void action("resume")}>
+                <Icon name="refresh" extra="sm" />
+                {t("canvas.resume")}
+              </button>
+            </>
+          ) : pending ? (
+            <>
+              <button type="button" className="cnv-ghost" disabled={!gen.media || busy} onClick={() => void action("cancel")}>
+                <Icon name="stop" extra="sm" />
+                {t("canvas.stop")}
+              </button>
+              <button type="button" className="cnv-run is-live" disabled>
+                <span className="cnv-spinner" aria-hidden="true" />
+                {t("canvas.generating")}
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="cnv-run"
+              disabled={busy || !!reason}
+              data-tip={reason || undefined}
+              onClick={() => {
+                if ("request" in built) setReview(built.request);
+              }}
+            >
+              <Icon name="sparkles" extra="sm" />
+              {t(state === "completed" ? "canvas.runAgain" : "canvas.run")}
             </button>
-            <button disabled={!gen.media || busy} onClick={() => void action("close")}>
-              {t("canvas.closeJob")}
-            </button>
-          </div>
-        ) : (
-          <button
-            className="cv-primary"
-            disabled={busy || pending || !!reason}
-            onClick={() => {
-              if ("request" in built) setReview(built.request);
-            }}
-          >
-            <Icon name="play" />
-            {t(pending ? "canvas.running" : "canvas.run")}
-          </button>
-        )}
-        {pending && (
-          <button disabled={!gen.media || busy} onClick={() => void action("cancel")}>
-            {t("canvas.stop")}
-          </button>
-        )}
-        {reason && !pending && <small>{reason}</small>}
+          )}
+        </footer>
+        {reason && !pending && !canResume && <small className="cnv-gen-reason">{reason}</small>}
+        {item.run?.cost !== undefined && <small className="cnv-gen-reason">${item.run.cost}</small>}
       </div>
+      <span className="cnv-gen-out" aria-hidden="true" />
       {review && (
         <CanvasDialog
           title={t("canvas.review")}
+          icon={KIND[kind].icon}
           close={() => {
             if (!busy) setReview(undefined);
           }}
         >
-          <p>
-            {t("canvas.model")} · <strong>{choice?.name ?? item.model ?? t("canvas.defaultModel")}</strong>
+          <dl className="cnv-review">
+            <dt>{t("canvas.model")}</dt>
+            <dd>
+              <strong>{choice?.name ?? item.model ?? t("canvas.defaultModel")}</strong>
+            </dd>
+            {(("prompt" in review && review.prompt) || ("text" in review && review.text)) && (
+              <>
+                <dt>{t(`canvas.${textKey}`)}</dt>
+                <dd className="cnv-review-prompt">
+                  {"text" in review ? review.text : "prompt" in review ? review.prompt : ""}
+                </dd>
+              </>
+            )}
+            <dt>{t("canvas.inputsLabel")}</dt>
+            <dd className="cnv-review-inputs">
+              {mediaInputArtifacts(review).map((id) => {
+                const n = doc.nodes.find((node) => node.artifactId === id);
+                return (
+                  <span key={id} style={{ "--k": KIND[n?.kind ?? "image"].hue } as CSSProperties}>
+                    {n?.kind === "image" ? (
+                      <img alt="" src={preview ? canvasPreviewUrl("image") : artifactUrl(id)} />
+                    ) : (
+                      <Icon name={KIND[n?.kind ?? "image"].icon} extra="sm" />
+                    )}
+                    <small>{n?.name ?? id}</small>
+                  </span>
+                );
+              })}
+              {!mediaInputArtifacts(review).length && <small>{t("canvas.noInputs")}</small>}
+            </dd>
+          </dl>
+          <p className="cnv-review-cost">
+            <Icon name="info" extra="sm" />
+            <span>
+              {t("canvas.costHint")}
+              {type === "video" && ` ${t("canvas.videoCost")}`}
+            </span>
           </p>
-          {(("prompt" in review && review.prompt) || ("text" in review && review.text)) && (
-            <p className="cv-review-prompt">
-              {"text" in review ? review.text : "prompt" in review ? review.prompt : ""}
-            </p>
-          )}
-          <div className="cv-review-inputs">
-            {mediaInputArtifacts(review).map((id) => {
-              const n = doc.nodes.find((node) => node.artifactId === id);
-              return (
-                <span key={id}>
-                  {n?.kind === "image" && (
-                    <img alt="" src={preview ? previewMediaUrl("image") : artifactUrl(id)} />
-                  )}{" "}
-                  {n?.name ?? id}
-                </span>
-              );
-            })}
-          </div>
-          {!mediaInputArtifacts(review).length && <small>{t("canvas.noInputs")}</small>}
-          <p>{t("canvas.costHint")}</p>
-          {type === "video" && <p>{t("canvas.videoCost")}</p>}
           <footer>
-            <button disabled={busy} onClick={() => setReview(undefined)}>
+            <button type="button" className="cnv-ghost" disabled={busy} onClick={() => setReview(undefined)}>
               {t("canvas.cancel")}
             </button>
-            <button disabled={busy} className="cv-primary" onClick={() => void action("start")}>
+            <button type="button" disabled={busy} className="cnv-run" onClick={() => void action("start")}>
+              <Icon name="sparkles" extra="sm" />
               {t("canvas.run")}
             </button>
           </footer>
         </CanvasDialog>
       )}
-    </>
+    </div>
   );
 }

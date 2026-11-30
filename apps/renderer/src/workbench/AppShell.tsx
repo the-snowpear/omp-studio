@@ -33,7 +33,7 @@ import { AppIcon, Icon, type IconName } from "../icons";
 import { useI18n } from "../i18n";
 import { SHORTCUTS, formatShortcut, isPrimaryModifier } from "../keyboard/shortcuts";
 import { nativeMenuOwnsShortcuts } from "../platform";
-import { SecondaryPage } from "../SecondaryPage";
+import { SecondaryPage, type WorkbenchMode } from "../SecondaryPage";
 import { type ChipComposerHandle } from "../composer/ChipComposer";
 import { bindSlashTypedCommand, isDestructiveMemoryClear, resolveSlashExecute, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
 import { composerOwnerSessionId } from "../composer/dispatch";
@@ -409,6 +409,10 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     if (state.route === "home") navigationGate.next();
   }, [navigationGate, state.route]);
   if (isSecondary(state.route)) lastPageRoute.current = state.route;
+  /* Chat and Canvas are the workbench's two modes. Pages remember the one the
+     user left, so their 「工作台」 entry and back button wear its icon and return to it. */
+  const lastWorkbenchMode = useRef<WorkbenchMode>(state.route === "canvas" ? "canvas" : "workbench");
+  if (state.route === "workbench" || state.route === "canvas") lastWorkbenchMode.current = state.route;
   const wantPage = isSecondary(state.route) && (!mdi || mdi.active);
   const { shown: showPage, phase: shellPhase } = useDeferredKey(wantPage);
   const workbenchHidden = showPage && (!mdi || mdi.view?.placement === "main");
@@ -2970,7 +2974,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
           onRoute={go}
           /* 统计页的唯一入口在首页 Token 用量卡右上角，页头返回就回首页；
              其余二级页仍回工作台。 */
-          backRoute={pageRoute === "statistics" ? "home" : "workbench"}
+          backRoute={pageRoute === "statistics" ? "home" : lastWorkbenchMode.current}
+          workbenchMode={lastWorkbenchMode.current}
           onToggleTheme={chrome.onToggleTheme}
         >
           {state.hostError && (
@@ -3068,7 +3073,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
               onOpenMain={() => go("workbench")}
             />
           ) : pageRoute === "canvas" ? (
-            <CanvasWorkspace key={executionTarget.id ?? "local"} client={fileTargets.client(executionTarget.id)} runtimeAvailable={hubRuntimeConnected || runtime?.classification === "managed"} />
+            <CanvasWorkspace key={executionTarget.id ?? "local"} client={fileTargets.client(executionTarget.id)} runtimeAvailable={hubRuntimeConnected || runtime?.classification === "managed"} theme={theme} onToggleTheme={chrome.onToggleTheme} />
           ) : pageRoute === "media" ? (
             <MediaPage remote={!!executionTarget.id} capabilities={capabilities} client={client} workspaceId={hubWorkspaceId} sessionId={snapshot?.sessionId} runtimeAvailable={hubRuntimeConnected} onInsert={insertPreparedPrompt} onRoute={go} />
           ) : pageRoute === "evaluation" ? (

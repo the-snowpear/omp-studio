@@ -1,9 +1,24 @@
 import type { Edge, Node, Viewport } from "@xyflow/react";
-import type { CanvasDocument, CanvasNode, CanvasPort, CanvasProject } from "@omp-studio/studio-protocol";
+import type {
+  CanvasDocument,
+  CanvasNode,
+  CanvasNodeKind,
+  CanvasPort,
+  CanvasProject,
+} from "@omp-studio/studio-protocol";
 import type { CanvasRepository } from "./useCanvasProjects";
 
 export type FlowNode = Node<{ item: CanvasNode }, "item">;
-export function toFlow(doc: CanvasDocument): { nodes: FlowNode[]; edges: Edge[] } {
+/** What a wire needs to draw itself: the hue at each end, and whether the
+ *  generator it feeds is running (the wire then carries a flowing light). */
+export type FlowEdgeData = { from: CanvasNodeKind; to: CanvasNodeKind; live: boolean; result: boolean };
+export type FlowEdge = Edge<FlowEdgeData, "flow">;
+const LIVE = new Set(["queued", "running", "waiting"]);
+export function defaultWidth(kind: CanvasNodeKind) {
+  return kind.startsWith("gen.") ? 304 : kind === "audio" ? 280 : kind === "text" ? 248 : 260;
+}
+export function toFlow(doc: CanvasDocument): { nodes: FlowNode[]; edges: FlowEdge[] } {
+  const kinds = new Map(doc.nodes.map((n) => [n.id, n]));
   return {
     nodes: doc.nodes.map((item) => ({
       id: item.id,
@@ -11,16 +26,25 @@ export function toFlow(doc: CanvasDocument): { nodes: FlowNode[]; edges: Edge[] 
       data: { item },
       position: { x: item.x, y: item.y },
       style: {
-        width: item.w ?? (item.kind.startsWith("gen.") ? 280 : 240),
+        width: item.w ?? defaultWidth(item.kind),
         ...(item.h ? { height: item.h } : {}),
       },
     })),
-    edges: doc.edges.map((e) => ({
-      ...e,
-      sourceHandle: "out",
-      targetHandle: e.targetPort,
-      className: e.targetPort === "result" ? "cv-result-edge" : "",
-    })),
+    edges: doc.edges.map((e) => {
+      const target = kinds.get(e.target);
+      return {
+        ...e,
+        type: "flow" as const,
+        sourceHandle: "out",
+        targetHandle: e.targetPort,
+        data: {
+          from: kinds.get(e.source)?.kind ?? "text",
+          to: target?.kind ?? "text",
+          live: e.targetPort !== "result" && LIVE.has(target?.run?.state ?? ""),
+          result: e.targetPort === "result",
+        },
+      };
+    }),
   };
 }
 export function fromFlow(
@@ -61,9 +85,13 @@ function replay<T extends { id: string }>(
   return [...rows, ...to.filter((item) => !source.has(item.id))];
 }
 
+export type SaveStatus = "saved" | "pending" | "saving" | "failed";
+
 /** Gesture previews stay in React Flow. Only committed edits enter history and the save queue. */
 export class CanvasBuffer {
   private dirty = false;
+  private status: SaveStatus = "saved";
+  private statusListeners = new Set<() => void>();
   private saving?: Promise<void> | undefined;
   private timer?: ReturnType<typeof setTimeout>;
   private listeners = new Set<() => void>();
@@ -86,6 +114,22 @@ export class CanvasBuffer {
   private publish() {
     for (const notify of this.listeners) notify();
   }
+  /** Save state for the top bar, kept apart from the document so a status
+   *  change does not re-render every node. */
+  getStatus = () => this.status;
+  subscribeStatus = (notify: () => void) => {
+    this.statusListeners.add(notify);
+    return () => {
+      this.statusListeners.delete(notify);
+    };
+  };
+  private setStatus(status: SaveStatus) {
+    if (status === this.status) return;
+    this.status = status;
+    for (const notify of this.statusListeners) notify();
+  }
+  canUndo = () => this.past.length > 0;
+  canRedo = () => this.future.length > 0;
   edit(change: (doc: CanvasDocument) => CanvasDocument, history = true) {
     const next = change(this.doc);
     if (next === this.doc) return;
@@ -95,6 +139,7 @@ export class CanvasBuffer {
     }
     this.doc = next;
     this.dirty = true;
+    if (!this.saving) this.setStatus("pending");
     this.publish();
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
@@ -131,6 +176,7 @@ export class CanvasBuffer {
     return this.saving;
   }
   private async write() {
+    this.setStatus("saving");
     while (this.dirty) {
       const snapshot = this.doc;
       this.dirty = false;
@@ -139,14 +185,17 @@ export class CanvasBuffer {
         this.doc = { ...this.doc, revision };
         this.saved(project);
         this.publish();
+        if (!this.dirty) this.setStatus("saved");
       } catch (e) {
         this.dirty = true;
+        this.setStatus("failed");
         if ((e as { code?: string })?.code === "STATE_VERSION_CONFLICT") {
           const fresh = await this.repo.read(this.projectId);
           this.doc = fresh.document;
           this.dirty = false;
           this.past = [];
           this.future = [];
+          this.setStatus("saved");
           this.saved(fresh.project);
           this.publish();
         }
