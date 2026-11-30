@@ -20,7 +20,7 @@ import { useWireSource } from "../CanvasEdge";
 import { ACCEPTS, KIND } from "../kinds";
 import { inputs } from "../ports";
 import { buildMediaRequest } from "../requests";
-import { activeRun, resumable, runState } from "../useCanvasJobs";
+import { activeRun, resumable, runState } from "../runState";
 import type { CanvasMedia } from "../useCanvasSession";
 import { BufferContext, DraftText } from "./NodeFields";
 
@@ -28,7 +28,6 @@ type Generation = {
   media: CanvasMedia | undefined;
   models: MediaModelChoice[];
   reason: string;
-  submitting: Set<string>;
   problem(e: unknown): void;
   refresh(): void;
 };
@@ -68,7 +67,7 @@ function useElapsed(since: number | undefined, live: boolean) {
 }
 
 export function GenNodeFrame({ item }: { item: CanvasNode }) {
-  const { t } = useI18n(),
+  const { t, resolvedLanguage } = useI18n(),
     { preview } = usePreviewMode();
   const buffer = useContext(BufferContext)!,
     gen = useContext(GenerationContext)!;
@@ -87,20 +86,21 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
     [busy, setBusy] = useState(false);
   const elapsed = useElapsed(item.run?.startedAt, pending);
   const reason = gen.reason || ("error" in built ? t(built.error) : "");
-  const setParam = (k: string, v: unknown) => {
+  const setParam = (k: string, v: unknown, group?: object) => {
     const p = { ...buffer.get().nodes.find((n) => n.id === item.id)?.params };
     if (v === "" || v === undefined) delete p[k];
     else p[k] = v;
-    buffer.patch(item.id, { params: p });
+    buffer.patch(item.id, { params: p }, true, group);
   };
   async function action(which: "start" | "resume" | "cancel" | "close") {
     const media = gen.media;
-    if (!media || gen.submitting.has(item.id)) return;
-    gen.submitting.add(item.id);
+    if (!media) return;
+    const release = buffer.tryHold(item.id);
+    if (!release) return;
     setBusy(true);
     try {
       if (which === "start" && review) {
-        const job = await media.start(review);
+        const job = await media.start(review, resolvedLanguage === "zh");
         buffer.patch(item.id, { run: { ...runState(job), state: "queued" } }, false);
       } else if (item.run) {
         if (which === "close") {
@@ -114,11 +114,12 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
         if (which === "cancel") await media.cancel(item.run.jobId);
       }
       await buffer.flush();
-      gen.refresh();
     } catch (e) {
       gen.problem(e);
     } finally {
-      gen.submitting.delete(item.id);
+      // The provider may already have accepted the job even when persisting its handle failed.
+      gen.refresh();
+      release();
       setBusy(false);
       setReview(undefined);
     }
@@ -225,7 +226,7 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
             label={t(`canvas.${textKey}`)}
             placeholder={t(kind === "gen.speech" ? "canvas.speechPlaceholder" : "canvas.promptPlaceholder")}
             value={String(params[textKey] ?? "")}
-            commit={(v) => setParam(textKey, v)}
+            commit={(v, group) => setParam(textKey, v, group)}
           />
         )}
         {fields.length > 0 && (

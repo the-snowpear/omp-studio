@@ -1,6 +1,7 @@
 import type { CanvasGenKind, CanvasNodeKind, CanvasPort } from "@omp-studio/studio-protocol";
 import type { IconName } from "../icons";
-import { inputs } from "./ports";
+import { ACCEPTS, inputs } from "./ports";
+export { ACCEPTS } from "./ports";
 
 /** One row per node kind: what it is called, how it is drawn, and its hue. The
  *  hue is a CSS colour expression; nodes, ports, wires and the add palette all
@@ -20,18 +21,6 @@ export const KIND: Record<
 };
 
 export const GEN_KINDS: readonly CanvasGenKind[] = ["gen.image", "gen.video", "gen.speech", "gen.transcribe"];
-
-/** Which node kinds a port takes. Mirrors ports.ts; only a hint for the UI. */
-export const ACCEPTS: Record<CanvasPort, readonly CanvasNodeKind[]> = {
-  prompt: ["text"],
-  text: ["text"],
-  inputs: ["image"],
-  firstFrame: ["image"],
-  lastFrame: ["image"],
-  references: ["image", "video", "audio"],
-  audio: ["audio"],
-  result: [],
-};
 
 export const isGen = (kind: CanvasNodeKind): kind is CanvasGenKind => kind.startsWith("gen.");
 

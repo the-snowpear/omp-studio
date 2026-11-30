@@ -4,6 +4,7 @@ import type { CanvasNode, CanvasNodeKind } from "@omp-studio/studio-protocol";
 import { Icon, type IconName } from "../../icons";
 import { useI18n } from "../../i18n";
 import { usePreviewMode } from "../../preview/PreviewContext";
+import { hostErrorMessage } from "../../hostError";
 import { canvasPreviewUrl } from "../../preview/canvasPreview";
 import { artifactUrl } from "../../media/artifactUrl";
 import type { FlowNode } from "../document";
@@ -142,14 +143,50 @@ function MediaCard({ item, label, selected }: { item: CanvasNode; label: string;
   );
 }
 
+function SaveArtifact({ artifactId, label }: { artifactId: string; label: string }) {
+  const { t } = useI18n();
+  const { preview } = usePreviewMode();
+  const [error, setError] = useState<unknown>();
+  return (
+    <>
+      <button
+        type="button"
+        className="cnv-ghost nodrag"
+        disabled={!preview && !globalThis.ompStudioChrome?.exportArtifact}
+        onClick={async () => {
+          if (preview) return;
+          setError(undefined);
+          try {
+            const result = await globalThis.ompStudioChrome!.exportArtifact!({ artifactId });
+            if (!result.ok) setError(result);
+          } catch (e) {
+            setError(e);
+          }
+        }}
+      >
+        {label}
+      </button>
+      {error && <p role="alert" className="cnv-gen-error">{hostErrorMessage(error, t("media.failed"))}</p>}
+    </>
+  );
+}
+
 function AudioCard({ item, label }: { item: CanvasNode; label: string }) {
   const { t } = useI18n();
   const url = useMediaUrl(item);
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false),
     [progress, setProgress] = useState(0),
-    [length, setLength] = useState("");
+    [length, setLength] = useState(""),
+    [failed, setFailed] = useState(false);
   const bars = waveform(item.artifactId ?? item.id);
+  if (item.mimeType === "audio/pcm") return (
+    <div className="cnv-audio">
+      <CardHead item={item} label={label} />
+      <p className="cnv-gen-note">{t("canvas.pcmPlayback")}</p>
+      {item.artifactId && <SaveArtifact artifactId={item.artifactId} label={t("media.saveAs")} />}
+    </div>
+  );
   return (
     <div className="cnv-audio">
       <CardHead item={item} label={label} meta={length} />
@@ -161,7 +198,7 @@ function AudioCard({ item, label }: { item: CanvasNode; label: string }) {
           onClick={() => {
             const el = audio.current;
             if (!el) return;
-            if (el.paused) void el.play().catch(() => {});
+            if (el.paused) void el.play().catch(() => setFailed(true));
             else el.pause();
           }}
         >
@@ -205,7 +242,8 @@ function AudioCard({ item, label }: { item: CanvasNode; label: string }) {
         ref={audio}
         src={url}
         preload="metadata"
-        onPlay={() => setPlaying(true)}
+        onError={() => setFailed(true)}
+        onPlay={() => { setPlaying(true); setFailed(false); }}
         onPause={() => setPlaying(false)}
         onEnded={() => {
           setPlaying(false);
@@ -220,6 +258,7 @@ function AudioCard({ item, label }: { item: CanvasNode; label: string }) {
           if (Number.isFinite(d)) setLength(`${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, "0")}`);
         }}
       />
+      {failed && <p role="alert" className="cnv-gen-error">{t("canvas.playbackFailed")}</p>}
       {item.name && <span className="cnv-caption">{item.name}</span>}
     </div>
   );
@@ -237,8 +276,14 @@ function TextCard({ item, label }: { item: CanvasNode; label: string }) {
         value={item.text ?? ""}
         label={label}
         placeholder={t("canvas.notePlaceholder")}
-        commit={(text) => buffer.patch(item.id, { text })}
+        commit={(text, group) => buffer.patch(item.id, { text }, true, group)}
       />
+      {item.textTruncated && (
+        <>
+          <p className="cnv-gen-note" role="status">{t("canvas.excerpt")}</p>
+          {item.artifactId && <SaveArtifact artifactId={item.artifactId} label={t("canvas.fullTranscript")} />}
+        </>
+      )}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../icons";
 import { KIND } from "./kinds";
 import { KindTile } from "./nodes/CanvasNodeView";
+import { usePreviewMode } from "../preview/PreviewContext";
 
 export type QuickPick = CanvasNodeKind | "library" | "import" | "record";
 type Entry = { id: QuickPick; group: "make" | "bring"; label: string; hint: string; icon?: IconName; hue: string };
@@ -31,6 +32,7 @@ export function QuickAdd({
   close(): void;
 }) {
   const { t } = useI18n();
+  const { marks } = usePreviewMode();
   const [query, setQuery] = useState(""),
     [cursor, setCursor] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -130,7 +132,7 @@ export function QuickAdd({
                     )}
                     <span>
                       <b>{e.label}</b>
-                      <small>{off ? t("canvas.demoDisabled") : e.hint}</small>
+                      <small>{off ? t(marks ? "canvas.demoDisabled" : "common.unavailable") : e.hint}</small>
                     </span>
                     {active?.id === e.id && <Icon name="arrow-r" extra="sm" />}
                   </button>

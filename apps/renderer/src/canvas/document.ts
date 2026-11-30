@@ -7,13 +7,13 @@ import type {
   CanvasProject,
 } from "@omp-studio/studio-protocol";
 import type { CanvasRepository } from "./useCanvasProjects";
+import { activeRun, resumable } from "./runState";
 
 export type FlowNode = Node<{ item: CanvasNode }, "item">;
 /** What a wire needs to draw itself: the hue at each end, and whether the
  *  generator it feeds is running (the wire then carries a flowing light). */
 export type FlowEdgeData = { from: CanvasNodeKind; to: CanvasNodeKind; live: boolean; result: boolean };
 export type FlowEdge = Edge<FlowEdgeData, "flow">;
-const LIVE = new Set(["queued", "running", "waiting"]);
 export function defaultWidth(kind: CanvasNodeKind) {
   return kind.startsWith("gen.") ? 304 : kind === "audio" ? 280 : kind === "text" ? 248 : 260;
 }
@@ -40,7 +40,7 @@ export function toFlow(doc: CanvasDocument): { nodes: FlowNode[]; edges: FlowEdg
         data: {
           from: kinds.get(e.source)?.kind ?? "text",
           to: target?.kind ?? "text",
-          live: e.targetPort !== "result" && LIVE.has(target?.run?.state ?? ""),
+          live: e.targetPort !== "result" && activeRun(target?.run?.state),
           result: e.targetPort === "result",
         },
       };
@@ -67,7 +67,7 @@ export function fromFlow(
   };
 }
 
-type Edit = { before: CanvasDocument; after: CanvasDocument };
+type Edit = { before: CanvasDocument; after: CanvasDocument; group?: object };
 // Undo just the user's edit. Jobs can add results or change state between that edit and undo.
 function replay<T extends { id: string }>(
   live: readonly T[],
@@ -97,6 +97,7 @@ export class CanvasBuffer {
   private listeners = new Set<() => void>();
   private past: Edit[] = [];
   private future: Edit[] = [];
+  private submitting = new Set<string>();
   constructor(
     private doc: CanvasDocument,
     readonly projectId: string,
@@ -130,11 +131,28 @@ export class CanvasBuffer {
   }
   canUndo = () => this.past.length > 0;
   canRedo = () => this.future.length > 0;
-  edit(change: (doc: CanvasDocument) => CanvasDocument, history = true) {
+  /** One action per node; an in-flight submission must keep its owner. */
+  tryHold(id: string) {
+    if (this.submitting.has(id)) return undefined;
+    this.submitting.add(id);
+    return () => this.submitting.delete(id);
+  }
+  private removesJob(next: CanvasDocument) {
+    const ids = new Set(next.nodes.map((n) => n.id));
+    return this.doc.nodes.some(
+      (n) => !ids.has(n.id) && (this.submitting.has(n.id) || activeRun(n.run?.state) || resumable(n.run)),
+    );
+  }
+  edit(change: (doc: CanvasDocument) => CanvasDocument, history = true, group?: object): boolean {
     const next = change(this.doc);
-    if (next === this.doc) return;
+    if (next === this.doc) return true;
+    if (this.removesJob(next)) return false;
     if (history) {
-      this.past = [...this.past.slice(-49), { before: this.doc, after: next }];
+      const last = this.past.at(-1);
+      // Non-history job updates must not become part of a typing undo.
+      if (group && last?.group === group && last.after.nodes === this.doc.nodes && last.after.edges === this.doc.edges)
+        last.after = next;
+      else this.past = [...this.past.slice(-49), { before: this.doc, after: next, ...(group ? { group } : {}) }];
       this.future = [];
     }
     this.doc = next;
@@ -145,26 +163,32 @@ export class CanvasBuffer {
     this.timer = setTimeout(() => {
       void this.flush().catch(() => {});
     }, 800);
+    return true;
   }
-  patch(id: string, patch: Partial<CanvasNode>, history = true) {
-    this.edit((d) => ({ ...d, nodes: d.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)) }), history);
+  patch(id: string, patch: Partial<CanvasNode>, history = true, group?: object) {
+    return this.edit((d) => {
+      if (!d.nodes.some((n) => n.id === id)) return d;
+      return { ...d, nodes: d.nodes.map((n) => (n.id === id ? { ...n, ...patch } : n)) };
+    }, history, group);
   }
-  undo(redo = false) {
-    const entry = (redo ? this.future : this.past).pop();
-    if (!entry) return;
+  undo(redo = false): boolean {
+    const source = redo ? this.future : this.past;
+    const entry = source.at(-1);
+    if (!entry) return true;
     const [from, to] = redo ? [entry.before, entry.after] : [entry.after, entry.before];
+    const nodes = replay(this.doc.nodes, from.nodes, to.nodes, (live, desired) => ({
+      ...desired,
+      ...(live.run ? { run: live.run } : {}),
+    }));
+    const ids = new Set(nodes.map((n) => n.id));
+    const edges = replay(this.doc.edges, from.edges, to.edges, (_, desired) => desired).filter(
+      (e) => ids.has(e.source) && ids.has(e.target),
+    );
+    const next = { ...this.doc, nodes, edges };
+    if (this.removesJob(next)) return false;
+    source.pop();
     (redo ? this.past : this.future).push(entry);
-    this.edit((d) => {
-      const nodes = replay(d.nodes, from.nodes, to.nodes, (live, desired) => ({
-        ...desired,
-        ...(live.run ? { run: live.run } : {}),
-      }));
-      const ids = new Set(nodes.map((n) => n.id));
-      const edges = replay(d.edges, from.edges, to.edges, (_, desired) => desired).filter(
-        (e) => ids.has(e.source) && ids.has(e.target),
-      );
-      return { ...d, nodes, edges };
-    }, false);
+    return this.edit(() => next, false);
   }
   flush(): Promise<void> {
     clearTimeout(this.timer);

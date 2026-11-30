@@ -180,7 +180,7 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "canvas.project.create": true,
   "canvas.project.rename": true,
   "canvas.project.save": false,
-  "canvas.project.bindSession": false,
+  "canvas.project.ensureSession": true,
   "canvas.project.delete": true,
  "timeTravel.settings.set": true, "timeTravel.restore": true, "timeTravel.cleanup": true,
  "extensions.links.activate": true, "browser.webmcp.invoke": true,
@@ -675,7 +675,8 @@ function markPendingOutcomeUnknown(
  * Some of them intentionally stop or replace a Runtime while still in flight,
  * so a Runtime identity change cannot make their outcome ambiguous. */
 function preserveHostOwnedCommand(command: CommandState): boolean {
-  return command.commandName === "timeTravel.restore"
+  return command.commandName.startsWith("canvas.project.")
+    || command.commandName === "timeTravel.restore"
     || command.commandName === "timeTravel.settings.set"
     || command.commandName === "timeTravel.cleanup"
     || command.commandName === "runtime.ensure"

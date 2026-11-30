@@ -6,7 +6,7 @@ export const inputs: Record<CanvasGenKind, readonly CanvasPort[]> = {
   "gen.speech": ["text"],
   "gen.transcribe": ["audio"],
 };
-const accepted: Record<CanvasPort, readonly CanvasNodeKind[]> = {
+export const ACCEPTS: Record<CanvasPort, readonly CanvasNodeKind[]> = {
   prompt: ["text"],
   text: ["text"],
   inputs: ["image"],
@@ -24,7 +24,7 @@ export function connectionError(doc: CanvasDocument, source: string, target: str
     !from ||
     !to ||
     !inputs[to.kind as CanvasGenKind]?.includes(port) ||
-    !accepted[port]?.includes(from.kind)
+    !ACCEPTS[port]?.includes(from.kind)
   )
     return "canvas.portType";
   const existing = doc.edges.filter((e) => e.target === target);

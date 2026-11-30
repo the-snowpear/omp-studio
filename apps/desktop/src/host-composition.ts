@@ -1125,9 +1125,13 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
     connectionChanges.publish(undefined);
   };
   const open = async (intent: Parameters<NonNullable<DesktopRuntimeSessionPort["openContextSession"]>>[1]) => {
-    const target = workspace.current;
-    if (!target) throw new Error(desktopText("请先选择项目", "Choose a project first"));
+    const selected = workspace.current;
+    if (!selected) throw new Error(desktopText("请先选择项目", "Choose a project first"));
     const generation = startup.generation;
+    // A context may outlive removal of its managed workspace. Never recover a
+    // Worker from the stale cwd captured when that context was opened.
+    const target = await resolveWorkspace(selected.workspaceId);
+    if (generation !== startup.generation) throw new Error(desktopText("会话启动期间切换了项目", "Project changed while opening the session"));
     root.runtimeTouched.current = true;
     try {
       const session = await pool.openContextSession!(target, intent);

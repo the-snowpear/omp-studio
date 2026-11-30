@@ -8,6 +8,12 @@ import { hostText } from "./locale.js";
 export interface CanvasProjectPorts {
   registerWorkspace(dir: string, name: string): Promise<string>;
   removeWorkspace(id: string): Promise<void>;
+  workspaceCwd(id: string): Promise<string | undefined>;
+  openSession(workspaceId: string, sessionId?: string): Promise<{
+    sessionId: string;
+    /** Only a Worker started by this call may be released if binding persistence fails. */
+    rollback?: () => Promise<void>;
+  }>;
   deleteSessions(cwd: string, retainForWorkspace: string): Promise<{ deleted: number; warnings: number }>;
   deleteArtifacts(workspaceId: string): Promise<void>;
   now?(): Date;
@@ -135,13 +141,17 @@ export class CanvasProjectStore {
   #index(projects: CanvasProject[]) {
     return writeJson(join(this.root, "projects.json"), { schemaVersion: 1, projects });
   }
-  async #locate(id: string) {
+  async #locate(id: string, allowMissingDirectory = false) {
     const projects = await this.#projects();
     const project = projects.find((p) => p.projectId === id);
     if (!project || !/^[\w-]{22}$/u.test(id))
       throw new Error(hostText("画布项目不存在", "Canvas project does not exist"));
     const dir = join(this.root, id);
-    if ((await lstat(dir)).isSymbolicLink()) throw invalid();
+    const metadata = await lstat(dir).catch((error: unknown) => {
+      if (allowMissingDirectory && missing(error)) return undefined;
+      throw error;
+    });
+    if (metadata && (!metadata.isDirectory() || metadata.isSymbolicLink())) throw invalid();
     return { projects, project, dir };
   }
   async #document(dir: string) {
@@ -195,8 +205,13 @@ export class CanvasProjectStore {
         await this.#index([...projects, project]);
         return project;
       } catch (error) {
-        if (workspaceId) await this.ports.removeWorkspace(workspaceId);
-        await rm(dir, { recursive: true, force: true });
+        // Attempt both rollback steps even if one of them fails.
+        const cleanup = await Promise.allSettled([
+          ...(workspaceId ? [this.ports.removeWorkspace(workspaceId)] : []),
+          rm(dir, { recursive: true, force: true }),
+        ]);
+        const failures = cleanup.flatMap((result) => result.status === "rejected" ? [result.reason] : []);
+        if (failures.length) throw new AggregateError([error, ...failures], hostText("创建画布失败，清理未完成", "Canvas creation failed and cleanup was incomplete"));
         throw error;
       }
     });
@@ -212,8 +227,24 @@ export class CanvasProjectStore {
   rename(id: string, name: string) {
     return this.#update(id, { name: projectName(name) });
   }
-  bindSession(id: string, sessionId: string) {
-    return this.#update(id, { sessionId });
+  ensureSession(id: string) {
+    // Read, launch/resume and commit the binding under the same queue as delete.
+    // Independent renderers therefore share one session, and deletion cannot
+    // sweep the catalog before an in-flight launch has published its transcript.
+    return this.#serial(async () => {
+      const { projects, project } = await this.#locate(id);
+      const opened = await this.ports.openSession(project.workspaceId, project.sessionId);
+      if (opened.sessionId === project.sessionId) return { project, sessionId: opened.sessionId };
+      const next = { ...project, sessionId: opened.sessionId, updatedAt: this.#time() };
+      try {
+        await this.#index(projects.map((p) => p === project ? next : p));
+      } catch (error) {
+        try { await opened.rollback?.(); }
+        catch (cleanup) { throw new AggregateError([error, cleanup], hostText("画布会话绑定失败，Worker 清理未完成", "Canvas session binding failed and Worker cleanup was incomplete")); }
+        throw error;
+      }
+      return { project: next, sessionId: opened.sessionId };
+    });
   }
   save(id: string, input: CanvasDocument, baseRevision: number) {
     return this.#serial(async () => {
@@ -241,8 +272,12 @@ export class CanvasProjectStore {
   }
   delete(id: string, deleteArtifacts: boolean) {
     return this.#serial(async () => {
-      const { projects, project, dir } = await this.#locate(id);
-      const { warnings } = await this.ports.deleteSessions(join(dir, "work"), project.workspaceId);
+      const { projects, project, dir } = await this.#locate(id, true);
+      // The registry owns the canonical spelling used in Runtime session headers
+      // (notably realpath aliases on Windows and macOS). A missing record is a
+      // retry after this deletion already finished removing the workspace.
+      const cwd = await this.ports.workspaceCwd(project.workspaceId);
+      const { warnings } = cwd ? await this.ports.deleteSessions(cwd, project.workspaceId) : { warnings: 0 };
       if (warnings)
         throw new Error(
           hostText(
@@ -251,8 +286,10 @@ export class CanvasProjectStore {
           ),
         );
       if (deleteArtifacts === true) await this.ports.deleteArtifacts(project.workspaceId);
-      await this.ports.removeWorkspace(project.workspaceId);
+      // Keep the registry and index while directory removal may still fail. The
+      // delete-only lookup permits ENOENT on retry after any later step fails.
       await rm(dir, { recursive: true, force: true });
+      await this.ports.removeWorkspace(project.workspaceId);
       await this.#index(projects.filter((p) => p !== project));
     });
   }

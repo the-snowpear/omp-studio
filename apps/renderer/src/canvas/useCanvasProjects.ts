@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import type { CommandInput, CommandName, CommandResult, StudioClient } from "@omp-studio/client-contract";
+import type { StudioClient } from "@omp-studio/client-contract";
 import type { CanvasDocument, CanvasProject } from "@omp-studio/studio-protocol";
-import { waitReceipt } from "../hostError";
 import { previewCanvases } from "../preview/canvasPreview";
+import { invoke } from "./commands";
 
 export interface CanvasRepository {
   list(): Promise<CanvasProject[]>;
@@ -15,15 +15,6 @@ export interface CanvasRepository {
     doc: CanvasDocument,
     revision: number,
   ): Promise<{ project: CanvasProject; revision: number }>;
-}
-
-export async function invoke<K extends CommandName>(
-  client: StudioClient,
-  name: K,
-  input: CommandInput<K>,
-): Promise<CommandResult<K>> {
-  const { requestId } = await client.command(name, input);
-  return waitReceipt<CommandResult<K>>(client, requestId, 180000);
 }
 
 export function useCanvasProjects(client: StudioClient, preview: boolean) {

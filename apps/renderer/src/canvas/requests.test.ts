@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { CanvasDocument, CanvasNode } from "@omp-studio/studio-protocol";
 import { buildMediaRequest } from "./requests";
 import { connectionError } from "./ports";
+import { consumers, portFor } from "./kinds";
 
 const node = (id: string, kind: CanvasNode["kind"], fields: Partial<CanvasNode> = {}): CanvasNode => ({
   id,
@@ -44,6 +45,32 @@ describe("canvas generation inputs", () => {
     ] as const)
       expect(buildMediaRequest(node("g", kind), draft([]))).toEqual({ error: `canvas.${error}` });
   });
+  it("uses current prompts after editing source text or reconnecting inputs", () => {
+    const image = node("image", "gen.image"), speech = node("speech", "gen.speech");
+    const doc = draft([image, speech, node("text", "text", { text: "Forest" })], [
+      { id: "image-copy", source: "text", target: "image", targetPort: "prompt" },
+      { id: "speech-copy", source: "text", target: "speech", targetPort: "text" },
+    ]);
+    expect(buildMediaRequest(image, doc)).toEqual({ request: { type: "image", prompt: "Forest" } });
+    expect(buildMediaRequest(speech, doc)).toEqual({ request: { type: "speech", text: "Forest", format: "mp3" } });
+
+    const edited = { ...doc, nodes: doc.nodes.map((n) => n.id === "text" ? { ...n, text: "Alpine" } : n) };
+    expect(buildMediaRequest(image, edited)).toEqual({ request: { type: "image", prompt: "Alpine" } });
+    const disconnected = { ...edited, edges: edited.edges.filter((e) => e.target !== "image") };
+    expect(buildMediaRequest(image, disconnected)).toEqual({ error: "canvas.needPrompt" });
+    expect(buildMediaRequest(speech, disconnected)).toEqual({ request: { type: "speech", text: "Alpine", format: "mp3" } });
+  });
+
+  it("offers quick-add connections that follow the same port rules as manual connections", () => {
+    const doc = draft([node("sound", "audio"), node("transcribe", "gen.transcribe"), node("image", "gen.image")]);
+    expect(consumers("audio")).toContain("gen.transcribe");
+    expect(portFor("gen.transcribe", "audio")).toBe("audio");
+    expect(connectionError(doc, "sound", "transcribe", "audio")).toBeUndefined();
+    expect(consumers("audio")).not.toContain("gen.image");
+    expect(portFor("gen.image", "audio")).toBeUndefined();
+    expect(connectionError(doc, "sound", "image", "inputs")).toBe("canvas.portType");
+  });
+
   it("allows only compatible ports and includes both frames in the video reference budget", () => {
     const photos = Array.from({ length: 9 }, (_, i) => node(`p${i}`, "image"));
     const doc = draft(

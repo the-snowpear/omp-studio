@@ -535,6 +535,34 @@ test("separate conversation contexts keep their selected sessions and closing on
   }));
 });
 
+test("a stale canvas context cannot restart its Worker after the workspace was removed", async () => {
+  await withTempProfile(async profileDirectory => withTempExecutable(async executablePath => {
+    const root = fakeSessionPort({ ready: true });
+    let exists = true, launches = 0;
+    const composition = await createDesktopHostComposition({
+      platform: fakePlatform(profileDirectory).port, authorityLock: fakeAuthorityLock().port,
+      privateEndpoint: fakePrivateEndpoint().port,
+      resolver: { probe: fullParityProbe() }, preference: { kind: "system", executable: executablePath, allowLimited: false },
+      runtimeSession: { ...root.port, sessionFor: () => undefined, openContextSession: async () => { launches++; return undefined; } },
+      facade: { resolveImportWorkspace: async id => exists && id === "canvas-workspace" ? profileDirectory : undefined },
+    });
+    try {
+      const context = await composition.transport.openContext!({ workspaceId: "canvas-workspace" as WorkspaceId, sessionId: "canvas-session" as SessionId });
+      exists = false;
+      const terminal = new Promise<string>(resolve => {
+        const off = context.subscribe({ scope: "command", requestId: "removed-canvas" as CommandRequestId }, event => {
+          if (event.kind === "command.receipt") { off(); resolve(event.receipt.status); }
+        });
+      });
+      await context.command({ commandName: "runtime.ensure", input: {}, requestId: "removed-canvas" as CommandRequestId, idempotencyKey: "removed-canvas" as IdempotencyKey });
+      assert.equal(await terminal, "failed");
+      assert.equal(launches, 0);
+      await assert.rejects(composition.transport.openContext!({ workspaceId: "canvas-workspace" as WorkspaceId, sessionId: "canvas-session" as SessionId }));
+      await context.close();
+    } finally { await composition.shutdown(); }
+  }));
+});
+
 test("a conversation context recovers the new fork identity rather than reopening its original session", async () => {
   await withTempProfile(async profileDirectory => withTempExecutable(async executablePath => {
     const root = fakeSessionPort({ ready: true });

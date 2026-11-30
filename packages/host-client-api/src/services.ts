@@ -408,7 +408,7 @@ export interface HostCanvasService {
   create(input: CommandInput<"canvas.project.create">): Promise<CommandResult<"canvas.project.create">>;
   rename(input: CommandInput<"canvas.project.rename">): Promise<CommandResult<"canvas.project.rename">>;
   save(input: CommandInput<"canvas.project.save">): Promise<CommandResult<"canvas.project.save">>;
-  bindSession(input: CommandInput<"canvas.project.bindSession">): Promise<CommandResult<"canvas.project.bindSession">>;
+  ensureSession(input: CommandInput<"canvas.project.ensureSession">): Promise<CommandResult<"canvas.project.ensureSession">>;
   delete(input: CommandInput<"canvas.project.delete">): Promise<CommandResult<"canvas.project.delete">>;
 }
 

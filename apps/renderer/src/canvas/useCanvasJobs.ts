@@ -1,24 +1,12 @@
 import { useEffect, useRef } from "react";
-import type { CanvasNode, CanvasRunState, MediaDetail, MediaJob } from "@omp-studio/studio-protocol";
+import type { CanvasNode, MediaDetail, MediaJob } from "@omp-studio/studio-protocol";
 import { defaultWidth, type CanvasBuffer } from "./document";
 import type { CanvasMedia } from "./useCanvasSession";
-
-export const activeRun = (s?: string) => s === "queued" || s === "running" || s === "waiting";
-export const resumable = (s?: CanvasRunState) =>
-  !!s?.canResume && (s.state === "paused" || s.state === "interrupted");
-export function runState(job: MediaJob): CanvasRunState {
-  return {
-    jobId: job.id,
-    startedAt: job.createdAt,
-    state: job.state,
-    canResume: job.canResume,
-    ...(job.error ? { error: job.error } : {}),
-    ...(job.cost !== undefined ? { cost: job.cost } : {}),
-  };
-}
+import { activeRun, resumable, runState } from "./runState";
+export { activeRun, resumable, runState } from "./runState";
 function results(detail: MediaDetail, parent: CanvasNode) {
   const nodes: CanvasNode[] = [];
-  const add = (item: Pick<CanvasNode, "kind" | "artifactId" | "name" | "mimeType" | "text">) => {
+  const add = (item: Pick<CanvasNode, "kind" | "artifactId" | "name" | "mimeType" | "text" | "textTruncated">) => {
     // Results line up to the generator's right, clear of it and of each other.
     nodes.push({
       ...item,
@@ -27,10 +15,16 @@ function results(detail: MediaDetail, parent: CanvasNode) {
       y: parent.y + nodes.length * 300,
     });
   };
-  if (detail.job.type === "transcription" && detail.text !== undefined) {
-    // Long transcripts become multiple editable text nodes, each within the document limit.
+  if (detail.text !== undefined) {
+    // Keep model explanations as well as transcripts. Bounded excerpts retain a full-result link.
+    const transcript = detail.outputs.find((o) => o.kind === "transcript");
     for (let offset = 0; offset < Math.max(1, detail.text.length); offset += 20000)
-      add({ kind: "text", text: detail.text.slice(offset, offset + 20000) });
+      add({
+        kind: "text",
+        text: detail.text.slice(offset, offset + 20000),
+        ...(detail.textTruncated ? { textTruncated: true } : {}),
+        ...(transcript ? { artifactId: transcript.artifactId, name: transcript.name, mimeType: transcript.mimeType } : {}),
+      });
   }
   for (const { kind, artifactId, name, mimeType } of detail.outputs)
     if (kind !== "transcript") add({ kind, artifactId, name, mimeType });
@@ -155,12 +149,21 @@ export function useCanvasJobs(
       if (document.hidden) clearTimeout(timer);
       else if (!opened || retry || buffer.get().nodes.some((n) => activeRun(n.run?.state))) void poll();
     };
+    const activeJobs = () => new Set(buffer.get().nodes.flatMap((n) => activeRun(n.run?.state) ? [n.run!.jobId] : []));
+    let watching = activeJobs();
+    const unsubscribe = buffer.subscribe(() => {
+      const next = activeJobs();
+      const added = [...next].some((id) => !watching.has(id));
+      watching = next;
+      if (added) void poll();
+    });
     document.addEventListener("visibilitychange", visible);
     void poll();
     return () => {
       current = false;
       clearTimeout(timer);
       wake.current = () => {};
+      unsubscribe();
       document.removeEventListener("visibilitychange", visible);
     };
   }, [buffer, media, preview, problem]);

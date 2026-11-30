@@ -1,20 +1,47 @@
 import type {
   CanvasAssetKind,
   CanvasDocument,
+  CanvasEdge,
   CanvasNode,
   CanvasPort,
   MediaRequest,
 } from "@omp-studio/studio-protocol";
 
+// CanvasBuffer replaces these arrays on edits; share indexes across all generators.
+const nodeIndexes = new WeakMap<CanvasDocument["nodes"], Map<string, CanvasNode>>();
+const edgeIndexes = new WeakMap<CanvasDocument["edges"], Map<string, CanvasEdge[]>>();
+
+function nodeIndex(nodes: CanvasDocument["nodes"]): ReadonlyMap<string, CanvasNode> {
+  let index = nodeIndexes.get(nodes);
+  if (!index) {
+    index = new Map(nodes.map((n) => [n.id, n]));
+    nodeIndexes.set(nodes, index);
+  }
+  return index;
+}
+
+function edgeIndex(edges: CanvasDocument["edges"]): ReadonlyMap<string, readonly CanvasEdge[]> {
+  let index = edgeIndexes.get(edges);
+  if (!index) {
+    index = new Map<string, CanvasEdge[]>();
+    for (const edge of edges) {
+      const incoming = index.get(edge.target) ?? [];
+      incoming.push(edge);
+      index.set(edge.target, incoming);
+    }
+    edgeIndexes.set(edges, index);
+  }
+  return index;
+}
+
 export function buildMediaRequest(
   node: CanvasNode,
   doc: CanvasDocument,
 ): { request: MediaRequest } | { error: string } {
-  const sources = new Map(doc.nodes.map((n) => [n.id, n]));
+  const sources = nodeIndex(doc.nodes);
+  const incoming = edgeIndex(doc.edges).get(node.id) ?? [];
   const upstream = (port: CanvasPort) =>
-    doc.edges
-      .filter((e) => e.target === node.id && e.targetPort === port)
-      .flatMap((e) => sources.get(e.source) ?? []);
+    incoming.filter((e) => e.targetPort === port).flatMap((e) => sources.get(e.source) ?? []);
   const p = node.params ?? {};
   const text = (port: "prompt" | "text") =>
     [

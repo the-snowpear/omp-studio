@@ -43,6 +43,8 @@ export interface CanvasNode {
   readonly mimeType?: string;
   // 文本节点
   readonly text?: string; // ≤20000
+  /** This text is an excerpt; artifactId references the complete transcript. */
+  readonly textTruncated?: boolean;
   // 生成节点
   readonly model?: string; // MediaModelChoice.selector
   readonly params?: Readonly<Record<string, unknown>>; // 对应 MediaRequest 字段（prompt/aspectRatio/duration/voice/format/...）

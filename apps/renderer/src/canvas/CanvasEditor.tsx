@@ -100,13 +100,11 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
     : sessionError
       ? hostErrorMessage(sessionError, t("canvas.runtime"))
       : t(runtimeAvailable ? "canvas.connecting" : "canvas.runtime");
-  const submitting = useRef(new Set<string>());
   const generation = useMemo(
     () => ({
       media,
       models,
       reason,
-      submitting: submitting.current,
       problem: setError,
       refresh: () => wake.current(),
     }),
@@ -129,6 +127,8 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
   const pointer = useRef<XYPosition | undefined>(undefined);
   const selectNext = useRef<string | undefined>(undefined);
   const known = useRef<Set<string> | null>(null);
+  const dragging = useRef(false);
+  const importLifetime = useRef<AbortController | null>(null);
   const rendered = useMemo(() => toFlow(doc), [doc.nodes, doc.edges]);
 
   /* Sync the document into React Flow. Cards that were not there a moment ago
@@ -169,12 +169,14 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
     );
     return () => clearTimeout(timer);
   }, [rendered, setNodes, setEdges]);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const lifetime = new AbortController();
+    importLifetime.current = lifetime;
+    return () => {
+      lifetime.abort();
       void buffer.flush().catch(() => {});
-    },
-    [buffer],
-  );
+    };
+  }, [buffer]);
   useEffect(() => {
     if (flow.viewportInitialized) void flow.setViewport(doc.viewport);
   }, [doc.viewport, flow.viewportInitialized]);
@@ -223,7 +225,8 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
     if (!other) return undefined;
     const [source, target] = link.handle === "source" ? [other, created] : [created, other];
     const port = link.handle === "target" ? link.port : portFor(target.kind, source.kind);
-    if (!port || connectionError(buffer.get(), source.id, target.id, port)) return undefined;
+    const prospective = { ...buffer.get(), nodes: [...buffer.get().nodes, created] };
+    if (!port || connectionError(prospective, source.id, target.id, port)) return undefined;
     return { id: crypto.randomUUID(), source: source.id, target: target.id, targetPort: port };
   };
   const add = (kind: CanvasNodeKind, point = center(), asset?: CanvasAsset, link?: Link) => {
@@ -233,6 +236,32 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
     selectNext.current = node.id;
     setPalette(undefined);
     return node;
+  };
+  const remove = useCallback((ids: readonly string[], links: readonly string[] = []) => {
+    if (!ids.length && !links.length) return;
+    const gone = new Set(ids), cut = new Set(links);
+    const applied = buffer.edit((d) => {
+      const nodes = d.nodes.filter((n) => !gone.has(n.id));
+      const edges = d.edges.filter((e) => !cut.has(e.id) && !gone.has(e.source) && !gone.has(e.target));
+      return nodes.length === d.nodes.length && edges.length === d.edges.length ? d : { ...d, nodes, edges };
+    });
+    if (applied === false) setNotice("canvas.removeBusy");
+  }, [buffer]);
+  const commitPositions = useCallback((positions: ReadonlyMap<string, XYPosition>) => {
+    if (!positions.size) return;
+    buffer.edit((d) => {
+      let changed = false;
+      const nodes = d.nodes.map((n) => {
+        const p = positions.get(n.id);
+        if (!p || (p.x === n.x && p.y === n.y)) return n;
+        changed = true;
+        return { ...n, ...p };
+      });
+      return changed ? { ...d, nodes } : d;
+    });
+  }, [buffer]);
+  const undo = (redo = false) => {
+    if (buffer.undo(redo) === false) setNotice("canvas.removeBusy");
   };
   const actions = useMemo<CanvasActions>(
     () => ({
@@ -253,23 +282,18 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
         buffer.edit((d) => ({ ...d, nodes: [...d.nodes, ...copies] }));
         if (copies.length === 1) selectNext.current = copies[0]!.id;
       },
-      remove(ids) {
-        const gone = new Set(ids);
-        buffer.edit((d) => ({
-          ...d,
-          nodes: d.nodes.filter((n) => !gone.has(n.id)),
-          edges: d.edges.filter((e) => !gone.has(e.source) && !gone.has(e.target)),
-        }));
-      },
+      remove,
     }),
     // `add`/`free`/`reveal` read the live buffer; they only change with it.
-    [buffer, reveal],
+    [buffer, reveal, remove],
   );
   // Capped, so fitting two small cards does not blow them up to fill the window.
   const fit = () => void flow.fitView({ padding: 0.2, maxZoom: 1.1, duration: duration(MOTION_MS.slow) });
   const imports = async (files: File[], point: XYPosition, link?: Link) => {
-    if (preview) return;
+    const signal = importLifetime.current?.signal;
+    if (preview || !signal || signal.aborted) return;
     for (const [i, f] of files.entries()) {
+      if (signal.aborted) return;
       if (!/^(image|audio|video)\//u.test(f.type) || f.size > 64 * 1024 * 1024) {
         setNotice("canvas.fileLimit");
         continue;
@@ -279,10 +303,12 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
           await uploadMediaBlob(f, f.name, {
             workspaceId: project.workspaceId,
             sessionId: media?.sessionId ?? project.sessionId,
-          }),
+          }, signal),
         );
+        if (signal.aborted) return;
         if (a) add(a.kind, { x: point.x + i * 288, y: point.y }, a, i === 0 ? link : undefined);
       } catch (e) {
+        if (signal.aborted) return;
         setError(e);
       }
     }
@@ -356,16 +382,14 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
     const key = event.key.toLowerCase(),
       mod = event.ctrlKey || event.metaKey;
     const chosen = nodes.filter((n) => n.selected).map((n) => n.id);
-    if (mod && key === "z") buffer.undo(event.shiftKey);
-    else if (mod && key === "y") buffer.undo(true);
+    if (mod && key === "z") undo(event.shiftKey);
+    else if (mod && key === "y") undo(true);
     else if (mod && key === "a") {
       setNodes((ns) => ns.map((n) => ({ ...n, selected: true })));
       setEdges((es) => es.map((e) => ({ ...e, selected: true })));
     } else if (mod && key === "d") actions.duplicate(chosen);
     else if (key === "delete" || key === "backspace") {
-      const links = new Set(edges.filter((e) => e.selected).map((e) => e.id));
-      actions.remove(chosen);
-      if (links.size) buffer.edit((d) => ({ ...d, edges: d.edges.filter((e) => !links.has(e.id)) }));
+      remove(chosen, edges.filter((e) => e.selected).map((e) => e.id));
     } else if (key === "f" && !mod) fit();
     else if ((key === "tab" || key === "/") && !mod) {
       const r = frame.current!.getBoundingClientRect();
@@ -490,7 +514,15 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
               nodeTypes={nodeTypes}
               edgeTypes={edgeTypes}
               connectionLineComponent={ConnectionWire}
-              onNodesChange={onNodesChange}
+              onNodesChange={(changes) => {
+                onNodesChange(changes);
+                if (dragging.current) return;
+                // Arrow-key moves are committed changes too. Mouse gestures keep
+                // their previews in Flow and commit once in onNodeDragStop.
+                commitPositions(new Map(changes.flatMap((c) =>
+                  c.type === "position" && c.dragging === false && c.position ? [[c.id, c.position] as const] : [],
+                )));
+              }}
               onEdgesChange={onEdgesChange}
               ariaLabelConfig={{
                 "node.a11yDescription.default": t("canvas.nodeKeys"),
@@ -549,12 +581,10 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
                 setPalette(undefined);
                 frame.current?.focus({ preventScroll: true });
               }}
+              onNodeDragStart={() => { dragging.current = true; }}
               onNodeDragStop={(_, node, group) => {
-                const positions = new Map((group.length ? group : [node]).map((n) => [n.id, n.position]));
-                buffer.edit((d) => ({
-                  ...d,
-                  nodes: d.nodes.map((n) => (positions.has(n.id) ? { ...n, ...positions.get(n.id)! } : n)),
-                }));
+                commitPositions(new Map((group.length ? group : [node]).map((n) => [n.id, n.position])));
+                dragging.current = false;
               }}
               onMove={(_, v) => setZoom(v.zoom)}
               onMoveEnd={(_, v) => {
@@ -646,10 +676,10 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
             </nav>
 
             <div className="cnv-zoom" role="toolbar" aria-label={t("canvas.view")}>
-              <button type="button" aria-label={t("canvas.undo")} data-tip={t("canvas.undo")} onClick={() => buffer.undo()}>
+              <button type="button" aria-label={t("canvas.undo")} data-tip={t("canvas.undo")} onClick={() => undo()}>
                 <Icon name="undo" extra="sm" />
               </button>
-              <button type="button" aria-label={t("canvas.redo")} data-tip={t("canvas.redo")} onClick={() => buffer.undo(true)}>
+              <button type="button" aria-label={t("canvas.redo")} data-tip={t("canvas.redo")} onClick={() => undo(true)}>
                 <Icon name="undo" extra="sm cnv-flip" />
               </button>
               <i aria-hidden="true" />

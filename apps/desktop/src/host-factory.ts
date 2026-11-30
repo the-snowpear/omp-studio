@@ -605,12 +605,34 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     return activeComposition.deleteWorkspaceSessions(cwd, retainForWorkspace);
   };
   const stateRoot = desktopPaths().stateRoot;
+  const canvasWorkspace = async (workspaceId: string) => {
+    await ensureRegistry();
+    const workspace = registry.get(workspaceId);
+    if (workspace && workspace.managed !== "canvas") throw new Error(desktopText("画布工作区已不再由 Studio 管理", "The canvas workspace is no longer managed by Studio"));
+    return workspace;
+  };
   const canvas = new CanvasProjectStore(join(stateRoot, "canvas", "v1"), {
     registerWorkspace: async (dir, name) => {
       await ensureRegistry();
       return (await registry.upsertByPath(dir, new Date().toISOString(), name, false, "canvas")).workspaceId;
     },
-    removeWorkspace: async id => { await ensureRegistry(); await registry.remove(id); },
+    removeWorkspace: async id => { if (await canvasWorkspace(id)) await registry.remove(id); },
+    workspaceCwd: async id => (await canvasWorkspace(id))?.canonicalPath,
+    openSession: async (workspaceId, bound) => {
+      if (!activeComposition) throw new Error(desktopText("此 Host 无法启动画布会话", "Canvas session startup is unavailable on this Host"));
+      await activeComposition.whenRuntimeReady?.();
+      const workspace = await canvasWorkspace(workspaceId);
+      if (!workspace) throw new Error(desktopText("画布工作区已不存在", "The canvas workspace no longer exists"));
+      const previous = bound ? runtimeSession.sessionFor!(bound, workspaceId) : undefined;
+      const session = await runtimeSession.openContextSession!({ workspaceId, cwd: workspace.canonicalPath },
+        bound ? { kind: "resume", sessionId: bound } : { kind: "fresh" });
+      const sessionId = session?.controller.publication()?.snapshot.sessionId;
+      if (!sessionId) throw new Error(desktopText("无法启动画布会话；原会话保持不变", "Unable to start the canvas session; its previous binding is unchanged"));
+      return {
+        sessionId,
+        ...(session !== previous ? { rollback: async () => { await runtimeSession.evacuateResident!(sessionId, { replaceActive: false }); } } : {}),
+      };
+    },
     deleteSessions,
     deleteArtifacts: async workspaceId => {
       const library = artifactLibraryForProfile(stateRoot);
@@ -680,7 +702,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
         return { project: await canvas.create({ name, seedArtifacts }) };
       },
       rename: async ({ projectId, name }) => ({ project: await canvas.rename(projectId, name) }),
-      bindSession: async ({ projectId, sessionId }) => ({ project: await canvas.bindSession(projectId, sessionId) }),
+      ensureSession: ({ projectId }) => canvas.ensureSession(projectId),
       save: ({ projectId, document, baseRevision }) => canvas.save(projectId, document, baseRevision),
       delete: async ({ projectId, deleteArtifacts }) => { await canvas.delete(projectId, deleteArtifacts); return { projectId, deleted: true }; },
     },

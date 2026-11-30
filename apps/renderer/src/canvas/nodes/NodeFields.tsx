@@ -1,4 +1,4 @@
-import { createContext, useEffect, useState } from "react";
+import { createContext, useRef } from "react";
 import type { CanvasGenKind } from "@omp-studio/studio-protocol";
 import type { CanvasBuffer } from "../document";
 
@@ -22,24 +22,25 @@ export function DraftText({
 }: {
   value: string;
   label: string;
-  commit(value: string): void;
+  commit(value: string, group: object): void;
   className?: string;
   placeholder?: string;
 }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
+  const group = useRef<object | undefined>(undefined);
   return (
     <textarea
       className={className ? `nodrag nowheel ${className}` : "nodrag nowheel"}
       aria-label={label}
       placeholder={placeholder ?? label}
       maxLength={20000}
-      value={draft}
+      value={value}
       spellCheck={false}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => {
-        if (draft !== value) commit(draft);
+      onFocus={() => { group.current ??= {}; }}
+      onChange={(e) => {
+        group.current ??= {};
+        commit(e.currentTarget.value, group.current);
       }}
+      onBlur={() => { group.current = undefined; }}
     />
   );
 }

@@ -1273,10 +1273,10 @@ export class StudioHostClientFacade implements ClientTransport {
         if (!service) throw unavailableError(hostText("此 Host 不支持画布项目", "Canvas projects are unavailable on this Host"));
         return this.#commandLocalTask(request, () => service.save(request.input as CommandInput<"canvas.project.save">));
       }
-      case "canvas.project.bindSession": {
+      case "canvas.project.ensureSession": {
         const service = this.#options.canvas;
         if (!service) throw unavailableError(hostText("此 Host 不支持画布项目", "Canvas projects are unavailable on this Host"));
-        return this.#commandLocalTask(request, () => service.bindSession(request.input as CommandInput<"canvas.project.bindSession">));
+        return this.#commandLocalTask(request, () => service.ensureSession(request.input as CommandInput<"canvas.project.ensureSession">));
       }
       case "canvas.project.delete": {
         const service = this.#options.canvas;

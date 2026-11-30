@@ -586,7 +586,7 @@ interface CoreCommandInputMap {
   "canvas.project.create": { name: string; seedArtifactIds?: string[] };
   "canvas.project.rename": { projectId: string; name: string };
   "canvas.project.save": { projectId: string; document: CanvasDocument; baseRevision: number };
-  "canvas.project.bindSession": { projectId: string; sessionId: string };
+  "canvas.project.ensureSession": { projectId: string };
   "canvas.project.delete": { projectId: string; deleteArtifacts: boolean };
   "timeTravel.settings.set": Partial<TimeTravelSettings>;
   "timeTravel.cleanup": { readonly scope: "expired" | "all" };
@@ -804,7 +804,7 @@ interface CoreCommandResultMap {
   "canvas.project.create": { project: CanvasProject };
   "canvas.project.rename": { project: CanvasProject };
   "canvas.project.save": { project: CanvasProject; revision: number };
-  "canvas.project.bindSession": { project: CanvasProject };
+  "canvas.project.ensureSession": { project: CanvasProject; sessionId: string };
   "canvas.project.delete": { projectId: string; deleted: true };
   "timeTravel.settings.set": TimeTravelSettings;
   "timeTravel.cleanup": { readonly removed: number };
