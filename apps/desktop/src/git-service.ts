@@ -818,7 +818,7 @@ export class DesktopGitService implements HostGitService {
       current[key] = value;
     }
     collectEntry();
-    const workspaces = this.options.registry.list();
+    const workspaces = this.options.registry.list().filter(entry => !entry.managed);
     return await Promise.all(parsedEntries.map(async (entry) => {
       const rawPath = entry.worktree as string;
       let canonical = resolve(rawPath);

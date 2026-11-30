@@ -41,3 +41,6 @@ export * from "./workspace-path.js";
 export * from "./workspace-registry.js";
 
 export * from "./evaluation-coordinator.js";
+
+export * from "./locale.js";
+export * from "./canvas-projects.js";

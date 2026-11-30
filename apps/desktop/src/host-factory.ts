@@ -45,7 +45,8 @@ import type { Win32PlatformServices, Win32AuthorityLockServices, Win32EndpointPr
 import { Win32PlatformPort, Win32AuthorityLock, Win32PrivateEndpoint } from "@omp-studio/platform-win32";
 import type { DarwinPlatformServices, DarwinEndpointProviders } from "@omp-studio/platform-darwin";
 import { DarwinPlatformPort, DarwinPrivateEndpoint } from "@omp-studio/platform-darwin";
-import { WorkspaceRegistry, createProcessProbe, ensurePrivateSocketDirectory, parseWindowsUserSid, type RuntimeResolverEnvironment } from "@omp-studio/studio-host";
+import { CanvasProjectStore, WorkspaceRegistry, createProcessProbe, ensurePrivateSocketDirectory, parseWindowsUserSid, type RuntimeResolverEnvironment } from "@omp-studio/studio-host";
+import { artifactLibraryForProfile } from "./artifact-library.js";
 import { createSmokeTestRunner } from "@omp-studio/runtime-installer";
 import type { PlatformPort } from "@omp-studio/platform";
 
@@ -599,6 +600,27 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
   });
   const github = createDesktopGithubService({ registry, runner: gitProcessRunner, queue: gitWriteQueue });
   let activeComposition: DesktopHostComposition | undefined;
+  const deleteSessions = async (cwd: string) => {
+    if (!activeComposition?.deleteWorkspaceSessions) throw new Error(desktopText("此 Host 无法删除项目会话", "Session cleanup is unavailable on this Host"));
+    return activeComposition.deleteWorkspaceSessions(cwd);
+  };
+  const stateRoot = desktopPaths().stateRoot;
+  const canvas = new CanvasProjectStore(join(stateRoot, "canvas", "v1"), {
+    registerWorkspace: async (dir, name) => {
+      await ensureRegistry();
+      return (await registry.upsertByPath(dir, new Date().toISOString(), name, false, "canvas")).workspaceId;
+    },
+    removeWorkspace: async id => { await ensureRegistry(); await registry.remove(id); },
+    deleteSessions,
+    deleteArtifacts: async workspaceId => {
+      const library = artifactLibraryForProfile(stateRoot);
+      for (;;) {
+        const page = await library.list({ workspaceId, limit: 200 });
+        for (const artifact of page.artifacts) await library.remove(artifact.artifactId);
+        if (!page.nextCursor) break;
+      }
+    },
+  });
   const workspaceCwd: { current: string | undefined } = { current: undefined };
   // Accepted Runtime workspace bindings also move Main's local chrome cwd.
   const innerWorkspaces = createOmpWorkspaceService({
@@ -619,13 +641,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     // Reads the live composition lazily; the sweep is mostly disk work, so it
     // does not require the Runtime to be ready (resident sessions, if any, are
     // evacuated by the sweep itself).
-    deleteWorkspaceSessions: async (cwd: string) => {
-      const composition = activeComposition;
-      if (composition === undefined || composition.deleteWorkspaceSessions === undefined) {
-        throw new Error("Session cleanup is not available on this Host");
-      }
-      return composition.deleteWorkspaceSessions(cwd);
-    },
+    deleteWorkspaceSessions: deleteSessions,
   });
   const workspaces = {
     list: () => innerWorkspaces.list(),
@@ -651,6 +667,23 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     },
   };
   const facade: DesktopFacadeSeams = {
+    canvas: {
+      list: async () => ({ projects: await canvas.list() }),
+      read: ({ projectId }) => canvas.read(projectId),
+      create: async ({ name, seedArtifactIds = [] }) => {
+        const library = artifactLibraryForProfile(stateRoot);
+        const seedArtifacts = await Promise.all(seedArtifactIds.map(async artifactId => {
+          const { record: { kind, name, mimeType } } = await library.resolve(artifactId);
+          if (kind !== "image" && kind !== "audio" && kind !== "video") throw new Error(desktopText("请选择图片、音频或视频", "Choose an image, audio or video artifact"));
+          return { artifactId, kind, name, mimeType } as const;
+        }));
+        return { project: await canvas.create({ name, seedArtifacts }) };
+      },
+      rename: async ({ projectId, name }) => ({ project: await canvas.rename(projectId, name) }),
+      bindSession: async ({ projectId, sessionId }) => ({ project: await canvas.bindSession(projectId, sessionId) }),
+      save: ({ projectId, document, baseRevision }) => canvas.save(projectId, document, baseRevision),
+      delete: async ({ projectId, deleteArtifacts }) => { await canvas.delete(projectId, deleteArtifacts); return { projectId, deleted: true }; },
+    },
     resolveImportWorkspace: async (workspaceId) => { await ensureRegistry(); return registry.get(workspaceId)?.canonicalPath; },
     registerImportedWorkspace: async (cwd) => { await ensureRegistry(); return (await registry.upsertByPath(cwd, new Date().toISOString(), undefined, false)).workspaceId; },
     hostLog,
@@ -660,7 +693,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
         await ensureRegistry();
         return registry.get(workspaceId)?.canonicalPath;
       },
-      async () => { await ensureRegistry(); return registry.list(); },
+      async () => { await ensureRegistry(); return registry.list().filter(entry => !entry.managed); },
     ),
     ...(options?.openUrl === undefined ? {} : { openUrl: options.openUrl }),
     ...(options?.revealDirectory === undefined ? {} : { revealDirectory: options.revealDirectory }),

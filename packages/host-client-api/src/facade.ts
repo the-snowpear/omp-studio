@@ -257,6 +257,7 @@ export interface StudioHostClientFacadeOptions {
   readonly catalog: HostSessionCatalogProvider;
   /** Optional Runtime-independent persistent transcript reader. */
   readonly archive?: HostSessionArchiveProvider;
+  readonly canvas?: import("./services.js").HostCanvasService;
   readonly timeTravel?: import("./services.js").HostTimeTravelService;
   /** Optional "last observed" telemetry persistence for archived sessions. */
   readonly telemetryStore?: HostSessionTelemetryStorePort;
@@ -843,6 +844,13 @@ export class StudioHostClientFacade implements ClientTransport {
 
   async #dispatchQuery(request: ClientQueryRequest): Promise<ClientQueryResponse> {
     switch (request.queryName) {
+      case "canvas.projects.list":
+      case "canvas.project.read": {
+        const service = this.#options.canvas;
+        if (!service) throw unavailableError(hostText("此 Host 不支持画布项目", "Canvas projects are unavailable on this Host"));
+        const result = request.queryName === "canvas.projects.list" ? await service.list() : await service.read(request.input as { projectId: string });
+        return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
+      }
       case "timeTravel.settings.get": {
         const service = this.#options.timeTravel;
         if (!service) throw unavailableError("Time Travel is unavailable");
@@ -1250,6 +1258,31 @@ export class StudioHostClientFacade implements ClientTransport {
       throw unavailableError("Time Travel restore is in progress; wait for it to finish");
     }
     switch (request.commandName) {
+      case "canvas.project.create": {
+        const service = this.#options.canvas;
+        if (!service) throw unavailableError(hostText("此 Host 不支持画布项目", "Canvas projects are unavailable on this Host"));
+        return this.#commandLocalTask(request, () => service.create(request.input as CommandInput<"canvas.project.create">));
+      }
+      case "canvas.project.rename": {
+        const service = this.#options.canvas;
+        if (!service) throw unavailableError(hostText("此 Host 不支持画布项目", "Canvas projects are unavailable on this Host"));
+        return this.#commandLocalTask(request, () => service.rename(request.input as CommandInput<"canvas.project.rename">));
+      }
+      case "canvas.project.save": {
+        const service = this.#options.canvas;
+        if (!service) throw unavailableError(hostText("此 Host 不支持画布项目", "Canvas projects are unavailable on this Host"));
+        return this.#commandLocalTask(request, () => service.save(request.input as CommandInput<"canvas.project.save">));
+      }
+      case "canvas.project.bindSession": {
+        const service = this.#options.canvas;
+        if (!service) throw unavailableError(hostText("此 Host 不支持画布项目", "Canvas projects are unavailable on this Host"));
+        return this.#commandLocalTask(request, () => service.bindSession(request.input as CommandInput<"canvas.project.bindSession">));
+      }
+      case "canvas.project.delete": {
+        const service = this.#options.canvas;
+        if (!service) throw unavailableError(hostText("此 Host 不支持画布项目", "Canvas projects are unavailable on this Host"));
+        return this.#commandLocalTask(request, () => service.delete(request.input as CommandInput<"canvas.project.delete">));
+      }
       case "timeTravel.settings.set": {
         const service = this.#options.timeTravel;
         if (!service) throw unavailableError("Time Travel is unavailable");

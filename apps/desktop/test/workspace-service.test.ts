@@ -30,6 +30,23 @@ function fakePicker(dirs: string[]): () => Promise<string | undefined> {
   };
 }
 
+test("canvas workspaces stay out of the project picker and its activation fallback", async t => {
+  const root = await mkdtemp(join(tmpdir(), "studio-managed-projects-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const registry = new WorkspaceRegistry(join(root, "registry.json"));
+  const ordinary = await registry.upsertByPath(root);
+  const work = join(root, "work"); await mkdir(work);
+  const managed = await registry.upsertByPath(work, undefined, "Poster", false, "canvas");
+  const service = createOmpWorkspaceService({ registry, pickDirectory: fakePicker([]) });
+  assert.deepEqual((await service.list()).workspaces.map(p => p.workspaceId), [ordinary.workspaceId]);
+  const workspaceId = managed.workspaceId as WorkspaceId;
+  await assert.rejects(service.open({ workspaceId }));
+  await assert.rejects(service.remove!({ workspaceId }));
+  const model = await service.remove!({ workspaceId: ordinary.workspaceId as WorkspaceId });
+  assert.deepEqual(model.workspaces, []);
+  assert.equal(model.activeWorkspaceId, undefined);
+});
+
 test("pick registers the folder and returns its canonical root for display", async () => {
   const profile = await mkdtemp(join(tmpdir(), "omp-ws-service-"));
   const picked = await mkdtemp(join(tmpdir(), "omp-ws-picked-"));

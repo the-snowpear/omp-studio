@@ -334,6 +334,7 @@ export interface DesktopRuntimeSessionPort {
 
 /** Facade seam providers; every optional slot fails closed when absent. */
 export interface DesktopFacadeSeams {
+  readonly canvas?: import("@omp-studio/host-client-api").HostCanvasService;
   readonly capabilityManifest?: HostManifestProvider<CapabilityManifest>;
   readonly commandManifest?: HostManifestProvider<OperatorCommandManifest>;
   readonly catalog?: HostSessionCatalogProvider;
@@ -959,6 +960,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
     residents,
     archive,
     timeTravel: timeTravelPort,
+    ...(context.seams.canvas ? { canvas: context.seams.canvas } : {}),
     telemetryStore,
     telemetryProbe,
     telemetryProbeWorkspace,

@@ -64,9 +64,9 @@ function toRecord(stored: StoredWorkspace, activeId: string | undefined): Worksp
 }
 
 function toModel(registry: WorkspaceRegistry): WorkspaceListReadModel {
-  const activeId = registry.activeWorkspaceId;
+  const activeId = registry.activeWorkspaceId && !registry.get(registry.activeWorkspaceId)?.managed ? registry.activeWorkspaceId : undefined;
   return {
-    workspaces: registry.list().map((entry) => toRecord(entry, activeId)),
+    workspaces: registry.list().filter(entry => !entry.managed).map((entry) => toRecord(entry, activeId)),
     ...(activeId === undefined ? {} : { activeWorkspaceId: activeId as WorkspaceId }),
   };
 }
@@ -74,6 +74,7 @@ function toModel(registry: WorkspaceRegistry): WorkspaceListReadModel {
 export function createOmpWorkspaceService(options: OmpWorkspaceAdapterOptions): HostWorkspaceService {
   const now = options.now ?? (() => new Date().toISOString());
   const activate = async (stored: StoredWorkspace): Promise<void> => {
+    if (stored.managed) throw new Error(hostText("项目记录已不存在", "Project record no longer exists"));
     if (options.onActivated === undefined) return;
     await options.onActivated(stored);
   };
@@ -99,7 +100,7 @@ export function createOmpWorkspaceService(options: OmpWorkspaceAdapterOptions): 
     remove(input): Promise<WorkspaceListReadModel> {
       const pending = removal.then(async () => {
         const stored = options.registry.get(input.workspaceId);
-        if (stored === undefined) throw new Error(hostText("项目记录已不存在", "Project record no longer exists"));
+        if (!stored || stored.managed) throw new Error(hostText("项目记录已不存在", "Project record no longer exists"));
         if (input.deleteSessions === true) {
           if (!options.deleteWorkspaceSessions) {
             throw new Error(hostText("此 Host 无法删除项目会话", "Session cleanup is not available on this Host"));
@@ -129,6 +130,7 @@ export function createOmpWorkspaceService(options: OmpWorkspaceAdapterOptions): 
       // Re-opening the already-active workspace just refreshes the
       // timestamp; it must not restart the Runtime (the desktop wires
       // onActivated to a stop+start rebind).
+      if (options.registry.get(input.workspaceId)?.managed) throw new Error(hostText("项目记录已不存在", "Project record no longer exists"));
       const wasActive = options.registry.activeWorkspaceId === input.workspaceId;
       const stored = await options.registry.touch(input.workspaceId, now());
       if (!wasActive) {

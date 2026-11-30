@@ -11,6 +11,7 @@ export * from "./contracts/dictation.js";
 export * from "./contracts/context-view.js";
 export * from "./contracts/agents-jobs.js";
 export * from "./contracts/job-actions.js";
+export * from "./contracts/canvas.js";
 export * from "./contracts/artifacts.js";
 export * from "./contracts/workbench.js";
 export * from "./contracts/btw.js";

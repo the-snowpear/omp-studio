@@ -24,6 +24,8 @@ import type {
   AgentId,
   AgentTranscriptPage,
   ApprovalMode,
+  CanvasDocument,
+  CanvasProject,
   BtwSnapshot,
   CapabilityManifest,
   ConversationTranscriptPage,
@@ -104,6 +106,8 @@ export type EmptyInput = Readonly<Record<string, never>>;
 type ContextViewQueryMap = { [K in ContextViewOperation["kind"]]: Omit<Extract<ContextViewOperation, { kind: K }>, "kind"> };
 type ComputerWorkspaceQueryMap = { [K in ComputerWorkspaceQuery["kind"]]: Omit<Extract<ComputerWorkspaceQuery, { kind: K }>, "kind"> };
 export interface QueryInputMap extends RuntimeViewQueryMap, ContextViewQueryMap, ComputerWorkspaceQueryMap {
+  "canvas.projects.list": EmptyInput;
+  "canvas.project.read": { projectId: string };
   "timeTravel.settings.get": EmptyInput;
   "timeTravel.storage.get": EmptyInput;
   "timeTravel.timeline.read": { readonly sessionId: SessionId; readonly branchLeafId?: string; readonly cursor?: string };
@@ -204,6 +208,8 @@ export interface QueryInputMap extends RuntimeViewQueryMap, ContextViewQueryMap,
 }
 
 export interface QueryResultMap extends RuntimeViewResultMap, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]> {
+  "canvas.projects.list": { projects: CanvasProject[] };
+  "canvas.project.read": { project: CanvasProject; document: CanvasDocument };
   "timeTravel.settings.get": TimeTravelSettings;
   "timeTravel.storage.get": { readonly snapshots: number; readonly bytes: number };
   "timeTravel.timeline.read": TimeTravelTimeline;
@@ -577,6 +583,11 @@ export type InteractionResponseValue =
   | FormSubmitValue;
 
 interface CoreCommandInputMap {
+  "canvas.project.create": { name: string; seedArtifactIds?: string[] };
+  "canvas.project.rename": { projectId: string; name: string };
+  "canvas.project.save": { projectId: string; document: CanvasDocument; baseRevision: number };
+  "canvas.project.bindSession": { projectId: string; sessionId: string };
+  "canvas.project.delete": { projectId: string; deleteArtifacts: boolean };
   "timeTravel.settings.set": Partial<TimeTravelSettings>;
   "timeTravel.cleanup": { readonly scope: "expired" | "all" };
   "timeTravel.restore": TimeTravelRestoreInput;
@@ -790,6 +801,11 @@ interface CoreCommandInputMap {
 export type CommandInputMap = CoreCommandInputMap & RuntimeCommandInputMap;
 
 interface CoreCommandResultMap {
+  "canvas.project.create": { project: CanvasProject };
+  "canvas.project.rename": { project: CanvasProject };
+  "canvas.project.save": { project: CanvasProject; revision: number };
+  "canvas.project.bindSession": { project: CanvasProject };
+  "canvas.project.delete": { projectId: string; deleted: true };
   "timeTravel.settings.set": TimeTravelSettings;
   "timeTravel.cleanup": { readonly removed: number };
   "timeTravel.restore": TimeTravelRestoreResult;

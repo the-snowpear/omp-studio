@@ -1,4 +1,4 @@
-import type { QueryInput, QueryResult } from "@omp-studio/client-contract";
+import type { CommandInput, CommandResult, QueryInput, QueryResult } from "@omp-studio/client-contract";
 import type { ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
 import type { ModelAdaptationInput, ModelAdaptationResult, ModelCatalogRefreshResult } from "@omp-studio/client-contract";
 /**
@@ -400,6 +400,16 @@ export interface HostSessionArchiveProvider {
     transcriptRevision: string;
     temporarySessionFile: string;
   }>;
+}
+
+export interface HostCanvasService {
+  list(): Promise<QueryResult<"canvas.projects.list">>;
+  read(input: QueryInput<"canvas.project.read">): Promise<QueryResult<"canvas.project.read">>;
+  create(input: CommandInput<"canvas.project.create">): Promise<CommandResult<"canvas.project.create">>;
+  rename(input: CommandInput<"canvas.project.rename">): Promise<CommandResult<"canvas.project.rename">>;
+  save(input: CommandInput<"canvas.project.save">): Promise<CommandResult<"canvas.project.save">>;
+  bindSession(input: CommandInput<"canvas.project.bindSession">): Promise<CommandResult<"canvas.project.bindSession">>;
+  delete(input: CommandInput<"canvas.project.delete">): Promise<CommandResult<"canvas.project.delete">>;
 }
 
 export interface HostTimeTravelService {

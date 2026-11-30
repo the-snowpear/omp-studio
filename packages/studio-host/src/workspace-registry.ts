@@ -27,6 +27,7 @@ export interface StoredWorkspace {
   lastOpenedAt: string;
   /** Current directory availability; recomputed from disk, never persisted. */
   unavailable?: true;
+  managed?: "canvas";
 }
 
 /** Persisted file shape: the active id plus the workspace list. */
@@ -40,6 +41,7 @@ function assertStoredWorkspace(value: unknown): asserts value is StoredWorkspace
     throw new TypeError("Workspace registry entry must be an object");
   }
   const entry = value as Record<string, unknown>;
+  if (entry.managed !== undefined && entry.managed !== "canvas") throw new TypeError("Invalid workspace owner");
   for (const key of ["workspaceId", "canonicalPath", "name", "lastOpenedAt"]) {
     if (typeof entry[key] !== "string" || (entry[key] as string).length === 0) {
       throw new TypeError(`Workspace registry ${key} is invalid`);
@@ -117,9 +119,9 @@ export class WorkspaceRegistry {
     }));
     this.#unavailable.clear();
     for (const id of unavailable) if (id !== undefined) this.#unavailable.add(id);
-    if (this.#activeWorkspaceId !== undefined && this.#unavailable.has(this.#activeWorkspaceId)) {
+    if (this.#activeWorkspaceId !== undefined && (this.#unavailable.has(this.#activeWorkspaceId) || this.get(this.#activeWorkspaceId)?.managed)) {
       await this.#saveRecoveryCopy();
-      this.#activeWorkspaceId = this.list().find(entry => !entry.unavailable)?.workspaceId;
+      this.#activeWorkspaceId = this.list().find(entry => !entry.unavailable && !entry.managed)?.workspaceId;
       await this.#flush();
     }
   }
@@ -127,10 +129,13 @@ export class WorkspaceRegistry {
   /** Explicit recovery action: forget records only, preserving projects and sessions. */
   async forgetUnavailable(): Promise<void> {
     await this.refreshAvailability();
-    if (this.#unavailable.size === 0) return;
+    const forgotten = [...this.#unavailable].filter(id => !this.#workspaces.get(id)?.managed);
+    if (!forgotten.length) return;
     await this.#saveRecoveryCopy();
-    for (const id of this.#unavailable) this.#workspaces.delete(id);
-    this.#unavailable.clear();
+    for (const id of forgotten) {
+      this.#workspaces.delete(id);
+      this.#unavailable.delete(id);
+    }
     await this.#flush();
   }
 
@@ -147,7 +152,7 @@ export class WorkspaceRegistry {
     this.#workspaces.delete(workspaceId);
     this.#unavailable.delete(workspaceId);
     if (this.#activeWorkspaceId === workspaceId) {
-      this.#activeWorkspaceId = this.list().find(entry => !entry.unavailable)?.workspaceId;
+      this.#activeWorkspaceId = this.list().find(entry => !entry.unavailable && !entry.managed)?.workspaceId;
     }
     await this.#flush();
   }
@@ -158,7 +163,7 @@ export class WorkspaceRegistry {
    * same canonical path (case-insensitive on win32) reuses its id, updates
    * `lastOpenedAt` and makes it active; a new path gets a fresh opaque id.
    */
-  async upsertByPath(dir: string, nowIso: string = new Date().toISOString(), displayName?: string, activate = true): Promise<StoredWorkspace> {
+  async upsertByPath(dir: string, nowIso: string = new Date().toISOString(), displayName?: string, activate = true, managed?: "canvas"): Promise<StoredWorkspace> {
     let metadata;
     try {
       metadata = await lstat(dir);
@@ -185,18 +190,19 @@ export class WorkspaceRegistry {
       };
       this.#workspaces.set(refreshed.workspaceId, refreshed);
       this.#unavailable.delete(refreshed.workspaceId);
-      if (activate) this.#activeWorkspaceId = refreshed.workspaceId;
+      if (activate && !existing.managed) this.#activeWorkspaceId = refreshed.workspaceId;
       await this.#flush();
       return structuredClone(refreshed);
     }
     const created: StoredWorkspace = {
       workspaceId: randomBytes(16).toString("base64url"),
       canonicalPath,
+      ...(managed ? { managed } : {}),
       name: displayName ?? basename(canonicalPath),
       lastOpenedAt: nowIso,
     };
     this.#workspaces.set(created.workspaceId, created);
-    if (activate) this.#activeWorkspaceId = created.workspaceId;
+    if (activate && !managed) this.#activeWorkspaceId = created.workspaceId;
     await this.#flush();
     return structuredClone(created);
   }
@@ -207,7 +213,7 @@ export class WorkspaceRegistry {
    */
   async touch(workspaceId: string, nowIso: string = new Date().toISOString()): Promise<StoredWorkspace> {
     const existing = this.#workspaces.get(workspaceId);
-    if (existing === undefined) {
+    if (!existing || existing.managed) {
       throw new Error(`unknown workspace id: ${workspaceId}`);
     }
     try {

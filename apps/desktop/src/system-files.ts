@@ -118,7 +118,7 @@ export function createSystemFileService({ registry, knownFolders, trash }: Syste
   }
 
   async function workspaceFor(path: string): Promise<SystemDirectory["workspace"]> {
-    const roots = await Promise.all(registry.list().map(async workspace => ({ workspace, root: await realpath(workspace.canonicalPath).catch(() => workspace.canonicalPath) })));
+    const roots = await Promise.all(registry.list().filter(entry => !entry.managed).map(async workspace => ({ workspace, root: await realpath(workspace.canonicalPath).catch(() => workspace.canonicalPath) })));
     const match = roots.filter(item => inside(item.root, path)).sort((a, b) => b.root.length - a.root.length)[0];
     return match ? { workspaceId: match.workspace.workspaceId as WorkspaceId, relativePath: relative(match.root, path).split(sep).join("/") } : undefined;
   }
