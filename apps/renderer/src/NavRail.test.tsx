@@ -80,11 +80,12 @@ function renderRail(options: {
 }
 
 describe("AppNavRail", () => {
-  it("renders the six primary destinations and marks the active route", () => {
+  it("renders the seven primary destinations and marks the active route", () => {
     const { nav } = renderRail({ activeRoute: "home" });
     const buttons = Array.from(nav.querySelectorAll<HTMLButtonElement>(".app-rail-top .app-rail-btn"));
     expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
-      "Workbench",
+      "Chat",
+      "Canvas",
       "Home",
       "History",
       "Capabilities",
@@ -92,8 +93,8 @@ describe("AppNavRail", () => {
       "Settings",
     ]);
     expect(within(nav).getByRole("button", { name: "Home" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getByRole("button", { name: "Workbench" }).getAttribute("aria-current")).toBeNull();
-    expect(nav.querySelector<HTMLElement>(".app-rail-window")?.style.getPropertyValue("--rail-active-index")).toBe("1");
+    expect(within(nav).getByRole("button", { name: "Chat" }).getAttribute("aria-current")).toBeNull();
+    expect(nav.querySelector<HTMLElement>(".app-rail-window")?.style.getPropertyValue("--rail-active-index")).toBe("2");
   });
 
   it("gives the workbench its own icon instead of the sidebar-region glyph", () => {
@@ -106,7 +107,7 @@ describe("AppNavRail", () => {
       return host.querySelector("svg")?.innerHTML ?? "";
     };
     const { nav } = renderRail();
-    const glyph = within(nav).getByRole("button", { name: "Workbench" }).querySelector("svg")?.innerHTML ?? "";
+    const glyph = within(nav).getByRole("button", { name: "Chat" }).querySelector("svg")?.innerHTML ?? "";
     expect(glyph).toBe(svgInner(iconSvg("workbench")));
     expect(glyph).not.toBe(svgInner(iconSvg("layout")));
   });
@@ -154,7 +155,7 @@ describe("AppNavRail", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Show navigation" }));
     const reopened = screen.getByRole("navigation", { name: "Primary" });
-    expect(within(reopened).getByRole("button", { name: "Workbench" })).toBeTruthy();
+    expect(within(reopened).getByRole("button", { name: "Chat" })).toBeTruthy();
   });
 
   it("reveals the handle after the window shell attaches a detached navigation host", async () => {

@@ -43,6 +43,7 @@ const qaRoute = [
   "model-config",
   "settings",
   "diagnostics",
+  "canvas",
   "media",
   "evaluation",
 ].includes(qaParams.get("route") ?? "")

@@ -3,12 +3,13 @@ import { Icon, type IconName } from "./icons";
 import { pageDir, pagePhaseClass, useDeferredKey } from "./pageTransition";
 import { useI18n } from "./i18n";
 
-export type PageRoute = "home" | "workbench" | "history" | "agent-hub" | "capabilities" | "model-config" | "settings" | "diagnostics" | "media" | "evaluation" | "statistics";
+export type PageRoute = "home" | "workbench" | "canvas" | "history" | "agent-hub" | "capabilities" | "model-config" | "settings" | "diagnostics" | "media" | "evaluation" | "statistics";
 
 /** The persistent AppNavRail is an additional entry point; the page header keeps
  *  the original full tab row so both surfaces stay in sync. */
 const PAGE_NAV_DEFS: ReadonlyArray<{ id: PageRoute; icon: IconName; key: string }> = [
-  { id: "workbench", icon: "workbench", key: "nav.workbench" },
+  { id: "workbench", icon: "workbench", key: "nav.chat" },
+  { id: "canvas", icon: "canvas", key: "nav.canvas" },
   { id: "home", icon: "home", key: "nav.home" },
   { id: "history", icon: "history", key: "nav.history" },
   { id: "capabilities", icon: "package", key: "nav.capabilities" },
@@ -31,7 +32,7 @@ function pageOrder(route: PageRoute): number {
 }
 
 function isAppRoute(id: string): id is Exclude<PageRoute, "agent-hub"> {
-  return id === "home" || id === "workbench" || id === "history" || id === "capabilities" || id === "model-config" || id === "settings" || id === "diagnostics" || id === "media" || id === "evaluation" || id === "statistics";
+  return id === "home" || id === "workbench" || id === "canvas" || id === "history" || id === "capabilities" || id === "model-config" || id === "settings" || id === "diagnostics" || id === "media" || id === "evaluation" || id === "statistics";
 }
 
 export function SecondaryPage({

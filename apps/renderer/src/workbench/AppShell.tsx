@@ -107,6 +107,7 @@ const StatisticsPage = lazyPanel(() => import("../StatisticsPage").then(module =
 
 const EvaluationPage = lazyPanel(() => import("../evaluation/EvaluationPage").then(module => ({ default: module.EvaluationPage })));
 
+const CanvasWorkspace = lazyPanel(() => import("../canvas/CanvasWorkspace"));
 const MediaPage = lazyPanel(() => import("../MediaPage").then(module => ({ default: module.MediaPage })));
 
 const AgentHubPage = lazyPanel(() => import("../AgentHub").then(module => ({ default: module.AgentHubPage })));
@@ -3065,6 +3066,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
               swarmScope={hubSwarmScope}
               onOpenMain={() => go("workbench")}
             />
+          ) : pageRoute === "canvas" ? (
+            <CanvasWorkspace key={executionTarget.id ?? "local"} client={client} runtimeAvailable={hubRuntimeConnected} />
           ) : pageRoute === "media" ? (
             <MediaPage remote={!!executionTarget.id} capabilities={capabilities} client={client} workspaceId={hubWorkspaceId} sessionId={snapshot?.sessionId} runtimeAvailable={hubRuntimeConnected} onInsert={insertPreparedPrompt} />
           ) : pageRoute === "evaluation" ? (

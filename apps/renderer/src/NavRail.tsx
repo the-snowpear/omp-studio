@@ -10,6 +10,7 @@ import { usePreviewMode } from "./preview/PreviewContext";
  *  entry point and the two active states animate on the same clock. */
 export type NavRailRoute =
   | "workbench"
+  | "canvas"
   | "home"
   | "history"
   | "capabilities"
@@ -21,7 +22,8 @@ const NAV_RAIL_ITEMS: ReadonlyArray<{ route: NavRailRoute; icon: IconName; label
      rows), not `layout`: the latter is the "toggle the left region" glyph in the
      titlebar and the View menu, and two identical marks in one window read as
      the same command. */
-  { route: "workbench", icon: "workbench", labelKey: "nav.workbench" },
+  { route: "workbench", icon: "workbench", labelKey: "nav.chat" },
+  { route: "canvas", icon: "canvas", labelKey: "nav.canvas" },
   { route: "home", icon: "home", labelKey: "nav.home" },
   { route: "history", icon: "history", labelKey: "nav.history" },
   { route: "capabilities", icon: "package", labelKey: "nav.capabilities" },

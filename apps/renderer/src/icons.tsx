@@ -68,6 +68,7 @@ const PATHS = {
      （ui_reference/agent-canvas/canvas.js）。`layout` / `panel` / `columns` / `rows`
      各只有一条分割线，这块是唯一同时给出「一栏 + 两行」的，所以四者不重影；
      18px 描边 1.6 下左栏净宽约 2.7、右侧每行约 3.4，都不糊。 */
+  canvas: '<rect x="1.5" y="6" width="4" height="4" rx="1"/><rect x="10.5" y="1.5" width="4" height="4" rx="1"/><rect x="10.5" y="10.5" width="4" height="4" rx="1"/><path d="M5.5 8C8.5 8 7 3.5 10.5 3.5M5.5 8c3 0 1.5 4.5 5 4.5"/>',
   workbench: '<path d="M2 3h12v10H2zM6 3v10M6 8h8"/>',
   columns: '<rect x="2" y="2.5" width="12" height="11" rx="1.2"/><path d="M8 2.5v11"/>',
   /* 对话工具区：两行「圆钮 + 条目」，读作一列可展开的工具卡片，而不是

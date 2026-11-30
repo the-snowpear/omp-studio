@@ -9,6 +9,18 @@ export const DIAGNOSTICS_INTENT_KEY = "omp.diagnosticsIntent";
 export const HUB_INTENT_KEY = "omp.hubIntent";
 export const MEDIA_INTENT_KEY = "omp.mediaIntent";
 
+type CanvasIntent = { newProject?: true; seedArtifactIds?: string[] };
+let canvasIntent: CanvasIntent | undefined;
+export function setCanvasIntent(intent: CanvasIntent) {
+  canvasIntent = intent;
+  window.dispatchEvent(new Event("omp-canvas-intent"));
+}
+export function takeCanvasIntent() {
+  const intent = canvasIntent;
+  canvasIntent = undefined;
+  return intent;
+}
+
 export type McTab = "providers" | "roles" | "subagents" | "websearch" | "presets" | "accounts";
 export type McIntent = { tab?: McTab; edit?: string; role?: string; assign?: string; agent?: string };
 export type CapTab = "skills" | "plugins" | "mcp" | "slash" | "disassembler" | "resources";

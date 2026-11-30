@@ -1,3 +1,4 @@
+import { setCanvasIntent } from "../pageIntents";
 import { useConversationDom } from "../conversationWorkspace/Context";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -172,6 +173,7 @@ export function AppMenu({ chrome, onRoute }: {
                   ? { disabled: true, title: marks ? t("common.unavailableInPreview") : t("common.unavailable") }
                   : { onClick: () => run(chrome.onPickProject) })}
               >{t("nav.openProject")}</MenuItem>
+              <MenuItem icon="canvas" onClick={() => run(() => { setCanvasIntent({ newProject: true }); onRoute("canvas"); })}>{t("canvas.create")}</MenuItem>
               <MenuItem icon="branch" disabled title={t("common.notImplemented")}>{t("shell.cloneRepo")}</MenuItem>
               <MenuItem icon="flask" disabled title={t("common.notImplemented")}>{t("shell.tempWorkspace")}</MenuItem>
               <div className="menu-sep" />

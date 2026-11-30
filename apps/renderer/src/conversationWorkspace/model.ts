@@ -1,6 +1,6 @@
 import type { DockPinMode, DockRect, DockScope } from "../dock/types";
 import type { ConversationSnapLayout, SnapTemplate } from "./snap";
-export type WorkspaceRoute = "home" | "workbench" | "history" | "agent-hub" | "capabilities" | "model-config" | "settings" | "diagnostics" | "media" | "evaluation" | "statistics";
+export type WorkspaceRoute = "home" | "workbench" | "canvas" | "history" | "agent-hub" | "capabilities" | "model-config" | "settings" | "diagnostics" | "media" | "evaluation" | "statistics";
 export type ConversationRef = { targetId: string | null; workspaceId?: string | undefined; sessionId?: string | undefined; draftId?: string | undefined; threadId?: string | undefined; historyId?: string | undefined; previewThreadId?: string | undefined; previewProjectId?: string | undefined };
 export type ConversationViewId = string;
 export type Rect = DockRect;

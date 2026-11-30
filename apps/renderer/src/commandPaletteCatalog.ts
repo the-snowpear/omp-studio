@@ -137,6 +137,7 @@ function staticGroups(preview: boolean): PaletteGroup[] {
       id: "pages",
       label: "palette.groupPages",
       items: [
+        { id: "page-canvas", icon: "canvas", label: "canvas.open", keywords: "canvas 画布", action: { kind: "route", route: "canvas" } },
         { id: "page-workbench", icon: "workbench", label: "nav.workbench", keywords: "workbench 工作台", action: { kind: "route", route: "workbench" } },
         { id: "page-home", icon: "home", label: "nav.home", keywords: "home 首页 项目主页", action: { kind: "route", route: "home" } },
         { id: "page-hub", icon: "bot", label: "nav.agentHub", keywords: "agent hub 代理", action: { kind: "route", route: "agent-hub" } },
