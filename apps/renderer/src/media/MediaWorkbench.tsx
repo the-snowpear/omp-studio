@@ -45,11 +45,13 @@ export function MediaWorkbench({
   initialType,
   visible = true,
   onOpenLibrary,
+  onOpenCanvas,
 }: {
   kinds?: readonly MediaKind[];
   initialType?: MediaKind;
   visible?: boolean;
   onOpenLibrary?: () => void;
+  onOpenCanvas?: ((artifactIds: string[]) => void) | undefined;
   client: StudioClient;
   workspaceId?: string | undefined;
   sessionId?: string | undefined;
@@ -58,7 +60,7 @@ export function MediaWorkbench({
   onArtifactsChanged(): void;
 }) {
   const { preview, marks } = usePreviewMode();
-  const { resolvedLanguage } = useI18n();
+  const { resolvedLanguage, t: translate } = useI18n();
   const zh = resolvedLanguage === "zh";
   const t = (cn: string, en: string) => (zh ? cn : en);
   const labels: Record<MediaKind, string> = zh
@@ -518,6 +520,7 @@ export function MediaWorkbench({
       className="media-workbench"
       aria-label={t("媒体工作台", "Media workbench")}
     >
+      {onOpenCanvas && <button className="btn small" onClick={() => onOpenCanvas(detail?.job.id === selected && detail ? detail.outputs.filter(output => output.kind !== "transcript").map(output => output.artifactId) : [])}>{translate("canvas.inCanvas")}</button>}
       {kinds.length > 1 ? (
         <WorkspaceTabs
           id={"media-kind-" + kinds[0]}

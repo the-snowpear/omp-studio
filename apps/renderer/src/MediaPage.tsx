@@ -7,6 +7,7 @@ import { MediaWorkbench, takeMediaIntent } from "./media/MediaWorkbench";
 import { WorkspacePanel, WorkspaceTabs } from "./workspaces/Workspace";
 import { useI18n } from "./i18n";
 import "./media/media.css";
+import { setCanvasIntent } from "./pageIntents";
 
 type MediaView = "generate" | "voice" | "library";
 const GENERATION_KINDS: readonly MediaKind[] = ["image", "video"];
@@ -22,6 +23,7 @@ export function MediaPage({
   remote = false,
   capabilities,
   onInsert,
+  onRoute,
 }: {
   client: StudioClient;
   workspaceId?: string | undefined;
@@ -30,6 +32,7 @@ export function MediaPage({
   remote?: boolean;
   capabilities?: CapabilityManifest | undefined;
   onInsert?: (text: string) => void;
+  onRoute?: (route: "canvas") => void;
 }) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -71,6 +74,7 @@ export function MediaPage({
         <MediaWorkbench
           {...common}
           kinds={GENERATION_KINDS}
+          onOpenCanvas={onRoute ? seedArtifactIds => { setCanvasIntent({ newProject: true, seedArtifactIds }); onRoute("canvas"); } : undefined}
           initialType={GENERATION_KINDS.includes(intent) ? intent : "image"}
           visible={view === "generate"}
           onOpenLibrary={() => setView("library")}

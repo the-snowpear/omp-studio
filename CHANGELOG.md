@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- 新增无限画布。可以在项目中编排文本和媒体素材，连接图片、视频、语音合成或转写节点，确认运行后将结果留在画布和产物库。
+
 ## [0.2.12] - 2026-11-28
 
 ### Added
