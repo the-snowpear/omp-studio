@@ -47,6 +47,23 @@ describe("MarkdownInline", () => {
   });
 });
 
+describe("chat math", () => {
+  it.each([false, true])("renders inline and display math without typesetting code (preview: %s)", (preview) => {
+    const { container } = render(markdown("Energy: $E=mc^2$. Literal: `$x^2$`.\n\n$$\n\\frac{1}{3}\n$$", "en", preview));
+    expect(container.querySelectorAll(".katex")).toHaveLength(2);
+    expect(container.querySelector(".katex-display math mfrac")).not.toBeNull();
+    expect(container.querySelector("code")?.textContent).toBe("$x^2$");
+  });
+
+  it("keeps a display equation together across streaming updates and blank lines", () => {
+    const prefix = "Before the equation:\n\n$$\n\\begin{aligned}\na &= b \\\\\n\n";
+    const view = render(<MarkdownText text={prefix} streaming />);
+    view.rerender(<MarkdownText text={prefix + "c &= d\n\\end{aligned}\n$$\n\nAfter the equation."} streaming />);
+    expect(view.container.querySelectorAll(".katex-display math mtable mtr")).toHaveLength(2);
+    expect(screen.getByText("After the equation.")).toBeTruthy();
+  });
+});
+
 describe("AI Markdown file references", () => {
   it("waits for the Host and links actual bare files and directories while keeping API text plain", async () => {
     vi.useFakeTimers();

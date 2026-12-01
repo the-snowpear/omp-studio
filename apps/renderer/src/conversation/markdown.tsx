@@ -8,8 +8,11 @@ import { graphicFormat } from "../graphics/graphic-types";
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
+import rehypeKatex from "rehype-katex";
+import "katex/dist/katex.min.css";
 import { commandLanguages } from "../highlight/commandLanguages";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import { scanStreamingMarkdown, type StreamingCodeFence, type StreamingMarkdownScan } from "./markdownBlocks";
 import { withMagicKeywordChildren } from "./magicKeywordMarkdown";
 import { LazyMermaid } from "./LazyMermaid";
@@ -22,8 +25,9 @@ import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { withMarkdownSource } from "./markdownSource";
 
-const REMARK: Options["remarkPlugins"] = [remarkGfm];
-const HIGHLIGHT: Options["rehypePlugins"] = [[rehypeHighlight, { detect: false, plainText: ["mermaid"], languages: commandLanguages, aliases: { powershell: ["pwsh", "ps1"] } }]];
+const REMARK: Options["remarkPlugins"] = [remarkGfm, remarkMath];
+const MATH: Options["rehypePlugins"] = [[rehypeKatex, { trust: false }]];
+const HIGHLIGHT: Options["rehypePlugins"] = [...MATH, [rehypeHighlight, { detect: false, plainText: ["mermaid"], languages: commandLanguages, aliases: { powershell: ["pwsh", "ps1"] } }]];
 const MAX_HIGHLIGHT_CHARS = 96 * 1024;
 
 export function isSafeMarkdownUrl(value: string, image = false): boolean {
@@ -158,7 +162,7 @@ function componentsFor(streaming: boolean, magic: boolean, highlightEligible = f
 
 const MarkdownBlock = memo(function MarkdownBlock({ text, streaming, magic, staticPreview, sourceOffset }: { text: string; streaming: boolean; magic: boolean; staticPreview: boolean; sourceOffset?: number | undefined }) {
   const highlightEligible = !streaming && text.length <= MAX_HIGHLIGHT_CHARS;
-  const plugins = highlightEligible && !performanceOptions.highlightWorker ? HIGHLIGHT : undefined;
+  const plugins = highlightEligible && !performanceOptions.highlightWorker ? HIGHLIGHT : MATH;
   const components = useMemo(() => {
     const base = componentsFor(streaming, magic, highlightEligible, staticPreview);
     return sourceOffset === undefined ? base : withMarkdownSource(base, sourceOffset);
@@ -216,5 +220,5 @@ export const MarkdownText = memo(function MarkdownText({ text, streaming = false
 });
 
 export const MarkdownInline = memo(function MarkdownInline({ text, magicKeywords = false }: { text: string; magicKeywords?: boolean; k?: string }) {
-  return <span className="md-inline"><ReactMarkdown urlTransform={(url, key) => key === "href" || parseFileReference(url, true) ? url : defaultUrlTransform(url)} remarkPlugins={REMARK} components={componentsFor(false, magicKeywords)} unwrapDisallowed>{text}</ReactMarkdown></span>;
+  return <span className="md-inline"><ReactMarkdown urlTransform={(url, key) => key === "href" || parseFileReference(url, true) ? url : defaultUrlTransform(url)} remarkPlugins={REMARK} rehypePlugins={MATH} components={componentsFor(false, magicKeywords)} unwrapDisallowed>{text}</ReactMarkdown></span>;
 });

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - 新增无限画布。可以在项目中编排文本和媒体素材，连接图片、视频、语音合成或转写节点，确认运行后将结果留在画布和产物库。
+- 聊天支持用 `$…$` 显示行内 LaTeX 公式，以及用独立的 `$$` 围栏显示块级公式。
+- Chat renders inline LaTeX with `$…$` and display equations with standalone `$$` fences.
 
 ## [0.2.12] - 2026-11-28
 

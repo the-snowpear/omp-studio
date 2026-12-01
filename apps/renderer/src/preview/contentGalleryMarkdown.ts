@@ -92,7 +92,8 @@ export function getContentGalleryMarkdown(zh = isZh()): string {
     "转义：\\*字面星号\\*、\\[字面方括号\\]、a &lt; b &amp;&amp; c &gt; d、&copy;。",
     '    // 缩进代码块\n    const message = "四个空格开启代码块";\n\n~~~json\n{"fence": "tilde"}\n~~~',
     "四反引号围栏内保留三反引号：\n\n````markdown\n```ts\nconst nestedFence = true;\n```\n````",
-    "HTML 标签保留为文本：<details><summary>说明</summary>内容</details>。当前正文没有启用原始 HTML 或数学公式插件，`$x^2$` 与 `[^note]` 保留原文。",
+    "行内公式：$E=mc^2$。块级公式：\n\n$$\n\\int_0^1 x^2\\,dx = \\frac{1}{3}\n$$",
+    "HTML 标签保留为文本：<details><summary>说明</summary>内容</details>。代码中的 `$x^2$` 和脚注标记 `[^note]` 保留原文。",
   ] : [
     "# Heading 1 · Content Gallery", "## Heading 2", "### Heading 3", "#### Heading 4", "##### Heading 5", "###### Heading 6",
     "Setext Heading 1\n================", "Setext Heading 2\n----------------",
@@ -113,7 +114,8 @@ export function getContentGalleryMarkdown(zh = isZh()): string {
     "Escapes: \\*literal asterisks\\*, \\[literal brackets\\], a &lt; b &amp;&amp; c &gt; d, &copy;.",
     '    // Indented code block\n    const message = "Four spaces open a code block";\n\n~~~json\n{"fence": "tilde"}\n~~~',
     "Four-backtick fence preserving three backticks inside:\n\n````markdown\n```ts\nconst nestedFence = true;\n```\n````",
-    "HTML tags stay literal text: <details><summary>Details</summary>Body</details>. Neither raw HTML nor math plugins are enabled here, so `$x^2$` and `[^note]` stay literal.",
+    "Inline math: $E=mc^2$. Display math:\n\n$$\n\\int_0^1 x^2\\,dx = \\frac{1}{3}\n$$",
+    "HTML tags stay literal text: <details><summary>Details</summary>Body</details>. The code span `$x^2$` and footnote marker `[^note]` stay literal."
   ]).join("\n\n");
 }
 

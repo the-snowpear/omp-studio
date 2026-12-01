@@ -18,6 +18,7 @@ type Checkpoint = {
   readonly at: number;
   readonly fence: Fence | null;
   readonly openFence: OpenFence | null;
+  readonly mathFenceSize: number;
 };
 type CheckpointCandidate = Checkpoint & { readonly cutCount: number };
 
@@ -40,7 +41,7 @@ export type StreamingMarkdownScan = {
   readonly referenceAt: number;
 };
 
-const EMPTY_CHECKPOINT: Checkpoint = { at: 0, fence: null, openFence: null };
+const EMPTY_CHECKPOINT: Checkpoint = { at: 0, fence: null, openFence: null, mathFenceSize: 0 };
 const APPEND_HEAD_ANCHOR = 64;
 const APPEND_TAIL_ANCHOR = 256;
 
@@ -132,6 +133,7 @@ export function scanStreamingMarkdown(source: string, previous?: StreamingMarkdo
   const cuts: number[] = [];
   let fence = base.fence;
   let openFence = base.openFence;
+  let mathFenceSize = base.mathFenceSize;
   /** 最近 CHECKPOINT_LAG_LINES 个完整行行首的可恢复状态，够数时取最旧的那个当新检查点。 */
   const candidates: CheckpointCandidate[] = [];
   let offset = base.at;
@@ -140,12 +142,18 @@ export function scanStreamingMarkdown(source: string, previous?: StreamingMarkdo
     const complete = newline >= 0;
     /* 只有完整行能当检查点：末尾那半行的内容下一帧还会变。 */
     if (complete) {
-      candidates.push({ at: offset, fence, openFence, cutCount: cuts.length });
+      candidates.push({ at: offset, fence, openFence, mathFenceSize, cutCount: cuts.length });
       if (candidates.length > CHECKPOINT_LAG_LINES) candidates.shift();
     }
     const raw = source.slice(offset, complete ? newline + 1 : source.length);
     const line = raw.replace(/\r?\n$/, "");
-    const token = fenceAt(line);
+    const mathFence = fence === null ? /^ {0,3}(\${2,})([^$]*)$/.exec(line) : null;
+    if (mathFence !== null) {
+      const size = mathFence[1]!.length;
+      if (mathFenceSize === 0) mathFenceSize = size;
+      else if (size >= mathFenceSize && mathFence[2]!.trim() === "") mathFenceSize = 0;
+    }
+    const token = mathFenceSize === 0 ? fenceAt(line) : null;
     if (token !== null) {
       if (fence === null) {
         const markerOffset = line.search(/[`~]/);
@@ -162,7 +170,7 @@ export function scanStreamingMarkdown(source: string, previous?: StreamingMarkdo
       }
     }
     offset += raw.length;
-    if (keepWhole || fence !== null || line.trim().length !== 0) continue;
+    if (keepWhole || fence !== null || mathFenceSize !== 0 || line.trim().length !== 0) continue;
     const first = lineAt(source, offset);
     const next = first?.line ?? "";
     const second = first === null ? null : lineAt(source, first.next);
@@ -179,7 +187,7 @@ export function scanStreamingMarkdown(source: string, previous?: StreamingMarkdo
   const promotedCuts = cuts.slice(0, promoteCount);
   const checkpoint: Checkpoint = candidate === undefined
     ? base
-    : { at: candidate.at, fence: candidate.fence, openFence: candidate.openFence };
+    : { at: candidate.at, fence: candidate.fence, openFence: candidate.openFence, mathFenceSize: candidate.mathFenceSize };
   const promoted = blocksAt(source, baseFrozenAt, promotedCuts);
   const frozen = promoted.length === 0 ? baseFrozen : [...baseFrozen, ...promoted];
   const frozenAt = promotedCuts.at(-1) ?? baseFrozenAt;
