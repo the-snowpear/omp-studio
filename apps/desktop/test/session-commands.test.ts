@@ -52,6 +52,40 @@ const baseOptions = {
   interaction: {} as DesktopInteractionHost,
 };
 
+test("canvas deletion retries retaining paid media before removing the session catalog entry", async () => {
+  const profile = await mkdtemp(join(tmpdir(), "omp-canvas-retain-"));
+  const agentDir = join(profile, "agent"), sessions = join(agentDir, "sessions"), cwd = join(profile, "project");
+  const transcript = join(sessions, "paid.jsonl");
+  const previous = process.env.OMP_AGENT_DIR;
+  let attempts = 0, retained = false;
+  try {
+    await mkdir(sessions, { recursive: true }); await mkdir(cwd);
+    await writeFile(transcript, JSON.stringify({ type: "session", id: "paid", timestamp: T0, studioOrigin: "studio-host", cwd }) + "\n");
+    process.env.OMP_AGENT_DIR = agentDir;
+    const commands = createDesktopSemanticCommands({ ...baseOptions,
+      evacuateResident: async () => ({ found: false }),
+      makeDeleteService: () => ({ delete: async () => {
+        assert.equal(retained, true);
+        await rm(transcript);
+        return { sessionId: "paid", deleted: true, nativeCleanup: { status: "complete" } };
+      } }) as unknown as StudioSessionDeleteService,
+      finishManagedArtifacts: async (_id, cascade, workspace) => {
+        assert.equal(cascade, false); assert.equal(workspace, "canvas-workspace");
+        if (++attempts === 1) throw Error("Artifact catalog unavailable");
+        retained = true;
+      },
+    });
+    assert.equal((await commands.deleteWorkspaceSessions!(cwd, "canvas-workspace")).warnings, 1);
+    assert.ok(await readFile(transcript));
+    assert.deepEqual(await commands.deleteWorkspaceSessions!(cwd, "canvas-workspace"), { deleted: 1, warnings: 0 });
+    assert.equal(attempts, 2);
+    await assert.rejects(readFile(transcript), { code: "ENOENT" });
+  } finally {
+    if (previous === undefined) delete process.env.OMP_AGENT_DIR; else process.env.OMP_AGENT_DIR = previous;
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
 test("session.archive keeps the crash-tail grace armed for a dormant session", async () => {
   const calls: ArchiveCall[] = [];
   const commands = createDesktopSemanticCommands({ ...baseOptions, archive: archiveStub(calls) });

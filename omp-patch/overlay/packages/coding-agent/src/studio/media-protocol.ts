@@ -97,6 +97,13 @@ export type MediaOperation =
 			}>;
 	  }
 	| { kind: "media.read"; sessionId: string; id: string }
+	| {
+			kind: "media.startOnce";
+			sessionId: string;
+			submissionId: string;
+			request: MediaRequest;
+			inputTransfers?: Array<{ artifactId: string; transferId: string }>;
+	  }
 	| { kind: "media.cancel"; sessionId: string; id: string }
 	| { kind: "media.resume"; sessionId: string; id: string }
 	| { kind: "media.close"; sessionId: string; id: string };
@@ -104,6 +111,7 @@ export interface MediaResultMap {
 	"media.models": { available: boolean; models: MediaModelChoice[]; nextCursor?: string };
 	"media.list": { available: boolean; jobs: MediaJob[] };
 	"media.start": { job: MediaJob };
+	"media.startOnce": { job: MediaJob };
 	"media.read": MediaDetail;
 	"media.cancel": { job: MediaJob };
 	"media.resume": { job: MediaJob };
@@ -113,6 +121,7 @@ export const MEDIA_OPERATION_KINDS = [
 	"media.models",
 	"media.list",
 	"media.start",
+	"media.startOnce",
 	"media.read",
 	"media.cancel",
 	"media.resume",
@@ -268,8 +277,8 @@ export function validateMediaOperation(value: unknown): asserts value is MediaOp
 		"sessionId",
 		...(kind === "media.models"
 			? ["cursor"]
-			: kind === "media.start"
-				? ["request", "inputTransfers"]
+			: kind === "media.start" || kind === "media.startOnce"
+				? ["request", "inputTransfers", ...(kind === "media.startOnce" ? ["submissionId"] : [])]
 				: kind === "media.list"
 					? []
 					: ["id"]),
@@ -277,7 +286,8 @@ export function validateMediaOperation(value: unknown): asserts value is MediaOp
 	text(input.sessionId);
 	if (input.cursor !== undefined) text(input.cursor);
 	if (input.id !== undefined) identifier(input.id);
-	if (kind === "media.start") {
+	if (kind === "media.start" || kind === "media.startOnce") {
+		if (kind === "media.startOnce") identifier(input.submissionId);
 		validateMediaRequest(input.request);
 		if (input.inputTransfers !== undefined) {
 			if (!Array.isArray(input.inputTransfers) || input.inputTransfers.length > 10)

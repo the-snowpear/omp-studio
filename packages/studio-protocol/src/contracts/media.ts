@@ -15,6 +15,7 @@ export type MediaOperation =
   | { kind: "media.models"; sessionId: string; cursor?: string }
   | { kind: "media.list"; sessionId: string }
   | { kind: "media.start"; sessionId: string; request: MediaRequest; /** Main-only input grants; rejected at public IPC. */ inputTransfers?: Array<{ artifactId: string; transferId: string }> }
+  | { kind: "media.startOnce"; sessionId: string; submissionId: string; request: MediaRequest; inputTransfers?: Array<{ artifactId: string; transferId: string }> }
   | { kind: "media.read"; sessionId: string; id: string }
   | { kind: "media.cancel"; sessionId: string; id: string }
   | { kind: "media.resume"; sessionId: string; id: string }
@@ -23,12 +24,13 @@ export interface MediaResultMap {
   "media.models": { available: boolean; models: MediaModelChoice[]; nextCursor?: string };
   "media.list": { available: boolean; jobs: MediaJob[] };
   "media.start": { job: MediaJob };
+  "media.startOnce": { job: MediaJob };
   "media.read": MediaDetail;
   "media.cancel": { job: MediaJob };
   "media.resume": { job: MediaJob };
   "media.close": { closed: boolean };
 }
-export const MEDIA_OPERATION_KINDS = ["media.models", "media.list", "media.start", "media.read", "media.cancel", "media.resume", "media.close"] as const;
+export const MEDIA_OPERATION_KINDS = ["media.models", "media.list", "media.start", "media.startOnce", "media.read", "media.cancel", "media.resume", "media.close"] as const;
 export function isMediaOperationKind(kind: string): kind is MediaOperation["kind"] { return (MEDIA_OPERATION_KINDS as readonly string[]).includes(kind); }
 export function mediaInputArtifacts(request: MediaRequest): string[] {
   return [...new Set(request.type === "image" ? request.inputArtifacts ?? [] : request.type === "transcription" ? [request.audioArtifact] : request.type === "video" ? [...(request.firstFrame ? [request.firstFrame] : []), ...(request.lastFrame ? [request.lastFrame] : []), ...(request.references?.map(ref => ref.artifactId) ?? [])] : [])];

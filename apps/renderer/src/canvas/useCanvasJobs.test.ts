@@ -113,6 +113,58 @@ it.each(["interrupted", "paused", "failed"] as const)("retains a resumable %s vi
   expect(media.close).not.toHaveBeenCalled();
 });
 
+it("keeps partial paid outputs on a failed job and does not duplicate them when collection is retried", async () => {
+  let persisted = document;
+  const buffer = new CanvasBuffer(document, "p", {
+    read: async () => ({ project, document: persisted }),
+    save: async (_id, doc, revision) => { persisted = doc; return { project, revision: revision + 1 }; },
+  }, vi.fn(), vi.fn());
+  const failed = { ...job, state: "failed" as const, outputCount: 1, error: "Second output failed" };
+  const media = { read: async () => ({ ...detail, job: failed }), close: vi.fn() };
+  await reconcileJob(buffer, media, "g", failed, () => true);
+  await reconcileJob(buffer, media, "g", failed, () => true);
+  expect(persisted.nodes.filter(node => node.artifactId === "library-result")).toHaveLength(1);
+  expect(persisted.nodes[0]?.run?.state).toBe("failed");
+  expect(media.close).toHaveBeenCalled();
+});
+
+it("recovers an accepted job when its start receipt and original node binding were lost", async () => {
+  let persisted: CanvasDocument = { ...document, nodes: [], edges: [] };
+  const buffer = new CanvasBuffer(persisted, "p", {
+    read: async () => ({ project, document: persisted }),
+    save: async (_id, doc, revision) => { persisted = doc; return { project, revision: revision + 1 }; },
+  }, vi.fn(), vi.fn());
+  const media: CanvasMedia = { sessionId: "s", models: vi.fn(async () => []), runs: vi.fn(async () => []),
+    list: vi.fn(async () => [job]), read: vi.fn(async () => detail), close: vi.fn(async () => {}),
+    start: vi.fn(), resume: vi.fn(), cancel: vi.fn() };
+  const problem = vi.fn();
+  const hook = renderHook(() => useCanvasJobs(buffer, media, false, problem));
+  await waitFor(() => expect(media.close).toHaveBeenCalled());
+  expect(persisted.nodes.some(node => node.artifactId === "library-result")).toBe(true);
+  expect(media.start).not.toHaveBeenCalled();
+  hook.unmount();
+  await buffer.flush();
+});
+
+it("keeps the original node when a job starts between reading bindings and listing tasks", async () => {
+  const initial: CanvasDocument = { ...document, nodes: [{ id: "g", kind: "gen.video", x: 0, y: 0 }] };
+  let persisted = initial, reads = 0;
+  const buffer = new CanvasBuffer(initial, "p", {
+    read: async () => ({ project, document: persisted }),
+    save: async (_id, doc, revision) => { persisted = doc; return { project, revision: revision + 1 }; },
+  }, vi.fn(), vi.fn());
+  const media: CanvasMedia = { sessionId: "s", models: vi.fn(),
+    runs: vi.fn(async () => ++reads === 1 ? [] : [{ node: initial.nodes[0]!, run: { jobId: job.id, state: "queued" as const, startedAt: 1 } }]),
+    list: vi.fn(async () => [job]), read: vi.fn(async () => detail), close: vi.fn(async () => {}),
+    start: vi.fn(), resume: vi.fn(), cancel: vi.fn() };
+  const problem = vi.fn();
+  const hook = renderHook(() => useCanvasJobs(buffer, media, false, problem));
+  await waitFor(() => expect(media.close).toHaveBeenCalled());
+  expect(persisted.nodes.filter(node => node.kind.startsWith("gen."))).toHaveLength(1);
+  expect(persisted.edges[0]?.source).toBe("g");
+  hook.unmount(); await buffer.flush();
+});
+
 it.each([
   { type: "image" as const, text: "I cannot generate that image.", textTruncated: false, lengths: [29] },
   { type: "transcription" as const, text: "a".repeat(60000), textTruncated: true, lengths: [20000, 20000, 20000] },
@@ -138,7 +190,7 @@ it.each([
 
 it.each([false, true])("wakes an idle monitor for an accepted job (handle save fails: %s)", async (saveFails) => {
   const initial: CanvasDocument = { ...document, nodes: [{ id: "g", kind: "gen.video", x: 0, y: 0 }] };
-  let persisted = initial, fail = saveFails;
+  let persisted = initial, fail = saveFails, accepted = false;
   const buffer = new CanvasBuffer(initial, "p", {
     read: async () => ({ project, document: persisted }),
     save: async (_id, doc, revision) => {
@@ -148,13 +200,14 @@ it.each([false, true])("wakes an idle monitor for an accepted job (handle save f
     },
   }, vi.fn(), vi.fn());
   const media: CanvasMedia = {
-    sessionId: "s", models: vi.fn(async () => []),
-    list: vi.fn(async () => [job]), read: vi.fn(async () => detail),
+    sessionId: "s", models: vi.fn(async () => []), runs: vi.fn(async () => []),
+    list: vi.fn(async () => accepted ? [job] : []), read: vi.fn(async () => detail),
     start: vi.fn(), resume: vi.fn(), cancel: vi.fn(), close: vi.fn(async () => {}),
   };
   const problem = vi.fn();
   const hook = renderHook(() => useCanvasJobs(buffer, media, false, problem));
   await waitFor(() => expect(media.list).toHaveBeenCalledTimes(1));
+  accepted = true;
   await act(async () => { buffer.patch("g", { run: { jobId: "j", state: "queued", startedAt: 1 } }, false); });
   if (saveFails) {
     await waitFor(() => expect(problem).toHaveBeenCalled());

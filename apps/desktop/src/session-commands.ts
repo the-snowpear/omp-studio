@@ -267,6 +267,10 @@ export function createDesktopSemanticCommands(options: {
     retainForWorkspace?: string,
   ) {
     if (!archivedOnly) await releaseResidentSession(options, sessionId, evacuation);
+    // Canvas deletion promises to retain paid outputs. Leave the transcript
+    // discoverable until promotion succeeds, so the next sweep retries it.
+    if (retainForWorkspace !== undefined)
+      await options.finishManagedArtifacts?.(sessionId, deleteManagedArtifacts, retainForWorkspace);
     const removed = await service.delete(sessionId, { archivedOnly }).catch((error: unknown) => {
       if (error instanceof SessionDeleteServiceError && error.code === "SESSION_NOT_ARCHIVED") {
         throw new StudioHostError("INVALID_ARGUMENT", desktopText("此会话已取消归档，已跳过。", "Skipped because the session was unarchived."));
@@ -274,7 +278,8 @@ export function createDesktopSemanticCommands(options: {
       throw error;
     });
     let artifactsWarning = false;
-    await options.finishManagedArtifacts?.(sessionId, deleteManagedArtifacts, retainForWorkspace).catch(() => { artifactsWarning = true; });
+    if (retainForWorkspace === undefined)
+      await options.finishManagedArtifacts?.(sessionId, deleteManagedArtifacts).catch(() => { artifactsWarning = true; });
     // Best-effort residue cleanup: the transcript/artifacts are the primary
     // object; a failing related-record removal must not fail the delete.
     await Promise.resolve(options.telemetryStore?.().remove?.(sessionId)).catch(() => undefined);
@@ -534,7 +539,7 @@ export function createDesktopSemanticCommands(options: {
           operation = { ...operation, inputTransfers: grants, ...(cwd ? { targetCwd: cwd } : {}) };
         } catch (cause) { await options.mediaFiles.releaseInputs(mediaDirectory, grants); throw cause; }
       }
-      if (operation.kind === "media.start") {
+      if (operation.kind === "media.start" || operation.kind === "media.startOnce") {
         if (!mediaDirectory || !options.mediaFiles) throw missingRuntime("The private desktop media channel is unavailable");
         try {
           let remainingBytes = 64 * 1024 * 1024;

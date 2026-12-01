@@ -15,6 +15,7 @@ export type CanvasPort =
 export interface CanvasRunState {
   readonly jobId: string;
   readonly state:
+    | "submitting"
     | "queued"
     | "running"
     | "waiting"
@@ -28,6 +29,13 @@ export interface CanvasRunState {
   readonly error?: string;
   readonly cost?: number;
   readonly canResume?: boolean;
+  /** Outputs already placed on the canvas; preserved while a video resumes. */
+  readonly collected?: readonly string[];
+}
+/** Host-owned reservation, persisted before sending a billable request. */
+export interface CanvasRunBinding {
+  readonly node: CanvasNode;
+  readonly run: CanvasRunState;
 }
 export interface CanvasNode {
   readonly id: string; // ≤64 字符，文档内唯一

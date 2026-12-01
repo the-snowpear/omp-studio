@@ -25,11 +25,14 @@ import {
 } from "../media-protocol";
 import { StudioMediaFiles } from "./media-files";
 import { SessionControlError } from "./session-control-service";
+import { runtimeText } from "../locale";
 
 interface StoredJob extends MediaDetail {
 	schemaVersion: 1;
 	instance: string;
 	remoteJobId?: string;
+	submissionId?: string;
+	closed?: boolean;
 }
 interface Task {
 	stored: StoredJob;
@@ -191,6 +194,7 @@ export class StudioMediaService {
 	readonly #instance = randomUUID();
 	readonly #tasks = new Map<string, Task>();
 	readonly #loaded = new Map<string, Promise<void>>();
+	readonly #closedSubmissions = new Set<string>();
 	readonly #files: StudioMediaFiles | undefined;
 	readonly #unsubscribe: () => void;
 	#disposed = false;
@@ -229,7 +233,11 @@ export class StudioMediaService {
 					try {
 						const stored = value as StoredJob;
 						if (stored.schemaVersion !== 1 || stored.job.sessionId !== sessionId) continue;
-						const { job, request, outputs, text, textTruncated } = stored;
+						if (stored.closed && stored.submissionId) {
+							this.#closedSubmissions.add(`${sessionId}:${stored.submissionId}`);
+							continue;
+						}
+						const { job } = stored;
 						if (this.#tasks.has(job.id)) continue;
 						if (active(job)) {
 							job.state = "interrupted";
@@ -301,7 +309,23 @@ export class StudioMediaService {
 				"COMMAND_BLOCKED",
 				"The authenticated desktop media file channel is unavailable",
 			);
-		if (operation.kind === "media.start") {
+		if (operation.kind === "media.start" || operation.kind === "media.startOnce") {
+			const submissionId = operation.kind === "media.startOnce" ? operation.submissionId : undefined;
+			if (submissionId) {
+				const previous = this.#tasks.get(submissionId);
+				if (previous?.stored.job.sessionId === operation.sessionId) {
+					await this.#files.releaseInputs((operation.inputTransfers ?? []).map(row => row.transferId));
+					return { job: previous.stored.job };
+				}
+				if (this.#closedSubmissions.has(`${operation.sessionId}:${submissionId}`))
+					throw new SessionControlError(
+						"COMMAND_BLOCKED",
+						runtimeText(
+							"此生成任务已结束，请重新确认后发起新任务",
+							"This generation was already closed; review a new run before submitting again",
+						),
+					);
+			}
 			if (own.length >= 50 || own.filter(task => active(task.stored.job)).length >= 4)
 				throw new SessionControlError(
 					"COMMAND_BLOCKED",
@@ -315,11 +339,12 @@ export class StudioMediaService {
 					"Media inputs must be staged by the desktop artifact boundary",
 				);
 			this.#candidates(operation.request); // Resolve before recording or submitting a task.
-			const id = randomUUID();
+			const id = submissionId ?? randomUUID();
 			const task: Task = {
 				stored: {
 					schemaVersion: 1,
 					instance: this.#instance,
+					...(submissionId ? { submissionId } : {}),
 					job: {
 						id,
 						sessionId: operation.sessionId,
@@ -336,8 +361,8 @@ export class StudioMediaService {
 				controller: new AbortController(),
 				tail: Promise.resolve(),
 			};
-			this.#tasks.set(id, task);
 			await this.#persist(task);
+			this.#tasks.set(id, task);
 			this.#launch(task, grants);
 			return { job: task.stored.job };
 		}
@@ -383,7 +408,19 @@ export class StudioMediaService {
 		await task.promise;
 		// Operations are serialized and the worker has settled: no writer can resurrect this job.
 		await task.tail;
-		await this.#files.removeJob(operation.sessionId, operation.id, task.stored.outputs);
+		if (task.stored.submissionId) {
+			// Keep the submission identity after outputs are released. A delayed retry
+			// must never create another billable job, including after a Runtime restart.
+			const closed = {
+				schemaVersion: 1,
+				submissionId: task.stored.submissionId,
+				closed: true,
+				job: task.stored.job,
+			};
+			await this.#files.saveJob(operation.sessionId, operation.id, closed);
+			this.#closedSubmissions.add(`${operation.sessionId}:${task.stored.submissionId}`);
+			await this.#files.removeOutputs(operation.sessionId, task.stored.outputs);
+		} else await this.#files.removeJob(operation.sessionId, operation.id, task.stored.outputs);
 		this.#tasks.delete(operation.id);
 		return { closed: true };
 	}

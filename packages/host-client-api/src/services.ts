@@ -405,10 +405,13 @@ export interface HostSessionArchiveProvider {
 export interface HostCanvasService {
   list(): Promise<QueryResult<"canvas.projects.list">>;
   read(input: QueryInput<"canvas.project.read">): Promise<QueryResult<"canvas.project.read">>;
+  runs(input: QueryInput<"canvas.project.runs">): Promise<QueryResult<"canvas.project.runs">>;
   create(input: CommandInput<"canvas.project.create">): Promise<CommandResult<"canvas.project.create">>;
   rename(input: CommandInput<"canvas.project.rename">): Promise<CommandResult<"canvas.project.rename">>;
   save(input: CommandInput<"canvas.project.save">): Promise<CommandResult<"canvas.project.save">>;
   ensureSession(input: CommandInput<"canvas.project.ensureSession">): Promise<CommandResult<"canvas.project.ensureSession">>;
+  start(input: CommandInput<"canvas.project.start">): Promise<CommandResult<"canvas.project.start">>;
+  releaseRun(input: CommandInput<"canvas.project.releaseRun">): Promise<CommandResult<"canvas.project.releaseRun">>;
   delete(input: CommandInput<"canvas.project.delete">): Promise<CommandResult<"canvas.project.delete">>;
 }
 

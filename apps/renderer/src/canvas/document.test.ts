@@ -6,6 +6,25 @@ const project = { projectId: "p" } as CanvasProject;
 const note: CanvasNode = { id: "note", kind: "text", x: 0, y: 0, text: "saved" };
 const blank: CanvasDocument = { schemaVersion: 1, revision: 0, viewport: { x: 0, y: 0, zoom: 1 }, nodes: [], edges: [] };
 const buffers: CanvasBuffer[] = [];
+
+it("recovers another view's saved results even while this view has an unrelated draft", async () => {
+  const run = { jobId: "j", state: "running" as const, startedAt: 1 };
+  const generator: CanvasNode = { id: "g", kind: "gen.image", x: 300, y: 0, run };
+  const result: CanvasNode = { id: "asset:paid", kind: "image", artifactId: "paid", x: 700, y: 0 };
+  const edge = { id: "result-edge", source: "g", target: result.id, targetPort: "result" as const };
+  const fresh: CanvasDocument = { ...blank, revision: 1, nodes: [note, { ...generator, run: { ...run, state: "completed" } }, result], edges: [edge] };
+  const value = new CanvasBuffer({ ...blank, nodes: [note, generator] }, "p", {
+    read: async () => ({ project, document: fresh }),
+    save: async () => ({ project, revision: 2 }),
+  }, vi.fn(), vi.fn());
+  buffers.push(value);
+  value.patch("note", { text: "Local draft" });
+  expect(await value.refreshRun("g", "j")).toBe(true);
+  expect(value.get().nodes[0]?.text).toBe("Local draft");
+  expect(value.get().nodes.find(node => node.id === "g")?.run?.state).toBe("completed");
+  expect(value.get().nodes).toContain(result);
+  expect(value.get().edges).toContain(edge);
+});
 function buffer(nodes: CanvasNode[] = [note]) {
   let persisted: CanvasDocument = { ...blank, nodes };
   const value = new CanvasBuffer(persisted, "p", {

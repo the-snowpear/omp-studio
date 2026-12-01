@@ -137,6 +137,7 @@ export class CanvasBuffer {
     this.submitting.add(id);
     return () => this.submitting.delete(id);
   }
+  isHeld(id: string) { return this.submitting.has(id); }
   private removesJob(next: CanvasDocument) {
     const ids = new Set(next.nodes.map((n) => n.id));
     return this.doc.nodes.some(
@@ -198,6 +199,38 @@ export class CanvasBuffer {
       this.saving = undefined;
     });
     return this.saving;
+  }
+  async reload() {
+    // Read completed results from another view before persisting our stale run state.
+    const before = this.doc;
+    const fresh = await this.repo.read(this.projectId);
+    // Preserve local edits and pending results; the ordinary save-conflict path
+    // reloads them from the now-durable copy before this view can start again.
+    if (this.doc !== before || this.dirty) return;
+    this.doc = fresh.document;
+    this.past = [];
+    this.future = [];
+    this.saved(fresh.project);
+    this.publish();
+  }
+  async refreshRun(nodeId: string, jobId: string) {
+    const fresh = await this.repo.read(this.projectId);
+    const remote = fresh.document.nodes.find(node => node.id === nodeId && node.run?.jobId === jobId);
+    if (!remote?.run || activeRun(remote.run.state) || resumable(remote.run)) return false;
+    // Another view durably collected this job before closing it. Merge those
+    // results even while this view has unrelated unsaved edits.
+    const resultEdges = fresh.document.edges.filter(edge => edge.source === nodeId && edge.targetPort === "result");
+    const resultIds = new Set(resultEdges.map(edge => edge.target));
+    this.edit(doc => {
+      if (!doc.nodes.some(node => node.id === nodeId && node.run?.jobId === jobId)) return doc;
+      const existing = new Set(doc.nodes.map(node => node.id));
+      return { ...doc,
+        nodes: [...doc.nodes.map(node => node.id === nodeId ? { ...node, run: remote.run! } : node),
+          ...fresh.document.nodes.filter(node => resultIds.has(node.id) && !existing.has(node.id))],
+        edges: [...doc.edges, ...resultEdges.filter(edge => !doc.edges.some(current => current.id === edge.id))],
+      };
+    }, false);
+    return true;
   }
   private async write() {
     this.setStatus("saving");

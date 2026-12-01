@@ -47,6 +47,8 @@ import type { DarwinPlatformServices, DarwinEndpointProviders } from "@omp-studi
 import { DarwinPlatformPort, DarwinPrivateEndpoint } from "@omp-studio/platform-darwin";
 import { CanvasProjectStore, WorkspaceRegistry, createProcessProbe, ensurePrivateSocketDirectory, parseWindowsUserSid, type RuntimeResolverEnvironment } from "@omp-studio/studio-host";
 import { artifactLibraryForProfile } from "./artifact-library.js";
+import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
+import { startCanvasMedia } from "./canvas-media.js";
 import { createSmokeTestRunner } from "@omp-studio/runtime-installer";
 import type { PlatformPort } from "@omp-studio/platform";
 
@@ -634,6 +636,14 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
       };
     },
     deleteSessions,
+    startMedia: async (project, submissionId, request) => {
+      const workspace = await canvasWorkspace(project.workspaceId);
+      if (!workspace || !project.sessionId) throw new Error(desktopText("画布会话不可用", "Canvas session is unavailable"));
+      const session = await runtimeSession.openContextSession!({ workspaceId: project.workspaceId, cwd: workspace.canonicalPath },
+        { kind: "resume", sessionId: project.sessionId });
+      if (!session) throw new Error(desktopText("画布会话正在重连", "The canvas session is reconnecting"));
+      return startCanvasMedia(session, runtimeMediaFilesForLibrary(artifactLibraryForProfile(stateRoot)), project, submissionId, request);
+    },
     deleteArtifacts: async workspaceId => {
       const library = artifactLibraryForProfile(stateRoot);
       for (;;) {
@@ -692,6 +702,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     canvas: {
       list: async () => ({ projects: await canvas.list() }),
       read: ({ projectId }) => canvas.read(projectId),
+      runs: async ({ projectId }) => ({ runs: await canvas.runs(projectId) }),
       create: async ({ name, seedArtifactIds = [] }) => {
         const library = artifactLibraryForProfile(stateRoot);
         const seedArtifacts = await Promise.all(seedArtifactIds.map(async artifactId => {
@@ -703,6 +714,8 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
       },
       rename: async ({ projectId, name }) => ({ project: await canvas.rename(projectId, name) }),
       ensureSession: ({ projectId }) => canvas.ensureSession(projectId),
+      start: async ({ projectId, nodeId, baseRevision, request }) => ({ binding: await canvas.start(projectId, nodeId, baseRevision, request) }),
+      releaseRun: async ({ projectId, jobId }) => { await canvas.releaseRun(projectId, jobId); return { released: true }; },
       save: ({ projectId, document, baseRevision }) => canvas.save(projectId, document, baseRevision),
       delete: async ({ projectId, deleteArtifacts }) => { await canvas.delete(projectId, deleteArtifacts); return { projectId, deleted: true }; },
     },

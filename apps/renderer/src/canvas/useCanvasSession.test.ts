@@ -6,6 +6,7 @@ import type { CanvasProject, MediaJob } from "@omp-studio/studio-protocol";
 import { I18nProvider } from "../i18n";
 import { hostErrorMessage } from "../hostError";
 import { useCanvasSession } from "./useCanvasSession";
+import { runState } from "./runState";
 
 afterEach(cleanup);
 
@@ -32,7 +33,6 @@ function clients() {
     bootstrap: vi.fn(async () => ({ snapshot: { sessionId: "canvas-session" } })),
     query: vi.fn(),
     command: vi.fn(async (name: string, _input: unknown) => {
-      if (name === "media.start") await startWait;
       const result = name === "media.models" ? { models: [] } : name === "media.list" ? { jobs: [job] } : { job };
       return complete(name, { result });
     }),
@@ -45,7 +45,10 @@ function clients() {
     bootstrap: vi.fn(),
     openContext: vi.fn(async (_scope: unknown) => scoped),
     query: vi.fn(),
-    command: vi.fn(async (name: string, _input: unknown) => complete(name, { project, sessionId: "canvas-session" })),
+    command: vi.fn(async (name: string, _input: unknown) => {
+      if (name === "canvas.project.start") { await startWait; return complete(name, { binding: { run: runState(job) } }); }
+      return complete(name, { project, sessionId: "canvas-session" });
+    }),
     subscribe: vi.fn(() => () => {}),
     getState: () => ({ commands: receipts }),
     close: vi.fn(async () => {}),
@@ -102,18 +105,18 @@ it("shares successful openings and closes only the context after its last user l
 });
 
 it("waits for an accepted media start before disconnecting the last canvas view", async () => {
-  const { client, scoped, delayStart } = clients();
+  const { client, root, scoped, delayStart } = clients();
   const hook = renderHook(() => useCanvasSession(client, project, false, true));
   await waitFor(() => expect(hook.result.current.media).toBeDefined());
   const finish = deferred();
   delayStart(finish.promise);
-  const starting = hook.result.current.media!.start({ type: "image", prompt: "A landscape" }, false);
-  await waitFor(() => expect(scoped.command).toHaveBeenCalledWith("media.start", { sessionId: "canvas-session", request: { type: "image", prompt: "A landscape" } }));
+  const starting = hook.result.current.media!.start({ type: "image", prompt: "A landscape" }, false, { nodeId: "g", baseRevision: 1 });
+  await waitFor(() => expect(root.command).toHaveBeenCalledWith("canvas.project.start", { projectId: project.projectId, nodeId: "g", baseRevision: 1, request: { type: "image", prompt: "A landscape" } }));
   hook.unmount();
   await act(async () => {});
   expect(scoped.close).not.toHaveBeenCalled();
   finish.resolve();
-  expect(await starting).toEqual(job);
+  expect(await starting).toEqual(runState(job));
   await waitFor(() => expect(scoped.close).toHaveBeenCalledTimes(1));
 });
 

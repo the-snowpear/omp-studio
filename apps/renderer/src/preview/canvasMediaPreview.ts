@@ -2,6 +2,7 @@ import type { CanvasMedia } from "../canvas/useCanvasSession";
 import type { MediaDetail, MediaJob, MediaRequest } from "@omp-studio/studio-protocol";
 import { PREVIEW_MEDIA_MODELS, getPreviewMediaDetails } from "./mediaWorkbenchPreview";
 import { promotePreviewOutputs } from "./canvasPreview";
+import { runState } from "../canvas/runState";
 
 const sessions = new Map<string, Map<string, MediaDetail>>();
 export function previewMediaSession(sessionId: string, zh: boolean): CanvasMedia {
@@ -53,8 +54,9 @@ export function previewMediaSession(sessionId: string, zh: boolean): CanvasMedia
   const api: CanvasMedia = {
     sessionId,
     models: async () => PREVIEW_MEDIA_MODELS,
-    start: async (request) => start(request),
+    start: async (request) => runState(start(request)),
     list: async () => [...jobs.keys()].map((id) => update(id).job),
+    runs: async () => [],
     read: async (id) => {
       const detail = update(id);
       if (detail.job.state === "completed") promotePreviewOutputs(sessionId, detail.outputs);

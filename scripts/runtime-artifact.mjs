@@ -286,6 +286,7 @@ export const IMPLEMENTED_CAPABILITIES = Object.freeze([
   "media.models",
   "media.list",
   "media.start",
+  "media.startOnce",
   "media.read",
   "media.cancel",
   "media.resume",

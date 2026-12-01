@@ -26,6 +26,8 @@ import type {
   ApprovalMode,
   CanvasDocument,
   CanvasProject,
+  CanvasRunBinding,
+  MediaRequest,
   BtwSnapshot,
   CapabilityManifest,
   ConversationTranscriptPage,
@@ -108,6 +110,7 @@ type ComputerWorkspaceQueryMap = { [K in ComputerWorkspaceQuery["kind"]]: Omit<E
 export interface QueryInputMap extends RuntimeViewQueryMap, ContextViewQueryMap, ComputerWorkspaceQueryMap {
   "canvas.projects.list": EmptyInput;
   "canvas.project.read": { projectId: string };
+  "canvas.project.runs": { projectId: string };
   "timeTravel.settings.get": EmptyInput;
   "timeTravel.storage.get": EmptyInput;
   "timeTravel.timeline.read": { readonly sessionId: SessionId; readonly branchLeafId?: string; readonly cursor?: string };
@@ -210,6 +213,7 @@ export interface QueryInputMap extends RuntimeViewQueryMap, ContextViewQueryMap,
 export interface QueryResultMap extends RuntimeViewResultMap, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]> {
   "canvas.projects.list": { projects: CanvasProject[] };
   "canvas.project.read": { project: CanvasProject; document: CanvasDocument };
+  "canvas.project.runs": { runs: CanvasRunBinding[] };
   "timeTravel.settings.get": TimeTravelSettings;
   "timeTravel.storage.get": { readonly snapshots: number; readonly bytes: number };
   "timeTravel.timeline.read": TimeTravelTimeline;
@@ -587,6 +591,8 @@ interface CoreCommandInputMap {
   "canvas.project.rename": { projectId: string; name: string };
   "canvas.project.save": { projectId: string; document: CanvasDocument; baseRevision: number };
   "canvas.project.ensureSession": { projectId: string };
+  "canvas.project.start": { projectId: string; nodeId: string; baseRevision: number; request: MediaRequest };
+  "canvas.project.releaseRun": { projectId: string; jobId: string };
   "canvas.project.delete": { projectId: string; deleteArtifacts: boolean };
   "timeTravel.settings.set": Partial<TimeTravelSettings>;
   "timeTravel.cleanup": { readonly scope: "expired" | "all" };
@@ -805,6 +811,8 @@ interface CoreCommandResultMap {
   "canvas.project.rename": { project: CanvasProject };
   "canvas.project.save": { project: CanvasProject; revision: number };
   "canvas.project.ensureSession": { project: CanvasProject; sessionId: string };
+  "canvas.project.start": { binding: CanvasRunBinding };
+  "canvas.project.releaseRun": { released: true };
   "canvas.project.delete": { projectId: string; deleted: true };
   "timeTravel.settings.set": TimeTravelSettings;
   "timeTravel.cleanup": { readonly removed: number };

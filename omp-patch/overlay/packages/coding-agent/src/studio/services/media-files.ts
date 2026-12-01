@@ -147,6 +147,10 @@ export class StudioMediaFiles {
 		await unlink(join(this.directory, "jobs", key, checkedId(id) + ".json")).catch(error => {
 			if (error.code !== "ENOENT") throw error;
 		});
+		await this.removeOutputs(sessionId, outputs);
+	}
+	async removeOutputs(sessionId: string, outputs: readonly StudioMediaAsset[]): Promise<void> {
+		const key = createHash("sha256").update(sessionId).digest("hex");
 		await Promise.all(
 			outputs.map(output =>
 				unlink(join(this.directory, "outputs", key, checkedId(output.artifactId) + ".bin")).catch(() => {}),
@@ -158,7 +162,7 @@ export class StudioMediaFiles {
 		const dir = join(this.directory, "jobs", createHash("sha256").update(sessionId).digest("hex"));
 		const names = await readdir(dir).catch(() => []);
 		const jobs: unknown[] = [];
-		for (const name of names.filter(name => /^[a-f0-9-]{36}\.json$/u.test(name)).slice(-1000)) {
+		for (const name of names.filter(name => /^[a-f0-9-]{36}\.json$/u.test(name))) {
 			try {
 				const file = join(dir, name);
 				const stat = await lstat(file);

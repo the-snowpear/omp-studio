@@ -2,6 +2,9 @@ import type { LocaleDictionary } from "./zh";
 
 export const en: LocaleDictionary = {
   canvas: {
+    submitting: "Confirming submission",
+    saveBeforeRun: "Save the canvas before starting another generation",
+    retrySave: "Retry saving",
     nodeKeys: "Press Enter to select a node and Delete to remove it.",
     selectNode: "Press Enter to select a node.",
     edgeKeys: "Press Enter to select a connection and Delete to remove it.",
@@ -93,7 +96,7 @@ export const en: LocaleDictionary = {
     "cancelled": "Cancelled",
     "failed": "Failed",
     "interrupted": "Interrupted",
-    "lost": "Job no longer exists. Run again to retry.",
+    "lost": "The job record is unavailable. Check your provider’s history and charges before deciding to run again.",
     "portType": "This port does not accept that node type",
     "portLimit": "This input has reached its limit",
     "cycle": "This connection would create a cycle",

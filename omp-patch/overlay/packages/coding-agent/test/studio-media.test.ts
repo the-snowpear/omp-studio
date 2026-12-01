@@ -1,5 +1,6 @@
 import { expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
@@ -34,6 +35,62 @@ const session = {
 		resolveModelHeaders: async () => ({}),
 	},
 } as unknown as AgentSession;
+
+it("a lost receipt, concurrent replay and a restart never submit a second paid video for the same identity", async () => {
+	const root = await mkdtemp(join(tmpdir(), "studio-media-once-"));
+	const files = new StudioMediaFiles(root);
+	let submits = 0;
+	const dependencies = {
+		files,
+		submitVideo: async () => {
+			submits++;
+			return { id: "paid-remote", status: "queued" as const };
+		},
+		pollVideo: async () => ({ id: "paid-remote", status: "processing" as const }),
+		pollIntervalMs: 5,
+	};
+	const service = new StudioMediaService(session, dependencies);
+	const submissionId = randomUUID();
+	const operation = {
+		kind: "media.startOnce" as const,
+		sessionId: "s",
+		submissionId,
+		request: { type: "video" as const, model: "mock/video" },
+	};
+	try {
+		const [one, two] = (await Promise.all([service.execute(operation), service.execute(operation)])) as Array<{
+			job: MediaJob;
+		}>;
+		expect(one!.job.id).toBe(two!.job.id);
+		await until(service, submissionId, "waiting");
+		await service.execute({ kind: "media.cancel", sessionId: "s", id: submissionId });
+		await until(service, submissionId, "paused");
+		service.dispose();
+		const recovered = new StudioMediaService(session, dependencies);
+		try {
+			const replay = (await recovered.execute(operation)) as { job: MediaJob };
+			expect(replay.job.id).toBe(submissionId);
+			expect(replay.job.canResume).toBe(true);
+			await recovered.execute({ kind: "media.close", sessionId: "s", id: submissionId });
+			await expect(recovered.execute(operation)).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+		} finally {
+			recovered.dispose();
+		}
+		const reopened = new StudioMediaService(session, dependencies);
+		try {
+			await expect(reopened.execute(operation)).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+			expect(
+				((await reopened.execute({ kind: "media.list", sessionId: "s" })) as { jobs: MediaJob[] }).jobs,
+			).toEqual([]);
+			expect(submits).toBe(1);
+		} finally {
+			reopened.dispose();
+		}
+	} finally {
+		service.dispose();
+		await rm(root, { recursive: true, force: true });
+	}
+});
 async function until(service: StudioMediaService, id: string, state: string) {
 	for (let i = 0; i < 200; i++) {
 		const value = (await service.execute({ kind: "media.read", sessionId: "s", id })) as MediaDetail;

@@ -440,6 +440,7 @@ export class StudioWorkbenchService {
 			operation.kind === "media.models" ||
 			operation.kind === "media.list" ||
 			operation.kind === "media.start" ||
+			operation.kind === "media.startOnce" ||
 			operation.kind === "media.read" ||
 			operation.kind === "media.cancel" ||
 			operation.kind === "media.resume" ||

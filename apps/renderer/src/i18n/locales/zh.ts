@@ -2,6 +2,9 @@ type DeepString<T> = { readonly [K in keyof T]: T[K] extends string ? string : D
 
 const zhRaw = {
   canvas: {
+    submitting: "正在确认提交",
+    saveBeforeRun: "请先保存画布，再发起生成",
+    retrySave: "重试保存",
     nodeKeys: "按回车选择节点，按删除键移除。",
     selectNode: "按回车选择节点。",
     edgeKeys: "按回车选择连线，按删除键移除。",
@@ -93,7 +96,7 @@ const zhRaw = {
     "cancelled": "已取消",
     "failed": "失败",
     "interrupted": "已中断",
-    "lost": "任务记录已不存在，可重新运行",
+    "lost": "任务记录不可用，请先检查提供商的历史记录与计费，再决定是否重新运行。",
     "portType": "此端口不接受这种节点",
     "portLimit": "此端口已接满输入",
     "cycle": "连线不能形成环路",

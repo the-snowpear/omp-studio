@@ -21,6 +21,7 @@ import { ACCEPTS, KIND } from "../kinds";
 import { inputs } from "../ports";
 import { buildMediaRequest } from "../requests";
 import { activeRun, resumable, runState } from "../runState";
+import { reconcileJob } from "../useCanvasJobs";
 import type { CanvasMedia } from "../useCanvasSession";
 import { BufferContext, DraftText } from "./NodeFields";
 
@@ -72,6 +73,7 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
   const buffer = useContext(BufferContext)!,
     gen = useContext(GenerationContext)!;
   const doc = useSyncExternalStore(buffer.subscribe, buffer.get);
+  const saveStatus = useSyncExternalStore(buffer.subscribeStatus, buffer.getStatus);
   const wire = useWireSource();
   const kind = item.kind as CanvasGenKind,
     type = mediaKind[kind],
@@ -85,7 +87,7 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
   const [review, setReview] = useState<MediaRequest>(),
     [busy, setBusy] = useState(false);
   const elapsed = useElapsed(item.run?.startedAt, pending);
-  const reason = gen.reason || ("error" in built ? t(built.error) : "");
+  const reason = gen.reason || (saveStatus === "failed" ? t("canvas.saveBeforeRun") : "") || ("error" in built ? t(built.error) : "");
   const setParam = (k: string, v: unknown, group?: object) => {
     const p = { ...buffer.get().nodes.find((n) => n.id === item.id)?.params };
     if (v === "" || v === undefined) delete p[k];
@@ -100,22 +102,27 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
     setBusy(true);
     try {
       if (which === "start" && review) {
-        const job = await media.start(review, resolvedLanguage === "zh");
-        buffer.patch(item.id, { run: { ...runState(job), state: "queued" } }, false);
+        await buffer.flush();
+        const run = await media.start(review, resolvedLanguage === "zh", { nodeId: item.id, baseRevision: buffer.get().revision });
+        buffer.patch(item.id, { run }, false);
       } else if (item.run) {
         if (which === "close") {
-          await media.read(item.run.jobId);
-          buffer.patch(item.id, { run: { ...item.run, state: "cancelled", canResume: false } }, false);
+          const detail = await media.read(item.run.jobId);
+          await reconcileJob(buffer, media, item.id, detail.job, () => true);
+          const current = buffer.get().nodes.find(node => node.id === item.id)?.run;
+          buffer.patch(item.id, { run: { ...current!, state: "cancelled", canResume: false } }, false);
           await buffer.flush();
           await media.close(item.run.jobId);
         }
         if (which === "resume")
-          buffer.patch(item.id, { run: runState(await media.resume(item.run.jobId)) }, false);
+          buffer.patch(item.id, { run: { ...item.run, ...runState(await media.resume(item.run.jobId)) } }, false);
         if (which === "cancel") await media.cancel(item.run.jobId);
       }
       await buffer.flush();
     } catch (e) {
       gen.problem(e);
+      if ((e as { code?: string })?.code === "STATE_VERSION_CONFLICT")
+        await buffer.reload().catch(gen.problem);
     } finally {
       // The provider may already have accepted the job even when persisting its handle failed.
       gen.refresh();
@@ -309,13 +316,13 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
             </>
           ) : pending ? (
             <>
-              <button type="button" className="cnv-ghost" disabled={!gen.media || busy} onClick={() => void action("cancel")}>
+              <button type="button" className="cnv-ghost" disabled={!gen.media || busy || state === "submitting"} onClick={() => void action("cancel")}>
                 <Icon name="stop" extra="sm" />
                 {t("canvas.stop")}
               </button>
               <button type="button" className="cnv-run is-live" disabled>
                 <span className="cnv-spinner" aria-hidden="true" />
-                {t("canvas.generating")}
+                {t(state === "submitting" ? "canvas.submitting" : "canvas.generating")}
               </button>
             </>
           ) : (
@@ -334,6 +341,8 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
           )}
         </footer>
         {reason && !pending && !canResume && <small className="cnv-gen-reason">{reason}</small>}
+        {saveStatus === "failed" && <button type="button" className="cnv-ghost" disabled={busy}
+          onClick={() => void buffer.flush().catch(gen.problem)}>{t("canvas.retrySave")}</button>}
         {item.run?.cost !== undefined && <small className="cnv-gen-reason">${item.run.cost}</small>}
       </div>
       <span className="cnv-gen-out" aria-hidden="true" />

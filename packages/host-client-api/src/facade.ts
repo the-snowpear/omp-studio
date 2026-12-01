@@ -845,10 +845,13 @@ export class StudioHostClientFacade implements ClientTransport {
   async #dispatchQuery(request: ClientQueryRequest): Promise<ClientQueryResponse> {
     switch (request.queryName) {
       case "canvas.projects.list":
-      case "canvas.project.read": {
+      case "canvas.project.read":
+      case "canvas.project.runs": {
         const service = this.#options.canvas;
         if (!service) throw unavailableError(hostText("此 Host 不支持画布项目", "Canvas projects are unavailable on this Host"));
-        const result = request.queryName === "canvas.projects.list" ? await service.list() : await service.read(request.input as { projectId: string });
+        const result = request.queryName === "canvas.projects.list" ? await service.list()
+          : request.queryName === "canvas.project.runs" ? await service.runs(request.input as { projectId: string })
+          : await service.read(request.input as { projectId: string });
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "timeTravel.settings.get": {
@@ -1282,6 +1285,16 @@ export class StudioHostClientFacade implements ClientTransport {
         const service = this.#options.canvas;
         if (!service) throw unavailableError(hostText("此 Host 不支持画布项目", "Canvas projects are unavailable on this Host"));
         return this.#commandLocalTask(request, () => service.delete(request.input as CommandInput<"canvas.project.delete">));
+      }
+      case "canvas.project.start": {
+        const service = this.#options.canvas;
+        if (!service) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持画布项目", "Canvas projects are unavailable on this Host"));
+        return this.#commandLocalTask(request, () => service.start(request.input as CommandInput<"canvas.project.start">));
+      }
+      case "canvas.project.releaseRun": {
+        const service = this.#options.canvas;
+        if (!service) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持画布项目", "Canvas projects are unavailable on this Host"));
+        return this.#commandLocalTask(request, () => service.releaseRun(request.input as CommandInput<"canvas.project.releaseRun">));
       }
       case "timeTravel.settings.set": {
         const service = this.#options.timeTravel;

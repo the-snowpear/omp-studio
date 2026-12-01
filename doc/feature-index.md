@@ -464,7 +464,7 @@ macOS host 日志：`~/Library/Application Support/omp-studio/logs/host-YYYY-MM-
 | `workspace.paths.resolve` | 对话正文路径链接 `files/{fileLinks,pathResolution,fileBackend}.tsx,ts` → facade 按 `isSystemFilePath` 分流 → `workspace-files.ts` / `system-files.ts` 的 `resolveAll` |
 | `fs.*` | `fileBrowser/fileBrowserSource.ts`、`files/fileBackend.ts` → facade → `apps/desktop/src/system-files.ts`；本机／SSH 同一服务，`file-resources.ts` 承载媒体 Range 读取 |
 | `workspace.openPath` | 文件浏览器“设为项目” → `AppShell.tsx` → `omp-workspace-adapter.ts` → registry，然后新建该项目的对话 |
-| `canvas.projects.list` / `canvas.project.*` | `canvas/useCanvasProjects.ts`、`useCanvasSession.ts` → Host facade → Desktop `host-factory.ts` → `CanvasProjectStore`；媒体生成走专用 scoped client 的 `media.*` |
+| `canvas.projects.list` / `canvas.project.*` | `canvas/useCanvasProjects.ts`、`useCanvasSession.ts` → Host facade → Desktop `host-factory.ts` → `CanvasProjectStore`；`canvas.project.start/runs/releaseRun` 持久管理提交归属，Desktop `canvas-media.ts` → Runtime `media.startOnce` 去重提交；查询与取消仍走专用 scoped client 的 `media.*` |
 | `session.transcript.readPage` | 历史 / 对话回放 → `session-archive-reader.ts` |
 | `session.telemetry.read` | `useViewedSessionTelemetry.ts` → Host store / archive probe |
 | `btw.ask` / `abort` / `branch` | Composer `/btw` → `useBtwSession` → facade → overlay `btw-service.ts` |

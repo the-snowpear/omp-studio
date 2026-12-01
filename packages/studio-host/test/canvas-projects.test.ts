@@ -3,7 +3,102 @@ import { mkdir, mkdtemp, readdir, rename, rm, stat, symlink, writeFile } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { CanvasProjectStore, WorkspaceRegistry, type CanvasProjectPorts } from "../src/index.js";
+import { CanvasProjectStore, StudioHostError, WorkspaceRegistry, type CanvasProjectPorts } from "../src/index.js";
+import type { CanvasDocument } from "@omp-studio/studio-protocol";
+
+test("paid submission survives lost receipts, two views, restart, and a conflicting layout save", async t => {
+  const { store, ports, directory } = await fixture(t);
+  const project = await store.create({ name: "Paid canvas" });
+  await store.ensureSession(project.projectId);
+  const initial = (await store.read(project.projectId)).document;
+  const doc: CanvasDocument = { ...initial, nodes: [{ id: "g", kind: "gen.image", x: 0, y: 0, params: { prompt: "Landscape" } }] };
+  await store.save(project.projectId, doc, 0);
+  const started = deferred(), finish = deferred();
+  const submitted: string[] = [];
+  ports.startMedia = async (_project, id) => {
+    submitted.push(id); started.resolve(); await finish.promise;
+    throw new Error("Receipt lost after provider accepted");
+  };
+  const request = { type: "image" as const, prompt: "Landscape" };
+  const one = await store.start(project.projectId, "g", 1, request);
+  await started.promise;
+  const two = await store.start(project.projectId, "g", 1, request);
+  assert.equal(one.run.jobId, two.run.jobId);
+  assert.equal(submitted.length, 1);
+  // A layout written with no run must not erase the Host-owned reservation.
+  await store.save(project.projectId, { ...doc, revision: 1 }, 1);
+  await assert.rejects(store.save(project.projectId, doc, 1), { code: "STATE_VERSION_CONFLICT" });
+  assert.equal((await store.read(project.projectId)).document.nodes[0]?.run?.jobId, one.run.jobId);
+  finish.resolve();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const reopened = new CanvasProjectStore(directory, ports);
+  ports.startMedia = async (_project, id) => {
+    submitted.push(id);
+    return { id, sessionId: "canvas-1", type: "image", state: "running", createdAt: 1, updatedAt: 1, canResume: false, outputCount: 0 };
+  };
+  assert.equal((await reopened.start(project.projectId, "g", 0, request)).run.jobId, one.run.jobId);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(new Set(submitted), new Set([one.run.jobId]));
+  assert.equal((await reopened.runs(project.projectId))[0]?.run.state, "running");
+});
+
+test("failed reservation writes and stale unsaved layouts never call the paid service", async t => {
+  const { store, ports, directory } = await fixture(t);
+  const project = await store.create({ name: "No disk" });
+  await store.ensureSession(project.projectId);
+  const { document } = await store.read(project.projectId);
+  await store.save(project.projectId, { ...document, nodes: [{ id: "g", kind: "gen.image", x: 0, y: 0 }] }, 0);
+  let calls = 0;
+  ports.startMedia = async () => { calls++; throw Error("Must not run"); };
+  const request = { type: "image" as const, prompt: "Landscape" };
+  await assert.rejects(store.start(project.projectId, "g", 0, request), { code: "STATE_VERSION_CONFLICT" });
+  await mkdir(join(directory, project.projectId, "runs.json"));
+  await assert.rejects(store.start(project.projectId, "g", 1, request));
+  assert.equal(calls, 0);
+});
+
+test("a stale second view cannot submit again after the first view saves results and releases its reservation", async t => {
+  const { store, ports } = await fixture(t);
+  const project = await store.create({ name: "Shared completed job" });
+  await store.ensureSession(project.projectId);
+  const { document } = await store.read(project.projectId);
+  await store.save(project.projectId, { ...document, nodes: [{ id: "g", kind: "gen.image", x: 0, y: 0 }] }, 0);
+  let starts = 0;
+  const accepted = deferred();
+  ports.startMedia = async (_project, id) => {
+    starts++; accepted.resolve();
+    return { id, sessionId: "canvas-1", type: "image", state: "completed", createdAt: 1, updatedAt: 2, canResume: false, outputCount: 1 };
+  };
+  const request = { type: "image" as const, prompt: "Landscape" };
+  const binding = await store.start(project.projectId, "g", 1, request);
+  await accepted.promise;
+  const loaded = (await store.read(project.projectId)).document;
+  await store.save(project.projectId, { ...loaded, nodes: loaded.nodes.map(node => ({ ...node,
+    run: { ...binding.run, state: "completed", canResume: false, collected: ["asset:output"] } })) }, loaded.revision);
+  await store.releaseRun(project.projectId, binding.run.jobId);
+  await assert.rejects(store.start(project.projectId, "g", 1, request), { code: "STATE_VERSION_CONFLICT" });
+  assert.equal(starts, 1);
+});
+
+test("a definitively rejected submission is saved for the canvas and can be released without a Runtime job", async t => {
+  const { store, ports } = await fixture(t);
+  const project = await store.create({ name: "Rejected input" });
+  await store.ensureSession(project.projectId);
+  const { document } = await store.read(project.projectId);
+  await store.save(project.projectId, { ...document, nodes: [{ id: "g", kind: "gen.image", x: 0, y: 0 }] }, 0);
+  ports.startMedia = async () => { throw new StudioHostError("INVALID_ARGUMENT", "Input no longer exists"); };
+  const binding = await store.start(project.projectId, "g", 1, { type: "image", prompt: "Landscape" });
+  let rows = await store.runs(project.projectId);
+  for (let i = 0; i < 20 && rows[0]?.run.state === "submitting"; i++) {
+    await new Promise(resolve => setTimeout(resolve, 5)); rows = await store.runs(project.projectId);
+  }
+  assert.equal(rows[0]?.run.state, "failed");
+  assert.equal(rows[0]?.run.error, "Input no longer exists");
+  const loaded = (await store.read(project.projectId)).document;
+  await store.save(project.projectId, loaded, loaded.revision);
+  await store.releaseRun(project.projectId, binding.run.jobId);
+  assert.deepEqual(await store.runs(project.projectId), []);
+});
 
 test("canvas projects keep a private workspace, recover damaged documents and retain the project on incomplete cleanup", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "studio-canvas-"));

@@ -1,6 +1,6 @@
 import type { CanvasRunState, MediaJob } from "@omp-studio/studio-protocol";
 
-export const activeRun = (state?: string) => state === "queued" || state === "running" || state === "waiting";
+export const activeRun = (state?: string) => state === "submitting" || state === "queued" || state === "running" || state === "waiting";
 export const resumable = (run?: CanvasRunState) => !!run?.canResume && !activeRun(run.state);
 
 export function runState(job: MediaJob): CanvasRunState {

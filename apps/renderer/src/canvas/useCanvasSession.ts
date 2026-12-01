@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import type {
   CanvasProject,
+  CanvasRunBinding,
+  CanvasRunState,
   MediaDetail,
   MediaJob,
   MediaModelChoice,
@@ -17,7 +19,8 @@ export interface CanvasMedia {
   models(): Promise<MediaModelChoice[]>;
   list(): Promise<MediaJob[]>;
   read(id: string): Promise<MediaDetail>;
-  start(request: MediaRequest, zh: boolean): Promise<MediaJob>;
+  runs(): Promise<CanvasRunBinding[]>;
+  start(request: MediaRequest, zh: boolean, owner: { nodeId: string; baseRevision: number }): Promise<CanvasRunState>;
   resume(id: string): Promise<MediaJob>;
   cancel(id: string): Promise<MediaJob>;
   close(id: string): Promise<void>;
@@ -68,18 +71,21 @@ async function connect(root: StudioClient, project: CanvasProject) {
         return modelLoad;
       },
       list: async () => (await invoke(client, "media.list", scope)).result.jobs,
+      runs: async () => (await root.query("canvas.project.runs", { projectId: project.projectId })).runs,
       read: async (id) => (await invoke(client, "media.read", { ...scope, id })).result,
-      start(request, zh) {
+      start(request, zh, owner) {
         return track((async () => {
           const models = request.type === "transcription" && request.model ? await api.models() : [];
           const prepared = await prepareCanvasRequest(request, { workspaceId: ready.workspaceId, sessionId }, models, { zh });
-          return (await invoke(client, "media.start", { ...scope, request: prepared })).result.job;
+          return (await invoke(root, "canvas.project.start", { projectId: project.projectId, ...owner, request: prepared })).binding.run;
         })());
       },
       resume: async (id) => (await track(invoke(client, "media.resume", { ...scope, id }))).result.job,
       cancel: async (id) => (await track(invoke(client, "media.cancel", { ...scope, id }))).result.job,
       close: async (id) => {
-        await invoke(client, "media.close", { ...scope, id });
+        // Closing is retryable after a lost close receipt or a pre-submission rejection.
+        if ((await api.list()).some(job => job.id === id)) await invoke(client, "media.close", { ...scope, id });
+        await invoke(root, "canvas.project.releaseRun", { projectId: project.projectId, jobId: id });
       },
     };
     return {
