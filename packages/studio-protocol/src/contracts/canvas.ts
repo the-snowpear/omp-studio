@@ -1,3 +1,5 @@
+import type { MediaJob } from "./media.js";
+
 export type CanvasAssetKind = "image" | "video" | "audio";
 export type CanvasGenKind = "gen.image" | "gen.video" | "gen.speech" | "gen.transcribe";
 export type CanvasNodeKind = CanvasAssetKind | "text" | CanvasGenKind;
@@ -14,17 +16,7 @@ export type CanvasPort =
 
 export interface CanvasRunState {
   readonly jobId: string;
-  readonly state:
-    | "submitting"
-    | "queued"
-    | "running"
-    | "waiting"
-    | "paused"
-    | "completed"
-    | "cancelled"
-    | "failed"
-    | "interrupted"
-    | "lost";
+  readonly state: MediaJob["state"] | "submitting" | "lost";
   readonly startedAt: number;
   readonly error?: string;
   readonly cost?: number;
@@ -80,4 +72,37 @@ export interface CanvasProject {
   readonly sessionId?: string;
   readonly coverArtifactId?: string; // Host 在 save 时从文档第一个 image 节点派生
   readonly nodeCount: number;
+}
+export const canvasRunActive = (state?: CanvasRunState["state"]) =>
+  state === "submitting" || state === "queued" || state === "running" || state === "waiting";
+
+export const canvasRunResumable = (run?: CanvasRunState) => !!run?.canResume && !canvasRunActive(run.state);
+
+export function canvasRunFromJob(job: MediaJob, collected?: readonly string[]): CanvasRunState {
+  return {
+    jobId: job.id,
+    state: job.state,
+    startedAt: job.createdAt,
+    canResume: job.canResume,
+    ...(job.error ? { error: job.error } : {}),
+    ...(job.cost !== undefined ? { cost: job.cost } : {}),
+    ...(collected !== undefined ? { collected } : {}),
+  };
+}
+
+/** Restore reserved owners without replacing edits or newer collected results. */
+export function mergeCanvasRuns(document: CanvasDocument, bindings: readonly CanvasRunBinding[]): CanvasDocument {
+  const nodes = [...document.nodes];
+  let changed = false;
+  for (const { node, run } of bindings) {
+    const index = nodes.findIndex(item => item.id === node.id);
+    const current = nodes[index];
+    if (current?.run?.jobId !== run.jobId ||
+      (current.run.state === "submitting" && run.state !== "submitting")) {
+      if (current) nodes[index] = { ...current, run };
+      else nodes.push({ ...node, run });
+      changed = true;
+    }
+  }
+  return changed ? { ...document, nodes } : document;
 }

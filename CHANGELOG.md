@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 新增无限画布。可以在项目中编排文本和媒体素材，连接图片、视频、语音合成或转写节点，确认运行后将结果留在画布和产物库。
 - 修复画布在断线、切页或保存冲突后重复生成和丢失任务的问题；保存失败时阻止付费提交，保留部分成功结果，并支持素材保留失败后的删除重试。
 - Canvas recovers the same generation after disconnection, navigation or save conflicts. Failed saves block paid submissions, partial results remain available, and deletion retries preserve media before removing the session.
+- 统一画布任务状态与素材暂存逻辑；任务关闭支持重试，恢复查询会清除旧错误，后续产物按顺序排列。
+- Canvas shares run-state and media-staging logic. Closing tasks is retryable, resumed polling clears stale errors, and later outputs retain their place in the result layout.
 
 ## [0.2.12] - 2026-11-28
 

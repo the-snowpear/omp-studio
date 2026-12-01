@@ -1,8 +1,7 @@
 import type { CanvasMedia } from "../canvas/useCanvasSession";
-import type { MediaDetail, MediaJob, MediaRequest } from "@omp-studio/studio-protocol";
+import { canvasRunFromJob as runState, type MediaDetail, type MediaJob, type MediaRequest } from "@omp-studio/studio-protocol";
 import { PREVIEW_MEDIA_MODELS, getPreviewMediaDetails } from "./mediaWorkbenchPreview";
 import { promotePreviewOutputs } from "./canvasPreview";
-import { runState } from "../canvas/runState";
 
 const sessions = new Map<string, Map<string, MediaDetail>>();
 export function previewMediaSession(sessionId: string, zh: boolean): CanvasMedia {

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ArtifactLibrary } from "@omp-studio/studio-host";
@@ -26,6 +26,22 @@ test("media input grants are independent and outputs promote once without resurr
     await assert.rejects(() => bridge.promote(directory, "s", "w", jobId, output), /explicitly removed/u);
     assert.equal((await library.list({})).total, 1);
     await assert.rejects(() => bridge.stage(directory, "../../private"), /identifier/u);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a failed media input batch releases earlier grants and can be retried", async () => {
+  const root = await mkdtemp(join(tmpdir(), "studio-media-inputs-"));
+  try {
+    const library = new ArtifactLibrary({ profileDirectory: root });
+    const files = new RuntimeMediaFiles(library), directory = join(root, "private");
+    const image = await library.registerBytes({ kind: "image", name: "input.png", mimeType: "image/png" }, Buffer.from("image"));
+    await assert.rejects(files.stageInputs(directory, {
+      type: "image", prompt: "Edit", inputArtifacts: [image.artifactId, randomUUID()],
+    }, "s"), { code: "INVALID_ARGUMENT" });
+    assert.deepEqual(await readdir(join(directory, "inputs")), []);
+    const grants = await files.stageInputs(directory, { type: "image", prompt: "Edit", inputArtifacts: [image.artifactId] }, "s");
+    assert.equal(grants.length, 1);
+    assert.equal(await readFile(join(directory, "inputs", grants[0]!.transferId + ".bin"), "utf8"), "image");
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

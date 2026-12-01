@@ -83,8 +83,7 @@ async function connect(root: StudioClient, project: CanvasProject) {
       resume: async (id) => (await track(invoke(client, "media.resume", { ...scope, id }))).result.job,
       cancel: async (id) => (await track(invoke(client, "media.cancel", { ...scope, id }))).result.job,
       close: async (id) => {
-        // Closing is retryable after a lost close receipt or a pre-submission rejection.
-        if ((await api.list()).some(job => job.id === id)) await invoke(client, "media.close", { ...scope, id });
+        await invoke(client, "media.close", { ...scope, id });
         await invoke(root, "canvas.project.releaseRun", { projectId: project.projectId, jobId: id });
       },
     };

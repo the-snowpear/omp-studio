@@ -1,7 +1,7 @@
 import { type SessionWorktreeRow, type SessionResumePreparation } from "@omp-studio/studio-protocol";
 import { type PortableExport, type SessionPortabilityStatus } from "@omp-studio/studio-protocol";
 import { type SessionExportResult, type SessionExportStatus } from "@omp-studio/studio-protocol";
-import { mediaInputArtifacts, type MediaDetail, isWorkbenchOperationKind, WORKBENCH_OPERATION_KINDS, isUpgradeOperationKind, UPGRADE_OPERATION_KINDS } from "@omp-studio/studio-protocol";
+import { type MediaDetail, isWorkbenchOperationKind, WORKBENCH_OPERATION_KINDS, isUpgradeOperationKind, UPGRADE_OPERATION_KINDS } from "@omp-studio/studio-protocol";
 import { type QueueTakeback } from "@omp-studio/studio-protocol";
 import type { RuntimeMediaFiles } from "./runtime-media-files.js";
 import { isEvaluationOperationKind, isModelServicesKind, MODEL_SERVICES_COMMAND_KINDS, type ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
@@ -541,18 +541,12 @@ export function createDesktopSemanticCommands(options: {
       }
       if (operation.kind === "media.start" || operation.kind === "media.startOnce") {
         if (!mediaDirectory || !options.mediaFiles) throw missingRuntime("The private desktop media channel is unavailable");
-        try {
-          let remainingBytes = 64 * 1024 * 1024;
-          for (const id of mediaInputArtifacts(operation.request)) {
-            const staged = await options.mediaFiles.stage(mediaDirectory, id, remainingBytes, operation.sessionId);
-            remainingBytes -= staged.bytes; grants.push({ artifactId: staged.artifactId, transferId: staged.transferId });
-          }
-          if (options.sessionRef.current !== session || session.controller.publication()?.snapshot?.sessionId !== operation.sessionId) throw new Error("Session changed during media staging");
-          operation = { ...operation, inputTransfers: grants };
-        } catch {
+        grants.push(...await options.mediaFiles.stageInputs(mediaDirectory, operation.request, operation.sessionId));
+        if (options.sessionRef.current !== session || session.controller.publication()?.snapshot?.sessionId !== operation.sessionId) {
           await options.mediaFiles.releaseInputs(mediaDirectory, grants);
-          throw new StudioHostError("INVALID_ARGUMENT", "Unable to stage media inputs. Check the artifact files and active session.");
+          throw new StudioHostError("INVALID_ARGUMENT", desktopText("暂存素材时会话已切换，请重新提交", "The session changed while staging inputs; submit again"));
         }
+        operation = { ...operation, inputTransfers: grants };
       }
       const receipt = await session.controller.invoke({
         type: "studio.request",

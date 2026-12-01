@@ -4,8 +4,9 @@ import { lstat, mkdir, readFile, readdir, rename, unlink, writeFile } from "node
 import { join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { RemovedArtifactRunError, type ArtifactLibrary } from "@omp-studio/studio-host";
-import type { ArtifactRecord } from "@omp-studio/studio-protocol";
+import { RemovedArtifactRunError, StudioHostError, type ArtifactLibrary } from "@omp-studio/studio-host";
+import { mediaInputArtifacts, type ArtifactRecord, type MediaRequest } from "@omp-studio/studio-protocol";
+import { desktopText } from "./desktop-language-shared.js";
 
 const id = (value: string) => { if (!/^[a-f0-9-]{36}$/u.test(value)) throw new Error("Invalid private media identifier"); return value; };
 export interface RuntimeMediaAsset { artifactId: string; kind: "image" | "audio" | "video" | "transcript" | "export"; name: string; mimeType: string; bytes: number; sha256: string }
@@ -18,6 +19,21 @@ export class RuntimeMediaFiles {
   constructor(readonly library: ArtifactLibrary) {}
   async releaseInputs(directory: string, grants: readonly { transferId: string }[]): Promise<void> {
     await Promise.all(grants.flatMap(grant => [".bin", ".json"].map(extension => unlink(join(directory, "inputs", id(grant.transferId) + extension)).catch(() => {}))));
+  }
+  async stageInputs(directory: string, request: MediaRequest, sessionId: string) {
+    const grants: Array<{ artifactId: string; transferId: string }> = [];
+    try {
+      let remaining = 64 * 1024 * 1024;
+      for (const artifactId of mediaInputArtifacts(request)) {
+        const staged = await this.stage(directory, artifactId, remaining, sessionId);
+        grants.push({ artifactId, transferId: staged.transferId });
+        remaining -= staged.bytes;
+      }
+      return grants;
+    } catch {
+      await this.releaseInputs(directory, grants);
+      throw new StudioHostError("INVALID_ARGUMENT", desktopText("无法读取生成素材，请检查产物库中的文件", "Unable to read generation inputs; check the files in the artifact library"));
+    }
   }
   async stage(directory: string, artifactId: string, remainingBytes = 64 * 1024 * 1024, sessionId?: string, sessionArchive = false): Promise<{ artifactId: string; transferId: string; bytes: number }> {
     id(artifactId); const source = await this.library.resolve(artifactId);

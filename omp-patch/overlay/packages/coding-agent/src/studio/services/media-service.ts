@@ -367,6 +367,8 @@ export class StudioMediaService {
 			return { job: task.stored.job };
 		}
 		const task = this.#tasks.get(operation.id);
+		// Closing can be replayed after a lost receipt or by another canvas view.
+		if (operation.kind === "media.close" && !task) return { closed: true };
 		if (!task || task.stored.job.sessionId !== operation.sessionId)
 			throw new SessionControlError("INVALID_ARGUMENT", "Media task is not available in this session");
 		if (operation.kind === "media.read") {

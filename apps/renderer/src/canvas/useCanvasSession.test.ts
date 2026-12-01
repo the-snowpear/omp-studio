@@ -2,11 +2,10 @@ import { createElement, type ReactNode } from "react";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
-import type { CanvasProject, MediaJob } from "@omp-studio/studio-protocol";
+import { canvasRunFromJob as runState, type CanvasProject, type MediaJob } from "@omp-studio/studio-protocol";
 import { I18nProvider } from "../i18n";
 import { hostErrorMessage } from "../hostError";
 import { useCanvasSession } from "./useCanvasSession";
-import { runState } from "./runState";
 
 afterEach(cleanup);
 
@@ -87,6 +86,20 @@ it("retries a rejected opening when availability recovers without reusing its fa
   expect(hook.result.current.error).toBeUndefined();
   expect(root.command).toHaveBeenCalledTimes(2);
   expect(root.command.mock.calls.map(([name]) => name)).toEqual(["canvas.project.ensureSession", "canvas.project.ensureSession"]);
+});
+
+it("retries closing directly and releases the Host reservation after Runtime closure", async () => {
+  const { client, root, scoped } = clients();
+  const hook = renderHook(() => useCanvasSession(client, project, false, true));
+  await waitFor(() => expect(hook.result.current.media).toBeDefined());
+  root.command.mockClear();
+  const close = () => hook.result.current.media!.close(job.id);
+  scoped.command.mockRejectedValueOnce(Error("Close receipt lost"));
+  await expect(close()).rejects.toThrow("Close receipt lost");
+  expect(root.command).not.toHaveBeenCalled();
+  await close();
+  expect(scoped.command.mock.calls.map(([name]) => name)).toEqual(["media.close", "media.close"]);
+  expect(root.command).toHaveBeenCalledWith("canvas.project.releaseRun", { projectId: project.projectId, jobId: job.id });
 });
 
 it("shares successful openings and closes only the context after its last user leaves", async () => {

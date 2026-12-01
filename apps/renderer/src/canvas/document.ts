@@ -1,13 +1,14 @@
 import type { Edge, Node, Viewport } from "@xyflow/react";
-import type {
-  CanvasDocument,
-  CanvasNode,
-  CanvasNodeKind,
-  CanvasPort,
-  CanvasProject,
+import {
+  canvasRunActive as activeRun,
+  canvasRunResumable as resumable,
+  type CanvasDocument,
+  type CanvasNode,
+  type CanvasNodeKind,
+  type CanvasPort,
+  type CanvasProject,
 } from "@omp-studio/studio-protocol";
 import type { CanvasRepository } from "./useCanvasProjects";
-import { activeRun, resumable } from "./runState";
 
 export type FlowNode = Node<{ item: CanvasNode }, "item">;
 /** What a wire needs to draw itself: the hue at each end, and whether the

@@ -1,6 +1,9 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Handle, Position } from "@xyflow/react";
 import {
+  canvasRunActive as activeRun,
+  canvasRunFromJob as runState,
+  canvasRunResumable as resumable,
   mediaInputArtifacts,
   type CanvasGenKind,
   type CanvasNode,
@@ -20,8 +23,7 @@ import { useWireSource } from "../CanvasEdge";
 import { ACCEPTS, KIND } from "../kinds";
 import { inputs } from "../ports";
 import { buildMediaRequest } from "../requests";
-import { activeRun, resumable, runState } from "../runState";
-import { reconcileJob } from "../useCanvasJobs";
+import { reconcileJob } from "../jobs";
 import type { CanvasMedia } from "../useCanvasSession";
 import { BufferContext, DraftText } from "./NodeFields";
 
@@ -115,7 +117,7 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
           await media.close(item.run.jobId);
         }
         if (which === "resume")
-          buffer.patch(item.id, { run: { ...item.run, ...runState(await media.resume(item.run.jobId)) } }, false);
+          buffer.patch(item.id, { run: runState(await media.resume(item.run.jobId), item.run.collected) }, false);
         if (which === "cancel") await media.cancel(item.run.jobId);
       }
       await buffer.flush();

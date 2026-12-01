@@ -1,7 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, rename, rm, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import type { CanvasAssetKind, CanvasDocument, CanvasProject, CanvasRunBinding, MediaJob, MediaRequest } from "@omp-studio/studio-protocol";
+import {
+  canvasRunActive, canvasRunFromJob, canvasRunResumable, mergeCanvasRuns,
+  type CanvasAssetKind, type CanvasDocument, type CanvasProject, type CanvasRunBinding,
+  type CanvasRunState, type MediaJob, type MediaRequest,
+} from "@omp-studio/studio-protocol";
 import { StudioHostError } from "./command-arbiter.js";
 import { hostText } from "./locale.js";
 
@@ -120,7 +124,7 @@ function summary(document: CanvasDocument) {
 
 export class CanvasProjectStore {
   #tail: Promise<unknown> = Promise.resolve();
-  #starting = new Map<string, Promise<void>>();
+  #starting = new Set<string>();
   constructor(
     private readonly root: string,
     private readonly ports: CanvasProjectPorts,
@@ -182,50 +186,35 @@ export class CanvasProjectStore {
   #writeRuns(dir: string, runs: Reservation[]) {
     return writeJson(join(dir, "runs.json"), runs);
   }
-  #withRuns(document: CanvasDocument, runs: Reservation[]): CanvasDocument {
-    const nodes = [...document.nodes];
-    for (const binding of runs) {
-      const index = nodes.findIndex(node => node.id === binding.node.id);
-      if (index < 0) nodes.push({ ...binding.node, run: binding.run });
-      else if (nodes[index]!.run?.jobId !== binding.run.jobId ||
-        (nodes[index]!.run?.state === "submitting" && binding.run.state !== "submitting"))
-        nodes[index] = { ...nodes[index]!, run: binding.run };
-    }
-    return { ...document, nodes };
-  }
   #launch(project: CanvasProject, binding: Reservation) {
-    if (this.#starting.has(binding.run.jobId) || binding.run.state !== "submitting") return;
-    const work = (async () => {
+    const startMedia = this.ports.startMedia;
+    const jobId = binding.run.jobId;
+    if (!startMedia || this.#starting.has(jobId) || binding.run.state !== "submitting") return;
+    this.#starting.add(jobId);
+    void (async () => {
+      let run: CanvasRunState;
       try {
-        const job = await this.ports.startMedia!(project, binding.run.jobId, binding.request);
-        await this.#serial(async () => {
-          const { dir } = await this.#locate(project.projectId);
-          const runs = await this.#reservations(dir);
-          await this.#writeRuns(dir, runs.map(row => row.run.jobId === binding.run.jobId ? {
-            ...row, run: { jobId: job.id, state: job.state, startedAt: job.createdAt, canResume: job.canResume, collected: [],
-              ...(job.error ? { error: job.error } : {}), ...(job.cost !== undefined ? { cost: job.cost } : {}) },
-          } : row));
-        });
+        run = canvasRunFromJob(await startMedia(project, jobId, binding.request), []);
       } catch (error) {
-        // Keep the durable reservation on ambiguous transport or disk failures.
-        // Reading runs retries the same Runtime identity, never a new generation.
-        if (error instanceof StudioHostError && ["INVALID_ARGUMENT", "COMMAND_BLOCKED", "CAPABILITY_UNAVAILABLE"].includes(error.code)) {
-          await this.#serial(async () => {
-            const { dir } = await this.#locate(project.projectId);
-            const rows = await this.#reservations(dir);
-            await this.#writeRuns(dir, rows.map(row => row.run.jobId === binding.run.jobId
-              ? { ...row, run: { ...row.run, state: "failed", error: error.message, canResume: false } } : row));
-          }).catch(() => {});
-        }
+        if (!(error instanceof StudioHostError) ||
+          !["INVALID_ARGUMENT", "COMMAND_BLOCKED", "CAPABILITY_UNAVAILABLE"].includes(error.code)) return;
+        run = { ...binding.run, state: "failed", error: error.message, canResume: false };
       }
-    })().finally(() => { this.#starting.delete(binding.run.jobId); });
-    this.#starting.set(binding.run.jobId, work);
+      await this.#serial(async () => {
+        const { dir } = await this.#locate(project.projectId);
+        const rows = await this.#reservations(dir);
+        await this.#writeRuns(dir, rows.map(row => row.run.jobId === jobId ? { ...row, run } : row));
+      });
+    })().catch(() => {
+      // A failed commit leaves the reservation intact. The next read retries
+      // this Runtime identity, just as it does after an ambiguous start receipt.
+    }).finally(() => { this.#starting.delete(jobId); });
   }
   runs(id: string) {
     return this.#serial(async () => {
       const { project, dir } = await this.#locate(id);
       const rows = await this.#reservations(dir);
-      if (this.ports.startMedia) for (const row of rows) this.#launch(project, row);
+      for (const row of rows) this.#launch(project, row);
       return rows.map(({ node, run }) => ({ node, run }));
     });
   }
@@ -245,7 +234,7 @@ export class CanvasProjectStore {
         throw new StudioHostError("STATE_VERSION_CONFLICT", hostText("画布已在别处修改，请重新载入后确认生成", "The canvas changed elsewhere; reload it and review the generation again"));
       const node = document.nodes.find(row => row.id === nodeId);
       if (!node?.kind.startsWith("gen.")) throw invalid();
-      if (node.run && (["queued", "running", "waiting", "submitting"].includes(node.run.state) || node.run.canResume))
+      if (canvasRunActive(node.run?.state) || canvasRunResumable(node.run))
         throw new StudioHostError("COMMAND_BLOCKED", hostText("此节点仍有未结束的生成任务", "This node still owns an unfinished generation"));
       const binding: Reservation = { node, request, run: { jobId: randomUUID(), state: "submitting", startedAt: Date.now(), collected: [] } };
       await this.#writeRuns(dir, [...rows, binding]);
@@ -259,7 +248,7 @@ export class CanvasProjectStore {
       const rows = await this.#reservations(dir);
       if (!rows.some(row => row.run.jobId === jobId)) return;
       const owner = (await this.#document(dir)).nodes.find(node => node.run?.jobId === jobId);
-      if (!owner?.run || ["submitting", "queued", "running", "waiting"].includes(owner.run.state) || owner.run.canResume)
+      if (!owner?.run || canvasRunActive(owner.run.state) || canvasRunResumable(owner.run))
         throw new StudioHostError("COMMAND_BLOCKED", hostText("请先保存任务结果", "Save the job results first"));
       await this.#writeRuns(dir, rows.filter(row => row.run.jobId !== jobId));
     });
@@ -272,7 +261,7 @@ export class CanvasProjectStore {
   read(id: string) {
     return this.#serial(async () => {
       const { project, dir } = await this.#locate(id);
-      return { project, document: this.#withRuns(await this.#document(dir), await this.#reservations(dir)) };
+      return { project, document: mergeCanvasRuns(await this.#document(dir), await this.#reservations(dir)) };
     });
   }
   create(input: { name: string; seedArtifacts?: Seed[] }) {
@@ -348,7 +337,7 @@ export class CanvasProjectStore {
           hostText("画布已在别处修改", "The canvas was edited elsewhere"),
         );
       const revision = baseRevision + 1,
-        document = this.#withRuns({ ...input, revision }, await this.#reservations(dir));
+        document = mergeCanvasRuns({ ...input, revision }, await this.#reservations(dir));
       checkDocument(document);
       const { coverArtifactId: _cover, ...rest } = project;
       const next = { ...rest, ...summary(document), updatedAt: this.#time() };

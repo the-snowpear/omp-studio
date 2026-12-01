@@ -72,12 +72,18 @@ it("a lost receipt, concurrent replay and a restart never submit a second paid v
 			expect(replay.job.id).toBe(submissionId);
 			expect(replay.job.canResume).toBe(true);
 			await recovered.execute({ kind: "media.close", sessionId: "s", id: submissionId });
+			expect(await recovered.execute({ kind: "media.close", sessionId: "s", id: submissionId })).toEqual({
+				closed: true,
+			});
 			await expect(recovered.execute(operation)).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
 		} finally {
 			recovered.dispose();
 		}
 		const reopened = new StudioMediaService(session, dependencies);
 		try {
+			expect(await reopened.execute({ kind: "media.close", sessionId: "s", id: submissionId })).toEqual({
+				closed: true,
+			});
 			await expect(reopened.execute(operation)).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
 			expect(
 				((await reopened.execute({ kind: "media.list", sessionId: "s" })) as { jobs: MediaJob[] }).jobs,

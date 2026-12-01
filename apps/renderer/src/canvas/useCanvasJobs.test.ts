@@ -1,9 +1,10 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { CanvasMedia } from "./useCanvasSession";
-import type { CanvasDocument, CanvasProject, MediaDetail, MediaJob } from "@omp-studio/studio-protocol";
+import { canvasRunResumable as resumable, type CanvasDocument, type CanvasProject, type MediaDetail, type MediaJob } from "@omp-studio/studio-protocol";
 import { CanvasBuffer } from "./document";
-import { reconcileJob, resumable, useCanvasJobs } from "./useCanvasJobs";
+import { reconcileJob, syncCanvasJobs } from "./jobs";
+import { useCanvasJobs } from "./useCanvasJobs";
 
 afterEach(cleanup);
 
@@ -126,6 +127,48 @@ it("keeps partial paid outputs on a failed job and does not duplicate them when 
   expect(persisted.nodes.filter(node => node.artifactId === "library-result")).toHaveLength(1);
   expect(persisted.nodes[0]?.run?.state).toBe("failed");
   expect(media.close).toHaveBeenCalled();
+});
+
+it("clears a resumed job's old error and places subsequent outputs after already collected ones", async () => {
+  let persisted = document;
+  const buffer = new CanvasBuffer(document, "p", {
+    read: async () => ({ project, document: persisted }),
+    save: async (_id, doc, revision) => { persisted = doc; return { project, revision: revision + 1 }; },
+  }, vi.fn(), vi.fn());
+  let value: MediaDetail = { ...detail, job: { ...job, state: "failed", canResume: true, error: "Download interrupted" } };
+  const media = { read: async () => value, close: vi.fn() };
+  await reconcileJob(buffer, media, "g", value.job, () => true);
+  await reconcileJob(buffer, media, "g", { ...job, state: "running" }, () => true);
+  expect(buffer.get().nodes[0]?.run?.error).toBeUndefined();
+  expect(buffer.get().nodes[0]?.run?.collected).toEqual(["asset:library-result"]);
+
+  value = { ...detail, outputs: [...detail.outputs, { ...detail.outputs[0]!, artifactId: "next-result" }] };
+  await reconcileJob(buffer, media, "g", job, () => true);
+  expect(persisted.nodes.slice(1).map(node => [node.artifactId, node.y])).toEqual([
+    ["library-result", 0], ["next-result", 300],
+  ]);
+  expect(media.close).toHaveBeenCalledOnce();
+});
+
+it("continues collecting other jobs when releasing a missing job fails", async () => {
+  const missingRun = { jobId: "missing", state: "failed" as const, startedAt: 1, canResume: false };
+  const missingNode = { id: "rejected", kind: "gen.image" as const, x: 0, y: 0, run: missingRun };
+  let persisted: CanvasDocument = { ...document, nodes: [missingNode, ...document.nodes] };
+  const buffer = new CanvasBuffer(persisted, "p", {
+    read: async () => ({ project, document: persisted }),
+    save: async (_id, doc, revision) => { persisted = doc; return { project, revision: revision + 1 }; },
+  }, vi.fn(), vi.fn());
+  const media: CanvasMedia = {
+    sessionId: "s", models: vi.fn(), start: vi.fn(), resume: vi.fn(), cancel: vi.fn(),
+    runs: async () => [{ node: missingNode, run: missingRun }],
+    list: async () => [job], read: async () => detail,
+    close: vi.fn(async id => { if (id === "missing") throw Error("Release failed"); }),
+  };
+  const problem = vi.fn();
+  await syncCanvasJobs(buffer, media, () => true, problem);
+  expect(problem).toHaveBeenCalledOnce();
+  expect(media.close).toHaveBeenCalledWith(job.id);
+  expect(persisted.nodes.some(node => node.artifactId === "library-result")).toBe(true);
 });
 
 it("recovers an accepted job when its start receipt and original node binding were lost", async () => {

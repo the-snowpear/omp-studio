@@ -20,7 +20,7 @@ test("a lost start receipt retains staged inputs and recovers the accepted task 
       },
     },
   } as unknown as DesktopRuntimeSession;
-  const files = { stage: async () => { staged++; return { artifactId: "input", transferId: "transfer", bytes: 1 }; },
+  const files = { stageInputs: async () => { staged++; return [{ artifactId: "input", transferId: "transfer" }]; },
     releaseInputs: async () => { released++; } } as unknown as RuntimeMediaFiles;
   const request = { type: "image" as const, prompt: "Landscape", inputArtifacts: ["input"] };
   await assert.rejects(startCanvasMedia(session, files, project, job.id, request), /Receipt lost/);
