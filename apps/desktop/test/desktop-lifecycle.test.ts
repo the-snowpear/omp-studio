@@ -149,23 +149,46 @@ async function setup(options: { withTray?: boolean; withConfirm?: boolean; trayT
 }
 
 describe("quit during startup", () => {
-  test("waits for a late Host then shuts it down without opening a window", async () => {
+  test("opens the window before the Host settles and releases both on early quit", async () => {
     let finishHost!: (host: DesktopHostComposition) => void;
     const events: string[] = [];
     const pending = new Promise<DesktopHostComposition>(resolve => { finishHost = resolve; });
+    let bootstrap!: Promise<unknown>;
     const app = createDesktopApplication({
       hostFactory: { create: () => pending },
-      createWindow: async () => { events.push("window"); throw new Error("must not open"); },
+      createWindow: async context => {
+        events.push("window");
+        bootstrap = context.transport.bootstrap();
+        return { show() {}, focus() {}, close() {}, dispose() { events.push("dispose"); } };
+      },
       requestSingleInstanceLock: () => true,
       onSecondInstance: () => {}, onBeforeQuit: () => {}, onAllWindowsClosed: () => {},
       quit: () => { events.push("quit"); },
     });
     const starting = app.start();
+    assert.deepEqual(events, ["window"]);
+    await Promise.resolve(); // Let the window factory return its handle.
     const closing = app.quit();
-    assert.equal(events.length, 0);
+    await assert.rejects(bootstrap, /host unavailable/);
     finishHost({ shutdown: async () => { events.push("shutdown"); } } as unknown as DesktopHostComposition);
     await Promise.all([starting, closing]);
-    assert.deepEqual(events, ["shutdown", "quit"]);
+    assert.deepEqual(events, ["window", "dispose", "shutdown", "quit"]);
+  });
+
+  test("Host startup failure releases waiting IPC and leaves the open window read-only", async () => {
+    let bootstrap!: Promise<unknown>;
+    const app = createDesktopApplication({
+      hostFactory: { create: async () => { throw new Error("Host failed"); } },
+      createWindow: async context => {
+        bootstrap = context.transport.bootstrap();
+        return { show() {}, focus() {}, close() {} };
+      },
+      requestSingleInstanceLock: () => true,
+      onSecondInstance() {}, onBeforeQuit() {}, onAllWindowsClosed() {}, quit() {},
+    });
+    await app.start();
+    assert.equal(app.runtimeStatus, "read-only");
+    await assert.rejects(bootstrap, /host unavailable/);
   });
 
   test("disposes a window whose factory completes after quitting", async () => {

@@ -39,7 +39,7 @@ import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
  * context is just a transport plus a coarse availability status.
  */
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type NativeImage, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type NativeImage, type WebContents } from "electron";
 import { registerServiceDefinitionsIpc } from "./chrome-services.js";
 import { ServiceDefinitionStore } from "./service-definitions.js";
 import { MemoryCredentialStore } from "./memory-credentials.js";
@@ -50,7 +50,6 @@ import { artifactResponse, registerArtifactIpc } from "./chrome-artifacts.js";
 import { graphicAssetResponse } from "./graphic-protocol.js";
 import {
   TITLEBAR_OVERLAY,
-  applyTitleBarOverlay,
   registerTitleBarOverlayIpc,
 } from "./titlebar-overlay.js";
 import {
@@ -662,7 +661,7 @@ export async function main(): Promise<void> {
     if (!(await protocol.isProtocolHandled("omp-graphics"))) {
       protocol.handle("omp-graphics", request => graphicRendererDist === undefined ? new Response(null, { status: 503 }) : graphicAssetResponse(request, graphicRendererDist));
     }
-    fileResources = new FileResources(id => { const transport = id ? remoteConnections.get(id).transport : context.transport; if (!transport) throw new Error(desktopText("文件服务尚未连接", "File service is not connected")); return transport; });
+    fileResources = new FileResources(id => id ? remoteConnections.get(id).transport : context.transport);
     if (!(await protocol.isProtocolHandled("omp-file"))) protocol.handle("omp-file", request => fileResources ? fileResources.response(request, target.kind === "url" ? new URL(target.url).origin : "null") : new Response(null, { status: 503 }));
     if (!(await protocol.isProtocolHandled("omp-artifact"))) {
       const origin = target.kind === "url" ? new URL(target.url).origin : "null";
@@ -680,6 +679,7 @@ export async function main(): Promise<void> {
     session.defaultSession.setPermissionCheckHandler(createPermissionCheckHandler(allowedOrigin));
     session.defaultSession.setDevicePermissionHandler(createDevicePermissionHandler());
 
+    const initialTheme = nativeTheme.shouldUseDarkColors ? "dark" : "light";
     const window = createSecureWindow({
       BrowserWindow,
       windowOptions: {
@@ -688,8 +688,8 @@ export async function main(): Promise<void> {
         show: false,
         title: "OMP Studio",
         ...(validAppIcon !== undefined ? { icon: validAppIcon } : appIcon !== undefined ? { icon: appIcon } : {}),
-        backgroundColor: TITLEBAR_OVERLAY.light.color,
-        ...windowChromeOptions(process.platform, "light"),
+        backgroundColor: TITLEBAR_OVERLAY[initialTheme].color,
+        ...windowChromeOptions(process.platform, initialTheme),
       },
       preloadPath,
       target,
@@ -743,8 +743,10 @@ export async function main(): Promise<void> {
         await confirmDesktop?.();
       },
     });
+    const logWindowStage = (stage: string) => hostFactory.log.write("info", "desktop.startup", `stage=${stage} elapsedMs=${Math.round(performance.now() - windowStarted)}`);
+    window.once("show", () => logWindowStage("window-show"));
     window.webContents.once("did-finish-load", () => {
-      hostFactory.log?.write("info", "desktop.startup", `stage=window-load elapsedMs=${Math.round(performance.now() - windowStarted)}`);
+      logWindowStage("window-load");
       void payloadHealth.didFinishLoad().catch((error) => console.error("[omp-studio] payload health persistence failed", error));
     });
     window.webContents.once("render-process-gone", () => payloadHealth.failed());
@@ -1120,7 +1122,6 @@ export async function main(): Promise<void> {
       isTrustedSender,
       currentVersion: layout.effectiveVersion,
     });
-    applyTitleBarOverlay(window, { theme: "light" });
     rendererWindow = window;
     // Close hides to the tray (streaming keeps running in background); the
     // real quit path releases this through `isQuitting`.

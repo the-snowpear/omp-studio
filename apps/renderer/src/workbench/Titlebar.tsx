@@ -1,6 +1,7 @@
 import { useConversationDom } from "../conversationWorkspace/Context";
 import { modelConfigHasUnsavedChanges } from "../models/modelConfigState";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { revealWorkbenchAfterPaint } from "../bootSplash";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { PreviewModeProvider, usePreviewMode } from "../preview/PreviewContext";
@@ -67,6 +68,7 @@ export function Titlebar({
 }
 
 export function Unavailable() {
+  useEffect(revealWorkbenchAfterPaint, []);
   return (
     <PreviewModeProvider>
       <div className="app">

@@ -1,0 +1,40 @@
+@import "./styles/tokens.css";
+
+#omp-boot-splash { display: none; }
+
+:root[data-boot-splash] #omp-boot-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.5 var(--font-ui);
+  transition: opacity var(--dur-slow) var(--ease);
+}
+
+#omp-boot-splash::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: env(titlebar-area-height, 36px);
+  -webkit-app-region: drag;
+}
+
+.boot-brand { display: grid; justify-items: center; gap: 4px; }
+.boot-brand strong { font-size: 24px; font-weight: 600; letter-spacing: -0.035em; }
+.boot-mark { position: relative; display: grid; place-items: center; width: 84px; height: 84px; margin-bottom: 12px; }
+.boot-mark::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: omp-spin var(--loop-spin) linear infinite;
+}
+.boot-status { color: var(--text-3); }
+html:lang(zh) .boot-status[lang="en"], html:lang(en) .boot-status[lang="zh"] { display: none; }
+#omp-boot-splash.is-leaving { opacity: 0; pointer-events: none; }
+:root[data-boot-splash="failed"] .boot-mark::before { animation: none; }

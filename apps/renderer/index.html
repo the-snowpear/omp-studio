@@ -3,12 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/src/bootSplash.css" />
+    <script src="./boot-guard.js"></script>
     <link rel="icon" type="image/png" href="./icon.png" />
     <link rel="icon" type="image/x-icon" href="./favicon.ico" sizes="any" />
     <title>OMP Studio — Workbench</title>
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <div id="omp-boot-splash" role="status" aria-live="polite">
+      <div class="boot-brand">
+        <span class="boot-mark"><img src="./icon.png" width="56" height="56" alt="" /></span>
+        <strong>OMP Studio</strong>
+        <span class="boot-status" lang="zh">正在启动工作台…</span>
+        <span class="boot-status" lang="en">Starting workbench…</span>
+      </div>
+    </div>
+    <script type="module" src="/src/desktop-entry.ts"></script>
   </body>
 </html>

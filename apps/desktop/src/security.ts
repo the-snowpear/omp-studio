@@ -403,14 +403,19 @@ export function createSecureWindow<
     webPreferences: secureWebPreferences(deps.preloadPath),
   });
   installNavigationGuards(window.webContents, deps.allowedOrigin, deps.openExternal);
-  window.once("ready-to-show", () => {
+  // A slow load may finish after the user has already hidden the first frame to tray.
+  let shown = false;
+  const showFirstFrame = () => {
+    if (shown) return;
+    shown = true;
     window.show();
-  });
+  };
+  window.once("ready-to-show", showFirstFrame);
   // Some Chromium failures (notably sandboxed preload errors) do not emit
   // ready-to-show. Ensure a diagnostic/error page is still visible instead of
   // leaving a window that looks like a blank white shell.
-  window.webContents.on("did-finish-load", () => window.show());
-  window.webContents.on("did-fail-load", () => window.show());
+  window.webContents.on("did-finish-load", showFirstFrame);
+  window.webContents.on("did-fail-load", showFirstFrame);
   if (!deps.deferLoad) loadRendererTarget(window, deps.target);
   return window;
 }

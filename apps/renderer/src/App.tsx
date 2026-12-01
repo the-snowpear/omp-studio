@@ -1,4 +1,5 @@
 import { FileCloseDialog } from "./files/FileCloseDialog";
+import { revealWorkbenchAfterPaint } from "./bootSplash";
 import { ConversationWorkspace } from "./conversationWorkspace/Workspace";
 import { initializeConversationClient, resyncConversationClient } from "./conversationWorkspace/client";
 import { ShellReadinessContext, useConversationView } from "./conversationWorkspace/Context";
@@ -193,6 +194,8 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   }, [client]);
 
   const preview = usePreviewMode().preview;
+  const startupReady = (!mdi || mdi.active) && (preview || !state.loading);
+  useEffect(() => { if (startupReady) return revealWorkbenchAfterPaint(); }, [startupReady]);
   /* 草稿文档的 ref 只有 draftId（随机 UUID）。新上下文打开时 Host 稍后才会
      创建运行时会话（ensure fresh），会话 id 经 snapshot 事件送达（此时的
      bootstrap 还没有绑定会话，selected 里可能没有 sessionId）。把文档 ref

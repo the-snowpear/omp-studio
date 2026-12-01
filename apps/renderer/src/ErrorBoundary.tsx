@@ -1,4 +1,5 @@
 import { reportWorkbenchFailure } from "./WorkbenchHealth";
+import { dismissBootSplash } from "./bootSplash";
 import { Component } from "react";
 import type { ReactNode } from "react";
 
@@ -22,6 +23,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(): void {
+    dismissBootSplash();
     reportWorkbenchFailure();
   }
 

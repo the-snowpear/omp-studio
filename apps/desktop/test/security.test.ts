@@ -833,6 +833,9 @@ describe("createSecureWindow: caller webPreferences are never honored", () => {
     assert.equal(window.options.width, 800, "non-security options pass through");
     window.fire("ready-to-show");
     assert.equal(window.shown, true);
+    window.shown = false; // User hid the window to tray while the renderer was loading.
+    window.fireRenderer("did-finish-load");
+    assert.equal(window.shown, false);
   });
 
   test("shows the window when WebContents finishes or fails to load", () => {

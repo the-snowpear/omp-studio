@@ -6,9 +6,7 @@ import { createServer } from "node:https";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
-import QRCode from "qrcode";
 import { WebSocketServer } from "ws";
-import { getMobileCertificate } from "./mobile-certificate.js";
 import { createMobileScope } from "./mobile-scope.js";
 
 const assetTypes = new Map([
@@ -31,6 +29,7 @@ export async function startMobileAccess(options: {
   onRevoked?: () => void;
 }) {
   const entry = await readFile(join(options.rendererDirectory, "mobile.html"));
+  const { getMobileCertificate } = await import("./mobile-certificate.js");
   const material = await getMobileCertificate(options.profileDirectory, options.ip);
   const authority = new X509Certificate(material.authority);
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });
@@ -106,6 +105,7 @@ export async function startMobileAccess(options: {
     workspaceName: options.workspaceName,
     paired: () => adapter.paired,
     async pair() {
+      const { default: QRCode } = await import("qrcode");
       adapter.rotatePairingCode();
       const url = `${origin}/#pair=${adapter.pairingCode}`;
       return { url, expiresAt: adapter.pairingExpiresAt, qr: await QRCode.toDataURL(url, { width: 256, margin: 2 }) };

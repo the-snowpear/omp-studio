@@ -12,7 +12,7 @@
  * - Closing the window hides it to the OS tray (when the tray seam is
  *   available); the tray quit path confirms first while sessions are busy.
  * - Host startup failure fails closed: the window still opens in read-only
- *   environment state with a null transport (IPC then serves `unavailable`).
+ *   environment state and pending renderer requests receive `unavailable`.
  * - Renderer reload never touches the Host composition; only app quit runs
  *   `shutdown()` (client-session close, Host shutdown, authority release).
  * - macOS: closing the last window keeps the app in the Dock, Dock activation
@@ -21,6 +21,7 @@
  *   cancel the user's logout.
  */
 
+import { createDeferredClientTransport } from "./deferred-transport.js";
 import type {
   DesktopApplication,
   DesktopApplicationDeps,
@@ -33,6 +34,7 @@ import type {
 export function createDesktopApplication(deps: DesktopApplicationDeps): DesktopApplication {
   let host: DesktopHostComposition | null = null;
   let creatingHost: Promise<DesktopHostComposition> | null = null;
+  const connection = createDeferredClientTransport();
   let mainWindow: DesktopWindow | null = null;
   let tray: DesktopTray | null = null;
   let runtimeStatus: DesktopRuntimeStatus = "read-only";
@@ -107,6 +109,20 @@ export function createDesktopApplication(deps: DesktopApplicationDeps): DesktopA
     }
   }
 
+  async function startHost(): Promise<void> {
+    try {
+      creatingHost = deps.hostFactory.create();
+      const created = await creatingHost;
+      if (quitting) return; // shutdownHost owns the late composition.
+      host = created;
+      runtimeStatus = created.status;
+      connection.bind(created.transport);
+    } catch (error) {
+      connection.cancel();
+      log(`host composition failed; window is read-only: ${String(error)}`);
+    }
+  }
+
   async function quit(options: { readonly deadlineMs?: number } = {}): Promise<void> {
     if (!quitting && options.deadlineMs === undefined && (deps.confirmBeforeQuit || host?.confirmClose)) {
       const check = closeCheck ??= (async () => {
@@ -132,6 +148,7 @@ export function createDesktopApplication(deps: DesktopApplicationDeps): DesktopA
       if (options.deadlineMs === undefined || shuttingDown === null) return;
     } else {
       quitting = true;
+      connection.cancel();
       // Release the tray icon and stop serving renderer calls before closing
       // the client session.
       tray?.dispose?.();
@@ -212,27 +229,15 @@ export function createDesktopApplication(deps: DesktopApplicationDeps): DesktopA
       deps.onSingleInstanceAcquired?.();
 
       if (quitting) return;
-      try {
-        creatingHost = deps.hostFactory.create();
-        const created = await creatingHost;
-        if (quitting) return; // shutdownHost owns the late composition.
-        host = created;
-        runtimeStatus = host.status;
-      } catch (error) {
-        // Fail closed: keep the window in read-only environment state.
-        runtimeStatus = "read-only";
-        log(`host composition failed; opening read-only window: ${String(error)}`);
-      }
-
-      if (quitting) return;
+      const hostSettled = startHost();
       const createdWindow = await deps.createWindow({
-        transport: host?.transport ?? null,
-        runtimeStatus,
+        transport: connection.transport,
         isQuitting: () => quitting,
       });
       if (quitting) {
         createdWindow.dispose?.();
         createdWindow.close();
+        await hostSettled;
         return;
       }
       mainWindow = createdWindow;
@@ -248,6 +253,7 @@ export function createDesktopApplication(deps: DesktopApplicationDeps): DesktopA
         log(`tray unavailable; window close keeps quit behavior: ${String(error)}`);
         tray = null;
       }
+      await hostSettled;
     },
 
     quit: () => quit(),

@@ -80,13 +80,8 @@ export interface DesktopHostFactory {
 
 /** Context handed to the window factory for one Renderer window. */
 export interface DesktopWindowContext {
-  /**
-   * Renderer-facing transport, or null when the Host could not be brought
-   * up at all. The window still opens in read-only environment state and
-   * every IPC call fails closed to `unavailable`.
-   */
-  readonly transport: ClientTransport | null;
-  readonly runtimeStatus: DesktopRuntimeStatus;
+  /** Waits for Host creation and serves unavailable if it fails. */
+  readonly transport: ClientTransport;
   /**
    * True once a real quit started. The window factory uses it to let close
    * events pass during shutdown while intercepting them otherwise

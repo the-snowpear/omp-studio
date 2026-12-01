@@ -259,6 +259,8 @@ export function createSharedDesktopHostFactory(
   let disposed = false;
   const connection = () =>
     (connecting ??= (async () => {
+      // Window services and the Host composition share this startup barrier.
+      await hooks.beforeCreate?.();
       await hooks.loginEnvironment;
       const result = new SharedHostConnection(await ensureSharedHost(launch));
       result.peer.handle(async (method, raw) => {
@@ -329,7 +331,6 @@ export function createSharedDesktopHostFactory(
             (await connection()).call(action, input, contextId),
         }),
       );
-      await hooks.beforeCreate?.();
       const client = await connection();
       await refresh();
       timer ??= setInterval(() => {
