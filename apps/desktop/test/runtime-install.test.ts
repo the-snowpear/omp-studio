@@ -48,10 +48,10 @@ async function writeArtifact(
   parent: string,
   version: string,
   channel: "stable" | "canary" = "stable",
+  content = `omp-${version}`,
 ): Promise<string> {
   const directory = join(parent, version);
   await mkdir(directory, { recursive: true });
-  const content = `omp-${version}`;
   await writeFile(join(directory, "omp.exe"), content);
   const manifest = `${JSON.stringify({
     runtimeVersion: version,
@@ -647,7 +647,7 @@ test("seedManagedRuntimeFromArtifact skips without a key or artifact", async () 
       installer: { currentManifest: async () => {
         calls.push("current");
         return undefined;
-      } },
+      }, isArtifactRejected: async () => false, pruneQuarantined: async () => [] },
       install: async () => {
         calls.push("install");
         throw new Error("must not install");
@@ -665,7 +665,7 @@ test("seedManagedRuntimeFromArtifact skips without a key or artifact", async () 
 
   const skippedArtifact = await seedManagedRuntimeFromArtifact({
     backend: {
-      installer: { currentManifest: async () => undefined },
+      installer: { currentManifest: async () => undefined, isArtifactRejected: async () => false, pruneQuarantined: async () => [] },
       install: async () => {
         throw new Error("must not install");
       },
@@ -713,6 +713,117 @@ test("startup upgrades an older Runtime but preserves equal/newer versions and r
           assert.equal((await installer.current())?.previousRuntimeVersion, "18.12.6-studio.9");
         } else assert.deepEqual(await installer.current(), before);
       }
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("startup does not re-copy or re-check rejected bundled bytes across launches; explicit install can retry", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-seed-rejected-"));
+  try {
+    const bundled = await writeArtifact(root, "19.2.1-studio.4");
+    const older = await writeArtifact(root, "19.0.1-studio.1");
+    for (const hasCurrent of [false, true]) {
+      const store = join(root, hasCurrent ? "upgrade" : "first-install");
+      const open = () => new RuntimeInstaller(store, { trustedKeys: { "test-key": trustedPublicKey } });
+      if (hasCurrent) {
+        const installer = open();
+        await installer.install(older);
+        await installer.activate("19.0.1-studio.1", { selfCheck: passingSelfCheck });
+      }
+      const before = await open().current();
+      let copies = 0, probes = 0;
+      const seed = () => {
+        const installer = open();
+        return seedManagedRuntimeFromArtifact({
+          backend: {
+            installer,
+            install: directory => { copies++; return installer.install(directory); },
+            activate: (version, options) => installer.activate(version, options),
+          },
+          platform: "win32-x64", hasTrustedKey: true, locateArtifact: async () => bundled,
+          activateOptions: { selfCheck: { run: async () => { probes++; throw new Error("daemon probe failed"); } } },
+        });
+      };
+      await assert.rejects(seed, /daemon probe failed/);
+      assert.equal(await seed(), "skipped");
+      assert.equal(await seed(), "skipped");
+      assert.equal(copies, 1);
+      assert.equal(probes, 1);
+      assert.deepEqual(await open().current(), before);
+
+      // The existing diagnostic install path is deliberately not suppressed,
+      // even when there was never an active Runtime to fall back to.
+      const installer = open();
+      const install = createDesktopRuntimeInstallService({
+        backend: { install: directory => installer.install(directory), activate: (version, options) => installer.activate(version, options) },
+        platform: "win32-x64", hasTrustedKey: true, locateArtifact: async () => bundled,
+        activateOptions: { selfCheck: passingSelfCheck },
+      });
+      assert.equal((await install()).status, "installed");
+      assert.equal((await installer.current())?.runtimeVersion, "19.2.1-studio.4");
+      assert.equal(await installer.isArtifactRejected(bundled), false);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("rollback activation does not re-seed a different rejected bundled payload on restart", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-seed-rejected-rollback-"));
+  try {
+    const store = join(root, "installed");
+    const open = () => new RuntimeInstaller(store, { trustedKeys: { "test-key": trustedPublicKey } });
+    const installer = open();
+    for (const version of ["19.0.1-studio.1", "19.1.0-studio.1"]) {
+      await installer.install(await writeArtifact(root, version));
+      await installer.activate(version, { selfCheck: passingSelfCheck });
+    }
+    const bundled = await writeArtifact(root, "19.2.1-studio.4");
+    let copies = 0, probes = 0;
+    const seed = () => {
+      const current = open();
+      return seedManagedRuntimeFromArtifact({
+        backend: {
+          installer: current,
+          install: directory => { copies++; return current.install(directory); },
+          activate: (version, options) => current.activate(version, options),
+        },
+        platform: "win32-x64", hasTrustedKey: true, locateArtifact: async () => bundled,
+        activateOptions: { selfCheck: { run: async () => { probes++; throw new Error("bundled daemon probe failed"); } } },
+      });
+    };
+    await assert.rejects(seed, /bundled daemon probe failed/);
+    // The desktop rollback path activates the previous version, not installer.rollback().
+    const previous = (await installer.current())!.previousRuntimeVersion!;
+    await installer.activate(previous, { selfCheck: passingSelfCheck });
+    const before = await open().current();
+    assert.equal(before?.runtimeVersion, "19.0.1-studio.1");
+    assert.equal(before?.previousRuntimeVersion, "19.1.0-studio.1");
+    assert.equal(await seed(), "skipped");
+    assert.equal(copies, 1);
+    assert.equal(probes, 1);
+    assert.deepEqual(await open().current(), before);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("startup automatically seeds new signed bytes or a new version after rejection", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-seed-replacement-"));
+  try {
+    const rejected = await writeArtifact(root, "19.2.1-studio.4");
+    const newVersion = await writeArtifact(root, "19.2.1-studio.5");
+    const newBytes = await writeArtifact(join(root, "replacement"), "19.2.1-studio.4", "stable", "fixed signed executable");
+    for (const [replacement, version] of [[newVersion, "19.2.1-studio.5"], [newBytes, "19.2.1-studio.4"]] as const) {
+      const installer = new RuntimeInstaller(join(root, `installed-${version}`), { trustedKeys: { "test-key": trustedPublicKey } });
+      await installer.install(rejected);
+      await assert.rejects(() => installer.activate("19.2.1-studio.4", {
+        selfCheck: { run: async () => { throw new Error("daemon probe failed"); } },
+      }), /daemon probe failed/);
+      assert.equal(await seedManagedRuntimeFromArtifact({
+        backend: { installer, install: directory => installer.install(directory), activate: (version, options) => installer.activate(version, options) },
+        platform: "win32-x64", hasTrustedKey: true, locateArtifact: async () => replacement,
+        activateOptions: { selfCheck: passingSelfCheck },
+      }), "seeded");
+      assert.equal((await installer.current())?.runtimeVersion, version);
+      assert.equal(await installer.isArtifactRejected(rejected), true);
+      assert.equal(await installer.isArtifactRejected(replacement), false);
     }
   } finally { await rm(root, { recursive: true, force: true }); }
 });

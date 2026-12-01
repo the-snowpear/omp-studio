@@ -52,6 +52,7 @@ export const SEAM_GROUPS = Object.freeze([
     paths: [
       "packages/coding-agent/package.json",
       "packages/coding-agent/src/cli.ts",
+      "packages/coding-agent/src/daemon/client.ts",
       "packages/coding-agent/src/cli/args.ts",
       "packages/coding-agent/src/cli/flag-tables.ts",
       // `OMP_STATS_NO_OPEN`: Studio frames the dashboard, so no external browser.

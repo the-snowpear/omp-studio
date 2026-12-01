@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { once } from "node:events";
 import { chmod, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -287,6 +289,90 @@ test("WP-003 failed activation self-check preserves current and quarantines the 
   assert.ok(quarantineName);
   await readFile(join(temporary, "installed", "versions", quarantineName, "runtime-manifest.json"));
   await readFile(join(temporary, "installed", "versions", quarantineName, "omp.exe"));
+});
+
+test("repeated rejected candidates retain one quarantine and explicit activation can recover", async () => {
+  const temporary = await mkdtemp(join(tmpdir(), "omp-runtime-rejection-"));
+  try {
+    const root = join(temporary, "installed");
+    const source = await artifact(temporary, "v1");
+    const fail = { selfCheck: { run: async () => { throw new Error("worker probe failed"); } } };
+    for (let attempt = 0; attempt < 3; attempt++) {
+      // Each instance represents a new desktop launch. Explicit installs still
+      // verify and execute the candidate instead of treating rejection as trust.
+      const installer = runtimeInstaller(root);
+      await installer.install(source);
+      await assert.rejects(() => installer.activate("v1", fail), /worker probe failed/u);
+      assert.equal(await installer.current(), undefined);
+      assert.equal(await installer.isArtifactRejected(source), true);
+      assert.equal((await readdir(join(root, "versions"))).length, 1);
+    }
+    const installer = runtimeInstaller(root);
+    await mkdir(join(temporary, "changed"));
+    const changed = await artifact(join(temporary, "changed"), "v1", "different signed bytes");
+    assert.equal(await installer.isArtifactRejected(changed), false);
+    await installer.install(source);
+    await installer.activate("v1", { selfCheck: passingSelfCheck });
+    assert.equal((await installer.current())?.runtimeVersion, "v1");
+    assert.equal(await installer.isArtifactRejected(source), false);
+    await assert.rejects(() => readFile(join(root, "rejected.json")), { code: "ENOENT" });
+  } finally { await rm(temporary, { recursive: true, force: true }); }
+});
+
+test("quarantine pruning reclaims historical failures without deleting installable versions", async () => {
+  const temporary = await mkdtemp(join(tmpdir(), "omp-runtime-old-quarantine-"));
+  try {
+    const root = join(temporary, "installed"), installer = runtimeInstaller(root);
+    await installer.install(await artifact(temporary, "v1"));
+    await installer.activate("v1", { selfCheck: passingSelfCheck });
+    for (const name of [".quarantine-v1-old", ".quarantine-v2-old", ".quarantine-v2-new", ".staging-in-progress"]) {
+      await mkdir(join(root, "versions", name));
+      await writeFile(join(root, "versions", name, "omp.exe"), "failed candidate");
+    }
+    assert.equal((await installer.pruneQuarantined()).length, 2);
+    assert.equal((await readdir(join(root, "versions"))).filter(name => name.startsWith(".quarantine-")).length, 1);
+    assert.equal((await installer.current())?.runtimeVersion, "v1");
+    assert.equal(await readFile(join(root, "versions", "v1", "omp.exe"), "utf8"), "omp-v1");
+    assert.equal(await readFile(join(root, "versions", ".staging-in-progress", "omp.exe"), "utf8"), "failed candidate");
+  } finally { await rm(temporary, { recursive: true, force: true }); }
+});
+
+test("a Windows-locked old quarantine cannot replace the probe error or change the active Runtime", { skip: process.platform !== "win32" }, async () => {
+  const temporary = await mkdtemp(join(tmpdir(), "omp-quarantine-locked-"));
+  const root = join(temporary, "installed"), installer = runtimeInstaller(root);
+  let child: ReturnType<typeof spawn> | undefined;
+  try {
+    await installer.install(await artifact(temporary, "v1"));
+    await installer.activate("v1", { selfCheck: passingSelfCheck });
+    const before = await installer.current();
+    const locked = join(root, "versions", ".quarantine-locked");
+    await mkdir(locked);
+    // Windows will not remove a process's cwd, even when the directory is empty.
+    child = spawn(process.execPath, ["-e", 'process.stdout.write("ready"); setInterval(() => {}, 1000);'], {
+      cwd: locked, stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
+    });
+    await once(child, "spawn");
+    await once(child.stdout!, "data");
+    await installer.install(await artifact(temporary, "v2"));
+    const probeError = new Error("actual daemon probe failure");
+    await assert.rejects(() => installer.activate("v2", {
+      selfCheck: { run: async () => { throw probeError; } },
+    }), (error: Error) => error.cause === probeError);
+    assert.deepEqual(await installer.current(), before);
+    assert.ok((await readdir(join(root, "versions"))).includes(".quarantine-locked"));
+    const exited = once(child, "close");
+    child.kill();
+    await exited;
+    child = undefined;
+    assert.deepEqual(await installer.pruneQuarantined(), [".quarantine-locked"]);
+  } finally {
+    if (child) {
+      const exited = once(child, "close");
+      child.kill();
+      await exited;
+    }
+    await rm(temporary, { recursive: true, force: true });
+  }
 });
 
 test("WP-003 self-check failure never quarantines a Runtime referenced by current.json", async () => {

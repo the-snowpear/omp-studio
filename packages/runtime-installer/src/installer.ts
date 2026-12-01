@@ -76,6 +76,13 @@ export interface RuntimeInstallOptions {
   allowReferencedRepair?: boolean;
 }
 
+interface RejectedRuntimeRecord {
+  runtimeVersion?: unknown;
+  payloadSha256?: unknown;
+}
+
+const QUARANTINE_PREFIX = ".quarantine-";
+
 /** Signed archives and Actions downloads may lose modes without changing signed bytes. */
 async function restoreExecutableMode(directory: string, manifest: RuntimeInstallationManifest): Promise<void> {
   if (process.platform !== "win32" && !manifest.platform.startsWith("win32-")) {
@@ -94,6 +101,7 @@ export class RuntimeInstallationReferencedError extends Error {
 export class RuntimeInstaller {
   readonly #versionsDirectory: string;
   readonly #currentPath: string;
+  readonly #rejectedPath: string;
 
   readonly #signatureVerifier: RuntimeSignatureVerifier | undefined;
   readonly #trustedKeys: Readonly<Record<string, string | Buffer>>;
@@ -110,6 +118,7 @@ export class RuntimeInstaller {
   constructor(readonly rootDirectory: string, options: RuntimeInstallerOptions = {}) {
     this.#versionsDirectory = join(rootDirectory, "versions");
     this.#currentPath = join(rootDirectory, "current.json");
+    this.#rejectedPath = join(rootDirectory, "rejected.json");
     this.#signatureVerifier = options.signatureVerifier;
     this.#trustedKeys = options.trustedKeys ?? {};
     this.#isRuntimeReferenced = options.isRuntimeReferenced;
@@ -211,7 +220,7 @@ export class RuntimeInstaller {
   async activate(runtimeVersion: string, options: ActivateOptions = {}): Promise<ActiveRuntimeRecord> {
     assertSafeVersion(runtimeVersion);
     const versionDirectory = join(this.#versionsDirectory, runtimeVersion);
-    const { manifest } = await verifySignedArtifact({
+    const { manifest, signature } = await verifySignedArtifact({
       directory: versionDirectory,
       layout: RUNTIME_ARTIFACT_LAYOUT,
       parseManifest: parseRuntimeInstallationManifest,
@@ -239,7 +248,7 @@ export class RuntimeInstaller {
           { cause: error },
         );
       }
-      await this.#quarantineFailedCandidate(versionDirectory, runtimeVersion, error);
+      await this.#quarantineFailedCandidate(versionDirectory, runtimeVersion, signature.payloadSha256, error);
     }
     const previousRuntimeVersion = current?.runtimeVersion === runtimeVersion
       ? current.previousRuntimeVersion
@@ -250,23 +259,85 @@ export class RuntimeInstaller {
       activatedAt: new Date().toISOString(),
     };
     await writeJsonAtomic(this.#currentPath, record);
+    const rejected = await this.#readRejected();
+    if (rejected?.runtimeVersion === runtimeVersion && rejected.payloadSha256 === signature.payloadSha256) {
+      // Advisory state must not undo an otherwise successful activation.
+      await rm(this.#rejectedPath, { force: true }).catch(() => undefined);
+    }
     this.invalidate();
     return record;
   }
 
+  /** Startup hint only: signature verification still precedes the comparison. */
+  async isArtifactRejected(artifactDirectory: string): Promise<boolean> {
+    const rejected = await this.#readRejected();
+    if (rejected === undefined) return false;
+    const { signature } = await verifySignedMetadata({
+      directory: artifactDirectory,
+      layout: RUNTIME_ARTIFACT_LAYOUT,
+      parseManifest: parseRuntimeInstallationManifest,
+      requireCovered: (m) => ["runtime-manifest.json", m.entrypoint],
+      trustedKeys: this.#trustedKeys,
+      ...(this.#signatureVerifier ? { signatureVerifier: this.#signatureVerifier } : {}),
+    });
+    return rejected.payloadSha256 === signature.payloadSha256;
+  }
+
+  async #readRejected(): Promise<RejectedRuntimeRecord | undefined> {
+    try {
+      return (JSON.parse(await readFile(this.#rejectedPath, "utf8")) as RejectedRuntimeRecord | null) ?? undefined;
+    } catch {
+      // Missing or unreadable advisory state must not prevent a fresh install.
+      return undefined;
+    }
+  }
+
+  /** Keep one failed copy for inspection, including directories from older releases. */
+  pruneQuarantined(): Promise<string[]> {
+    return this.#pruneQuarantined().catch(() => []);
+  }
+
+  async #pruneQuarantined(keepName?: string): Promise<string[]> {
+    let names: string[];
+    try {
+      names = await readdir(this.#versionsDirectory);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+    const candidates: Array<{ name: string; mtimeMs: number }> = [];
+    for (const name of names.filter(name => name.startsWith(QUARANTINE_PREFIX))) {
+      try {
+        const metadata = await lstat(join(this.#versionsDirectory, name));
+        if (metadata.isDirectory() && !metadata.isSymbolicLink()) candidates.push({ name, mtimeMs: metadata.mtimeMs });
+      } catch { /* A concurrent cleanup may already have removed this directory. */ }
+    }
+    const keep = keepName ?? candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)[0]?.name;
+    const removed: string[] = [];
+    for (const { name } of candidates) {
+      if (name === keep) continue;
+      try {
+        await rm(join(this.#versionsDirectory, name), { recursive: true, force: true });
+        removed.push(name);
+      } catch { /* A locked failed copy can be reclaimed on the next startup. */ }
+    }
+    return removed;
+  }
+
   // Self-check failed before activation: keep `current.json` untouched and
-  // move the candidate out of the installable set under a `.quarantine-`
-  // directory so it can be inspected or restored manually (minimal recoverable
-  // semantics), then rethrow.
+  // retain only the newest failed copy for inspection, then rethrow the probe
+  // error. Cleanup and advisory-state failures must not replace that error.
   async #quarantineFailedCandidate(
     versionDirectory: string,
     runtimeVersion: string,
+    payloadSha256: string,
     selfCheckError: unknown,
   ): Promise<never> {
     const quarantinePath = join(
       this.#versionsDirectory,
-      `.quarantine-${runtimeVersion}-${randomBytes(6).toString("hex")}`,
+      `${QUARANTINE_PREFIX}${runtimeVersion}-${randomBytes(6).toString("hex")}`,
     );
+    await writeJsonAtomic(this.#rejectedPath, { runtimeVersion, payloadSha256 }).catch(() => undefined);
     try {
       await rename(versionDirectory, quarantinePath);
     } catch (quarantineError) {
@@ -275,6 +346,7 @@ export class RuntimeInstaller {
         `Runtime ${runtimeVersion} failed its activation self-check and could not be quarantined; current.json was not changed`,
       );
     }
+    await this.#pruneQuarantined(basename(quarantinePath)).catch(() => undefined);
     throw new Error(
       `Runtime ${runtimeVersion} failed its activation self-check: ${selfCheckError instanceof Error ? selfCheckError.message : String(selfCheckError)}; candidate moved to ${basename(quarantinePath)} (${quarantinePath}) and current.json was not changed`,
       { cause: selfCheckError },
@@ -346,7 +418,7 @@ export class RuntimeInstaller {
       keep.add(current.runtimeVersion);
       if (current.previousRuntimeVersion) keep.add(current.previousRuntimeVersion);
     }
-    const removed: string[] = [];
+    const removed = await this.pruneQuarantined();
     for (const entry of installed) {
       if (keep.has(entry.version) || (await this.#isRuntimeReferenced?.(entry.version))) continue;
       try {

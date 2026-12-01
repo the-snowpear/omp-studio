@@ -176,8 +176,8 @@ export async function verifySignedArtifact<T>(input: {
   readonly signatureVerifier?: RuntimeSignatureVerifier;
   readonly coverageMessage?: (file: string, manifest: T) => string;
   readonly verifyFiles?: boolean;
-}): Promise<{ manifest: T; checksums: ChecksumManifest }> {
-  const { manifest, checksums } = await verifySignedMetadata(input);
+}): Promise<{ manifest: T; checksums: ChecksumManifest; signature: RuntimeSignatureManifest }> {
+  const { manifest, checksums, signature } = await verifySignedMetadata(input);
 
   if (input.verifyFiles !== false) {
     await verifyArtifactCoverage(input.directory, checksums.files, [
@@ -187,7 +187,7 @@ export async function verifySignedArtifact<T>(input: {
     await verifyFileChecksums(input.directory, checksums.files);
   }
 
-  return { manifest, checksums };
+  return { manifest, checksums, signature };
 }
 
 export async function installVerifiedArtifact(input: {

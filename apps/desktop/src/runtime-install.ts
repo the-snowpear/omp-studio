@@ -463,6 +463,8 @@ export type SeedManagedRuntimeResult = "seeded" | "already-installed" | "skipped
 export interface SeedManagedRuntimeBackend {
   readonly installer: {
     currentManifest(): Promise<InstalledRuntimeManifest | undefined>;
+    isArtifactRejected(directory: string): Promise<boolean>;
+    pruneQuarantined(): Promise<string[]>;
   };
   install(directory: string): Promise<RuntimeInstallationManifest>;
   activate(version: string, options?: ActivateOptions): Promise<unknown>;
@@ -486,6 +488,7 @@ export async function seedManagedRuntimeFromArtifact(options: {
   readonly activateOptions?: ActivateOptions;
 }): Promise<SeedManagedRuntimeResult> {
   if (!options.hasTrustedKey) return "skipped";
+  await options.backend.installer.pruneQuarantined();
   const locate = options.locateArtifact ?? locateManagedRuntimeArtifact;
   const channel = effectiveRuntimeChannel(options.channel);
   const [current, artifactDirectory] = await Promise.all([
@@ -506,6 +509,9 @@ export async function seedManagedRuntimeFromArtifact(options: {
       return "already-installed";
     }
   }
+  // Startup must not copy and run the same rejected bundled bytes on every
+  // launch. Explicit installation does not consult this record and can retry.
+  if (await options.backend.installer.isArtifactRejected(artifactDirectory)) return "skipped";
   const manifest = await options.backend.install(artifactDirectory);
   if (manifest.channel !== channel) {
     throw new Error(`Managed Runtime artifact channel mismatch: expected ${channel}`);
