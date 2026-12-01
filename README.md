@@ -56,7 +56,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.12** 升级 OMP Runtime 19.2.1，新增思考强度滑块、可拖动 Web 访问控制条、侧栏活动排序与审批恢复。内置 Runtime 为 `19.2.1-studio.4`。 [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.12) · [发布说明](docs/releases/v0.2.12.md)
+> **0.2.13** 新增无限画布：连接文本与媒体节点，确认生成并保存结果；修复 Windows Runtime 自检失败和远端 Host 重启提示无法关闭。内置 Runtime 为 `19.2.1-studio.13`。 [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.13) · [发布说明](docs/releases/v0.2.13.md) · [画布指南](docs/canvas.md)
 
 <table>
 <tr>

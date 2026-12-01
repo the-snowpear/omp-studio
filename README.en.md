@@ -56,7 +56,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.12** upgrades OMP Runtime to 19.2.1, adds the thinking intensity slider, a draggable Web access bar, activity-aware sidebar ordering and approval recovery. It bundles Runtime `19.2.1-studio.4`. [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.12) · [Release notes](docs/releases/v0.2.12.md)
+> **0.2.13** adds an infinite canvas for connected text and media nodes, confirmed generation and saved results. It fixes Windows Runtime self-check failures and lets you dismiss remote Host restart notices. Bundled Runtime: `19.2.1-studio.13`. [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.13) · [Release notes](docs/releases/v0.2.13.md) · [Canvas guide](docs/canvas.md)
 
 <table>
 <tr>

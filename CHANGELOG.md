@@ -7,11 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- 新增无限画布。可以在项目中编排文本和媒体素材，连接图片、视频、语音合成或转写节点，确认运行后将结果留在画布和产物库。
-- 修复画布在断线、切页或保存冲突后重复生成和丢失任务的问题；保存失败时阻止付费提交，保留部分成功结果，并支持素材保留失败后的删除重试。
-- Canvas recovers the same generation after disconnection, navigation or save conflicts. Failed saves block paid submissions, partial results remain available, and deletion retries preserve media before removing the session.
-- 统一画布任务状态与素材暂存逻辑；任务关闭支持重试，恢复查询会清除旧错误，后续产物按顺序排列。
-- Canvas shares run-state and media-staging logic. Closing tasks is retryable, resumed polling clears stale errors, and later outputs retain their place in the result layout.
+## [0.2.13] - 2026-12-01
+
+### Added
+
+- 新增无限画布与项目库：编排文本、图片、视频和音频，连接生成或转写节点；支持素材导入、录音、缩放平移、框选、复制、撤销/重做和自动保存。[使用指南](docs/canvas.md)
+- Add an infinite canvas and project library for text, image, video and audio nodes, connected generation/transcription, media import, recording, pan/zoom, selection, duplication, undo/redo and autosave.
+- 每张画布使用专用工作区和 Runtime 会话，生成前确认输入与模型，结果回到画布和素材库；媒体页结果可直接带入画布。
+- Give each canvas a dedicated workspace and Runtime session, confirm inputs and models before generation, and retain outputs on the canvas and in the asset library. Existing media results can open in Canvas.
+
+### Changed
+
+- 内置 Runtime 更新为 OMP 19.2.1 / Studio patchset `19.2.1-studio.13`，提供持久化的画布去重提交与自检修复。
+- Update the bundled Runtime to `19.2.1-studio.13` with durable deduplicated Canvas submissions and activation self-check fixes.
+
+### Fixed
+
+- 修复画布断线、切页或保存冲突后的重复提交和任务丢失；保存失败时阻止付费生成，保留部分结果，结果落盘后才释放任务，并支持删除失败重试。
+- Recover Canvas jobs after lost receipts, navigation and save conflicts without duplicate submissions. Block paid generation on failed saves, retain partial outputs, release jobs after saving results, and allow failed deletion to retry.
+- 统一画布任务归属与会话生命周期，继续查询时清除旧错误，后续产物保持布局顺序。
+- Preserve Canvas job ownership and session lifecycle, clear stale errors on resumed polling, and retain output ordering.
+- 修复 Windows Runtime 自检的 Daemon 与临时目录清理竞态，避免同一拒绝载荷每次启动重复安装，并回收旧隔离副本。[#87](https://github.com/the-snowpear/omp-studio/issues/87)
+- Fix Windows Runtime smoke-test Daemon and cleanup races, avoid repeatedly installing the same rejected payload on startup, and reclaim old quarantines. [#87](https://github.com/the-snowpear/omp-studio/issues/87)
+- 远端 Host 实例变化提示现在可在重连后确认关闭，不影响连接、任务或诊断状态。[#88](https://github.com/the-snowpear/omp-studio/issues/88)
+- Allow remote Host restart notices to be acknowledged after reconnection without changing the connection, tasks or diagnostic state. [#88](https://github.com/the-snowpear/omp-studio/issues/88)
 
 ## [0.2.12] - 2026-11-28
 
