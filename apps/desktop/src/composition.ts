@@ -31,6 +31,25 @@ import type {
   DesktopWindow,
 } from "./types.js";
 
+export function acquireDesktopInstanceLock(
+  deps: Pick<DesktopApplicationDeps, "requestSingleInstanceLock" | "singleInstanceRetry" | "argv">,
+  isQuitting = () => false,
+): boolean | Promise<boolean> {
+  if (deps.requestSingleInstanceLock()) return true;
+  if (!deps.singleInstanceRetry && !(deps.argv ?? process.argv).includes("--omp-restarted")) return false;
+  return retry();
+
+  async function retry(): Promise<boolean> {
+    const { attempts, delayMs } = deps.singleInstanceRetry ?? { attempts: 10, delayMs: 200 };
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs));
+      if (isQuitting()) return false;
+      if (deps.requestSingleInstanceLock()) return true;
+    }
+    return false;
+  }
+}
+
 export function createDesktopApplication(deps: DesktopApplicationDeps): DesktopApplication {
   let host: DesktopHostComposition | null = null;
   let creatingHost: Promise<DesktopHostComposition> | null = null;
@@ -206,20 +225,9 @@ export function createDesktopApplication(deps: DesktopApplicationDeps): DesktopA
       if (started || quitting) return;
       started = true;
 
-      let hasLock = deps.requestSingleInstanceLock();
-      const isRestarted = (deps.argv ?? process.argv).includes("--omp-restarted");
-      if (!hasLock && (isRestarted || deps.singleInstanceRetry !== undefined)) {
-        const attempts = deps.singleInstanceRetry?.attempts ?? 10;
-        const delayMs = deps.singleInstanceRetry?.delayMs ?? 200;
-        for (let i = 0; i < attempts && !hasLock; i++) {
-          if (delayMs > 0) {
-            await new Promise((resolve) => setTimeout(resolve, delayMs));
-          }
-          if (quitting) return;
-          hasLock = deps.requestSingleInstanceLock();
-        }
-      }
-
+      const lock = acquireDesktopInstanceLock(deps, () => quitting);
+      const hasLock = typeof lock === "boolean" ? lock : await lock;
+      if (quitting) return;
       if (!hasLock) {
         log("another instance holds the single-instance lock; quitting");
         deps.quit();

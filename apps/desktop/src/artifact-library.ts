@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
 import { ArtifactLibrary } from "@omp-studio/studio-host";
+import { desktopPaths } from "./platform/desktop-paths.js";
 
 const libraries = new Map<string, ArtifactLibrary>();
 let active: ArtifactLibrary | undefined;
@@ -24,6 +25,6 @@ export function activeArtifactLibrary(): ArtifactLibrary {
   return active;
 }
 
-export function activeMediaDirectory(): string { if (!activeProfile) throw new Error("Media profile unavailable"); return join(activeProfile, "bridge", "media-v1"); }
+export function activeMediaDirectory(): string { return join(activeProfileDirectory(), "bridge", "media-v1"); }
 
-export function activeProfileDirectory(): string { if (!activeProfile) throw new Error("Media profile unavailable"); return activeProfile; }
+export function activeProfileDirectory(): string { return activeProfile ?? desktopPaths().stateRoot; }

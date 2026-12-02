@@ -99,7 +99,7 @@ import { cpus, homedir, totalmem } from "node:os";
 import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 
-import { createDesktopApplication } from "./composition.js";
+import { acquireDesktopInstanceLock, createDesktopApplication } from "./composition.js";
 import { registerDesktopIpc } from "./ipc.js";
 import { registerMobileAccessIpc } from "./mobile-access-ipc.js";
 import { screen } from "electron";
@@ -233,6 +233,10 @@ export async function main(): Promise<void> {
     app.exit(0);
     return;
   }
+  if (!await acquireDesktopInstanceLock({ requestSingleInstanceLock: () => app.requestSingleInstanceLock() })) {
+    app.quit();
+    return;
+  }
   // A pending desktop update watches for this version's main process.
   const macBundle = process.platform === "darwin" && app.isPackaged ? macBundlePath(process.execPath) : undefined;
   const macSwapDirectory = join(desktopPaths().updatesV2Root, "mac-swap");
@@ -245,11 +249,12 @@ export async function main(): Promise<void> {
     app.setAppUserModelId(resolveAppUserModelId());
   }
   if (process.platform === "linux") app.setDesktopName("omp-studio.desktop");
-  await app.whenReady();
-  initDesktopLanguage(app.getLocale());
-  if (await offerMoveToApplications()) return;
-  // GUI launchers have a minimal PATH; resolve the user's tools before spawning the Host.
-  const loginEnvironment = applyLoginEnvironment({ locale: app.getLocale() });
+  const ready = app.whenReady().then(() => initDesktopLanguage(app.getLocale()));
+  if (process.platform !== "win32") {
+    await ready;
+    if (await offerMoveToApplications()) return;
+  }
+  const loginEnvironment = process.platform === "win32" ? applyLoginEnvironment() : applyLoginEnvironment({ locale: app.getLocale() });
 
   const runtimeInstallLayout = packagedRuntimeInstallLayout({
     isPackaged: app.isPackaged,
@@ -262,11 +267,9 @@ export async function main(): Promise<void> {
     join(app.getAppPath(), "packaging", "keys"),
     join(app.getAppPath(), "..", "packaging", "keys"),
   ];
-  const loadedKeys = await loadInstallerTrustedKeys(keysDirs, { environment: !app.isPackaged });
-  const trustedKeys = loadedKeys?.trustedKeys ?? {};
+  const keysReady = loadInstallerTrustedKeys(keysDirs, { environment: !app.isPackaged }).then(keys => keys?.trustedKeys ?? {});
 
   const payloadRoot = resolve(app.getAppPath(), "..", PAYLOAD_DIR);
-  const appPayloadInstaller = new AppPayloadInstaller(payloadRoot, { trustedKeys });
 
   const appIcon = resolveAppIconPath({ appPath: app.getAppPath(), platform: process.platform });
   const appNativeIcon = appIcon !== undefined ? nativeImage.createFromPath(appIcon) : undefined;
@@ -302,7 +305,7 @@ export async function main(): Promise<void> {
       knownFolders: { home: app.getPath("home"), desktop: app.getPath("desktop"), downloads: app.getPath("downloads"), documents: app.getPath("documents"), pictures: app.getPath("pictures") },
       trash: path => shell.trashItem(path),
     },
-    beforeCreate: async () => { await updateCoordinator?.initialize(); },
+    beforeCreate: async () => { if (!canStartWithoutJournal) await updatesInitialized; },
     afterCreate: async (composition, workspaceSelected) => {
       if (!updateCoordinator?.hasRuntimeTrial || !workspaceSelected) return false;
       await composition.whenRuntimeReady?.();
@@ -350,17 +353,20 @@ export async function main(): Promise<void> {
   });
   // The cached snapshot must exist before the first window's preload runs, so
   // the Renderer can pick its tier for the very first paint.
-  await perfProfiles.load();
+  const cachedProfile = perfProfiles.load();
   const settleGpuStatus = (): void => {
     gpuStatusSettled = true;
     void perfProfiles.refresh(true);
   };
   app.on("gpu-info-update", settleGpuStatus);
-  powerMonitor.on("on-battery", () => { void perfProfiles.refresh(true); });
-  powerMonitor.on("on-ac", () => { void perfProfiles.refresh(true); });
   // App bundle and AppImage updates commit once the renderer is ready.
   let confirmDesktop: (() => Promise<void>) | undefined;
-  if (app.isPackaged && runtimeInstallLayout && (process.platform === "win32" || macBundle !== undefined || process.platform === "linux" && process.arch === "x64")) {
+  const canStartWithoutJournal = process.platform === "win32" && (!app.isPackaged || !existsSync(join(desktopPaths().updatesV2Root, "transaction-v2.json")));
+  const updatesConfigured = configureUpdates();
+  const updatesInitialized = updatesConfigured.then(() => updateCoordinator?.initialize());
+  async function configureUpdates(): Promise<void> {
+    if (!app.isPackaged || !runtimeInstallLayout || !(process.platform === "win32" || macBundle !== undefined || process.platform === "linux" && process.arch === "x64")) return;
+    const trustedKeys = await keysReady;
     const { PreparedNsisUpdater, electronDifferentialDownload } = await import("./electron-update-adapter.js");
     const shared = {
       root: desktopPaths().updatesV2Root,
@@ -434,13 +440,13 @@ export async function main(): Promise<void> {
   }
   const remoteBundle = join(app.getAppPath(), "dist", "remote-host");
   const remoteHelpers = app.isPackaged ? join(process.resourcesPath, "ssh-askpass") : join(app.getAppPath(), "dist", "ssh-askpass");
-  const remoteInstaller = new RemoteEnvironmentInstaller({ logEnvironmentFallback: () => hostFactory.log?.write("warn", "wsl.login_environment", "Login shell environment unavailable; using the distribution environment"), cache: join(desktopPaths().stateRoot, "remote-packages"), repo: "the-snowpear/omp-studio", appVersion: app.getVersion(), keys: trustedKeys, fetcher: net.fetch.bind(net) as typeof fetch,
-    mirror: async () => (await createUpdatePrefsStore({ appDataDirectory: desktopPaths().stateRoot }).read()).mirrorPrefix });
+  const remoteInstaller = keysReady.then(keys => new RemoteEnvironmentInstaller({ logEnvironmentFallback: () => hostFactory.log?.write("warn", "wsl.login_environment", "Login shell environment unavailable; using the distribution environment"), cache: join(desktopPaths().stateRoot, "remote-packages"), repo: "the-snowpear/omp-studio", appVersion: app.getVersion(), keys, fetcher: net.fetch.bind(net) as typeof fetch,
+    mirror: async () => (await createUpdatePrefsStore({ appDataDirectory: desktopPaths().stateRoot }).read()).mirrorPrefix }));
   const remoteVault = new LocalCredentialVault({
     agentDirectory: () => defaultOmpAgentDir(),
     brokerFile: async () => join(await runtimeSocketDirectory(activeProfileDirectory()), "auth-broker.json"),
     runtimeExecutable: async () => {
-      const installer = new RuntimeInstaller(runtimeInstallLayout?.installDirectory ?? join(app.getPath("appData"), "omp-studio", "runtimes"), { trustedKeys });
+      const installer = new RuntimeInstaller(runtimeInstallLayout?.installDirectory ?? join(app.getPath("appData"), "omp-studio", "runtimes"), { trustedKeys: await keysReady });
       const current = await installer.currentManifest();
       if (!current) throw new Error(desktopText("请先安装本机 Runtime，以同步模型登录和凭证", "Install the local Runtime first to sync model logins and credentials"));
       return current.entrypointPath;
@@ -448,7 +454,7 @@ export async function main(): Promise<void> {
   });
   const remoteConnections: RemoteConnectionManager = new RemoteConnectionManager(join(desktopPaths().stateRoot, "ssh-connections.json"), remoteBundle, undefined, remoteHelpers, undefined, {
     requireApproval: true,
-    prepare: (profile, environment, authentication, signal, progress) => remoteInstaller.prepare(profile, environment, authentication, signal, progress),
+    prepare: async (profile, environment, authentication, signal, progress) => (await remoteInstaller).prepare(profile, environment, authentication, signal, progress),
     connected: (id, remote, signal, report) => connectRemoteServices(remoteConnections, id, remote, signal, report, remoteVault, url => session.defaultSession.resolveProxy(url), memoryCredentials, timeTravelService(activeProfileDirectory())),
   });
   const remoteTerminals = new RemoteTerminalManager(remoteConnections);
@@ -630,6 +636,10 @@ export async function main(): Promise<void> {
   let mobileAccess: ReturnType<typeof registerMobileAccessIpc> | undefined;
 
   const createWindow: DesktopWindowFactory = async (context) => {
+    const [trustedKeys] = await Promise.all([keysReady, ready, cachedProfile, updatesConfigured]);
+    const appPayloadInstaller = new AppPayloadInstaller(payloadRoot, { trustedKeys });
+    powerMonitor.on("on-battery", () => { void perfProfiles.refresh(true); });
+    powerMonitor.on("on-ac", () => { void perfProfiles.refresh(true); });
     void syncMemoryCredentials().catch(error => hostFactory.log.write("warn", "memory.credentials", String(error)));
     const windowStarted = performance.now();
     // Payload boot accounting belongs to the instance that acquired the lock.
@@ -712,7 +722,7 @@ export async function main(): Promise<void> {
     });
     const onDisplayRemoved = () => floatingWindows.rehomeOffscreen();
     screen.on("display-removed", onDisplayRemoved);
-    managedBrowser = new DesktopManagedBrowser({ directory: join(desktopPaths().stateRoot, "browser"), downloadsDirectory: app.getPath("downloads"), windowFor: floatingWindows.windowFor, language: () => getDesktopLanguage() });
+    managedBrowser = new DesktopManagedBrowser({ directory: join(activeProfileDirectory(), "browser"), downloadsDirectory: app.getPath("downloads"), windowFor: floatingWindows.windowFor, language: () => getDesktopLanguage() });
     new ManagedBrowserRelay({ manager: managedBrowser, directory: activeMediaDirectory });
     window.on("close", () => { if (context.isQuitting()) managedBrowser?.detachWindow(window as BrowserWindow); });
     const isTrustedSender = (sender: { getURL(): string }) => (sender === window.webContents || floatingWindows.owns(sender)) && isTrustedRendererUrl(sender.getURL(), allowedOrigin);
@@ -1236,7 +1246,7 @@ export async function main(): Promise<void> {
           },
         }
       : {}),
-    requestSingleInstanceLock: () => app.requestSingleInstanceLock(),
+    requestSingleInstanceLock: () => app.hasSingleInstanceLock(),
     onSingleInstanceAcquired: () => {
       desktopSwap?.started(process.pid);
     },
@@ -1334,7 +1344,7 @@ export async function main(): Promise<void> {
     applyAppMenu(locale);
   });
 
-  await application.start();
+  await Promise.all([application.start(), updatesInitialized]);
   if (application.acquiredLock) updateCoordinator?.startBackground();
 }
 

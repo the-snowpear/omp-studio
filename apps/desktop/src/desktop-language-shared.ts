@@ -28,8 +28,7 @@ export function parseDesktopLanguagePayload(value: unknown): DesktopLocale | und
 
 export function initDesktopLanguage(osLocale: string | undefined): DesktopLocale {
   const override = typeof process !== "undefined" ? process.env.OMP_STUDIO_LOCALE : undefined;
-  currentLocale = normalizeDesktopLocale(override && override.length > 0 ? override : osLocale);
-  if (typeof process !== "undefined" && process.env) process.env.OMP_STUDIO_LOCALE = currentLocale;
+  setDesktopLanguage(normalizeDesktopLocale(override && override.length > 0 ? override : osLocale));
   return currentLocale;
 }
 
