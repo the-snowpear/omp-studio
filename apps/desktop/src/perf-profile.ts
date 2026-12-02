@@ -47,6 +47,17 @@ export const SOFTWARE_RENDERER_PATTERN =
 /** How long a probed snapshot is treated as fresh by `probe()`. */
 export const PERF_PROBE_FRESH_MS = 30_000;
 
+export function extractGlRenderer(info: unknown): string | undefined {
+  const gpu = info as {
+    auxAttributes?: { glRenderer?: unknown };
+    gpuDevice?: readonly { glRenderer?: unknown }[];
+  } | null;
+  for (const value of [gpu?.auxAttributes?.glRenderer, gpu?.gpuDevice?.[0]?.glRenderer]) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
 export interface PerfProbeInput {
   /** Raw `app.getGPUFeatureStatus()`; `{}` when the probe failed. */
   readonly gpuFeatureStatus: Readonly<Record<string, string>> | undefined;
@@ -182,7 +193,7 @@ export type PerfLogLevel = "info" | "warn";
 export interface PerfProfileProbeDeps {
   /** `app.getGPUFeatureStatus()`. */
   getGPUFeatureStatus(): Readonly<Record<string, string>>;
-  /** `app.getGPUInfo("complete")` → `gpuDevice[0].glRenderer`. */
+  /** Renderer name from `app.getGPUInfo("complete")`. */
   getGLRenderer(): Promise<string | undefined>;
   /** `os.cpus().length`. */
   cores(): number;
@@ -283,6 +294,7 @@ export class PerfProfileService {
   /** Renderer-facing query: the current snapshot, re-probed when stale. */
   async probe(): Promise<PerfProfileSnapshot> {
     const current = this.#current;
+    if (current !== undefined && this.#deps.gpuStatusSettled?.() === false) return current;
     if (current !== undefined && this.#lastProbeAt > 0 && this.#deps.now().getTime() - this.#lastProbeAt < this.#freshMs) {
       return current;
     }
@@ -297,6 +309,7 @@ export class PerfProfileService {
       // Chromium has not published its GPU verdict yet; "disabled_software"
       // here means "not initialized", not "software compositing".
       this.#log("info", "gpu_status=pending");
+      if (this.#current !== undefined) return this.#current;
     } else {
       try {
         status = { ...deps.getGPUFeatureStatus() };
@@ -307,7 +320,7 @@ export class PerfProfileService {
       }
     }
     let glRenderer: string | undefined;
-    if (needsGpuInfoFallback(status)) {
+    if (settled && needsGpuInfoFallback(status)) {
       try {
         glRenderer = await deps.getGLRenderer();
       } catch {

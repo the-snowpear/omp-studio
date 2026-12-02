@@ -20,6 +20,7 @@ import {
   PerfProfileService,
   createPerfProfileSnapshot,
   detectSoftwareCompositing,
+  extractGlRenderer,
   formatPerfProfileDetail,
   gradePerfProfile,
   needsGpuInfoFallback,
@@ -118,6 +119,16 @@ describe("perf grading: L0–L3 matrix", () => {
 });
 
 describe("perf grading: GPU feature-status parsing", () => {
+  test("reads the renderer from Electron GPU auxiliary attributes or the first device", () => {
+    const gpuDevice = [{ glRenderer: "  legacy GPU  " }];
+    assert.equal(extractGlRenderer({ auxAttributes: { glRenderer: "  ANGLE  " }, gpuDevice }), "ANGLE");
+    assert.equal(extractGlRenderer({ gpuDevice }), "legacy GPU");
+    assert.equal(extractGlRenderer({ auxAttributes: { glRenderer: "  " }, gpuDevice }), "legacy GPU");
+    for (const info of [null, undefined, "GPU", {}, { gpuDevice: [null] }, { auxAttributes: { glRenderer: 3 } }, { gpuDevice: [{ glRenderer: " " }] }]) {
+      assert.equal(extractGlRenderer(info), undefined);
+    }
+  });
+
   test("a *_software suffix on any composite feature proves the software path", () => {
     for (const feature of ["gpu_compositing", "2d_canvas", "rasterization", "webgl"]) {
       const status = { ...HARDWARE_STATUS, [feature]: "unavailable_software" };
@@ -288,6 +299,8 @@ describe("PerfProfileService", () => {
     const snapshot = await service.refresh();
     assert.equal(snapshot.tier, "L0", "an unknown GPU status grades optimistically");
     assert.equal(snapshot.softwareCompositing, false);
+    assert.equal(await service.probe(), snapshot);
+    assert.ok(!fakes.calls.includes("gl-renderer"));
     assert.deepEqual(fakes.written, [], "a provisional probe is never the next first-paint tier");
     assert.deepEqual(fakes.changed, [], "a provisional probe is not pushed to windows");
     assert.ok(fakes.logged.some((line) => line.includes("gpu_status=pending")));
@@ -306,6 +319,26 @@ describe("PerfProfileService", () => {
     assert.deepEqual(fakes.written.map((item) => item.tier), ["L2"]);
     assert.deepEqual(fakes.changed.map((item) => item.tier), ["L2"]);
     assert.equal(service.current()?.tier, "L2");
+  });
+
+  test("keeps the cached first-paint tier until a settled probe replaces it", async () => {
+    let settled = false;
+    const fakes = makeDeps({ cache: cachedSnapshot(), gpu: HARDWARE_STATUS, settled: () => settled });
+    const service = new PerfProfileService(fakes.deps);
+    const cached = await service.load();
+    assert.equal(cached?.tier, "L2");
+    assert.equal(await service.probe(), cached);
+    assert.equal(await service.refresh(), cached);
+    assert.equal(service.current(), cached);
+    assert.deepEqual(fakes.calls, ["read-cache"]);
+    assert.deepEqual(fakes.changed, []);
+
+    settled = true;
+    const measured = await service.refresh();
+    assert.equal(measured.tier, "L0");
+    assert.equal(service.current(), measured);
+    assert.deepEqual(fakes.written, [measured]);
+    assert.deepEqual(fakes.changed, [measured]);
   });
 
   test("a corrupt or unreadable cache is ignored instead of trusted", async () => {
@@ -337,21 +370,21 @@ describe("PerfProfileService", () => {
   });
 
   test("a GPU change during a pending probe is measured before refresh completes", async () => {
-    let settled = false;
-    let release!: (value: string | undefined) => void;
-    const fakes = makeDeps({ gpu: SOFTWARE_STATUS, settled: () => settled });
+    const gpu: Record<string, string> = {};
+    let release!: (value: string) => void;
+    const fakes = makeDeps({ gpu });
     const service = new PerfProfileService({
       ...fakes.deps,
       getGLRenderer: () => new Promise(resolve => { release = resolve; }),
     });
-    const first = service.refresh();
-    settled = true;
+    const first = service.probe();
+    Object.assign(gpu, SOFTWARE_STATUS);
     const changed = service.refresh(true);
-    release(undefined);
+    release("hardware GPU");
     assert.equal((await first).tier, "L2");
     assert.equal((await changed).tier, "L2");
-    assert.deepEqual(fakes.changed.map(snapshot => snapshot.tier), ["L2"]);
-    assert.equal(fakes.calls.filter(call => call === "gpu-status").length, 1);
+    assert.deepEqual(fakes.changed.map(snapshot => snapshot.tier), ["L0", "L2"]);
+    assert.equal(fakes.calls.filter(call => call === "gpu-status").length, 2);
   });
 
   test("probe() reuses a fresh snapshot and re-probes a stale one", async () => {

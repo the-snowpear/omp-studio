@@ -145,7 +145,7 @@ import { AppPayloadInstaller, createSmokeTestRunner, type UnifiedUpdateSnapshot 
 import { withCodeSignatureCheck } from "./platform/code-signature.js";
 import { planSaveRelativeTarget } from "./plan-save-path.js";
 import { registerPerfProfileIpc } from "./perf-profile-ipc.js";
-import { PerfProfileService } from "./perf-profile.js";
+import { extractGlRenderer, PerfProfileService } from "./perf-profile.js";
 import { PERF_PROFILE_CHANNELS } from "./perf-profile-shared.js";
 import { registerTerminalIpc } from "./terminal-ipc.js";
 import { TerminalSessionManager, createNodePtySpawner } from "./terminal-pty.js";
@@ -325,13 +325,7 @@ export async function main(): Promise<void> {
   let gpuStatusSettled = false;
   const perfProfiles = new PerfProfileService({
     getGPUFeatureStatus: () => app.getGPUFeatureStatus() as unknown as Readonly<Record<string, string>>,
-    async getGLRenderer() {
-      const info = (await app.getGPUInfo("complete")) as {
-        readonly gpuDevice?: ReadonlyArray<{ readonly glRenderer?: unknown }>;
-      } | null;
-      const renderer = info?.gpuDevice?.[0]?.glRenderer;
-      return typeof renderer === "string" ? renderer : undefined;
-    },
+    getGLRenderer: async () => extractGlRenderer(await app.getGPUInfo("complete")),
     cores: () => cpus().length,
     totalMemoryBytes: () => totalmem(),
     onBattery: () => powerMonitor.isOnBatteryPower(),
@@ -354,15 +348,11 @@ export async function main(): Promise<void> {
   // The cached snapshot must exist before the first window's preload runs, so
   // the Renderer can pick its tier for the very first paint.
   await perfProfiles.load();
-  void perfProfiles.refresh();
   const settleGpuStatus = (): void => {
-    if (gpuStatusSettled) { void perfProfiles.refresh(true); return; }
     gpuStatusSettled = true;
     void perfProfiles.refresh(true);
   };
   app.on("gpu-info-update", settleGpuStatus);
-  // Fallback for platforms/windows that never emit `gpu-info-update`.
-  setTimeout(() => { if (!gpuStatusSettled) settleGpuStatus(); }, 2_000).unref?.();
   powerMonitor.on("on-battery", () => { void perfProfiles.refresh(true); });
   powerMonitor.on("on-ac", () => { void perfProfiles.refresh(true); });
   // App bundle and AppImage updates commit once the renderer is ready.
@@ -744,7 +734,15 @@ export async function main(): Promise<void> {
       },
     });
     const logWindowStage = (stage: string) => hostFactory.log.write("info", "desktop.startup", `stage=${stage} elapsedMs=${Math.round(performance.now() - windowStarted)}`);
-    window.once("show", () => logWindowStage("window-show"));
+    let gpuStatusFallback: NodeJS.Timeout | undefined;
+    window.once("show", () => {
+      logWindowStage("window-show");
+      if (!gpuStatusSettled) {
+        gpuStatusFallback = setTimeout(() => {
+          if (!gpuStatusSettled) settleGpuStatus();
+        }, 500).unref();
+      }
+    });
     window.webContents.once("did-finish-load", () => {
       logWindowStage("window-load");
       void payloadHealth.didFinishLoad().catch((error) => console.error("[omp-studio] payload health persistence failed", error));
@@ -1161,6 +1159,7 @@ export async function main(): Promise<void> {
         windowSurface.close();
       },
       dispose: () => {
+        clearTimeout(gpuStatusFallback);
         floatingWindows.dispose();
         screen.removeListener("display-removed", onDisplayRemoved);
         disposeUpdates.dispose();
