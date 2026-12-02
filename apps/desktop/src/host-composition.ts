@@ -95,6 +95,7 @@ import { createOmpMcpService } from "@omp-studio/host-client-api/mcp";
 import { createOmpModelsService } from "@omp-studio/host-client-api/models";
 import { createOmpUsageService, defaultLocateOmp } from "@omp-studio/host-client-api/usage";
 import type { PlatformPort, PrivateEndpoint } from "@omp-studio/platform";
+import type { RuntimeInstaller } from "@omp-studio/runtime-installer";
 import {
   HostBackend,
   type HostBackendOptions,
@@ -205,7 +206,9 @@ export interface DesktopRuntimeSessionContext {
    * Unpackaged / tests: `%APPDATA%\omp-studio\runtimes` (or the temp profile).
    */
   readonly runtimeInstallDirectory: string;
-  /** Installer trust material, so the launch path can verify what it resolves. */
+  /** Share the backend's signed manifest lookup and its verification cache across launches. */
+  readonly installerInstance?: Pick<RuntimeInstaller, "currentManifest">;
+  /** Trust material for callers that supply their own installation directory. */
   readonly installer?: HostBackendOptions["installer"];
   /** Persisted or newly selected workspace; absent means honest read-only. */
   readonly workspace?: { workspaceId: string; cwd: string };
@@ -521,12 +524,7 @@ interface FacadeContext {
   readonly endpoint: PrivateEndpoint;
   readonly managedInstall?: DesktopManagedInstallOptions;
   readonly hasTrustedKey: boolean;
-  /**
-   * Trust material for the managed installer, forwarded to the launch path so
-   * the `HostBackend` it builds verifies the installed manifest with the same
-   * keys the composition installer uses. Without it that backend would resolve
-   * an unverifiable installation.
-   */
+  /** Trust material retained for session ports that consume the installer options. */
   readonly installerOptions?: HostBackendOptions["installer"];
 }
 
@@ -592,6 +590,7 @@ async function installedRuntimeContext(context: FacadeContext): Promise<DesktopR
     endpoint: context.endpoint,
     profileDirectory: context.profileDirectory,
     runtimeInstallDirectory: context.runtimeInstallDirectory,
+    installerInstance: context.backend.installer,
     ...(context.installerOptions === undefined ? {} : { installer: context.installerOptions }),
     ...(workspace === undefined ? {} : { workspace }),
   };
@@ -1400,6 +1399,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
         endpoint: context.endpoint,
         profileDirectory: context.profileDirectory,
         runtimeInstallDirectory: context.runtimeInstallDirectory,
+        installerInstance: backend.installer,
         ...(context.installerOptions === undefined ? {} : { installer: context.installerOptions }),
         ...(workspace === undefined ? {} : { workspace }),
       });

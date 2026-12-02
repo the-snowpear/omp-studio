@@ -261,6 +261,16 @@ export function createDesktopRuntimeSessionPort(
     },
   };
   let context: DesktopRuntimeSessionContext | undefined;
+  let fallbackInstaller: RuntimeInstaller | undefined;
+  let fallbackOptions: DesktopRuntimeSessionContext["installer"];
+  const installerFor = (launchContext: DesktopRuntimeSessionContext): Pick<RuntimeInstaller, "currentManifest"> => {
+    if (launchContext.installerInstance) return launchContext.installerInstance;
+    if (fallbackInstaller?.rootDirectory !== launchContext.runtimeInstallDirectory || fallbackOptions !== launchContext.installer) {
+      fallbackOptions = launchContext.installer;
+      fallbackInstaller = new RuntimeInstaller(launchContext.runtimeInstallDirectory, fallbackOptions);
+    }
+    return fallbackInstaller;
+  };
   /**
    * The workspace new Workers are launched under, i.e. the active project.
    * Residents of other workspaces stay alive and keep streaming; switching
@@ -505,7 +515,7 @@ export function createDesktopRuntimeSessionPort(
         ...(model === undefined ? {} : { model }),
         ...(allowRelocation === undefined ? {} : { allowRelocation }),
         nextRuntimeEpoch,
-      }) ?? createSingleDesktopRuntimeSessionPort(workerOptions, resumeSessionId, nextRuntimeEpoch, model, noContextFiles, allowRelocation);
+      }) ?? createSingleDesktopRuntimeSessionPort(workerOptions, installerFor, resumeSessionId, nextRuntimeEpoch, model, noContextFiles, allowRelocation);
     port.attachSessionSink?.((session) => {
       // Ownership comes from the Worker port, never from a returned snapshot.
       // A launch is selected only after admission; late callbacks from retired
@@ -1287,6 +1297,7 @@ export function createDesktopRuntimeSessionPort(
 
 function createSingleDesktopRuntimeSessionPort(
   options: DesktopRuntimeSessionPortOptions,
+  installerFor: (context: DesktopRuntimeSessionContext) => Pick<RuntimeInstaller, "currentManifest">,
   initialResumeSessionId: string | undefined,
   nextRuntimeEpoch: () => number,
   initialModel?: string,
@@ -1507,8 +1518,7 @@ function createSingleDesktopRuntimeSessionPort(
       rememberUnavailable(unavailableFacts("workspace-unusable", "workspace directory is unusable"));
       return undefined;
     }
-    const installer = new RuntimeInstaller(launchContext.runtimeInstallDirectory, launchContext.installer);
-    const installed = await installer.currentManifest();
+    const installed = await installerFor(launchContext).currentManifest();
     if (installed === undefined) {
       log?.write("warn", "runtime.launch.skip", "no-managed-install");
       rememberUnavailable(unavailableFacts("not-installed", "managed runtime is not installed"));

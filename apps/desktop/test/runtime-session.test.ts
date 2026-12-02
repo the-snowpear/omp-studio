@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { privateEndpoint } from "@omp-studio/platform";
-import { createChallengeProof, StudioBridgeHandshakeError, type RuntimeResolution } from "@omp-studio/studio-host";
+import { createChallengeProof, HostBackend, StudioBridgeHandshakeError, type RuntimeResolution } from "@omp-studio/studio-host";
 import {
   encodeFrame,
   FrameDecoder,
@@ -297,7 +297,7 @@ async function runtimeHarness(
   class RuntimeChild extends EventEmitter {
     exitCode: number | null = null;
     signalCode: NodeJS.Signals | null = null;
-    constructor(readonly epoch: RuntimeEpoch, readonly token: string) { super(); }
+    constructor(readonly epoch: RuntimeEpoch, readonly token: string, readonly sessionId: string) { super(); }
     get runtimeId(): RuntimeInstanceId { return `runtime-${this.epoch}` as RuntimeInstanceId; }
     exit(code = 0): void {
       if (this.exitCode !== null) return;
@@ -331,7 +331,7 @@ async function runtimeHarness(
           response = {
             type: "studio.snapshot", requestId: request.requestId,
             snapshot: {
-              runtimeId, runtimeEpoch: epoch, stateVersion: 0, sessionId: "session-recovery",
+              runtimeId, runtimeEpoch: epoch, stateVersion: 0, sessionId: this.child.sessionId,
               isStreaming: false, isCompacting: false, activeMode: "normal", approvalMode: "yolo",
               pendingMessages: 0, activeCommandIds: [], agentsRevision: 0, jobsRevision: 0, agents: [], jobs: [],
             },
@@ -386,7 +386,8 @@ async function runtimeHarness(
     spawnProcess: ((_command: string, args: string[]) => {
       const token = readFileSync(args[args.indexOf("--bridge-token-file") + 1]!, "utf8").trim();
       const epoch = Number(args[args.indexOf("--bridge-runtime-epoch") + 1]) as RuntimeEpoch;
-      const child = new RuntimeChild(epoch, token);
+      const resume = args.indexOf("--resume");
+      const child = new RuntimeChild(epoch, token, resume < 0 ? `session-${epoch}` : args[resume + 1]!);
       children.push(child);
       spawnArgs.push(args);
       queueMicrotask(() => child.emit("spawn"));
@@ -416,9 +417,10 @@ async function runtimeHarness(
     deliverSession = undefined;
     deliver?.(session);
   });
+  const launchContext = { ...context(directory, install), workspace: { workspaceId: "ws-runtime", cwd: directory } };
   return {
-    port, lines, children, sockets, spawnArgs,
-    start: () => port.start({ ...context(directory, install), workspace: { workspaceId: "ws-runtime", cwd: directory } }),
+    port, lines, children, sockets, spawnArgs, launchContext,
+    start: () => port.start(launchContext),
     nextSession: () => new Promise<DesktopRuntimeSession | undefined>(resolve => { deliverSession = resolve; }),
     async drop(kind: "process" | "pipe") {
       const child = children.at(-1)!;
@@ -428,6 +430,29 @@ async function runtimeHarness(
     },
   };
 }
+
+test("workspace rebind, session switch and relaunch reuse backend verification until invalidated", async t => {
+  const { port, launchContext } = await runtimeHarness(t);
+  const backend = new HostBackend({
+    stateDirectory: launchContext.profileDirectory,
+    runtimeInstallDirectory: launchContext.runtimeInstallDirectory,
+    installer: { trustedKeys: TRUSTED_KEYS },
+  });
+  const installer = backend.installer;
+  assert.ok(await installer.currentManifest());
+  assert.ok((await port.start({ ...launchContext, installerInstance: installer }))?.hello());
+  const cwd = join(launchContext.profileDirectory, "second-workspace");
+  await mkdir(cwd);
+  assert.ok((await port.rebind?.({ workspaceId: "ws-second", cwd }))?.hello());
+  assert.ok((await port.switchSession?.({ kind: "fresh" }))?.hello());
+  assert.ok((await port.ensure?.({ force: true }))?.hello());
+  assert.equal(installer.verificationStats().contentHashes, 1);
+  assert.equal(installer.verificationStats().cacheHits, 4);
+
+  backend.invalidateRuntimeVerification();
+  assert.ok((await port.ensure?.({ force: true }))?.hello());
+  assert.equal(installer.verificationStats().contentHashes, 2);
+});
 
 for (const manifestOutcome of ["disconnect", "process-exit", "rejected"] as const) {
   test(`startup command manifest ${manifestOutcome} reports the actual Runtime availability`, async t => {
@@ -471,7 +496,7 @@ for (const loss of ["process", "pipe"] as const) {
     assert.equal(harness.sockets.length, connections, "exhaustion must stop reconnects as well as cold launches");
     assert.equal(harness.lines.filter(line => line.startsWith("runtime.respawn.schedule")).length, 2);
     if (loss === "process") {
-      for (const args of harness.spawnArgs.slice(1)) assert.equal(args[args.indexOf("--resume") + 1], "session-recovery");
+      for (const args of harness.spawnArgs.slice(1)) assert.equal(args[args.indexOf("--resume") + 1], harness.children[0]!.sessionId);
     }
   });
 

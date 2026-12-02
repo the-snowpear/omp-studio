@@ -810,6 +810,7 @@ test("managed install directory and trust are handed to the initial runtime sess
         });
         assert.equal(session.contexts[0]?.runtimeInstallDirectory, installDirectory);
         assert.deepEqual(session.contexts[0]?.installer?.trustedKeys, trustedKeys);
+        assert.ok(session.contexts[0]?.installerInstance);
         await composition.shutdown();
       } finally {
         await rm(installDirectory, { recursive: true, force: true });
@@ -983,6 +984,7 @@ for (const rejectedContext of [false, true]) {
         const receipt = events.find((event) => event.kind === "command.receipt")?.receipt;
         assert.equal(receipt?.status, "completed", receipt?.error?.message);
         assert.equal(launches.length, 1);
+        assert.equal((await launches[0]?.installerInstance?.currentManifest())?.manifest.runtimeVersion, HELLO.runtimeVersion);
         assert.equal((await composition.facade.bootstrap()).runtime.status, "connected");
         assert.equal(composition.isBusy(), false);
         // Login must use the just-installed Runtime, even with no system omp.
