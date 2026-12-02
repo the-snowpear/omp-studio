@@ -41,13 +41,27 @@ export function parseWindowsUserSid(output: string): string {
   return match[1];
 }
 
+function createWindowsUserSidResolver(runCommand: WindowsAclCommandRunner): () => Promise<string> {
+  let sid: Promise<string> | undefined;
+  return () => sid ??= runCommand("whoami.exe", ["/user", "/fo", "csv", "/nh"])
+    .then(parseWindowsUserSid)
+    .catch(error => {
+      sid = undefined;
+      throw error;
+    });
+}
+
+export const resolveCurrentWindowsUserSid = createWindowsUserSidResolver(runWindowsAclCommand);
+
 /** Production current-user-only ACL provider for Windows Bridge bootstrap state. */
 export function createWindowsBridgeAclPort(
   runCommand: WindowsAclCommandRunner = runWindowsAclCommand,
 ): WindowsBridgeAclPort {
-  const sid = runCommand("whoami.exe", ["/user", "/fo", "csv", "/nh"]).then(parseWindowsUserSid);
+  const resolveSid = runCommand === runWindowsAclCommand
+    ? resolveCurrentWindowsUserSid
+    : createWindowsUserSidResolver(runCommand);
   const secure = async (path: string, inheritance: string): Promise<void> => {
-    const currentSid = await sid;
+    const currentSid = await resolveSid();
     await runCommand("icacls.exe", [path, "/inheritance:r", "/grant:r", `*${currentSid}:${inheritance}`]);
   };
   return {

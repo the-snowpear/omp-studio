@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { mkdir, open, readFile, writeFile, rm } from "node:fs/promises";
 import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -32,10 +33,37 @@ export interface SharedHostLaunch {
   packaged?: boolean;
 }
 
+function isLocalChannelUnavailable(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "ENOENT" || code === "ECONNREFUSED";
+}
+
+async function waitForSharedHost(
+  state: string,
+  logPath: string,
+  launchFailure?: () => Error | undefined,
+): Promise<RemotePeer> {
+  const deadline = performance.now() + 60_000;
+  const initialDelays = [25, 25, 50, 50, 100, 100];
+  for (let attempt = 0; performance.now() < deadline; attempt++) {
+    try {
+      return await connectLocalChannel(state);
+    } catch (error) {
+      if (!isLocalChannelUnavailable(error)) throw error;
+    }
+    const failure = launchFailure?.();
+    if (failure) throw failure;
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) break;
+    await delay(Math.min(initialDelays[attempt] ?? 250, remaining));
+  }
+  throw new Error(`Shared Host did not become ready. See ${logPath}`);
+}
+
 export async function ensureSharedHost(
   options: SharedHostLaunch,
 ): Promise<RemotePeer> {
-  const state = desktopPaths().stateRoot;
+  const { stateRoot: state, logsRoot } = desktopPaths();
   const version = createHash("sha256")
     .update(await readFile(options.entry))
     .digest("hex");
@@ -51,18 +79,13 @@ export async function ensureSharedHost(
       "The running Host has a different version. Finish its tasks and terminals, run omp-studio-web stop, then reopen Studio.",
     );
   } catch (error) {
-    if (
-      !["ENOENT", "ECONNREFUSED"].includes(
-        (error as NodeJS.ErrnoException).code ?? "",
-      )
-    )
-      throw error;
+    if (!isLocalChannelUnavailable(error)) throw error;
   }
-  const log = createHostFileLog({ directory: desktopPaths().logsRoot });
-  await mkdir(desktopPaths().logsRoot, { recursive: true });
+  const log = createHostFileLog({ directory: logsRoot });
+  await mkdir(logsRoot, { recursive: true });
   log.write("info", "host.start", "Starting shared Host");
   if (process.platform === "win32") {
-    const launchFile = join(desktopPaths().logsRoot, `host-launch-${randomUUID()}.json`);
+    const launchFile = join(logsRoot, `host-launch-${randomUUID()}.json`);
     await writeFile(launchFile, JSON.stringify(options), { mode: 0o600 });
     const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
     const argumentsText = [options.entry, "serve", "--options-file", launchFile]
@@ -73,19 +96,11 @@ export async function ensureSharedHost(
     const script = `$env:ELECTRON_RUN_AS_NODE='1';$environment=[string[]]@(Get-ChildItem Env: | ForEach-Object { $_.Name+'='+$_.Value });$startup=New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0;EnvironmentVariables=$environment};$result=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=${quote(commandLine)};CurrentDirectory=${quote(process.cwd())};ProcessStartupInformation=$startup};if($result.ReturnValue -ne 0){throw ('Shared Host start failed: '+$result.ReturnValue)}`;
     try {
       await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true, timeout: 15_000 });
-      for (let attempt = 0; attempt < 240; attempt++) {
-        try { return await connectLocalChannel(state); }
-        catch (error) { if (!["ENOENT", "ECONNREFUSED"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error; }
-        await new Promise(done => setTimeout(done, 250));
-      }
-      throw new Error(`Shared Host did not become ready. See ${desktopPaths().logsRoot}`);
+      return await waitForSharedHost(state, logsRoot);
     } finally { await rm(launchFile, { force: true }); }
   }
-  const output = await open(
-    join(desktopPaths().logsRoot, "shared-host.log"),
-    "a",
-    0o600,
-  );
+  const logPath = join(logsRoot, "shared-host.log");
+  const output = await open(logPath, "a", 0o600);
   try {
     const child = spawn(
       options.executable,
@@ -107,28 +122,10 @@ export async function ensureSharedHost(
       failure = error;
     });
     child.once("exit", (code) => {
-      failure = new Error(
-        `Shared Host exited (${code}). See ${join(desktopPaths().logsRoot, "shared-host.log")}`,
-      );
+      failure = new Error(`Shared Host exited (${code}). See ${logPath}`);
     });
     child.unref();
-    for (let attempt = 0; attempt < 240; attempt++) {
-      try {
-        return await connectLocalChannel(state);
-      } catch (error) {
-        if (
-          !["ENOENT", "ECONNREFUSED"].includes(
-            (error as NodeJS.ErrnoException).code ?? "",
-          )
-        )
-          throw error;
-      }
-      if (failure) throw failure;
-      await new Promise((done) => setTimeout(done, 250));
-    }
-    throw new Error(
-      `Shared Host did not become ready. See ${join(desktopPaths().logsRoot, "shared-host.log")}`,
-    );
+    return await waitForSharedHost(state, logPath, () => failure);
   } finally {
     await output.close();
   }

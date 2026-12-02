@@ -45,7 +45,7 @@ import type { Win32PlatformServices, Win32AuthorityLockServices, Win32EndpointPr
 import { Win32PlatformPort, Win32AuthorityLock, Win32PrivateEndpoint } from "@omp-studio/platform-win32";
 import type { DarwinPlatformServices, DarwinEndpointProviders } from "@omp-studio/platform-darwin";
 import { DarwinPlatformPort, DarwinPrivateEndpoint } from "@omp-studio/platform-darwin";
-import { CanvasProjectStore, WorkspaceRegistry, createProcessProbe, ensurePrivateSocketDirectory, parseWindowsUserSid, type RuntimeResolverEnvironment } from "@omp-studio/studio-host";
+import { CanvasProjectStore, WorkspaceRegistry, createProcessProbe, ensurePrivateSocketDirectory, resolveCurrentWindowsUserSid, type RuntimeResolverEnvironment } from "@omp-studio/studio-host";
 import { artifactLibraryForProfile } from "./artifact-library.js";
 import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
 import { startCanvasMedia } from "./canvas-media.js";
@@ -389,11 +389,7 @@ function createProductionWin32EndpointProviders(): Win32EndpointProviders {
   const registryRoot = (): string => desktopPaths().endpointRegistryRoot;
   const reservationPath = (authority: string): string => join(registryRoot(), authority);
   return {
-    async currentUserSid(): Promise<string> {
-      const whoami = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "whoami.exe");
-      const { stdout } = await execFileAsync(whoami, ["/user", "/fo", "csv", "/nh"], { windowsHide: true });
-      return parseWindowsUserSid(stdout);
-    },
+    currentUserSid: resolveCurrentWindowsUserSid,
     generateEndpointAuthority: () => randomBytes(24).toString("base64url"),
     async reserveEndpoint(authority: string, profileDirectory: string): Promise<boolean> {
       const path = reservationPath(authority);
