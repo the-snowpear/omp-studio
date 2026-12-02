@@ -6,7 +6,6 @@ let active: ArtifactLibrary | undefined;
 let activeProfile: string | undefined;
 
 export function attachArtifactLibrary(profile: string, library: ArtifactLibrary): void {
-  libraries.set(resolve(profile), library);
   active = library;
   activeProfile = resolve(profile);
 }

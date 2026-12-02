@@ -2,7 +2,7 @@
 
 ## 中文
 
-Web 工作台在 Windows、macOS 和 Linux 上运行，可以在本机浏览器或局域网里的电脑、平板、手机中使用。桌面程序和浏览器连接同一个 Host，共用该系统账户的项目、会话、模型配置与终端。关闭桌面窗口或退出桌面程序后，Host 继续运行。
+Web 工作台在 Windows、macOS 和 Linux 上运行，可以在本机浏览器或局域网里的电脑、平板、手机中使用。桌面程序和浏览器连接同一个 Host，共用该系统账户的项目、会话、模型配置与终端。默认由桌面进程托管 Host，隐藏到托盘后仍可访问，彻底退出桌面时一并停止。先用 `omp-studio-web start` 启动服务，或在配对浏览器、启用局域网监听后下次启动桌面，Host 即作为独立后台进程运行，退出桌面后仍可访问。
 
 ### 启动
 
@@ -69,7 +69,7 @@ Host 日志沿用 Studio 的 `logs/host-YYYY-MM-DD.log`，服务启动日志为�
 
 ## English
 
-The Web workbench runs on Windows, macOS and Linux. Desktop and browser clients connect to one Host and share the system account's projects, conversations, model configuration and terminals. The Host continues running after the desktop app exits.
+The Web workbench runs on Windows, macOS and Linux. Desktop and browser clients connect to one Host and share the system account's projects, conversations, model configuration and terminals. By default, the desktop app hosts the service, keeps it available in the tray, and stops it on exit. Starting the service first with `omp-studio-web start`, or reopening the desktop app after pairing a browser or enabling a LAN listener, runs an independent Host that stays available after desktop exit.
 
 Download and extract the matching `omp-studio-remote-<version>-<platform>` release environment. It includes private Node, a signed Runtime, the workbench and the terminal module. Run `omp-studio-web.cmd start` on Windows or `./omp-studio-web start` on macOS / Linux. The default local address is `http://127.0.0.1:8560`. Run `status` to inspect the active address and `pair` to generate a link valid for 60 seconds.
 

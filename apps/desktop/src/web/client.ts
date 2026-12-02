@@ -23,6 +23,12 @@ import { attachArtifactLibrary } from "../artifact-library.js";
 import { SharedArtifactLibrary } from "./artifacts.js";
 import { connectLocalChannel, type HostCall } from "./local-channel.js";
 import type { ControlState } from "./control.js";
+import { resolveDesktopHostMode } from "./host-mode.js";
+import type { startSharedHost, SharedHostDesktopHooks } from "./daemon.js";
+import type { MemoryCredentialEntry } from "../memory-credentials.js";
+import { AuthorityAlreadyOwnedError } from "@omp-studio/platform-win32";
+
+type InProcessHost = Awaited<ReturnType<typeof startSharedHost>>;
 
 export interface SharedHostLaunch {
   port?: number;
@@ -40,17 +46,15 @@ function isLocalChannelUnavailable(error: unknown): boolean {
 
 async function waitForSharedHost(
   state: string,
+  expectedVersion: string,
   logPath: string,
   launchFailure?: () => Error | undefined,
 ): Promise<RemotePeer> {
   const deadline = performance.now() + 60_000;
   const initialDelays = [25, 25, 50, 50, 100, 100];
   for (let attempt = 0; performance.now() < deadline; attempt++) {
-    try {
-      return await connectLocalChannel(state);
-    } catch (error) {
-      if (!isLocalChannelUnavailable(error)) throw error;
-    }
+    const peer = await connectExistingSharedHost(state, expectedVersion);
+    if (peer) return peer;
     const failure = launchFailure?.();
     if (failure) throw failure;
     const remaining = deadline - performance.now();
@@ -60,27 +64,40 @@ async function waitForSharedHost(
   throw new Error(`Shared Host did not become ready. See ${logPath}`);
 }
 
-export async function ensureSharedHost(
-  options: SharedHostLaunch,
-): Promise<RemotePeer> {
-  const { stateRoot: state, logsRoot } = desktopPaths();
-  const version = createHash("sha256")
-    .update(await readFile(options.entry))
-    .digest("hex");
+async function bundleVersion(entry: string): Promise<string> {
+  return createHash("sha256").update(await readFile(entry)).digest("hex");
+}
+
+async function connectExistingSharedHost(state: string, expectedVersion: string): Promise<RemotePeer | undefined> {
+  let existing: RemotePeer;
   try {
-    const existing = await connectLocalChannel(state);
+    existing = await connectLocalChannel(state);
+  } catch (error) {
+    if (isLocalChannelUnavailable(error)) return undefined;
+    throw error;
+  }
+  try {
     const identity = await existing.request<{ bundleVersion: string }>(
       "host.call",
       { action: "identity" },
     );
-    if (identity.bundleVersion === version) return existing;
-    existing.close();
+    if (identity.bundleVersion === expectedVersion) return existing;
     throw new Error(
       "The running Host has a different version. Finish its tasks and terminals, run omp-studio-web stop, then reopen Studio.",
     );
   } catch (error) {
-    if (!isLocalChannelUnavailable(error)) throw error;
+    existing.close();
+    throw error;
   }
+}
+
+export async function ensureSharedHost(options: SharedHostLaunch): Promise<RemotePeer> {
+  const version = await bundleVersion(options.entry);
+  return await connectExistingSharedHost(desktopPaths().stateRoot, version) ?? launchStandaloneHost(options, version);
+}
+
+async function launchStandaloneHost(options: SharedHostLaunch, version: string): Promise<RemotePeer> {
+  const { stateRoot: state, logsRoot } = desktopPaths();
   const log = createHostFileLog({ directory: logsRoot });
   await mkdir(logsRoot, { recursive: true });
   log.write("info", "host.start", "Starting shared Host");
@@ -96,7 +113,7 @@ export async function ensureSharedHost(
     const script = `$env:ELECTRON_RUN_AS_NODE='1';$environment=[string[]]@(Get-ChildItem Env: | ForEach-Object { $_.Name+'='+$_.Value });$startup=New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ShowWindow=[uint16]0;EnvironmentVariables=$environment};$result=Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine=${quote(commandLine)};CurrentDirectory=${quote(process.cwd())};ProcessStartupInformation=$startup};if($result.ReturnValue -ne 0){throw ('Shared Host start failed: '+$result.ReturnValue)}`;
     try {
       await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true, timeout: 15_000 });
-      return await waitForSharedHost(state, logsRoot);
+      return await waitForSharedHost(state, version, logsRoot);
     } finally { await rm(launchFile, { force: true }); }
   }
   const logPath = join(logsRoot, "shared-host.log");
@@ -125,7 +142,7 @@ export async function ensureSharedHost(
       failure = new Error(`Shared Host exited (${code}). See ${logPath}`);
     });
     child.unref();
-    return await waitForSharedHost(state, logPath, () => failure);
+    return await waitForSharedHost(state, version, logPath, () => failure);
   } finally {
     await output.close();
   }
@@ -135,7 +152,7 @@ export class SharedHostConnection {
   control: ControlState = { version: "" };
   id = "";
   readonly #listeners = new Set<(event: any) => void>();
-  constructor(readonly peer: RemotePeer) {
+  constructor(readonly peer: RemotePeer, readonly inProcessHost?: InProcessHost) {
     peer.onEvent((event) => {
       const value = event as any;
       if (value.kind === "control.changed") this.control = value.control;
@@ -177,10 +194,12 @@ export class SharedHostConnection {
     };
   }
   async close(): Promise<void> {
-    if (this.peer.input.closed) return;
-    const closed = new Promise<void>(resolve => this.peer.input.once("close", () => resolve()));
-    this.peer.close();
-    await closed;
+    if (!this.peer.input.closed) {
+      const closed = new Promise<void>(resolve => this.peer.input.once("close", () => resolve()));
+      this.peer.close();
+      await closed;
+    }
+    await this.inProcessHost?.close();
   }
   transport(contextId?: string): ClientTransport {
     const listeners = new Set<(event: ClientEvent) => void>();
@@ -228,24 +247,43 @@ export class SharedHostConnection {
 export interface SharedDesktopHostFactory extends ProductionDesktopHostFactory {
   connection(): Promise<SharedHostConnection>;
   stopForRuntimeRecovery(): Promise<void>;
+  syncMemoryCredentials(read: () => Promise<MemoryCredentialEntry[]>): Promise<void>;
+}
+
+async function connectDesktopHost(launch: SharedHostLaunch, desktopHooks: SharedHostDesktopHooks): Promise<SharedHostConnection> {
+  const { stateRoot, logsRoot } = desktopPaths();
+  const version = await bundleVersion(launch.entry);
+  const existing = await connectExistingSharedHost(stateRoot, version);
+  if (existing) return new SharedHostConnection(existing);
+  const mode = await resolveDesktopHostMode({ stateDirectory: stateRoot, env: process.env });
+  if (mode === "standalone") return new SharedHostConnection(await launchStandaloneHost(launch, version));
+
+  const { startSharedHost } = await import("./daemon.js");
+  let host: InProcessHost;
+  try {
+    host = await startSharedHost({ ...launch, bundleVersion: version, desktopHooks });
+  } catch (error) {
+    if (!(error instanceof AuthorityAlreadyOwnedError)) throw error;
+    return new SharedHostConnection(await waitForSharedHost(stateRoot, version, logsRoot));
+  }
+  try {
+    return new SharedHostConnection(await connectLocalChannel(stateRoot), host);
+  } catch (error) {
+    await host.close();
+    throw error;
+  }
 }
 
 export function createSharedDesktopHostFactory(
   launch: SharedHostLaunch,
-  hooks: Pick<
-    ProductionHostOptions,
-    | "onPtyInputWait"
-    | "beforeCreate"
-    | "afterCreate"
-    | "loginEnvironment"
-    | "pickDirectory"
-    | "openUrl"
-    | "revealDirectory"
-    | "systemFiles"
-  > = {},
+  { beforeCreate, afterCreate, loginEnvironment, ...hooks }: SharedHostDesktopHooks &
+    Pick<ProductionHostOptions, "beforeCreate" | "afterCreate" | "loginEnvironment"> = {},
 ): SharedDesktopHostFactory {
-  const log = createHostFileLog({ directory: desktopPaths().logsRoot });
+  const { stateRoot, logsRoot } = desktopPaths();
+  const log = createHostFileLog({ directory: logsRoot });
   let connecting: Promise<SharedHostConnection> | undefined;
+  let releasing: Promise<void> | undefined;
+  let transport: ClientTransport | undefined;
   let snapshot: {
     busy: boolean;
     cwd?: string;
@@ -253,13 +291,13 @@ export function createSharedDesktopHostFactory(
     runtimeStatus: "ready" | "read-only";
   } = { busy: false, runtimeStatus: "read-only" };
   let timer: ReturnType<typeof setInterval> | undefined;
-  let disposed = false;
   const connection = () =>
     (connecting ??= (async () => {
       // Window services and the Host composition share this startup barrier.
-      await hooks.beforeCreate?.();
-      await hooks.loginEnvironment;
-      const result = new SharedHostConnection(await ensureSharedHost(launch));
+      await beforeCreate?.();
+      await loginEnvironment;
+      await releasing;
+      const result = await connectDesktopHost(launch, hooks);
       result.peer.handle(async (method, raw) => {
         const call = raw as HostCall;
         if (method !== "host.call")
@@ -283,74 +321,87 @@ export function createSharedDesktopHostFactory(
             throw new Error("Unsupported desktop callback");
         }
       });
-      await result.call("desktop.attach");
-      await result.initialize(true);
-      await result.call("language", getDesktopLanguage());
-      const offLanguage = onDesktopLanguageChange((locale) => {
-        void result
-          .call("language", locale)
-          .catch((error) => log.write("warn", "host.language", String(error)));
+      const offLanguage = result.inProcessHost ? undefined : onDesktopLanguageChange(locale => {
+        void result.call("language", locale).catch(error => log.write("warn", "host.language", String(error)));
       });
+      try {
+        await result.call("desktop.attach");
+        await result.initialize(true);
+        if (!result.inProcessHost) await result.call("language", getDesktopLanguage());
+      } catch (error) {
+        offLanguage?.();
+        await result.close();
+        throw error;
+      }
+      if (!result.inProcessHost) attachArtifactLibrary(stateRoot, new SharedArtifactLibrary(stateRoot, result));
       result.peer.onClose(() => {
         clearInterval(timer);
         timer = undefined;
-        offLanguage();
+        offLanguage?.();
         connecting = undefined;
+        if (result.inProcessHost) {
+          releasing = result.close();
+          void releasing.catch(error => log.write("error", "host.close", String(error)));
+        }
       });
       return result;
     })().catch(error => {
       connecting = undefined;
       throw error;
     }));
-  const refresh = async () => {
-    snapshot = await (await connection()).call("status");
+  const refresh = async (client: SharedHostConnection) => {
+    snapshot = await client.call("status");
+  };
+  const disconnect = async (client: SharedHostConnection) => {
+    await transport?.close();
+    transport = undefined;
+    await client.close();
+  };
+  const stop = async (onShutdownStarted?: () => void) => {
+    const client = await connection();
+    const options = { update: Boolean(onShutdownStarted) };
+    if (client.inProcessHost) {
+      await client.inProcessHost.prepareStop(options, onShutdownStarted);
+      await disconnect(client);
+    } else {
+      await client.call("shutdown", options);
+      await new Promise<void>(resolve => client.peer.onClose(() => resolve()));
+      onShutdownStarted?.();
+    }
   };
   return {
     log,
     connection,
-    async stopForRuntimeRecovery() {
-      disposed = true;
-      clearInterval(timer);
-      timer = undefined;
+    stopForRuntimeRecovery: () => stop(),
+    async syncMemoryCredentials(read) {
       const client = await connection();
-      const stopped = new Promise<void>((resolve) =>
-        client.peer.onClose(() => resolve()),
-      );
-      await client.call("shutdown");
-      await stopped;
+      if (!client.inProcessHost || !hooks.memoryCredentials) await client.call("memory.credentials", await read());
     },
     async create() {
-      disposed = false;
-      attachArtifactLibrary(
-        desktopPaths().stateRoot,
-        new SharedArtifactLibrary(desktopPaths().stateRoot, {
-          call: async (action, input, contextId) =>
-            (await connection()).call(action, input, contextId),
-        }),
-      );
       const client = await connection();
-      await refresh();
+      await refresh(client);
       timer ??= setInterval(() => {
-        if (!disposed) void refresh().catch(() => {});
+        void refresh(client).catch(() => {});
       }, 2000);
       timer.unref();
-      const transport = client.transport();
+      const view = client.transport();
+      transport = view;
       const composition: DesktopHostComposition = {
-        facade: Object.defineProperty(transport, "hasPendingCommands", {
+        facade: Object.defineProperty(view, "hasPendingCommands", {
           get: () => snapshot.busy,
         }) as DesktopHostComposition["facade"],
-        transport,
+        transport: view,
         get status() {
           return snapshot.runtimeStatus;
         },
         whenRuntimeReady: async () => {
-          await transport.bootstrap();
-          await refresh();
+          await view.bootstrap();
+          await refresh(client);
         },
         reload: async () => composition,
         rebindWorkspace: async (workspace) => {
           if (workspace)
-            await transport.command({
+            await view.command({
               commandName: "workspace.open",
               input: {
                 workspaceId:
@@ -360,20 +411,14 @@ export function createSharedDesktopHostFactory(
               idempotencyKey: randomUUID() as any,
             });
         },
-        shutdown: async () => {
-          disposed = true;
-          clearInterval(timer);
-          timer = undefined;
-          await transport.close();
-          await client.close();
-        },
-        confirmClose: async () => true,
+        shutdown: () => disconnect(client),
+        confirmClose: () => client.inProcessHost?.confirmClose() ?? Promise.resolve(true),
         isBusy: () => snapshot.busy,
         rollbackRuntime: () => client.call("runtime.rollback"),
         pruneRuntimes: () => client.call("runtime.prune"),
         updateRestartBlocker: () => snapshot.restartBlocker,
       };
-      if (await hooks.afterCreate?.(composition, Boolean(snapshot.cwd)))
+      if (await afterCreate?.(composition, Boolean(snapshot.cwd)))
         return this.create();
       return composition;
     },
@@ -384,17 +429,6 @@ export function createSharedDesktopHostFactory(
     updateRestartBlocker: () => snapshot.restartBlocker,
     rollbackRuntime: async () => (await connection()).call("runtime.rollback"),
     pruneRuntimes: async () => (await connection()).call("runtime.prune"),
-    shutdownForUpdate: async (started) => {
-      const client = await connection();
-      const stopped = new Promise<void>((resolve) =>
-        client.peer.onClose(() => resolve()),
-      );
-      await client.call("shutdown", { update: true });
-      disposed = true;
-      clearInterval(timer);
-      timer = undefined;
-      await stopped;
-      started();
-    },
+    shutdownForUpdate: stop,
   };
 }

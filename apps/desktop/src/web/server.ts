@@ -1,7 +1,6 @@
 import {
   LoopbackWebAdapter,
   type WebAdapterHost,
-  type RememberedWebSession,
 } from "@omp-studio/transport-web";
 import {
   createServer,
@@ -26,6 +25,7 @@ import { desktopText, setDesktopLanguage } from "../desktop-language-shared.js";
 import { MediaUploadManager } from "../media-upload.js";
 import { desktopConversationViews } from "../desktop-performance.js";
 import { serveStatistics } from "./statistics.js";
+import { readPairedDevices } from "./host-mode.js";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -123,12 +123,7 @@ export async function startWebServer(options: WebServerOptions) {
     storage,
     secure ? "lan-devices.json" : "local-devices.json",
   );
-  const remembered = await readFile(sessionsFile, "utf8")
-    .then((text) => JSON.parse(text) as RememberedWebSession[])
-    .catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return [];
-      throw error;
-    });
+  const remembered = await readPairedDevices(sessionsFile);
   await new Promise<void>((done, reject) => {
     server.once("error", reject);
     server.listen(options.port ?? 0, ip, () => {

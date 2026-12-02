@@ -42,7 +42,7 @@ import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type NativeImage, type WebContents } from "electron";
 import { registerServiceDefinitionsIpc } from "./chrome-services.js";
 import { ServiceDefinitionStore } from "./service-definitions.js";
-import { MemoryCredentialStore } from "./memory-credentials.js";
+import { localMemoryCredentialProvider, MemoryCredentialStore } from "./memory-credentials.js";
 import { registerMemoryCredentialIpc } from "./memory-credentials-ipc.js";
 import { activeArtifactLibrary, activeMediaDirectory, activeProfileDirectory } from "./artifact-library.js";
 import { runtimeSocketDirectory } from "./runtime-session.js";
@@ -73,7 +73,7 @@ import { registerChromeOpenUrlIpc } from "./chrome-open-url.js";
 import { registerChromeLogsIpc } from "./chrome-logs.js";
 import { registerChromeMetricsIpc } from "./chrome-metrics.js";
 import { registerChromePerformanceIpc } from "./chrome-performance.js";
-import { logRendererPerformance, desktopConversationViews } from "./desktop-performance.js";
+import { logRendererPerformance } from "./desktop-performance.js";
 import { CONVERSATION_VIEW_CHANNEL } from "./conversation-views.js";
 import { registerChromeProfileIpc } from "./chrome-profile.js";
 import { resolveProfilePersistRoot } from "./chrome-profile-store.js";
@@ -287,6 +287,7 @@ export async function main(): Promise<void> {
     ...(runtimeInstallLayout ? { installLayout: runtimeInstallLayout } : {}),
   }, {
     onPtyInputWait: notifyPtyInputWait,
+    memoryCredentials: localMemoryCredentialProvider(memoryCredentials, "local"),
     loginEnvironment,
     pickDirectory: async () => {
       const selected = await dialog.showOpenDialog({ properties: ["openDirectory", "createDirectory"] });
@@ -309,7 +310,7 @@ export async function main(): Promise<void> {
       return updateCoordinator.completeStartup(composition.status === "ready", workspaceSelected);
     },
   });
-  const syncMemoryCredentials = async () => (await hostFactory.connection()).call("memory.credentials", await memoryCredentials.list("local"));
+  const syncMemoryCredentials = () => hostFactory.syncMemoryCredentials(() => memoryCredentials.list("local"));
   memoryCredentials.subscribe(target => { if (target === "local") void syncMemoryCredentials().catch(error => hostFactory.log.write("warn", "memory.credentials", String(error))); });
   // P0-6: GPU / low-spec probe. `getGPUInfo("basic")` cannot distinguish
   // hardware from software compositing (its fields are identical), so the
@@ -701,19 +702,17 @@ export async function main(): Promise<void> {
       restoreMainOnLastClose: process.platform === "linux",
       areas: () => screen.getAllDisplays().map(display => display.workArea),
       isQuitting: context.isQuitting, openExternal: url => { void shell.openExternal(url); },
-      onWindow: child => desktopConversationViews.registerWindow(child.webContents, false),
       onVisibility: child => {
         const visible = child.isVisible() && !child.isMinimized();
-        desktopConversationViews.setVisible(child.webContents, visible);
         dictationAudio.setVisible(child.webContents.id, visible);
         if (!visible) { liveAudio.disposeWindow(child.webContents.id); browserObservation.disposeWindow(child.webContents.id); prediction.disposeWindow(child.webContents.id); }
       },
-      onClosed: contents => { browserObservation.disposeWindow(contents.id); desktopConversationViews.remove(contents); },
+      onClosed: contents => browserObservation.disposeWindow(contents.id),
       onWillClose: child => managedBrowser?.detachWindow(child),
     });
     const onDisplayRemoved = () => floatingWindows.rehomeOffscreen();
     screen.on("display-removed", onDisplayRemoved);
-    managedBrowser = new DesktopManagedBrowser({ directory: join(activeProfileDirectory(), "browser"), downloadsDirectory: app.getPath("downloads"), windowFor: floatingWindows.windowFor, language: () => getDesktopLanguage() });
+    managedBrowser = new DesktopManagedBrowser({ directory: join(desktopPaths().stateRoot, "browser"), downloadsDirectory: app.getPath("downloads"), windowFor: floatingWindows.windowFor, language: () => getDesktopLanguage() });
     new ManagedBrowserRelay({ manager: managedBrowser, directory: activeMediaDirectory });
     window.on("close", () => { if (context.isQuitting()) managedBrowser?.detachWindow(window as BrowserWindow); });
     const isTrustedSender = (sender: { getURL(): string }) => (sender === window.webContents || floatingWindows.owns(sender)) && isTrustedRendererUrl(sender.getURL(), allowedOrigin);
@@ -839,26 +838,26 @@ export async function main(): Promise<void> {
       preferences: systemPreferences,
       openExternal: (url) => shell.openExternal(url),
     });
-    desktopConversationViews.registerWindow(window.webContents, windowSurface.isVisible() && !windowSurface.isMinimized());
-    const refreshConversationVisibility = () => { const visible = windowSurface.isVisible() && !windowSurface.isMinimized(); desktopConversationViews.setVisible(window.webContents, visible); dictationAudio.setVisible(window.webContents.id, visible); if (!visible) { liveAudio.disposeWindow(window.webContents.id); browserObservation.disposeWindow(window.webContents.id); prediction.disposeWindow(window.webContents.id); } };
-    const resetConversationVisibility = () => desktopConversationViews.reset(window.webContents);
+    const refreshWindowVisibility = () => {
+      const visible = windowSurface.isVisible() && !windowSurface.isMinimized();
+      const id = window.webContents.id;
+      dictationAudio.setVisible(id, visible);
+      if (!visible) { liveAudio.disposeWindow(id); browserObservation.disposeWindow(id); prediction.disposeWindow(id); }
+    };
     const retainDictation = () => dictationAudio.retainWindow(window.webContents.id);
     const cancelRemotePreparation = () => { void remoteIpc.cancelPending().catch(() => {}); };
     const cancelRemoteNavigation = (_event: unknown, _url: string, isInPlace: boolean, isMainFrame: boolean) => { if (isMainFrame && !isInPlace) cancelRemotePreparation(); };
     const releaseBrowserObservation = () => browserObservation.disposeWindow(window.webContents.id);
-    const removeConversationVisibility = () => desktopConversationViews.remove(window.webContents);
-    window.on("show", refreshConversationVisibility);
-    window.on("hide", refreshConversationVisibility);
-    window.on("minimize", refreshConversationVisibility);
-    window.on("restore", refreshConversationVisibility);
-    window.webContents.on("did-start-navigation", resetConversationVisibility);
+    window.on("show", refreshWindowVisibility);
+    window.on("hide", refreshWindowVisibility);
+    window.on("minimize", refreshWindowVisibility);
+    window.on("restore", refreshWindowVisibility);
     window.webContents.on("did-start-navigation", cancelRemoteNavigation);
     window.webContents.on("render-process-gone", cancelRemotePreparation);
     window.webContents.on("render-process-gone", retainDictation);
     window.webContents.on("render-process-gone", releaseBrowserObservation);
     window.webContents.on("destroyed", releaseBrowserObservation);
     window.webContents.on("destroyed", cancelRemotePreparation);
-    window.webContents.on("destroyed", removeConversationVisibility);
     ipcMain.handle(CONVERSATION_VIEW_CHANNEL, async ({ sender }, input: unknown) =>
       !sender.isDestroyed() && isTrustedLocalSender(sender) && (await hostFactory.connection()).call("view.report", input));
     const logsDirectory = defaultHostLogsDirectory();
@@ -1191,19 +1190,16 @@ export async function main(): Promise<void> {
         disposePerfProfile.dispose();
         disposeMediaAccess.dispose();
         ipcMain.removeHandler(CONVERSATION_VIEW_CHANNEL);
-        window.removeListener("show", refreshConversationVisibility);
-        window.removeListener("hide", refreshConversationVisibility);
-        window.removeListener("minimize", refreshConversationVisibility);
-        window.removeListener("restore", refreshConversationVisibility);
-        window.webContents.removeListener("did-start-navigation", resetConversationVisibility);
+        window.removeListener("show", refreshWindowVisibility);
+        window.removeListener("hide", refreshWindowVisibility);
+        window.removeListener("minimize", refreshWindowVisibility);
+        window.removeListener("restore", refreshWindowVisibility);
         window.webContents.removeListener("did-start-navigation", cancelRemoteNavigation);
         window.webContents.removeListener("render-process-gone", cancelRemotePreparation);
         window.webContents.removeListener("render-process-gone", retainDictation);
         window.webContents.removeListener("render-process-gone", releaseBrowserObservation);
         window.webContents.removeListener("destroyed", releaseBrowserObservation);
         window.webContents.removeListener("destroyed", cancelRemotePreparation);
-        window.webContents.removeListener("destroyed", removeConversationVisibility);
-        removeConversationVisibility();
         disposeProfile();
         disposeOpenUrl.dispose();
         disposeNotify();

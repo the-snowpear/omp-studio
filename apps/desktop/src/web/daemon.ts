@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import type { ClientTransport } from "@omp-studio/client-contract";
 import {
   createProductionHostFactory,
@@ -19,18 +19,24 @@ import { activeArtifactLibrary } from "../artifact-library.js";
 import type { RemotePeer } from "../remote/wire.js";
 import { TransientMemoryCredentials } from "../memory-credentials.js";
 import { desktopConversationViews } from "../desktop-performance.js";
+import { readListenerConfig } from "./host-mode.js";
+
+export type SharedHostDesktopHooks = Pick<ProductionHostOptions,
+  "pickDirectory" | "openUrl" | "revealDirectory" | "systemFiles" | "onPtyInputWait" | "memoryCredentials"
+>;
 
 export async function startSharedHost(
   options: ProductionHostOptions & {
     rendererDirectory: string;
     port?: number;
     bundleVersion?: string;
+    desktopHooks?: SharedHostDesktopHooks;
   },
 ) {
   let desktop: RemotePeer | undefined;
   const control = new HostControl();
-  const memoryCredentials = new TransientMemoryCredentials();
-  memoryCredentials.replace([]);
+  const syncedCredentials = options.desktopHooks?.memoryCredentials ? undefined : new TransientMemoryCredentials();
+  syncedCredentials?.replace([]);
   const desktopCall = <T>(action: string, input?: unknown): Promise<T> => {
     if (!desktop)
       return Promise.reject(
@@ -38,20 +44,24 @@ export async function startSharedHost(
       );
     return desktop.request("host.call", { action, input });
   };
-  const factory = createProductionHostFactory({
-    ...options,
-    memoryCredentials,
-    managedBrowser: true,
+  const desktopHooks: SharedHostDesktopHooks = options.desktopHooks ?? {
     onPtyInputWait: wait => { if (desktop) void desktopCall("ptyInputWait", wait).catch(() => {}); },
     pickDirectory: () => desktopCall("pickDirectory"),
-    openUrl: async (url) => {
-      control.authorizeUrl(url);
-      if (desktop) await desktopCall("openUrl", url);
-    },
+    openUrl: async url => { if (desktop) await desktopCall("openUrl", url); },
     revealDirectory: (path) => desktopCall("revealDirectory", path),
     systemFiles: {
       knownFolders: () => desktop ? desktopCall("knownFolders") : Promise.resolve(undefined),
       trash: (path) => desktopCall("trash", path),
+    },
+  };
+  const factory = createProductionHostFactory({
+    ...options,
+    ...desktopHooks,
+    ...(syncedCredentials ? { memoryCredentials: syncedCredentials } : {}),
+    managedBrowser: true,
+    openUrl: async url => {
+      control.authorizeUrl(url);
+      await desktopHooks.openUrl?.(url);
     },
   });
   const composition = await factory.create();
@@ -79,16 +89,8 @@ export async function startSharedHost(
     throw error;
   }
   const configPath = join(stateDirectory, "web", "listener.json");
-  const config: { ip?: string; port?: number } = await readFile(
-    configPath,
-    "utf8",
-  )
-    .then((value) => JSON.parse(value))
-    .catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return {};
-      throw error;
-    });
   try {
+    const config = await readListenerConfig(configPath);
     if (config.ip && lanAddresses().includes(config.ip))
       lan = await startWebServer({
         ...common,
@@ -112,7 +114,6 @@ export async function startSharedHost(
   let stopping = false;
   let changingListener = false;
   const channel = await serveLocalChannel(stateDirectory, (peer) => {
-    desktopConversationViews.registerWindow(peer, true);
     let view: Promise<ClientTransport> | undefined;
     const rootView = () =>
       (view ??=
@@ -163,9 +164,10 @@ export async function startSharedHost(
       switch (action) {
         case "desktop.attach":
           desktop = peer;
+          desktopConversationViews.registerWindow(peer, true);
           return;
         case "memory.credentials":
-          memoryCredentials.replace(input);
+          syncedCredentials?.replace(input);
           return;
         case "view.report":
           return desktopConversationViews.report(peer, input);
@@ -297,20 +299,7 @@ export async function startSharedHost(
           }
         }
         case "shutdown": {
-          if (
-            !input?.force &&
-            (factory.updateRestartBlocker() || terminals.busy)
-          )
-            throw new Error(
-              desktopText("任务、审批或终端仍在活动，请先完成，或显式使用 --force 停止。", "Tasks, approvals or terminals are active. Finish them or explicitly use --force."),
-            );
-          stopping = true;
-          try {
-            if (input?.update) await composition.prepareUpdateRestart?.();
-          } catch (error) {
-            stopping = false;
-            throw error;
-          }
+          await prepareStop(input);
           setTimeout(() => void close(), 50);
           return { stopping: true };
         }
@@ -375,6 +364,20 @@ export async function startSharedHost(
     await composition.shutdown();
     throw error;
   });
+  async function prepareStop(input?: { force?: boolean; update?: boolean }, onShutdownStarted?: () => void) {
+    if (!input?.force && (factory.updateRestartBlocker() || terminals.busy))
+      throw new Error(desktopText("任务、审批或终端仍在活动，请先完成，或显式使用 --force 停止。", "Tasks, approvals or terminals are active. Finish them or explicitly use --force."));
+    stopping = true;
+    try {
+      if (input?.update) {
+        if (composition.prepareUpdateRestart) await composition.prepareUpdateRestart(onShutdownStarted);
+        else onShutdownStarted?.();
+      }
+    } catch (error) {
+      stopping = false;
+      throw error;
+    }
+  }
   function close(): Promise<void> {
     stopping = true;
     closing ??= (async () => {
@@ -386,5 +389,5 @@ export async function startSharedHost(
     })();
     return closing;
   }
-  return { status, close };
+  return { status, close, prepareStop, confirmClose: () => composition.confirmClose?.() ?? Promise.resolve(true) };
 }

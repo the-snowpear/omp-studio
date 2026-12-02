@@ -30,7 +30,7 @@ export function registerFloatingWindows(options: {
   areas: () => Rectangle[]; isQuitting: () => boolean; openExternal: (url: string) => void;
   /** Desktops without a reliable tray must retain a visible way back to the workbench. */
   restoreMainOnLastClose?: boolean;
-  onWindow?: (window: BrowserWindow) => void; onVisibility?: (window: BrowserWindow) => void; onClosed?: (contents: WebContents) => void;
+  onVisibility?: (window: BrowserWindow) => void; onClosed?: (contents: WebContents) => void;
   onWillClose?: (window: BrowserWindow) => void;
 }) {
   const { parent, ipcMain } = options;
@@ -110,7 +110,6 @@ export function registerFloatingWindows(options: {
       entries.delete(entry.key); options.onClosed?.(contents); refreshThrottle(); send({ key: entry.key, id: entry.input.id, kind: "closed" });
       if (options.restoreMainOnLastClose && !options.isQuitting() && !hasWindows() && !parent.isDestroyed() && !parent.isVisible()) showMain();
     });
-    options.onWindow?.(child);
   };
   parent.webContents.on("did-create-window", didCreate);
   const closeWindows = () => {
