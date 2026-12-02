@@ -151,7 +151,9 @@ import { registerTerminalIpc } from "./terminal-ipc.js";
 import { TerminalSessionManager, createNodePtySpawner } from "./terminal-pty.js";
 import { TerminalRecordingManager } from "./terminal-recording.js";
 import { MediaUploadManager, registerMediaUploadIpc } from "./media-upload.js";
+import { configureStartupChromiumSwitches } from "./startup-switches.js";
 
+configureStartupChromiumSwitches(app.commandLine, { platform: process.platform, env: process.env });
 protocol.registerSchemesAsPrivileged([
   { scheme: "omp-file", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
   { scheme: "omp-artifact", privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, corsEnabled: true } },
