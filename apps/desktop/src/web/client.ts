@@ -340,8 +340,12 @@ export function createSharedDesktopHostFactory(
         offLanguage?.();
         connecting = undefined;
         if (result.inProcessHost) {
-          releasing = result.close();
-          void releasing.catch(error => log.write("error", "host.close", String(error)));
+          const pending = result.close()
+            .catch(error => log.write("error", "host.close", String(error)))
+            .finally(() => {
+              if (releasing === pending) releasing = undefined;
+            });
+          releasing = pending;
         }
       });
       return result;
@@ -364,8 +368,17 @@ export function createSharedDesktopHostFactory(
       await client.inProcessHost.prepareStop(options, onShutdownStarted);
       await disconnect(client);
     } else {
-      await client.call("shutdown", options);
-      await new Promise<void>(resolve => client.peer.onClose(() => resolve()));
+      let offClose: (() => void) | undefined;
+      const stopped = new Promise<void>(resolve => {
+        if (client.peer.input.closed) resolve();
+        else offClose = client.peer.onClose(() => resolve());
+      });
+      try {
+        await client.call("shutdown", options);
+        await stopped;
+      } finally {
+        offClose?.();
+      }
       onShutdownStarted?.();
     }
   };

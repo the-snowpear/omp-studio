@@ -81,7 +81,22 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
     await assert.rejects(fetch(origin));
   });
 
-  await t.test("a running standalone Host takes precedence and survives desktop exit", async () => {
+  await t.test("desktop reconnects after an embedded Host reports a close error", async t => {
+    const factory = createSharedDesktopHostFactory(launch);
+    const first = await factory.connection();
+    const close = first.close.bind(first);
+    t.mock.method(first, "close", async () => {
+      await close();
+      throw new Error("Host cleanup failed");
+    });
+    first.peer.close();
+    const next = await factory.connection();
+    try {
+      assert.ok((await next.call<WebStatus>("status")).origin);
+    } finally { await next.close(); }
+  });
+
+  await t.test("a running standalone Host takes precedence and survives desktop exit", async t => {
     const child = spawn(process.execPath, [entry, "serve", "--renderer", profile, "--port", "0"], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
     const exited = new Promise<number | null>(resolve => child.once("close", resolve));
     const lines = createInterface({ input: child.stdout });
@@ -98,9 +113,20 @@ test("desktop shares the live Host and shuts down only the Host it owns", async 
         assert.equal((await activeArtifactLibrary().state()).writable, true);
       } finally { await desktop.shutdown(); }
       assert.equal((await fetch(origin)).status, 200);
-      const control = new SharedHostConnection(await connectLocalChannel(state));
-      try { await control.call("shutdown"); } finally { await control.close(); }
-      assert.equal(await exited, 0);
+      await t.test("update shutdown completes when the peer closes before the shutdown call returns", { timeout: 5_000 }, async t => {
+        const client = await factory.connection();
+        const closed = new Promise<void>(resolve => client.peer.onClose(() => resolve()));
+        const call = client.call.bind(client);
+        t.mock.method(client, "call", async (action: string, input?: unknown) => {
+          const result = await call(action, input);
+          await closed;
+          return result;
+        });
+        const onShutdownStarted = t.mock.fn();
+        await factory.shutdownForUpdate(onShutdownStarted);
+        assert.equal(onShutdownStarted.mock.callCount(), 1);
+        assert.equal(await exited, 0);
+      });
       await assert.rejects(readFile(endpoint), { code: "ENOENT" });
     } finally {
       lines.close();
