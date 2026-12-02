@@ -328,6 +328,23 @@
 @keyframes omp-field-drift {
   to { translate: var(--drift-x, 0px) var(--drift-y, 0px); scale: 1.12; }
 }
+/* The startup splash (bootSplash.css). A plane sways ±`--sway-angle` about
+   `--sway-axis` (its still picture is the middle), and the core breathes in
+   from `--breathe-from`; both run `alternate` with --ease-loop, so they are
+   at rest at both ends. An orbit blooms out of the core as the
+   window first paints. All three move only `rotate` / `scale` / `opacity`,
+   so they stay on the compositor while the main thread is still parsing the
+   workbench bundle. */
+@keyframes omp-sway {
+  from { rotate: var(--sway-axis, x) calc(var(--sway-angle, 8deg) * -1); }
+  to { rotate: var(--sway-axis, x) var(--sway-angle, 8deg); }
+}
+@keyframes omp-breathe {
+  from { scale: var(--breathe-from, 0.85); }
+}
+@keyframes omp-bloom-in {
+  from { opacity: 0; scale: var(--bloom-from, 0.4); }
+}
 
 /* ==========================================================================
    Reduced motion

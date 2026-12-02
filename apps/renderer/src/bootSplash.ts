@@ -9,7 +9,8 @@ export function dismissBootSplash(): void {
     splash.remove();
     delete document.documentElement.dataset.bootSplash;
   };
-  const delay = motionMs("slow");
+  // The figure rushes past while the splash dissolves (bootSplash.css, `is-leaving`).
+  const delay = motionMs("hero");
   if (!delay) { remove(); return; }
   splash.classList.add("is-leaving");
   setTimeout(remove, delay);

@@ -12,12 +12,22 @@
   <body>
     <div id="root"></div>
     <div id="omp-boot-splash" role="status" aria-live="polite">
-      <div class="boot-brand">
-        <span class="boot-mark"><img src="./icon.png" width="56" height="56" alt="" /></span>
-        <strong>OMP Studio</strong>
-        <span class="boot-status" lang="zh">正在启动工作台…</span>
-        <span class="boot-status" lang="en">Starting workbench…</span>
+      <div class="boot-stage" aria-hidden="true">
+        <span class="boot-halo"></span>
+        <span class="boot-dust"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span>
+        <span class="boot-disk">
+          <span class="boot-swirl"></span>
+          <span class="boot-wave"></span>
+          <span class="boot-orbit"><span class="boot-trail"></span></span>
+          <span class="boot-orbit"><span class="boot-trail"></span></span>
+          <span class="boot-orbit"><span class="boot-trail"></span></span>
+          <span class="boot-orbit"><span class="boot-trail"></span></span>
+          <span class="boot-orbit"><span class="boot-trail"></span></span>
+        </span>
+        <span class="boot-core"></span>
       </div>
+      <span class="boot-status" lang="zh">正在启动工作台…</span>
+      <span class="boot-status" lang="en">Starting workbench…</span>
     </div>
     <script type="module" src="/src/desktop-entry.ts"></script>
   </body>

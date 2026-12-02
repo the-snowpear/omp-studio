@@ -1,19 +1,53 @@
 @import "./styles/tokens.css";
 
+/* Startup splash: painted by index.html before the workbench bundle runs.
+   No mark, no words — a small accretion disk of light. Five orbits share one
+   plane tilted away from the viewer; a comet runs round each, faster the
+   closer it is to the core, so the figure never lines up the same way twice.
+   The plane sways slowly in 3D, a ripple spreads across it from the core, an
+   aurora turns behind it and motes drift round the edge.
+
+   Everything animates `rotate` / `scale` / `opacity` only, which the
+   compositor runs on its own thread: the motion stays smooth while the main
+   thread is busy parsing and booting the workbench.
+
+   Reduced motion holds the un-animated picture (styles/motion.css): the disk
+   at rest on its tilt, comets at their starting angles, the ripple hidden. */
+
 #omp-boot-splash { display: none; }
 
 :root[data-boot-splash] #omp-boot-splash {
+  /* Per-theme light. Dark glows; light draws the same figure as ink. */
+  --boot-ink-1: var(--accent);
+  --boot-ink-2: color-mix(in oklab, var(--accent) 45%, var(--blue));
+  --boot-ink-3: color-mix(in oklab, var(--accent) 60%, #ff5fa8);
+  --boot-spark: #ffffff;
+  --boot-mote: #ffffff;
+  --boot-glow: 1;
+  --boot-halo: 0.3;
+  --boot-size: min(300px, 46vmin);
+
   position: fixed;
   inset: 0;
   z-index: 2147483647;
   display: grid;
   place-items: center;
-  background: var(--bg);
+  overflow: hidden;
+  background:
+    radial-gradient(closest-side, color-mix(in srgb, var(--accent) 8%, transparent), transparent) center / 110vmax 110vmax no-repeat,
+    var(--bg);
   color: var(--text);
   font: 14px/1.5 var(--font-ui);
-  transition: opacity var(--dur-slow) var(--ease);
+  transition: opacity var(--dur-hero) var(--ease);
+}
+:root[data-theme="light"] #omp-boot-splash {
+  --boot-spark: color-mix(in srgb, var(--accent) 80%, #ffffff);
+  --boot-mote: color-mix(in srgb, var(--accent) 70%, transparent);
+  --boot-glow: 0.55;
+  --boot-halo: 0.18;
 }
 
+/* The window can still be dragged by its title strip while it boots. */
 #omp-boot-splash::before {
   content: "";
   position: absolute;
@@ -22,19 +56,230 @@
   -webkit-app-region: drag;
 }
 
-.boot-brand { display: grid; justify-items: center; gap: 4px; }
-.boot-brand strong { font-size: 24px; font-weight: 600; letter-spacing: -0.035em; }
-.boot-mark { position: relative; display: grid; place-items: center; width: 84px; height: 84px; margin-bottom: 12px; }
-.boot-mark::before {
+/* ---------- Stage -------------------------------------------------------- */
+
+.boot-stage {
+  --bloom-from: 0.86;
+  position: relative;
+  width: var(--boot-size);
+  height: var(--boot-size);
+  perspective: calc(var(--boot-size) * 3);
+  pointer-events: none;
+  animation: omp-bloom-in calc(var(--dur-hero) * 2) var(--ease-out) backwards;
+  transition: scale var(--dur-hero) var(--ease-in), opacity var(--dur-hero) var(--ease-in);
+}
+.boot-stage span { position: absolute; display: block; border-radius: 50%; }
+
+/* Aurora: an iridescent ring of light behind the figure, blurred once and
+   only ever turned. */
+.boot-halo {
+  inset: -18%;
+  background: conic-gradient(
+    from 30deg,
+    var(--boot-ink-1),
+    var(--boot-ink-2) 22%,
+    transparent 40%,
+    var(--boot-ink-3) 60%,
+    transparent 80%,
+    var(--boot-ink-1)
+  );
+  filter: blur(calc(var(--boot-size) * 0.12));
+  mask: radial-gradient(closest-side, transparent 20%, #000 55%, transparent 100%);
+  opacity: var(--boot-halo);
+  animation: omp-spin calc(var(--loop-ambient) * 0.7) linear infinite;
+}
+
+/* ---------- Dust: motes drifting round the figure ------------------------ */
+
+.boot-dust { inset: -22%; }
+.boot-dust > span {
+  --mote-inset: 0%;
+  --mote-start: 0deg;
+  --mote-period: var(--loop-ambient);
+  --mote-size: 2px;
+  inset: var(--mote-inset);
+  transform: rotate(var(--mote-start));
+  animation: omp-spin var(--mote-period) linear infinite;
+}
+.boot-dust > span:nth-child(even) { animation-direction: reverse; }
+.boot-dust > span::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: var(--mote-size);
+  height: var(--mote-size);
+  margin-left: calc(var(--mote-size) / -2);
+  border-radius: 50%;
+  background: var(--boot-mote);
+  box-shadow: 0 0 calc(var(--mote-size) * 3) color-mix(in srgb, var(--boot-ink-1) calc(90% * var(--boot-glow)), transparent);
+  animation: omp-pulse calc(var(--loop-drift) * 1.3) var(--ease-loop) infinite;
+}
+.boot-dust > span:nth-child(1) { --mote-inset: 2%;  --mote-start: 18deg;  --mote-period: calc(var(--loop-ambient) * 1.4); }
+.boot-dust > span:nth-child(2) { --mote-inset: 9%;  --mote-start: 97deg;  --mote-period: calc(var(--loop-ambient) * 1.1); --mote-size: 1.5px; }
+.boot-dust > span:nth-child(3) { --mote-inset: 5%;  --mote-start: 151deg; --mote-period: calc(var(--loop-ambient) * 1.7); --mote-size: 2.5px; }
+.boot-dust > span:nth-child(4) { --mote-inset: 14%; --mote-start: 203deg; --mote-period: calc(var(--loop-ambient) * 0.9); --mote-size: 1.5px; }
+.boot-dust > span:nth-child(5) { --mote-inset: 0%;  --mote-start: 248deg; --mote-period: calc(var(--loop-ambient) * 1.25); }
+.boot-dust > span:nth-child(6) { --mote-inset: 11%; --mote-start: 296deg; --mote-period: calc(var(--loop-ambient) * 1.55); --mote-size: 1.5px; }
+.boot-dust > span:nth-child(7) { --mote-inset: 7%;  --mote-start: 333deg; --mote-period: calc(var(--loop-ambient) * 1.05); --mote-size: 2.5px; }
+.boot-dust > span:nth-child(8) { --mote-inset: 16%; --mote-start: 62deg;  --mote-period: calc(var(--loop-ambient) * 1.35); }
+.boot-dust > span:nth-child(3n)::before { animation-duration: calc(var(--loop-drift) * 1.9); }
+.boot-dust > span:nth-child(3n + 1)::before { animation-duration: calc(var(--loop-drift) * 0.9); }
+
+/* ---------- Disk --------------------------------------------------------- */
+
+/* One plane, tilted away and rolled a little, swaying about a slanted axis so
+   the tilt is always slowly changing. Everything inside lies flat in it. */
+.boot-disk {
+  --sway-axis: 1 0.4 0;
+  --sway-angle: 7deg;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform: rotateZ(-14deg) rotateX(62deg);
+  animation: omp-sway calc(var(--loop-ambient) * 0.5) var(--ease-loop) infinite alternate;
+}
+
+/* Swirl: the disk's own glow, a blurred spiral turning in the plane. */
+.boot-swirl {
+  inset: 6%;
+  background: conic-gradient(
+    from 0deg,
+    transparent,
+    color-mix(in srgb, var(--boot-ink-2) 70%, transparent) 18%,
+    transparent 42%,
+    color-mix(in srgb, var(--boot-ink-3) 60%, transparent) 64%,
+    transparent 86%
+  );
+  filter: blur(calc(var(--boot-size) * 0.05));
+  mask: radial-gradient(closest-side, transparent 22%, #000 48%, transparent 100%);
+  opacity: calc(var(--boot-halo) * 1.6);
+  animation: omp-spin var(--loop-ambient) linear infinite;
+}
+
+/* Ripple: a ring let go by the core, spreading across the whole disk. */
+.boot-wave {
+  inset: 26%;
+  border: 1.5px solid color-mix(in srgb, var(--boot-ink-1) 60%, transparent);
+  opacity: 0;
+  animation: omp-ping calc(var(--loop-drift) * 1.25) var(--ease-out) infinite;
+}
+
+/* One orbit: a faint track, and the comet (`.boot-trail`) running round it.
+   Orbits bloom out from the core, inner first. */
+.boot-orbit {
+  --orbit-ink: var(--boot-ink-1);
+  --orbit-inset: 0%;
+  --orbit-delay: 0s;
+  --bloom-from: 0.3;
+  inset: var(--orbit-inset);
+  animation: omp-bloom-in calc(var(--dur-hero) * 2.4) var(--ease-out) var(--orbit-delay) backwards;
+}
+.boot-orbit::before {
   content: "";
   position: absolute;
   inset: 0;
-  border: 2px solid var(--accent-soft);
-  border-top-color: var(--accent);
   border-radius: 50%;
-  animation: omp-spin var(--loop-spin) linear infinite;
+  background: color-mix(in srgb, var(--orbit-ink) 22%, transparent);
+  mask: radial-gradient(closest-side, transparent calc(100% - 1.75px), #000 calc(100% - 1px), transparent 100%);
 }
-.boot-status { color: var(--text-3); }
+.boot-orbit:nth-child(3) { --orbit-ink: var(--boot-ink-1); --orbit-inset: 0%;  --orbit-delay: calc(var(--stagger) * 8); }
+.boot-orbit:nth-child(4) { --orbit-ink: var(--boot-ink-2); --orbit-inset: 11%; --orbit-delay: calc(var(--stagger) * 6); }
+.boot-orbit:nth-child(5) { --orbit-ink: var(--boot-ink-3); --orbit-inset: 21%; --orbit-delay: calc(var(--stagger) * 4); }
+.boot-orbit:nth-child(6) { --orbit-ink: var(--boot-ink-1); --orbit-inset: 30%; --orbit-delay: calc(var(--stagger) * 2); }
+.boot-orbit:nth-child(7) { --orbit-ink: var(--boot-ink-2); --orbit-inset: 38%; }
+
+/* The comet: a conic wake masked to the track, and a bright head on top.
+   Inner comets run faster, the way a real disk turns. */
+.boot-trail {
+  --trail-start: 0deg;
+  --trail-period: var(--loop-orbit);
+  inset: 0;
+  transform: rotate(var(--trail-start));
+  animation: omp-spin var(--trail-period) linear infinite;
+}
+.boot-trail::before,
+.boot-trail::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+}
+.boot-trail::before {
+  inset: 0;
+  background: conic-gradient(
+    transparent 0turn 0.45turn,
+    color-mix(in srgb, var(--orbit-ink) 10%, transparent) 0.62turn,
+    color-mix(in srgb, var(--orbit-ink) 50%, transparent) 0.88turn,
+    var(--orbit-ink) 0.995turn,
+    transparent 1turn
+  );
+  mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2.25px), #000 calc(100% - 0.5px), transparent 100%);
+}
+.boot-trail::after {
+  left: 50%;
+  top: 0;
+  width: 7px;
+  height: 7px;
+  margin: -2px 0 0 -3.5px;
+  background: radial-gradient(circle, var(--boot-spark) 0 34%, var(--orbit-ink) 74%);
+  box-shadow:
+    0 0 6px 1px color-mix(in srgb, var(--orbit-ink) calc(100% * var(--boot-glow)), transparent),
+    0 0 22px 6px color-mix(in srgb, var(--orbit-ink) calc(40% * var(--boot-glow)), transparent);
+}
+.boot-orbit:nth-child(3) .boot-trail { --trail-start: 20deg;  --trail-period: calc(var(--loop-orbit) * 1.75); }
+.boot-orbit:nth-child(4) .boot-trail { --trail-start: 250deg; --trail-period: calc(var(--loop-orbit) * 1.3); }
+.boot-orbit:nth-child(5) .boot-trail { --trail-start: 130deg; --trail-period: var(--loop-orbit); }
+.boot-orbit:nth-child(6) .boot-trail { --trail-start: 310deg; --trail-period: var(--loop-drift); }
+.boot-orbit:nth-child(7) .boot-trail { --trail-start: 190deg; --trail-period: calc(var(--loop-pulse) * 1.3); }
+
+/* ---------- Core: a breathing point of light above the disk -------------- */
+
+.boot-core {
+  --breathe-from: 0.7;
+  left: 50%;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  background: radial-gradient(circle, var(--boot-spark) 0 32%, var(--boot-ink-1) 80%);
+  box-shadow:
+    0 0 12px 2px color-mix(in srgb, var(--boot-ink-1) calc(100% * var(--boot-glow)), transparent),
+    0 0 48px 14px color-mix(in srgb, var(--boot-ink-1) calc(30% * var(--boot-glow)), transparent);
+  animation: omp-breathe var(--loop-pulse) var(--ease-loop) infinite alternate;
+}
+
+/* ---------- Status ------------------------------------------------------- */
+
+/* Read to assistive tech while booting; shown only when booting fails. */
+.boot-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 html:lang(zh) .boot-status[lang="en"], html:lang(en) .boot-status[lang="zh"] { display: none; }
+
+:root[data-boot-splash="failed"] .boot-stage { opacity: 0.4; }
+:root[data-boot-splash="failed"] .boot-stage,
+:root[data-boot-splash="failed"] .boot-stage *,
+:root[data-boot-splash="failed"] .boot-stage *::before,
+:root[data-boot-splash="failed"] .boot-stage *::after { animation-play-state: paused; }
+:root[data-boot-splash="failed"] .boot-status {
+  top: calc(50% + var(--boot-size) / 2 + 16px);
+  left: 50%;
+  width: max-content;
+  max-width: calc(100vw - 48px);
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+  translate: -50% 0;
+  color: var(--text-3);
+  white-space: normal;
+  text-align: center;
+}
+
+/* ---------- Leaving: the figure rushes past as the workbench shows -------- */
+
 #omp-boot-splash.is-leaving { opacity: 0; pointer-events: none; }
-:root[data-boot-splash="failed"] .boot-mark::before { animation: none; }
+#omp-boot-splash.is-leaving .boot-stage { scale: 1.7; opacity: 0; }

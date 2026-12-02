@@ -19,7 +19,7 @@ it("hands interaction to the workbench and finishes the original fade on repeate
   dismissBootSplash();
   expect(document.getElementById("root")!.inert).toBe(false);
   expect(splash.classList.contains("is-leaving")).toBe(true);
-  vi.advanceTimersByTime(MOTION_MS.slow - 1);
+  vi.advanceTimersByTime(MOTION_MS.hero - 1);
   dismissBootSplash();
   expect(splash.isConnected).toBe(true);
   vi.advanceTimersByTime(1);
