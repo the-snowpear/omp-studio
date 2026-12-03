@@ -442,11 +442,16 @@ export async function main(): Promise<void> {
   const remoteHelpers = app.isPackaged ? join(process.resourcesPath, "ssh-askpass") : join(app.getAppPath(), "dist", "ssh-askpass");
   const remoteInstaller = keysReady.then(keys => new RemoteEnvironmentInstaller({ logEnvironmentFallback: () => hostFactory.log?.write("warn", "wsl.login_environment", "Login shell environment unavailable; using the distribution environment"), cache: join(desktopPaths().stateRoot, "remote-packages"), repo: "the-snowpear/omp-studio", appVersion: app.getVersion(), keys, fetcher: net.fetch.bind(net) as typeof fetch,
     mirror: async () => (await createUpdatePrefsStore({ appDataDirectory: desktopPaths().stateRoot }).read()).mirrorPrefix }));
+  let remoteVaultInstaller: RuntimeInstaller | undefined;
   const remoteVault = new LocalCredentialVault({
     agentDirectory: () => defaultOmpAgentDir(),
     brokerFile: async () => join(await runtimeSocketDirectory(activeProfileDirectory()), "auth-broker.json"),
     runtimeExecutable: async () => {
-      const installer = new RuntimeInstaller(runtimeInstallLayout?.installDirectory ?? join(app.getPath("appData"), "omp-studio", "runtimes"), { trustedKeys: await keysReady });
+      const trustedKeys = await keysReady;
+      const installer = remoteVaultInstaller ??= new RuntimeInstaller(
+        runtimeInstallLayout?.installDirectory ?? join(app.getPath("appData"), "omp-studio", "runtimes"),
+        { trustedKeys },
+      );
       const current = await installer.currentManifest();
       if (!current) throw new Error(desktopText("请先安装本机 Runtime，以同步模型登录和凭证", "Install the local Runtime first to sync model logins and credentials"));
       return current.entrypointPath;
