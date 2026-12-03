@@ -981,19 +981,19 @@ export function CapabilitiesPage({
 
   return (
     <div className="page-wide">
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
+      <div className="cap-page-heading">
         <div>
-          <h1 style={{ fontSize: 18 }}>{t("capabilities.pageTitle")}</h1>
+          <h1>{t("capabilities.pageTitle")}</h1>
           <p className="muted small">{tab === "disassembler" || tab === "resources" ? (zh ? "管理技能、工具、数据库与会话资源。" : "Manage skills, tools, databases and session resources.") : t("capabilities.pageSubtitle")}</p>
           {(preview && marks) || loadError ? (
             <p className="tiny muted">{preview && marks ? t("capabilities.previewSubtitle") : loadError}</p>
           ) : null}
         </div>
         <span className="spacer" />
-        {tab === "skills" || tab === "plugins" ? <><button type="button" className="btn outline" onClick={() => void revealSkillRoot()}>
+        {tab === "skills" || tab === "plugins" ? <div className="cap-page-actions"><button type="button" className="btn outline" onClick={() => void revealSkillRoot()}>
           <Icon name="folder" extra="sm" />{t("capabilities.openSourceDir")}
         </button>
-        <Disabled className="btn primary" tip={CONTRACT.create}><Icon name="plus" extra="sm" />{t("capabilities.createSkill")}</Disabled></> : null}
+        <Disabled className="btn primary" tip={CONTRACT.create}><Icon name="plus" extra="sm" />{t("capabilities.createSkill")}</Disabled></div> : null}
       </div>
       <ToastHost
         message={mcpTesting.size === 0 ? flash : t("capabilities.mcpTesting", { name: [...mcpTesting].join(", ") })}
@@ -1003,6 +1003,7 @@ export function CapabilitiesPage({
       <div className="cap-layout">
         <SlidingTabs
           id="capSide"
+          collapseAt={860}
           ariaLabel={t("capabilities.catAria")}
           value={tab}
           onChange={setTab}

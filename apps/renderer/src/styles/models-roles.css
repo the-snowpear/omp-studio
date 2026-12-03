@@ -15,7 +15,7 @@
 .page-body[data-route="model-config"] {
   padding-top: 0;
   /* The sticky bar expands by this same gutter, including narrow windows. */
-  padding-inline: var(--sp-32);
+  padding-inline: var(--page-gutter, var(--sp-32));
   /* 供应商 / 角色两个面板高度不同，切换时 .page-body 的纵向滚动条会开/合：
      .page-wide 是 margin:0 auto 居中，滚动条占掉宽度后整块会左右微移，
      标签栏跟着跳。预留在右侧的滚动条槽位，宽度不再随滚动条出现而变化。
@@ -36,11 +36,9 @@
   display: flex;
   align-items: center;
   gap: var(--sp-12);
-  /* .page-body 有 32px 左右内边距。用负外边距把这条栏铺满滚动区宽度，
-     再用等量内边距把内容推回原位，这样它是一条不透明的横栏，而不是一块
-     浮在内容上的方块。 */
-  margin: 0 calc(-1 * var(--sp-32)) var(--sp-10);
-  padding: var(--sp-12) var(--sp-32) var(--sp-8);
+  /* Match the page gutter so the sticky background reaches both scroll edges. */
+  margin: 0 calc(-1 * var(--page-gutter, var(--sp-32))) var(--sp-10);
+  padding: var(--sp-12) var(--page-gutter, var(--sp-32)) var(--sp-8);
   /* padding 12+8 + tabs 36 + border 1。写死高度，避免首帧按钮/图标未量完时
      整栏塌掉，把下面的供应商卡片和「歧义模型供应商顺序」顶上来。 */
   min-height: 57px;
@@ -112,22 +110,27 @@
 
 /* ---------- 通用：工具条 / 简介 ---------- */
 .mr-toolbar {
-  display: flex; align-items: center; gap: var(--sp-8);
+  display: flex; flex-wrap: nowrap; align-items: center; gap: var(--sp-8);
   margin-bottom: var(--sp-16);
 }
-/* flex min-width:auto would size the field to the placeholder string, then
-   snap to max-width once the toolbar finishes layout — the long provider
-   search hint reads as a size flash. Pin the box. */
+/* Leave enough space for complete filter labels and the paired actions. */
 .mr-toolbar .input {
-  flex: 0 1 320px;
-  width: 320px;
-  max-width: 100%;
-  min-width: 0;
+  flex: 1 1 180px;
+  width: auto;
+  max-width: 280px;
+  min-width: 140px;
   transform: translateZ(0);
   backface-visibility: hidden;
 }
-.mr-count { font-size: var(--fs-11); color: var(--text-faint); }
+.mr-count { flex-shrink: 0; white-space: nowrap; font-size: var(--fs-11); color: var(--text-faint); }
 .mr-toolbar .src-filter { margin-left: var(--sp-8); }
+.mr-toolbar-actions { display: flex; flex: none; flex-wrap: nowrap; align-items: center; gap: var(--sp-8); margin-left: auto; max-width: 100%; }
+.mr-toolbar .btn { flex-shrink: 0; white-space: nowrap; }
+.mr-toolbar :is(.src-filter, .mc-purpose-filter) { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.mr-toolbar .src-filter { flex: none; }
+.mr-toolbar .mc-purpose-filter { flex: 0 1 auto; }
+.mr-toolbar :is(.src-filter, .mc-purpose-filter)::-webkit-scrollbar { display: none; }
+.mr-toolbar :is(.src-filter, .mc-purpose-filter) button { flex-shrink: 0; white-space: nowrap; }
 
 /* 读取 models.get 完成前不要把「歧义模型供应商顺序」画在工具条底下。
    占位高度按 5 张卡（与演示 fixture 相同）：88px 头 + 10px 间距。 */
@@ -149,6 +152,7 @@
    - 开关、展开箭头、拖动滑条：不标记 .is-action，常驻可见，任何时候都能点
    卡片高度 88px（含两行信息 + 32px 品牌标），比之前 64px 更宽松。 */
 .pv-card {
+  container: pv-card / inline-size;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-8);
@@ -299,9 +303,11 @@ body.is-pv-sorting * {
   font-weight: var(--fw-semibold); font-size: var(--fs-14);
   flex-wrap: wrap;
 }
+.pv-name > span { min-width: 0; overflow-wrap: break-word; }
 /* 模型数并入第一行：状态点 + 「N 个模型」 */
 .pv-count {
   display: inline-flex; align-items: center; gap: 5px;
+  flex-shrink: 0; white-space: nowrap;
   font-size: var(--fs-11); color: var(--text-3);
   font-weight: var(--fw-regular);
   position: relative;
@@ -317,9 +323,13 @@ body.is-pv-sorting * {
    距/高度，让地址只是与标题左对齐的一行等宽小字。字号比 10.5px 大一档。 */
 .pv-url {
   font-family: var(--font-mono); font-size: var(--fs-12); color: var(--text-3);
+  min-width: 0;
   max-width: 100%;
-  flex: none;
-  display: inline;
+  flex: 1;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   height: auto;
   padding: 0;
   background: transparent;
@@ -332,6 +342,7 @@ body.is-pv-sorting * {
   display: flex; align-items: center; gap: var(--sp-6);
   flex: none;
 }
+.pv-action-tools { display: flex; align-items: center; gap: var(--sp-6); }
 .pv-acts .btn { height: 24px; font-size: var(--fs-11); }
 
 /* 所有按钮共享尺寸：28×28 圆方块，hover 时浮起 surface-2 底色，icon 跟着
@@ -523,11 +534,14 @@ body.is-pv-sorting * {
     transparent 100%);
 }
 
-.f-grid { 
-  display: grid; 
-  grid-template-columns: 1fr 1fr; 
-  gap: 16px; 
+.f-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-16);
 }
+.f-grid > *, .mp-editor .field { min-width: 0; }
+:is(.mp-editor, .mc-model-modal) :is(.input, .select) { min-width: 0; max-width: 100%; }
+:is(#mcRoot, .mc-model-modal) :is(.sec-desc, .desc) { min-width: 0; overflow-wrap: anywhere; }
 .f-grid .span2 { grid-column: span 2; }
 @media (max-width: 900px) { 
   .f-grid { grid-template-columns: 1fr; } 
@@ -561,7 +575,7 @@ body.is-pv-sorting * {
   margin: var(--sp-10) 0 var(--sp-6);
 }
 .preset-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: var(--sp-8);
 }
 .preset-item {
@@ -1211,7 +1225,7 @@ body.is-pv-sorting * {
 .mc-model-modal .mc-model-adv .adv-body {
   padding: 0 12px 12px;
 }
-.cost-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--sp-8); }
+.cost-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-8); }
 @media (max-width: 800px) { .cost-grid { grid-template-columns: repeat(2, 1fr); } }
 
 /* ---------- 高级设置 ---------- */
@@ -1330,14 +1344,18 @@ details.mp-advanced .adv-body { padding: 0 var(--sp-16) var(--sp-14); }
 /* ---------- 底部操作条 ---------- */
 .mp-foot {
   position: sticky; bottom: 0;
-  display: flex; align-items: center; gap: var(--sp-8);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8);
   padding: var(--sp-10) var(--sp-2);
   background: linear-gradient(to top, var(--bg) 70%, transparent);
   /* Above .sa-model-add (z-index 2) so 保存 is not covered by the model picker
      stacking context while the editor is scrolled. Open model menu uses 20. */
   z-index: var(--z-resizer);
 }
-.mp-foot .right { margin-left: auto; display: flex; gap: var(--sp-8); }
+.mp-foot .right { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-8); min-width: 0; max-width: 100%; }
+.mp-foot .confirm-delete { flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.mp-foot .confirm-delete .desc { min-width: 0; overflow-wrap: anywhere; }
+.mp-foot .btn { flex-shrink: 0; white-space: nowrap; }
+.test-result .tr-lines, .pv-test .tr-lines { min-width: 0; overflow-wrap: anywhere; }
 
 /* ---------- 角色路由：所有行共用列宽，标签不参与模型列定位 ---------- */
 #mcPanelRoles { container: mc-roles / inline-size; }
@@ -2552,7 +2570,7 @@ body.is-wsx-sorting { cursor: grabbing; }
 .wsx-modal-env code { flex: none; padding: 2px 8px; border: 1px solid var(--border); border-radius: var(--r-6); background: var(--bg-inset); color: var(--text-2); font: 11px/1.6 var(--font-mono); word-break: break-all; }
 
 /* Sticky foot. */
-.wsx-foot { position: sticky; bottom: 12px; z-index: 2; display: flex; gap: var(--sp-8); align-items: center; margin: 0 calc(var(--sp-16) * -1); padding: var(--sp-10) var(--sp-16); border-top: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(12px); }
+.wsx-foot { position: sticky; bottom: 12px; z-index: 2; display: flex; flex-wrap: wrap; gap: var(--sp-8); align-items: center; margin: 0 calc(var(--page-gutter, var(--sp-16)) * -1); padding: var(--sp-10) var(--page-gutter, var(--sp-16)); border-top: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(12px); }
 
 @media (max-width: 760px) {
   .wsx-panel { padding-inline: 0; }
@@ -2790,7 +2808,7 @@ body.is-wsx-sorting { cursor: grabbing; }
 .mp-purpose-pick-head > span { font-size: var(--fs-12); color: var(--text-3); }
 .mp-purpose-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr));
   gap: var(--sp-10);
 }
 .mc-purpose-tile {
@@ -2865,7 +2883,8 @@ body.is-wsx-sorting { cursor: grabbing; }
 .mp-api-desc { margin-top: var(--sp-8); margin-bottom: 0; }
 
 /* ---------- 模型：拉取被拦的原因写在按钮旁 ---------- */
-.mc-fetch-group { display: inline-flex; align-items: center; gap: var(--sp-8); margin-left: auto; min-width: 0; }
+.mc-fetch-group { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--sp-8); margin-left: auto; min-width: 0; max-width: 100%; }
+.mc-fetch-group .btn { flex-shrink: 0; white-space: nowrap; }
 .mc-fetch-reason {
   display: inline-flex; align-items: center; gap: var(--sp-4);
   font-size: var(--fs-11); color: var(--text-3);
@@ -2893,3 +2912,194 @@ body.is-wsx-sorting { cursor: grabbing; }
   background: linear-gradient(170deg, color-mix(in srgb, var(--pc) 5%, var(--surface)), var(--surface) 55%);
 }
 .mc-role-tool > h3 > .icon { color: var(--pc); }
+
+/* ---------- Narrow-window reflow ----------
+   Only cards use containment: menus elsewhere are positioned against the viewport.
+   Page-size rules cover the actual page width; media rules also work standalone. */
+#mcRoot, #mcPanels, #mcPanels > section { min-width: 0; }
+.mp-sec > h3, .preset-banner, .mc-caps-row, .mp-purpose-pick-head { flex-wrap: wrap; }
+.mp-sec > h3 .chip-code { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+.mp-editor .seg, .kv-row .seg { flex-wrap: wrap; max-width: 100%; }
+.mp-editor .seg button, .kv-row .seg button, .mp-steps button { flex-shrink: 0; white-space: nowrap; }
+.mp-step-dot { flex: none; }
+.preset-item, .mc-purpose-tile { min-width: 0; }
+.preset-item .pi-name { flex-wrap: wrap; }
+.preset-banner > span:not(.spacer) { min-width: 0; overflow-wrap: anywhere; }
+.yml-head .yml-path { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.yml-head :is(.yml-status, .yml-actions) { flex-wrap: wrap; min-width: 0; }
+.yml-actions .btn { flex-shrink: 0; white-space: nowrap; }
+.yml-error-text { min-width: 0; overflow-wrap: anywhere; }
+.cycle-flow > span, .cycle-chip { min-width: 0; max-width: 100%; }
+.cycle-chip { flex-wrap: wrap; overflow-wrap: anywhere; }
+.cycle-chip .mono { min-width: 0; overflow-wrap: anywhere; }
+.cycle-chip :is(.icon, .icon-btn, .chip-remove) { flex-shrink: 0; }
+.cycle-edit-actions { flex-wrap: wrap; }
+.role-issue-banner > .icon { flex: none; }
+.role-issue-banner > div { min-width: 0; overflow-wrap: anywhere; }
+.role-assign-pop, .menu.thinking-effort-menu, .menu.mc-select-menu { max-width: calc(100vw - 16px); }
+
+/* A real action row, not four invisible buttons taking the title's width. */
+@container pv-card (max-width: 580px) {
+  .pv-head { display: grid; grid-template-columns: 10px 32px minmax(0, 1fr) 34px 28px; gap: var(--sp-8); }
+  .pv-head > .pv-drag { grid-area: 1 / 1; margin-block: 0; }
+  .pv-head > :is(.pv-brand, .pv-fallback) { grid-area: 1 / 2; }
+  .pv-head > .pv-title { grid-area: 1 / 3; }
+  .pv-head > .pv-acts { display: contents; }
+  .pv-action-tools { grid-column: 2 / -1; grid-row: 2; justify-content: flex-end; padding-top: var(--sp-6); border-top: 1px solid var(--border); }
+  .pv-action-tools .pv-act.is-action { opacity: 1; visibility: visible; pointer-events: auto; transform: none; }
+  .pv-action-tools .pv-act.is-copy { margin-right: 0; }
+  .pv-acts > .is-switch { grid-area: 1 / 4; }
+  .pv-acts > .is-expand { grid-area: 1 / 5; }
+  .pm-row { flex-wrap: wrap; gap: var(--sp-8); }
+  .pm-row > :is(.pm-name, .pm-sel) { flex: 1 1 100%; min-width: 0; max-width: 100%; }
+  .pm-name { overflow-wrap: anywhere; }
+  .pm-name > .dot { flex: none; }
+  .pm-row > .pm-meta { flex: 1 1 150px; }
+  .pm-row > .icon-btn { flex: none; }
+}
+@supports not (container-type: inline-size) {
+@media (max-width: 680px) {
+  .pv-head { display: grid; grid-template-columns: 10px 32px minmax(0, 1fr) 34px 28px; gap: var(--sp-8); }
+  .pv-head > .pv-drag { grid-area: 1 / 1; margin-block: 0; }
+  .pv-head > :is(.pv-brand, .pv-fallback) { grid-area: 1 / 2; }
+  .pv-head > .pv-title { grid-area: 1 / 3; }
+  .pv-head > .pv-acts { display: contents; }
+  .pv-action-tools { grid-column: 2 / -1; grid-row: 2; justify-content: flex-end; padding-top: var(--sp-6); border-top: 1px solid var(--border); }
+  .pv-action-tools .pv-act.is-action { opacity: 1; visibility: visible; pointer-events: auto; transform: none; }
+  .pv-action-tools .pv-act.is-copy { margin-right: 0; }
+  .pv-acts > .is-switch { grid-area: 1 / 4; }
+  .pv-acts > .is-expand { grid-area: 1 / 5; }
+  .pm-row { flex-wrap: wrap; gap: var(--sp-8); }
+  .pm-row > :is(.pm-name, .pm-sel) { flex: 1 1 100%; min-width: 0; max-width: 100%; }
+  .pm-name { overflow-wrap: anywhere; }
+  .pm-name > .dot { flex: none; }
+  .pm-row > .pm-meta { flex: 1 1 150px; }
+  .pm-row > .icon-btn { flex: none; }
+}
+}
+
+@media (max-width: 900px) {
+  .page-body[data-route="model-config"] { padding-inline: var(--page-gutter, var(--sp-20)); }
+  .mc-tabbar { margin-inline: calc(-1 * var(--page-gutter, var(--sp-20))); padding-inline: var(--page-gutter, var(--sp-20)); }
+  .wsx-foot { margin-inline: calc(-1 * var(--page-gutter, var(--sp-20))); padding-inline: var(--page-gutter, var(--sp-20)); }
+}
+.page:is([data-page-size="compact"], [data-page-size="narrow"]) .mr-toolbar { flex-wrap: wrap; }
+.page:is([data-page-size="compact"], [data-page-size="narrow"]) .mr-toolbar .src-filter { margin-left: 0; }
+@media (max-width: 860px) {
+  .mr-toolbar { flex-wrap: wrap; }
+  .mr-toolbar .input { flex: 1 1 180px; width: auto; max-width: 280px; min-width: 140px; }
+  .mr-toolbar .src-filter { margin-left: 0; }
+  .mr-toolbar-actions { flex: none; flex-wrap: nowrap; }
+}
+
+@media (max-width: 720px) {
+  .mp-hero { flex-wrap: wrap; }
+  .mp-hero-title { flex: 1; }
+  .mp-steps { flex: 1 1 100%; margin-left: 0; }
+  .mp-steps li { flex: 1; min-width: 0; }
+  .mp-steps button { width: 100%; justify-content: center; padding-inline: var(--sp-6); }
+}
+
+@container mc-roles (max-width: 560px) {
+  .role-row .role-model-section { grid-template-columns: minmax(0, 1fr); gap: var(--sp-8); }
+  .role-cta-area, .role-head-card { flex-wrap: wrap; gap: var(--sp-12); }
+  .role-cta-area .cta-text { min-width: 0; flex: 1 1 100%; }
+  .mc-role-section-head > div { flex-basis: calc(100% - 48px); }
+  .mc-role-section-head > .btn { margin-left: 0; }
+  .mc-role-toolbar > .btn { margin-left: 0; }
+}
+
+.page[data-page-size="narrow"] .mc-tabbar { gap: var(--sp-8); }
+.page[data-page-size="narrow"] .mr-toolbar .input { flex: 1 1 100%; width: 100%; max-width: none; }
+.page[data-page-size="narrow"] .mr-toolbar > .spacer { display: none; }
+.page[data-page-size="narrow"] .mr-toolbar-actions { flex-basis: 100%; justify-content: flex-end; }
+.page[data-page-size="narrow"] .mc-role-toolbar > .btn { margin-left: 0; }
+.page[data-page-size="narrow"] .mp-foot-path { flex: 1 1 100%; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .f-grid, .scope-grid, .cost-grid { grid-template-columns: minmax(0, 1fr); }
+  .f-grid .span2 { grid-column: 1 / -1; }
+}
+@media (max-width: 600px) {
+  .page-body[data-route="model-config"] { padding-inline: var(--page-gutter, var(--sp-12)); }
+  .mc-tabbar { gap: var(--sp-8); margin-inline: calc(-1 * var(--page-gutter, var(--sp-12))); padding-inline: var(--page-gutter, var(--sp-12)); }
+  .mr-toolbar .input { flex: 1 1 100%; width: 100%; max-width: none; }
+  .mr-toolbar > .spacer { display: none; }
+  .mr-toolbar > b { min-width: 0; overflow-wrap: anywhere; }
+  .mr-toolbar-actions { flex-basis: 100%; justify-content: flex-end; }
+  .mc-role-toolbar > .btn { margin-left: 0; }
+  .mp-sec { padding: var(--sp-14); }
+  .mp-foot-path { flex: 1 1 100%; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .mp-foot .right { flex: 1 1 100%; }
+  .mp-foot .test-result.inline { flex-basis: 100%; max-width: 100%; }
+  .mc-models-bar > .seg { flex-wrap: wrap; }
+  .mc-fetch-group { flex-basis: 100%; justify-content: flex-start; margin-left: 0; }
+  .mc-fetch-reason { white-space: normal; overflow-wrap: anywhere; }
+  .mc-fetch-head, .mc-fetch-batch, .mc-fetch-actions { flex-wrap: wrap; }
+  .mc-fetch-filters { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .mc-fetch-filters::-webkit-scrollbar { display: none; }
+  .mc-fetch-filters button { flex-shrink: 0; white-space: nowrap; }
+  .mc-fetch-search { flex-basis: 100%; max-width: none; min-width: 0; }
+  .mc-fetch-adapt .mc-fetch-adapt-select { min-width: 0; }
+  .mdl-edit .me-head { flex-wrap: wrap; }
+  .mdl-edit .me-head > .pm-meta { flex-basis: 100%; }
+  .kv-row { flex-wrap: wrap; gap: var(--sp-6); }
+  .kv-row .k { width: 100%; }
+  .kv-row .v { flex-basis: 100%; }
+  .mc-parameters-header { flex-wrap: wrap; gap: var(--sp-8); }
+  .preset-toggle { flex-wrap: wrap; }
+  .preset-toggle .hint { flex-basis: 100%; }
+  .yml-head .yml-status { flex: 1 1 100%; margin-left: 0; }
+  .yml-head .yml-actions { margin-left: auto; }
+  .modal-backdrop.mc-model-modal { padding: var(--sp-12); }
+  .mc-model-modal .modal, .sa-delete-modal { min-width: 0; max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
+  .mc-model-modal .modal-head { overflow-wrap: anywhere; }
+  .mc-model-modal :is(.modal-head, .modal-body, .modal-foot) { padding-inline: var(--sp-12); }
+  .mc-model-modal .modal-foot, .sa-delete-modal .modal-foot { flex-wrap: wrap; }
+  .mc-model-modal .modal-foot .btn, .sa-delete-modal .btn { flex-shrink: 0; white-space: nowrap; }
+  details.mp-advanced > summary { flex-wrap: wrap; }
+  details.mp-advanced > summary .hint { flex-basis: 100%; }
+  .pv-card.sa-card { flex-wrap: wrap; gap: var(--sp-8); }
+  .sa-card-main { flex-basis: 100%; }
+  .sa-card-top { flex-wrap: wrap; }
+  .sa-card-act { margin-left: auto; }
+  .sa-card-delete { opacity: 1; visibility: visible; pointer-events: auto; transform: none; }
+  .sa-tool-grid { grid-template-columns: repeat(auto-fill, minmax(min(132px, 100%), 1fr)); }
+  .sa-tool { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sa-add-row { flex-wrap: wrap; }
+  .sa-add-row .input { flex-basis: 100%; }
+  .wsx-foot { margin-inline: calc(-1 * var(--page-gutter, var(--sp-12))); padding-inline: var(--page-gutter, var(--sp-12)); }
+}
+@media (max-width: 420px) {
+  .mr-toolbar-actions { flex-wrap: wrap; }
+}
+@media (max-width: 540px) {
+  .mc-tabbar { gap: var(--sp-8); }
+  .mc-catalog-status { display: none; }
+}
+@media (max-width: 560px) {
+  .wsx-section, .wsx-hero { min-width: 0; padding: var(--sp-12); }
+  .wsx-chain-heading { flex-wrap: wrap; gap: var(--sp-8); }
+  .wsx-chain-heading > .wsx-section-head { flex-basis: 100%; }
+  .wsx-chain-row { flex-wrap: wrap; padding-block: var(--sp-8); }
+  .wsx-chain-row .wsx-provider-main { flex: 1 1 150px; }
+  .wsx-chain-row > .wsx-cred-chip { margin-left: calc(16px + var(--sp-8)); }
+  .wsx-chain-row > .wsx-row-actions { flex: 1 1 100%; }
+  .wsx-provider-id { min-width: 0; overflow-wrap: anywhere; }
+  .wsx-pool-row { grid-template-columns: 26px minmax(0, 1fr); gap: var(--sp-8); }
+  .wsx-pool-row > .wsx-cred-chip { grid-column: 2; justify-self: start; }
+  .wsx-pool-row > .wsx-row-actions { grid-column: 2; min-width: 0; max-width: 100%; }
+  .wsx-pool-row > .wsx-pool-choice { grid-column: 1 / -1; min-width: 0; }
+  .wsx-pool-row .wsx-row-actions .icon-btn.small { display: inline-flex; }
+  .wsx-pool-choice { grid-column: 1 / -1; }
+  .wsx-row-actions { flex-wrap: wrap; }
+  .wsx-cred-chip { white-space: nowrap; }
+  .wsx-field, .wsx-adv-group { min-width: 0; }
+  .wsx-field :is(input, .app-select) { min-width: 0; max-width: 100%; }
+  .wsx-modal-backdrop { padding: var(--sp-12); }
+  .wsx-modal { max-width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
+  .wsx-modal :is(.wsx-modal-status, .wsx-modal-status-right, .wsx-modal-keyheading, .wsx-modal-keyrow, .wsx-modal-actions) { flex-wrap: wrap; }
+  .wsx-modal .btn { flex-shrink: 0; white-space: nowrap; }
+  .wsx-modal-keyrow input { flex-basis: 100%; }
+  .wsx-modal-env code { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+}

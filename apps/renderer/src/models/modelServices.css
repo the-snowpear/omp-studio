@@ -119,3 +119,28 @@
 .model-template-inspection pre { white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: 320px; padding: var(--sp-12); background: var(--bg-inset); border: 1px solid var(--border); border-radius: var(--r-6); font-family: var(--font-mono); font-size: var(--fs-12); }
 @media (max-width: 700px) { .model-template-layout.is-editing { grid-template-columns: minmax(0, 1fr); } }
 .model-native-hint { margin: var(--sp-8) 0; }
+
+@media (max-width: 560px) {
+  .model-native-access, .model-system-templates, .runtime-credentials { min-width: 0; }
+  .model-template-binding > b { min-width: 0; overflow-wrap: anywhere; }
+  .model-native-model > .small { min-width: 0; overflow-wrap: anywhere; }
+  .runtime-credential-row > :is(strong, .small) { min-width: 0; overflow-wrap: anywhere; }
+  .runtime-credential-row .input { flex: 1 1 180px; min-width: 0; max-width: 100%; }
+  .model-template-binding { grid-template-columns: minmax(0, 1fr) auto; }
+  .model-template-binding > .icon { display: none; }
+  .model-template-binding > span { grid-column: 1 / -1; grid-row: 2; white-space: normal; overflow-wrap: anywhere; }
+  .model-template-binding > .chip { justify-self: start; }
+  .model-template-inspection dl > div { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+  .model-template-edit { padding: var(--sp-10); }
+  .model-native-toolbar { align-items: flex-start; }
+  .model-native-toolbar > div:first-child, .model-native-key-picker { flex-basis: 100%; }
+  .model-native-status { flex-wrap: wrap; min-width: 0; }
+  .model-native-key { padding: var(--sp-10); }
+  .model-native-key-heading { align-items: flex-start; }
+  .model-native-key-heading > .btn, .model-native-key-controls > .btn { flex: 1 1 auto; white-space: nowrap; }
+  .model-native-model > span:first-child { flex-basis: 100%; }
+  .model-native-model > :is(code, .chip, .small, .btn) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .mc-availability { flex-wrap: wrap; align-items: flex-start; }
+  .mc-availability-text { flex-basis: calc(100% - 40px); }
+  .mc-availability > .btn { margin-left: auto; max-width: 100%; white-space: normal; }
+}

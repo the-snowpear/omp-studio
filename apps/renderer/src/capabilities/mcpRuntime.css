@@ -110,3 +110,10 @@
   .runtime-mcp-tool-hint { margin-left: 24px; }
   .runtime-mcp-toolbar > .runtime-catalog-search { width: 100%; }
 }
+@media (max-width: 560px) {
+  .runtime-mcp-rows { min-width: 0; }
+  .runtime-mcp-server { min-width: 0; }
+  .runtime-mcp-server > .runtime-mcp-state { white-space: normal; }
+  .runtime-mcp-failure, .runtime-mcp-tools-region, .runtime-mcp-notes { min-width: 0; }
+  .runtime-mcp-tool-hint { white-space: normal; }
+}

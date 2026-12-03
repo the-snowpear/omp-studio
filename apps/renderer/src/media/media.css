@@ -1,8 +1,10 @@
 .page-body[data-route="media"] {
   padding-top: 0;
+  padding-inline: var(--page-gutter, var(--sp-32));
   scrollbar-gutter: stable;
 }
-.media-page {
+.media-page.workspace-page {
+  min-width: 0;
   padding: 0 0 var(--sp-24);
   max-width: 1280px;
   margin: 0 auto;
@@ -91,6 +93,7 @@
   color: var(--red, #c64747);
 }
 @media (max-width: 900px) {
+  .page-body[data-route="media"] { padding-inline: var(--page-gutter, var(--sp-20)); }
   .media-library-layout {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -116,4 +119,22 @@
 }
 .media-file-select {
   min-height: 44px;
+}
+.page[data-page-size="narrow"] .media-toolbar > .select { min-width: 0; flex: 1 1 140px; }
+.page[data-page-size="narrow"] .media-file-row { flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .page-body[data-route="media"] { padding-inline: var(--page-gutter, var(--sp-12)); }
+  .media-toolbar { gap: var(--sp-8); }
+  .media-toolbar h3 { min-width: 0; overflow-wrap: anywhere; }
+  .media-toolbar > .select { min-width: 0; flex: 1 1 140px; }
+  .media-file-row { flex-wrap: wrap; }
+  .media-file-select { flex-basis: 160px; }
+  .media-file-select > .icon { flex: none; }
+  .media-file-row > .row { flex-wrap: wrap; justify-content: flex-end; max-width: 100%; margin-left: auto; }
+  .media-demo-preview { flex-wrap: wrap; padding: var(--sp-16); overflow-wrap: anywhere; }
+  .media-inspector :is(p, h3), .media-error { overflow-wrap: anywhere; }
+  .artifact-library .set-row { flex-wrap: wrap; gap: var(--sp-10); }
+  .artifact-library .set-row > :first-child { min-width: 0; flex-basis: 100%; }
+  .artifact-library .sr-control { min-width: 0; max-width: 100%; flex-wrap: wrap; justify-content: flex-start; }
+  .artifact-library .sr-control > span { min-width: 0; overflow-wrap: anywhere; }
 }

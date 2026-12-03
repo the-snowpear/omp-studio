@@ -1003,13 +1003,14 @@ export function SubagentsPanel({
           ))}
         </div>
         <span className="mr-count">{filtered.length} / {agents.length}</span>
-        <span className="spacer" />
-        <button type="button" className="btn small outline" disabled={preview} onClick={() => void refresh()} data-tip={preview && marks ? t("common.demo") : undefined}>
-          <Icon name="refresh" extra="sm" />{t("common.refresh")}
-        </button>
-        <button type="button" className="btn small primary" disabled={Boolean(loadError) && !preview} onClick={openNew}>
-          <Icon name="plus" extra="sm" />{t("subagents.newSubagent")}
-        </button>
+        <div className="mr-toolbar-actions">
+          <button type="button" className="btn small outline" disabled={preview} onClick={() => void refresh()} data-tip={preview && marks ? t("common.demo") : undefined}>
+            <Icon name="refresh" extra="sm" />{t("common.refresh")}
+          </button>
+          <button type="button" className="btn small primary" disabled={Boolean(loadError) && !preview} onClick={openNew}>
+            <Icon name="plus" extra="sm" />{t("subagents.newSubagent")}
+          </button>
+        </div>
       </div>
       <ToastHost message={flash} onDismiss={() => setFlash(null)} />
       {preview && marks ? <div className="role-issue-banner"><Icon name="sparkles" extra="sm" /><div><div className="rib-title">{t("subagents.demoNoticeTitle")}</div><div className="rib-text">{t("subagents.demoNoticeDesc")}</div></div></div> : null}

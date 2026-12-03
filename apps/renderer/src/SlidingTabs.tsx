@@ -21,6 +21,7 @@ export function SlidingTabs<T extends string>({
   onChange,
   syncKey,
   orientation = "vertical",
+  collapseAt,
   className,
 }: {
   id?: string;
@@ -30,10 +31,14 @@ export function SlidingTabs<T extends string>({
   onChange: (id: T) => void;
   syncKey?: string;
   orientation?: "vertical" | "horizontal";
+  /** Collapse a sidebar against the page width, not its own fixed-width strip. */
+  collapseAt?: number;
   className?: string;
 }) {
   const tabsRef = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const effectiveOrientation = orientation === "vertical" && collapsed ? "horizontal" : orientation;
   const { resolvedLanguage } = useI18n();
   const allTabsLabel = resolvedLanguage === "zh" ? "全部标签" : "All tabs";
   // Callers recreate item objects on render; observe only structural/text changes.
@@ -41,10 +46,27 @@ export function SlidingTabs<T extends string>({
   const itemKey = items.map((item) => `${item.buttonId}:${item.label}`).join("|");
 
   useLayoutEffect(() => {
+    if (orientation !== "vertical" || collapseAt === undefined) {
+      setCollapsed(false);
+      return;
+    }
+    const tabs = tabsRef.current;
+    const root = tabs?.closest<HTMLElement>(".page") ?? tabs?.closest<HTMLElement>(".cap-layout, .set-layout") ?? tabs?.parentElement?.parentElement;
+    if (!root || typeof ResizeObserver === "undefined") return;
+    const sync = () => {
+      if (root.clientWidth > 0) setCollapsed(root.clientWidth <= collapseAt);
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [orientation, collapseAt]);
+
+  useLayoutEffect(() => {
     const tabs = tabsRef.current;
     if (!tabs) return;
     const sync = () => {
-      const horizontal = orientation === "horizontal";
+      const horizontal = effectiveOrientation === "horizontal";
       // Include the picker's reserved space when deciding whether it is needed,
       // so it disappears again once the full strip would fit without it.
       const available = horizontal
@@ -71,9 +93,10 @@ export function SlidingTabs<T extends string>({
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(sync);
     observer.observe(tabs);
+    if (tabs.parentElement) observer.observe(tabs.parentElement);
     for (const button of tabs.querySelectorAll('[role="tab"]')) observer.observe(button);
     return () => observer.disconnect();
-  }, [value, syncKey, orientation, itemKey]);
+  }, [value, syncKey, effectiveOrientation, itemKey]);
 
   const activate = (next: T, focus = false) => {
     if (next !== value) onChange(next);
@@ -91,8 +114,8 @@ export function SlidingTabs<T extends string>({
     const index = keys.indexOf(value);
     if (index < 0) return;
     let next: T | undefined;
-    const forward = orientation === "horizontal" ? "ArrowRight" : "ArrowDown";
-    const back = orientation === "horizontal" ? "ArrowLeft" : "ArrowUp";
+    const forward = effectiveOrientation === "horizontal" ? "ArrowRight" : "ArrowDown";
+    const back = effectiveOrientation === "horizontal" ? "ArrowLeft" : "ArrowUp";
     if (event.key === forward) next = keys[(index + 1) % keys.length];
     else if (event.key === back) next = keys[(index - 1 + keys.length) % keys.length];
     else if (event.key === "Home") next = keys[0];
@@ -104,14 +127,14 @@ export function SlidingTabs<T extends string>({
   };
 
   return (
-    <div className={`page-tabs page-tabs--${orientation}`}>
+    <div className={`page-tabs page-tabs--${effectiveOrientation}`}>
       <div
         id={id}
         className={className ?? (orientation === "vertical" ? "cap-side" : "workspace-tabs")}
         ref={tabsRef}
         role="tablist"
         aria-label={ariaLabel}
-        aria-orientation={orientation}
+        aria-orientation={effectiveOrientation}
         onKeyDown={onTabKey}
       >
         {items.map((item) => {

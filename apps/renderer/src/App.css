@@ -9,6 +9,8 @@
    `!important`, not on source order, for exactly that reason. */
 @import "./perf/tiers.css";
 
+:root { --page-gutter: var(--sp-32); }
+
 #root {
   height: 100%;
 }
@@ -625,7 +627,6 @@ button.project-head {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--sp-24) var(--sp-32);
 }
 .page-wide {
   max-width: 1080px;
@@ -682,7 +683,7 @@ button.project-head {
 
 .session-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
   gap: var(--sp-10);
   margin-bottom: var(--sp-24);
 }
@@ -741,7 +742,7 @@ button.project-head {
 }
 
 @media (max-width: 900px) {
-  :root { --nav-rail-w: 48px; }
+  :root { --nav-rail-w: 48px; --page-gutter: var(--sp-20); }
   .app-rail { --rail-btn-size: 34px; --rail-step: 38px; }
   .app-rail-avatar { width: 30px; height: 30px; }
   .app-rail-avatar img,
@@ -749,8 +750,9 @@ button.project-head {
   .side-panel {
     max-width: 100%;
   }
-  .page-body {
-    padding: var(--sp-20);
-  }
+}
+@media (max-width: 600px) {
+  :root { --page-gutter: var(--sp-12); }
+  .home-status { flex-wrap: wrap; }
 }
 .tool-media-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.tool-media-preview{display:block;max-width:280px;max-height:180px;border:1px solid var(--border,#ddd);border-radius:6px;object-fit:contain;background:var(--surface-muted,#f6f6f6)}

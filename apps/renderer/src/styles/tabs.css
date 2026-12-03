@@ -6,13 +6,17 @@
   --tab-height: 32px;
 }
 
-:is(.tabs, .mc-tabs, .workspace-tabs, .sd-tabs, .skillshare-tabs)[role="tablist"] {
+:is(.tabs, .mc-tabs, .workspace-tabs, .sd-tabs, .skillshare-tabs)[role="tablist"],
+.page-tabs--horizontal > [role="tablist"] {
   min-width: 0;
   max-width: 100%;
   flex-wrap: nowrap;
   overflow-x: auto;
-  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
 }
+:is(.tabs, .mc-tabs, .workspace-tabs, .sd-tabs, .skillshare-tabs)[role="tablist"]::-webkit-scrollbar,
+.page-tabs--horizontal > [role="tablist"]::-webkit-scrollbar { display: none; }
 
 :is(.tabs, .mc-tabs, .workspace-tabs, .sd-tabs, .cap-side, .skillshare-tabs, .dk-head-chips)[role="tablist"] > [role="tab"] {
   box-sizing: border-box;
@@ -75,6 +79,28 @@
 .page-tabs-all > .app-select-chevron { margin: 0; }
 .page-tabs--vertical > .page-tabs-all { align-self: flex-end; }
 
-@media (max-width: 880px) {
-  .cap-layout > .page-tabs--vertical { width: auto; }
+/* Sidebar tabs collapse as a unit: the picker stays beside one scrollable row.
+   The component changes orientation too, keeping ARIA, keys and overflow in sync. */
+.page-tabs--horizontal:has(> .cap-side) {
+  width: 100%;
+  height: 36px;
+  flex: none;
+}
+.page-tabs--horizontal > .cap-side {
+  width: auto;
+  flex: 1 1 auto;
+  flex-direction: row;
+  gap: var(--sp-4);
+  overflow-y: hidden;
+}
+.page-tabs--horizontal > .cap-side[role="tablist"] > [role="tab"] {
+  width: auto;
+  height: var(--tab-height);
+  padding-block: 0;
+  white-space: nowrap;
+}
+.settings-sidebar .page-tabs--horizontal .page-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

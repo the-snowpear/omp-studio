@@ -19,6 +19,17 @@
 .model-presets-detail dl { display: grid; grid-template-columns: minmax(90px, 25%) minmax(0, 1fr); gap: var(--sp-12); font-size: var(--fs-12); }
 .model-presets-detail dd { margin: 0; overflow-wrap: anywhere; }
 @media(max-width:850px) { .model-presets { grid-template-columns: 1fr; } .model-presets-list { max-height: 180px; overflow: auto; } }
+@media(max-width:560px) {
+  .session-options-card { padding: var(--sp-12); }
+  .session-options-row { gap: var(--sp-8); }
+  .session-options-row > label { flex: 1 1 100%; min-width: 0; }
+  .model-presets-detail dl { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+  .model-presets-detail dd { padding-bottom: var(--sp-6); overflow-wrap: anywhere; }
+  .session-options-confirm { padding: var(--sp-12); }
+  .session-options-confirm .btn { margin-bottom: var(--sp-6); }
+  .native-preference-controls { justify-content: flex-start; }
+  .native-preference-controls details { flex-basis: 100%; text-align: left; }
+}
 
 .native-preference-controls { display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--sp-8); }
 .native-preference-controls .input { max-width:100px; }

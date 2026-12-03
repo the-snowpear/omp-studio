@@ -71,3 +71,11 @@
   .sa-account-policy span { padding:6px 8px; white-space:normal; text-align:center; }
   .sa-accounts-foot { align-items:flex-start; flex-direction:column; }
 }
+@media(max-width:560px) {
+  .sa-provider-policy { margin-left: 0; flex-basis: 100%; text-align: left; }
+  .sa-account-provider-head > .icon { margin-left: auto; }
+  .sa-account-policy { flex-wrap: wrap; }
+  .sa-account-policy label { min-width: min(100%, 110px); }
+  .sa-account-auth { margin-left: auto; }
+  .sa-account-effective { align-items: flex-start; }
+}

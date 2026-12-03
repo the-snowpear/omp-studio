@@ -1026,11 +1026,13 @@
 /* ---------- 移动端：<900px 详情变抽屉 ---------- */
 .hub-drawer-back { display: none; }
 @media (max-width: 900px) {
-  .hub-cols { grid-template-columns: 1fr; }
+  /* The page starts below the titlebar and follows the rail's actual width. */
+  .page:has(.hub-page) { position: relative; }
+  .hub-cols { grid-template-columns: minmax(0, 1fr); }
   /* 指挥台占满宽度；详情照旧是抽屉，打开对话预览也不再分栏。 */
   .hub-page .hub-cols.is-deck { grid-template-columns: minmax(0, 1fr); }
   .hub-detail {
-    position: fixed;
+    position: absolute;
     top: var(--topbar-h);
     right: 0;
     bottom: 0;
@@ -1044,7 +1046,7 @@
     overflow: hidden;
   }
   /* 指挥台、对话预览下也一样是抽屉，盖过上面宽屏的 relative。 */
-  .hub-page .hub-cols .hub-detail { position: fixed; top: var(--topbar-h); max-height: none; min-height: 0; }
+  .hub-page .hub-cols .hub-detail { position: absolute; top: var(--topbar-h); height: auto; max-width: none; max-height: none; min-height: 0; }
   .hub-detail.open { transform: translateX(0); }
   .hub-drawer-back { display: inline-flex; }
   .hub-search { width: 100%; }
@@ -1086,4 +1088,28 @@
 .hub-modal .modal-head { display: flex; align-items: center; justify-content: space-between; }
 .hub-modal .field { min-width: 0; }
 .hub-modal .select { width: 100%; text-overflow: ellipsis; }
-@media (max-width: 600px) { .hub-modal .hub-na-row { flex-direction: column; } }
+@media (max-width: 600px) {
+  .hub-page { min-width: 0; width: 100%; }
+  .hub-roster-head, .hub-status-counts, .hub-main .hm-actions,
+  .hub-view-seg, .hub-conn, .hub-conn .hc-actions { flex-wrap: wrap; }
+  .hub-status-counts { gap: var(--sp-8) var(--sp-12); }
+  .hub-status-counts .sc-item, .hub-view-seg button, .hub-main .btn, .hub-job .btn { white-space: nowrap; }
+  .hub-search { min-width: 0; max-width: 100%; }
+  .hub-main .hm-main { flex-basis: calc(100% - 46px); }
+  .hub-main .hm-meta, .hub-main .hm-task, .hub-usage > span:first-child { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .hub-card { min-width: 0; flex-direction: column; gap: var(--sp-10); }
+  .hub-card .hc-top, .hub-node .hn-top, .hub-node .hn-foot, .hub-job { flex-wrap: wrap; }
+  .hub-card .hc-name { flex: 1 1 120px; }
+  .hub-card .hc-side { margin-left: 0; flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: var(--sp-8) var(--sp-12); text-align: left; }
+  .hub-card .hc-side > * + * { margin-top: 0; }
+  .hub-model { min-width: 0; overflow-wrap: anywhere; }
+  .hub-node .hn-name { min-width: 0; flex: 1 1 100px; overflow-wrap: anywhere; }
+  .hub-tg-head .tg-name { overflow-wrap: anywhere; }
+  .hub-node .hn-flags { margin-left: 0; }
+  .hub-trail { width: 12px; margin-left: 7px; }
+  .hub-job .jb-label { flex-basis: calc(100% - 44px); overflow-wrap: anywhere; }
+  .hub-modal { width: min(600px, calc(100vw - 24px)); }
+  .hub-modal .hub-na-row { flex-direction: column; }
+  .hub-modal .modal-foot { flex-wrap: wrap; gap: var(--sp-8); }
+  .hub-modal .task-spawn-options > summary { flex-wrap: wrap; }
+}

@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AppSelect } from "./AppSelect";
 import { Icon, type IconName } from "./icons";
 import { pageDir, pagePhaseClass, useDeferredKey } from "./pageTransition";
 import { useI18n } from "./i18n";
@@ -73,6 +74,8 @@ export function SecondaryPage({
   children: ReactNode;
 }) {
   const { t } = useI18n();
+  const pageRootRef = useRef<HTMLDivElement>(null);
+  const [pageSize, setPageSize] = useState<"narrow" | "compact" | "wide">("wide");
   const navRef = useRef<HTMLElement>(null);
   const winRef = useRef<HTMLSpanElement>(null);
   const mirrorRef = useRef<HTMLSpanElement>(null);
@@ -92,6 +95,21 @@ export function SecondaryPage({
   useLayoutEffect(() => {
     wasImmersive.current = immersive;
   }, [immersive]);
+
+  useLayoutEffect(() => {
+    const page = pageRootRef.current;
+    if (!page) return;
+    const sync = () => {
+      const width = page.clientWidth;
+      // Hidden pages keep their last layout until the shell gives them space.
+      if (width > 0) setPageSize(width <= 560 ? "narrow" : width <= 860 ? "compact" : "wide");
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(page);
+    return () => observer.disconnect();
+  }, []);
 
   useLayoutEffect(() => {
     const nav = navRef.current;
@@ -124,7 +142,7 @@ export function SecondaryPage({
       }
       return () => observer.disconnect();
     }
-  }, [route, t, immersive]);
+  }, [route, t, immersive, pageSize]);
 
   const link = (id: (typeof PAGE_NAV_DEFS)[number]["id"], extra?: string) => {
     const item = PAGE_NAV_DEFS.find((entry) => entry.id === id);
@@ -159,19 +177,33 @@ export function SecondaryPage({
   const row = (extra?: string) => PAGE_NAV_DEFS.map((item) => link(item.id, extra));
 
   return (
-    <div className={className ? `page ${className}` : "page"} id="pageRoot" data-immersive={immersive || undefined}>
+    <div className={className ? `page ${className}` : "page"} id="pageRoot" ref={pageRootRef} data-page-size={pageSize} data-immersive={immersive || undefined}>
       {immersive ? null : (
         <header className={headReturning ? "page-head is-returning" : "page-head"} id="pageHead">
           <button className="icon-btn" data-tip={backLabel} aria-label={backLabel} onClick={() => onRoute(backRoute)}>
             <Icon name="arrow-l" />
           </button>
-          <span className="ph-title">{titleIcon ? <Icon name={titleIcon} extra="sm" /> : null}{title}</span>
+          <span className="ph-title">{titleIcon ? <Icon name={titleIcon} extra="sm" /> : null}<span className="ph-title-text">{title}</span></span>
           <nav className={`page-nav${PAGE_NAV_DEFS.some((item) => item.id === route) ? "" : " no-bubble"}`} ref={navRef} aria-label={t("home.secondaryNav")}>
             {row()}
             <span className="nav-window" ref={winRef} aria-hidden="true">
               <span className="nav-mirror" ref={mirrorRef}>{row("mirror")}</span>
             </span>
           </nav>
+          <AppSelect
+            className="page-route-switch"
+            aria-label={t("home.switchPage")}
+            data-tip={t("home.switchPage")}
+            value={PAGE_NAV_DEFS.some((item) => item.id === route) ? route : ""}
+            placeholder={title}
+            onChange={(event) => {
+              const next = event.target.value;
+              if (next === "workbench") onRoute(workbenchMode);
+              else if (isAppRoute(next)) onRoute(next);
+            }}
+          >
+            {PAGE_NAV_DEFS.map((item) => <option key={item.id} value={item.id}>{t(item.key)}</option>)}
+          </AppSelect>
           <span className="spacer" />
           <button className="icon-btn" data-tip={t("shell.theme")} aria-label={t("shell.toggleTheme")} onClick={onToggleTheme}>
             <Icon name={theme === "dark" ? "moon" : "light"} />

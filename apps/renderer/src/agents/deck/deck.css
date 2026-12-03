@@ -814,3 +814,18 @@
 .ad-empty-art { display: flex; gap: var(--sp-8); }
 .ad-empty-art > span { width: 28px; height: 28px; border-radius: 9px; border: 1.5px dashed var(--border-strong); }
 .ad-empty-art > span:nth-child(2) { border-style: solid; border-color: var(--border); background: var(--surface-2); translate: 0 -6px; }
+
+/* Confine the 16px pane entrance to the deck, and scroll tabs instead of clipping them. */
+@container agent-deck (max-width: 600px) {
+  .ad-body { width: 100%; min-width: 0; overflow: clip; }
+  .ad-body > .ad-pane.tab-pane-enter-fwd,
+  .ad-body > .ad-pane.tab-pane-enter-back { --enter-x: 0px; }
+  .ad-tabs { max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
+  .ad-tab { flex-shrink: 0; }
+  .ad-lens-toggle { flex: none; }
+  .ad-pane-head { flex-wrap: wrap; }
+  .ad-pulse-line, .ad-pulse[data-compact] .ad-metrics { max-width: 100%; }
+  .ad-pulse-line { flex-wrap: wrap; }
+  .ad-pulse-count { flex: 1 1 120px; }
+  .ad-pulse-clock { margin-left: auto; }
+}

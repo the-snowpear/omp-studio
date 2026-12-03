@@ -41,10 +41,12 @@
   font-family: var(--font-mono); font-size: var(--fs-11);
 }
 
-.mas-grid { display: grid; grid-template-columns: minmax(0, 1fr) 248px; gap: var(--sp-16); align-items: start; }
+.mas-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 248px); gap: var(--sp-16); align-items: start; min-width: 0; }
 @container (max-width: 600px) {
   .mas-grid { grid-template-columns: minmax(0, 1fr); }
 }
+.mas, .mas-grid > *, .mas-path { min-width: 0; }
+.mas-path { overflow-wrap: anywhere; }
 
 /* ---- 步骤 ---- */
 .mas-flow { margin: 0; padding: 0; list-style: none; }
@@ -168,8 +170,8 @@
   -webkit-mask-image: radial-gradient(closest-side, #000 30%, transparent 100%);
   mask-image: radial-gradient(closest-side, #000 30%, transparent 100%);
 }
-.mas-qr { position: relative; display: grid; place-items: center; width: 220px; height: 220px; }
-.mas-ring { position: absolute; inset: 0; width: 220px; height: 220px; overflow: visible; }
+.mas-qr { position: relative; display: grid; place-items: center; width: min(220px, 100%); height: auto; aspect-ratio: 1; }
+.mas-ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .mas-ring rect { fill: none; stroke: var(--surface-3); stroke-width: 3; }
 .mas-ring rect + rect {
   stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 100;
@@ -178,13 +180,21 @@
 .mas-ring rect.warn { stroke: var(--amber); }
 .mas-qr-card {
   position: relative; display: grid; place-items: center; overflow: hidden;
-  width: 200px; height: 200px; border-radius: 18px;
+  width: min(200px, calc(100% - 16px)); height: auto; aspect-ratio: 1; border-radius: 18px;
   background: #ffffff;
   box-shadow: 0 1px 2px rgba(20, 16, 40, 0.08), 0 14px 32px -16px rgba(40, 24, 110, 0.4);
   animation: mas-code-in var(--dur-hero) var(--ease-emphasis) backwards;
   transition: filter var(--dur-slow) var(--ease-out), opacity var(--dur-slow) var(--ease-out), scale var(--dur-slow) var(--ease-out);
 }
-.mas-qr-card img { display: block; width: 184px; height: 184px; image-rendering: pixelated; }
+.mas-qr-card img { display: block; width: calc(100% - 16px); height: auto; aspect-ratio: 1; image-rendering: pixelated; }
+@media (max-width: 560px) {
+  .mas-grid { grid-template-columns: minmax(0, 1fr); }
+  .mas-path { min-width: 0; }
+  .mas-qr, .mas-qr-card { width: 100%; max-width: 220px; min-width: 0; }
+  .mas-panel { width: 100%; min-width: 0; }
+}
+.page[data-page-size="narrow"] .mas-grid { grid-template-columns: minmax(0, 1fr); }
+.page[data-page-size="narrow"] :is(.mas-qr, .mas-qr-card) { width: 100%; max-width: 220px; min-width: 0; }
 .mas-qr.locked .mas-qr-card { filter: blur(6px) saturate(0.3); opacity: 0.45; scale: 0.94; }
 .mas-qr.expired .mas-qr-card { filter: blur(2px) grayscale(1); opacity: 0.35; }
 @keyframes mas-code-in {

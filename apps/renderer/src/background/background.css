@@ -216,6 +216,8 @@ body {
 
 .bg-preview-stage {
   position: relative;
+  max-width: 100%;
+  min-width: 0;
   height: clamp(148px, 22vh, 216px);
   overflow: hidden;
 }

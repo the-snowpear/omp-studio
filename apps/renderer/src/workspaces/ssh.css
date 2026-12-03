@@ -236,4 +236,15 @@
   .execution-picker > button > span:not(.spinner):not(.chip) { max-width: 110px; }
   .ssh-row, .ssh-row.is-host { grid-template-columns: minmax(0, 1fr); }
   .ssh-dialog-head, .ssh-dialog-body { padding-left: var(--sp-16); padding-right: var(--sp-16); }
+  .ssh-dialog-body, .ssh-dialog-head > div, .ssh-input { min-width: 0; }
+  .ssh-dialog-foot, .ssh-dialog-actions, .ssh-field-label, .ssh-stage-meta { flex-wrap: wrap; }
+  .ssh-dialog-foot { padding-inline: var(--sp-16); }
+  .ssh-dialog-foot > .ssh-foot-note { flex-basis: 100%; }
+  .ssh-dialog-head h2, .ssh-hint, .ssh-note, .ssh-stage-head strong,
+  .ssh-stage-meta, .ssh-steps li { min-width: 0; overflow-wrap: anywhere; }
+  .ssh-disclosure { min-width: 0; }
+  .ssh-disclosure > small { min-width: 0; }
+  .ssh-path-bar { flex-wrap: wrap; }
+  .ssh-path-bar .ssh-input-affix { flex-basis: 180px; }
+  .execution-picker, .execution-picker > button { max-width: 100%; }
 }

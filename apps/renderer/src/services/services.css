@@ -179,3 +179,14 @@
 }
 .leftover-adopt-label { color: var(--text-3); font-size: var(--fs-11); }
 .leftover-adopt .input { flex: 1 1 140px; min-width: 100px; height: 26px; }
+@media (max-width: 600px) {
+  .services-content, .service-form > label { min-width: 0; max-width: 100%; }
+  .service-form :is(.input, .select) { min-width: 0; max-width: 100%; width: 100%; }
+  .service-row > .select { flex: 1 1 140px; min-width: 0; max-width: 100%; }
+  .service-log form { flex-wrap: wrap; }
+  .service-log form .input { flex: 1 1 160px; min-width: 0; max-width: 100%; }
+  .service-scope .seg, .leftover-head, .leftover-actions { flex-wrap: wrap; }
+  .services-error, .service-confirm, .leftover-meta { min-width: 0; overflow-wrap: anywhere; }
+  .leftover-command { flex-basis: 140px; }
+  .leftover-adopt .input { min-width: 0; max-width: 100%; }
+}

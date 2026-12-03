@@ -15,4 +15,12 @@
 .font-sample-terminal, .font-sample-terminal code { font-family: var(--font-terminal); font-size: var(--terminal-font-size); line-height: 1.3; }
 .font-sample-output { font-family: var(--font-output); font-size: calc(14px * var(--output-font-scale)); }
 .font-sample-output pre, .font-sample-output code { font-family: var(--font-output-code); font-size: calc(12px * var(--output-font-scale)); }
-.font-sample pre { margin-top: var(--sp-8); }
+.font-sample pre { max-width: 100%; margin-top: var(--sp-8); overflow-x: auto; }
+@media (max-width: 560px) {
+  .font-controls { align-items: stretch; }
+  .font-controls label { min-width: min(160px, 100%); }
+  .font-sample { max-width: 100%; overflow-x: auto; }
+  .font-sample pre { white-space: pre; }
+}
+.page[data-page-size="narrow"] .font-sample { max-width: 100%; overflow-x: auto; }
+.page[data-page-size="narrow"] .font-sample pre { max-width: 100%; overflow-x: auto; }

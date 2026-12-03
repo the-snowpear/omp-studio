@@ -122,12 +122,20 @@
   .disassembler-page-heading { align-items: start; flex-wrap: wrap; }
   .disassembler-page-heading p { max-width: 34em; }
   .disassembler-workbench { grid-template-columns: minmax(0, 1fr); }
-  .disassembler-databases { border-right: 0; border-bottom: 1px solid var(--border); }
+  .disassembler-databases { border-right: 0; border-bottom: 1px solid var(--border); min-width: 0; }
   .disassembler-database-list { display: flex; padding: 0 var(--sp-8) var(--sp-8); overflow-x: auto; }
   .disassembler-database-row { flex: 0 0 160px; }
   .disassembler-list-foot, .disassembler-list-search { display: none; }
   .disassembler-list-heading { padding: var(--sp-10) var(--sp-12); }
   .disassembler-facts > div { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+  .disassembler-database-row { flex: 0 0 min(160px, calc(100vw - 72px)); min-width: 0; }
+  .disassembler-database-main, .disassembler-database-title { min-width: 0; }
+  .disassembler-database-main > .workspace-panel { min-width: 0; overflow-x: auto; }
+  .disassembler-query-toolbar { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+  .disassembler-browser-toolbar { flex-wrap: wrap; }
+  .disassembler-browser-toolbar > label { flex: 1 1 100%; }
+  .disassembler-view-surface .cm-content { min-width: 0; overflow-wrap: anywhere; }
+  .disassembler-view-surface .cm-scroller { overflow-x: auto; }
 }
 
 /* 引擎条：左侧选后端，中间每个引擎一枚状态胶囊（点色 = 检测结果，accent 描边 = 当前在用），
