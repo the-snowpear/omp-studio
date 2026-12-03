@@ -2049,6 +2049,13 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
               {filtered.map((provider) => {
                 const inFlightCap = providerLimits.values?.[provider.id];
                 const open = expanded.has(provider.id);
+                const modelCountLabel = t("modelConfig.modelCount", { count: provider.models.length });
+                const toggleModels = () => setExpanded((current) => {
+                  const next = new Set(current);
+                  if (next.has(provider.id)) next.delete(provider.id);
+                  else next.add(provider.id);
+                  return next;
+                });
                 const st = STATUS_META[provider.status] ?? STATUS_META.available;
                 const cardCls = !provider.enabled || provider.status === "disabled" ? "is-disabled"
                   : ["config-error", "connection-failed", "offline"].includes(provider.status) ? "is-error"
@@ -2057,7 +2064,9 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                 const dragClass = dragging ? (dragPhase === "settling" ? " is-settling" : " is-dragging") : "";
                 return (
                   <div className={`pv-card ${cardCls}${dragClass}`} data-id={provider.id} key={provider.id}>
-                    <div className="pv-head">
+                    <div className="pv-head" onClick={(event) => {
+                      if (!(event.target as Element).closest("button")) toggleModels();
+                    }}>
                       <button
                         type="button"
                         className="pv-drag"
@@ -2071,7 +2080,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                           <span>{provider.name}</span>
                           <span className="chip-code">{provider.id}</span>
                           <span className={`chip ${SOURCE_GROUP(provider.source) === "native" ? "blue" : "gray"} xs`}>{SOURCE_GROUP(provider.source) === "native" ? t("modelConfig.nativeProviderBadge") : t("modelConfig.customProviderBadge")}</span>
-                          <span className="pv-count"><span className={`pv-dot dot ${st?.dot || "gray"}`} />{t("modelConfig.modelCount", { count: provider.models.length })}</span>
+                          <span className="pv-count"><span className={`pv-dot dot ${st?.dot || "gray"}`} />{modelCountLabel}</span>
                           {(providerPurposes.get(provider.id) ?? []).filter(([purpose]) => purpose !== "chat").map(([purpose, count]) => <PurposeChip key={purpose} purpose={purpose} count={count || undefined} />)}
                           {inFlightCap ? <span className="chip gray xs" data-tip={t("modelConfig.inFlightCapTooltip", { count: inFlightCap })}>{t("modelConfig.inFlightCapBadge", { count: inFlightCap })}</span> : null}
                         </div>
@@ -2096,11 +2105,13 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                             }}
                           />
                         </span>
-                        <button type="button" className="pv-act is-expand" aria-expanded={open} onClick={() => setExpanded((set) => {
-                          const next = new Set(set);
-                          if (next.has(provider.id)) next.delete(provider.id); else next.add(provider.id);
-                          return next;
-                        })}>
+                        <button
+                          type="button"
+                          className="pv-act is-expand"
+                          aria-label={`${provider.name} · ${modelCountLabel}`}
+                          aria-expanded={open}
+                          onClick={toggleModels}
+                        >
                           <span className={`pv-expand-chev${open ? " open" : ""}`}><Icon name="chevron-r" /></span>
                         </button>
                       </div>

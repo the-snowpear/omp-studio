@@ -110,6 +110,43 @@ function readModel(): ModelConfigReadModel {
   };
 }
 
+it.each([
+  { previewMode: "0", providerName: "Company Gateway", count: 1 },
+  { previewMode: "1", providerName: "Anthropic", count: 3 },
+])("toggles models from the provider card header ($providerName)", async ({ previewMode, providerName, count }) => {
+  window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, previewMode);
+  const client = fakeClient();
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+    <PreviewModeProvider switchEnabled><ModelConfigPage client={client} /></PreviewModeProvider>
+  </I18nProvider>;
+  const { rerender } = render(page("zh"));
+  const expand = await screen.findByRole("button", { name: `${providerName} · ${count} 个模型`, expanded: false });
+  const header = expand.closest<HTMLElement>(".pv-head")!;
+  const models = header.parentElement!.querySelector(".pv-models-shell")!;
+
+  fireEvent.click(header.querySelector(".pv-title")!);
+  expect(expand.getAttribute("aria-expanded")).toBe("true");
+  expect(models.getAttribute("aria-hidden")).toBe("false");
+
+  rerender(page("en"));
+  expect(within(header).getByRole("button", { name: `${providerName} · ${count} models`, expanded: true })).toBe(expand);
+  rerender(page("zh"));
+  expect(within(header).getByRole("button", { name: `${providerName} · ${count} 个模型`, expanded: true })).toBe(expand);
+
+  const providerSwitch = within(header).getByRole("switch");
+  fireEvent.click(providerSwitch);
+  await waitFor(() => expect(providerSwitch.getAttribute("aria-checked")).toBe("false"));
+  expect(expand.getAttribute("aria-expanded")).toBe("true");
+  fireEvent.click(within(header).getByRole("button", { name: /^拖动调整/ }));
+  expect(expand.getAttribute("aria-expanded")).toBe("true");
+
+  fireEvent.click(header);
+  expect(models.getAttribute("aria-hidden")).toBe("true");
+  fireEvent.click(expand.firstElementChild!);
+  expect(expand.getAttribute("aria-expanded")).toBe("true");
+  expect(models.getAttribute("aria-hidden")).toBe("false");
+});
+
 it("reorders filtered provider cards while preserving hidden providers and keeping the order local", async () => {
   window.localStorage.removeItem("omp.providerDisplayOrder");
   window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");

@@ -223,6 +223,7 @@
   align-items: center;
   gap: var(--sp-12);
   padding: var(--sp-14) var(--sp-14) var(--sp-14) 4px;
+  cursor: pointer;
   min-height: 88px;
 }
 /* 左侧小滑条：10px 命中区，中间一条圆角竖条。只有按住它才能拖卡片。 */
