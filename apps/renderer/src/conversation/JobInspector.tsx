@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { JobInspection } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
+import { Icon } from "../icons";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { JobWidget } from "./JobWidget";
 import { ActionsSteps } from "./ActionsSteps";
@@ -246,7 +247,10 @@ export function JobInspector({ job, client, sessionId, available, previewInspect
           <div className="ji-process-limit">{zh ? "只读 · 仅末尾最多 16 KiB，非完整记录" : "Read-only · Up to the last 16 KiB, not the full log"}</div>
         </div>
         {shown ? <details className="ji-process-details" key={JSON.stringify([sessionId, scopeKey, job.id, job.generation, preview])}>
-          <summary>{zh ? "任务详情" : "Job details"}</summary>
+          <summary data-marker="none">
+            <span>{zh ? "任务详情" : "Job details"}</span>
+            <Icon name="chevron-r" extra="sm" />
+          </summary>
           {metadata}
         </details> : null}
         {shown?.widget ? <div className="ji-process-widget"><JobWidget view={shown.widget} /></div> : null}

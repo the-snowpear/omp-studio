@@ -93,9 +93,28 @@
 .ji-process-terminal:focus-visible, .ji-process-details > summary:focus-visible { outline: 2px solid var(--accent-border); outline-offset: -2px; }
 .ji-process-limit { padding: .5em .75em; border-top: 1px solid var(--border); color: var(--text-3); font-size: 12px; }
 .ji-process-details { min-width: 0; }
-.ji-process-details > summary { padding: .35em 0; cursor: pointer; color: var(--text-2); }
-.ji-process-details > summary:hover { color: var(--text); }
-.ji-process-details .ji-kv { margin: .75em 0 .25em; }
+.ji-process-details > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  min-block-size: var(--tap-min);
+  padding: var(--sp-6) var(--sp-10);
+  list-style: none;
+  border-radius: var(--r-6);
+  background-color: color-mix(in srgb, var(--surface-2) 60%, var(--surface));
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.ji-process-details > summary::-webkit-details-marker { display: none; }
+.ji-process-details > summary:hover { background-color: var(--surface-2); color: var(--text); }
+.ji-process-details > summary > .icon { flex: none; transition: rotate var(--dur) var(--ease); }
+.ji-process-details[open] > summary > .icon { rotate: 90deg; }
+.ji-process-details > .ji-kv { margin: 0; padding: var(--sp-8) var(--sp-10) var(--sp-4); }
 .ji-process-widget { padding-top: .75em; border-top: 1px solid var(--border); }
 
 /* Native Actions snapshots: run header, one row per job, the ordered step rail, then original log tails. */
