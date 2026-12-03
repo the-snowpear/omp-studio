@@ -8,7 +8,8 @@ import { useSessionTitles } from "./history/useSessionTitles";
 import { SessionTitleMark } from "./history/SessionTitleMark";
 import { previewSessionTitle } from "./preview/sessionTitlePreview";
 import { NativeArchivePane, type NativeHistoryContext } from "./history/NativeArchivePane";
-import { WorkspaceTabs, WorkspacePanel } from "./workspaces/Workspace";
+import { WorkspacePanel } from "./workspaces/Workspace";
+import { PageTabBar } from "./PageTabBar";
 import { SessionImportPanel } from "./SessionImportPanel";
 import type { StudioClient, SessionId, WorkspaceId } from "@omp-studio/client-contract";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -547,7 +548,17 @@ export function HistoryPage({
 
   return (
     <div className="page-wide">
-<WorkspaceTabs<"catalog"|"archive"|"transfer"> id="history-workspace" label={zh ? "历史" : "History"} value={workspaceTab} onChange={setWorkspaceTab} items={[{id:"catalog",icon:"history",label:zh?"会话目录":"Session catalog"},{id:"archive",icon:"archive",label:"Archive / Recap"},{id:"transfer",icon:"export",label:zh?"迁移与导出":"Transfer & export"}]}/>
+      <PageTabBar<"catalog" | "archive" | "transfer">
+        id="history-workspace"
+        ariaLabel={zh ? "历史" : "History"}
+        value={workspaceTab}
+        onChange={setWorkspaceTab}
+        items={[
+          { id: "catalog", icon: "history", label: zh ? "会话目录" : "Session catalog" },
+          { id: "archive", icon: "archive", label: "Archive / Recap" },
+          { id: "transfer", icon: "export", label: zh ? "迁移与导出" : "Transfer & export" },
+        ]}
+      />
 <WorkspacePanel id="history-workspace" name="catalog" active={workspaceTab==="catalog"}>
 <div className="hist-layout">
       <section className="history-catalog" aria-labelledby="histHeading">

@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import type { ClientBootstrap, StudioClient } from "@omp-studio/client-contract";
-import { invokeUpgrade, useUpgradeAvailable } from "../runtimeUpgrade";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useModelAuth, type ModelAuthController } from "./useModelAuth";
@@ -37,17 +36,4 @@ function CredentialRow({ id, auth, onChanged }: { id: string; auth: ModelAuthCon
     <button className="btn small" disabled={disabled || !key.trim()} onClick={() => { const secret = key; setKey(""); void auth.key(id, secret).then(saved => { if (saved) onChanged?.(); }); }}>{t("common.save")}</button>
     {provider?.credentials.filter(row => row.type === "api_key").map(row => <button className="btn small outline" key={row.id} disabled={disabled} aria-label={`${t("common.delete")} ${provider.name} ${row.label}`} onClick={() => void auth.key(id, undefined, row.id)}>{t("common.delete")} · {row.label}</button>)}
   </div>;
-}
-export function VisionModelStatus({ client, preview, visible = true }: { client: StudioClient | null; preview: boolean; visible?: boolean }) {
-  const { t } = useI18n(), { marks } = usePreviewMode();
-  const available = useUpgradeAvailable(visible ? client : null, preview, "session.models.mentions");
-  const [image, setImage] = useState<boolean | null>(null);
-  useEffect(() => {
-    let closed = false; setImage(null);
-    if (!visible) return;
-    if (preview) { setImage(true); return; }
-    if (client && available) void invokeUpgrade(client, "session.models.mentions", {}).then(result => { if (!closed) setImage(result.activeModelImage); }).catch(() => {});
-    return () => { closed = true; };
-  }, [client, preview, available, visible]);
-  return <p className="small muted">{image === null ? t("runtimeUpgrade.unavailable") : image ? t("runtimeUpgrade.visionNative") : t("runtimeUpgrade.visionText")}{preview && marks ? " · " + t("common.demo") : ""}</p>;
 }

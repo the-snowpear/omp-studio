@@ -44,6 +44,7 @@ import { emptySnapshot, type ComposerSnapshot } from "../composer/types";
 import type { FileViewerActions } from "../files/fileActions";
 import { mergeUsedSkills } from "../skills/skillUsage";
 import { RuntimeLossBanner } from "../RuntimeLossBanner";
+import { StatusNotice } from "../StatusNotice";
 import { ToastHost } from "../ToastHost";
 import { SessionReferencesProvider } from "../composer/SessionReferences";
 import { previewSessionId } from "../preview/fixtures";
@@ -3098,27 +3099,38 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
           backRoute={pageRoute === "statistics" ? "home" : lastWorkbenchMode.current}
           workbenchMode={lastWorkbenchMode.current}
           onToggleTheme={chrome.onToggleTheme}
+          status={<>
+            {state.hostError ? (
+              <StatusNotice
+                tone="warn"
+                noticeKey={`host:${state.hostError.message}`}
+                zh={zh}
+                title={t("shell.hostUnavailable")}
+                detail={state.hostError.message}
+              />
+            ) : null}
+            {state.clientState?.connection.resyncRequired ? (
+              <StatusNotice
+                tone="busy"
+                noticeKey="resync"
+                zh={zh}
+                label={zh ? "正在重新同步" : "Resyncing"}
+                title={t("shell.resyncRequired")}
+                detail={t("shell.resyncRequiredDetail")}
+              />
+            ) : null}
+            {pageRoute !== "diagnostics" ? (
+              <RuntimeLossBanner
+                {...(runtime === undefined ? {} : { runtime })}
+                client={client}
+                preview={previewMode.preview}
+                /* Agent Hub explains an offline Runtime in its own roster card. */
+                autoOpen={pageRoute !== "agent-hub"}
+                onOpenDiagnostics={() => go("diagnostics")}
+              />
+            ) : null}
+          </>}
         >
-          {state.hostError && (
-            <div className="banner amber" role="alert">
-              <Icon name="alert" />
-              <span><b>{zh ? "Host 不可用" : "Host unavailable"}</b> · <span className="banner-detail">{state.hostError.message}</span></span>
-            </div>
-          )}
-          {state.clientState?.connection.resyncRequired && (
-            <div className="banner amber" role="alert">
-              <Icon name="alert" />
-              <span><b>{zh ? "需要重新同步" : "Resync required"}</b> · <span className="banner-detail">{zh ? "正在恢复最新 Runtime 状态，敏感操作已暂停。" : "Restoring latest Runtime state; sensitive actions are paused."}</span></span>
-            </div>
-          )}
-          {pageRoute !== "diagnostics" ? (
-            <RuntimeLossBanner
-              {...(runtime === undefined ? {} : { runtime })}
-              client={client}
-              preview={previewMode.preview}
-              onOpenDiagnostics={() => go("diagnostics")}
-            />
-          ) : null}
           <DeferredPanel key={pageRoute}>
           {pageRoute === "home" ? (
             <HomePage
@@ -3194,7 +3206,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
               onOpenMain={() => go("workbench")}
             />
           ) : pageRoute === "canvas" ? (
-            <CanvasWorkspace key={executionTarget.id ?? "local"} client={fileTargets.client(executionTarget.id)} runtimeAvailable={hubRuntimeConnected || runtime?.classification === "managed"} theme={theme} onToggleTheme={chrome.onToggleTheme} />
+            <CanvasWorkspace key={executionTarget.id ?? "local"} client={fileTargets.client(executionTarget.id)} runtimeAvailable={hubRuntimeConnected || runtime?.classification === "managed"} theme={theme} onToggleTheme={chrome.onToggleTheme} onHome={() => go("home")} />
           ) : pageRoute === "media" ? (
             <MediaPage remote={!!executionTarget.id} capabilities={capabilities} client={client} workspaceId={hubWorkspaceId} sessionId={snapshot?.sessionId} runtimeAvailable={hubRuntimeConnected} onInsert={insertPreparedPrompt} onRoute={go} />
           ) : pageRoute === "evaluation" ? (

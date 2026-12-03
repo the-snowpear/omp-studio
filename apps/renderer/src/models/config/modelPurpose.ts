@@ -4,8 +4,13 @@ import type { IconName } from "../../icons";
 /**
  * What a model is for, as the provider page presents it. It folds the native
  * `kind` (chat, tiny, judge and search are all "chat" here) and the runner API
- * a model or provider uses: `openai-images` implies an image model, so a
- * provider with that API needs no per-model `kind:`.
+ * a model uses: `openai-images` implies an image model, so a model on that API
+ * needs no `kind:`.
+ *
+ * Purpose belongs to models, not providers. OMP's provider-level `api` takes
+ * chat protocols only; one provider can carry chat, image and speech models
+ * side by side, each naming its own protocol (and, for custom models, its own
+ * Base URL).
  */
 export type ModelPurpose = "chat" | "image" | "video" | "tts" | "stt" | "embedding";
 
@@ -152,6 +157,87 @@ export function baseUrlLacksVersion(baseUrl: string, api: string): boolean {
   if (!apiPurpose(api) || api.startsWith("openrouter") || api === "xai-tts") return false;
   const base = baseUrl.trim().replace(/\/+$/u, "");
   return base.length > 0 && /^https?:\/\/[^/]+(\/.*)?$/u.test(base) && !/\/v\d+[a-z]*(\/|$)/u.test(base) && !/\/(openai|compatible-mode|api)(\/|$)/u.test(base);
+}
+
+/** Single-purpose runner API (`openai-images`, …). OMP accepts these only on models, never on a provider. */
+export function isRunnerApi(api: string | undefined): boolean {
+  return apiPurpose(api) !== undefined;
+}
+
+/** The protocol a model actually runs on: its own `api`, else the provider's chat protocol. */
+export function effectiveModelApi(model: { readonly api?: string | undefined }, providerApi: string | undefined): string | undefined {
+  return model.api && model.api !== "inherit" ? model.api : providerApi || undefined;
+}
+
+/**
+ * The `kind:` a model needs for `purpose` on `api`. A runner API already implies
+ * its purpose and chat is the default, so only a purpose the API does not imply
+ * (an image model on OpenAI Responses) is written.
+ */
+export function kindFor(purpose: ModelPurpose, api: string | undefined): ModelKind | "" {
+  if (purpose === "chat" || apiPurpose(api) === purpose) return "";
+  return PURPOSE_KIND[purpose];
+}
+
+export type ModelProtocolIssue = "missing" | "mismatch";
+
+/** Why OMP would reject this model row: no protocol to run on, or a `kind` its protocol cannot serve. */
+export function modelProtocolIssue(model: { readonly kind?: ModelKind | undefined; readonly api?: string | undefined }, providerApi: string | undefined): ModelProtocolIssue | undefined {
+  const api = effectiveModelApi(model, providerApi);
+  if (!api) return "missing";
+  const declared = kindPurpose(model.kind);
+  if (declared && !apiServesPurpose(api, declared)) return "mismatch";
+  return undefined;
+}
+
+/** A way to start a new provider. Presets are the other kind of start. */
+export interface ProviderStarter {
+  readonly purpose: ModelPurpose;
+  /** Provider chat protocol; "" when the endpoint serves no chat. */
+  readonly api: string;
+  readonly endpoint?: string;
+  readonly placeholder: string;
+}
+
+export const PROVIDER_STARTERS: readonly ProviderStarter[] = [
+  { purpose: "chat", api: "openai-completions", placeholder: "https://api.example.com/v1" },
+  { purpose: "image", api: "", placeholder: "https://images.example.com/v1" },
+  { purpose: "tts", api: "", placeholder: "https://speech.example.com/v1" },
+  { purpose: "stt", api: "", placeholder: "https://speech.example.com/v1" },
+  { purpose: "video", api: "", endpoint: "https://openrouter.ai/api/v1", placeholder: "https://openrouter.ai/api/v1" },
+];
+
+export interface RequestLine {
+  readonly purpose: ModelPurpose;
+  readonly api: string;
+  readonly url: string;
+}
+
+/**
+ * Every request a provider makes, one line per protocol and address in use:
+ * the provider's chat protocol, then each model protocol (at the model's own
+ * address when it has one).
+ */
+export function providerRequestLines(
+  endpoint: string,
+  providerApi: string,
+  models: ReadonlyArray<{ readonly kind?: ModelKind | undefined; readonly api?: string | undefined; readonly baseUrl?: string | undefined }>,
+): RequestLine[] {
+  const lines: RequestLine[] = [];
+  const seen = new Set<string>();
+  const add = (purpose: ModelPurpose, api: string, base: string) => {
+    for (const url of requestUrlPreview(base, api)) {
+      if (seen.has(url)) continue;
+      seen.add(url);
+      lines.push({ purpose, api, url });
+    }
+  };
+  if (providerApi) add("chat", providerApi, endpoint);
+  for (const model of models) {
+    const api = effectiveModelApi(model, providerApi);
+    if (api) add(modelPurpose(model, providerApi), api, model.baseUrl?.trim() || endpoint);
+  }
+  return lines;
 }
 
 /** Count models per purpose, in `MODEL_PURPOSES` order, skipping empty ones. */

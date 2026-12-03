@@ -2332,7 +2332,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
             {...(runtime === undefined ? {} : { runtime })}
             client={client}
             preview={preview}
-            floating
+            placement="float"
             onOpenDiagnostics={() => onRoute("diagnostics")}
           />}
           <DockRail mode={hideNewConversationRail ? "hidden" : railMode} />

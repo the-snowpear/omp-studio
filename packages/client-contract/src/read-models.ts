@@ -584,6 +584,7 @@ export interface ModelProviderRecord {
   readonly source: ModelProviderSource;
   readonly status: ModelProviderStatus;
   readonly statusDetail: string;
+  /** Chat protocol at provider level; "" when the provider has none and each model names its own. */
   readonly api: ModelApiKind | string;
   /** Managed native transports cannot be saved as ordinary HTTP providers. */
   readonly configurationMode?: "http" | "managed";

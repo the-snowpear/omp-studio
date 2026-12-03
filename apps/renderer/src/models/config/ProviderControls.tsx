@@ -9,8 +9,9 @@ import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { getModelAuthTypes } from "../../preview/modelConfigFixtures";
 import { fmtK } from "../modelPresentation";
-import { type I18nT, type TestResultView } from "./types";
+import { type TestResultView } from "./types";
 import { thinkingMenuAnchor } from "./RoleControls";
+import { useOverlayPresence } from "../../pageTransition";
 
 /**
  * Inline connection-test result inside a provider card. Mounts collapsed
@@ -37,8 +38,37 @@ export function ProviderTestRow({ result }: { result: TestResultView }) {
   );
 }
 
-export function confirmDiscardDirty(t: I18nT): boolean {
-  return window.confirm(t("modelConfig.discardDirtyConfirm"));
+/**
+ * In-app "discard unsaved changes?" sheet. `guard(dirty, run)` runs `run` at
+ * once when nothing is dirty, otherwise asks first; render `dialog` once.
+ */
+export function useDiscardConfirm() {
+  const { t } = useI18n();
+  const [pending, setPending] = useState<{ run: () => void } | null>(null);
+  const { shown, leaving } = useOverlayPresence(pending);
+  const cancel = () => setPending(null);
+  const confirm = () => { const run = pending?.run; setPending(null); run?.(); };
+  useEffect(() => {
+    if (!pending) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); setPending(null); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pending]);
+  const guard = (dirty: boolean, run: () => void) => { if (dirty) setPending({ run }); else run(); };
+  const dialog = shown ? createPortal(
+    <div className={`modal-backdrop mc-discard-backdrop${leaving ? " is-leaving" : ""}`} role="presentation" onMouseDown={() => { if (!leaving) cancel(); }}>
+      <div className="modal mc-discard-modal" role="alertdialog" aria-modal="true" aria-labelledby="mcDiscardTitle" aria-describedby="mcDiscardDesc" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="modal-head mc-discard-head" id="mcDiscardTitle"><span className="mc-discard-ic" aria-hidden="true"><Icon name="alert" extra="sm" /></span>{t("modelConfig.discardDirtyTitle")}</div>
+        <div className="modal-body" id="mcDiscardDesc">{t("modelConfig.discardDirtyConfirm")}</div>
+        <div className="modal-foot">
+          <button type="button" className="btn outline" autoFocus disabled={leaving} onClick={cancel}>{t("modelConfig.keepEditing")}</button>
+          <button type="button" className="btn danger" disabled={leaving} onClick={confirm}>{t("modelConfig.discardChanges")}</button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  ) : null;
+  return { guard, dialog };
 }
 
 export function DiscoveryResultBlock({ result }: { result: ModelDiscoveryResult }) {

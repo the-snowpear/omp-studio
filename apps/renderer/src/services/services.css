@@ -8,14 +8,9 @@
   font-weight: 600;
   display: flex;
   align-items: center;
-  gap: 10px;
-}
-.services-pane > summary::before {
-  content: "›";
-  font-size: 16px;
-}
-.services-pane[open] > summary::before {
-  transform: rotate(90deg);
+  /* 6px 而不是 10px：chevron 由 base.css 统一画在最前并自带 4px 右间距，
+     原来的 10px 会变成 14px，比全站其它标题行的箭头到文字都稀。 */
+  gap: var(--sp-6);
 }
 .services-pane > summary > .muted {
   font-size: 11px;

@@ -19,11 +19,11 @@ import type {
   EvaluationExportInput,
 } from "@omp-studio/studio-protocol";
 import {
-  WorkspaceTabs,
   WorkspaceDialog,
   WorkspaceEmpty,
   WorkspaceStatus,
 } from "../workspaces/Workspace";
+import { PageTabBar } from "../PageTabBar";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
@@ -541,9 +541,9 @@ export function EvaluationPage({
       : page;
   return (
     <div className="page-wide evaluation-workspace">
-      <WorkspaceTabs
+      <PageTabBar
         id="evaluation"
-        label={t("评测工作区", "Evaluation workspace")}
+        ariaLabel={t("评测工作区", "Evaluation workspace")}
         value={tab}
         onChange={(value) => {
           pendingIntentRef.current = undefined;

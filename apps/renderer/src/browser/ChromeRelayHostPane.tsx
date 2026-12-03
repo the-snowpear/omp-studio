@@ -185,7 +185,7 @@ export function ChromeRelayHostPane({ client, sessionId, remote = false, visible
             <StatePill tone={endpointTone(endpoint.outcome)}>{endpointLabel(endpoint.outcome, copy)}</StatePill>
           </li>)}</ul> : <p className="cr-empty">{copy("打开已加载扩展的 Chrome，连接后这里会显示 Relay 地址。", "Open Chrome with the extension loaded. Its relay address appears here when it connects.")}</p>}
           <details className="cr-diagnostics">
-            <summary><Icon name="chevron-r" extra="sm" />{copy("检测明细", "Diagnostic details")}</summary>
+            <summary data-marker="none"><Icon name="chevron-r" extra="sm" />{copy("检测明细", "Diagnostic details")}</summary>
             <dl>
               <div><dt>{copy("启动文件", "Launcher")}</dt><dd><code>{status.nativeHost.launcherPath}</code></dd></div>
               {status.nativeHost.manifests.map(row => <div key={row.path}><dt data-tone={row.valid ? "ready" : "warn"}>{row.valid ? copy("清单有效", "Manifest valid") : copy("清单待修复", "Manifest needs repair")}</dt><dd><code>{row.path}</code>{row.error ? <p>{row.error}</p> : null}</dd></div>)}

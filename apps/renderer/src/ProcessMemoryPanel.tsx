@@ -396,7 +396,7 @@ export function ProcessMemoryPanel({ enabled, preview = false, demo = false }: {
 
       {latest ? (
         <details className="dx-mem-procs">
-          <summary><Icon name="chevron-r" extra="sm" />{zh ? `全部进程 · ${latest.rows.length}` : `All processes · ${latest.rows.length}`}</summary>
+          <summary data-marker="none"><Icon name="chevron-r" extra="sm" />{zh ? `全部进程 · ${latest.rows.length}` : `All processes · ${latest.rows.length}`}</summary>
           <div className="dx-mem-rows">
             {latest.rows.map((row) => (
               <div key={`${row.kind}-${row.ordinal}`} className={`dx-mem-row s-${seriesOf(row.kind)}`}>

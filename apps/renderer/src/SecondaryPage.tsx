@@ -36,6 +36,19 @@ function pageOrder(route: PageRoute): number {
   return at < 0 ? PAGE_NAV_DEFS.length : at;
 }
 
+/** Secondary routes whose top-level content begins with a sticky `<PageTabBar>`.
+ *  Applied synchronously via `data-page-tabbar` on `.page-body` so the sticky
+ *  gutter and zero top padding take effect on the very first paint (no `:has()`
+ *  one-frame jump). */
+const TABBED_PAGE_ROUTES: ReadonlySet<PageRoute> = new Set([
+  "history",
+  "agent-hub",
+  "model-config",
+  "evaluation",
+  "media",
+  "diagnostics",
+]);
+
 /** Pages that bring their own chrome: the canvas is a workbench mode, so it
  *  owns the whole window below the title bar and draws its own bar. */
 export function isImmersiveRoute(route: PageRoute): boolean {
@@ -56,6 +69,7 @@ export function SecondaryPage({
   onToggleTheme,
   backRoute = "workbench",
   workbenchMode = "workbench",
+  status,
   children,
 }: {
   route: PageRoute;
@@ -70,6 +84,9 @@ export function SecondaryPage({
   /** The workbench mode the user last left (chat or canvas): the 「工作台」
    *  entry shows its icon and returns to it. */
   workbenchMode?: WorkbenchMode;
+  /** App-wide status capsules (Runtime, Host). They live in the header so a
+   *  quiet state never pushes the page down; an immersive page floats them. */
+  status?: ReactNode;
   children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -173,11 +190,13 @@ export function SecondaryPage({
             </span>
           </nav>
           <span className="spacer" />
+          {status ? <span className="page-status">{status}</span> : null}
           <button className="icon-btn" data-tip={t("shell.theme")} aria-label={t("shell.toggleTheme")} onClick={onToggleTheme}>
             <Icon name={theme === "dark" ? "moon" : "light"} />
           </button>
         </header>
       )}
+      {immersive && status ? <span className="page-status is-floating">{status}</span> : null}
       <div
         className={bodyPhase ? `page-body ${pagePhaseClass(bodyPhase)}` : "page-body"}
         data-page-axis="x"
@@ -185,6 +204,7 @@ export function SecondaryPage({
         id="pageBody"
         tabIndex={-1}
         data-route={shown}
+        data-page-tabbar={TABBED_PAGE_ROUTES.has(shown) ? "" : undefined}
       >
         {body}
       </div>

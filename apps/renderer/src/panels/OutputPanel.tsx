@@ -103,7 +103,7 @@ export function OutputPanel({ commands, preview = false, operator }: {
         )}
         {operator ? (
           <details className="dock-console">
-            <summary>
+            <summary data-marker="none">
               <Icon name="chevron-r" extra="sm" />
               {t("shell.operatorConsole")}
               {preview && marks ? <span className="dock-badge-demo">{t("common.demo")}</span> : null}

@@ -3,7 +3,7 @@ import { useProviderDiscovery } from "./models/config/useProviderDiscovery";
 import "./styles/models-roles.css";
 import { useListReorder } from "./models/useListReorder";
 import { AppSelect } from "./AppSelect";
-import { SlidingTabs } from "./SlidingTabs";
+import { PageTabBar } from "./PageTabBar";
 import { ModelCompactionPane } from "./models/ModelCompactionPane";
 import { ModelPresetsPane } from "./models/ModelPresetsPane";
 import { SessionOptionsPane } from "./models/SessionOptionsPane";
@@ -14,10 +14,10 @@ import { modelServiceAvailable, useModelAuth } from "./models/useModelAuth";
 import { ModelAvailabilityStrip } from "./models/ModelAvailabilityStrip";
 import { previewModelAvailability } from "./preview/modelServicesPreview";
 import { loadRuntimeModels } from "./models/runtimeModels";
-import { RuntimeCredentials, VisionModelStatus } from "./models/RuntimeCredentials";
+import { RuntimeCredentials } from "./models/RuntimeCredentials";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { FormEvent, CSSProperties } from "react";
+import type { FormEvent, CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { ClientBootstrap, AvailableModelRecord, ModelCatalogEntry, ConfigWriteResult, ModelConfigReadModel, ModelDiscoveryResult, ModelFallbackRevertPolicy, ModelProviderRecord, ModelRoleRecord, ModelRoleStorage, StudioClient } from "@omp-studio/client-contract";
 import { modelAcceptsRole, isModelEnvConfigName } from "@omp-studio/client-contract";
 import { Brand, hasBrand } from "./brands";
@@ -29,7 +29,7 @@ import { pageDir, pagePhaseClass, useDeferredKey, useDeferredPresence, useOverla
 import { extractYamlMapEntry, mergeYamlMapEntry, parseStructured, readYamlMapEntryNode, StructuredEditor } from "./structured-editor";
 import { usePreviewMode } from "./preview/PreviewContext";
 import { getModelAuthTypes, createPreviewModelConfig } from "./preview/modelConfigFixtures";
-import { MODEL_PURPOSES, PURPOSE_ICON, PURPOSE_KIND, apiPurpose, apiServesPurpose, apiTypesFor, baseUrlLacksVersion, defaultApiFor, modelPurpose, providerPurpose, purposeCounts, requestUrlPreview, type ModelPurpose } from "./models/config/modelPurpose";
+import { MODEL_PURPOSES, PROVIDER_STARTERS, PURPOSE_ICON, PURPOSE_KIND, apiTypesFor, baseUrlLacksVersion, defaultApiFor, effectiveModelApi, kindFor, modelProtocolIssue, modelPurpose, providerPurpose, providerRequestLines, purposeCounts, type ModelPurpose, type ProviderStarter } from "./models/config/modelPurpose";
 import { PurposeChip, PurposeSeg, usePurposeLabel } from "./models/config/PurposeControls";
 import { motionReduced } from "./motion";
 import { draftProviderYamlNode, nestedProviderYamlNode, serializeModelsYmlNode } from "./models/providerYaml";
@@ -44,7 +44,7 @@ import { mergeProviderOrder, permuteVisible, readProviderOrder, sameOrder, sortP
 import { applyRoleSelector, assignedRoleIds, blankCustomForm, blankDraft, blankOverrideForm, draftFromPreset, draftFromProvider, draftsEqual, editorTestSecret, previewProviderFromDraft, providerUpsertFromDraft, readModelRoles, roleAssignDiff, roleAssignModCount, rolePrimaryUpdates, roleSelector, roleThinkingUi, rolesEqual, sameStringList, withPreviewLogin, withRoleModel, withRolePrimaryUpdates } from "./models/config/drafts";
 import { SOURCE_GROUP, STATUS_META, formatPresetDesc, formatPresetGroup, formatPresetName, formatProviderStatusDetail, formatRoleDesc } from "./models/config/presentation";
 import { runProbe, runTest, runWrite } from "./models/config/commands";
-import { AuthTypeSelect, BrandMark, DiscoveryResultBlock, ModelCaps, ProviderTestRow, confirmDiscardDirty } from "./models/config/ProviderControls";
+import { AuthTypeSelect, BrandMark, DiscoveryResultBlock, ModelCaps, ProviderTestRow, useDiscardConfirm } from "./models/config/ProviderControls";
 import { FetchedModelsPanel } from "./models/config/FetchedModelsPanel";
 import { RoleAssignControl, RoleModelPicker, RoleThinkingSeg } from "./models/config/RoleControls";
 import { ModelParametersDialog } from "./models/config/ModelParametersDialog";
@@ -102,8 +102,11 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   const [query, setQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState<"all" | "native" | "third">("all");
   const [purposeFilter, setPurposeFilter] = useState<ModelPurpose | "all">("all");
+  const discard = useDiscardConfirm();
   /** Purpose picked for the provider being edited; null derives it from the API. */
-  const [editorPurposePick, setEditorPurposePick] = useState<ModelPurpose | null>(null);
+  // How a new provider started (a purpose starter); presets track presetSel instead.
+  const [editorStart, setEditorStart] = useState<ModelPurpose | null>(null);
+  const [startExpanded, setStartExpanded] = useState(false);
   const purposeLabel = usePurposeLabel();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const limitEdit = useRef<ProviderLimitEdit>(null);
@@ -166,7 +169,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   const orderRef = useRef(displayOrder);
   orderRef.current = displayOrder;
   const { listRef, draggingId, dragPhase, onPointerDown: onProviderDragPointerDown } = useListReorder({
-    order: displayOrder, selector: ".pv-card", gap: 10, sortingClass: "is-pv-sorting",
+    order: displayOrder, selector: ".pv-card", gap: 8, sortingClass: "is-pv-sorting",
     onReorder(from, to, visible) {
       const nextVisible = visible.slice();
       const [moved] = nextVisible.splice(from, 1);
@@ -326,7 +329,8 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
 
   useEffect(() => {
     if (!hasProviderEditor) {
-      setEditorPurposePick(null);
+      setEditorStart(null);
+      setStartExpanded(false);
       setProviderBaseline(null);
       setModelsYmlDraft(null);
       setModelEdit(null);
@@ -439,7 +443,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   /** Purposes each provider serves: its models', or the API's when it lists none yet. */
   const providerPurposes = useMemo(() => new Map(providers.map((item) => {
     const counts = purposeCounts(item.models, item.api);
-    return [item.id, counts.length ? counts : [[providerPurpose(item.api), 0] as [ModelPurpose, number]]] as const;
+    return [item.id, counts.length || !item.api ? counts : [[providerPurpose(item.api), 0] as [ModelPurpose, number]]] as const;
   })), [providers]);
   const presentPurposes = useMemo(() => MODEL_PURPOSES.filter((purpose) => [...providerPurposes.values()].some((rows) => rows.some(([p]) => p === purpose))), [providerPurposes]);
   useEffect(() => {
@@ -684,6 +688,10 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
     if (!editorState) return;
     if (!editorState.id.trim() || !editorState.name.trim()) {
       toast(t("modelConfig.nameAndIdRequired"));
+      return;
+    }
+    if (editorIssues.length > 0) {
+      toast(editorIssues[0]!);
       return;
     }
     if (editorState.authType === "env" && editorState.envName.trim() && !isModelEnvConfigName(editorState.envName.trim())) {
@@ -1352,16 +1360,12 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
     }
   };
 
-  const closeProviderEditor = () => {
-    if ((providerFormDirty || modelsYmlDirty || providerLimitDirty) && !confirmDiscardDirty(t)) return;
-    setEditor(null);
-  };
+  const closeProviderEditor = () => discard.guard(providerFormDirty || modelsYmlDirty || providerLimitDirty, () => setEditor(null));
 
-  const closeRoleEditor = () => {
-    if ((roleFormDirty || configYmlDirty || fallbackDirty) && !confirmDiscardDirty(t)) return;
+  const closeRoleEditor = () => discard.guard(roleFormDirty || configYmlDirty || fallbackDirty, () => {
     setRoleDraft(null);
     setRoleId(null);
-  };
+  });
 
   const saveCycle = async () => {
     if (preview) {
@@ -1443,63 +1447,120 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
 
   const catalogStatus = preview && marks ? t("modelAdaptation.demo") : data?.catalog?.version ?? t("modelAdaptation.catalogUnknown");
 
-  /* Provider editor: purpose and setup progress. */
-  const editorPurpose: ModelPurpose = editorPurposePick ?? (editor ? providerPurpose(editor.api) : "chat");
-  const pickEditorPurpose = (next: ModelPurpose) => {
+  /* Provider editor. A provider is an endpoint (address, credentials and an
+     optional chat protocol); purpose and protocol belong to each model. */
+  const editorPurposes = editor ? purposeCounts(editor.models, editor.api) : [];
+  // A new model starts as the purpose the user started from, else as the
+  // provider's most common one.
+  const addPurpose: ModelPurpose = editorStart ?? [...editorPurposes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? (editor?.api ? "chat" : "image");
+  const starterOf = (purpose: ModelPurpose | null) => PROVIDER_STARTERS.find((item) => item.purpose === purpose);
+  const pickStarter = (starter: ProviderStarter) => {
     if (!editorState) return;
-    setEditorPurposePick(next);
-    const api = apiServesPurpose(editorState.api, next) ? editorState.api : defaultApiFor(next);
-    const endpointUrl = next === "video" && !editorState.endpointUrl.trim() ? "https://openrouter.ai/api/v1" : editorState.endpointUrl;
-    if (api !== editorState.api || endpointUrl !== editorState.endpointUrl) setEditor({ ...editorState, api, endpointUrl });
+    setEditorStart(starter.purpose);
+    setStartExpanded(false);
+    setPresetSel(null);
+    setPresetOpen(false);
+    setModelsTab(starter.api ? "catalog" : "custom");
+    setEditor({ ...editorState, api: starter.api, endpointUrl: editorState.endpointUrl.trim() ? editorState.endpointUrl : (starter.endpoint ?? "") });
   };
+  /** Arrow keys move the starter radio group, as in any radio group. */
+  const onStarterKey = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const tiles = [...(event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(".mc-purpose-tile") ?? [])];
+    const next = tiles[(tiles.indexOf(event.currentTarget) + step + tiles.length) % tiles.length];
+    const starter = starterOf((next?.dataset.purpose as ModelPurpose | undefined) ?? null);
+    if (!next || !starter) return;
+    pickStarter(starter);
+    next.focus();
+  };
+  const startChosen = editorStart !== null || presetSel !== null;
+  const startOpen = !editExisting && (!startChosen || startExpanded);
+  // What OMP would reject on load. Saving is blocked until these are fixed,
+  // because one bad provider fails the whole models.yml.
+  const editorIssues: string[] = [];
+  if (editor) {
+    if (!editor.api && editor.discoveryType) editorIssues.push(t("modelConfig.purposeUi.issueDiscovery"));
+    for (const model of editor.models) {
+      const issue = modelProtocolIssue(model, editor.api);
+      if (issue === "missing") editorIssues.push(t("modelConfig.purposeUi.issueMissing", { id: model.id || t("modelConfig.newModel") }));
+      else if (issue === "mismatch") editorIssues.push(t("modelConfig.purposeUi.issueMismatch", { id: model.id, api: effectiveModelApi(model, editor.api) ?? "" }));
+    }
+  }
   const editorSteps = editor ? [
     { id: "mpStepConnect", label: t("modelConfig.purposeUi.stepConnect"), hint: t("modelConfig.purposeUi.stepConnectHint"), done: Boolean(editor.id.trim() && editor.name.trim() && (editor.endpointUrl.trim() || editExisting || editor.authType === "oauth")) },
-    { id: "mpStepModels", label: t("modelConfig.purposeUi.stepModels"), hint: t("modelConfig.purposeUi.stepModelsHint"), done: editor.models.length > 0 || Boolean(editor.discoveryType) },
+    { id: "mpStepModels", label: t("modelConfig.purposeUi.stepModels"), hint: t("modelConfig.purposeUi.stepModelsHint"), done: (editor.models.length > 0 || Boolean(editor.discoveryType)) && editorIssues.length === 0 },
     { id: "mpStepVerify", label: t("modelConfig.purposeUi.stepVerify"), hint: t("modelConfig.purposeUi.stepVerifyHint"), done: testResult?.source === "editor" && testResult.ok },
   ] : [];
   const stepsDone = editorSteps.filter((step) => step.done).length;
   const scrollToStep = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: motionReduced() ? "auto" : "smooth", block: "start" });
   };
-  const editorRequestUrls = editor ? requestUrlPreview(editor.endpointUrl, editor.api) : [];
-  const addModelDraft = () => {
+  const editorRequestLines = editor ? providerRequestLines(editor.endpointUrl, editor.api, editor.models) : [];
+  const editorNeedsVersion = editor ? [editor.api, ...editor.models.map((model) => effectiveModelApi(model, editor.api) ?? "")].some((api) => baseUrlLacksVersion(editor.endpointUrl, api)) : false;
+  const addModelDraft = (purpose: ModelPurpose = addPurpose) => {
     const draft = blankCustomForm();
-    // A purpose the provider API does not already imply is written as `kind:`.
-    return editorPurpose !== "chat" && apiPurpose(editor?.api) !== editorPurpose ? { ...draft, kind: PURPOSE_KIND[editorPurpose] } : draft;
+    // Chat follows the provider's protocol when it has one; any other purpose
+    // gets its own runner protocol, which implies the purpose without `kind:`.
+    const api = purpose === "chat" ? (editor?.api ? "inherit" : defaultApiFor("chat")) : defaultApiFor(purpose);
+    return { ...draft, api, kind: kindFor(purpose, api === "inherit" ? editor?.api : api) };
   };
-
+  /** Purpose, protocol and address tags for one model row, plus what OMP would reject. */
+  const modelTags = (model: ModelCatalogEntry) => {
+    const api = effectiveModelApi(model, editor?.api);
+    const issue = modelProtocolIssue(model, editor?.api);
+    return (
+      <>
+        <PurposeChip purpose={modelPurpose(model, editor?.api)} />
+        {api && api !== editor?.api ? <span className="mc-proto-tag mono" data-tip={t("modelConfig.purposeUi.ownProtocolTip")}>{api}</span> : null}
+        {model.baseUrl ? <span className="mc-proto-tag is-addr" data-tip={model.baseUrl}><Icon name="globe" extra="sm" />{t("modelConfig.purposeUi.ownAddress")}</span> : null}
+        {issue ? <span className="mc-proto-tag is-issue" role="note"><Icon name="alert" extra="sm" />{issue === "missing" ? t("modelConfig.purposeUi.tagMissing") : t("modelConfig.purposeUi.tagMismatch")}</span> : null}
+      </>
+    );
+  };
+  /** Models in purpose order, with a heading per purpose once there is more than one. */
+  const groupedModels = (models: readonly ModelCatalogEntry[], render: (model: ModelCatalogEntry) => ReactNode) => {
+    const groups = MODEL_PURPOSES.map((purpose) => [purpose, models.filter((model) => modelPurpose(model, editor?.api) === purpose)] as const).filter(([, rows]) => rows.length > 0);
+    if (groups.length < 2) return models.map(render);
+    return groups.map(([purpose, rows]) => (
+      <div className="mc-model-group" key={purpose} data-purpose={purpose}>
+        <div className="mc-model-group-head"><PurposeChip purpose={purpose} showChat count={rows.length} /></div>
+        {rows.map(render)}
+      </div>
+    ));
+  };
   return (
     <div className="page-wide" id="mcRoot">
       <a className="skip-link" href="#mcPanels">{t("common.skipToContent")}</a>
-      <div className="mc-tabbar">
-        <SlidingTabs<McTab>
-          id="mcTabs"
-          className="mc-tabs"
-          ariaLabel={t("modelConfig.modelConfigView")}
-          orientation="horizontal"
-          value={tab}
-          onChange={setTab}
-          items={[
-            { id: "providers", icon: "server", label: t("modelConfig.providersTab"), buttonId: TAB_BUTTON_ID.providers, panelId: "mcPanelProviders", badge: <span className={`chip ${availCount === 0 && providers.length > 0 ? "amber" : "gray"} xs`}>{providers.length}<span className="sr-only"> {t("modelConfig.providersCountAria", { count: providers.length })}</span></span> },
-            { id: "roles", icon: "steering", label: t("modelConfig.rolesTab"), buttonId: TAB_BUTTON_ID.roles, panelId: "mcPanelRoles", badge: <span className={`chip ${roleIssues ? "red" : "gray"} xs`}>{roles.length}<span className="sr-only"> {t("modelConfig.rolesCountAria", { count: roles.length })}</span></span> },
-            { id: "subagents", icon: "bot", label: t("modelConfig.subagentsTab"), buttonId: TAB_BUTTON_ID.subagents, panelId: "mcPanelSubagents", badge: <span className="chip gray xs">{agentCount}<span className="sr-only"> {t("modelConfig.subagentsCountAria", { count: agentCount })}</span></span> },
-            { id: "websearch", icon: "globe", label: t("modelConfig.webSearchTab"), buttonId: TAB_BUTTON_ID.websearch, panelId: "mcPanelWebSearch", badge: <span className={`chip ${webSearchReadyCount === 0 ? "amber" : "gray"} xs`}>{webSearchReadyCount}<span className="sr-only"> {t("modelConfig.webSearchCountAria", { count: webSearchReadyCount })}</span></span> },
-            { id: "presets", icon: "layers", label: resolvedLanguage === "zh" ? "预设" : "Presets", buttonId: TAB_BUTTON_ID.presets, panelId: "mcPanelPresets" },
-            { id: "accounts", icon: "user", label: resolvedLanguage === "zh" ? "账户" : "Accounts", buttonId: TAB_BUTTON_ID.accounts, panelId: "mcPanelAccounts" },
-          ]}
-        />
-        <div className="mc-catalog-update">
-          <span className="mc-catalog-status" data-tip={`${t("modelAdaptation.catalogHint")} ${catalogStatus}`}>
-            <span>{t("modelAdaptation.catalog")}</span>
-            <span className="mc-catalog-version" aria-live="polite">{catalogStatus}</span>
-          </span>
-          <button type="button" className="icon-btn mc-catalog-refresh" aria-label={t(catalogUpdating ? "modelAdaptation.updating" : "modelAdaptation.update")} data-tip={t(catalogUpdating ? "modelAdaptation.updating" : "modelAdaptation.update")} disabled={catalogUpdating || (!preview && !data)} onClick={() => void updateModelCatalog()}>
-            {catalogUpdating ? <span className="spinner" aria-hidden="true" /> : <Icon name="refresh" extra="sm" />}
-          </button>
-        </div>
-      </div>
+      <PageTabBar<McTab>
+        id="mcTabs"
+        ariaLabel={t("modelConfig.modelConfigView")}
+        value={tab}
+        onChange={setTab}
+        items={[
+          { id: "providers", icon: "server", label: t("modelConfig.providersTab"), buttonId: TAB_BUTTON_ID.providers, panelId: "mcPanelProviders", badge: <span className={`chip ${availCount === 0 && providers.length > 0 ? "amber" : "gray"} xs`}>{providers.length}<span className="sr-only"> {t("modelConfig.providersCountAria", { count: providers.length })}</span></span> },
+          { id: "roles", icon: "steering", label: t("modelConfig.rolesTab"), buttonId: TAB_BUTTON_ID.roles, panelId: "mcPanelRoles", badge: <span className={`chip ${roleIssues ? "red" : "gray"} xs`}>{roles.length}<span className="sr-only"> {t("modelConfig.rolesCountAria", { count: roles.length })}</span></span> },
+          { id: "subagents", icon: "bot", label: t("modelConfig.subagentsTab"), buttonId: TAB_BUTTON_ID.subagents, panelId: "mcPanelSubagents", badge: <span className="chip gray xs">{agentCount}<span className="sr-only"> {t("modelConfig.subagentsCountAria", { count: agentCount })}</span></span> },
+          { id: "websearch", icon: "globe", label: t("modelConfig.webSearchTab"), buttonId: TAB_BUTTON_ID.websearch, panelId: "mcPanelWebSearch", badge: <span className={`chip ${webSearchReadyCount === 0 ? "amber" : "gray"} xs`}>{webSearchReadyCount}<span className="sr-only"> {t("modelConfig.webSearchCountAria", { count: webSearchReadyCount })}</span></span> },
+          { id: "presets", icon: "layers", label: resolvedLanguage === "zh" ? "预设" : "Presets", buttonId: TAB_BUTTON_ID.presets, panelId: "mcPanelPresets" },
+          { id: "accounts", icon: "user", label: resolvedLanguage === "zh" ? "账户" : "Accounts", buttonId: TAB_BUTTON_ID.accounts, panelId: "mcPanelAccounts" },
+        ]}
+        actions={
+          <div className="mc-catalog-update">
+            <span className="mc-catalog-status" data-tip={`${t("modelAdaptation.catalogHint")} ${catalogStatus}`}>
+              <span>{t("modelAdaptation.catalog")}</span>
+              <span className="mc-catalog-version" aria-live="polite">{catalogStatus}</span>
+            </span>
+            <button type="button" className="icon-btn mc-catalog-refresh" aria-label={t(catalogUpdating ? "modelAdaptation.updating" : "modelAdaptation.update")} data-tip={t(catalogUpdating ? "modelAdaptation.updating" : "modelAdaptation.update")} disabled={catalogUpdating || (!preview && !data)} onClick={() => void updateModelCatalog()}>
+              {catalogUpdating ? <span className="spinner" aria-hidden="true" /> : <Icon name="refresh" extra="sm" />}
+            </button>
+          </div>
+        }
+      />
 
       <ToastHost message={flash} onDismiss={() => setFlash(null)} />
+      {discard.dialog}
       {preview && marks ? (
         <div className="role-issue-banner mc-page-banner">
           <Icon name="info" extra="sm" />
@@ -1521,23 +1582,18 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
           <NativeModelAccessPane context={modelContext} auth={nativeAuth} visible={shownTab === "accounts"} accounts selected={nativeProvider} onSelect={setNativeProvider} onChanged={() => { void refresh(); }} />
         </section>
         <section id="mcPanelProviders" role="tabpanel" aria-labelledby="mcTabProviders" hidden={shownTab !== "providers"} {...tabPanelMotion("providers")}>
-          {!editor ? <ModelAvailabilityStrip
-            availability={preview ? previewModelAvailability(data?.availableModels.length ?? 0) : data?.availability}
-            refreshing={availabilityRefreshing} canRefresh={preview || !!data} runtimeRefresh={preview || runtimeAvailable}
-            demo={preview && marks} onRefresh={() => void refreshAvailability()} /> : null}
-          {!editor ? <NativeModelAccessPane context={modelContext} auth={nativeAuth} visible={shownTab === "providers"} selected={nativeProvider} onSelect={setNativeProvider} onChanged={() => { void refresh(); }} /> : null}
           <div className={editorLive ? `mc-view ${pagePhaseClass(editorPhase)}` : "mc-view"} data-page-dir={pageDir(editorDir)}>
           {editor ? (
             <>
             <form className="mp-editor" onSubmit={(event) => void saveProvider(event)}>
-              <div className="mp-hero" data-purpose={editorPurpose}>
+              <div className="mp-hero" data-purpose={addPurpose}>
                 <button type="button" className="icon-btn" aria-label={t("common.back")} onClick={closeProviderEditor}><Icon name="arrow-l" /></button>
-                <span className="mp-hero-mark" aria-hidden="true">{hasBrand(editor.id) ? <Brand id={editor.id} extra="lg" /> : <Icon name={PURPOSE_ICON[editorPurpose]} extra="lg" />}</span>
+                <span className="mp-hero-mark" aria-hidden="true">{hasBrand(editor.id) ? <Brand id={editor.id} extra="lg" /> : <Icon name={PURPOSE_ICON[addPurpose]} extra="lg" />}</span>
                 <div className="mp-hero-title">
                   <b>{editExisting ? t("modelConfig.editProviderNamed", { name: editor.name }) : t("modelConfig.newProvider")}</b>
                   <span className="mp-hero-chips">
                     {presetSel ? <span className="chip blue xs">{t("modelConfig.presetTemplateNamed", { name: presetSel })}</span> : <span className="chip purple xs">{t("modelConfig.customProviderBadge")}</span>}
-                    <PurposeChip purpose={editorPurpose} showChat />
+                    {editorPurposes.map(([purpose, count]) => <PurposeChip key={purpose} purpose={purpose} showChat count={count} />)}
                   </span>
                 </div>
                 <ol className="mp-steps" aria-label={t("modelConfig.purposeUi.stepsAria")} style={{ "--mp-progress": stepsDone / Math.max(1, editorSteps.length) } as CSSProperties}>
@@ -1554,54 +1610,70 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
               </div>
 
               {!editExisting ? (
-                <div className="mp-purpose-pick">
-                  <div className="mp-purpose-pick-head"><b>{t("modelConfig.purposeUi.pickerTitle")}</b><span>{t("modelConfig.purposeUi.pickerHint")}</span></div>
-                  <div className="mp-purpose-tiles" role="radiogroup" aria-label={t("modelConfig.purposeUi.pickerTitle")}>
-                    {MODEL_PURPOSES.filter((purpose) => purpose !== "embedding").map((purpose) => (
-                      <button key={purpose} type="button" role="radio" aria-checked={editorPurpose === purpose} data-lit="" data-purpose={purpose}
-                        className={`mc-purpose-tile${editorPurpose === purpose ? " is-on" : ""}`} onClick={() => pickEditorPurpose(purpose)}>
-                        <span className="mc-purpose-tile-ic"><Icon name={PURPOSE_ICON[purpose]} /></span>
-                        <span className="mc-purpose-tile-name">{purposeLabel(purpose)}</span>
-                        <span className="mc-purpose-tile-desc">{t(`modelConfig.purposeUi.${purpose}Desc`)}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-
-              {!editExisting && editorPurpose === "chat" ? (
-                <div className={`preset-entry${presetOpen ? " open" : ""}`}>
-                  <button type="button" className="preset-toggle" aria-expanded={presetOpen} onClick={() => setPresetOpen((value) => !value)}>
-                    <span className="tw"><Icon name="chevron-r" /></span>
-                    <Icon name="layers" extra="sm" />
-                    <b>{t("modelConfig.createFromPresetTemplate")}</b>
-                    <span className="hint">{t("modelConfig.createFromPresetHint")}</span>
-                    <span className="spacer" />
-                    <span className="chip gray xs">{t("modelConfig.presetsCount", { count: presets.reduce((n, group) => n + group.items.length, 0) })}</span>
-                  </button>
-                  {presetOpen ? (
-                    <div className="preset-body">
-                      <input className="input preset-search" placeholder={t("modelConfig.searchPresetPlaceholder")} value={presetQuery} onChange={(event) => setPresetQuery(event.target.value)} />
-                      {presets.map((group) => {
-                        const items = group.items.filter((item) => !presetQuery || item.name.toLowerCase().includes(presetQuery.toLowerCase()) || item.id.includes(presetQuery.toLowerCase()));
-                        if (!items.length) return null;
-                        return (
-                          <div key={group.group}>
-                            <div className="preset-group-label">{formatPresetGroup(group.group, resolvedLanguage === "zh")} · {items.length}</div>
-                            <div className="preset-grid">
-                              {items.map((item) => (
-                                <button type="button" key={item.id} className={`preset-item${presetSel === item.id ? " sel" : ""}`} onClick={() => { setProviderBaseline(null); setEditorPurposePick(null); setEditor(draftFromPreset(item)); setPresetSel(item.id); }}>
-                                  <span className="pi-name">{hasBrand(item.id) ? <Brand id={item.id} extra="sm" /> : null}{formatPresetName(item.id, item.name, resolvedLanguage === "zh")}{item.popular ? <span className="chip purple xs">{t("modelConfig.popularBadge")}</span> : null}{item.local ? <span className="chip blue xs">{t("modelConfig.localBadge")}</span> : null}</span>
-                                  <span className="pi-desc">{formatPresetDesc(item.id, item.desc, resolvedLanguage === "zh")}</span>
-                                  <span className="pi-desc">{item.auth.map((auth) => getModelAuthTypes(zh).find((entry) => entry.id === auth)?.label ?? auth).join(" · ")}</span>
-                                </button>
-                              ))}
-                            </div>
+                <div className={`mp-sec mp-start${startOpen ? " is-open" : ""}`}>
+                  {startOpen ? (
+                    <>
+                      <h3>{t("modelConfig.purposeUi.startTitle")}</h3>
+                      <p className="sec-desc">{t("modelConfig.purposeUi.startHint")}</p>
+                      <div className="mp-purpose-tiles" role="radiogroup" aria-label={t("modelConfig.purposeUi.startTitle")}>
+                        {PROVIDER_STARTERS.map((starter, index) => {
+                          const on = editorStart === starter.purpose;
+                          return (
+                            <button key={starter.purpose} type="button" role="radio" aria-checked={on} tabIndex={on || (editorStart === null && index === 0) ? 0 : -1} data-lit="" data-purpose={starter.purpose}
+                              className={`mc-purpose-tile${on ? " is-on" : ""}`} onClick={() => pickStarter(starter)} onKeyDown={onStarterKey}>
+                              <span className="mc-purpose-tile-ic"><Icon name={PURPOSE_ICON[starter.purpose]} /></span>
+                              <span className="mc-purpose-tile-name">{t(`modelConfig.purposeUi.starter.${starter.purpose}`)}</span>
+                              <span className="mc-purpose-tile-desc">{t(`modelConfig.purposeUi.starter.${starter.purpose}Desc`)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className={`preset-entry${presetOpen ? " open" : ""}`}>
+                        <button type="button" className="preset-toggle" aria-expanded={presetOpen} onClick={() => setPresetOpen((value) => !value)}>
+                          <span className="tw"><Icon name="chevron-r" /></span>
+                          <Icon name="layers" extra="sm" />
+                          <b>{t("modelConfig.createFromPresetTemplate")}</b>
+                          <span className="hint">{t("modelConfig.createFromPresetHint")}</span>
+                          <span className="spacer" />
+                          <span className="chip gray xs">{t("modelConfig.presetsCount", { count: presets.reduce((n, group) => n + group.items.length, 0) })}</span>
+                        </button>
+                        {presetOpen ? (
+                          <div className="preset-body">
+                            <input className="input preset-search" placeholder={t("modelConfig.searchPresetPlaceholder")} value={presetQuery} onChange={(event) => setPresetQuery(event.target.value)} />
+                            {presets.map((group) => {
+                              const items = group.items.filter((item) => !presetQuery || item.name.toLowerCase().includes(presetQuery.toLowerCase()) || item.id.includes(presetQuery.toLowerCase()));
+                              if (!items.length) return null;
+                              return (
+                                <div key={group.group}>
+                                  <div className="preset-group-label">{formatPresetGroup(group.group, resolvedLanguage === "zh")} · {items.length}</div>
+                                  <div className="preset-grid">
+                                    {items.map((item) => (
+                                      <button type="button" key={item.id} className={`preset-item${presetSel === item.id ? " sel" : ""}`} onClick={() => { setProviderBaseline(null); setEditorStart(null); setStartExpanded(false); setModelsTab("catalog"); setEditor(draftFromPreset(item)); setPresetSel(item.id); }}>
+                                        <span className="pi-name">{hasBrand(item.id) ? <Brand id={item.id} extra="sm" /> : null}{formatPresetName(item.id, item.name, resolvedLanguage === "zh")}{item.popular ? <span className="chip purple xs">{t("modelConfig.popularBadge")}</span> : null}{item.local ? <span className="chip blue xs">{t("modelConfig.localBadge")}</span> : null}</span>
+                                        <span className="pi-desc">{formatPresetDesc(item.id, item.desc, resolvedLanguage === "zh")}</span>
+                                        <span className="pi-desc">{item.auth.map((auth) => getModelAuthTypes(zh).find((entry) => entry.id === auth)?.label ?? auth).join(" · ")}</span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                              );
+                            })}
                           </div>
-                        );
-                      })}
+                        ) : null}
+                      </div>
+                    </>
+                  ) : (
+                    <div className="mp-start-summary">
+                      <span className="mp-start-label">{t("modelConfig.purposeUi.startedFrom")}</span>
+                      {presetSel ? (
+                        <b>{hasBrand(presetSel) ? <Brand id={presetSel} extra="sm" /> : null}{formatPresetName(presetSel, presets.flatMap((group) => group.items).find((item) => item.id === presetSel)?.name ?? presetSel, resolvedLanguage === "zh")}</b>
+                      ) : editorStart ? (
+                        <b><Icon name={PURPOSE_ICON[editorStart]} extra="sm" />{t(`modelConfig.purposeUi.starter.${editorStart}`)}</b>
+                      ) : null}
+                      <span className="mp-start-hint">{t("modelConfig.purposeUi.startedFromHint")}</span>
+                      <button type="button" className="btn small outline" onClick={() => setStartExpanded(true)}>{t("modelConfig.purposeUi.changeStart")}</button>
                     </div>
-                  ) : null}
+                  )}
                 </div>
               ) : null}
 
@@ -1671,7 +1743,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                             {authed ? t("modelConfig.relogin") : t("modelConfig.login")}
                           </button>
                           {authed ? (
-                            <button type="button" className="btn small outline" disabled={busy} onClick={() => { if (!(providerFormDirty || modelsYmlDirty || providerLimitDirty) || confirmDiscardDirty(t)) { setEditor(null); setTab("accounts"); } }}>{resolvedLanguage === "zh" ? "管理账户" : "Manage accounts"}</button>
+                            <button type="button" className="btn small outline" disabled={busy} onClick={() => discard.guard(providerFormDirty || modelsYmlDirty || providerLimitDirty, () => { setEditor(null); setTab("accounts"); })}>{resolvedLanguage === "zh" ? "管理账户" : "Manage accounts"}</button>
                           ) : null}
                         </div>
                         {nativeAuth.error ? <p role="alert" className="small">{nativeAuth.error}</p> : null}
@@ -1755,30 +1827,34 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                 <h3>Endpoint</h3>
                 <div className="field">
                   <label htmlFor="f-url">Base URL</label>
-                  <input className="input mono" id="f-url" value={editor.endpointUrl} placeholder={editorPurpose === "chat" ? "https://api.example.com/v1" : editorPurpose === "video" ? "https://openrouter.ai/api/v1" : "https://images.example.com/v1"} onChange={(event) => setEditor({ ...editor, endpointUrl: event.target.value })} />
-                  {editorRequestUrls.length ? (
-                    <div className="mp-req-preview" aria-live="polite">
-                      <span className="mp-req-label">{t("modelConfig.purposeUi.requestPreview")}</span>
-                      {editorRequestUrls.map((url) => <code key={url}>POST {url}</code>)}
-                    </div>
-                  ) : null}
-                  {baseUrlLacksVersion(editor.endpointUrl, editor.api) ? <span className="desc mp-warn"><Icon name="alert" extra="sm" />{t("modelConfig.purposeUi.needsVersionHint")}</span> : null}
+                  <input className="input mono" id="f-url" value={editor.endpointUrl} placeholder={(starterOf(editorStart) ?? PROVIDER_STARTERS[0]!).placeholder} onChange={(event) => setEditor({ ...editor, endpointUrl: event.target.value })} />
+                  <span className="desc">{t("modelConfig.purposeUi.baseUrlDesc")}</span>
                 </div>
-
-                <div className="mp-sec-divider" aria-hidden="true" />
-
-                <h3>{t("modelConfig.apiTypeSection")}</h3>
-                {editExisting ? <div className="mp-api-purpose"><PurposeSeg value={editorPurpose} onChange={(next) => { if (next) pickEditorPurpose(next); }} /></div> : null}
-                <AppSelect className="select" style={{ maxWidth: 360 }} value={editor.api} onChange={(event) => setEditor({ ...editor, api: event.target.value })}>
-                  {apiTypesFor(editorPurpose, editor.api).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                </AppSelect>
-                <p className="sec-desc mp-api-desc">{t("modelConfig.purposeUi.apiForPurpose", { purpose: purposeLabel(editorPurpose) })}</p>
-                {editorPurpose === "video" ? <p className="mc-purpose-note" data-purpose="video"><Icon name="info" extra="sm" />{t("modelConfig.purposeUi.videoOnlyOpenRouter")}</p> : null}
+                <div className="field mp-proto-field">
+                  <label htmlFor="f-api">{t("modelConfig.purposeUi.chatProtocol")}</label>
+                  <AppSelect id="f-api" className="select" value={editor.api} onChange={(event) => setEditor({ ...editor, api: event.target.value })}>
+                    <option value="">{t("modelConfig.purposeUi.noChatProtocol")}</option>
+                    {apiTypesFor("chat", editor.api || undefined).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                  </AppSelect>
+                  <span className="desc">{editor.api ? t("modelConfig.purposeUi.chatProtocolDesc") : t("modelConfig.purposeUi.noChatProtocolDesc")}</span>
+                </div>
+                {editorRequestLines.length ? (
+                  <div className="mp-req-preview" aria-live="polite">
+                    <span className="mp-req-label">{t("modelConfig.purposeUi.requestPreview")}</span>
+                    {editorRequestLines.map((line) => (
+                      <span className="mp-req-line" key={line.url}>
+                        <PurposeChip purpose={line.purpose} showChat />
+                        <code>POST {line.url}</code>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                {editorNeedsVersion ? <span className="desc mp-warn"><Icon name="alert" extra="sm" />{t("modelConfig.purposeUi.needsVersionHint")}</span> : null}
               </div>
 
               <div className="mp-sec" id="mpStepModels">
-                <h3><span className="mp-sec-num" aria-hidden="true">2</span>{t("modelConfig.modelsSection")}{editor.models.length ? <span className="mp-purpose-sum">{purposeCounts(editor.models, editor.api).map(([purpose, count]) => <PurposeChip key={purpose} purpose={purpose} showChat count={count} />)}</span> : null}</h3>
-                <p className="sec-desc">{t("modelConfig.modelsSectionDesc", { prefix: editor.id || "provider-id" })}</p>
+                <h3><span className="mp-sec-num" aria-hidden="true">2</span>{t("modelConfig.modelsSection")}{editorPurposes.length ? <span className="mp-purpose-sum">{editorPurposes.map(([purpose, count]) => <PurposeChip key={purpose} purpose={purpose} showChat count={count} />)}</span> : null}</h3>
+                <p className="sec-desc">{t("modelConfig.purposeUi.modelsDesc", { prefix: editor.id || "provider-id" })}</p>
                 <div className="mc-models-bar">
                   <div className="seg" role="tablist" aria-label={t("modelConfig.modelsSourceAria")}>
                     <button type="button" role="tab" aria-selected={modelsTab === "catalog"} className={modelsTab === "catalog" ? "active" : undefined} onClick={() => setModelsTab("catalog")}>OMP Catalog</button>
@@ -1788,7 +1864,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                     <button type="button" role="tab" aria-selected={modelsTab === "custom"} className={modelsTab === "custom" ? "active" : undefined} onClick={() => setModelsTab("custom")}>Custom Models</button>
                   </div>
                   {(() => {
-                    const missing = !editor.id.trim() ? t("modelConfig.fillProviderIdFirst") : !editor.endpointUrl.trim() ? t("modelConfig.fillBaseUrlFirst") : "";
+                    const missing = !editor.id.trim() ? t("modelConfig.fillProviderIdFirst") : !editor.endpointUrl.trim() ? t("modelConfig.fillBaseUrlFirst") : !editor.api ? t("modelConfig.purposeUi.fetchNeedsChat") : "";
                     return (
                       <span className="mc-fetch-group">
                         {missing ? <span className="mc-fetch-reason" role="note"><Icon name="info" extra="sm" />{t("modelConfig.purposeUi.fetchBlocked", { reason: missing })}</span> : null}
@@ -1805,7 +1881,6 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                     );
                   })()}
                 </div>
-                {apiPurpose(editor.api) && apiPurpose(editor.api) !== "embedding" ? <p className="mc-purpose-note" data-purpose={apiPurpose(editor.api)}><Icon name="info" extra="sm" />{t("modelConfig.purposeUi.runnerNoModelList")}</p> : null}
 
                 {fetchDetail && !candidates ? (
                   <div className={`test-result ${fetchDetail.ok ? "ok" : "fail"}`} role="status">
@@ -1831,14 +1906,14 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                   if (catalog.length === 0) {
                     return <div className="pm-empty"><Icon name="box" extra="sm" />{t("modelConfig.noCatalogModels")}</div>;
                   }
-                  return catalog.map((model) => {
+                  return groupedModels(catalog, (model) => {
                     const sel = model.selector || `${editor.id}/${model.id}`;
                     return (
                       <div className={`mdl-edit${model.status !== "available" ? " is-off" : ""}`} key={sel}>
                         <div className="me-head">
                           <span className="mono">{model.id}</span>
                           <span className="muted small">{model.name}</span>
-                          <PurposeChip purpose={modelPurpose(model, editor.api)} />
+                          {modelTags(model)}
                           <span className="spacer" />
                           <button type="button" className="icon-btn small" data-tip={t("common.edit")} onClick={() => setModelEdit({ kind: "override", modelId: model.id, draft: blankOverrideForm(editor.modelOverrides[model.id]) })}><Icon name="pencil" extra="sm" /></button>
                           <RoleAssignControl
@@ -1887,7 +1962,13 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
 
                 {modelsTab === "custom" ? (
                   <>
-                    {editor.models.filter((m) => m.source === "custom").map((model) => {
+                    {editor.models.some((m) => m.source === "custom") ? null : (
+                      <div className="mc-models-empty" data-purpose={addPurpose}>
+                        <span className="mc-models-empty-ic" aria-hidden="true"><Icon name={PURPOSE_ICON[addPurpose]} /></span>
+                        <div><b>{t("modelConfig.purposeUi.emptyTitle", { purpose: purposeLabel(addPurpose) })}</b><span>{addPurpose === "chat" && editor.api ? t("modelConfig.purposeUi.emptyChat") : t("modelConfig.purposeUi.runnerNoModelList")}</span></div>
+                      </div>
+                    )}
+                    {groupedModels(editor.models.filter((m) => m.source === "custom"), (model) => {
                       const index = editor.models.indexOf(model);
                       const sel = model.selector || `${editor.id}/${model.id}`;
                       return (
@@ -1895,7 +1976,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                           <div className="me-head">
                             <span className="mono">{model.id || t("modelConfig.newModel")}</span>
                             <span className="muted small">{model.name}</span>
-                            <PurposeChip purpose={modelPurpose(model, editor.api)} />
+                            {modelTags(model)}
                             <span className="spacer" />
                             <button type="button" className="icon-btn small" data-tip={t("common.edit")} onClick={() => setModelEdit({ kind: "custom", index, draft: blankCustomForm(model) })}><Icon name="pencil" extra="sm" /></button>
                             <RoleAssignControl
@@ -1919,13 +2000,13 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                         </div>
                       );
                     })}
-                    <button type="button" className="btn outline mc-add-model" onClick={() => setModelEdit({ kind: "add", draft: addModelDraft() })}><Icon name="plus" extra="sm" />{editorPurpose === "chat" ? t("modelConfig.addModel") : t("modelConfig.purposeUi.addPurposeModel", { purpose: purposeLabel(editorPurpose) })}</button>
+                    <button type="button" className={`btn mc-add-model ${editor.models.some((m) => m.source === "custom") ? "outline" : "primary"}`} onClick={() => setModelEdit({ kind: "add", draft: addModelDraft() })}><Icon name="plus" extra="sm" />{addPurpose === "chat" ? t("modelConfig.addModel") : t("modelConfig.purposeUi.addPurposeModel", { purpose: purposeLabel(addPurpose) })}</button>
                   </>
                 ) : null}
               </div>
 
               <details className="mp-advanced">
-                <summary><span className="tw"><Icon name="chevron-r" extra="sm" /></span>{t("modelConfig.advancedSettingsSummary")} <span className="hint">Custom Headers · Strict Tools · Transport · Remote Compaction</span></summary>
+                <summary data-marker="none"><span className="tw"><Icon name="chevron-r" extra="sm" /></span>{t("modelConfig.advancedSettingsSummary")} <span className="hint">Custom Headers · Strict Tools · Transport · Remote Compaction</span></summary>
                 <div className="adv-body">
                   <div className="f-grid">
                     <div className="field span2">
@@ -1981,6 +2062,12 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                 onSave={(text) => void persistModelsYml(text, providerFormDirty, false)}
               />
 
+              {editorIssues.length ? (
+                <div className="mp-issues" role="alert">
+                  <b><Icon name="alert" extra="sm" />{t("modelConfig.purposeUi.issuesTitle")}</b>
+                  <ul>{editorIssues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
+                </div>
+              ) : null}
               <div className="mp-foot" id="mpStepVerify">
                 <span className="mp-foot-step" aria-hidden="true"><span className="mp-sec-num">3</span></span>
                 <button type="button" className="btn outline" onClick={closeProviderEditor}>{t("common.cancel")}</button>
@@ -2007,7 +2094,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                     </span>
                   ) : null}
                   <button type="button" className="btn outline" disabled={busy || testing.has(editExisting ? editor.id : EDITOR_PENDING_KEY)} onClick={() => void onTest("editor", editExisting ? editor.id : undefined, editor.api, editor.endpointUrl, editorTestSecret(editor))}>{testing.has(editExisting ? editor.id : EDITOR_PENDING_KEY) ? t("modelConfig.testingConnection") : t("modelConfig.testConnection")}</button>
-                  <button type="submit" className="btn primary" disabled={busy}><Icon name="check" extra="sm" />{editExisting ? t("modelConfig.saveChanges") : t("modelConfig.addProvider")}</button>
+                  <button type="submit" className="btn primary" disabled={busy || editorIssues.length > 0} data-tip={editorIssues[0]}><Icon name="check" extra="sm" />{editExisting ? t("modelConfig.saveChanges") : t("modelConfig.addProvider")}</button>
                 </span>
               </div>
             </form>
@@ -2015,9 +2102,17 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
             </>
           ) : (
             <>
-              <div className="mr-toolbar">
-                <input className="input" placeholder={t("modelConfig.searchProviderPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} />
-                <span className="mr-count">{t("modelConfig.providerCounts", { total: providers.length, available: availCount })}</span>
+              {/* One refresh: the Runtime refresh re-reads local configuration afterwards, so a separate "reload" would only duplicate it. */}
+              <ModelAvailabilityStrip
+                counts={t("modelConfig.providerCounts", { total: providers.length, available: availCount })}
+                availability={preview ? previewModelAvailability(data?.availableModels.length ?? 0) : data?.availability}
+                refreshing={availabilityRefreshing} canRefresh={preview || !!data} runtimeRefresh={preview || runtimeAvailable}
+                demo={preview && marks} onRefresh={() => void refreshAvailability()}>
+                <button type="button" className="btn primary" onClick={() => { setModelEdit(null); setEditor(blankDraft()); setEditExisting(false); setPresetOpen(false); setPresetSel(null); setConfirmDelete(false); setTestResult(null); }}><Icon name="plus" extra="sm" />{t("modelConfig.addProvider")}</button>
+              </ModelAvailabilityStrip>
+              <div className="mr-toolbar mc-pv-filters">
+                <input className="input" placeholder={t("modelConfig.searchProviderPlaceholder")} aria-label={t("modelConfig.searchProviderPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} />
+                <span className="spacer" />
                 <span className="seg src-filter" role="tablist" aria-label={t("modelConfig.sourceFilterAria")}>
                   <button type="button" className={sourceFilter === "all" ? "active" : undefined} onClick={() => setSourceFilter("all")}>{t("common.all")}</button>
                   <button type="button" className={sourceFilter === "native" ? "active" : undefined} onClick={() => setSourceFilter("native")}>{t("modelConfig.nativeFilter")}</button>
@@ -2025,7 +2120,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                 </span>
                 {presentPurposes.some((purpose) => purpose !== "chat") ? (
                   <span className="seg mc-purpose-filter" role="tablist" aria-label={t("modelConfig.purposeUi.filterAria")}>
-                    <button type="button" role="tab" aria-selected={purposeFilter === "all"} className={purposeFilter === "all" ? "active" : undefined} onClick={() => setPurposeFilter("all")}>{t("common.all")}</button>
+                    <button type="button" role="tab" aria-selected={purposeFilter === "all"} className={purposeFilter === "all" ? "active" : undefined} onClick={() => setPurposeFilter("all")}>{t("modelConfig.purposeUi.filterAll")}</button>
                     {presentPurposes.map((purpose) => (
                       <button type="button" role="tab" key={purpose} aria-selected={purposeFilter === purpose} data-purpose={purpose} className={purposeFilter === purpose ? "active" : undefined} onClick={() => setPurposeFilter(purpose)}>
                         <Icon name={PURPOSE_ICON[purpose]} extra="sm" />{purposeLabel(purpose)}
@@ -2033,9 +2128,6 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                     ))}
                   </span>
                 ) : null}
-                <span className="spacer" />
-                <button type="button" className="btn outline" disabled={preview} data-tip={preview ? (marks ? t("common.demo") : t("common.unavailable")) : undefined} onClick={() => void refresh()}><Icon name="refresh" extra="sm" />{t("modelConfig.refreshStatus")}</button>
-                <button type="button" className="btn primary" onClick={() => { setModelEdit(null); setEditor(blankDraft()); setEditExisting(false); setPresetOpen(false); setPresetSel(null); setConfirmDelete(false); setTestResult(null); }}><Icon name="plus" extra="sm" />{t("modelConfig.addProvider")}</button>
               </div>
               {!data && !loadError ? (
                 <div className="pv-list is-pending" role="status">
@@ -2060,6 +2152,8 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                 const cardCls = !provider.enabled || provider.status === "disabled" ? "is-disabled"
                   : ["config-error", "connection-failed", "offline"].includes(provider.status) ? "is-error"
                     : ["not-authenticated", "auth-expired"].includes(provider.status) ? "is-warn" : "";
+                const custom = SOURCE_GROUP(provider.source) !== "native";
+                const subline = provider.endpointUrl || formatProviderStatusDetail(provider.statusDetail, t, marks, resolvedLanguage === "zh");
                 const dragging = draggingId === provider.id;
                 const dragClass = dragging ? (dragPhase === "settling" ? " is-settling" : " is-dragging") : "";
                 return (
@@ -2077,20 +2171,28 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                       <BrandMark id={provider.id} local={provider.local} status={provider.status} />
                       <div className="pv-title">
                         <div className="pv-name">
-                          <span>{provider.name}</span>
-                          <span className="chip-code">{provider.id}</span>
-                          <span className={`chip ${SOURCE_GROUP(provider.source) === "native" ? "blue" : "gray"} xs`}>{SOURCE_GROUP(provider.source) === "native" ? t("modelConfig.nativeProviderBadge") : t("modelConfig.customProviderBadge")}</span>
-                          <span className="pv-count"><span className={`pv-dot dot ${st?.dot || "gray"}`} />{modelCountLabel}</span>
+                          <span className="pv-name-text">{provider.name}</span>
+                          {custom ? <span className="chip gray xs">{t("modelConfig.customProviderBadge")}</span> : null}
+                          {cardCls === "is-error" || cardCls === "is-warn" ? <span className={`chip ${st?.chip ?? "amber"} xs`}>{t(`modelConfig.providerStatus.${provider.status}`)}</span> : null}
                           {(providerPurposes.get(provider.id) ?? []).filter(([purpose]) => purpose !== "chat").map(([purpose, count]) => <PurposeChip key={purpose} purpose={purpose} count={count || undefined} />)}
                           {inFlightCap ? <span className="chip gray xs" data-tip={t("modelConfig.inFlightCapTooltip", { count: inFlightCap })}>{t("modelConfig.inFlightCapBadge", { count: inFlightCap })}</span> : null}
                         </div>
-                        <div className="pv-sub"><span className="pv-url ellipsis">{provider.endpointUrl || formatProviderStatusDetail(provider.statusDetail, t, marks, resolvedLanguage === "zh")}</span></div>
+                        <div className="pv-sub">
+                          <span className="pv-id">{provider.id}</span>
+                          {subline ? <span className="pv-url ellipsis" data-tip={provider.endpointUrl || undefined}>{subline}</span> : null}
+                        </div>
+                      </div>
+                      {/* At rest the tail shows the model count; on hover or focus the row tools take its place. */}
+                      <div className="pv-tail">
+                        <span className="pv-count"><span className={`pv-dot dot ${st?.dot || "gray"}`} />{modelCountLabel}</span>
+                        <span className="pv-tools">
+                          <button type="button" className={`pv-act is-action${testing.has(provider.id) ? " is-testing" : ""}`} disabled={busy || testing.has(provider.id)} data-tip={t("common.test")} aria-label={t("modelConfig.testConnection")} onClick={() => void onTest("list", provider.id)}><Icon name="pulse" /></button>
+                          <button type="button" className="pv-act is-action" disabled={busy} data-tip={t("common.refresh")} aria-label={t("modelConfig.refreshModels")} onClick={() => void refreshDiscovery()}><Icon name="refresh" /></button>
+                          <button type="button" className="pv-act is-action is-edit" data-tip={t("common.edit")} aria-label={t("modelConfig.editProvider")} onClick={() => { setModelEdit(null); setEditor(draftFromProvider(provider)); setEditExisting(true); setConfirmDelete(false); setTestResult(null); }}><Icon name="pencil" /></button>
+                          <button type="button" className="pv-act is-action is-copy" data-tip={t("common.copy")} aria-label={t("modelConfig.copyProviderId")} onClick={() => { void navigator.clipboard.writeText(provider.id); toast(`${t("common.copied")} ${provider.id}`); }}><Icon name="copy" /></button>
+                        </span>
                       </div>
                       <div className="pv-acts">
-                        <button type="button" className={`pv-act is-action${testing.has(provider.id) ? " is-testing" : ""}`} disabled={busy || testing.has(provider.id)} data-tip={t("common.test")} aria-label={t("modelConfig.testConnection")} onClick={() => void onTest("list", provider.id)}><Icon name="pulse" /></button>
-                        <button type="button" className="pv-act is-action" disabled={busy} data-tip={t("common.refresh")} aria-label={t("modelConfig.refreshModels")} onClick={() => void refreshDiscovery()}><Icon name="refresh" /></button>
-                        <button type="button" className="pv-act is-action is-edit" data-tip={t("common.edit")} aria-label={t("modelConfig.editProvider")} onClick={() => { setModelEdit(null); setEditor(draftFromProvider(provider)); setEditExisting(true); setConfirmDelete(false); setTestResult(null); }}><Icon name="pencil" /></button>
-                        <button type="button" className="pv-act is-action is-copy" data-tip={t("common.copy")} aria-label={t("modelConfig.copyProviderId")} onClick={() => { void navigator.clipboard.writeText(provider.id); toast(`${t("common.copied")} ${provider.id}`); }}><Icon name="copy" /></button>
                         <span className="pv-act is-switch">
                           <button
                             type="button"
@@ -2163,7 +2265,9 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
               </div>
               </>
               )}
-              <div className="mp-sec" style={{ marginTop: 20 }}>
+              {/* Native sign-in and authorized rosters are a secondary tool here (the Accounts tab owns sign-in), so they sit after the list, folded. */}
+              <NativeModelAccessPane context={modelContext} auth={nativeAuth} visible={shownTab === "providers"} selected={nativeProvider} onSelect={setNativeProvider} onChanged={() => { void refresh(); }} />
+              <div className="mp-sec">
                 <h3>{t("modelConfig.providerOrderTitle")} <span className="chip-code">modelProviderOrder</span></h3>
                 <p className="sec-desc">{t("modelConfig.providerOrderSubtitle")}</p>
                 {orderEdit ? (
@@ -2226,7 +2330,6 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
         </section>
 
         <section id="mcPanelRoles" role="tabpanel" aria-labelledby="mcTabRoles" hidden={shownTab !== "roles"} {...tabPanelMotion("roles")}>
-          <div className="mc-role-runtime"><Icon name="image" extra="sm" /><VisionModelStatus client={client} preview={preview} visible={shownTab === "roles"} /></div>
           <div className={roleLive ? `mc-view ${pagePhaseClass(rolePhase)}` : "mc-view"} data-page-dir={pageDir(roleDir)}>
           {roleDraft ? (
             <>

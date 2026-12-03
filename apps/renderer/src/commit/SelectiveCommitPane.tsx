@@ -442,7 +442,7 @@ export function SelectiveCommitPane({ client, sessionId, runtimeEpoch, available
             <input className="input mono" value={fixes} onChange={event => setFixes(event.target.value)} placeholder="#42, ENG-118" />
           </label>
           <details className={`scm-danger${amend || noVerify ? " is-armed" : ""}`}>
-            <summary><Icon name="chevron-r" extra="sm" />{tr("高级选项（谨慎）", "Advanced (use with care)")}{amend || noVerify ? <span className="chip red xs">{tr("已启用", "On")}</span> : null}</summary>
+            <summary data-marker="none"><Icon name="chevron-r" extra="sm" />{tr("高级选项（谨慎）", "Advanced (use with care)")}{amend || noVerify ? <span className="chip red xs">{tr("已启用", "On")}</span> : null}</summary>
             <label className="scm-check"><input type="checkbox" checked={amend} onChange={event => setAmend(event.target.checked)} />
               <span><b>{tr("修订上一个提交（amend）", "Amend the previous commit")}</b><small>{tr(`会改写 ${short(frozen.head)}，已推送的提交请勿使用。`, `Rewrites ${short(frozen.head)}. Avoid on commits that were already pushed.`)}</small></span></label>
             <label className="scm-check"><input type="checkbox" checked={noVerify} onChange={event => setNoVerify(event.target.checked)} />

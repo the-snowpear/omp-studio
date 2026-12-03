@@ -1,7 +1,8 @@
 import { SessionCompressionPane } from "./diagnostics/SessionCompressionPane";
 import { WorkspaceRecoveryPane } from "./diagnostics/WorkspaceRecoveryPane";
 import { NativeMaintenancePane } from "./diagnostics/NativeMaintenancePane";
-import { WorkspaceTabs, WorkspacePanel } from "./workspaces/Workspace";
+import { WorkspacePanel } from "./workspaces/Workspace";
+import { PageTabBar } from "./PageTabBar";
 import type { NativePreferencesContext } from "./settings/NativePreferencesPane";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import "./styles/diagnostics.css";
@@ -820,7 +821,16 @@ export function DiagnosticsPage({
 
   return (
     <div className="page-wide diag-page dx-page">
-<WorkspaceTabs<"runtime"|"maintenance"> id="diagnostics-workspace" label={t("diagnostics.title")} value={workspaceTab} onChange={setWorkspaceTab} items={[{id:"runtime",icon:"pulse",label:resolvedLanguage==="zh"?"运行环境":"Runtime"},{id:"maintenance",icon:"settings",label:resolvedLanguage==="zh"?"会话与维护":"Sessions and maintenance"}]}/>
+      <PageTabBar<"runtime" | "maintenance">
+        id="diagnostics-workspace"
+        ariaLabel={t("diagnostics.title")}
+        value={workspaceTab}
+        onChange={setWorkspaceTab}
+        items={[
+          { id: "runtime", icon: "pulse", label: resolvedLanguage === "zh" ? "运行环境" : "Runtime" },
+          { id: "maintenance", icon: "settings", label: resolvedLanguage === "zh" ? "会话与维护" : "Sessions and maintenance" },
+        ]}
+      />
 <WorkspacePanel id="diagnostics-workspace" name="runtime" active={workspaceTab==="runtime"}>
       <header className="dx-head">
         <div className="dx-head-copy">
@@ -1095,7 +1105,7 @@ export function DiagnosticsPage({
       </section>
 
       <details className="dx-advanced">
-        <summary><Icon name="chevron-r" extra="sm" /> {t("diagnostics.advancedDetailsSummary")}<span className="dx-advanced-count mono" aria-hidden="true">{capList.length}</span></summary>
+        <summary data-marker="none"><Icon name="chevron-r" extra="sm" /> {t("diagnostics.advancedDetailsSummary")}<span className="dx-advanced-count mono" aria-hidden="true">{capList.length}</span></summary>
         <div className="dx-advanced-body">
           <div className="dx-caps">
             {capList.length ? capList.map((capability) => (

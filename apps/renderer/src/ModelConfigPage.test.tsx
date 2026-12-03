@@ -162,7 +162,7 @@ it("reorders filtered provider cards while preserving hidden providers and keepi
     fireEvent.change(container.querySelector(".mr-toolbar input")!, { target: { value: "Visible" } });
     const rows = [...container.querySelectorAll<HTMLElement>(".pv-card")];
     expect(rows.map(row => row.dataset.id)).toEqual(["first", "last"]);
-    dragList(rows, 0, 1, 10, ".pv-drag");
+    dragList(rows, 0, 1, 8, ".pv-drag");
     await waitFor(() => expect(JSON.parse(window.localStorage.getItem("omp.providerDisplayOrder")!)).toEqual(["last", "hidden", "first"]));
     expect([...container.querySelectorAll<HTMLElement>(".pv-card")].map(row => row.dataset.id)).toEqual(["last", "first"]);
     expect(client.command).not.toHaveBeenCalled();
@@ -324,6 +324,8 @@ it("keeps the OpenCode Zen key draft through a live language switch in preview",
     <PreviewModeProvider switchEnabled><ModelConfigPage client={client} /></PreviewModeProvider>
   </I18nProvider>;
   const { rerender } = render(page("zh"));
+  // The providers tab folds the native roster by default.
+  fireEvent.click(await screen.findByRole("heading", { name: /原生供应商目录/ }));
   selectOption(await screen.findByRole("combobox", { name: "原生供应商" }), /OpenCode Zen/);
   const input = screen.getByLabelText<HTMLInputElement>("API Key");
   fireEvent.change(input, { target: { value: "test-zen-key" } });

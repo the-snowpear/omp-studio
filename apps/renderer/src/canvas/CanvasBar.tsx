@@ -7,7 +7,8 @@ import { Cover, projectName, useAge } from "./CanvasHome";
 /**
  * The canvas owns the window below the title bar, so it draws its own bar:
  * where you are (all canvases › this one), the live status the editor reports
- * into `statusSlot`, and the theme toggle the page header would have held.
+ * into `statusSlot`, and the theme toggle the page header would have held,
+ * plus the same trailing home button the conversation topbar ends with.
  * Switching back to chat is the rail's job.
  */
 export function CanvasBar({
@@ -18,6 +19,7 @@ export function CanvasBar({
   theme,
   setSlot,
   home,
+  onHome,
   open,
   create,
   rename,
@@ -30,6 +32,7 @@ export function CanvasBar({
   theme: "light" | "dark";
   setSlot(node: HTMLElement | null): void;
   home(): void;
+  onHome(): void;
   open(id: string): void;
   create(): void;
   rename(p: CanvasProject, name: string): Promise<void>;
@@ -102,6 +105,15 @@ export function CanvasBar({
         onClick={onToggleTheme}
       >
         <Icon name={theme === "dark" ? "moon" : "light"} />
+      </button>
+      <button
+        type="button"
+        className="cnv-icon-btn"
+        data-tip={t("nav.home")}
+        aria-label={t("nav.home")}
+        onClick={onHome}
+      >
+        <Icon name="home" />
       </button>
     </header>
   );

@@ -9,6 +9,7 @@ import "../styles/components.css";
 import "../styles/pages.css";
 import "../styles/typography.css";
 import "../App.css";
+import "../styles/tabs.css";
 const params = new URLSearchParams(location.search);
 document.documentElement.dataset.theme = params.get("theme") === "dark" ? "dark" : "light";
 const client = {

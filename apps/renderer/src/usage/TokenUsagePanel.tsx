@@ -126,7 +126,7 @@ export function TokenUsagePanel({ telemetry, view, onOpenCounter, onClose }: {
           const tokens = group.rows.reduce((sum, row) => sum + row.tokens, 0);
           const requests = group.rows.reduce((sum, row) => sum + row.requests, 0);
           return <details key={group.key} className="usage-disclosure">
-            <summary><Icon name={group.icon} extra="sm" /><span>{group.title}</span><span className="usage-summary-meta">{fmtTokens(tokens)} · {requests} {zh ? "次" : requests === 1 ? "call" : "calls"}</span><Icon name="chevron-r" extra="sm usage-chevron" /></summary>
+            <summary data-marker="none"><Icon name={group.icon} extra="sm" /><span>{group.title}</span><span className="usage-summary-meta">{fmtTokens(tokens)} · {requests} {zh ? "次" : requests === 1 ? "call" : "calls"}</span><Icon name="chevron-r" extra="sm usage-chevron" /></summary>
             <div className="usage-disclosure-body">
               <p className="usage-share-note">{group.note}</p>
               <ul className="usage-share">{group.rows.map(row => <li key={row.id}>
@@ -138,7 +138,7 @@ export function TokenUsagePanel({ telemetry, view, onOpenCounter, onClose }: {
           </details>;
         })}
         <details className="usage-disclosure">
-          <summary><Icon name="chart" extra="sm" /><span>{zh ? "更多用量明细" : "More usage details"}</span><Icon name="chevron-r" extra="sm usage-chevron" /></summary>
+          <summary data-marker="none"><Icon name="chart" extra="sm" /><span>{zh ? "更多用量明细" : "More usage details"}</span><Icon name="chevron-r" extra="sm usage-chevron" /></summary>
           <div className="usage-disclosure-body"><UsageRows rows={data.details} /></div>
         </details>
       </> : <div className="usage-empty" role="status"><Icon name="chart" /><strong>{view?.status === "loading" ? (zh ? "正在读取用量…" : "Loading usage…") : (zh ? "暂无用量记录" : "No usage recorded")}</strong><p>{zh ? "会话用量可用后，将在这里显示。" : "Session usage will appear here when available."}</p></div>}

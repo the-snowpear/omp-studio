@@ -318,7 +318,9 @@ export function draftProviderYamlNode(
   else delete next.note;
   if (draft.endpointUrl) next.baseUrl = draft.endpointUrl;
   else delete next.baseUrl;
-  next.api = mapApiAlias(draft.api);
+  // Provider-level `api` is chat-only in OMP; empty means each model names its own.
+  if (draft.api) next.api = mapApiAlias(draft.api);
+  else delete next.api;
   delete next.enabled;
   if (draft.local) next.local = true;
   else delete next.local;

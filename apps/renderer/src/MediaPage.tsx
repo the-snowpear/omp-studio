@@ -5,6 +5,7 @@ import { LiveAudioPane } from "./media/LiveAudioPane";
 import { ArtifactLibraryPane } from "./media/ArtifactLibraryPane";
 import { MediaWorkbench, takeMediaIntent } from "./media/MediaWorkbench";
 import { WorkspacePanel, WorkspaceTabs } from "./workspaces/Workspace";
+import { PageTabBar } from "./PageTabBar";
 import { useI18n } from "./i18n";
 import "./media/media.css";
 import { setCanvasIntent } from "./pageIntents";
@@ -54,10 +55,10 @@ export function MediaPage({
     onArtifactsChanged: changed,
   };
   return (
-    <div className="media-page workspace-page">
-      <WorkspaceTabs<MediaView>
+    <div className="page-wide media-page">
+      <PageTabBar<MediaView>
         id="media-workspace"
-        label={zh ? "媒体工作区" : "Media workspace"}
+        ariaLabel={zh ? "媒体工作区" : "Media workspace"}
         value={view}
         onChange={setView}
         items={[

@@ -139,7 +139,7 @@ export function AgentModelDetails({
       className="hub-dossier-fold agent-model-details"
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>
+      <summary data-marker="none">
         <Icon name="cpu" extra="sm" />
         <span>
           {zh ? "模型与思考" : "Models and thinking"}

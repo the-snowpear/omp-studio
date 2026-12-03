@@ -332,6 +332,7 @@ export interface ModelProviderUpsertInput {
   readonly name: string;
   readonly website?: string;
   readonly note?: string;
+  /** Chat protocol; "" writes none, and each model then names its own `api`. */
   readonly api: ModelApiKind | string;
   readonly endpointUrl?: string;
   readonly local?: boolean;

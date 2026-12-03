@@ -62,12 +62,12 @@ it.each([
   selectOption(screen.getByRole("combobox", { name: "Bedrock Messages API" }), "关");
 
   if (kind === "override") {
-    selectOption(triStateControl("Tools"), "关");
+    selectOption(triStateControl("工具调用"), "关");
     selectOption(triStateControl("读图输入"), "开");
     selectOption(triStateControl("Omit Max Output Tokens"), "关");
     selectOption(triStateControl("Remote Compaction"), "关");
   } else {
-    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Tools" }).checked).toBe(true);
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "工具调用" }).checked).toBe(true);
     expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "读图输入" }).checked).toBe(false);
     expect(switchControl("Omit Max Output Tokens").getAttribute("aria-checked")).toBe("false");
     expect(switchControl("Remote Compaction").getAttribute("aria-checked")).toBe("false");

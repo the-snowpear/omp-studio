@@ -3,6 +3,7 @@ import { thinkingForRoleModel, sameModelParameter, modelParameterValues } from "
 import type { AvailableModelRecord, ModelCatalogEntry, ModelConfigReadModel, ModelCostMeta, ModelPresetItem, ModelProviderRecord, ModelProviderRemoteCompaction, ModelProviderUpsertInput, ModelRoleRecord } from "@omp-studio/client-contract";
 import { clampRoleThinking, roleThinkingControl } from "@omp-studio/client-contract";
 import { MODEL_THINKING } from "../../preview/modelConfigFixtures";
+import { isRunnerApi } from "./modelPurpose";
 import { type CustomModelForm, type Draft, type DraftOverride, type DraftOverrideForm, type ModelEditState, type ModelRoleDraft, type SharedModelForm } from "./types";
 
 export function updateModelParameterDraft(current: ModelEditState | null, update: (draft: ModelParameterDraft) => ModelParameterDraft): ModelEditState | null {
@@ -221,12 +222,16 @@ export function blankDraft(): Draft {
 }
 
 export function draftFromProvider(provider: ModelProviderRecord): Draft {
+  // OMP rejects a runner API (`openai-images`, …) at provider level and then
+  // fails the whole models.yml. Earlier Studio builds wrote one there; move it
+  // onto the models that inherited it, so saving repairs the file.
+  const runner = isRunnerApi(provider.api) ? provider.api : "";
   return {
     id: provider.id,
     name: provider.name,
     website: provider.website ?? "",
     note: provider.note ?? "",
-    api: provider.api,
+    api: runner ? "" : provider.api,
     endpointUrl: provider.endpointUrl ?? "",
     local: provider.local,
     enabled: provider.enabled,
@@ -245,7 +250,7 @@ export function draftFromProvider(provider: ModelProviderRecord): Draft {
     remoteCompactionEnabled: provider.remoteCompaction?.enabled ?? false,
     remoteCompactionEndpoint: provider.remoteCompaction?.endpoint ?? "",
     remoteCompactionModel: provider.remoteCompaction?.model ?? "",
-    models: provider.models.map((model) => ({ ...model })),
+    models: provider.models.map((model) => (runner && !model.api ? { ...model, api: runner } : { ...model })),
     modelOverrides: { ...(provider.modelOverrides ?? {}) },
   };
 }

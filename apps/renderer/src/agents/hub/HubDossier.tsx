@@ -192,7 +192,7 @@ export function DossierSection({ title, count, children }: { title: string; coun
 export function DossierDisclosure({ title, icon, children }: { title: ReactNode; icon: "cpu" | "info"; children: ReactNode }) {
   return (
     <details className="hub-dossier-fold">
-      <summary>
+      <summary data-marker="none">
         <Icon name={icon} extra="sm" />
         <span>{title}</span>
         <Icon name="chevron-r" extra="sm" />

@@ -167,6 +167,49 @@ code, pre, .mono { font-family: var(--font-mono); }
 .icon.sm { width: 13px; height: 13px; }
 .icon.lg { width: 18px; height: 18px; }
 
+/* ---------- Disclosure ------------------------------------------------------
+   <details> arrives with the browser's own marker: a solid right-pointing
+   triangle drawn by the platform, not by this icon set — the one glyph in the
+   UI nobody chose, and it never matches the stroke icons next to it. Every
+   disclosure therefore shows the same chevron as `Icon` name="chevron-r"
+   (right while closed, turned down when open), drawn once here as a mask so it
+   tints with the row's own colour.
+
+   A component that already draws its own indicator — an `.icon` chevron, a
+   kebab menu — puts `data-marker="none"` on its <summary>, so nothing renders
+   two arrows. */
+summary { list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::before {
+  content: "";
+  flex: none;
+  display: inline-block;
+  /* 随行的字号缩放（原生 marker 本来就是字号相对量）：0.62em 高、0.36em 宽，
+     11px 的行与 14px 的行看起来一样重，不会在密集小字里显得突兀。 */
+  width: 0.36em;
+  height: 0.62em;
+  margin-inline-end: var(--sp-4);
+  /* 让墨迹中线落在文字的光学中线上：汉字与拉丁大写的视觉中线都在基线上方
+     约 0.36em，盒子高 0.62em，于是底边抬到基线上方 0.05em，任何字号都成立。
+     用 px 写死会在 10px 的小字行里偏低、在 14px 的大字行里偏高。 */
+  vertical-align: 0.05em;
+  background: currentColor;
+  /* 与 src/icons.tsx 的 `chevron-r` 同一条描边（90° 尖角、圆头），
+     viewBox 裁到描边外沿，mask 铺满盒子，墨迹就是这个盒子本身。 */
+  --disclosure-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='5.2 2.7 6.1 10.6'%3E%3Cpath d='M6 3.5 10.5 8 6 12.5' fill='none' stroke='%23000' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  -webkit-mask-image: var(--disclosure-chevron);
+  mask-image: var(--disclosure-chevron);
+  -webkit-mask-position: center;
+  mask-position: center;
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  transition: rotate var(--dur) var(--ease);
+}
+details[open] > summary::before { rotate: 90deg; }
+summary[data-marker="none"]::before { content: none; }
+
 /* Utility */
 .muted { color: var(--text-3); }
 .text2 { color: var(--text-2); }

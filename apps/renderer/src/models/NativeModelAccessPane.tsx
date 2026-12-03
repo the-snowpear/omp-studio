@@ -41,6 +41,7 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
   const [risk, setRisk] = useState(false), [riskAnswer, setRiskAnswer] = useState("");
   const [resume, setResume] = useState(false);
   const [now, setNow] = useState(() => Date.now());
+  const [expanded, setExpanded] = useState(false);
   const epoch = useRef(0), lock = useRef(false);
   const provider = auth.providers?.find(row => row.id === selected);
   const openCode = isOpenCodeProvider(selected);
@@ -121,8 +122,8 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
   const catalogDetail = refreshError || roster?.error;
   const canCheckOpenCode = canRefresh && (provider?.authenticated || keyStatus === "saved");
   const panelError = !openCode && refreshError !== undefined ? refreshError || tr("无法读取原生目录", "Native roster unavailable") : auth.error;
-  return <section className="model-native-access mp-sec">
-    <h3>{accounts ? tr("原生登录与凭据", "Native sign-in and credentials") : tr("原生供应商目录", "Native provider roster")}{preview && marks ? tr(" · 演示", " · Demo") : ""}</h3>
+  const heading = <h3>{accounts ? tr("原生登录与凭据", "Native sign-in and credentials") : tr("原生供应商目录", "Native provider roster")}{preview && marks ? tr(" · 演示", " · Demo") : ""}</h3>;
+  const body = <>
     {!openCode ? <p className="sec-desc">{tr("登录、风险确认与模型发现沿用当前 Runtime。Otari 等授权目录只显示该凭据实际获得的模型，不导入其他工作区的缓存。", "Sign-in, risk challenges and discovery use this Runtime. Authorized rosters such as Otari show only models granted to this credential, never another workspace's cache.")}</p> : null}
     <div className="model-native-toolbar">
       <AppSelect className={openCode ? "model-native-key-picker" : ""} aria-label={tr("原生供应商", "Native provider")} value={selected} disabled={!auth.providers?.length || busy || !!auth.busyProvider} onChange={event => onSelect(event.target.value)}>
@@ -218,7 +219,13 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
       <p className="small muted">{tr("恢复对本机所有会话生效（全局），之后的请求可能产生费用或再次触发限额。", "Resuming applies to every session on this machine (global). Later requests may cost money or hit the limit again.")}</p>
       <button className="btn primary" disabled={!!auth.busyProvider} onClick={() => void unpause()}>{tr("我已了解，恢复使用", "I understand, resume")}</button><button className="btn outline" onClick={() => setResume(false)}>{tr("取消", "Cancel")}</button>
     </div> : null}
-  </section>;
+  </>;
+  /* The accounts tab is the sign-in surface itself; on the providers tab the roster is secondary, so it starts folded. */
+  if (accounts) return <section className="model-native-access mp-sec">{heading}{body}</section>;
+  return <details className="model-native-access model-native-fold mp-sec" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary data-marker="none">{heading}<Icon name="chevron-r" extra="sm" /></summary>
+    {expanded ? <div className="model-native-fold-body">{body}</div> : null}
+  </details>;
 }
 
 /** Read-only checklist: never installs, signs in, refreshes OAuth or accepts a risk notice. */

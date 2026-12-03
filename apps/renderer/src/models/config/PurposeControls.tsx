@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { MODEL_PURPOSES, PURPOSE_ICON, type ModelPurpose } from "./modelPurpose";
@@ -22,6 +22,48 @@ export function PurposeChip({ purpose, showChat = false, count }: { purpose: Mod
 }
 
 type SegValue = ModelPurpose | "";
+
+/**
+ * A model's purpose. While it follows its provider (or the catalog) it reads
+ * as one quiet line; "set separately" opens the full choice. Picking "follow"
+ * again folds it back.
+ */
+export function PurposeField({
+  value,
+  inherited,
+  followLabel,
+  onChange,
+  children,
+}: {
+  /** "" while the model follows; otherwise its own purpose. */
+  value: SegValue;
+  /** The purpose it gets while following. */
+  inherited: ModelPurpose;
+  followLabel: string;
+  onChange: (next: SegValue) => void;
+  /** Notes under the field (role hint, video limit). */
+  children?: ReactNode;
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(value !== "");
+  const label = usePurposeLabel();
+  const choose = (next: SegValue) => { onChange(next); if (!next) setOpen(false); };
+  return (
+    <div className="field span2 mc-purpose-field">
+      <label>{t("modelConfig.purposeUi.label")}</label>
+      {open ? (
+        <PurposeSeg value={value} onChange={choose} inheritLabel={`${followLabel} · ${label(inherited)}`} />
+      ) : (
+        <div className="mc-purpose-follow">
+          <PurposeChip purpose={inherited} showChat />
+          <span className="mc-purpose-follow-text">{followLabel}</span>
+          <button type="button" className="btn small outline" onClick={() => setOpen(true)}>{t("modelConfig.purposeUi.setOwnPurpose")}</button>
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
 
 /**
  * Radio group of purposes. `inheritLabel` adds a leading "inherit" option

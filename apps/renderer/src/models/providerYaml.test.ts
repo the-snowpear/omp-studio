@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { ModelCatalogEntry } from "@omp-studio/client-contract";
+import type { ModelCatalogEntry, ModelProviderRecord } from "@omp-studio/client-contract";
 
 import { extractYamlMapEntry, mergeYamlMapEntry, parseStructured } from "../structured-editor";
+import { draftFromProvider } from "./config/drafts";
 import type { ProviderYamlDraft } from "./providerYaml";
 import { draftProviderYamlNode, serializeModelsYmlNode } from "./providerYaml";
 
@@ -27,6 +28,26 @@ it("Bedrock Messages draft uses native compat and preserves unrelated flags",()=
   const node=draftProviderYamlNode(draft({models:[model({id:"bedrock",bedrockMessagesApi:false})],modelOverrides:{catalog:{bedrockMessagesApi:true}}}),previous);
   expect((node.models as Array<Record<string,unknown>>)[0]?.compat).toEqual({bedrockMessagesApi:false,supportsToolChoice:false});
   expect((node.modelOverrides as Record<string,Record<string,unknown>>).catalog?.compat).toEqual({bedrockMessagesApi:true,supportsEffort:false});
+});
+
+// Earlier Studio builds wrote `api: openai-images` on the provider. OMP accepts
+// runner APIs only on models and then fails the whole models.yml; reopening and
+// saving must move the API onto the models and drop it from the provider.
+it("旧文件里供应商级的生图 API 在保存时挪到模型上", () => {
+  const legacy = `providers:
+  gateway:
+    api: openai-images
+    baseUrl: "https://img.example.com/v1"
+    models:
+      - id: gpt-image-1
+`;
+  const record = {
+    id: "gateway", name: "gateway", api: "openai-images", endpointUrl: "https://img.example.com/v1",
+    local: false, enabled: true, auth: { type: "none" }, models: [model({ id: "gpt-image-1" })],
+  } as unknown as ModelProviderRecord;
+  const node = derivedNode(draftFromProvider(record), legacy);
+  expect(node.api).toBeUndefined();
+  expect((node.models as Array<Record<string, unknown>>)[0]?.api).toBe("openai-images");
 });
 
 function model(overrides: Partial<ModelCatalogEntry> & { id: string }): ModelCatalogEntry {

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { ModelAdaptationInput, ModelAdaptationResult, StudioClient } from "@omp-studio/client-contract";
 import { ModelParameterEditor } from "./ModelParameterEditor";
@@ -34,6 +34,17 @@ it("saves gray recommendations as effective values and preserves manual override
   await waitFor(() => expect(query).toHaveBeenCalledTimes(2));
   expect(context.value).toBe("100000");
   expect(JSON.parse(screen.getByTestId("effective").textContent!).contextWindow).toBe(100000);
+});
+
+it("drops the default thinking level when its level is unticked, so the draft stays valid", async () => {
+  const query = vi.fn().mockResolvedValue(result);
+  render(<Editor client={{ query } as unknown as StudioClient} />);
+  await waitFor(() => expect(JSON.parse(screen.getByTestId("effective").textContent!).thinkingConfig?.defaultLevel).toBe("high"));
+  fireEvent.click(within(screen.getByRole("group", { name: "支持的思考档位" })).getByRole("checkbox", { name: "高" }));
+  const thinking = JSON.parse(screen.getByTestId("effective").textContent!).thinkingConfig;
+  expect(thinking).toMatchObject({ mode: "budget", efforts: ["low"] });
+  expect(thinking.defaultLevel).toBeUndefined();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("requires choosing between different matches before recommending their parameters", async () => {

@@ -1,6 +1,5 @@
 import { useCallback, useState } from "react";
 import type { RuntimeConnection, StudioClient } from "@omp-studio/client-contract";
-import { Icon } from "./icons";
 import { ActionProgressBar, type ActionProgress } from "./ActionProgressBar";
 import {
   formatRuntimeAutoRespawnCopy,
@@ -11,21 +10,31 @@ import {
 import { ensureRuntimeConnection } from "./runtimeEnsure";
 import { useI18n } from "./i18n";
 import { usePreviewMode } from "./preview/PreviewContext";
+import { StatusNotice } from "./StatusNotice";
 
+/**
+ * Runtime connection notice. Where it sits decides its layer:
+ * - `header`: a status capsule in the secondary page header (AppShell);
+ * - `float`: the same capsule floating over the conversation (workbench);
+ * - `inline`: an in-flow card for a surface that explains the state in its
+ *   own context (Agent Hub roster).
+ * A Runtime that simply has not started yet stays a quiet capsule; a real
+ * failure opens its card with the reason and the way back.
+ */
 export function RuntimeLossBanner({
   runtime,
   preview = false,
   client,
-  variant = "workbench",
-  floating = false,
+  placement = "header",
+  autoOpen,
   onOpenDiagnostics,
 }: {
   runtime?: RuntimeConnection;
   preview?: boolean;
   client?: StudioClient;
-  variant?: "workbench" | "hub";
-  /** 工作台里浮在对话区顶部，不占布局高度。 */
-  floating?: boolean;
+  placement?: "header" | "float" | "inline";
+  /** Whether a failure opens its card unasked (default: yes). */
+  autoOpen?: boolean;
   onOpenDiagnostics?: () => void;
 }) {
   const { marks } = usePreviewMode();
@@ -57,13 +66,18 @@ export function RuntimeLossBanner({
     setProgress(null);
   }, [client, marks, preview, zh]);
 
-  const floatClass = floating && variant === "workbench" ? " is-floating" : "";
   const status = runtime?.status ?? "unavailable";
   if (status === "connecting") {
-    return <div className={`${variant === "hub" ? "hub-conn" : "banner"}${floatClass}`} role="status" aria-busy="true">
-      <span className="spinner" aria-hidden="true" />
-      <span>{zh ? "Runtime 正在准备，工作台已可用；连接完成后即可发送消息。" : "Runtime is preparing. The workbench is ready; you can send messages once connected."}</span>
-    </div>;
+    return (
+      <StatusNotice
+        tone="busy"
+        noticeKey="connecting"
+        placement={placement}
+        zh={zh}
+        title={zh ? "Runtime 正在准备" : "Runtime is preparing"}
+        detail={zh ? "工作台已可用；连接完成后即可发送消息。" : "The workbench is ready; you can send messages once connected."}
+      />
+    );
   }
   if (status !== "disconnected" && status !== "unavailable") {
     return null;
@@ -84,39 +98,49 @@ export function RuntimeLossBanner({
   const actionMessage = message !== null && !copy.detail.includes(message) ? message : null;
   const auto = runtime?.autoRespawn === undefined ? undefined : formatRuntimeAutoRespawnCopy(runtime.autoRespawn, t);
   const canReconnect = runtimeCanReconnect(runtime);
-  const tone = dormant ? "blue" : "red";
-  const className = `${variant === "hub" ? `hub-conn ${tone}` : `banner ${tone}`}${busy ? " is-busy" : ""}${floatClass}`;
-  const detailClass = variant === "hub" ? "hc-detail" : "banner-detail";
-  const actionsClass = variant === "hub" ? "hc-actions" : "banner-actions";
-  const copyClass = variant === "hub" ? "hc-copy" : undefined;
+  const connectLabel = busy ? (zh ? "正在连接…" : "Connecting…") : dormant ? (zh ? "立即连接" : "Connect now") : (zh ? "重新连接" : "Reconnect");
+  const label = dormant
+    ? copy.title
+    : status === "disconnected"
+      ? (zh ? "Runtime 已断开" : "Runtime disconnected")
+      : (zh ? "Runtime 不可用" : "Runtime unavailable");
 
   return (
-    <div className={className} role={dormant ? "status" : "alert"} aria-busy={busy || undefined}>
-      <Icon name={dormant ? "info" : "alert"} extra="sm" />
-      <span className={copyClass}>
-        <b>{copy.title}</b>
-        {" · "}
-        <span className={detailClass}>
-          {copy.detail}
-          {auto === undefined ? "" : ` ${auto}${zh ? "。" : "."}`}
-          {actionMessage === null ? "" : ` ${actionMessage}`}
-        </span>
-      </span>
-      <span className={actionsClass}>
-        {canReconnect ? (
-          <button type="button" className="btn small outline" disabled={busy} onClick={() => void reconnect()}>
-            {busy ? (zh ? "正在连接…" : "Connecting…") : dormant ? (zh ? "立即连接" : "Connect now") : (zh ? "重新连接" : "Reconnect")}
-          </button>
-        ) : null}
-        {onOpenDiagnostics ? (
-          <button type="button" className="btn small outline" onClick={onOpenDiagnostics}>
-            {zh ? "诊断中心" : "Diagnostics"}
-          </button>
-        ) : null}
-      </span>
-      {progress !== null ? (
-        <ActionProgressBar compact label={progress.label} step={progress.step} steps={progress.steps} />
-      ) : null}
-    </div>
+    <StatusNotice
+      tone={dormant ? "info" : "danger"}
+      noticeKey={dormant ? "dormant" : `${status}:${runtime?.unavailableCode ?? runtime?.disconnectCode ?? ""}`}
+      placement={placement}
+      {...(autoOpen === undefined ? {} : { autoOpen })}
+      expand={progress !== null || actionMessage !== null}
+      onFold={() => setMessage(null)}
+      busy={busy}
+      zh={zh}
+      label={label}
+      title={copy.title}
+      detail={auto === undefined ? copy.detail : `${copy.detail} ${auto}${zh ? "。" : "."}`}
+      quickAction={dormant && canReconnect ? (
+        <button type="button" className="np-act" disabled={busy} onClick={() => void reconnect()}>{connectLabel}</button>
+      ) : undefined}
+      actions={canReconnect || onOpenDiagnostics ? (
+        <>
+          {canReconnect ? (
+            <button type="button" className={`btn small ${dormant ? "outline" : "primary"}`} disabled={busy} onClick={() => void reconnect()}>
+              {connectLabel}
+            </button>
+          ) : null}
+          {onOpenDiagnostics ? (
+            <button type="button" className="btn small" onClick={onOpenDiagnostics}>
+              {zh ? "诊断中心" : "Diagnostics"}
+            </button>
+          ) : null}
+        </>
+      ) : undefined}
+      footer={progress !== null || actionMessage !== null ? (
+        <>
+          {actionMessage === null ? null : <div className="nc-note">{actionMessage}</div>}
+          {progress === null ? null : <ActionProgressBar compact label={progress.label} step={progress.step} steps={progress.steps} />}
+        </>
+      ) : undefined}
+    />
   );
 }

@@ -3,14 +3,6 @@
    主 Agent 横幅 · Roster（列表+详情） · Transcript · Jobs · IRC
    ============================================================ */
 
-/* 打开对话预览时 .page-body 改为 overflow:hidden，经典滚动条会消失。
-   Hub 页是 margin:0 auto 居中的，滚动条占宽一没，整块会往右跳。
-   始终预留滚动条槽，和模型配置页同一做法；用 data-route 而不是
-   :has(.is-chat-preview)，避免子节点挂上后 Chromium 晚一帧才匹配。 */
-.page-body[data-route="agent-hub"] {
-  scrollbar-gutter: stable;
-}
-
 /* ---------- 页面骨架：高度由内容决定，超过视口时自然滚动 ---------- */
 .hub-page {
   max-width: 1080px;
@@ -51,25 +43,8 @@
 /* 行高由视口决定，详情面自己滚动。 */
 .hub-cols.is-deck .hub-detail { min-height: 0; }
 .hub-view-seg button { display: inline-flex; align-items: center; gap: var(--sp-4); }
-.hub-page > .workspace-tabbar { flex-shrink: 0; margin-bottom: 0; }
+.hub-page > .page-tabbar { flex-shrink: 0; margin-bottom: 0; }
 
-/* ---------- 连接横幅（offline / reconnecting / stale / resync / limited） ---------- */
-.hub-conn {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-10);
-  padding: 8px var(--sp-14);
-  border-radius: var(--r-8);
-  font-size: var(--fs-12);
-}
-.hub-conn.red { background: var(--red-soft); color: var(--red); }
-.hub-conn.amber { background: var(--amber-soft); color: var(--amber); }
-.hub-conn.blue { background: var(--blue-soft); color: var(--blue); }
-.hub-conn .hc-detail { color: var(--text-2); flex: 1; min-width: 0; }
-.hub-conn .hc-copy { flex: 1; min-width: 0; }
-.hub-conn .hc-actions { display: flex; gap: var(--sp-6); flex: none; }
-.hub-conn.is-busy { flex-wrap: wrap; }
-.hub-conn .action-progress { flex: 1 1 100%; }
 
 /* ---------- 主 Agent 横幅卡 ---------- */
 .hub-main {

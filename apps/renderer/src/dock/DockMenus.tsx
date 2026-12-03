@@ -225,7 +225,7 @@ function DockPanelActions({ panels, groupId, onClose }: PanelMenuProps) {
     <div className="menu-label">{title}</div>
     {/* The group menu is also the right region's add/hide entry. */}
     {wholeGroup ? <MenuSection label={copy("添加工具", "Add tool")} icon="plus"><DockToolItems onClose={onClose} /></MenuSection> : null}
-    <MenuSection label={wholeGroup ? copy("整组移动到", "Move group to") : copy("移动到", "Move to")} icon="handoff">
+    <MenuSection label={wholeGroup ? copy("整组移动到", "Move group to") : copy("移动到", "Move to")} icon="arrow-r">
       {(["left", "rail", "right", "bottom"] as const).filter(region => region !== "rail" || !panels.some(panel => definitions.find(definition => definition.id === panel)?.content)).map(region => {
         const groups = region === "right" || region === "bottom" ? layout[region].groups : [];
         return groups.length > 1 ? groups.map((targetGroup, index) => <MenuItem key={targetGroup.id} disabled={locked} title={locked ? lockReason : undefined} onClick={() => move({ region, groupId: targetGroup.id })}>{regionName(region, copy)} · {region === "right" ? (index === 0 ? copy("上方组", "Upper group") : copy("下方组", "Lower group")) : (index === 0 ? copy("左组", "Left group") : copy("右组", "Right group"))}</MenuItem>) : <MenuItem key={region} disabled={locked} title={locked ? lockReason : undefined} onClick={() => move({ region })}>{regionName(region, copy)}</MenuItem>;

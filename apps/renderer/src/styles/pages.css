@@ -118,6 +118,35 @@
 /* env-check 等不在导航里的页面：气泡无处安放，隐藏。 */
 .page-nav.no-bubble .nav-window { display: none; }
 
+/* 页头状态胶囊（Runtime / Host）。卡片向下展开，压在页面内容之上。 */
+.page-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  flex: none;
+}
+.page-status:empty { display: none; }
+/* 沉浸页（画布）没有页头：胶囊浮在它自带工具条下方正中，卡片挂在胶囊下居中。 */
+.page { position: relative; }
+.page-status.is-floating {
+  position: absolute;
+  top: calc(var(--topbar-h) + var(--sp-10));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-float);
+}
+.page-status.is-floating .notice-pill { box-shadow: var(--shadow-menu); }
+.page-status.is-floating .notice-anchor > .notice-card {
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  transform-origin: top center;
+}
+/* 窄窗口：胶囊只留状态点和快捷操作，说明在卡片里。 */
+@media (max-width: 900px) {
+  .page-head .notice-pill .np-label { display: none; }
+}
+
 /* 场景切换器 FAB 是工作台专属（演示入口），二级页视图隐藏；
    display:flex 与 [hidden] 冲突，需要 !important。 */
 .scenario-fab[hidden] { display: none !important; }

@@ -13,7 +13,10 @@
 .shell-token[data-state="fail"], .shell-view-row[data-state="fail"] { color: var(--red); }
 .shell-view-value { margin-inline-start: 10px; color: var(--text-3); font-size: var(--fs-11); }
 .context-cache { padding: var(--sp-8) 0; font-size: var(--fs-11); color: var(--text-3); }
-.context-cache summary { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
+/* 行内两段：状态 chip 与 token 数分列两端，chevron 由 base.css 统一画在最前，
+   所以间距用 gap + 末段 auto margin，不用 space-between（三个孩子会摊成居中）。 */
+.context-cache summary { display: flex; align-items: center; gap: var(--sp-6); cursor: pointer; }
+.context-cache summary > :last-child { margin-inline-start: auto; }
 .context-cache p { margin: var(--sp-6) 0 0; }
 .json-tree summary { cursor: pointer; color: var(--text-2); padding: 2px 0; }
 .json-tree-children { margin-inline-start: 14px; border-inline-start: 1px solid var(--border); padding-inline-start: 10px; }

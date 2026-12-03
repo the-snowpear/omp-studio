@@ -7,7 +7,8 @@ import { getPreviewAgentDefinitions } from "./preview/agentSpawnPreview";
 import { ModelDelegationList } from "./ModelDelegationList";
 import { AgentBtwPane } from "./btw/AgentBtwPane";
 import { ServicesPane } from "./services/ServicesPane";
-import { WorkspacePanel, WorkspaceTabs } from "./workspaces/Workspace";
+import { WorkspacePanel } from "./workspaces/Workspace";
+import { PageTabBar } from "./PageTabBar";
 import { useI18n } from "./i18n";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
@@ -16,6 +17,7 @@ import type { AgentId, AgentTranscriptMessage, OpaqueCursor, OperatorStateSnapsh
 import { agentJobTree, buildJobTree, type JobTreeRow } from "./conversation/jobTree";
 import type { MentionCandidate } from "./composer/types";
 import { RuntimeLossBanner } from "./RuntimeLossBanner";
+import { StatusNotice } from "./StatusNotice";
 import { Icon } from "./icons";
 import { buildPreviewHub } from "./hubPreview";
 import type { PreviewMetrics } from "./hubPreview";
@@ -148,7 +150,7 @@ export function AgentHubPage({
     const scroller = root?.closest<HTMLElement>(".page-body");
     if (!root || !scroller) return;
     const measure = () => {
-      const bar = root.querySelector<HTMLElement>(":scope > .workspace-tabbar");
+      const bar = root.querySelector<HTMLElement>(":scope > .page-tabbar");
       root.style.setProperty("--hub-scroll-h", `${scroller.clientHeight}px`);
       root.style.setProperty("--hub-bar-h", `${bar?.offsetHeight ?? 0}px`);
       // Content under the columns ends the sticky range early; leave room for it
@@ -165,7 +167,7 @@ export function AgentHubPage({
     const observer = new Observer(measure);
     observer.observe(scroller);
     observer.observe(root);
-    const bar = root.querySelector<HTMLElement>(":scope > .workspace-tabbar");
+    const bar = root.querySelector<HTMLElement>(":scope > .page-tabbar");
     if (bar) observer.observe(bar);
     return () => observer.disconnect();
   }, []);
@@ -1349,9 +1351,9 @@ export function AgentHubPage({
       id="hubRoot"
       ref={rootRef}
     >
-      <WorkspaceTabs<"agents" | "jobs" | "services">
+      <PageTabBar<"agents" | "jobs" | "services">
         id="hub-workspace"
-        label={zh ? "代理工作区" : "Agent workspace"}
+        ariaLabel={zh ? "代理工作区" : "Agent workspace"}
         value={workspaceTab}
         onChange={setWorkspaceTab}
         items={[
@@ -1412,31 +1414,33 @@ export function AgentHubPage({
             {...(runtime === undefined ? {} : { runtime })}
             {...(client === undefined ? {} : { client })}
             preview={preview}
-            variant="hub"
+            placement="inline"
             {...(onOpenDiagnostics === undefined ? {} : { onOpenDiagnostics })}
           />
         ) : null}
         {connKind === "reconnecting" ? (
-          <div className="hub-conn amber">
-            <span className="spinner" />
-            <b>{zh ? "正在重连" : "Reconnecting"}</b>
-            <span className="hc-detail">
-              {zh
-                ? "与 runtime 的连接中断，正在重试… roster 为最后一次同步的快照。"
-                : "Connection to runtime lost, retrying… Roster shows the last synced snapshot."}
-            </span>
-          </div>
+          <StatusNotice
+            tone="busy"
+            noticeKey="hub-reconnecting"
+            placement="inline"
+            zh={zh}
+            title={zh ? "正在重连" : "Reconnecting"}
+            detail={zh
+              ? "与 runtime 的连接中断，正在重试… roster 为最后一次同步的快照。"
+              : "Connection to runtime lost, retrying… Roster shows the last synced snapshot."}
+          />
         ) : null}
         {connKind === "resync" ? (
-          <div className="hub-conn blue">
-            <span className="spinner" />
-            <b>{zh ? "状态回源中" : "Resyncing state"}</b>
-            <span className="hc-detail">
-              {zh
-                ? "正在恢复最新 Runtime 状态，敏感操作已暂停。"
-                : "Restoring latest runtime state; sensitive actions are paused."}
-            </span>
-          </div>
+          <StatusNotice
+            tone="busy"
+            noticeKey="hub-resync"
+            placement="inline"
+            zh={zh}
+            title={zh ? "状态回源中" : "Resyncing state"}
+            detail={zh
+              ? "正在恢复最新 Runtime 状态，敏感操作已暂停。"
+              : "Restoring latest runtime state; sensitive actions are paused."}
+          />
         ) : null}
 
         <div className="hub-main">

@@ -6,7 +6,7 @@
   --tab-height: 32px;
 }
 
-:is(.tabs, .mc-tabs, .workspace-tabs, .sd-tabs, .skillshare-tabs)[role="tablist"] {
+:is(.tabs, .page-tabbar-tabs, .workspace-tabs, .sd-tabs, .skillshare-tabs)[role="tablist"] {
   min-width: 0;
   max-width: 100%;
   flex-wrap: nowrap;
@@ -14,7 +14,7 @@
   scrollbar-width: thin;
 }
 
-:is(.tabs, .mc-tabs, .workspace-tabs, .sd-tabs, .cap-side, .skillshare-tabs, .dk-head-chips)[role="tablist"] > [role="tab"] {
+:is(.tabs, .page-tabbar-tabs, .workspace-tabs, .sd-tabs, .cap-side, .skillshare-tabs, .dk-head-chips)[role="tablist"] > [role="tab"] {
   box-sizing: border-box;
   flex-shrink: 0;
   min-width: 0;
@@ -26,25 +26,84 @@
   transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 
-:is(.tabs, .mc-tabs, .workspace-tabs, .sd-tabs, .cap-side, .skillshare-tabs)[role="tablist"] > [role="tab"] {
+:is(.tabs, .page-tabbar-tabs, .workspace-tabs, .sd-tabs, .cap-side, .skillshare-tabs)[role="tablist"] > [role="tab"] {
   height: var(--tab-height);
 }
 
-:is(.tabs, .mc-tabs, .workspace-tabs, .sd-tabs, .cap-side, .skillshare-tabs, .dk-head-chips)[role="tablist"] > [role="tab"]:hover {
+:is(.tabs, .page-tabbar-tabs, .workspace-tabs, .sd-tabs, .cap-side, .skillshare-tabs, .dk-head-chips)[role="tablist"] > [role="tab"]:hover {
   background: var(--surface-hover);
   color: var(--text);
 }
 
-:is(.tabs, .mc-tabs, .workspace-tabs, .sd-tabs, .cap-side, .skillshare-tabs, .dk-head-chips)[role="tablist"] > [role="tab"]:is(.active, [aria-selected="true"]) {
+:is(.tabs, .page-tabbar-tabs, .workspace-tabs, .sd-tabs, .cap-side, .skillshare-tabs, .dk-head-chips)[role="tablist"] > [role="tab"]:is(.active, [aria-selected="true"]) {
   background: var(--surface);
   border-color: var(--border);
   color: var(--text);
   box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
 }
 
-:is(.tabs, .mc-tabs, .workspace-tabs, .sd-tabs, .cap-side, .skillshare-tabs, .dk-head-chips)[role="tablist"] > [role="tab"]:focus-visible {
+:is(.tabs, .page-tabbar-tabs, .workspace-tabs, .sd-tabs, .cap-side, .skillshare-tabs, .dk-head-chips)[role="tablist"] > [role="tab"]:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
+}
+
+/* Shared top-level secondary page tab bar (PageTabBar).
+ * Removing .page-body top padding lets the sticky bar sit flush under
+ * .page-head without exposing scrolled content above it; reserving the
+ * scrollbar gutter keeps centered .page-wide content from shifting horizontally
+ * when switching between short and tall tabs. */
+.page-body[data-page-tabbar],
+.page-body:has(> * > .page-tabbar),
+.page-body:has(> .page-tabbar) {
+  padding-top: 0;
+  /* The sticky bar expands by this same gutter, including narrow windows. */
+  padding-inline: var(--sp-32);
+  scrollbar-gutter: stable;
+}
+
+.page-tabbar {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-base);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  margin: 0 calc(-1 * var(--sp-32)) var(--sp-14);
+  padding: var(--sp-12) var(--sp-32) var(--sp-8);
+  min-height: 59px;
+  box-sizing: border-box;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.page-tabbar-tabs {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-8);
+  background: var(--surface-2);
+}
+
+.page-tabbar-tabs > [role="tab"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-6);
+  padding: 0 var(--sp-14);
+  font: var(--fw-medium) var(--fs-12)/1 var(--font-ui);
+  cursor: pointer;
+}
+
+.page-tabbar-tabs .chip { font-weight: var(--fw-regular); }
+
+.page-tabbar-actions {
+  margin-left: auto;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sp-8);
 }
 
 /* The overflow picker stays outside the scrollport and the tablist semantics. */

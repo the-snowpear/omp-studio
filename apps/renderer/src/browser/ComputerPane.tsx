@@ -324,7 +324,7 @@ function LegacyComputerPane({ client, sessionId, available, visible, capabilitie
       </div>
 
       <details className="computer-permissions">
-        <summary><span><Icon name="settings" />{zh ? "系统权限" : "System permissions"}</span><span className={status?.enabled && granted === 3 ? "is-granted" : ""}>{permissionSummary}<Icon name="chevron-d" /></span></summary>
+        <summary data-marker="none"><span><Icon name="settings" />{zh ? "系统权限" : "System permissions"}</span><span className={status?.enabled && granted === 3 ? "is-granted" : ""}>{permissionSummary}<Icon name="chevron-d" /></span></summary>
         <div className="computer-permission-body">
           <div className="computer-setting"><div><strong>{zh ? "原生电脑能力" : "Native Computer Use"}</strong><p>{zh ? "对所有会话生效，输入遵循原生审批" : "Global preference. Native input approvals apply."}</p></div><button type="button" className="switch" role="switch" aria-label={zh ? "原生电脑能力" : "Native Computer Use"} aria-checked={!!status?.enabled} disabled={!status || !can("computer.configure") || configuring} onClick={() => setConfigureConfirm(!status?.enabled)} /></div>
           <dl>{permissionRows.map(row => <div key={row.icon}><dt><Icon name={row.icon} />{row.label}</dt><dd className={status?.enabled && row.value === "granted" ? "is-granted" : status?.enabled && row.value === "denied" ? "is-denied" : ""}>{!status ? zh ? "未检测" : "Not checked" : !status.enabled ? zh ? "待启用" : "Enable to check" : PERMISSION_LABELS[row.value ?? "unknown"]?.[zh ? 0 : 1] ?? (zh ? "未检测" : "Not checked")}</dd></div>)}</dl>

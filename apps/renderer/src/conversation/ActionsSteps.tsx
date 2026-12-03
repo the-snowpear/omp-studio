@@ -74,7 +74,7 @@ export function ActionsSteps({ view, zh, parentStatus }: { view: JobActionsView;
         const logs = view.failedLogs?.filter(log => log.runId === run.id && log.jobId === job.id) ?? [];
         return <li className={`ji-actions-job is-${jobState.kind}`} key={job.id}>
           <details>
-            <summary>
+            <summary data-marker="none">
               <StepNode tone={TONES[jobState.kind]} icon={jobState.kind === "running" ? "play" : undefined} />
               <span className="ji-actions-job-main">
                 <span className="ji-actions-job-name">{job.name}</span>

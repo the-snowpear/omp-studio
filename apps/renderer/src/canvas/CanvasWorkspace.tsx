@@ -18,12 +18,13 @@ type Props = {
   runtimeAvailable: boolean;
   theme: "light" | "dark";
   onToggleTheme(): void;
+  onHome(): void;
 };
 export default function CanvasWorkspace(props: Props) {
   const { preview } = usePreviewMode();
   return <Workspace key={String(preview)} {...props} preview={preview} />;
 }
-function Workspace({ client, preview, runtimeAvailable, theme, onToggleTheme }: Props & { preview: boolean }) {
+function Workspace({ client, preview, runtimeAvailable, theme, onToggleTheme, onHome }: Props & { preview: boolean }) {
   const { t } = useI18n(),
     { marks } = usePreviewMode();
   const { projects, repository, unavailable, update, forget } = useCanvasProjects(client, preview);
@@ -125,6 +126,7 @@ function Workspace({ client, preview, runtimeAvailable, theme, onToggleTheme }: 
         theme={theme}
         setSlot={setSlot}
         home={() => open(null)}
+        onHome={onHome}
         open={open}
         create={() => setDialog({ kind: "create" })}
         rename={rename}

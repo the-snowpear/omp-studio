@@ -6,6 +6,9 @@
 import { BUILTIN_MODEL_ROLES } from "@omp-studio/client-contract";
 import { isZh } from "../i18n";
 
+/** Kind a runner API implies; the Runtime reports it on models that write no `kind:`. */
+const RUNNER_KIND: Readonly<Record<string, "image" | "video" | "tts" | "stt" | "embedding">> = { "openai-images": "image", "openrouter-images": "image", "openrouter-video": "video", "openai-speech": "tts", "xai-tts": "tts", "openai-transcriptions": "stt", "openai-embeddings": "embedding" };
+
 import type {
   ModelAuthType,
   ModelCatalogEntry,
@@ -171,14 +174,15 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
       models: [m("glm-4.6", "GLM 4.6", 200000, 8192, { reason: true, status: "disabled" })],
     }),
     provider({
-      id: "image-gateway", name: zh ? "生图网关" : "Image gateway", source: "custom", status: "available",
-      statusDetail: zh ? "环境变量已检测到" : "Environment variable detected", api: "openai-images",
+      id: "image-gateway", name: zh ? "媒体网关" : "Media gateway", source: "custom", status: "available",
+      statusDetail: zh ? "环境变量已检测到" : "Environment variable detected", api: "",
       endpointUrl: "https://images.example.test/v1", local: false, enabled: true,
-      note: zh ? "OpenAI 兼容 /v1/images 专用生图服务" : "Dedicated OpenAI-compatible /v1/images service",
+      note: zh ? "没有对话协议：图片走 /v1/images，语音走单独地址的 /v1/audio/speech" : "No chat protocol: images use /v1/images, speech uses /v1/audio/speech at its own address",
       auth: { type: "env", hasSecret: true, envName: "IMAGE_GATEWAY_API_KEY" },
       models: [
-        { id: "gpt-image-1", selector: "gpt-image-1", name: "GPT Image 1", image: true, reasoning: false, tools: false, status: "available", source: "custom" },
-        { id: "flux-1.1-pro", selector: "flux-1.1-pro", name: "FLUX 1.1 Pro", image: false, reasoning: false, tools: false, status: "available", source: "custom" },
+        { id: "gpt-image-1", selector: "gpt-image-1", name: "GPT Image 1", api: "openai-images", image: true, reasoning: false, tools: false, status: "available", source: "custom" },
+        { id: "flux-1.1-pro", selector: "flux-1.1-pro", name: "FLUX 1.1 Pro", api: "openai-images", image: false, reasoning: false, tools: false, status: "available", source: "custom" },
+        { id: "tts-1-hd", selector: "tts-1-hd", name: "TTS 1 HD", api: "openai-speech", baseUrl: "https://speech.example.test/v1", image: false, reasoning: false, tools: false, status: "available", source: "custom" },
       ],
     }),
   ];
@@ -211,8 +215,8 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
   if (demoOpenAI) {
     (demoOpenAI.models as ModelCatalogEntry[]).push(...withSelector(demoOpenAI.id, [
       { ...m("gpt-image-1", "GPT Image", 128000, 8192, { img: true }), kind: "image", api: "openai-images" },
-      { ...m("gpt-4o-mini-tts", "Mini TTS", 4096, 4096), kind: "tts" },
-      { ...m("whisper-1", "Whisper", 4096, 4096), kind: "stt" },
+      { ...m("gpt-4o-mini-tts", "Mini TTS", 4096, 4096), api: "openai-speech" },
+      { ...m("whisper-1", "Whisper", 4096, 4096), api: "openai-transcriptions" },
     ]));
   }
   const availableModels: import("@omp-studio/client-contract").AvailableModelRecord[] = providers.flatMap((item) =>
@@ -234,7 +238,7 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
         name: model.name,
         reasoning: model.reasoning,
         // The Runtime reports the kind a runner API implies even when models.yml writes none.
-        ...(model.kind !== undefined ? { kind: model.kind } : item.api === "openai-images" ? { kind: "image" as const } : {}),
+        ...(model.kind !== undefined ? { kind: model.kind } : model.api && RUNNER_KIND[model.api] ? { kind: RUNNER_KIND[model.api]! } : {}),
         ...(model.api === undefined ? {} : { api: model.api }),
         ...(item.id === "anthropic" ? { webSearch: "anthropic" } : model.webSearch === undefined ? {} : { webSearch: model.webSearch }),
         image: model.image,
@@ -273,7 +277,7 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
       { id: "openai", name: "OpenAI", available: true, authenticated: false },
       { id: "google-gemini", name: "Google Gemini", available: true, authenticated: true },
     ],
-    generatedModelsYml: "providers:\n  anthropic:\n    api: anthropic-messages\n  image-gateway:\n    baseUrl: https://images.example.test/v1\n    apiKey: IMAGE_GATEWAY_API_KEY\n    api: openai-images\n    models:\n      - id: gpt-image-1\n        name: GPT Image 1\n        input: [text, image]\n        supportsTools: false\n      - id: flux-1.1-pro\n        name: FLUX 1.1 Pro\n        supportsTools: false\n",
+    generatedModelsYml: "providers:\n  anthropic:\n    api: anthropic-messages\n  image-gateway:\n    baseUrl: https://images.example.test/v1\n    apiKey: IMAGE_GATEWAY_API_KEY\n    models:\n      - id: gpt-image-1\n        name: GPT Image 1\n        api: openai-images\n        input: [text, image]\n        supportsTools: false\n      - id: flux-1.1-pro\n        name: FLUX 1.1 Pro\n        api: openai-images\n        supportsTools: false\n      - id: tts-1-hd\n        name: TTS 1 HD\n        api: openai-speech\n        baseUrl: https://speech.example.test/v1\n        supportsTools: false\n",
     generatedConfigYml: "modelRoles:\n  default: anthropic/claude-sonnet-4.5\n  image: image-gateway/gpt-image-1\n",
     modelsPath: "~/.omp/agent/models.yml",
     runtimeEffectHint: zh ? "改动只作用于当前页面，尚未写入本机 OMP 配置。" : "Changes apply to this view only and are not written to local OMP config.",

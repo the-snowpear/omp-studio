@@ -27,6 +27,18 @@ it("presents a conversation whose Runtime has not started as a quiet notice, not
   expect(screen.getByRole("button", { name: "重新连接" })).toBeTruthy();
 });
 
+it("opens a failure card that stays folded until a different failure arrives", () => {
+  const failure = (code: string) => ({ status: "unavailable" as const, classification: "unavailable" as const, unavailableCode: code, unavailableReason: `Error: ${code}` });
+  const { rerender } = render(<RuntimeLossBanner client={{} as StudioClient} runtime={failure("launch-failed") as never} />);
+  expect(screen.getByRole("button", { name: "重新连接" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "收起" }));
+  expect(screen.queryByRole("button", { name: "重新连接" })).toBeNull();
+  rerender(<RuntimeLossBanner client={{} as StudioClient} runtime={failure("launch-failed") as never} />);
+  expect(screen.queryByRole("button", { name: "重新连接" })).toBeNull();
+  rerender(<RuntimeLossBanner client={{} as StudioClient} runtime={failure("protocol-mismatch") as never} />);
+  expect(screen.getByRole("button", { name: "重新连接" })).toBeTruthy();
+});
+
 it("shows a failed reconnect reason once when Runtime reports the same failure", async () => {
   const reason = "Studio Bridge disconnected or Runtime exited before startup completed";
   vi.mocked(ensureRuntimeConnection).mockResolvedValue({ ok: false, message: reason });

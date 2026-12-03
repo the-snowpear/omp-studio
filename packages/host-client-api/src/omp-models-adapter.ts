@@ -1162,7 +1162,9 @@ function providerFromYaml(
     source: preset ? "builtin" : "custom",
     status,
     statusDetail,
-    api: mapApi(yaml.api ?? preset?.api),
+    // No `api:` means the provider has no chat protocol of its own: each model
+    // then names one (OMP only accepts chat protocols at provider level).
+    api: (yaml.api ?? preset?.api) ? mapApi(yaml.api ?? preset?.api) : "",
     configurationMode: id === "antigravity-cli" || yaml.api === "antigravity-acp" ? "managed" : "http",
     ...(endpointUrl === undefined ? {} : { endpointUrl }),
     local: Boolean(preset?.local ?? raw.local === true),
@@ -1282,7 +1284,10 @@ export function toYamlProvider(input: ModelProviderUpsertInput, previous: Record
     if (input.endpointUrl) next.baseUrl = input.endpointUrl;
     else delete next.baseUrl;
   }
-  next.api = mapApi(input.api);
+  // OMP's provider-level `api` is chat-only; image, speech and other runner
+  // APIs live on each model. An empty value writes no provider protocol.
+  if (input.api) next.api = mapApi(input.api);
+  else delete next.api;
   delete next.enabled;
   if (typeof input.local === "boolean") {
     if (input.local) next.local = true;

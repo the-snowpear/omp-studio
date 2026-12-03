@@ -240,7 +240,7 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
         )}
         {fields.length > 0 && (
           <details className="cnv-params">
-            <summary>
+            <summary data-marker="none">
               <Icon name="sliders" extra="sm" />
               {t("canvas.parameters")}
               {setCount > 0 && <em>{setCount}</em>}

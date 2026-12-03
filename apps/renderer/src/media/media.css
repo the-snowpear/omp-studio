@@ -1,13 +1,13 @@
-.page-body[data-route="media"] {
-  padding-top: 0;
-  scrollbar-gutter: stable;
-}
 .media-page {
+  min-width: 0;
   padding: 0 0 var(--sp-24);
-  max-width: 1280px;
-  margin: 0 auto;
-  width: 100%;
   box-sizing: border-box;
+}
+.media-page > .workspace-panel > .workspace-tabbar {
+  position: static;
+  border-bottom: 0;
+  padding-top: 0;
+  margin-bottom: var(--sp-16);
 }
 .media-toolbar {
   display: flex;

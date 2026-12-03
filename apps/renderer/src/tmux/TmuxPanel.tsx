@@ -97,7 +97,7 @@ export function useTmuxPanel({ targetId, workspaceId, ownerKey, connected, cwd, 
     return <section className="tmux-group" key={item.connectionId} aria-label={`tmux · ${item.session?.name}`}>
       <div className="tmux-group-head">
         <button type="button" className="tmux-group-name ellipsis" onClick={() => select(selection(item.connectionId))}>tmux · {item.session?.name}</button>
-        <details className="tmux-menu"><summary aria-label={t("terminal.tmux.menu")}><Icon name="more" extra="sm" /></summary><div>
+        <details className="tmux-menu"><summary data-marker="none" aria-label={t("terminal.tmux.menu")}><Icon name="more" extra="sm" /></summary><div>
           <button type="button" disabled={!live} onClick={() => setKilling(item)}>{t("terminal.tmux.killSession")}</button>
           {!live ? <button type="button" onClick={() => forget(item)}>{t("terminal.tmux.remove")}</button> : null}
         </div></details>
