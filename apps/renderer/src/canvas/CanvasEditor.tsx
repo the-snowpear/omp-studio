@@ -568,8 +568,7 @@ function Editor({ client, project, initial, repository, saved, runtimeAvailable,
               onlyRenderVisibleElements
               minZoom={0.1}
               maxZoom={4}
-              snapToGrid
-              snapGrid={[16, 16]}
+              snapToGrid={false}
               selectionOnDrag
               selectionMode={SelectionMode.Partial}
               panOnDrag={[1]}
