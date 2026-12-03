@@ -1,11 +1,11 @@
-import type { Dispatch, SetStateAction } from "react";
 import { useRef, useState } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import type { OperatorInvokeOutcome, SessionHistoryEntry, SessionHistoryReadModel, SessionId, ThreadId, WorkspaceId } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import { type IconName } from "../icons";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
-import { resolveProvisionalHistoryTitle, type ProvisionalProjectThread } from "../sidebar/provisionalThread";
+import type { SessionHistoryMetadataPatch } from "../workbench/historyMetadataSync";
 import { renameNeedsSessionResume } from "../sidebar/sessionTitle";
 import { type ClientStateSource } from "../workbench/types";
 
@@ -19,12 +19,12 @@ interface useSessionRenameInput {
   can: (id: string) => boolean;
   client: ClientStateSource;
   refreshHistoryAfterTitle: (workspaceId?: WorkspaceId) => Promise<SessionHistoryReadModel | undefined>;
-  setProvisionalThreadsBySession: Dispatch<SetStateAction<Readonly<Record<string, ProvisionalProjectThread>>>>;
+  patchSessionHistoryMetadata: (sessionId: SessionId, patch: SessionHistoryMetadataPatch) => void;
   setShellNotice: Dispatch<SetStateAction<{ text: string; icon: IconName; } | null>>;
   ensureWorkspaceActive: (workspaceId?: WorkspaceId) => Promise<void>;
 }
 
-export function useSessionRename({ renameTargetSessionId, selected, renameTargetWorkspaceId, threadTitle, workspaceActionQueue, snapshot, can, client, refreshHistoryAfterTitle, setProvisionalThreadsBySession, setShellNotice, ensureWorkspaceActive }: useSessionRenameInput) {
+export function useSessionRename({ renameTargetSessionId, selected, renameTargetWorkspaceId, threadTitle, workspaceActionQueue, snapshot, can, client, refreshHistoryAfterTitle, patchSessionHistoryMetadata, setShellNotice, ensureWorkspaceActive }: useSessionRenameInput) {
   const { resolvedLanguage } = useI18n();
   const zhRef = useRef(resolvedLanguage === "zh");
   zhRef.current = resolvedLanguage === "zh";
@@ -60,8 +60,8 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
         if (!generate && targetSessionId && snapshot?.sessionId && can("session.history.rename")) {
           const handle = await client.command("session.history.rename", { sessionId: snapshot.sessionId, targetSessionId, title: next });
           const outcome = await waitReceipt<{ result: { targetSessionId: string; title: string } }>(client, handle.requestId);
+          patchSessionHistoryMetadata(targetSessionId, { title: outcome.result.title });
           await refreshHistoryAfterTitle(targetWorkspaceId);
-          setProvisionalThreadsBySession(current => current[targetSessionId] ? { ...current, [targetSessionId]: resolveProvisionalHistoryTitle(current[targetSessionId]!, outcome.result.title) } : current);
           setShellNotice({
             text: zh ? `已重命名为「${outcome.result.title}」` : `Renamed to "${outcome.result.title}"`,
             icon: "check",
@@ -105,14 +105,7 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
         if (confirmedTitle === undefined) {
           throw new Error(zh ? "重命名回执或历史记录未确认目标标题" : "Rename receipt or history did not confirm the target title");
         }
-        if (renamedSessionId !== undefined) {
-          const key = String(renamedSessionId);
-          setProvisionalThreadsBySession((current) => {
-            const thread = current[key];
-            if (thread === undefined) return current;
-            return { ...current, [key]: resolveProvisionalHistoryTitle(thread, confirmedTitle) };
-          });
-        }
+        if (renamedSessionId !== undefined) patchSessionHistoryMetadata(renamedSessionId, { title: confirmedTitle });
         setShellNotice({
           text: zh ? `已重命名为「${confirmedTitle}」` : `Renamed to "${confirmedTitle}"`,
           icon: "check",

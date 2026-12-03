@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import ReactMarkdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { Brand } from "./brands";
 import { AppIcon, Icon } from "./icons";
 import { useI18n } from "./i18n";
@@ -67,57 +69,25 @@ function formatDate(isoStr?: string): string {
   }
 }
 
-type NoteBlock =
-  | { readonly kind: "heading"; readonly text: string }
-  | { readonly kind: "list"; readonly items: readonly string[] }
-  | { readonly kind: "para"; readonly text: string };
+const REMARK_PLUGINS = [remarkGfm];
 
-/** Release notes are GitHub Markdown; draw the handful of shapes they use as plain React text. */
-function parseNotes(source: string): NoteBlock[] {
-  const blocks: NoteBlock[] = [];
-  let list: string[] | null = null;
-  let para: string[] = [];
-  const flushPara = () => { if (para.length) blocks.push({ kind: "para", text: para.join(" ") }); para = []; };
-  const flushList = () => { if (list?.length) blocks.push({ kind: "list", items: list }); list = null; };
-  for (const raw of source.split(/\r?\n/)) {
-    const line = raw.trim();
-    const heading = /^#{1,6}\s+(.*)$/.exec(line);
-    const item = /^(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
-    if (!line) { flushPara(); flushList(); }
-    else if (heading) { flushPara(); flushList(); blocks.push({ kind: "heading", text: heading[1]! }); }
-    else if (item) { flushPara(); (list ??= []).push(item[1]!); }
-    else if (list) list[list.length - 1] += ` ${line}`;
-    else para.push(line);
-  }
-  flushPara();
-  flushList();
-  return blocks;
-}
-
-/** `**bold**`, `` `code` `` and `[label](url)` (kept as its label: links leave through GitHub). */
-function inlineNotes(text: string): ReactNode[] {
-  return text.split(/(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g).filter(Boolean).map((part, index) => {
-    if (part.startsWith("**") && part.endsWith("**")) return <b key={index}>{part.slice(2, -2)}</b>;
-    if (part.startsWith("`") && part.endsWith("`")) return <code key={index}>{part.slice(1, -1)}</code>;
-    const link = /^\[([^\]]+)\]\([^)]+\)$/.exec(part);
-    return link ? <span key={index}>{link[1]}</span> : part;
-  });
-}
+const RELEASE_NOTE_COMPONENTS: Components = {
+  a: ({ children }) => <span>{children}</span>,
+  img: () => null,
+  h1: ({ children }) => <h4>{children}</h4>,
+  h2: ({ children }) => <h4>{children}</h4>,
+  h3: ({ children }) => <h4>{children}</h4>,
+  h4: ({ children }) => <h4>{children}</h4>,
+  h5: ({ children }) => <h4>{children}</h4>,
+  h6: ({ children }) => <h4>{children}</h4>,
+};
 
 function ReleaseNotes({ source }: { source: string }) {
-  const blocks = useMemo(() => parseNotes(source), [source]);
-  let item = 0;
   return (
     <div className="upd-notes-body">
-      {blocks.map((block, index) => {
-        if (block.kind === "heading") return <h4 key={index}>{inlineNotes(block.text)}</h4>;
-        if (block.kind === "para") return <p key={index}>{inlineNotes(block.text)}</p>;
-        return (
-          <ul key={index}>
-            {block.items.map((text, at) => <li key={at} style={{ "--i": Math.min(item++, 10) } as CSSProperties}>{inlineNotes(text)}</li>)}
-          </ul>
-        );
-      })}
+      <ReactMarkdown skipHtml remarkPlugins={REMARK_PLUGINS} components={RELEASE_NOTE_COMPONENTS}>
+        {source}
+      </ReactMarkdown>
     </div>
   );
 }
@@ -239,16 +209,6 @@ export function AppUpdateDialog({
     window.open(url, "_blank", "noopener,noreferrer");
   }, [update.htmlUrl]);
 
-  /** The hero light follows the pointer; written straight to the node so it never re-renders. */
-  const trackLight = useCallback((event: ReactPointerEvent<HTMLElement>) => {
-    const node = event.currentTarget;
-    const box = node.getBoundingClientRect();
-    node.style.setProperty("--mx", `${Math.round(event.clientX - box.left)}px`);
-    node.style.setProperty("--my", `${Math.round(event.clientY - box.top)}px`);
-    node.style.setProperty("--tilt-x", `${((event.clientX - box.left) / Math.max(1, box.width) - 0.5).toFixed(3)}`);
-    node.style.setProperty("--tilt-y", `${((event.clientY - box.top) / Math.max(1, box.height) - 0.5).toFixed(3)}`);
-  }, []);
-
   const errors = ([
     ["appUpdate.checkFailed", checkError],
     ["appUpdate.downloadFailed", downloadError],
@@ -274,10 +234,9 @@ export function AppUpdateDialog({
         aria-labelledby="appUpdateTitle"
         onMouseDown={(event) => event.stopPropagation()}
       >
-        <header className="upd-hero" onPointerMove={trackLight}>
+        <header className="upd-hero">
           <div className="upd-aurora" aria-hidden="true"><i /><i /><i /></div>
           <div className="upd-grid" aria-hidden="true" />
-          <div className="upd-spot" aria-hidden="true" />
 
           <div className="upd-hero-top">
             <span className="upd-kicker">
@@ -344,7 +303,7 @@ export function AppUpdateDialog({
           {!isRuntime && onOpenComponents ? (
             <div className="upd-feature">
               <span className="upd-feature-icon" aria-hidden="true"><Icon name="doc" /></span>
-              <p>{zh ? "文件现在可以在工作台中打开。Word 和 PPT 使用单独安装的 Office 文档预览组件，Excel / CSV 已内置支持。" : "Documents now open inside the workbench. Word and PPT use the separately installed Office preview component; Excel and CSV are built in."}</p>
+              <p>{zh ? "按需管理文档预览组件。" : "Manage document preview components when needed."}</p>
               <button type="button" className="btn small outline" disabled={busy} onClick={onOpenComponents}>{zh ? "管理可选组件" : "Manage optional components"}</button>
             </div>
           ) : null}
@@ -423,4 +382,3 @@ export function AppUpdateDialog({
     document.body,
   );
 }
-

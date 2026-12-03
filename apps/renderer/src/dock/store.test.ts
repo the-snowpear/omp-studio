@@ -310,6 +310,33 @@ describe("dock persistence and session scope", () => {
     expect(store.getSnapshot().scope).toEqual(b);
   });
 
+  it("ignores adoptDraft when origin is a formal scope and preserves existing saved layouts on cold start", () => {
+    const { store, storage } = setup();
+    openGit(store);
+    const aLayout = layout(store);
+    expect(store.getSnapshot().canUndo).toBe(true);
+    store.switchScope(b, false);
+    store.dispatch({ type: "move", panels: ["terminal"], target: { region: "left" } });
+    const bLayout = layout(store);
+    store.switchScope(a, false);
+    store.adoptDraft(b, { scope: a, preview: false });
+    expect(store.getSnapshot().scope).toEqual(a);
+    expect(layout(store)).toEqual(aLayout);
+    expect(store.getSnapshot().canUndo).toBe(true);
+    store.switchScope(b, false);
+    expect(layout(store)).toEqual(bLayout);
+
+    // Cold-start recovery from an empty initial draft into a session with a persisted saved layout.
+    store.flush();
+    const cold = new DockStore(storage);
+    const initialDraft = { target: "local", project: "p1", session: "draft:initial", draft: true } as const;
+    cold.beginDraft(initialDraft);
+    cold.adoptDraft(b, { scope: initialDraft, preview: false });
+    expect(cold.getSnapshot().scope).toMatchObject({ ...b, draft: false });
+    expect(layout(cold)).toEqual(bLayout);
+    cold.dispose();
+  });
+
   it("deleting a session removes disk state and undo without recreating it on scope switch", () => {
     const { store, storage } = setup();
     openGit(store);

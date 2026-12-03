@@ -45,7 +45,7 @@ export type ModelEditState =
   | { kind: "custom"; index: number; draft: CustomModelForm; providerId?: string }
   | { kind: "add"; draft: CustomModelForm; providerId?: string };
 
-export type DraftOverrideForm = {
+export type SharedModelForm = {
   parameters: ModelParameterDraft;
   /** "" inherits the catalog kind; otherwise written as `kind:` on the override. */
   kind: ModelKind | "";
@@ -57,13 +57,10 @@ export type DraftOverrideForm = {
   statefulResponses: "" | "true" | "false";
   preferWebsockets: "" | "true" | "false";
   name: string;
-  tools: "" | "true" | "false";
-  image: "" | "true" | "false";
   costIn: string;
   costOut: string;
   costCacheR: string;
   costCacheW: string;
-  omitMaxOutputTokens: "" | "true" | "false";
   premiumMultiplier: string;
   imageCountBudget: string;
   headersText: string;
@@ -71,43 +68,26 @@ export type DraftOverrideForm = {
   snapcompactFrame: string;
   contextPromotionTarget: string;
   compactionModel: string;
-  rcEnabled: "" | "true" | "false";
   rcEndpoint: string;
   rcModel: string;
 };
 
-export type CustomModelForm = {
-  parameters: ModelParameterDraft;
-  bedrockMessagesApi: "" | "true" | "false";
-  requiresThinkingPresence: "" | "true" | "false";
-  extendedCacheTtlBeta: "" | "true" | "false";
-  statefulResponses: "" | "true" | "false";
-  preferWebsockets: "" | "true" | "false";
+export type DraftOverrideForm = SharedModelForm & {
+  tools: "" | "true" | "false";
+  image: "" | "true" | "false";
+  omitMaxOutputTokens: "" | "true" | "false";
+  rcEnabled: "" | "true" | "false";
+};
+
+export type CustomModelForm = SharedModelForm & {
   id: string;
-  name: string;
-  api: string;
-  /** "" is chat (no `kind:` written). */
-  kind: ModelKind | "";
   /** Carried through unchanged; the dialog does not edit it. */
   webSearch: string;
   tools: boolean;
   image: boolean;
-  costIn: string;
-  costOut: string;
-  costCacheR: string;
-  costCacheW: string;
   omitMaxOutputTokens: boolean;
-  premiumMultiplier: string;
-  imageCountBudget: string;
-  headersText: string;
-  snapcompactVariant: string;
-  snapcompactFrame: string;
-  contextPromotionTarget: string;
-  compactionModel: string;
   baseUrl: string;
   rcEnabled: boolean;
-  rcEndpoint: string;
-  rcModel: string;
 };
 
 export type ModelRoleDraft = ModelRoleRecord & { readonly thinkingAdjustment?: string };

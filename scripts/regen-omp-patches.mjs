@@ -11,7 +11,8 @@
 // supported way to produce a .patch file — hand-written patches drift from the
 // group definition and reintroduce the ordering problems this model removes.
 
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertOverlayPresent, captureOverlay, overlayHash, overlayRoot } from "./omp-overlay.mjs";
 import { PATCHSET_VERSION_FILE, SEAM_EXCLUDED, SEAM_GROUPS, withPatchsetVersionConstant } from "./omp-seam.mjs";
@@ -40,33 +41,54 @@ console.log(
     : `Captured ${capture.changed.length}/${capture.total} overlay file(s):\n  ${capture.changed.join("\n  ")}`,
 );
 
-const tracked = run("git", ["-C", ompSourceDirectory, "diff", "--name-only", series.upstreamCommit, "--"], { capture: true })
-  .split(/\r?\n/u)
-  .filter(Boolean);
-const grouped = new Set(SEAM_GROUPS.flatMap(group => group.paths));
-const excluded = new Set(SEAM_EXCLUDED);
-const ungrouped = tracked.filter(path => !grouped.has(path) && !excluded.has(path));
-if (ungrouped.length > 0) {
-  throw new Error(
-    `Vendor tree changes these upstream files, but no seam group claims them. Add each to a group in scripts/omp-seam.mjs:\n  ${ungrouped.join("\n  ")}`,
-  );
-}
-
 const written = [];
-for (const group of SEAM_GROUPS) {
-  const present = group.paths.filter(path => tracked.includes(path));
-  const target = join(PATCHES_DIRECTORY, group.file);
-  if (present.length === 0) {
-    await rm(target, { force: true });
-    console.log(`No changes for ${group.file}; removed`);
-    continue;
+const temporary = await mkdtemp(join(tmpdir(), "omp-seam-index-"));
+try {
+  // `git apply` leaves new seam files untracked. Add intent-to-add entries only
+  // in a disposable copy, preserving the vendor's staged/unstaged split exactly.
+  const index = run("git", ["-C", ompSourceDirectory, "rev-parse", "--path-format=absolute", "--git-path", "index"], { capture: true });
+  const temporaryIndex = join(temporary, "index");
+  await copyFile(index, temporaryIndex);
+  const git = args => run("git", [
+    "-C", ompSourceDirectory,
+    "-c", "core.splitIndex=false",
+    "-c", "diff.noprefix=false",
+    "-c", "diff.mnemonicPrefix=false",
+    ...args,
+  ], {
+    capture: true, trim: false, env: { ...process.env, GIT_INDEX_FILE: temporaryIndex },
+  });
+  const grouped = new Set(SEAM_GROUPS.flatMap(group => group.paths));
+  const untracked = git(["ls-files", "--others", "--exclude-standard", "-z"])
+    .split("\0").filter(path => grouped.has(path));
+  if (untracked.length > 0) git(["add", "--intent-to-add", "--", ...untracked]);
+
+  const changed = new Set(git(["diff", "--name-only", "-z", series.upstreamCommit, "--"]).split("\0").filter(Boolean));
+  const excluded = new Set(SEAM_EXCLUDED);
+  const ungrouped = [...changed].filter(path => !grouped.has(path) && !excluded.has(path));
+  if (ungrouped.length > 0) {
+    throw new Error(
+      `Vendor tree changes these upstream files, but no seam group claims them. Add each to a group in scripts/omp-seam.mjs:\n  ${ungrouped.join("\n  ")}`,
+    );
   }
-  // Git's automatic abbreviation changes with clone history and local config.
-  // Keep generated patch bytes (and the Runtime digest) stable in fresh worktrees.
-  const diff = run("git", ["-C", ompSourceDirectory, "diff", "--abbrev=10", series.upstreamCommit, "--", ...present], { capture: true, trim: false });
-  await writeFile(target, diff, "utf8");
-  written.push(group.file);
-  console.log(`Wrote ${group.file} (${present.length} file(s))`);
+
+  for (const group of SEAM_GROUPS) {
+    const present = [...new Set(group.paths)].filter(path => changed.has(path));
+    const target = join(PATCHES_DIRECTORY, group.file);
+    if (present.length === 0) {
+      await rm(target, { force: true });
+      console.log(`No changes for ${group.file}; removed`);
+      continue;
+    }
+    // Git's automatic abbreviation changes with clone history and local config.
+    // Keep generated patch bytes (and the Runtime digest) stable in fresh worktrees.
+    const diff = git(["diff", "--abbrev=10", series.upstreamCommit, "--", ...present]);
+    await writeFile(target, diff, "utf8");
+    written.push(group.file);
+    console.log(`Wrote ${group.file} (${present.length} file(s))`);
+  }
+} finally {
+  await rm(temporary, { recursive: true, force: true });
 }
 
 const stale = SEAM_GROUPS.map(group => group.file).filter(file => !written.includes(file));

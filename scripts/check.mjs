@@ -88,17 +88,28 @@ function buildStep(key) {
   return { name: `build:${key}`, command: process.execPath, args: [tscBin, ...args] };
 }
 
+function walkTestFiles(dir, prefix = "") {
+  if (!existsSync(dir)) return [];
+  const found = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name))) {
+    const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) found.push(...walkTestFiles(join(dir, entry.name), relativePath));
+    else if (entry.isFile()) found.push(relativePath);
+  }
+  return found;
+}
+
 function suiteFiles(key, all) {
   const unit = byKey.get(key);
   if (key === "renderer") return CORE_RENDERER_SUITES;
   if (all) {
-    return [["dist/test", ".test.js"], ["test", ".test.mjs"]].flatMap(([relative, extension]) => {
-      const dir = join(root, unit.dir, relative);
-      return existsSync(dir) ? readdirSync(dir)
-        .filter(name => name.endsWith(extension))
-        .sort()
-        .map(name => `${unit.dir}/${relative}/${name}`) : [];
-    });
+    const names = walkTestFiles(join(root, unit.dir, "test"));
+    // Incremental builds retain deleted tests in dist; only source tests count.
+    return [
+      ...names.filter(name => name.endsWith(".test.ts")).map(name => `${unit.dir}/dist/test/${name.slice(0, -3)}.js`),
+      ...names.filter(name => name.endsWith(".test.mts")).map(name => `${unit.dir}/dist/test/${name.slice(0, -4)}.mjs`),
+      ...names.filter(name => name.endsWith(".test.mjs")).map(name => `${unit.dir}/test/${name}`),
+    ];
   }
   return CORE_NODE_SUITES.filter(suite => suite.startsWith(`${unit.dir}/`));
 }

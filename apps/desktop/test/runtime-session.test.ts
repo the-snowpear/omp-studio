@@ -299,10 +299,11 @@ async function runtimeHarness(
     signalCode: NodeJS.Signals | null = null;
     constructor(readonly epoch: RuntimeEpoch, readonly token: string, readonly sessionId: string) { super(); }
     get runtimeId(): RuntimeInstanceId { return `runtime-${this.epoch}` as RuntimeInstanceId; }
-    exit(code = 0): void {
-      if (this.exitCode !== null) return;
+    exit(code: number | null = 0, signal: NodeJS.Signals | null = null): void {
+      if (this.exitCode !== null || this.signalCode !== null) return;
       this.exitCode = code;
-      this.emit("exit", code, null);
+      this.signalCode = signal;
+      this.emit("exit", code, signal);
       for (const socket of sockets) if (socket.child === this) socket.destroy();
     }
   }
@@ -472,6 +473,52 @@ for (const manifestOutcome of ["disconnect", "process-exit", "rejected"] as cons
   });
 }
 
+test("rejected resolver codes survive the Worker and resident-pool unavailable facts", async t => {
+  const { port, launchContext, children } = await runtimeHarness(t);
+  assert.equal(await port.start({
+    ...launchContext,
+    resolution: {
+      ...launchContext.resolution,
+      classification: "rejected",
+      rejectionCode: "command-manifest-drift",
+      rejectionReason: "command inventory changed",
+    },
+  }), undefined);
+  assert.deepEqual(port.lastUnavailable?.(), {
+    code: "resolution-rejected",
+    rejectionCode: "command-manifest-drift",
+    reason: "command inventory changed",
+  });
+  assert.equal(children.length, 0);
+});
+
+test("signal exit details survive a failed automatic recovery and clear after manual recovery", { timeout: 10_000 }, async t => {
+  const advance = recoveryClock(t);
+  const harness = await runtimeHarness(t, { autoRespawnLimit: 1, autoRespawnDelayMs: 10 });
+  const session = await harness.start();
+  assert.ok(session?.hello());
+  harness.children[0]!.exit(null, "SIGTERM");
+  await flushRuntimeTasks();
+  const lost = harness.port.lastDisconnect?.();
+  assert.equal(lost?.code, "process-exit");
+  assert.equal(lost?.exitCode, null);
+  assert.equal(lost?.exitSignal, "SIGTERM");
+  assert.equal(lost?.autoRespawn, "scheduled");
+
+  // Failed relaunch delivers undefined through both Worker and pool sinks.
+  const recovering = harness.nextSession();
+  const installation = join(harness.launchContext.runtimeInstallDirectory, "current.json");
+  const current = readFileSync(installation, "utf8");
+  await rm(installation);
+  advance(10);
+  assert.equal(await recovering, undefined);
+  assert.deepEqual(harness.port.lastDisconnect?.(), { ...lost, autoRespawn: "exhausted" });
+
+  await writeFile(installation, current);
+  assert.ok((await harness.port.ensure?.({ force: true }))?.hello());
+  assert.equal(harness.port.lastDisconnect?.(), undefined);
+});
+
 for (const loss of ["process", "pipe"] as const) {
   test(`automatic recovery bounds consecutive ${loss} losses after readiness`, { timeout: 10_000 }, async t => {
     const advance = recoveryClock(t);
@@ -488,7 +535,16 @@ for (const loss of ["process", "pipe"] as const) {
     }
     advance(20_000);
     await harness.drop(loss);
-    assert.equal(harness.port.lastDisconnect?.()?.autoRespawn, "exhausted");
+    const lost = harness.port.lastDisconnect?.();
+    assert.equal(lost?.autoRespawn, "exhausted");
+    assert.equal(lost?.code, loss === "process" ? "process-exit" : "pipe-closed");
+    if (loss === "process") {
+      assert.equal(lost?.exitCode, 1);
+      assert.equal(lost?.exitSignal, null);
+    } else {
+      assert.equal("exitCode" in lost!, false);
+      assert.equal("exitSignal" in lost!, false);
+    }
     const connections = harness.sockets.length;
     advance(60_000);
     await flushRuntimeTasks();
@@ -559,5 +615,34 @@ test("stop cancels delayed recovery and disposes the retired controller", { time
   assert.equal(harness.children.length, 1);
   assert.equal(harness.sockets.length, connections);
   assert.equal(harness.port.listResidents?.().residents.length, 0);
+  assert.equal(harness.lines.some(line => line.startsWith("runtime.reconnect.ok")), false);
+});
+
+test("pipe close before process exit preserves exit details without duplicate respawn", { timeout: 10_000 }, async t => {
+  const advance = recoveryClock(t);
+  const harness = await runtimeHarness(t, { autoRespawnLimit: 2, autoRespawnDelayMs: 10 });
+  const session = await harness.start();
+  assert.ok(session?.hello());
+
+  // Close the pipe first, then deliver the child exit (real OS crash order).
+  const child = harness.children[0]!;
+  for (const socket of harness.sockets) if (socket.child === child) socket.destroy();
+  await flushRuntimeTasks();
+  assert.equal(harness.port.lastDisconnect?.()?.code, "pipe-closed");
+  assert.equal(harness.port.lastDisconnect?.()?.autoRespawn, "scheduled");
+
+  child.exit(null, "SIGTERM");
+  await flushRuntimeTasks();
+  const lost = harness.port.lastDisconnect?.();
+  assert.equal(lost?.code, "process-exit");
+  assert.equal(lost?.exitCode, null);
+  assert.equal(lost?.exitSignal, "SIGTERM");
+  assert.equal(lost?.autoRespawn, "scheduled");
+  assert.equal(harness.lines.filter(line => line.startsWith("runtime.respawn.schedule")).length, 1);
+
+  const recovered = harness.nextSession();
+  advance(10);
+  assert.ok((await recovered)?.hello());
+  assert.equal(harness.children.length, 2, "dead process must cold-launch rather than attempting dead-pipe reconnect");
   assert.equal(harness.lines.some(line => line.startsWith("runtime.reconnect.ok")), false);
 });

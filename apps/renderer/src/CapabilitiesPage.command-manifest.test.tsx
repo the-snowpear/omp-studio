@@ -1,123 +1,176 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { StudioClientImpl } from "@omp-studio/client";
+import { contractFixtures } from "@omp-studio/testkit";
 import type { OperatorCommandManifest, OperatorCommandManifestEntry } from "@omp-studio/studio-protocol";
-import type { StudioClient } from "@omp-studio/client-contract";
+import type { ClientCommandRequest, ClientEvent, ClientTransport, CommandName, StudioClient } from "@omp-studio/client-contract";
 import { CapabilitiesPage } from "./CapabilitiesPage";
 import type { StudioSlashCommand } from "./composer/commands";
+import { executeSlashCommand, type SlashExecution } from "./composer/executeSlash";
+import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 
-beforeAll(() => {
-  class ResizeObserverStub {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  }
-  (globalThis as Record<string, unknown>).ResizeObserver = ResizeObserverStub;
-  window.matchMedia = (query: string) =>
-    ({
-      matches: query.includes("prefers-reduced-motion"),
-      media: query,
-      addEventListener: () => undefined,
-      removeEventListener: () => undefined,
-    }) as unknown as MediaQueryList;
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
 });
 
-afterEach(() => {
+const clients: StudioClientImpl[] = [];
+afterEach(async () => {
   cleanup();
+  for (const client of clients.splice(0)) await client.close();
   window.localStorage.removeItem(PREVIEW_MODE_STORAGE_KEY);
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 function entry(overrides: Partial<OperatorCommandManifestEntry> = {}): OperatorCommandManifestEntry {
   return {
-    id: "skill.only",
-    name: "only",
-    aliases: [],
-    description: "Runtime-only command",
-    source: "skill",
-    implementation: "headless-handle",
-    interactionKinds: [],
-    presentation: "native",
-    availability: "available",
-    risk: "normal",
-    effect: "read",
-    contractTestId: "test.only",
-    ...overrides,
+    id: "skill.only", name: "only", aliases: [], description: "Runtime-only command", source: "skill",
+    implementation: "headless-handle", interactionKinds: [], presentation: "native", availability: "available",
+    risk: "normal", effect: "read", contractTestId: "test.only", ...overrides,
   };
 }
 
 function manifest(commands: OperatorCommandManifestEntry[]): OperatorCommandManifest {
+  return { generatedAt: "2026-08-23T00:00:00.000Z", upstreamCommit: "test", hash: "test", commands, unclassifiedBuiltins: [] };
+}
+
+function createClient(commandManifest: OperatorCommandManifest) {
+  const bootstrap = structuredClone(contractFixtures.bootstrap);
+  const listeners = new Set<(event: ClientEvent) => void>();
+  let cursor = 0;
+  const query = vi.fn(async (request: { queryName: string }) => {
+    const result = request.queryName === "commands.getManifest" ? commandManifest
+      : request.queryName === "skills.get" ? { skills: [], plugins: [], warnings: [], generatedAt: commandManifest.generatedAt }
+        : { servers: [], warnings: [], generatedAt: commandManifest.generatedAt };
+    return { ok: true, queryName: request.queryName, result } as never;
+  });
+  const calls: ClientCommandRequest<CommandName>[] = [];
+  const transport: ClientTransport = {
+    bootstrap: async () => ({ ...bootstrap, cursor: "0" as never }), query,
+    command: async request => {
+      calls.push(request);
+      return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
+    },
+    subscribe: (_scope, listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+    close: async () => { listeners.clear(); },
+  };
+  const client = new StudioClientImpl(transport);
+  clients.push(client);
   return {
-    generatedAt: "2026-08-23T00:00:00.000Z",
-    upstreamCommit: "test",
-    hash: "test",
-    commands,
-    unclassifiedBuiltins: [],
+    client, query, calls,
+    complete(failure?: string) {
+      const request = calls.at(-1)!;
+      const receipt = {
+        requestId: request.requestId, commandName: request.commandName, observedAt: new Date().toISOString(),
+        ...(failure ? { status: "failed", error: { code: "INTERNAL_ERROR", message: failure } } : { status: "completed", result: { snapshot: bootstrap.snapshot, output: ["Native command completed"], result: {} } }),
+      };
+      const event = { kind: "command.receipt", authorityEpoch: bootstrap.authority.authorityEpoch, cursor: String(++cursor), occurredAt: new Date().toISOString(), receipt } as ClientEvent;
+      for (const listener of listeners) listener(event);
+    },
   };
 }
 
-function fakeClient(commandManifest: OperatorCommandManifest) {
-  const query = vi.fn(async (name: string) => {
-    if (name === "commands.getManifest") return commandManifest;
-    if (name === "skills.get") return { skills: [], plugins: [], warnings: [], generatedAt: commandManifest.generatedAt };
-    if (name === "mcp.get") return { servers: [], warnings: [], generatedAt: commandManifest.generatedAt };
-    throw new Error(`unexpected query ${name}`);
-  });
-  return { query, command: vi.fn() } as unknown as StudioClient & { query: typeof query; command: ReturnType<typeof vi.fn> };
+function executor(client: StudioClient, onPinCompleted: () => Promise<void> = async () => undefined) {
+  const context: SlashExecution = {
+    client, preview: false,
+    onConfirmDestructive: () => true,
+    onUnavailable: () => undefined,
+    onNativeUi: () => undefined,
+    onBtw: async () => false,
+    onPreview: () => false,
+    onTyped: async () => false,
+    onCommit: () => undefined,
+    onPinCompleted,
+    onCompactPending: () => undefined,
+    isCompactCancelled: () => false,
+    onCompactCancelled: () => undefined,
+    onCompactComplete: () => undefined,
+    onInvokeOutcome: () => true,
+    onInvokeError: () => undefined,
+    onBindError: () => undefined,
+  };
+  return (command: StudioSlashCommand, args: string) => executeSlashCommand(command, args, context);
 }
 
-function renderPage(preview: boolean, client: StudioClient, onRunSlash?: (command: StudioSlashCommand, args: string) => Promise<boolean>, onPinCompleted?: () => Promise<void>) {
+function renderPage(preview: boolean, client: StudioClient, onRunSlash?: (command: StudioSlashCommand, args: string) => Promise<boolean>) {
   window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
   render(
-    <PreviewModeProvider switchEnabled>
-      <CapabilitiesPage
-        client={client}
-        {...(onRunSlash === undefined ? {} : { onRunSlash })}
-        {...(onPinCompleted === undefined ? {} : { onPinCompleted })}
-      />
-    </PreviewModeProvider>,
+    <I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>
+      <CapabilitiesPage client={client} {...(onRunSlash === undefined ? {} : { onRunSlash })} />
+    </PreviewModeProvider></I18nProvider>,
   );
 }
 
-describe("CapabilitiesPage command manifest", () => {
-  it("queries and renders only Runtime manifest commands, including dynamic commands", async () => {
-    const client = fakeClient(manifest([
-      entry(),
-      entry({ id: "extension.review", name: "review", source: "extension", description: "Extension command" }),
-    ]));
-    const onRunSlash = vi.fn(async () => true);
-    renderPage(false, client, onRunSlash);
+async function runRow(name: string) {
+  fireEvent.click(screen.getByRole("tab", { name: /Slash Commands/ }));
+  const row = await waitFor(() => {
+    const row = document.querySelector<HTMLElement>(`[data-name="/${name}"]`);
+    expect(row).not.toBeNull();
+    return row!;
+  });
+  fireEvent.click(within(row).getByRole("button", { name: "执行" }));
+}
 
-    await waitFor(() => expect(client.query).toHaveBeenCalledWith("commands.getManifest", {}));
-    fireEvent.click(screen.getByRole("tab", { name: /Slash Commands/ }));
-    expect(screen.getByText("/only")).toBeTruthy();
+describe("CapabilitiesPage command manifest", () => {
+  it("renders only Runtime manifest commands and executes dynamic commands through the shared executor", async () => {
+    const harness = createClient(manifest([entry(), entry({ id: "extension.review", name: "review", source: "extension", description: "Extension command" })]));
+    renderPage(false, harness.client, executor(harness.client));
+    await waitFor(() => expect(harness.query).toHaveBeenCalledWith({ queryName: "commands.getManifest", input: {} }));
+    await runRow("only");
     expect(screen.getByText("/review")).toBeTruthy();
     expect(screen.queryByText("/compact")).toBeNull();
-
-    const row = document.querySelector('[data-name="/only"]');
-    expect(row).toBeInstanceOf(HTMLElement);
-    fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "执行" }));
-    await waitFor(() => expect(onRunSlash).toHaveBeenCalledWith(expect.objectContaining({ invokeId: "skill.only" }), ""));
+    await waitFor(() => expect(harness.calls).toHaveLength(1));
+    expect(harness.calls[0]).toMatchObject({ commandName: "operator.invoke", input: { commandId: "skill.only" } });
+    await act(async () => { harness.complete(); });
   });
 
-  it("refreshes the caller after an authoritative /pin action", async () => {
-    const client = fakeClient(manifest([entry({ id: "builtin.pin", name: "pin", source: "builtin" })]));
-    const onRunSlash = vi.fn(async () => true);
+  it.each([false, true])("runs the shared pin completion callback only after a successful authoritative receipt (failed=%s)", async failed => {
+    const harness = createClient(manifest([entry({ id: "builtin.pin", name: "pin", source: "builtin" })]));
     const onPinCompleted = vi.fn(async () => undefined);
-    renderPage(false, client, onRunSlash, onPinCompleted);
-    await waitFor(() => expect(client.query).toHaveBeenCalledWith("commands.getManifest", {}));
-    fireEvent.click(screen.getByRole("tab", { name: /Slash Commands/ }));
-    const row = document.querySelector('[data-name="/pin"]');
-    fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "执行" }));
-    await waitFor(() => expect(onPinCompleted).toHaveBeenCalledTimes(1));
+    renderPage(false, harness.client, executor(harness.client, onPinCompleted));
+    await runRow("pin");
+    await waitFor(() => expect(harness.calls).toHaveLength(1));
+    expect(harness.calls[0]).toMatchObject({ commandName: "operator.invoke", input: { commandId: "builtin.pin" } });
+    expect(onPinCompleted).not.toHaveBeenCalled();
+    await act(async () => { harness.complete(failed ? "Native pin failed" : undefined); });
+    expect(onPinCompleted).toHaveBeenCalledTimes(failed ? 0 : 1);
   });
 
-  it("keeps preview fixtures and does not query the Runtime manifest", async () => {
-    const client = fakeClient(manifest([entry({ id: "skill.only", name: "only" })]));
-    renderPage(true, client);
-    fireEvent.click(screen.getByRole("tab", { name: /Slash Commands/ }));
+  it("runs bare compact and commit but keeps required Runtime arguments in the composer", async () => {
+    const harness = createClient(manifest([
+      entry({ id: "builtin.compact", name: "compact" }),
+      entry({ id: "builtin.commit", name: "commit" }),
+      entry({ id: "builtin.move", name: "move", argumentSchema: { type: "string", hint: "[<path>]" } }),
+      entry({ id: "studio.session-title.ensure", name: "session-title.ensure", argumentSchema: { type: "string", hint: "Session title" } }),
+      entry({ id: "extension.review", name: "review", source: "extension", argumentSchema: { type: "string" } }),
+    ]));
+    renderPage(false, harness.client, executor(harness.client));
+    await runRow("compact");
+    await waitFor(() => expect(harness.calls).toHaveLength(1));
+    await act(async () => { harness.complete(); });
+    await runRow("commit");
+    await waitFor(() => expect(harness.calls).toHaveLength(2));
+    await act(async () => { harness.complete(); });
+    expect(harness.calls.map(request => [request.commandName, request.input]))
+      .toEqual([["operator.invoke", { commandId: "builtin.compact" }], ["operator.invoke", { commandId: "builtin.commit" }]]);
+    for (const name of ["move", "session-title.ensure", "review"]) {
+      const row = document.querySelector<HTMLElement>(`[data-name="/${name}"]`)!;
+      const run = within(row).getByRole<HTMLButtonElement>("button", { name: "执行" });
+      expect(run.disabled).toBe(true);
+      fireEvent.click(run);
+    }
+    expect(harness.calls).toHaveLength(2);
+  });
+
+  it("keeps preview fixtures and does not query or invoke the Runtime", async () => {
+    const harness = createClient(manifest([entry()]));
+    renderPage(true, harness.client, executor(harness.client));
+    await runRow("compact");
     expect(screen.getByText("/compact")).toBeTruthy();
-    expect(client.query).not.toHaveBeenCalled();
+    expect(harness.query).not.toHaveBeenCalled();
+    expect(harness.calls).toHaveLength(0);
   });
 });

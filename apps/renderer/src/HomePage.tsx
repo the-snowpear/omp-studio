@@ -60,10 +60,10 @@ function ompStatusText(
   if (preview || runtime?.status === "connected") {
     head = t("runtime.ready");
   } else if (runtime?.status === "unavailable" && runtime.unavailableCode !== undefined) {
-    head = formatRuntimeUnavailableCopy(runtime.unavailableCode, runtime.unavailableReason).title;
+    head = formatRuntimeUnavailableCopy(runtime.unavailableCode, runtime.unavailableReason, t, runtime.rejectionCode).title;
   } else if (runtime?.status === "disconnected") {
     head = runtime.disconnectCode !== undefined
-      ? formatRuntimeDisconnectCopy(runtime.disconnectCode, runtime.disconnectReason).title
+      ? formatRuntimeDisconnectCopy(runtime.disconnectCode, runtime.disconnectReason, t, runtime).title
       : t("runtime.disconnected");
   } else if (runtime?.status === "connecting") {
     head = t("runtime.connecting");

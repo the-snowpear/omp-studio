@@ -42,9 +42,12 @@ interface Task {
 	rows: EvaluationResultRow[];
 	abort: AbortController;
 	report: unknown;
+	reportJson?: { report: unknown; text: string };
 	batchId?: string;
 	timer?: Timer;
 	ratchet?: EvaluationRatchetRunner;
+	refreshing?: Promise<void>;
+	refreshAgain?: boolean;
 	done?: Promise<void>;
 	native?: ToolSession;
 }
@@ -282,12 +285,17 @@ export class StudioEvaluationWorkspaceService {
 			};
 			this.#tasks.set(op.id, task);
 			await this.#refreshRatchet(op.id, task);
-		}
-		if (task.ratchet) await this.#refreshRatchet(op.id, task);
+		} else if (
+			task.ratchet &&
+			op.kind !== "evaluation.runtime.patch" &&
+			(op.kind !== "evaluation.runtime.report" || (op.offset ?? 0) <= 0)
+		)
+			await this.#refreshRatchet(op.id, task);
 		if (op.kind === "evaluation.runtime.read") return task.view;
 		if (op.kind === "evaluation.runtime.rows") {
-			const offset = Math.max(0, op.offset ?? 0),
-				rows: EvaluationResultRow[] = [];
+			const rawOffset = op.offset ?? 0;
+			const offset = Number.isFinite(rawOffset) ? Math.min(Math.max(0, Math.trunc(rawOffset)), task.rows.length) : 0;
+			const rows: EvaluationResultRow[] = [];
 			let bytes = 0;
 			for (const row of task.rows.slice(offset, offset + Math.min(op.limit ?? 100, 500))) {
 				const size = Buffer.byteLength(JSON.stringify(row));
@@ -298,12 +306,28 @@ export class StudioEvaluationWorkspaceService {
 			return { rows, offset, nextOffset: offset + rows.length, total: task.rows.length };
 		}
 		if (op.kind === "evaluation.runtime.report" || op.kind === "evaluation.runtime.patch") {
-			const text =
-				op.kind === "evaluation.runtime.patch" ? await task.ratchet?.patch() : JSON.stringify(task.report, null, 2);
+			const rawOffset = op.offset ?? 0;
+			const requestedOffset = Number.isFinite(rawOffset) ? Math.max(0, Math.trunc(rawOffset)) : 0;
+			let text: string | undefined;
+			if (op.kind === "evaluation.runtime.patch") {
+				text = await task.ratchet?.patch();
+			} else {
+				// Offset zero begins a fresh export; continuation pages keep that exact JSON snapshot.
+				if (!task.reportJson || (requestedOffset === 0 && task.reportJson.report !== task.report)) {
+					const report = task.report;
+					const serialized = JSON.stringify(report, null, 2);
+					task.reportJson = serialized === undefined ? undefined : { report, text: serialized };
+				}
+				text = task.reportJson?.text;
+			}
 			if (text === undefined) throw new Error("No verified best-version patch is available");
-			const offset = op.offset ?? 0,
-				chunk = text.slice(offset, offset + 48000);
-			return { text: chunk, nextOffset: offset + chunk.length, total: text.length };
+			const offset = Math.min(requestedOffset, text.length);
+			const chunk = text.slice(offset, offset + 48000);
+			const nextOffset = offset + chunk.length;
+			if (op.kind === "evaluation.runtime.report" && nextOffset >= text.length) {
+				task.reportJson = undefined;
+			}
+			return { text: chunk, nextOffset, total: text.length };
 		}
 		if (op.action === "cancel") {
 			if (["completed", "partial", "failed", "cancelled", "interrupted"].includes(task.view.state)) return task.view;
@@ -377,7 +401,7 @@ export class StudioEvaluationWorkspaceService {
 								nyaMax: spec.nyaMax ?? 8,
 								maxTokens: spec.maxTokens ?? 32768,
 								models: [...reports.values()],
-								partialTurns: task.rows,
+								partialTurns: task.rows.slice(),
 							};
 							this.#changed(id, task);
 						},
@@ -435,77 +459,98 @@ export class StudioEvaluationWorkspaceService {
 				if (!batch) throw new Error("The native batch does not belong to this evaluation session");
 				task.batchId = batch.id;
 				if (task.abort.signal.aborted) getJudgmentBatch(batch.id, native)?.cancel();
-				await new Promise<void>((resolve, reject) => {
-					const refresh = () => {
-						try {
-							const current = getJudgmentBatch(batch.id, native);
-							if (!current) throw new Error("Native batch was closed");
-							const status = current.status();
-							task.view.completed = status.done;
-							task.view.total = status.total;
-							task.view.failed = status.failed;
-							task.view.cost = status.cost;
-							task.view.detail = { ...status, questions: spec.questions };
-							const items: JudgmentBatchItem[] = [];
-							for (let offset = 0; offset < status.done; offset += 50)
-								items.push(...current.readItems(offset, 50));
-							task.rows = items.map(item => ({
-								key: String(item.key),
-								...(item.model ? { model: item.model } : {}),
-								data: item,
-							}));
-							task.view.metrics = Object.entries(spec.questions).map(([questionId, question]) => {
-								const answers = items.flatMap(item =>
-									item.answers?.[questionId] ? [item.answers[questionId]] : [],
-								);
-								const mean = answers.flatMap(answer =>
-									answer.type === "bool" ? [answer.bool] : answer.type === "score" ? [answer.score] : [],
-								);
-								const confidences = answers.flatMap(answer =>
-									answer.type === "choice" || answer.type === "score" ? [answer.confidence] : [],
-								);
-								const frequencies: Record<string, number> = {};
-								for (const answer of answers)
-									if (answer.type === "choice")
-										frequencies[`choice:${answer.choice}`] =
-											(frequencies[`choice:${answer.choice}`] ?? 0) + 1;
-								return {
-									id: questionId,
-									label: questionId,
-									state: status.running ? "running" : "completed",
-									completed: answers.length,
-									total: status.total,
-									failed: status.failed,
-									metrics: {
-										mean: mean.length ? mean.reduce((sum, n) => sum + n, 0) / mean.length : null,
-										confidence: confidences.length
-											? confidences.reduce((sum, n) => sum + n, 0) / confidences.length
-											: null,
-										answered: answers.length,
-										...frequencies,
-									},
-									detail: { question, frequencies },
-								};
-							});
-							task.report = {
-								batch: status,
-								items: task.rows.map(r => r.data),
-								configuration: spec.attachId ? current.studioInput() : undefined,
-							};
-							this.#changed(id, task);
-							if (!status.running) {
-								clearInterval(task.timer);
-								if (status.error) task.view.error = status.error;
-								resolve();
+				const finished = Promise.withResolvers<void>();
+				const items: JudgmentBatchItem[] = [];
+				const configuration = spec.attachId ? getJudgmentBatch(batch.id, native)?.studioInput() : undefined;
+				const questions = Object.entries(spec.questions).map(([id, question]) => ({
+					id,
+					question,
+					answered: 0,
+					meanSum: 0,
+					meanCount: 0,
+					confidenceSum: 0,
+					confidenceCount: 0,
+					frequencies: {} as Record<string, number>,
+				}));
+				let previousStatus: string | undefined;
+				const refresh = () => {
+					try {
+						const current = getJudgmentBatch(batch.id, native);
+						if (!current) throw new Error("Native batch was closed");
+						const status = current.status();
+						// The clock alone is not new evaluation data. Costs/errors/terminal state still publish.
+						const { elapsedS: _elapsedS, ...progress } = status;
+						const statusKey = (itemCount: number) => JSON.stringify([progress, itemCount]);
+						if (statusKey(items.length) === previousStatus && items.length >= status.done) return;
+						for (let offset = items.length; offset < status.done; ) {
+							const page = current.readItems(offset, Math.min(50, status.done - offset));
+							if (!page.length) break;
+							offset += page.length;
+							items.push(...page);
+							for (const item of page) {
+								task.rows.push({
+									key: String(item.key),
+									...(item.model ? { model: item.model } : {}),
+									data: item,
+								});
+								for (const summary of questions) {
+									const answer = item.answers?.[summary.id];
+									if (!answer) continue;
+									summary.answered++;
+									if (answer.type === "bool" || answer.type === "score") {
+										summary.meanSum += answer.type === "bool" ? answer.bool : answer.score;
+										summary.meanCount++;
+									}
+									if (answer.type === "choice" || answer.type === "score") {
+										summary.confidenceSum += answer.confidence;
+										summary.confidenceCount++;
+									}
+									if (answer.type === "choice") {
+										const key = `choice:${answer.choice}`;
+										summary.frequencies[key] = (summary.frequencies[key] ?? 0) + 1;
+									}
+								}
 							}
-						} catch (error) {
-							clearInterval(task.timer);
-							reject(error);
 						}
-					};
-					task.timer = setInterval(refresh, 300);
-					refresh();
-				});
+						previousStatus = statusKey(items.length);
+						task.view.completed = status.done;
+						task.view.total = status.total;
+						task.view.failed = status.failed;
+						task.view.cost = status.cost;
+						task.view.detail = { ...status, questions: spec.questions };
+						task.view.metrics = questions.map(summary => {
+							const frequencies = { ...summary.frequencies };
+							return {
+								id: summary.id,
+								label: summary.id,
+								state: status.running ? "running" : "completed",
+								completed: summary.answered,
+								total: status.total,
+								failed: status.failed,
+								metrics: {
+									mean: summary.meanCount ? summary.meanSum / summary.meanCount : null,
+									confidence: summary.confidenceCount ? summary.confidenceSum / summary.confidenceCount : null,
+									answered: summary.answered,
+									...frequencies,
+								},
+								detail: { question: summary.question, frequencies },
+							};
+						});
+						task.report = { batch: status, items: items.slice(), configuration };
+						if (status.error) task.view.error = status.error;
+						this.#changed(id, task);
+						if (!status.running) {
+							clearInterval(task.timer);
+							finished.resolve();
+						}
+					} catch (error) {
+						clearInterval(task.timer);
+						finished.reject(error);
+					}
+				};
+				task.timer = setInterval(refresh, 300);
+				refresh();
+				await finished.promise;
 			} else {
 				const runner = await EvaluationRatchetRunner.create(
 					this.session,
@@ -650,17 +695,31 @@ export class StudioEvaluationWorkspaceService {
 	}
 	async #refreshRatchet(id: string, task: Task): Promise<void> {
 		if (!task.ratchet) return;
-		const snapshot = await task.ratchet.read();
-		const { rows, report, ...view } = snapshot;
-		const previous = JSON.stringify({ ...task.view, revision: 0 });
-		task.view = { ...view, revision: task.view.revision };
-		task.rows = rows;
-		task.report = report;
-		if (previous !== JSON.stringify({ ...task.view, revision: 0 })) this.#changed(id, task);
+		if (task.refreshing) {
+			task.refreshAgain = true;
+			return task.refreshing;
+		}
+		const run = (async () => {
+			do {
+				task.refreshAgain = false;
+				const snapshot = await task.ratchet!.read();
+				const { rows, report, ...view } = snapshot;
+				const previous = JSON.stringify({ ...task.view, revision: 0 });
+				task.view = { ...view, revision: task.view.revision };
+				task.rows = rows;
+				task.report = report;
+				if (previous !== JSON.stringify({ ...task.view, revision: 0 })) this.#changed(id, task);
+			} while (task.refreshAgain);
+		})().finally(() => {
+			if (task.refreshing === run) task.refreshing = undefined;
+		});
+		task.refreshing = run;
+		return run;
 	}
 	dispose(): void {
 		for (const task of this.#tasks.values()) {
 			task.abort.abort();
+			task.reportJson = undefined;
 			task.ratchet?.stop();
 			if (task.timer) clearInterval(task.timer);
 			if (task.batchId && task.native) getJudgmentBatch(task.batchId, task.native)?.cancel();

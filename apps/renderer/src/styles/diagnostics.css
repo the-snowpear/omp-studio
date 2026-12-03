@@ -73,8 +73,7 @@
 .dx-hero.tone-warn { --dx-tone: var(--amber); --dx-glow: var(--tint-orange); --dx-glow-2: var(--tint-pink); }
 .dx-hero.tone-fail { --dx-tone: var(--red); --dx-glow: var(--tint-rose); --dx-glow-2: var(--tint-orange); }
 
-.dx-hero-light,
-.dx-hero-spot {
+.dx-hero-light {
   position: absolute;
   inset: 0;
   z-index: -1;
@@ -102,13 +101,6 @@
   mask-image: radial-gradient(ellipse 45% 120% at 8% 50%, #000, transparent 75%);
   opacity: 0.5;
 }
-.dx-hero-spot {
-  opacity: 0;
-  background: radial-gradient(320px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--dx-glow) calc(14% * var(--lux-k)), transparent), transparent 70%);
-  transition: opacity var(--dur-slow) var(--ease);
-}
-.dx-hero:hover .dx-hero-spot { opacity: 1; }
-
 /* The orb: rings leave the core at a tempo that says how urgent the state
    is; while an action runs a radar sweep turns round it. */
 .dx-orb {
@@ -137,9 +129,11 @@
   background: conic-gradient(from 0deg, transparent 0 62%, color-mix(in srgb, var(--dx-tone) 55%, transparent) 96%, var(--dx-tone) 100%);
   mask: radial-gradient(closest-side, transparent 58%, #000 60%);
   transition: opacity var(--dur-slow) var(--ease);
+}
+.dx-hero[data-busy] .dx-orb-radar {
+  opacity: 1;
   animation: omp-spin var(--loop-pulse) linear infinite;
 }
-.dx-hero[data-busy] .dx-orb-radar { opacity: 1; }
 .dx-orb-core {
   position: relative;
   width: 40px;
@@ -557,22 +551,11 @@
 }
 .dx-action.tone-warn { --c: var(--amber); }
 .dx-action.tone-accent { border-color: var(--accent-border); }
-.dx-action::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  opacity: 0;
-  pointer-events: none;
-  background: radial-gradient(200px circle at var(--mx, 50%) var(--my, 0%), color-mix(in srgb, var(--c) calc(12% * var(--lux-k) + 3%), transparent), transparent 70%);
-  transition: opacity var(--dur) var(--ease);
-}
 .dx-action:hover {
   translate: 0 -2px;
   border-color: color-mix(in srgb, var(--c) 36%, var(--border));
   box-shadow: 0 calc(12px * var(--lux-k)) calc(26px * var(--lux-k)) calc(-18px * var(--lux-k)) color-mix(in srgb, var(--c) calc(70% * var(--lux-k)), transparent);
 }
-.dx-action:hover::before { opacity: 1; }
 .dx-action-icon {
   display: grid;
   place-items: center;

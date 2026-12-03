@@ -121,9 +121,6 @@ function fakePlatform(profileDirectory: string): PlatformPort {
     createPrivateEndpoint: async () => {
       throw new Error("unused");
     },
-    createProcessContainment: () => {
-      throw new Error("unused");
-    },
     revealPath: async () => {},
     openExternal: async () => {},
   };

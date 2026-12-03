@@ -1,51 +1,20 @@
 
-import { GUI_SETTING_KEYS, isGuiSettingKey, validateGuiSetting } from "./contracts/gui-settings.js";
 import { ContractValidationError } from "./contract-error.js";
-import type { AgentTranscriptMessage, AgentTranscriptPage } from "./contracts/agents-jobs.js";
-import { parseBtwSnapshot } from "./btw-validation.js";
-import type { AgentId, Generation, OpaqueCursor } from "./contracts/ids.js";
+import type { AgentTranscriptPage } from "./contracts/agents-jobs.js";
 import { STUDIO_PROTOCOL_NAME, STUDIO_PROTOCOL_VERSION, type FrameHeader, type StudioEventEnvelope, type StudioHelloRequest, type StudioHelloResponse, type StudioReceipt, type StudioSnapshotResponse } from "./contracts/protocol.js";
-import { SESSION_THINKING_LEVELS, SESSION_THINKING_SELECTORS } from "./contracts/state.js";
 import type { OperatorStateSnapshot } from "./contracts/state.js";
-import {
-  STUDIO_RUNTIME_CODE_MODES,
-  STUDIO_RUNTIME_COMPACTION_METHODS,
-  STUDIO_RUNTIME_SETTING_KEYS,
-  STUDIO_RUNTIME_UNEXPECTED_STOP_MODELS,
-  STUDIO_RUNTIME_UNEXPECTED_STOP_MODES,
-  type StudioRuntimeSettingKey,
-} from "./contracts/runtime-settings.js";
 import type { OperatorCommandManifest } from "./contracts/manifests.js";
-import {
-  isConversationRuntimeEventKind,
-  parseConversationRuntimeEvent,
-  parseOpaqueConversationCursor,
-  parseSessionTranscriptReadLimit,
-} from "./conversation-validation.js";
-import {
-  isSessionTelemetryEventKind,
-  parseSessionTelemetryEvent,
-  parseSessionTelemetryReadResult,
-  parseSessionTelemetrySnapshot,
-} from "./telemetry-validation.js";
 import { utf8ByteLength } from "./conversation-text.js";
 
 export { ContractValidationError } from "./contract-error.js";
-export { isBtwErrorCode, isBtwStatus, parseBtwSnapshot } from "./btw-validation.js";
+export { isBtwErrorCode, isBtwStatus } from "./btw-validation.js";
 export {
-  isParsedConversationRuntimeEvent,
-  parseConversationContentBlock,
-  parseConversationItem,
-  parseConversationOpenResult,
-  parseConversationRuntimeEvent,
   parseConversationTranscriptPage,
   parseOpaqueConversationCursor,
   parseSessionTranscriptReadLimit,
 } from "./conversation-validation.js";
 export {
   isSessionTelemetryEventKind,
-  parseSessionTelemetryEvent,
-  parseSessionTelemetryReadResult,
   parseSessionTelemetrySnapshot,
 } from "./telemetry-validation.js";
 
@@ -108,11 +77,6 @@ function boundedInteractionJson(value: unknown, path: string, maxBytes: number):
   }
 }
 
-function booleanValue(value: unknown, path: string): boolean {
-  if (typeof value !== "boolean") throw new ContractValidationError("expected a boolean", path);
-  return value;
-}
-
 function nonNegativeInteger(value: unknown, path: string): number {
   if (!Number.isSafeInteger(value) || (value as number) < 0) {
     throw new ContractValidationError("expected a non-negative safe integer", path);
@@ -125,150 +89,6 @@ function positiveInteger(value: unknown, path: string): number {
     throw new ContractValidationError("expected a positive safe integer", path);
   }
   return value as number;
-}
-
-function oneOf(value: unknown, values: readonly string[], path: string): string {
-  if (typeof value !== "string" || !values.includes(value)) {
-    throw new ContractValidationError("unsupported value", path);
-  }
-  return value;
-}
-
-function validateLoopCondition(value: unknown, path: string): void {
-  const condition = record(value, path);
-  exactKeys(condition, ["command", "until"], path);
-  nonEmptyString(condition.command, path + ".command");
-  booleanValue(condition.until, path + ".until");
-}
-
-export function validateRuntimeSettingValue(
-  key: StudioRuntimeSettingKey,
-  value: unknown,
-  path: string,
-): void {
-  if (isGuiSettingKey(key)) {
-    try { validateGuiSetting(key, value); }
-    catch { throw new ContractValidationError("invalid Runtime setting value", path); }
-    return;
-  }
-  switch (key) {
-    case "modelRoles.judge":
-      if (typeof value !== "string" || value.length > 4096 || /[\u0000-\u001f]/u.test(value)) {
-        throw new ContractValidationError("expected a judge model selector", path);
-      }
-      return;
-    case "edit.autoRepair.enabled":
-    case "extendedContext":
-    case "compaction.asyncEnabled":
-    case "plan.autosave":
-    case "retry.waitForUsageReset":
-    case "task.enableEffort":
-    case "images.describeForTextModels":
-    case "tools.speculativeExecution.enabled":
-    case "compaction.experimentalContextManagement":
-      booleanValue(value, path);
-      return;
-    case "task.maxEffort":
-      oneOf(value, ["minimal", "low", "medium", "high", "xhigh", "max"], path);
-      return;
-    case "providers.autoThinkingMaxEffort":
-      oneOf(value, ["xhigh", "max"], path);
-      return;
-    case "claudeResets.autoRedeem5h":
-    case "claudeResets.autoRedeemWeekly":
-    case "claudeResets.autoRedeemFable":
-      oneOf(value, ["unset", "yes", "no"], path);
-      return;
-    case "ttsr.judge":
-      oneOf(value, ["auto", "on", "off"], path);
-      return;
-    case "providers.judgmentProvider":
-      oneOf(value, ["auto", "typesafe", "llm"], path);
-      return;
-    case "claudeResets.minBlockedMinutes":
-    case "claudeResets.keepCredits":
-    case "claudeResets.salvageHorizonHours":
-    case "mcp.startupTimeoutMs":
-    case "images.questionTimeoutMs":
-      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > 2147483647)
-        throw new ContractValidationError("expected a nonnegative timeout in milliseconds", path);
-      return;
-    case "task.agentServiceTierOverrides": {
-      const overrides = record(value, path);
-      if (Object.keys(overrides).length > 256) throw new ContractValidationError("too many agent overrides", path);
-      for (const [name, tier] of Object.entries(overrides)) {
-        if (!name.trim() || name.length > 256 || /[\u0000-\u001f]/u.test(name) || ["__proto__", "constructor", "prototype"].includes(name))
-          throw new ContractValidationError("invalid agent name", path);
-        oneOf(tier, ["inherit", "none", "auto", "default", "flex", "scale", "priority", "ultrafast"], path + "." + name);
-      }
-      return;
-    }
-    case "plan.autosaveDir":
-      if (typeof value !== "string" || value.length > 4096 || value.includes("\0")) {
-        throw new ContractValidationError("expected a plan autosave directory", path);
-      }
-      return;
-    case "features.unexpectedStopDetection":
-      oneOf(value, STUDIO_RUNTIME_UNEXPECTED_STOP_MODES, path);
-      return;
-    case "providers.unexpectedStopModel":
-      oneOf(value, STUDIO_RUNTIME_UNEXPECTED_STOP_MODELS, path);
-      return;
-    case "providers.openai-codex.codeMode":
-      oneOf(value, STUDIO_RUNTIME_CODE_MODES, path);
-      return;
-    case "compaction.methodOrder":
-      if (
-        !Array.isArray(value) ||
-        value.length === 0 ||
-        value.some((item) => !STUDIO_RUNTIME_COMPACTION_METHODS.includes(item as (typeof STUDIO_RUNTIME_COMPACTION_METHODS)[number])) ||
-        new Set(value).size !== value.length
-      ) {
-        throw new ContractValidationError("expected a non-empty array of unique compaction methods", path);
-      }
-      return;
-  }
-}
-
-/** Settings an older snapshot may legitimately omit (added after the shape shipped). */
-const OPTIONAL_RUNTIME_SETTING_KEYS: ReadonlySet<string> = new Set([
-  ...GUI_SETTING_KEYS,
-  "modelRoles.judge",
-  "claudeResets.autoRedeem5h",
-  "claudeResets.autoRedeemWeekly",
-  "claudeResets.autoRedeemFable",
-  "claudeResets.minBlockedMinutes",
-  "claudeResets.keepCredits",
-  "claudeResets.salvageHorizonHours",
-  "mcp.startupTimeoutMs",
-  "ttsr.judge",
-  "providers.unexpectedStopModel",
-  "plan.autosave",
-  "plan.autosaveDir",
-  "retry.waitForUsageReset",
-  "compaction.experimentalContextManagement",
-  "task.enableEffort",
-  "task.maxEffort",
-  "task.agentServiceTierOverrides",
-  "providers.autoThinkingMaxEffort",
-  "providers.judgmentProvider",
-  "images.describeForTextModels",
-  "images.questionTimeoutMs",
-  "tools.speculativeExecution.enabled",
-]);
-function validateRuntimeSettingsSnapshot(value: unknown, path: string): void {
-  const settings = record(value, path);
-  exactKeys(settings, [...STUDIO_RUNTIME_SETTING_KEYS, "claudeResets.autoRedeem", "codexResets.autoRedeem"], path);
-  for (const legacy of ["claudeResets.autoRedeem", "codexResets.autoRedeem"] as const) {
-    if (settings[legacy] !== undefined) oneOf(settings[legacy], ["unset", "yes", "no"], `${path}.${legacy}`);
-  }
-  for (const key of STUDIO_RUNTIME_SETTING_KEYS) {
-    if (settings[key] === undefined && OPTIONAL_RUNTIME_SETTING_KEYS.has(key)) continue;
-    // Native config may contain values outside the editor's range. The Runtime
-    // clamps those at use time; accepting the snapshot must not disconnect it.
-    if (["read.defaultLimit", "async.maxJobs", "mnemopi.recallLimit", "mnemopi.injectionTokenLimit", "hindsight.recallMaxTokens", "tools.maxTimeout"].includes(key) && typeof settings[key] === "number" && Number.isFinite(settings[key])) continue;
-    validateRuntimeSettingValue(key, settings[key], `${path}.${key}`);
-  }
 }
 
 export function parseFrameHeader(value: unknown): FrameHeader {
@@ -480,6 +300,7 @@ export function parseStudioSnapshotResponse(value: unknown): StudioSnapshotRespo
   return input as unknown as StudioSnapshotResponse;
 }
 
+/** Runtime owns business payloads; retain envelope identity, correlation, leases and interaction budgets. */
 export function parseStudioEventEnvelope(value: unknown): StudioEventEnvelope {
   const input = record(value, "$event");
   exactKeys(input, ["type", "runtimeEpoch", "eventSeq", "stateVersion", "occurredAt", "event"], "$event");
@@ -491,88 +312,34 @@ export function parseStudioEventEnvelope(value: unknown): StudioEventEnvelope {
   const event = record(input.event, "$event.event");
   nonEmptyString(event.kind, "$event.event.kind");
   if (event.kind === "state.changed") {
-    exactKeys(event, ["kind", "snapshot"], "$event.event");
     const snapshot = parseOperatorStateSnapshot(event.snapshot);
     if (snapshot.runtimeEpoch !== input.runtimeEpoch || snapshot.stateVersion !== input.stateVersion) {
       throw new ContractValidationError("state event identity mismatch", "$event.event.snapshot");
     }
   } else if (event.kind === "interaction.required") {
-    exactKeys(event, ["kind", "request", "owner", "leaseGeneration"], "$event.event");
     if (event.owner !== "gui" && event.owner !== "tui") {
       throw new ContractValidationError("unsupported interaction owner", "$event.event.owner");
     }
     positiveInteger(event.leaseGeneration, "$event.event.leaseGeneration");
-    validateRemoteInteractionRequest(record(event.request, "$event.event.request"), "$event.event.request");
+    checkInteractionRoutingAndBudget(record(event.request, "$event.event.request"), "$event.event.request");
   } else if (event.kind === "interaction.resolved") {
-    exactKeys(event, ["kind", "interactionId", "commandId", "leaseGeneration", "outcome"], "$event.event");
     nonEmptyString(event.interactionId, "$event.event.interactionId");
     nonEmptyString(event.commandId, "$event.event.commandId");
     positiveInteger(event.leaseGeneration, "$event.event.leaseGeneration");
-    if (!["submitted", "cancelled", "aborted", "expired"].includes(event.outcome as string)) {
-      throw new ContractValidationError("unsupported interaction outcome", "$event.event.outcome");
-    }
-  } else if (event.kind === "progress") {
-    exactKeys(event, ["kind", "commandId", "stage", "percent"], "$event.event");
-    nonEmptyString(event.commandId, "$event.event.commandId");
-    nonEmptyString(event.stage, "$event.event.stage");
-    if (
-      event.percent !== undefined &&
-      (typeof event.percent !== "number" || !Number.isFinite(event.percent) || event.percent < 0 || event.percent > 100)
-    ) {
-      throw new ContractValidationError("expected percent from 0 to 100", "$event.event.percent");
-    }
-  } else if (event.kind === "notify") {
-    exactKeys(event, ["kind", "severity", "title", "message"], "$event.event");
-    if (event.severity !== "info" && event.severity !== "warning" && event.severity !== "error") {
-      throw new ContractValidationError("unsupported notification severity", "$event.event.severity");
-    }
-    nonEmptyString(event.title, "$event.event.title");
-    if (event.message !== undefined) nonEmptyString(event.message, "$event.event.message");
   } else if (
-    event.kind === "runtime.ready" ||
-    event.kind === "runtime.quiescing" ||
-    event.kind === "runtime.shutdownComplete"
+    event.kind === "progress" ||
+    event.kind === "command.started" ||
+    event.kind === "command.interactionRequired" ||
+    event.kind === "command.completed" ||
+    event.kind === "command.failed"
   ) {
-    exactKeys(event, ["kind"], "$event.event");
-  } else if (event.kind === "runtime.resyncRequired") {
-    exactKeys(event, ["kind", "reason"], "$event.event");
-    nonEmptyString(event.reason, "$event.event.reason");
-  } else if (event.kind === "command.started") {
-    exactKeys(event, ["kind", "commandId", "operationKind"], "$event.event");
     nonEmptyString(event.commandId, "$event.event.commandId");
-    nonEmptyString(event.operationKind, "$event.event.operationKind");
-  } else if (event.kind === "command.interactionRequired" || event.kind === "command.completed") {
-    exactKeys(event, ["kind", "commandId"], "$event.event");
-    nonEmptyString(event.commandId, "$event.event.commandId");
-  } else if (event.kind === "command.failed") {
-    exactKeys(event, ["kind", "commandId", "error"], "$event.event");
-    nonEmptyString(event.commandId, "$event.event.commandId");
-    const error = record(event.error, "$event.event.error");
-    exactKeys(error, ["code", "message", "retryable", "details"], "$event.event.error");
-    nonEmptyString(error.code, "$event.event.error.code");
-    if (typeof error.message !== "string") {
-      throw new ContractValidationError("expected a string", "$event.event.error.message");
-    }
-    booleanValue(error.retryable, "$event.event.error.retryable");
-    if (error.details !== undefined) record(error.details, "$event.event.error.details");
-  } else if (event.kind === "evaluation.changed") {
-    if (typeof event.id !== "string" || typeof event.revision !== "number") throw new Error("Invalid evaluation event");
-  } else if (event.kind === "btw.changed") {
-    exactKeys(event, ["kind", "snapshot"], "$event.event");
-    parseBtwSnapshot(event.snapshot, "$event.event.snapshot");
-  } else if (isSessionTelemetryEventKind(event.kind)) {
-    parseSessionTelemetryEvent(event, "$event.event");
-  } else if (isConversationRuntimeEventKind(event.kind)) {
-    parseConversationRuntimeEvent(event, "$event.event");
-  } else {
-    throw new ContractValidationError("unsupported event kind", "$event.event.kind");
   }
   return input as unknown as StudioEventEnvelope;
 }
 
-function validateAskOption(value: unknown, path: string): void {
+function checkAskOptionBudget(value: unknown, path: string): void {
   const option = record(value, path);
-  exactKeys(option, ["id", "label", "description", "preview"], path);
   boundedInteractionString(option.id, `${path}.id`, INTERACTION_LIMITS.ID_MAX_CHARS);
   boundedInteractionString(option.label, `${path}.label`, INTERACTION_LIMITS.OPTION_TEXT_MAX_CHARS);
   if (option.description !== undefined) {
@@ -583,13 +350,12 @@ function validateAskOption(value: unknown, path: string): void {
   }
 }
 
-function validateAskQuestions(value: unknown, path: string): void {
+function checkAskQuestionsBudget(value: unknown, path: string): void {
   if (!Array.isArray(value) || value.length === 0 || value.length > INTERACTION_LIMITS.QUESTION_COUNT_MAX) {
     throw new ContractValidationError("expected a non-empty question list", path);
   }
   for (const [index, entry] of value.entries()) {
     const question = record(entry, `${path}[${index}]`);
-    exactKeys(question, ["id", "question", "header", "options", "multiple", "recommended"], `${path}[${index}]`);
     boundedInteractionString(question.id, `${path}[${index}].id`, INTERACTION_LIMITS.ID_MAX_CHARS);
     boundedInteractionString(question.question, `${path}[${index}].question`, INTERACTION_LIMITS.TITLE_MAX_CHARS);
     if (question.header !== undefined) {
@@ -599,69 +365,42 @@ function validateAskQuestions(value: unknown, path: string): void {
       throw new ContractValidationError("expected options", `${path}[${index}].options`);
     }
     for (const [optionIndex, option] of question.options.entries()) {
-      validateAskOption(option, `${path}[${index}].options[${optionIndex}]`);
-    }
-    if (question.multiple !== undefined && typeof question.multiple !== "boolean") {
-      throw new ContractValidationError("expected a boolean", `${path}[${index}].multiple`);
-    }
-    if (question.recommended !== undefined) {
-      if (typeof question.recommended !== "number" || !Number.isSafeInteger(question.recommended) || question.recommended < 0) {
-        throw new ContractValidationError("expected a non-negative integer", `${path}[${index}].recommended`);
-      }
+      checkAskOptionBudget(option, `${path}[${index}].options[${optionIndex}]`);
     }
   }
 }
 
-function validateRemoteInteractionRequest(request: Record<string, unknown>, path: string): void {
+function checkInteractionRoutingAndBudget(request: Record<string, unknown>, path: string): void {
   const kind = nonEmptyString(request.kind, `${path}.kind`);
-  const baseKeys = ["kind", "interactionId", "commandId", "title"];
   boundedInteractionString(request.interactionId, `${path}.interactionId`, INTERACTION_LIMITS.ID_MAX_CHARS);
   boundedInteractionString(request.commandId, `${path}.commandId`, INTERACTION_LIMITS.ID_MAX_CHARS);
   boundedInteractionString(request.title, `${path}.title`, INTERACTION_LIMITS.TITLE_MAX_CHARS);
   switch (kind) {
     case "confirm":
-      exactKeys(request, [...baseKeys, "message", "destructive"], path);
       boundedInteractionString(request.message, `${path}.message`, INTERACTION_LIMITS.MESSAGE_MAX_CHARS);
-      if (request.destructive !== undefined && typeof request.destructive !== "boolean") {
-        throw new ContractValidationError("expected a boolean", `${path}.destructive`);
-      }
       return;
     case "select": {
-      exactKeys(request, [...baseKeys, "options", "multiple", "initialIndex", "selectionMarker", "checkedIndices", "markableCount"], path);
       if (!Array.isArray(request.options) || request.options.length === 0 || request.options.length > INTERACTION_LIMITS.OPTION_COUNT_MAX) {
         throw new ContractValidationError("expected non-empty options", `${path}.options`);
       }
       for (const [index, value] of request.options.entries()) {
         const option = record(value, `${path}.options[${index}]`);
-        exactKeys(option, ["id", "label", "description"], `${path}.options[${index}]`);
         boundedInteractionString(option.id, `${path}.options[${index}].id`, INTERACTION_LIMITS.ID_MAX_CHARS);
         boundedInteractionString(option.label, `${path}.options[${index}].label`, INTERACTION_LIMITS.OPTION_TEXT_MAX_CHARS);
         if (option.description !== undefined) {
           boundedOptionalInteractionString(option.description, `${path}.options[${index}].description`, INTERACTION_LIMITS.OPTION_TEXT_MAX_CHARS);
         }
       }
-      if (request.multiple !== undefined && typeof request.multiple !== "boolean") {
-        throw new ContractValidationError("expected a boolean", `${path}.multiple`);
-      }
       return;
     }
     case "input":
-      exactKeys(request, [...baseKeys, "placeholder", "secret", "riskAcknowledgement"], path);
       if (request.placeholder !== undefined) boundedOptionalInteractionString(request.placeholder, `${path}.placeholder`, INTERACTION_LIMITS.OPTION_TEXT_MAX_CHARS);
-      if (request.secret !== undefined && typeof request.secret !== "boolean") {
-        throw new ContractValidationError("expected a boolean", `${path}.secret`);
-      }
       return;
     case "editor":
-      exactKeys(request, [...baseKeys, "content", "language", "promptStyle"], path);
       if (request.content !== undefined) boundedOptionalInteractionString(request.content, `${path}.content`, INTERACTION_LIMITS.EDITOR_CONTENT_MAX_CHARS);
       if (request.language !== undefined) boundedOptionalInteractionString(request.language, `${path}.language`, 128);
-      if (request.promptStyle !== undefined && typeof request.promptStyle !== "boolean") {
-        throw new ContractValidationError("expected a boolean", `${path}.promptStyle`);
-      }
       return;
     case "approval":
-      exactKeys(request, [...baseKeys, "approvalType", "details", "session", "grants"], path);
       boundedInteractionString(request.approvalType, `${path}.approvalType`, INTERACTION_LIMITS.ID_MAX_CHARS);
       boundedInteractionJson(request.details, `${path}.details`, INTERACTION_LIMITS.DETAILS_MAX_BYTES);
       if (request.session !== undefined) boundedInteractionString(request.session, `${path}.session`, INTERACTION_LIMITS.OPTION_TEXT_MAX_CHARS);
@@ -671,7 +410,6 @@ function validateRemoteInteractionRequest(request: Record<string, unknown>, path
         }
         for (const [index, value] of request.grants.entries()) {
           const grant = record(value, `${path}.grants[${index}]`);
-          exactKeys(grant, ["scope", "label", "alwaysLabel"], `${path}.grants[${index}]`);
           if (grant.scope !== "folder" && grant.scope !== "target") {
             throw new ContractValidationError("unsupported grant scope", `${path}.grants[${index}].scope`);
           }
@@ -681,26 +419,12 @@ function validateRemoteInteractionRequest(request: Record<string, unknown>, path
       }
       return;
     case "form":
-      exactKeys(request, [...baseKeys, "summary", "fieldCount", "sectionCount", "timeoutMs"], path);
       boundedInteractionString(request.summary, `${path}.summary`, INTERACTION_LIMITS.TITLE_MAX_CHARS);
       return;
     case "ask": {
-      exactKeys(request, [...baseKeys, "questions", "acceptImages"], path);
-      if(request.acceptImages!==undefined&&typeof request.acceptImages!=="boolean")throw new ContractValidationError("invalid image capability",path);
-      validateAskQuestions(request.questions, `${path}.questions`);
+      checkAskQuestionsBudget(request.questions, `${path}.questions`);
       return;
     }
-    default:
-      throw new ContractValidationError("unsupported interaction kind", `${path}.kind`);
-  }
-}
-
-const THINKING_LEVEL_SET = new Set<string>(SESSION_THINKING_LEVELS);
-const THINKING_SELECTOR_SET = new Set<string>(SESSION_THINKING_SELECTORS);
-
-function assertThinkingSelector(value: unknown, path: string): void {
-  if (typeof value !== "string" || !THINKING_SELECTOR_SET.has(value)) {
-    throw new ContractValidationError("unsupported thinking selector", path);
   }
 }
 
@@ -799,12 +523,9 @@ export function parseStudioReceipt(value: unknown): StudioReceipt {
   return input as unknown as StudioReceipt;
 }
 
-const AGENT_TRANSCRIPT_ROLES = new Set(["user", "assistant", "custom", "system"]);
-
-/** Structural parser for the Runtime Agent Hub transcript page result. */
+/** Minimal identity and paging shape check for the Runtime Agent Hub transcript page. */
 export function parseAgentTranscriptPage(value: unknown): AgentTranscriptPage {
   const input = record(value, "$agentPage");
-  exactKeys(input, ["agentId", "generation", "cursor", "nextCursor", "messages", "eof"], "$agentPage");
   nonEmptyString(input.agentId, "$agentPage.agentId");
   positiveInteger(input.generation, "$agentPage.generation");
   nonEmptyString(input.cursor, "$agentPage.cursor");
@@ -815,26 +536,5 @@ export function parseAgentTranscriptPage(value: unknown): AgentTranscriptPage {
   if (!Array.isArray(input.messages)) {
     throw new ContractValidationError("expected an array", "$agentPage.messages");
   }
-  const messages = input.messages.map((message, index) => {
-    const path = `$agentPage.messages[${index}]`;
-    const record_ = record(message, path);
-    exactKeys(record_, ["id", "role", "ts", "text"], path);
-    nonEmptyString(record_.id, `${path}.id`);
-    if (!AGENT_TRANSCRIPT_ROLES.has(record_.role as string)) {
-      throw new ContractValidationError("unsupported transcript role", `${path}.role`);
-    }
-    nonNegativeInteger(record_.ts, `${path}.ts`);
-    if (typeof record_.text !== "string") {
-      throw new ContractValidationError("expected a string", `${path}.text`);
-    }
-    return { id: record_.id, role: record_.role, ts: record_.ts, text: record_.text } as AgentTranscriptMessage;
-  });
-  return {
-    agentId: input.agentId as AgentId,
-    generation: input.generation as Generation,
-    cursor: input.cursor as OpaqueCursor,
-    ...(input.nextCursor !== undefined ? { nextCursor: input.nextCursor as OpaqueCursor } : {}),
-    messages,
-    eof: input.eof as boolean,
-  };
+  return input as unknown as AgentTranscriptPage;
 }

@@ -53,9 +53,15 @@ export async function readFileChunk(target: string, input: SystemFileChunkInput)
     const info = await handle.stat();
     if (!info.isFile()) throw new Error(desktopText("此路径不是文件", "Path is not a file"));
     if (versionOf(info) !== input.version) throw new Error(desktopText("文件已经变化，请重新加载", "File has changed; reload and try again"));
-    const buffer = Buffer.alloc(Math.min(input.length, Math.max(0, info.size - input.offset)));
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, input.offset);
-    return { data: buffer.subarray(0, bytesRead).toString("base64"), bytes: bytesRead };
+    const remaining = Math.min(input.length, Math.max(0, info.size - input.offset));
+    const buffer = Buffer.allocUnsafe(remaining);
+    let received = 0;
+    while (received < remaining) {
+      const { bytesRead } = await handle.read(buffer, received, remaining - received, input.offset + received);
+      if (bytesRead === 0) break;
+      received += bytesRead;
+    }
+    return { data: buffer.subarray(0, received).toString("base64"), bytes: received };
   } finally { await handle.close(); }
 }
 

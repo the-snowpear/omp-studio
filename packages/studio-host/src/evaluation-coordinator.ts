@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile, rename, readdir, open } from "node:fs/promises";
+import { mkdir, readFile, writeFile, rename, readdir, open, unlink } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -421,8 +421,9 @@ export class EvaluationCoordinator {
     kind: "evaluation.runtime.report" | "evaluation.runtime.patch",
     destination: string,
   ): Promise<void> {
-    const temporary = `${destination}.tmp`,
+    const temporary = `${destination}.${randomUUID()}.tmp`,
       handle = await open(temporary, "w");
+    let committed = false;
     try {
       let offset = 0;
       for (;;) {
@@ -436,10 +437,13 @@ export class EvaluationCoordinator {
         if (page.nextOffset <= offset) throw new Error("Report transfer did not advance");
         offset = page.nextOffset;
       }
-    } finally {
       await handle.close();
+      await rename(temporary, destination);
+      committed = true;
+    } finally {
+      await handle.close().catch(() => {});
+      if (!committed) await unlink(temporary).catch(() => {});
     }
-    await rename(temporary, destination);
   }
   async #saveRows(worker: EvaluationWorker, id: string): Promise<void> {
     const dest = this.#path(id, "rows.jsonl"),
@@ -681,7 +685,8 @@ export class EvaluationCoordinator {
     const record = await this.read(input.id);
     if (record.spec.kind !== "ratchet") throw new Error("Only Ratchet produces code patches");
     const text = await readFile(this.#path(input.id, "best.patch"), "utf8"),
-      offset = input.offset ?? 0;
+      rawOffset = input.offset ?? 0,
+      offset = Number.isFinite(rawOffset) ? Math.min(Math.max(0, Math.trunc(rawOffset)), text.length) : 0;
     const chunk = text.slice(offset, offset + 48000);
     return { text: chunk, nextOffset: offset + chunk.length, total: text.length };
   }
@@ -726,15 +731,23 @@ export class EvaluationCoordinator {
     offset?: number;
   }): Promise<{ data: string; nextOffset: number; total: number; mimeType: string; name: string }> {
     const artifact = await this.artifacts.resolve(input.artifactId);
-    const offset = input.offset ?? 0,
-      handle = await open(artifact.path, "r");
+    const rawOffset = input.offset ?? 0;
+    const total = artifact.record.bytes;
+    const offset = Number.isFinite(rawOffset) ? Math.min(Math.max(0, Math.trunc(rawOffset)), total) : 0;
+    const handle = await open(artifact.path, "r");
     try {
-      const buffer = Buffer.alloc(48 * 1024);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.byteLength, offset);
+      const length = Math.min(48 * 1024, Math.max(0, total - offset));
+      const buffer = Buffer.allocUnsafe(length);
+      let received = 0;
+      while (received < length) {
+        const { bytesRead } = await handle.read(buffer, received, length - received, offset + received);
+        if (bytesRead === 0) break;
+        received += bytesRead;
+      }
       return {
-        data: buffer.subarray(0, bytesRead).toString("base64"),
-        nextOffset: offset + bytesRead,
-        total: artifact.record.bytes,
+        data: buffer.subarray(0, received).toString("base64"),
+        nextOffset: offset + received,
+        total,
         mimeType: artifact.record.mimeType,
         name: artifact.record.name,
       };

@@ -1,29 +1,15 @@
 import { validateChromeRelayHostOperation } from "./chrome-relay-host-protocol";
 import { isArchiveQueryKind, validateArchiveQuery } from "./archive-protocol";
-import { RUNTIME_VIEW_KINDS, isRuntimeViewKind, type RuntimeViewOperation } from "./runtime-views-protocol";
+import { isRuntimeViewKind, type RuntimeViewOperation } from "./runtime-views-protocol";
 import { isSelectiveCommitKind, validateSelectiveCommitOperation } from "./commit-protocol";
-import {
-	MODEL_SERVICES_COMMAND_KINDS,
-	isModelServicesKind,
-	type ModelServicesOperation,
-} from "./model-services-protocol";
+import { isModelServicesKind, type ModelServicesOperation } from "./model-services-protocol";
 import type { SessionOwnerOperation } from "./session-owner-protocol";
-import { COMPUTER_WORKSPACE_QUERY_KINDS } from "./computer-workspace-protocol";
-import { CONTEXT_VIEW_KINDS, isContextViewKind, type ContextViewOperation } from "./context-view-protocol";
+import { isContextViewKind, type ContextViewOperation } from "./context-view-protocol";
 import type { ImageContent } from "@oh-my-pi/pi-ai";
-import {
-	isWorkbenchOperationKind,
-	validateWorkbenchOperation,
-	WORKBENCH_OPERATION_KINDS,
-	type WorkbenchOperation,
-} from "./workbench-protocol";
-import {
-	isUpgradeOperationKind,
-	validateUpgradeOperation,
-	UPGRADE_OPERATION_KINDS,
-	type UpgradeOperation,
-} from "./runtime-upgrade-protocol";
+import { isWorkbenchOperationKind, validateWorkbenchOperation, type WorkbenchOperation } from "./workbench-protocol";
+import { isUpgradeOperationKind, validateUpgradeOperation, type UpgradeOperation } from "./runtime-upgrade-protocol";
 import * as crypto from "node:crypto";
+export * from "./bridge-capabilities";
 import {
 	CONVERSATION_LIMITS,
 	type ConversationRuntimeEvent,
@@ -1234,127 +1220,6 @@ export function createChallengeProof(token: string, challenge: string, runtimeIn
 
 export function stableEmptyManifestHash(kind: "capabilities" | "commands"): string {
 	return `sha256:${crypto.createHash("sha256").update(`${kind}:[]`).digest("hex")}`;
-}
-
-export const STUDIO_IMPLEMENTED_CAPABILITIES = [
-	"timeTravel.capture",
-	...COMPUTER_WORKSPACE_QUERY_KINDS,
-	...CONTEXT_VIEW_KINDS,
-	...RUNTIME_VIEW_KINDS,
-	...MODEL_SERVICES_COMMAND_KINDS,
-	"settings.approval",
-	"prediction.query",
-	"composer.predictions",
-	...WORKBENCH_OPERATION_KINDS,
-	...UPGRADE_OPERATION_KINDS,
-	"runtime.pause",
-	"runtime.resume",
-	"runtime.snapshot",
-	"session.owner.update",
-	"runtime.settings.get",
-	"runtime.settings.set",
-	"runtime.shutdown",
-	"live.start",
-	"live.stop",
-	"queue.enqueue",
-	"session.clearContext",
-	"session.drop",
-	"turn.retry",
-	"core.continue",
-	"core.prompt",
-	"core.steer",
-	"core.followUp",
-	"core.abort",
-	"loop.enable",
-	"loop.pause",
-	"loop.disable",
-	"session.fast.set",
-	"session.prewalk.arm",
-	"session.prewalk.disarm",
-	"session.prewalk.restart",
-	"mode.plan.enter",
-	"mode.plan.exit",
-	"mode.plan.review.open",
-	"mode.plan.review.saveAndQuit",
-	"mode.plan.review.respond",
-	"mode.vibe.enter",
-	"mode.vibe.exit",
-	"goal.create",
-	"goal.replace",
-	"goal.show",
-	"goal.setBudget",
-	"goal.pause",
-	"goal.resume",
-	"goal.drop",
-	"goal.guided.start",
-	"btw.ask",
-	"btw.abort",
-	"btw.branch",
-	"tan.start",
-	"omfg.generate",
-	"omfg.amend",
-	"omfg.commit",
-	"agent.list",
-	"agent.get",
-	"agent.spawn",
-	"agent.send",
-	"agent.kill",
-	"agent.revive",
-	"agent.release",
-	"agent.transcript.read",
-	"agent.conversation.read",
-	"agent.subscribe",
-	"job.list",
-	"job.get",
-	"job.cancel",
-	"job.subscribe",
-	"session.tree.get",
-	"session.tree.navigate",
-	"session.tree.branch",
-	"session.fork",
-	"session.handoff",
-	"session.model.set",
-	"session.thinking.set",
-	"session.taskModel.set",
-	"session.history",
-	"session.transcript.read",
-	"operator.manifest.get",
-	"operator.invoke",
-	"permissions.mode.set",
-	"interaction.respond",
-	"tui.transfer",
-	"remoteUi.standard",
-	"remoteUi.leaseGeneration",
-	"studio.locale",
-	"tui.manualCompatibility",
-] as const;
-
-/** Capabilities that exist but are graded `limited` in the hello manifest. */
-export const STUDIO_LIMITED_CAPABILITIES: Readonly<Record<string, { limitations: readonly string[] }>> = {
-	"live.start": {
-		limitations: ["Requires a frontend-owned authenticated audio device and media sideband"],
-	},
-	"live.stop": {
-		limitations: ["Live start is unavailable until a frontend media sideband is attached"],
-	},
-	"loop.enable": {
-		limitations: ["Token limits are unsupported; use turns or minutes"],
-	},
-};
-
-export function stableImplementedManifestHash(kind: "capabilities" | "commands"): string {
-	const content =
-		kind === "capabilities"
-			? STUDIO_IMPLEMENTED_CAPABILITIES.map(id => ({
-					id,
-					grade: STUDIO_LIMITED_CAPABILITIES[id] === undefined ? "stable" : "limited",
-					limitations: STUDIO_LIMITED_CAPABILITIES[id]?.limitations ?? [],
-				}))
-			: STUDIO_IMPLEMENTED_CAPABILITIES;
-	return `sha256:${crypto
-		.createHash("sha256")
-		.update(`${kind}:${JSON.stringify(content)}`)
-		.digest("hex")}`;
 }
 
 export function encodeStudioFrame(frameId: string, runtimeEpoch: number, body: unknown): Buffer {

@@ -16,7 +16,6 @@ import {
 	type ConversationRole,
 	type ConversationRuntimeEvent,
 	type ConversationToolProgress,
-	parseConversationRuntimeEvent,
 } from "../conversation-protocol";
 import {
 	projectAdvisorContent,
@@ -478,9 +477,9 @@ export class ConversationLiveProjector {
 		const turnId = this.#ensureTurnId();
 		this.#continuationPending = false;
 		if (this.#turnAborted) {
-			this.#emitParsed({ kind: "conversation.turn.aborted", sessionId: this.#sessionId, turnId });
+			this.#emit({ kind: "conversation.turn.aborted", sessionId: this.#sessionId, turnId });
 		} else if (!this.#turnCompleted) {
-			this.#emitParsed({ kind: "conversation.turn.completed", sessionId: this.#sessionId, turnId });
+			this.#emit({ kind: "conversation.turn.completed", sessionId: this.#sessionId, turnId });
 		}
 		this.#turnCompleted = true;
 		this.#openAssistantId = undefined;
@@ -529,7 +528,7 @@ export class ConversationLiveProjector {
 		};
 		this.#rememberBoundedMap(this.#openMessages, messageId, open);
 		if (role === "assistant") this.#openAssistantId = messageId;
-		this.#emitParsed({
+		this.#emit({
 			kind: "conversation.message.started",
 			sessionId: this.#sessionId,
 			turnId,
@@ -800,7 +799,7 @@ export class ConversationLiveProjector {
 		this.#toolSent.delete(toolCallId);
 		this.#toolPending.delete(toolCallId);
 		if (!background) this.#toolOwners.delete(toolCallId);
-		this.#emitParsed({
+		this.#emit({
 			kind: "conversation.tool.completed",
 			sessionId: this.#sessionId,
 			turnId,
@@ -813,7 +812,7 @@ export class ConversationLiveProjector {
 	#onCompactionStart(action: string, entryId?: string): void {
 		this.#releaseOpenCompaction();
 		this.#openCompactionId = entryId ?? this.#reserveCompactionId();
-		this.#emitParsed({
+		this.#emit({
 			kind: "conversation.compaction.started",
 			sessionId: this.#sessionId,
 			action,
@@ -829,7 +828,7 @@ export class ConversationLiveProjector {
 			!aborted && !event.skipped && event.result !== undefined && event.result.summary.length > 0;
 		if (!hasPersistedAuthority) {
 			this.#releaseOpenCompaction();
-			this.#emitParsed({
+			this.#emit({
 				kind: "conversation.compaction.completed",
 				sessionId: this.#sessionId,
 				aborted,
@@ -868,7 +867,7 @@ export class ConversationLiveProjector {
 			).text;
 		}
 		this.#lastItemId = itemId;
-		this.#emitParsed(completed);
+		this.#emit(completed);
 	}
 
 	#reserveCompactionId(): string {
@@ -901,7 +900,7 @@ export class ConversationLiveProjector {
 			const cleanSource = sanitizePublicText(source, CONVERSATION_LIMITS.ITEM_ID_MAX_CHARS).text;
 			if (cleanSource.length > 0) notice.source = cleanSource;
 		}
-		this.#emitParsed(notice);
+		this.#emit(notice);
 	}
 
 	#appendDelta(open: OpenMessage, contentIndex: number, blockType: "text" | "thinking", delta: string): void {
@@ -1091,7 +1090,7 @@ export class ConversationLiveProjector {
 		if (isReplyWrite(input.toolName, input.args) === true) started.presentation = "reply";
 		this.#rememberBoundedMap(this.#toolOwners, publicId.id, input.messageId);
 		this.#lastAssistantId = input.messageId;
-		this.#emitParsed(started);
+		this.#emit(started);
 		return true;
 	}
 
@@ -1116,7 +1115,7 @@ export class ConversationLiveProjector {
 		open.blocks.clear();
 		open.toolCalls.clear();
 		this.#rememberCompletedMessage(open);
-		this.#emitParsed({
+		this.#emit({
 			kind: "conversation.message.completed",
 			sessionId: this.#sessionId,
 			turnId: open.turnId,
@@ -1264,7 +1263,7 @@ export class ConversationLiveProjector {
 			...((pending.replies ?? sent?.replies) ? { replies: pending.replies ?? sent?.replies } : {}),
 			truncated: sent?.truncated === true || pending.truncated,
 		});
-		this.#emitParsed(updated);
+		this.#emit(updated);
 	}
 
 	#flushPendingKey(key: string): void {
@@ -1277,7 +1276,7 @@ export class ConversationLiveProjector {
 		while (remaining.length > 0) {
 			const chunk = utf8ByteLength(remaining) <= max ? remaining : sanitizePublicText(remaining, max).text;
 			if (chunk.length === 0) break;
-			this.#emitParsed({
+			this.#emit({
 				kind: "conversation.message.delta",
 				sessionId: pending.sessionId,
 				turnId: pending.turnId,
@@ -1291,20 +1290,13 @@ export class ConversationLiveProjector {
 		}
 	}
 
-	#emitParsed(event: ConversationRuntimeEvent): void {
+	#emit(event: ConversationRuntimeEvent): void {
 		if (this.#disposed) return;
 		if ("runtimeEpoch" in event || "eventSeq" in event || "stateVersion" in event || "occurredAt" in event) {
 			this.#diagnostic("refusing inner live event that repeats envelope fields");
 			return;
 		}
-		let parsed: ConversationRuntimeEvent;
-		try {
-			parsed = parseConversationRuntimeEvent(event);
-		} catch (error) {
-			this.#diagnostic(error instanceof Error ? error.message : "invalid conversation live event");
-			return;
-		}
-		this.#deliver(parsed);
+		this.#deliver(event);
 	}
 
 	#deliver(event: ConversationRuntimeEvent): void {

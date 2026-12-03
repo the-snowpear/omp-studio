@@ -1,0 +1,139 @@
+import { useState } from "react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import type { ModelAdaptationResult, ModelCatalogEntry, StudioClient } from "@omp-studio/client-contract";
+import { I18nProvider, useI18n } from "../../i18n";
+import { selectOption } from "../../test/selectOption";
+import { ModelParametersDialog } from "./ModelParametersDialog";
+import { applyOverrideToDraft, blankCustomForm, blankDraft, blankOverrideForm, draftsEqual, entryFromCustomForm } from "./drafts";
+import type { Draft, ModelEditState } from "./types";
+
+beforeAll(() => { Element.prototype.scrollIntoView = () => undefined; });
+afterEach(cleanup);
+
+const adaptation: ModelAdaptationResult = { catalogVersion: "test", status: "none", candidates: [], values: {}, sources: {} };
+const host: Draft = { ...blankDraft(), id: "gateway" };
+
+function Dialog({ initial, client, preview, save }: { initial: ModelEditState; client: StudioClient; preview: boolean; save: (draft: Draft) => void }) {
+  const { t } = useI18n();
+  const [edit, setEdit] = useState<ModelEditState | null>(initial);
+  return edit ? <ModelParametersDialog context={{ client }} availableModels={[]} modelEditLeaving={false} setModelEdit={setEdit}
+    modelEditView={edit} t={t} client={client} preview={preview} modelEditHost={host} data={null} editor={host}
+    persistProviderDraft={async next => { save(next); }} setEditor={next => { if (next && typeof next !== "function") save(next); }}
+    toast={() => undefined} setModelsTab={() => undefined} /> : null;
+}
+
+function triStateControl(label: string): HTMLElement {
+  const field = screen.getByText(label, { selector: "label" }).closest<HTMLElement>(".field")!;
+  return within(field).getByRole("combobox");
+}
+
+function switchControl(label: string): HTMLElement {
+  return within(screen.getByText(label, { selector: ".k" }).closest<HTMLElement>(".kv-row")!).getByRole("switch");
+}
+
+it.each([
+  { kind: "override" as const, preview: false }, { kind: "add" as const, preview: false },
+  { kind: "override" as const, preview: true }, { kind: "add" as const, preview: true },
+])("edits and saves shared advanced fields in $kind (preview=$preview) without losing state on zh → en → zh", async ({ kind, preview }) => {
+  const initial: ModelEditState = kind === "override" ? { kind, modelId: "example", draft: blankOverrideForm() }
+    : { kind, draft: { ...blankCustomForm(), id: "example" } };
+  const query = vi.fn().mockResolvedValue(adaptation), save = vi.fn();
+  const client = { query } as unknown as StudioClient;
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><Dialog initial={initial} client={client} preview={preview} save={save} /></I18nProvider>;
+  const view = render(page("zh"));
+  const advanced = view.container.querySelector<HTMLDetailsElement>(".mc-model-adv")!;
+  fireEvent.click(advanced.querySelector("summary")!);
+  expect(advanced.open).toBe(true);
+  const remote = screen.getByRole<HTMLInputElement>("textbox", { name: "远程压缩模型" });
+  fireEvent.change(remote, { target: { value: " gateway/remote " } });
+  fireEvent.change(screen.getByLabelText("远程压缩端点"), { target: { value: " https://example.test/compact " } });
+  fireEvent.change(screen.getByLabelText("费用倍率"), { target: { value: "0" } });
+  fireEvent.change(screen.getByLabelText("图片数量预算"), { target: { value: "8" } });
+  fireEvent.change(screen.getByLabelText(/Headers/), { target: { value: "X-Model: value" } });
+  fireEvent.change(screen.getByLabelText("Snapcompact 压缩变体"), { target: { value: " compact " } });
+  fireEvent.change(screen.getByLabelText("压缩帧大小"), { target: { value: "128" } });
+  fireEvent.change(screen.getByLabelText("上下文提升目标"), { target: { value: " gateway/large " } });
+  fireEvent.change(screen.getByRole("textbox", { name: "压缩模型" }), { target: { value: " gateway/compact " } });
+  selectOption(screen.getByRole("combobox", { name: "要求包含思考内容" }), "关");
+  selectOption(screen.getByRole("combobox", { name: "扩展缓存 TTL Beta" }), "开");
+  selectOption(screen.getByRole("combobox", { name: "有状态 Responses（Responses API）" }), "关");
+  selectOption(screen.getByRole("combobox", { name: "优先使用 WebSockets" }), "开");
+  selectOption(screen.getByRole("combobox", { name: "Bedrock Messages API" }), "关");
+
+  if (kind === "override") {
+    selectOption(triStateControl("Tools"), "关");
+    selectOption(triStateControl("读图输入"), "开");
+    selectOption(triStateControl("Omit Max Output Tokens"), "关");
+    selectOption(triStateControl("Remote Compaction"), "关");
+  } else {
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Tools" }).checked).toBe(true);
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "读图输入" }).checked).toBe(false);
+    expect(switchControl("Omit Max Output Tokens").getAttribute("aria-checked")).toBe("false");
+    expect(switchControl("Remote Compaction").getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(switchControl("Omit Max Output Tokens"));
+    fireEvent.click(switchControl("Remote Compaction"));
+    fireEvent.change(screen.getByPlaceholderText("留空跟随供应商"), { target: { value: " https://example.test/v1 " } });
+  }
+
+  view.rerender(page("en"));
+  expect(screen.getByRole("textbox", { name: "Remote Compaction Model" })).toBe(remote);
+  expect(remote.value).toBe(" gateway/remote ");
+  expect(screen.getByRole("combobox", { name: "Requires thinking presence" }).textContent).toContain("Off");
+  expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Premium Multiplier" }).value).toBe("0");
+  expect(advanced.open).toBe(true);
+  view.rerender(page("zh"));
+  expect(screen.getByRole("textbox", { name: "远程压缩模型" })).toBe(remote);
+  expect(screen.getByRole("combobox", { name: "要求包含思考内容" }).textContent).toContain("关");
+  expect(advanced.open).toBe(true);
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: kind === "override" ? "保存 Override" : "保存模型" });
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+  expect(save).toHaveBeenCalledOnce();
+  const saved = save.mock.calls[0]![0] as Draft;
+  const values = kind === "override" ? saved.modelOverrides.example : saved.models[0];
+  expect(values).toMatchObject({
+    bedrockMessagesApi: false, requiresThinkingPresence: false, extendedCacheTtlBeta: true, statefulResponses: false, preferWebsockets: true,
+    premiumMultiplier: 0, imageCountBudget: 8, headers: { "X-Model": "value" }, snapcompactShape: { variant: "compact", frameSize: 128 },
+    contextPromotionTarget: "gateway/large", compactionModel: "gateway/compact",
+    remoteCompaction: { enabled: kind !== "override", endpoint: "https://example.test/compact", model: "gateway/remote" },
+    tools: kind !== "override", image: kind === "override",
+  });
+  if (kind === "override") expect(values?.omitMaxOutputTokens).toBe(false);
+  else expect(values).toMatchObject({ id: "example", selector: "gateway/example", baseUrl: "https://example.test/v1", omitMaxOutputTokens: true });
+  if (preview) expect(query).not.toHaveBeenCalled();
+  else expect(query).toHaveBeenCalledWith("models.adaptation.resolve", expect.objectContaining({ modelId: "example" }));
+});
+
+it("clears inherited flags while preserving explicit false overrides and custom boolean defaults", () => {
+  const override = blankOverrideForm({ tools: false, image: false, omitMaxOutputTokens: false, bedrockMessagesApi: false, remoteCompaction: { enabled: false } });
+  const explicit = applyOverrideToDraft(host, "example", override).parsed!;
+  expect(explicit).toMatchObject({ tools: false, image: false, omitMaxOutputTokens: false, bedrockMessagesApi: false, remoteCompaction: { enabled: false } });
+  const inherited = applyOverrideToDraft(host, "example", { ...override, tools: "", image: "", omitMaxOutputTokens: "", bedrockMessagesApi: "", rcEnabled: "" }).parsed!;
+  for (const key of ["tools", "image", "omitMaxOutputTokens", "bedrockMessagesApi", "remoteCompaction"] as const) expect(inherited[key]).toBeUndefined();
+  const custom = entryFromCustomForm("gateway", { ...blankCustomForm(), id: "example" })!;
+  expect(custom).toMatchObject({ tools: true, image: false, reasoning: false });
+  expect(custom.omitMaxOutputTokens).toBeUndefined();
+  expect(custom.remoteCompaction).toBeUndefined();
+  const disabledRemote = entryFromCustomForm("gateway", { ...blankCustomForm(), id: "example", rcModel: "gateway/compact" })!;
+  expect(disabledRemote.remoteCompaction).toEqual({ model: "gateway/compact" });
+});
+
+it("keeps dynamic prices read-only until fixed costs are entered and detects edited advanced values as unsaved", () => {
+  const model: ModelCatalogEntry = {
+    id: "example", name: "Example", selector: "gateway/example", tools: true, image: false, reasoning: false, status: "available", source: "custom",
+    cost: { input: 2, output: 4 }, pricing: { longContext: { inputThreshold: 100000, input: 3 } },
+  };
+  const custom = blankCustomForm(model);
+  expect(custom.costIn).toBe("");
+  expect(custom.costOut).toBe("");
+  expect(blankOverrideForm(model).costIn).toBe("2");
+  const before = { ...host, models: [model] };
+  expect(draftsEqual(before, { ...before, models: [{ ...model, headers: {} }] })).toBe(true);
+  const changed = entryFromCustomForm("gateway", { ...custom, costIn: "0", preferWebsockets: "false", rcModel: "gateway/compact" })!;
+  expect(changed.cost).toEqual({ input: 0 });
+  expect(draftsEqual(before, { ...before, models: [{ ...model, preferWebsockets: false }] })).toBe(false);
+  const baseOverride = { ...host, modelOverrides: { example: { bedrockMessagesApi: false } } };
+  expect(draftsEqual(baseOverride, { ...baseOverride, modelOverrides: { example: { bedrockMessagesApi: false, headers: {} } } })).toBe(true);
+  expect(draftsEqual(baseOverride, { ...baseOverride, modelOverrides: { example: {} } })).toBe(false);
+});

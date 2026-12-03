@@ -8,6 +8,7 @@ import { useTargetMemory } from "../workspaces/ExecutionTargets";
 import { useGitRepository } from "./useGitRepository";
 
 type ActiveRequest = { domain: "git" | "github"; requestId: CommandRequestId };
+type GitHubExecutionResult = { completed: true } | { completed: false; error?: unknown };
 type GitWorkspaceState = {
   repository?: GitRepositoryReadModel | undefined;
   loading: boolean;
@@ -24,7 +25,7 @@ type GitWorkspaceState = {
   githubRevision: number;
   refresh(): Promise<void>;
   execute(operation: GitOperation): Promise<boolean>;
-  executeGithub(operation: GitHubOperation): Promise<void>;
+  executeGithub(operation: GitHubOperation, remote?: string): Promise<GitHubExecutionResult>;
   cancel(): Promise<void>;
 };
 
@@ -106,21 +107,28 @@ export function GitWorkspaceProvider({ client, workspaceId, children }: { client
     finally { if (alive.current) { setActiveRequest(undefined); setBusy(false); } lock.current = false; }
   }, [client, workspaceId, preview, marks, update]);
 
-  const executeGithub = useCallback(async (operation: GitHubOperation) => {
-    if (lock.current) return;
+  const githubOwner = useRef({ client, workspaceId, preview });
+  if (githubOwner.current.client !== client || githubOwner.current.workspaceId !== workspaceId || githubOwner.current.preview !== preview) githubOwner.current = { client, workspaceId, preview };
+  const executeGithub = useCallback(async (operation: GitHubOperation, remote?: string): Promise<GitHubExecutionResult> => {
+    if (lock.current) return { completed: false };
+    const owner = githubOwner.current;
+    const current = () => alive.current && githubOwner.current === owner;
     lock.current = true; setBusy(true); setNotice(undefined);
     try {
       if (!preview) {
-        const handle = await client.command("github.execute", { ...(workspaceId ? { workspaceId } : {}), operation });
-        if (!alive.current) return;
+        const handle = await client.command("github.execute", { ...(workspaceId ? { workspaceId } : {}), ...(remote ? { remote } : {}), operation });
+        if (!current()) return { completed: false };
         setActiveRequest({ domain: "github", requestId: handle.requestId });
         await waitReceipt(client, handle.requestId, 16 * 60_000);
-        if (!alive.current) return;
+        if (!current()) return { completed: false };
         setNotice(zhRef.current ? `${operation.kind} 已完成` : `${operation.kind} completed`);
       } else if (marks) setNotice(zhRef.current ? "演示操作已完成" : "Demo action completed");
       await refresh();
-    } catch (cause) { if (alive.current) setNotice(hostErrorMessage(cause, zhRef.current ? "GitHub 操作失败" : "GitHub operation failed")); }
-    finally { if (alive.current) { setActiveRequest(undefined); setBusy(false); } lock.current = false; }
+      return { completed: current() };
+    } catch (cause) {
+      if (current()) setNotice(hostErrorMessage(cause, zhRef.current ? "GitHub 操作失败" : "GitHub operation failed"));
+      return { completed: false, error: cause };
+    } finally { if (alive.current) { setActiveRequest(undefined); setBusy(false); } lock.current = false; }
   }, [client, workspaceId, preview, marks, refresh]);
   const cancel = useCallback(async () => {
     if (!activeRequest) return;

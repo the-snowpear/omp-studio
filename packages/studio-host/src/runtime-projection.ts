@@ -58,7 +58,7 @@ export class RuntimeProjection {
     this.#snapshotRequired = true;
   }
 
-  applySnapshot(response: StudioSnapshotResponse): OperatorStateSnapshot {
+  applySnapshot(response: StudioSnapshotResponse): void {
     const hello = this.#hello;
     if (hello === undefined) throw new Error("Runtime hello is required before snapshot");
     if (
@@ -75,7 +75,6 @@ export class RuntimeProjection {
     this.#messagesCursor = response.messagesCursor;
     this.#lastEventSeq = response.lastEventSeq;
     this.#snapshotRequired = false;
-    return structuredClone(response.snapshot);
   }
 
   applyEvent(envelope: StudioEventEnvelope): RuntimeEventApplyResult {
@@ -100,7 +99,22 @@ export class RuntimeProjection {
       this.#snapshot = structuredClone(envelope.event.snapshot);
       this.#snapshotRevision += 1;
     } else if (isTelemetryChangedEvent(envelope.event)) {
-      if (envelope.event.sessionId !== snapshot.sessionId || envelope.event.telemetry.sessionId !== snapshot.sessionId) {
+      const raw = envelope.event as { sessionId?: unknown; telemetry?: unknown };
+      const telemetry =
+        raw.telemetry !== null && typeof raw.telemetry === "object" && !Array.isArray(raw.telemetry)
+          ? (raw.telemetry as { sessionId?: unknown })
+          : undefined;
+      if (
+        typeof raw.sessionId !== "string" ||
+        raw.sessionId.length === 0 ||
+        telemetry === undefined ||
+        typeof telemetry.sessionId !== "string" ||
+        telemetry.sessionId.length === 0
+      ) {
+        this.#snapshotRequired = true;
+        return "gap";
+      }
+      if (raw.sessionId !== snapshot.sessionId || telemetry.sessionId !== snapshot.sessionId) {
         // Event sequence is runtime-wide. A late telemetry event from the
         // prior session must be ignored without turning the next event into a
         // false gap.

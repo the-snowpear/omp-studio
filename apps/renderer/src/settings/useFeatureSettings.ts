@@ -43,14 +43,135 @@ interface FeatureSettingsSharedState {
   readonly loadError: string;
   readonly busy: boolean;
   readonly setBusy: Dispatch<SetStateAction<boolean>>;
-  readonly epochRef: MutableRefObject<number>;
-  readonly lockRef: MutableRefObject<boolean>;
+  readonly ownerEpochRef: MutableRefObject<number>;
+  readonly activeWriteRef: MutableRefObject<number>;
+  readonly writeTokenRef: MutableRefObject<number>;
   readonly demoGlobalsRef: MutableRefObject<Partial<Record<FeatureSettingKey, FeatureSettingRow>>>;
   readonly refresh: () => Promise<void>;
   readonly invoke: <K extends keyof FeatureSettingsResultMap>(kind: K, input: CommandInput<K>) => Promise<FeatureSettingsResultMap[K]>;
 }
 
 const FeatureSettingsContext = createContext<FeatureSettingsSharedState | null>(null);
+
+function useFeatureSettingsOwner({ client, target, enabled, preview }: {
+  client: StudioClient | undefined;
+  target: NativePreferencesContext | undefined;
+  enabled: boolean;
+  preview: boolean;
+}): FeatureSettingsSharedState {
+  const sessionId = target?.sessionId;
+  const [rows, setRows] = useState<FeatureSettingRow[]>(() => (preview ? structuredClone(PREVIEW_FEATURE_SETTINGS) : []));
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const ownerEpochRef = useRef(0);
+  const readEpochRef = useRef(0);
+  const activeWriteRef = useRef(0);
+  const writeTokenRef = useRef(0);
+  const loadedRef = useRef(preview);
+  const demoGlobalsRef = useRef<Partial<Record<FeatureSettingKey, FeatureSettingRow>>>({});
+  const ownerRef = useRef({ client, sessionId, preview });
+
+  const available = preview || !!(client && target?.available && sessionId
+    && target.capabilities?.capabilities.some(row => row.id === "preferences.features.get" && row.grade !== "unavailable"));
+
+  const invoke = useCallback(async <K extends keyof FeatureSettingsResultMap>(kind: K, input: CommandInput<K>): Promise<FeatureSettingsResultMap[K]> => {
+    if (!client) throw Error("Runtime unavailable");
+    const handle = await client.command(kind, input);
+    return (await waitReceipt<{ result: FeatureSettingsResultMap[K] }>(client, handle.requestId)).result;
+  }, [client]);
+
+  useEffect(() => {
+    const sameOwner = ownerRef.current.client === client
+      && ownerRef.current.sessionId === sessionId
+      && ownerRef.current.preview === preview;
+    if (!sameOwner) {
+      ownerRef.current = { client, sessionId, preview };
+      ownerEpochRef.current += 1;
+      readEpochRef.current += 1;
+      activeWriteRef.current = 0;
+      loadedRef.current = preview;
+      demoGlobalsRef.current = {};
+      setBusy(false);
+      setLoading(false);
+      setLoadError("");
+      setRows(preview ? structuredClone(PREVIEW_FEATURE_SETTINGS) : []);
+    }
+    if (!preview && !available) {
+      ownerEpochRef.current += 1;
+      readEpochRef.current += 1;
+      activeWriteRef.current = 0;
+      loadedRef.current = false;
+      setBusy(false);
+      setLoading(false);
+      setLoadError("");
+      setRows(current => current.length === 0 ? current : []);
+      return;
+    }
+    // Inactive surfaces retain their loaded rows without starting another read.
+    if (preview || !enabled || !available || !client || !sessionId || loadedRef.current) return;
+    const ownerEpoch = ownerEpochRef.current;
+    const readEpoch = ++readEpochRef.current;
+    setLoading(true);
+    setLoadError("");
+    void readFeatureSettingsOnce(client, sessionId, invoke)
+      .then((result) => {
+        if (ownerEpoch === ownerEpochRef.current && readEpoch === readEpochRef.current) {
+          loadedRef.current = true;
+          setRows(result.settings);
+        }
+      })
+      .catch((cause) => {
+        if (ownerEpoch === ownerEpochRef.current && readEpoch === readEpochRef.current) {
+          setLoadError(hostErrorMessage(cause, "Cannot read settings"));
+        }
+      })
+      .finally(() => {
+        if (ownerEpoch === ownerEpochRef.current && readEpoch === readEpochRef.current) setLoading(false);
+      });
+    return () => {
+      if (!loadedRef.current) {
+        readEpochRef.current += 1;
+        setLoading(false);
+      }
+    };
+  }, [preview, available, enabled, client, sessionId, invoke]);
+
+  useEffect(() => () => {
+    ownerEpochRef.current += 1;
+    readEpochRef.current += 1;
+    activeWriteRef.current = 0;
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (preview || !available || !sessionId) return;
+    const ownerEpoch = ownerEpochRef.current;
+    const readEpoch = ++readEpochRef.current;
+    const result = await invoke("preferences.features.get", { sessionId });
+    if (ownerEpoch === ownerEpochRef.current && readEpoch === readEpochRef.current) {
+      loadedRef.current = true;
+      setRows(result.settings);
+    }
+  }, [preview, available, sessionId, invoke]);
+
+  return useMemo(() => ({
+    client,
+    sessionId,
+    preview,
+    rows,
+    setRows,
+    loading,
+    loadError,
+    busy,
+    setBusy,
+    ownerEpochRef,
+    activeWriteRef,
+    writeTokenRef,
+    demoGlobalsRef,
+    refresh,
+    invoke,
+  }), [client, sessionId, preview, rows, loading, loadError, busy, refresh, invoke]);
+}
 
 export function FeatureSettingsProvider({
   client,
@@ -64,103 +185,7 @@ export function FeatureSettingsProvider({
   children: ReactNode;
 }) {
   const { preview } = usePreviewMode();
-  const [rows, setRows] = useState<FeatureSettingRow[]>(() => (preview ? structuredClone(PREVIEW_FEATURE_SETTINGS) : []));
-  const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState("");
-  const epochRef = useRef(0);
-  const lockRef = useRef(false);
-  const loadedRef = useRef(preview);
-  const demoGlobalsRef = useRef<Partial<Record<FeatureSettingKey, FeatureSettingRow>>>({});
-  const ownerRef = useRef<{ client: StudioClient | undefined; sessionId: string | undefined; preview: boolean }>({
-    client,
-    sessionId: context?.sessionId,
-    preview,
-  });
-
-  const supportsGet = preview || context?.capabilities?.capabilities.some(row => row.id === "preferences.features.get" && row.grade !== "unavailable") === true;
-  const enabled = preview || !!(client && context?.available && context.sessionId && supportsGet);
-
-  const invoke = useCallback(async <K extends keyof FeatureSettingsResultMap>(kind: K, input: CommandInput<K>): Promise<FeatureSettingsResultMap[K]> => {
-    if (!client) throw Error("Runtime unavailable");
-    const handle = await client.command(kind, input);
-    return (await waitReceipt<{ result: FeatureSettingsResultMap[K] }>(client, handle.requestId)).result;
-  }, [client]);
-
-  useEffect(() => {
-    const sameOwner = ownerRef.current.client === client
-      && ownerRef.current.sessionId === context?.sessionId
-      && ownerRef.current.preview === preview;
-    if (!sameOwner) {
-      ownerRef.current = { client, sessionId: context?.sessionId, preview };
-      epochRef.current += 1;
-      lockRef.current = false;
-      loadedRef.current = preview;
-      demoGlobalsRef.current = {};
-      setBusy(false);
-      setLoading(false);
-      setLoadError("");
-      setRows(preview ? structuredClone(PREVIEW_FEATURE_SETTINGS) : []);
-    }
-    if (!preview && !enabled) {
-      loadedRef.current = false;
-      setLoading(false);
-      setRows([]);
-      return;
-    }
-    if (preview || !active || !enabled || !client || !context?.sessionId || loadedRef.current) return;
-    const generation = ++epochRef.current;
-    setLoading(true);
-    setLoadError("");
-    void readFeatureSettingsOnce(client, context.sessionId, invoke)
-      .then((result) => {
-        if (generation === epochRef.current) {
-          loadedRef.current = true;
-          setRows(result.settings);
-        }
-      })
-      .catch((cause) => {
-        if (generation === epochRef.current) setLoadError(hostErrorMessage(cause, "Cannot read settings"));
-      })
-      .finally(() => {
-        if (generation === epochRef.current) setLoading(false);
-      });
-    return () => {
-      if (!loadedRef.current) epochRef.current += 1;
-    };
-  }, [preview, enabled, active, client, context?.sessionId, invoke]);
-
-  useEffect(() => () => {
-    epochRef.current += 1;
-  }, []);
-
-  const refresh = useCallback(async () => {
-    if (preview || !enabled || !context?.sessionId) return;
-    const generation = epochRef.current;
-    const result = await invoke("preferences.features.get", { sessionId: context.sessionId });
-    if (generation === epochRef.current) {
-      loadedRef.current = true;
-      setRows(result.settings);
-    }
-  }, [preview, enabled, context?.sessionId, invoke]);
-
-  const value = useMemo<FeatureSettingsSharedState>(() => ({
-    client,
-    sessionId: context?.sessionId,
-    preview,
-    rows,
-    setRows,
-    loading,
-    loadError,
-    busy,
-    setBusy,
-    epochRef,
-    lockRef,
-    demoGlobalsRef,
-    refresh,
-    invoke,
-  }), [client, context?.sessionId, preview, rows, loading, loadError, busy, refresh, invoke]);
-
+  const value = useFeatureSettingsOwner({ client, target: context, enabled: active, preview });
   return createElement(FeatureSettingsContext.Provider, { value }, children);
 }
 
@@ -171,111 +196,24 @@ export function useFeatureSettings({ client, context, visible }: FeatureSettings
     && shared.client === client
     && shared.sessionId === context?.sessionId
     && shared.preview === preview;
-
-  const [localRows, setLocalRows] = useState<FeatureSettingRow[]>(() => (preview ? structuredClone(PREVIEW_FEATURE_SETTINGS) : []));
-  const [localBusy, setLocalBusy] = useState(false);
-  const [localLoading, setLocalLoading] = useState(false);
-  const [localLoadError, setLocalLoadError] = useState("");
+  const local = useFeatureSettingsOwner({ client, target: context, enabled: !useShared && visible, preview });
+  const { rows, setRows, busy, setBusy, loading, loadError, ownerEpochRef, activeWriteRef, writeTokenRef, demoGlobalsRef, invoke, refresh } = useShared ? shared : local;
   const [writeError, setWriteError] = useState("");
   const [notice, setNotice] = useState("");
-  const localEpoch = useRef(0);
-  const localLock = useRef(false);
-  const localLoaded = useRef(preview);
-  const localDemoGlobals = useRef<Partial<Record<FeatureSettingKey, FeatureSettingRow>>>({});
-  const owner = useRef<{ client: StudioClient | undefined; sessionId: string | undefined; preview: boolean }>({
-    client,
-    sessionId: context?.sessionId,
-    preview,
-  });
-
   const supports = (kind: string) => preview || context?.capabilities?.capabilities.some(row => row.id === kind && row.grade !== "unavailable") === true;
   const enabled = preview || !!(client && context?.available && context.sessionId && supports("preferences.features.get"));
-
-  const localInvoke = useCallback(async <K extends keyof FeatureSettingsResultMap>(kind: K, input: CommandInput<K>): Promise<FeatureSettingsResultMap[K]> => {
-    if (!client) throw Error("Runtime unavailable");
-    const handle = await client.command(kind, input);
-    return (await waitReceipt<{ result: FeatureSettingsResultMap[K] }>(client, handle.requestId)).result;
-  }, [client]);
+  const error = writeError || loadError;
 
   useEffect(() => {
     setWriteError("");
     setNotice("");
-  }, [client, context?.sessionId, preview, visible]);
-
-  useEffect(() => {
-    if (useShared) return;
-    const sameOwner = owner.current.client === client
-      && owner.current.sessionId === context?.sessionId
-      && owner.current.preview === preview;
-    if (!sameOwner) {
-      owner.current = { client, sessionId: context?.sessionId, preview };
-      localEpoch.current += 1;
-      localLock.current = false;
-      localLoaded.current = preview;
-      localDemoGlobals.current = {};
-      setLocalBusy(false);
-      setLocalLoading(false);
-      setLocalLoadError("");
-      setLocalRows(preview ? structuredClone(PREVIEW_FEATURE_SETTINGS) : []);
-    }
-    if (!preview && !enabled) {
-      localLoaded.current = false;
-      setLocalLoading(false);
-      setLocalRows([]);
-      return;
-    }
-    if (preview || !enabled || !visible || !client || !context?.sessionId || localLoaded.current) return;
-    const generation = ++localEpoch.current;
-    setLocalLoading(true);
-    setLocalLoadError("");
-    void readFeatureSettingsOnce(client, context.sessionId, localInvoke)
-      .then((result) => {
-        if (generation === localEpoch.current) {
-          localLoaded.current = true;
-          setLocalRows(result.settings);
-        }
-      })
-      .catch((cause) => {
-        if (generation === localEpoch.current) setLocalLoadError(hostErrorMessage(cause, "Cannot read settings"));
-      })
-      .finally(() => {
-        if (generation === localEpoch.current) setLocalLoading(false);
-      });
-    return () => {
-      if (!localLoaded.current) localEpoch.current += 1;
-    };
-  }, [useShared, preview, enabled, visible, client, context?.sessionId, localInvoke]);
-
-  useEffect(() => () => {
-    localEpoch.current += 1;
-  }, []);
-
-  const localRefresh = useCallback(async () => {
-    if (preview || !enabled || !context?.sessionId) return;
-    const generation = localEpoch.current;
-    const result = await localInvoke("preferences.features.get", { sessionId: context.sessionId });
-    if (generation === localEpoch.current) {
-      localLoaded.current = true;
-      setLocalRows(result.settings);
-    }
-  }, [preview, enabled, context?.sessionId, localInvoke]);
-
-  const rows = useShared ? shared.rows : localRows;
-  const setRows = useShared ? shared.setRows : setLocalRows;
-  const busy = useShared ? shared.busy : localBusy;
-  const setBusy = useShared ? shared.setBusy : setLocalBusy;
-  const loading = useShared ? shared.loading : localLoading;
-  const error = writeError || (useShared ? shared.loadError : localLoadError);
-  const epochRef = useShared ? shared.epochRef : localEpoch;
-  const lockRef = useShared ? shared.lockRef : localLock;
-  const demoGlobalsRef = useShared ? shared.demoGlobalsRef : localDemoGlobals;
-  const invoke = useShared ? shared.invoke : localInvoke;
-  const refresh = useShared ? shared.refresh : localRefresh;
+  }, [client, context?.sessionId, context?.available, preview, visible]);
 
   async function save(key: FeatureSettingKey, value: FeatureSettingValue, scope: "session" | "global") {
-    if (lockRef.current || !enabled || !supports("preferences.features.set")) return;
-    const generation = epochRef.current;
-    lockRef.current = true;
+    if (activeWriteRef.current !== 0 || !enabled || !supports("preferences.features.set")) return;
+    const ownerEpoch = ownerEpochRef.current;
+    const token = ++writeTokenRef.current;
+    activeWriteRef.current = token;
     setBusy(true);
     setWriteError("");
     setNotice("");
@@ -301,41 +239,46 @@ export function useFeatureSettings({ client, context, visible }: FeatureSettings
       } else {
         result = await invoke("preferences.features.set", { sessionId: context!.sessionId!, key, value, scope });
       }
-      if (generation === epochRef.current) {
+      if (ownerEpoch === ownerEpochRef.current) {
         setRows(current => current.map(row => row.key === key ? result : row));
         setNotice("saved");
       }
     } catch (cause) {
-      if (generation === epochRef.current) setWriteError(hostErrorMessage(cause, "Cannot save settings"));
+      if (ownerEpoch === ownerEpochRef.current) setWriteError(hostErrorMessage(cause, "Cannot save settings"));
     } finally {
-      if (generation === epochRef.current) {
-        lockRef.current = false;
+      if (activeWriteRef.current === token) {
+        activeWriteRef.current = 0;
         setBusy(false);
       }
     }
   }
 
   async function clear(key: FeatureSettingKey) {
-    if (lockRef.current || !enabled || !supports("preferences.features.clearOverride")) return;
-    const generation = epochRef.current;
-    lockRef.current = true;
+    if (activeWriteRef.current !== 0 || !enabled || !supports("preferences.features.clearOverride")) return;
+    const ownerEpoch = ownerEpochRef.current;
+    const token = ++writeTokenRef.current;
+    activeWriteRef.current = token;
     setBusy(true);
     setWriteError("");
     try {
-      const previous = rows.find(row => row.key === key);
-      const fallback = demoGlobalsRef.current[key] ?? structuredClone(PREVIEW_FEATURE_SETTINGS.find(row => row.key === key)!);
-      const result: FeatureSettingRow = preview
-        ? {
-            ...fallback,
-            ...(previous?.editableValues ? { editableValues: { ...previous.editableValues, session: null } } : {}),
-          }
-        : await invoke("preferences.features.clearOverride", { sessionId: context!.sessionId!, key });
-      if (generation === epochRef.current) setRows(current => current.map(row => row.key === key ? result : row));
+      let result: FeatureSettingRow;
+      if (preview) {
+        const previous = rows.find(row => row.key === key);
+        const base = demoGlobalsRef.current[key] ?? PREVIEW_FEATURE_SETTINGS.find(row => row.key === key);
+        const fallback = base ? structuredClone(base) : { key, value: null, source: "global" as const };
+        result = {
+          ...fallback,
+          ...(previous?.editableValues ? { editableValues: { ...previous.editableValues, session: null } } : {}),
+        };
+      } else {
+        result = await invoke("preferences.features.clearOverride", { sessionId: context!.sessionId!, key });
+      }
+      if (ownerEpoch === ownerEpochRef.current) setRows(current => current.map(row => row.key === key ? result : row));
     } catch (cause) {
-      if (generation === epochRef.current) setWriteError(hostErrorMessage(cause, "Cannot clear override"));
+      if (ownerEpoch === ownerEpochRef.current) setWriteError(hostErrorMessage(cause, "Cannot clear override"));
     } finally {
-      if (generation === epochRef.current) {
-        lockRef.current = false;
+      if (activeWriteRef.current === token) {
+        activeWriteRef.current = 0;
         setBusy(false);
       }
     }

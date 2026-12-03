@@ -3,7 +3,7 @@ import { WorkspaceRecoveryPane } from "./diagnostics/WorkspaceRecoveryPane";
 import { NativeMaintenancePane } from "./diagnostics/NativeMaintenancePane";
 import { WorkspaceTabs, WorkspacePanel } from "./workspaces/Workspace";
 import type { NativePreferencesContext } from "./settings/NativePreferencesPane";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import "./styles/diagnostics.css";
 import type {
   ClientBootstrap,
@@ -32,9 +32,10 @@ import {
   runtimeCanRestart,
   type DiagnosticsCheck,
   type DiagnosticsHero,
+  type I18nT,
 } from "./diagnosticsModel";
 import { ActionProgressBar } from "./ActionProgressBar";
-import { pickLocale, useI18n } from "./i18n";
+import { useI18n } from "./i18n";
 import { fileManagerName } from "./platformCopy";
 import { PLATFORM } from "./platform";
 import { ensureRuntimeConnection } from "./runtimeEnsure";
@@ -54,8 +55,8 @@ type CapManifest = ClientBootstrap["capabilityManifest"];
 import { takeDiagnosticsIntent } from "./pageIntents";
 export { DIAGNOSTICS_INTENT_KEY, setDiagnosticsIntent, type DiagnosticsIntent } from "./pageIntents";
 
-async function applyRuntimeArtifact(client: StudioClient, channel: RuntimeChannel | undefined, incompleteMessage: string): Promise<void> {
-  if (channel === undefined) throw new Error(pickLocale("无法确认 Runtime 工件通道，请重新检查更新", "Unable to determine the Runtime artifact channel. Please check for updates again."));
+async function applyRuntimeArtifact(client: StudioClient, channel: RuntimeChannel | undefined, incompleteMessage: string, zh: boolean): Promise<void> {
+  if (channel === undefined) throw new Error(zh ? "无法确认 Runtime 工件通道，请重新检查更新" : "Unable to determine the Runtime artifact channel. Please check for updates again.");
   const handle = await client.command("runtime.install", { channel });
   const receipt = await waitForCommandReceipt(client, handle.requestId);
   if (receipt.status === "failed") throw new Error(receipt.error.message);
@@ -217,15 +218,6 @@ function primaryLabel(action: DiagnosticsHero["primary"], busy: DiagAction | nul
   return busy?.kind === "recheck" ? t("diagnostics.recheckProgress") : t("diagnostics.recheck");
 }
 
-/** Pointer light for the hero and the action cards: written to the lit node, never to React state. */
-function trackPointerLight(event: ReactPointerEvent<HTMLElement>): void {
-  const target = (event.target as HTMLElement).closest<HTMLElement>("[data-lit]");
-  if (!target || !event.currentTarget.contains(target)) return;
-  const box = target.getBoundingClientRect();
-  target.style.setProperty("--mx", `${Math.round(event.clientX - box.left)}px`);
-  target.style.setProperty("--my", `${Math.round(event.clientY - box.top)}px`);
-}
-
 function heroWord(kind: DiagnosticsHero["kind"], zh: boolean): string {
   const tone = heroClass(kind);
   if (tone === "ok") return zh ? "运行正常" : "Healthy";
@@ -338,18 +330,19 @@ export function DiagnosticsPage({
     ? scenario === "blocked" ? t(marks ? "diagnostics.runtimeUpdateBlockerDemo" : "diagnostics.runtimeUpdateBlocker", { version: mock.requiredAppVersion }) : undefined
     : runtimeUpdate?.plan === "blocked" ? runtimeUpdate.reason ?? t("diagnostics.runtimeUpdateBlocker") : undefined;
   const blocksLocalUpdate = Boolean(runtimeUpdateBlocker && (preview || !viewEnv?.installer.availableVersion || viewEnv.installer.availableVersion === runtimeUpdate?.runtimeVersion));
+  const translate = useCallback<I18nT>((key, params) => (params === undefined ? t(key) : t(key, params)), [t]);
   const view = useMemo(() => {
     const derived = deriveDiagnosticsView({
       ...(viewRuntime === undefined ? {} : { runtime: viewRuntime }),
       ...(viewEnv === undefined ? {} : { environment: viewEnv }),
       ...(viewDiag === undefined ? {} : { diagnostics: viewDiag }),
       ...(viewCaps === undefined ? {} : { capabilities: viewCaps }),
-    }, (k, p) => t(k, p as any));
+    }, translate);
     if (blocksLocalUpdate && derived.hero.kind === "update") {
       return { ...derived, hero: { ...derived.hero, title: t("diagnostics.runtimeUpdateBlocked"), detail: runtimeUpdateBlocker! } };
     }
     return derived;
-  }, [viewRuntime, viewEnv, viewDiag, viewCaps, t, blocksLocalUpdate, runtimeUpdateBlocker]);
+  }, [viewRuntime, viewEnv, viewDiag, viewCaps, t, translate, blocksLocalUpdate, runtimeUpdateBlocker]);
 
   const refreshQueries = useCallback(async (): Promise<boolean> => {
     const [d, c, e] = await Promise.allSettled([
@@ -475,7 +468,7 @@ export function DiagnosticsPage({
     } finally {
       if (notify) setBusy(null);
     }
-  }, [beginAction, client, marks, preview, scenario, mock.availableVersion, show, t]);
+  }, [beginAction, client, marks, preview, scenario, mock.availableVersion, mock.requiredAppVersion, show, t]);
 
   const checkUpdateRef = useRef(checkUpdate);
   checkUpdateRef.current = checkUpdate;
@@ -541,7 +534,7 @@ export function DiagnosticsPage({
           step: 2,
           steps: 3,
         });
-        await applyRuntimeArtifact(client, importRes.runtimeChannel, t("diagnostics.installIncomplete"));
+        await applyRuntimeArtifact(client, importRes.runtimeChannel, t("diagnostics.installIncomplete"), zh);
         beginAction({
           kind,
           label: t("updates.activating"),
@@ -596,7 +589,7 @@ export function DiagnosticsPage({
             step: 2,
             steps: 3,
           });
-          await applyRuntimeArtifact(client, ready.runtimeChannel, t("diagnostics.installIncomplete"));
+          await applyRuntimeArtifact(client, ready.runtimeChannel, t("diagnostics.installIncomplete"), zh);
           beginAction({
             kind,
             label: t("updates.activating"),
@@ -626,7 +619,7 @@ export function DiagnosticsPage({
     });
     try {
       const prefs = await fetchUpdatePrefs();
-      await applyRuntimeArtifact(client, prefs?.runtimeChannel, t("diagnostics.installIncomplete"));
+      await applyRuntimeArtifact(client, prefs?.runtimeChannel, t("diagnostics.installIncomplete"), zh);
       beginAction({
         kind,
         label: t("diagnostics.refreshingEnv"),
@@ -645,7 +638,7 @@ export function DiagnosticsPage({
     } finally {
       setBusy(null);
     }
-  }, [beginAction, client, marks, preview, show, t, updates.state.check?.runtime.plan, blocksLocalUpdate, runtimeUpdateBlocker]);
+  }, [beginAction, client, marks, preview, show, t, zh, updates.state.check?.runtime.plan, blocksLocalUpdate, runtimeUpdateBlocker]);
 
   const restartRuntime = useCallback(async () => {
     setConfirmRestart(false);
@@ -667,7 +660,7 @@ export function DiagnosticsPage({
     } finally {
       setBusy(null);
     }
-  }, [beginAction, client, marks, preview, show, refreshQueries]);
+  }, [beginAction, client, marks, preview, show, refreshQueries, t]);
 
   const maintainRuntime = useCallback(async (kind: "rollback" | "prune") => {
     if (busy !== null) return;
@@ -709,7 +702,7 @@ export function DiagnosticsPage({
     } catch (error) {
       show(error instanceof Error ? error.message : t("diagnostics.openLogsFailed"), "alert-c");
     }
-  }, [marks, preview, show]);
+  }, [marks, preview, show, t]);
 
   const exportLogs = useCallback(async () => {
     if (preview) {
@@ -729,7 +722,7 @@ export function DiagnosticsPage({
     } catch (error) {
       show(error instanceof Error ? error.message : t("diagnostics.exportLogsFailed"), "alert-c");
     }
-  }, [marks, preview, show]);
+  }, [marks, preview, show, t]);
 
   const runPrimary = useCallback(() => {
     if (view.hero.primary === "install") void installRuntime("install");
@@ -767,7 +760,7 @@ export function DiagnosticsPage({
       lines.push(
         `${t("diagnostics.reportOmpVersion")}: ${viewRuntime?.runtimeVersion ?? "—"}`,
         `${t("diagnostics.reportUpstreamVersion")}: ${viewRuntime?.upstreamVersion ?? "—"}${viewRuntime?.upstreamCommit ? ` (${viewRuntime.upstreamCommit.slice(0, 7)})` : ""}`,
-        `${t("diagnostics.reportRuntimeStatus")}: ${viewRuntime ? formatRuntimeConnectionLine(viewRuntime, (k) => t(k)) : t("diagnostics.cannotRead")}`,
+        `${t("diagnostics.reportRuntimeStatus")}: ${viewRuntime ? formatRuntimeConnectionLine(viewRuntime, translate) : t("diagnostics.cannotRead")}`,
         `${t("diagnostics.reportManagedInstall")}: ${viewEnv?.installer.status ?? "—"}${viewEnv?.installer.availableVersion ? ` · ${t("diagnostics.updatableTo", { version: viewEnv.installer.availableVersion })}` : ""}`,
         `${t("diagnostics.reportBackend")}: ${viewRuntime?.backend ?? "—"}`,
         `${t("diagnostics.reportPlatform")}: ${viewEnv ? `${viewEnv.platform} · ${viewEnv.arch}` : "—"}`,
@@ -777,7 +770,7 @@ export function DiagnosticsPage({
         `Capabilities (${capList.length}): ${capList.map((capability) => `${capability.id}@${capability.grade}`).join(", ") || "—"}`,
         "",
         `${t("diagnostics.reportDiagEntries")} (${viewDiag?.entries.length ?? 0}):`,
-        ...(viewDiag?.entries ?? []).map((entry) => `  ${fmtTime(entry.occurredAt)} [${entry.level} · ${entry.scope}] ${formatDiagnosticEntryMessage(entry)}`),
+        ...(viewDiag?.entries ?? []).map((entry) => `  ${fmtTime(entry.occurredAt)} [${entry.level} · ${entry.scope}] ${formatDiagnosticEntryMessage(entry, translate)}`),
       );
     }
     try {
@@ -786,7 +779,7 @@ export function DiagnosticsPage({
     } catch {
       show(t("diagnostics.diagReportCopyFailed"), "alert-c");
     }
-  }, [marks, preview, mock, scenario, viewRuntime, viewEnv, viewDiag, viewCaps, show]);
+  }, [marks, preview, mock, scenario, viewRuntime, viewEnv, viewDiag, viewCaps, show, t, translate]);
 
   const copyVersion = useCallback(async (version: string) => {
     try {
@@ -821,13 +814,13 @@ export function DiagnosticsPage({
           : t("diagnostics.noManagedInstall");
   const tiles: ReadonlyArray<{ key: string; icon: IconName; label: string; value: string; sub: string | undefined; copy: string | undefined; flag?: string }> = [
     { key: "managed", icon: "package", label: t("diagnostics.managedRuntimeTitle"), value: installer?.version ?? t("common.notInstalled"), sub: managedSub, copy: installer?.version, ...(installer?.status === "update-available" ? { flag: "update" } : installer?.status === "failed" ? { flag: "fail" } : {}) },
-    { key: "running", icon: "cpu", label: t("diagnostics.runningRuntimeTitle"), value: viewRuntime?.runtimeVersion ?? "—", sub: viewRuntime ? formatRuntimeConnectionLine(viewRuntime, (k) => t(k)) : t("diagnostics.cannotReadConnection"), copy: viewRuntime?.runtimeVersion, ...(viewRuntime?.status === "connected" ? { flag: "live" } : viewRuntime ? { flag: "fail" } : {}) },
+    { key: "running", icon: "cpu", label: t("diagnostics.runningRuntimeTitle"), value: viewRuntime?.runtimeVersion ?? "—", sub: viewRuntime ? formatRuntimeConnectionLine(viewRuntime, translate) : t("diagnostics.cannotReadConnection"), copy: viewRuntime?.runtimeVersion, ...(viewRuntime?.status === "connected" ? { flag: "live" } : viewRuntime ? { flag: "fail" } : {}) },
     { key: "upstream", icon: "branch", label: t("diagnostics.upstreamOmpTitle"), value: viewRuntime?.upstreamVersion ?? "—", sub: viewRuntime?.upstreamCommit ? viewRuntime.upstreamCommit.slice(0, 7) : t("diagnostics.noCommit"), copy: viewRuntime?.upstreamVersion },
   ];
 
   return (
     <div className="page-wide diag-page dx-page">
-<WorkspaceTabs<"runtime"|"maintenance"> id="diagnostics-workspace" label="Diagnostics" value={workspaceTab} onChange={setWorkspaceTab} items={[{id:"runtime",icon:"pulse",label:resolvedLanguage==="zh"?"运行环境":"Runtime"},{id:"maintenance",icon:"settings",label:resolvedLanguage==="zh"?"会话与维护":"Sessions and maintenance"}]}/>
+<WorkspaceTabs<"runtime"|"maintenance"> id="diagnostics-workspace" label={t("diagnostics.title")} value={workspaceTab} onChange={setWorkspaceTab} items={[{id:"runtime",icon:"pulse",label:resolvedLanguage==="zh"?"运行环境":"Runtime"},{id:"maintenance",icon:"settings",label:resolvedLanguage==="zh"?"会话与维护":"Sessions and maintenance"}]}/>
 <WorkspacePanel id="diagnostics-workspace" name="runtime" active={workspaceTab==="runtime"}>
       <header className="dx-head">
         <div className="dx-head-copy">
@@ -861,10 +854,8 @@ export function DiagnosticsPage({
         data-busy={busy !== null ? "" : undefined}
         aria-labelledby="diagHeroTitle"
         aria-busy={busy !== null}
-        onPointerMove={trackPointerLight}
       >
         <div className="dx-hero-light" aria-hidden="true"><i /><i /><i /></div>
-        <div className="dx-hero-spot" aria-hidden="true" />
         <div className="dx-orb" aria-hidden="true">
           <i className="dx-orb-ring" /><i className="dx-orb-ring" /><i className="dx-orb-ring" />
           <i className="dx-orb-radar" />
@@ -930,7 +921,7 @@ export function DiagnosticsPage({
 
       {viewRuntime?.status === "disconnected" || viewRuntime?.status === "unavailable" ? (
         <div className="dx-kv" aria-label={t("diagnostics.disconnectDetailsAria")}>
-          {formatRuntimeConnectionFacts(viewRuntime).map((fact) => (
+          {formatRuntimeConnectionFacts(viewRuntime, translate).map((fact) => (
             <div className="dk" key={fact.label}>
               <div className="k">{fact.label}</div>
               <div className="v">{fact.value}</div>
@@ -990,7 +981,7 @@ export function DiagnosticsPage({
           <h3>{t("diagnostics.maintenanceTitle")}</h3>
         </header>
         <div className="dx-group-label">{zh ? "Runtime 版本" : "Runtime versions"}</div>
-        <div className="dx-actions" onPointerMove={trackPointerLight}>
+        <div className="dx-actions">
           <ActionCard icon="update" label={t("diagnostics.checkUpdateLabel")} desc={t("diagnostics.checkUpdateDesc")}>
             <button type="button" className="btn outline" disabled={busy !== null} onClick={() => void checkUpdate(true)}>
               <Icon name="update" extra="sm" />{t("diagnostics.checkUpdateLabel")}
@@ -1019,7 +1010,7 @@ export function DiagnosticsPage({
           </ActionCard>
         </div>
         <div className="dx-group-label">{zh ? "进程与日志" : "Process and logs"}</div>
-        <div className="dx-actions" onPointerMove={trackPointerLight}>
+        <div className="dx-actions">
           <ActionCard icon="rotate" label={t("diagnostics.restartRuntimeLabel")} desc={t("diagnostics.restartRuntimeDesc")}>
             <button type="button" className="btn outline" disabled={busy !== null || !canRestart} onClick={() => setConfirmRestart(true)}>
               <Icon name="refresh" extra="sm" />{t("common.restart")}
@@ -1091,7 +1082,7 @@ export function DiagnosticsPage({
                 </span>
                 <span className="dx-issue-time mono">{fmtTime(entry.occurredAt)}</span>
                 <span className="chip gray xs">{entry.scope}</span>
-                <span className="dx-issue-msg">{formatDiagnosticEntryMessage(entry)}</span>
+                <span className="dx-issue-msg">{formatDiagnosticEntryMessage(entry, translate)}</span>
               </li>
             ))}
           </ol>
@@ -1118,7 +1109,7 @@ export function DiagnosticsPage({
                 <div key={index} className={line.tone === "err" ? "err" : "muted"}>{line.text}</div>
               )) : (viewDiag?.entries.length ? viewDiag.entries.map((entry) => (
                 <div key={entry.entryId} className={entry.level === "error" ? "err" : entry.level === "warning" ? "warn" : "muted"}>
-                  {`${fmtTime(entry.occurredAt)} [${entry.level} · ${entry.scope}] ${formatDiagnosticEntryMessage(entry)}`}
+                  {`${fmtTime(entry.occurredAt)} [${entry.level} · ${entry.scope}] ${formatDiagnosticEntryMessage(entry, translate)}`}
                 </div>
               )) : <div className="muted">{t("diagnostics.noRawLogEntries")}</div>)}
             </div>
@@ -1126,7 +1117,7 @@ export function DiagnosticsPage({
         </div>
       </details>
 
-      <p className="dx-foot"><span className="dx-foot-dot" aria-hidden="true" />{t("diagnostics.lastChecked", { time: formatCheckedAt(viewDiag?.generatedAt) })}</p>
+      <p className="dx-foot"><span className="dx-foot-dot" aria-hidden="true" />{t("diagnostics.lastChecked", { time: formatCheckedAt(viewDiag?.generatedAt, translate) })}</p>
       <ToastHost message={notice?.text ?? null} icon={notice?.icon ?? "info"} onDismiss={dismissNotice} />
 </WorkspacePanel>
 <WorkspacePanel id="diagnostics-workspace" name="maintenance" active={workspaceTab==="maintenance"}><div className="mx-page"><NativeMaintenancePane client={client} sessionId={nativeContext?.sessionId} available={nativeContext?.available??false} capabilities={nativeContext?.capabilities} active={workspaceTab==="maintenance"}/><SessionCompressionPane client={client} context={nativeContext} visible={workspaceTab==="maintenance"} /></div></WorkspacePanel>
@@ -1153,4 +1144,3 @@ function ActionCard({ icon, label, desc, descRole, tone, children }: {
     </div>
   );
 }
-

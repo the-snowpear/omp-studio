@@ -201,6 +201,7 @@ export * from "./ids.js";
 export * from "./read-models.js";
 export * from "./operations.js";
 export * from "./lifecycle.js";
+export { eventMatchesScope } from "./scope.js";
 export * from "./model-thinking.js";
 export * from "./model-pricing.js";
 export * from "./provider-yaml-draft.js";

@@ -53,34 +53,62 @@ export function sanitizePublicText(
 	return truncateUtf8(shortenHomePath(text, homeDir), maxBytes);
 }
 
+function advisorNoteRecords(details: unknown): Record<string, unknown>[] {
+	if (details === null || typeof details !== "object" || Array.isArray(details)) return [];
+	const { notes } = details as { notes?: unknown };
+	if (!Array.isArray(notes)) return [];
+	const valid: Record<string, unknown>[] = [];
+	for (const note of notes) {
+		if (
+			note !== null &&
+			typeof note === "object" &&
+			!Array.isArray(note) &&
+			typeof (note as { note?: unknown }).note === "string"
+		) {
+			valid.push(note as Record<string, unknown>);
+		}
+	}
+	return valid;
+}
+
+function advisorFallbackBody(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	const parts: string[] = [];
+	for (const part of content) {
+		if (
+			part !== null &&
+			typeof part === "object" &&
+			!Array.isArray(part) &&
+			(part as { type?: unknown }).type === "text" &&
+			typeof (part as { text?: unknown }).text === "string"
+		) {
+			parts.push((part as { text: string }).text);
+		}
+	}
+	return parts.some(part => part.length > 0) ? parts.join("\n") : "";
+}
+
+export function hasAdvisorContent(details: unknown, content: unknown): boolean {
+	return advisorNoteRecords(details).length > 0 || advisorFallbackBody(content).length > 0;
+}
+
 /** Prefer the operator-facing notes over the advisory instructions sent to the model. */
 export function projectAdvisorContent(details: unknown, content: unknown): ConversationContentBlock[] {
-	const { notes } = (details ?? {}) as { notes?: unknown };
 	const blocks: Extract<ConversationContentBlock, { type: "text" }>[] = [];
-	if (Array.isArray(notes)) {
-		for (const note of notes) {
-			if (typeof note?.note !== "string") continue;
-			const { text, truncated } = sanitizePublicText(note.note, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-			const block: (typeof blocks)[number] = { type: "text", text };
-			if (truncated) block.truncated = true;
-			if (typeof note.advisor === "string")
-				block.advisor = sanitizePublicText(note.advisor, CONVERSATION_LIMITS.ITEM_ID_MAX_CHARS).text;
-			if (note.severity === "nit" || note.severity === "concern" || note.severity === "blocker")
-				block.severity = note.severity;
-			blocks.push(block);
-		}
+	for (const note of advisorNoteRecords(details)) {
+		const { text, truncated } = sanitizePublicText(note.note as string, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
+		const block: (typeof blocks)[number] = { type: "text", text };
+		if (truncated) block.truncated = true;
+		if (typeof note.advisor === "string")
+			block.advisor = sanitizePublicText(note.advisor, CONVERSATION_LIMITS.ITEM_ID_MAX_CHARS).text;
+		if (note.severity === "nit" || note.severity === "concern" || note.severity === "blocker")
+			block.severity = note.severity;
+		blocks.push(block);
 	}
 	if (blocks.length) return blocks;
 	// Older sessions may only carry a text body.
-	const body =
-		typeof content === "string"
-			? content
-			: Array.isArray(content)
-				? content
-						.filter(part => part?.type === "text")
-						.map(part => part.text)
-						.join("\n")
-				: "";
+	const body = advisorFallbackBody(content);
 	if (!body) return [];
 	const { text, truncated } = sanitizePublicText(body, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
 	return [{ type: "text", text, ...(truncated ? { truncated: true } : {}) }];

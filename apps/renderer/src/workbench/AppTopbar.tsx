@@ -179,7 +179,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
   const openTokenCounter = () => run(() => { onRoute("workbench"); dock.store.dispatch({ type: "open", panel: "token-counter" }); });
   const contextPanel = <>
     {preview ? <PreviewContextPanel /> : <RealContextPanel telemetry={telemetry} view={viewedTelemetry} />}
-    <footer className="telemetry-footer"><button type="button" onClick={() => run(() => { setSlashUiIntent("context-viewer"); onRoute("workbench"); })}><Icon name="layers" extra="sm" /><span>{t("palette.openContext")}</span><Icon name="arrow-r" extra="sm" /></button></footer>
+    <footer className="telemetry-footer"><button type="button" onClick={() => run(() => { setSlashUiIntent("context-viewer", window); onRoute("workbench"); })}><Icon name="layers" extra="sm" /><span>{t("palette.openContext")}</span><Icon name="arrow-r" extra="sm" /></button></footer>
   </>;
   const topbarRef = useCompactTopbar(conversationWorkspace?.titleRow);
   const windowed = useAllWindowed();

@@ -194,6 +194,48 @@ test("Host discovery refresh updates the connected Runtime once and reports imme
   } finally { finish.resolve(); await api.close(); }
 });
 
+for (const phase of ["acceptance", "completion"] as const) {
+  test(`a model write fences an in-flight models.get at ${phase}, while receipt replay preserves the fresh read`, async () => {
+    const runtime = new ModelRuntime(), stale = deferred<ModelConfigReadModel>(), finish = deferred<void>(), replayRead = deferred<ModelConfigReadModel>();
+    let loads = 0, writes = 0, waitingForReplay = false;
+    const api = facade({
+      get: () => { loads++; return waitingForReplay ? replayRead.promise : loads === 1 ? stale.promise : config("current"); },
+      setRole: async () => { writes++; await finish.promise; return { applied: true, runtimeEffect: "immediate" }; },
+    } as unknown as HostModelsService, liveModels(runtime));
+    const request: ClientCommandRequest<"models.roles.set"> = { commandName: "models.roles.set", input: { roleId: "default", selector: "gateway/a" }, requestId: `write-${phase}` as CommandRequestId, idempotencyKey: `write-${phase}` as IdempotencyKey };
+    let pending: ReturnType<typeof submit> | undefined;
+    try {
+      if (phase === "completion") { pending = submit(api, request); await pending.accepted; }
+      const reading = api.query({ queryName: "models.get", input: {} });
+      await tick();
+      assert.equal(loads, 1);
+      if (phase === "acceptance") { pending = submit(api, request); await pending.accepted; }
+      else { finish.resolve(); assert.equal((await pending!.receipt).status, "completed"); }
+      stale.resolve(config("stale"));
+      const result = await reading;
+      assert.ok(result.ok);
+      assert.equal(result.result.generatedConfigYml, "current");
+      assert.equal(result.result.availability?.status, "verified");
+      assert.equal(loads, 2);
+      finish.resolve();
+      assert.equal((await pending!.receipt).status, "completed");
+      // Keep another read open across replay: replay must not bump the write generation.
+      waitingForReplay = true;
+      const acrossReplay = api.query({ queryName: "models.get", input: {} });
+      await tick();
+      const beforeReplay = loads;
+      await api.command({ ...request, requestId: `replay-${phase}` as CommandRequestId });
+      replayRead.resolve(config("current"));
+      const afterReplay = await acrossReplay;
+      assert.ok(afterReplay.ok);
+      assert.equal(afterReplay.result.availability?.status, "verified");
+      assert.equal(loads, beforeReplay);
+      assert.equal(writes, 1);
+      assert.equal(runtime.leases.size, 0);
+    } finally { stale.resolve(config()); replayRead.resolve(config()); finish.resolve(); await api.close(); }
+  });
+}
+
 test("the explicit native model refresh keeps its lightweight result on the normal Runtime command path", async () => {
   const runtime = new ModelRuntime();
   const api = facade({ get: () => config() } as unknown as HostModelsService, liveModels(runtime), operation => {

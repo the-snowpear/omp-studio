@@ -9,6 +9,17 @@ const number = (value: unknown, fallback: number) => typeof value === "number" &
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const bool = (value: unknown, fallback: boolean) => typeof value === "boolean" ? value : fallback;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const DYNAMIC_VIEW_KEYS = ["fileViews", "diagramViews"] as const;
+type DynamicViews = Pick<DockLayout, typeof DYNAMIC_VIEW_KEYS[number]>;
+
+/** Dynamic views carry their descriptors with them, including when a pin lends them to another layout. */
+export function dynamicViewDescriptors(sources: readonly Partial<DynamicViews>[], panels?: readonly PanelId[]): DynamicViews {
+  const merge = <Descriptor,>(records: (Record<string, Descriptor> | undefined)[]): Record<string, Descriptor> => {
+    const merged = Object.assign({}, ...records) as Record<string, Descriptor>;
+    return panels ? Object.fromEntries(panels.flatMap(id => merged[id] ? [[id, merged[id]!]] : [])) : merged;
+  };
+  return { fileViews: merge(sources.map(source => source.fileViews)), diagramViews: merge(sources.map(source => source.diagramViews)) };
+}
 
 export function createDefaultLayout(): DockLayout {
   return {
@@ -388,27 +399,21 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
       const opened = dockReducer(next, { type: "open", panel: action.panel }, locked);
       return replaceLegacy ? dockReducer(opened, { type: "hide", panels: ["agent-detail"] }, locked) : opened;
     }
+    case "file-open":
     case "diagram-open": {
-      next.diagramViews[action.panel] = { ...action.descriptor };
+      if (action.type === "file-open") next.fileViews[action.panel] = { ...next.fileViews[action.panel], ...action.descriptor };
+      else next.diagramViews[action.panel] = { ...action.descriptor };
       next.cards[action.panel] ??= { collapsed: false, height: null };
-      if (!locatePanel(next, action.panel) && !next.hidden[action.panel]) next.hidden[action.panel] = { region: "float", groupId: `float-${action.panel}`, rect: action.rect ?? { x: 100, y: 70, width: 900, height: 680 } };
+      if (!locatePanel(next, action.panel) && !next.hidden[action.panel]) next.hidden[action.panel] = {
+        region: "float", groupId: `float-${action.panel}`, rect: action.rect ?? { x: 100, y: 70, width: action.type === "file-open" ? 800 : 900, height: action.type === "file-open" ? 640 : 680 },
+      };
       return dockReducer(next, { type: "open", panel: action.panel }, locked);
     }
+    case "file-close":
     case "diagram-close": {
       remove(next, action.panels);
-      for (const id of action.panels) { delete next.diagramViews[id]; delete next.cards[id]; }
-      clean(next);
-      break;
-    }
-    case "file-open": {
-      next.fileViews[action.panel] = { ...next.fileViews[action.panel], ...action.descriptor };
-      next.cards[action.panel] ??= { collapsed: false, height: null };
-      if (!locatePanel(next, action.panel) && !next.hidden[action.panel]) next.hidden[action.panel] = { region: "float", groupId: `float-${action.panel}`, rect: action.rect ?? { x: 100, y: 70, width: 800, height: 640 } };
-      return dockReducer(next, { type: "open", panel: action.panel }, locked);
-    }
-    case "file-close": {
-      remove(next, action.panels);
-      for (const id of action.panels) { delete next.fileViews[id]; delete next.cards[id]; }
+      const views = action.type === "file-close" ? next.fileViews : next.diagramViews;
+      for (const id of action.panels) { delete views[id]; delete next.cards[id]; }
       clean(next);
       break;
     }
@@ -636,17 +641,21 @@ export const instancePresetLayout = (layout: DockLayout): DockLayout => {
   result.diagramViews = {};
   return result;
 };
-export function preserveFileViews(layout: DockLayout, current: DockLayout): DockLayout {
+/** Presets and layout undo retain live views and their latest state, never resurrect closed subjects. */
+export function preserveDynamicViews(layout: DockLayout, current: DockLayout, families: readonly (keyof DynamicViews)[] = DYNAMIC_VIEW_KEYS): DockLayout {
   let result = copy(layout);
-  const closedFiles = Object.keys(result.fileViews ?? {}).filter(id => !current.fileViews[id]) as FilePanelId[];
-  result = removePanels(result, closedFiles);
-  for (const id of closedFiles) delete result.fileViews[id];
-  for (const [id, descriptor] of Object.entries(current.fileViews ?? {})) {
-    if (result.fileViews[id]) { result.fileViews[id] = descriptor; continue; }
-    result = dockReducer(result, { type: "file-open", panel: id as FilePanelId, descriptor });
-    const location = locatePanel(current, id as FilePanelId) ?? current.hidden[id as FilePanelId];
-    if (location) result = dockReducer(result, { type: "move", panels: [id as FilePanelId], target: location });
-    if (!locatePanel(current, id as FilePanelId)) result = dockReducer(result, { type: "hide", panels: [id as FilePanelId] });
+  for (const family of families) {
+    const closed = Object.keys(result[family]).filter(id => !current[family][id]);
+    if (closed.length > 0) result = dockReducer(result, family === "fileViews" ? { type: "file-close", panels: closed as FilePanelId[] } : { type: "diagram-close", panels: closed as DiagramPanelId[] });
+    for (const id of Object.keys(current[family]) as PanelId[]) {
+      if (result[family][id]) { Object.assign(result[family], { [id]: current[family][id]! }); continue; }
+      result = dockReducer(result, family === "fileViews"
+        ? { type: "file-open", panel: id as FilePanelId, descriptor: current.fileViews[id]! }
+        : { type: "diagram-open", panel: id as DiagramPanelId, descriptor: current.diagramViews[id]! });
+      const location = locatePanel(current, id) ?? current.hidden[id];
+      if (location) result = dockReducer(result, { type: "move", panels: [id], target: location });
+      if (!locatePanel(current, id)) result = dockReducer(result, { type: "hide", panels: [id] });
+    }
   }
   return result;
 }
@@ -656,7 +665,7 @@ export function newConversationLayout(layout: DockLayout): DockLayout {
   const pinned = new Set(layout.floats.filter(group => group.pin).flatMap(group => group.panels));
   const current = removePanels(copy(layout), [...pinned]);
   current.fileViews = Object.fromEntries(Object.entries(current.fileViews).filter(([id]) => !pinned.has(id as PanelId)));
-  let next = preserveFileViews(instancePresetLayout(current), current);
+  let next = preserveDynamicViews(instancePresetLayout(current), current, ["fileViews"]);
   next = dockReducer(next, { type: "hide", panels: PANEL_IDS.filter(isFocusWindowPanel) });
   for (const [oldId, descriptor] of Object.entries(next.fileViews)) {
     const previous = oldId as FilePanelId, id: FilePanelId = `file-view:${crypto.randomUUID()}`;
@@ -669,22 +678,8 @@ export function newConversationLayout(layout: DockLayout): DockLayout {
   return next;
 }
 
-/** Layout undo moves open diagrams, but never reopens a diagram the user closed. */
-export function preserveDiagramViews(layout: DockLayout, current: DockLayout): DockLayout {
-  let result = copy(layout);
-  result = dockReducer(result, { type: "diagram-close", panels: Object.keys(result.diagramViews).filter(id => !current.diagramViews[id]) as DiagramPanelId[] });
-  for (const [id, descriptor] of Object.entries(current.diagramViews)) {
-    if (result.diagramViews[id]) { result.diagramViews[id] = descriptor; continue; }
-    result = dockReducer(result, { type: "diagram-open", panel: id as DiagramPanelId, descriptor });
-    const location = locatePanel(current, id as PanelId) ?? current.hidden[id as PanelId];
-    if (location) result = dockReducer(result, { type: "move", panels: [id as PanelId], target: location });
-    if (!locatePanel(current, id as PanelId)) result = dockReducer(result, { type: "hide", panels: [id as PanelId] });
-  }
-  return result;
-}
-
 export const applyInstancePreset = (preset: DockLayout, current: DockLayout): DockLayout => {
-  let result = preserveDiagramViews(preserveFileViews(applyBrowserPagePreset(applyAgentPreset(preset, current), current), current), current);
+  let result = preserveDynamicViews(applyBrowserPagePreset(applyAgentPreset(preset, current), current), current);
   for (const panel of Object.keys(current.cards).filter(isConversationPanelId)) {
     const location = locatePanel(current, panel) ?? current.hidden[panel];
     result = { ...result, cards: { ...result.cards, [panel]: current.cards[panel]! }, hidden: { ...result.hidden, [panel]: location ?? { region: "float" } } };

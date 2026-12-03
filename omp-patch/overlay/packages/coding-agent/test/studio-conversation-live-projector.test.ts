@@ -5,7 +5,6 @@ import type { AgentSessionEvent } from "@oh-my-pi/pi-coding-agent/session/agent-
 import {
 	CONVERSATION_LIMITS,
 	type ConversationRuntimeEvent,
-	parseConversationRuntimeEvent,
 } from "@oh-my-pi/pi-coding-agent/studio/conversation-protocol";
 import {
 	CONVERSATION_LIVE_COALESCE_CHAR_THRESHOLD,
@@ -253,7 +252,6 @@ test("MCP progress notifications reach the running tool card without waiting for
 			{ progress: 3, total: 4, message: "indexing" },
 		]);
 		expect(updates.at(-1)?.output).toBe("indexing 3/4");
-		for (const event of updates) expect(parseConversationRuntimeEvent(event)).toEqual(event);
 	} finally {
 		projector.dispose();
 	}
@@ -270,7 +268,7 @@ function deltas(events: ConversationRuntimeEvent[], blockType?: "text" | "thinki
 }
 
 function wireAll(events: ConversationRuntimeEvent[]): ConversationRuntimeEvent[] {
-	return events.map(event => parseConversationRuntimeEvent(JSON.parse(JSON.stringify(event))));
+	return JSON.parse(JSON.stringify(events)) as ConversationRuntimeEvent[];
 }
 
 describe("conversation sanitizer", () => {

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CommandReceipt, CommandRequestId, EnvironmentReadModel, RuntimeConnection, StudioClient } from "@omp-studio/client-contract";
 import { DiagnosticsPage, DIAGNOSTICS_INTENT_KEY, setDiagnosticsIntent } from "./DiagnosticsPage";
+import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 import { UPDATE_CHECK_TIMEOUT_MS } from "./updateCheck";
@@ -714,5 +715,75 @@ describe("DiagnosticsPage", () => {
     expect(screen.getByText("演示：导出日志不会写文件")).toBeTruthy();
     expect(client.query).not.toHaveBeenCalled();
     expect(client.command).not.toHaveBeenCalled();
+  });
+
+  it("localizes disconnect facts, entries, checked-at time, tabs, and copied report in English and across zh -> en -> zh switches", async () => {
+    window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+    const writeText = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const environment: EnvironmentReadModel = {
+      platform: "win32",
+      arch: "x64",
+      authority: {
+        authorityId: "auth-en" as EnvironmentReadModel["authority"]["authorityId"],
+        authorityEpoch: 1 as EnvironmentReadModel["authority"]["authorityEpoch"],
+      },
+      runtime: {
+        status: "disconnected",
+        classification: "managed",
+        disconnectCode: "process-exit",
+        disconnectReason: "Runtime process exited (code=1)",
+        exitCode: 1,
+        exitSignal: "",
+      },
+      installer: { status: "installed", version: "1.0.0-studio.1", signature: "verified" },
+    };
+    const diagnostics = {
+      generatedAt: undefined as unknown as string,
+      authority: environment.authority,
+      redacted: true as const,
+      entries: [{
+        entryId: "diag-en-1" as never,
+        scope: "host" as const,
+        level: "warning" as const,
+        message: "Runtime is not available: no workspace is selected",
+        detail: { code: "no-workspace", reason: "no workspace is selected" },
+        occurredAt: "2026-08-18T06:26:07.000Z",
+      }],
+    };
+    const renderWithLang = (language: "zh" | "en") => (
+      <I18nProvider forcedLanguage={language}>
+        <PreviewModeProvider switchEnabled>
+          <DiagnosticsPage
+            client={fakeClient()}
+            recoveryClient={recoveryClient}
+            runtime={environment.runtime}
+            environment={environment}
+            diagnostics={diagnostics}
+          />
+        </PreviewModeProvider>
+      </I18nProvider>
+    );
+    const { rerender } = render(renderWithLang("zh"));
+    expect(screen.getByRole("tablist", { name: "诊断中心" })).toBeTruthy();
+
+    rerender(renderWithLang("en"));
+    expect(screen.getByRole("tablist", { name: "Diagnostics Center" })).toBeTruthy();
+    expect(screen.getByText("Reason Code")).toBeTruthy();
+    expect(screen.getByText(/Last checked Not checked yet/)).toBeTruthy();
+    expect(screen.getAllByText(/No workspace selected, Runtime will not start/).length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain("signal )");
+    expect(document.body.textContent).not.toContain("未选择工作区");
+    expect(document.body.textContent).not.toContain("原因码");
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    expect(writeText.mock.calls[0]?.[0]).toContain("No workspace selected, Runtime will not start");
+    expect(writeText.mock.calls[0]?.[0]).not.toContain("未选择工作区");
+
+    rerender(renderWithLang("zh"));
+    expect(screen.getByRole("tablist", { name: "诊断中心" })).toBeTruthy();
+    expect(screen.getByText("原因码")).toBeTruthy();
+    expect(screen.getByText(/上次检测 尚未检测/)).toBeTruthy();
   });
 });

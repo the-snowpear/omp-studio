@@ -64,6 +64,17 @@ type CachedOffsets = {
   offsets: Promise<Float64Array | undefined>;
 };
 
+async function readExact(file: FileHandle, length: number, start: number): Promise<Buffer | undefined> {
+  const bytes = Buffer.allocUnsafe(length);
+  let received = 0;
+  while (received < length) {
+    const { bytesRead } = await file.read(bytes, received, length - received, start + received);
+    if (bytesRead === 0) return undefined;
+    received += bytesRead;
+  }
+  return bytes;
+}
+
 /** Keep only the most recently used completed report's offsets. */
 export class EvaluationRowIndex {
   #cached: CachedOffsets | undefined;
@@ -102,9 +113,8 @@ export class EvaluationRowIndex {
       for (let index = offset; index < end; index++) {
         const start = locations[index * 2]!;
         const length = locations[index * 2 + 1]!;
-        const bytes = Buffer.allocUnsafe(length);
-        const { bytesRead } = await file.read(bytes, 0, length, start);
-        if (bytesRead !== length) return undefined;
+        const bytes = await readExact(file, length, start);
+        if (!bytes) return undefined;
         rows.push(JSON.parse(bytes.toString("utf8")) as Row);
       }
       if (fileVersion(await file.stat({ bigint: true })) !== version) return undefined;

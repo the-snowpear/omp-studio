@@ -1,8 +1,8 @@
 /* ============================================================
    OMP Studio — Update dialog (AppUpdateDialog.tsx)
    ------------------------------------------------------------
-   A hero lit by a slow aurora and a pointer spotlight, the version
-   change drawn as a journey, release notes set as a list, and a
+   A hero lit by a slow aurora and the shared pointer spotlight, the version
+   change drawn as a journey, release notes set as Markdown, and a
    progress band with a travelling sheen.
 
    Light follows the 光效 level through --lux-k (styles/light.css): at
@@ -45,8 +45,7 @@
   background: linear-gradient(180deg, color-mix(in srgb, var(--upd-tone) 9%, var(--surface)), var(--surface) 92%);
 }
 .upd-aurora,
-.upd-grid,
-.upd-spot {
+.upd-grid {
   position: absolute;
   inset: 0;
   z-index: -1;
@@ -70,13 +69,6 @@
   mask-image: radial-gradient(ellipse 70% 90% at 78% 0%, #000, transparent 72%);
   opacity: 0.45;
 }
-.upd-spot {
-  opacity: 0;
-  background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--upd-tone) calc(16% * var(--lux-k)), transparent), transparent 70%);
-  transition: opacity var(--dur-slow) var(--ease);
-}
-.upd-hero:hover .upd-spot { opacity: 1; }
-
 .upd-hero-top {
   display: flex;
   align-items: center;
@@ -123,14 +115,11 @@
   margin-top: var(--sp-16);
 }
 
-/* The badge leans a few pixels toward the pointer (--tilt-x/-y from trackLight). */
 .upd-badge {
   position: relative;
   flex: none;
   width: 68px;
   height: 68px;
-  translate: calc(var(--tilt-x, 0) * 8px) calc(var(--tilt-y, 0) * 8px);
-  transition: translate var(--dur-slower) var(--ease-ios);
 }
 .upd-badge-glow {
   position: absolute;
@@ -161,9 +150,11 @@
   opacity: 0;
   background: conic-gradient(transparent 0 52%, var(--upd-tone) 78%, var(--upd-tone-2) 88%, transparent 97%);
   transition: opacity var(--dur-slow) var(--ease);
+}
+.upd-modal:is([data-stage="downloading"], [data-stage="applying"]) .upd-badge-orbit::before {
+  opacity: 1;
   animation: omp-spin var(--loop-spin) linear infinite;
 }
-.upd-modal:is([data-stage="downloading"], [data-stage="applying"]) .upd-badge-orbit::before { opacity: 1; }
 .upd-badge-core {
   position: absolute;
   inset: 0;
@@ -176,13 +167,10 @@
   box-shadow:
     inset 0 1px 0 var(--lux-rim),
     0 calc(12px * var(--lux-k)) calc(28px * var(--lux-k)) calc(-12px * var(--lux-k)) color-mix(in srgb, var(--upd-tone) calc(70% * var(--lux-k)), transparent);
-  animation: upd-badge-land var(--dur-hero) var(--ease-spring) backwards;
+  animation: var(--motion-reveal);
 }
 .upd-badge-core > .icon { width: 28px; height: 28px; }
 .upd-badge-app { width: 42px; height: 42px; border-radius: 11px; }
-@keyframes upd-badge-land {
-  from { opacity: 0; scale: 0.55; rotate: -14deg; }
-}
 
 .upd-hero-copy { min-width: 0; flex: 1; }
 .upd-hero-copy h2 {
@@ -352,7 +340,7 @@
   line-height: 1.6;
   color: var(--text-2);
 }
-.upd-notes-body ul {
+.upd-notes-body :is(ul, ol) {
   display: grid;
   gap: 2px;
   margin: 0 0 var(--sp-8);
@@ -382,15 +370,39 @@
   box-shadow: 0 0 calc(8px * var(--lux-k)) color-mix(in srgb, var(--accent) calc(60% * var(--lux-k)), transparent);
   transition: scale var(--dur) var(--ease-spring);
 }
+.upd-notes-body li > p { margin: 0; }
+.upd-notes-body li :is(ul, ol) {
+  margin: var(--sp-4) 0 0;
+  padding-left: var(--sp-12);
+}
+.upd-notes-body li :is(ul, ol) li {
+  padding-left: var(--sp-16);
+  animation: none;
+}
 .upd-notes-body li:hover { background: var(--surface-hover); translate: 2px 0; }
 .upd-notes-body li:hover::before { scale: 1.35; }
-.upd-notes-body b { color: var(--text); font-weight: var(--fw-semibold); }
+.upd-notes-body :is(b, strong) { color: var(--text); font-weight: var(--fw-semibold); }
 .upd-notes-body code {
   padding: 1px 5px;
   border-radius: 5px;
   background: var(--surface-3);
   font-family: var(--font-mono);
   font-size: var(--fs-11);
+}
+.upd-notes-body pre {
+  margin: var(--sp-8) 0;
+  padding: var(--sp-10) var(--sp-12);
+  overflow-x: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-3);
+}
+.upd-notes-body pre code {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--fs-11);
+  line-height: 1.55;
 }
 .upd-notes-empty { margin: 0; color: var(--text-3); font-size: var(--fs-12); }
 

@@ -1,4 +1,11 @@
-import { COMPUTER_WORKSPACE_QUERY_KINDS, CONTEXT_VIEW_KINDS, WORKBENCH_OPERATION_KINDS, UPGRADE_OPERATION_KINDS, RUNTIME_VIEW_KINDS } from "@omp-studio/studio-protocol";
+import {
+  COMPUTER_WORKSPACE_QUERY_KINDS,
+  CONTEXT_VIEW_KINDS,
+  MODEL_SERVICES_COMMAND_KINDS,
+  RUNTIME_VIEW_KINDS,
+  UPGRADE_OPERATION_KINDS,
+  WORKBENCH_OPERATION_KINDS,
+} from "@omp-studio/studio-protocol";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -7,7 +14,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-  IMPLEMENTED_CAPABILITIES,
   MANAGED_ENTRYPOINT,
   PATCHES_DIRECTORY,
   canonicalJson,
@@ -15,8 +21,9 @@ import {
   derivePatchsetVersion,
   deriveRuntimeVersion,
   generateRuntimeArtifact,
+  implementedCapabilities,
   implementedManifestHash,
-  LIMITED_CAPABILITIES,
+  limitedCapabilities,
   nextPatchsetVersion,
   readPatchSeries,
   readUpstreamPin,
@@ -42,15 +49,16 @@ const FIXTURE_COMMAND_MANIFEST_HASH = `sha256:${"c".repeat(64)}`;
 
 test("packaged capability order and hash match the Runtime protocol", () => {
   const source = [
-    'import { STUDIO_IMPLEMENTED_CAPABILITIES, stableImplementedManifestHash } from "./packages/coding-agent/src/studio/bridge-protocol.ts";',
-    'console.log(JSON.stringify({ ids: STUDIO_IMPLEMENTED_CAPABILITIES, hash: stableImplementedManifestHash("capabilities") }));',
+    'import { STUDIO_IMPLEMENTED_CAPABILITIES, STUDIO_LIMITED_CAPABILITIES, stableImplementedManifestHash } from "./packages/coding-agent/src/studio/bridge-protocol.ts";',
+    'console.log(JSON.stringify({ ids: STUDIO_IMPLEMENTED_CAPABILITIES, limited: Object.fromEntries(Object.entries(STUDIO_LIMITED_CAPABILITIES).map(([id, value]) => [id, value.limitations])), hash: stableImplementedManifestHash("capabilities") }));',
   ].join("\n");
   const runtime = JSON.parse(execFileSync(findBun(), ["-e", source], {
     cwd: ompSourceDirectory,
     encoding: "utf8",
     timeout: 30_000,
   }));
-  assert.deepEqual(IMPLEMENTED_CAPABILITIES, runtime.ids);
+  assert.deepEqual(implementedCapabilities(), runtime.ids);
+  assert.deepEqual(limitedCapabilities(), runtime.limited);
   assert.equal(implementedManifestHash("capabilities"), runtime.hash);
 });
 
@@ -162,14 +170,23 @@ test("artifact manifest carries the contract fields derived from real pin/series
   assert.match(manifest.capabilityHash, /^sha256:[a-f0-9]{64}$/u);
   assert.match(manifest.commandManifestHash, /^sha256:[a-f0-9]{64}$/u);
   assert.notEqual(manifest.capabilityHash, manifest.commandManifestHash);
-  const typedCapabilities = [...COMPUTER_WORKSPACE_QUERY_KINDS, ...CONTEXT_VIEW_KINDS,
-    "settings.approval", "prediction.query", "composer.predictions",
-    ...WORKBENCH_OPERATION_KINDS, ...UPGRADE_OPERATION_KINDS, ...RUNTIME_VIEW_KINDS];
-  assert.deepEqual(new Set(IMPLEMENTED_CAPABILITIES.filter(id => typedCapabilities.includes(id))), new Set(typedCapabilities));
-  assert.equal(new Set(IMPLEMENTED_CAPABILITIES).size, IMPLEMENTED_CAPABILITIES.length);
+  const capabilities = implementedCapabilities();
+  const typedCapabilities = [
+    ...COMPUTER_WORKSPACE_QUERY_KINDS,
+    ...CONTEXT_VIEW_KINDS,
+    ...RUNTIME_VIEW_KINDS,
+    ...MODEL_SERVICES_COMMAND_KINDS,
+    "settings.approval",
+    "prediction.query",
+    "composer.predictions",
+    ...WORKBENCH_OPERATION_KINDS,
+    ...UPGRADE_OPERATION_KINDS,
+  ];
+  assert.deepEqual(new Set(capabilities.filter(id => typedCapabilities.includes(id))), new Set(typedCapabilities));
+  assert.equal(new Set(capabilities).size, capabilities.length);
   assert.equal(manifest.capabilityHash, implementedManifestHash("capabilities"));
   assert.equal(manifest.commandManifestHash, FIXTURE_COMMAND_MANIFEST_HASH);
-  assert.deepEqual(LIMITED_CAPABILITIES["loop.enable"], ["Token limits are unsupported; use turns or minutes"]);
+  assert.deepEqual(limitedCapabilities()["loop.enable"], ["Token limits are unsupported; use turns or minutes"]);
 
   assert.equal(provenance.upstreamCommit, REAL_UPSTREAM_COMMIT);
   assert.deepEqual(provenance.patches, ["0001-first.patch", "0002-second.patch"]);

@@ -4,12 +4,18 @@ import type { ApiKeyResolver, AssistantMessage, AssistantMessageEventStream } fr
 import { buildModel } from "@oh-my-pi/pi-catalog/build";
 import { Settings } from "../src/config/settings";
 import { ModelRegistry } from "../src/config/model-registry";
-import { releaseJudgmentBatches } from "../src/eval/judgment-batch-bridge";
+import { getJudgmentBatch, JudgmentBatch, releaseJudgmentBatches } from "../src/eval/judgment-batch-bridge";
 import type { ToolSession } from "../src/tools";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 import type { AgentSession } from "../src/session/agent-session";
 import { StudioEvaluationWorkspaceService, evaluationPlan } from "../src/studio/services/evaluation-workspace-service";
-import type { EvaluationNativeSnapshot, EvaluationResultPage } from "../src/studio/evaluation-workspace-protocol";
+import type {
+	EvaluationNativeSnapshot,
+	EvaluationResultPage,
+	EvaluationWorkspaceResultMap,
+	RatchetEvaluationSpec,
+} from "../src/studio/evaluation-workspace-protocol";
+import { EvaluationRatchetRunner } from "../src/studio/services/evaluation-ratchet-runner";
 afterEach(() => {
 	releaseJudgmentBatches("StudioWorkspaceTest");
 	vi.restoreAllMocks();
@@ -215,13 +221,178 @@ it("cancelling instruction work aborts the native request instead of scheduling 
 	}
 });
 
-it("judgment observation handles zero results and more than one native page without consuming the batch cursor", async () => {
+it("exports one JSON snapshot across report chunks and refreshes the next export", async () => {
+	const id = "2ca83f12-a51e-4a29-9b28-9ec567045a92";
+	const spec: RatchetEvaluationSpec = {
+		kind: "ratchet",
+		flow: "export",
+		objective: "Retain native evidence",
+		cases: [],
+		harness: [],
+		change: [],
+		offLimits: [],
+		command: "",
+		cohorts: {},
+		metric: "quality",
+		direction: "higher",
+	};
+	const data = { version: 1, evidence: '结果\\n"'.repeat(24000) };
+	const firstReport = { toJSON: vi.fn(() => data) };
+	const nextData = { version: 2, evidence: "final evidence" };
+	const nextReport = { toJSON: vi.fn(() => nextData) };
+	let report = firstReport;
+	const read = vi.fn(async () => ({
+		state: "completed" as const,
+		completed: 1,
+		total: 1,
+		failed: 0,
+		cost: 0,
+		metrics: [],
+		detail: {},
+		rows: [],
+		report,
+	}));
+	const runner = { spec, read, stop: () => {} } as unknown as EvaluationRatchetRunner;
+	vi.spyOn(EvaluationRatchetRunner, "restore").mockResolvedValue(runner);
+	const service = new StudioEvaluationWorkspaceService(makeSession());
+	try {
+		const first = (await service.execute({
+			kind: "evaluation.runtime.report",
+			id,
+		})) as EvaluationWorkspaceResultMap["evaluation.runtime.report"];
+		expect(first.text.length).toBe(48000);
+		expect(read).toHaveBeenCalledTimes(1);
+		// A background refresh must not splice a newer report into an export already in flight.
+		report = nextReport;
+		await service.execute({ kind: "evaluation.runtime.read", id });
+		let text = first.text;
+		for (let offset = first.nextOffset; offset < first.total;) {
+			const page = (await service.execute({
+				kind: "evaluation.runtime.report",
+				id,
+				offset,
+			})) as EvaluationWorkspaceResultMap["evaluation.runtime.report"];
+			expect(page.total).toBe(first.total);
+			expect(page.text.length).toBeLessThanOrEqual(48000);
+			expect(page.nextOffset).toBeGreaterThan(offset);
+			text += page.text;
+			offset = page.nextOffset;
+		}
+		expect(text).toBe(JSON.stringify(data, null, 2));
+		expect(firstReport.toJSON).toHaveBeenCalledTimes(1);
+		expect(read).toHaveBeenCalledTimes(2);
+		// The serialized JSON cache is released once the final chunk is served; each new export re-serializes cleanly.
+		for (let i = 0; i < 2; i++) {
+			const latest = (await service.execute({
+				kind: "evaluation.runtime.report",
+				id,
+				offset: 0,
+			})) as EvaluationWorkspaceResultMap["evaluation.runtime.report"];
+			expect(JSON.parse(latest.text)).toEqual(nextData);
+		}
+		expect(nextReport.toJSON).toHaveBeenCalledTimes(2);
+
+		// Out-of-bounds and negative offsets clamp cleanly without negative lengths or tail slicing.
+		const expectedText = JSON.stringify(nextData, null, 2);
+		const pastEnd = (await service.execute({
+			kind: "evaluation.runtime.report",
+			id,
+			offset: expectedText.length + 500,
+		})) as EvaluationWorkspaceResultMap["evaluation.runtime.report"];
+		expect(pastEnd).toEqual({ text: "", nextOffset: expectedText.length, total: expectedText.length });
+		const negative = (await service.execute({
+			kind: "evaluation.runtime.report",
+			id,
+			offset: -12,
+		})) as EvaluationWorkspaceResultMap["evaluation.runtime.report"];
+		expect(negative).toEqual({ text: expectedText, nextOffset: expectedText.length, total: expectedText.length });
+	} finally {
+		service.dispose();
+	}
+});
+
+it("serializes concurrent ratchet refreshes without overwriting newer reports during export", async () => {
+	const id = "2ca83f12-a51e-4a29-9b28-9ec567045a93";
+	const spec: RatchetEvaluationSpec = {
+		kind: "ratchet",
+		flow: "race",
+		objective: "Avoid torn snapshots",
+		cases: [],
+		harness: [],
+		change: [],
+		offLimits: [],
+		command: "",
+		cohorts: {},
+		metric: "quality",
+		direction: "higher",
+	};
+	const firstRead = Promise.withResolvers<void>();
+	let calls = 0;
+	const read = vi.fn(async () => {
+		const call = ++calls;
+		if (call === 2) await firstRead.promise;
+		return {
+			state: "completed" as const,
+			completed: call,
+			total: 3,
+			failed: 0,
+			cost: 0,
+			metrics: [],
+			detail: {},
+			rows: [],
+			report: { version: call, body: "x".repeat(60000) },
+		};
+	});
+	const runner = { spec, read, stop: () => {} } as unknown as EvaluationRatchetRunner;
+	vi.spyOn(EvaluationRatchetRunner, "restore").mockResolvedValue(runner);
+	const service = new StudioEvaluationWorkspaceService(makeSession());
+	try {
+		const chunk0 = (await service.execute({
+			kind: "evaluation.runtime.report",
+			id,
+		})) as EvaluationWorkspaceResultMap["evaluation.runtime.report"];
+		// Trigger overlapping refreshes while the chunked export is still in flight.
+		const refreshA = service.execute({ kind: "evaluation.runtime.read", id });
+		const refreshB = service.execute({ kind: "evaluation.runtime.read", id });
+		firstRead.resolve();
+		await Promise.all([refreshA, refreshB]);
+		const chunk1 = (await service.execute({
+			kind: "evaluation.runtime.report",
+			id,
+			offset: chunk0.nextOffset,
+		})) as EvaluationWorkspaceResultMap["evaluation.runtime.report"];
+		expect(JSON.parse(chunk0.text + chunk1.text)).toEqual({ version: 1, body: "x".repeat(60000) });
+
+		// A fresh export after concurrent refreshes observes the newest coalesced snapshot (never the older call 2).
+		const fresh0 = (await service.execute({
+			kind: "evaluation.runtime.report",
+			id,
+			offset: 0,
+		})) as EvaluationWorkspaceResultMap["evaluation.runtime.report"];
+		const fresh1 = (await service.execute({
+			kind: "evaluation.runtime.report",
+			id,
+			offset: fresh0.nextOffset,
+		})) as EvaluationWorkspaceResultMap["evaluation.runtime.report"];
+		expect(JSON.parse(fresh0.text + fresh1.text).version).toBeGreaterThanOrEqual(3);
+	} finally {
+		firstRead.resolve();
+		service.dispose();
+	}
+});
+
+it("judgment polling appends new pages without idle revisions or consuming the native cursor", async () => {
 	const settings = Settings.isolated({ modelRoles: { judge: "mock/bench" } });
 	const auth = createInMemoryAuthStorage();
+	auths.push(auth);
 	auth.keys.setRuntime("mock", "test-key");
 	const registry = new ModelRegistry(auth, "/nonexistent/evaluation.yml");
+	const remaining = Promise.withResolvers<void>();
+	let requests = 0;
+	const pages = vi.spyOn(JudgmentBatch.prototype, "readItems");
 	vi.spyOn(registry, "getAvailable").mockReturnValue([model]);
 	vi.spyOn(ai, "completeSimple").mockImplementation(async (_model, _context, options) => {
+		if (++requests > 51) await remaining.promise;
 		const reply = {
 			...message,
 			model: "bench",
@@ -246,6 +417,8 @@ it("judgment observation handles zero results and more than one native page with
 	} as unknown as AgentSession;
 	const service = new StudioEvaluationWorkspaceService(session);
 	const id = "2ca83f12-a51e-4a29-9b28-9ec567045a90";
+	let notifications = 0;
+	service.subscribe(() => notifications++);
 	try {
 		await service.execute({
 			kind: "evaluation.runtime.start",
@@ -259,11 +432,36 @@ it("judgment observation handles zero results and more than one native page with
 				retries: 0,
 			},
 		});
+		let partial: EvaluationNativeSnapshot | undefined;
+		for (let i = 0; i < 100; i++) {
+			partial = (await service.execute({ kind: "evaluation.runtime.read", id })) as EvaluationNativeSnapshot;
+			if (partial.completed === 51) break;
+			await Bun.sleep(5);
+		}
+		expect(partial?.completed).toBe(51);
+		expect(partial?.metrics[0]?.metrics.answered).toBe(51);
+		const revision = partial!.revision,
+			emissions = notifications;
+		await Bun.sleep(650);
+		const idle = (await service.execute({ kind: "evaluation.runtime.read", id })) as EvaluationNativeSnapshot;
+		expect(idle.revision).toBe(revision);
+		expect(notifications).toBe(emissions);
+		expect(pages.mock.calls.map(([offset]) => offset)).toEqual([0, 50]);
+		const before = (await service.execute({
+			kind: "evaluation.runtime.report",
+			id,
+		})) as EvaluationWorkspaceResultMap["evaluation.runtime.report"];
+		expect(JSON.parse(before.text).items).toHaveLength(51);
+
+		remaining.resolve();
 		const result = await settle(service, id);
+		expect(result.state).toBe("completed");
 		expect(result.error).toBeUndefined();
 		expect(result.completed).toBe(61);
 		expect(result.metrics[0]?.metrics.answered).toBe(61);
 		expect(result.metrics[0]?.metrics.mean).toBeGreaterThan(0.5);
+		expect(result.cost).toBeCloseTo(0.061);
+		expect(pages.mock.calls.map(([offset]) => offset)).toEqual([0, 50, 51]);
 		const rows = (await service.execute({
 			kind: "evaluation.runtime.rows",
 			id,
@@ -272,7 +470,15 @@ it("judgment observation handles zero results and more than one native page with
 		})) as EvaluationResultPage;
 		expect(rows.total).toBe(61);
 		expect(rows.rows).toHaveLength(11);
+		const after = (await service.execute({
+			kind: "evaluation.runtime.report",
+			id,
+		})) as EvaluationWorkspaceResultMap["evaluation.runtime.report"];
+		expect(JSON.parse(after.text).items).toHaveLength(61);
+		const batch = getJudgmentBatch(String(result.detail.id), tools)!;
+		expect(await batch.drain(0, undefined)).toHaveLength(61);
 	} finally {
+		remaining.resolve();
 		service.dispose();
 	}
 });

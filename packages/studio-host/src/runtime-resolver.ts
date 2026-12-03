@@ -539,7 +539,7 @@ export async function resolveRuntime(
 
   // Deception or instability is always Rejected, even when limited is allowed.
   if (hasUnclassifiedBuiltins) {
-    return rejectedResolution(candidateInfo.source, "runtime command manifest contains unclassified builtins");
+    return rejectedResolution(candidateInfo.source, "runtime command manifest contains unclassified builtins", { rejectionCode: "unclassified-builtins" });
   }
   if (smokeStatus === "failed") {
     return rejectedResolution(candidateInfo.source, "runtime no-side-effect smoke test failed");
@@ -613,19 +613,19 @@ function classifyManaged(
     installationManifest.profile === "full-parity-v1" &&
     (helloProfile === "limited" || evidence.missingCapabilities.length > 0)
   ) {
-    return rejectedResolution("managed", "installation manifest claims full parity but the runtime evidence does not support it");
+    return rejectedResolution("managed", "installation manifest claims full parity but the runtime evidence does not support it", { rejectionCode: "overclaimed-parity" });
   }
   if (installationManifest.capabilityHash !== evidence.capabilityHash) {
-    return rejectedResolution("managed", "managed runtime capability hash drift");
+    return rejectedResolution("managed", "managed runtime capability hash drift", { rejectionCode: "capability-drift" });
   }
   if (installationManifest.commandManifestHash !== evidence.commandManifestHash) {
-    return rejectedResolution("managed", "managed runtime command manifest hash drift");
+    return rejectedResolution("managed", "managed runtime command manifest hash drift", { rejectionCode: "command-manifest-drift" });
   }
 
   const profile =
     installationManifest.profile === "limited" || helloProfile === "limited" ? "limited" : "full-parity-v1";
   if (!evidence.commandManifestVerified) {
-    return rejectedResolution("managed", "managed runtime command manifest could not be verified");
+    return rejectedResolution("managed", "managed runtime command manifest could not be verified", { rejectionCode: "command-manifest-unverified" });
   }
   if (installationManifest.profile === "limited") {
     evidence.warnings.push("managed runtime installation profile is limited; only probed routes are supported");
@@ -710,10 +710,11 @@ function describeProbeFailure(code: RuntimeProbeFailureCode): string {
 function rejectedResolution(
   source: RuntimeSource,
   reason: string,
-  extra: { probeFailure?: RuntimeProbeFailureCode; missingCapabilities?: string[]; warnings?: string[] } = {},
+  extra: { probeFailure?: RuntimeProbeFailureCode; missingCapabilities?: string[]; warnings?: string[]; rejectionCode?: NonNullable<RuntimeResolution["rejectionCode"]> } = {},
 ): RuntimeResolution {
   return {
     source,
+    rejectionCode: extra.rejectionCode ?? "other",
     classification: "rejected",
     executableIdentity: "",
     missingCapabilities: extra.missingCapabilities ?? [],

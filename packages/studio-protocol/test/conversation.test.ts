@@ -18,9 +18,6 @@ import {
   SESSION_TRANSCRIPT_READ_CAPABILITY,
   SESSION_TRANSCRIPT_READ_CONCURRENCY,
   SESSION_TRANSCRIPT_READ_KIND,
-  isParsedConversationRuntimeEvent,
-  parseConversationRuntimeEvent,
-  parseConversationOpenResult,
   parseConversationTranscriptPage,
   parseStudioEventEnvelope,
   parseStudioReceipt,
@@ -33,12 +30,10 @@ const fixture = (name: string) => fileURLToPath(new URL(`../../fixtures/${name}`
 const requestBase = { type: "studio.request", requestId: "req-transcript", runtimeEpoch: 1 };
 
 test("Host preserves nested tool identity and AgentLoopError provenance from Runtime events", () => {
-  const started = parseConversationRuntimeEvent({ kind: "conversation.tool.started", sessionId: "session", turnId: "turn", messageId: "message", toolCallId: "nested", parentToolCallId: "parent", toolName: "bash", startedAt: "2026-11-27T00:00:00Z" });
-  assert.equal(started.kind, "conversation.tool.started");
-  if (started.kind === "conversation.tool.started") assert.equal(started.parentToolCallId, "parent");
-  const completed = parseConversationRuntimeEvent({ kind: "conversation.message.completed", sessionId: "session", turnId: "turn", messageId: "message", item: { kind: "message", itemId: "message", parentId: null, createdAt: "2026-11-27T00:00:00Z", role: "assistant", content: [] }, error: { message: "Tool requirement failed", source: "agentLoop" } });
-  assert.equal(completed.kind, "conversation.message.completed");
-  if (completed.kind === "conversation.message.completed") assert.equal(completed.error?.source, "agentLoop");
+  const started = { kind: "conversation.tool.started", sessionId: "session", turnId: "turn", messageId: "message", toolCallId: "nested", parentToolCallId: "parent", toolName: "bash", startedAt: "2026-11-27T00:00:00Z" };
+  assert.equal(parseStudioEventEnvelope(envelope(started)).event, started);
+  const completed = { kind: "conversation.message.completed", sessionId: "session", turnId: "turn", messageId: "message", item: { kind: "message", itemId: "message", parentId: null, createdAt: "2026-11-27T00:00:00Z", role: "assistant", content: [] }, error: { message: "Tool requirement failed", source: "agentLoop" } };
+  assert.equal(parseStudioEventEnvelope(envelope(completed)).event, completed);
 });
 
 function envelope(event: unknown, stateVersion = 0) {
@@ -101,104 +96,16 @@ test("transcript page fixture accepts every public item and block kind", async (
   assert.equal(page.headCursor, "opaque-head-cursor");
 });
 
-test("conversation.open validates explicit child identity, watermark, and target-local sequence", () => {
-  const page = {
-    runtimeEpoch: 1,
-    sessionId: "child-session-1",
-    branchLeafId: null,
-    items: [],
-    headCursor: "head",
-    hasMoreBefore: false,
-  };
-  const result = parseConversationOpenResult({
-    target: {
-      kind: "agent",
-      parentSessionId: "parent-session-1",
-      agentId: "agent-1",
-      conversationSessionId: "child-session-1",
-    },
-    page,
-    live: {
-      status: "complete",
-      watermark: 2,
-      events: [
-        {
-          streamSeq: 2,
-          eventSeq: 91,
-          stateVersion: 0,
-          occurredAt: "2026-08-15T12:00:00.000Z",
-          update: {
-            kind: "conversation.message.started",
-            sessionId: "child-session-1",
-            turnId: "turn-1",
-            messageId: "message-1",
-            role: "assistant",
-            createdAt: "2026-08-15T12:00:00.000Z",
-          },
-        },
-      ],
-    },
-  });
-  assert.equal(result.target.kind, "agent");
-  assert.equal(result.live.watermark, 2);
-  assert.equal(result.live.events[0]?.streamSeq, 2);
-
-  assert.throws(
-    () => parseConversationOpenResult({ ...result, page: { ...page, sessionId: "other-child" } }),
-    ContractValidationError,
-  );
-  assert.throws(
-    () => parseConversationOpenResult({
-      ...result,
-      live: { ...result.live, watermark: 1 },
-    }),
-    ContractValidationError,
-  );
-  assert.throws(
-    () => parseConversationOpenResult({
-      ...result,
-      live: { status: "resyncRequired", watermark: 2, events: result.live.events, reason: "overflow" },
-    }),
-    ContractValidationError,
-  );
-});
-
-test("transcript page rejects missing fields, extra keys, non-JSON, and over-limit payloads", async () => {
+test("transcript pages retain routing and wire budgets without re-projecting items", async () => {
   const valid = JSON.parse(await readFile(fixture("conversation.page.json"), "utf8")) as Record<string, unknown>;
   const { olderCursor: _older, ...withoutOlder } = valid;
-  assert.equal(parseConversationTranscriptPage(withoutOlder).olderCursor, undefined);
+  assert.equal(parseConversationTranscriptPage(withoutOlder), withoutOlder);
+  const extended = { ...valid, futureMetadata: { revision: 1 } };
+  assert.equal(parseConversationTranscriptPage(extended), extended);
 
-  assert.throws(() => parseConversationTranscriptPage({ ...valid, hasMoreBefore: "yes" }), ContractValidationError);
-  assert.throws(() => parseConversationTranscriptPage({ ...valid, extra: true }), ContractValidationError);
-  assert.throws(
-    () => parseConversationTranscriptPage({ ...valid, items: [{ kind: "branch_summary", itemId: "x" }] }),
-    ContractValidationError,
-  );
-  assert.throws(
-    () => parseConversationTranscriptPage({ ...valid, items: [{ kind: "message", itemId: "x" }] }),
-    ContractValidationError,
-  );
-
-  const cyclic: Record<string, unknown> = { type: "toolCall", toolCallId: "c1", toolName: "Read" };
-  cyclic.arguments = cyclic;
-  assert.throws(
-    () =>
-      parseConversationTranscriptPage({
-        ...valid,
-        items: [
-          {
-            kind: "message",
-            itemId: "msg-1",
-            parentId: null,
-            createdAt: "2026-08-15T00:00:00.000Z",
-            role: "assistant",
-            content: [cyclic],
-          },
-        ],
-      }),
-    ContractValidationError,
-  );
-
+  assert.throws(() => parseConversationTranscriptPage({ ...valid, runtimeEpoch: 0 }), ContractValidationError);
+  assert.throws(() => parseConversationTranscriptPage({ ...valid, sessionId: "" }), ContractValidationError);
+  assert.throws(() => parseConversationTranscriptPage({ ...valid, headCursor: "" }), ContractValidationError);
   const tooMany = Array.from({ length: CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_MAX + 1 }, (_, index) => ({
     kind: "resetBoundary",
     itemId: `reset-${index}`,
@@ -206,93 +113,8 @@ test("transcript page rejects missing fields, extra keys, non-JSON, and over-lim
     createdAt: "2026-08-15T00:00:00.000Z",
   }));
   assert.throws(() => parseConversationTranscriptPage({ ...valid, items: tooMany }), ContractValidationError);
-
-  const hugeText = "x".repeat(CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES + 1);
-  assert.throws(
-    () =>
-      parseConversationTranscriptPage({
-        ...valid,
-        items: [
-          {
-            kind: "message",
-            itemId: "msg-huge",
-            parentId: null,
-            createdAt: "2026-08-15T00:00:00.000Z",
-            role: "user",
-            content: [{ type: "text", text: hugeText }],
-          },
-        ],
-      }),
-    ContractValidationError,
-  );
-});
-
-test("content blocks reject wrong booleans, extra keys, and deep JSON", () => {
-  const message = {
-    kind: "message",
-    itemId: "msg-1",
-    parentId: null,
-    createdAt: "2026-08-15T00:00:00.000Z",
-    role: "assistant",
-    content: [
-      {
-        type: "toolResult",
-        toolCallId: "call-1",
-        isError: "yes",
-      },
-    ],
-  };
-  assert.throws(
-    () =>
-      parseConversationTranscriptPage({
-        runtimeEpoch: 1,
-        sessionId: "session-1",
-        branchLeafId: null,
-        items: [message],
-        headCursor: "head",
-        hasMoreBefore: false,
-      }),
-    ContractValidationError,
-  );
-  assert.throws(
-    () =>
-      parseConversationTranscriptPage({
-        runtimeEpoch: 1,
-        sessionId: "session-1",
-        branchLeafId: null,
-        items: [
-          {
-            ...message,
-            content: [{ type: "text", text: "ok", providerPayload: { raw: true } }],
-          },
-        ],
-        headCursor: "head",
-        hasMoreBefore: false,
-      }),
-    ContractValidationError,
-  );
-
-  let deep: unknown = 1;
-  for (let index = 0; index < CONVERSATION_LIMITS.JSON_VALUE_MAX_DEPTH + 1; index += 1) {
-    deep = { nested: deep };
-  }
-  assert.throws(
-    () =>
-      parseConversationTranscriptPage({
-        runtimeEpoch: 1,
-        sessionId: "session-1",
-        branchLeafId: null,
-        items: [
-          {
-            ...message,
-            content: [{ type: "toolCall", toolCallId: "call-1", toolName: "Read", arguments: deep }],
-          },
-        ],
-        headCursor: "head",
-        hasMoreBefore: false,
-      }),
-    ContractValidationError,
-  );
+  const oversized = { ...valid, futureMetadata: "x".repeat(CONVERSATION_LIMITS.PAGE_MAX_BYTES) };
+  assert.throws(() => parseConversationTranscriptPage(oversized), ContractValidationError);
 });
 
 test("snapshot messagesCursor is an opaque head hint and does not carry bodies", async () => {
@@ -329,7 +151,7 @@ test("CURSOR_STALE is a protocol error distinct from STATE_VERSION_CONFLICT", ()
   );
 });
 
-test("live conversation events parse every kind and reject inner occurredAt", () => {
+test("live conversation envelopes preserve Runtime payloads and future metadata", () => {
   const started = {
     kind: "conversation.message.started",
     sessionId: "session-1",
@@ -413,8 +235,7 @@ test("live conversation events parse every kind and reject inner occurredAt", ()
     },
   ];
   for (const event of events) {
-    assert.equal(parseConversationRuntimeEvent(event).kind, event.kind);
-    assert.equal((parseStudioEventEnvelope(envelope(event)).event as { kind: string }).kind, event.kind);
+    assert.equal(parseStudioEventEnvelope(envelope(event)).event, event);
   }
 
   const withError = {
@@ -437,113 +258,9 @@ test("live conversation events parse every kind and reject inner occurredAt", ()
       model: "mimo-v2.5",
     },
   };
-  assert.deepEqual(parseConversationRuntimeEvent(withError), withError);
-  // Runtime owns error payloads; Host preserves them without a second validation pass.
-  assert.deepEqual(parseConversationRuntimeEvent({ ...withError, error: { message: "" } }), { ...withError, error: { message: "" } });
-
-  assert.throws(
-    () => parseConversationRuntimeEvent({ ...started, occurredAt: "2026-08-15T12:00:00.000Z" }),
-    ContractValidationError,
-  );
-  assert.throws(
-    () =>
-      parseConversationRuntimeEvent({
-        kind: "conversation.message.completed",
-        sessionId: "session-1",
-        turnId: "turn-1",
-        messageId: "live-1",
-        item: {
-          kind: "message",
-          itemId: "persisted-2",
-          parentId: null,
-          createdAt: "2026-08-15T12:00:00.000Z",
-          role: "assistant",
-          content: [{ type: "text", text: "Hello" }],
-        },
-      }),
-    ContractValidationError,
-  );
-  assert.throws(
-    () => parseStudioEventEnvelope(envelope({ kind: "conversation.unknown", sessionId: "session-1" })),
-    ContractValidationError,
-  );
-});
-
-test("W05 parser output is frozen, registered, and reused by identity only", () => {
-  const raw = {
-    kind: "conversation.tool.completed",
-    sessionId: "session-1",
-    turnId: "turn-1",
-    toolCallId: "call-1",
-    result: { type: "toolResult", toolCallId: "call-1", isError: false, output: "ok", data: { rows: [1, 2] } },
-    completedAt: "2026-08-15T12:00:02.000Z",
-  };
-  const first = parseConversationRuntimeEvent(raw);
-  assert.notEqual(first, raw, "the parser must build its own object, never hand back caller input");
-  assert.equal(isParsedConversationRuntimeEvent(first), true);
-  assert.equal(isParsedConversationRuntimeEvent(raw), false);
-
-  // Same returned object → returned as-is, no second walk.
-  assert.equal(parseConversationRuntimeEvent(first), first);
-
-  // Deeply immutable: nested data cannot be edited after validation.
-  assert.ok(Object.isFrozen(first));
-  assert.ok(Object.isFrozen((first as unknown as { result: unknown }).result));
-  assert.ok(Object.isFrozen((first as unknown as { result: { data: { rows: unknown } } }).result.data.rows));
-  assert.throws(() => {
-    (first as unknown as { result: { output: string } }).result.output = "tampered";
-  }, TypeError);
-
-  // The caller's raw input stays theirs to modify, and is still re-validated in full.
-  raw.result.output = "changed";
-  const second = parseConversationRuntimeEvent(raw);
-  assert.notEqual(second, first);
-  assert.equal((second as unknown as { result: { output: string } }).result.output, "changed");
-  assert.equal((first as unknown as { result: { output: string } }).result.output, "ok");
-
-  // Losing identity (structured clone, JSON round-trip, or IPC) means a full parse again.
-  const cloned = structuredClone(first);
-  assert.equal(isParsedConversationRuntimeEvent(cloned), false);
-  const reparsed = parseConversationRuntimeEvent(cloned);
-  assert.notEqual(reparsed, cloned);
-  assert.equal(isParsedConversationRuntimeEvent(reparsed), true);
-  assert.deepEqual(reparsed, first);
-  assert.equal(isParsedConversationRuntimeEvent(JSON.parse(JSON.stringify(first))), false);
-});
-
-test("W05 an externally frozen look-alike is not trusted and invalid input is never cached", () => {
-  const forged = Object.freeze({
-    kind: "conversation.tool.updated",
-    sessionId: "session-1",
-    turnId: "turn-1",
-    toolCallId: "call-1",
-    updateMode: "append",
-    output: "x",
-    extra: "unknown field",
-  });
-  assert.throws(() => parseConversationRuntimeEvent(forged), ContractValidationError);
-  assert.equal(isParsedConversationRuntimeEvent(forged), false);
-  // A deeply frozen but valid object built by someone else still goes through the full parse.
-  const validFrozen = Object.freeze({
-    kind: "conversation.turn.completed",
-    sessionId: "session-1",
-    turnId: Object.freeze("turn-1") as string,
-  });
-  const parsed = parseConversationRuntimeEvent(validFrozen);
-  assert.notEqual(parsed, validFrozen);
-  assert.equal(isParsedConversationRuntimeEvent(validFrozen), false);
-  // Oversized payloads are still rejected on every call, including for a cached-looking shape.
-  const big = {
-    kind: "conversation.message.delta",
-    sessionId: "session-1",
-    turnId: "turn-1",
-    messageId: "msg-1",
-    blockId: "b-1",
-    blockType: "text",
-    delta: "a".repeat(CONVERSATION_LIMITS.DELTA_MAX_BYTES + 1),
-  };
-  assert.throws(() => parseConversationRuntimeEvent(big), ContractValidationError);
-  assert.throws(() => parseConversationRuntimeEvent(big), ContractValidationError);
+  assert.equal(parseStudioEventEnvelope(envelope(withError)).event, withError);
+  const extended = { ...withError, futureMetadata: { revision: 1 } };
+  assert.equal(parseStudioEventEnvelope(envelope(extended)).event, extended);
 });
 
 test("publicConversationToolCallId keeps distinct long ids unique", () => {

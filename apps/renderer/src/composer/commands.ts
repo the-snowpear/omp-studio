@@ -197,13 +197,15 @@ export function mergeSlashCatalogWithManifest(manifest?: OperatorCommandManifest
     const aliases = [...new Set(entry.aliases.map(bareSlashName).filter((alias) => alias.length > 0))];
     const name = bareSlashName(entry.name);
     const disabledReason = manifestDisabledReason(entry, metadata, zh);
+    const schemaHint = typeof entry.argumentSchema?.hint === "string" ? entry.argumentSchema.hint.trim() : "";
+    const hint = metadata?.hint ?? (schemaHint || undefined) ?? (allowArgs ? "<arguments>" : undefined);
     return {
       name,
       aliases,
       description: entry.description || metadata?.description || name,
       group: metadata?.group ?? manifestGroup(entry.source),
       allowArgs,
-      ...(metadata?.hint === undefined && allowArgs ? { hint: "[arguments]" } : metadata?.hint === undefined ? {} : { hint: metadata.hint }),
+      ...(hint === undefined ? {} : { hint }),
       ...(metadata?.subcommands === undefined ? {} : { subcommands: metadata.subcommands }),
       availability: manifestAvailability(entry, metadata),
       ...(disabledReason === undefined ? {} : { disabledReason }),
@@ -448,7 +450,7 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
   cmd("debug", "Debugging tools", "help", { availability: "disabled", disabledReason: "Debug (not implemented yet)", select: "run-now" }),
   cmd("security", "Security scan", "capability", { allowArgs: true, hint: "<subcommand>", select: "complete-args", invokeId: "builtin.security" }),
   cmd("ssh", "SSH hosts", "workspace", { allowArgs: true, hint: "<subcommand>", select: "complete-args", invokeId: "builtin.ssh" }),
-  cmd("move", "Move session working directory", "workspace", { allowArgs: true, hint: "[<path>]", select: "complete-args", invokeId: "builtin.move" }),
+  cmd("move", "Move session working directory", "workspace", { allowArgs: true, hint: "<path>", select: "complete-args", invokeId: "builtin.move" }),
   cmd("add-dir", "Add workspace root directory", "workspace", { allowArgs: true, hint: "<path>", select: "complete-args", invokeId: "builtin.add-dir" }),
   cmd("remove-dir", "Remove workspace root directory", "workspace", { allowArgs: true, hint: "<path>", select: "complete-args", invokeId: "builtin.remove-dir" }),
   cmd("dirs", "List workspace directories", "workspace", { select: "run-now", invokeId: "builtin.dirs" }),
@@ -802,9 +804,10 @@ export function bindSlashTypedCommand(
 }
 
 export function slashNeedsArgs(command: StudioSlashCommand, args: string): boolean {
-  if (!command.allowArgs) return false;
-  if (command.select !== "complete-args") return false;
-  return args.trim().length === 0;
+  if (!command.allowArgs || command.select !== "complete-args" || args.trim().length > 0) return false;
+  // Bare execution is available when every hinted argument is optional.
+  // Runtime hints may describe required input in plain words (e.g. Session title).
+  return (command.hint?.replace(/\[[^\]]*\]/gu, "").trim().length ?? 0) > 0;
 }
 
 export function isDestructiveMemoryClear(command: StudioSlashCommand, args: string): boolean {

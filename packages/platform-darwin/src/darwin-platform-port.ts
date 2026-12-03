@@ -4,7 +4,6 @@ import {
   type PrivateEndpoint,
   type ResourceHandle,
 } from "@omp-studio/platform";
-import { DarwinRuntimeContainment } from "./darwin-runtime-containment.js";
 import {
   assertNonEmptyString,
   assertDarwinPlatformServices,
@@ -62,10 +61,6 @@ export class DarwinPlatformPort implements PlatformPort {
     assertNonEmptyString(profileDirectory, "profileDirectory");
     const authority = await this.#services.createCurrentUserOnlyEndpoint(profileDirectory);
     return privateEndpoint("unix-socket", authority);
-  }
-
-  createProcessContainment(): DarwinRuntimeContainment {
-    return new DarwinRuntimeContainment(this.#services);
   }
 
   async revealPath(handle: ResourceHandle): Promise<void> {

@@ -312,3 +312,30 @@ test("saved partial results merge revisions by item identity and shutdown does n
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test("exportChunk clamps out-of-range and negative offsets cleanly", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "omp-eval-chunk-"));
+  const library = new ArtifactLibrary({ profileDirectory: directory });
+  const coordinator = new EvaluationCoordinator(
+    join(directory, "evaluations"),
+    { open: async () => completedWorker() },
+    library,
+  );
+  try {
+    const artifact = await library.registerBytes(
+      { kind: "export", name: "report.json", mimeType: "application/json", workspaceId: "w", runId: "r1" },
+      new TextEncoder().encode("{\"ok\":true}"),
+    );
+    const pastEnd = await coordinator.exportChunk({ artifactId: artifact.artifactId, offset: 9999 });
+    assert.deepEqual(
+      { data: pastEnd.data, nextOffset: pastEnd.nextOffset, total: pastEnd.total },
+      { data: "", nextOffset: artifact.bytes, total: artifact.bytes },
+    );
+    const negative = await coordinator.exportChunk({ artifactId: artifact.artifactId, offset: -5 });
+    assert.equal(Buffer.from(negative.data, "base64").toString("utf8"), "{\"ok\":true}");
+    assert.equal(negative.nextOffset, artifact.bytes);
+  } finally {
+    await coordinator.shutdown();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

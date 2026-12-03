@@ -1,14 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  resourceHandle,
-  runtimeProcessHandle,
-  type ResourceHandle,
-  type RuntimeProcessHandle,
-} from "@omp-studio/platform";
+import { resourceHandle, type ResourceHandle } from "@omp-studio/platform";
 import {
   Win32PlatformPort,
-  Win32RuntimeContainment,
   type Win32PlatformServices,
 } from "../src/index.js";
 
@@ -33,18 +27,6 @@ function recordingServices(
     createCurrentUserOnlyEndpoint: async (profileDirectory) => {
       record("createCurrentUserOnlyEndpoint", profileDirectory);
       return "endpoint-authority-7f3a9c";
-    },
-    attachProcess: async (handle) => {
-      record("attach", handle);
-    },
-    requestProcessStop: async (handle) => {
-      record("requestStop", handle);
-    },
-    forceProcessStop: async (handle) => {
-      record("forceStop", handle);
-    },
-    releaseProcess: async (handle) => {
-      record("release", handle);
     },
     revealInExplorer: async (path) => {
       record("revealInExplorer", path);
@@ -71,10 +53,6 @@ test("Win32PlatformPort rejects services missing required native methods", () =>
     () => new Win32PlatformPort({ appDataDirectory: async () => "C:\\x" } as unknown as Win32PlatformServices),
     /missing required method/u,
   );
-});
-
-test("Win32RuntimeContainment rejects a controller missing required methods", () => {
-  assert.throws(() => new Win32RuntimeContainment({} as never), /missing required method/u);
 });
 
 test("appDataDirectory returns the validated service-supplied directory", async () => {
@@ -133,64 +111,6 @@ test("createPrivateEndpoint rejects an empty opaque authority from the service",
   await assert.rejects(port.createPrivateEndpoint("C:\\Users\\operator\\AppData\\Local\\omp-studio"), /non-empty string/u);
 });
 
-test("containment maps opaque handles to native controller calls in order", async () => {
-  const { services, calls } = recordingServices();
-  const port = new Win32PlatformPort(services);
-  const containment = port.createProcessContainment();
-  const handle = runtimeProcessHandle("runtime-process-1");
-  await containment.attach(handle);
-  await containment.requestStop(handle);
-  await containment.forceStop(handle);
-  await containment.release(handle);
-  assert.deepEqual(calls, [
-    { method: "attach", args: ["runtime-process-1"] },
-    { method: "requestStop", args: ["runtime-process-1"] },
-    { method: "forceStop", args: ["runtime-process-1"] },
-    { method: "release", args: ["runtime-process-1"] },
-  ]);
-});
-
-test("containment rejects control of a handle that was never attached", async () => {
-  const { services, calls } = recordingServices();
-  const containment = new Win32RuntimeContainment(services);
-  const handle = runtimeProcessHandle("runtime-process-unknown");
-  await assert.rejects(containment.requestStop(handle), /not under containment/u);
-  await assert.rejects(containment.forceStop(handle), /not under containment/u);
-  await assert.rejects(containment.release(handle), /not under containment/u);
-  assert.deepEqual(calls, []);
-});
-
-test("containment rejects control of a released handle", async () => {
-  const { services, calls } = recordingServices();
-  const containment = new Win32RuntimeContainment(services);
-  const handle = runtimeProcessHandle("runtime-process-1");
-  await containment.attach(handle);
-  await containment.release(handle);
-  await assert.rejects(containment.requestStop(handle), /not under containment/u);
-  await assert.rejects(containment.release(handle), /not under containment/u);
-  assert.deepEqual(
-    calls.map((call) => call.method),
-    ["attach", "release"],
-  );
-});
-
-test("failed native release keeps the handle under containment", async () => {
-  const { services, calls } = recordingServices({
-    releaseProcess: async () => {
-      throw new Error("native release failed");
-    },
-  });
-  const containment = new Win32RuntimeContainment(services);
-  const handle = runtimeProcessHandle("runtime-process-1");
-  await containment.attach(handle);
-  await assert.rejects(containment.release(handle), /native release failed/u);
-  await containment.requestStop(handle);
-  assert.deepEqual(
-    calls.map((call) => call.method),
-    ["attach", "requestStop"],
-  );
-});
-
 test("revealPath delegates the exact resource handle to the native revealer", async () => {
   const { services, calls } = recordingServices();
   const port = new Win32PlatformPort(services);
@@ -242,27 +162,5 @@ test("openExternal rejects a non-string URL", async () => {
   const { services, calls } = recordingServices();
   const port = new Win32PlatformPort(services);
   await assert.rejects(port.openExternal(42 as unknown as string), /missing scheme/u);
-  assert.deepEqual(calls, []);
-});
-
-test("concurrent containments track handles independently", async () => {
-  const { services, calls } = recordingServices();
-  const first = new Win32RuntimeContainment(services);
-  const second = new Win32RuntimeContainment(services);
-  const handle = runtimeProcessHandle("runtime-process-1");
-  await first.attach(handle);
-  await second.attach(handle);
-  await second.release(handle);
-  await first.requestStop(handle);
-  assert.deepEqual(
-    calls.map((call) => call.method),
-    ["attach", "attach", "release", "requestStop"],
-  );
-});
-
-test("Win32RuntimeContainment rejects a non-string handle on attach", async () => {
-  const { services, calls } = recordingServices();
-  const containment = new Win32RuntimeContainment(services);
-  await assert.rejects(containment.attach("" as unknown as RuntimeProcessHandle), /non-empty string/u);
   assert.deepEqual(calls, []);
 });

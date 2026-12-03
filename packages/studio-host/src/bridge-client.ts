@@ -318,7 +318,7 @@ export class StudioBridgeClient {
         for (const receipt of response.terminalReceipts) {
           if (receipt.runtimeEpoch === runtimeEpoch) this.#receiveReceipt(receipt);
         }
-        this.#publishProjection(response.snapshot);
+        this.#publishProjection();
         for (const frame of frames.slice(snapshotIndex + 1)) this.#processReadyFrame(frame);
         if (["ready", "snapshot-required"].includes(this.#state)) this.#attachReadyListener(socket, decoder);
         resolve(response);
@@ -957,7 +957,7 @@ export class StudioBridgeClient {
         this.#report(error, "event");
       }
       // One clone per dispatch, not one per listener: the envelope is read-only
-      // downstream (each fanout re-parses it into fresh objects), and a
+      // downstream (fanouts preserve the typed payload), and a
       // `conversation.tool.updated` carries up to 256 KiB of accumulated output.
       // The listener set is still copied so a listener that unsubscribes mid
       // dispatch cannot skip its siblings.
@@ -977,10 +977,7 @@ export class StudioBridgeClient {
       // read model — and the whole command ledger with it — once per streamed
       // token. Every real state change still arrives as its own `state.changed` /
       // `session.telemetry.changed` envelope and publishes exactly once.
-      if (this.#projection.snapshotRevision() !== revisionBefore) {
-        const snapshot = this.#projection.snapshot();
-        if (snapshot !== undefined) this.#publishProjection(snapshot);
-      }
+      if (this.#projection.snapshotRevision() !== revisionBefore) this.#publishProjection();
     }
   }
 
@@ -1019,22 +1016,10 @@ export class StudioBridgeClient {
     this.#pendingRequests.clear();
   }
 
-  /**
-   * One copy, shared by every subscriber. The copy stays because
-   * `requestSnapshot` publishes the parsed response's snapshot, which the caller
-   * also receives — the published object must not alias anything a caller holds.
-   * Cloning again *per listener* was pure waste: the projection read model is
-   * read-only and, in production, `onProjectionChanged` is unset and
-   * `#projectionListeners` has exactly one member.
-   */
-  #publishProjection(snapshot: StudioSnapshotResponse["snapshot"]): void {
-    let published: StudioSnapshotResponse["snapshot"];
-    try {
-      published = structuredClone(snapshot);
-    } catch (error) {
-      this.#report(error, "projection");
-      return;
-    }
+  /** One isolated projection copy per publication, shared read-only by subscribers. */
+  #publishProjection(): void {
+    const published = this.#projection.snapshot();
+    if (published === undefined) return;
     try {
       this.options.onProjectionChanged?.(published);
     } catch (error) {
