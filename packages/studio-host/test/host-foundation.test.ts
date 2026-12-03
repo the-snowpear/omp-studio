@@ -33,6 +33,8 @@ import type {
   ThreadId,
   WorkspaceId,
 } from "@omp-studio/studio-protocol";
+import { BtwEventFanout } from "../src/btw-events.js";
+import { TelemetryEventFanout } from "../src/telemetry-events.js";
 import {
   CommandArbiter,
   CommandLedger,
@@ -273,13 +275,17 @@ test("WP-012 applies an event coalesced after the initial snapshot before READY 
     token,
     onEvent: (event) => observedEvents.push(event),
   });
+  const controller = new StudioRuntimeSessionController(client, new CommandLedger());
   try {
     await client.connect();
-    await client.requestSnapshot();
+    const publication = await controller.refresh();
     assert.equal(client.state, "ready");
     assert.equal(observedEvents.length, 1);
     assert.equal(observedEvents[0]?.eventSeq, 1);
+    assert.equal(publication.snapshot.stateVersion, 1, "refresh must not overwrite the coalesced event with the older response");
+    assert.equal(publication.commitSeq, 2, "snapshot and state change each publish once");
   } finally {
+    controller.dispose();
     client.close();
     await bridge.close();
   }
@@ -379,7 +385,7 @@ test("流式 delta 不再触发 projection 发布：N 个 delta → 0 次发布"
   });
   try {
     await client.connect();
-    await client.requestSnapshot();
+    await controller.refresh();
     assert.equal(client.state, "ready");
     // unix socket 会把帧分几次读到（macOS），等全部送达再计数。
     for (let waited = 0; observedEvents.length < DELTAS + 1 && waited < 2_000; waited += 10) {
@@ -495,8 +501,10 @@ test("WP-013 renderer refresh reconciles terminal receipt tail from READY", asyn
     await controller.refresh();
     assert.equal(ledger.getByRequestId("request-tail")?.commandId, "runtime-command-tail");
     assert.equal(ledger.getByRequestId("request-tail")?.status, "completed");
+    const previousCommit = controller.publication()!.commitSeq;
     const refreshed = await controller.refresh();
     assert.equal(refreshed.terminalOutcomes[0]?.status, "completed");
+    assert.equal(refreshed.commitSeq, previousCommit + 1, "an unchanged receipt tail must not republish the snapshot");
   } finally {
     controller.dispose();
     client.close();
@@ -1293,6 +1301,103 @@ test("projection consumes a stale-session telemetry sequence without mutating th
   );
   assert.equal(projection.lastEventSeq(), 2);
   assert.equal(projection.needsSnapshot(), false);
+});
+
+test("projection marks malformed telemetry events as a gap without throwing", () => {
+  const token = "projection-malformed-telemetry";
+  const hello = helloResponse(
+    {
+      type: "studio.hello",
+      requestId: "hello-malformed-telemetry" as RequestId,
+      supportedProtocolVersions: [1],
+      requiredProfile: "full-parity-v1",
+      challenge: "projection-malformed-challenge",
+    },
+    token,
+  );
+  const projection = new RuntimeProjection();
+  projection.beginConnection(hello);
+  projection.applySnapshot(snapshotResponse("snapshot-malformed-telemetry", hello));
+  const base = projection.snapshot()!;
+
+  assert.equal(
+    projection.applyEvent({
+      type: "studio.event",
+      runtimeEpoch: hello.runtimeEpoch,
+      eventSeq: 1 as StudioSnapshotResponse["lastEventSeq"],
+      stateVersion: base.stateVersion,
+      occurredAt: "2026-08-15T00:00:01.000Z",
+      event: { kind: "session.telemetry.changed", sessionId: base.sessionId, telemetry: null },
+    } as unknown as StudioEventEnvelope),
+    "gap",
+  );
+  assert.equal(projection.needsSnapshot(), true);
+});
+
+test("telemetry and btw fanouts preserve forward-compatible Runtime fields while rejecting malformed shapes", () => {
+  const telemetryFanout = new TelemetryEventFanout();
+  const seenTelemetry: unknown[] = [];
+  telemetryFanout.onEvent(event => seenTelemetry.push(event.envelope.event));
+  const envBase = {
+    type: "studio.event" as const,
+    runtimeEpoch: 1 as RuntimeEpoch,
+    eventSeq: 1 as StudioSnapshotResponse["lastEventSeq"],
+    stateVersion: 0 as StateVersion,
+    occurredAt: "2026-08-15T00:00:01.000Z",
+  };
+  assert.equal(
+    telemetryFanout.forward({ ...envBase, event: { kind: "session.telemetry.changed", sessionId: "s1", telemetry: { sessionId: "s1", futureField: 42 } } }),
+    true,
+  );
+  assert.equal((seenTelemetry[0] as { telemetry: { futureField: number } }).telemetry.futureField, 42);
+  assert.equal(
+    telemetryFanout.forward({ ...envBase, event: { kind: "session.telemetry.changed", sessionId: "s1", telemetry: null } }),
+    false,
+  );
+
+  const btwFanout = new BtwEventFanout();
+  const seenBtw: unknown[] = [];
+  btwFanout.onEvent(event => seenBtw.push(event.envelope.event.snapshot));
+  assert.equal(
+    btwFanout.forward({ ...envBase, event: { kind: "btw.changed", snapshot: { ephemeralId: "b1", status: "running", text: "hi", futureFlag: true } } }),
+    true,
+  );
+  assert.equal((seenBtw[0] as { futureFlag: boolean }).futureFlag, true);
+  assert.equal(
+    btwFanout.forward({ ...envBase, event: { kind: "btw.changed", snapshot: { ephemeralId: "b1", status: "bogus", text: "hi" } } }),
+    false,
+  );
+  telemetryFanout.dispose();
+  btwFanout.dispose();
+});
+
+test("controller refresh rejects cleanly when disposed before requestSnapshot resolves", async () => {
+  let resolveSnapshot!: (response: StudioSnapshotResponse) => void;
+  const bridge = {
+    state: "ready",
+    onProjectionChanged: () => () => {},
+    onEvent: () => () => {},
+    onResyncRequired: () => () => {},
+    requestSnapshot: () => new Promise<StudioSnapshotResponse>(resolve => { resolveSnapshot = resolve; }),
+  } as unknown as StudioBridgeClient;
+  const controller = new StudioRuntimeSessionController(bridge, new CommandLedger());
+  const refreshing = controller.refresh();
+  controller.dispose();
+  const hello = helloResponse(
+    {
+      type: "studio.hello",
+      requestId: "hello-disposed-refresh" as RequestId,
+      supportedProtocolVersions: [1],
+      requiredProfile: "full-parity-v1",
+      challenge: "disposed-refresh-challenge",
+    },
+    "token-disposed-refresh",
+  );
+  resolveSnapshot(snapshotResponse("snapshot-disposed-refresh", hello));
+  await assert.rejects(
+    () => refreshing,
+    (error: unknown) => error instanceof StudioHostError && error.code === "OUTCOME_UNKNOWN",
+  );
 });
 
 test("PR-008 closes a local Bridge connection on an oversized response", async () => {

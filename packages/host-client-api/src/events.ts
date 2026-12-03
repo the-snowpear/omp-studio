@@ -8,6 +8,7 @@
  * `stateVersion` is 0 until a snapshot establishes real Runtime state.
  */
 
+import { eventMatchesScope } from "@omp-studio/client-contract";
 import type {
   AuthorityEpoch,
   ClientCommandAccepted,
@@ -98,36 +99,7 @@ interface Subscriber {
   readonly listener: (event: ClientEvent) => void;
 }
 
-/**
- * Exact subscription scope filtering, mirroring the shared client
- * semantics: `all` matches everything, `runtime` matches every event that
- * carries a runtime epoch, `thread` conservatively matches nothing (the
- * contract binds no event to a thread yet) and `command` matches only the
- * lifecycle events of one requestId.
- */
-export function eventMatchesScope(event: ClientEvent, scope: SubscriptionScope): boolean {
-  switch (scope.scope) {
-    case "all":
-      return true;
-    case "runtime":
-      return event.runtimeEpoch !== undefined;
-    case "thread":
-      return false;
-    case "command":
-      switch (event.kind) {
-        case "command.accepted":
-          return event.accepted.requestId === scope.requestId;
-        case "interaction.required":
-          return event.interaction.requestId === scope.requestId;
-        case "command.receipt":
-          return event.receipt.requestId === scope.requestId;
-        case "operation.progress":
-          return event.progress.requestId === scope.requestId;
-        default:
-          return false;
-      }
-  }
-}
+export { eventMatchesScope };
 
 /**
  * Map a Host ledger entry to a terminal client receipt. Only terminal

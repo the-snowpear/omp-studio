@@ -1,13 +1,43 @@
-import { getHistoryDbPath } from "@oh-my-pi/pi-utils";
+import { getHistoryDbPath, isRecord } from "@oh-my-pi/pi-utils";
 import { HistoryStorage, type HistoryEntry, type HistoryFilter } from "../../session/history-storage";
 import type { SessionManager } from "../../session/session-manager";
 import {
+	isPromptHistoryKind,
 	type PromptHistoryOperation,
 	type PromptHistoryScope,
-	validatePromptHistoryOperation,
 } from "../prompt-history-protocol";
 import { truncateUtf8 } from "./conversation-sanitizer";
 import { SessionControlError } from "./session-control-service";
+
+function validatePromptHistoryOperation(value: unknown): asserts value is PromptHistoryOperation {
+	if (
+		!isRecord(value) ||
+		typeof value.kind !== "string" ||
+		!isPromptHistoryKind(value.kind) ||
+		typeof value.sessionId !== "string" ||
+		!value.sessionId
+	)
+		throw new SessionControlError("INVALID_ARGUMENT", "Invalid prompt history operation");
+	if (value.scope !== undefined && !["profile", "workspace", "session"].includes(value.scope as string))
+		throw new SessionControlError("INVALID_ARGUMENT", "Unknown prompt history scope");
+	if (value.kind === "history.prompts.list") {
+		if (
+			value.limit !== undefined &&
+			(!Number.isSafeInteger(value.limit) || Number(value.limit) < 1 || Number(value.limit) > 200)
+		)
+			throw new SessionControlError("INVALID_ARGUMENT", "Prompt history limit must be between 1 and 200");
+		if (value.query !== undefined && (typeof value.query !== "string" || value.query.length > 500))
+			throw new SessionControlError("INVALID_ARGUMENT", "Prompt history search is limited to 500 characters");
+	} else if (
+		value.scope === undefined ||
+		!Number.isSafeInteger(value.id) ||
+		Number(value.id) < 1 ||
+		typeof value.revision !== "string" ||
+		!/^[a-f0-9]{64}$/.test(value.revision)
+	) {
+		throw new SessionControlError("INVALID_ARGUMENT", "Prompt history requires a scoped, versioned row");
+	}
+}
 
 interface PromptHistorySession {
 	readonly sessionId: string;

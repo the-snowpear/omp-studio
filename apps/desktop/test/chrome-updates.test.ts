@@ -307,6 +307,14 @@ async function createAppUpdateHarness(extra: Partial<ChromeUpdatesIpcOptions> = 
   return { dir, setupBytes, ipc, prefs, installer, progress, terminal, sender, cleanup: async () => { handle.dispose(); await rm(dir, { recursive: true, force: true }); } };
 }
 
+test("development startup reads a null snapshot without a unified updater", async () => {
+  const harness = await createAppUpdateHarness();
+  try {
+    assert.equal(await harness.ipc.invoke(CHROME_UPDATES_CHANNELS.snapshot, harness.sender), null);
+  } finally { await harness.cleanup(); }
+  assert.equal(harness.ipc.handlers.has(CHROME_UPDATES_CHANNELS.snapshot), false);
+});
+
 test("macOS never reads the Windows-only v1 index", async () => {
   const fetched: string[] = [];
   const h = await createAppUpdateHarness({ platform: "darwin-arm64", fetcher: async (url) => { fetched.push(String(url)); return new Response("{}"); } });

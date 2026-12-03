@@ -171,6 +171,7 @@ test("RT-003 a runtime without a Studio protocol is rejected", async () => {
   );
   assert.equal(resolution.classification, "rejected");
   assert.equal(resolution.probeFailure, "PROTOCOL_UNSUPPORTED");
+  assert.equal(resolution.rejectionCode, "other");
   assert.match(resolution.rejectionReason ?? "", /protocol/u);
 });
 
@@ -221,6 +222,7 @@ test("RT-005 manifest claims full parity but operations are unclassified => reje
     environment({ probe: probeWith(fullOutcome({ commandManifest: commandManifest(["internal.debug"]) })) }),
   );
   assert.equal(resolution.classification, "rejected");
+  assert.equal(resolution.rejectionCode, "unclassified-builtins");
   assert.match(resolution.rejectionReason ?? "", /unclassified builtins/u);
 });
 
@@ -265,6 +267,7 @@ test("managed manifest claiming full parity without evidence is rejected", async
     environment({ managedLookup: { current: async () => ({ manifest: managedManifest(), entrypointPath: path, entrypointSha256: FIXTURE_SHA256 }) }, probe: probeWith(fullOutcome({ hello: limitedHello })) }),
   );
   assert.equal(resolution.classification, "rejected");
+  assert.equal(resolution.rejectionCode, "overclaimed-parity");
   assert.match(resolution.rejectionReason ?? "", /claims full parity/u);
 });
 
@@ -278,6 +281,7 @@ test("managed Runtime is rejected when its command manifest cannot be verified",
     }),
   );
   assert.equal(resolution.classification, "rejected");
+  assert.equal(resolution.rejectionCode, "command-manifest-unverified");
   assert.match(resolution.rejectionReason ?? "", /command manifest could not be verified/u);
 });
 
@@ -288,6 +292,7 @@ test("managed capability hash drift is rejected", async () => {
     environment({ managedLookup: { current: async () => ({ manifest: managedManifest({ capabilityHash: "sha256:different" }), entrypointPath: path, entrypointSha256: FIXTURE_SHA256 }) } }),
   );
   assert.equal(resolution.classification, "rejected");
+  assert.equal(resolution.rejectionCode, "capability-drift");
   assert.match(resolution.rejectionReason ?? "", /capability hash drift/u);
 });
 
@@ -306,6 +311,7 @@ test("managed command manifest hash drift is rejected", async () => {
     }),
   );
   assert.equal(resolution.classification, "rejected");
+  assert.equal(resolution.rejectionCode, "command-manifest-drift");
   assert.match(resolution.rejectionReason ?? "", /command manifest hash drift/u);
 });
 

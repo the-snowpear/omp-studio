@@ -1,7 +1,6 @@
 export { Win32PlatformPort } from "./win32-platform-port.js";
-export { Win32RuntimeContainment } from "./win32-runtime-containment.js";
 export { Win32PrivateEndpoint } from "./private-endpoint.js";
-export type { Win32PlatformServices, Win32ProcessController } from "./win32-services.js";
+export type { Win32PlatformServices } from "./win32-services.js";
 export type { PrivateEndpointLease, Win32EndpointProviders } from "./private-endpoint.js";
 export {
   Win32AuthorityLock,

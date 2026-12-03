@@ -3,7 +3,8 @@ import { WorkspaceRecoveryPane } from "./diagnostics/WorkspaceRecoveryPane";
 import { NativeMaintenancePane } from "./diagnostics/NativeMaintenancePane";
 import { WorkspaceTabs, WorkspacePanel } from "./workspaces/Workspace";
 import type { NativePreferencesContext } from "./settings/NativePreferencesPane";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import "./styles/diagnostics.css";
 import type {
   ClientBootstrap,
   DiagnosticReadModel,
@@ -31,9 +32,10 @@ import {
   runtimeCanRestart,
   type DiagnosticsCheck,
   type DiagnosticsHero,
+  type I18nT,
 } from "./diagnosticsModel";
 import { ActionProgressBar } from "./ActionProgressBar";
-import { pickLocale, useI18n } from "./i18n";
+import { useI18n } from "./i18n";
 import { fileManagerName } from "./platformCopy";
 import { PLATFORM } from "./platform";
 import { ensureRuntimeConnection } from "./runtimeEnsure";
@@ -53,8 +55,8 @@ type CapManifest = ClientBootstrap["capabilityManifest"];
 import { takeDiagnosticsIntent } from "./pageIntents";
 export { DIAGNOSTICS_INTENT_KEY, setDiagnosticsIntent, type DiagnosticsIntent } from "./pageIntents";
 
-async function applyRuntimeArtifact(client: StudioClient, channel: RuntimeChannel | undefined, incompleteMessage: string): Promise<void> {
-  if (channel === undefined) throw new Error(pickLocale("无法确认 Runtime 工件通道，请重新检查更新", "Unable to determine the Runtime artifact channel. Please check for updates again."));
+async function applyRuntimeArtifact(client: StudioClient, channel: RuntimeChannel | undefined, incompleteMessage: string, zh: boolean): Promise<void> {
+  if (channel === undefined) throw new Error(zh ? "无法确认 Runtime 工件通道，请重新检查更新" : "Unable to determine the Runtime artifact channel. Please check for updates again.");
   const handle = await client.command("runtime.install", { channel });
   const receipt = await waitForCommandReceipt(client, handle.requestId);
   if (receipt.status === "failed") throw new Error(receipt.error.message);
@@ -216,6 +218,13 @@ function primaryLabel(action: DiagnosticsHero["primary"], busy: DiagAction | nul
   return busy?.kind === "recheck" ? t("diagnostics.recheckProgress") : t("diagnostics.recheck");
 }
 
+function heroWord(kind: DiagnosticsHero["kind"], zh: boolean): string {
+  const tone = heroClass(kind);
+  if (tone === "ok") return zh ? "运行正常" : "Healthy";
+  if (tone === "warn") return zh ? "需要关注" : "Needs attention";
+  return zh ? "需要处理" : "Action needed";
+}
+
 function primaryIcon(action: DiagnosticsHero["primary"]): IconName {
   if (action === "update") return "update";
   if (action === "install") return "package";
@@ -246,22 +255,24 @@ export function formatBuildIdentity(identity: SessionBuildIdentity | null, zh: b
 function SessionBuildList({ provenance, zh, demo }: { provenance: SessionBuildProvenance | undefined; zh: boolean; demo: boolean }) {
   if (!provenance || provenance.history.length === 0) return null;
   return (
-    <div className="diag-section" aria-label={zh ? "会话运行版本" : "Session build provenance"}>
-      <h3>
-        {zh ? "此会话由以下版本运行" : "This session was run by"}
-        {demo ? <span className="chip gray xs" style={{ marginLeft: 8 }}>{zh ? "演示" : "Demo"}</span> : null}
-      </h3>
-      <ol className="card" style={{ margin: 0, paddingInlineStart: 28 }}>
+    <section className="dx-panel" aria-label={zh ? "会话运行版本" : "Session build provenance"}>
+      <header className="dx-panel-head">
+        <span className="dx-panel-icon" aria-hidden="true"><Icon name="history" extra="sm" /></span>
+        <h3>{zh ? "此会话由以下版本运行" : "This session was run by"}</h3>
+        {demo ? <span className="chip gray xs">{zh ? "演示" : "Demo"}</span> : null}
+      </header>
+      <ol className="dx-lineage">
         {provenance.history.map((identity, index) => (
-          <li key={index} className="mono" style={{ padding: "2px 0" }}>
-            {formatBuildIdentity(identity, zh)}
+          <li key={index} className={index === provenance.history.length - 1 ? "is-current" : undefined} style={{ "--i": index } as CSSProperties}>
+            <span className="dx-lineage-dot" aria-hidden="true" />
+            <span className="mono">{formatBuildIdentity(identity, zh)}</span>
             {index === provenance.history.length - 1 ? (
-              <span className="chip green xs" style={{ marginLeft: 8 }}>{zh ? "当前" : "current"}</span>
+              <span className="chip green xs">{zh ? "当前" : "current"}</span>
             ) : null}
           </li>
         ))}
       </ol>
-    </div>
+    </section>
   );
 }
 
@@ -319,18 +330,19 @@ export function DiagnosticsPage({
     ? scenario === "blocked" ? t(marks ? "diagnostics.runtimeUpdateBlockerDemo" : "diagnostics.runtimeUpdateBlocker", { version: mock.requiredAppVersion }) : undefined
     : runtimeUpdate?.plan === "blocked" ? runtimeUpdate.reason ?? t("diagnostics.runtimeUpdateBlocker") : undefined;
   const blocksLocalUpdate = Boolean(runtimeUpdateBlocker && (preview || !viewEnv?.installer.availableVersion || viewEnv.installer.availableVersion === runtimeUpdate?.runtimeVersion));
+  const translate = useCallback<I18nT>((key, params) => (params === undefined ? t(key) : t(key, params)), [t]);
   const view = useMemo(() => {
     const derived = deriveDiagnosticsView({
       ...(viewRuntime === undefined ? {} : { runtime: viewRuntime }),
       ...(viewEnv === undefined ? {} : { environment: viewEnv }),
       ...(viewDiag === undefined ? {} : { diagnostics: viewDiag }),
       ...(viewCaps === undefined ? {} : { capabilities: viewCaps }),
-    }, (k, p) => t(k, p as any));
+    }, translate);
     if (blocksLocalUpdate && derived.hero.kind === "update") {
       return { ...derived, hero: { ...derived.hero, title: t("diagnostics.runtimeUpdateBlocked"), detail: runtimeUpdateBlocker! } };
     }
     return derived;
-  }, [viewRuntime, viewEnv, viewDiag, viewCaps, t, blocksLocalUpdate, runtimeUpdateBlocker]);
+  }, [viewRuntime, viewEnv, viewDiag, viewCaps, t, translate, blocksLocalUpdate, runtimeUpdateBlocker]);
 
   const refreshQueries = useCallback(async (): Promise<boolean> => {
     const [d, c, e] = await Promise.allSettled([
@@ -456,7 +468,7 @@ export function DiagnosticsPage({
     } finally {
       if (notify) setBusy(null);
     }
-  }, [beginAction, client, marks, preview, scenario, mock.availableVersion, show, t]);
+  }, [beginAction, client, marks, preview, scenario, mock.availableVersion, mock.requiredAppVersion, show, t]);
 
   const checkUpdateRef = useRef(checkUpdate);
   checkUpdateRef.current = checkUpdate;
@@ -522,7 +534,7 @@ export function DiagnosticsPage({
           step: 2,
           steps: 3,
         });
-        await applyRuntimeArtifact(client, importRes.runtimeChannel, t("diagnostics.installIncomplete"));
+        await applyRuntimeArtifact(client, importRes.runtimeChannel, t("diagnostics.installIncomplete"), zh);
         beginAction({
           kind,
           label: t("updates.activating"),
@@ -577,7 +589,7 @@ export function DiagnosticsPage({
             step: 2,
             steps: 3,
           });
-          await applyRuntimeArtifact(client, ready.runtimeChannel, t("diagnostics.installIncomplete"));
+          await applyRuntimeArtifact(client, ready.runtimeChannel, t("diagnostics.installIncomplete"), zh);
           beginAction({
             kind,
             label: t("updates.activating"),
@@ -607,7 +619,7 @@ export function DiagnosticsPage({
     });
     try {
       const prefs = await fetchUpdatePrefs();
-      await applyRuntimeArtifact(client, prefs?.runtimeChannel, t("diagnostics.installIncomplete"));
+      await applyRuntimeArtifact(client, prefs?.runtimeChannel, t("diagnostics.installIncomplete"), zh);
       beginAction({
         kind,
         label: t("diagnostics.refreshingEnv"),
@@ -626,7 +638,7 @@ export function DiagnosticsPage({
     } finally {
       setBusy(null);
     }
-  }, [beginAction, client, marks, preview, show, t, updates.state.check?.runtime.plan, blocksLocalUpdate, runtimeUpdateBlocker]);
+  }, [beginAction, client, marks, preview, show, t, zh, updates.state.check?.runtime.plan, blocksLocalUpdate, runtimeUpdateBlocker]);
 
   const restartRuntime = useCallback(async () => {
     setConfirmRestart(false);
@@ -648,7 +660,7 @@ export function DiagnosticsPage({
     } finally {
       setBusy(null);
     }
-  }, [beginAction, client, marks, preview, show, refreshQueries]);
+  }, [beginAction, client, marks, preview, show, refreshQueries, t]);
 
   const maintainRuntime = useCallback(async (kind: "rollback" | "prune") => {
     if (busy !== null) return;
@@ -690,7 +702,7 @@ export function DiagnosticsPage({
     } catch (error) {
       show(error instanceof Error ? error.message : t("diagnostics.openLogsFailed"), "alert-c");
     }
-  }, [marks, preview, show]);
+  }, [marks, preview, show, t]);
 
   const exportLogs = useCallback(async () => {
     if (preview) {
@@ -710,7 +722,7 @@ export function DiagnosticsPage({
     } catch (error) {
       show(error instanceof Error ? error.message : t("diagnostics.exportLogsFailed"), "alert-c");
     }
-  }, [marks, preview, show]);
+  }, [marks, preview, show, t]);
 
   const runPrimary = useCallback(() => {
     if (view.hero.primary === "install") void installRuntime("install");
@@ -748,7 +760,7 @@ export function DiagnosticsPage({
       lines.push(
         `${t("diagnostics.reportOmpVersion")}: ${viewRuntime?.runtimeVersion ?? "—"}`,
         `${t("diagnostics.reportUpstreamVersion")}: ${viewRuntime?.upstreamVersion ?? "—"}${viewRuntime?.upstreamCommit ? ` (${viewRuntime.upstreamCommit.slice(0, 7)})` : ""}`,
-        `${t("diagnostics.reportRuntimeStatus")}: ${viewRuntime ? formatRuntimeConnectionLine(viewRuntime, (k) => t(k)) : t("diagnostics.cannotRead")}`,
+        `${t("diagnostics.reportRuntimeStatus")}: ${viewRuntime ? formatRuntimeConnectionLine(viewRuntime, translate) : t("diagnostics.cannotRead")}`,
         `${t("diagnostics.reportManagedInstall")}: ${viewEnv?.installer.status ?? "—"}${viewEnv?.installer.availableVersion ? ` · ${t("diagnostics.updatableTo", { version: viewEnv.installer.availableVersion })}` : ""}`,
         `${t("diagnostics.reportBackend")}: ${viewRuntime?.backend ?? "—"}`,
         `${t("diagnostics.reportPlatform")}: ${viewEnv ? `${viewEnv.platform} · ${viewEnv.arch}` : "—"}`,
@@ -758,7 +770,7 @@ export function DiagnosticsPage({
         `Capabilities (${capList.length}): ${capList.map((capability) => `${capability.id}@${capability.grade}`).join(", ") || "—"}`,
         "",
         `${t("diagnostics.reportDiagEntries")} (${viewDiag?.entries.length ?? 0}):`,
-        ...(viewDiag?.entries ?? []).map((entry) => `  ${fmtTime(entry.occurredAt)} [${entry.level} · ${entry.scope}] ${formatDiagnosticEntryMessage(entry)}`),
+        ...(viewDiag?.entries ?? []).map((entry) => `  ${fmtTime(entry.occurredAt)} [${entry.level} · ${entry.scope}] ${formatDiagnosticEntryMessage(entry, translate)}`),
       );
     }
     try {
@@ -767,29 +779,61 @@ export function DiagnosticsPage({
     } catch {
       show(t("diagnostics.diagReportCopyFailed"), "alert-c");
     }
-  }, [marks, preview, mock, scenario, viewRuntime, viewEnv, viewDiag, viewCaps, show]);
+  }, [marks, preview, mock, scenario, viewRuntime, viewEnv, viewDiag, viewCaps, show, t, translate]);
+
+  const copyVersion = useCallback(async (version: string) => {
+    try {
+      await navigator.clipboard.writeText(version);
+      show(zh ? `已复制 ${version}` : `Copied ${version}`, "copy");
+    } catch {
+      show(zh ? "无法写入剪贴板" : "Could not write to the clipboard", "alert-c");
+    }
+  }, [show, zh]);
 
   const problems = (viewDiag?.entries ?? []).filter((entry) => entry.level === "error" || entry.level === "warning");
   const capList = viewCaps?.capabilities ?? [];
   const installer = viewEnv?.installer;
   const canReinstall = view.hero.showReinstall;
   const canRestart = runtimeCanRestart(viewRuntime);
+  const tone = heroClass(view.hero.kind);
+  const okChecks = view.checks.filter((check) => check.tone === "ok").length;
+  const warnChecks = view.checks.filter((check) => check.tone === "warn").length;
+  const failChecks = view.checks.length - okChecks - warnChecks;
+  const healthPct = view.checks.length ? Math.round((okChecks / view.checks.length) * 100) : 0;
+  const previewIssues = preview && scenario !== "ok" && scenario !== "fail";
+  const issueCount = previewIssues ? mock.errors.length : problems.length;
+
+  const managedSub = blocksLocalUpdate && installer?.status === "update-available" ? runtimeUpdateBlocker : installer?.status === "update-available" && installer.availableVersion
+    ? t("diagnostics.updatableTo", { version: installer.availableVersion })
+    : installer?.status === "not-installed" && installer.availableVersion
+      ? t("diagnostics.localArtifact", { version: installer.availableVersion })
+      : installer?.status === "failed"
+        ? installer.message ?? t("diagnostics.installFailed")
+        : installer?.status === "installed"
+          ? t("diagnostics.isCurrentInstall")
+          : t("diagnostics.noManagedInstall");
+  const tiles: ReadonlyArray<{ key: string; icon: IconName; label: string; value: string; sub: string | undefined; copy: string | undefined; flag?: string }> = [
+    { key: "managed", icon: "package", label: t("diagnostics.managedRuntimeTitle"), value: installer?.version ?? t("common.notInstalled"), sub: managedSub, copy: installer?.version, ...(installer?.status === "update-available" ? { flag: "update" } : installer?.status === "failed" ? { flag: "fail" } : {}) },
+    { key: "running", icon: "cpu", label: t("diagnostics.runningRuntimeTitle"), value: viewRuntime?.runtimeVersion ?? "—", sub: viewRuntime ? formatRuntimeConnectionLine(viewRuntime, translate) : t("diagnostics.cannotReadConnection"), copy: viewRuntime?.runtimeVersion, ...(viewRuntime?.status === "connected" ? { flag: "live" } : viewRuntime ? { flag: "fail" } : {}) },
+    { key: "upstream", icon: "branch", label: t("diagnostics.upstreamOmpTitle"), value: viewRuntime?.upstreamVersion ?? "—", sub: viewRuntime?.upstreamCommit ? viewRuntime.upstreamCommit.slice(0, 7) : t("diagnostics.noCommit"), copy: viewRuntime?.upstreamVersion },
+  ];
 
   return (
-    <div className="page-wide diag-page">
-<WorkspaceTabs<"runtime"|"maintenance"> id="diagnostics-workspace" label="Diagnostics" value={workspaceTab} onChange={setWorkspaceTab} items={[{id:"runtime",icon:"pulse",label:resolvedLanguage==="zh"?"运行环境":"Runtime"},{id:"maintenance",icon:"settings",label:resolvedLanguage==="zh"?"会话与维护":"Sessions and maintenance"}]}/>
+    <div className="page-wide diag-page dx-page">
+<WorkspaceTabs<"runtime"|"maintenance"> id="diagnostics-workspace" label={t("diagnostics.title")} value={workspaceTab} onChange={setWorkspaceTab} items={[{id:"runtime",icon:"pulse",label:resolvedLanguage==="zh"?"运行环境":"Runtime"},{id:"maintenance",icon:"settings",label:resolvedLanguage==="zh"?"会话与维护":"Sessions and maintenance"}]}/>
 <WorkspacePanel id="diagnostics-workspace" name="runtime" active={workspaceTab==="runtime"}>
-      <div className="diag-head">
-        <div>
+      <header className="dx-head">
+        <div className="dx-head-copy">
+          <span className="dx-eyebrow"><Icon name="pulse" extra="sm" />{viewEnv ? `${viewEnv.platform} · ${viewEnv.arch}` : "Runtime"}</span>
           <h1>{t("diagnostics.title")}</h1>
           <p className="muted small">{t("diagnostics.desc")}</p>
           {preview && marks ? <p className="tiny muted">{t("diagnostics.previewNote")}</p> : null}
         </div>
-        <div className="diag-head-actions">
+        <div className="dx-head-actions">
           {preview && marks ? (
             <button
               type="button"
-              className="btn outline"
+              className="btn outline dx-scenario"
               onClick={() => {
                 const index = PREVIEW_CYCLE.findIndex((item) => item.id === scenario);
                 setScenario(PREVIEW_CYCLE[(index + 1) % PREVIEW_CYCLE.length]!.id);
@@ -798,64 +842,74 @@ export function DiagnosticsPage({
               {currentPreviewScenario ? t(currentPreviewScenario.labelKey) : ""}
             </button>
           ) : null}
-          <button type="button" className="btn outline" disabled={busy !== null} onClick={() => void checkUpdate(true)}>
-            <Icon name="update" extra="sm" />{t("diagnostics.checkUpdate")}
+          <button type="button" className="btn outline dx-check-btn" disabled={busy !== null} onClick={() => void checkUpdate(true)}>
+            <Icon name="update" extra={`sm${busy?.kind === "check-update" ? " dx-spin" : ""}`} />{t("diagnostics.checkUpdate")}
           </button>
         </div>
-      </div>
+      </header>
 
-      <section className={`env-summary ${heroClass(view.hero.kind)}`} aria-labelledby="diagHeroTitle" aria-busy={busy !== null}>
-        <span className="es-icon" aria-hidden="true"><Icon name={heroIcon(view.hero.kind)} /></span>
-        <div className="es-copy">
-          <b id="diagHeroTitle">{view.hero.title}</b>
-          <div className="small">{view.hero.detail}</div>
+      <section
+        className={`dx-hero tone-${tone}`}
+        data-lit=""
+        data-busy={busy !== null ? "" : undefined}
+        aria-labelledby="diagHeroTitle"
+        aria-busy={busy !== null}
+      >
+        <div className="dx-hero-light" aria-hidden="true"><i /><i /><i /></div>
+                <div className="dx-orb" aria-hidden="true">
+          <i className="dx-orb-ring" /><i className="dx-orb-ring" /><i className="dx-orb-ring" />
+          <i className="dx-orb-radar" />
+          <span className="dx-orb-core"><Icon name={heroIcon(view.hero.kind)} /></span>
         </div>
-        <div className="es-actions">
-          <button type="button" className="btn primary" disabled={busy !== null || (view.hero.primary === "update" && blocksLocalUpdate)} data-tip={view.hero.primary === "update" && blocksLocalUpdate ? runtimeUpdateBlocker : undefined} onClick={runPrimary}>
-            <Icon name={primaryIcon(view.hero.primary)} extra="sm" />
-            {primaryLabel(view.hero.primary, busy, t)}
-          </button>
-          {view.hero.kind === "down" || view.hero.kind === "failed" ? (
-            <button type="button" className="btn outline" disabled={busy !== null || !canReinstall} onClick={() => setConfirmReinstall(true)}>
-              <Icon name="refresh" extra="sm" />{t("diagnostics.reinstall")}
+        <div className="dx-hero-copy">
+          <span className="dx-hero-kicker">{heroWord(view.hero.kind, zh)}</span>
+          <b id="diagHeroTitle">{view.hero.title}</b>
+          <div className="dx-hero-detail">{view.hero.detail}</div>
+          <div className="dx-hero-actions">
+            <button type="button" className="btn primary dx-primary" disabled={busy !== null || (view.hero.primary === "update" && blocksLocalUpdate)} data-tip={view.hero.primary === "update" && blocksLocalUpdate ? runtimeUpdateBlocker : undefined} onClick={runPrimary}>
+              <Icon name={primaryIcon(view.hero.primary)} extra={`sm${busy !== null ? " dx-spin" : ""}`} />
+              {primaryLabel(view.hero.primary, busy, t)}
             </button>
-          ) : null}
+            {view.hero.kind === "down" || view.hero.kind === "failed" ? (
+              <button type="button" className="btn outline" disabled={busy !== null || !canReinstall} onClick={() => setConfirmReinstall(true)}>
+                <Icon name="refresh" extra="sm" />{t("diagnostics.reinstall")}
+              </button>
+            ) : null}
+          </div>
+        </div>
+        <div className="dx-health" role="img" aria-label={zh ? `${okChecks}/${view.checks.length} 项检查通过` : `${okChecks} of ${view.checks.length} checks passing`}>
+          <svg viewBox="0 0 64 64" aria-hidden="true">
+            <circle className="dx-health-track" cx="32" cy="32" r="27" pathLength={100} />
+            <circle className="dx-health-arc" cx="32" cy="32" r="27" pathLength={100} style={{ "--p": healthPct } as CSSProperties} />
+          </svg>
+          <span className="dx-health-num" aria-hidden="true"><b>{okChecks}</b><small>/{view.checks.length}</small></span>
         </div>
       </section>
 
-      <ProcessMemoryPanel enabled={!preview && workspaceTab === "runtime"} />
-      <WorkspaceRecoveryPane client={recoveryClient ?? client} {...(onOpenRecoveryWorkspace ? { onOpenWorkspace: onOpenRecoveryWorkspace } : {})} {...(onChooseRemoteWorkspace ? { onChooseRemoteWorkspace } : {})} />
       {busy !== null ? (
         <ActionProgressBar label={busy.label} step={busy.step} steps={busy.steps} />
       ) : null}
 
-      <div className="diag-ver-grid">
-        <div className="diag-ver">
-          <div className="dv-k">{t("diagnostics.managedRuntimeTitle")}</div>
-          <div className="dv-v">{installer?.version ?? t("common.notInstalled")}</div>
-          <div className="dv-s">
-            {blocksLocalUpdate && installer?.status === "update-available" ? runtimeUpdateBlocker : installer?.status === "update-available" && installer.availableVersion
-              ? t("diagnostics.updatableTo", { version: installer.availableVersion })
-              : installer?.status === "not-installed" && installer.availableVersion
-                ? t("diagnostics.localArtifact", { version: installer.availableVersion })
-                : installer?.status === "failed"
-                  ? installer.message ?? t("diagnostics.installFailed")
-                  : installer?.status === "installed"
-                    ? t("diagnostics.isCurrentInstall")
-                    : t("diagnostics.noManagedInstall")}
+      <div className="dx-tiles">
+        {tiles.map((tile, index) => (
+          <div className="dx-tile" key={tile.key} data-flag={tile.flag} style={{ "--i": index } as CSSProperties}>
+            <span className="dx-tile-icon" aria-hidden="true"><Icon name={tile.icon} /></span>
+            <div className="dx-tile-body">
+              <div className="dv-k">{tile.label}</div>
+              <div className="dv-v">{tile.value}</div>
+              <div className="dv-s">{tile.sub}</div>
+            </div>
+            {tile.copy ? (
+              <button type="button" className="icon-btn dx-tile-copy" aria-label={zh ? `复制${tile.label}版本号` : `Copy ${tile.label} version`} data-tip={zh ? "复制版本号" : "Copy version"} onClick={() => void copyVersion(tile.copy!)}>
+                <Icon name="copy" extra="sm" />
+              </button>
+            ) : null}
           </div>
-        </div>
-        <div className="diag-ver">
-          <div className="dv-k">{t("diagnostics.runningRuntimeTitle")}</div>
-          <div className="dv-v">{viewRuntime?.runtimeVersion ?? "—"}</div>
-          <div className="dv-s">{viewRuntime ? formatRuntimeConnectionLine(viewRuntime, (k) => t(k)) : t("diagnostics.cannotReadConnection")}</div>
-        </div>
-        <div className="diag-ver">
-          <div className="dv-k">{t("diagnostics.upstreamOmpTitle")}</div>
-          <div className="dv-v">{viewRuntime?.upstreamVersion ?? "—"}</div>
-          <div className="dv-s">{viewRuntime?.upstreamCommit ? viewRuntime.upstreamCommit.slice(0, 7) : t("diagnostics.noCommit")}</div>
-        </div>
+        ))}
       </div>
+
+      <ProcessMemoryPanel enabled={!preview && workspaceTab === "runtime"} />
+      <WorkspaceRecoveryPane client={recoveryClient ?? client} {...(onOpenRecoveryWorkspace ? { onOpenWorkspace: onOpenRecoveryWorkspace } : {})} {...(onChooseRemoteWorkspace ? { onChooseRemoteWorkspace } : {})} />
 
       <SessionBuildList
         provenance={preview ? PREVIEW_BUILD_PROVENANCE : buildProvenance}
@@ -864,8 +918,8 @@ export function DiagnosticsPage({
       />
 
       {viewRuntime?.status === "disconnected" || viewRuntime?.status === "unavailable" ? (
-        <div className="diag-kv" aria-label={t("diagnostics.disconnectDetailsAria")}>
-          {formatRuntimeConnectionFacts(viewRuntime).map((fact) => (
+        <div className="dx-kv" aria-label={t("diagnostics.disconnectDetailsAria")}>
+          {formatRuntimeConnectionFacts(viewRuntime, translate).map((fact) => (
             <div className="dk" key={fact.label}>
               <div className="k">{fact.label}</div>
               <div className="v">{fact.value}</div>
@@ -874,139 +928,122 @@ export function DiagnosticsPage({
         </div>
       ) : null}
 
-      <div className="diag-section">
-        <h3>{t("diagnostics.envCheckTitle")}</h3>
-        <div className="card" id="diagChecks">
-          {view.checks.map((check) => (
-            <div className="check-row" key={check.id}>
-              <span style={{ color: `var(--${check.tone === "ok" ? "green" : check.tone === "warn" ? "amber" : "red"})` }}>
-                <Icon name={check.tone === "ok" ? "check" : check.tone === "warn" ? "alert" : "x"} extra="sm" />
-              </span>
-              <span className="ck-name">{check.label}</span>
-              <span className="ck-detail wrap">{check.action === "update" && blocksLocalUpdate ? runtimeUpdateBlocker : check.detail}</span>
-              <span className="ck-actions">
-                {check.action ? (
-                  <button type="button" className="btn small outline" disabled={(busy !== null && check.action !== "problems") || (check.action === "update" && blocksLocalUpdate)} onClick={() => runCheckAction(check.action!)}>
-                    {check.action === "install" ? t("common.install") : check.action === "update" ? t("common.update") : t("common.view")}
-                  </button>
-                ) : null}
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="diag-section">
-        <h3>{t("diagnostics.maintenanceTitle")}</h3>
-        <div className="set-section">
-          <div className="set-row">
-            <div className="sr-label">{t("updates.rollbackRuntime")}</div>
-            <button type="button" className="btn outline" disabled={busy !== null || (!preview && !globalThis.ompStudioChrome?.rollbackRuntimeUpdate)} onClick={() => void maintainRuntime("rollback")}>{t("updates.rollbackRuntime")}</button>
-          </div>
-          <div className="set-row">
-            <div className="sr-label">{t("updates.pruneOld")}</div>
-            <button type="button" className="btn outline" disabled={busy !== null || (!preview && !globalThis.ompStudioChrome?.pruneRuntimeUpdates)} onClick={() => void maintainRuntime("prune")}>{t("updates.pruneOld")}</button>
-          </div>
-          {(runtimeUpdate?.plan === "available" || runtimeUpdate?.plan === "blocked") ? (
-            <div className="set-row">
-              <div>
-                <div className="sr-label">{t("diagnostics.updateRuntime")} · {runtimeUpdate.runtimeVersion}</div>
-                {runtimeUpdateBlocker ? <div className="sr-desc" role="status">{runtimeUpdateBlocker}</div> : null}
+      <section className="dx-panel">
+        <header className="dx-panel-head">
+          <span className="dx-panel-icon" aria-hidden="true"><Icon name="shield" extra="sm" /></span>
+          <h3>{t("diagnostics.envCheckTitle")}</h3>
+          <span className="dx-tally" aria-hidden="true">
+            {okChecks ? <span className="tone-ok"><i />{okChecks}</span> : null}
+            {warnChecks ? <span className="tone-warn"><i />{warnChecks}</span> : null}
+            {failChecks ? <span className="tone-fail"><i />{failChecks}</span> : null}
+          </span>
+        </header>
+        <div className="dx-checks" id="diagChecks">
+          {view.checks.map((check, index) => {
+            const checkTone = check.tone === "ok" ? "ok" : check.tone === "warn" ? "warn" : "fail";
+            return (
+              <div className={`dx-check tone-${checkTone}`} key={check.id} style={{ "--i": index } as CSSProperties}>
+                <span className="dx-check-mark"><Icon name={checkTone === "ok" ? "check" : checkTone === "warn" ? "alert" : "x"} extra="sm" /></span>
+                <span className="ck-name">{check.label}</span>
+                <span className="ck-detail">{check.action === "update" && blocksLocalUpdate ? runtimeUpdateBlocker : check.detail}</span>
+                <span className="ck-actions">
+                  {check.action ? (
+                    <button type="button" className="btn small outline" disabled={(busy !== null && check.action !== "problems") || (check.action === "update" && blocksLocalUpdate)} onClick={() => runCheckAction(check.action!)}>
+                      {check.action === "install" ? t("common.install") : check.action === "update" ? t("common.update") : t("common.view")}
+                    </button>
+                  ) : null}
+                </span>
               </div>
-              <button type="button" className="btn outline" disabled={busy !== null || Boolean(runtimeUpdateBlocker)} onClick={() => void installRuntime("update")}>{t("common.update")}</button>
-            </div>
-          ) : null}
-          <div className="set-row">
-            <div>
-              <div className="sr-label">{t("diagnostics.checkUpdateLabel")}</div>
-              <div className="sr-desc">{t("diagnostics.checkUpdateDesc")}</div>
-            </div>
-            <div className="sr-control">
-              <button type="button" className="btn outline" disabled={busy !== null} onClick={() => void checkUpdate(true)}>
-                <Icon name="update" extra="sm" />{t("diagnostics.checkUpdateLabel")}
-              </button>
-            </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {confirmReinstall ? (
+        <div className="dx-confirm" role="dialog" aria-labelledby="diagReinstallTitle" aria-modal="true">
+          <span className="dx-confirm-icon" aria-hidden="true"><Icon name="alert" /></span>
+          <div className="dx-confirm-copy">
+            <div id="diagReinstallTitle" className="sr-label">{t("diagnostics.reinstallConfirmTitle")}</div>
+            <p className="sr-desc">{t("diagnostics.reinstallConfirmDesc")}</p>
           </div>
-          <div className="set-row">
-            <div>
-              <div className="sr-label">{t("diagnostics.reinstallRuntimeLabel")}</div>
-              <div className="sr-desc">{t("diagnostics.reinstallRuntimeDesc")}</div>
-            </div>
-            <div className="sr-control">
-              <button type="button" className="btn outline" disabled={busy !== null || !canReinstall} onClick={() => setConfirmReinstall(true)}>
-                <Icon name="refresh" extra="sm" />{t("common.reinstall")}
-              </button>
-            </div>
-          </div>
-          <div className="set-row">
-            <div>
-              <div className="sr-label">{t("updates.importLocalDir")}</div>
-              <div className="sr-desc">{t("updates.importLocalHint")}</div>
-            </div>
-            <div className="sr-control">
-              <button type="button" className="btn outline" disabled={busy !== null} onClick={() => void installRuntime("import")}>
-                <Icon name="folder" extra="sm" />{t("updates.importLocalFile")}
-              </button>
-            </div>
-          </div>
-          <div className="set-row">
-            <div>
-              <div className="sr-label">{t("diagnostics.copyReportLabel")}</div>
-              <div className="sr-desc">{t("diagnostics.copyReportDesc")}</div>
-            </div>
-            <div className="sr-control">
-              <button type="button" className="btn outline" onClick={() => void copyReport()}>
-                <Icon name="copy" extra="sm" />{t("common.copy")}
-              </button>
-            </div>
-          </div>
-          <div className="set-row">
-            <div>
-              <div className="sr-label">{t("diagnostics.restartRuntimeLabel")}</div>
-              <div className="sr-desc">{t("diagnostics.restartRuntimeDesc")}</div>
-            </div>
-            <div className="sr-control">
-              <button type="button" className="btn outline" disabled={busy !== null || !canRestart} onClick={() => setConfirmRestart(true)}>
-                <Icon name="refresh" extra="sm" />{t("common.restart")}
-              </button>
-            </div>
-          </div>
-          <div className="set-row">
-            <div>
-              <div className="sr-label">{t("diagnostics.exportLogsLabel")}</div>
-              <div className="sr-desc">{t("diagnostics.exportLogsDesc")}</div>
-            </div>
-            <div className="sr-control">
-              <button type="button" className="btn outline" onClick={() => void exportLogs()}>
-                <Icon name="export" extra="sm" />{t("common.export")}
-              </button>
-            </div>
-          </div>
-          <div className="set-row">
-            <div>
-              <div className="sr-label">{t("diagnostics.openLogsLabel")}</div>
-              <div className="sr-desc">{t("diagnostics.openLogsDesc", { fileManager: fileManagerName(t) })}</div>
-            </div>
-            <div className="sr-control">
-              <button type="button" className="btn outline" onClick={() => void openLogDir()}>
-                <Icon name="folder" extra="sm" />{t("common.open")}
-              </button>
-            </div>
+          <div className="dx-confirm-acts">
+            <button type="button" className="btn outline" onClick={() => setConfirmReinstall(false)}>{t("common.cancel")}</button>
+            <button type="button" className="btn primary" disabled={busy !== null} onClick={() => void installRuntime("reinstall")}>{t("diagnostics.confirmReinstall")}</button>
           </div>
         </div>
-      </div>
+      ) : null}
+
+      <section className="dx-panel">
+        <header className="dx-panel-head">
+          <span className="dx-panel-icon" aria-hidden="true"><Icon name="wrench" extra="sm" /></span>
+          <h3>{t("diagnostics.maintenanceTitle")}</h3>
+        </header>
+        <div className="dx-group-label">{zh ? "Runtime 版本" : "Runtime versions"}</div>
+        <div className="dx-actions">
+          <ActionCard icon="update" label={t("diagnostics.checkUpdateLabel")} desc={t("diagnostics.checkUpdateDesc")}>
+            <button type="button" className="btn outline" disabled={busy !== null} onClick={() => void checkUpdate(true)}>
+              <Icon name="update" extra="sm" />{t("diagnostics.checkUpdateLabel")}
+            </button>
+          </ActionCard>
+          {(runtimeUpdate?.plan === "available" || runtimeUpdate?.plan === "blocked") ? (
+            <ActionCard icon="download" tone={runtimeUpdateBlocker ? "warn" : "accent"} label={`${t("diagnostics.updateRuntime")} · ${runtimeUpdate.runtimeVersion}`} desc={runtimeUpdateBlocker} descRole="status">
+              <button type="button" className="btn outline" disabled={busy !== null || Boolean(runtimeUpdateBlocker)} onClick={() => void installRuntime("update")}>{t("common.update")}</button>
+            </ActionCard>
+          ) : null}
+          <ActionCard icon="refresh" label={t("diagnostics.reinstallRuntimeLabel")} desc={t("diagnostics.reinstallRuntimeDesc")}>
+            <button type="button" className="btn outline" disabled={busy !== null || !canReinstall} onClick={() => setConfirmReinstall(true)}>
+              <Icon name="refresh" extra="sm" />{t("common.reinstall")}
+            </button>
+          </ActionCard>
+          <ActionCard icon="folder" label={t("updates.importLocalDir")} desc={t("updates.importLocalHint")}>
+            <button type="button" className="btn outline" disabled={busy !== null} onClick={() => void installRuntime("import")}>
+              <Icon name="folder" extra="sm" />{t("updates.importLocalFile")}
+            </button>
+          </ActionCard>
+          <ActionCard icon="rewind" label={zh ? "版本回滚" : "Rollback"} desc={zh ? "切回上一个已安装的 Runtime 版本" : "Switch back to the previously installed Runtime"}>
+            <button type="button" className="btn outline" disabled={busy !== null || (!preview && !globalThis.ompStudioChrome?.rollbackRuntimeUpdate)} onClick={() => void maintainRuntime("rollback")}>{t("updates.rollbackRuntime")}</button>
+          </ActionCard>
+          <ActionCard icon="trash" label={zh ? "工件缓存" : "Artifact cache"} desc={zh ? "移除不再使用的旧版 Runtime 工件，释放磁盘空间" : "Remove old Runtime artifacts that are no longer used to free disk space"}>
+            <button type="button" className="btn outline" disabled={busy !== null || (!preview && !globalThis.ompStudioChrome?.pruneRuntimeUpdates)} onClick={() => void maintainRuntime("prune")}>{t("updates.pruneOld")}</button>
+          </ActionCard>
+        </div>
+        <div className="dx-group-label">{zh ? "进程与日志" : "Process and logs"}</div>
+        <div className="dx-actions">
+          <ActionCard icon="rotate" label={t("diagnostics.restartRuntimeLabel")} desc={t("diagnostics.restartRuntimeDesc")}>
+            <button type="button" className="btn outline" disabled={busy !== null || !canRestart} onClick={() => setConfirmRestart(true)}>
+              <Icon name="refresh" extra="sm" />{t("common.restart")}
+            </button>
+          </ActionCard>
+          <ActionCard icon="copy" label={t("diagnostics.copyReportLabel")} desc={t("diagnostics.copyReportDesc")}>
+            <button type="button" className="btn outline" onClick={() => void copyReport()}>
+              <Icon name="copy" extra="sm" />{t("common.copy")}
+            </button>
+          </ActionCard>
+          <ActionCard icon="export" label={t("diagnostics.exportLogsLabel")} desc={t("diagnostics.exportLogsDesc")}>
+            <button type="button" className="btn outline" onClick={() => void exportLogs()}>
+              <Icon name="export" extra="sm" />{t("common.export")}
+            </button>
+          </ActionCard>
+          <ActionCard icon="folder-open" label={t("diagnostics.openLogsLabel")} desc={t("diagnostics.openLogsDesc", { fileManager: fileManagerName(t) })}>
+            <button type="button" className="btn outline" onClick={() => void openLogDir()}>
+              <Icon name="folder" extra="sm" />{t("common.open")}
+            </button>
+          </ActionCard>
+        </div>
+      </section>
 
       {confirmRestart ? (
         <div className="modal-backdrop create-project-backdrop" role="presentation" onMouseDown={() => { if (busy === null) setConfirmRestart(false); }}>
           <section
-            className="modal create-project-modal create-branch-modal"
+            className="modal create-project-modal create-branch-modal dx-restart-modal"
             role="dialog"
             aria-modal="true"
             aria-labelledby="diagRestartTitle"
             onMouseDown={(event) => event.stopPropagation()}
           >
             <div className="create-project-head">
-              <div>
+              <span className="dx-restart-icon" aria-hidden="true"><Icon name="rotate" /></span>
+              <div className="dx-restart-copy">
                 <span className="create-project-kicker">RUNTIME</span>
                 <h2 id="diagRestartTitle">{t("diagnostics.restartConfirmTitle")}</h2>
                 <p className="create-branch-sub">{t("diagnostics.restartConfirmDesc")}</p>
@@ -1021,68 +1058,87 @@ export function DiagnosticsPage({
         </div>
       ) : null}
 
-      {confirmReinstall ? (
-        <div className="diag-confirm" role="dialog" aria-labelledby="diagReinstallTitle" aria-modal="true">
-          <div>
-            <div id="diagReinstallTitle" className="sr-label">{t("diagnostics.reinstallConfirmTitle")}</div>
-            <p className="sr-desc">{t("diagnostics.reinstallConfirmDesc")}</p>
+      <section className="dx-panel" id="diagProblems">
+        <header className="dx-panel-head">
+          <span className={`dx-panel-icon${issueCount ? " is-alert" : ""}`} aria-hidden="true"><Icon name="alert-c" extra="sm" /></span>
+          <h3>{t("diagnostics.recentIssuesTitle")}</h3>
+          {issueCount ? <span className="dx-count" aria-hidden="true">{issueCount}</span> : null}
+        </header>
+        {issueCount ? (
+          <ol className="dx-issues">
+            {previewIssues ? mock.errors.map((error, index) => (
+              <li className="dx-issue sev-error" key={`${error.time}-${error.src}`} style={{ "--i": index } as CSSProperties}>
+                <span className="dx-issue-sev" role="img" aria-label={t("diagnostics.levelError")}><Icon name="alert-c" extra="sm" /></span>
+                <span className="dx-issue-time mono">{error.time}</span>
+                <span className="chip gray xs">{error.src}</span>
+                <span className="dx-issue-msg">{error.msg}</span>
+              </li>
+            )) : problems.map((entry, index) => (
+              <li className={`dx-issue ${entry.level === "error" ? "sev-error" : "sev-warning"}`} key={entry.entryId} style={{ "--i": index } as CSSProperties}>
+                <span className="dx-issue-sev" role="img" aria-label={entry.level === "error" ? t("diagnostics.levelError") : t("diagnostics.levelWarning")}>
+                  <Icon name={entry.level === "error" ? "alert-c" : "alert"} extra="sm" />
+                </span>
+                <span className="dx-issue-time mono">{fmtTime(entry.occurredAt)}</span>
+                <span className="chip gray xs">{entry.scope}</span>
+                <span className="dx-issue-msg">{formatDiagnosticEntryMessage(entry, translate)}</span>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <div className="dx-allclear">
+            <span className="dx-allclear-mark" aria-hidden="true"><Icon name="check" /></span>
+            <span>{t("diagnostics.noRecentErrorsOrWarnings")}</span>
           </div>
-          <div className="diag-confirm-acts">
-            <button type="button" className="btn outline" onClick={() => setConfirmReinstall(false)}>{t("common.cancel")}</button>
-            <button type="button" className="btn primary" disabled={busy !== null} onClick={() => void installRuntime("reinstall")}>{t("diagnostics.confirmReinstall")}</button>
-          </div>
-        </div>
-      ) : null}
+        )}
+      </section>
 
-      <div className="diag-section" id="diagProblems">
-        <h3><Icon name="alert-c" extra="sm" />{t("diagnostics.recentIssuesTitle")}</h3>
-        <div className="card" style={{ padding: 6 }}>
-          {preview && scenario !== "ok" && scenario !== "fail" ? mock.errors.map((error) => (
-            <div className="prob-row diag-err-row" key={`${error.time}-${error.src}`}>
-              <span className="prob-sev sev-red" role="img" aria-label={t("diagnostics.levelError")}><Icon name="alert-c" extra="sm" /></span>
-              <span className="mono tiny muted">{error.time}</span>
-              <span className="chip gray xs">{error.src}</span>
-              <span className="prob-msg">{error.msg}</span>
-            </div>
-          )) : problems.length ? problems.map((entry) => (
-            <div className="prob-row diag-err-row" key={entry.entryId}>
-              <span className={`prob-sev ${entry.level === "error" ? "sev-red" : ""}`} style={entry.level === "warning" ? { color: "var(--amber)" } : undefined} role="img" aria-label={entry.level === "error" ? t("diagnostics.levelError") : t("diagnostics.levelWarning")}>
-                <Icon name={entry.level === "error" ? "alert-c" : "alert"} extra="sm" />
-              </span>
-              <span className="mono tiny muted">{fmtTime(entry.occurredAt)}</span>
-              <span className="chip gray xs">{entry.scope}</span>
-              <span className="prob-msg">{formatDiagnosticEntryMessage(entry)}</span>
-            </div>
-          )) : (
-            <div className="muted small" style={{ padding: "10px 8px" }}>{t("diagnostics.noRecentErrorsOrWarnings")}</div>
-          )}
-        </div>
-      </div>
-
-      <details className="diag-advanced">
-        <summary><Icon name="chevron-r" extra="sm" /> {t("diagnostics.advancedDetailsSummary")}</summary>
-        <div className="da-body">
-          <div className="diag-caps" style={{ marginBottom: 12 }}>
+      <details className="dx-advanced">
+        <summary><Icon name="chevron-r" extra="sm" /> {t("diagnostics.advancedDetailsSummary")}<span className="dx-advanced-count mono" aria-hidden="true">{capList.length}</span></summary>
+        <div className="dx-advanced-body">
+          <div className="dx-caps">
             {capList.length ? capList.map((capability) => (
               <span key={capability.id} className={`chip ${GRADE_TONE[capability.grade] ?? "gray"}`} data-tip={`${capability.grade} · v${capability.version}`}>{capability.id}</span>
             )) : <span className="muted small">{t("diagnostics.noCapabilities")}</span>}
           </div>
-          <div className="term" style={{ fontSize: "10.5px" }}>
-            {preview ? mock.logs.map((line, index) => (
-              <div key={index} className={line.tone === "err" ? "err" : "muted"}>{line.text}</div>
-            )) : (viewDiag?.entries.length ? viewDiag.entries.map((entry) => (
-              <div key={entry.entryId} className={entry.level === "error" ? "err" : entry.level === "warning" ? "warn" : "muted"}>
-                {`${fmtTime(entry.occurredAt)} [${entry.level} · ${entry.scope}] ${formatDiagnosticEntryMessage(entry)}`}
-              </div>
-            )) : <div className="muted">{t("diagnostics.noRawLogEntries")}</div>)}
+          <div className="dx-console">
+            <div className="dx-console-bar" aria-hidden="true"><i /><i /><i /><span className="mono">diagnostics.log</span></div>
+            <div className="dx-console-body term">
+              {preview ? mock.logs.map((line, index) => (
+                <div key={index} className={line.tone === "err" ? "err" : "muted"}>{line.text}</div>
+              )) : (viewDiag?.entries.length ? viewDiag.entries.map((entry) => (
+                <div key={entry.entryId} className={entry.level === "error" ? "err" : entry.level === "warning" ? "warn" : "muted"}>
+                  {`${fmtTime(entry.occurredAt)} [${entry.level} · ${entry.scope}] ${formatDiagnosticEntryMessage(entry, translate)}`}
+                </div>
+              )) : <div className="muted">{t("diagnostics.noRawLogEntries")}</div>)}
+            </div>
           </div>
         </div>
       </details>
 
-      <p className="tiny muted" style={{ marginTop: 16 }}>{t("diagnostics.lastChecked", { time: formatCheckedAt(viewDiag?.generatedAt) })}</p>
+      <p className="dx-foot"><span className="dx-foot-dot" aria-hidden="true" />{t("diagnostics.lastChecked", { time: formatCheckedAt(viewDiag?.generatedAt, translate) })}</p>
       <ToastHost message={notice?.text ?? null} icon={notice?.icon ?? "info"} onDismiss={dismissNotice} />
 </WorkspacePanel>
 <WorkspacePanel id="diagnostics-workspace" name="maintenance" active={workspaceTab==="maintenance"}><NativeMaintenancePane client={client} sessionId={nativeContext?.sessionId} available={nativeContext?.available??false} capabilities={nativeContext?.capabilities} active={workspaceTab==="maintenance"}/><SessionCompressionPane client={client} context={nativeContext} visible={workspaceTab==="maintenance"} /></WorkspacePanel>
+    </div>
+  );
+}
+
+function ActionCard({ icon, label, desc, descRole, tone, children }: {
+  icon: IconName;
+  label: string;
+  desc?: string | undefined;
+  descRole?: "status";
+  tone?: "accent" | "warn";
+  children: ReactNode;
+}) {
+  return (
+    <div className={`dx-action${tone ? ` tone-${tone}` : ""}`} data-lit="">
+      <span className="dx-action-icon" aria-hidden="true"><Icon name={icon} /></span>
+      <div className="dx-action-copy">
+        <div className="sr-label">{label}</div>
+        {desc ? <div className="sr-desc" {...(descRole ? { role: descRole } : {})}>{desc}</div> : null}
+      </div>
+      <div className="dx-action-ctl">{children}</div>
     </div>
   );
 }

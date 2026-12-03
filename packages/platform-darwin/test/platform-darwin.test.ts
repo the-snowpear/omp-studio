@@ -11,7 +11,6 @@ describe("DarwinPlatformPort", () => {
       appDataDirectory: () => profile,
       createCurrentUserOnlyEndpoint: directory => { assert.equal(directory, profile); return "linux-authority"; },
       revealInFinder() {}, openExternal: url => { opened.push(url); },
-      attachProcess() {}, requestProcessStop() {}, forceProcessStop() {}, releaseProcess() {},
     }, "linux");
     assert.equal(port.platform, "linux");
     assert.equal(port.runtimeExecutableName(), "omp");
@@ -26,10 +25,6 @@ describe("DarwinPlatformPort", () => {
       createCurrentUserOnlyEndpoint: () => "test-authority",
       revealInFinder: () => {},
       openExternal: () => {},
-      attachProcess: () => {},
-      requestProcessStop: () => {},
-      forceProcessStop: () => {},
-      releaseProcess: () => {},
     };
     const port = new DarwinPlatformPort(services);
     assert.equal(port.platform, "darwin");
@@ -41,10 +36,6 @@ describe("DarwinPlatformPort", () => {
       createCurrentUserOnlyEndpoint: () => "test-authority",
       revealInFinder: () => {},
       openExternal: () => {},
-      attachProcess: () => {},
-      requestProcessStop: () => {},
-      forceProcessStop: () => {},
-      releaseProcess: () => {},
     };
     const port = new DarwinPlatformPort(services);
     assert.equal(port.runtimeExecutableName(), "omp");

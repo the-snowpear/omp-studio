@@ -5,7 +5,6 @@
  *   - `ConversationEventFanout.forward()`：解析、分配 streamSeq、记入有界 replay、投递订阅者。
  *   - 文本 delta 的追加与 `snapshot()`。
  *   - 工具输出的 append / replace / snapshot。
- *   - `parseConversationRuntimeEvent()` 的首次与重复调用（W05 的复用路径）。
  *
  * 判定用中位数，同时记录最差值：Windows 上单次运行会被 GC 和调度噪声拉长，只看均值
  * 会把一次停顿当成回归。每个场景先预热两轮再正式跑 5 轮。
@@ -25,7 +24,6 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ConversationEventFanout } from "@omp-studio/studio-host";
-import { parseConversationRuntimeEvent } from "@omp-studio/studio-protocol";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const RUNS = Number(process.env.PERF_BENCH_RUNS ?? 5);
@@ -59,7 +57,7 @@ function identity() {
     cpuCount: cpus().length,
     totalMemBytes: totalmem(),
     runs: RUNS,
-    optimizations: { incrementalToolReplay, parserReuse: true },
+    optimizations: { incrementalToolReplay },
   };
 }
 
@@ -242,22 +240,6 @@ const SCENARIOS = [
           fanout.forward(envelope(index + 2, toolUpdate(chunk)));
         }
       },
-    ),
-  },
-  {
-    name: "parse-conversation-event-first",
-    detail: "20,000 个各不相同的事件对象的首次完整解析",
-    run: () => measure(
-      () => Array.from({ length: 20_000 }, (_value, index) => toolUpdate(`chunk-${index}\n`)),
-      (events) => { for (const event of events) parseConversationRuntimeEvent(event); },
-    ),
-  },
-  {
-    name: "parse-conversation-event-repeat",
-    detail: "同一个已解析对象重复解析 20,000 次（W05 复用路径）",
-    run: () => measure(
-      () => parseConversationRuntimeEvent(toolUpdate("chunk\n")),
-      (parsed) => { for (let index = 0; index < 20_000; index += 1) parseConversationRuntimeEvent(parsed); },
     ),
   },
 ];

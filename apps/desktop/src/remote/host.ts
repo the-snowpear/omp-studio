@@ -82,7 +82,6 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
     appDataDirectory: async () => stateDirectory,
     runtimeExecutableName: () => platform === "win32" ? "omp.exe" : "omp",
     createPrivateEndpoint: async () => privateEndpoint(platform === "win32" ? "named-pipe" : "unix-socket", randomUUID()),
-    createProcessContainment: () => ({ attach: unavailable, requestStop: unavailable, forceStop: unavailable, release: unavailable }),
     revealPath: unavailable,
     openExternal: unavailable,
   };

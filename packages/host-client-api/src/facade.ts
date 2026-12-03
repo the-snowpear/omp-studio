@@ -56,21 +56,18 @@ import type {
   CommandInput,
   CommandReceipt,
   CommandRequestId,
+  CommandResult,
   DiagnosticEntry,
   DiagnosticReadModel,
   EnvironmentReadModel,
-  ConfigWriteResult,
   ExtensibilityReadModel,
   McpLogsReadModel,
   McpReadModel,
-  McpTestResult,
   AgentDefinitionsReadModel,
   HomeReadModel,
   IdempotencyKey,
   InteractionId,
   ModelConfigReadModel,
-  ModelDiscoveryResult,
-  ModelProviderTestResult,
   OperatorInvokeOutcome,
   SessionTreeCommandOutcome,
   PlatformId,
@@ -118,13 +115,11 @@ import type {
 import type { StudioOperation } from "@omp-studio/studio-protocol";
 import {
   canonicalJson,
-  parseConversationOpenResult,
-  parseConversationRuntimeEvent,
   parseConversationTranscriptPage,
-  parseSessionTelemetryReadResult,
   parseSessionTelemetrySnapshot,
 } from "@omp-studio/studio-protocol";
 import type { HostBackend, RuntimePublication, StudioBtwForward, StudioComputerForward, StudioConversationForward, StudioInteractionForward, StudioTelemetryForward } from "@omp-studio/studio-host";
+import { isAllowListedConversationKind } from "@omp-studio/studio-host";
 
 import {
   HostEventBus,
@@ -153,7 +148,6 @@ import {
   type HostAgentDefinitionsService,
   type HostManifestProvider,
   type HostModelsService,
-  type HostInvokeOutcome,
   type HostRuntimeAccess,
   type HostRuntimeDisconnect,
   type HostRuntimeHelloView,
@@ -493,7 +487,7 @@ function unavailableDiagnostic(facts: HostRuntimeUnavailable | undefined): {
   const reason = redactText(facts.reason);
   return {
     message: formatRuntimeUnavailableMessage(facts),
-    detail: { code: facts.code, reason },
+    detail: { code: facts.code, reason, ...(facts.rejectionCode === undefined ? {} : { rejectionCode: facts.rejectionCode }) },
   };
 }
 
@@ -511,6 +505,8 @@ function disconnectDiagnostic(facts: HostRuntimeDisconnect | undefined): {
       code: facts.code,
       reason,
       ...(facts.occurredAt === undefined ? {} : { occurredAt: facts.occurredAt }),
+      ...(facts.exitCode === undefined ? {} : { exitCode: facts.exitCode }),
+      ...(facts.exitSignal === undefined ? {} : { exitSignal: facts.exitSignal }),
       ...(facts.autoRespawn === undefined ? {} : { autoRespawn: facts.autoRespawn }),
     },
   };
@@ -521,7 +517,7 @@ function readUnavailable(runtime: HostRuntimeAccess | undefined): HostRuntimeUna
     const facts = runtime?.unavailable?.();
     if (facts === undefined) return undefined;
     const reason = redactText(facts.reason).trim();
-    return { code: facts.code, reason };
+    return { code: facts.code, reason, ...(facts.rejectionCode === undefined ? {} : { rejectionCode: facts.rejectionCode }) };
   } catch {
     return undefined;
   }
@@ -536,6 +532,8 @@ function readDisconnect(runtime: HostRuntimeAccess | undefined): HostRuntimeDisc
       code: facts.code,
       reason,
       ...(facts.occurredAt === undefined ? {} : { occurredAt: facts.occurredAt }),
+      ...(facts.exitCode === undefined ? {} : { exitCode: facts.exitCode }),
+      ...(facts.exitSignal === undefined ? {} : { exitSignal: facts.exitSignal }),
       ...(facts.autoRespawn === undefined ? {} : { autoRespawn: facts.autoRespawn }),
     };
   } catch {
@@ -551,8 +549,11 @@ function connectionEquals(left: RuntimeConnection, right: RuntimeConnection): bo
     left.runtimeEpoch === right.runtimeEpoch &&
     left.unavailableCode === right.unavailableCode &&
     left.unavailableReason === right.unavailableReason &&
+    left.rejectionCode === right.rejectionCode &&
     left.disconnectCode === right.disconnectCode &&
     left.disconnectReason === right.disconnectReason &&
+    left.exitCode === right.exitCode &&
+    left.exitSignal === right.exitSignal &&
     left.disconnectedAt === right.disconnectedAt &&
     left.autoRespawn === right.autoRespawn
   );
@@ -1236,6 +1237,7 @@ export class StudioHostClientFacade implements ClientTransport {
 
   async command<TName extends CommandName>(request: ClientCommandRequest<TName>): Promise<ClientCommandAccepted<TName>> {
     this.#assertOpen();
+    validateEnvelope(request);
     const replay = this.#registry.getByRequestId(request.requestId);
     if (this.#installInFlight && !(request.commandName === "runtime.install" && replay !== undefined)) {
       throw unavailableError("Runtime update is in progress; retry after it completes");
@@ -1403,8 +1405,9 @@ export class StudioHostClientFacade implements ClientTransport {
       case "evaluations.respond": {
         const service = this.#options.evaluations;
         if (!service) throw clientError("CAPABILITY_UNAVAILABLE", "Evaluation workspace is unavailable on this Host");
+        const commandName = request.commandName;
         return this.#commandLocalTask(request, async () => {
-          switch (request.commandName) {
+          switch (commandName) {
             case "evaluations.openWorkspace": await service.openWorkspace((request.input as {id: string}).id); return { opened: true };
             case "evaluations.prepare": return service.prepare(request.input as CommandInput<"evaluations.prepare">);
             case "evaluations.start": return service.start(request.input as CommandInput<"evaluations.start">);
@@ -1461,8 +1464,11 @@ export class StudioHostClientFacade implements ClientTransport {
   }
 
   /** Host-owned tasks share the normal idempotency registry and terminal receipts. */
-  async #commandLocalTask(request: ClientCommandRequest, execute: () => Promise<unknown>): Promise<ClientCommandAccepted> {
-    validateEnvelope(request);
+  async #commandLocalTask<TName extends CommandName>(
+    request: ClientCommandRequest<TName>,
+    execute: () => CommandResult<TName> | Promise<CommandResult<TName>>,
+    options: { readonly onAccepted?: () => void } = {},
+  ): Promise<ClientCommandAccepted<TName>> {
     const acceptedAt = this.#options.diagnostics.now();
     const replay = this.#registry.accept(request, acceptedAt);
     if (replay !== undefined) {
@@ -1471,11 +1477,15 @@ export class StudioHostClientFacade implements ClientTransport {
     }
     const accepted = { commandName: request.commandName, requestId: request.requestId, status: "accepted" as const, acceptedAt };
     this.#bus.emit({ kind: "command.accepted", accepted });
-    void Promise.resolve().then(execute).then(result => {
-      this.#emitTerminal(request.requestId, { requestId: request.requestId, commandName: request.commandName, status: "completed", result, observedAt: this.#options.diagnostics.now() } as CommandReceipt);
-    }, error => {
-      this.#emitTerminal(request.requestId, { requestId: request.requestId, commandName: request.commandName, status: "failed", error: toClientError(error), observedAt: this.#options.diagnostics.now() } as CommandReceipt);
-    });
+    options.onAccepted?.();
+    void (async () => {
+      try {
+        const result = await execute();
+        this.#emitTerminal(request.requestId, { requestId: request.requestId, commandName: request.commandName, status: "completed", result, observedAt: this.#options.diagnostics.now() } as CommandReceipt);
+      } catch (error) {
+        this.#emitTerminal(request.requestId, { requestId: request.requestId, commandName: request.commandName, status: "failed", error: toClientError(error), observedAt: this.#options.diagnostics.now() } as CommandReceipt);
+      }
+    })();
     return accepted;
   }
 
@@ -1504,7 +1514,6 @@ export class StudioHostClientFacade implements ClientTransport {
     service: HostGitService | HostGitHubService,
     domain: "git" | "github",
   ): Promise<ClientCommandAccepted> {
-    validateEnvelope(request as ClientCommandRequest);
     const acceptedAt = this.#options.diagnostics.now();
     const replay = this.#registry.accept(request as ClientCommandRequest, acceptedAt);
     if (replay !== undefined) {
@@ -1540,29 +1549,13 @@ export class StudioHostClientFacade implements ClientTransport {
   }
 
   async #commandP4(request: ClientCommandRequest): Promise<ClientCommandAccepted> {
-    validateEnvelope(request);
     rejectPrivateOperationFields(request.commandName, request.input);
     const service = this.#options.commands;
     if (service?.invoke === undefined) throw clientError("CAPABILITY_UNAVAILABLE", `${request.commandName} is not available on this Host`);
     if (!this.#hasSnapshot()) throw unavailableError(`${request.commandName} requires a Runtime snapshot`);
     if (isComputerWorkspaceCommand(request.commandName)) await this.#requireComputerCapability(request.commandName);
     const operation = { ...request.input, kind: request.commandName } as unknown as StudioOperation;
-    const acceptedAt = this.#options.diagnostics.now();
-    const replay = this.#registry.accept(request, acceptedAt);
-    if (replay !== undefined) { this.#replayTerminal(replay, request.requestId); return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt } as ClientCommandAccepted; }
-    const accepted = { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt } as ClientCommandAccepted;
-    this.#bus.emit({ kind: "command.accepted", accepted });
-    void this.#runP4Command(() => service.invoke!(operation, request.requestId), request.requestId, request.commandName);
-    return accepted;
-  }
-
-  async #runP4Command(run: () => HostInvokeOutcome | Promise<HostInvokeOutcome>, requestId: CommandRequestId, commandName: CommandName): Promise<void> {
-    try {
-      const result = await run();
-      this.#emitTerminal(requestId, { requestId, commandName, status: "completed", result, observedAt: this.#options.diagnostics.now() } as CommandReceipt);
-    } catch (error) {
-      this.#emitTerminal(requestId, { requestId, commandName, status: "failed", error: toClientError(error), observedAt: this.#options.diagnostics.now() } as CommandReceipt);
-    }
+    return this.#commandLocalTask(request, () => service.invoke!(operation, request.requestId));
   }
 
   subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void): Unsubscribe {
@@ -1781,6 +1774,8 @@ export class StudioHostClientFacade implements ClientTransport {
           ...(last.upstreamCommit === undefined ? {} : { upstreamCommit: last.upstreamCommit }),
           disconnectCode: lost.code,
           disconnectReason: lost.reason,
+          ...(lost.exitCode === undefined ? {} : { exitCode: lost.exitCode }),
+          ...(lost.exitSignal === undefined ? {} : { exitSignal: lost.exitSignal }),
           ...(lost.occurredAt === undefined ? {} : { disconnectedAt: lost.occurredAt }),
           ...(lost.autoRespawn === undefined ? {} : { autoRespawn: lost.autoRespawn }),
         };
@@ -1792,6 +1787,7 @@ export class StudioHostClientFacade implements ClientTransport {
           classification: "unavailable",
           unavailableCode: unavailable.code,
           unavailableReason: unavailable.reason,
+          ...(unavailable.rejectionCode === undefined ? {} : { rejectionCode: unavailable.rejectionCode }),
         };
       }
       // No disconnect and no unavailable facts: the Host runtime environment is ready
@@ -1832,6 +1828,7 @@ export class StudioHostClientFacade implements ClientTransport {
         : {
             unavailableCode: facts.code,
             unavailableReason: facts.reason,
+            ...(facts.rejectionCode === undefined ? {} : { rejectionCode: facts.rejectionCode }),
           }),
     };
   }
@@ -1864,6 +1861,9 @@ export class StudioHostClientFacade implements ClientTransport {
       const lossChanged =
         prev.status !== next.status ||
         prev.disconnectCode !== next.disconnectCode ||
+        prev.exitCode !== next.exitCode ||
+        prev.exitSignal !== next.exitSignal ||
+        prev.rejectionCode !== next.rejectionCode ||
         prev.autoRespawn !== next.autoRespawn ||
         prev.unavailableCode !== next.unavailableCode;
       if (lossChanged) this.#recordRuntimeLossDiagnostic(next);
@@ -1881,13 +1881,15 @@ export class StudioHostClientFacade implements ClientTransport {
                   code: connection.disconnectCode,
                   reason: connection.disconnectReason ?? "",
                   ...(connection.disconnectedAt === undefined ? {} : { occurredAt: connection.disconnectedAt }),
+                  ...(connection.exitCode === undefined ? {} : { exitCode: connection.exitCode }),
+                  ...(connection.exitSignal === undefined ? {} : { exitSignal: connection.exitSignal }),
                   ...(connection.autoRespawn === undefined ? {} : { autoRespawn: connection.autoRespawn }),
                 },
           )
         : unavailableDiagnostic(
             connection.unavailableCode === undefined
               ? undefined
-              : { code: connection.unavailableCode, reason: connection.unavailableReason ?? "" },
+              : { code: connection.unavailableCode, reason: connection.unavailableReason ?? "", ...(connection.rejectionCode === undefined ? {} : { rejectionCode: connection.rejectionCode }) },
           );
     const occurredAt = connection.disconnectedAt ?? now;
     const last = this.#runtimeLossDiagnostics[this.#runtimeLossDiagnostics.length - 1];
@@ -2178,10 +2180,8 @@ export class StudioHostClientFacade implements ClientTransport {
     if (envelope.runtimeEpoch !== runtimeEpoch) {
       return;
     }
-    let update;
-    try {
-      update = parseConversationRuntimeEvent(envelope.event);
-    } catch {
+    const update = envelope.event;
+    if (!isAllowListedConversationKind(update.kind) || typeof update.sessionId !== "string" || update.sessionId.length === 0) {
       this.#recordConversationDiagnostic("Dropped a malformed conversation event; transcript resync is required");
       this.#bus.emit({
         kind: "resync.required",
@@ -2319,6 +2319,7 @@ export class StudioHostClientFacade implements ClientTransport {
             : {
                 code: connection.unavailableCode,
                 reason: connection.unavailableReason ?? "",
+                ...(connection.rejectionCode === undefined ? {} : { rejectionCode: connection.rejectionCode }),
               },
         );
         entries.push({
@@ -2563,7 +2564,7 @@ export class StudioHostClientFacade implements ClientTransport {
       throw unavailableError("conversation.open requires a connected Runtime session");
     }
     try {
-      return parseConversationOpenResult(await session.openConversation(input));
+      return await session.openConversation(input);
     } catch (error) {
       throw toClientError(error);
     }
@@ -2697,7 +2698,7 @@ export class StudioHostClientFacade implements ClientTransport {
       ? await this.#options.archiveTelemetry.read(`${this.#options.workspaceCwd?.()}\0${input.sessionId}\0${revision.transcriptRevision}`, this.#readLifetime.signal, run, input.refresh)
       : await run(this.#readLifetime.signal);
     const latest = this.#currentSnapshotRef();
-    if (latest?.sessionId === input.sessionId && latest.telemetry) return this.#telemetryReadResult(input.sessionId, "live", "current-live", latest.telemetry);
+    if (latest?.sessionId === input.sessionId && latest.telemetry) return this.#telemetryReadResult(input.sessionId, "live", "current-live", structuredClone(latest.telemetry));
     if (probed !== undefined) return probed;
     throw unavailableError("session telemetry is not available for this session");
   }
@@ -2760,13 +2761,12 @@ export class StudioHostClientFacade implements ClientTransport {
     sessionId: SessionId,
     source: "live" | "persisted" | "archive-recomputed",
     semantics: "current-live" | "last-observed" | "current-environment-recomputed",
-    telemetry: unknown,
+    telemetry: SessionTelemetrySnapshot,
   ): SessionTelemetryReadResult {
-    const snapshot = parseSessionTelemetrySnapshot(telemetry);
-    if (snapshot.sessionId !== sessionId) {
+    if (telemetry.sessionId !== sessionId) {
       throw unavailableError("session telemetry identity mismatch");
     }
-    return parseSessionTelemetryReadResult({ sessionId, source, semantics, telemetry: snapshot });
+    return { sessionId, source, semantics, telemetry };
   }
 
   #sharedProjectRead<T>(name: string, run: () => T | Promise<T>): Promise<T> {
@@ -2942,7 +2942,6 @@ export class StudioHostClientFacade implements ClientTransport {
   // ------------------------------------------------------------------
 
   async #commandInstall(request: ClientCommandRequest<"runtime.install">): Promise<ClientCommandAccepted<"runtime.install">> {
-    validateEnvelope(request);
     const channel = request.input.channel;
     if (channel !== undefined && channel !== "stable" && channel !== "canary") {
       throw clientError("INVALID_ARGUMENT", "runtime.install channel must be 'stable' or 'canary'");
@@ -2966,7 +2965,6 @@ export class StudioHostClientFacade implements ClientTransport {
   }
 
   async #commandEnsure(request: ClientCommandRequest<"runtime.ensure">): Promise<ClientCommandAccepted<"runtime.ensure">> {
-    validateEnvelope(request);
     if (request.input === null || typeof request.input !== "object" || Array.isArray(request.input)) {
       throw clientError("INVALID_ARGUMENT", "runtime.ensure input must be an object");
     }
@@ -3048,7 +3046,6 @@ export class StudioHostClientFacade implements ClientTransport {
   async #commandArchiveToggle(
     request: ClientCommandRequest<"session.archive" | "session.unarchive">,
   ): Promise<ClientCommandAccepted<"session.archive" | "session.unarchive">> {
-    validateEnvelope(request);
     const service = this.#options.commands;
     if (service === undefined) {
       throw clientError(
@@ -3064,46 +3061,7 @@ export class StudioHostClientFacade implements ClientTransport {
       throw clientError("INVALID_ARGUMENT", `${request.commandName} threadId must not be empty`);
     }
     const threadId = request.input.threadId;
-    const acceptedAt = this.#options.diagnostics.now();
-    const replay = this.#registry.accept(request, acceptedAt);
-    if (replay !== undefined) {
-      this.#replayTerminal(replay, request.requestId);
-      return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt };
-    }
-    const accepted = {
-      commandName: request.commandName,
-      requestId: request.requestId,
-      status: "accepted" as const,
-      acceptedAt,
-    };
-    this.#bus.emit({ kind: "command.accepted", accepted });
-    void this.#runArchiveToggle(() => run({ threadId }), request.requestId, request.commandName);
-    return accepted;
-  }
-
-  async #runArchiveToggle(
-    run: () => ConfigWriteResult | Promise<ConfigWriteResult>,
-    requestId: CommandRequestId,
-    commandName: "session.archive" | "session.unarchive" | "session.delete",
-  ): Promise<void> {
-    try {
-      const result = await run();
-      this.#emitTerminal(requestId, {
-        requestId,
-        commandName,
-        status: "completed",
-        result,
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    } catch (error) {
-      this.#emitTerminal(requestId, {
-        requestId,
-        commandName,
-        status: "failed",
-        error: toClientError(error),
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    }
+    return this.#commandLocalTask(request, () => run({ threadId }));
   }
 
   /**
@@ -3113,7 +3071,6 @@ export class StudioHostClientFacade implements ClientTransport {
    * before issuing this command.
    */
   async #commandDelete(request: ClientCommandRequest<"session.delete">): Promise<ClientCommandAccepted<"session.delete">> {
-    validateEnvelope(request);
     const service = this.#options.commands;
     if (service?.delete === undefined) {
       throw clientError(
@@ -3126,21 +3083,7 @@ export class StudioHostClientFacade implements ClientTransport {
     }
     if (request.input.deleteManagedArtifacts !== undefined && typeof request.input.deleteManagedArtifacts !== "boolean") throw clientError("INVALID_ARGUMENT", "Invalid managed artifact deletion choice");
     const threadId = request.input.threadId;
-    const acceptedAt = this.#options.diagnostics.now();
-    const replay = this.#registry.accept(request, acceptedAt);
-    if (replay !== undefined) {
-      this.#replayTerminal(replay, request.requestId);
-      return { commandName: "session.delete", requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt };
-    }
-    const accepted: ClientCommandAccepted<"session.delete"> = {
-      commandName: "session.delete",
-      requestId: request.requestId,
-      status: "accepted" as const,
-      acceptedAt,
-    };
-    this.#bus.emit({ kind: "command.accepted", accepted });
-    void this.#runArchiveToggle(() => service.delete!({ threadId, ...(request.input.deleteManagedArtifacts === undefined ? {} : { deleteManagedArtifacts: request.input.deleteManagedArtifacts }) }), request.requestId, "session.delete");
-    return accepted;
+    return this.#commandLocalTask(request, () => service.delete!({ threadId, ...(request.input.deleteManagedArtifacts === undefined ? {} : { deleteManagedArtifacts: request.input.deleteManagedArtifacts }) }));
   }
 
   async #commandRespond(request: ClientCommandRequest<"interaction.respond">): Promise<ClientCommandAccepted<"interaction.respond">> {
@@ -3157,7 +3100,6 @@ export class StudioHostClientFacade implements ClientTransport {
   async #commandSetApprovalMode(
     request: ClientCommandRequest<"permissions.mode.set">,
   ): Promise<ClientCommandAccepted<"permissions.mode.set">> {
-    validateEnvelope(request);
     const service = this.#options.commands;
     if (service?.setApprovalMode === undefined) {
       throw clientError(
@@ -3172,141 +3114,51 @@ export class StudioHostClientFacade implements ClientTransport {
     if (mode !== "always-ask" && mode !== "always-ask-cached" && mode !== "write" && mode !== "yolo") {
       throw clientError("INVALID_ARGUMENT", "permissions.mode.set mode must be always-ask, always-ask-cached, write or yolo");
     }
-    const acceptedAt = this.#options.diagnostics.now();
-    const replay = this.#registry.accept(request, acceptedAt);
-    if (replay !== undefined) {
-      this.#replayTerminal(replay, request.requestId);
-      return { commandName: "permissions.mode.set", requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt };
-    }
-    const accepted: ClientCommandAccepted<"permissions.mode.set"> = {
-      commandName: "permissions.mode.set",
-      requestId: request.requestId,
-      status: "accepted",
-      acceptedAt,
-    };
-    this.#bus.emit({ kind: "command.accepted", accepted });
-    void this.#runSetApprovalMode(() => service.setApprovalMode!({ mode }), request.requestId);
-    return accepted;
-  }
-
-  async #runSetApprovalMode(
-    run: () =>
-      | {
-          readonly mode: "always-ask" | "always-ask-cached" | "write" | "yolo";
-          readonly syncStatus: "complete" | "partial";
-          readonly appliedSessions: number;
-          readonly failedSessions: number;
-        }
-      | Promise<{
-          readonly mode: "always-ask" | "always-ask-cached" | "write" | "yolo";
-          readonly syncStatus: "complete" | "partial";
-          readonly appliedSessions: number;
-          readonly failedSessions: number;
-        }>,
-    requestId: CommandRequestId,
-  ): Promise<void> {
-    try {
-      const result = await run();
-      this.#emitTerminal(requestId, {
-        requestId,
-        commandName: "permissions.mode.set",
-        status: "completed",
-        result,
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    } catch (error) {
-      this.#emitTerminal(requestId, {
-        requestId,
-        commandName: "permissions.mode.set",
-        status: "failed",
-        error: toClientError(error),
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    }
+    return this.#commandLocalTask(request, () => service.setApprovalMode!({ mode }));
   }
 
   async #commandModels(
     request: ClientCommandRequest<ModelsCommandName>,
   ): Promise<ClientCommandAccepted> {
-    validateEnvelope(request);
     const service = this.#options.models;
     if (service === undefined) {
       throw clientError("CAPABILITY_UNAVAILABLE", `${request.commandName} is not available: no models adapter is wired`);
     }
-    const acceptedAt = this.#options.diagnostics.now();
-    const replay = this.#registry.accept(request, acceptedAt);
-    if (replay !== undefined) {
-      this.#replayTerminal(replay, request.requestId);
-      return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt };
-    }
-    const accepted = {
-      commandName: request.commandName,
-      requestId: request.requestId,
-      status: "accepted" as const,
-      acceptedAt,
-    };
-    this.#bus.emit({ kind: "command.accepted", accepted });
-    this.#modelReadEpoch++;
-    void this.#runModelsCommand(request, service);
-    return accepted;
-  }
-
-  async #runModelsCommand(
-    request: ClientCommandRequest<ModelsCommandName>,
-    service: HostModelsService,
-  ): Promise<void> {
-    try {
-      let result: ConfigWriteResult | ModelProviderTestResult | ModelDiscoveryResult | import("@omp-studio/client-contract").ModelCatalogRefreshResult;
+    return this.#commandLocalTask(request, async () => {
       switch (request.commandName) {
         case "models.provider.upsert":
-          result = await service.upsertProvider(request.input as never);
-          break;
+          return service.upsertProvider(request.input as never);
         case "models.provider.delete":
-          result = await service.deleteProvider(request.input as { readonly id: string; readonly expectedHash?: string });
-          break;
+          return service.deleteProvider(request.input as { readonly id: string; readonly expectedHash?: string });
         case "models.provider.setEnabled":
-          result = await service.setProviderEnabled(request.input as never);
-          break;
+          return service.setProviderEnabled(request.input as never);
         case "models.roles.set":
-          result = await service.setRole(request.input as { readonly roleId: string; readonly selector: string });
-          break;
+          return service.setRole(request.input as { readonly roleId: string; readonly selector: string });
         case "models.roles.write":
-          result = await service.writeRoles(request.input as never);
-          break;
+          return service.writeRoles(request.input as never);
         case "models.roles.create":
-          result = await service.createRole(request.input as never);
-          break;
+          return service.createRole(request.input as never);
         case "models.roles.delete":
-          result = await service.deleteRole(request.input as { readonly roleId: string });
-          break;
+          return service.deleteRole(request.input as { readonly roleId: string });
         case "models.roleStorage.set":
-          result = await service.setRoleStorage(request.input as { readonly storage: "global" | "project" });
-          break;
+          return service.setRoleStorage(request.input as { readonly storage: "global" | "project" });
         case "models.fallback.set":
-          result = await service.setFallback(request.input as never);
-          break;
+          return service.setFallback(request.input as never);
         case "models.providerOrder.set":
-          result = await service.setProviderOrder(request.input as { readonly order: ReadonlyArray<string> });
-          break;
+          return service.setProviderOrder(request.input as { readonly order: ReadonlyArray<string> });
         case "models.yml.write":
-          result = await service.writeModelsYml(request.input as never);
-          break;
+          return service.writeModelsYml(request.input as never);
         case "models.login.start":
-          result = await service.startLogin(request.input as { readonly providerId: string; readonly loginId?: string });
-          break;
+          return service.startLogin(request.input as { readonly providerId: string; readonly loginId?: string });
         case "models.login.logout":
-          result = await service.logout(request.input as { readonly providerId: string });
-          break;
+          return service.logout(request.input as { readonly providerId: string });
         case "models.provider.test":
-          result = await service.testProvider(request.input as { readonly providerId?: string; readonly api?: string; readonly endpointUrl?: string; readonly apiKey?: string });
-          break;
+          return service.testProvider(request.input as { readonly providerId?: string; readonly api?: string; readonly endpointUrl?: string; readonly apiKey?: string });
         case "models.provider.probe":
-          result = await service.probeProvider(request.input as never);
-          break;
+          return service.probeProvider(request.input as never);
         case "models.catalog.refresh":
           if (!service.refreshCatalog) throw clientError("CAPABILITY_UNAVAILABLE", "Model catalog updates are unavailable");
-          result = await service.refreshCatalog();
-          break;
+          return service.refreshCatalog();
         case "models.discovery.refresh": {
           await this.#ensureModelRuntime();
           const runtime = this.#runtimeSession();
@@ -3319,41 +3171,20 @@ export class StudioHostClientFacade implements ClientTransport {
             // Refresh the same registry that serves models.get, never a detached CLI/cache namespace.
             // A stale or older Runtime must surface its failure rather than silently falling back.
             await commands.invoke({ kind: "models.available.refresh", sessionId: snapshot.sessionId }, request.requestId);
-            result = { applied: true, runtimeEffect: "immediate", message: hostText("已刷新当前 Runtime 模型目录", "Refreshed the current Runtime model catalog") };
-          } else {
-            result = await service.refreshDiscovery();
+            return { applied: true, runtimeEffect: "immediate", message: hostText("已刷新当前 Runtime 模型目录", "Refreshed the current Runtime model catalog") };
           }
-          break;
+          return service.refreshDiscovery();
         }
         case "models.cycleOrder.set":
-          result = await service.setCycleOrder(request.input as { readonly order: ReadonlyArray<string> });
-          break;
+          return service.setCycleOrder(request.input as { readonly order: ReadonlyArray<string> });
         case "models.webSearch.set":
-          result = await service.setWebSearch(request.input as never);
-          break;
+          return service.setWebSearch(request.input as never);
         case "models.webSearch.credential.set":
-          result = await service.setWebSearchApiKey(request.input as never);
-          break;
+          return service.setWebSearchApiKey(request.input as never);
         case "models.webSearch.credential.remove":
-          result = await service.removeWebSearchApiKey(request.input as never);
-          break;
+          return service.removeWebSearchApiKey(request.input as never);
       }
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "completed",
-        result,
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    } catch (error) {
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "failed",
-        error: toClientError(error),
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    }
+    }, { onAccepted: () => { this.#modelReadEpoch++; } });
   }
 
   /**
@@ -3366,7 +3197,6 @@ export class StudioHostClientFacade implements ClientTransport {
   async #commandExtensibility(
     request: ClientCommandRequest<"plugins.setEnabled" | "skills.setEnabled" | "skills.reveal" | "skills.revealRoot">,
   ): Promise<ClientCommandAccepted> {
-    validateEnvelope(request);
     const service = this.#options.extensibility;
     if (
       service?.setEnabled === undefined
@@ -3376,52 +3206,14 @@ export class StudioHostClientFacade implements ClientTransport {
     ) {
       throw clientError("CAPABILITY_UNAVAILABLE", `${request.commandName} is not available: no extensibility adapter is wired`);
     }
-    const acceptedAt = this.#options.diagnostics.now();
-    const replay = this.#registry.accept(request, acceptedAt);
-    if (replay !== undefined) {
-      this.#replayTerminal(replay, request.requestId);
-      return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt } as ClientCommandAccepted;
-    }
-    const accepted = {
-      commandName: request.commandName,
-      requestId: request.requestId,
-      status: "accepted" as const,
-      acceptedAt,
-    };
-    this.#bus.emit({ kind: "command.accepted", accepted });
-    void this.#runExtensibilityCommand(request, service);
-    return accepted;
-  }
-
-  async #runExtensibilityCommand(
-    request: ClientCommandRequest<"plugins.setEnabled" | "skills.setEnabled" | "skills.reveal" | "skills.revealRoot">,
-    service: HostExtensibilityService,
-  ): Promise<void> {
-    try {
-      const result =
-        request.commandName === "plugins.setEnabled"
-          ? await service.setEnabled(request.input as never)
-          : request.commandName === "skills.setEnabled"
-            ? await service.setSkillEnabled(request.input as never)
-            : request.commandName === "skills.reveal"
-              ? await service.revealSkill(request.input as never)
-              : await service.revealSkillRoot(request.input as never);
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "completed",
-        result,
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    } catch (error) {
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "failed",
-        error: toClientError(error),
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    }
+    return this.#commandLocalTask(request, () => {
+      switch (request.commandName) {
+        case "plugins.setEnabled": return service.setEnabled(request.input as never);
+        case "skills.setEnabled": return service.setSkillEnabled(request.input as never);
+        case "skills.reveal": return service.revealSkill(request.input as never);
+        case "skills.revealRoot": return service.revealSkillRoot(request.input as never);
+      }
+    });
   }
 
   /**
@@ -3430,65 +3222,20 @@ export class StudioHostClientFacade implements ClientTransport {
   async #commandMcp(
     request: ClientCommandRequest<"mcp.setEnabled" | "mcp.setInstructions" | "mcp.refresh" | "mcp.test">,
   ): Promise<ClientCommandAccepted> {
-    validateEnvelope(request);
     const service = this.#options.mcp;
     if (service === undefined) {
       throw clientError("CAPABILITY_UNAVAILABLE", `${request.commandName} is not available: no MCP adapter is wired`);
     }
-    const acceptedAt = this.#options.diagnostics.now();
-    const replay = this.#registry.accept(request, acceptedAt);
-    if (replay !== undefined) {
-      this.#replayTerminal(replay, request.requestId);
-      return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt } as ClientCommandAccepted;
-    }
-    const accepted = {
-      commandName: request.commandName,
-      requestId: request.requestId,
-      status: "accepted" as const,
-      acceptedAt,
-    };
-    this.#bus.emit({ kind: "command.accepted", accepted });
-    void this.#runMcpCommand(request, service);
-    return accepted;
-  }
-
-  async #runMcpCommand(
-    request: ClientCommandRequest<"mcp.setEnabled" | "mcp.setInstructions" | "mcp.refresh" | "mcp.test">,
-    service: HostMcpService,
-  ): Promise<void> {
-    try {
-      let result: ConfigWriteResult | McpTestResult;
+    return this.#commandLocalTask(request, () => {
       switch (request.commandName) {
         case "mcp.setInstructions":
           if (!service.setInstructions) throw clientError("CAPABILITY_UNAVAILABLE", "MCP instructions are unavailable in this Host");
-          result = await service.setInstructions(request.input as never);
-          break;
-        case "mcp.setEnabled":
-          result = await service.setEnabled(request.input as never);
-          break;
-        case "mcp.refresh":
-          result = await service.refresh(request.input as never);
-          break;
-        case "mcp.test":
-          result = await service.test(request.input as never);
-          break;
+          return service.setInstructions(request.input as never);
+        case "mcp.setEnabled": return service.setEnabled(request.input as never);
+        case "mcp.refresh": return service.refresh(request.input as never);
+        case "mcp.test": return service.test(request.input as never);
       }
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "completed",
-        result,
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    } catch (error) {
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "failed",
-        error: toClientError(error),
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    }
+    });
   }
 
   /**
@@ -3500,7 +3247,6 @@ export class StudioHostClientFacade implements ClientTransport {
   async #commandAgentDefinitions(
     request: ClientCommandRequest<AgentDefinitionsCommandName>,
   ): Promise<ClientCommandAccepted> {
-    validateEnvelope(request);
     const service = this.#options.agentDefinitions;
     if (service === undefined) {
       throw clientError(
@@ -3508,56 +3254,13 @@ export class StudioHostClientFacade implements ClientTransport {
         `${request.commandName} is not available: no agent-definitions adapter is wired`,
       );
     }
-    const acceptedAt = this.#options.diagnostics.now();
-    const replay = this.#registry.accept(request, acceptedAt);
-    if (replay !== undefined) {
-      this.#replayTerminal(replay, request.requestId);
-      return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt } as ClientCommandAccepted;
-    }
-    const accepted = {
-      commandName: request.commandName,
-      requestId: request.requestId,
-      status: "accepted" as const,
-      acceptedAt,
-    };
-    this.#bus.emit({ kind: "command.accepted", accepted });
-    void this.#runAgentDefinitionsCommand(request, service);
-    return accepted;
-  }
-
-  async #runAgentDefinitionsCommand(
-    request: ClientCommandRequest<AgentDefinitionsCommandName>,
-    service: HostAgentDefinitionsService,
-  ): Promise<void> {
-    try {
-      let result: ConfigWriteResult;
+    return this.#commandLocalTask(request, () => {
       switch (request.commandName) {
-        case "agents.definition.upsert":
-          result = await service.upsert(request.input as never);
-          break;
-        case "agents.definition.delete":
-          result = await service.delete(request.input as never);
-          break;
-        case "agents.definition.configure":
-          result = await service.configure(request.input as never);
-          break;
+        case "agents.definition.upsert": return service.upsert(request.input as never);
+        case "agents.definition.delete": return service.delete(request.input as never);
+        case "agents.definition.configure": return service.configure(request.input as never);
       }
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "completed",
-        result,
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    } catch (error) {
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "failed",
-        error: toClientError(error),
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    }
+    });
   }
 
   /**
@@ -3570,7 +3273,6 @@ export class StudioHostClientFacade implements ClientTransport {
   async #commandWorkspace(
     request: ClientCommandRequest<"workspace.open" | "workspace.pick" | "workspace.openPath" | "workspace.forgetUnavailable" | "workspace.remove">,
   ): Promise<ClientCommandAccepted> {
-    validateEnvelope(request);
     const service = this.#options.workspaces;
     if (service === undefined) {
       throw clientError(
@@ -3578,90 +3280,7 @@ export class StudioHostClientFacade implements ClientTransport {
         `${request.commandName} is not available: no workspaces adapter is wired`,
       );
     }
-    const acceptedAt = this.#options.diagnostics.now();
-    const replay = this.#registry.accept(request, acceptedAt);
-    if (replay !== undefined) {
-      this.#replayTerminal(replay, request.requestId);
-      return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt };
-    }
-    const accepted = {
-      commandName: request.commandName,
-      requestId: request.requestId,
-      status: "accepted" as const,
-      acceptedAt,
-    };
-    this.#bus.emit({ kind: "command.accepted", accepted });
-    void this.#runWorkspaceCommand(request, service);
-    return accepted;
-  }
-
-  async #commandWorkspaceFile(
-    request: ClientCommandRequest<"workspace.file.create" | "workspace.directory.create" | "workspace.file.writeText" | "fs.file.writeText" | "fs.directory.create" | "fs.rename" | "fs.trash">,
-  ): Promise<ClientCommandAccepted> {
-    validateEnvelope(request);
-    const service = request.commandName.startsWith("fs.") ? this.#options.systemFiles : this.#options.workspaceFiles;
-    if (service === undefined) {
-      throw clientError("CAPABILITY_UNAVAILABLE", `${request.commandName} is not available: no workspace file adapter is wired`);
-    }
-    const acceptedAt = this.#options.diagnostics.now();
-    const replay = this.#registry.accept(request, acceptedAt);
-    if (replay !== undefined) {
-      this.#replayTerminal(replay, request.requestId);
-      return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt };
-    }
-    const accepted = { commandName: request.commandName, requestId: request.requestId, status: "accepted" as const, acceptedAt };
-    this.#bus.emit({ kind: "command.accepted", accepted });
-    void this.#runWorkspaceFileCommand(request, service);
-    return accepted;
-  }
-
-  async #runWorkspaceFileCommand(
-    request: ClientCommandRequest<"workspace.file.create" | "workspace.directory.create" | "workspace.file.writeText" | "fs.file.writeText" | "fs.directory.create" | "fs.rename" | "fs.trash">,
-    service: HostWorkspaceFileService | HostSystemFileService,
-  ): Promise<void> {
-    try {
-      let result: unknown;
-      if (request.commandName.startsWith("fs.")) {
-        const files = service as HostSystemFileService;
-        switch (request.commandName) {
-          case "fs.file.writeText": result = await files.writeText(request.input as import("@omp-studio/client-contract").SystemFileWrite); break;
-          case "fs.directory.create": result = await files.createDirectory(request.input as { parent: string; name: string }); break;
-          case "fs.rename": result = await files.rename(request.input as { path: string; name: string }); break;
-          case "fs.trash":
-            if (!files.trash) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持回收站", "This Host does not support the recycle bin"));
-            result = await files.trash(request.input as { paths: readonly string[] }); break;
-        }
-      } else {
-        const files = service as HostWorkspaceFileService;
-        const input = request.input as { readonly workspaceId: WorkspaceId; readonly path: string };
-        if (request.commandName === "workspace.file.writeText" && !files.writeText) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持文件保存，请更新 Host", "This Host does not support saving files; please update the Host"));
-        result = request.commandName === "workspace.file.writeText"
-          ? await files.writeText!(request.input as import("@omp-studio/client-contract").WorkspaceFileWrite)
-          : request.commandName === "workspace.file.create" ? await files.createFile(input) : await files.createDirectory(input);
-      }
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "completed",
-        result,
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    } catch (error) {
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "failed",
-        error: toClientError(error),
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    }
-  }
-
-  async #runWorkspaceCommand(
-    request: ClientCommandRequest<"workspace.open" | "workspace.pick" | "workspace.openPath" | "workspace.forgetUnavailable" | "workspace.remove">,
-    service: HostWorkspaceService,
-  ): Promise<void> {
-    try {
+    return this.#commandLocalTask(request, async () => {
       if (request.commandName === "workspace.openPath" && !service.openPath) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持从路径打开项目，请更新 Host", "This Host does not support opening projects by path; please update the Host"));
       if (request.commandName === "workspace.forgetUnavailable" && !service.forgetUnavailable) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持清理失效项目记录，请更新 Host", "This Host does not support forgetting unavailable projects; please update the Host"));
       if (request.commandName === "workspace.remove" && !service.remove) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持移除项目记录，请更新 Host", "This Host does not support removing project records; please update the Host"));
@@ -3675,26 +3294,44 @@ export class StudioHostClientFacade implements ClientTransport {
           ? await service.open(request.input as { readonly workspaceId: WorkspaceId })
           : await service.pick(request.input as { readonly name?: string });
       this.#lastWorkspaceModel = result;
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "completed",
-        result,
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    } catch (error) {
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "failed",
-        error: toClientError(error),
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
+      return result;
+    });
+  }
+
+  async #commandWorkspaceFile(
+    request: ClientCommandRequest<"workspace.file.create" | "workspace.directory.create" | "workspace.file.writeText" | "fs.file.writeText" | "fs.directory.create" | "fs.rename" | "fs.trash">,
+  ): Promise<ClientCommandAccepted> {
+    const service = request.commandName.startsWith("fs.") ? this.#options.systemFiles : this.#options.workspaceFiles;
+    if (service === undefined) {
+      throw clientError("CAPABILITY_UNAVAILABLE", `${request.commandName} is not available: no workspace file adapter is wired`);
     }
+    return this.#commandLocalTask(request, () => {
+      switch (request.commandName) {
+        case "fs.file.writeText":
+          return (service as HostSystemFileService).writeText(request.input as import("@omp-studio/client-contract").SystemFileWrite);
+        case "fs.directory.create":
+          return (service as HostSystemFileService).createDirectory(request.input as { parent: string; name: string });
+        case "fs.rename":
+          return (service as HostSystemFileService).rename(request.input as { path: string; name: string });
+        case "fs.trash": {
+          const files = service as HostSystemFileService;
+          if (!files.trash) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持回收站", "This Host does not support the recycle bin"));
+          return files.trash(request.input as { paths: readonly string[] });
+        }
+        case "workspace.file.writeText": {
+          const files = service as HostWorkspaceFileService;
+          if (!files.writeText) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持文件保存，请更新 Host", "This Host does not support saving files; please update the Host"));
+          return files.writeText(request.input as import("@omp-studio/client-contract").WorkspaceFileWrite);
+        }
+        case "workspace.file.create":
+          return (service as HostWorkspaceFileService).createFile(request.input as { readonly workspaceId: WorkspaceId; readonly path: string });
+        case "workspace.directory.create":
+          return (service as HostWorkspaceFileService).createDirectory(request.input as { readonly workspaceId: WorkspaceId; readonly path: string });
+      }
+    });
   }
 
   async #commandUsage(request: ClientCommandRequest<"usage.openDashboard">): Promise<ClientCommandAccepted> {
-    validateEnvelope(request);
     const service = this.#options.usage;
     if (service === undefined) {
       throw clientError(
@@ -3702,45 +3339,7 @@ export class StudioHostClientFacade implements ClientTransport {
         `${request.commandName} is not available: no usage adapter is wired`,
       );
     }
-    const acceptedAt = this.#options.diagnostics.now();
-    const replay = this.#registry.accept(request, acceptedAt);
-    if (replay !== undefined) {
-      this.#replayTerminal(replay, request.requestId);
-      return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt };
-    }
-    const accepted = {
-      commandName: request.commandName,
-      requestId: request.requestId,
-      status: "accepted" as const,
-      acceptedAt,
-    };
-    this.#bus.emit({ kind: "command.accepted", accepted });
-    void this.#runUsageCommand(request, service);
-    return accepted;
-  }
-
-  async #runUsageCommand(
-    request: ClientCommandRequest<"usage.openDashboard">,
-    service: HostUsageService,
-  ): Promise<void> {
-    try {
-      const result = await service.openDashboard();
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "completed",
-        result,
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    } catch (error) {
-      this.#emitTerminal(request.requestId, {
-        requestId: request.requestId,
-        commandName: request.commandName,
-        status: "failed",
-        error: toClientError(error),
-        observedAt: this.#options.diagnostics.now(),
-      } as CommandReceipt);
-    }
+    return this.#commandLocalTask(request, () => service.openDashboard());
   }
 
   /**
@@ -3756,7 +3355,6 @@ export class StudioHostClientFacade implements ClientTransport {
     request: ClientCommandRequest<TName>,
     commandName: TName,
   ): Promise<ClientCommandAccepted<TName>> {
-    validateEnvelope(request);
     const service = this.#options.commands;
     if (service === undefined) {
       throw clientError("CAPABILITY_UNAVAILABLE", `${commandName} is not available: no semantic command service is wired`);

@@ -1,6 +1,5 @@
 import {
   CONVERSATION_LIMITS,
-  parseConversationRuntimeEvent,
   truncateUtf8,
   utf8ByteLength,
   type ConversationRuntimeEvent,
@@ -51,6 +50,18 @@ type ReplaySession = {
 
 function turnIdOf(event: ConversationRuntimeEvent): string | undefined {
   return "turnId" in event ? event.turnId : undefined;
+}
+
+function cloneNonPrimitiveFields<T extends Record<string, unknown>>(value: T): T {
+  let copy: Record<string, unknown> | undefined;
+  for (const key of Object.keys(value)) {
+    const field = value[key];
+    if (field !== null && typeof field === "object") {
+      if (copy === undefined) copy = { ...value };
+      copy[key] = structuredClone(field);
+    }
+  }
+  return (copy ?? value) as T;
 }
 
 /**
@@ -172,10 +183,7 @@ export class ConversationEventFanout {
     }
   }
 
-  /**
-   * Allow-list parse and deliver. Returns true when a conversation event was
-   * forwarded. Mapping failure emits resync and drops the event.
-   */
+  /** Allow-list and route typed Runtime events; missing session identity requires resync. */
   forward(envelope: StudioEventEnvelope): boolean {
     const kind =
       envelope.event !== null && typeof envelope.event === "object" && "kind" in envelope.event
@@ -185,32 +193,27 @@ export class ConversationEventFanout {
       this.flush();
       return false;
     }
-    let parsed: ConversationRuntimeEvent;
-    try {
-      parsed = parseConversationRuntimeEvent(envelope.event);
-    } catch {
+    const event = envelope.event as ConversationRuntimeEvent;
+    if (typeof event.sessionId !== "string" || event.sessionId.length === 0) {
       this.emitResync("conversation mapping failed; re-read open transcripts");
       return false;
     }
     this.resetEpoch(Number(envelope.runtimeEpoch));
-    this.#coalescer.push({ ...envelope, event: parsed });
+    this.#coalescer.push(envelope as StudioEventEnvelope<ConversationRuntimeEvent>);
     return true;
   }
 
   #deliver(envelope: StudioEventEnvelope<ConversationRuntimeEvent>): void {
-    const parsed = parseConversationRuntimeEvent(envelope.event);
-    const sessionId = parsed.sessionId;
+    const sessionId = envelope.event.sessionId;
     const streamSeq = (this.#streamSeq.get(sessionId) ?? 0) + 1;
     this.#streamSeq.set(sessionId, streamSeq);
-    const event: StudioConversationForward = {
-      envelope: { ...envelope, event: parsed },
-      streamSeq,
-    };
+    const event: StudioConversationForward = { envelope, streamSeq };
     this.#remember(event);
     this.#enforceGlobalBudget(sessionId);
-    for (const listener of [...this.#listeners]) {
+    const listeners = [...this.#listeners];
+    for (const listener of listeners) {
       try {
-        listener(event);
+        listener(listeners.length > 1 ? structuredClone(event) : event);
       } catch {
         // Sibling listener isolation: one throw must not skip the rest.
       }
@@ -267,9 +270,10 @@ export class ConversationEventFanout {
         const key = `tool-updated:${event.toolCallId}`;
         const existing = session.events.get(key)?.envelope.event;
         const previous = existing?.kind === "conversation.tool.updated" ? existing : undefined;
-        const presentation = event.presentation ?? previous?.presentation;
-        const progress = event.progress ?? previous?.progress;
-        const replies = event.replies ?? previous?.replies;
+        const isolatedEvent = cloneNonPrimitiveFields(event);
+        const presentation = isolatedEvent.presentation ?? (previous?.presentation !== undefined ? structuredClone(previous.presentation) : undefined);
+        const progress = isolatedEvent.progress ?? (previous?.progress !== undefined ? structuredClone(previous.progress) : undefined);
+        const replies = isolatedEvent.replies ?? (previous?.replies !== undefined ? structuredClone(previous.replies) : undefined);
         if (this.options.incrementalToolReplay === true) {
           if (session.overflowed === true) return;
           let buffer = session.toolBuffers.get(key);
@@ -281,7 +285,7 @@ export class ConversationEventFanout {
           const truncated = event.updateMode === "replace" ? buffer.replace(event.output ?? "") : buffer.append(event.output ?? "");
           const metadata: StudioConversationForward = {
             streamSeq: forward.streamSeq,
-            envelope: { ...forward.envelope, event: { ...event, updateMode: "replace",
+            envelope: { ...forward.envelope, event: { ...isolatedEvent, updateMode: "replace",
               ...(event.output !== undefined || buffer.byteLength > 0 ? { output: "" } : {}),
               ...(event.truncated === true || truncated ? { truncated: true } : {}),
               ...(presentation !== undefined ? { presentation } : {}),
@@ -300,7 +304,7 @@ export class ConversationEventFanout {
           envelope: {
             ...forward.envelope,
             event: {
-              ...event,
+              ...isolatedEvent,
               updateMode: "replace",
               ...(bounded.text.length === 0 ? {} : { output: bounded.text }),
               ...(event.truncated === true || bounded.truncated ? { truncated: true } : {}),
@@ -433,6 +437,7 @@ export class ConversationEventFanout {
       // bytes; re-serializing the whole block per token is what we are avoiding
       // here. A truncated combine is not an append and must be measured.
       const storedBytes = session.eventBytes.get(meta.lastKey);
+      const isolatedEvent = cloneNonPrimitiveFields(event);
       this.#store(
         session,
         meta.lastKey,
@@ -440,7 +445,7 @@ export class ConversationEventFanout {
           streamSeq: forward.streamSeq,
           envelope: {
             ...(combined.truncated ? previous.envelope : forward.envelope),
-            event: { ...event, delta: combined.text },
+            event: { ...isolatedEvent, delta: combined.text },
           },
         },
         combined.truncated || storedBytes === undefined ? undefined : storedBytes + additionBytes,
@@ -453,7 +458,7 @@ export class ConversationEventFanout {
           meta.nextIndex += 1;
           this.#store(session, meta.lastKey, {
             streamSeq: forward.streamSeq,
-            envelope: { ...forward.envelope, event: { ...event, delta: remainder } },
+            envelope: { ...forward.envelope, event: { ...cloneNonPrimitiveFields(event), delta: remainder } },
           });
         }
       } else {

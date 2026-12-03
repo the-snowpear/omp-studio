@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { DockStore } from "./store";
 import { createDefaultLayout, dockReducer, instancePresetLayout, applyInstancePreset, locatePanel, normalizeLayout } from "./model";
-import type { FilePanelDescriptor, FilePanelId } from "./types";
+import type { DiagramPanelId, FilePanelDescriptor, FilePanelId } from "./types";
 
 const panel: FilePanelId = "file-view:readme";
 const descriptor: FilePanelDescriptor = { targetId: null, workspaceId: "project", path: "README.md", fileId: "file-a", title: "README.md", scope: "conversation" };
@@ -47,5 +47,25 @@ describe("file windows", () => {
     store.undo();
     expect(store.getSnapshot().layout.fileViews[panel]).toBeUndefined();
     expect(locatePanel(store.getSnapshot().layout, panel)).toBeUndefined();
+  });
+  it("keeps mixed file and diagram views through presets and undo without rolling back file state", () => {
+    const store = new DockStore(null), diagram: DiagramPanelId = "diagram-view:flow";
+    store.dispatch({ type: "file-open", panel, descriptor });
+    store.dispatch({ type: "diagram-open", panel: diagram, descriptor: { code: "flowchart LR; A-->B" } });
+    store.dispatch({ type: "move", panels: [panel, diagram], target: { region: "bottom" } });
+    store.dispatch({ type: "hide", panels: [diagram] });
+    const address = store.getSnapshot().layout.hidden[diagram];
+    store.dispatch({ type: "file-state", panel, patch: { line: 42, mode: "source" } });
+    store.applyPreset("focus");
+    expect(locatePanel(store.getSnapshot().layout, panel)?.region).toBe("bottom");
+    expect(store.getSnapshot().layout.hidden[diagram]).toEqual(address);
+    const id = store.savePreset("mixed views"), saved = store.getSnapshot().presets.find(item => item.id === id)!.layout;
+    expect(saved.fileViews).toEqual({}); expect(saved.diagramViews).toEqual({});
+    expect(JSON.stringify(saved)).not.toMatch(/file-view:|diagram-view:/);
+    store.undo(); store.redo();
+    expect(store.getSnapshot().layout.fileViews[panel]).toMatchObject({ line: 42, mode: "source" });
+    expect(store.getSnapshot().layout.diagramViews[diagram]?.code).toBe("flowchart LR; A-->B");
+    expect(locatePanel(store.getSnapshot().layout, diagram)).toBeUndefined();
+    store.dispose();
   });
 });

@@ -1,8 +1,6 @@
 export {
   resourceHandle,
-  runtimeProcessHandle,
   type ResourceHandle,
-  type RuntimeProcessHandle,
 } from "./handles.js";
 export {
   privateEndpoint,
@@ -12,4 +10,3 @@ export {
   type PlatformPort,
   type PrivateEndpoint,
 } from "./platform-port.js";
-export type { RuntimeContainmentPort } from "./containment.js";

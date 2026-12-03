@@ -33,8 +33,8 @@ export const GUI_GROUPS = {
   models: ["retry.enabled", "retry.maxRetries", "model.toolCallLoopGuard.enabled", "model.toolCallLoopGuard.threshold", "providers.cacheWarming", "tier.openai", "tier.anthropic", "tier.google", "codexResets.minBlockedMinutes", "codexResets.keepCredits", "codexResets.salvageHorizonHours"],
 } as const satisfies Record<string, readonly GuiSettingKey[]>;
 
-// These keys are represented by more complete native/prediction controls.
-export const GUI_DEDUPLICATED_KEYS = ["spelling.autocomplete", "telemetry.otlpExportEnabled", "advisor.evictStaleResults", "codexResets.autoRedeem5h", "codexResets.autoRedeemWeekly"] as const;
+// These keys are represented by more complete native/prediction/provider controls.
+export const GUI_DEDUPLICATED_KEYS = ["spelling.autocomplete", "telemetry.otlpExportEnabled", "advisor.evictStaleResults", "codexResets.autoRedeem5h", "codexResets.autoRedeemWeekly", "providers.maxInFlightRequests"] as const;
 export const SETTINGS_GUI_COVERAGE = [...Object.values(GUI_GROUPS).flat(), ...GUI_DEDUPLICATED_KEYS] satisfies readonly GuiSettingKey[];
 
 export interface SettingSearchItem {

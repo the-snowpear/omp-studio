@@ -87,7 +87,7 @@ for (const stranded of [false, true]) {
 			const original = await Bun.file(sessionFile).text();
 			const session = {
 				sessionId: "reader",
-				sessionManager: { getCwd: () => currentCwd },
+				sessionManager: { getSessionId: () => "reader", getCwd: () => currentCwd },
 				settings: Settings.isolated(),
 			} as unknown as AgentSession;
 			service = new StudioSessionWorktreesService(session);

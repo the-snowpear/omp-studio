@@ -32,10 +32,11 @@ import {
   type RuntimeInstanceId,
   type SessionId,
   type StateVersion,
+  type StudioEventEnvelope,
   type StudioHelloResponse,
 } from "@omp-studio/studio-protocol";
 import type { HostRuntimeHelloView } from "@omp-studio/host-client-api";
-import type { RuntimeProbePort, StudioRuntimeSessionController } from "@omp-studio/studio-host";
+import type { RuntimeProbePort, StudioBtwForward, StudioComputerForward, StudioConversationForward, StudioRuntimeSessionController, StudioTelemetryForward } from "@omp-studio/studio-host";
 
 import {
   createDesktopHostComposition,
@@ -143,9 +144,6 @@ function fakePlatform(profileDirectory: string): { port: PlatformPort; calls: st
       },
       runtimeExecutableName: () => "omp.exe",
       createPrivateEndpoint: async () => {
-        throw new Error("unused in composition tests");
-      },
-      createProcessContainment: () => {
         throw new Error("unused in composition tests");
       },
       revealPath: async () => {},
@@ -532,6 +530,87 @@ test("separate conversation contexts keep their selected sessions and closing on
       await two.close();
     } finally { await composition.shutdown(); }
     assert.equal(releasedEvaluations, 1, "Host shutdown releases the shared prepared evaluation Worker");
+  }));
+});
+
+for (const scoped of [false, true]) test(`${scoped ? "scoped" : "root"} view forwards all session streams and detaches the old Worker on recovery`, async () => {
+  await withTempProfile(async profileDirectory => withTempExecutable(async executablePath => {
+    const streamingSession = async (sessionId: SessionId) => {
+      let snapshot = { ...SNAPSHOT, sessionId, runtimeId: `runtime-${sessionId}` as RuntimeId };
+      const port = fakeSessionPort({ ready: true, snapshot });
+      const session = (await port.port.start({ profileDirectory } as DesktopRuntimeSessionContext))!;
+      const bus = new EventEmitter();
+      const listen = <T>(name: string, listener: (event: T) => void) => {
+        bus.on(name, listener);
+        return () => { bus.off(name, listener); };
+      };
+      const controller = session.controller;
+      session.hello = () => ({ ...HELLO_VIEW, runtimeId: snapshot.runtimeId, runtimeEpoch: snapshot.runtimeEpoch });
+      controller.publication = () => ({ commitSeq: Number(snapshot.stateVersion), publishedAt: T0, snapshot, terminalOutcomes: [] });
+      session.onPublication = listener => listen("publication", listener);
+      controller.onConversationEvent = listener => listen("conversation", listener);
+      controller.onConversationResync = listener => listen("resync", listener);
+      controller.onTelemetryEvent = listener => listen("telemetry", listener);
+      controller.onBtwEvent = listener => listen("btw", listener);
+      controller.onComputerEvent = listener => listen("computer", listener);
+      return { session, bus, emit() {
+        snapshot = { ...snapshot, stateVersion: (Number(snapshot.stateVersion) + 1) as StateVersion };
+        const envelope = <T>(event: T): StudioEventEnvelope<T> => ({
+          type: "studio.event", runtimeEpoch: snapshot.runtimeEpoch, stateVersion: snapshot.stateVersion,
+          eventSeq: Number(snapshot.stateVersion) as StudioEventEnvelope["eventSeq"], occurredAt: T0, event,
+        });
+        bus.emit("publication", controller.publication());
+        bus.emit("conversation", { streamSeq: Number(snapshot.stateVersion), envelope: envelope({
+          kind: "conversation.message.started", sessionId, turnId: "turn-1", messageId: "message-1", role: "assistant", createdAt: T0,
+        }) } satisfies StudioConversationForward);
+        bus.emit("telemetry", { envelope: envelope({ kind: "session.telemetry.changed", sessionId, telemetry: {
+          sessionId, capturedAt: T0, tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0 }, context: null,
+        } }) } satisfies StudioTelemetryForward);
+        bus.emit("btw", { envelope: envelope({ kind: "btw.changed", snapshot: { ephemeralId: "btw-1", status: "running", text: "answer" } }) } satisfies StudioBtwForward);
+        bus.emit("computer", { envelope: {
+          type: "computer.event", runtimeEpoch: snapshot.runtimeEpoch, stateVersion: snapshot.stateVersion, occurredAt: T0,
+          event: { kind: "reset", sessionId, revision: Number(snapshot.stateVersion) },
+        } } satisfies StudioComputerForward);
+        bus.emit("resync", "re-read transcripts");
+      } };
+    };
+    const first = await streamingSession("streams-first" as SessionId), second = await streamingSession("streams-second" as SessionId);
+    let current = first.session;
+    const composition = await createDesktopHostComposition({
+      platform: fakePlatform(profileDirectory).port, authorityLock: fakeAuthorityLock().port,
+      privateEndpoint: fakePrivateEndpoint().port,
+      resolver: { probe: fullParityProbe() }, preference: { kind: "system", executable: executablePath, allowLimited: false },
+      runtimeSession: {
+        start: async () => first.session, stop: async () => {}, ensure: async () => current,
+        sessionFor: () => current, openContextSession: async () => current,
+      },
+      facade: { resolveImportWorkspace: async () => profileDirectory },
+    });
+    try {
+      const transport = scoped ? await composition.transport.openContext!({ workspaceId: "workspace-streams" as WorkspaceId, sessionId: "streams-first" as SessionId }) : composition.transport;
+      const kinds = ["snapshot", "conversation.changed", "telemetry.changed", "btw.changed", "computer.changed", "resync.required"];
+      const seen: string[] = [];
+      transport.subscribe({ scope: "all" }, event => { if (kinds.includes(event.kind)) seen.push(event.kind); });
+      first.emit();
+      assert.deepEqual(seen, kinds);
+      current = second.session;
+      const completed = deferred<void>();
+      const off = transport.subscribe({ scope: "command", requestId: "streams-recover" as CommandRequestId }, event => {
+        if (event.kind === "command.receipt") { assert.equal(event.receipt.status, "completed"); completed.resolve(); }
+      });
+      await transport.command({ commandName: "runtime.ensure", input: { force: true }, requestId: "streams-recover" as CommandRequestId, idempotencyKey: "streams-recover" as IdempotencyKey });
+      await completed.promise;
+      off();
+      assert.equal((await transport.bootstrap()).snapshot?.sessionId, "streams-second");
+      seen.length = 0;
+      first.emit();
+      assert.deepEqual(seen, [], "the old Worker must not feed the recovered view");
+      second.emit();
+      assert.deepEqual(seen, kinds);
+      if (scoped) await transport.close();
+    } finally { await composition.shutdown(); }
+    assert.deepEqual(first.bus.eventNames(), []);
+    assert.deepEqual(second.bus.eventNames(), []);
   }));
 });
 
@@ -1389,5 +1468,50 @@ test("Runtime maintenance rejects missing rollback targets and active residents"
     } finally {
       await composition.shutdown();
     }
+  });
+});
+
+test("openView and openContext reject once shutdown has begun", async () => {
+  await withTempProfile(async (profileDirectory) => {
+    const composition = await createDesktopHostComposition({
+      platform: fakePlatform(profileDirectory).port,
+      authorityLock: fakeAuthorityLock().port,
+      privateEndpoint: fakePrivateEndpoint().port,
+      runtimeSession: fakeSessionPort({ ready: true }).port,
+    });
+    await composition.shutdown();
+    await assert.rejects(() => composition.openView!(), /closed/);
+    const openContext = (composition.facade as unknown as { openContext?: (scope: { workspaceId: WorkspaceId }) => Promise<unknown> }).openContext;
+    assert.ok(openContext);
+    await assert.rejects(() => openContext({ workspaceId: "ws-0001" as WorkspaceId }), /closed/);
+  });
+});
+
+test("shutdown finishes releasing runtime, endpoint, and lease even when a sub-resource cleanup fails", async () => {
+  await withTempProfile(async (profileDirectory) => {
+    await withTempExecutable(async (executablePath) => {
+      const lock = fakeAuthorityLock();
+      const endpoint = fakePrivateEndpoint();
+      const session = fakeSessionPort({ ready: true });
+      const composition = await createDesktopHostComposition({
+        platform: fakePlatform(profileDirectory).port,
+        authorityLock: lock.port,
+        privateEndpoint: endpoint.port,
+        runtimeSession: session.port,
+        resolver: { probe: fullParityProbe() },
+        preference: { kind: "system", executable: executablePath, allowLimited: false },
+        facade: {
+          disposeHostOperations: () => {
+            throw new Error("sub-resource cleanup failed");
+          },
+        },
+      });
+
+      await assert.rejects(() => composition.shutdown(), /sub-resource cleanup failed/);
+      assert.deepEqual(session.calls, ["session.start", "session.stop"]);
+      assert.deepEqual(endpoint.calls, ["endpoint.create", "endpoint.release"]);
+      assert.deepEqual(lock.calls, ["acquire", "lease.release"]);
+      assert.equal(lock.released, true);
+    });
   });
 });

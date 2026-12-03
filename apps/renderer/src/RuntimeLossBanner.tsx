@@ -29,7 +29,7 @@ export function RuntimeLossBanner({
   onOpenDiagnostics?: () => void;
 }) {
   const { marks } = usePreviewMode();
-  const { resolvedLanguage } = useI18n();
+  const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState<ActionProgress | null>(null);
@@ -79,10 +79,10 @@ export function RuntimeLossBanner({
         detail: zh ? "发送消息时会自动连接，也可以现在连接。" : "It connects automatically when sending a message, or you can connect now.",
       }
     : status === "disconnected"
-      ? formatRuntimeDisconnectCopy(runtime?.disconnectCode, runtime?.disconnectReason)
-      : formatRuntimeUnavailableCopy(runtime?.unavailableCode, runtime?.unavailableReason);
+      ? formatRuntimeDisconnectCopy(runtime?.disconnectCode, runtime?.disconnectReason, t, runtime)
+      : formatRuntimeUnavailableCopy(runtime?.unavailableCode, runtime?.unavailableReason, t, runtime?.rejectionCode);
   const actionMessage = message !== null && !copy.detail.includes(message) ? message : null;
-  const auto = runtime?.autoRespawn === undefined ? undefined : formatRuntimeAutoRespawnCopy(runtime.autoRespawn);
+  const auto = runtime?.autoRespawn === undefined ? undefined : formatRuntimeAutoRespawnCopy(runtime.autoRespawn, t);
   const canReconnect = runtimeCanReconnect(runtime);
   const tone = dormant ? "blue" : "red";
   const className = `${variant === "hub" ? `hub-conn ${tone}` : `banner ${tone}`}${busy ? " is-busy" : ""}${floatClass}`;

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
 	parseStudioRequest,
+	type ConversationTranscriptPage,
 	STUDIO_IMPLEMENTED_CAPABILITIES,
 	StudioFrameError,
 	type StudioSnapshotResponse,
@@ -11,7 +12,6 @@ import {
 	CONVERSATION_BRANCH_SUMMARY_MAPPING,
 	CONVERSATION_LIMITS,
 	CONVERSATION_MESSAGE_DELTA_INCREMENTS_STATE_VERSION,
-	parseConversationRuntimeEvent,
 	parseConversationTranscriptPage,
 	SESSION_TRANSCRIPT_READ_CAPABILITY,
 	SESSION_TRANSCRIPT_READ_CONCURRENCY,
@@ -60,7 +60,7 @@ const page = {
 	headCursor: "opaque-head",
 	olderCursor: "opaque-older",
 	hasMoreBefore: true,
-};
+} satisfies ConversationTranscriptPage;
 
 describe("session transcript contract mirror", () => {
 	test("advertises session.history only after the Runtime reader exists", () => {
@@ -122,15 +122,12 @@ describe("session transcript contract mirror", () => {
 		expect(parsed.items.map(item => item.kind)).toEqual(["resetBoundary", "message", "message", "compaction"]);
 	});
 
-	test("rejects extra keys, missing fields, branch_summary, and over-limit pages", () => {
-		expect(() => parseConversationTranscriptPage({ ...page, extra: true })).toThrow(StudioConversationError);
-		expect(() => parseConversationTranscriptPage({ ...page, hasMoreBefore: "yes" })).toThrow(StudioConversationError);
-		expect(() =>
-			parseConversationTranscriptPage({
-				...page,
-				items: [{ kind: "branch_summary", itemId: "x", parentId: null, createdAt: "2026-08-15T00:00:00.000Z" }],
-			}),
-		).toThrow(StudioConversationError);
+	test("preserves projected page items while enforcing routing, cursor and page budgets", () => {
+		const extended = { ...page, futureMetadata: { revision: 1 } };
+		expect(parseConversationTranscriptPage(extended)).toBe(extended);
+		expect(() => parseConversationTranscriptPage({ ...page, runtimeEpoch: 0 })).toThrow(StudioConversationError);
+		expect(() => parseConversationTranscriptPage({ ...page, sessionId: "" })).toThrow(StudioConversationError);
+		expect(() => parseConversationTranscriptPage({ ...page, headCursor: "" })).toThrow(StudioConversationError);
 		const tooMany = Array.from({ length: CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_MAX + 1 }, (_, index) => ({
 			kind: "resetBoundary" as const,
 			itemId: `reset-${index}`,
@@ -138,6 +135,9 @@ describe("session transcript contract mirror", () => {
 			createdAt: "2026-08-15T00:00:00.000Z",
 		}));
 		expect(() => parseConversationTranscriptPage({ ...page, items: tooMany })).toThrow(StudioConversationError);
+		expect(() =>
+			parseConversationTranscriptPage({ ...page, futureMetadata: "x".repeat(CONVERSATION_LIMITS.PAGE_MAX_BYTES) }),
+		).toThrow(StudioConversationError);
 	});
 
 	test("snapshot messagesCursor is an optional opaque head hint", () => {
@@ -168,137 +168,5 @@ describe("session transcript contract mirror", () => {
 		};
 		expect(snapshot.messagesCursor).toBe("opaque-head");
 		expect("items" in snapshot).toBe(false);
-	});
-
-	test("parses every live conversation event kind and rejects inner occurredAt and id mismatch", () => {
-		const events = [
-			{
-				kind: "conversation.message.started",
-				sessionId: "session-1",
-				turnId: "turn-1",
-				messageId: "msg-1",
-				role: "assistant",
-				createdAt: "2026-08-15T00:00:00.000Z",
-			},
-			{
-				kind: "conversation.message.delta",
-				sessionId: "session-1",
-				turnId: "turn-1",
-				messageId: "msg-1",
-				blockId: "block-1",
-				blockType: "text",
-				delta: "Hi",
-			},
-			{
-				kind: "conversation.message.completed",
-				sessionId: "session-1",
-				turnId: "turn-1",
-				messageId: "msg-1",
-				item: {
-					kind: "message",
-					itemId: "msg-1",
-					parentId: null,
-					createdAt: "2026-08-15T00:00:00.000Z",
-					role: "assistant",
-					content: [{ type: "text", text: "Hi" }],
-				},
-			},
-			{
-				kind: "conversation.tool.started",
-				sessionId: "session-1",
-				turnId: "turn-1",
-				messageId: "msg-1",
-				toolCallId: "call-1",
-				toolName: "Read",
-				startedAt: "2026-08-15T00:00:01.000Z",
-			},
-			{
-				kind: "conversation.tool.updated",
-				sessionId: "session-1",
-				turnId: "turn-1",
-				toolCallId: "call-1",
-				updateMode: "replace",
-				output: "out",
-			},
-			{
-				kind: "conversation.tool.completed",
-				sessionId: "session-1",
-				turnId: "turn-1",
-				toolCallId: "call-1",
-				result: { type: "toolResult", toolCallId: "call-1", isError: false },
-				completedAt: "2026-08-15T00:00:02.000Z",
-			},
-			{ kind: "conversation.turn.completed", sessionId: "session-1", turnId: "turn-1" },
-			{ kind: "conversation.turn.aborted", sessionId: "session-1", turnId: "turn-1" },
-			{ kind: "conversation.compaction.started", sessionId: "session-1", action: "auto" },
-			{ kind: "conversation.compaction.completed", sessionId: "session-1", aborted: true },
-			{ kind: "conversation.notice", sessionId: "session-1", level: "info", message: "ok" },
-		];
-		for (const event of events) {
-			expect(parseConversationRuntimeEvent(event).kind as string).toBe(event.kind as string);
-		}
-		expect(() =>
-			parseConversationRuntimeEvent({
-				kind: "conversation.message.started",
-				sessionId: "session-1",
-				turnId: "turn-1",
-				messageId: "msg-1",
-				role: "assistant",
-				createdAt: "2026-08-15T00:00:00.000Z",
-				occurredAt: "2026-08-15T00:00:00.000Z",
-			}),
-		).toThrow(StudioConversationError);
-		expect(() =>
-			parseConversationRuntimeEvent({
-				kind: "conversation.message.completed",
-				sessionId: "session-1",
-				turnId: "turn-1",
-				messageId: "live-1",
-				item: {
-					kind: "message",
-					itemId: "persisted-2",
-					parentId: null,
-					createdAt: "2026-08-15T00:00:00.000Z",
-					role: "assistant",
-					content: [{ type: "text", text: "Hi" }],
-				},
-			}),
-		).toThrow(StudioConversationError);
-	});
-
-	test("completed assistant messages may carry a live-only provider error", () => {
-		const event = {
-			kind: "conversation.message.completed" as const,
-			sessionId: "session-1",
-			turnId: "turn-1",
-			messageId: "msg-1",
-			item: {
-				kind: "message" as const,
-				itemId: "msg-1",
-				parentId: null,
-				createdAt: "2026-08-15T00:00:00.000Z",
-				role: "assistant" as const,
-				content: [],
-			},
-			error: {
-				message: "Model is not supported by composite groups",
-				status: 400,
-				provider: "sub2api-go",
-				model: "mimo-v2.5",
-			},
-		};
-		expect(parseConversationRuntimeEvent(event)).toEqual(event);
-		expect(() =>
-			parseConversationRuntimeEvent({
-				...event,
-				error: { message: "" },
-			}),
-		).toThrow(StudioConversationError);
-		expect(() =>
-			parseConversationRuntimeEvent({
-				...event,
-				error: { message: "fail", extra: true },
-			}),
-		).toThrow(StudioConversationError);
 	});
 });

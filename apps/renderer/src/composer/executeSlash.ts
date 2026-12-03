@@ -1,0 +1,93 @@
+import type { CommandName, OperatorInvokeOutcome, PromptImageInput, StudioClient, ThreadId } from "@omp-studio/client-contract";
+import { bindSlashTypedCommand, isDestructiveMemoryClear, resolveSlashExecute, type SlashNativeUi, type StudioSlashCommand } from "./commands";
+import { selectiveCommitHandoff, type SelectiveCommitIntent } from "../commit/commitIntent";
+import { waitReceipt } from "../hostError";
+
+type BoundSlashCommand = { readonly name: CommandName; readonly input: Record<string, unknown> };
+
+export type SlashExecution = {
+  readonly client: StudioClient;
+  readonly preview: boolean;
+  readonly threadId?: ThreadId | undefined;
+  readonly images?: readonly PromptImageInput[] | undefined;
+  readonly onConfirmDestructive: (command: StudioSlashCommand, args: string) => boolean;
+  readonly onUnavailable: (command: StudioSlashCommand) => void;
+  readonly onNativeUi: (ui: SlashNativeUi, args?: string) => void;
+  readonly onBtw: (question: string, command: StudioSlashCommand, args: string, images?: readonly PromptImageInput[] | undefined) => Promise<boolean>;
+  readonly onPreview: (command: StudioSlashCommand, args: string) => Promise<boolean> | boolean;
+  readonly onTyped: (command: BoundSlashCommand) => Promise<boolean>;
+  readonly onCommit: (intent: Omit<SelectiveCommitIntent, "key">) => void;
+  readonly onPinCompleted: () => Promise<void> | void;
+  readonly onCompactPending: (pending: boolean, token?: number) => number | void;
+  readonly isCompactCancelled: (token?: number) => boolean;
+  readonly onCompactCancelled: () => void;
+  readonly onCompactComplete: (output: readonly string[]) => void;
+  readonly onInvokeOutcome: (command: StudioSlashCommand, outcome: OperatorInvokeOutcome) => Promise<boolean> | boolean;
+  readonly onInvokeError: (command: StudioSlashCommand, error: unknown) => void;
+  readonly onBindError: (message: string) => void;
+};
+
+/** One slash dispatch and domain-completion pipeline for Composer and the Capabilities catalog. */
+export async function executeSlashCommand(command: StudioSlashCommand, args: string, context: SlashExecution): Promise<boolean> {
+  // Local files remain available even while the Runtime is waiting for input.
+  if (command.ui === "local-files") { context.onNativeUi("local-files", args.trim()); return true; }
+  if (command.availability === "disabled") {
+    context.onUnavailable(command);
+    return false;
+  }
+  const destructive = command.risk === "destructive" || isDestructiveMemoryClear(command, args);
+  if (destructive && !context.preview && !context.onConfirmDestructive(command, args)) return false;
+  const execute = resolveSlashExecute(command, args);
+  if (execute.kind === "none") return false;
+  if (execute.kind === "native-ui") {
+    context.onNativeUi(execute.ui);
+    return true;
+  }
+  if (command.side && execute.kind === "invoke") {
+    return context.onBtw(`/${command.name}${args ? ` ${args}` : ""}`, command, args, context.images);
+  }
+  if (execute.kind === "typed" && execute.name === "btw.ask") {
+    const question = typeof execute.input.question === "string" ? execute.input.question : args.trim();
+    return context.onBtw(question, command, args, context.images);
+  }
+  if (context.preview) {
+    if (execute.kind === "invoke" && execute.commandId === "builtin.commit") {
+      context.onCommit(args.trim() ? { instructions: args.trim() } : {});
+      return true;
+    }
+    return context.onPreview(command, args);
+  }
+  if (execute.kind === "typed") {
+    const bound = bindSlashTypedCommand(execute, context.threadId === undefined ? {} : { threadId: context.threadId });
+    if (!bound.ok) { context.onBindError(bound.error); return false; }
+    return context.onTyped(bound);
+  }
+  const compacting = execute.commandId === "builtin.compact";
+  const compactToken = compacting ? context.onCompactPending(true) : undefined;
+  const token = typeof compactToken === "number" ? compactToken : undefined;
+  try {
+    const handle = await context.client.command("operator.invoke", {
+      commandId: execute.commandId,
+      ...(execute.arguments ? { arguments: execute.arguments } : {}),
+    });
+    const outcome = await waitReceipt<OperatorInvokeOutcome>(context.client, handle.requestId);
+    if (compacting) {
+      if (context.isCompactCancelled(token)) context.onCompactCancelled();
+      else context.onCompactComplete(outcome.output);
+      return true;
+    }
+    const commit = execute.commandId === "builtin.commit" ? selectiveCommitHandoff(outcome.result) : undefined;
+    if (commit) { context.onCommit(commit); return true; }
+    if (command.name === "pin") await context.onPinCompleted();
+    return await context.onInvokeOutcome(command, outcome);
+  } catch (error) {
+    if (compacting && context.isCompactCancelled(token)) {
+      context.onCompactCancelled();
+      return true;
+    }
+    context.onInvokeError(command, error);
+    return false;
+  } finally {
+    if (compacting) context.onCompactPending(false, token);
+  }
+}

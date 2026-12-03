@@ -37,7 +37,7 @@ import { BrowserDockInstances } from "../browser/BrowserDockInstances";
 import { ComputerLinkProvider } from "../computer/links";
 import type { ComputerFrameIntent } from "../computer/types";
 import { TokenCounterPane } from "../usage/TokenCounterPane";
-import { SelectiveCommitPane, selectiveCommitHandoff, type SelectiveCommitIntent } from "../commit/SelectiveCommitPane";
+import { SelectiveCommitPane, type SelectiveCommitIntent } from "../commit/SelectiveCommitPane";
 import { SelectiveCommitLauncherProvider } from "../commit/SelectiveCommitLauncher";
 import { setHubIntent, setModelConfigIntent, setSettingsIntent } from "../pageIntents";
 import { conversationViewLeases } from "../conversation/conversationViews";
@@ -61,7 +61,8 @@ import { ComposerModePicker } from "../ComposerModePicker";
 import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer";
 import { dragComposerCapsule } from "../composer/capsuleDrag";
 import { useOpenFile } from "../files/fileLinks";
-import { bindSlashTypedCommand, composerSlashCatalog, composerSlashExecute, isDestructiveMemoryClear, planComposerSend, resolveSlashExecute, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
+import { composerSlashCatalog, composerSlashExecute, planComposerSend, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
+import { executeSlashCommand } from "../composer/executeSlash";
 import { LuxOrbit } from "../lux/LuxOrbit";
 import { composerFollowUpEnabled, composerOwnerSessionId, composerOwnsLiveSnapshot, composerPromptEnabled, composerQueueEnabled, composerRunningForTarget, createComposerDispatchGate, promptTargetChanged, visibleQueuedMessages } from "../composer/dispatch";
 import { beginQueueEdit, cancelQueueEdit, commitQueueEdit, parkQueueEdit, snapshotOfQueued, switchQueueEdit, type QueueEditState } from "../composer/queueEdit";
@@ -147,7 +148,7 @@ import { useComposerCollisionCollapse } from "../composer/useComposerCollisionCo
 import { BOTTOM_PANEL_DEFAULT, BottomPanelChrome } from "./BottomPanelChrome";
 import { snapshotFrom } from "./shellState";
 import { canStartPlanSaveAndQuit, isLiveSessionPreferenceCommand, planSaveAndQuitNotice } from "./sessionActions";
-import { takeSlashUiIntent } from "./slashUiIntent";
+import { takeSlashUiIntent, type SlashUiIntent } from "./slashUiIntent";
 import { GitWorkbenchPanels } from "../git/GitWorkbenchPanels";
 
 const SpillReader = lazyPanel(() => import("../capabilities/ResourcesPane").then(module => ({ default: module.ResourceReader })));
@@ -225,7 +226,7 @@ const PROMPT_SEND_PHASE_LABEL: Record<PromptSendPhase, string> = {
   initiating: "Initiating",
 };
 
-export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, onComposerDraftChange, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
+export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, onComposerDraftChange, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
   workbenchVisible: boolean;
   railMode: "hidden" | "expanded" | "compact";
   state: ViewState;
@@ -296,7 +297,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   /** 顶栏 / slash Compact 已发出、命令尚未结束。 */
   compactPending?: boolean;
   onCompactThread: () => void;
-  onCompactPending?: (pending: boolean) => void;
+  onCompactPending?: (pending: boolean, token?: number) => number | void;
+  isCompactCancelled?: (token?: number) => boolean;
   onViewedTelemetryRefresh?: () => void;
   telemetryRefreshToken?: number;
   onComposerDraftChange?: (sessionId: string, draft: ComposerSnapshot) => void;
@@ -919,11 +921,12 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     // 「压缩中」行，压缩完成、执行提交（收到回执）后再熄灭——快照的
     // isCompacting 推送在 Plan 审批路径上不保证及时可见（尤其 snapcompact）。
     const compacting = id === "compact";
-    if (compacting) onCompactPending?.(true);
+    const compactToken = compacting ? onCompactPending?.(true) : undefined;
+    const token = typeof compactToken === "number" ? compactToken : undefined;
     try {
       return await submitPlanDecision(id);
     } finally {
-      if (compacting) onCompactPending?.(false);
+      if (compacting) onCompactPending?.(false, token);
     }
   }, [onCompactPending, submitPlanDecision]);
   /** 收集「保存并退出」的目标路径：桌面端经白名单 IPC 走 Main 的原生另存为
@@ -2152,9 +2155,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     }
     onOpenChanges();
   }
-  function openSlashUi(ui: SlashNativeUi): void {
+  function openSlashUi(ui: SlashNativeUi, args?: string): void {
     if (ui === "context-viewer") { openContextInspector(); return; }
-    if (ui === "local-files") { openLocalFiles(); return; }
+    if (ui === "local-files") { openLocalFiles(args); return; }
     if (ui === "model-picker") {
       setModelMenuNonce((value) => value + 1);
       return;
@@ -2195,105 +2198,69 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     }
     onSlashUi(ui);
   }
-  const openSlashUiRef = useRef(openSlashUi);
-  openSlashUiRef.current = openSlashUi;
+  const openSlashIntent = (intent: SlashUiIntent) => {
+    if (typeof intent === "string") openSlashUi(intent);
+    else if (intent.ui === "local-files") openLocalFiles(intent.name);
+    else openSelectiveCommit(intent.intent);
+  };
+  const openSlashUiRef = useRef(openSlashIntent);
+  openSlashUiRef.current = openSlashIntent;
   useEffect(() => {
     if (mdi && !mdi.active) return;
-    const ui = takeSlashUiIntent();
+    const ui = takeSlashUiIntent(window);
     if (ui !== undefined) openSlashUiRef.current(ui);
     const receive = (event: Event) => {
       if (mdi && !mdi.active) return;
-      openSlashUiRef.current((event as CustomEvent<SlashNativeUi>).detail);
+      const intent = takeSlashUiIntent(window) ?? (event as CustomEvent<SlashUiIntent>).detail;
+      openSlashUiRef.current(intent);
     };
     window.addEventListener("omp-studio-slash-ui", receive);
     return () => window.removeEventListener("omp-studio-slash-ui", receive);
   }, [mdi?.active, window]);
   async function runSlashCommand(command: StudioSlashCommand, args: string, images?: readonly PromptImageInput[]): Promise<boolean> {
-    if (command.ui === "local-files") { openLocalFiles(args.trim()); return true; }
-    if (command.availability === "disabled") {
-      setComposerError(command.disabledReason ?? (zhRef.current ? `/${command.name} 暂不可用` : `/${command.name} is unavailable`));
-      return false;
-    }
-    const destructive = command.risk === "destructive" || isDestructiveMemoryClear(command, args);
-    if (destructive && !preview && !window.confirm(zhRef.current ? `确定执行 /${command.name}${args ? ` ${args}` : ""}？此操作会改会话状态。` : `Run /${command.name}${args ? ` ${args}` : ""}? This modifies session state.`)) {
-      return false;
-    }
-    const execute = resolveSlashExecute(command, args);
-    if (execute.kind === "none") return false;
-    if (execute.kind === "native-ui") {
-      openSlashUi(execute.ui);
-      return true;
-    }
-    if (command.side && execute.kind === "invoke") {
-      dock.store.dispatch({ type: "open", panel: "btw" });
-      if (preview) { onBtwPreviewAsk(); return true; }
-      return btwSession.ask(`/${command.name}${args ? ` ${args}` : ""}`, true, images ? [...images] : undefined, { name: command.name, arguments: args });
-    }
-    /* BTW 不走通用 run()：ask 的回执带着 branchToken，那是唯一能拿到它的地方，
-       而 run() 只回报成败。同时把浮窗唤起来，placement 保持上次的偏好。
-       预览开时同样走这条路径：打开演示浮窗，问题用输入框里的原文，不调 Host。 */
-    if (execute.kind === "typed" && execute.name === "btw.ask") {
-      const question = typeof execute.input.question === "string" ? execute.input.question : args.trim();
-      dock.store.dispatch({ type: "open", panel: "btw" });
-      if (preview) {
-        onBtwPreviewAsk();
-        if (question.length === 0) return true;
-      }
-      if (question.length === 0) { await btwSession.refreshHistory?.(); return true; }
-      return await btwSession.ask(question, true, images ? [...images] : undefined);
-    }
-    if (preview) {
-      if (execute.kind === "invoke" && execute.commandId === "builtin.commit") {
-        openSelectiveCommit(args.trim() ? { instructions: args.trim() } : {});
-        return true;
-      }
-      if (marks) setStatusToast(zhRef.current ? `演示：/${command.name}${args ? ` ${args}` : ""}` : `Demo: /${command.name}${args ? ` ${args}` : ""}`);
-      return true;
-    }
-    if (execute.kind === "typed") {
-      const bound = bindSlashTypedCommand(execute, selectedThreadId === undefined ? {} : { threadId: selectedThreadId });
-      if (!bound.ok) {
-        setComposerError(bound.error);
-        return false;
-      }
-      return run(bound.name, bound.input as CommandInput<CommandName>);
-    }
-    if (execute.kind === "invoke") {
-      const compacting = execute.commandId === "builtin.compact";
-      if (compacting) onCompactPending?.(true);
-      try {
-        const handle = await client.command("operator.invoke", {
-          commandId: execute.commandId,
-          ...(execute.arguments ? { arguments: execute.arguments } : {}),
-        });
-        const outcome = await waitReceipt<OperatorInvokeOutcome>(client, handle.requestId);
-        const commitDraft = execute.commandId === "builtin.commit" ? selectiveCommitHandoff(outcome.result) : undefined;
-        if (commitDraft) {
-          /* builtin.commit only prepares a native draft; the panel owns preview and confirmation. */
-          openSelectiveCommit(commitDraft);
-        } else if (compacting) {
-          const notice = compactNoticeFromOutput(outcome.output, { successText: zhRef.current ? "已压缩上下文" : "Context compacted" });
-          setStatusToast(notice.text);
-          if (notice.ok) onViewedTelemetryRefresh?.();
-        } else if (command.name === "pin") {
-          // `/pin` persists Runtime's global session-pins.json. Refresh only
-          // after the authoritative command receipt so the next render cannot
-          // race the Runtime's file write.
-          await onPinCompleted?.();
-        } else {
-          const line = outcome.output.find((item) => item.trim().length > 0);
-          setStatusToast(line ?? (zhRef.current ? `已执行 /${command.name}` : `Executed /${command.name}`));
+    const ok = await executeSlashCommand(command, args, {
+      client,
+      preview,
+      ...(selectedThreadId === undefined ? {} : { threadId: selectedThreadId }),
+      ...(images === undefined ? {} : { images }),
+      onConfirmDestructive: (row, value) => window.confirm(zhRef.current ? `确定执行 /${row.name}${value ? ` ${value}` : ""}？此操作会改会话状态。` : `Run /${row.name}${value ? ` ${value}` : ""}? This modifies session state.`),
+      onUnavailable: row => setComposerError(row.disabledReason ?? (zhRef.current ? `/${row.name} 暂不可用` : `/${row.name} is unavailable`)),
+      onNativeUi: openSlashUi,
+      onBtw: async (question, row, value, attachedImages) => {
+        dock.store.dispatch({ type: "open", panel: "btw" });
+        if (preview) {
+          onBtwPreviewAsk();
+          if (row.side || question.length === 0) return true;
         }
-        setComposerError(undefined);
+        if (!row.side && question.length === 0) { await btwSession.refreshHistory?.(); return true; }
+        return btwSession.ask(question, true, attachedImages ? [...attachedImages] : undefined,
+          row.side ? { name: row.name, arguments: value } : undefined);
+      },
+      onPreview: (row, value) => {
+        if (marks) setStatusToast(zhRef.current ? `演示：/${row.name}${value ? ` ${value}` : ""}` : `Demo: /${row.name}${value ? ` ${value}` : ""}`);
         return true;
-      } catch (error) {
-        setComposerError(hostErrorMessage(error, zhRef.current ? `/${command.name} 失败` : `/${command.name} failed`));
-        return false;
-      } finally {
-        if (compacting) onCompactPending?.(false);
-      }
-    }
-    return false;
+      },
+      onTyped: bound => run(bound.name, bound.input as CommandInput<CommandName>),
+      onCommit: openSelectiveCommit,
+      onPinCompleted: () => onPinCompleted?.(),
+      onCompactPending: (pending, token) => onCompactPending?.(pending, token),
+      isCompactCancelled: token => isCompactCancelled?.(token) ?? false,
+      onCompactCancelled: () => setStatusToast(zhRef.current ? "已取消压缩" : "Compaction cancelled"),
+      onCompactComplete: output => {
+        const notice = compactNoticeFromOutput(output, { successText: zhRef.current ? "已压缩上下文" : "Context compacted" });
+        setStatusToast(notice.text);
+        if (notice.ok) onViewedTelemetryRefresh?.();
+      },
+      onInvokeOutcome: (row, outcome) => {
+        const line = outcome.output.find(item => item.trim().length > 0);
+        setStatusToast(line ?? (zhRef.current ? `已执行 /${row.name}` : `Executed /${row.name}`));
+        return true;
+      },
+      onInvokeError: (row, error) => setComposerError(hostErrorMessage(error, zhRef.current ? `/${row.name} 失败` : `/${row.name} failed`)),
+      onBindError: setComposerError,
+    });
+    if (ok) setComposerError(undefined);
+    return ok;
   }
   const commitBlocked = preview ? undefined
     : !runtimeConnected || !executionMatches || !snapshot?.sessionId ? (zh ? "连接 Runtime 并打开会话后可用" : "Available once a Runtime session is open")

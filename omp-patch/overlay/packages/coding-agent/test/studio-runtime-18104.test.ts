@@ -193,8 +193,12 @@ test("worktree removal preserves files changed after review and startup policy f
 		manager = SessionManager.create(cwd);
 		const settings = Settings.isolated();
 		cfgWorktreeOnStart.override(settings, "ask");
+		const sessionId = manager.getSessionId();
+		let providerSessionId = sessionId;
 		const session = {
-			sessionId: manager.getSessionId(),
+			get sessionId() {
+				return providerSessionId;
+			},
 			sessionManager: manager,
 			messages: [],
 			settings,
@@ -203,18 +207,28 @@ test("worktree removal preserves files changed after review and startup policy f
 		} as unknown as AgentSession;
 		service = new StudioSessionWorktreesService(session);
 		await expect(service.ensureStartResolved()).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
-		await service.execute({ kind: "worktrees.session.continueHere", sessionId: session.sessionId });
+		// Plan approval and /clear rotate the provider identity, not the Studio session.
+		providerSessionId = crypto.randomUUID();
+		expect(await service.execute({ kind: "worktrees.session.startPolicy", sessionId })).toMatchObject({
+			eligible: true,
+			policy: "ask",
+		});
+		await service.execute({ kind: "worktrees.session.continueHere", sessionId });
+		providerSessionId = crypto.randomUUID();
 		await service.ensureStartResolved();
 		const created = (await service.execute({
 			kind: "worktrees.session.create",
-			sessionId: session.sessionId,
+			sessionId,
 			branch: "wt/review-test",
 			keepChanges: false,
 		})) as { worktree: SessionWorktreeRow };
 		const aliasedSession = {
 			...session,
 			sessionId: "alias-reader",
-			sessionManager: { getCwd: () => path.join(worktreeAlias, path.basename(created.worktree.directory)) },
+			sessionManager: {
+				getSessionId: () => "alias-reader",
+				getCwd: () => path.join(worktreeAlias, path.basename(created.worktree.directory)),
+			},
 		} as unknown as AgentSession;
 		const aliased = new StudioSessionWorktreesService(aliasedSession);
 		try {
@@ -228,13 +242,13 @@ test("worktree removal preserves files changed after review and startup policy f
 		}
 		const review = (await service.execute({
 			kind: "worktrees.session.remove.prepare",
-			sessionId: session.sessionId,
+			sessionId,
 			id: created.worktree.id,
 		})) as WorktreeRemovalPreview;
 		await fs.writeFile(path.join(created.worktree.directory, "new-work.txt"), "do not remove");
 		const result = (await service.execute({
 			kind: "worktrees.session.remove.apply",
-			sessionId: session.sessionId,
+			sessionId,
 			token: review.token,
 		})) as { removed: boolean; messages: string[] };
 		expect(result.removed).toBe(false);
@@ -243,7 +257,7 @@ test("worktree removal preserves files changed after review and startup policy f
 		await expect(
 			service.execute({
 				kind: "worktrees.session.remove.prepare",
-				sessionId: session.sessionId,
+				sessionId,
 				id: created.worktree.id,
 			}),
 		).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });

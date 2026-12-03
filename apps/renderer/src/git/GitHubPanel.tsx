@@ -18,36 +18,37 @@ export function GitHubPanel({ client, workspaceId, kind, onReference, visible = 
   const { preview, marks } = usePreviewMode();
   const source = useMemo(() => preview ? previewGithubSource : githubSource(client), [preview, client]);
   const target = preview ? "preview-git" as WorkspaceId : workspaceId;
-  const [repositoriesState, setRepositoriesState] = useState<{ target: WorkspaceId; repositories: readonly GitHubRepository[] }>();
-  const repositories = target !== undefined && repositoriesState !== undefined && repositoriesState.target === target ? repositoriesState.repositories : undefined;
+  const [repositoriesState, setRepositoriesState] = useState<{ source: GitHubSource; target: WorkspaceId; repositories: readonly GitHubRepository[] }>();
+  const repositories = target !== undefined && repositoriesState?.source === source && repositoriesState.target === target ? repositoriesState.repositories : undefined;
   const shared = useOptionalGitWorkspace();
+  const githubRevision = preview ? 0 : shared?.githubRevision ?? 0;
   const [localRemote, setLocalRemote] = useState("");
   const remote = shared?.remote ?? localRemote;
   const setRemote = shared?.setRemote ?? setLocalRemote;
-  const remoteRef = useRef(remote);
+  const authOwner = useRef({ source, target, remote });
   const authGeneration = useRef(0);
-  if (remoteRef.current !== remote) { remoteRef.current = remote; authGeneration.current++; }
+  if (authOwner.current.source !== source || authOwner.current.target !== target || authOwner.current.remote !== remote) { authOwner.current = { source, target, remote }; authGeneration.current++; }
   const [pendingRemote, setPendingRemote] = useState(intent?.remote);
   const [detailIntent, setDetailIntent] = useState(intent);
-  const [authState, setAuthState] = useState<{ target: WorkspaceId; remote: string; auth: GitHubAuthReadModel }>();
-  const auth = target !== undefined && authState !== undefined && authState.target === target && authState.remote === remote ? authState.auth : undefined;
+  const [authState, setAuthState] = useState<{ source: GitHubSource; target: WorkspaceId; remote: string; auth: GitHubAuthReadModel }>();
+  const auth = target !== undefined && authState?.source === source && authState.target === target && authState.remote === remote ? authState.auth : undefined;
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [loginBusy, setLoginBusy] = useState(false);
-  useEffect(() => { setLoginBusy(false); return () => { authGeneration.current++; }; }, [remote, target]);
+  useEffect(() => { setLoginBusy(false); setError(""); return () => { authGeneration.current++; }; }, [source, remote, target]);
   const repository = repositories?.find(repo => repo.remote === remote);
   useEffect(() => {
     if (!visible || !target) return;
     const requestedTarget = target;
     let current = true;
-    setError(""); setRepositoriesState(undefined);
+    setError("");
     void source.query("github.repositories.list", { workspaceId: requestedTarget }).then(result => {
       if (!current) return;
-      setRepositoriesState({ target: requestedTarget, repositories: result.repositories });
+      setRepositoriesState({ source, target: requestedTarget, repositories: result.repositories });
       setRemote(prior => result.repositories.some(repo => repo.remote === prior) ? prior : (result.repositories.find(repo => repo.remote === "origin") ?? result.repositories[0])?.remote ?? "");
     }, cause => { if (current) setError(hostErrorMessage(cause, t("github.failed"))); });
     return () => { current = false; };
-  }, [source, target, refresh, visible]);
+  }, [source, target, refresh, githubRevision, visible, setRemote]);
   useEffect(() => { setPendingRemote(intent?.remote); setDetailIntent(intent); }, [intent?.key]);
   useEffect(() => {
     if (!pendingRemote || !repositories) return;
@@ -60,29 +61,35 @@ export function GitHubPanel({ client, workspaceId, kind, onReference, visible = 
     const requestedTarget = target;
     const requestedRemote = remote;
     let current = true;
-    setAuthState(undefined); setError("");
+    setError("");
     void source.query("github.auth.get", { workspaceId: requestedTarget, remote: requestedRemote }).then(value => {
-      if (current) setAuthState({ target: requestedTarget, remote: requestedRemote, auth: value });
+      if (current) setAuthState({ source, target: requestedTarget, remote: requestedRemote, auth: value });
     }, cause => { if (current) setError(hostErrorMessage(cause, t("github.failed"))); });
     return () => { current = false; };
-  }, [source, target, remote, refresh, visible]);
+  }, [source, target, remote, refresh, githubRevision, visible]);
   const login = async () => {
     const generation = authGeneration.current;
     const currentRemote = remote;
     const currentTarget = target;
-    setLoginBusy(true); setError("");
+    setLoginBusy(true);
     try {
-      if (!preview) {
-        const handle = await client.command("github.execute", {
-          ...(currentTarget ? { workspaceId: currentTarget } : {}),
-          ...(currentRemote ? { remote: currentRemote } : {}),
-          operation: { kind: "auth.login", host: repository?.host ?? "github.com" },
-        });
-        await waitReceipt(client, handle.requestId);
+      const operation: GitHubOperation = { kind: "auth.login", host: repository?.host ?? "github.com" };
+      if (!preview && shared) {
+        const result = await shared.executeGithub(operation, currentRemote);
+        if (!result.completed && "error" in result && authGeneration.current === generation) setError(hostErrorMessage(result.error, t("github.failed")));
+      } else {
+        if (!preview) {
+          const handle = await client.command("github.execute", {
+            ...(currentTarget ? { workspaceId: currentTarget } : {}),
+            ...(currentRemote ? { remote: currentRemote } : {}),
+            operation,
+          });
+          await waitReceipt(client, handle.requestId);
+        }
+        if (authGeneration.current === generation) setRefresh(value => value + 1);
       }
-      if (authGeneration.current === generation && remoteRef.current === currentRemote) setRefresh(value => value + 1);
-    } catch (cause) { if (authGeneration.current === generation && remoteRef.current === currentRemote) setError(hostErrorMessage(cause, t("github.failed"))); }
-    finally { if (authGeneration.current === generation && remoteRef.current === currentRemote) setLoginBusy(false); }
+    } catch (cause) { if (authGeneration.current === generation) setError(hostErrorMessage(cause, t("github.failed"))); }
+    finally { if (authGeneration.current === generation) setLoginBusy(false); }
   };
   if (!target) return <div className="gh-empty">{t("github.chooseProject")}</div>;
   return <div className="github-panel">
@@ -97,16 +104,18 @@ export function GitHubPanel({ client, workspaceId, kind, onReference, visible = 
     {error ? <div role="alert" className="gh-error">{error}<button className="btn small outline" onClick={() => setRefresh(value => value + 1)}>{t("github.retry")}</button></div> : null}
     {!repositories && !error ? <div className="gh-empty" role="status">{t("github.loading")}</div> : repositories?.length === 0 ? <div className="gh-empty">{t("github.noRemote")}</div> : !auth && !error ? <div className="gh-empty" role="status">{t("github.loading")}</div> : auth && !auth.authenticated ? <div className="gh-empty">
       <p>{auth.available ? t("github.signInNeeded") : t("github.cliMissing")}</p><p className="muted">{auth.unavailableReason}</p>
-      {auth.available ? <button className="btn small primary" disabled={loginBusy} onClick={() => void login()}>{t("github.signIn")}</button> : <a href="https://cli.github.com/" target="_blank" rel="noreferrer">{t("github.getCli")}</a>}
-    </div> : repository && auth?.authenticated && (!pendingRemote || remote === pendingRemote) ? <GitHubCollection key={`${target}:${repository.host}:${repository.ownerRepo}:${repository.remote}:${kind}:${refresh}`} source={source} client={client} workspaceId={target} repository={repository} kind={kind} preview={preview} {...(detailIntent ? { intent: detailIntent } : {})} onReference={onReference} /> : null}
+      {auth.available ? <button className="btn small primary" disabled={loginBusy || (!preview && shared?.busy)} onClick={() => void login()}>{t("github.signIn")}</button> : <a href="https://cli.github.com/" target="_blank" rel="noreferrer">{t("github.getCli")}</a>}
+    </div> : repository && auth?.authenticated && (!pendingRemote || remote === pendingRemote) ? <GitHubCollection key={`${target}:${repository.host}:${repository.ownerRepo}:${repository.remote}:${kind}`} source={source} client={client} workspaceId={target} repository={repository} kind={kind} preview={preview} refresh={refresh} {...(detailIntent ? { intent: detailIntent } : {})} onReference={onReference} /> : null}
   </div>;
 }
 
-function GitHubCollection({ source, client, workspaceId, repository, kind, preview, onReference, intent }: {
-  source: GitHubSource; client: StudioClient; workspaceId: WorkspaceId; repository: GitHubRepository; kind: GitHubItemKind; preview: boolean; intent?: GitOpenIntent; onReference: (reference: GitHubReference) => void;
+function GitHubCollection({ source, client, workspaceId, repository, kind, preview, refresh, onReference, intent }: {
+  source: GitHubSource; client: StudioClient; workspaceId: WorkspaceId; repository: GitHubRepository; kind: GitHubItemKind; preview: boolean; refresh: number; intent?: GitOpenIntent; onReference: (reference: GitHubReference) => void;
 }) {
   const { t, resolvedLanguage } = useI18n();
   const { marks } = usePreviewMode();
+  const shared = useOptionalGitWorkspace();
+  const githubRevision = preview ? 0 : shared?.githubRevision ?? 0;
   const [filter, setFilter] = useState<Pick<GitHubListInput, "search" | "label" | "state" | "assignedToMe" | "reviewRequested">>({ state: "open", ...(intent?.search ? { search: intent.search } : {}) });
   const [search, setSearch] = useState(intent?.search ?? "");
   const [label, setLabel] = useState("");
@@ -137,6 +146,8 @@ function GitHubCollection({ source, client, workspaceId, repository, kind, previ
   const scopeVersion = useRef(0);
   const listVersion = useRef(0);
   const detailVersion = useRef(0);
+  const detailHeadRef = useRef<string | undefined>(undefined);
+  const selectionVersion = useRef(0);
   const target = { workspaceId, remote: repository.remote };
   useEffect(() => { alive.current = true; return () => { alive.current = false; scopeVersion.current++; }; }, []);
   useEffect(() => () => { scopeVersion.current++; }, [source, workspaceId, repository.remote, kind]);
@@ -157,22 +168,32 @@ function GitHubCollection({ source, client, workspaceId, repository, kind, previ
       if (alive.current && version === listVersion.current) setListBusy(false);
     });
     return () => { listVersion.current++; };
-  }, [source, workspaceId, repository.remote, kind, filter, revision, preview ? resolvedLanguage : ""]);
+  }, [source, workspaceId, repository.remote, kind, filter, revision, refresh, githubRevision, preview ? resolvedLanguage : ""]);
 
   useEffect(() => {
+    detailHeadRef.current = undefined;
+    setDetail(undefined); setComments([]); setCommentPage(undefined); setFiles(undefined); setDiffs({}); setOpened(new Set()); setIncluded(new Set()); setLoadingDiffPaths(new Set()); setDetailError(""); setDetailTab("description"); setMergePending(false); setOperationBusy(false);
+    return () => { selectionVersion.current++; };
+  }, [source, workspaceId, repository.remote, kind, selected]);
+  useEffect(() => {
     const version = ++detailVersion.current;
-    setDetail(undefined); setComments([]); setFiles(undefined); setDiffs({}); setOpened(new Set()); setIncluded(new Set()); setLoadingDiffPaths(new Set()); setFilesLoading(false); setCommentsLoading(false); setDetailError(""); setDetailTab("description"); setMergePending(false); setOperationBusy(false);
-    if (selected === undefined) return;
+    setLoadingDiffPaths(new Set()); setFilesLoading(false); setCommentsLoading(false);
+    if (selected === undefined) { setDetailBusy(false); return; }
     setDetailBusy(true);
     const input = { ...target, kind, number: selected };
     void Promise.all([source.query("github.items.get", input), source.query("github.discussion.list", input)]).then(([value, discussion]) => {
       if (!alive.current || version !== detailVersion.current) return;
-      setDetail(value); setComments(discussion.comments); setCommentPage(discussion.nextPage);
+      if (detailHeadRef.current !== value.item.headOid) {
+        detailHeadRef.current = value.item.headOid;
+        setFiles(undefined); setFilePage(undefined); setDiffs({}); setOpened(new Set()); setIncluded(new Set()); setMergePending(false);
+      }
+      setDetail(value); setComments(discussion.comments); setCommentPage(discussion.nextPage); setDetailError("");
+      if (value.item.state !== "open" || value.item.draft) setMergePending(false);
     }, cause => { if (alive.current && version === detailVersion.current) setDetailError(errorText(cause)); }).finally(() => {
       if (alive.current && version === detailVersion.current) setDetailBusy(false);
     });
     return () => { detailVersion.current++; };
-  }, [source, workspaceId, repository.remote, kind, selected, revision, preview ? resolvedLanguage : ""]);
+  }, [source, workspaceId, repository.remote, kind, selected, revision, refresh, githubRevision, preview ? resolvedLanguage : ""]);
 
   const add = async (row: GitHubItem) => {
     if (addingNumbers.has(row.number)) return;
@@ -219,6 +240,9 @@ function GitHubCollection({ source, client, workspaceId, repository, kind, previ
     } catch (cause) { if (alive.current && version === detailVersion.current) setDetailError(errorText(cause)); }
     finally { if (alive.current && version === detailVersion.current) setFilesLoading(false); }
   };
+  useEffect(() => {
+    if (detailTab === "files" && files === undefined && !filesLoading && !detailBusy) void loadFiles();
+  }, [detailTab, files, detailBusy, detail?.item.headOid]);
   const toggleFile = async (path: string) => {
     setOpened(prior => { const next = new Set(prior); next.has(path) ? next.delete(path) : next.add(path); return next; });
     if (diffs[path] || loadingDiffPaths.has(path) || !detail?.item.headOid) return;
@@ -246,7 +270,8 @@ function GitHubCollection({ source, client, workspaceId, repository, kind, previ
     finally { if (alive.current && version === detailVersion.current) setCommentsLoading(false); }
   };
   const execute = async (operation: GitHubOperation) => {
-    const version = detailVersion.current;
+    const version = selectionVersion.current;
+    const current = () => alive.current && version === selectionVersion.current;
     setOperationBusy(true);
     try {
       if (preview) {
@@ -254,14 +279,18 @@ function GitHubCollection({ source, client, workspaceId, repository, kind, previ
         if (operation.kind === "pr.merge") { setDetail(prior => prior ? { ...prior, item: { ...prior.item, state: "merged" } } : prior); setMergePending(false); }
         if (operation.kind === "pr.ready" || operation.kind === "pr.merge") setPage(prior => prior ? { ...prior, items: prior.items.map(row => row.number === operation.number ? { ...row, ...(operation.kind === "pr.ready" ? { draft: false } : { state: "merged" as const }) } : row) } : prior);
         if (marks) setNotice(t("github.previewAction"));
+      } else if (shared) {
+        const result = await shared.executeGithub(operation, repository.remote);
+        if (!result.completed && "error" in result && current()) setDetailError(errorText(result.error));
       } else {
         const handle = await client.command("github.execute", { ...target, operation });
         await waitReceipt(client, handle.requestId);
-        if (alive.current && version === detailVersion.current) setRevision(value => value + 1);
+        if (current()) setRevision(value => value + 1);
       }
-    } catch (cause) { if (alive.current && version === detailVersion.current) setDetailError(errorText(cause)); }
-    finally { if (alive.current && version === detailVersion.current) setOperationBusy(false); }
+    } catch (cause) { if (current()) setDetailError(errorText(cause)); }
+    finally { if (current()) setOperationBusy(false); }
   };
+  const actionBusy = operationBusy || (!preview && shared?.busy === true);
   const date = (value: string) => value ? new Date(value).toLocaleDateString(resolvedLanguage === "zh" ? "zh-CN" : "en-US") : "";
   const rowState = (row: GitHubItem) => row.draft ? t("github.draft") : t(`github.${row.state}`);
   const status = (value: string | undefined) => {
@@ -305,8 +334,8 @@ function GitHubCollection({ source, client, workspaceId, repository, kind, previ
           {detailError ? <div className="gh-error" role="alert">{detailError}<button className="btn small outline" onClick={() => setRevision(value => value + 1)}>{t("github.refresh")}</button></div> : null}
           {detailBusy ? <div className="gh-empty" role="status">{t("github.loading")}</div> : detail ? <>
             <header className="gh-detail-heading"><span className={`gh-state ${detail.item.state}`}>{rowState(detail.item)} · #{detail.item.number}</span><h3>{detail.item.title}</h3><p className="muted">{detail.item.author} · {date(detail.item.updatedAt)}</p>
-              {kind === "pr" ? <><p className="gh-branches">{detail.item.headBranch} → {detail.item.baseBranch}</p><p className="muted">{detail.item.changedFiles} {t("github.files")} · +{detail.item.additions} −{detail.item.deletions} · {status(detail.item.reviewDecision)}</p><div className="gh-pr-actions"><button className="btn small outline" disabled={operationBusy} onClick={() => void execute({ kind: "pr.checkout", number: detail.item.number })}>{t("github.checkout")}</button>{detail.item.draft ? <button className="btn small outline" disabled={operationBusy} onClick={() => void execute({ kind: "pr.ready", number: detail.item.number })}>{t("github.ready")}</button> : null}{detail.item.state === "open" && !detail.item.draft ? <button className="btn small outline" disabled={operationBusy || !detail.item.headOid} onClick={() => setMergePending(true)}>{t("github.merge")}</button> : null}</div>
-                {mergePending ? <div className="gh-merge-confirm"><p>{t("github.confirmMerge")}</p><button className="btn small primary" disabled={operationBusy} onClick={() => void execute({ kind: "pr.merge", number: detail.item.number, method: "squash", expectedHeadOid: detail.item.headOid! })}>{t("github.merge")}</button><button className="btn small outline" onClick={() => setMergePending(false)}>{t("common.cancel")}</button></div> : null}</> : null}
+              {kind === "pr" ? <><p className="gh-branches">{detail.item.headBranch} → {detail.item.baseBranch}</p><p className="muted">{detail.item.changedFiles} {t("github.files")} · +{detail.item.additions} −{detail.item.deletions} · {status(detail.item.reviewDecision)}</p><div className="gh-pr-actions"><button className="btn small outline" disabled={actionBusy} onClick={() => void execute({ kind: "pr.checkout", number: detail.item.number })}>{t("github.checkout")}</button>{detail.item.draft ? <button className="btn small outline" disabled={actionBusy} onClick={() => void execute({ kind: "pr.ready", number: detail.item.number })}>{t("github.ready")}</button> : null}{detail.item.state === "open" && !detail.item.draft ? <button className="btn small outline" disabled={actionBusy || !detail.item.headOid} onClick={() => setMergePending(true)}>{t("github.merge")}</button> : null}</div>
+                {mergePending ? <div className="gh-merge-confirm"><p>{t("github.confirmMerge")}</p><button className="btn small primary" disabled={actionBusy} onClick={() => void execute({ kind: "pr.merge", number: detail.item.number, method: "squash", expectedHeadOid: detail.item.headOid! })}>{t("github.merge")}</button><button className="btn small outline" onClick={() => setMergePending(false)}>{t("common.cancel")}</button></div> : null}</> : null}
             </header>
             <div className="gh-detail-tabs" role="tablist" aria-label={t("github.detail")}>
               {["description", "discussion", ...(kind === "pr" ? ["checks", "files"] : [])].map(tab => <button type="button" role="tab" aria-selected={detailTab === tab} key={tab} onClick={() => { setDetailTab(tab); if (tab === "files" && files === undefined && !filesLoading) void loadFiles(); }}>{t(`github.${tab}`)}{tab === "discussion" ? ` (${comments.length})` : ""}</button>)}

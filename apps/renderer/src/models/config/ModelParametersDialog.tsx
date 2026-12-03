@@ -1,4 +1,4 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useId, type Dispatch, type SetStateAction } from "react";
 import type { TranslationParams } from "../../i18n";
 import { ModelParameterEditor } from "../ModelParameterEditor";
 import { modelParameterDraftError } from "../modelParameterDraft";
@@ -9,9 +9,64 @@ import { ModelSystemTemplateInspector } from "../ModelSystemTemplates";
 import { useI18n } from "../../i18n";
 import { Icon } from "../../icons";
 import { MODEL_API_TYPES } from "../../preview/modelConfigFixtures";
-import { type Draft, type DraftOverrideForm, type ModelEditState, type ModelsTab } from "./types";
+import { type Draft, type DraftOverrideForm, type ModelEditState, type ModelsTab, type SharedModelForm } from "./types";
 import { applyOverrideToDraft, entryFromCustomForm, updateModelParameterDraft } from "./drafts";
 import { BedrockMessagesControl, ModelCompatControl, NativeTransportFacts } from "./ProviderControls";
+
+interface SharedModelFieldsProps {
+  draft: SharedModelForm;
+  inherited: boolean;
+  onChange: (patch: Partial<SharedModelForm>) => void;
+}
+
+function SharedModelAdvancedFields({ draft, inherited, onChange, facts }: SharedModelFieldsProps & { facts: AvailableModelRecord["compatibility"] }) {
+  const { t, resolvedLanguage } = useI18n();
+  const zh = resolvedLanguage === "zh";
+  const id = useId();
+  const placeholder = t(inherited ? "common.inherit" : "common.notSet");
+  return <>
+    <ModelCompatControl label={zh ? "要求包含思考内容" : "Requires thinking presence"} value={draft.requiresThinkingPresence} onChange={requiresThinkingPresence => onChange({ requiresThinkingPresence })} />
+    <ModelCompatControl label={zh ? "扩展缓存 TTL Beta" : "Extended cache TTL beta"} value={draft.extendedCacheTtlBeta} onChange={extendedCacheTtlBeta => onChange({ extendedCacheTtlBeta })} />
+    <NativeTransportFacts facts={facts} />
+    <ModelCompatControl label={zh ? "有状态 Responses（Responses API）" : "Stateful Responses (Responses API)"} value={draft.statefulResponses} onChange={statefulResponses => onChange({ statefulResponses })} />
+    <ModelCompatControl label={zh ? "优先使用 WebSockets" : "Prefer WebSockets"} value={draft.preferWebsockets} onChange={preferWebsockets => onChange({ preferWebsockets })} />
+    <BedrockMessagesControl value={draft.bedrockMessagesApi} onChange={bedrockMessagesApi => onChange({ bedrockMessagesApi })} />
+    <div className="field"><label htmlFor={`${id}-premium`}>{zh ? "费用倍率" : "Premium Multiplier"}</label>
+      <input id={`${id}-premium`} className="input mono" placeholder={placeholder} value={draft.premiumMultiplier} onChange={event => onChange({ premiumMultiplier: event.target.value })} />
+    </div>
+    <div className="field"><label htmlFor={`${id}-images`}>{zh ? "图片数量预算" : "Image Count Budget"}</label>
+      <input id={`${id}-images`} className="input mono" inputMode="numeric" placeholder={placeholder} value={draft.imageCountBudget} onChange={event => onChange({ imageCountBudget: event.target.value })} />
+    </div>
+    <div className="field span2"><label htmlFor={`${id}-headers`}>{t("modelConfig.headersPerLine")}</label>
+      <textarea id={`${id}-headers`} className="input mono" rows={2} placeholder={inherited ? t("modelConfig.headersInheritPlaceholder") : "X-Model: value"} value={draft.headersText} onChange={event => onChange({ headersText: event.target.value })} />
+    </div>
+    <label className="field">{zh ? "Snapcompact 压缩变体" : "Snapcompact variant"}
+      <input className="input mono" value={draft.snapcompactVariant} onChange={event => onChange({ snapcompactVariant: event.target.value })} /></label>
+    <label className="field">{zh ? "压缩帧大小" : "Compression frame size"}
+      <input className="input mono" type="number" value={draft.snapcompactFrame} onChange={event => onChange({ snapcompactFrame: event.target.value })} /></label>
+    <div className="field"><label htmlFor={`${id}-promotion`}>{zh ? "上下文提升目标" : "Context Promotion Target"}</label>
+      <input id={`${id}-promotion`} className="input mono" placeholder="provider/model" value={draft.contextPromotionTarget} onChange={event => onChange({ contextPromotionTarget: event.target.value })} />
+    </div>
+    <div className="field"><label htmlFor={`${id}-compaction`}>{zh ? "压缩模型" : "Compaction Model"}</label>
+      <input id={`${id}-compaction`} className="input mono" placeholder="provider/model" value={draft.compactionModel} onChange={event => onChange({ compactionModel: event.target.value })} />
+    </div>
+  </>;
+}
+
+function RemoteCompactionFields({ draft, inherited, onChange }: SharedModelFieldsProps) {
+  const { t, resolvedLanguage } = useI18n();
+  const zh = resolvedLanguage === "zh";
+  const id = useId();
+  const placeholder = inherited ? t("common.inherit") : undefined;
+  return <>
+    <div className="field"><label htmlFor={`${id}-endpoint`}>{zh ? "远程压缩端点" : "Compaction Endpoint"}</label>
+      <input id={`${id}-endpoint`} className="input mono" placeholder={placeholder} value={draft.rcEndpoint} onChange={event => onChange({ rcEndpoint: event.target.value })} />
+    </div>
+    <div className={`field${inherited ? " span2" : ""}`}><label htmlFor={`${id}-model`}>{zh ? "远程压缩模型" : "Remote Compaction Model"}</label>
+      <input id={`${id}-model`} className="input mono" placeholder={placeholder} value={draft.rcModel} onChange={event => onChange({ rcModel: event.target.value })} />
+    </div>
+  </>;
+}
 
 interface ModelParametersDialogProps {
   context: ModelServiceContext;
@@ -77,42 +132,16 @@ export function ModelParametersDialog({ context, availableModels, modelEditLeavi
                                   <option value="">{t("common.inherit")}</option><option value="true">{t("common.on")}</option><option value="false">{t("common.off")}</option>
                                 </AppSelect>
                               </div>
-                              <ModelCompatControl label="Requires thinking presence" value={modelEditView.draft.requiresThinkingPresence} onChange={requiresThinkingPresence => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, requiresThinkingPresence } })} />
-                              <ModelCompatControl label="Extended cache TTL beta" value={modelEditView.draft.extendedCacheTtlBeta} onChange={extendedCacheTtlBeta => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, extendedCacheTtlBeta } })} />
-                              <NativeTransportFacts facts={data?.availableModels.find(model => model.provider === (modelEditView.providerId ?? editor?.id) && model.id === modelEditView.modelId)?.compatibility} />
-                              <ModelCompatControl label="Stateful Responses (Responses API)" value={modelEditView.draft.statefulResponses} onChange={statefulResponses => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, statefulResponses } })} />
-                              <ModelCompatControl label="Prefer WebSockets" value={modelEditView.draft.preferWebsockets} onChange={preferWebsockets => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, preferWebsockets } })} />
-                              <BedrockMessagesControl value={modelEditView.draft.bedrockMessagesApi} onChange={bedrockMessagesApi => setModelEdit({...modelEditView,draft:{...modelEditView.draft,bedrockMessagesApi}})}/>
-                              <div className="field"><label>Premium Multiplier</label>
-                                <input className="input mono" placeholder={t("common.inherit")} value={modelEditView.draft.premiumMultiplier} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, premiumMultiplier: e.target.value } })} />
-                              </div>
-                              <div className="field"><label>Image Count Budget</label>
-                                <input className="input mono" inputMode="numeric" placeholder={t("common.inherit")} value={modelEditView.draft.imageCountBudget} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, imageCountBudget: e.target.value } })} />
-                              </div>
-                              <div className="field span2"><label>{t("modelConfig.headersPerLine")}</label>
-                                <textarea className="input mono" rows={2} placeholder={t("modelConfig.headersInheritPlaceholder")} value={modelEditView.draft.headersText} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, headersText: e.target.value } })} />
-                              </div>
-                              <label className="field">{resolvedLanguage === "zh" ? "Snapcompact 压缩变体" : "Snapcompact variant"}
-                                <input className="input mono" value={modelEditView.draft.snapcompactVariant} onChange={event => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, snapcompactVariant: event.target.value } })} /></label>
-                              <label className="field">{resolvedLanguage === "zh" ? "压缩帧大小" : "Compression frame size"}
-                                <input className="input mono" type="number" value={modelEditView.draft.snapcompactFrame} onChange={event => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, snapcompactFrame: event.target.value } })} /></label>
-                              <div className="field"><label>Context Promotion Target</label>
-                                <input className="input mono" placeholder="provider/model" value={modelEditView.draft.contextPromotionTarget} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, contextPromotionTarget: e.target.value } })} />
-                              </div>
-                              <div className="field"><label>Compaction Model</label>
-                                <input className="input mono" placeholder="provider/model" value={modelEditView.draft.compactionModel} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, compactionModel: e.target.value } })} />
-                              </div>
+                              <SharedModelAdvancedFields draft={modelEditView.draft} inherited
+                                facts={data?.availableModels.find(model => model.provider === (modelEditView.providerId ?? editor?.id) && model.id === modelEditView.modelId)?.compatibility}
+                                onChange={patch => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, ...patch } })} />
                               <div className="field"><label>Remote Compaction</label>
                                 <AppSelect className="select" value={modelEditView.draft.rcEnabled} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, rcEnabled: e.target.value as DraftOverrideForm["rcEnabled"] } })}>
                                   <option value="">{t("common.inherit")}</option><option value="true">{t("common.on")}</option><option value="false">{t("common.off")}</option>
                                 </AppSelect>
                               </div>
-                              <div className="field"><label>Compaction Endpoint</label>
-                                <input className="input mono" placeholder={t("common.inherit")} value={modelEditView.draft.rcEndpoint} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, rcEndpoint: e.target.value } })} />
-                              </div>
-                              <div className="field span2"><label>Compaction Model（remoteCompaction.model）</label>
-                                <input className="input mono" placeholder={t("common.inherit")} value={modelEditView.draft.rcModel} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, rcModel: e.target.value } })} />
-                              </div>
+                              <RemoteCompactionFields draft={modelEditView.draft} inherited
+                                onChange={patch => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, ...patch } })} />
                             </div>
                           </div>
                         </details>
@@ -182,31 +211,9 @@ export function ModelParametersDialog({ context, availableModels, modelEditLeavi
                                   <span className="desc">{t("modelConfig.omitMaxOutputTokensDesc")}</span>
                                 </span>
                               </div>
-                              <ModelCompatControl label="Requires thinking presence" value={modelEditView.draft.requiresThinkingPresence} onChange={requiresThinkingPresence => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, requiresThinkingPresence } })} />
-                              <ModelCompatControl label="Extended cache TTL beta" value={modelEditView.draft.extendedCacheTtlBeta} onChange={extendedCacheTtlBeta => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, extendedCacheTtlBeta } })} />
-                              <NativeTransportFacts facts={data?.availableModels.find(model => model.provider === (modelEditView.providerId ?? editor?.id) && model.id === modelEditView.draft.id)?.compatibility} />
-                              <ModelCompatControl label="Stateful Responses (Responses API)" value={modelEditView.draft.statefulResponses} onChange={statefulResponses => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, statefulResponses } })} />
-                              <ModelCompatControl label="Prefer WebSockets" value={modelEditView.draft.preferWebsockets} onChange={preferWebsockets => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, preferWebsockets } })} />
-                              <BedrockMessagesControl value={modelEditView.draft.bedrockMessagesApi} onChange={bedrockMessagesApi => setModelEdit({...modelEditView,draft:{...modelEditView.draft,bedrockMessagesApi}})}/>
-                              <div className="field"><label>Premium Multiplier</label>
-                                <input className="input mono" placeholder={t("common.notSet")} value={modelEditView.draft.premiumMultiplier} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, premiumMultiplier: e.target.value } })} />
-                              </div>
-                              <div className="field"><label>Image Count Budget</label>
-                                <input className="input mono" inputMode="numeric" placeholder={t("common.notSet")} value={modelEditView.draft.imageCountBudget} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, imageCountBudget: e.target.value } })} />
-                              </div>
-                              <div className="field span2"><label>{t("modelConfig.headersPerLine")}</label>
-                                <textarea className="input mono" rows={2} placeholder="X-Model: value" value={modelEditView.draft.headersText} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, headersText: e.target.value } })} />
-                              </div>
-                              <label className="field">{resolvedLanguage === "zh" ? "Snapcompact 压缩变体" : "Snapcompact variant"}
-                                <input className="input mono" value={modelEditView.draft.snapcompactVariant} onChange={event => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, snapcompactVariant: event.target.value } })} /></label>
-                              <label className="field">{resolvedLanguage === "zh" ? "压缩帧大小" : "Compression frame size"}
-                                <input className="input mono" type="number" value={modelEditView.draft.snapcompactFrame} onChange={event => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, snapcompactFrame: event.target.value } })} /></label>
-                              <div className="field"><label>Context Promotion Target</label>
-                                <input className="input mono" placeholder="provider/model" value={modelEditView.draft.contextPromotionTarget} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, contextPromotionTarget: e.target.value } })} />
-                              </div>
-                              <div className="field"><label>Compaction Model</label>
-                                <input className="input mono" placeholder="provider/model" value={modelEditView.draft.compactionModel} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, compactionModel: e.target.value } })} />
-                              </div>
+                              <SharedModelAdvancedFields draft={modelEditView.draft} inherited={false}
+                                facts={data?.availableModels.find(model => model.provider === (modelEditView.providerId ?? editor?.id) && model.id === modelEditView.draft.id)?.compatibility}
+                                onChange={patch => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, ...patch } })} />
                               <div className="kv-row span2" style={{ border: "none", padding: "4px 0" }}>
                                 <span className="k">Remote Compaction</span>
                                 <span className="v">
@@ -214,12 +221,8 @@ export function ModelParametersDialog({ context, availableModels, modelEditLeavi
                                   <span className="desc">{t("modelConfig.remoteCompactionProviderDesc")}</span>
                                 </span>
                               </div>
-                              <div className="field"><label>Compaction Endpoint</label>
-                                <input className="input mono" value={modelEditView.draft.rcEndpoint} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, rcEndpoint: e.target.value } })} />
-                              </div>
-                              <div className="field"><label>Remote Compaction Model</label>
-                                <input className="input mono" value={modelEditView.draft.rcModel} onChange={(e) => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, rcModel: e.target.value } })} />
-                              </div>
+                              <RemoteCompactionFields draft={modelEditView.draft} inherited={false}
+                                onChange={patch => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, ...patch } })} />
                             </div>
                           </div>
                         </details>

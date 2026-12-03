@@ -43,6 +43,36 @@ for (const preview of [false, true]) it(`preserves the prepared deb update and a
   } finally { vi.useRealTimers(); }
 });
 
+it("renders GitHub Markdown nesting and fences without exposing raw HTML, images, or links", () => {
+  const releaseNotes = [
+    "## Changes",
+    "",
+    "- `# comment`",
+    "  - `- flag`",
+    "",
+    "```sh",
+    "# comment",
+    "- flag",
+    "```",
+    "",
+    "<span data-unsafe=\"1\">unsafe markup</span>",
+    "",
+    "![private image](https://example.invalid/private.png)",
+    "",
+    "[release link](https://example.invalid/release)",
+  ].join("\n");
+  render(<I18nProvider forcedLanguage="en"><AppUpdateDialog update={{ currentVersion: "0.2.1", version: "0.2.2", releaseNotes }} onClose={vi.fn()} /></I18nProvider>);
+  const notes = document.querySelector(".upd-notes-body");
+  expect(notes).toBeTruthy();
+  expect(notes?.querySelector("h4")?.textContent).toBe("Changes");
+  expect(notes?.querySelectorAll("ul ul li")).toHaveLength(1);
+  expect(notes?.querySelector("pre code")?.textContent).toContain("# comment\n- flag");
+  expect(notes?.querySelector("img")).toBeNull();
+  expect(notes?.querySelector("a")).toBeNull();
+  expect(notes?.querySelector("[data-unsafe]")).toBeNull();
+  expect(notes?.textContent).toContain("unsafe markup");
+});
+
 it("opens the Linux manual installer without preparing or restarting the app", async () => {
   const download = vi.fn(), apply = vi.fn();
   const open = vi.spyOn(window, "open").mockImplementation(() => null);

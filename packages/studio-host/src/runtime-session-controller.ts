@@ -144,7 +144,13 @@ export class StudioRuntimeSessionController {
   }
 
   async refresh(): Promise<RuntimePublication> {
+    if (this.#disposed) {
+      throw new StudioHostError("OUTCOME_UNKNOWN", "Runtime session controller is disposed");
+    }
     const response = await this.bridge.requestSnapshot();
+    if (this.#disposed) {
+      throw new StudioHostError("OUTCOME_UNKNOWN", "Runtime session controller was disposed during refresh");
+    }
     for (const receipt of response.terminalReceipts) {
       const entry = this.ledger.getByRequestId(receipt.requestId);
       // The authenticated snapshot can settle only work owned by this Runtime
@@ -152,9 +158,16 @@ export class StudioRuntimeSessionController {
       if (entry === undefined || entry.runtimeId !== response.snapshot.runtimeId || entry.runtimeEpoch !== response.snapshot.runtimeEpoch) continue;
       this.ledger.reconcileReceipt(receipt);
     }
-    // `response` is also handed back to `requestSnapshot`'s caller, so the store
-    // cannot take ownership of its snapshot — see `RuntimePublicationStore.publish`.
-    return this.#publish(structuredClone(response.snapshot));
+    // The Bridge has already published its isolated projection, including any
+    // events coalesced after the snapshot. Only a newly reconciled receipt tail
+    // warrants another commit; reuse the store-owned snapshot for that commit.
+    const publication = this.publications.current();
+    if (publication === undefined) {
+      return this.#publish(response.snapshot);
+    }
+    return this.#publishedTerminalRevision === this.ledger.terminalRevision
+      ? publication
+      : this.#publish(publication.snapshot);
   }
 
   onEvaluationChanged(listener: () => void): () => void {

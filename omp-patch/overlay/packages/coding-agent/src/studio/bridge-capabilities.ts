@@ -1,0 +1,128 @@
+import * as crypto from "node:crypto";
+import { COMPUTER_WORKSPACE_QUERY_KINDS } from "./computer-workspace-protocol";
+import { CONTEXT_VIEW_KINDS } from "./context-view-protocol";
+import { MODEL_SERVICES_COMMAND_KINDS } from "./model-services-protocol";
+import { UPGRADE_OPERATION_KINDS } from "./runtime-upgrade-protocol";
+import { RUNTIME_VIEW_KINDS } from "./runtime-views-protocol";
+import { WORKBENCH_OPERATION_KINDS } from "./workbench-protocol";
+
+export const STUDIO_IMPLEMENTED_CAPABILITIES = [
+	"timeTravel.capture",
+	...COMPUTER_WORKSPACE_QUERY_KINDS,
+	...CONTEXT_VIEW_KINDS,
+	...RUNTIME_VIEW_KINDS,
+	...MODEL_SERVICES_COMMAND_KINDS,
+	"settings.approval",
+	"prediction.query",
+	"composer.predictions",
+	...WORKBENCH_OPERATION_KINDS,
+	...UPGRADE_OPERATION_KINDS,
+	"runtime.pause",
+	"runtime.resume",
+	"runtime.snapshot",
+	"session.owner.update",
+	"runtime.settings.get",
+	"runtime.settings.set",
+	"runtime.shutdown",
+	"live.start",
+	"live.stop",
+	"queue.enqueue",
+	"session.clearContext",
+	"session.drop",
+	"turn.retry",
+	"core.continue",
+	"core.prompt",
+	"core.steer",
+	"core.followUp",
+	"core.abort",
+	"loop.enable",
+	"loop.pause",
+	"loop.disable",
+	"session.fast.set",
+	"session.prewalk.arm",
+	"session.prewalk.disarm",
+	"session.prewalk.restart",
+	"mode.plan.enter",
+	"mode.plan.exit",
+	"mode.plan.review.open",
+	"mode.plan.review.saveAndQuit",
+	"mode.plan.review.respond",
+	"mode.vibe.enter",
+	"mode.vibe.exit",
+	"goal.create",
+	"goal.replace",
+	"goal.show",
+	"goal.setBudget",
+	"goal.pause",
+	"goal.resume",
+	"goal.drop",
+	"goal.guided.start",
+	"btw.ask",
+	"btw.abort",
+	"btw.branch",
+	"tan.start",
+	"omfg.generate",
+	"omfg.amend",
+	"omfg.commit",
+	"agent.list",
+	"agent.get",
+	"agent.spawn",
+	"agent.send",
+	"agent.kill",
+	"agent.revive",
+	"agent.release",
+	"agent.transcript.read",
+	"agent.conversation.read",
+	"agent.subscribe",
+	"job.list",
+	"job.get",
+	"job.cancel",
+	"job.subscribe",
+	"session.tree.get",
+	"session.tree.navigate",
+	"session.tree.branch",
+	"session.fork",
+	"session.handoff",
+	"session.model.set",
+	"session.thinking.set",
+	"session.taskModel.set",
+	"session.history",
+	"session.transcript.read",
+	"operator.manifest.get",
+	"operator.invoke",
+	"permissions.mode.set",
+	"interaction.respond",
+	"tui.transfer",
+	"remoteUi.standard",
+	"remoteUi.leaseGeneration",
+	"studio.locale",
+	"tui.manualCompatibility",
+] as const;
+
+/** Shared by the hello manifest and packaging's static expected identity. */
+export const STUDIO_LIMITED_CAPABILITIES: Readonly<Record<string, { limitations: readonly string[] }>> = {
+	"live.start": {
+		limitations: ["Requires a frontend-owned authenticated audio device and media sideband"],
+	},
+	"live.stop": {
+		limitations: ["Live start is unavailable until a frontend media sideband is attached"],
+	},
+	"loop.enable": {
+		limitations: ["Token limits are unsupported; use turns or minutes"],
+	},
+};
+
+export function stableImplementedManifestHash(kind: "capabilities" | "commands"): string {
+	const content =
+		kind === "capabilities"
+			? STUDIO_IMPLEMENTED_CAPABILITIES.map(id => ({
+					id,
+					grade: STUDIO_LIMITED_CAPABILITIES[id] === undefined ? "stable" : "limited",
+					limitations: STUDIO_LIMITED_CAPABILITIES[id]?.limitations ?? [],
+				}))
+			: STUDIO_IMPLEMENTED_CAPABILITIES;
+	return `sha256:${crypto
+		.createHash("sha256")
+		.update(`${kind}:${JSON.stringify(content)}`)
+		.digest("hex")}`;
+}

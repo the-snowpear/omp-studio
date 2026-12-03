@@ -24,6 +24,9 @@ export type ProvisionalProjectThread = {
   readonly submitted: boolean;
   /** Set once a ready history.list for this workspace has observed sessionId. */
   readonly persistedSeen?: boolean;
+  /** Stable MDI document/draft identity so unsent drafts reopen their original document. */
+  readonly documentId?: string | undefined;
+  readonly draftId?: string | undefined;
 };
 
 export type ProvisionalProjectThreadCache = Readonly<Record<string, ProvisionalProjectThread>>;
@@ -82,6 +85,8 @@ export type ProvisionalProjectThreadChange = {
    * which is only a fallback and must not move a row mid-switch.
    */
   readonly authoritativeWorkspaceId?: WorkspaceId | undefined;
+  readonly documentId?: string | undefined;
+  readonly draftId?: string | undefined;
 };
 
 export function buildProvisionalProjectThread(input: {
@@ -94,6 +99,8 @@ export function buildProvisionalProjectThread(input: {
     readonly title?: string;
     readonly running: boolean;
     readonly submitted: boolean;
+    readonly documentId?: string | undefined;
+    readonly draftId?: string | undefined;
   };
   readonly sessionId: SessionId | undefined;
   readonly workspaceId: WorkspaceId | undefined;
@@ -121,6 +128,8 @@ export function buildProvisionalProjectThread(input: {
     titleState: "missing",
     running: input.composer.running,
     submitted: input.composer.submitted,
+    ...(input.composer.documentId !== undefined ? { documentId: input.composer.documentId } : {}),
+    ...(input.composer.draftId !== undefined ? { draftId: input.composer.draftId } : {}),
   };
 }
 
@@ -189,6 +198,8 @@ export function reconcileProvisionalProjectThread(
       titleState: previous.titleState,
       submitted: previous.submitted || nextThread.submitted,
       ...(previous.persistedSeen ? { persistedSeen: true } : {}),
+      ...((nextThread.documentId ?? previous.documentId) !== undefined ? { documentId: nextThread.documentId ?? previous.documentId } : {}),
+      ...((nextThread.draftId ?? previous.draftId) !== undefined ? { draftId: nextThread.draftId ?? previous.draftId } : {}),
     }
     : nextThread;
   if (
@@ -199,6 +210,8 @@ export function reconcileProvisionalProjectThread(
     && previous.running === nextWithTitleState.running
     && previous.submitted === nextWithTitleState.submitted
     && previous.persistedSeen === nextWithTitleState.persistedSeen
+    && previous.documentId === nextWithTitleState.documentId
+    && previous.draftId === nextWithTitleState.draftId
   ) {
     return current;
   }

@@ -14,7 +14,7 @@
  * before returning them and requests before forwarding them.
  */
 
-import { CLIENT_CONTRACT_VERSION } from "@omp-studio/client-contract";
+import { CLIENT_CONTRACT_VERSION, eventMatchesScope } from "@omp-studio/client-contract";
 import type {
   AuthorityEpoch,
   AuthorityId,
@@ -862,51 +862,6 @@ const EVENTS: ReadonlyArray<ClientEvent> = [
   CONVERSATION_EVENT,
 ];
 
-/**
- * Fixture events carry no thread identity: snapshots expose a sessionId,
- * and SessionId and ThreadId are distinct identities. The fixture must not
- * invent a session→thread relationship, so thread-scoped subscriptions
- * conservatively match nothing (see scopeMatches below).
- */
-
-function commandRequestIdOf(event: ClientEvent): CommandRequestId | undefined {
-  switch (event.kind) {
-    case "command.accepted":
-      return event.accepted.requestId;
-    case "interaction.required":
-      return event.interaction.requestId;
-    case "command.receipt":
-      return event.receipt.requestId;
-    default:
-      return undefined;
-  }
-}
-
-/**
- * Fixture subscription filter. The adapter forwards the scope verbatim;
- * the host decides which events each scope receives.
- *
- * Scope semantics mirror client eventMatchesScope exactly:
- * - all: every event;
- * - runtime: every event carrying a runtime epoch;
- * - command: the three command kinds whose requestId matches;
- * - thread: nothing — snapshots carry a sessionId but no threadId, and
- *   SessionId and ThreadId are distinct identities, so no event can be
- *   bound to a thread until the contract gains thread identity.
- */
-function scopeMatches(scope: SubscriptionScope, event: ClientEvent): boolean {
-  switch (scope.scope) {
-    case "all":
-      return true;
-    case "runtime":
-      return event.runtimeEpoch !== undefined;
-    case "command":
-      return commandRequestIdOf(event) === scope.requestId;
-    case "thread":
-      return false;
-  }
-}
-
 /** Immutable base fixture data; every fixture instance deep-clones it. */
 export interface ContractFixtureData {
   readonly bootstrap: ClientBootstrap;
@@ -1095,7 +1050,7 @@ class ContractFixture implements ContractFixtureApi {
 
   emit(event: ClientEvent): void {
     for (const subscription of this.calls.subscriptions) {
-      if (!subscription.unsubscribed && scopeMatches(subscription.scope, event)) {
+      if (!subscription.unsubscribed && eventMatchesScope(event, subscription.scope)) {
         subscription.listener(event);
       }
     }

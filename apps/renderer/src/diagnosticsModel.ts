@@ -10,6 +10,8 @@ import type {
   RuntimeInstallState,
   RuntimeUnavailableCode,
 } from "@omp-studio/client-contract";
+import type { RuntimeRejectionCode } from "@omp-studio/studio-protocol";
+import type { TranslationParams } from "./i18n/types";
 import { zh } from "./i18n/locales/zh";
 
 type CapabilityManifest = ClientBootstrap["capabilityManifest"];
@@ -21,7 +23,7 @@ type CapabilityManifest = ClientBootstrap["capabilityManifest"];
  * `translate(locale, key, params)` from I18nContext. Every builder defaults to
  * `zhT` so existing callers keep producing the original Chinese copy.
  */
-export type I18nT = (key: string, params?: Record<string, unknown>) => string;
+export type I18nT = (key: string, params?: TranslationParams) => string;
 
 function lookupKey(dict: Record<string, unknown>, path: string): string | undefined {
   const parts = path.split(".");
@@ -147,36 +149,37 @@ const UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
   "not-wired",
 ]);
 
-/**
- * Localized copy for the resolver rejections an operator can actually act on.
- *
- * `rejectionReason` is an internal English sentence produced by
- * `packages/studio-host/src/runtime-resolver.ts` and it reaches this model
- * verbatim, so without a mapping it prints untranslated into a localized UI.
- * Keys must match those literals exactly. An unmapped reason still falls back
- * to the raw text — losing evidence is worse than losing the translation.
- */
-const RESOLUTION_REJECTED_COPY: Readonly<Record<string, { detail: string; problem: string }>> = {
-  "managed runtime command manifest hash drift": {
+/** Localized copy keyed by stable resolver codes, independent of Host wording. */
+const REJECTION_CODE_COPY: Readonly<Partial<Record<RuntimeRejectionCode, { detail: string; problem: string }>>> = {
+  "command-manifest-drift": {
     detail: "diagnostics.rejectedCommandManifestDriftDetail",
     problem: "diagnostics.rejectedCommandManifestDriftProblem",
   },
-  "managed runtime capability hash drift": {
+  "capability-drift": {
     detail: "diagnostics.rejectedCapabilityDriftDetail",
     problem: "diagnostics.rejectedCapabilityDriftProblem",
   },
-  "managed runtime command manifest could not be verified": {
+  "command-manifest-unverified": {
     detail: "diagnostics.rejectedCommandManifestUnverifiedDetail",
     problem: "diagnostics.rejectedCommandManifestUnverifiedProblem",
   },
-  "runtime command manifest contains unclassified builtins": {
+  "unclassified-builtins": {
     detail: "diagnostics.rejectedUnclassifiedBuiltinsDetail",
     problem: "diagnostics.rejectedUnclassifiedBuiltinsProblem",
   },
-  "installation manifest claims full parity but the runtime evidence does not support it": {
+  "overclaimed-parity": {
     detail: "diagnostics.rejectedOverclaimedParityDetail",
     problem: "diagnostics.rejectedOverclaimedParityProblem",
   },
+};
+
+/** Exact English fallback for old Hosts; unknown reasons remain visible verbatim. */
+const LEGACY_REJECTION_CODES: Readonly<Record<string, RuntimeRejectionCode>> = {
+  "managed runtime command manifest hash drift": "command-manifest-drift",
+  "managed runtime capability hash drift": "capability-drift",
+  "managed runtime command manifest could not be verified": "command-manifest-unverified",
+  "runtime command manifest contains unclassified builtins": "unclassified-builtins",
+  "installation manifest claims full parity but the runtime evidence does not support it": "overclaimed-parity",
 };
 
 const DISCONNECT_CODES: ReadonlySet<string> = new Set([
@@ -237,6 +240,7 @@ export function formatRuntimeUnavailableCopy(
   code: RuntimeUnavailableCode | undefined,
   reason: string | undefined,
   t: I18nT = zhT,
+  rejectionCode?: RuntimeRejectionCode,
 ): { readonly title: string; readonly detail: string; readonly problem: string } {
   const extra = usefulHostReason(reason);
   switch (code) {
@@ -263,7 +267,9 @@ export function formatRuntimeUnavailableCopy(
           : t("diagnostics.unavailableNotInstalledProblem"),
       };
     case "resolution-rejected": {
-      const localized = extra === undefined ? undefined : RESOLUTION_REJECTED_COPY[extra];
+      const legacyCode = extra === undefined ? undefined : LEGACY_REJECTION_CODES[extra];
+      const localized = (rejectionCode === undefined ? undefined : REJECTION_CODE_COPY[rejectionCode])
+        ?? (legacyCode === undefined ? undefined : REJECTION_CODE_COPY[legacyCode]);
       if (localized !== undefined) {
         return {
           title: t("diagnostics.unavailableNotAcceptedTitle"),
@@ -340,10 +346,11 @@ export function formatRuntimeDisconnectCopy(
   code: RuntimeDisconnectCode | undefined,
   reason: string | undefined,
   t: I18nT = zhT,
+  structuredExit?: Pick<RuntimeConnection, "exitCode" | "exitSignal">,
 ): { readonly title: string; readonly detail: string; readonly problem: string } {
   switch (code) {
     case "process-exit": {
-      const exit = parseProcessExitReason(reason, t);
+      const exit = parseProcessExitReason(reason, t, structuredExit);
       const detail = exit.summary ?? t("diagnostics.disconnectProcessExitFallbackDetail");
       return {
         title: t("diagnostics.disconnectProcessExitTitle"),
@@ -387,10 +394,10 @@ export function formatDiagnosticEntryMessage(entry: DiagnosticEntry, t: I18nT = 
   let message: string;
   if (isRuntimeUnavailableCode(code)) {
     const reason = typeof entry.detail?.reason === "string" ? entry.detail.reason : undefined;
-    message = formatRuntimeUnavailableCopy(code, reason, t).problem;
+    message = formatRuntimeUnavailableCopy(code, reason, t, entry.detail?.rejectionCode as RuntimeRejectionCode | undefined).problem;
   } else if (isRuntimeDisconnectCode(code)) {
     const reason = typeof entry.detail?.reason === "string" ? entry.detail.reason : undefined;
-    message = formatRuntimeDisconnectCopy(code, reason, t).problem;
+    message = formatRuntimeDisconnectCopy(code, reason, t, entry.detail as Pick<RuntimeConnection, "exitCode" | "exitSignal"> | undefined).problem;
   } else {
     message = entry.message;
   }
@@ -412,12 +419,12 @@ export function formatRuntimeConnectionFacts(runtime: RuntimeConnection | undefi
     { label: t("diagnostics.factType"), value: t(CLASSIFICATION_LABEL[runtime.classification]) },
   ];
   if (runtime.status === "unavailable") {
-    const copy = formatRuntimeUnavailableCopy(runtime.unavailableCode, runtime.unavailableReason, t);
+    const copy = formatRuntimeUnavailableCopy(runtime.unavailableCode, runtime.unavailableReason, t, runtime.rejectionCode);
     facts.push({ label: t("diagnostics.factReasonCode"), value: runtime.unavailableCode ?? "—" });
     facts.push({ label: t("diagnostics.factDetail"), value: copy.detail });
   }
   if (runtime.status === "disconnected") {
-    const copy = formatRuntimeDisconnectCopy(runtime.disconnectCode, runtime.disconnectReason, t);
+    const copy = formatRuntimeDisconnectCopy(runtime.disconnectCode, runtime.disconnectReason, t, runtime);
     facts.push({
       label: t("diagnostics.factReasonCode"),
       value: runtime.disconnectCode === undefined ? "—" : t(DISCONNECT_CODE_LABEL[runtime.disconnectCode]),
@@ -550,7 +557,7 @@ function deriveHero(
     };
   }
   if (input.runtime?.status === "unavailable") {
-    const copy = formatRuntimeUnavailableCopy(input.runtime.unavailableCode, input.runtime.unavailableReason, t);
+    const copy = formatRuntimeUnavailableCopy(input.runtime.unavailableCode, input.runtime.unavailableReason, t, input.runtime.rejectionCode);
     return {
       kind: "down",
       title: copy.title,
@@ -560,7 +567,7 @@ function deriveHero(
     };
   }
   if (input.runtime?.status === "disconnected") {
-    const copy = formatRuntimeDisconnectCopy(input.runtime.disconnectCode, input.runtime.disconnectReason, t);
+    const copy = formatRuntimeDisconnectCopy(input.runtime.disconnectCode, input.runtime.disconnectReason, t, input.runtime);
     const auto = input.runtime.autoRespawn === undefined ? "" : ` · ${t(AUTO_RESPAWN_LABEL[input.runtime.autoRespawn])}`;
     return {
       kind: "down",
@@ -591,11 +598,11 @@ function runtimeCheck(runtime: RuntimeConnection | undefined, t: I18nT): Diagnos
     return { id: "runtime", label: t("diagnostics.checkRuntimeLabel"), detail: t(RUNTIME_LABEL.connecting), tone: "warn" };
   }
   if (runtime.status === "unavailable") {
-    const copy = formatRuntimeUnavailableCopy(runtime.unavailableCode, runtime.unavailableReason, t);
+    const copy = formatRuntimeUnavailableCopy(runtime.unavailableCode, runtime.unavailableReason, t, runtime.rejectionCode);
     return { id: "runtime", label: t("diagnostics.checkRuntimeLabel"), detail: copy.problem, tone: "error" };
   }
   if (runtime.status === "disconnected") {
-    const copy = formatRuntimeDisconnectCopy(runtime.disconnectCode, runtime.disconnectReason, t);
+    const copy = formatRuntimeDisconnectCopy(runtime.disconnectCode, runtime.disconnectReason, t, runtime);
     const auto = runtime.autoRespawn === undefined ? "" : ` · ${t(AUTO_RESPAWN_LABEL[runtime.autoRespawn])}`;
     return { id: "runtime", label: t("diagnostics.checkRuntimeLabel"), detail: `${copy.problem}${auto}`, tone: "error" };
   }
@@ -688,28 +695,35 @@ function problemsCheck(count: number, t: I18nT): DiagnosticsCheck {
   };
 }
 
-function parseProcessExitReason(reason: string | undefined, t: I18nT): { readonly summary?: string; readonly problem: string } {
-  const trimmed = reason?.trim();
-  if (trimmed === undefined || trimmed.length === 0) {
-    return { problem: t("diagnostics.disconnectProcessExitProblem") };
-  }
-  const match = PROCESS_EXIT_RE.exec(trimmed);
-  if (match === null) {
-    return { summary: trimmed, problem: t("diagnostics.disconnectProcessExitProblemWithReason", { reason: trimmed }) };
-  }
-  const code = match[1];
-  const signal = match[2];
-  const codePart = code !== undefined && code !== "null" ? t("diagnostics.exitCode", { code }) : undefined;
-  const signalPart = signal !== undefined && signal !== "none" ? t("diagnostics.exitSignal", { signal }) : undefined;
+function processExitCopy(code: string | undefined, signal: string | undefined, t: I18nT): { readonly summary?: string; readonly problem: string } {
+  const codePart = code === undefined || code.length === 0 || code === "null" ? undefined : t("diagnostics.exitCode", { code });
+  const signalPart = signal === undefined || signal.length === 0 || signal === "none" ? undefined : t("diagnostics.exitSignal", { signal });
   const bits = [codePart, signalPart].filter((bit): bit is string => bit !== undefined);
-  if (bits.length === 0) {
-    return { problem: t("diagnostics.disconnectProcessExitProblem") };
-  }
+  if (bits.length === 0) return { problem: t("diagnostics.disconnectProcessExitProblem") };
   const joined = bits.join(t("diagnostics.listSeparator"));
   return {
     summary: t("diagnostics.managedProcessExitedSummary", { bits: joined }),
     problem: t("diagnostics.disconnectProcessExitProblemWithBits", { bits: joined }),
   };
+}
+
+function parseProcessExitReason(
+  reason: string | undefined,
+  t: I18nT,
+  structured?: Pick<RuntimeConnection, "exitCode" | "exitSignal">,
+): { readonly summary?: string; readonly problem: string } {
+  if (structured !== undefined && (structured.exitCode !== undefined || structured.exitSignal !== undefined)) {
+    return processExitCopy(
+      structured.exitCode == null ? undefined : String(structured.exitCode),
+      structured.exitSignal ?? undefined,
+      t,
+    );
+  }
+  const trimmed = reason?.trim();
+  if (trimmed === undefined || trimmed.length === 0) return { problem: t("diagnostics.disconnectProcessExitProblem") };
+  const match = PROCESS_EXIT_RE.exec(trimmed);
+  if (match === null) return { summary: trimmed, problem: t("diagnostics.disconnectProcessExitProblemWithReason", { reason: trimmed }) };
+  return processExitCopy(match[1], match[2], t);
 }
 
 function usefulHostReason(reason: string | undefined): string | undefined {

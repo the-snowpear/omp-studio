@@ -1,7 +1,6 @@
-import {
-  parseSessionTelemetryEvent,
-  type SessionTelemetryEvent,
-  type StudioEventEnvelope,
+import type {
+  SessionTelemetryEvent,
+  StudioEventEnvelope,
 } from "@omp-studio/studio-protocol";
 
 export interface StudioTelemetryForward {
@@ -20,14 +19,12 @@ export class TelemetryEventFanout {
   forward(envelope: StudioEventEnvelope): boolean {
     if (envelope.event === null || typeof envelope.event !== "object" || !("kind" in envelope.event)) return false;
     if (envelope.event.kind !== "session.telemetry.changed") return false;
-    let parsed: SessionTelemetryEvent;
-    try {
-      parsed = parseSessionTelemetryEvent(envelope.event);
-    } catch {
-      return false;
-    }
+    const raw = envelope.event as { readonly sessionId?: unknown; readonly telemetry?: unknown };
+    if (typeof raw.sessionId !== "string" || raw.sessionId.length === 0) return false;
+    if (raw.telemetry === null || typeof raw.telemetry !== "object" || Array.isArray(raw.telemetry)) return false;
+    if ((raw.telemetry as { readonly sessionId?: unknown }).sessionId !== raw.sessionId) return false;
     const event: StudioTelemetryForward = {
-      envelope: { ...envelope, event: parsed },
+      envelope: { ...envelope, event: raw as SessionTelemetryEvent },
     };
     for (const listener of [...this.#listeners]) {
       try {

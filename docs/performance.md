@@ -47,7 +47,6 @@ Host 仅拼接相邻、目标及块身份一致的 ASCII 文本或工具 append�
 | 开关 | 默认 | 设为 `0` 的效果 |
 |---|---|---|
 | `OMP_INCREMENTAL_REPLAY` | Desktop 开 | 恢复累计字符串 replay |
-| `OMP_CONVERSATION_PARSER_REUSE` | 开 | 每次完整解析；边界校验始终保留 |
 | `OMP_BACKGROUND_COALESCING` | Desktop 开 | Host 恢复立即交付 |
 | `VITE_OMP_BOUNDED_MERMAID` | 开 | 使用原 Mermaid 组件 |
 | `VITE_OMP_HIGHLIGHT_WORKER` | production 开，dev 关；`1` 可显式启用 | 使用原主线程高亮路径 |

@@ -1,6 +1,9 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
+import { I18nProvider, useI18n } from "../i18n";
+import { PreviewSurface } from "../preview/PreviewContext";
+import { DockPanelMenu } from "./DockMenus";
 import { DockProvider, DockPanel, DockSlot, useDock, useDockEngine } from "./DockContext";
 import { PanelInstances, PanelRegistration } from "./PanelRegistration";
 import { DockCardRegion, DockFloatingLayer, DockGroupRegion, DockRail } from "./DockRegions";
@@ -118,6 +121,42 @@ describe("dock content lifetime", () => {
 });
 
 describe("dock tab chrome", () => {
+  it.each([false, true])("closes a diagram from its menu while independent registrations survive locale switches (preview=%s)", preview => {
+    geometry();
+    const store = new DockStore(null), diagram = "diagram-view:flow" as const, file = "file-view:notes" as const;
+    store.switchScope({ target: "local", project: "project", session: "a" }, preview);
+    store.dispatch({ type: "file-open", panel: file, descriptor: { targetId: null, workspaceId: "project", path: "notes.md", fileId: "notes", title: "notes.md", scope: "conversation" } });
+    store.dispatch({ type: "diagram-open", panel: diagram, descriptor: { code: "flowchart LR; A-->B" } });
+    const close = vi.fn(() => store.dispatch({ type: "diagram-close", panels: [diagram] }));
+    function Menus({ showFile }: { showFile: boolean }) {
+      const { setFileViewDefinitions, setDiagramViewDefinitions } = useDockEngine(), { t } = useI18n();
+      useLayoutEffect(() => {
+        setFileViewDefinitions(showFile ? [{ id: file, title: "notes.md •", icon: "file" }] : []);
+        return () => setFileViewDefinitions([]);
+      }, [showFile, setFileViewDefinitions]);
+      useLayoutEffect(() => {
+        setDiagramViewDefinitions([{ id: diagram, title: t("diagrams.title"), icon: "chart", close: { label: t("diagrams.close"), tip: t("diagrams.close"), run: close } }]);
+        return () => setDiagramViewDefinitions([]);
+      }, [t, setDiagramViewDefinitions]);
+      return <><DockPanelMenu panels={[file]} /><DockPanelMenu panels={[diagram]} /></>;
+    }
+    const surface = (language: "zh" | "en", showFile = true) => <I18nProvider forcedLanguage={language}><PreviewSurface preview={preview}><DockProvider definitions={WORKBENCH_PANELS} store={store}><Menus showFile={showFile} /></DockProvider></PreviewSurface></I18nProvider>;
+    const view = render(surface("zh"));
+    expect(view.getByRole("menuitem", { name: "关闭图表" })).toBeDefined();
+    expect(view.getByText("notes.md •")).toBeDefined();
+    view.rerender(surface("en", false));
+    expect(view.getByRole("menuitem", { name: "Close diagram" })).toBeDefined();
+    expect(view.getByText("notes.md")).toBeDefined();
+    view.rerender(surface("zh", false));
+    expect(store.getSnapshot().layout.diagramViews[diagram]?.code).toBe("flowchart LR; A-->B");
+    fireEvent.click(view.getByRole("menuitem", { name: "关闭图表" }));
+    expect(close).toHaveBeenCalledOnce();
+    expect(store.getSnapshot().layout.diagramViews[diagram]).toBeUndefined();
+    expect(store.getSnapshot().layout.hidden[diagram]).toBeUndefined();
+    expect(store.getSnapshot().layout.fileViews[file]?.path).toBe("notes.md");
+    store.dispose();
+  });
+
   function setup() {
     geometry();
     const store = new DockStore(null);

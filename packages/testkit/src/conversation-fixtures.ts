@@ -1,9 +1,8 @@
 /**
  * Canonical conversation fixtures for the plan 07 integration gate.
  *
- * Every public page and live event is parsed by the studio-protocol
- * contract validator at module load. Packages should import these objects
- * instead of inventing parallel shapes.
+ * Typed public pages and live events share the Studio protocol vocabulary.
+ * Packages should import these objects instead of inventing parallel shapes.
  */
 
 import type {
@@ -25,7 +24,7 @@ import type {
   RemoteInteractionRequest,
   StudioEventEnvelope,
 } from "@omp-studio/studio-protocol";
-import { parseConversationRuntimeEvent, parseConversationTranscriptPage } from "@omp-studio/studio-protocol";
+import { parseConversationTranscriptPage } from "@omp-studio/studio-protocol";
 
 import { assertConversationPublicSafe } from "./conversation-safety.js";
 
@@ -64,9 +63,8 @@ function page(value: ConversationTranscriptPage): ConversationTranscriptPage {
 }
 
 function event(value: ConversationRuntimeEvent): ConversationRuntimeEvent {
-  const parsed = parseConversationRuntimeEvent(value);
-  assertConversationPublicSafe(parsed);
-  return parsed;
+  assertConversationPublicSafe(value);
+  return value;
 }
 
 export const conversationIdentities = {

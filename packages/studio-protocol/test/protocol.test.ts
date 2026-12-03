@@ -14,7 +14,6 @@ import {
   parseStudioHelloResponse,
   parseStudioReceipt,
   parseStudioSnapshotResponse,
-  parseSessionTelemetryReadResult,
   parseSessionTelemetrySnapshot,
 } from "../src/index.js";
 import type { RuntimeEpoch } from "../src/contracts/ids.js";
@@ -213,7 +212,7 @@ test("plan review snapshot may carry title and body", async () => {
   assert.equal(parsed.snapshot.plan?.body, "## Goal\n\nFreeze the protocol.");
 });
 
-test("session telemetry events validate numeric usage and reject unsafe fields", () => {
+test("session telemetry event payloads pass through the envelope unchanged", () => {
   const telemetry = {
     sessionId: "session-1",
     capturedAt: "2026-08-15T12:00:00.000Z",
@@ -250,12 +249,11 @@ test("session telemetry events validate numeric usage and reject unsafe fields",
     occurredAt: "2026-08-15T12:00:00.000Z",
     event: { kind: "session.telemetry.changed", sessionId: "session-1", telemetry },
   };
-  assert.equal((parseStudioEventEnvelope(event).event as { kind: string }).kind, "session.telemetry.changed");
-  assert.throws(() => parseStudioEventEnvelope({ ...event, event: { ...event.event, telemetry: { ...telemetry, tokens: { ...telemetry.tokens, input: -1 } } } }), ContractValidationError);
-  assert.throws(() => parseStudioEventEnvelope({ ...event, event: { ...event.event, telemetry: { ...telemetry, context: { ...telemetry.context, surprise: 1 } } } }), ContractValidationError);
+  const extended = { ...event.event, telemetry: { ...telemetry, context: { ...telemetry.context, futureBreakdown: 1 } } };
+  assert.equal(parseStudioEventEnvelope({ ...event, event: extended }).event, extended);
 });
 
-test("btw.changed events validate the snapshot instead of accepting any JSON", () => {
+test("btw.changed envelopes preserve Runtime snapshots and future metadata", () => {
   const snapshot = { ephemeralId: "ephemeral-1", status: "running", text: "partial answer" };
   const event = {
     type: "studio.event",
@@ -288,19 +286,8 @@ test("btw.changed events validate the snapshot instead of accepting any JSON", (
     }).snapshot.error.code,
     "OUTPUT_LIMIT",
   );
-  for (const bad of [
-    { ...snapshot, status: "pending" },
-    { ...snapshot, ephemeralId: "" },
-    { ...snapshot, text: 42 },
-    { ...snapshot, surprise: true },
-    { ...snapshot, error: { code: "TIMEOUT", message: "nope" } },
-    { ...snapshot, error: { code: "INTERNAL_ERROR" } },
-  ]) {
-    assert.throws(
-      () => parseStudioEventEnvelope({ ...event, event: { kind: "btw.changed", snapshot: bad } }),
-      ContractValidationError,
-    );
-  }
+  const extended = { ...event.event, snapshot: { ...snapshot, futureMetadata: { revision: 1 } } };
+  assert.equal(parseStudioEventEnvelope({ ...event, event: extended }).event, extended);
 });
 
 test("telemetry turns validate optional rate fields and reject deviations", () => {
@@ -340,9 +327,9 @@ test("telemetry turns validate optional rate fields and reject deviations", () =
     () => parseSessionTelemetrySnapshot({ ...withRates, lastCompletedTurn: { ...turn, durationMs: 10.5 } }),
     ContractValidationError,
   );
-  assert.throws(
-    () => parseSessionTelemetrySnapshot({ ...withRates, lastCompletedTurn: { ...turn, ttft: 120 } }),
-    ContractValidationError,
+  assert.equal(
+    (parseSessionTelemetrySnapshot({ ...withRates, lastCompletedTurn: { ...turn, ttft: 120 } }).lastCompletedTurn as unknown as { ttft?: number })?.ttft,
+    120,
   );
 });
 
@@ -361,7 +348,7 @@ test("session telemetry snapshots accept the probe unavailable reason", () => {
   );
 });
 
-test("session telemetry read results validate source, semantics, and identity", () => {
+test("session telemetry snapshots preserve forward-compatible fields and reject invalid numbers", () => {
   const telemetry = {
     sessionId: "session-1",
     capturedAt: "2026-08-15T12:00:00.000Z",
@@ -377,20 +364,15 @@ test("session telemetry read results validate source, semantics, and identity", 
       skillsTokens: 400,
       messagesTokens: 1400,
     },
+    futureField: { version: 2 },
   };
-  const result = { sessionId: "session-1", source: "archive-recomputed", semantics: "current-environment-recomputed", telemetry };
-  assert.equal(parseSessionTelemetryReadResult(result).source, "archive-recomputed");
-  assert.equal(parseSessionTelemetryReadResult({ ...result, source: "persisted", semantics: "last-observed" }).semantics, "last-observed");
-  assert.equal(parseSessionTelemetryReadResult({ ...result, source: "live", semantics: "current-live" }).source, "live");
-  assert.throws(() => parseSessionTelemetryReadResult({ ...result, source: "cached" }), ContractValidationError);
-  assert.throws(() => parseSessionTelemetryReadResult({ ...result, semantics: "stale" }), ContractValidationError);
-  assert.throws(() => parseSessionTelemetryReadResult({ ...result, extra: true }), ContractValidationError);
+  assert.equal((parseSessionTelemetrySnapshot(telemetry) as unknown as { futureField: { version: number } }).futureField.version, 2);
   assert.throws(
-    () => parseSessionTelemetryReadResult({ ...result, sessionId: "session-2" }),
+    () => parseSessionTelemetrySnapshot({ ...telemetry, sessionId: "" }),
     ContractValidationError,
   );
   assert.throws(
-    () => parseSessionTelemetryReadResult({ ...result, telemetry: { ...telemetry, tokens: { ...telemetry.tokens, input: Number.NaN } } }),
+    () => parseSessionTelemetrySnapshot({ ...telemetry, tokens: { ...telemetry.tokens, input: Number.NaN } }),
     ContractValidationError,
   );
 });
@@ -460,7 +442,7 @@ test("M4 receipts accept TERMINAL_REQUIRED and reject unknown error codes", () =
   );
 });
 
-test("M4 validates interaction, progress, and notification events", () => {
+test("event envelopes retain interaction leases and command correlation", () => {
   const envelope = (event: unknown) => ({
     type: "studio.event",
     runtimeEpoch: 1,
@@ -482,6 +464,7 @@ test("M4 validates interaction, progress, and notification events", () => {
           title: "Drop session",
           message: "Proceed?",
           destructive: true,
+          futureMetadata: { revision: 1 },
         },
 			}),
 		"interaction.required",
@@ -491,7 +474,7 @@ test("M4 validates interaction, progress, and notification events", () => {
 	assert.equal(eventKind({ kind: "runtime.quiescing" }), "runtime.quiescing");
 	assert.equal(eventKind({ kind: "runtime.shutdownComplete" }), "runtime.shutdownComplete");
   assert.throws(
-    () => parseStudioEventEnvelope(envelope({ kind: "progress", commandId: "c", stage: "working", percent: 101 })),
+    () => parseStudioEventEnvelope(envelope({ kind: "progress", commandId: "", stage: "working", percent: 50 })),
     ContractValidationError,
   );
 	assert.throws(
@@ -514,7 +497,7 @@ test("M4 validates interaction, progress, and notification events", () => {
       ),
     ContractValidationError,
   );
-	assert.throws(() => parseStudioEventEnvelope(envelope({ kind: "runtime.futureEvent" })), ContractValidationError);
+	assert.equal(eventKind({ kind: "runtime.futureEvent" }), "runtime.futureEvent");
 });
 
 test("interaction payloads are bounded at the Studio protocol boundary", () => {

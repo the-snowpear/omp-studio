@@ -85,6 +85,11 @@
 :root[data-perf-tier~="L2"] :is(.lux-ambient, .lux-spot, .lux-orbit, .lux-halo) {
   display: none !important;
 }
+/* The update dialog and diagnostics keep their own ambient light layers out of
+   L2; the shared LuxSpotlight is disabled by its own tier guard. */
+:root[data-perf-tier~="L2"] :is(.upd-aurora, .upd-grid, .dx-hero-light) {
+  display: none !important;
+}
 
 /* Decorative sweeps stop entirely: they are the cheapest thing to drop and the
    least noticed. (L1 already collapsed their duration; this removes the layer.) */

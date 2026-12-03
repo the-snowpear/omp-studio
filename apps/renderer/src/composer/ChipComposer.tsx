@@ -62,7 +62,6 @@ import {
   composerSlashExecute,
   lookupSlashCommand,
   parseSlashDraft,
-  slashNeedsArgs,
   typedSlashSource,
   type StudioSlashCommand,
 } from "./commands";
@@ -1041,7 +1040,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       insertModeChip(item.name);
       return;
     }
-    if (slashNeedsArgs(item, args) || (item.select === "complete-args" && args.length === 0)) {
+    if (item.select === "complete-args" && args.length === 0) {
       setDetachedCommand(false);
       replaceSlashCommand(`/${item.name} `, overlay ? "overlay" : "prefix");
       setCommandIndex(0);

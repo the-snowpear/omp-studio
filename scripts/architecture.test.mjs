@@ -207,12 +207,17 @@ test("protocol contracts do not grow duplicate validators", () => {
   assert.deepEqual(stray, [], "validate Runtime operations in the overlay *-protocol.ts, not in contracts");
 });
 
+const ALLOWED_EVENT_PARSERS = new Set(["parseStudioEventEnvelope"]);
+
 test("no layer re-validates another layer's output", () => {
-  const OUTPUT_VALIDATOR = /\b(?:function\s+|const\s+)((?:validate|assert)\w*(?:Result|Event))\b/g;
+  const OUTPUT_VALIDATOR = /\b(?:function\s+|const\s+)((?:validate|assert|parse)\w*(?:Result|Event)\w*)\b/g;
   const dirs = [...units.map(unit => join(unit.dir, "src")), join(root, "omp-patch", "overlay")];
   const found = [];
   for (const file of dirs.flatMap(sourceFiles)) {
-    for (const match of sourceText(file).matchAll(OUTPUT_VALIDATOR)) found.push(`${name(file)}: ${match[1]}`);
+    for (const match of sourceText(file).matchAll(OUTPUT_VALIDATOR)) {
+      if (ALLOWED_EVENT_PARSERS.has(match[1])) continue;
+      found.push(`${name(file)}: ${match[1]}`);
+    }
   }
   assert.deepEqual(found, [], "results and events are typed with `as`, not re-validated");
 });

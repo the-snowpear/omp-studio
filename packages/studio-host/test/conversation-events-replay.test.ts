@@ -3,8 +3,6 @@ import { test } from "node:test";
 
 import {
   CONVERSATION_LIMITS,
-  isParsedConversationRuntimeEvent,
-  parseConversationRuntimeEvent,
   type ConversationRuntimeEvent,
   type RuntimeEpoch,
   type SessionId,
@@ -301,39 +299,92 @@ test("replay is session-scoped and fails closed when the bounded cache overflows
   assert.equal(resync.length, 1);
 });
 
-test("W05 the forwarded event is a parser-owned object, so the facade and IPC re-check reuse it", () => {
+test("fanout preserves Runtime metadata and retains an isolated replay", () => {
   const fanout = new ConversationEventFanout();
   const forwarded: StudioConversationForward[] = [];
   fanout.onEvent((event) => forwarded.push(event));
-  const raw: ConversationRuntimeEvent = {
-    kind: "conversation.tool.updated",
+  const raw = {
+    kind: "conversation.tool.completed" as const,
     sessionId: SESSION_ID,
     turnId: "turn-1",
     toolCallId: "call-1",
-    updateMode: "append",
-    output: "line\n",
+    completedAt: CREATED_AT,
+    result: { type: "toolResult" as const, toolCallId: "call-1", isError: false, output: "line\n" },
+    futureMetadata: { revision: 1 },
   };
   fanout.forward(envelope(1, raw));
 
-  const update = forwarded[0]?.envelope.event;
-  assert.ok(update !== undefined);
-  // The fan-out never forwards the Bridge's own object: it forwards what the
-  // parser built and registered.
-  assert.notEqual(update, raw);
-  assert.equal(isParsedConversationRuntimeEvent(update), true);
-  assert.equal(isParsedConversationRuntimeEvent(raw), false);
-  // Facade (#onConversationForward) and the outbound IPC check both call the
-  // parser again on this same object; both must get it back without a walk.
-  assert.equal(parseConversationRuntimeEvent(update), update);
-  assert.equal(parseConversationRuntimeEvent(update), update);
-  // The Bridge's input object is untouched and still caller-owned.
-  assert.equal(Object.isFrozen(raw), false);
-
-  // Replay events are structured clones, so they lose that identity on purpose
-  // and are validated in full again.
+  assert.equal(forwarded[0]?.envelope.event, raw);
   const replayed = fanout.snapshot(SESSION_ID);
   assert.equal(replayed.status, "complete");
   const replayedUpdate = replayed.events[0]?.envelope.event;
-  assert.ok(replayedUpdate !== undefined);
-  assert.equal(isParsedConversationRuntimeEvent(replayedUpdate), false);
+  assert.deepEqual(replayedUpdate, raw);
+  raw.result.output = "changed";
+  raw.futureMetadata.revision = 2;
+  assert.deepEqual(fanout.snapshot(SESSION_ID).events[0]?.envelope.event, replayedUpdate);
+  fanout.dispose();
+});
+
+test("fanout rejects unknown routes and resyncs missing session identity", () => {
+  const fanout = new ConversationEventFanout();
+  const forwarded: StudioConversationForward[] = [];
+  const resync: string[] = [];
+  fanout.onEvent((event) => forwarded.push(event));
+  fanout.onResync((reason) => resync.push(reason));
+  const raw = { kind: "conversation.turn.completed", turnId: "turn" };
+  const frame = envelope(1, raw as ConversationRuntimeEvent);
+  assert.equal(fanout.forward({ ...frame, event: { ...raw, kind: "conversation.future" } } as StudioEventEnvelope), false);
+  assert.equal(resync.length, 0);
+  assert.equal(fanout.forward(frame), false);
+  assert.equal(resync.length, 1);
+  assert.equal(forwarded.length, 0);
+  assert.equal(fanout.getDiagnostics().replaySessions, 0);
+  fanout.dispose();
+});
+
+test("tool update replay and sibling listeners isolate nested object mutations", () => {
+  for (const incrementalToolReplay of [false, true]) {
+    const fanout = new ConversationEventFanout({ incrementalToolReplay });
+    const secondSeen: StudioConversationForward[] = [];
+    fanout.onEvent((event) => {
+      if (event.envelope.event.kind !== "conversation.tool.updated") return;
+      const mutable = event.envelope.event as unknown as {
+        progress: { message?: string };
+        replies: string[];
+        presentation: { title?: string };
+      };
+      mutable.progress.message = "mutated-by-listener-1";
+      mutable.replies.push("injected");
+      mutable.presentation.title = "tampered";
+    });
+    fanout.onEvent((event) => secondSeen.push(event));
+
+    const update = {
+      kind: "conversation.tool.updated" as const,
+      sessionId: SESSION_ID,
+      turnId: "turn-1",
+      toolCallId: "call-1",
+      updateMode: "append" as const,
+      output: "chunk-1",
+      progress: { current: 1, total: 2, message: "original" },
+      replies: ["first"],
+      presentation: { title: "Running", kind: "status" },
+    };
+    fanout.forward(envelope(1, update as unknown as ConversationRuntimeEvent));
+
+    const secondEvent = secondSeen[0]?.envelope.event;
+    assert.equal(secondEvent?.kind, "conversation.tool.updated");
+    assert.equal((secondEvent as unknown as { progress: { message: string } }).progress.message, "original");
+    assert.deepEqual((secondEvent as unknown as { replies: string[] }).replies, ["first"]);
+    assert.equal((secondEvent as unknown as { presentation: { title: string } }).presentation.title, "Running");
+
+    const replayed = fanout.snapshot(SESSION_ID);
+    assert.equal(replayed.status, "complete");
+    const replayEvent = replayed.events[0]?.envelope.event;
+    assert.equal(replayEvent?.kind, "conversation.tool.updated");
+    assert.equal((replayEvent as unknown as { progress: { message: string } }).progress.message, "original");
+    assert.deepEqual((replayEvent as unknown as { replies: string[] }).replies, ["first"]);
+    assert.equal((replayEvent as unknown as { presentation: { title: string } }).presentation.title, "Running");
+    fanout.dispose();
+  }
 });

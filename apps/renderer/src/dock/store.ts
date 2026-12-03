@@ -1,6 +1,6 @@
 import type { LayoutMemory } from "../settings/appSettings";
 import { isZh, pickLocale } from "../i18n";
-import { preserveDiagramViews, preserveFileViews, applyBrowserPagePreset, applyInstancePreset, builtInPresets, clampFloat, createDefaultLayout, dockReducer, instancePresetLayout, locatePanel, moveConflicts, newConversationLayout, normalizeLayout, removePanels, resolveOpenIn } from "./model";
+import { dynamicViewDescriptors, preserveDynamicViews, applyBrowserPagePreset, applyInstancePreset, builtInPresets, clampFloat, createDefaultLayout, dockReducer, instancePresetLayout, locatePanel, moveConflicts, newConversationLayout, normalizeLayout, removePanels, resolveOpenIn } from "./model";
 import { projectConversationPanel } from "./conversationPanels";
 import { workbenchBounds } from "./workbenchGeometry";
 import { pinWorkspace, pinsForScope, putPin, readPins, subtractPinPanels, withPins } from "./pins";
@@ -38,12 +38,11 @@ function scopeKey(scope: DockScope): string {
   return JSON.stringify([scope.target, scope.project, scope.session, !!scope.draft]);
 }
 
-/** A pin carries the descriptors of the Agents and pages it holds, so it can render them in any session. */
-function withPinnedInstances<Pin extends object>(pin: Pin, panels: readonly PanelId[], layout: DockLayout): Pin & { agentPanels: DockLayout["agentPanels"]; browserPages?: DockLayout["browserPages"]; fileViews?: DockLayout["fileViews"]; diagramViews?: DockLayout["diagramViews"] } {
+/** A pin carries the descriptors of the instances it holds, so it can render them in any session. */
+function withPinnedInstances<Pin extends object>(pin: Pin, panels: readonly PanelId[], layout: DockLayout) {
   const pick = <Value,>(source: Record<string, Value>, keep: (id: PanelId) => boolean) => Object.fromEntries(panels.filter(keep).flatMap(id => source[id] ? [[id, source[id]]] : [])) as Record<string, Value>;
-  const browserPages = pick(layout.browserPages ?? {}, isBrowserPagePanelId);
-  const diagramViews = pick(layout.diagramViews, isDiagramPanelId);
-  return { ...pin, fileViews: pick(layout.fileViews ?? {}, isFilePanelId), ...(Object.keys(diagramViews).length ? { diagramViews } : {}), agentPanels: pick(layout.agentPanels, isAgentPanelId), ...(Object.keys(browserPages).length ? { browserPages } : {}) };
+  const browserPages = pick(layout.browserPages, isBrowserPagePanelId);
+  return { ...pin, ...dynamicViewDescriptors([layout], panels), agentPanels: pick(layout.agentPanels, isAgentPanelId), ...(Object.keys(browserPages).length ? { browserPages } : {}) };
 }
 
 function defaultPreferences(): DockPreferences {
@@ -628,19 +627,7 @@ export class DockStore {
     // Page tabs follow the browser's own state, so undo must never restore a closed page or drop an open one.
     if (base !== this.layout) this.commit(base, action.type !== "activate" && action.type !== "reveal" && action.type !== "raise" && action.type !== "agent-focus" && !action.type.startsWith("browser-page-") && !action.type.startsWith("file-") && !action.type.startsWith("diagram-"), conversation);
     else if (pinsChanged) { this.queue(); this.publish(); }
-    if (action.type === "file-close" || action.type === "diagram-close") {
-      this.state.pins = subtractPinPanels(this.state.pins, action.panels);
-      for (const [key, layout] of this.state.layouts) {
-        const next = dockReducer(layout, action);
-        if (next === layout) continue;
-        this.state.layouts.set(key, next);
-        if (this.state.saved.has(key)) this.state.saved.set(key, next);
-      }
-      for (const [key, recent] of this.state.recent) this.state.recent.set(key, { ...recent, layout: dockReducer(recent.layout, action) });
-      if (!this.preview) this.dirty = true;
-      this.queue();
-      for (const handle of this.handles) if (handle.preview === this.preview) handle.publish();
-    }
+    if (action.type === "file-close" || action.type === "diagram-close") this.closeDynamicViews(action);
     // One contract for every region switch, whichever menu or button caused it.
     if (action.type === "region" && typeof window !== "undefined") {
       (this.eventWindow ?? window).dispatchEvent(new CustomEvent("omp:dock-region", { detail: { documentId: this.documentId, region: action.region, visible: action.visible } }));
@@ -648,6 +635,27 @@ export class DockStore {
     if ((action.type === "open" || action.type === "reveal" || action.type === "agent-open" || action.type === "browser-page-open" && action.reveal) && typeof window !== "undefined") requestAnimationFrame(() => {
       (this.eventWindow ?? window).dispatchEvent(new CustomEvent("omp:dock-open", { detail: { documentId: this.documentId, panel: action.panel } }));
     });
+  }
+
+  /** Closing a subject invalidates every remembered copy in this namespace, not just its visible owner. */
+  private closeDynamicViews(action: Extract<DockAction, { type: "file-close" | "diagram-close" }>): void {
+    this.state.pins = subtractPinPanels(this.state.pins, action.panels);
+    const reduced = new Set<string>();
+    for (const [key, layout] of this.state.layouts) {
+      const next = dockReducer(layout, action);
+      this.state.layouts.set(key, next);
+      if (this.state.saved.get(key) === layout) {
+        this.state.saved.set(key, next);
+        reduced.add(key);
+      }
+    }
+    for (const [key, layout] of this.state.saved) {
+      if (!reduced.has(key)) this.state.saved.set(key, dockReducer(layout, action));
+    }
+    for (const [key, recent] of this.state.recent) this.state.recent.set(key, { ...recent, layout: dockReducer(recent.layout, action) });
+    if (!this.preview) this.dirty = true;
+    this.queue();
+    for (const handle of this.handles) if (handle.preview === this.preview) handle.publish();
   }
 
   setPin(groupId: string, mode: DockPinMode): void {
@@ -661,15 +669,9 @@ export class DockStore {
         const descriptor = this.snapshot.layout.agentPanels[panel];
         if (descriptor && !base.agentPanels[panel]) base = dockReducer(base, { type: "agent-open", panel, descriptor });
       }
+      const views = dynamicViewDescriptors([this.snapshot.layout], group.panels);
+      base = preserveDynamicViews(base, { ...base, fileViews: { ...base.fileViews, ...views.fileViews }, diagramViews: { ...base.diagramViews, ...views.diagramViews } });
       // Another chat's pages go home to that chat's layout instead of joining this one.
-      for (const panel of group.panels) if (isDiagramPanelId(panel) && !base.diagramViews[panel]) {
-        const descriptor = this.snapshot.layout.diagramViews[panel];
-        if (descriptor) base = dockReducer(base, { type: "diagram-open", panel, descriptor });
-      }
-      for (const panel of group.panels) if (isFilePanelId(panel) && !base.fileViews[panel]) {
-        const descriptor = this.snapshot.layout.fileViews[panel];
-        if (descriptor) base = dockReducer(base, { type: "file-open", panel, descriptor });
-      }
       const panels = group.panels.filter(panel => !isBrowserPagePanelId(panel) || this.snapshot.layout.browserPages[panel]?.sessionId === this.scope.session);
       for (const panel of panels) if (isBrowserPagePanelId(panel) && !base.browserPages[panel]) base = dockReducer(base, { type: "browser-page-open", panel, descriptor: this.snapshot.layout.browserPages[panel]!, reveal: false });
       let next = panels.length ? dockReducer(base, { type: "move", panels, target: { region: "float", groupId: group.id, rect: group.rect } }) : base;
@@ -748,6 +750,7 @@ export class DockStore {
   }
 
   adoptDraft(scope: DockScope, origin?: { scope: DockScope; preview: boolean }): void {
+    if (origin && !origin.scope.draft) return;
     const formal = { ...scope, draft: false };
     const state = origin ? (origin.preview ? this.demo : this.real) : this.state;
     const project = dockProjectKey(formal);
@@ -759,14 +762,20 @@ export class DockStore {
     const draft = state.layouts.get(draftKey);
     if (!draft) return;
     const key = scopeKey(formal);
-    if (this.owner) state.pins = state.pins.map(group => group.pin?.owner === draftKey ? { ...group, pin: { ...group.pin, owner: key } } : group);
-    const history = state.histories.get(draftKey);
-    const adopted = cloneLayout(draft);
-    state.layouts.set(key, adopted);
-    state.saved.set(key, adopted);
-    this.rememberRecent(state, formal, adopted);
-    if (state === this.real) this.dirty = true;
-    if (history) state.histories.set(key, { undo: [...history.undo], redo: [...history.redo] });
+    const existingSaved = state.saved.get(key);
+    if (existingSaved) {
+      // Cold-start recovery into a session that already has a persisted layout must not clobber it with an empty draft.
+      if (!state.layouts.has(key)) state.layouts.set(key, cloneLayout(existingSaved));
+    } else {
+      if (this.owner) state.pins = state.pins.map(group => group.pin?.owner === draftKey ? { ...group, pin: { ...group.pin, owner: key } } : group);
+      const history = state.histories.get(draftKey);
+      const adopted = cloneLayout(draft);
+      state.layouts.set(key, adopted);
+      state.saved.set(key, adopted);
+      this.rememberRecent(state, formal, adopted);
+      if (state === this.real) this.dirty = true;
+      if (history) state.histories.set(key, { undo: [...history.undo], redo: [...history.redo] });
+    }
     // The root store (or another mounted fork) may still hold this initial scope.
     const retained = [...this.handles].some(handle => handle !== this && handle.state === state && scopeKey(handle.scope) === draftKey);
     if (!retained) { state.layouts.delete(draftKey); state.histories.delete(draftKey); }
@@ -796,7 +805,7 @@ export class DockStore {
     if (!entry) return;
     this.modalPanel = null;
     history.redo.push({ layout: this.layout, conversation: this.conversationWindow() });
-    this.save(this.scope, preserveDiagramViews(preserveFileViews(entry.layout, this.layout), this.layout));
+    this.save(this.scope, preserveDynamicViews(entry.layout, this.layout));
     if (entry.conversation) this.windowManager?.patch(entry.conversation.id, entry.conversation);
     this.flush();
     this.publish();
@@ -808,7 +817,7 @@ export class DockStore {
     if (!entry) return;
     this.modalPanel = null;
     history.undo.push({ layout: this.layout, conversation: this.conversationWindow() });
-    this.save(this.scope, preserveDiagramViews(preserveFileViews(entry.layout, this.layout), this.layout));
+    this.save(this.scope, preserveDynamicViews(entry.layout, this.layout));
     if (entry.conversation) this.windowManager?.patch(entry.conversation.id, entry.conversation);
     this.flush();
     this.publish();

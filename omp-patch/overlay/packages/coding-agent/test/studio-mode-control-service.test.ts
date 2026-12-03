@@ -1,7 +1,7 @@
 import { cfgEditAutoRepairEnabled } from "../src/edit/settings";
 import { cfgCompactionExperimentalContextManagement } from "../src/session/context-settings";
 import { cfgPlanAutosave, cfgPlanAutosaveDir } from "../src/plan-mode/settings";
-import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { constants as fsConstants } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
@@ -20,6 +20,7 @@ import {
 	StudioModeError,
 } from "@oh-my-pi/pi-coding-agent/studio/services/mode-control-service";
 import { StudioRuntimeSettingsService } from "@oh-my-pi/pi-coding-agent/studio/services/runtime-settings-service";
+import { StudioSessionWorktreesService } from "@oh-my-pi/pi-coding-agent/studio/services/session-worktrees-service";
 import { StudioLoopService } from "@oh-my-pi/pi-coding-agent/studio/services/loop-service";
 import { PROPOSE_COMMAND_NAME } from "@oh-my-pi/pi-coding-agent/tools/details/resolve";
 import { TempDir } from "@oh-my-pi/pi-utils";
@@ -464,23 +465,38 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 		expect(compact).toHaveBeenCalledTimes(0);
 	});
 
-	test("Approve and execute clears context without compacting", async () => {
+	test("Approve and execute clears context without blocking worktree choices for the Studio session", async () => {
 		await armPlanReview();
-		const compact = mock(async () => ({ summary: "unused", firstKeptEntryId: "e1", tokensBefore: 1 }));
-		const reset = mock(async () => ({ droppedCount: 4 }));
+		const sessionId = session.sessionManager.getSessionId();
+		const providerSessionId = session.sessionId;
+		const worktrees = new StudioSessionWorktreesService(session);
+		session.agent.appendMessage({ role: "user", content: "Planning context to clear", timestamp: Date.now() });
+		const compact = spyOn(session, "compact");
+		const refresh = spyOn(session, "refreshBaseSystemPrompt").mockResolvedValue(undefined);
 		const prompted: string[] = [];
-		session.compact = compact;
-		session.resetSessionContext = reset;
-		session.prompt = mock(async (text: string) => {
+		const prompt = spyOn(session, "prompt").mockImplementation(async (text: string) => {
 			prompted.push(text);
+			expect(await worktrees.execute({ kind: "worktrees.session.continueHere", sessionId })).toEqual({
+				continued: true,
+			});
+			await worktrees.ensureStartResolved();
 			return true;
 		});
-
-		const result = await service.respondPlanReview("execute");
-		expect(result).toMatchObject({ decision: "execute", dispatched: true });
-		expect(reset).toHaveBeenCalledTimes(1);
-		expect(compact).toHaveBeenCalledTimes(0);
-		expect(prompted[0] ?? "").not.toContain("History usable");
+		try {
+			const result = await service.respondPlanReview("execute");
+			expect(result).toMatchObject({ decision: "execute", dispatched: true });
+			expect(session.messages).toEqual([]);
+			expect(compact).toHaveBeenCalledTimes(0);
+			expect(prompt).toHaveBeenCalledTimes(1);
+			expect(session.sessionId).not.toBe(providerSessionId);
+			expect(session.sessionManager.getSessionId()).toBe(sessionId);
+			expect(prompted[0] ?? "").not.toContain("History usable");
+		} finally {
+			prompt.mockRestore();
+			refresh.mockRestore();
+			compact.mockRestore();
+			worktrees.dispose();
+		}
 	});
 
 	test("Approve and compact context distills history before the execution turn", async () => {

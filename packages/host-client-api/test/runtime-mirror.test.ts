@@ -13,7 +13,7 @@ import type {
 } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot, StudioOperation, RuntimeEpoch, RuntimeId, SessionId, StateVersion } from "@omp-studio/studio-protocol";
 import { StudioHostClientFacade, createDefaultHostDiagnosticsFactory } from "../src/index.js";
-import type { HostInvokeOutcome } from "../src/services.js";
+import type { HostInvokeOutcome, HostRuntimeDisconnect, HostRuntimeHelloView, HostRuntimeUnavailable } from "../src/services.js";
 import type { HostBackend, RuntimePublication } from "@omp-studio/studio-host";
 
 const snapshot: OperatorStateSnapshot = {
@@ -342,6 +342,94 @@ test("resident lifecycle loss publishes runtime.changed before the broker summar
     unsubscribe();
     await facade.close();
   }
+});
+
+test("resolver rejection changes reach bootstrap, environment, events and retained diagnostics without parsing reasons", async () => {
+  let hello: HostRuntimeHelloView | undefined;
+  let unavailable: HostRuntimeUnavailable | undefined = {
+    code: "resolution-rejected", rejectionCode: "command-manifest-drift", reason: "candidate was not accepted",
+  };
+  const facade = new StudioHostClientFacade({
+    authority: { authorityId: "authority-1" as PublicAuthorityIdentity["authorityId"], authorityEpoch: 1 as PublicAuthorityIdentity["authorityEpoch"] },
+    platform: "win32", arch: "x64", backend: {} as HostBackend,
+    capabilityManifest: () => undefined, commandManifest: () => undefined,
+    runtime: { hello: () => hello, snapshot: () => hello ? snapshot : undefined, unavailable: () => unavailable },
+    catalog: { list: () => [] }, diagnostics: createDefaultHostDiagnosticsFactory(),
+    install: async () => ({ status: "installed", signature: "unknown" }),
+  });
+  const events: ClientEvent[] = [];
+  facade.subscribe({ scope: "all" }, event => events.push(event));
+  try {
+    const bootstrap = await facade.bootstrap();
+    assert.equal(bootstrap.runtime.rejectionCode, "command-manifest-drift");
+    const initial = await facade.query({ queryName: "diagnostics.get", input: {} });
+    if (!initial.ok) throw new Error(initial.error.message);
+    assert.ok(initial.result.entries.some(entry => entry.detail?.rejectionCode === "command-manifest-drift"));
+
+    unavailable = { ...unavailable!, rejectionCode: "capability-drift" };
+    const environment = await facade.query({ queryName: "environment.get", input: {} });
+    assert.ok(environment.ok && environment.result.runtime.rejectionCode === "capability-drift");
+    const changed = events.filter(event => event.kind === "runtime.changed");
+    assert.equal(changed.length, 1, "a classification-code-only change must reach the client");
+    assert.equal(changed[0]!.connection.rejectionCode, "capability-drift");
+
+    unavailable = undefined;
+    hello = { runtimeId: "runtime-1", runtimeEpoch: 1, classification: "managed" };
+    const diagnostics = await facade.query({ queryName: "diagnostics.get", input: {} });
+    if (!diagnostics.ok) throw new Error(diagnostics.error.message);
+    assert.ok(diagnostics.result.entries.some(entry => entry.detail?.rejectionCode === "capability-drift"));
+    assert.equal((await facade.bootstrap()).runtime.rejectionCode, undefined);
+  } finally { await facade.close(); }
+});
+
+test("late process-exit metadata reaches runtime.changed and remains in diagnostics after reconnect", async () => {
+  let live = true;
+  let loss: HostRuntimeDisconnect | undefined;
+  const facade = new StudioHostClientFacade({
+    authority: { authorityId: "authority-1" as PublicAuthorityIdentity["authorityId"], authorityEpoch: 1 as PublicAuthorityIdentity["authorityEpoch"] },
+    platform: "win32", arch: "x64", backend: {} as HostBackend,
+    capabilityManifest: () => undefined, commandManifest: () => undefined,
+    runtime: {
+      hello: () => live ? { runtimeId: "runtime-1", runtimeEpoch: 1, classification: "managed" } : undefined,
+      snapshot: () => live ? snapshot : undefined, disconnect: () => loss,
+    },
+    catalog: { list: () => [] }, diagnostics: createDefaultHostDiagnosticsFactory(),
+    install: async () => ({ status: "installed", signature: "unknown" }),
+  });
+  const events: ClientEvent[] = [];
+  facade.subscribe({ scope: "all" }, event => events.push(event));
+  try {
+    assert.equal((await facade.bootstrap()).runtime.status, "connected");
+    live = false;
+    loss = { code: "process-exit", reason: "worker stopped", occurredAt: "2026-10-29T00:00:00.000Z" };
+    const legacy = await facade.query({ queryName: "environment.get", input: {} });
+    assert.equal(legacy.ok, true);
+    assert.equal("exitCode" in legacy.result.runtime, false);
+    assert.equal("exitSignal" in legacy.result.runtime, false);
+
+    // Both updates keep the code, English sentence and timestamp unchanged.
+    for (const exit of [{ exitCode: 0, exitSignal: null }, { exitCode: null, exitSignal: "SIGTERM" }] as const) {
+      loss = { ...loss, ...exit };
+      const environment = await facade.query({ queryName: "environment.get", input: {} });
+      assert.ok(environment.ok && environment.result.runtime.exitCode === exit.exitCode && environment.result.runtime.exitSignal === exit.exitSignal);
+      const changed = events.filter(event => event.kind === "runtime.changed").at(-1);
+      assert.equal(changed?.connection.exitCode, exit.exitCode);
+      assert.equal(changed?.connection.exitSignal, exit.exitSignal);
+    }
+    assert.equal(events.filter(event => event.kind === "runtime.changed").length, 3);
+    const current = await facade.query({ queryName: "diagnostics.get", input: {} });
+    if (!current.ok) throw new Error(current.error.message);
+    assert.ok(current.result.entries.some(entry => entry.detail?.exitCode === null && entry.detail?.exitSignal === "SIGTERM"));
+
+    live = true;
+    loss = undefined;
+    const diagnostics = await facade.query({ queryName: "diagnostics.get", input: {} });
+    if (!diagnostics.ok) throw new Error(diagnostics.error.message);
+    assert.ok(diagnostics.result.entries.some(entry => entry.detail?.exitCode === null && entry.detail?.exitSignal === "SIGTERM"));
+    const recovered = (await facade.bootstrap()).runtime;
+    assert.equal("exitCode" in recovered, false);
+    assert.equal("exitSignal" in recovered, false);
+  } finally { await facade.close(); }
 });
 
 test("dormant workspace unbinding keeps connected state without emitting false disconnect", async () => {

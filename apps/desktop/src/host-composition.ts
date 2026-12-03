@@ -445,11 +445,13 @@ function classificationUnavailable(resolution: RuntimeResolution): HostRuntimeUn
   if (resolution.classification === "limited-system") {
     return {
       code: "resolution-limited",
+      ...(resolution.rejectionCode === undefined ? {} : { rejectionCode: resolution.rejectionCode }),
       reason: redactText(resolution.rejectionReason ?? "limited runtime was not started"),
     };
   }
   return {
     code: "resolution-rejected",
+    ...(resolution.rejectionCode === undefined ? {} : { rejectionCode: resolution.rejectionCode }),
     reason: redactText(resolution.rejectionReason ?? "runtime was not accepted"),
   };
 }
@@ -479,7 +481,49 @@ function clearDisconnect(holder: { current: HostRuntimeDisconnect | undefined })
   holder.current = undefined;
 }
 
-interface FacadeContext {
+function createSessionForwarders() {
+  return {
+    /** Single publication channel; Facade subscribe and session attach share it. */
+    publications: new IsolatedForwarder<RuntimePublication>(),
+    conversationEvents: new IsolatedForwarder<StudioConversationForward>(),
+    conversationResync: new IsolatedForwarder<string>(),
+    telemetryEvents: new IsolatedForwarder<StudioTelemetryForward>(),
+    btwEvents: new IsolatedForwarder<StudioBtwForward>(),
+    computerEvents: new IsolatedForwarder<StudioComputerForward>(),
+  };
+}
+
+type SessionForwarders = Readonly<ReturnType<typeof createSessionForwarders>>;
+
+function bindSessionStreams(
+  session: DesktopRuntimeSession,
+  targetForwarders: SessionForwarders,
+  onPublication?: (publication: RuntimePublication) => void,
+): () => void {
+  const { controller } = session;
+  const subscriptions = [
+    session.onPublication(publication => {
+      onPublication?.(publication);
+      targetForwarders.publications.publish(publication);
+    }),
+    controller.onConversationEvent?.(event => targetForwarders.conversationEvents.publish(event)),
+    controller.onConversationResync?.(reason => targetForwarders.conversationResync.publish(reason)),
+    controller.onTelemetryEvent?.(event => targetForwarders.telemetryEvents.publish(event)),
+    controller.onBtwEvent?.(event => targetForwarders.btwEvents.publish(event)),
+    controller.onComputerEvent?.(event => targetForwarders.computerEvents.publish(event)),
+  ];
+  return () => {
+    for (const off of subscriptions.splice(0)) {
+      try {
+        off?.();
+      } catch {
+        // Isolate disposer failures so remaining streams still unsubscribe.
+      }
+    }
+  };
+}
+
+interface FacadeContext extends SessionForwarders {
   readonly projectReads: ProjectReadServices;
   /** All conversation facades share the Host-owned durable evaluation service. */
   readonly evaluationOwner: object;
@@ -503,17 +547,10 @@ interface FacadeContext {
   readonly lastUnavailable: { current: HostRuntimeUnavailable | undefined };
   /** Last drop reason after a Runtime hello was observed. */
   readonly lastDisconnect: { current: HostRuntimeDisconnect | undefined };
-  /** Single publication channel; Facade subscribe and session attach share it. */
-  readonly publications: IsolatedForwarder<RuntimePublication>;
   /** Authority-level resident projection and change fan-out. */
   readonly residents: IsolatedForwarder<DesktopResidentsChange>;
   /** Background terminal ledger outcomes; never publishes snapshots. */
   readonly residentTerminalOutcomes: IsolatedForwarder<ReadonlyArray<CommandLedgerEntry>>;
-  readonly conversationEvents: IsolatedForwarder<StudioConversationForward>;
-  readonly telemetryEvents: IsolatedForwarder<StudioTelemetryForward>;
-  readonly btwEvents: IsolatedForwarder<StudioBtwForward>;
-  readonly computerEvents: IsolatedForwarder<StudioComputerForward>;
-  readonly conversationResync: IsolatedForwarder<string>;
   readonly interaction: DesktopInteractionHost;
   readonly bindSession: { current: (session: DesktopRuntimeSession | undefined) => void };
   readonly runtimeSession: DesktopRuntimeSessionPort | undefined;
@@ -1098,42 +1135,41 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
   const startup = new DesktopRuntimeStartup(() => connectionChanges.publish(undefined));
   const interaction = new DesktopInteractionHost(sessionRef);
   let wanted = scope?.sessionId as string | undefined;
-  let subscriptions: Array<() => void> = [];
+  let detachSessionStreams: (() => void) | undefined;
   const bind = (session: DesktopRuntimeSession | undefined) => {
+    if (startup.closing) return;
     if (session === sessionRef.current) return;
-    subscriptions.splice(0).forEach(off => off());
+    detachSessionStreams?.();
+    detachSessionStreams = undefined;
     sessionRef.current = session;
     if (session) wanted = session.controller.publication()?.snapshot.sessionId ?? wanted;
     interaction.attach(session?.controller);
     if (session) {
-      subscriptions.push(session.onPublication(value => {
+      const controller = session.controller;
+      detachSessionStreams = bindSessionStreams(session, context, publication => {
         // Fork/branch reuses this Worker. Recovery must follow its new identity,
         // not the session the view originally opened.
-        wanted = value.snapshot.sessionId;
-        context.publications.publish(value);
-      }));
-      const controller = session.controller;
-      if (controller.onConversationEvent) subscriptions.push(controller.onConversationEvent(value => context.conversationEvents.publish(value)));
-      if (controller.onConversationResync) subscriptions.push(controller.onConversationResync(value => context.conversationResync.publish(value)));
-      if (controller.onTelemetryEvent) subscriptions.push(controller.onTelemetryEvent(value => context.telemetryEvents.publish(value)));
-      if (controller.onBtwEvent) subscriptions.push(controller.onBtwEvent(value => context.btwEvents.publish(value)));
-      if (controller.onComputerEvent) subscriptions.push(controller.onComputerEvent(value => context.computerEvents.publish(value)));
+        wanted = publication.snapshot.sessionId;
+      });
       const publication = controller.publication();
       if (publication) context.publications.publish(publication);
     }
     connectionChanges.publish(undefined);
   };
   const open = async (intent: Parameters<NonNullable<DesktopRuntimeSessionPort["openContextSession"]>>[1]) => {
+    startup.assertOpen();
     const selected = workspace.current;
     if (!selected) throw new Error(desktopText("请先选择项目", "Choose a project first"));
     const generation = startup.generation;
     // A context may outlive removal of its managed workspace. Never recover a
     // Worker from the stale cwd captured when that context was opened.
     const target = await resolveWorkspace(selected.workspaceId);
+    if (startup.closing) throw new Error("desktop host composition is closed");
     if (generation !== startup.generation) throw new Error(desktopText("会话启动期间切换了项目", "Project changed while opening the session"));
     root.runtimeTouched.current = true;
     try {
       const session = await pool.openContextSession!(target, intent);
+      if (startup.closing) throw new Error("desktop host composition is closed");
       if (generation !== startup.generation) throw new Error(desktopText("会话启动期间切换了项目", "Project changed while opening the session"));
       if (!session) throw new Error(pool.lastUnavailable?.()?.reason ?? "Runtime did not become ready");
       if (intent.kind === "resume" && intent.resumeWorkspace) {
@@ -1145,8 +1181,10 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
       bind(session);
       return session;
     } catch (error) {
-      context.lastUnavailable.current = pool.lastUnavailable?.() ?? unavailableFromError(error);
-      connectionChanges.publish(undefined);
+      if (!startup.closing) {
+        context.lastUnavailable.current = pool.lastUnavailable?.() ?? unavailableFromError(error);
+        connectionChanges.publish(undefined);
+      }
       throw error;
     }
   };
@@ -1158,6 +1196,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
   };
   const list = async () => projectModel(await root.seams.workspaces!.list());
   const selectWorkspace = async (id: WorkspaceId | undefined) => {
+    startup.assertOpen();
     const next = id === undefined ? undefined : await resolveWorkspace(id);
     startup.changeWorkspace();
     workspace.current = next;
@@ -1169,12 +1208,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
     ...root, sessionRef, startup, connectionChanges, interaction,
     selectedWorkspace: workspace, workspaceCwd: { current: workspace.current?.cwd },
     lastUnavailable: { current: undefined }, lastDisconnect: { current: undefined },
-    publications: new IsolatedForwarder<RuntimePublication>(),
-    conversationEvents: new IsolatedForwarder<StudioConversationForward>(),
-    conversationResync: new IsolatedForwarder<string>(),
-    telemetryEvents: new IsolatedForwarder<StudioTelemetryForward>(),
-    btwEvents: new IsolatedForwarder<StudioBtwForward>(),
-    computerEvents: new IsolatedForwarder<StudioComputerForward>(),
+    ...createSessionForwarders(),
     bindSession: { current: bind },
     runtimeSession: { ...pool,
       switchSession: open,
@@ -1230,27 +1264,41 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
     },
     query: request => facade.query(request), command: request => facade.command(request),
     subscribe: (scope, listener) => facade.subscribe(scope, listener),
-    async close() { await startup.close(); offResidents?.(); subscriptions.splice(0).forEach(off => off()); interaction.attach(undefined); await facade.close(); },
+    async close() {
+      await startup.close();
+      offResidents?.();
+      detachSessionStreams?.();
+      detachSessionStreams = undefined;
+      sessionRef.current = undefined;
+      interaction.attach(undefined);
+      await facade.close();
+    },
   };
 }
 
 class DesktopHostCompositionImpl implements DesktopHostComposition {
   readonly #contexts = new Set<ClientTransport & { readonly hasPendingCommands: boolean }>();
-  async openView(): Promise<ClientTransport> {
-    const transport = await openSessionContext(this.#facadeContext);
+  async #registerContext(scope?: import("@omp-studio/client-contract").ClientContextScope): Promise<ClientTransport> {
+    if (this.#closed || this.#shutdownStarted) {
+      throw new Error("desktop host composition is closed");
+    }
+    const transport = await openSessionContext(this.#facadeContext, scope);
+    if (this.#closed || this.#shutdownStarted) {
+      await transport.close();
+      throw new Error("desktop host composition is closed");
+    }
     this.#contexts.add(transport);
     const close = transport.close.bind(transport);
     transport.close = async () => { this.#contexts.delete(transport); await close(); };
     return transport;
   }
+  openView(): Promise<ClientTransport> {
+    return this.#registerContext();
+  }
   #enableContexts(): void {
-    Object.assign(this.#facade, { openContext: async (scope: import("@omp-studio/client-contract").ClientContextScope) => {
-      const transport = await openSessionContext(this.#facadeContext, scope);
-      this.#contexts.add(transport);
-      const close = transport.close.bind(transport);
-      transport.close = async () => { this.#contexts.delete(transport); await close(); };
-      return transport;
-    } });
+    Object.assign(this.#facade, {
+      openContext: (scope: import("@omp-studio/client-contract").ClientContextScope) => this.#registerContext(scope),
+    });
   }
   #facade: StudioHostClientFacade;
   #status: DesktopRuntimeStatus;
@@ -1262,12 +1310,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
   readonly #unsubscribeWorkspace: (() => void) | undefined;
   #sessionStarted: boolean;
   readonly #sessionRef: { current: DesktopRuntimeSession | undefined };
-  #unsubscribeCurrentPublication: (() => void) | undefined;
-  #unsubscribeConversation: (() => void) | undefined;
-  #unsubscribeConversationResync: (() => void) | undefined;
-  #unsubscribeTelemetry: (() => void) | undefined;
-  #unsubscribeBtw: (() => void) | undefined;
-  #unsubscribeComputer: (() => void) | undefined;
+  #detachSessionStreams: (() => void) | undefined;
   #closed = false;
   #shutdownStarted = false;
   #deleteWorkspaceSessions: ((cwd: string, retainForWorkspace?: string) => Promise<{ readonly deleted: number; readonly warnings: number }>) | undefined;
@@ -1500,49 +1543,14 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
    * promptly. Old session listeners are cancelled first.
    */
   #attachSession(session: DesktopRuntimeSession | undefined, replayConversation = false): void {
-    this.#unsubscribeCurrentPublication?.();
-    this.#unsubscribeCurrentPublication = undefined;
-    this.#unsubscribeConversation?.();
-    this.#unsubscribeConversation = undefined;
-    this.#unsubscribeConversationResync?.();
-    this.#unsubscribeConversationResync = undefined;
-    this.#unsubscribeTelemetry?.();
-    this.#unsubscribeTelemetry = undefined;
-    this.#unsubscribeBtw?.();
-    this.#unsubscribeBtw = undefined;
-    this.#unsubscribeComputer?.();
-    this.#unsubscribeComputer = undefined;
+    this.#detachSessionStreams?.();
+    this.#detachSessionStreams = undefined;
     this.#facadeContext.interaction.attach(session?.controller);
     if (session === undefined) {
       return;
     }
-    this.#unsubscribeCurrentPublication = session.onPublication((publication) => {
-      this.#facadeContext.publications.publish(publication);
-    });
     const controller = session.controller;
-    if (typeof controller.onConversationEvent === "function") {
-      this.#unsubscribeConversation = controller.onConversationEvent((event) => {
-        this.#facadeContext.conversationEvents.publish(event);
-      });
-    }
-    if (typeof controller.onConversationResync === "function") {
-      this.#unsubscribeConversationResync = controller.onConversationResync((reason) => {
-        this.#facadeContext.conversationResync.publish(reason);
-      });
-    }
-    if (typeof controller.onTelemetryEvent === "function") {
-      this.#unsubscribeTelemetry = controller.onTelemetryEvent((event) => {
-        this.#facadeContext.telemetryEvents.publish(event);
-      });
-    }
-    if (typeof controller.onBtwEvent === "function") {
-      this.#unsubscribeBtw = controller.onBtwEvent((event) => {
-        this.#facadeContext.btwEvents.publish(event);
-      });
-    }
-    if (typeof controller.onComputerEvent === "function") {
-      this.#unsubscribeComputer = controller.onComputerEvent(event => this.#facadeContext.computerEvents.publish(event));
-    }
+    this.#detachSessionStreams = bindSessionStreams(session, this.#facadeContext);
     this.#replayCurrentPublication();
     const selectedSessionId = controller.publication()?.snapshot.sessionId;
     if (replayConversation && selectedSessionId !== undefined) {
@@ -1659,25 +1667,39 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
       return;
     }
     this.#shutdownStarted = true;
+    let firstError: unknown;
+    const capture = (error: unknown): void => {
+      if (firstError === undefined) firstError = error;
+    };
+    const runCleanup = async (work: () => unknown): Promise<void> => {
+      try {
+        await work();
+      } catch (error) {
+        capture(error);
+      }
+    };
     const startupSettled = this.#facadeContext.startup.close();
-    this.#facadeContext.sessionPurge.dispose();
-    await Promise.all([...this.#contexts].map(context => context.close()));
-    await this.#facade.close();
-    await startupSettled;
-    await closeEvaluations(this.#facadeContext.evaluationOwner);
-    await this.#facadeContext.projectReads.dispose();
-    this.#attachSession(undefined);
+    await runCleanup(() => this.#facadeContext.sessionPurge.dispose());
+    for (const outcome of await Promise.allSettled([...this.#contexts].map(context => context.close()))) {
+      if (outcome.status === "rejected") capture(outcome.reason);
+    }
+    await runCleanup(() => this.#facade.close());
+    await runCleanup(() => startupSettled);
+    await runCleanup(() => closeEvaluations(this.#facadeContext.evaluationOwner));
+    await runCleanup(() => this.#facadeContext.projectReads.dispose());
+    await runCleanup(() => this.#attachSession(undefined));
     // Unlike reload(), shutdown is terminal: detach the Runtime-facing sinks
     // so the composition cannot retain listeners after its facade is gone.
-    this.#unsubscribeResidents?.();
-    this.#unsubscribeWorkspace?.();
-    this.#facadeContext.seams.disposeHostOperations?.();
+    await runCleanup(() => this.#unsubscribeResidents?.());
+    await runCleanup(() => this.#unsubscribeWorkspace?.());
+    await runCleanup(() => this.#facadeContext.seams.disposeHostOperations?.());
     if ((this.#sessionStarted || this.#facadeContext.runtimeTouched.current) && this.#runtimeSession !== undefined) {
       await this.#runtimeSession.stop();
     }
     await this.#endpointLease.release();
     await this.#lease.release();
     this.#closed = true;
+    if (firstError !== undefined) throw firstError;
   }
 }
 
@@ -1740,7 +1762,6 @@ export async function createDesktopHostComposition(options: DesktopCompositionOp
       const sessionRef: FacadeContext["sessionRef"] = { current: undefined };
       const connectionChanges = new IsolatedForwarder<void>();
       const startup = new DesktopRuntimeStartup(() => connectionChanges.publish(undefined));
-      const publications = new IsolatedForwarder<RuntimePublication>();
       const residents = new IsolatedForwarder<DesktopResidentsChange>();
       const residentTerminalOutcomes = new IsolatedForwarder<ReadonlyArray<CommandLedgerEntry>>();
       const interaction = new DesktopInteractionHost(sessionRef);
@@ -1768,14 +1789,9 @@ export async function createDesktopHostComposition(options: DesktopCompositionOp
         selectedWorkspace: { current: activeWorkspace },
         lastUnavailable: { current: undefined },
         lastDisconnect: { current: runtimeSession?.lastDisconnect?.() },
-        publications,
+        ...createSessionForwarders(),
         residents,
         residentTerminalOutcomes,
-        conversationEvents: new IsolatedForwarder<StudioConversationForward>(),
-        telemetryEvents: new IsolatedForwarder<StudioTelemetryForward>(),
-        btwEvents: new IsolatedForwarder<StudioBtwForward>(),
-        computerEvents: new IsolatedForwarder<StudioComputerForward>(),
-        conversationResync: new IsolatedForwarder<string>(),
         interaction,
         bindSession: { current: (next) => {
           sessionRef.current = next;

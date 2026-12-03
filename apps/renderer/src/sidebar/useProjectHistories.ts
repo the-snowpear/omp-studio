@@ -7,6 +7,7 @@ import type {
   WorkspaceId,
 } from "@omp-studio/client-contract";
 import { invalidateProjectHistoryReads } from "../conversationWorkspace/projectReads";
+import { sessionHistoryCacheWithPatch, type SessionHistoryMetadataPatch } from "../workbench/historyMetadataSync";
 
 export const PROJECT_HISTORY_INITIAL_LIMIT = 6;
 export const PROJECT_HISTORY_PAGE_SIZE = 10;
@@ -71,29 +72,19 @@ export class ProjectHistoryStore {
     this.cache = next;
     for (const listener of this.listeners) listener();
   };
-  applySessionTitle = (sessionId: SessionId, title: string): void => {
-    const trimmed = title.trim();
-    if (trimmed.length === 0) return;
-    this.setCache((previous) => {
-      let next: Record<string, ProjectHistoryState> | undefined;
-      for (const [workspaceKey, state] of Object.entries(previous)) {
-        const entries = state.model?.entries;
-        if (!entries) continue;
-        let changed = false;
-        const nextEntries = entries.map((entry) => {
-          if (entry.sessionId !== sessionId || entry.title === trimmed) return entry;
-          changed = true;
-          return { ...entry, title: trimmed };
-        });
-        if (!changed) continue;
-        next ??= { ...previous };
-        next[workspaceKey] = {
-          ...state,
-          model: { ...state.model!, entries: nextEntries },
-        };
-      }
-      return next ?? previous;
-    });
+  patchSession = (sessionId: SessionId, patch: SessionHistoryMetadataPatch): void => {
+    if (patch.title !== undefined && patch.title.trim().length === 0) return;
+    this.setCache(previous => sessionHistoryCacheWithPatch(previous, sessionId, patch));
+  };
+  evictSessions = (entries: readonly SessionHistoryEntry[]): void => {
+    const removed = new Set<string>();
+    for (const entry of entries) {
+      removed.add(entry.historyId);
+      if (entry.sessionId) removed.add(entry.sessionId);
+    }
+    this.setCache(previous => Object.fromEntries(Object.entries(previous).map(([key, state]) => [
+      key, state.model ? { ...state, model: withoutDeletedSessions(state.model, removed) } : state,
+    ])));
   };
   removeSessions = (entries: readonly SessionHistoryEntry[]): void => {
     const deleted = new Set(this.deletedSessions);
@@ -129,8 +120,9 @@ export function useProjectHistories({
   readonly load: (workspaceId: WorkspaceId, limit?: number) => Promise<SessionHistoryReadModel | undefined>;
   readonly refresh: (workspaceId: WorkspaceId) => Promise<SessionHistoryReadModel | undefined>;
   readonly loadMore: (workspaceId: WorkspaceId) => Promise<SessionHistoryReadModel | undefined>;
-  readonly applySessionTitle: (sessionId: SessionId, title: string) => void;
+  readonly patchSession: (sessionId: SessionId, patch: SessionHistoryMetadataPatch) => void;
   readonly deletedSessions: ReadonlySet<string>;
+  readonly evictSessions: (entries: readonly SessionHistoryEntry[]) => void;
   readonly removeSessions: (entries: readonly SessionHistoryEntry[]) => void;
   readonly clear: (workspaceId?: WorkspaceId) => void;
 } {
@@ -235,5 +227,5 @@ export function useProjectHistories({
     setCache(next);
   }, [store]);
 
-  return { cache, load, refresh, loadMore, applySessionTitle: store.applySessionTitle, deletedSessions: store.deletedSessions, removeSessions: store.removeSessions, clear };
+  return { cache, load, refresh, loadMore, patchSession: store.patchSession, deletedSessions: store.deletedSessions, evictSessions: store.evictSessions, removeSessions: store.removeSessions, clear };
 }

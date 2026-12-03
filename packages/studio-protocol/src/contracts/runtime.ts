@@ -37,8 +37,17 @@ export interface SessionBinding {
   commandManifestHash?: string;
 }
 
+export type RuntimeRejectionCode =
+  | "command-manifest-drift"
+  | "capability-drift"
+  | "command-manifest-unverified"
+  | "unclassified-builtins"
+  | "overclaimed-parity"
+  | "other";
+
 export interface RuntimeProbeResult {
   classification: RuntimeClassification;
+  rejectionCode?: RuntimeRejectionCode;
   executableIdentity: string;
   runtimeVersion?: string;
   upstreamVersion?: string;

@@ -199,7 +199,6 @@ export function CapabilitiesPage({
   capabilities,
   onInsertPrompt,
   onRunSlash,
-  onPinCompleted,
 }: {
   client: StudioClient;
   sessionId?: string | undefined;
@@ -207,8 +206,6 @@ export function CapabilitiesPage({
   capabilities?: ClientBootstrap["capabilityManifest"] | undefined;
   onInsertPrompt?: (text: string) => void;
   onRunSlash?: (command: StudioSlashCommand, args: string) => Promise<boolean>;
-  /** Called after App has received the authoritative `/pin` receipt. */
-  onPinCompleted?: () => Promise<void>;
 }) {
   const { t } = useI18n();
   const { preview, marks } = usePreviewMode();
@@ -472,8 +469,7 @@ export function CapabilitiesPage({
     if (command === undefined || onRunSlash === undefined) return;
     if (slashNeedsArgs(command, "")) return;
     try {
-      const ok = await onRunSlash(command, "");
-      if (ok && command.name === "pin") await onPinCompleted?.();
+      await onRunSlash(command, "");
     } catch (error) {
       toast(hostErrorMessage(error, t("capabilities.runSlashFailed", { name: row.name })));
     }

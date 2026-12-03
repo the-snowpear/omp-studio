@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CONVERSATION_LIMITS, parseConversationRuntimeEvent, type ConversationRuntimeEvent, type SessionId, type StudioEventEnvelope } from "@omp-studio/studio-protocol";
+import { CONVERSATION_LIMITS, type ConversationRuntimeEvent, type SessionId, type StudioEventEnvelope } from "@omp-studio/studio-protocol";
 import { ConversationEventFanout, type StudioConversationForward } from "../src/conversation-events.js";
 
 const sessionId = "session" as SessionId;
@@ -62,7 +62,6 @@ test("10,000 deltas: item and byte overflow flush losslessly with continuous wat
   assert.equal(snapshot.watermark, s.delivered.length);
   s.delivered.forEach((event, i) => {
     assert.equal(event.streamSeq, i + 1);
-    parseConversationRuntimeEvent(event.envelope.event);
   });
   assert.ok(s.delivered.length < 100);
   const before = s.delivered.length;

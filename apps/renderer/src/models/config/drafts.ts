@@ -3,7 +3,7 @@ import { thinkingForRoleModel, sameModelParameter, modelParameterValues } from "
 import type { AvailableModelRecord, ModelCatalogEntry, ModelConfigReadModel, ModelCostMeta, ModelPresetItem, ModelProviderRecord, ModelProviderRemoteCompaction, ModelProviderUpsertInput, ModelRoleRecord } from "@omp-studio/client-contract";
 import { clampRoleThinking, roleThinkingControl } from "@omp-studio/client-contract";
 import { MODEL_THINKING } from "../../preview/modelConfigFixtures";
-import { type CustomModelForm, type Draft, type DraftOverride, type DraftOverrideForm, type ModelEditState, type ModelRoleDraft } from "./types";
+import { type CustomModelForm, type Draft, type DraftOverride, type DraftOverrideForm, type ModelEditState, type ModelRoleDraft, type SharedModelForm } from "./types";
 
 export function updateModelParameterDraft(current: ModelEditState | null, update: (draft: ModelParameterDraft) => ModelParameterDraft): ModelEditState | null {
   if (!current) return null;
@@ -51,7 +51,7 @@ function rcFromParts(
   };
 }
 
-export function blankOverrideForm(from?: DraftOverride): DraftOverrideForm {
+function sharedModelForm(from: DraftOverride | ModelCatalogEntry | undefined, cost: ModelCostMeta | undefined): SharedModelForm {
   return {
     parameters: createModelParameterDraft(from),
     bedrockMessagesApi: from?.bedrockMessagesApi === undefined ? "" : from.bedrockMessagesApi ? "true" : "false",
@@ -60,13 +60,10 @@ export function blankOverrideForm(from?: DraftOverride): DraftOverrideForm {
     statefulResponses: from?.statefulResponses === undefined ? "" : from.statefulResponses ? "true" : "false",
     preferWebsockets: from?.preferWebsockets === undefined ? "" : from.preferWebsockets ? "true" : "false",
     name: from?.name ?? "",
-    tools: from?.tools === undefined ? "" : from.tools ? "true" : "false",
-    image: from?.image === undefined ? "" : from.image ? "true" : "false",
-    costIn: from?.cost?.input !== undefined ? String(from.cost.input) : "",
-    costOut: from?.cost?.output !== undefined ? String(from.cost.output) : "",
-    costCacheR: from?.cost?.cacheRead !== undefined ? String(from.cost.cacheRead) : "",
-    costCacheW: from?.cost?.cacheWrite !== undefined ? String(from.cost.cacheWrite) : "",
-    omitMaxOutputTokens: from?.omitMaxOutputTokens === undefined ? "" : from.omitMaxOutputTokens ? "true" : "false",
+    costIn: cost?.input !== undefined ? String(cost.input) : "",
+    costOut: cost?.output !== undefined ? String(cost.output) : "",
+    costCacheR: cost?.cacheRead !== undefined ? String(cost.cacheRead) : "",
+    costCacheW: cost?.cacheWrite !== undefined ? String(cost.cacheWrite) : "",
     premiumMultiplier: from?.premiumMultiplier !== undefined ? String(from.premiumMultiplier) : "",
     imageCountBudget: from?.imageCountBudget !== undefined ? String(from.imageCountBudget) : "",
     headersText: headersTextFrom(from?.headers),
@@ -74,41 +71,31 @@ export function blankOverrideForm(from?: DraftOverride): DraftOverrideForm {
     snapcompactFrame: from?.snapcompactShape?.frameSize?.toString() ?? "",
     contextPromotionTarget: from?.contextPromotionTarget ?? "",
     compactionModel: from?.compactionModel ?? "",
-    rcEnabled: from?.remoteCompaction?.enabled === undefined ? "" : from.remoteCompaction.enabled ? "true" : "false",
     rcEndpoint: from?.remoteCompaction?.endpoint ?? "",
     rcModel: from?.remoteCompaction?.model ?? "",
   };
 }
 
+export function blankOverrideForm(from?: DraftOverride): DraftOverrideForm {
+  return {
+    ...sharedModelForm(from, from?.cost),
+    tools: from?.tools === undefined ? "" : from.tools ? "true" : "false",
+    image: from?.image === undefined ? "" : from.image ? "true" : "false",
+    omitMaxOutputTokens: from?.omitMaxOutputTokens === undefined ? "" : from.omitMaxOutputTokens ? "true" : "false",
+    rcEnabled: from?.remoteCompaction?.enabled === undefined ? "" : from.remoteCompaction.enabled ? "true" : "false",
+  };
+}
+
 export function blankCustomForm(from?: ModelCatalogEntry): CustomModelForm {
   return {
-    parameters: createModelParameterDraft(from),
-    bedrockMessagesApi: from?.bedrockMessagesApi === undefined ? "" : from.bedrockMessagesApi ? "true" : "false",
-    requiresThinkingPresence: from?.requiresThinkingPresence === undefined ? "" : from.requiresThinkingPresence ? "true" : "false",
-    extendedCacheTtlBeta: from?.extendedCacheTtlBeta === undefined ? "" : from.extendedCacheTtlBeta ? "true" : "false",
-    statefulResponses: from?.statefulResponses === undefined ? "" : from.statefulResponses ? "true" : "false",
-    preferWebsockets: from?.preferWebsockets === undefined ? "" : from.preferWebsockets ? "true" : "false",
+    ...sharedModelForm(from, from?.pricing ? undefined : from?.cost),
     id: from?.id ?? "",
-    name: from?.name ?? "",
     api: from?.api ?? "inherit",
     tools: from?.tools ?? true,
     image: from?.image ?? false,
-    costIn: !from?.pricing && from?.cost?.input !== undefined ? String(from.cost.input) : "",
-    costOut: !from?.pricing && from?.cost?.output !== undefined ? String(from.cost.output) : "",
-    costCacheR: !from?.pricing && from?.cost?.cacheRead !== undefined ? String(from.cost.cacheRead) : "",
-    costCacheW: !from?.pricing && from?.cost?.cacheWrite !== undefined ? String(from.cost.cacheWrite) : "",
     omitMaxOutputTokens: from?.omitMaxOutputTokens ?? false,
-    premiumMultiplier: from?.premiumMultiplier !== undefined ? String(from.premiumMultiplier) : "",
-    imageCountBudget: from?.imageCountBudget !== undefined ? String(from.imageCountBudget) : "",
-    headersText: headersTextFrom(from?.headers),
-    snapcompactVariant: from?.snapcompactShape?.variant ?? "",
-    snapcompactFrame: from?.snapcompactShape?.frameSize?.toString() ?? "",
-    contextPromotionTarget: from?.contextPromotionTarget ?? "",
-    compactionModel: from?.compactionModel ?? "",
     baseUrl: from?.baseUrl ?? "",
     rcEnabled: from?.remoteCompaction?.enabled ?? false,
-    rcEndpoint: from?.remoteCompaction?.endpoint ?? "",
-    rcModel: from?.remoteCompaction?.model ?? "",
   };
 }
 
@@ -119,8 +106,8 @@ function parseOptionalNumber(text: string): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
-function overrideFromForm(form: DraftOverrideForm): DraftOverride | null {
-  const next: DraftOverride = { ...effectiveModelParameters(form.parameters), parameterSources: effectiveParameterSources(form.parameters) };
+function sharedAdvancedFieldsFromForm(form: SharedModelForm): DraftOverride {
+  const next: DraftOverride = {};
   const bedrock = triState(form.bedrockMessagesApi);
   if (bedrock !== undefined) next.bedrockMessagesApi = bedrock;
   const requiresThinkingPresence = triState(form.requiresThinkingPresence);
@@ -131,15 +118,6 @@ function overrideFromForm(form: DraftOverrideForm): DraftOverride | null {
   if (extendedCacheTtlBeta !== undefined) next.extendedCacheTtlBeta = extendedCacheTtlBeta;
   if (statefulResponses !== undefined) next.statefulResponses = statefulResponses;
   if (preferWebsockets !== undefined) next.preferWebsockets = preferWebsockets;
-  if (form.name.trim()) next.name = form.name.trim();
-  const tools = triState(form.tools);
-  if (tools !== undefined) next.tools = tools;
-  const image = triState(form.image);
-  if (image !== undefined) next.image = image;
-  const cost = costFromFields(form.costIn, form.costOut, form.costCacheR, form.costCacheW);
-  if (cost) next.cost = cost;
-  const omit = triState(form.omitMaxOutputTokens);
-  if (omit !== undefined) next.omitMaxOutputTokens = omit;
   const premium = parseOptionalNumber(form.premiumMultiplier);
   if (premium !== undefined) next.premiumMultiplier = premium;
   const imageBudget = parseOptionalNumber(form.imageCountBudget);
@@ -149,6 +127,20 @@ function overrideFromForm(form: DraftOverrideForm): DraftOverride | null {
   if (form.snapcompactVariant.trim()) next.snapcompactShape = { variant: form.snapcompactVariant.trim(), ...(form.snapcompactFrame.trim() ? { frameSize: Number(form.snapcompactFrame) } : {}) };
   if (form.contextPromotionTarget.trim()) next.contextPromotionTarget = form.contextPromotionTarget.trim();
   if (form.compactionModel.trim()) next.compactionModel = form.compactionModel.trim();
+  return next;
+}
+
+function overrideFromForm(form: DraftOverrideForm): DraftOverride | null {
+  const next: DraftOverride = { ...effectiveModelParameters(form.parameters), parameterSources: effectiveParameterSources(form.parameters), ...sharedAdvancedFieldsFromForm(form) };
+  if (form.name.trim()) next.name = form.name.trim();
+  const tools = triState(form.tools);
+  if (tools !== undefined) next.tools = tools;
+  const image = triState(form.image);
+  if (image !== undefined) next.image = image;
+  const cost = costFromFields(form.costIn, form.costOut, form.costCacheR, form.costCacheW);
+  if (cost) next.cost = cost;
+  const omit = triState(form.omitMaxOutputTokens);
+  if (omit !== undefined) next.omitMaxOutputTokens = omit;
   const rc = rcFromParts(triState(form.rcEnabled), form.rcEndpoint, form.rcModel);
   if (rc) next.remoteCompaction = rc;
   return Object.keys(next).length > 0 ? next : null;
@@ -186,9 +178,6 @@ export function entryFromCustomForm(providerId: string, form: CustomModelForm): 
   if (!id) return null;
   const parameters = effectiveModelParameters(form.parameters);
   const cost = costFromFields(form.costIn, form.costOut, form.costCacheR, form.costCacheW);
-  const premium = parseOptionalNumber(form.premiumMultiplier);
-  const imageBudget = parseOptionalNumber(form.imageCountBudget);
-  const headers = parseHeaders(form.headersText);
   const rc = rcFromParts(form.rcEnabled ? true : undefined, form.rcEndpoint, form.rcModel);
   return {
     id,
@@ -205,17 +194,7 @@ export function entryFromCustomForm(providerId: string, form: CustomModelForm): 
     ...(form.api && form.api !== "inherit" ? { api: form.api } : {}),
     ...(form.baseUrl.trim() ? { baseUrl: form.baseUrl.trim() } : {}),
     ...(form.omitMaxOutputTokens ? { omitMaxOutputTokens: true } : {}),
-    ...(triState(form.bedrockMessagesApi) === undefined ? {} : { bedrockMessagesApi: triState(form.bedrockMessagesApi)! }),
-    ...(triState(form.requiresThinkingPresence) === undefined ? {} : { requiresThinkingPresence: triState(form.requiresThinkingPresence)! }),
-    ...(triState(form.extendedCacheTtlBeta) === undefined ? {} : { extendedCacheTtlBeta: triState(form.extendedCacheTtlBeta)! }),
-    ...(triState(form.statefulResponses) === undefined ? {} : { statefulResponses: triState(form.statefulResponses)! }),
-    ...(triState(form.preferWebsockets) === undefined ? {} : { preferWebsockets: triState(form.preferWebsockets)! }),
-    ...(premium === undefined ? {} : { premiumMultiplier: premium }),
-    ...(imageBudget === undefined ? {} : { imageCountBudget: imageBudget }),
-    ...(Object.keys(headers).length > 0 ? { headers } : {}),
-    ...(form.snapcompactVariant.trim() ? { snapcompactShape: { variant: form.snapcompactVariant.trim(), ...(form.snapcompactFrame.trim() ? { frameSize: Number(form.snapcompactFrame) } : {}) } } : {}),
-    ...(form.contextPromotionTarget.trim() ? { contextPromotionTarget: form.contextPromotionTarget.trim() } : {}),
-    ...(form.compactionModel.trim() ? { compactionModel: form.compactionModel.trim() } : {}),
+    ...sharedAdvancedFieldsFromForm(form),
     ...(rc ? { remoteCompaction: rc } : {}),
     ...(parameters.thinkingConfig ? { thinking: parameters.thinkingConfig.efforts } : {}),
   };
@@ -318,46 +297,7 @@ function sameRemoteCompaction(
     && (left.model || undefined) === (right.model || undefined);
 }
 
-function catalogDraftEqual(left: ModelCatalogEntry, right: ModelCatalogEntry): boolean {
-  return left.id === right.id
-    && left.name === right.name
-    && left.selector === right.selector
-    && left.status === right.status
-    && left.source === right.source
-    && left.reasoning === right.reasoning
-    && left.tools === right.tools
-    && left.image === right.image
-    && left.contextWindow === right.contextWindow
-    && left.maxContextWindow === right.maxContextWindow
-    && left.maxTokens === right.maxTokens
-    && left.api === right.api
-    && left.baseUrl === right.baseUrl
-    && (left.omitMaxOutputTokens ?? false) === (right.omitMaxOutputTokens ?? false)
-    && left.bedrockMessagesApi === right.bedrockMessagesApi
-    && left.requiresThinkingPresence === right.requiresThinkingPresence
-    && left.extendedCacheTtlBeta === right.extendedCacheTtlBeta
-    && left.statefulResponses === right.statefulResponses
-    && left.preferWebsockets === right.preferWebsockets
-    && left.premiumMultiplier === right.premiumMultiplier
-    && left.imageCountBudget === right.imageCountBudget
-    && left.snapcompactShape?.variant === right.snapcompactShape?.variant && left.snapcompactShape?.frameSize === right.snapcompactShape?.frameSize
-    && (left.contextPromotionTarget || undefined) === (right.contextPromotionTarget || undefined)
-    && (left.compactionModel || undefined) === (right.compactionModel || undefined)
-    && sameHeaders(left.headers, right.headers)
-    && sameRemoteCompaction(left.remoteCompaction, right.remoteCompaction)
-    && left.cost?.input === right.cost?.input
-    && left.cost?.output === right.cost?.output
-    && left.cost?.cacheRead === right.cost?.cacheRead
-    && left.cost?.cacheWrite === right.cost?.cacheWrite
-    && sameStringList(left.thinking, right.thinking)
-    && sameModelParameter(left.thinkingConfig, right.thinkingConfig)
-    && sameModelParameter(left.parameters, right.parameters)
-    && sameModelParameter(left.parameterSources, right.parameterSources);
-}
-
-function overrideDraftEqual(left: DraftOverride | undefined, right: DraftOverride | undefined): boolean {
-  if (left === right) return true;
-  if (!left || !right) return false;
+function sameSharedModelFields(left: DraftOverride, right: DraftOverride): boolean {
   return left.name === right.name
     && left.contextWindow === right.contextWindow
     && left.maxTokens === right.maxTokens
@@ -372,16 +312,39 @@ function overrideDraftEqual(left: DraftOverride | undefined, right: DraftOverrid
     && left.extendedCacheTtlBeta === right.extendedCacheTtlBeta
     && left.statefulResponses === right.statefulResponses
     && left.preferWebsockets === right.preferWebsockets
-    && left.omitMaxOutputTokens === right.omitMaxOutputTokens
     && left.premiumMultiplier === right.premiumMultiplier
     && left.imageCountBudget === right.imageCountBudget
     && left.snapcompactShape?.variant === right.snapcompactShape?.variant && left.snapcompactShape?.frameSize === right.snapcompactShape?.frameSize
-    && left.contextPromotionTarget === right.contextPromotionTarget
-    && left.compactionModel === right.compactionModel
     && sameHeaders(left.headers, right.headers)
     && sameRemoteCompaction(left.remoteCompaction, right.remoteCompaction)
     && sameStringList(left.thinking, right.thinking)
-    && (left.cost?.input === right.cost?.input && left.cost?.output === right.cost?.output && left.cost?.cacheRead === right.cost?.cacheRead && left.cost?.cacheWrite === right.cost?.cacheWrite);
+    && left.cost?.input === right.cost?.input
+    && left.cost?.output === right.cost?.output
+    && left.cost?.cacheRead === right.cost?.cacheRead
+    && left.cost?.cacheWrite === right.cost?.cacheWrite;
+}
+
+function catalogDraftEqual(left: ModelCatalogEntry, right: ModelCatalogEntry): boolean {
+  return sameSharedModelFields(left, right)
+    && left.id === right.id
+    && left.selector === right.selector
+    && left.status === right.status
+    && left.source === right.source
+    && left.api === right.api
+    && left.baseUrl === right.baseUrl
+    && (left.omitMaxOutputTokens ?? false) === (right.omitMaxOutputTokens ?? false)
+    && (left.contextPromotionTarget || undefined) === (right.contextPromotionTarget || undefined)
+    && (left.compactionModel || undefined) === (right.compactionModel || undefined)
+    && sameModelParameter(left.parameters, right.parameters);
+}
+
+function overrideDraftEqual(left: DraftOverride | undefined, right: DraftOverride | undefined): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return sameSharedModelFields(left, right)
+    && left.omitMaxOutputTokens === right.omitMaxOutputTokens
+    && left.contextPromotionTarget === right.contextPromotionTarget
+    && left.compactionModel === right.compactionModel;
 }
 
 export function draftsEqual(left: Draft, right: Draft): boolean {

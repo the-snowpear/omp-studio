@@ -15,6 +15,7 @@ import type {
   OperatorStateSnapshot,
   SessionTitleSource,
   StudioRuntimeSettingsSnapshot,
+  RuntimeRejectionCode,
 } from "@omp-studio/studio-protocol";
 
 /** Runtime settings projection carried by an optional snapshot field. */
@@ -119,6 +120,8 @@ export interface RuntimeConnection {
    * Closed code for UI mapping; optional next to a pre-redacted sentence.
    */
   readonly unavailableCode?: RuntimeUnavailableCode;
+  /** Stable resolver classification when the candidate was rejected. */
+  readonly rejectionCode?: RuntimeRejectionCode;
   /** Safe, pre-redacted sentence explaining why the Runtime never connected. */
   readonly unavailableReason?: string;
   /**
@@ -128,6 +131,9 @@ export interface RuntimeConnection {
   readonly disconnectCode?: RuntimeDisconnectCode;
   /** Safe, pre-redacted sentence explaining why the Runtime dropped. */
   readonly disconnectReason?: string;
+  /** Structured child exit status when the disconnect was caused by a process exit. */
+  readonly exitCode?: number | null;
+  readonly exitSignal?: string | null;
   /** ISO timestamp of the drop; present with `disconnectCode` when known. */
   readonly disconnectedAt?: string;
   /** Automatic relaunch outcome after an unexpected drop. */

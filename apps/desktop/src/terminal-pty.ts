@@ -13,6 +13,7 @@ import { win32 } from "node:path";
 import { randomBytes } from "node:crypto";
 import { commandArguments, resolveCommandShell } from "./terminal-command.js";
 import type { TerminalCommand } from "./terminal-shared.js";
+import { desktopText } from "./desktop-language-shared.js";
 
 import { processGroupSpawnOptions, terminateProcessTree } from "./platform/process-tree.js";
 import { TerminalOutputBatcher, type TerminalBatchTimers, type TerminalFlowStats } from "./terminal-batch.js";
@@ -194,11 +195,22 @@ function spawnWithPipes(options: PtySpawnOptions): PtyProcess {
     windowsHide: true,
     ...processGroupSpawnOptions(),
   });
+  const dataListeners: Array<(data: string) => void> = [];
+  const exitListeners: Array<(info: PtyExitInfo) => void> = [];
+  let exited = false;
+  const emitExit = (exitCode: number): void => {
+    if (exited) return;
+    exited = true;
+    for (const listener of exitListeners) listener({ exitCode });
+  };
+  // Attach before throwing on missing pid so async spawn ENOENT cannot crash Main.
+  child.on("error", () => {
+    emitExit(1);
+  });
   if (child.pid === undefined) {
     throw new Error(`terminal: failed to spawn ${options.name}`);
   }
-  const dataListeners: Array<(data: string) => void> = [];
-  const exitListeners: Array<(info: PtyExitInfo) => void> = [];
+  child.stdin?.on("error", () => {});
   child.stdout?.setEncoding("utf8");
   child.stderr?.setEncoding("utf8");
   child.stdout?.on("data", (chunk: string) => {
@@ -210,7 +222,7 @@ function spawnWithPipes(options: PtySpawnOptions): PtyProcess {
   // Process exit can precede the readable tail, especially while flow control
   // has paused the pipes. `close` means both output streams have drained.
   child.on("close", (code) => {
-    for (const listener of exitListeners) listener({ exitCode: code ?? 0 });
+    emitExit(code ?? 0);
   });
   return {
     backend: "pipes",
@@ -242,8 +254,7 @@ function spawnWithPipes(options: PtySpawnOptions): PtyProcess {
   };
 }
 
-function spawnWithNodePty(options: PtySpawnOptions): PtyProcess {
-  const pty = loadNodePty();
+function spawnWithNodePty(pty: NodePtyModule, options: PtySpawnOptions): PtyProcess {
   const proc = pty.spawn(options.file, options.args ?? shellArgs(options.file, { backend: "pty" }), {
     name: "xterm-256color",
     cols: options.cols,
@@ -278,22 +289,38 @@ function spawnWithNodePty(options: PtySpawnOptions): PtyProcess {
   };
 }
 
-export function createNodePtySpawner(requirePty = false): PtySpawner {
-  let nodePtyOk: boolean | undefined;
+export function createNodePtySpawner(requirePty = false, backends: {
+  readonly loadNodePty?: () => NodePtyModule | null;
+  readonly spawnWithPipes?: (options: PtySpawnOptions) => PtyProcess;
+} = {}): PtySpawner {
+  // undefined = not loaded; null = unavailable. Request failures never change this.
+  let pty: NodePtyModule | null | undefined;
+  let loadError: unknown;
   return {
     spawn(options) {
-      if (nodePtyOk !== false) {
+      if (pty === undefined) {
         try {
-          const proc = spawnWithNodePty(options);
-          nodePtyOk = true;
-          return proc;
+          pty = (backends.loadNodePty ?? loadNodePty)();
         } catch (error) {
-          nodePtyOk = false;
+          pty = null;
+          loadError = error;
           if (requirePty) throw error;
         }
       }
-      if (requirePty) throw new Error("SSH terminal requires a working PTY backend");
-      return spawnWithPipes(options);
+      if (pty) {
+        try {
+          return spawnWithNodePty(pty, options);
+        } catch (error) {
+          if (requirePty) throw error;
+        }
+      }
+      if (requirePty) {
+        throw new Error(
+          desktopText("终端需要可用的 PTY 后端", "Terminal requires a working PTY backend"),
+          loadError === undefined ? undefined : { cause: loadError },
+        );
+      }
+      return (backends.spawnWithPipes ?? spawnWithPipes)(options);
     },
   };
 }

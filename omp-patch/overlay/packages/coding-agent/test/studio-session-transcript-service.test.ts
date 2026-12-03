@@ -1,10 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import * as os from "node:os";
+import * as modelMentionSyntax from "@oh-my-pi/pi-coding-agent/session/model-mention-syntax";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import {
 	CONVERSATION_LIMITS,
 	parseConversationTranscriptPage,
 } from "@oh-my-pi/pi-coding-agent/studio/conversation-protocol";
+import * as conversationSanitizer from "@oh-my-pi/pi-coding-agent/studio/services/conversation-sanitizer";
 import {
 	projectConversationBranch,
 	StudioSessionTranscriptError,
@@ -302,6 +304,78 @@ describe("StudioSessionTranscriptService", () => {
 		expect(new Set(seen).size).toBe(ids.length);
 	});
 
+	test("pages only expand their own bodies and retain delayed results across reused call ids", async () => {
+		const manager = SessionManager.inMemory();
+		manager.appendCustomEntry("model_mention", { agent: "m1", selector: "provider/model", name: "Model" });
+		const tag = modelMentionSyntax.modelMentionTag({ agent: "m1", selector: "provider/model", name: "Model" });
+		const olderUser = manager.appendMessage(userMessage(`older ${tag}`));
+		const olderCall = manager.appendMessage(
+			assistantMessage([{ type: "toolCall", id: "reused", name: "bash", arguments: { command: "older" } }]),
+		);
+		const latestUser = manager.appendMessage(userMessage(`latest ${tag}`));
+		manager.appendMessage({
+			...toolResult("reused", "bash", "older output"),
+			details: { async: { jobId: "older-job", state: "running" } },
+		});
+		const latestCall = manager.appendMessage(
+			assistantMessage([{ type: "toolCall", id: "reused", name: "bash", arguments: { command: "latest" } }]),
+		);
+		manager.appendMessage({
+			...toolResult("reused", "bash", "latest persisted output"),
+			details: { async: { jobId: "latest-job", state: "running" } },
+		});
+		let resultReads = 0;
+		const service = new StudioSessionTranscriptService(() => ({
+			runtimeEpoch: 3,
+			sessionId: manager.getSessionId(),
+			sessionManager: manager,
+			toolResult: toolCallId => {
+				resultReads++;
+				return {
+					type: "toolResult",
+					toolCallId,
+					isError: false,
+					output: "latest live output",
+					data: { async: { jobId: "latest-job", state: "completed" } },
+				};
+			},
+		}));
+		const expansion = spyOn(modelMentionSyntax, "expandModelMentionTags");
+		const argumentsProjection = spyOn(conversationSanitizer, "sanitizeToolArguments");
+		try {
+			const head = service.headCursor();
+			expect(expansion).not.toHaveBeenCalled();
+			expect(argumentsProjection).not.toHaveBeenCalled();
+			expect(resultReads).toBe(0);
+			const latest = service.read({ limit: 2 });
+			expect(latest.headCursor).toBe(head);
+			expect(latest.items.map(item => item.itemId)).toEqual([latestUser, latestCall]);
+			expect(latest.items[0]).toMatchObject({ content: [{ type: "text", text: "latest ^provider/model" }] });
+			expect(expansion.mock.calls.map(([text]) => text)).toEqual([`latest ${tag}`]);
+			expect(argumentsProjection.mock.calls.map(([args]) => args)).toEqual([{ command: "latest" }]);
+			expect(resultReads).toBe(1);
+			expect(JSON.stringify(latest.items)).toContain("latest live output");
+			expect(JSON.stringify(latest.items)).not.toContain("older output");
+
+			const older = service.read({ cursor: latest.olderCursor, limit: 2 });
+			expect(older.items.map(item => item.itemId)).toEqual([olderUser, olderCall]);
+			expect(older.hasMoreBefore).toBe(false);
+			expect(JSON.stringify(older.items)).toContain("older output");
+			expect(JSON.stringify(older.items)).not.toContain("latest live output");
+			expect(older.items[1]).toMatchObject({
+				content: [
+					{ type: "toolCall", toolCallId: "reused" },
+					{ type: "toolResult", toolCallId: "reused", data: { async: { jobId: "older-job", state: "unknown" } } },
+				],
+			});
+			expect(resultReads).toBe(2);
+		} finally {
+			expansion.mockRestore();
+			argumentsProjection.mockRestore();
+			await manager.close();
+		}
+	});
+
 	test("sibling branches do not leak into the active transcript", () => {
 		using tempDir = TempDir.createSync("@omp-studio-transcript-sibling-");
 		const manager = SessionManager.create(tempDir.path(), tempDir.path());
@@ -538,7 +612,13 @@ describe("projectConversationBranch", () => {
 				timestamp: "2026-08-15T00:00:01.000Z",
 				message: {
 					role: "assistant",
-					content: [{ type: "toolCall", id: "", name: "Bash", arguments: {} }],
+					content: [
+						{ type: "unsupported" },
+						{ type: "text", text: 42 },
+						{ type: "text", text: "working" },
+						{ type: "image", mimeType: "image/png", data: "private-image" },
+						{ type: "toolCall", id: "", name: "Bash", arguments: {} },
+					],
 					timestamp: 1,
 				},
 			},
@@ -577,7 +657,7 @@ describe("projectConversationBranch", () => {
 		const firstCall = first.content.find(block => block.type === "toolCall");
 		const firstResult = first.content.find(block => block.type === "toolResult");
 		const secondCall = second.content.find(block => block.type === "toolCall");
-		expect(firstCall?.type === "toolCall" && firstCall.toolCallId !== "tool-call").toBe(true);
+		expect(firstCall?.type === "toolCall" && firstCall.toolCallId).toBe("tool:a1:2");
 		expect(firstResult?.type === "toolResult" && firstResult.output).toBe("one");
 		expect(
 			firstCall?.type === "toolCall" &&
@@ -616,6 +696,94 @@ describe("projectConversationBranch", () => {
 		expect(ids).toHaveLength(2);
 		expect(ids[0]).not.toBe(ids[1]);
 		expect(ids.every(id => id.length <= CONVERSATION_LIMITS.ITEM_ID_MAX_CHARS)).toBe(true);
+	});
+
+	test("skips malformed compaction entries and keeps advisor indexing aligned with projection", () => {
+		const items = projectConversationBranch([
+			{
+				type: "compaction",
+				id: "c-missing",
+				parentId: null,
+				timestamp: "2026-08-15T00:00:01.000Z",
+				summary: undefined,
+			},
+			{
+				type: "compaction",
+				id: "c-nonstring",
+				parentId: "c-missing",
+				timestamp: "2026-08-15T00:00:02.000Z",
+				summary: 123,
+			},
+			{
+				type: "compaction",
+				id: "c-blank",
+				parentId: "c-nonstring",
+				timestamp: "2026-08-15T00:00:03.000Z",
+				summary: "   \n  ",
+			},
+			{
+				type: "compaction",
+				id: "c-valid",
+				parentId: "c-blank",
+				timestamp: "2026-08-15T00:00:04.000Z",
+				summary: "kept summary",
+			},
+			{
+				type: "custom_message",
+				id: "adv-empty-blocks",
+				parentId: "c-valid",
+				timestamp: "2026-08-15T00:00:05.000Z",
+				customType: "advisor",
+				display: true,
+				content: [
+					{ type: "text", text: "" },
+					{ type: "text", text: "" },
+				],
+			},
+			{
+				type: "custom_message",
+				id: "adv-nonstring",
+				parentId: "adv-empty-blocks",
+				timestamp: "2026-08-15T00:00:06.000Z",
+				customType: "advisor",
+				display: true,
+				content: [{ type: "text", text: 42 }],
+			},
+			{
+				type: "custom_message",
+				id: "adv-fallback",
+				parentId: "adv-nonstring",
+				timestamp: "2026-08-15T00:00:07.000Z",
+				customType: "advisor",
+				display: true,
+				content: [
+					{ type: "text", text: "first line" },
+					{ type: "text", text: "second line" },
+				],
+			},
+			{
+				type: "custom_message",
+				id: "adv-notes",
+				parentId: "adv-fallback",
+				timestamp: "2026-08-15T00:00:08.000Z",
+				customType: "advisor",
+				display: true,
+				details: { notes: [{ advisor: "reviewer", severity: "concern", note: "check edge case" }] },
+				content: "",
+			},
+		] as never);
+		expect(items.map(item => item.itemId)).toEqual(["c-valid", "adv-fallback", "adv-notes"]);
+		expect(items[0]).toMatchObject({ kind: "compaction", summary: "kept summary" });
+		expect(items[1]).toMatchObject({
+			kind: "message",
+			role: "advisor",
+			content: [{ type: "text", text: "first line\nsecond line" }],
+		});
+		expect(items[2]).toMatchObject({
+			kind: "message",
+			role: "advisor",
+			content: [{ type: "text", advisor: "reviewer", severity: "concern", text: "check edge case" }],
+		});
 	});
 });
 

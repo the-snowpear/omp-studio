@@ -25,7 +25,6 @@ export {
   SESSION_TRANSCRIPT_READ_CAPABILITY,
   SESSION_TRANSCRIPT_READ_CONCURRENCY,
   SESSION_TRANSCRIPT_READ_KIND,
-  parseConversationRuntimeEvent,
   parseConversationTranscriptPage,
   publicConversationToolCallId,
   tailUtf8,

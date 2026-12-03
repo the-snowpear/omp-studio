@@ -227,21 +227,6 @@ function createProductionWin32PlatformServices(): Win32PlatformServices {
     async openExternal(url: string): Promise<void> {
       await execFileAsync("explorer.exe", [url]);
     },
-    // Runtime containment is a native (Job Object) milestone; nothing in P1
-    // spawns a session runtime, so these fail explicitly rather than pretend
-    // to contain a process they cannot control.
-    async attachProcess(): Promise<void> {
-      throw new Error("native process containment is not wired in this build");
-    },
-    async requestProcessStop(): Promise<void> {
-      throw new Error("native process containment is not wired in this build");
-    },
-    async forceProcessStop(): Promise<void> {
-      throw new Error("native process containment is not wired in this build");
-    },
-    async releaseProcess(): Promise<void> {
-      throw new Error("native process containment is not wired in this build");
-    },
   };
 }
 
@@ -281,21 +266,6 @@ function createProductionDarwinPlatformServices(platform: "darwin" | "linux" = "
         return;
       }
       await execFileAsync("open", [url]);
-    },
-    // Runtime containment is a native milestone; nothing in P1
-    // spawns a session runtime, so these fail explicitly rather than pretend
-    // to contain a process they cannot control.
-    async attachProcess(): Promise<void> {
-      throw new Error("native process containment is not wired in this build");
-    },
-    async requestProcessStop(): Promise<void> {
-      throw new Error("native process containment is not wired in this build");
-    },
-    async forceProcessStop(): Promise<void> {
-      throw new Error("native process containment is not wired in this build");
-    },
-    async releaseProcess(): Promise<void> {
-      throw new Error("native process containment is not wired in this build");
     },
   };
 }

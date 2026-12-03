@@ -103,6 +103,7 @@ import type {
   RuntimeBackend,
   RuntimeClassification,
   RuntimeEpoch,
+  RuntimeRejectionCode,
   RuntimeId,
   SessionTelemetrySnapshot,
   StudioAgentSnapshot,
@@ -151,6 +152,7 @@ export interface HostRuntimeHelloView {
 export interface HostRuntimeUnavailable {
   readonly code: RuntimeUnavailableCode;
   readonly reason: string;
+  readonly rejectionCode?: RuntimeRejectionCode;
 }
 
 /**
@@ -163,6 +165,8 @@ export interface HostRuntimeDisconnect {
   readonly reason: string;
   /** ISO timestamp of the drop; stamped when the Host first observes it. */
   readonly occurredAt?: string;
+  readonly exitCode?: number | null;
+  readonly exitSignal?: string | null;
   /** Automatic relaunch outcome after an unexpected drop. */
   readonly autoRespawn?: "scheduled" | "failed" | "exhausted";
 }

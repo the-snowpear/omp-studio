@@ -4,7 +4,6 @@ import {
   type PrivateEndpoint,
   type ResourceHandle,
 } from "@omp-studio/platform";
-import { Win32RuntimeContainment } from "./win32-runtime-containment.js";
 import {
   assertNonEmptyString,
   assertWin32PlatformServices,
@@ -63,10 +62,6 @@ export class Win32PlatformPort implements PlatformPort {
     assertNonEmptyString(profileDirectory, "profileDirectory");
     const authority = await this.#services.createCurrentUserOnlyEndpoint(profileDirectory);
     return privateEndpoint("named-pipe", authority);
-  }
-
-  createProcessContainment(): Win32RuntimeContainment {
-    return new Win32RuntimeContainment(this.#services);
   }
 
   async revealPath(handle: ResourceHandle): Promise<void> {

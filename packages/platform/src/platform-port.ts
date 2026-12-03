@@ -1,5 +1,4 @@
 import { assertNonEmpty, type ResourceHandle, type Brand } from "./handles.js";
-import type { RuntimeContainmentPort } from "./containment.js";
 
 /** Host platform identifier. Only platforms implementing {@link PlatformPort} are listed. */
 export type Platform = "win32" | "darwin" | "linux";
@@ -53,10 +52,9 @@ export function privateEndpoint(kind: EndpointKind, authority: string): PrivateE
 /**
  * The single abstraction over OS differences (see FRONTEND_INTEGRATION.md §7.1).
  *
- * All filesystem, process, and endpoint behavior that differs between
- * platforms is owned by implementations of this interface. Renderer, Client
- * API, and Host domain code depend only on this type and never on a concrete
- * platform.
+ * Platform-specific application paths, private endpoints, and system actions
+ * are owned by implementations of this interface. Runtime process control is
+ * provided separately by studio-host's runtime process port.
  */
 export interface PlatformPort {
   /** The platform this port implements. */
@@ -74,9 +72,6 @@ export interface PlatformPort {
    * is meaningful only to the creating platform implementation.
    */
   createPrivateEndpoint(profileDirectory: string): Promise<PrivateEndpoint>;
-
-  /** Returns the containment port for controlling runtime processes. */
-  createProcessContainment(): RuntimeContainmentPort;
 
   /** Reveals the resource behind `handle` to the user (for example, in the platform's file manager). */
   revealPath(handle: ResourceHandle): Promise<void>;
