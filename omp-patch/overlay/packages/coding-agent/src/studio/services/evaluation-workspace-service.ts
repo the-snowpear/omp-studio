@@ -482,7 +482,7 @@ export class StudioEvaluationWorkspaceService {
 						const { elapsedS: _elapsedS, ...progress } = status;
 						const statusKey = (itemCount: number) => JSON.stringify([progress, itemCount]);
 						if (statusKey(items.length) === previousStatus && items.length >= status.done) return;
-						for (let offset = items.length; offset < status.done; ) {
+						for (let offset = items.length; offset < status.done;) {
 							const page = current.readItems(offset, Math.min(50, status.done - offset));
 							if (!page.length) break;
 							offset += page.length;

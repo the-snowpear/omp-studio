@@ -194,7 +194,9 @@ function mapCompactionEntry(entry: SessionEntry & { type: "compaction" }): Conve
 		itemId: entry.id,
 		parentId: entry.parentId,
 		createdAt:
-			typeof entry.timestamp === "string" && entry.timestamp.length > 0 ? entry.timestamp : new Date(0).toISOString(),
+			typeof entry.timestamp === "string" && entry.timestamp.length > 0
+				? entry.timestamp
+				: new Date(0).toISOString(),
 		summary: summary.text.length > 0 ? summary.text : " ",
 	};
 	if (typeof entry.shortSummary === "string") {

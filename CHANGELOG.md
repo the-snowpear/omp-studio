@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.14] - 2026-12-04
+
+### Changed
+
+- 模型配置按对话、生图、语音合成、转写和视频用途组织；支持用途筛选、模型独立协议与地址、请求路径提示及更清楚的连接/模型/测试保存步骤。
+- Organize model setup by chat, image, speech, transcription and video purpose, with purpose filters, per-model protocols and addresses, request-path hints and clearer connection/model/test-save steps.
+- 重新设计诊断、进程内存、会话维护与更新面板，改善二级页面在窄窗口中的布局。
+- Refresh diagnostics, process memory, session maintenance and update views, and improve secondary-page layouts in narrow windows.
+- 优化桌面窗口与 Host 启动顺序、GPU 探测及 Runtime 校验复用；加入启动过渡画面。内置 Runtime 更新为 19.2.1-studio.17。
+- Improve window/Host startup scheduling, GPU probing and Runtime verification reuse, and add a startup transition. Bundle Runtime 19.2.1-studio.17.
+
+### Fixed
+
+- 修复 Plan 执行后 Worktree 启动选择报 Worktree session changed，导致两个选项都无法继续的问题。[#91](https://github.com/the-snowpear/omp-studio/issues/91)
+- Fix both Worktree startup choices being blocked by Worktree session changed after Plan approval. [#91](https://github.com/the-snowpear/omp-studio/issues/91)
+- 修复无限画布节点拖动阶梯跳动、Host 关闭竞态和过期释放错误；远端凭据流程复用 Runtime 安装服务。
+- Fix stepped canvas dragging, Host shutdown races and stale release errors; reuse the Runtime installer for remote credential flows.
+
 ## [0.2.13] - 2026-12-01
 
 ### Added

@@ -56,7 +56,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.13** adds an infinite canvas for connected text and media nodes, confirmed generation and saved results. It fixes Windows Runtime self-check failures and lets you dismiss remote Host restart notices. Bundled Runtime: `19.2.1-studio.13`. [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.13) · [Release notes](docs/releases/v0.2.13.md) · [Canvas guide](docs/canvas.md)
+> **0.2.14** adds purpose-aware model setup and refreshed diagnostics and maintenance with narrow-window layouts. It improves desktop startup and fixes Worktree startup choices and canvas dragging. Bundled Runtime: `19.2.1-studio.17`. [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.14) · [Release notes](docs/releases/v0.2.14.md)
 
 <table>
 <tr>

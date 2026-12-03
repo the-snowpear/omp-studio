@@ -1,11 +1,7 @@
 import { getHistoryDbPath, isRecord } from "@oh-my-pi/pi-utils";
 import { HistoryStorage, type HistoryEntry, type HistoryFilter } from "../../session/history-storage";
 import type { SessionManager } from "../../session/session-manager";
-import {
-	isPromptHistoryKind,
-	type PromptHistoryOperation,
-	type PromptHistoryScope,
-} from "../prompt-history-protocol";
+import { isPromptHistoryKind, type PromptHistoryOperation, type PromptHistoryScope } from "../prompt-history-protocol";
 import { truncateUtf8 } from "./conversation-sanitizer";
 import { SessionControlError } from "./session-control-service";
 

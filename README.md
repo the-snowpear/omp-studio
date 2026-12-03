@@ -56,7 +56,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.13** 新增无限画布：连接文本与媒体节点，确认生成并保存结果；修复 Windows Runtime 自检失败和远端 Host 重启提示无法关闭。内置 Runtime 为 `19.2.1-studio.13`。 [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.13) · [发布说明](docs/releases/v0.2.13.md) · [画布指南](docs/canvas.md)
+> **0.2.14** 按用途配置模型，更新诊断与维护界面并适配窄窗口；优化桌面启动，修复 Worktree 启动选择与画布拖动。内置 Runtime 为 `19.2.1-studio.17`。 [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.14) · [发布说明](docs/releases/v0.2.14.md)
 
 <table>
 <tr>
