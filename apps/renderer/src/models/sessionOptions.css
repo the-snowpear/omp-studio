@@ -22,3 +22,12 @@
 .session-options-fallback { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6) var(--sp-8); margin: var(--sp-8) 0 0; padding: var(--sp-8) var(--sp-10); border: 1px solid color-mix(in srgb, var(--amber) 32%, transparent); border-radius: var(--r-8); background: var(--amber-soft); color: var(--text); font-size: var(--fs-12); line-height: 1.5; }
 .session-options-fallback > .icon { flex: none; color: var(--amber); }
 .session-options-fallback > .btn { margin-left: auto; }
+@media (max-width: 560px) {
+  .session-options-card { padding: var(--sp-12); }
+  .session-options-row { gap: var(--sp-8); }
+  .session-options-row > label { flex: 1 1 100%; min-width: 0; }
+  .session-options-confirm { padding: var(--sp-12); }
+  .session-options-confirm .btn { margin-bottom: var(--sp-6); }
+  .native-preference-controls { justify-content: flex-start; }
+  .native-preference-controls details { flex-basis: 100%; text-align: left; }
+}

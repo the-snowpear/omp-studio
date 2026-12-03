@@ -52,3 +52,15 @@
 .worktree-hook-item[data-kind="skill"] .icon { color: var(--accent); }
 .worktree-hook-item[data-kind="command"] .icon { color: var(--blue); }
 .worktree-hook-warning { margin-top: var(--sp-2); }
+@media (max-width: 600px) {
+  .worktree-pane, .worktree-modal, .worktree-modal .feature-list,
+  .worktree-modal .feature-detail { min-width: 0; }
+  .worktree-create > input { flex: 1 1 180px; min-width: 0; max-width: 100%; }
+  .worktree-modal .feature-settings-head { flex-wrap: wrap; gap: var(--sp-12); }
+  .worktree-modal .feature-settings-head > :first-child { min-width: 0; flex: 1 1 180px; }
+  :is(.worktree-pane, .worktree-modal) .feature-split { grid-template-columns: minmax(0, 1fr); }
+  :is(.worktree-pane, .worktree-modal) .feature-list button { min-width: 0; flex-wrap: wrap; }
+  :is(.worktree-pane, .worktree-modal) :is(.feature-list span, h2, h3, h4, .feature-error) { overflow-wrap: anywhere; }
+  .worktree-create label { min-width: 0; flex-wrap: wrap; }
+  .worktree-hook-item, .worktree-hook-title code { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+}

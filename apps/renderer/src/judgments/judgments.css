@@ -26,3 +26,12 @@
 .judgment-table pre { white-space: pre-wrap; max-height: 220px; overflow: auto; }
 .judgment-error { color: var(--red, #d86464); overflow-wrap: anywhere; }
 @media (max-width: 850px) { .judgment-workspace { grid-template-columns: minmax(0, 1fr); } .judgment-batches { max-height: 180px; overflow: auto; } }
+@media (max-width: 600px) {
+  .judgments-content, .judgment-form, .judgment-batches, .judgment-batches > button,
+  .judgment-form label, .judgment-question label, .judgment-table { min-width: 0; max-width: 100%; }
+  .judgment-toolbar > input { flex: 1 1 180px; min-width: 0; }
+  .judgment-toolbar label { flex: 1 1 140px; min-width: 0; }
+  .judgment-form :is(.input, .select), .judgment-toolbar .select { min-width: 0; max-width: 100%; width: 100%; }
+  .judgment-confirm, .judgment-results h3 { overflow-wrap: anywhere; }
+  .judgment-confirm > .btn { max-width: 100%; margin-bottom: var(--sp-8); }
+}

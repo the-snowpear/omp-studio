@@ -5,7 +5,7 @@
 .media-request-form { display: grid; align-content: start; gap: var(--sp-16); padding: var(--sp-24); border: 1px solid var(--border); border-radius: var(--r-10); background: var(--surface); }
 .media-request-form label { display: grid; gap: var(--sp-8); font-size: var(--fs-12); font-weight: var(--fw-medium); color: var(--text-2); min-width: 0; }
 .media-request-form textarea { width: 100%; resize: vertical; }
-.media-parameter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.media-parameter-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .media-input-list { display: grid; gap: 8px; max-height: 240px; overflow: auto; padding-top: 10px; }
 .media-input-list label { display: flex; align-items: center; gap: 8px; }
 .media-job-column { min-width: 0; border: 1px solid var(--border); border-radius: var(--r-10); padding: var(--sp-24); background: var(--surface); }
@@ -57,3 +57,26 @@
 .live-connection-label { display: inline-flex; align-items: center; gap: var(--sp-6); }
 .live-connection-foot { display: flex; justify-content: flex-end; }
 @container (max-width: 560px) { .live-connection .media-parameter-grid { grid-template-columns: minmax(0, 1fr); } }
+.page[data-page-size="narrow"] .media-parameter-grid { grid-template-columns: minmax(0, 1fr); }
+.page[data-page-size="narrow"] :is(.media-request-form, .media-job-column, .live-audio-pane) { padding: var(--sp-16); }
+@media (max-width: 600px) {
+  .media-workbench-layout { gap: var(--sp-16); }
+  .media-parameter-grid { grid-template-columns: minmax(0, 1fr); }
+  .media-request-form, .media-job-column, .live-audio-pane { min-width: 0; padding: var(--sp-16); }
+  .media-request-form :is(.input, .select), .live-audio-pane :is(.input, .select) { width: 100%; min-width: 0; max-width: 100%; }
+  .media-audio-input { min-width: 0; padding: var(--sp-12); }
+  .media-audio-input input[type="file"] { width: 100%; max-width: 100%; }
+  .media-input-list label { min-width: 0; overflow-wrap: anywhere; }
+  .media-job-list > button, .media-review { min-width: 0; }
+  .media-review { padding: var(--sp-12); }
+  .media-review pre, .media-job-detail p { overflow-wrap: anywhere; }
+  .media-review > .btn { margin-bottom: var(--sp-8); max-width: 100%; }
+  .live-audio-levels { flex-wrap: wrap; gap: var(--sp-12); }
+  .live-audio-levels label { flex: 1 1 140px; min-width: 0; }
+  .live-audio-levels meter { width: 100%; }
+  .live-audio-transcripts p { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+  .live-connection { min-width: 0; padding: var(--sp-12); }
+  .live-connection-head, .live-connection-label, .live-connection-foot { flex-wrap: wrap; }
+  .live-connection-head > strong { min-width: 0; }
+  .live-connection .btn { max-width: 100%; height: auto; min-height: 28px; white-space: normal; }
+}

@@ -48,3 +48,13 @@
 .bash-rules-note { flex:1 1 220px; color:var(--text-3); font-size:var(--fs-11); line-height:1.5; }
 @media(max-width:900px) { .bash-rule { grid-template-columns:22px minmax(0,1fr) auto; } .bash-rule-match { grid-column:2 / -1; } .bash-rule-env { grid-column:2 / -1; } }
 @media(max-width:900px) { .feature-split { grid-template-columns:1fr; } .feature-list { max-height:180px; overflow:auto; } .feature-settings-head { align-items:flex-start; flex-direction:column; } .feature-control { min-width:0; } }
+@media(max-width:640px) {
+  .feature-control { min-width:0; width:100%; max-width:100%; }
+  .bash-rule { grid-template-columns:20px minmax(0,1fr); }
+  .bash-rule :is(.bash-rule-match,.bash-rule-approval,.bash-rule-env,.bash-rule-tools,.bash-rule-metadata,.bash-rule-preserved) { grid-column:2 / -1; min-width:0; }
+  .bash-rule-preserved summary,.bash-rule-metadata summary { overflow-wrap:anywhere; }
+}
+.page[data-page-size="narrow"] .feature-control { min-width:0; width:100%; max-width:100%; }
+.page[data-page-size="narrow"] .bash-rule { grid-template-columns:20px minmax(0,1fr); }
+.page[data-page-size="narrow"] .bash-rule :is(.bash-rule-match,.bash-rule-approval,.bash-rule-env,.bash-rule-tools,.bash-rule-metadata,.bash-rule-preserved) { grid-column:2 / -1; min-width:0; }
+.page[data-page-size="narrow"] :is(.bash-rule-preserved,.bash-rule-metadata) summary { overflow-wrap:anywhere; }

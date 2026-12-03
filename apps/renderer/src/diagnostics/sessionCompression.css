@@ -1,5 +1,6 @@
 @import "../settings/featureSettings.css";
 /* Card, facts and progress styles are shared with the maintenance pane (maintenance.css). */
+.compression-table { min-width:0; max-width:100%; overflow:auto; }
 .compression-table table { width:100%; border-collapse:collapse; font-size:var(--fs-12); }
 .compression-table th { position:sticky; top:0; text-align:left; color:var(--text-muted); font-weight:500; }
 .compression-table td,.compression-table th { padding:var(--sp-10) var(--sp-12); border-bottom:1px solid var(--border); }

@@ -6,13 +6,17 @@
   --tab-height: 32px;
 }
 
-:is(.tabs, .page-tabbar-tabs, .workspace-tabs, .sd-tabs, .skillshare-tabs)[role="tablist"] {
+:is(.tabs, .page-tabbar-tabs, .workspace-tabs, .sd-tabs, .skillshare-tabs)[role="tablist"],
+.page-tabs--horizontal > [role="tablist"] {
   min-width: 0;
   max-width: 100%;
   flex-wrap: nowrap;
   overflow-x: auto;
-  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
 }
+:is(.tabs, .page-tabbar-tabs, .workspace-tabs, .sd-tabs, .skillshare-tabs)[role="tablist"]::-webkit-scrollbar,
+.page-tabs--horizontal > [role="tablist"]::-webkit-scrollbar { display: none; }
 
 :is(.tabs, .page-tabbar-tabs, .workspace-tabs, .sd-tabs, .cap-side, .skillshare-tabs, .dk-head-chips)[role="tablist"] > [role="tab"] {
   box-sizing: border-box;
@@ -57,7 +61,7 @@
 .page-body:has(> .page-tabbar) {
   padding-top: 0;
   /* The sticky bar expands by this same gutter, including narrow windows. */
-  padding-inline: var(--sp-32);
+  padding-inline: var(--page-gutter, var(--sp-32));
   scrollbar-gutter: stable;
 }
 
@@ -68,8 +72,8 @@
   display: flex;
   align-items: center;
   gap: var(--sp-12);
-  margin: 0 calc(-1 * var(--sp-32)) var(--sp-14);
-  padding: var(--sp-12) var(--sp-32) var(--sp-8);
+  margin: 0 calc(-1 * var(--page-gutter, var(--sp-32))) var(--sp-14);
+  padding: var(--sp-12) var(--page-gutter, var(--sp-32)) var(--sp-8);
   min-height: 59px;
   box-sizing: border-box;
   background: var(--bg);
@@ -102,8 +106,17 @@
   margin-left: auto;
   display: flex;
   flex: none;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: var(--sp-8);
+}
+
+.page[data-page-size="narrow"] .page-tabbar { flex-wrap: wrap; gap: var(--sp-8); }
+.page[data-page-size="narrow"] .page-tabbar > .page-tabs { flex: 1 1 0%; }
+@media (max-width: 560px) {
+  .page-tabbar { flex-wrap: wrap; gap: var(--sp-8); }
+  .page-tabbar > .page-tabs { flex: 1 1 0%; }
 }
 
 /* The overflow picker stays outside the scrollport and the tablist semantics. */
@@ -134,6 +147,28 @@
 .page-tabs-all > .app-select-chevron { margin: 0; }
 .page-tabs--vertical > .page-tabs-all { align-self: flex-end; }
 
-@media (max-width: 880px) {
-  .cap-layout > .page-tabs--vertical { width: auto; }
+/* Sidebar tabs collapse as a unit: the picker stays beside one scrollable row.
+   The component changes orientation too, keeping ARIA, keys and overflow in sync. */
+.page-tabs--horizontal:has(> .cap-side) {
+  width: 100%;
+  height: 36px;
+  flex: none;
+}
+.page-tabs--horizontal > .cap-side {
+  width: auto;
+  flex: 1 1 auto;
+  flex-direction: row;
+  gap: var(--sp-4);
+  overflow-y: hidden;
+}
+.page-tabs--horizontal > .cap-side[role="tablist"] > [role="tab"] {
+  width: auto;
+  height: var(--tab-height);
+  padding-block: 0;
+  white-space: nowrap;
+}
+.settings-sidebar .page-tabs--horizontal .page-tab-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

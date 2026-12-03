@@ -120,9 +120,10 @@
   margin: 12px 0;
 }
 @media (max-width: 720px) {
-  .skillshare-form {
-    grid-template-columns: 1fr;
-  }
+  .skillshare-form { grid-template-columns: minmax(0, 1fr); }
+  .skillshare-request-summary > div { grid-template-columns: minmax(0, 1fr); gap: var(--sp-4); }
+  .skillshare-file-list > div { min-width: 0; flex-wrap: wrap; }
+  .skillshare-file-list code { min-width: 0; overflow-wrap: anywhere; }
 }
 
 .skillshare-request-summary {

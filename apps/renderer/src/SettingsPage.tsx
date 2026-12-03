@@ -373,7 +373,7 @@ function SettingsPageContent({
       <aside className="settings-sidebar">
         <label className="settings-search-label" htmlFor="settings-search">{zh ? "搜索设置" : "Search settings"}</label>
         <input id="settings-search" className="input settings-search" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={zh ? "名称或配置键" : "Name or key"} />
-        <SlidingTabs id="setSide" ariaLabel={t("settings.title")} value={group} onChange={next => { setGroup(next); setQuery(""); setTarget(undefined); setInspectBackend(undefined); }}
+        <SlidingTabs id="setSide" collapseAt={860} ariaLabel={t("settings.title")} value={group} onChange={next => { setGroup(next); setQuery(""); setTarget(undefined); setInspectBackend(undefined); }}
           items={groups.map(([id, icon, label]) => ({ id, icon, label, buttonId: `setTab-${id}`, panelId: `set-${id}` }))} />
       </aside>
       <div className="cap-main" id="setMain">

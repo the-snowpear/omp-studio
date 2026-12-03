@@ -157,8 +157,11 @@
   letter-spacing: 0;
 }
 .eval-table-wrap {
-  overflow-x: auto;
+  min-width: 0;
+  width: 100%;
   max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 .eval-table {
   border-collapse: collapse;
@@ -230,15 +233,20 @@
 }
 .eval-filter {
   display: flex;
+  flex-wrap: wrap;
   gap: 16px;
   align-items: center;
   margin: 18px 0 10px;
 }
 .eval-filter > input {
+  flex: 1 1 180px;
+  min-width: 0;
   max-width: 270px;
 }
 .eval-filter > span {
+  flex-shrink: 0;
   margin-left: auto;
+  white-space: nowrap;
 }
 .eval-inline-empty {
   color: var(--text-3);
@@ -874,3 +882,56 @@
 .eval-archive-activity > header strong { color: var(--text); font-size: var(--fs-13); font-weight: var(--fw-semibold); }
 .eval-archive-activity > header span { color: var(--text-3); font-size: var(--fs-11); }
 .eval-archive-activity .archive-activity { padding-top: var(--sp-12); }
+
+/* Results keep their columns and scroll locally; no min-content width reaches the page. */
+.evaluation-workspace > [role="tabpanel"],
+.eval-comparison, .eval-config-section, .eval-result-list { min-width: 0; max-width: 100%; }
+
+.page[data-page-size="narrow"] .eval-config-footer { flex-wrap: wrap; gap: var(--sp-8); }
+.page[data-page-size="narrow"] .eval-config-footer > span { max-width: 100%; flex-basis: 100%; }
+.page[data-page-size="narrow"] .eval-result-toggle { flex-wrap: wrap; }
+.page[data-page-size="narrow"] .eval-result-toggle > span:nth-child(2) { flex: 1 1 180px; min-width: 0; }
+.page[data-page-size="narrow"] .eval-result-summary { max-width: 100%; flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; margin-left: 17px; gap: var(--sp-8); }
+.page[data-page-size="narrow"] .eval-result-summary .eval-chevron { margin-left: auto; }
+.page[data-page-size="narrow"] .eval-run-actions { position: relative; }
+.page[data-page-size="narrow"] .eval-export { position: static; }
+.page[data-page-size="narrow"] .eval-export > div { left: auto; right: 0; width: max-content; min-width: min(140px, 100%); max-width: 100%; }
+.page[data-page-size="narrow"] .eval-ranking { flex-wrap: wrap; justify-content: flex-start; }
+
+@media (max-width: 600px) {
+  .eval-header > div, .eval-run-heading > div { min-width: 0; }
+  .eval-run-heading, .eval-section-heading, .eval-model-search,
+  .eval-plan-phases > div, .eval-pagination, .eval-ranking { flex-wrap: wrap; gap: var(--sp-8); }
+  .eval-config-footer { flex-wrap: wrap; gap: var(--sp-8); }
+  .eval-config-footer > span { max-width: 100%; flex-basis: 100%; }
+  .eval-result-toggle { flex-wrap: wrap; }
+  .eval-result-toggle > span:nth-child(2) { flex: 1 1 180px; min-width: 0; }
+  .eval-result-summary { max-width: 100%; flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; margin-left: 17px; gap: var(--sp-8); }
+  .eval-result-summary .eval-chevron { margin-left: auto; }
+  .eval-result-body { padding-inline: var(--sp-12); }
+  .eval-ranking { justify-content: flex-start; }
+  .eval-ranking > label { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  .eval-ranking .select { min-width: 0; max-width: 100%; }
+  .eval-filter { gap: var(--sp-8); }
+  .eval-run-actions { position: relative; }
+  .eval-export { position: static; }
+  .eval-export > div { left: auto; right: 0; width: max-content; min-width: min(140px, 100%); max-width: 100%; }
+  .eval-header h2, .eval-run-heading h3, .eval-result-toggle strong,
+  .eval-history-list strong, .eval-history-list small, .eval-plan-phases > div,
+  .eval-path-list > div > span, .eval-facts dd { overflow-wrap: anywhere; }
+  .eval-model-options > label, .eval-model-options > label > span,
+  .eval-history-list > div > button:first-child, .eval-path-list > div > span { min-width: 0; }
+  .eval-model-options strong, .eval-model-options small { overflow-wrap: anywhere; }
+  .eval-cohort, .eval-image-item, .eval-path-list > div, .eval-probabilities > div { flex-wrap: wrap; }
+  .eval-image-item > label { flex-basis: 100%; }
+  .eval-cohort code { min-width: 0; width: 100%; overflow-wrap: anywhere; }
+  .eval-probability { min-width: 0; max-width: 100%; }
+  .eval-probability-track { flex: 0 1 110px; min-width: 0; }
+  .eval-pagination > span { flex-shrink: 0; white-space: nowrap; }
+  .eval-background-entry { right: var(--sp-12); bottom: var(--sp-12); max-width: calc(100vw - 24px); }
+}
+@media (max-width: 460px) {
+  .eval-overview { grid-template-columns: minmax(0, 1fr); gap: var(--sp-16); }
+  .eval-overview > div { padding-left: 0; border-left: 0; }
+  .eval-facts { grid-template-columns: minmax(0, 1fr); }
+}

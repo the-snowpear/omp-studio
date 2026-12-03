@@ -75,3 +75,21 @@
 .account-live > .dot { width: 6px; height: 6px; }
 .account-credential { font-family: var(--font-mono); color: var(--text-3); }
 .account-fast-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); }
+
+.account-card-head > b, .account-policy-line, .account-status-alert { overflow-wrap: anywhere; }
+.account-quota-value { flex: none; white-space: nowrap; }
+.account-resets-head { flex-wrap: wrap; }
+.account-budgets, .account-budget-table { min-width: 0; max-width: 100%; }
+
+@media (max-width: 600px) {
+  .account-card { padding: var(--sp-12); }
+  .account-card-head .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .account-status-bar > p { min-width: 0; overflow-wrap: anywhere; }
+  .account-reset-window { grid-template-columns: minmax(0, 1fr); padding: var(--sp-10); }
+  .account-budget-table :is(table, thead, tbody) { display: block; }
+  .account-budget-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .account-budget-table th:first-child { grid-column: 1 / -1; }
+  .account-budget-table :is(th, td) { min-width: 0; padding: var(--sp-6); white-space: normal; overflow-wrap: anywhere; }
+  .account-budget-table tbody tr + tr { border-top: 1px solid var(--border); }
+  .account-budget-table tbody tr > * { border-bottom: 0; }
+}

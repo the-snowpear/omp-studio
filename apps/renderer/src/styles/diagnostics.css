@@ -441,7 +441,7 @@
 
 .dx-kv {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   gap: var(--sp-8);
   margin-bottom: var(--sp-16);
 }
@@ -529,7 +529,7 @@
 .dx-group-label::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .dx-actions {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: var(--sp-10);
   margin-bottom: var(--sp-14);
 }
@@ -1040,7 +1040,7 @@
 .dx-mem-procs[open] > summary > .icon { rotate: 90deg; }
 .dx-mem-rows {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
   gap: 4px var(--sp-12);
   margin-top: var(--sp-6);
   animation: var(--motion-unfold);
@@ -1075,13 +1075,56 @@
 }
 @media (max-width: 640px) {
   .dx-head { flex-wrap: wrap; align-items: flex-start; }
-  .dx-head-actions { margin-left: 0; }
+  .dx-head-actions { flex-wrap: wrap; margin-left: 0; }
   .dx-hero { grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-12); }
-  .dx-hero-actions { grid-column: 1 / -1; }
+  .dx-hero-actions { grid-column: 1 / -1; flex-wrap: wrap; }
   .dx-mem-stats { grid-template-columns: 1fr 1fr; }
   .dx-check { grid-template-columns: 26px minmax(0, 1fr); }
   .dx-check .ck-detail, .dx-check .ck-actions { grid-column: 2; }
   .dx-confirm { flex-wrap: wrap; }
   .dx-issue { grid-template-columns: 30px auto minmax(0, 1fr); }
   .dx-issue-msg { grid-column: 2 / -1; }
+}
+
+/* Match the page's usable width as well as the viewport before its first measurement. */
+.page[data-page-size="narrow"] .dx-head,
+.page[data-page-size="narrow"] .dx-head-actions,
+.page[data-page-size="narrow"] .dx-hero-actions,
+.page[data-page-size="narrow"] .dx-confirm,
+.page[data-page-size="narrow"] .dx-confirm-acts,
+.page[data-page-size="narrow"] .dx-panel-head,
+.page[data-page-size="narrow"] .dx-lineage li { flex-wrap: wrap; }
+.page[data-page-size="narrow"] .dx-hero { grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-12); }
+.page[data-page-size="narrow"] .dx-hero-actions { grid-column: 1 / -1; }
+.page[data-page-size="narrow"] .dx-tiles,
+.page[data-page-size="narrow"] .dx-mem-body { grid-template-columns: minmax(0, 1fr); }
+.page[data-page-size="narrow"] .dx-check { grid-template-columns: 26px minmax(0, 1fr); }
+.page[data-page-size="narrow"] .dx-check :is(.ck-detail, .ck-actions) { grid-column: 2; }
+.page[data-page-size="narrow"] .dx-health { display: none; }
+.page[data-page-size="narrow"] .dx-head-actions { margin-left: 0; }
+.page[data-page-size="narrow"] .dx-issue { grid-template-columns: 30px auto minmax(0, 1fr); }
+.page[data-page-size="narrow"] .dx-issue-msg { grid-column: 2 / -1; }
+.page[data-page-size="narrow"] .dx-mem-stats { grid-template-columns: minmax(0, 1fr); }
+.page[data-page-size="narrow"] .dx-hero-light > i:nth-child(n) { width: 80%; height: auto; aspect-ratio: 1; left: 10%; right: auto; --drift-x: 0px; }
+.page[data-page-size="narrow"] .dx-page .diag-section .set-row { flex-wrap: wrap; gap: var(--sp-10); }
+.page[data-page-size="narrow"] .dx-page .diag-section .set-row > :first-child { flex-basis: 100%; }
+
+@media (max-width: 600px) {
+  .dx-confirm-acts, .dx-panel-head, .dx-lineage li { flex-wrap: wrap; }
+  .dx-mem-stats { grid-template-columns: minmax(0, 1fr); }
+  .dx-hero-light > i:nth-child(n) { width: 80%; height: auto; aspect-ratio: 1; left: 10%; right: auto; --drift-x: 0px; }
+  .dx-page .diag-section .set-row { flex-wrap: wrap; gap: var(--sp-10); }
+  .dx-page .diag-section .set-row > :first-child { flex-basis: 100%; }
+}
+
+@media (max-width: 900px) {
+  .dx-mem-chart, .dx-mem-stat, .dx-mem-legend, .dx-panel, .dx-kv .dk { min-width: 0; }
+  .dx-mem-rows { grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); }
+  .dx-mem-stat > b, .dx-mem-name, .dx-mem-row-label, .dx-lineage li { overflow-wrap: anywhere; }
+  .dx-page .diag-card-head, .dx-mem .dx-panel-head h3 { flex-wrap: wrap; }
+  .dx-page .diag-section :is(.sr-control, .set-row > div) { min-width: 0; max-width: 100%; }
+  .dx-page .diag-section .sr-control { flex-wrap: wrap; justify-content: flex-start; }
+  .dx-page .diag-section .btn { max-width: 100%; height: auto; min-height: 32px; white-space: normal; }
+  /* The tooltip normally follows the pointer; on a small plot it stays inside the plot. */
+  .dx-mem-tip, .dx-mem-tip.is-left { left: 0 !important; margin-left: 0; translate: none; min-width: 0; max-width: 100%; width: 190px; }
 }

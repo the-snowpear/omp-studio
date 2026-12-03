@@ -18,3 +18,12 @@
 .benchmark-table td:nth-child(2) { max-width: 360px; overflow-wrap: anywhere; }
 .benchmark-error { color: var(--red, #d86464); }
 @media (max-width: 850px) { .benchmark-config-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 560px) {
+  .benchmark-pane { min-width: 0; }
+  .benchmark-config-grid { gap: var(--sp-12); }
+  .benchmark-fields { grid-template-columns: minmax(0, 1fr); }
+  .benchmark-fields > label { min-width: 0; }
+  .benchmark-review { min-width: 0; padding: var(--sp-10); overflow-wrap: anywhere; }
+  .benchmark-table { max-width: 100%; }
+  .benchmark-table td, .benchmark-table th { padding: var(--sp-6); }
+}

@@ -541,9 +541,15 @@
 
 @media (max-width: 560px) {
   .upd-backdrop { align-items: flex-end; padding: var(--sp-8); }
-  .upd-modal { width: 100%; border-radius: 18px; }
+  .upd-modal { width: 100%; max-height: calc(100dvh - 16px); border-radius: 18px; }
   .upd-hero, .upd-body, .upd-foot { padding-left: var(--sp-16); padding-right: var(--sp-16); }
   .upd-hero-main { gap: var(--sp-14); }
   .upd-feature { grid-template-columns: auto minmax(0, 1fr); }
   .upd-feature > .btn { grid-column: 1 / -1; justify-self: start; }
+  .upd-foot, .upd-progress-copy { flex-wrap: wrap; }
+  .upd-foot > .upd-actions { width: 100%; }
+  .upd-actions .btn { min-width: 0; max-width: 100%; height: auto; min-height: 36px; white-space: normal; }
+  .upd-ver { min-width: 0; max-width: 100%; }
+  .upd-ver b, .upd-callout, .upd-notes-body { overflow-wrap: anywhere; }
+  .upd-chip { max-width: 100%; height: auto; min-height: 24px; }
 }

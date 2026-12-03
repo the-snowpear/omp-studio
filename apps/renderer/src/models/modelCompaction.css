@@ -48,3 +48,13 @@
   .mc-compaction-preview { padding: var(--sp-16); }
   .mc-compaction-confirm { flex-wrap: wrap; }
 }
+@media (max-width: 560px) {
+  .mc-compaction { padding: var(--sp-12); }
+  .mc-compaction-scope { white-space: normal; }
+  .mc-compaction-stats { gap: var(--sp-8); }
+  .mc-compaction-stats strong { font-size: var(--fs-18); overflow-wrap: anywhere; }
+  .mc-compaction-footer { align-items: flex-start; flex-wrap: wrap; }
+  .mc-compaction-footer > .btn { margin-left: auto; }
+  .mc-compaction-confirm { align-items: flex-start; }
+  .mc-compaction-confirm > .btn { flex: 1 1 auto; white-space: nowrap; }
+}

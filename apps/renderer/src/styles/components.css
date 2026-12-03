@@ -258,12 +258,19 @@
 /* ---------- Segmented control / Tabs ---------- */
 .seg {
   display: inline-flex;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   background: var(--surface-2);
   border-radius: var(--r-6);
   padding: 2px;
   gap: 2px;
 }
+.seg::-webkit-scrollbar { display: none; }
 .seg button {
+  white-space: nowrap;
+  flex-shrink: 0;
   height: 22px;
   padding: 0 var(--sp-10);
   border-radius: var(--r-4);
@@ -331,6 +338,10 @@
 .banner .banner-actions { margin-left: auto; display: flex; gap: var(--sp-6); flex: none; }
 .banner.is-busy { flex-wrap: wrap; }
 .banner .action-progress { flex: 1 1 100%; margin-top: 2px; }
+@media (max-width: 600px) {
+  .banner { flex-wrap: wrap; }
+  .banner .banner-actions { margin-left: auto; max-width: 100%; flex-wrap: wrap; }
+}
 
 /* ---------- Status notice（StatusNotice.tsx） ----------
    两层：胶囊住在页头 / 浮在对话区，不占内容高度；卡片从胶囊里长出来，
@@ -527,6 +538,14 @@
   display: flex;
   justify-content: flex-end;
   gap: var(--sp-8);
+}
+
+@media (max-width: 560px) {
+  .modal-backdrop { padding-inline: var(--sp-12); }
+  .modal { max-width: calc(100vw - 24px); }
+  .modal-head { padding: var(--sp-14) var(--sp-14) 0; }
+  .modal-body { padding: var(--sp-14); }
+  .modal-foot { padding: var(--sp-12) var(--sp-14) var(--sp-14); flex-wrap: wrap; }
 }
 
 /* ---------- Toast ---------- */

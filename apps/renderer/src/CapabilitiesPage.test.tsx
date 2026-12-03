@@ -213,13 +213,15 @@ describe("CapabilitiesPage", () => {
 
     const compactRow = document.querySelector('[data-name="/compact"]');
     expect(compactRow).toBeInstanceOf(HTMLElement);
-    expect((within(compactRow as HTMLElement).getByRole("button", { name: "执行" }) as HTMLButtonElement).disabled).toBe(true);
+    const compactRun = within(compactRow as HTMLElement).getByRole<HTMLButtonElement>("button", { name: "执行" });
+    expect(compactRun.disabled).toBe(false);
+    fireEvent.click(compactRun);
+    await waitFor(() => expect(onRunSlash).toHaveBeenNthCalledWith(1, expect.objectContaining({ name: "compact" }), ""));
 
     const pauseRow = document.querySelector('[data-name="/pause"]');
     expect(pauseRow).toBeInstanceOf(HTMLElement);
     fireEvent.click(within(pauseRow as HTMLElement).getByRole("button", { name: "执行" }));
-    await waitFor(() => expect(onRunSlash).toHaveBeenCalled());
-    expect(onRunSlash.mock.calls[0]?.[0]).toMatchObject({ name: "pause" });
+    await waitFor(() => expect(onRunSlash).toHaveBeenNthCalledWith(2, expect.objectContaining({ name: "pause" }), ""));
     expect(client.command).not.toHaveBeenCalled();
   });
 

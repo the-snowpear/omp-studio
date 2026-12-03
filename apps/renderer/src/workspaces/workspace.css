@@ -30,3 +30,14 @@
 .workspace-dialog-body { overflow:auto; overscroll-behavior:contain; min-height:0; padding:var(--sp-20); }
 .workspace-dialog-body .skillshare-detail { margin:0; padding:0; border:0; }
 .media-section-title { display:flex; align-items:center; gap:var(--sp-8); font-size:var(--fs-14); margin:var(--sp-12) 0; }
+
+@media (max-width: 600px) {
+  .workspace-tabbar, .workspace-section-heading > div { min-width: 0; max-width: 100%; }
+  .workspace-tab-actions, .workspace-section-actions { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  .workspace-tabbar > [role="tablist"] { min-width: 0; max-width: 100%; }
+  .workspace-section-heading h2, .workspace-empty { overflow-wrap: anywhere; }
+  .modal.workspace-dialog { width: min(840px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); }
+  .workspace-dialog-head, .workspace-dialog-body { min-width: 0; padding: var(--sp-16); }
+  .workspace-dialog-head .icon-btn { flex: none; }
+  .media-section-title { flex-wrap: wrap; }
+}
