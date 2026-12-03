@@ -69,6 +69,7 @@ export const FEATURE_SETTING_KEYS = [
   "extensionHandlers.modeControl", "recap.enabled", "recap.idleSeconds",
   "compaction.idleEnabled", "compaction.idleThresholdTokens", "compaction.idleTimeoutSeconds",
   "gc.autoCompress", "session.worktreeScope", "stt.enabled", "stt.language", "stt.submitTrigger",
+  "generate_image.enabled", "speechgen.enabled",
 ] as const;
 export type FeatureSettingKey = (typeof FEATURE_SETTING_KEYS)[number];
 export type FeatureSettingValue = null | boolean | number | string | FeatureSettingValue[] | { [key: string]: FeatureSettingValue };

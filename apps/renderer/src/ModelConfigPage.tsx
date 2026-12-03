@@ -18,7 +18,7 @@ import { RuntimeCredentials, VisionModelStatus } from "./models/RuntimeCredentia
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FormEvent, CSSProperties } from "react";
-import type { ClientBootstrap, AvailableModelRecord, ConfigWriteResult, ModelConfigReadModel, ModelDiscoveryResult, ModelFallbackRevertPolicy, ModelProviderRecord, ModelRoleRecord, ModelRoleStorage, StudioClient } from "@omp-studio/client-contract";
+import type { ClientBootstrap, AvailableModelRecord, ModelCatalogEntry, ConfigWriteResult, ModelConfigReadModel, ModelDiscoveryResult, ModelFallbackRevertPolicy, ModelProviderRecord, ModelRoleRecord, ModelRoleStorage, StudioClient } from "@omp-studio/client-contract";
 import { modelAcceptsRole, isModelEnvConfigName } from "@omp-studio/client-contract";
 import { Brand, hasBrand } from "./brands";
 import { Icon } from "./icons";
@@ -28,7 +28,10 @@ import { hostErrorMessage, waitReceipt } from "./hostError";
 import { pageDir, pagePhaseClass, useDeferredKey, useDeferredPresence, useOverlayPresence } from "./pageTransition";
 import { extractYamlMapEntry, mergeYamlMapEntry, parseStructured, readYamlMapEntryNode, StructuredEditor } from "./structured-editor";
 import { usePreviewMode } from "./preview/PreviewContext";
-import { MODEL_API_TYPES, getModelAuthTypes, createPreviewModelConfig } from "./preview/modelConfigFixtures";
+import { getModelAuthTypes, createPreviewModelConfig } from "./preview/modelConfigFixtures";
+import { MODEL_PURPOSES, PURPOSE_ICON, PURPOSE_KIND, apiPurpose, apiServesPurpose, apiTypesFor, baseUrlLacksVersion, defaultApiFor, modelPurpose, providerPurpose, purposeCounts, requestUrlPreview, type ModelPurpose } from "./models/config/modelPurpose";
+import { PurposeChip, PurposeSeg, usePurposeLabel } from "./models/config/PurposeControls";
+import { motionReduced } from "./motion";
 import { draftProviderYamlNode, nestedProviderYamlNode, serializeModelsYmlNode } from "./models/providerYaml";
 import { SubagentsPanel } from "./SubagentsPanel";
 import { WebSearchPanel } from "./models/WebSearchPanel";
@@ -45,6 +48,7 @@ import { AuthTypeSelect, BrandMark, DiscoveryResultBlock, ModelCaps, ProviderTes
 import { FetchedModelsPanel } from "./models/config/FetchedModelsPanel";
 import { RoleAssignControl, RoleModelPicker, RoleThinkingSeg } from "./models/config/RoleControls";
 import { ModelParametersDialog } from "./models/config/ModelParametersDialog";
+import { FeatureSettingsPane } from "./settings/FeatureSettingsPane";
 
 export { MC_INTENT_KEY, setModelConfigIntent, type McTab } from "./pageIntents";
 
@@ -97,6 +101,10 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   const [flash, setFlash] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState<"all" | "native" | "third">("all");
+  const [purposeFilter, setPurposeFilter] = useState<ModelPurpose | "all">("all");
+  /** Purpose picked for the provider being edited; null derives it from the API. */
+  const [editorPurposePick, setEditorPurposePick] = useState<ModelPurpose | null>(null);
+  const purposeLabel = usePurposeLabel();
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const limitEdit = useRef<ProviderLimitEdit>(null);
   const [providerLimitDirty, setProviderLimitDirty] = useState(false);
@@ -318,6 +326,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
 
   useEffect(() => {
     if (!hasProviderEditor) {
+      setEditorPurposePick(null);
       setProviderBaseline(null);
       setModelsYmlDraft(null);
       setModelEdit(null);
@@ -427,12 +436,28 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
 
 
   const orderedProviders = useMemo(() => sortProviders(providers, displayOrder), [providers, displayOrder]);
+  /** Purposes each provider serves: its models', or the API's when it lists none yet. */
+  const providerPurposes = useMemo(() => new Map(providers.map((item) => {
+    const counts = purposeCounts(item.models, item.api);
+    return [item.id, counts.length ? counts : [[providerPurpose(item.api), 0] as [ModelPurpose, number]]] as const;
+  })), [providers]);
+  const presentPurposes = useMemo(() => MODEL_PURPOSES.filter((purpose) => [...providerPurposes.values()].some((rows) => rows.some(([p]) => p === purpose))), [providerPurposes]);
+  useEffect(() => {
+    if (purposeFilter !== "all" && !presentPurposes.includes(purposeFilter)) setPurposeFilter("all");
+  }, [presentPurposes, purposeFilter]);
   const filtered = orderedProviders.filter((item) => {
     const q = query.trim().toLowerCase();
     const matchesQuery = !q || item.name.toLowerCase().includes(q) || item.id.toLowerCase().includes(q);
     const matchesSource = sourceFilter === "all" || SOURCE_GROUP(item.source) === sourceFilter;
-    return matchesQuery && matchesSource;
+    const matchesPurpose = purposeFilter === "all" || (providerPurposes.get(item.id) ?? []).some(([p]) => p === purposeFilter);
+    return matchesQuery && matchesSource && matchesPurpose;
   });
+  /** Roles a model may take: the native role/kind rule, plus any it already holds. */
+  const rolesForModel = (model: { readonly kind?: ModelCatalogEntry["kind"]; readonly api?: string | undefined; readonly webSearch?: string | undefined }, providerApi: string, selector: string) => {
+    const implied = PURPOSE_KIND[modelPurpose(model, providerApi)];
+    const kind = model.kind ?? (implied || undefined);
+    return roles.filter((role) => role.primary === selector || modelAcceptsRole(role.id, { ...(kind ? { kind } : {}), ...(model.webSearch ? { webSearch: model.webSearch } : {}) }));
+  };
   const availCount = providers.filter((item) => item.enabled && item.status === "available").length;
   const roleIssues = roles.filter((role) => role.issue).length;
 
@@ -1418,6 +1443,31 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
 
   const catalogStatus = preview && marks ? t("modelAdaptation.demo") : data?.catalog?.version ?? t("modelAdaptation.catalogUnknown");
 
+  /* Provider editor: purpose and setup progress. */
+  const editorPurpose: ModelPurpose = editorPurposePick ?? (editor ? providerPurpose(editor.api) : "chat");
+  const pickEditorPurpose = (next: ModelPurpose) => {
+    if (!editorState) return;
+    setEditorPurposePick(next);
+    const api = apiServesPurpose(editorState.api, next) ? editorState.api : defaultApiFor(next);
+    const endpointUrl = next === "video" && !editorState.endpointUrl.trim() ? "https://openrouter.ai/api/v1" : editorState.endpointUrl;
+    if (api !== editorState.api || endpointUrl !== editorState.endpointUrl) setEditor({ ...editorState, api, endpointUrl });
+  };
+  const editorSteps = editor ? [
+    { id: "mpStepConnect", label: t("modelConfig.purposeUi.stepConnect"), hint: t("modelConfig.purposeUi.stepConnectHint"), done: Boolean(editor.id.trim() && editor.name.trim() && (editor.endpointUrl.trim() || editExisting || editor.authType === "oauth")) },
+    { id: "mpStepModels", label: t("modelConfig.purposeUi.stepModels"), hint: t("modelConfig.purposeUi.stepModelsHint"), done: editor.models.length > 0 || Boolean(editor.discoveryType) },
+    { id: "mpStepVerify", label: t("modelConfig.purposeUi.stepVerify"), hint: t("modelConfig.purposeUi.stepVerifyHint"), done: testResult?.source === "editor" && testResult.ok },
+  ] : [];
+  const stepsDone = editorSteps.filter((step) => step.done).length;
+  const scrollToStep = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: motionReduced() ? "auto" : "smooth", block: "start" });
+  };
+  const editorRequestUrls = editor ? requestUrlPreview(editor.endpointUrl, editor.api) : [];
+  const addModelDraft = () => {
+    const draft = blankCustomForm();
+    // A purpose the provider API does not already imply is written as `kind:`.
+    return editorPurpose !== "chat" && apiPurpose(editor?.api) !== editorPurpose ? { ...draft, kind: PURPOSE_KIND[editorPurpose] } : draft;
+  };
+
   return (
     <div className="page-wide" id="mcRoot">
       <a className="skip-link" href="#mcPanels">{t("common.skipToContent")}</a>
@@ -1480,14 +1530,46 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
           {editor ? (
             <>
             <form className="mp-editor" onSubmit={(event) => void saveProvider(event)}>
-              <div className="mr-toolbar">
-                <button type="button" className="icon-btn" onClick={closeProviderEditor}><Icon name="arrow-l" /></button>
-                {hasBrand(editor.id) ? <Brand id={editor.id} extra="lg" /> : null}
-                <b style={{ fontSize: "var(--fs-14)" }}>{editExisting ? t("modelConfig.editProviderNamed", { name: editor.name }) : t("modelConfig.newProvider")}</b>
-                {presetSel ? <span className="chip blue xs">{t("modelConfig.presetTemplateNamed", { name: presetSel })}</span> : <span className="chip purple xs">{t("modelConfig.customProviderBadge")}</span>}
+              <div className="mp-hero" data-purpose={editorPurpose}>
+                <button type="button" className="icon-btn" aria-label={t("common.back")} onClick={closeProviderEditor}><Icon name="arrow-l" /></button>
+                <span className="mp-hero-mark" aria-hidden="true">{hasBrand(editor.id) ? <Brand id={editor.id} extra="lg" /> : <Icon name={PURPOSE_ICON[editorPurpose]} extra="lg" />}</span>
+                <div className="mp-hero-title">
+                  <b>{editExisting ? t("modelConfig.editProviderNamed", { name: editor.name }) : t("modelConfig.newProvider")}</b>
+                  <span className="mp-hero-chips">
+                    {presetSel ? <span className="chip blue xs">{t("modelConfig.presetTemplateNamed", { name: presetSel })}</span> : <span className="chip purple xs">{t("modelConfig.customProviderBadge")}</span>}
+                    <PurposeChip purpose={editorPurpose} showChat />
+                  </span>
+                </div>
+                <ol className="mp-steps" aria-label={t("modelConfig.purposeUi.stepsAria")} style={{ "--mp-progress": stepsDone / Math.max(1, editorSteps.length) } as CSSProperties}>
+                  {editorSteps.map((step, index) => (
+                    <li key={step.id} className={step.done ? "is-done" : undefined}>
+                      <button type="button" data-tip={step.hint} onClick={() => scrollToStep(step.id)}>
+                        <span className="mp-step-dot" aria-hidden="true">{step.done ? <Icon name="check" extra="sm" /> : index + 1}</span>
+                        <span>{step.label}</span>
+                        {step.done ? <span className="sr-only"> · {t("modelConfig.purposeUi.stepDone")}</span> : null}
+                      </button>
+                    </li>
+                  ))}
+                </ol>
               </div>
 
               {!editExisting ? (
+                <div className="mp-purpose-pick">
+                  <div className="mp-purpose-pick-head"><b>{t("modelConfig.purposeUi.pickerTitle")}</b><span>{t("modelConfig.purposeUi.pickerHint")}</span></div>
+                  <div className="mp-purpose-tiles" role="radiogroup" aria-label={t("modelConfig.purposeUi.pickerTitle")}>
+                    {MODEL_PURPOSES.filter((purpose) => purpose !== "embedding").map((purpose) => (
+                      <button key={purpose} type="button" role="radio" aria-checked={editorPurpose === purpose} data-lit="" data-purpose={purpose}
+                        className={`mc-purpose-tile${editorPurpose === purpose ? " is-on" : ""}`} onClick={() => pickEditorPurpose(purpose)}>
+                        <span className="mc-purpose-tile-ic"><Icon name={PURPOSE_ICON[purpose]} /></span>
+                        <span className="mc-purpose-tile-name">{purposeLabel(purpose)}</span>
+                        <span className="mc-purpose-tile-desc">{t(`modelConfig.purposeUi.${purpose}Desc`)}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+
+              {!editExisting && editorPurpose === "chat" ? (
                 <div className={`preset-entry${presetOpen ? " open" : ""}`}>
                   <button type="button" className="preset-toggle" aria-expanded={presetOpen} onClick={() => setPresetOpen((value) => !value)}>
                     <span className="tw"><Icon name="chevron-r" /></span>
@@ -1508,7 +1590,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                             <div className="preset-group-label">{formatPresetGroup(group.group, resolvedLanguage === "zh")} · {items.length}</div>
                             <div className="preset-grid">
                               {items.map((item) => (
-                                <button type="button" key={item.id} className={`preset-item${presetSel === item.id ? " sel" : ""}`} onClick={() => { setProviderBaseline(null); setEditor(draftFromPreset(item)); setPresetSel(item.id); }}>
+                                <button type="button" key={item.id} className={`preset-item${presetSel === item.id ? " sel" : ""}`} onClick={() => { setProviderBaseline(null); setEditorPurposePick(null); setEditor(draftFromPreset(item)); setPresetSel(item.id); }}>
                                   <span className="pi-name">{hasBrand(item.id) ? <Brand id={item.id} extra="sm" /> : null}{formatPresetName(item.id, item.name, resolvedLanguage === "zh")}{item.popular ? <span className="chip purple xs">{t("modelConfig.popularBadge")}</span> : null}{item.local ? <span className="chip blue xs">{t("modelConfig.localBadge")}</span> : null}</span>
                                   <span className="pi-desc">{formatPresetDesc(item.id, item.desc, resolvedLanguage === "zh")}</span>
                                   <span className="pi-desc">{item.auth.map((auth) => getModelAuthTypes(zh).find((entry) => entry.id === auth)?.label ?? auth).join(" · ")}</span>
@@ -1523,8 +1605,8 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                 </div>
               ) : null}
 
-              <div className="mp-sec">
-                <h3>{t("modelConfig.basicInfoSection")}</h3>
+              <div className="mp-sec" id="mpStepConnect">
+                <h3><span className="mp-sec-num" aria-hidden="true">1</span>{t("modelConfig.basicInfoSection")}</h3>
                 <div className="f-grid">
                   <div className="field"><label htmlFor="f-name">{t("modelConfig.providerNameLabel")}</label><input className="input" id="f-name" value={editor.name} onChange={(event) => setEditor({ ...editor, name: event.target.value })} /></div>
                   <div className="field">
@@ -1673,19 +1755,29 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                 <h3>Endpoint</h3>
                 <div className="field">
                   <label htmlFor="f-url">Base URL</label>
-                  <input className="input mono" id="f-url" value={editor.endpointUrl} onChange={(event) => setEditor({ ...editor, endpointUrl: event.target.value })} />
+                  <input className="input mono" id="f-url" value={editor.endpointUrl} placeholder={editorPurpose === "chat" ? "https://api.example.com/v1" : editorPurpose === "video" ? "https://openrouter.ai/api/v1" : "https://images.example.com/v1"} onChange={(event) => setEditor({ ...editor, endpointUrl: event.target.value })} />
+                  {editorRequestUrls.length ? (
+                    <div className="mp-req-preview" aria-live="polite">
+                      <span className="mp-req-label">{t("modelConfig.purposeUi.requestPreview")}</span>
+                      {editorRequestUrls.map((url) => <code key={url}>POST {url}</code>)}
+                    </div>
+                  ) : null}
+                  {baseUrlLacksVersion(editor.endpointUrl, editor.api) ? <span className="desc mp-warn"><Icon name="alert" extra="sm" />{t("modelConfig.purposeUi.needsVersionHint")}</span> : null}
                 </div>
 
                 <div className="mp-sec-divider" aria-hidden="true" />
 
                 <h3>{t("modelConfig.apiTypeSection")}</h3>
-                <AppSelect className="select" style={{ maxWidth: 320 }} value={editor.api} onChange={(event) => setEditor({ ...editor, api: event.target.value })}>
-                  {MODEL_API_TYPES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                {editExisting ? <div className="mp-api-purpose"><PurposeSeg value={editorPurpose} onChange={(next) => { if (next) pickEditorPurpose(next); }} /></div> : null}
+                <AppSelect className="select" style={{ maxWidth: 360 }} value={editor.api} onChange={(event) => setEditor({ ...editor, api: event.target.value })}>
+                  {apiTypesFor(editorPurpose, editor.api).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                 </AppSelect>
+                <p className="sec-desc mp-api-desc">{t("modelConfig.purposeUi.apiForPurpose", { purpose: purposeLabel(editorPurpose) })}</p>
+                {editorPurpose === "video" ? <p className="mc-purpose-note" data-purpose="video"><Icon name="info" extra="sm" />{t("modelConfig.purposeUi.videoOnlyOpenRouter")}</p> : null}
               </div>
 
-              <div className="mp-sec">
-                <h3>{t("modelConfig.modelsSection")}</h3>
+              <div className="mp-sec" id="mpStepModels">
+                <h3><span className="mp-sec-num" aria-hidden="true">2</span>{t("modelConfig.modelsSection")}{editor.models.length ? <span className="mp-purpose-sum">{purposeCounts(editor.models, editor.api).map(([purpose, count]) => <PurposeChip key={purpose} purpose={purpose} showChat count={count} />)}</span> : null}</h3>
                 <p className="sec-desc">{t("modelConfig.modelsSectionDesc", { prefix: editor.id || "provider-id" })}</p>
                 <div className="mc-models-bar">
                   <div className="seg" role="tablist" aria-label={t("modelConfig.modelsSourceAria")}>
@@ -1698,18 +1790,22 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                   {(() => {
                     const missing = !editor.id.trim() ? t("modelConfig.fillProviderIdFirst") : !editor.endpointUrl.trim() ? t("modelConfig.fillBaseUrlFirst") : "";
                     return (
-                      <button
-                        type="button"
-                        className="btn small outline mc-fetch-btn"
-                        disabled={busy || fetching || missing !== ""}
-                        data-tip={missing || t("modelConfig.readProviderModelsTip")}
-                        onClick={() => void onFetchModels(editor)}
-                      >
-                        {fetching ? <><span className="spinner" />{t("modelConfig.fetchingModels")}</> : <><Icon name="refresh" extra="sm" />{t("modelConfig.autoFetchModels")}</>}
-                      </button>
+                      <span className="mc-fetch-group">
+                        {missing ? <span className="mc-fetch-reason" role="note"><Icon name="info" extra="sm" />{t("modelConfig.purposeUi.fetchBlocked", { reason: missing })}</span> : null}
+                        <button
+                          type="button"
+                          className="btn small outline mc-fetch-btn"
+                          disabled={busy || fetching || missing !== ""}
+                          data-tip={missing || t("modelConfig.readProviderModelsTip")}
+                          onClick={() => void onFetchModels(editor)}
+                        >
+                          {fetching ? <><span className="spinner" />{t("modelConfig.fetchingModels")}</> : <><Icon name="refresh" extra="sm" />{t("modelConfig.autoFetchModels")}</>}
+                        </button>
+                      </span>
                     );
                   })()}
                 </div>
+                {apiPurpose(editor.api) && apiPurpose(editor.api) !== "embedding" ? <p className="mc-purpose-note" data-purpose={apiPurpose(editor.api)}><Icon name="info" extra="sm" />{t("modelConfig.purposeUi.runnerNoModelList")}</p> : null}
 
                 {fetchDetail && !candidates ? (
                   <div className={`test-result ${fetchDetail.ok ? "ok" : "fail"}`} role="status">
@@ -1742,12 +1838,13 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                         <div className="me-head">
                           <span className="mono">{model.id}</span>
                           <span className="muted small">{model.name}</span>
+                          <PurposeChip purpose={modelPurpose(model, editor.api)} />
                           <span className="spacer" />
                           <button type="button" className="icon-btn small" data-tip={t("common.edit")} onClick={() => setModelEdit({ kind: "override", modelId: model.id, draft: blankOverrideForm(editor.modelOverrides[model.id]) })}><Icon name="pencil" extra="sm" /></button>
                           <RoleAssignControl
                             selector={sel}
                             open={assignPopSel === sel}
-                            roles={roles}
+                            roles={rolesForModel(model, editor.api, sel)}
                             modCount={roleAssignModCount(roleAssignDraft[sel], roles, sel)}
                             showSave={false}
                             {...(roleAssignDraft[sel] ? { initialPicked: roleAssignDraft[sel] } : {})}
@@ -1798,12 +1895,13 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                           <div className="me-head">
                             <span className="mono">{model.id || t("modelConfig.newModel")}</span>
                             <span className="muted small">{model.name}</span>
+                            <PurposeChip purpose={modelPurpose(model, editor.api)} />
                             <span className="spacer" />
                             <button type="button" className="icon-btn small" data-tip={t("common.edit")} onClick={() => setModelEdit({ kind: "custom", index, draft: blankCustomForm(model) })}><Icon name="pencil" extra="sm" /></button>
                             <RoleAssignControl
                               selector={sel}
                               open={assignPopSel === sel}
-                              roles={roles}
+                              roles={rolesForModel(model, editor.api, sel)}
                               disabled={!model.id}
                               modCount={roleAssignModCount(roleAssignDraft[sel], roles, sel)}
                               showSave={false}
@@ -1821,7 +1919,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                         </div>
                       );
                     })}
-                    <button type="button" className="btn outline" onClick={() => setModelEdit({ kind: "add", draft: blankCustomForm() })}><Icon name="plus" extra="sm" />{t("modelConfig.addModel")}</button>
+                    <button type="button" className="btn outline mc-add-model" onClick={() => setModelEdit({ kind: "add", draft: addModelDraft() })}><Icon name="plus" extra="sm" />{editorPurpose === "chat" ? t("modelConfig.addModel") : t("modelConfig.purposeUi.addPurposeModel", { purpose: purposeLabel(editorPurpose) })}</button>
                   </>
                 ) : null}
               </div>
@@ -1883,8 +1981,10 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                 onSave={(text) => void persistModelsYml(text, providerFormDirty, false)}
               />
 
-              <div className="mp-foot">
+              <div className="mp-foot" id="mpStepVerify">
+                <span className="mp-foot-step" aria-hidden="true"><span className="mp-sec-num">3</span></span>
                 <button type="button" className="btn outline" onClick={closeProviderEditor}>{t("common.cancel")}</button>
+                <span className="mp-foot-path mono ellipsis" data-tip={data?.modelsPath ?? "models.yml"}><Icon name="file" extra="sm" />{t("modelConfig.purposeUi.writesTo", { file: data?.modelsPath ?? "models.yml" })}</span>
                 {editExisting && !preview ? (
                   confirmDelete ? (
                     <span className="confirm-delete" style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -1923,6 +2023,16 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                   <button type="button" className={sourceFilter === "native" ? "active" : undefined} onClick={() => setSourceFilter("native")}>{t("modelConfig.nativeFilter")}</button>
                   <button type="button" className={sourceFilter === "third" ? "active" : undefined} onClick={() => setSourceFilter("third")}>{t("modelConfig.customFilter")}</button>
                 </span>
+                {presentPurposes.some((purpose) => purpose !== "chat") ? (
+                  <span className="seg mc-purpose-filter" role="tablist" aria-label={t("modelConfig.purposeUi.filterAria")}>
+                    <button type="button" role="tab" aria-selected={purposeFilter === "all"} className={purposeFilter === "all" ? "active" : undefined} onClick={() => setPurposeFilter("all")}>{t("common.all")}</button>
+                    {presentPurposes.map((purpose) => (
+                      <button type="button" role="tab" key={purpose} aria-selected={purposeFilter === purpose} data-purpose={purpose} className={purposeFilter === purpose ? "active" : undefined} onClick={() => setPurposeFilter(purpose)}>
+                        <Icon name={PURPOSE_ICON[purpose]} extra="sm" />{purposeLabel(purpose)}
+                      </button>
+                    ))}
+                  </span>
+                ) : null}
                 <span className="spacer" />
                 <button type="button" className="btn outline" disabled={preview} data-tip={preview ? (marks ? t("common.demo") : t("common.unavailable")) : undefined} onClick={() => void refresh()}><Icon name="refresh" extra="sm" />{t("modelConfig.refreshStatus")}</button>
                 <button type="button" className="btn primary" onClick={() => { setModelEdit(null); setEditor(blankDraft()); setEditExisting(false); setPresetOpen(false); setPresetSel(null); setConfirmDelete(false); setTestResult(null); }}><Icon name="plus" extra="sm" />{t("modelConfig.addProvider")}</button>
@@ -1934,7 +2044,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                 </div>
               ) : (
               <>
-              {filtered.length === 0 ? <div className="empty"><Icon name="search" />{providers.length === 0 ? t("modelConfig.noProviders") : t("modelConfig.noMatchingProviders")}</div> : null}
+              {filtered.length === 0 ? <div className="empty"><Icon name="search" />{providers.length === 0 ? t("modelConfig.noProviders") : purposeFilter !== "all" ? t("modelConfig.purposeUi.noPurposeMatch") : t("modelConfig.noMatchingProviders")}</div> : null}
               <div className={`pv-list${draggingId && dragPhase === "dragging" ? " is-sorting" : ""}`} ref={listRef}>
               {filtered.map((provider) => {
                 const inFlightCap = providerLimits.values?.[provider.id];
@@ -1962,6 +2072,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                           <span className="chip-code">{provider.id}</span>
                           <span className={`chip ${SOURCE_GROUP(provider.source) === "native" ? "blue" : "gray"} xs`}>{SOURCE_GROUP(provider.source) === "native" ? t("modelConfig.nativeProviderBadge") : t("modelConfig.customProviderBadge")}</span>
                           <span className="pv-count"><span className={`pv-dot dot ${st?.dot || "gray"}`} />{t("modelConfig.modelCount", { count: provider.models.length })}</span>
+                          {(providerPurposes.get(provider.id) ?? []).filter(([purpose]) => purpose !== "chat").map(([purpose, count]) => <PurposeChip key={purpose} purpose={purpose} count={count || undefined} />)}
                           {inFlightCap ? <span className="chip gray xs" data-tip={t("modelConfig.inFlightCapTooltip", { count: inFlightCap })}>{t("modelConfig.inFlightCapBadge", { count: inFlightCap })}</span> : null}
                         </div>
                         <div className="pv-sub"><span className="pv-url ellipsis">{provider.endpointUrl || formatProviderStatusDetail(provider.statusDetail, t, marks, resolvedLanguage === "zh")}</span></div>
@@ -2004,8 +2115,9 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                             <span className="pm-name"><span className={`dot ${model.status === "available" ? "green" : "amber"}`} />{model.name}</span>
                             <span className="pm-sel ellipsis">{model.selector}</span>
                             <span className="pm-meta">
-                              <span className="chip gray xs">{fmtK(model.contextWindow)} ctx</span>
-                              {model.image ? <span className="chip blue xs chip-icon" data-tip={t("modelConfig.badgeImage")}><Icon name="image" extra="sm" /></span> : null}
+                              <PurposeChip purpose={modelPurpose(model, provider.api)} />
+                              {modelPurpose(model, provider.api) === "chat" ? <span className="chip gray xs">{fmtK(model.contextWindow)} ctx</span> : null}
+                              {model.image && modelPurpose(model, provider.api) === "chat" ? <span className="chip blue xs chip-icon" data-tip={t("modelConfig.purposeUi.imageInputLabel")}><Icon name="eye" extra="sm" /></span> : null}
                               {model.reasoning ? <span className="chip purple xs chip-icon" data-tip={t("modelConfig.badgeReasoning")}><Icon name="brain" extra="sm" /></span> : null}
                               {model.tools ? <span className="chip gray xs chip-icon" data-tip={t("modelConfig.badgeTools")}><Icon name="wrench" extra="sm" /></span> : null}
                             </span>
@@ -2023,7 +2135,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                             <RoleAssignControl
                               selector={model.selector}
                               open={assignPopSel === model.selector}
-                              roles={roles}
+                              roles={rolesForModel(model, provider.api, model.selector)}
                               modCount={assignModCounts[model.selector] ?? 0}
                               showSave={true}
                               onToggle={(next) => setAssignPopSel(next)}
@@ -2177,6 +2289,13 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                 </div>
               </div>
               {roleDraft.id === "judge" ? <RuntimeCredentials client={client} preview={preview} controller={nativeAuth} visible={shownTab === "roles"} onChanged={refreshRoleModels} /> : <><ModelSystemTemplateInspector context={modelContext} selector={roleDraft.primary} visible={shownTab === "roles" && !!roleDraft.primary} /><ModelCompactionPane client={client} context={{ sessionId, available: runtimeAvailable, capabilities }} visible={shownTab === "roles"} models={usable} providers={orderedProviders} initialSelector={roleDraft.primary} onSaved={refreshRoleModels} /></>}
+              {roleDraft.id === "image" || roleDraft.id === "speech" ? (
+                <div className="mp-sec mc-role-tool" data-purpose={roleDraft.id === "image" ? "image" : "tts"}>
+                  <h3><Icon name={roleDraft.id === "image" ? "image" : "speaker"} extra="sm" />{t("modelConfig.purposeUi.chatToolTitle")}</h3>
+                  <p className="sec-desc">{roleDraft.id === "image" ? t("modelConfig.purposeUi.imageChainDesc") : t("modelConfig.purposeUi.speechChainDesc")}</p>
+                  <FeatureSettingsPane group="models" keys={[roleDraft.id === "image" ? "generate_image.enabled" : "speechgen.enabled"]} client={client} context={{ sessionId, available: runtimeAvailable, capabilities }} visible={shownTab === "roles"} />
+                </div>
+              ) : null}
               <div className="mp-sec">
                 <h3>{t("modelConfig.fallbackChains")}</h3>
                 <p className="sec-desc">{t("modelConfig.fallbackChainsDesc")}</p>

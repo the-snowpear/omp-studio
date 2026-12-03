@@ -54,6 +54,8 @@ function rcFromParts(
 export function blankOverrideForm(from?: DraftOverride): DraftOverrideForm {
   return {
     parameters: createModelParameterDraft(from),
+    kind: from?.kind ?? "",
+    api: from?.api ?? "",
     bedrockMessagesApi: from?.bedrockMessagesApi === undefined ? "" : from.bedrockMessagesApi ? "true" : "false",
     requiresThinkingPresence: from?.requiresThinkingPresence === undefined ? "" : from.requiresThinkingPresence ? "true" : "false",
     extendedCacheTtlBeta: from?.extendedCacheTtlBeta === undefined ? "" : from.extendedCacheTtlBeta ? "true" : "false",
@@ -91,6 +93,8 @@ export function blankCustomForm(from?: ModelCatalogEntry): CustomModelForm {
     id: from?.id ?? "",
     name: from?.name ?? "",
     api: from?.api ?? "inherit",
+    kind: from?.kind && from.kind !== "chat" ? from.kind : "",
+    webSearch: from?.webSearch ?? "",
     tools: from?.tools ?? true,
     image: from?.image ?? false,
     costIn: !from?.pricing && from?.cost?.input !== undefined ? String(from.cost.input) : "",
@@ -132,6 +136,8 @@ function overrideFromForm(form: DraftOverrideForm): DraftOverride | null {
   if (statefulResponses !== undefined) next.statefulResponses = statefulResponses;
   if (preferWebsockets !== undefined) next.preferWebsockets = preferWebsockets;
   if (form.name.trim()) next.name = form.name.trim();
+  if (form.kind) next.kind = form.kind;
+  if (form.api.trim()) next.api = form.api.trim();
   const tools = triState(form.tools);
   if (tools !== undefined) next.tools = tools;
   const image = triState(form.image);
@@ -167,6 +173,8 @@ export function applyOverrideToDraft(host: Draft, modelId: string, form: DraftOv
     return {
       ...base,
       ...(parsed.name === undefined ? {} : { name: parsed.name }),
+      ...(parsed.kind === undefined ? {} : { kind: parsed.kind }),
+      ...(parsed.api === undefined ? {} : { api: parsed.api }),
       ...(parsed.contextWindow === undefined ? {} : { contextWindow: parsed.contextWindow }),
       ...(parsed.maxTokens === undefined ? {} : { maxTokens: parsed.maxTokens }),
       ...(parsed.reasoning === undefined ? {} : { reasoning: parsed.reasoning }),
@@ -199,6 +207,8 @@ export function entryFromCustomForm(providerId: string, form: CustomModelForm): 
     reasoning: parameters.reasoning ?? false,
     tools: form.tools,
     image: form.image,
+    ...(form.kind ? { kind: form.kind } : {}),
+    ...(form.webSearch ? { webSearch: form.webSearch } : {}),
     ...(cost ? { cost } : {}),
     status: "available",
     source: "custom",
@@ -327,6 +337,8 @@ function catalogDraftEqual(left: ModelCatalogEntry, right: ModelCatalogEntry): b
     && left.reasoning === right.reasoning
     && left.tools === right.tools
     && left.image === right.image
+    && left.kind === right.kind
+    && left.webSearch === right.webSearch
     && left.contextWindow === right.contextWindow
     && left.maxContextWindow === right.maxContextWindow
     && left.maxTokens === right.maxTokens
@@ -359,6 +371,8 @@ function overrideDraftEqual(left: DraftOverride | undefined, right: DraftOverrid
   if (left === right) return true;
   if (!left || !right) return false;
   return left.name === right.name
+    && left.kind === right.kind
+    && left.api === right.api
     && left.contextWindow === right.contextWindow
     && left.maxTokens === right.maxTokens
     && left.maxContextWindow === right.maxContextWindow
@@ -491,6 +505,8 @@ export function providerUpsertFromDraft(editor: Draft, contentHash?: string): Mo
       ...(model.parameterSources ? { parameterSources: model.parameterSources } : {}),
       image: model.image,
       tools: model.tools,
+      ...(model.kind && model.kind !== "chat" ? { kind: model.kind } : {}),
+      ...(model.webSearch ? { webSearch: model.webSearch } : {}),
       ...(model.cost ? { cost: model.cost } : {}),
       ...(model.api ? { api: model.api } : {}),
       ...(model.baseUrl ? { baseUrl: model.baseUrl } : {}),

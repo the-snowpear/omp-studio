@@ -97,6 +97,8 @@ export const PREVIEW_FEATURE_SETTINGS: FeatureSettingRow[] = [
   { key: "stt.enabled", value: false, source: "default" },
   { key: "stt.language", value: "zh", source: "global" },
   { key: "stt.submitTrigger", value: "never", source: "default" },
+  { key: "generate_image.enabled", value: false, source: "default" },
+  { key: "speechgen.enabled", value: false, source: "default" },
 ];
 export const PREVIEW_POOL_ACCOUNTS: PoolAccountOption[] = [
   { provider: "anthropic", identityKey: "email:review@example.test", label: "Review · Team" },

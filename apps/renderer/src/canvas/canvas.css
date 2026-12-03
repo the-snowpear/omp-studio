@@ -938,7 +938,6 @@ button.cnv-crumb:hover {
     border-color var(--dur-fast) var(--ease),
     box-shadow var(--dur-slow) var(--ease-out),
     opacity var(--dur) var(--ease),
-    scale var(--dur) var(--ease-out),
     filter var(--dur) var(--ease);
 }
 .react-flow__node:hover > .cnv-node {
@@ -953,17 +952,17 @@ button.cnv-crumb:hover {
       color-mix(in srgb, var(--k) calc(55% * var(--lux-k)), transparent);
 }
 .react-flow__node.dragging > .cnv-node {
-  scale: 1.015;
   cursor: grabbing;
   box-shadow:
     inset 0 1px 0 var(--lux-rim),
     0 0 0 3px color-mix(in srgb, var(--k) 16%, transparent),
     0 calc(22px * var(--lux-k)) calc(50px * var(--lux-k)) calc(-18px * var(--lux-k)) var(--lux-shade-deep);
 }
-/* A card that just appeared springs into place. */
+/* React Flow caches handle bounds relative to its node wrapper. Transforms on
+   the card or its handles would cache an animated position, so keep their
+   geometry still during entrance, dragging and connection feedback. */
 .react-flow__node.is-fresh > .cnv-node {
-  --pop-from: 1;
-  animation: omp-pop-in var(--dur-slower) var(--ease-spring) backwards;
+  animation: var(--motion-fade);
 }
 /* While a wire is being pulled: cards that can take it stay, the rest step back. */
 .cnv-node[data-wire="muted"] {
@@ -1177,11 +1176,10 @@ button.cnv-crumb:hover {
   border: 2.5px solid var(--cv-card);
   background: var(--k);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--k) 45%, transparent);
-  transition: scale var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease);
+  transition: background var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
 .cnv-node .react-flow__handle.connectionindicator:hover,
 .cnv-node .react-flow__handle.connectingfrom {
-  scale: 1.35;
   box-shadow:
     0 0 0 1px var(--k),
     0 0 0 5px color-mix(in srgb, var(--k) 20%, transparent);
@@ -1323,7 +1321,6 @@ button.cnv-crumb:hover {
   color: var(--text);
 }
 .cnv-port[data-eligible="yes"] .react-flow__handle {
-  scale: 1.45;
   background: var(--p);
   box-shadow:
     0 0 0 1.5px var(--p),
@@ -1331,7 +1328,10 @@ button.cnv-crumb:hover {
     0 0 calc(14px * var(--lux-k)) var(--p);
 }
 .cnv-port[data-eligible="yes"] .react-flow__handle.valid {
-  scale: 1.7;
+  box-shadow:
+    0 0 0 2.5px var(--p),
+    0 0 0 7px color-mix(in srgb, var(--p) 22%, transparent),
+    0 0 calc(14px * var(--lux-k)) var(--p);
 }
 .cnv-port[data-eligible="no"] {
   opacity: 0.35;

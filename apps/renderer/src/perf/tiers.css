@@ -85,6 +85,14 @@
 :root[data-perf-tier~="L2"] :is(.lux-ambient, .lux-spot, .lux-orbit, .lux-halo) {
   display: none !important;
 }
+/* The update dialog, the diagnostics hero and the maintenance cards carry
+   their own light layers (styles/app-update.css, styles/diagnostics.css,
+   diagnostics/maintenance.css): the same decoration. */
+:root[data-perf-tier~="L2"] :is(.upd-aurora, .upd-grid, .upd-spot, .dx-hero-light, .dx-hero-spot, .mx-hero-light),
+:root[data-perf-tier~="L2"] :is(.dx-action, .mx-card)::before,
+:root[data-perf-tier~="L2"] .mx-hero::after {
+  display: none !important;
+}
 
 /* Decorative sweeps stop entirely: they are the cheapest thing to drop and the
    least noticed. (L1 already collapsed their duration; this removes the layer.) */

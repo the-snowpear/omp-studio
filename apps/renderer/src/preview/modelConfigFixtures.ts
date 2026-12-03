@@ -7,7 +7,6 @@ import { BUILTIN_MODEL_ROLES } from "@omp-studio/client-contract";
 import { isZh } from "../i18n";
 
 import type {
-  ModelApiKind,
   ModelAuthType,
   ModelCatalogEntry,
   ModelConfigReadModel,
@@ -97,19 +96,6 @@ export function getModelPresets(zh = isZh()): ReadonlyArray<ModelPresetGroup> {
 
 export const MODEL_PRESETS: ReadonlyArray<ModelPresetGroup> = getModelPresets();
 
-export const MODEL_API_TYPES: ReadonlyArray<{ id: ModelApiKind | string; label: string }> = [
-  { id: "openrouter", label: "OpenRouter" },
-  { id: "openai-completions", label: "OpenAI Completions" },
-  { id: "openai-responses", label: "OpenAI Responses" },
-  { id: "openai-codex-responses", label: "OpenAI Codex Responses" },
-  { id: "azure-openai-responses", label: "Azure OpenAI Responses" },
-  { id: "anthropic-messages", label: "Anthropic Messages" },
-  { id: "bedrock-converse-stream", label: "Bedrock Converse" },
-  { id: "google-generative-ai", label: "Google Generative AI" },
-  { id: "google-gemini-cli", label: "Google Gemini CLI" },
-  { id: "google-vertex", label: "Google Vertex" },
-];
-
 export function getModelAuthTypes(zh = isZh()): ReadonlyArray<{ id: ModelAuthType; label: string; hint: string }> {
   return [
     { id: "oauth", label: "OMP Login / OAuth", hint: zh ? "用 omp login 写入本机凭据" : "Write local credentials with omp login" },
@@ -184,6 +170,17 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
       auth: { type: "api-key", hasSecret: true, apiKey: "sk-demo-zhipu-3b8d5f2c" },
       models: [m("glm-4.6", "GLM 4.6", 200000, 8192, { reason: true, status: "disabled" })],
     }),
+    provider({
+      id: "image-gateway", name: zh ? "生图网关" : "Image gateway", source: "custom", status: "available",
+      statusDetail: zh ? "环境变量已检测到" : "Environment variable detected", api: "openai-images",
+      endpointUrl: "https://images.example.test/v1", local: false, enabled: true,
+      note: zh ? "OpenAI 兼容 /v1/images 专用生图服务" : "Dedicated OpenAI-compatible /v1/images service",
+      auth: { type: "env", hasSecret: true, envName: "IMAGE_GATEWAY_API_KEY" },
+      models: [
+        { id: "gpt-image-1", selector: "gpt-image-1", name: "GPT Image 1", image: true, reasoning: false, tools: false, status: "available", source: "custom" },
+        { id: "flux-1.1-pro", selector: "flux-1.1-pro", name: "FLUX 1.1 Pro", image: false, reasoning: false, tools: false, status: "available", source: "custom" },
+      ],
+    }),
   ];
 
   providers.push(provider({ id: "liquid", name: "Liquid AI", source: "builtin", status: "available", statusDetail: "Judge credentials configured", api: "liquid-systemone", local: false, enabled: true, auth: { type: "api-key", hasSecret: true }, models: [
@@ -206,7 +203,7 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
 
   for (const role of BUILTIN_MODEL_ROLES) {
     if (!roles.some(existing => existing.id === role.id)) {
-      roles.push({ ...role, alias: `@${role.id}`, builtin: true, primary: role.id === "judge" ? "liquid/d1.1" : "", scope: "global" });
+      roles.push({ ...role, alias: `@${role.id}`, builtin: true, primary: role.id === "judge" ? "liquid/d1.1" : role.id === "image" ? "image-gateway/gpt-image-1" : "", scope: "global" });
     }
   }
 
@@ -236,7 +233,8 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
           item.local ? { thinkingConfig: {mode:"effort" as const, efforts:[], unverified:true} } : {}),
         name: model.name,
         reasoning: model.reasoning,
-        ...(model.kind === undefined ? {} : { kind: model.kind }),
+        // The Runtime reports the kind a runner API implies even when models.yml writes none.
+        ...(model.kind !== undefined ? { kind: model.kind } : item.api === "openai-images" ? { kind: "image" as const } : {}),
         ...(model.api === undefined ? {} : { api: model.api }),
         ...(item.id === "anthropic" ? { webSearch: "anthropic" } : model.webSearch === undefined ? {} : { webSearch: model.webSearch }),
         image: model.image,
@@ -275,8 +273,9 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
       { id: "openai", name: "OpenAI", available: true, authenticated: false },
       { id: "google-gemini", name: "Google Gemini", available: true, authenticated: true },
     ],
-    generatedModelsYml: "providers:\n  anthropic:\n    api: anthropic-messages\n",
-    generatedConfigYml: "modelRoles:\n  default: anthropic/claude-sonnet-4.5\n",
+    generatedModelsYml: "providers:\n  anthropic:\n    api: anthropic-messages\n  image-gateway:\n    baseUrl: https://images.example.test/v1\n    apiKey: IMAGE_GATEWAY_API_KEY\n    api: openai-images\n    models:\n      - id: gpt-image-1\n        name: GPT Image 1\n        input: [text, image]\n        supportsTools: false\n      - id: flux-1.1-pro\n        name: FLUX 1.1 Pro\n        supportsTools: false\n",
+    generatedConfigYml: "modelRoles:\n  default: anthropic/claude-sonnet-4.5\n  image: image-gateway/gpt-image-1\n",
+    modelsPath: "~/.omp/agent/models.yml",
     runtimeEffectHint: zh ? "改动只作用于当前页面，尚未写入本机 OMP 配置。" : "Changes apply to this view only and are not written to local OMP config.",
     loginAvailable: true,
     ompAvailable: true,

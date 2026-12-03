@@ -1023,9 +1023,13 @@ function yamlModelOverrides(raw: YamlValue | undefined): ModelProviderRecord["mo
     const extras = extrasFromYaml(entry);
     const thinking = parseModelThinkingEfforts(entry.thinking);
     const parameters = parametersFromYaml(entry);
+    const kind = parseModelKind(entry.kind);
+    const api = stringOf(entry.api);
     const patch: OverrideEntry = {
       ...parameters,
       ...(name === undefined ? {} : { name }),
+      ...(kind === undefined ? {} : { kind }),
+      ...(api === undefined ? {} : { api }),
       ...(contextWindow === undefined ? {} : { contextWindow }),
       ...(maxTokens === undefined ? {} : { maxTokens }),
       ...(typeof entry.reasoning === "boolean" ? { reasoning: entry.reasoning } : {}),
@@ -1061,6 +1065,8 @@ function applyOverrideToCatalog(
   return {
     ...base,
     ...(override.name === undefined ? {} : { name: override.name }),
+    ...(override.kind === undefined ? {} : { kind: override.kind }),
+    ...(override.api === undefined ? {} : { api: override.api }),
     ...(override.contextWindow === undefined ? {} : { contextWindow: override.contextWindow }),
     ...(override.maxTokens === undefined ? {} : { maxTokens: override.maxTokens }),
     ...(override.maxContextWindow === undefined ? {} : { maxContextWindow: override.maxContextWindow }),
@@ -2265,6 +2271,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
         })(),
         generatedModelsYml: redactModelsYmlText(file.text || serializeModelsYml(file.root)),
         generatedConfigYml,
+        modelsPath: paths.modelsPath,
         contentHash: file.hash,
         loginAvailable: Boolean(openUrl),
         ompAvailable: true,

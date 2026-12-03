@@ -565,53 +565,13 @@ img.profile-edit-avatar-img { display: block; }
 .tk-cell-tip .mono { color: var(--text-2); }
 
 /* ---------- 环境检查 ---------- */
-/* 进程内存面板（Diagnostics）：只有 Electron 环境渲染，见 ProcessMemoryPanel。 */
+/* 诊断页卡片（工作区恢复等）。进程内存趋势图的样式在 styles/diagnostics.css。 */
 .diag-card {
   border: 1px solid var(--border); border-radius: var(--r-10);
   padding: var(--sp-16) var(--sp-20); margin-bottom: var(--sp-20);
   background: var(--surface-1);
 }
 .diag-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-12); margin-bottom: var(--sp-12); }
-.diag-mem-rows { display: flex; flex-direction: column; gap: 6px; }
-.diag-mem-row { display: flex; align-items: baseline; gap: var(--sp-8); font-size: var(--fs-12); }
-.diag-mem-label { min-width: 96px; color: var(--text-2); }
-.diag-mem-value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text); }
-.diag-mem-peak { margin-left: auto; }
-
-.env-summary {
-  display: flex; align-items: center; gap: var(--sp-12);
-  padding: var(--sp-16) var(--sp-20);
-  border-radius: var(--r-10);
-  margin-bottom: var(--sp-20);
-}
-.env-summary.ok { background: var(--green-soft); border: 1px solid var(--green); }
-.env-summary.warn { background: var(--amber-soft); border: 1px solid var(--amber); }
-.env-summary.fail { background: var(--red-soft); border: 1px solid var(--red); }
-.env-summary .es-icon {
-  width: 36px; height: 36px; border-radius: var(--r-full);
-  display: flex; align-items: center; justify-content: center; flex: none;
-}
-.env-summary.ok .es-icon { background: var(--green); color: #fff; }
-.env-summary.warn .es-icon { background: var(--amber); color: #fff; }
-.env-summary.fail .es-icon { background: var(--red); color: #fff; }
-.env-summary .es-copy { flex: 1; min-width: 0; }
-.env-summary .es-copy b { font-size: var(--fs-14); display: block; }
-.env-summary .es-actions { display: flex; gap: var(--sp-8); flex: none; flex-wrap: wrap; }
-.diag-page .action-progress {
-  margin: calc(var(--sp-16) * -1) 0 var(--sp-16);
-}
-
-.check-row {
-  display: flex; align-items: center; gap: var(--sp-12);
-  padding: var(--sp-10) var(--sp-14);
-  border-bottom: 1px solid var(--border);
-  font-size: var(--fs-14);
-}
-.check-row:last-child { border-bottom: none; }
-.check-row .ck-name { font-weight: var(--fw-medium); width: 180px; flex: none; }
-.check-row .ck-detail { font-family: var(--font-mono); font-size: var(--fs-11); color: var(--text-3); flex: 1; min-width: 0; }
-.check-row .ck-detail.wrap { white-space: normal; overflow: visible; word-break: break-word; }
-.check-row .ck-actions { display: flex; gap: var(--sp-6); flex: none; }
 
 /* ---------- 会话历史 ---------- */
 /* Two-column split, previously an inline grid on .page-wide. As an inline style
@@ -1223,84 +1183,9 @@ img.profile-edit-avatar-img { display: block; }
 }
 .perm-card .pm-head { display: flex; align-items: center; gap: var(--sp-8); font-weight: var(--fw-semibold); margin-bottom: var(--sp-6); }
 
-/* ---------- 诊断中心 ---------- */
-.diag-page h1 { font-size: calc(18px * var(--text-font-scale)); }
-.diag-head {
-  display: flex; align-items: flex-start; gap: var(--sp-12);
-  margin-bottom: var(--sp-16);
-}
-.diag-head-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: var(--sp-8);
-  flex: none;
-}
-.diag-ver-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1px;
-  background: var(--border);
-  border: 1px solid var(--border);
-  border-radius: var(--r-8);
-  overflow: hidden;
-  margin-bottom: var(--sp-20);
-}
-.diag-ver { background: var(--surface); padding: var(--sp-12) var(--sp-14); }
-.diag-ver .dv-k { font-size: var(--fs-11); color: var(--text-3); }
-.diag-ver .dv-v { font-family: var(--font-mono); font-size: var(--fs-14); margin-top: 4px; word-break: break-all; }
-.diag-ver .dv-s { font-size: var(--fs-11); color: var(--text-3); margin-top: 4px; }
-.diag-confirm {
-  display: flex; align-items: center; gap: var(--sp-16);
-  padding: var(--sp-12) var(--sp-14);
-  margin-bottom: var(--sp-20);
-  border: 1px solid var(--amber);
-  background: var(--amber-soft);
-  border-radius: var(--r-8);
-}
-.diag-confirm-acts { margin-left: auto; display: flex; gap: var(--sp-8); flex: none; }
-@media (max-width: 720px) {
-  .diag-ver-grid { grid-template-columns: 1fr; }
-  .env-summary { flex-wrap: wrap; }
-  .env-summary .es-actions { width: 100%; }
-}
-.diag-kv {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 1px;
-  background: var(--border);
-  border: 1px solid var(--border);
-  border-radius: var(--r-8);
-  overflow: hidden;
-  margin-bottom: var(--sp-20);
-}
-.diag-kv .dk { background: var(--surface); padding: var(--sp-10) var(--sp-14); }
-.diag-kv .dk .k { font-size: var(--fs-11); color: var(--text-3); }
-.diag-kv .dk .v { font-family: var(--font-mono); font-size: var(--fs-12); margin-top: 2px; word-break: break-all; }
-/* Capability chip cloud. Each chip previously carried its own
-   `style="margin:0 4px 4px 0"`; a wrapping flex container replaces ~14 inline
-   declarations with one rule. */
-.diag-caps { display: flex; flex-wrap: wrap; gap: var(--sp-4); }
-.diag-err-row { cursor: default; align-items: flex-start; }
-.diag-err-row .prob-msg { flex: 1; min-width: 0; white-space: normal; word-break: break-word; }
+/* ---------- 诊断中心（页面本体见 styles/diagnostics.css） ---------- */
 .diag-section { margin-bottom: var(--sp-20); }
 .diag-section > h3 { font-size: var(--fs-14); font-weight: var(--fw-semibold); margin-bottom: var(--sp-8); display: flex; align-items: center; gap: var(--sp-8); }
-.diag-table { width: 100%; border-collapse: collapse; font-size: var(--fs-12); }
-.diag-table th {
-  text-align: left; font-weight: var(--fw-medium); color: var(--text-3);
-  font-size: var(--fs-11); padding: 6px var(--sp-10);
-  border-bottom: 1px solid var(--border);
-}
-.diag-table td { padding: 7px var(--sp-10); border-bottom: 1px solid var(--border); font-family: var(--font-mono); font-size: var(--fs-11); color: var(--text-2); }
-.diag-table tr:last-child td { border-bottom: none; }
-details.diag-advanced { border: 1px solid var(--border); border-radius: var(--r-8); background: var(--surface); }
-details.diag-advanced > summary {
-  list-style: none; cursor: pointer; padding: var(--sp-10) var(--sp-14);
-  font-size: var(--fs-12); font-weight: var(--fw-medium); color: var(--text-2);
-}
-details.diag-advanced > summary::-webkit-details-marker { display: none; }
-details.diag-advanced .da-body { padding: 0 var(--sp-14) var(--sp-12); }
-
 /* ---------- 统计页：整页内嵌原生面板 ----------
    顶部标签栏以下的整块区域就是原生 `omp stats` 网页本身，不加工具条、不加外框、
    不留内边距，避免和面板自己已有的头部（范围切换、Sync DB）重复一套控件。 */

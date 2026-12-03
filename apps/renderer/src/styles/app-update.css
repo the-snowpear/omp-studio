@@ -1,0 +1,537 @@
+/* ============================================================
+   OMP Studio — Update dialog (AppUpdateDialog.tsx)
+   ------------------------------------------------------------
+   A hero lit by a slow aurora and a pointer spotlight, the version
+   change drawn as a journey, release notes set as a list, and a
+   progress band with a travelling sheen.
+
+   Light follows the 光效 level through --lux-k (styles/light.css): at
+   "off" every glow is gone and the dialog is flat. Loops are status
+   (downloading, restarting, ready) and are stilled by the reduced-motion
+   policy in motion.css; perf/tiers.css removes the light layers on L2.
+   `--upd-tone` is the stage colour every light reads.
+   ============================================================ */
+
+.upd-backdrop {
+  background-image: radial-gradient(60% 50% at 50% 42%, color-mix(in srgb, var(--accent) calc(16% * var(--lux-k)), transparent), transparent 75%);
+}
+
+.upd-modal {
+  --upd-tone: var(--accent);
+  --upd-tone-2: var(--tint-cyan);
+  width: min(600px, calc(100vw - 48px));
+  max-width: none;
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 22px;
+  border-color: color-mix(in srgb, var(--upd-tone) 24%, var(--border-float));
+  animation: omp-sheet-in var(--dur-slower) var(--ease-nav) backwards;
+  transition: border-color var(--dur-slow) var(--ease);
+}
+.upd-modal[data-stage="ready"] { --upd-tone: var(--tint-green); --upd-tone-2: var(--tint-teal); }
+.upd-modal[data-stage="blocked"] { --upd-tone: var(--amber); --upd-tone-2: var(--tint-orange); }
+.upd-modal[data-stage="error"] { --upd-tone: var(--red); --upd-tone-2: var(--tint-rose); }
+
+/* ---------- Hero ---------- */
+.upd-hero {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  overflow: hidden;
+  padding: var(--sp-20) var(--sp-24) var(--sp-16);
+  border-bottom: 1px solid var(--border);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--upd-tone) 9%, var(--surface)), var(--surface) 92%);
+}
+.upd-aurora,
+.upd-grid,
+.upd-spot {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.upd-aurora { overflow: hidden; }
+.upd-aurora > i {
+  position: absolute;
+  width: 340px;
+  height: 340px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--c) calc(34% * var(--lux-k)), transparent), transparent);
+  animation: omp-field-drift var(--loop-ambient) var(--ease-loop) infinite alternate;
+}
+.upd-aurora > i:nth-child(1) { --c: var(--upd-tone); --drift-x: 70px; --drift-y: 40px; left: -90px; top: -190px; }
+.upd-aurora > i:nth-child(2) { --c: var(--upd-tone-2); --drift-x: -60px; --drift-y: 50px; right: -120px; top: -170px; animation-delay: calc(var(--loop-ambient) / -3); }
+.upd-aurora > i:nth-child(3) { --c: var(--tint-pink); --drift-x: 50px; --drift-y: -30px; width: 240px; height: 240px; left: 42%; top: 30px; opacity: 0.6; animation-delay: calc(var(--loop-ambient) / -1.5); }
+.upd-grid {
+  background-image: radial-gradient(color-mix(in srgb, var(--text) 16%, transparent) 1px, transparent 1.3px);
+  background-size: 14px 14px;
+  mask-image: radial-gradient(ellipse 70% 90% at 78% 0%, #000, transparent 72%);
+  opacity: 0.45;
+}
+.upd-spot {
+  opacity: 0;
+  background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--upd-tone) calc(16% * var(--lux-k)), transparent), transparent 70%);
+  transition: opacity var(--dur-slow) var(--ease);
+}
+.upd-hero:hover .upd-spot { opacity: 1; }
+
+.upd-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-12);
+}
+.upd-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-8);
+  height: 24px;
+  padding: 0 var(--sp-10);
+  border-radius: var(--r-full);
+  border: 1px solid color-mix(in srgb, var(--upd-tone) 30%, transparent);
+  background: color-mix(in srgb, var(--upd-tone) 10%, var(--surface));
+  color: var(--upd-tone);
+  font-family: var(--font-mono);
+  font-size: calc(10.5px * var(--text-font-scale));
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.08em;
+}
+.upd-kicker-dot {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--upd-tone);
+  box-shadow: 0 0 calc(8px * var(--lux-k)) var(--upd-tone);
+}
+.upd-kicker-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--upd-tone);
+  animation: omp-ping var(--loop-pulse) var(--ease-out) infinite;
+}
+.upd-close { margin-right: calc(var(--sp-6) * -1); }
+
+.upd-hero-main {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-20);
+  margin-top: var(--sp-16);
+}
+
+/* The badge leans a few pixels toward the pointer (--tilt-x/-y from trackLight). */
+.upd-badge {
+  position: relative;
+  flex: none;
+  width: 68px;
+  height: 68px;
+  translate: calc(var(--tilt-x, 0) * 8px) calc(var(--tilt-y, 0) * 8px);
+  transition: translate var(--dur-slower) var(--ease-ios);
+}
+.upd-badge-glow {
+  position: absolute;
+  inset: -14px;
+  border-radius: 28px;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--upd-tone) calc(48% * var(--lux-k)), transparent), transparent);
+  animation: omp-pulse var(--loop-drift) var(--ease-loop) infinite;
+}
+.upd-badge-orbit {
+  position: absolute;
+  inset: -3px;
+  border-radius: 23px;
+  padding: 2px;
+  overflow: hidden;
+  container-type: size;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  background: linear-gradient(140deg, color-mix(in srgb, var(--upd-tone) 70%, transparent), transparent 45%, color-mix(in srgb, var(--upd-tone-2) 60%, transparent));
+}
+.upd-badge-orbit::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: hypot(100cqw, 100cqh);
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  opacity: 0;
+  background: conic-gradient(transparent 0 52%, var(--upd-tone) 78%, var(--upd-tone-2) 88%, transparent 97%);
+  transition: opacity var(--dur-slow) var(--ease);
+  animation: omp-spin var(--loop-spin) linear infinite;
+}
+.upd-modal:is([data-stage="downloading"], [data-stage="applying"]) .upd-badge-orbit::before { opacity: 1; }
+.upd-badge-core {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 20px;
+  border: 1px solid color-mix(in srgb, var(--upd-tone) 34%, var(--border));
+  background: linear-gradient(150deg, color-mix(in srgb, var(--upd-tone) 20%, var(--surface)), var(--surface) 70%);
+  color: var(--upd-tone);
+  box-shadow:
+    inset 0 1px 0 var(--lux-rim),
+    0 calc(12px * var(--lux-k)) calc(28px * var(--lux-k)) calc(-12px * var(--lux-k)) color-mix(in srgb, var(--upd-tone) calc(70% * var(--lux-k)), transparent);
+  animation: upd-badge-land var(--dur-hero) var(--ease-spring) backwards;
+}
+.upd-badge-core > .icon { width: 28px; height: 28px; }
+.upd-badge-app { width: 42px; height: 42px; border-radius: 11px; }
+@keyframes upd-badge-land {
+  from { opacity: 0; scale: 0.55; rotate: -14deg; }
+}
+
+.upd-hero-copy { min-width: 0; flex: 1; }
+.upd-hero-copy h2 {
+  margin: 0;
+  font-size: calc(22px * var(--text-font-scale));
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  background: linear-gradient(95deg, var(--text) 30%, color-mix(in srgb, var(--upd-tone) 75%, var(--text)));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  overflow-wrap: anywhere;
+}
+
+.upd-versions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-10);
+  margin-top: var(--sp-10);
+}
+.upd-ver {
+  display: grid;
+  gap: 1px;
+  padding: 5px var(--sp-12) 6px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 75%, transparent);
+}
+.upd-ver small { font-size: var(--fs-11); color: var(--text-3); }
+.upd-ver b { font-size: var(--fs-14); font-weight: var(--fw-semibold); color: var(--text-2); }
+.upd-ver.is-to {
+  border-color: color-mix(in srgb, var(--upd-tone) 42%, transparent);
+  background: color-mix(in srgb, var(--upd-tone) 10%, var(--surface));
+  box-shadow: 0 0 calc(20px * var(--lux-k)) calc(-4px * var(--lux-k)) color-mix(in srgb, var(--upd-tone) calc(50% * var(--lux-k)), transparent);
+}
+.upd-ver.is-to b { color: var(--upd-tone); }
+.upd-ver-arrow {
+  display: inline-flex;
+  align-items: center;
+  color: var(--upd-tone);
+}
+.upd-ver-arrow > i {
+  position: relative;
+  width: 34px;
+  height: 2px;
+  margin-right: -4px;
+  overflow: hidden;
+  border-radius: var(--r-full);
+  background: linear-gradient(90deg, var(--border-strong), var(--upd-tone));
+}
+/* A pulse of light running from the old version to the new one. */
+.upd-ver-arrow > i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 20%, color-mix(in srgb, #fff 85%, var(--upd-tone)) 50%, transparent 80%);
+  animation: omp-sweep var(--loop-pulse) linear infinite;
+}
+
+.upd-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+  margin-top: var(--sp-16);
+}
+.upd-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  height: 24px;
+  padding: 0 var(--sp-10);
+  border-radius: var(--r-full);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  color: var(--text-2);
+  font-size: var(--fs-11);
+  backdrop-filter: blur(8px);
+}
+.upd-chip > .icon { color: var(--text-3); }
+.upd-chip.is-ready {
+  border-color: color-mix(in srgb, var(--green) 40%, transparent);
+  background: var(--green-soft);
+  color: var(--green);
+  animation: omp-pop-in var(--dur-slow) var(--ease-spring) backwards;
+}
+.upd-chip.is-ready > .icon { color: currentColor; }
+
+/* ---------- Body ---------- */
+.upd-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-12);
+  padding: var(--sp-16) var(--sp-24) var(--sp-16);
+}
+
+.upd-callout {
+  --c: var(--accent);
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-10);
+  margin: 0;
+  padding: var(--sp-10) var(--sp-12);
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--c) 28%, transparent);
+  background: color-mix(in srgb, var(--c) 8%, var(--surface));
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  line-height: 1.55;
+  overflow: hidden;
+  animation: var(--motion-reveal);
+}
+.upd-callout > .icon { flex: none; margin-top: 2px; color: var(--c); }
+.upd-callout.tone-info { --c: var(--blue); }
+.upd-callout.tone-ok { --c: var(--green); }
+.upd-callout.tone-warn { --c: var(--amber); }
+.upd-callout.tone-error { --c: var(--red); color: var(--red); }
+.upd-callout.tone-accent { --c: var(--accent); color: var(--text); }
+.upd-callout.is-working::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--c) calc(18% * var(--lux-k) + 6%), transparent) 50%, transparent 70%);
+  animation: omp-sweep var(--loop-pulse) linear infinite;
+}
+.upd-spin { animation: omp-spin var(--loop-spin) linear infinite; }
+
+.upd-notes {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg-inset) 55%, var(--surface));
+  overflow: hidden;
+}
+.upd-notes-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-10) var(--sp-14);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  color: var(--text);
+}
+.upd-notes-head > .icon { color: var(--accent); }
+.upd-notes-scroll {
+  max-height: 232px;
+  overflow-y: auto;
+  padding: var(--sp-12) var(--sp-14) var(--sp-14);
+  mask-image: linear-gradient(180deg, transparent, #000 10px, #000 calc(100% - 16px), transparent);
+}
+.upd-notes-body h4 {
+  margin: var(--sp-12) 0 var(--sp-8);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+.upd-notes-body > :first-child { margin-top: 0; }
+.upd-notes-body p {
+  margin: 0 0 var(--sp-8);
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.upd-notes-body ul {
+  display: grid;
+  gap: 2px;
+  margin: 0 0 var(--sp-8);
+  padding: 0;
+  list-style: none;
+}
+.upd-notes-body li {
+  position: relative;
+  padding: 6px var(--sp-10) 6px 28px;
+  border-radius: 10px;
+  font-size: var(--fs-12);
+  line-height: 1.55;
+  color: var(--text-2);
+  transition: background var(--dur-fast) var(--ease), translate var(--dur) var(--ease-out);
+  animation: omp-rise-in var(--dur-slow) var(--ease-out) backwards;
+  animation-delay: calc(var(--stagger) * var(--i, 0) + var(--dur-fast));
+}
+.upd-notes-body li::before {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: 12px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), var(--tint-cyan));
+  box-shadow: 0 0 calc(8px * var(--lux-k)) color-mix(in srgb, var(--accent) calc(60% * var(--lux-k)), transparent);
+  transition: scale var(--dur) var(--ease-spring);
+}
+.upd-notes-body li:hover { background: var(--surface-hover); translate: 2px 0; }
+.upd-notes-body li:hover::before { scale: 1.35; }
+.upd-notes-body b { color: var(--text); font-weight: var(--fw-semibold); }
+.upd-notes-body code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+.upd-notes-empty { margin: 0; color: var(--text-3); font-size: var(--fs-12); }
+
+.upd-feature {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-12);
+  padding: var(--sp-12) var(--sp-14);
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
+  background: linear-gradient(120deg, var(--accent-softer), transparent 70%);
+}
+.upd-feature p { margin: 0; font-size: var(--fs-12); line-height: 1.55; color: var(--text-2); }
+.upd-feature-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.upd-progress {
+  padding: var(--sp-12) var(--sp-14);
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  animation: var(--motion-reveal);
+}
+.upd-progress-copy {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--sp-12);
+  margin-bottom: var(--sp-8);
+  font-size: var(--fs-12);
+  color: var(--text-2);
+}
+.upd-progress-pct {
+  color: var(--accent);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.upd-progress-track {
+  position: relative;
+  height: 8px;
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.upd-progress-fill {
+  position: relative;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  background: linear-gradient(90deg, var(--accent), var(--tint-cyan));
+  box-shadow: 0 0 calc(12px * var(--lux-k)) color-mix(in srgb, var(--accent) calc(60% * var(--lux-k)), transparent);
+  transition: width var(--dur-slow) var(--ease-out);
+}
+.upd-progress[data-indeterminate] .upd-progress-fill { opacity: 0.55; }
+.upd-progress-sheen {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.4), transparent);
+  animation: omp-sweep var(--loop-pulse) linear infinite;
+}
+.upd-progress-head {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  background: radial-gradient(closest-side, rgb(255 255 255 / 0.9), transparent);
+}
+.upd-progress[data-indeterminate] .upd-progress-head { display: none; }
+.upd-progress-bytes {
+  margin-top: var(--sp-6);
+  text-align: right;
+  font-size: var(--fs-11);
+  color: var(--text-3);
+}
+
+/* ---------- Footer ---------- */
+.upd-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-14) var(--sp-24) var(--sp-20);
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg-inset) 40%, var(--surface));
+}
+.upd-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--sp-8);
+  min-width: 0;
+  margin-left: auto;
+}
+.upd-actions .btn {
+  height: 36px;
+  min-width: 88px;
+  justify-content: center;
+  border-radius: 10px;
+}
+.upd-actions .btn.upd-primary {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 0 var(--sp-16);
+  background: linear-gradient(135deg, var(--upd-tone), color-mix(in srgb, var(--upd-tone) 55%, var(--upd-tone-2)));
+  box-shadow: 0 calc(6px * var(--lux-k)) calc(20px * var(--lux-k)) calc(-6px * var(--lux-k)) color-mix(in srgb, var(--upd-tone) calc(75% * var(--lux-k)), transparent);
+  transition: translate var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease), filter var(--dur-fast) var(--ease);
+}
+.upd-actions .btn.upd-primary:hover {
+  background: linear-gradient(135deg, var(--upd-tone), color-mix(in srgb, var(--upd-tone) 55%, var(--upd-tone-2)));
+  translate: 0 -1px;
+  filter: brightness(1.07);
+  box-shadow: 0 calc(10px * var(--lux-k)) calc(26px * var(--lux-k)) calc(-6px * var(--lux-k)) color-mix(in srgb, var(--upd-tone) calc(85% * var(--lux-k)), transparent);
+}
+.upd-primary-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 30%, rgb(255 255 255 / 0.32) 50%, transparent 70%);
+  translate: -110% 0;
+  transition: translate var(--dur-hero) var(--ease-nav);
+}
+.upd-primary:hover .upd-primary-sheen { translate: 110% 0; }
+/* Ready: the button glints now and then — the one thing left to do. */
+.upd-modal[data-stage="ready"] .upd-primary-sheen { animation: omp-sweep var(--loop-orbit) linear infinite; }
+
+@media (max-width: 560px) {
+  .upd-backdrop { align-items: flex-end; padding: var(--sp-8); }
+  .upd-modal { width: 100%; border-radius: 18px; }
+  .upd-hero, .upd-body, .upd-foot { padding-left: var(--sp-16); padding-right: var(--sp-16); }
+  .upd-hero-main { gap: var(--sp-14); }
+  .upd-feature { grid-template-columns: auto minmax(0, 1fr); }
+  .upd-feature > .btn { grid-column: 1 / -1; justify-self: start; }
+}

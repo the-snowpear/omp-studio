@@ -101,6 +101,8 @@ export const FEATURE_SETTING_KEYS = [
 	"stt.enabled",
 	"stt.language",
 	"stt.submitTrigger",
+	"generate_image.enabled",
+	"speechgen.enabled",
 	"eval.tools.enabled",
 	"mcp.shared",
 	"mcp.idleStopMinutes",

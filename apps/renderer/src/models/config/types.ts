@@ -1,5 +1,5 @@
 import { type ModelParameterDraft } from "../modelParameterDraft";
-import type { ModelAuthType, ModelCatalogEntry, ModelOverridePatch, ModelProviderTestResult, ModelRoleRecord } from "@omp-studio/client-contract";
+import type { ModelAuthType, ModelCatalogEntry, ModelKind, ModelOverridePatch, ModelProviderTestResult, ModelRoleRecord } from "@omp-studio/client-contract";
 import { useI18n } from "../../i18n";
 
 export type I18nT = ReturnType<typeof useI18n>["t"];
@@ -47,6 +47,10 @@ export type ModelEditState =
 
 export type DraftOverrideForm = {
   parameters: ModelParameterDraft;
+  /** "" inherits the catalog kind; otherwise written as `kind:` on the override. */
+  kind: ModelKind | "";
+  /** "" inherits the model's API; otherwise written as `api:` on the override. */
+  api: string;
   bedrockMessagesApi: "" | "true" | "false";
   requiresThinkingPresence: "" | "true" | "false";
   extendedCacheTtlBeta: "" | "true" | "false";
@@ -82,6 +86,10 @@ export type CustomModelForm = {
   id: string;
   name: string;
   api: string;
+  /** "" is chat (no `kind:` written). */
+  kind: ModelKind | "";
+  /** Carried through unchanged; the dialog does not edit it. */
+  webSearch: string;
   tools: boolean;
   image: boolean;
   costIn: string;

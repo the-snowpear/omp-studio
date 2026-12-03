@@ -221,7 +221,7 @@ export class StudioSessionWorktreesService {
 	}
 	async ensureStartResolved(): Promise<void> {
 		if (
-			this.#startDecisionSession === this.session.sessionId ||
+			this.#startDecisionSession === this.session.sessionManager.getSessionId() ||
 			this.session.messages.length ||
 			cfgWorktreeOnStart.get(this.session.settings) === "off"
 		)
@@ -233,7 +233,7 @@ export class StudioSessionWorktreesService {
 			);
 	}
 	#check(id: string): void {
-		if (this.#disposed || id !== this.session.sessionId)
+		if (this.#disposed || id !== this.session.sessionManager.getSessionId())
 			throw new SessionControlError("COMMAND_BLOCKED", "Worktree session changed");
 	}
 	async #registry(): Promise<string> {

@@ -107,7 +107,7 @@
 :where(:root[data-light~="std"]) :where(
   .card, .cap-item, .hub-card, .proj-card, .tk-card, .diag-card, .perm-card,
   .pv-card, .yml-card, .sk-card, .env-card, .context-card, .session-card,
-  .dock-launcher-card, .approval-card, .ask-card
+  .dock-launcher-card, .approval-card, .ask-card, .mc-purpose-tile, .mp-hero
 ) {
   box-shadow:
     inset 0 1px 0 var(--lux-rim),

@@ -405,7 +405,15 @@ export type ModelApiKind =
   | "google-vertex"
   | "google-decisions"
   | "nace-systemone"
-  | "antigravity-acp";
+  | "antigravity-acp"
+  /* Single-purpose runner APIs: the model kind follows from the API. */
+  | "openai-images"
+  | "openrouter-images"
+  | "openrouter-video"
+  | "openai-speech"
+  | "xai-tts"
+  | "openai-transcriptions"
+  | "openai-embeddings";
 
 export type ModelAuthType = "oauth" | "api-key" | "env" | "command" | "none";
 
@@ -497,6 +505,8 @@ export interface ModelOverridePatch {
   readonly statefulResponses?: boolean;
   readonly preferWebsockets?: boolean;
   readonly kind?: import("./model-kinds.js").ModelKind;
+  /** Per-model wire API; a runner API (`openai-images`, …) implies its kind. */
+  readonly api?: string;
   readonly webSearch?: string;
   readonly name?: string;
   readonly contextWindow?: number;
@@ -827,6 +837,8 @@ export interface ModelConfigReadModel {
   readonly loginProviders: ReadonlyArray<ModelLoginProviderRecord>;
   readonly generatedModelsYml: string;
   readonly generatedConfigYml: string;
+  /** Absolute path of the models.yml this read came from; other tools editing it (CC Switch) share it. */
+  readonly modelsPath?: string;
   readonly runtimeEffectHint: string;
   readonly contentHash?: string;
   readonly loginAvailable: boolean;

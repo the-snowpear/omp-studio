@@ -1,5 +1,5 @@
-import { AppSelect } from "../AppSelect";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import { Icon, type IconName } from "../icons";
 import type {
   ClientBootstrap,
   StudioClient,
@@ -30,6 +30,12 @@ const LABELS: Record<GcCategory, [string, string]> = {
   archive: ["冷会话归档", "Cold session archive"],
   wal: ["数据库日志", "Database journals"],
   stale: ["过期报告与副本", "Expired reports and replicas"],
+};
+const CATEGORY_ICONS: Record<GcCategory, IconName> = {
+  blobs: "attach",
+  archive: "archive",
+  wal: "database",
+  stale: "clock",
 };
 export function NativeMaintenancePane({
   client,
@@ -319,15 +325,36 @@ export function NativeMaintenancePane({
   const label = (category: GcCategory) => LABELS[category][zh ? 0 : 1];
   const summary = gc.summary,
     plan = gc.preview;
+  const exporting = busy === "export" || exportState.phase === "exporting";
+  const scanning = busy === "preview" || gc.phase === "previewing" || gc.phase === "applying";
+  // One status line per card for the overview strip; clicking a pill brings
+  // its card into view.
+  const exportTone = exportState.error ? "fail" : exporting ? "busy" : exportState.result ? "ok" : "idle";
+  const exportWord = exportState.error ? (zh ? "失败" : "Failed") : exporting ? (zh ? "导出中" : "Exporting") : exportState.result ? (zh ? "已生成" : "Ready") : (zh ? "未运行" : "Not run");
+  const gcTone = gc.phase === "failed" || summary?.errors.length ? "fail" : scanning ? "busy" : summary?.applied ? "ok" : plan ? "warn" : "idle";
+  const gcWord = gcTone === "fail" ? (zh ? "失败" : "Failed") : scanning ? (gc.phase === "applying" ? (zh ? "清理中" : "Applying") : (zh ? "扫描中" : "Scanning")) : gcTone === "ok" ? (zh ? "已完成" : "Done") : plan ? (zh ? "待确认" : "Review") : (zh ? "未扫描" : "Not scanned");
+  const worst = connection?.checks.some((check) => check.status === "error") ? "fail" : connection?.checks.some((check) => check.status === "warning") ? "warn" : connection ? "ok" : "idle";
+  const connWord = worst === "fail" ? (zh ? "失败" : "Failed") : worst === "warn" ? (zh ? "需检查" : "Needs attention") : worst === "ok" ? (zh ? "正常" : "OK") : (zh ? "未检查" : "Not checked");
+  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ block: "nearest" });
+  const lit = (event: ReactPointerEvent<HTMLElement>) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-lit]");
+    if (!target) return;
+    const box = target.getBoundingClientRect();
+    target.style.setProperty("--mx", `${Math.round(event.clientX - box.left)}px`);
+    target.style.setProperty("--my", `${Math.round(event.clientY - box.top)}px`);
+  };
   return (
     <section
-      className="native-maintenance"
+      className="native-maintenance mx"
       aria-label={zh ? "原生维护" : "Native maintenance"}
+      onPointerMove={lit}
     >
-      <header className="workspace-section-heading">
-        <div>
+      <header className="mx-hero" data-lit="">
+        <div className="mx-hero-light" aria-hidden="true"><i /><i /></div>
+        <span className="mx-hero-icon" aria-hidden="true"><Icon name="database" /></span>
+        <div className="mx-hero-copy">
           <h2>
-            {zh ? "会话与本地数据" : "Sessions and local data"}{" "}
+            {zh ? "会话与本地数据" : "Sessions and local data"}
             {preview && marks ? (
               <span className="chip gray xs">{zh ? "演示" : "Demo"}</span>
             ) : null}
@@ -337,17 +364,24 @@ export function NativeMaintenancePane({
               ? "执行 OMP 原生导出与清理，保留实际结果和失败原因。"
               : "Run native OMP exports and cleanup with their actual results and errors."}
           </p>
+          <div className="mx-pills">
+            <button type="button" className={`mx-pill tone-${exportTone}`} onClick={() => jump("mxExport")}><i aria-hidden="true" />{zh ? "导出" : "Export"}<b>{exportWord}</b></button>
+            <button type="button" className={`mx-pill tone-${gcTone}`} onClick={() => jump("mxCleanup")}><i aria-hidden="true" />{zh ? "清理" : "Cleanup"}<b>{gcWord}</b></button>
+            <button type="button" className={`mx-pill tone-${worst}`} onClick={() => jump("mxConnection")}><i aria-hidden="true" />{zh ? "连接" : "Connection"}<b>{connWord}</b></button>
+          </div>
         </div>
         <button
-          className="btn outline"
+          className="btn outline mx-refresh"
           disabled={!supports("maintenance.gc.status") || !!busy}
           onClick={() => void refreshStatus()}
         >
+          <Icon name="refresh" extra="sm" />
           {zh ? "刷新执行状态" : "Refresh operation status"}
         </button>
       </header>
       {!preview && !available ? (
         <WorkspaceEmpty
+          icon="plug"
           title={
             zh
               ? "连接 Runtime 后可执行维护"
@@ -356,28 +390,47 @@ export function NativeMaintenancePane({
         />
       ) : null}
       {error ? (
-        <p className="maintenance-error" role="alert">
+        <p className="maintenance-error mx-callout tone-fail" role="alert">
           {error}
         </p>
       ) : null}
-      {notice ? <p role="status">{notice}</p> : null}
-      <section className="maintenance-section">
-        <header>
-          <div>
+      {notice ? <p className="mx-callout tone-ok" role="status">{notice}</p> : null}
+      <div className="mx-grid">
+      <section className="maintenance-section mx-card" id="mxExport" data-lit="" style={{ "--c": "var(--tint-violet)" } as CSSProperties}>
+        <header className="mx-card-head">
+          <span className="mx-card-icon" aria-hidden="true"><Icon name="export" /></span>
+          <div className="mx-card-copy">
             <h3>{zh ? "完整会话导出" : "Full session export"}</h3>
             <p>
               {zh
                 ? "ZIP 包含主会话、子代理与模型请求载荷；HTML 用于浏览已保存的分支和子会话。另存副本不随内部清理删除。"
                 : "ZIP includes the main transcript, child agents and model request payload. HTML presents saved branches and child sessions. Saved copies remain independent of internal cleanup."}
             </p>
-            <label className="tiny muted">{zh ? "导出格式" : "Export format"} <AppSelect className="select" value={exportFormat} disabled={working} onChange={event => setExportFormat(event.target.value as "archive" | "html")}><option value="archive">ZIP · dump all</option><option value="html">HTML</option></AppSelect></label>
+          </div>
+        </header>
+        <div className="mx-card-foot">
+          <div className="mx-seg" role="radiogroup" aria-label={zh ? "导出格式" : "Export format"} data-value={exportFormat}>
+            <span className="mx-seg-thumb" aria-hidden="true" />
+            {(["archive", "html"] as const).map((format) => (
+              <button
+                key={format}
+                type="button"
+                role="radio"
+                aria-checked={exportFormat === format}
+                disabled={working}
+                onClick={() => setExportFormat(format)}
+              >
+                <Icon name={format === "archive" ? "archive" : "globe"} extra="sm" />
+                {format === "archive" ? "ZIP · dump all" : "HTML"}
+              </button>
+            ))}
           </div>
           <button
-            className="btn outline"
+            className="btn outline mx-go"
             disabled={!supports("maintenance.session.export") || working}
             onClick={() => setExportConfirm(true)}
           >
-            {busy === "export" || exportState.phase === "exporting"
+            {exporting
               ? zh
                 ? "导出中…"
                 : "Exporting…"
@@ -385,7 +438,8 @@ export function NativeMaintenancePane({
                 ? "导出当前会话"
                 : "Export current session"}
           </button>
-        </header>
+        </div>
+        {exporting ? <div className="mx-scan" aria-hidden="true"><i /></div> : null}
         {exportState.error ? (
           <p role="alert" className="maintenance-error">
             {exportState.error}
@@ -393,10 +447,13 @@ export function NativeMaintenancePane({
         ) : null}
         {exportState.result?.warnings.map((warning,index)=><p key={index} role="alert" className="maintenance-error">{warning}</p>)}
         {exportState.result ? (
-          <div className="maintenance-export">
-            <span>{exportState.result.asset.name}</span>
-            <span className="muted">
-              {(exportState.result.asset.bytes / 1024).toFixed(0)} KiB · {exportState.result.members} {zh ? "个文件" : "files"}
+          <div className="maintenance-export mx-file">
+            <span className="mx-file-icon" aria-hidden="true"><Icon name={exportState.result.format === "html" ? "globe" : "archive"} /></span>
+            <span className="mx-file-copy">
+              <span className="mx-file-name">{exportState.result.asset.name}</span>
+              <span className="muted">
+                {(exportState.result.asset.bytes / 1024).toFixed(0)} KiB · {exportState.result.members} {zh ? "个文件" : "files"}
+              </span>
             </span>
             <button
               className="btn small outline"
@@ -429,9 +486,10 @@ export function NativeMaintenancePane({
           </div>
         ) : null}
       </section>
-      <section className="maintenance-section">
-        <header>
-          <div>
+      <section className="maintenance-section mx-card is-wide" id="mxCleanup" data-lit="" style={{ "--c": "var(--tint-orange)" } as CSSProperties}>
+        <header className="mx-card-head">
+          <span className="mx-card-icon" aria-hidden="true"><Icon name="wand" /></span>
+          <div className="mx-card-copy">
             <h3>{zh ? "清理预览" : "Cleanup preview"}</h3>
             <p>
               {zh
@@ -440,7 +498,7 @@ export function NativeMaintenancePane({
             </p>
           </div>
           <button
-            className="btn outline"
+            className="btn outline mx-go"
             disabled={
               !supports("maintenance.gc.preview") ||
               working ||
@@ -458,12 +516,14 @@ export function NativeMaintenancePane({
                 : "Scan and preview"}
           </button>
         </header>
+        {scanning ? <div className="mx-scan" aria-hidden="true"><i /></div> : null}
         <fieldset className="maintenance-categories" disabled={working}>
           <legend className="sr-only">
             {zh ? "清理范围" : "Cleanup categories"}
           </legend>
           {CATEGORIES.map((category) => (
             <label key={category}>
+              <span className="mx-cat-icon" aria-hidden="true"><Icon name={CATEGORY_ICONS[category]} extra="sm" /></span>
               <input
                 type="checkbox"
                 checked={categories.includes(category)}
@@ -524,7 +584,7 @@ export function NativeMaintenancePane({
                   ? `冷会话：${summary.policy.coldDays} 天；至少保留最近 ${summary.policy.keepGlobal} 个会话，每个工作区 ${summary.policy.keepPerWorkspace} 个。报告保留 ${summary.policy.staleDays} 天及最近 ${summary.policy.staleKeep} 份。`
                   : `Cold after ${summary.policy.coldDays} days; retain ${summary.policy.keepGlobal} sessions globally and ${summary.policy.keepPerWorkspace} per workspace. Reports: ${summary.policy.staleDays} days and newest ${summary.policy.staleKeep}.`}
               </p>
-            <div className="maintenance-table-wrap">
+            <div className="maintenance-table-wrap mx-reveal">
               <table>
                 <thead>
                   <tr>
@@ -536,16 +596,19 @@ export function NativeMaintenancePane({
                   </tr>
                 </thead>
                 <tbody>
-                  {summary.rows.map((row) => (
-                    <tr key={row.category}>
-                      <td>{label(row.category)}</td>
+                  {summary.rows.map((row, index) => (
+                    <tr key={row.category} style={{ "--i": index } as CSSProperties}>
+                      <td><span className="mx-row-label"><Icon name={CATEGORY_ICONS[row.category]} extra="sm" />{label(row.category)}</span></td>
                       <td>{row.candidates}</td>
                       <td>{row.changed}</td>
                       <td>{row.skippedActive}</td>
                       <td>
-                        {row.bytes
-                          ? (row.bytes / 1048576).toFixed(1) + " MiB"
-                          : "—"}
+                        <span className="mx-size">
+                          <span className="mx-size-bar" aria-hidden="true"><i style={{ width: `${Math.round(((row.bytes ?? 0) / Math.max(1, ...summary.rows.map((other) => other.bytes ?? 0))) * 100)}%` }} /></span>
+                          {row.bytes
+                            ? (row.bytes / 1048576).toFixed(1) + " MiB"
+                            : "—"}
+                        </span>
                       </td>
                     </tr>
                   ))}
@@ -553,7 +616,7 @@ export function NativeMaintenancePane({
               </table>
             </div>
             </> : null}
-            {summary.strip ? <div className="maintenance-strip-result">
+            {summary.strip ? <div className="maintenance-strip-result mx-reveal">
               <h4>{zh ? "供应商回放信息" : "Provider replay data"}</h4>
               <p className="tiny muted">
                 {zh
@@ -620,14 +683,16 @@ export function NativeMaintenancePane({
             </div>
           </>
         ) : (
-          <p className="tiny muted">
+          <p className="tiny muted mx-idle">
+            <Icon name="info" extra="sm" />
             {zh ? "尚未扫描，未执行任何清理。" : "No scan or cleanup has run."}
           </p>
         )}
       </section>
-      <section className="maintenance-section">
-        <header>
-          <div>
+      <section className="maintenance-section mx-card" id="mxConnection" data-lit="" data-state={worst} style={{ "--c": "var(--tint-cyan)" } as CSSProperties}>
+        <header className="mx-card-head">
+          <span className="mx-card-icon" aria-hidden="true"><Icon name="plug" /></span>
+          <div className="mx-card-copy">
             <h3>{zh ? "Studio 连接诊断" : "Studio connection check"}</h3>
             <p>
               {zh
@@ -635,23 +700,28 @@ export function NativeMaintenancePane({
                 : "Check the Bridge, session identity and model availability without making model requests."}
             </p>
           </div>
+        </header>
+        <div className="mx-card-foot">
+          <span className="mx-latency">
+            <small>{zh ? "往返耗时" : "Round trip"}</small>
+            <b>{connection ? (preview ? "—" : latency) : "—"}<em>ms</em></b>
+          </span>
           <button
-            className="btn outline"
+            className="btn outline mx-go"
             disabled={!supports("maintenance.connection.check") || working}
             onClick={() => void run("connection")}
           >
+            <Icon name="pulse" extra={`sm${busy === "connection" ? " dx-spin" : ""}`} />
             {zh ? "检查连接" : "Check connection"}
           </button>
-        </header>
+        </div>
         {connection ? (
           <>
-            <span className="tiny muted">
-              {zh ? "往返耗时" : "Round trip"} {preview ? "—" : latency} ms
-            </span>
-            <ul className="maintenance-checks">
-              {connection.checks.map((check) => (
-                <li key={check.id}>
-                  <span>
+            <ul className="maintenance-checks mx-checks">
+              {connection.checks.map((check, index) => (
+                <li key={check.id} className={`tone-${check.status}`} style={{ "--i": index } as CSSProperties}>
+                  <span className="mx-check-name">
+                    <i aria-hidden="true" />
                     {check.id === "bridge"
                       ? "Studio Bridge"
                       : check.id === "session"
@@ -685,6 +755,7 @@ export function NativeMaintenancePane({
           </>
         ) : null}
       </section>
+      </div>
       {confirm && plan ? (
         <div className="modal-backdrop" onClick={() => setConfirm(false)}>
           <section

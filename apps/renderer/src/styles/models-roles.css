@@ -2618,3 +2618,278 @@ body.is-wsx-sorting { cursor: grabbing; }
 .wsx-chain-heading { display: flex; align-items: center; gap: var(--sp-12); }
 .wsx-chain-heading > .wsx-section-head { flex: 1; min-width: 0; }
 .wsx-chain-heading > .btn { flex: none; }
+
+/* ---------- 模型用途（chat / image / video / tts / stt / embedding） ----------
+   用途色只来自既有语义色：每个 data-purpose 设一个 --pc，芯片、分段、卡片、
+   步骤条都从它取色，不另造调色板。 */
+:is(.mc-purpose-chip, .mc-purpose-seg button, .mc-purpose-tile, .mp-hero, .mc-purpose-note, .mc-purpose-filter button, .mc-role-tool)[data-purpose] { --pc: var(--accent); }
+:is(.mc-purpose-chip, .mc-purpose-seg button, .mc-purpose-tile, .mp-hero, .mc-purpose-note, .mc-purpose-filter button, .mc-role-tool)[data-purpose="image"] { --pc: var(--blue); }
+:is(.mc-purpose-chip, .mc-purpose-seg button, .mc-purpose-tile, .mp-hero, .mc-purpose-note, .mc-purpose-filter button, .mc-role-tool)[data-purpose="video"] { --pc: var(--red); }
+:is(.mc-purpose-chip, .mc-purpose-seg button, .mc-purpose-tile, .mp-hero, .mc-purpose-note, .mc-purpose-filter button, .mc-role-tool)[data-purpose="tts"] { --pc: var(--green); }
+:is(.mc-purpose-chip, .mc-purpose-seg button, .mc-purpose-tile, .mp-hero, .mc-purpose-note, .mc-purpose-filter button, .mc-role-tool)[data-purpose="stt"] { --pc: var(--amber); }
+:is(.mc-purpose-chip, .mc-purpose-seg button, .mc-purpose-tile, .mp-hero, .mc-purpose-note, .mc-purpose-filter button, .mc-role-tool)[data-purpose="embedding"] { --pc: var(--text-3); }
+.mc-purpose-seg button[data-purpose="inherit"] { --pc: var(--text-3); }
+
+.mc-purpose-chip {
+  display: inline-flex; align-items: center; gap: var(--sp-4);
+  height: 18px; padding: 0 var(--sp-6);
+  border-radius: var(--r-full);
+  font-size: var(--fs-11); font-weight: var(--fw-medium);
+  color: var(--pc);
+  background: color-mix(in srgb, var(--pc) 11%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pc) 22%, transparent);
+  white-space: nowrap;
+  flex: none;
+}
+.mc-purpose-chip .icon { width: 11px; height: 11px; }
+.mc-purpose-count {
+  min-width: 14px; height: 14px; padding: 0 var(--sp-4);
+  border-radius: var(--r-full);
+  font-size: var(--fs-10); line-height: 14px; text-align: center;
+  color: var(--surface);
+  background: var(--pc);
+  font-variant-numeric: tabular-nums;
+}
+.mp-purpose-sum { display: inline-flex; flex-wrap: wrap; gap: var(--sp-4); margin-left: var(--sp-4); }
+
+/* 分段：选中项用自己的用途色铺底，切换只渐变颜色。 */
+.mc-purpose-seg {
+  display: inline-flex; flex-wrap: wrap; gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  background: var(--surface-2, var(--bg));
+}
+.mc-purpose-seg button {
+  display: inline-flex; align-items: center; gap: var(--sp-4);
+  height: 26px; padding: 0 var(--sp-10);
+  border: 0; border-radius: var(--r-6, 6px);
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+.mc-purpose-seg button:hover:not(:disabled):not(.is-on) { color: var(--text); background: var(--accent-softer); }
+.mc-purpose-seg button.is-on {
+  color: var(--pc);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--pc) 35%, transparent), 0 1px 3px var(--lux-shade, rgba(0, 0, 0, 0.06));
+}
+.mc-purpose-seg button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+.mc-purpose-seg button:disabled { opacity: 0.5; cursor: default; }
+
+.mc-purpose-note {
+  display: flex; align-items: flex-start; gap: var(--sp-6);
+  margin: var(--sp-8) 0 0;
+  padding: var(--sp-8) var(--sp-10);
+  border-radius: var(--r-8);
+  font-size: var(--fs-12); line-height: 1.5;
+  color: var(--text-2);
+  background: color-mix(in srgb, var(--pc, var(--accent)) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pc, var(--accent)) 20%, transparent);
+  animation: var(--motion-reveal);
+}
+.mc-purpose-note > .icon { flex: none; margin-top: 2px; color: var(--pc, var(--accent)); }
+
+/* ---------- 供应商编辑器：顶栏 + 三步进度 ---------- */
+.mp-hero {
+  position: relative;
+  display: flex; align-items: center; gap: var(--sp-12);
+  margin-bottom: var(--sp-16);
+  padding: var(--sp-12) var(--sp-16);
+  border: 1px solid var(--border);
+  border-radius: var(--r-10);
+  background:
+    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--pc) 10%, transparent), transparent 60%),
+    var(--surface);
+  overflow: hidden;
+  transition: background var(--dur-slow) var(--ease-out), border-color var(--dur-slow) var(--ease-out);
+}
+.mp-hero-mark {
+  display: grid; place-items: center;
+  width: 40px; height: 40px; flex: none;
+  border-radius: var(--r-10);
+  color: var(--pc);
+  background: color-mix(in srgb, var(--pc) 12%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pc) 24%, transparent);
+  transition: color var(--dur-slow) var(--ease-out), background var(--dur-slow) var(--ease-out), box-shadow var(--dur-slow) var(--ease-out);
+}
+.mp-hero-mark .icon { width: 20px; height: 20px; }
+.mp-hero-title { display: flex; flex-direction: column; gap: var(--sp-4); min-width: 0; }
+.mp-hero-title > b { font-size: calc(15px * var(--text-font-scale)); font-weight: var(--fw-semibold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mp-hero-chips { display: flex; flex-wrap: wrap; gap: var(--sp-6); align-items: center; }
+
+/* 步骤条：底线是一条轨道，已完成的部分按 --mp-progress 用 scale 填满。 */
+.mp-steps {
+  position: relative;
+  display: flex; gap: var(--sp-4);
+  margin: 0 0 0 auto; padding: 0 0 var(--sp-6);
+  list-style: none;
+}
+.mp-steps::before,
+.mp-steps::after {
+  content: "";
+  position: absolute; left: var(--sp-10); right: var(--sp-10); bottom: 0;
+  height: 2px; border-radius: var(--r-full);
+}
+.mp-steps::before { background: var(--border); }
+.mp-steps::after {
+  background: linear-gradient(to right, var(--accent), var(--pc));
+  transform-origin: left center;
+  transform: scaleX(var(--mp-progress, 0));
+  transition: transform var(--dur-slower) var(--ease-emphasis);
+}
+.mp-steps button {
+  display: inline-flex; align-items: center; gap: var(--sp-6);
+  height: 28px; padding: 0 var(--sp-10);
+  border: 0; border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.mp-steps button:hover { background: var(--accent-softer); color: var(--text); }
+.mp-steps button:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 1px; }
+.mp-step-dot {
+  display: grid; place-items: center;
+  width: 18px; height: 18px;
+  border-radius: 50%;
+  font-size: var(--fs-11); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  transition: background var(--dur) var(--ease-out), color var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out);
+}
+.mp-step-dot .icon { width: 11px; height: 11px; }
+.mp-steps li.is-done button { color: var(--text-2); }
+.mp-steps li.is-done .mp-step-dot {
+  color: var(--surface);
+  background: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
+}
+
+/* 区块序号与步骤条同号，方便跟着顶栏走。 */
+.mp-sec-num {
+  display: inline-grid; place-items: center;
+  width: 20px; height: 20px; flex: none;
+  border-radius: var(--r-6, 6px);
+  font-size: var(--fs-11); font-weight: var(--fw-semibold);
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+#mpStepConnect, #mpStepModels, #mpStepVerify { scroll-margin-top: var(--sp-16); }
+
+/* ---------- 新建：先选用途 ---------- */
+.mp-purpose-pick { margin-bottom: var(--sp-16); }
+.mp-purpose-pick-head { display: flex; align-items: baseline; gap: var(--sp-8); margin-bottom: var(--sp-10); }
+.mp-purpose-pick-head > b { font-size: var(--fs-13, 13px); font-weight: var(--fw-semibold); }
+.mp-purpose-pick-head > span { font-size: var(--fs-12); color: var(--text-3); }
+.mp-purpose-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: var(--sp-10);
+}
+.mc-purpose-tile {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  column-gap: var(--sp-10); row-gap: 2px;
+  align-items: center;
+  padding: var(--sp-12);
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: var(--r-10);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+  animation: var(--motion-reveal);
+  transition:
+    border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out),
+    background var(--dur) var(--ease-out),
+    translate var(--dur) var(--ease-out);
+}
+.mc-purpose-tile:nth-child(2) { animation-delay: var(--stagger); }
+.mc-purpose-tile:nth-child(3) { animation-delay: calc(2 * var(--stagger)); }
+.mc-purpose-tile:nth-child(4) { animation-delay: calc(3 * var(--stagger)); }
+.mc-purpose-tile:nth-child(5) { animation-delay: calc(4 * var(--stagger)); }
+.mc-purpose-tile:hover {
+  border-color: color-mix(in srgb, var(--pc) 40%, var(--border));
+  translate: 0 -1px;
+}
+.mc-purpose-tile:active { translate: 0; }
+.mc-purpose-tile:focus-visible { outline: 2px solid var(--accent-border); outline-offset: 2px; }
+.mc-purpose-tile.is-on {
+  border-color: color-mix(in srgb, var(--pc) 55%, transparent);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--pc) 9%, var(--surface)), var(--surface) 70%);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--pc) 12%, transparent),
+    0 6px 18px -8px color-mix(in srgb, var(--pc) 40%, transparent);
+}
+.mc-purpose-tile-ic {
+  grid-row: 1 / span 2;
+  display: grid; place-items: center;
+  width: 34px; height: 34px;
+  border-radius: var(--r-8);
+  color: var(--pc);
+  background: color-mix(in srgb, var(--pc) 12%, transparent);
+  transition: background var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
+}
+.mc-purpose-tile.is-on .mc-purpose-tile-ic { color: var(--surface); background: var(--pc); }
+.mc-purpose-tile-name { font-size: var(--fs-13, 13px); font-weight: var(--fw-semibold); }
+.mc-purpose-tile-desc { font-size: var(--fs-11); color: var(--text-3); line-height: 1.4; }
+
+/* ---------- 连接：请求地址预览、API 类型 ---------- */
+.mp-req-preview {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6);
+  margin-top: var(--sp-6);
+  font-size: var(--fs-11);
+  animation: var(--motion-reveal);
+}
+.mp-req-label { color: var(--text-3); }
+.mp-req-preview code {
+  padding: 1px var(--sp-6);
+  border-radius: var(--r-4);
+  font-family: var(--font-mono);
+  color: var(--text-2);
+  background: var(--accent-softer);
+  word-break: break-all;
+}
+.mp-warn { display: flex; align-items: center; gap: var(--sp-4); margin-top: var(--sp-4); color: var(--amber); animation: var(--motion-reveal); }
+.mp-api-purpose { margin-bottom: var(--sp-10); }
+.mp-api-desc { margin-top: var(--sp-8); margin-bottom: 0; }
+
+/* ---------- 模型：拉取被拦的原因写在按钮旁 ---------- */
+.mc-fetch-group { display: inline-flex; align-items: center; gap: var(--sp-8); margin-left: auto; min-width: 0; }
+.mc-fetch-reason {
+  display: inline-flex; align-items: center; gap: var(--sp-4);
+  font-size: var(--fs-11); color: var(--text-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  animation: var(--motion-reveal);
+}
+
+/* ---------- 底栏：写入位置 ---------- */
+.mp-foot-step { display: inline-flex; }
+.mp-foot-path {
+  display: inline-flex; align-items: center; gap: var(--sp-4);
+  min-width: 0; max-width: 42ch;
+  font-size: var(--fs-11); color: var(--text-3);
+}
+.mp-foot-path .icon { flex: none; }
+
+/* ---------- 列表：用途筛选 ---------- */
+.mr-toolbar .mc-purpose-filter button { display: inline-flex; align-items: center; gap: var(--sp-4); }
+.mr-toolbar .mc-purpose-filter button.active[data-purpose] { color: var(--pc); }
+.pv-name .mc-purpose-chip { height: 16px; }
+
+/* ---------- 角色：对话工具开关 ---------- */
+.mc-role-tool {
+  border-color: color-mix(in srgb, var(--pc) 24%, var(--border));
+  background: linear-gradient(170deg, color-mix(in srgb, var(--pc) 5%, var(--surface)), var(--surface) 55%);
+}
+.mc-role-tool > h3 > .icon { color: var(--pc); }

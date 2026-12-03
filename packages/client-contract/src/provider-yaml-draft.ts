@@ -185,7 +185,7 @@ export function providerModelYamlNode(model: ModelCatalogEntry | ModelProviderMo
 /** One `modelOverrides:` row, sparse like the Host writer. */
 export function providerOverrideYamlNode(override: ModelOverridePatch, previous: Record<string, unknown> | undefined): Record<string, unknown> {
   const row: Record<string, unknown> = { ...previous };
-  for (const key of ["name", "contextWindow", "maxContextWindow", "maxTokens", "reasoning", "thinking", "supportsTools", "input", "cost", "omitMaxOutputTokens", "preferWebsockets", "premiumMultiplier", "imageCountBudget", "headers", "contextPromotionTarget", "compactionModel", "remoteCompaction", "snapcompactShape"]) delete row[key];
+  for (const key of ["name", "kind", "api", "contextWindow", "maxContextWindow", "maxTokens", "reasoning", "thinking", "supportsTools", "input", "cost", "omitMaxOutputTokens", "preferWebsockets", "premiumMultiplier", "imageCountBudget", "headers", "contextPromotionTarget", "compactionModel", "remoteCompaction", "snapcompactShape"]) delete row[key];
   Object.assign(row,bedrockCompatNode(previous,override.bedrockMessagesApi));
   const compat = { ...nestedNode(row.compat) };
   for (const key of ["requiresThinkingPresence", "extendedCacheTtlBeta", "statefulResponses"] as const) {
@@ -194,6 +194,10 @@ export function providerOverrideYamlNode(override: ModelOverridePatch, previous:
   if (Object.keys(compat).length) row.compat = compat; else delete row.compat;
   if (override.preferWebsockets !== undefined) row.preferWebsockets = override.preferWebsockets;
   if (override.name !== undefined) row.name = override.name;
+  // Purpose and wire API: a gateway's discovered image model is chat until an
+  // override says `kind: image` or moves it onto a runner API.
+  if (override.kind) row.kind = override.kind;
+  if (override.api) row.api = mapApiAlias(override.api);
   if (override.contextWindow !== undefined) row.contextWindow = override.contextWindow;
   if (override.maxContextWindow !== undefined) row.maxContextWindow = override.maxContextWindow;
   if (override.maxTokens !== undefined) row.maxTokens = override.maxTokens;

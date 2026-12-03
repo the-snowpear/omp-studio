@@ -196,6 +196,7 @@ export function registerChromeUpdatesIpc(options: ChromeUpdatesIpcOptions): Chro
 
   const removeAll = (): void => {
     ipc.removeHandler(CHROME_UPDATES_CHANNELS.versionGet);
+    ipc.removeHandler(CHROME_UPDATES_CHANNELS.snapshot);
     ipc.removeHandler(CHROME_UPDATES_CHANNELS.check);
     ipc.removeHandler(CHROME_UPDATES_CHANNELS.startApp);
     ipc.removeHandler(CHROME_UPDATES_CHANNELS.startRuntime);
@@ -210,6 +211,8 @@ export function registerChromeUpdatesIpc(options: ChromeUpdatesIpcOptions): Chro
   };
 
   removeAll();
+
+  ipc.handle(CHROME_UPDATES_CHANNELS.snapshot, () => null);
 
   ipc.handle(CHROME_UPDATES_CHANNELS.versionGet, (event) => {
     if (event.sender.isDestroyed() || !options.isTrustedSender(event.sender)) return null;

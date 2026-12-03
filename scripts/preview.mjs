@@ -37,10 +37,9 @@ const electronDist = join(root, "node_modules", "electron", "dist");
  * distribution (see preparePreviewElectron). Never copied forward.
  */
 const staleRuntimeDir = join(electronDist, "runtime");
-const previewElectronDir = production
-  ? join(root, "outputs", "production-preview", "electron")
-  : join(root, "outputs", "preview-electron");
-const previewElectronExe = join(previewElectronDir, "OMP Studio.exe");
+const previewElectronCopies = production
+  ? join(root, "outputs", "production-preview", "electrons")
+  : join(root, "outputs", "preview-electrons");
 const appIcon = join(root, "apps", "desktop", "resources", "icon.ico");
 const rceditExe = join(root, "node_modules", "electron-winstaller", "vendor", "rcedit.exe");
 
@@ -133,7 +132,7 @@ async function waitForRenderer(child) {
   throw new Error(`Renderer did not become ready at ${previewUrl}`);
 }
 
-async function registerWindowsPreviewShortcut(targetExe = previewElectronExe) {
+async function registerWindowsPreviewShortcut(targetExe) {
   if (process.platform !== "win32") return;
   const appData = process.env.APPDATA;
   if (!appData) return;
@@ -256,17 +255,8 @@ async function preparePreviewElectron(runtime) {
     throw new Error("Preview icon resources are missing. Expected apps/desktop/resources/icon.ico and rcedit.exe.");
   }
 
-  let electronDirectory = previewElectronDir;
-  let stagedTempDirectory;
-  if (production) {
-    const copies = join(root, "outputs", "production-preview", "electrons");
-    await mkdir(copies, { recursive: true });
-    electronDirectory = await mkdtemp(join(copies, "electron-"));
-    stagedTempDirectory = electronDirectory;
-  } else {
-    await removeDirectoryWithin(join(root, "outputs"), electronDirectory);
-    await mkdir(electronDirectory, { recursive: true });
-  }
+  await mkdir(previewElectronCopies, { recursive: true });
+  const electronDirectory = await mkdtemp(join(previewElectronCopies, "electron-"));
   try {
     // Renaming electron.exe makes Electron report app.isPackaged === true, so the
     // Desktop Host puts its managed Runtime tree at <previewElectronDir>/runtime.
@@ -321,9 +311,7 @@ async function preparePreviewElectron(runtime) {
     await registerWindowsPreviewShortcut(exePath);
     return exePath;
   } catch (error) {
-    if (stagedTempDirectory) {
-      await rm(stagedTempDirectory, { recursive: true, force: true }).catch(() => {});
-    }
+    await rm(electronDirectory, { recursive: true, force: true }).catch(() => {});
     throw error;
   }
 }

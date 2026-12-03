@@ -105,7 +105,14 @@ import {
 } from "../../exec/settings";
 import { cfgNoJudge, cfgNoSpotlight, cfgOffline } from "../../config/auxiliary-model-policy";
 import { cfgEncourageEdits } from "../../session/settings";
-import { cfgCommitEnabled, cfgFindHitThreshold, cfgFindVerifyModel, cfgTodoMidRunNudges } from "../../tools/settings";
+import {
+	cfgCommitEnabled,
+	cfgFindHitThreshold,
+	cfgFindVerifyModel,
+	cfgGenerateImageEnabled,
+	cfgSpeechgenEnabled,
+	cfgTodoMidRunNudges,
+} from "../../tools/settings";
 import { cfgTtsrRepeatMode } from "../../export/ttsr-settings";
 import { cfgComposerPredictions, cfgRecapEnabled, cfgRecapIdleSeconds } from "../../modes/settings";
 import { cfgSpeechSpeed, cfgTtsLocalSpeed } from "../../tts/settings";
@@ -229,6 +236,8 @@ const HANDLES: Record<FeatureSettingKey, AnySetting> = {
 	"stt.enabled": cfgSttEnabled,
 	"stt.language": cfgSttLanguage,
 	"stt.submitTrigger": cfgSttSubmitTrigger,
+	"generate_image.enabled": cfgGenerateImageEnabled,
+	"speechgen.enabled": cfgSpeechgenEnabled,
 	"eval.tools.enabled": cfgEvalToolsEnabled,
 	"mcp.shared": cfgMcpShared,
 	"mcp.idleStopMinutes": cfgMcpIdleStopMinutes,
