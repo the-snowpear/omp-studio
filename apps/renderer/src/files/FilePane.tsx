@@ -15,13 +15,14 @@ import type { FileMenuAction } from "../menus";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { previewFile, previewFileBlob, previewFilePatch } from "../preview/filesPreview";
 import { FileDocumentContext } from "./fileLinks";
-import { fileBadge, fileKind, formatBytes, textEditable } from "./fileTypes";
+import { extension, fileBadge, fileKind, formatBytes, textEditable } from "./fileTypes";
 import type { FileDocument } from "./fileDocuments";
 import type { FileViewerActions } from "./fileActions";
 import { DEFAULT_EDITOR_PREFS, useEditorDisplayPrefs } from "./filePreferences";
 import { EMPTY_MARKS, parsePatchMarks } from "./gitMarks";
 import { FileHeader, MOD_KEY, type FileMenuEntry, type FileModeOption, type FileTool } from "./FileHeader";
 import { FileStatusBar } from "./FileStatusBar";
+import { ImageHeaderTools, ImagePane, useImageView } from "./ImagePane";
 import type { EditorCommands, EditorController, EditorCursor } from "./FileTextEditor";
 import { OfficePane } from "./OfficePane";
 import { MARKDOWN_SPLIT_MIN_WIDTH, markdownModes, revealMarkdownFragment, useMarkdownScroll } from "./markdownView";
@@ -41,6 +42,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   const [mode, setMode] = useState<FileViewMode>(descriptor.mode ?? (kind === "markdown" || kind === "spreadsheet" ? "preview" : "source"));
   const { prefs, setFont, toggleWrap } = useEditorDisplayPrefs(preview);
   const [cursor, setCursor] = useState<EditorCursor | null>(null), [info, setInfo] = useState("");
+  const [imageView, setImageView] = useImageView(`${descriptor.path}\u0000${state.file.version}`);
   const [patch, setPatch] = useState(""), [splitDiff, setSplitDiff] = useState(false);
   const [notice, setNotice] = useState(""), [width, setWidth] = useState(900);
   const controller = useRef<EditorController | null>(null), pane = useRef<HTMLElement>(null);
@@ -109,6 +111,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   ];
 
   const name = state.file.name || descriptor.title, relativePath = state.file.path || descriptor.path;
+  const mime = resource?.file.mime ?? state.file.mime, jpeg = mime ? mime === "image/jpeg" : ["jpg", "jpeg"].includes(extension(relativePath));
   const copy = (text: string, done: string) => { void (surface.defaultView?.navigator.clipboard ?? navigator.clipboard).writeText(text).then(() => setNotice(done), () => setNotice(zh ? "复制失败" : "Copy failed")); };
   const addContext = async (lines?: readonly [number, number]) => {
     if (!actions) return;
@@ -189,7 +192,7 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   else if (kind === "markdown") body = <div ref={markdownRef} className="file-markdown">{markdown}</div>;
   else if (kind === "office") body = <OfficePane resource={resource} preview={preview} onSettings={onSettings} initialPage={descriptor.page} onPage={page => onViewState({ page })} />;
   else if (kind === "pdf" && source) body = <PdfPane url={source} initialPage={descriptor.page} onPage={page => onViewState({ page })} onPages={pages => setInfo(zh ? `${pages} 页` : `${pages} pages`)} />;
-  else if (kind === "image" && source) body = <ImagePane url={source} name={name} onInfo={setInfo} />;
+  else if (kind === "image" && source) body = <ImagePane url={source} name={name} view={imageView} onView={setImageView} onInfo={setInfo} />;
   else if ((kind === "audio" || kind === "video") && source) body = <MediaPane kind={kind} url={source} visible={visible} time={descriptor.time} onTime={time => onViewState({ time })} onInfo={setInfo} />;
   else if (kind === "spreadsheet" && ((editable && state.loaded) || source)) body = <SpreadsheetPane {...(editable && state.loaded ? { text: state.text } : { url: source })} />;
   else body = <FileEmpty badge={badge} loading={!error} title={error ? (zh ? "无法在窗口中显示" : "Cannot display in window") : (zh ? "正在读取文件…" : "Loading file…")} detail={error ? (zh ? "可以刷新重试，或下载后用系统应用打开。" : "Try refreshing, or download and open with a system app.") : undefined} />;
@@ -198,7 +201,8 @@ export default function FilePane({ id, descriptor, session, visible, onSettings,
   return <section ref={pane} className={`file-pane${narrow ? " is-narrow" : ""}`} aria-label={descriptor.title}>
     <FileHeader outsideProject={descriptor.source === "system"} path={relativePath} badge={badge} dirty={state.dirty} readOnly={editable && state.loaded && !state.file.writable} demo={preview && marks} git={git}
       modes={modes} mode={view} onMode={changeMode} tools={tools} menu={menu} onCopyPath={() => copy(relativePath, descriptor.source === "system" ? (zh ? "已复制路径" : "Copied path") : (zh ? "已复制相对路径" : "Copied relative path"))}
-      save={editable && (state.dirty || state.saving) ? { saving: state.saving, disabled: !state.dirty || state.saving || !state.file.writable, run: () => { void session.save(); } } : null} />
+      save={editable && (state.dirty || state.saving) ? { saving: state.saving, disabled: !state.dirty || state.saving || !state.file.writable, run: () => { void session.save(); } } : null}
+      extra={kind === "image" && source ? <ImageHeaderTools url={source} name={name} jpeg={jpeg} view={imageView} onView={setImageView} preview={preview} marks={marks} onNotice={setNotice} /> : null} />
     {state.external ? <div className="file-banner is-warning" role="status"><Icon name="alert" extra="sm" /><span>{zh ? "磁盘上的文件已被修改，你的本地修改已保留。" : "File changed on disk. Your local edits are preserved."}</span><span className="file-banner-actions"><button className="btn small outline" onClick={() => { void session.compare(); }}>{zh ? "比较" : "Compare"}</button><button className="btn small outline" onClick={() => { void session.load(true); }}>{zh ? "重新加载" : "Reload"}</button><button className="btn small primary" onClick={() => { void session.save(true); }}>{zh ? "用本地修改覆盖" : "Overwrite with mine"}</button></span></div> : null}
     {error || state.error ? <div className="file-banner is-error" role="alert"><Icon name="alert-c" extra="sm" /><span>{error || state.error}</span><span className="file-banner-actions"><button className="btn small outline" onClick={refresh}>{zh ? "重试" : "Retry"}</button></span></div> : null}
     <div className="file-content"><Suspense fallback={<FileEmpty badge={badge} loading title={zh ? "正在加载查看器…" : "Loading viewer…"} />}>
@@ -219,19 +223,6 @@ function FileEmpty({ badge, title, detail, loading = false }: { badge: { badge: 
   return <div className="file-empty"><span className={`file-badge is-large tone-${badge.tone}${loading ? " is-loading" : ""}`} aria-hidden="true">{badge.badge}</span><h3>{title}</h3>{detail ? <p>{detail}</p> : null}</div>;
 }
 
-function ImagePane({ url, name, onInfo }: { url: string; name: string; onInfo: (info: string) => void }) {
-  const { resolvedLanguage } = useI18n();
-  const zh = resolvedLanguage === "zh";
-  const [scale, setScale] = useState<number | null>(null), [rotation, setRotation] = useState(0), [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
-  const viewport = useRef<HTMLDivElement>(null), drag = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
-  const fitted = natural && viewport.current ? Math.min(1, (viewport.current.clientWidth - 32) / natural.width, (viewport.current.clientHeight - 32) / natural.height) : 1;
-  const zoom = (factor: number) => setScale(value => Math.min(8, Math.max(0.1, (value ?? fitted) * factor)));
-  return <div className="file-image"><div className="file-subbar">
-    <span className="file-seg"><button type="button" className={scale === null ? "active" : ""} onClick={() => setScale(null)} data-tip={zh ? "适应窗口" : "Fit to window"}><Icon name="expand" extra="sm" />{zh ? "适应" : "Fit"}</button><button type="button" className={scale === 1 ? "active" : ""} onClick={() => setScale(1)} data-tip={zh ? "实际大小" : "Actual size"}>1:1</button></span>
-    <span className="file-zoom"><button type="button" aria-label={zh ? "缩小" : "Zoom out"} onClick={() => zoom(1 / 1.25)}>−</button><span>{Math.round((scale ?? fitted) * 100)}%</span><button type="button" aria-label={zh ? "放大" : "Zoom in"} onClick={() => zoom(1.25)}>+</button></span>
-    <button type="button" className="icon-btn" aria-label={zh ? "旋转 90°" : "Rotate 90°"} data-tip={zh ? "旋转 90°" : "Rotate 90°"} onClick={() => setRotation(value => value + 90)}><Icon name="rotate" extra="sm" /></button>
-  </div><div className="file-image-canvas" ref={viewport} onWheel={event => { if (event.ctrlKey || event.metaKey) { event.preventDefault(); zoom(event.deltaY < 0 ? 1.1 : 1 / 1.1); } }} onPointerDown={event => { const element = viewport.current!; drag.current = { x: event.clientX, y: event.clientY, left: element.scrollLeft, top: element.scrollTop }; element.setPointerCapture(event.pointerId); }} onPointerMove={event => { if (drag.current && viewport.current) { viewport.current.scrollLeft = drag.current.left - event.clientX + drag.current.x; viewport.current.scrollTop = drag.current.top - event.clientY + drag.current.y; } }} onPointerUp={() => { drag.current = null; }}><img src={url} alt={name} draggable={false} onLoad={event => { const image = event.currentTarget; setNatural({ width: image.naturalWidth, height: image.naturalHeight }); onInfo(`${image.naturalWidth} × ${image.naturalHeight}`); }} style={{ maxWidth: scale === null ? "100%" : "none", maxHeight: scale === null ? "100%" : "none", zoom: scale ?? 1, transform: `rotate(${rotation}deg)` }} /></div></div>;
-}
 function MediaPane({ kind, url, visible, time = 0, onTime, onInfo }: { kind: "audio" | "video"; url: string; visible: boolean; time?: number | undefined; onTime: (time: number) => void; onInfo: (info: string) => void }) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";

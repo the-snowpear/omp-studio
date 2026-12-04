@@ -191,6 +191,13 @@ const PATHS = {
   code: '<path d="M6.2 2.8 2.6 8l3.6 5.2M9.8 2.8 13.4 8l-3.6 5.2"/>',
   wrap: '<path d="M2 3.5h12M2 7.5h9.3a2.2 2.2 0 0 1 0 4.4H8"/><path d="M9.6 10.3 8 11.9l1.6 1.6M2 11.9h3.4"/>',
   rotate: '<rect x="2.5" y="6.5" width="7" height="7" rx="1"/><path d="M7.5 2.5h1.8a4 4 0 0 1 4 4v1.6"/><path d="m11.6 6.6 1.7 1.6 1.6-1.6"/>',
+  // `rotate` 的水平镜像：方块在右下，箭头沿左边向下。
+  "rotate-left": '<rect x="6.5" y="6.5" width="7" height="7" rx="1"/><path d="M8.5 2.5H6.7a4 4 0 0 0-4 4v1.6"/><path d="m4.4 6.6-1.7 1.6-1.6-1.6"/>',
+  // 翻转：虚线对称轴 + 一对镜像三角。
+  "flip-h": '<path d="M8 2v12" stroke-dasharray="2 2"/><path d="M6 4.5 2.5 8 6 11.5zM10 4.5 13.5 8 10 11.5z"/>',
+  "flip-v": '<path d="M2 8h12" stroke-dasharray="2 2"/><path d="M4.5 6 8 2.5 11.5 6zM4.5 10 8 13.5 11.5 10z"/>',
+  crop: '<path d="M4.5 2v9.5H14"/><path d="M2 4.5h9.5V14"/>',
+  arrow: '<path d="M3.5 12.5 12.5 3.5M7 3.5h5.5V9"/>',
   // 斜置标签牌，单笔闭合，无孔（孔在 14px 下会闭合）。
   tag: '<path d="M9 2.4h4.4v4.4L7.8 12.6 3.2 8z"/>',
   // 单笔闭合水滴。

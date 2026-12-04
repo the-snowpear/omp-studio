@@ -25,12 +25,14 @@ export function FileModeSwitch({ modes, mode, onMode }: { modes: FileModeOption[
 }
 
 /** Breadcrumb, state badges, view switch, tool icons, Save and the ⋯ menu. */
-export function FileHeader({ outsideProject = false, path, badge, dirty, readOnly, demo, git, modes, mode, onMode, tools, save, menu, onCopyPath }: {
+export function FileHeader({ outsideProject = false, path, badge, dirty, readOnly, demo, git, modes, mode, onMode, tools, save, menu, onCopyPath, extra }: {
   outsideProject?: boolean; path: string; badge: { badge: string; tone: string; label: string }; dirty: boolean; readOnly: boolean; demo: boolean;
   git: { additions: number; deletions: number } | null;
   modes: FileModeOption[] | null; mode: FileViewMode; onMode: (mode: FileViewMode) => void;
   tools: FileTool[]; save: { saving: boolean; disabled: boolean; run: () => void } | null;
   menu: FileMenuEntry[]; onCopyPath: () => void;
+  /** Format-specific controls (image zoom and editing) shown left of the shared tools. */
+  extra?: ReactNode | undefined;
 }) {
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -47,6 +49,7 @@ export function FileHeader({ outsideProject = false, path, badge, dirty, readOnl
       {demo ? <span className="file-tag">{zh ? "演示" : "Demo"}</span> : null}
     </div>
     <div className="file-header-actions">
+      {extra}
       {modes && modes.length > 1 && <FileModeSwitch modes={modes} mode={mode} onMode={onMode} />}
       {tools.map(tool => <button key={tool.id} type="button" className={`icon-btn file-tool${tool.active ? " is-active" : ""}`} aria-pressed={tool.active} aria-label={tool.tip} data-tip={tool.tip} disabled={tool.disabled} onClick={tool.run}><Icon name={tool.icon} extra="sm" /></button>)}
       {save ? <button type="button" className="file-save" disabled={save.disabled} onClick={save.run} data-tip={zh ? `保存（${MOD_KEY} S）` : `Save (${MOD_KEY} S)`}>{save.saving ? <span className="file-spinner" aria-hidden="true" /> : <Icon name="save" extra="sm" />}{save.saving ? (zh ? "保存中" : "Saving") : (zh ? "保存" : "Save")}</button> : null}

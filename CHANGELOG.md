@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- 图片窗口的缩放控件移到标题行，编辑工具改为不占用图片空间的浮窗；支持旋转、翻转、比例裁剪、画笔 / 矩形 / 箭头 / 文字标注、撤销，以及复制和另存为编辑后的副本。JPEG 保持 JPEG，其余导出 PNG，不覆盖原文件。
+- Move image zoom controls into the title row and editing tools into an overlay; add rotation, flips, aspect-locked cropping, pen / rectangle / arrow / text annotations, undo, and copy/save of edited images. Keep JPEG output for JPEG sources and use PNG otherwise, without overwriting the source.
+
 ## [0.2.14] - 2026-12-04
 
 ### Changed
