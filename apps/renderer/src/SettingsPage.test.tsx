@@ -1,7 +1,7 @@
 import { selectOption } from "./test/selectOption";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi, type Mock } from "vitest";
-import type { RuntimeSettingsReadModel } from "@omp-studio/client-contract";
+import type { RuntimeSettingsReadModel, StudioClient } from "@omp-studio/client-contract";
 import { GUI_SETTING_KEYS } from "@omp-studio/studio-protocol";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
@@ -105,6 +105,45 @@ describe("settings navigation and real preferences", () => {
     expect(await screen.findByRole("heading", { name: /语音输入/ })).toBeTruthy();
   });
 
+  it.each(["direct link", "search"] as const)("loads analysis engine paths on the first Files visit via %s", async entry => {
+    const settings = [{ key: "binja.installDir", value: "C:/Binary Ninja", source: "env" }];
+    const command = vi.fn(async () => ({ requestId: "feature-settings" }));
+    const client = {
+      command,
+      query: vi.fn(async () => { throw new Error("Time Travel unavailable"); }),
+      getState: () => ({ commands: { "feature-settings": { status: "completed", result: { result: { settings } } } } }),
+    } as unknown as StudioClient;
+    const nativeContext = {
+      available: true,
+      sessionId: "s",
+      capabilities: {
+        profile: "limited" as const, hash: "settings", generatedAt: "2026-12-02",
+        capabilities: ["preferences.features.get", "preferences.features.set"].map(id => ({ id, grade: "stable" as const, version: 1, evidence: "test" })),
+      },
+    };
+    const surface = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+      <BackgroundProvider preview={false} theme="light"><SettingsPage client={client} nativeContext={nativeContext} onSetApprovalMode={vi.fn()} /></BackgroundProvider>
+    </I18nProvider>;
+    if (entry === "direct link") setSettingsIntent("files", "binja.installDir");
+    const mounted = render(surface("zh"));
+    if (entry === "search") {
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "binja.installDir" } });
+      fireEvent.click(screen.getByRole("button", { name: /Binary Ninja 安装目录/ }));
+    }
+    const input = screen.getByRole("textbox", { name: "Binary Ninja 安装目录" });
+    await waitFor(() => expect(input).toHaveProperty("disabled", false));
+    expect(input).toHaveProperty("value", "C:/Binary Ninja");
+    expect(within(input.closest(".set-row")!).getByText("环境变量")).toBeTruthy();
+    fireEvent.change(input, { target: { value: "D:/Binary Ninja draft" } });
+    mounted.rerender(surface("en"));
+    expect(screen.getByRole("textbox", { name: "Binary Ninja install directory" })).toHaveProperty("value", "D:/Binary Ninja draft");
+    expect(within(input.closest(".set-row")!).getByText("Environment")).toBeTruthy();
+    mounted.rerender(surface("zh"));
+    expect(screen.getByRole("textbox", { name: "Binary Ninja 安装目录" })).toBe(input);
+    expect(within(input.closest(".set-row")!).getByText("环境变量")).toBeTruthy();
+    expect(command.mock.calls).toEqual([["preferences.features.get", { sessionId: "s" }]]);
+  });
+
   it("saves local appearance and startup settings; reset affects only its own section", () => {
     updateAppSettings({ theme: "dark", density: "cozy", restoreLastProject: false });
     renderSettings();
@@ -196,6 +235,40 @@ describe("Runtime settings and preview isolation", () => {
     openTab("常规与通知");
     openTab("上下文与记忆");
     expect(screen.getByRole("switch", { name: "空闲压缩" }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("restores inherited idle recap in preview and remembers global changes behind the session override", () => {
+    window.history.replaceState(null, "", "?preview=1&marks=off");
+    const surface = (language: "zh" | "en") => <PreviewModeProvider><I18nProvider forcedLanguage={language}>
+      <BackgroundProvider preview theme="light"><SettingsPage onSetApprovalMode={vi.fn()} /></BackgroundProvider>
+    </I18nProvider></PreviewModeProvider>;
+    try {
+      setSettingsIntent("interaction");
+      const mounted = render(surface("zh"));
+      const recap = screen.getByRole("switch", { name: "空闲回顾" });
+      const row = within(recap.closest(".set-row")!);
+      expect(recap.getAttribute("aria-checked")).toBe("false");
+      mounted.rerender(surface("en"));
+      expect(screen.getByRole("switch", { name: "Idle recap" })).toBe(recap);
+      expect(row.getByText("Runtime")).toBeTruthy();
+      fireEvent.click(row.getByRole("button", { name: "Clear session override" }));
+      expect(recap.getAttribute("aria-checked")).toBe("true");
+      expect(row.getByText("Default")).toBeTruthy();
+      expect(row.queryByRole("button", { name: "Clear session override" })).toBeNull();
+      mounted.rerender(surface("zh"));
+      expect(row.getByText("默认值")).toBeTruthy();
+      expect(recap.getAttribute("aria-checked")).toBe("true");
+
+      fireEvent.click(recap);
+      expect(row.getByText("用户")).toBeTruthy();
+      selectOption(screen.getByRole("combobox", { name: "运行设置保存范围" }), "仅当前会话");
+      fireEvent.click(recap);
+      expect(recap.getAttribute("aria-checked")).toBe("true");
+      fireEvent.click(row.getByRole("button", { name: "清除会话覆盖" }));
+      expect(recap.getAttribute("aria-checked")).toBe("false");
+      expect(row.getByText("用户")).toBeTruthy();
+      expect(screen.queryByText(/演示设置已更新/)).toBeNull();
+    } finally { window.history.replaceState(null, "", "/"); }
   });
 
   it("does not announce demo saves when preview marks are off", async () => {

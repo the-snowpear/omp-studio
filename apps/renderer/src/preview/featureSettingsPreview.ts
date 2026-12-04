@@ -1,5 +1,5 @@
-import type { FeatureSettingRow, PoolAccountOption } from "@omp-studio/studio-protocol";
-export const PREVIEW_FEATURE_SETTINGS: FeatureSettingRow[] = [
+import type { FeatureSettingKey, FeatureSettingRow, FeatureSettingValue, PoolAccountOption } from "@omp-studio/studio-protocol";
+export const PREVIEW_INHERITED_FEATURE_SETTINGS: FeatureSettingRow[] = [
   { key: "tools.commands", value: true, source: "default" },
   { key: "tools.commandDocs", value: "catalog", source: "default" },
   { key: "tools.commandInline", value: [], source: "default" },
@@ -87,7 +87,7 @@ export const PREVIEW_FEATURE_SETTINGS: FeatureSettingRow[] = [
   { key: "computer.takeover", value: "fallback", source: "default" },
   { key: "tools.restrictedFolders", value: ["private/credentials", "production-data"], source: "project" },
   { key: "extensionHandlers.modeControl", value: true, source: "default" },
-  { key: "recap.enabled", value: false, source: "runtime" },
+  { key: "recap.enabled", value: true, source: "default" },
   { key: "recap.idleSeconds", value: 240, source: "default" },
   { key: "compaction.idleEnabled", value: false, source: "default" },
   { key: "compaction.idleThresholdTokens", value: 200000, source: "default" },
@@ -100,6 +100,15 @@ export const PREVIEW_FEATURE_SETTINGS: FeatureSettingRow[] = [
   { key: "generate_image.enabled", value: false, source: "default" },
   { key: "speechgen.enabled", value: false, source: "default" },
 ];
+const PREVIEW_SESSION_OVERRIDES: Partial<Record<FeatureSettingKey, FeatureSettingValue>> = {
+  "recap.enabled": false,
+};
+
+export const PREVIEW_FEATURE_SETTINGS = PREVIEW_INHERITED_FEATURE_SETTINGS.map(row => {
+  const value = PREVIEW_SESSION_OVERRIDES[row.key];
+  return value === undefined ? row : { ...row, value, source: "runtime" as const };
+});
+
 export const PREVIEW_POOL_ACCOUNTS: PoolAccountOption[] = [
   { provider: "anthropic", identityKey: "email:review@example.test", label: "Review · Team" },
   { provider: "anthropic", identityKey: "email:personal@example.test", label: "Personal" },

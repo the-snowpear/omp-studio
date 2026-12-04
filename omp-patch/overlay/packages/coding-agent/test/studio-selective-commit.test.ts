@@ -320,8 +320,12 @@ describe("native selective commit confirmation", () => {
 		const outcome = await f.service.execute(executeOperation(f, draft, confirmed));
 		expect(outcome.parent).toBeNull();
 		expect(new Uint8Array((await vcs.requireGit(f.root).showBlob("HEAD:binary.dat")).data)).toEqual(changed);
+		// Reconciled commits without an expected revision require HEAD to stay unborn.
+		const repo = vcs.requireGit(f.root);
+		const indexPath = path.join(f.root, ".git", "stale-index");
+		await fs.copyFile(path.join(f.root, ".git", "index"), indexPath);
 		await expect(
-			vcs.requireGit(f.root).commitCreate("stale unborn confirmation", { expectedHead: "", allowEmpty: true }),
+			repo.commitReconciled("stale unborn confirmation", { indexPath, allowEmpty: true }, ""),
 		).rejects.toMatchObject({ code: "HeadMoved" });
 		expect(await git(f.root, ["rev-list", "--count", "HEAD"])).toBe("1\n");
 	});

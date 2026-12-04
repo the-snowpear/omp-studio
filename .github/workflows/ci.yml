@@ -44,7 +44,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # The renderer imports chart sources from the patched vendor tree.
+      # Vite bundles browser primitives from the applied Runtime sources.
       - run: npm run omp:overlay:apply
       # Architecture rules, selector rules, compile, core suites, then the
       # production bundles. One entry point, same code path as a local run.
@@ -58,6 +58,10 @@ jobs:
         if: inputs.scope == 'full'
         with:
           bun-version: "1.4.4"
+      - uses: actions/setup-python@v5
+        if: inputs.scope == 'full'
+        with:
+          python-version: "3.12"
       - uses: Swatinem/rust-cache@v2
         if: inputs.scope == 'full'
         with:

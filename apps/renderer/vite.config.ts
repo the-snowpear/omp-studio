@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { graphicVendorPlugin } from "./graphic-vendor-plugin";
+import { vendorPrimitivesPlugin } from "./vendor-primitives-plugin";
 import { fileViewerVendorPlugin } from "./file-viewer-vendor-plugin";
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
@@ -32,7 +33,7 @@ function packagedCspPlugin() {
 // relative base keeps the same bundle loadable from any origin the shell
 // later serves it from (including file:// during early desktop bring-up).
 export default defineConfig({
-  plugins: [react(), packagedCspPlugin(), graphicVendorPlugin(), fileViewerVendorPlugin()],
+  plugins: [react(), packagedCspPlugin(), graphicVendorPlugin(), fileViewerVendorPlugin(), vendorPrimitivesPlugin()],
   base: "./",
   resolve: {
     alias: [

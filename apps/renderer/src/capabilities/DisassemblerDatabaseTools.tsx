@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
 import { DISASSEMBLER_VIEWS, type DisassemblerView, type DisassemblerEdit, type DisassemblerStatus, type DisassemblerResultMap } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../AppSelect";
@@ -35,13 +35,14 @@ export function DisassemblerDatabaseTools({ client, sessionId, available, initia
   const [state, setState] = useState<DisassemblerStatus>();
   const [selected, setSelected] = useState("");
   const [path, setPath] = useState(initialPath ?? "");
-  const [view, setView] = useState<DisassemblerView>("overview");
+  const [selectedView, setView] = useState<DisassemblerView>("overview");
+  const viewNoteId = useId();
   const [target, setTarget] = useState("");
   const [action, setAction] = useState<DisassemblerEdit["action"]>("rename");
   const [value, setValue] = useState("");
   const [save, setSave] = useState(true);
   const [repeatable, setRepeatable] = useState(false);
-  const [page, setPage] = useState<LoadedPage>();
+  const [loadedPage, setPage] = useState<LoadedPage>();
   const [review, setReview] = useState<DisassemblerResultMap["disassembler.edit.prepare"]>();
   const [editing, setEditing] = useState(false);
   const [result, setResult] = useState("");
@@ -51,6 +52,10 @@ export function DisassemblerDatabaseTools({ client, sessionId, available, initia
   const epoch = useRef(0), locked = useRef(false);
   const dbId = databaseId ?? selected;
   const db = state?.databases.find(row => row.id === dbId);
+  const functionsUnavailable = db?.backend === "ghidra";
+  const view = functionsUnavailable && selectedView === "functions" ? "overview" : selectedView;
+  const page = loadedPage?.binding.dbId === dbId && loadedPage.binding.view === view ? loadedPage : undefined;
+  const requiresTarget = ["pseudocode", "asm", "xrefs"].includes(view);
   const can = (kind: string) => preview || available && !!sessionId && capabilities.includes(kind);
   const fenced = !!db?.identity && db.version !== undefined && state?.available;
   const canView = can("disassembler.query") && fenced && !db?.busy;
@@ -90,6 +95,12 @@ export function DisassemblerDatabaseTools({ client, sessionId, available, initia
     setPage(undefined); setReview(undefined); setResult(""); setTarget(""); setEditing(false);
   }, [dbId]);
   useEffect(() => {
+    if (view !== selectedView) {
+      setView(view);
+      setPage(undefined);
+    }
+  }, [view, selectedView]);
+  useEffect(() => {
     if (refreshKey && (preview || capabilities.includes("disassembler.status"))) void run(refresh);
   }, [refreshKey]);
   useEffect(() => {
@@ -113,7 +124,7 @@ export function DisassemblerDatabaseTools({ client, sessionId, available, initia
   });
   // The embedded browser starts with a read-only overview, never a hidden Python request.
   useEffect(() => {
-    if (databaseId && visible && canView && !locked.current && (!["pseudocode", "asm", "xrefs"].includes(view) || target.trim())) read();
+    if (databaseId && visible && canView && !locked.current && (!requiresTarget || target.trim())) read();
   }, [databaseId, db?.identity, db?.version, visible, !!canView]);
 
   const buildEdit = (): DisassemblerEdit => {
@@ -159,7 +170,6 @@ export function DisassemblerDatabaseTools({ client, sessionId, available, initia
       if (generation === epoch.current) { setPage(undefined); onChanged?.(reviewed.edit); }
     });
   };
-  const requiresTarget = ["pseudocode", "asm", "xrefs"].includes(view);
   const addressLabel = zh ? "地址 / 符号" : "Address / symbol";
   const validEdit = ["save", "close"].includes(action) || (action === "exec" ? !!value.trim() : !!target.trim() && (action === "make_function" || action === "comment" || !!value.trim()));
 
@@ -175,19 +185,20 @@ export function DisassemblerDatabaseTools({ client, sessionId, available, initia
     {state?.reason ? <p className="disassembler-hint" role="status">{state.reason}</p> : null}
     {!can("disassembler.query") ? <WorkspaceEmpty icon="plug" title={zh ? "当前 Runtime 未提供数据库视图" : "Database views are unavailable"}>{zh ? "连接支持反汇编分页查看的 Runtime 后使用。" : "Connect a Runtime with disassembler view support."}</WorkspaceEmpty> : <>
       <div className="disassembler-browser-toolbar disassembler-query-toolbar">
-        <label className="disassembler-view-field"><span className="disassembler-field-label">{zh ? "查看内容" : "View"}</span><AppSelect className="select" aria-label={zh ? "查看内容" : "View"} value={view} disabled={busy} onChange={event => { setView(event.target.value as DisassemblerView); setPage(undefined); }}>
-          {DISASSEMBLER_VIEWS.map(id => <option key={id} value={id}>{label(id)}</option>)}
+        <label className="disassembler-view-field"><span className="disassembler-field-label">{zh ? "查看内容" : "View"}</span><AppSelect className="select" aria-label={zh ? "查看内容" : "View"} aria-describedby={functionsUnavailable ? viewNoteId : undefined} value={view} disabled={busy} onChange={event => { setView(event.target.value as DisassemblerView); setPage(undefined); }}>
+          {DISASSEMBLER_VIEWS.map(id => <option key={id} value={id} disabled={functionsUnavailable && id === "functions"}>{label(id)}</option>)}
         </AppSelect></label>
         <label className="disassembler-target-field"><span className="disassembler-field-label">{addressLabel}</span><input className="input mono" aria-label={addressLabel} value={target} disabled={busy} onChange={event => setTarget(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && canView && !busy && (!requiresTarget || target.trim())) read(); }} placeholder={requiresTarget ? "main / 0x140001000" : addressLabel} /></label>
         <button type="button" className="btn outline disassembler-icon-action" aria-label={zh ? "读取" : "Read"} data-tip={zh ? "读取" : "Read"} disabled={!canView || busy || requiresTarget && !target.trim()} onClick={() => read()}><Icon name="search" /><span>{busy ? (zh ? "读取中…" : "Reading…") : (zh ? "读取" : "Read")}</span></button>
       </div>
+      {functionsUnavailable ? <p id={viewNoteId} className="disassembler-hint">{zh ? "Ghidra 没有单独的函数列表视图。可在概览中查看入口点，或输入地址或符号查看反汇编。" : "Ghidra has no separate Functions view. See entry points in Overview, or open Assembly by address or symbol."}</p> : null}
       <div className="disassembler-view-surface" aria-busy={busy}>
         <div className="disassembler-surface-bar">
           <span><Icon name="file-code" />{label(page?.binding.view ?? view)}{page?.binding.target ? <code data-tip={page.binding.target}>{page.binding.target}</code> : null}</span>
           <button type="button" className="btn small ghost disassembler-icon-action" aria-label={zh ? "修改数据库" : "Edit database"} data-tip={zh ? "修改数据库" : "Edit database"} disabled={!canEdit || busy} onClick={() => { setError(""); setEditing(true); }}><Icon name="pencil" /><span>{zh ? "修改数据库" : "Edit database"}</span></button>
         </div>
         {page ? <CapabilityEditor key={`${page.binding.dbId}:${page.binding.view}:${page.offset}`} label={zh ? "数据库视图内容" : "Database view content"} value={page.text} language={page.binding.view === "pseudocode" ? "cpp" : "text"} readOnly /> : <WorkspaceEmpty icon="file-code" title={busy ? (zh ? "正在读取数据库" : "Reading database") : (zh ? "选择视图，查看数据库" : "Choose a database view")}>
-          {!fenced && db ? (zh ? "此数据库未提供身份和版本，暂时不能安全读取或修改。" : "This database has no identity or version for safe reads and edits.") : (zh ? "浏览函数、字符串和导入导出；输入地址或符号查看伪代码与交叉引用。" : "Browse functions, strings, imports and exports. Use a symbol or address for pseudocode and cross-references.")}
+          {!fenced && db ? (zh ? "此数据库未提供身份和版本，暂时不能安全读取或修改。" : "This database has no identity or version for safe reads and edits.") : (zh ? "浏览字符串和导入导出，或输入地址或符号查看伪代码与交叉引用。" : "Browse strings, imports and exports, or use an address or symbol for pseudocode and cross-references.")}
         </WorkspaceEmpty>}
         <footer className="disassembler-view-footer"><span>{page ? `${page.offset + (page.total ? 1 : 0)}-${Math.min(page.offset + 100, page.total)} / ${page.total}` : (zh ? "只读视图" : "Read-only view")}{page ? ` · v${page.binding.version}` : ""}</span>
           {page?.truncated ? <span>{zh ? "部分内容已截断" : "Content truncated"}</span> : null}

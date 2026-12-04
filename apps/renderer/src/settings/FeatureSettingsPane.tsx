@@ -8,7 +8,7 @@ import type { FeatureSettingKey, FeatureSettingRow, FeatureSettingValue } from "
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useHasSettingsScope, useSettingsScope } from "./SettingsScope";
-import { SettingRow, Switch } from "./SettingRow";
+import { SettingRow, Switch, settingSourceBadge } from "./SettingRow";
 import { useFeatureSettings, type FeatureSettingsProps } from "./useFeatureSettings";
 import "./featureSettings.css";
 import { ComputerSettings, COMPUTER_SETTING_DEFINITIONS } from "../computer/ComputerSettings";
@@ -89,7 +89,7 @@ function FeatureRow({ definition: d, scope, row, disabled, zh, save, clear }: { 
   const [jsonError, setJsonError] = useState(false);
   useEffect(() => { setDraft(d.key === "task.agentPrewalkAuto" ? JSON.stringify(row?.value ?? {}, null, 2) : Array.isArray(row?.value) ? row.value.join("\n") : String(row?.value ?? "")); }, [row?.value]);
   const label = zh ? d.zh : d.en;
-  return <SettingRow wide={d.rules === true} label={label} desc={zh ? d.hint : d.hintEn} source={row ? (row.source === "global" ? "user" : row.source === "project" ? "project" : row.source === "default" ? "default" : "runtime") : "unavailable"}>
+  return <SettingRow wide={d.rules === true} label={label} desc={zh ? d.hint : d.hintEn} source={settingSourceBadge(row?.source)}>
     <div className={d.rules ? "feature-control is-wide" : "feature-control"}>
       {d.key === "task.agentPrewalkAuto" ? <><textarea className="input mono" aria-label={label} rows={4} disabled={disabled || !row} value={draft} onChange={event => { setDraft(event.target.value); setJsonError(false); }} />
         <button className="btn small outline" disabled={disabled || !row} onClick={() => { try { save(JSON.parse(draft)); } catch { setJsonError(true); } }}>{zh ? "保存规则" : "Save rules"}</button>{jsonError && <p role="alert">{zh ? "请检查 JSON 语法。" : "Check the JSON syntax."}</p>}</> : d.rules ? <>

@@ -3,7 +3,7 @@ import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
 import type { FeatureSettingKey, FeatureSettingRow, FeatureSettingsResultMap, FeatureSettingValue } from "@omp-studio/studio-protocol";
 import type { NativePreferencesContext } from "./NativePreferencesPane";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { PREVIEW_FEATURE_SETTINGS } from "../preview/featureSettingsPreview";
+import { PREVIEW_FEATURE_SETTINGS, PREVIEW_INHERITED_FEATURE_SETTINGS } from "../preview/featureSettingsPreview";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 
 export interface FeatureSettingsProps {
@@ -264,7 +264,7 @@ export function useFeatureSettings({ client, context, visible }: FeatureSettings
       let result: FeatureSettingRow;
       if (preview) {
         const previous = rows.find(row => row.key === key);
-        const base = demoGlobalsRef.current[key] ?? PREVIEW_FEATURE_SETTINGS.find(row => row.key === key);
+        const base = demoGlobalsRef.current[key] ?? PREVIEW_INHERITED_FEATURE_SETTINGS.find(row => row.key === key);
         const fallback = base ? structuredClone(base) : { key, value: null, source: "global" as const };
         result = {
           ...fallback,

@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { builtinModules } from "node:module";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -172,6 +172,40 @@ test("renderer sources do not reach for node or electron", () => {
     }
   }
   assert.deepEqual(violations, [], "renderer must go through the preload bridge");
+});
+
+test("renderer sources use the browser primitive boundary for vendor TypeScript", () => {
+  const violations = [];
+  for (const file of sourceFiles(join(root, "apps/renderer/src"))) {
+    for (const specifier of importsOf(file)) {
+      if (!/^\.{1,2}[/\\]/.test(specifier)) continue;
+      const path = name(resolve(dirname(file), specifier.split(/[?#]/, 1)[0]));
+      const extension = extname(path);
+      if (path.startsWith("omp-patch/vendor/") && (!extension || /^\.[cm]?[jt]sx?$/.test(extension))) {
+        violations.push(`${name(file)} imports ${specifier}`);
+      }
+    }
+  }
+  assert.deepEqual(violations, [], "use the Vite browser primitives and their separate declarations");
+});
+
+const LEGACY_VERSIONED_SETTINGS = new Set([
+  "apps/renderer/src/settings/runtime18180Settings.ts",
+  "apps/renderer/src/settings/runtime18202Settings.ts",
+  "apps/renderer/src/settings/Runtime1844Rows.tsx",
+  "apps/renderer/src/settings/runtime1921Settings.ts",
+]);
+
+test("production files are organized by feature, not runtime version", () => {
+  const directories = [
+    join(root, "apps/renderer/src/settings"),
+    ...units.filter(unit => unit.relativeDir.startsWith("packages/")).map(unit => join(unit.dir, "src")),
+  ];
+  const violations = directories.flatMap(sourceFiles)
+    .filter(file => /runtime\d+/i.test(basename(file)))
+    .map(name)
+    .filter(file => !LEGACY_VERSIONED_SETTINGS.has(file));
+  assert.deepEqual(violations, [], "name new production files for the feature they implement");
 });
 
 test("host packages never import the test fixtures", () => {

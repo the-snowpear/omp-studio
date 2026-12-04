@@ -9,6 +9,10 @@ import { useI18n } from "../i18n";
 
 export type SettingSource = "env" | "overlay" | "default" | "user" | "project" | "runtime" | "unavailable";
 
+export function settingSourceBadge(source?: SettingSource | "global"): SettingSource {
+  return source === "global" ? "user" : source ?? "unavailable";
+}
+
 export function SourceBadge({ source, reason }: { source: SettingSource; reason?: string | undefined }) {
   const { t } = useI18n();
   const label = t(`settings.sources.${source}`);

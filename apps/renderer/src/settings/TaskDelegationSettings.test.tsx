@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FeatureSettingRow } from "@omp-studio/studio-protocol";
 import { selectOption } from "../test/selectOption";
+import { I18nProvider } from "../i18n";
 import { TaskDelegationSettings } from "./TaskDelegationSettings";
 
 afterEach(cleanup);
@@ -20,6 +21,26 @@ describe("contextual task delegation settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "清除会话覆盖" }));
     expect(clear).toHaveBeenCalledWith("task.autoParallel");
     expect(screen.queryByRole("button", { name: /采用建议|启动/ })).toBeNull();
+  });
+
+  it("keeps both higher-priority sources visible when the display language changes", () => {
+    const inherited: FeatureSettingRow[] = [
+      { key: "task.steps", value: true, source: "env" },
+      { key: "task.autoParallel", value: "suggest", source: "overlay" },
+    ];
+    const surface = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+      <TaskDelegationSettings rows={inherited} disabled={false} zh={language === "zh"} save={vi.fn()} clear={vi.fn()} />
+    </I18nProvider>;
+    const mounted = render(surface("zh"));
+    expect(screen.getByText("环境变量")).toBeTruthy();
+    expect(screen.getByText("配置覆盖")).toBeTruthy();
+    mounted.rerender(surface("en"));
+    expect(screen.getByText("Environment")).toBeTruthy();
+    expect(screen.getByText("Config overlay")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear session override" })).toBeNull();
+    mounted.rerender(surface("zh"));
+    expect(screen.getByText("环境变量")).toBeTruthy();
+    expect(screen.getByText("配置覆盖")).toBeTruthy();
   });
 
   it("does not supply mock defaults when the native read model omits delegation options", () => {

@@ -1,7 +1,7 @@
 // Overlay layer for the OMP vendor fork.
 //
-// The overlay holds every source file Studio adds that upstream does not have
-// (`packages/coding-agent/src/studio/**` plus the `studio-*` tests). Those
+// The overlay holds every source file Studio adds that upstream does not have,
+// including browser primitives that keep their vendor paths. Those
 // files are ordinary tracked sources here, so editing them is an ordinary edit
 // with an ordinary diff — no patch numbering, no apply/reverse dance, and no
 // rebase conflicts when the upstream pin moves.

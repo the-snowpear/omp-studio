@@ -1,10 +1,4 @@
-import { analyzeTable } from "../../../../omp-patch/vendor/oh-my-pi/packages/coding-agent/src/auto-graph/table-data";
-import {
-  buildChart,
-  planChart,
-  worthCharting,
-} from "../../../../omp-patch/vendor/oh-my-pi/packages/coding-agent/src/auto-graph/chart-plan";
-import { renderChartSvg } from "../../../../omp-patch/vendor/oh-my-pi/packages/coding-agent/src/auto-graph/chart-svg";
+import { analyzeTable, buildChart, planChart, renderChartSvg, worthCharting } from "@omp-vendor/auto-graph";
 export interface NumericTableData {
   header: string[];
   rows: string[][];

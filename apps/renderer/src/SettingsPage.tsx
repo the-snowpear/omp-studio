@@ -71,6 +71,7 @@ const FEATURE_SETTINGS_GROUPS: ReadonlySet<GroupId> = new Set([
   "interaction",
   "voice",
   "context",
+  "files",
   "tasks",
   "models",
   "permissions",

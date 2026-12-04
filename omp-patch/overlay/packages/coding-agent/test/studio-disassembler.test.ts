@@ -2,12 +2,35 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { cfgBinjaInstallDir, cfgBinjaPython } from "../src/binja/settings";
+import { fileURLToPath } from "node:url";
+import { cfgBinjaInstallDir } from "../src/binja/settings";
 import { Settings } from "../src/config/settings";
 import type { AgentSession } from "../src/session/agent-session";
 import { StudioDisassemblerService } from "../src/studio/services/disassembler-service";
 import type { DisassemblerStatus } from "../src/studio/disassembler-protocol";
-test("native Python fence rejects stale reviews after another actor edits or a mutation fails", async () => {
+
+const pythonCandidates = process.platform === "win32" ? ["python", "python3"] : ["python3", "python"];
+const python =
+	process.env.OMP_TEST_PYTHON ??
+	pythonCandidates.find(
+		command =>
+			Bun.which(command) &&
+			Bun.spawnSync([command, "-I", "-B", "-c", "pass"], { stdout: "ignore", stderr: "ignore" }).success,
+	) ??
+	"";
+const pythonTest = test.skipIf(!python);
+
+async function runWorkerFixture(backend: "ida" | "ghidra" | "binja", script: string, ...args: string[]) {
+	const workerPath = fileURLToPath(new URL(`../src/${backend}/worker.py`, import.meta.url));
+	const child = Bun.spawn([python, "-I", "-B", "-c", script, workerPath, ...args], {
+		stdout: "pipe",
+		stderr: "pipe",
+	});
+	const err = await new Response(child.stderr).text();
+	expect(await child.exited, err).toBe(0);
+}
+
+pythonTest("native Python fence rejects stale reviews after another actor edits or a mutation fails", async () => {
 	const script = `import ast,json,os,sys,threading,time,uuid
 source=ast.parse(open(sys.argv[1],encoding='utf8').read())
 nodes=[n for n in source.body if isinstance(n,ast.FunctionDef) and n.name in ('_handle','_run','_view_page','_view_list')]
@@ -41,20 +64,44 @@ assert page['text']=='0x1f4  "test"\\n0x1f5  "test"'
 assert calls==['rename','comment']
 print('fence and exactly-once execution passed')
 `;
-	const child = Bun.spawn(
-		[
-			"python",
-			"-c",
-			script,
-			new URL("../src/ida/worker.py", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
-		],
-		{ stdout: "pipe", stderr: "pipe" },
-	);
-	const err = await new Response(child.stderr).text();
-	expect(await child.exited, err).toBe(0);
+	await runWorkerFixture("ida", script);
 });
 
-test("Binary Ninja worker Studio seam enforces fence, creates checkpoints, and paginates views", async () => {
+pythonTest("Ghidra parses and paginates supported Studio views without a Ghidra installation", async () => {
+	const script = `import ast
+import pathlib
+import sys
+
+worker = pathlib.Path(sys.argv[1])
+source = ast.parse(worker.read_bytes(), filename=str(worker))
+views = {"_PLAIN_VIEWS", "_TARGET_VIEWS"}
+functions = {"_rpc_view", "_studio_call"}
+nodes = []
+scope = {"_program": lambda: None, "_STUDIO_IDENTITY": "ghidra", "_STUDIO_VERSION": 1}
+for node in source.body:
+    if isinstance(node, ast.FunctionDef) and node.name in functions:
+        nodes.append(node)
+    elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name) and node.targets[0].id in views:
+        nodes.append(node)
+        for handler in node.value.values:
+            scope[handler.id] = lambda: "first\\nsecond\\nthird"
+exec(compile(ast.Module(body=nodes, type_ignores=[]), str(worker), "exec"), scope)
+view = {"method": "view", "identity": "ghidra", "version": 1, "offset": 1, "limit": 1}
+call = scope["_studio_call"]
+assert call(view)["result"] == {
+    "text": "second", "total": 3, "offset": 1, "truncated": False, "nextOffset": 2,
+}
+try:
+    call({**view, "params": {"kind": "functions"}})
+except ValueError as error:
+    assert str(error) == "unknown view: functions"
+else:
+    raise AssertionError("Ghidra does not offer a standalone functions view")
+`;
+	await runWorkerFixture("ghidra", script);
+});
+
+pythonTest("Binary Ninja worker Studio seam enforces fence, creates checkpoints, and paginates views", async () => {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "studio-binja-worker-"));
 	try {
 		const dbFile = path.join(dir, "fixture.bndb");
@@ -169,18 +216,7 @@ except ValueError:
     pass
 print('binja seam passed')
 `;
-		const child = Bun.spawn(
-			[
-				"python",
-				"-c",
-				script,
-				new URL("../src/binja/worker.py", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
-				dbFile,
-			],
-			{ stdout: "pipe", stderr: "pipe" },
-		);
-		const err = await new Response(child.stderr).text();
-		expect(await child.exited, err).toBe(0);
+		await runWorkerFixture("binja", script, dbFile);
 	} finally {
 		await fs.rm(dir, { recursive: true, force: true });
 	}
@@ -242,7 +278,7 @@ test("StudioDisassemblerService configures binja backend and reports binja statu
 		).rejects.toThrow(/metadata only|头部元数据/);
 
 		// Pointing binja.installDir and binja.python at a runnable Python with stub binaryninja marks binja ready.
-		const pythonExe = Bun.which("python3") ?? Bun.which("python");
+		const pythonExe = python && Bun.which(python);
 		if (pythonExe) {
 			const ready = (await service.execute({
 				kind: "disassembler.configure",

@@ -15,7 +15,7 @@ Studio's changes to the pinned tree split by file ownership, not by feature or d
 
 | Layer | Location | Contents |
 |---|---|---|
-| Overlay | `overlay/` | Files upstream does not have at all: `packages/coding-agent/src/studio/**` and the `studio-*` tests |
+| Overlay | `overlay/` | Files upstream does not have: `packages/coding-agent/src/studio/**`, the `studio-*` tests, and Studio-owned browser primitives |
 | Seam | `patches/*.patch` | The only edits that touch upstream-owned files |
 
 The overlay is ordinary tracked source in this repository. Editing it is an ordinary edit with an ordinary diff — no patch number, no apply/reverse cycle, and no rebase conflict when the pin moves, because upstream has nothing at those paths to conflict with. Only the seam is expressed as patches, and each patch is grouped by the upstream subsystem it touches, so an upstream bump maps to a small predictable set of refreshes:
@@ -60,7 +60,10 @@ npm run omp:verify:patches
 The verifier copies the overlay in, applies the seam patches in series order, runs the OMP source gates (run root `npm run check` separately), then reverses the patches and removes the overlay in a `finally` cleanup. Beyond "it builds" it enforces two invariants: the overlay may not modify any upstream-tracked file (that would smuggle a seam change past review), and every seam patch must pass `git apply --check` before being applied. It intentionally does not rebuild the compiled host binary; milestone binary validation runs with the fork applied via `npm run omp:build:host`.
 
 Run this verification for Runtime changes and upstream upgrades, or select
-`full` in the manual CI workflow. Ordinary UI changes and release packaging
+`full` in the manual CI workflow. Replay parses the IDA, Ghidra, and Binary Ninja
+worker sources with Python 3 before running Runtime tests. Python 3 is required
+in CI. Locally, a missing interpreter skips this check and the Python worker
+fixtures with a warning. Ordinary UI changes and release packaging
 do not rerun it. The old pre-patch baseline gate has been removed; validate
 the resulting Studio fork instead of building and testing upstream twice.
 

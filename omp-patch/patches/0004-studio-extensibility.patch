@@ -510,16 +510,12 @@ index feb72c8e29..f17b85e6ca 100644
  
  #[napi(object)]
 diff --git a/crates/natives/src/vcs.rs b/crates/natives/src/vcs.rs
-index 2e7c4a1356..5046d1bff9 100644
+index 2e7c4a1356..987b0551b1 100644
 --- a/crates/natives/src/vcs.rs
 +++ b/crates/natives/src/vcs.rs
-@@ -225,8 +225,12 @@ pub struct VcsCommitOptions {
- 	pub files:         Option<Vec<String>>,
- 	/// Build the commit from this index file instead of the repository's.
+@@ -227,6 +227,9 @@ pub struct VcsCommitOptions {
  	pub index_path:    Option<String>,
--	/// Fail with `HeadMoved` unless HEAD resolves to this revision.
-+	/// Fail with `HeadMoved` unless HEAD resolves to this revision; empty
-+	/// requires unborn HEAD.
+ 	/// Fail with `HeadMoved` unless HEAD resolves to this revision.
  	pub expected_head: Option<String>,
 +	/// Reject hook/index changes and a commit tree different from the confirmed
 +	/// tree.
@@ -527,7 +523,7 @@ index 2e7c4a1356..5046d1bff9 100644
  	/// Skip the `pre-commit` and `commit-msg` hooks (`git commit --no-verify`).
  	pub no_verify:     Option<bool>,
  }
-@@ -421,6 +425,7 @@ impl From<VcsCommitOptions> for core::CommitOptions {
+@@ -421,6 +424,7 @@ impl From<VcsCommitOptions> for core::CommitOptions {
  			files:         v.files.unwrap_or_default(),
  			index_path:    v.index_path.map(PathBuf::from),
  			expected_head: v.expected_head,
@@ -536,36 +532,10 @@ index 2e7c4a1356..5046d1bff9 100644
  		}
  	}
 diff --git a/crates/vcs/src/git/mutate.rs b/crates/vcs/src/git/mutate.rs
-index 1bce34fda5..c341c9e337 100644
+index 1bce34fda5..b80c5dd336 100644
 --- a/crates/vcs/src/git/mutate.rs
 +++ b/crates/vcs/src/git/mutate.rs
-@@ -302,13 +302,19 @@ impl GitRepo {
- 			.map_err(|err| Error::backend("git commit", err))?
- 			.map(|id| id.detach());
- 		if let Some(expected) = options.expected_head.as_deref() {
--			let expected = repo
--				.rev_parse_single(expected)
--				.map_err(|err| Error::backend("git commit resolve expected HEAD", err))?
--				.detach();
--			if old_commit != Some(expected) {
-+			let expected_id = if expected.is_empty() {
-+				None
-+			} else {
-+				Some(
-+					repo
-+						.rev_parse_single(expected)
-+						.map_err(|err| Error::backend("git commit resolve expected HEAD", err))?
-+						.detach(),
-+				)
-+			};
-+			if old_commit != expected_id {
- 				return Err(Error::HeadMoved {
--					expected: commit_head_label(Some(expected)),
-+					expected: commit_head_label(expected_id),
- 					actual:   old_commit.map(|id| id.to_hex().to_string()),
- 				});
- 			}
-@@ -386,6 +392,26 @@ impl GitRepo {
+@@ -386,6 +386,26 @@ impl GitRepo {
  		}
  		let message = fs::read_to_string(&message_file.path)
  			.map_err(|err| Error::backend("git commit read commit-msg result", err))?;
@@ -592,7 +562,7 @@ index 1bce34fda5..c341c9e337 100644
  		let id = if sign {
  			sign_commit(self, &message, tree, &parents, author, committer)?
  		} else {
-@@ -2831,6 +2857,66 @@ mod tests {
+@@ -2831,6 +2851,68 @@ mod tests {
  		}
  	}
  
@@ -607,17 +577,19 @@ index 1bce34fda5..c341c9e337 100644
 +		fs::write(temp.path().join("first"), "first\n").unwrap();
 +		git(temp.path(), &["add", "first"]);
 +		let repo = GitRepo::require(temp.path()).unwrap();
++		let selection = format!("{}\n", git(temp.path(), &["diff", "--cached", "--binary"]));
++		let index = temp.path().join(".git/index");
++		let private_index = temp.path().join(".git/alt-index");
++		fs::copy(index, &private_index).unwrap();
 +		let options = CommitOptions {
-+			expected_head: Some(String::new()),
-+			expected_tree: Some(repo.write_tree(None).unwrap()),
++			expected_tree: Some(repo.write_tree(Some(&private_index)).unwrap()),
++			index_path: Some(private_index),
 +			..Default::default()
 +		};
-+		let first = repo.commit_create("first", &options).unwrap();
++		let (first, _) = repo.commit_reconciled("first", &options, &selection).unwrap();
 +		assert_eq!(git(temp.path(), &["rev-list", "--count", "HEAD"]), "1");
-+		fs::write(temp.path().join("second"), "second\n").unwrap();
-+		git(temp.path(), &["add", "second"]);
 +		let err = repo
-+			.commit_create("stale root preview", &options)
++			.commit_reconciled("stale root preview", &options, &selection)
 +			.unwrap_err();
 +		assert_eq!(err.kind(), "HeadMoved");
 +		assert_eq!(git(temp.path(), &["rev-parse", "HEAD"]), first);
@@ -660,15 +632,12 @@ index 1bce34fda5..c341c9e337 100644
  	#[test]
  	fn commit_hooks_see_alternate_index() {
 diff --git a/crates/vcs/src/types.rs b/crates/vcs/src/types.rs
-index 72ce64c280..a44287e687 100644
+index 72ce64c280..797743b79a 100644
 --- a/crates/vcs/src/types.rs
 +++ b/crates/vcs/src/types.rs
-@@ -265,8 +265,11 @@ pub struct CommitOptions {
- 	pub index_path:    Option<PathBuf>,
- 	/// Compare-and-swap guard: fail with [`crate::Error::HeadMoved`]
+@@ -267,6 +267,9 @@ pub struct CommitOptions {
  	/// unless HEAD (the commit being amended, for `amend`) resolves to this
--	/// revision.
-+	/// revision. An empty string requires an unborn HEAD.
+ 	/// revision.
  	pub expected_head: Option<String>,
 +	/// Confirmed tree: reject hook changes to the index and any commit tree
 +	/// other than this tree. Checked after all pre-commit/commit-msg hooks.
@@ -2475,7 +2444,7 @@ index a6c495d993..c05bfc5397 100644
  		try {
  			// Name the owning session for process-wide file-mutation fallbacks and
 diff --git a/packages/coding-agent/src/ghidra/worker.py b/packages/coding-agent/src/ghidra/worker.py
-index 09573c932c..d7d025b3a9 100644
+index 09573c932c..1dc8f600f1 100644
 --- a/packages/coding-agent/src/ghidra/worker.py
 +++ b/packages/coding-agent/src/ghidra/worker.py
 @@ -24,6 +24,7 @@ import sys
@@ -2495,7 +2464,7 @@ index 09573c932c..d7d025b3a9 100644
  
  
  def _init_java():
-@@ -906,7 +909,37 @@ def _close_and_exit(save):
+@@ -906,7 +909,36 @@ def _close_and_exit(save):
      sys.exit(code)
  
  
@@ -2512,8 +2481,7 @@ index 09573c932c..d7d025b3a9 100644
 +        offset = envelope.get("offset", 0)
 +        limit = envelope.get("limit", 100)
 +        page = lines[offset:offset + limit]
-+        result = {"text": "
-+".join(line[:2048] for line in page), "total": len(lines), "offset": offset,
++        result = {"text": "\n".join(line[:2048] for line in page), "total": len(lines), "offset": offset,
 +                  "truncated": any(len(line) > 2048 for line in page)}
 +        if offset + len(page) < len(lines):
 +            result["nextOffset"] = offset + len(page)
@@ -2533,7 +2501,7 @@ index 09573c932c..d7d025b3a9 100644
      req_id = None
      try:
          req = json.loads(line)
-@@ -927,7 +960,12 @@ def _handle(line):
+@@ -927,7 +959,12 @@ def _handle(line):
                  sys.exit(1)
              _send({"id": req_id, "ok": True, "result": {"closed": True, "saved": save}, "dirty": False})
              sys.exit(0)
@@ -2548,7 +2516,7 @@ index 09573c932c..d7d025b3a9 100644
              raise ValueError(f"unknown method: {method}")
      except SystemExit:
 diff --git a/packages/coding-agent/src/ida/worker.py b/packages/coding-agent/src/ida/worker.py
-index 5eb75b2e1e..3139bed7a9 100644
+index 5eb75b2e1e..db85269cb3 100644
 --- a/packages/coding-agent/src/ida/worker.py
 +++ b/packages/coding-agent/src/ida/worker.py
 @@ -20,10 +20,12 @@ import queue
@@ -2564,26 +2532,17 @@ index 5eb75b2e1e..3139bed7a9 100644
  from contextlib import redirect_stderr, redirect_stdout
  
  
-@@ -61,6 +63,18 @@ def _on_sigterm(signum, frame):
+@@ -61,6 +63,9 @@ def _on_sigterm(signum, frame):
      global _terminate
      _terminate = True
  
 +_STUDIO_IDENTITY = str(uuid.uuid4())
 +_STUDIO_VERSION = 0
 +
-+# Keep a private handle on the real stdout for protocol frames, then point fd 1 at stderr so
-+# kernel messages and stray prints can never corrupt the NDJSON stream.
-+_proto = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
-+os.dup2(2, 1)
-+try:
-+    sys.stdin.reconfigure(encoding="utf-8")
-+except (AttributeError, ValueError):
-+    pass
-+
  import idapro  # noqa: E402,F401  (loads libidalib before any ida_* module)
  
  
-@@ -517,21 +531,63 @@ def _view_overview():
+@@ -517,21 +522,63 @@ def _view_overview():
  
  
  def _view_imports():
@@ -2656,7 +2615,7 @@ index 5eb75b2e1e..3139bed7a9 100644
  
  
  def _view_xrefs(target):
-@@ -668,6 +724,8 @@ def _rpc_status(params):
+@@ -668,6 +715,8 @@ def _rpc_status(params):
  
  def _rpc_view(params):
      kind = params.get("kind") or "overview"
@@ -2665,7 +2624,7 @@ index 5eb75b2e1e..3139bed7a9 100644
      if kind in _PLAIN_VIEWS:
          return {"text": _PLAIN_VIEWS[kind]()}
      if kind in _TARGET_VIEWS:
-@@ -679,6 +737,10 @@ def _rpc_view(params):
+@@ -679,6 +728,10 @@ def _rpc_view(params):
  
  
  def _rpc_exec(params):
@@ -2676,7 +2635,7 @@ index 5eb75b2e1e..3139bed7a9 100644
      code = params.get("code") or ""
      buf = io.StringIO()
      value = None
-@@ -723,9 +785,23 @@ def _rpc_save(params):
+@@ -723,9 +776,23 @@ def _rpc_save(params):
      global _DIRTY
      _db()
      p = _idb_path()
@@ -2700,7 +2659,7 @@ index 5eb75b2e1e..3139bed7a9 100644
      return {"idb": p}
  
  
-@@ -896,6 +972,7 @@ def _close_and_exit(save):
+@@ -896,6 +963,7 @@ def _close_and_exit(save):
  
  
  def _handle(line):
@@ -2708,7 +2667,7 @@ index 5eb75b2e1e..3139bed7a9 100644
      _arm_sigint()
      req_id = None
      try:
-@@ -905,8 +982,27 @@ def _handle(line):
+@@ -905,8 +973,27 @@ def _handle(line):
          req_id = req.get("id")
          method = req.get("method")
          params = req.get("params") or {}
@@ -2736,7 +2695,7 @@ index 5eb75b2e1e..3139bed7a9 100644
              try:
                  if DB is not None:
                      DB.close(save=save)
-@@ -914,7 +1010,10 @@ def _handle(line):
+@@ -914,7 +1001,10 @@ def _handle(line):
                  _send({"id": req_id, "ok": False, "error": _error(e)})
                  traceback.print_exc()
                  sys.exit(1)
@@ -2748,7 +2707,7 @@ index 5eb75b2e1e..3139bed7a9 100644
              sys.exit(0)
          handler = _METHODS.get(method)
          if handler is None:
-@@ -924,6 +1023,21 @@ def _handle(line):
+@@ -924,6 +1014,21 @@ def _handle(line):
      except BaseException as e:
          _send({"id": req_id, "ok": False, "error": _error(e)})
          return
@@ -4022,129 +3981,10 @@ index f7af99abe1..a8b8bd6f0a 100644
  			json: JSON.stringify(answered.data, null, 2),
  			notes: notes && resultNotes.map(note => ({ ...note, text: note.text.replace(/\s+/g, " ").trim() })),
 diff --git a/packages/coding-agent/src/tools/bash-interactive.ts b/packages/coding-agent/src/tools/bash-interactive.ts
-index 84e32296d7..74d8e3476b 100644
+index 84e32296d7..b71302ba88 100644
 --- a/packages/coding-agent/src/tools/bash-interactive.ts
 +++ b/packages/coding-agent/src/tools/bash-interactive.ts
-@@ -23,6 +23,33 @@ export interface BashInteractiveResult extends OutputSummary {
- 	images?: ImageContent[];
- }
- 
-+/** Semantic console waits for GUI hosts; terminal escape sequences are only a view. */
-+export interface PtyInputWait {
-+	sessionId: string;
-+	toolCallId: string;
-+	command: string;
-+	pid?: number;
-+	waiting: boolean;
-+	notify: boolean;
-+}
-+const waitingConsoles = new Map<string, PtyInputWait>();
-+const inputWaitListeners = new Set<(state: PtyInputWait) => void>();
-+export function subscribePtyInputWait(listener: (state: PtyInputWait) => void): () => void {
-+	inputWaitListeners.add(listener);
-+	return () => {
-+		inputWaitListeners.delete(listener);
-+	};
-+}
-+export function readPtyInputWaits(sessionId: string): PtyInputWait[] {
-+	return [...waitingConsoles.values()].filter(row => row.sessionId === sessionId);
-+}
-+function publishInputWait(state: PtyInputWait): void {
-+	const key = `${state.sessionId}:${state.toolCallId}`;
-+	if (state.waiting) waitingConsoles.set(key, state);
-+	else waitingConsoles.delete(key);
-+	for (const listener of inputWaitListeners) listener(state);
-+}
-+
- /**
-  * The environment of a command with a user at its terminal, from the session
-  * shell's exports. Those carry the guards unattended commands run under
-@@ -71,12 +98,20 @@ class InputWaitWatch {
- 	#lastInput = 0;
- 	#streak = 0;
- 	#release: (() => void) | undefined;
-+	readonly #onWaiting: ((waiting: boolean, notify: boolean) => void) | undefined;
- 
--	constructor(command: string, settings: Settings, session: PtySession, screen: PtyConsoleModel) {
-+	constructor(
-+		command: string,
-+		settings: Settings,
-+		session: PtySession,
-+		screen: PtyConsoleModel,
-+		onWaiting?: (waiting: boolean, notify: boolean) => void,
-+	) {
- 		this.#command = command;
- 		this.#settings = settings;
- 		this.#session = session;
- 		this.#screen = screen;
-+		this.#onWaiting = onWaiting;
- 		this.#timer = setInterval(() => this.#poll(), INPUT_POLL_MS);
- 	}
- 
-@@ -111,6 +146,10 @@ class InputWaitWatch {
- 		this.#streak += 1;
- 		if (this.#release || this.#streak < INPUT_WAIT_POLLS) return;
- 		this.#release = holdBlockedStatus({ state: "blocked", kind: "question", msg: `Console: ${this.#command}` });
-+		this.#onWaiting?.(
-+			true,
-+			cfgPtyNotify.get(this.#settings) !== "off" && Date.now() - this.#lastInput >= USER_PRESENT_MS,
-+		);
- 		if (Date.now() - this.#lastInput < USER_PRESENT_MS) return;
- 		if (cfgPtyNotify.get(this.#settings) === "off") return;
- 		notifyTerminal({
-@@ -123,6 +162,7 @@ class InputWaitWatch {
- 	}
- 
- 	#unblock(): void {
-+		if (this.#release) this.#onWaiting?.(false, false);
- 		this.#release?.();
- 		this.#release = undefined;
- 	}
-@@ -136,6 +176,8 @@ export async function runInteractiveBashPty(
- 	ui: Pick<NonNullable<AgentToolContext["ui"]>, "custom">,
- 	options: {
- 		command: string;
-+		sessionId?: string;
-+		toolCallId?: string;
- 		application: string;
- 		args: string[];
- 		cwd: string;
-@@ -194,6 +236,7 @@ export async function runInteractiveBashPty(
- 					return dispose;
- 				});
- 				let finished = false;
-+				let processId: number | undefined;
- 				const finalize = (run: PtyRunResult) => {
- 					if (finished) return;
- 					finished = true;
-@@ -219,7 +262,17 @@ export async function runInteractiveBashPty(
- 						});
- 					})();
- 				};
--				const inputWatch = new InputWaitWatch(options.command, settings, session, model);
-+				const inputWatch = new InputWaitWatch(options.command, settings, session, model, (waiting, notify) => {
-+					if (options.sessionId && options.toolCallId)
-+						publishInputWait({
-+							sessionId: options.sessionId,
-+							toolCallId: options.toolCallId,
-+							command: options.command,
-+							...(processId === undefined ? {} : { pid: processId }),
-+							waiting,
-+							notify,
-+						});
-+				});
- 				watch = inputWatch;
- 				void session
- 					.startArgv(
-@@ -241,6 +294,7 @@ export async function runInteractiveBashPty(
- 							if (clean) sink.push(newlines.push(clean));
- 						},
- 						(err, pid) => {
-+							if (!err) processId = pid;
- 							if (!err) options.onStart?.(pid);
- 						},
- 					)
-@@ -261,3 +315,113 @@ export async function runInteractiveBashPty(
+@@ -261,3 +261,113 @@ export async function runInteractiveBashPty(
  		await sink.dispose();
  	}
  }
@@ -4283,7 +4123,7 @@ index 24002b1d59..10c5755112 100644
 +	return pty && $env.PI_NO_PTY !== "1" && ctx?.hasUI === true && ctx.ui?.ptyMode === "headless";
  }
 diff --git a/packages/coding-agent/src/tools/bash.ts b/packages/coding-agent/src/tools/bash.ts
-index 55614fe2b6..81696b79e4 100644
+index 55614fe2b6..5eaaed0a61 100644
 --- a/packages/coding-agent/src/tools/bash.ts
 +++ b/packages/coding-agent/src/tools/bash.ts
 @@ -58,13 +58,19 @@ import { appendImageLinks } from "../utils/image-temp";
@@ -4332,7 +4172,7 @@ index 55614fe2b6..81696b79e4 100644
  	ready?: ServiceReady;
  	async?: boolean;
  	/**
-@@ -1202,9 +1211,10 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -1202,7 +1211,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  	 * leading a terminal of its own, so its programs own that terminal.
  	 */
  	async #runOnTerminal(
@@ -4340,11 +4180,8 @@ index 55614fe2b6..81696b79e4 100644
 +		ui: Pick<NonNullable<AgentToolContext["ui"]>, "custom"> | undefined,
  		run: {
  			command: string;
-+			toolCallId: string;
  			/** Host directory the process starts in. */
- 			hostCwd: string;
- 			/** URL directory its shell enters first. */
-@@ -1215,6 +1225,9 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -1215,6 +1224,9 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  			signal: AbortSignal | undefined;
  			/** `urlmap` commands for the session's URL paths ({@link shellMounts}). */
  			mounts: string;
@@ -4354,18 +4191,16 @@ index 55614fe2b6..81696b79e4 100644
  		},
  	): Promise<BashInteractiveResult> {
  		const seed = await this.#sessionSeed(run.sessionId, run.hostCwd, run.signal);
-@@ -1224,15 +1237,17 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -1224,7 +1236,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  		const board: { entry?: BoardEntry } = {};
  		try {
  			if (source !== undefined) await fs.promises.writeFile(source, script, { mode: 0o600 });
 -			return await runInteractiveBashPty(ui, {
 +			const options = {
  				command: run.command,
-+				sessionId: run.sessionId,
-+				toolCallId: run.toolCallId,
  				...shellProcessCommand({ command: run.command, source, cwd: run.urlCwd }),
  				cwd: run.hostCwd,
- 				env: { ...seed.env, ...run.sessionEnv },
+@@ -1232,7 +1244,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  				timeoutMs: run.timeoutMs,
  				signal: run.signal,
  				allocateArtifact: this.session.allocateOutputArtifact,
@@ -4374,7 +4209,7 @@ index 55614fe2b6..81696b79e4 100644
  					board.entry = registerOnBoard({
  						kind: "external",
  						scope: { kind: "session", id: run.sessionId || `process-${process.pid}` },
-@@ -1241,7 +1256,16 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -1241,7 +1253,16 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  						pid,
  					});
  				},
@@ -4392,7 +4227,7 @@ index 55614fe2b6..81696b79e4 100644
  		} finally {
  			// Resolves only after the pty program exited.
  			board.entry?.dispose();
-@@ -1789,6 +1813,97 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -1789,6 +1810,97 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  		};
  	}
  
@@ -4490,7 +4325,7 @@ index 55614fe2b6..81696b79e4 100644
  	async execute(
  		toolCallId: string,
  		input: BashToolInput,
-@@ -1822,6 +1937,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -1822,6 +1934,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  			timeout: rawTimeout,
  			cwd,
  			name: rawName,
@@ -4498,7 +4333,7 @@ index 55614fe2b6..81696b79e4 100644
  			ready: rawReady,
  			async: rawAsync,
  			notify: rawNotify,
-@@ -2016,6 +2132,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -2016,6 +2129,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  				this.session,
  				{
  					name,
@@ -4506,7 +4341,7 @@ index 55614fe2b6..81696b79e4 100644
  					command,
  					cwd: commandCwd,
  					pty: pty ?? true,
-@@ -2081,6 +2198,26 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
+@@ -2081,6 +2195,26 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
  			if (timeoutClampNotice) pendingNotices.push(timeoutClampNotice);
  		}
  
@@ -4533,14 +4368,6 @@ index 55614fe2b6..81696b79e4 100644
  		if (asyncRequested) {
  			if (!this.session.asyncJobManager) {
  				throw new ToolError("Async job manager unavailable for this session.");
-@@ -2550,6 +2687,7 @@ export class BashTool implements AgentTool<BashToolSchema, BashToolDetails> {
- 		const result: BashResult | BashInteractiveResult = interactiveUi
- 			? await this.#runOnTerminal(interactiveUi, {
- 					command,
-+					toolCallId,
- 					hostCwd,
- 					urlCwd: virtualCwd,
- 					sessionId,
 diff --git a/packages/coding-agent/src/tools/browser.ts b/packages/coding-agent/src/tools/browser.ts
 index 82847da25a..c339b8ee77 100644
 --- a/packages/coding-agent/src/tools/browser.ts
@@ -7040,84 +6867,6 @@ index c5527e7406..2590b4b970 100644
  
  /** Submitted value of one control: text, a number for `number`/`range` inputs, or a group's checked values. */
  export type HtmlFormValue = string | number | string[];
-diff --git a/packages/coding-agent/src/tools/html-form/model.ts b/packages/coding-agent/src/tools/html-form/model.ts
-new file mode 100644
-index 0000000000..f0c137b6db
---- /dev/null
-+++ b/packages/coding-agent/src/tools/html-form/model.ts
-@@ -0,0 +1,72 @@
-+/** Browser-safe native form model. Parsing and terminal rendering are separate consumers of these types. */
-+export type FormSpanStyle = "code" | "strong" | "em";
-+
-+/** A run of inline text; `"\n"` inside `text` is a hard line break (`<br>`). */
-+export interface FormSpan {
-+	text: string;
-+	style?: FormSpanStyle;
-+}
-+
-+export interface ChoiceOption {
-+	value: string;
-+	label: FormSpan[];
-+	checked: boolean;
-+	disabled: boolean;
-+}
-+
-+export interface ChoiceField {
-+	kind: "choice";
-+	name: string;
-+	multi: boolean;
-+	select: boolean;
-+	/** Added only to radio/checkbox groups of two or more options which don't offer their own Other. */
-+	other: boolean;
-+	label: FormSpan[];
-+	options: ChoiceOption[];
-+	required: boolean;
-+}
-+
-+export interface TextField {
-+	kind: "text";
-+	name: string;
-+	type: string;
-+	multiline: boolean;
-+	label: FormSpan[];
-+	value: string;
-+	placeholder: string;
-+	required: boolean;
-+	min?: number;
-+	max?: number;
-+	pattern?: string;
-+	minLength?: number;
-+	maxLength?: number;
-+	rows: number;
-+}
-+
-+export type FormField = ChoiceField | TextField;
-+
-+export type FormBlock =
-+	| { kind: "text"; spans: FormSpan[]; heading: boolean }
-+	| { kind: "list"; items: FormSpan[][]; ordered: boolean }
-+	| { kind: "pre"; text: string }
-+	| { kind: "table"; rows: FormSpan[][][]; headerRows: number }
-+	| { kind: "image"; src: string; alt: string }
-+	| { kind: "svg"; markup: string; alt: string }
-+	| { kind: "field"; field: FormField; optionsEnd?: number };
-+
-+export interface FormSection {
-+	title: FormSpan[];
-+	blocks: FormBlock[];
-+	fieldset: boolean;
-+}
-+
-+export interface HtmlForm {
-+	sections: FormSection[];
-+	fields: FormField[];
-+	hidden: [name: string, value: string][];
-+}
-+
-+/** Plain text of spans; shared by parser, result formatting and graphical hosts. */
-+export function spansText(spans: readonly FormSpan[]): string {
-+	return spans.map(span => span.text).join("");
-+}
 diff --git a/packages/coding-agent/src/tools/html-form/parse.ts b/packages/coding-agent/src/tools/html-form/parse.ts
 index b78b5e2fda..0db492f059 100644
 --- a/packages/coding-agent/src/tools/html-form/parse.ts
@@ -8048,7 +7797,7 @@ index b0bfccf459..bb33547c5f 100644
  		const port = await startReadyRelay();
  		const response = await rawGet(
 diff --git a/packages/natives/native/index.d.ts b/packages/natives/native/index.d.ts
-index 1e9e899e8e..d43d99b035 100644
+index 1e9e899e8e..650d8148a6 100644
 --- a/packages/natives/native/index.d.ts
 +++ b/packages/natives/native/index.d.ts
 @@ -31,6 +31,13 @@ export declare class AudioPlayback {
@@ -8100,12 +7849,9 @@ index 1e9e899e8e..d43d99b035 100644
    display?: string
    /**
     * Sessions created with the same key share one physical-Escape stop
-@@ -5159,8 +5187,10 @@ export interface VcsCommitOptions {
-   files?: Array<string>
-   /** Build the commit from this index file instead of the repository's. */
+@@ -5161,6 +5189,8 @@ export interface VcsCommitOptions {
    indexPath?: string
--  /** Fail with `HeadMoved` unless HEAD resolves to this revision. */
-+  /** Fail with `HeadMoved` unless HEAD resolves to this revision; empty requires unborn HEAD. */
+   /** Fail with `HeadMoved` unless HEAD resolves to this revision. */
    expectedHead?: string
 +  /** Reject hook/index changes and a commit tree different from the confirmed tree. */
 +  expectedTree?: string

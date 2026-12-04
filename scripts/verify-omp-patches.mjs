@@ -8,6 +8,7 @@
 // upstream-tracked file (that would smuggle a seam change past review), and
 // every seam patch must apply with `--check` before it is applied for real.
 
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { applyOverlay, assertOverlayPresent, removeOverlay } from "./omp-overlay.mjs";
@@ -43,6 +44,17 @@ const managedOverlayFiles = await assertOverlayPresent();
 const initialStatus = run("git", ["-C", ompSourceDirectory, "status", "--porcelain"], { capture: true });
 if (initialStatus !== "") throw new Error(`OMP source must be clean before patch verification:\n${initialStatus}`);
 
+const pythonCandidates = process.platform === "win32" ? ["python", "python3"] : ["python3", "python"];
+const python = pythonCandidates.find(command => spawnSync(
+  command, ["-I", "-B", "-c", "import sys; sys.exit(sys.version_info.major != 3)"],
+  { stdio: "ignore", windowsHide: true, timeout: 10_000 },
+).status === 0);
+if (!python) {
+  const message = "Python 3 is required to check disassembler worker syntax and run Python worker fixtures.";
+  if (process.env.CI) throw new Error(message);
+  console.warn(`${message} Skipping these checks locally.`);
+}
+
 const patchFiles = series.patches.map(name => join(repositoryRoot, "omp-patch", "patches", name));
 const applied = [];
 let overlayApplied = false;
@@ -65,8 +77,21 @@ try {
     applied.push(patchFile);
   }
 
+  if (python) {
+    const workers = ["ida", "ghidra", "binja"].map(backend => `packages/coding-agent/src/${backend}/worker.py`);
+    run(python, ["-I", "-B", "-c", `
+import ast
+import pathlib
+import sys
+
+for path in map(pathlib.Path, sys.argv[1:]):
+    ast.parse(path.read_bytes(), filename=str(path))
+    print(f"Python syntax OK: {path}")
+`, ...workers], { cwd: ompSourceDirectory, timeoutMs: 30_000 });
+  }
+
   const bun = findBun();
-  const env = toolingEnvironment();
+  const env = toolingEnvironment({ OMP_TEST_PYTHON: python ?? "" });
   const npmCli = process.env.npm_execpath;
   if (!npmCli) throw new Error("Run patch verification through npm run omp:verify:patches");
 
