@@ -1,20 +1,24 @@
 diff --git a/packages/coding-agent/src/cli.ts b/packages/coding-agent/src/cli.ts
-index 3cdbb0adf4..91bdd2b167 100755
+index 79bda08695..b9bbe9d8a9 100755
 --- a/packages/coding-agent/src/cli.ts
 +++ b/packages/coding-agent/src/cli.ts
-@@ -49,8 +49,11 @@ import {
- import { DAEMON_WORKER_ARG } from "./daemon/protocol";
- import { MNEMOPI_EMBED_WORKER_ARG } from "./mnemopi/embed-protocol";
+@@ -52,12 +52,15 @@ import {
+ 	TRANSCRIPT_INDEX_WORKER_ARG,
+ } from "./cli/worker-selectors";
  import type * as JsProcessEntry from "./eval/js/process-entry";
 +import type * as StudioSessionPurgeEntry from "./studio/session-purge-worker";
  import type { WorkerInbound as JsWorkerInbound, WorkerOutbound as JsWorkerOutbound } from "./eval/js/worker-protocol";
+ import { DAEMON_WORKER_ARG } from "./daemon/protocol";
+ import { MNEMOPI_EMBED_WORKER_ARG } from "./mnemopi/embed-protocol";
+ import { prepareAcpTerminalAuthArgs } from "./modes/acp/terminal-auth";
+ import { stopPendingStartupComposer } from "./modes/startup-frame";
  import { startParentWatchdog } from "./subprocess/parent-watchdog";
 +import { ANTIGRAVITY_MCP_WORKER_ARG, startAntigravityMcpWorker } from "./studio/antigravity-mcp-worker";
 +import type * as StudioAntigravityMcpSmoke from "./studio/antigravity-mcp-smoke";
+ import type * as WorkerClient from "./subprocess/worker-client";
+ import { captureProgramResumeToken, getProgramResumeToken } from "./utils/program-resume-token";
  
- if (Bun.semver.order(Bun.version, MIN_BUN_VERSION) < 0) {
- 	process.stderr.write(
-@@ -214,8 +217,12 @@ async function runSmokeTest(): Promise<void> {
+@@ -198,8 +201,12 @@ async function runSmokeTest(): Promise<void> {
  		await smokeTestComputerWorker();
  		await smokeTestTtsWorker();
  		await smokeTestMnemopiEmbedWorker();
@@ -28,7 +32,7 @@ index 3cdbb0adf4..91bdd2b167 100755
  	} finally {
  		await cleanupDaemon();
  	}
-@@ -231,7 +238,16 @@ const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
+@@ -215,7 +222,16 @@ const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
  const STT_WORKER_ARG = "__omp_worker_stt";
  const TTS_WORKER_ARG = "__omp_worker_tts";
  
@@ -46,7 +50,7 @@ index 3cdbb0adf4..91bdd2b167 100755
  	if (arg === TINY_WORKER_ARG) {
  		await runTinyWorker();
  		return true;
-@@ -352,6 +368,11 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
+@@ -336,6 +352,11 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
  		await runAutoUpdateWorker();
  		return true;
  	}
@@ -58,7 +62,7 @@ index 3cdbb0adf4..91bdd2b167 100755
  	return false;
  }
  
-@@ -542,7 +563,10 @@ export async function runCli(argv: string[]): Promise<void> {
+@@ -545,7 +566,10 @@ export async function runCli(argv: string[]): Promise<void> {
  	if (isWorker) {
  		// Invoke dispatch first so its inbox is installed before asynchronous
  		// process-name setup yields; neither dependency belongs in prepaint.
@@ -70,7 +74,7 @@ index 3cdbb0adf4..91bdd2b167 100755
  		if (!dispatched) {
  			process.stderr.write(`Error: unknown worker selector: ${workerSelector}\n`);
  			process.exitCode = 1;
-@@ -576,6 +600,14 @@ export async function runCli(argv: string[]): Promise<void> {
+@@ -597,6 +621,14 @@ export async function runCli(argv: string[]): Promise<void> {
  	// A failed install is reported once the launch has a warning sink (`main.ts`,
  	// `ensureSqliteLockShim`); this module stays free of pi-utils' env snapshot.
  	if (isProcessEntry && !helpOrVersion) installSqliteLockShim();
@@ -86,33 +90,49 @@ index 3cdbb0adf4..91bdd2b167 100755
  	if (
  		!process.env.PI_TIMING &&
 diff --git a/packages/coding-agent/src/cli/args.ts b/packages/coding-agent/src/cli/args.ts
-index efa82c3512..68e10cc61a 100644
+index 3775ff16e9..87c6f48946 100644
 --- a/packages/coding-agent/src/cli/args.ts
 +++ b/packages/coding-agent/src/cli/args.ts
-@@ -24,7 +24,7 @@ import { CliUsageError } from "./usage-error";
- 
- export { getExtraHelpText };
+@@ -23,7 +23,7 @@ import {
+ } from "./flag-tables";
+ import { CliUsageError } from "./usage-error";
  
 -export type Mode = "text" | "json" | "rpc" | "acp" | "rpc-ui";
 +export type Mode = "text" | "json" | "rpc" | "acp" | "rpc-ui" | "studio-host";
  
- export interface Args {
- 	cwd?: string;
-@@ -72,6 +72,9 @@ export interface Args {
- 	help?: boolean;
- 	version?: boolean;
+ export interface Args extends TableFlagFields {
+ 	profile?: string;
+@@ -39,6 +39,7 @@ export interface Args extends TableFlagFields {
+ 	/** `--restore`: resume the session {@link resume} names, then go on with what its last process left unfinished. */
+ 	restore?: boolean;
  	mode?: Mode;
-+	bridgeEndpoint?: string;
-+	bridgeTokenFile?: string;
 +	bridgeRuntimeEpoch?: number;
- 	noSession?: boolean;
- 	sessionDir?: string;
- 	providerSessionId?: string;
+ 	/** Collab link to join at startup (set by the `join` subcommand; no CLI flag). */
+ 	join?: string;
+ 	models?: string[];
 diff --git a/packages/coding-agent/src/cli/flag-tables.ts b/packages/coding-agent/src/cli/flag-tables.ts
-index bc7d2c3aa0..8e43c2f0bb 100644
+index 0fb432d288..94b92529f8 100644
 --- a/packages/coding-agent/src/cli/flag-tables.ts
 +++ b/packages/coding-agent/src/cli/flag-tables.ts
-@@ -124,6 +124,14 @@ function parseCostUsd(flag: string, value: string): number {
+@@ -39,6 +39,8 @@ export interface OptionalFlagConfig {
+ /** Plain string flags and the `Args` field each sets. */
+ const STRING_FIELDS = {
+ 	"--cwd": "cwd",
++	"--bridge-endpoint": "bridgeEndpoint",
++	"--bridge-token-file": "bridgeTokenFile",
+ 	"--fork": "fork",
+ 	"--provider": "provider",
+ 	"--model": "model",
+@@ -170,7 +172,7 @@ function oneOf<K extends "mode" | "approvalMode">(field: K, values: readonly Non
+ 	};
+ }
+ 
+-const MODES: readonly Mode[] = ["text", "json", "rpc", "rpc-ui", "acp"];
++const MODES: readonly Mode[] = ["text", "json", "rpc", "rpc-ui", "acp", "studio-host"];
+ // Mirrors `APPROVAL_MODES` in ../tools/approval, which reaches pi-utils at runtime.
+ const APPROVAL_MODES: readonly ApprovalMode[] = ["always-ask", "always-ask-cached", "write", "yolo"];
+ 
+@@ -195,6 +197,14 @@ function parseCostUsd(value: string, flag: string): number {
  	);
  }
  
@@ -124,41 +144,17 @@ index bc7d2c3aa0..8e43c2f0bb 100644
 +	);
 +}
 +
- /**
-  * Setters for flags with string values. Most built-ins consume the next argv
-  * token even when it starts with `-`; flags listed in
-@@ -141,7 +149,14 @@ export const STRING_SETTERS: Record<string, StringSetter> = {
- 		result.addDir = [...(result.addDir ?? []), value];
- 	},
- 	"--mode": (result, value) => {
--		if (value === "text" || value === "json" || value === "rpc" || value === "acp" || value === "rpc-ui") {
-+		if (
-+			value === "text" ||
-+			value === "json" ||
-+			value === "rpc" ||
-+			value === "acp" ||
-+			value === "rpc-ui" ||
-+			value === "studio-host"
-+		) {
- 			result.mode = value;
- 		} else {
- 			result.invalidFlagValues.push(
-@@ -149,6 +164,15 @@ export const STRING_SETTERS: Record<string, StringSetter> = {
- 			);
- 		}
- 	},
-+	"--bridge-endpoint": (result, value) => {
-+		result.bridgeEndpoint = value;
-+	},
-+	"--bridge-token-file": (result, value) => {
-+		result.bridgeTokenFile = value;
-+	},
-+	"--bridge-runtime-epoch": (result, value) => {
-+		result.bridgeRuntimeEpoch = parseBridgeRuntimeEpoch(value);
-+	},
- 	"--fork": (result, value) => {
- 		result.fork = value;
- 	},
+ /** Setters for string-valued flags: a flag consumes a value iff it is here or in {@link OPTIONAL_FLAGS}. */
+ export const STRING_SETTERS: Record<string, StringSetter> = {
+ 	...settersFor(STRING_FIELDS, field => assign(field, value => value)),
+@@ -202,6 +212,7 @@ export const STRING_SETTERS: Record<string, StringSetter> = {
+ 		(result[field] ??= []).push(value);
+ 	}),
+ 	"--mode": oneOf("mode", MODES),
++	"--bridge-runtime-epoch": assign("bridgeRuntimeEpoch", parseBridgeRuntimeEpoch),
+ 	"--goal": assign("goal", value => {
+ 		if (!value.trim()) throw new CliUsageError("--goal requires a non-empty objective.");
+ 		return value.trim();
 diff --git a/packages/coding-agent/src/cli/stats-cli.ts b/packages/coding-agent/src/cli/stats-cli.ts
 index b83bdcfee3..e7e0e248f7 100644
 --- a/packages/coding-agent/src/cli/stats-cli.ts
@@ -201,10 +197,10 @@ index b83bdcfee3..e7e0e248f7 100644
  	}
  
 diff --git a/packages/coding-agent/src/commands/launch-help.ts b/packages/coding-agent/src/commands/launch-help.ts
-index 1fafe4f934..0bcbff7ff9 100644
+index 9dcf3c28db..e701bc5b87 100644
 --- a/packages/coding-agent/src/commands/launch-help.ts
 +++ b/packages/coding-agent/src/commands/launch-help.ts
-@@ -50,8 +50,17 @@ export const launchHelp = {
+@@ -57,8 +57,17 @@ export const launchHelp = {
  		alias: Flags.string({ description: "Create a shell shortcut for the selected profile and exit" }),
  		cwd: Flags.string({ description: "Directory to start in (overrides the launch cwd)" }),
  		mode: Flags.string({
@@ -225,10 +221,10 @@ index 1fafe4f934..0bcbff7ff9 100644
  		config: Flags.string({
  			description: "Load an extra config.yml-style overlay for this run (repeatable)",
 diff --git a/packages/coding-agent/src/config/models-config-schema-bundle.ts b/packages/coding-agent/src/config/models-config-schema-bundle.ts
-index a9abe817b3..338584d706 100644
+index 7baae84fb3..788d825314 100644
 --- a/packages/coding-agent/src/config/models-config-schema-bundle.ts
 +++ b/packages/coding-agent/src/config/models-config-schema-bundle.ts
-@@ -122,6 +122,7 @@ export const getModelsConfigSchemaBundle = once(() => {
+@@ -143,6 +143,7 @@ export const getModelsConfigSchemaBundle = once(() => {
  		"replayUnsignedThinking?": "boolean",
  		"bedrockMessagesApi?": "boolean",
  		"requiresThinkingPresence?": "boolean",
@@ -237,10 +233,10 @@ index a9abe817b3..338584d706 100644
  
  	const OpenAICompatFieldsSchema = type(OpenAICompatFields);
 diff --git a/packages/coding-agent/src/config/registry.ts b/packages/coding-agent/src/config/registry.ts
-index d0c3055188..7f9d8f71ba 100644
+index 91ec91aae0..e4dd45db60 100644
 --- a/packages/coding-agent/src/config/registry.ts
 +++ b/packages/coding-agent/src/config/registry.ts
-@@ -661,7 +661,10 @@ export class Setting<T, Id extends string = string> extends Derived<T> {
+@@ -673,7 +673,10 @@ export class Setting<T, Id extends string = string> extends Derived<T> {
  			case "boolean":
  				return typeof value === "boolean";
  			case "number":
@@ -252,7 +248,7 @@ index d0c3055188..7f9d8f71ba 100644
  			case "string":
  				return typeof value === "string";
  			case "enum":
-@@ -692,7 +695,7 @@ export class Setting<T, Id extends string = string> extends Derived<T> {
+@@ -704,7 +707,7 @@ export class Setting<T, Id extends string = string> extends Derived<T> {
  		if (raw === undefined || this.accepts(raw)) {
  			// A fixed value re-arms this instance's warning, so breaking it again is reported again.
  			settings.warnState.invalid.delete(this.id);
@@ -262,10 +258,10 @@ index d0c3055188..7f9d8f71ba 100644
  		const warned = settings.warnState.invalid;
  		if (!warned.has(this.id) || !Bun.deepEquals(warned.get(this.id), raw)) {
 diff --git a/packages/coding-agent/src/config/settings.ts b/packages/coding-agent/src/config/settings.ts
-index 18b92913f8..8bdc84e066 100644
+index bee3653691..530b320e07 100644
 --- a/packages/coding-agent/src/config/settings.ts
 +++ b/packages/coding-agent/src/config/settings.ts
-@@ -349,7 +349,7 @@ export type SettingsMirrorWrite =
+@@ -351,7 +351,7 @@ export type SettingsMirrorWrite =
  	| { readonly op: "unsetGlobalValue"; readonly id: string }
  	| { readonly op: "writeEntry"; readonly id: string; readonly key: string; readonly value: unknown }
  	| { readonly op: "writeMember"; readonly id: string; readonly item: string; readonly member: boolean }
@@ -274,7 +270,7 @@ index 18b92913f8..8bdc84e066 100644
  	| { readonly op: "clearOverrideValue"; readonly id: string }
  	| { readonly op: "setModelRole"; readonly role: string; readonly modelId: string | undefined }
  	| { readonly op: "setProjectModelRole"; readonly role: string; readonly modelId: string }
-@@ -1342,9 +1342,8 @@ export class Settings {
+@@ -1428,9 +1428,8 @@ export class Settings {
  	 * disk reload or re-scope that makes a persisted layer configure it, drops it, and an explicit
  	 * override/clear ends it.
  	 */
@@ -286,7 +282,7 @@ index 18b92913f8..8bdc84e066 100644
  		if (value === undefined || this.isConfigured(setting)) return;
  		this.writeValue(setting, value, "override");
  		this.#softPins.add(setting);
-@@ -3684,6 +3683,31 @@ export class Settings {
+@@ -3771,6 +3770,31 @@ export class Settings {
  		}
  		delete raw["tools.discoveryMode"];
  		delete raw["tools.essentialOverride"];
@@ -319,13 +315,13 @@ index 18b92913f8..8bdc84e066 100644
  		if (mcpObj) {
  			delete mcpObj.discoveryMode;
 diff --git a/packages/coding-agent/src/daemon/client.ts b/packages/coding-agent/src/daemon/client.ts
-index 5acf100218..62da3a5114 100644
+index e2e8ef02ff..698b3e7d0a 100644
 --- a/packages/coding-agent/src/daemon/client.ts
 +++ b/packages/coding-agent/src/daemon/client.ts
 @@ -11,8 +11,15 @@ import * as fs from "node:fs/promises";
  import * as os from "node:os";
  import * as path from "node:path";
- import { IpcConnection } from "@oh-my-pi/pi-natives";
+ import { IpcConnection, spawnBreakaway } from "@oh-my-pi/pi-natives";
 -import { isEexist, isEnoent, isPidAlive, logger, postmortem, toError } from "@oh-my-pi/pi-utils";
 -import { resolveCliEntryCmd, resolveWorkerSpawnCmd, workerEnvFromParent } from "../subprocess/worker-client";
 +import { isEexist, isEnoent, logger, postmortem, toError } from "@oh-my-pi/pi-utils";
@@ -338,9 +334,9 @@ index 5acf100218..62da3a5114 100644
 +	workerEnvFromParent,
 +} from "../subprocess/worker-client";
  import { daemonBuildId } from "./build";
+ import { claimDaemonLaunch, liveHandover } from "./launch";
  import { canonicalProjectDir, daemonDir, daemonEndpoint, daemonTcpAddress, daemonTokenPath } from "./paths";
- import {
-@@ -110,6 +117,10 @@ interface ConnectOptions {
+@@ -106,6 +113,10 @@ interface ConnectOptions {
  	upgrade: boolean;
  	/** Re-dial after the connection drops while anything listens for events. */
  	reconnect: boolean;
@@ -351,36 +347,33 @@ index 5acf100218..62da3a5114 100644
  }
  
  interface Link {
-@@ -178,23 +189,29 @@ function dial(): Promise<IpcConnection> {
- }
- 
- /**
-- * Start the shared daemon detached, in its runtime dir (created by
-- * {@link readOrCreateToken} before any spawn). It outlives this process and
-- * serves every project, so it never inherits this process's cwd: on Windows a
-- * running process's cwd cannot be removed or renamed. Only the no-host
-- * fallback pins a cwd, because its entry path is relative to it.
-+ * Start the daemon in its runtime dir (created by {@link readOrCreateToken}
-+ * before any spawn), using the shared worker command and environment. The
-+ * default detached child outlives this process; owned probes keep it referenced.
-+ * It never inherits this process's cwd: on Windows a running process's cwd
-+ * cannot be removed or renamed. Only the no-host fallback pins a cwd, because
-+ * its entry path is relative to it.
+@@ -186,11 +197,17 @@ function dial(): Promise<IpcConnection> {
+  * daemon breaks away from those jobs where they permit it (issue #20722). It
+  * has no console either way, so its units spawn hidden.
   */
 -function spawnDaemon(): void {
-+function spawnDaemon(
-+	options: { detached?: boolean; stderr?: "ignore" | "inherit" } = {},
-+): Subprocess<"ignore", "ignore", "ignore" | "inherit"> {
++function spawnDaemon(): void;
++function spawnDaemon(options: { detached: false; stderr: "inherit" }): Subprocess<"ignore", "ignore", "inherit">;
++function spawnDaemon(options?: {
++	detached: false;
++	stderr: "inherit";
++}): Subprocess<"ignore", "ignore", "ignore" | "inherit"> | void {
  	const spawn = resolveWorkerSpawnCmd(DAEMON_WORKER_ARG);
-+	const detached = options.detached ?? DAEMON_SPAWN_OPTIONS.detached;
- 	const child = Bun.spawn(spawn.cmd, {
- 		cwd: spawn.cwd ?? daemonDir(),
- 		env: workerEnvFromParent(),
+ 	const cwd = spawn.cwd ?? daemonDir();
+ 	const env = workerEnvFromParent();
+-	if (process.platform === "win32") {
++	const detached = options === undefined;
++	if (detached && process.platform === "win32") {
+ 		const [application, ...args] = spawn.cmd;
+ 		spawnBreakaway({ application, args, env, cwd });
+ 		return;
+@@ -200,10 +217,11 @@ function spawnDaemon(): void {
+ 		env,
  		stdin: "ignore",
  		stdout: "ignore",
 -		stderr: "ignore",
-+		stderr: options.stderr ?? "ignore",
- 		...DAEMON_SPAWN_OPTIONS,
+-		detached: true,
++		stderr: options?.stderr ?? "ignore",
 +		detached,
  	});
 -	child.unref();
@@ -389,40 +382,58 @@ index 5acf100218..62da3a5114 100644
  }
  
  function abortError(op: DaemonOp["op"]): Error {
-@@ -211,10 +228,10 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined, o
+@@ -220,9 +238,9 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined, o
  	return Promise.race([promise, aborted]).finally(() => signal.removeEventListener("abort", abort));
  }
  
 -function unreachableError(lastError: Error | undefined): Error {
 +function unreachableError(lastError: Error | undefined, timeoutMs = START_TIMEOUT_MS): Error {
- 	const where = daemonTcpAddress() ? `${DAEMON_TCP_ENV}=${process.env[DAEMON_TCP_ENV]}` : daemonEndpoint();
  	return new Error(
--		`The omp daemon did not answer at ${where} within ${START_TIMEOUT_MS / 1000}s: ` +
-+		`The omp daemon did not answer at ${where} within ${timeoutMs / 1000}s: ` +
+-		`The omp daemon did not answer at ${daemonAddress()} within ${START_TIMEOUT_MS / 1000}s: ` +
++		`The omp daemon did not answer at ${daemonAddress()} within ${timeoutMs / 1000}s: ` +
  			`${lastError?.message ?? "endpoint unavailable"}. Runtime dir: ${daemonDir()}. ` +
  			"Run `omp --smoke-test` to verify daemon startup, or `omp ps` to inspect it.",
  	);
-@@ -688,7 +705,8 @@ class DaemonConnection implements DaemonClient {
- 	 * waited out, then replaced when `mode` is `start`.
+@@ -697,7 +715,8 @@ class DaemonConnection implements DaemonClient {
+ 	 * exits is waited out, then replaced when `mode` is `start`.
  	 */
  	async #establish(token: string, mode: DialMode): Promise<Link> {
 -		const deadline = Date.now() + START_TIMEOUT_MS;
 +		const timeoutMs = this.#options.startTimeoutMs ?? START_TIMEOUT_MS;
 +		const deadline = Date.now() + timeoutMs;
- 		let spawnedAt: number | undefined;
+ 		let launchCheckedAt: number | undefined;
  		let lastError: Error | undefined;
  		for (;;) {
-@@ -699,7 +717,7 @@ class DaemonConnection implements DaemonClient {
+@@ -708,15 +727,19 @@ class DaemonConnection implements DaemonClient {
  				lastError = toError(error);
  				if (mode === "probe") throw lastError;
- 				if (mode === "start" && (spawnedAt === undefined || Date.now() - spawnedAt >= RESPAWN_MS)) {
--					spawnDaemon();
-+					(this.#options.startDaemon ?? spawnDaemon)();
- 					spawnedAt = Date.now();
+ 				if (mode === "start" && (launchCheckedAt === undefined || Date.now() - launchCheckedAt >= RESPAWN_MS)) {
+-					// A recent failed start (ours or any other caller's) holds back the next one.
+-					const failure = await readStartFailure();
+-					// A record for another endpoint (e.g. a since-fixed OMP_DAEMON_TCP) does not hold this one back.
+-					if (failure && failure.address === daemonAddress() && Date.now() < startRetryAt(failure)) {
+-						throw startBackoffError(failure);
+-					}
+ 					launchCheckedAt = Date.now();
+-					// The daemon keeps its pid across a re-exec and comes back on the same endpoint.
+-					if (!(await liveHandover()) && (await claimDaemonLaunch(RESPAWN_MS))) spawnDaemon();
++					if (this.#options.startDaemon) {
++						this.#options.startDaemon();
++					} else {
++						// A recent failed start (ours or any other caller's) holds back the next one.
++						const failure = await readStartFailure();
++						// A record for another endpoint (e.g. a since-fixed OMP_DAEMON_TCP) does not hold this one back.
++						if (failure && failure.address === daemonAddress() && Date.now() < startRetryAt(failure)) {
++							throw startBackoffError(failure);
++						}
++						// The daemon keeps its pid across a re-exec and comes back on the same endpoint.
++						if (!(await liveHandover()) && (await claimDaemonLaunch(RESPAWN_MS))) spawnDaemon();
++					}
  				}
  			}
-@@ -713,7 +731,7 @@ class DaemonConnection implements DaemonClient {
- 					spawnedAt = undefined;
+ 			if (conn) {
+@@ -729,7 +752,7 @@ class DaemonConnection implements DaemonClient {
+ 					launchCheckedAt = undefined;
  				}
  			}
 -			if (Date.now() >= deadline) throw unreachableError(lastError);
@@ -430,16 +441,16 @@ index 5acf100218..62da3a5114 100644
  			await Bun.sleep(DIAL_RETRY_MS);
  		}
  	}
-@@ -1009,6 +1027,8 @@ let cancelExitCleanup: (() => void) | undefined;
- 
- /** Process-shared daemon client; spawns the daemon if absent and upgrades an older one. */
- export function daemonClient(): Promise<DaemonClient> {
+@@ -1028,6 +1051,8 @@ let cancelExitCleanup: (() => void) | undefined;
+  * `startup-only` returns a temporary connection that the caller must close.
+  */
+ export function daemonClient(mode?: "startup-only"): Promise<DaemonClient> {
 +	const smoke = smokeDaemon;
 +	if (smoke && process.env[DAEMON_DIR_ENV] === smoke.root) return Promise.resolve(smoke.client);
- 	if (!shared) {
- 		const client = new DaemonConnection({ spawn: true, upgrade: true, reconnect: true });
- 		const pending = client.connect().then(() => client);
-@@ -1176,14 +1196,16 @@ export async function probeDaemon(): Promise<DaemonClient | undefined> {
+ 	const startupOnly = mode === "startup-only";
+ 	if (!startupOnly && shared) return shared;
+ 	const client = new DaemonConnection({ spawn: true, upgrade: true, reconnect: !startupOnly });
+@@ -1199,14 +1224,16 @@ export async function probeDaemon(): Promise<DaemonClient | undefined> {
  	}
  }
  
@@ -461,7 +472,7 @@ index 5acf100218..62da3a5114 100644
   */
  export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>> {
  	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-daemon-smoke-"));
-@@ -1192,32 +1214,80 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
+@@ -1215,32 +1242,80 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
  	await closeDaemonClient();
  	process.env[DAEMON_DIR_ENV] = root;
  	delete process.env[DAEMON_TCP_ENV];
@@ -564,7 +575,7 @@ index 5acf100218..62da3a5114 100644
  }
  
  /**
-@@ -1225,7 +1295,8 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
+@@ -1248,7 +1323,8 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
   * ping it (distribution smoke test). Run under {@link isolateDaemonForSmokeTest}.
   */
  export async function smokeTestDaemon(): Promise<void> {
@@ -574,7 +585,7 @@ index 5acf100218..62da3a5114 100644
  	try {
  		await client.connect();
  		const ping = await client.request({ op: "ping" });
-@@ -1235,7 +1306,15 @@ export async function smokeTestDaemon(): Promise<void> {
+@@ -1258,7 +1334,15 @@ export async function smokeTestDaemon(): Promise<void> {
  		if (ping.build !== daemonBuildId()) {
  			throw new Error(`daemon build ${ping.build} is not this build ${daemonBuildId()}`);
  		}
@@ -592,43 +603,40 @@ index 5acf100218..62da3a5114 100644
  	}
  }
 diff --git a/packages/coding-agent/src/main.ts b/packages/coding-agent/src/main.ts
-index 78d41d3809..3b61f032f1 100644
+index 11d7c2b669..9e25f3f6b7 100644
 --- a/packages/coding-agent/src/main.ts
 +++ b/packages/coding-agent/src/main.ts
 @@ -1,3 +1,5 @@
 +import { runtimeText } from "./studio/locale";
 +import { applyStudioDefaults } from "./studio/settings-defaults";
- /**
-  * Main entry point for the coding agent CLI.
-  *
-@@ -119,6 +121,7 @@ import {
- 	persistForeignSession,
- } from "./session/foreign-session-import";
+ import * as fsSync from "node:fs";
+ import * as os from "node:os";
+ import * as tty from "node:tty";
+@@ -122,6 +124,7 @@ import { SessionModelRestoreError } from "./session/model-restore-error";
+ import { resolvePrewalkTarget } from "./session/prewalk-target";
+ import type * as ForeignSessionImport from "./session/foreign-session-import";
  import type { ForeignSessionInfo, ForeignSessionSource, ForeignSessionStore } from "./session/foreign-session-store";
 +import { STUDIO_HOST_SESSION_ORIGIN } from "./session/session-entries";
  import {
  	findSessionContinuation,
  	type PickerListing,
-@@ -137,6 +140,10 @@ import {
+@@ -144,12 +147,15 @@ import {
  	loadSystemPromptTemplateFile,
  	resolvePromptInput,
  } from "./system-prompt";
-+import type { StudioLoopService } from "./studio/services/loop-service";
-+import type { StudioModeControlService } from "./studio/services/mode-control-service";
 +import type { StudioHostRuntime, RunStudioHostMode } from "./studio/studio-host-mode";
 +import { bindStudioHindsightCredential } from "./studio/hindsight-credential";
  import type { RestoreOutcome } from "./task/restore";
  import { createTelemetryExportConfig, initTelemetryExport, isTelemetryExportEnabled } from "./telemetry-export";
  import { cfgTelemetryOtlpExportEnabled } from "./telemetry-settings";
-@@ -144,6 +151,7 @@ import { registerLocalInferenceApi } from "./tiny/local-inference-api";
+ import { registerLocalInferenceApi } from "./tiny/local-inference-api";
  import { automaticThinkingLevel, concreteThinkingLevel, parseConfiguredThinkingLevel } from "./thinking/levels";
  import type { LspStartupServerInfo } from "./tools";
- import { sanitizeDisplayWarnings } from "./utils/render-utils";
 +import type { ToolUiFactory } from "./tools/context";
  import { getChangelogPath, readLastChangelogVersion, resolveStartupChangelogForDisplay } from "./utils/changelog";
  import { EventBus } from "./utils/event-bus";
  import { resolveFirstLaunchPythonEvalWarning } from "./eval/startup-warning";
-@@ -742,7 +750,7 @@ async function runInteractiveMode(
+@@ -686,7 +692,7 @@ async function runInteractiveMode(
  	notifs: (InteractiveModeNotify | null)[],
  	versionCheckPromise: Promise<string | undefined>,
  	initialMessages: string[],
@@ -637,40 +645,44 @@ index 78d41d3809..3b61f032f1 100644
  	lspServers: LspStartupServerInfo[] | undefined,
  	mcpManager: MCPManager | undefined,
  	resuming: boolean,
-@@ -758,6 +766,9 @@ async function runInteractiveMode(
+@@ -703,7 +709,9 @@ async function runInteractiveMode(
  	startupGoal?: string,
  	startupRestore?: () => Promise<RestoreOutcome>,
  	modelFallbackMessage?: string,
-+	studioLoopService?: StudioLoopService,
-+	studioModeService?: StudioModeControlService,
-+	studioShutdownRequested?: Promise<void>,
++	studioRuntime?: StudioHostRuntime,
  ): Promise<void> {
++	const studioShutdownRequested = studioRuntime?.waitForShutdown();
  	// Captured before setup: the setup wizard may replace the model the fallback warning describes.
  	const modelBeforeSetup = session.model;
-@@ -775,6 +786,8 @@ async function runInteractiveMode(
+ 	// Interactive-only graph boundary; login dialogs and overlays load on first real use.
+@@ -721,7 +729,13 @@ async function runInteractiveMode(
  			eventBus,
  			startupLease?.frame,
  			subagentEventBus,
-+			studioLoopService,
-+			studioModeService,
++			studioRuntime?.services.loop,
++			studioRuntime?.services.modes,
  		);
++		studioRuntime?.services.workbench.queuedCompaction.setSubmissionPort({
++			wait: () => mode.waitForSubmissionDispatches(),
++			pending: () => mode.hasPendingSubmission(),
++		});
  		startupLease?.adopt();
  	} catch (error) {
-@@ -857,7 +870,7 @@ async function runInteractiveMode(
+ 		startupLease?.dispose();
+@@ -805,7 +819,7 @@ async function runInteractiveMode(
  		const notifyNewVersion = (newVersion: string): void => {
  			if (cfgStartupCheckUpdate.get(settings)) mode.showNewVersionNotification(newVersion);
  		};
 -		if (cfgUpdateAuto.get(settings)) {
 +		if (studioShutdownRequested === undefined && cfgUpdateAuto.get(settings)) {
+ 			const { runAutoUpdate } = require("./cli/auto-update") as typeof AutoUpdate;
  			void runAutoUpdate(checkedVersionPromise, {
  				show: update => mode.showVersionUpdate(update),
- 				notify: notifyNewVersion,
-@@ -975,8 +988,20 @@ async function runInteractiveMode(
+@@ -907,7 +921,20 @@ async function runInteractiveMode(
  	mode.settleStartupRun();
  
  	while (true) {
--		const input = await mode.getUserInput();
--		await submitInteractiveInput(mode, session, input);
+-		await submitInteractiveInput(mode, session, await mode.getUserInput());
 +		if (studioShutdownRequested === undefined) {
 +			const input = await mode.getUserInput();
 +			await submitInteractiveInput(mode, session, input);
@@ -688,7 +700,32 @@ index 78d41d3809..3b61f032f1 100644
  	}
  }
  
-@@ -1313,6 +1338,16 @@ const cfgScopedModelInputs = combine({
+@@ -916,6 +943,24 @@ type SessionPromptResult = "accepted" | "declined" | "unavailable" | "keep";
+ 
+ type SessionPrompt = (session: SessionInfo) => Promise<SessionPromptResult>;
+ 
++function studioAuthRetry() {
++	let announced = false;
++	return {
++		retryUnreachableBroker: true,
++		onBrokerRetry: ({ budgetMs }: { budgetMs: number }) => {
++			if (announced) return;
++			announced = true;
++			logger.info("Waiting for the authentication broker to reconnect", { budgetMs });
++			process.stderr.write(
++				runtimeText(
++					"[studio] 正在等待认证代理重连\n",
++					"[studio] Waiting for the authentication broker to reconnect\n",
++				),
++			);
++		},
++	};
++}
++
+ async function promptMoveSession(session: SessionInfo): Promise<SessionPromptResult> {
+ 	if (!process.stdin.isTTY) return "unavailable";
+ 	const message = `Session's directory no longer exists (${session.cwd}). Move (re-root) it into the current directory? [Y/n] `;
+@@ -1245,6 +1290,16 @@ const cfgScopedModelInputs = combine({
  	modelRoles: cfgModelRoles,
  });
  
@@ -703,84 +740,69 @@ index 78d41d3809..3b61f032f1 100644
 +}
 +
  /**
-  * Keep the Ctrl+P / scoped `/models` list in step with live settings: an
-  * `enabledModels`, provider-order or model-role edit re-resolves a settings-derived scope
-@@ -1398,6 +1433,7 @@ export async function createSessionManager(
- 		onSessionContinuation?: (continuation: SessionContinuation) => void;
- 	} = {},
+  * Keep the scoped model list in step with live settings: scope-input edits re-resolve a settings-derived
+  * scope (an explicit `--models` stays pinned), and a `disabledProviders` edit re-resolves after the catalog
+@@ -1313,6 +1368,7 @@ export async function createSessionManager(
  ): Promise<SessionManager | undefined> {
+ 	await normalizeSessionIdArg(parsed, cwd);
+ 	const { sessionDir, sessionId } = parsed;
 +	const studioOrigin = parsed.mode === "studio-host" ? STUDIO_HOST_SESSION_ORIGIN : undefined;
  	if (parsed.fork) {
- 		if (parsed.noSession) {
- 			throw new SessionResolutionError("--fork requires session persistence");
-@@ -1407,6 +1443,7 @@ export async function createSessionManager(
- 			try {
- 				return await SessionManager.forkFrom(forkSource, cwd, parsed.sessionDir, undefined, {
- 					repairInterruptedTail: true,
-+					studioOrigin,
- 				});
- 			} catch (err) {
- 				if (err instanceof ForkSourceNotFoundError) {
-@@ -1422,6 +1459,7 @@ export async function createSessionManager(
- 		try {
- 			return await SessionManager.forkFrom(match.session.path, cwd, parsed.sessionDir, undefined, {
+ 		if (parsed.noSession) throw new SessionResolutionError("--fork requires session persistence");
+ 		const forkSource = parsed.fork;
+@@ -1323,6 +1379,7 @@ export async function createSessionManager(
+ 			return await SessionManager.forkFrom(match?.session.path ?? forkSource, cwd, sessionDir, undefined, {
  				repairInterruptedTail: true,
+ 				sessionId,
 +				studioOrigin,
  			});
  		} catch (err) {
- 			if (err instanceof ForkSourceNotFoundError) {
-@@ -1476,7 +1514,9 @@ export async function createSessionManager(
- 			session,
- 			cwd,
- 			parsed.sessionDir,
--			askToMoveSession,
-+			parsed.mode === "studio-host" && process.env.OMP_STUDIO_RESUME_RELOCATION === sessionArg
-+				? async () => "accepted"
-+				: askToMoveSession,
- 		);
- 		if (moveResult.status === "moved") {
- 			return await forkIfMovedAway(moveResult.manager, parsed.sessionDir);
-@@ -1489,6 +1529,7 @@ export async function createSessionManager(
- 	if (parsed.continue) {
- 		const manager = await forkIfMovedAway(
- 			await SessionManager.continueRecent(cwd, parsed.sessionDir, undefined, {
-+				studioOrigin,
- 				onSessionContinuation: options.onSessionContinuation,
- 			}),
- 			parsed.sessionDir,
-@@ -1501,16 +1542,18 @@ export async function createSessionManager(
- 	// --resume without value is handled separately (needs picker UI)
- 	// If --session-dir provided without --continue/--resume, create new session there
- 	if (parsed.sessionDir) {
--		return SessionManager.create(cwd, parsed.sessionDir);
-+		return SessionManager.create(cwd, parsed.sessionDir, undefined, { studioOrigin });
+ 			if (!(err instanceof ForkSourceNotFoundError)) throw err;
+@@ -1357,12 +1414,20 @@ export async function createSessionManager(
+ 		const target = await resolveResumeTarget(sessionArg, cwd, sessionDir);
+ 		if (!target) throw sessionNotFound(sessionArg);
+ 		if (target.continuation) options.onSessionContinuation?.(target.continuation);
+-		const manager = await openResumeTarget(sessionArg, target.session, cwd, sessionDir, askToMoveSession);
++		const relocate = studioOrigin && process.env.OMP_STUDIO_RESUME_RELOCATION === sessionArg;
++		const manager = await openResumeTarget(
++			sessionArg,
++			target.session,
++			cwd,
++			sessionDir,
++			relocate ? async () => "accepted" : askToMoveSession,
++		);
+ 		return manager && (await forkIfMovedAway(manager, sessionDir));
  	}
- 	// Auto-resume: behave like --continue if the setting is enabled and a prior
- 	// session exists. When a prior session is resumed, mark parsed.continue so
- 	// buildSessionOptions restores the session's model/thinking instead of
- 	// overriding them with CLI defaults.
- 	// An explicit startup goal starts fresh even when implicit auto-resume is configured.
--	if (parsed.goal === undefined && cfgAutoResume.get(activeSettings)) {
-+	// Studio owns session selection; an unqualified Worker launch must create a new writer.
-+	if (parsed.mode !== "studio-host" && parsed.goal === undefined && cfgAutoResume.get(activeSettings)) {
- 		const manager = await forkIfMovedAway(
- 			await SessionManager.continueRecent(cwd, parsed.sessionDir, undefined, {
+ 	const continueRecent = async () =>
+ 		forkIfMovedAway(
+ 			await SessionManager.continueRecent(cwd, sessionDir, undefined, {
 +				studioOrigin,
  				onSessionContinuation: options.onSessionContinuation,
  			}),
- 			parsed.sessionDir,
-@@ -1520,8 +1563,8 @@ export async function createSessionManager(
- 		}
+ 			sessionDir,
+@@ -1379,17 +1444,18 @@ export async function createSessionManager(
+ 			cwd,
+ 			sessionDir ?? (await SessionManager.getDefaultSessionDirAsync(cwd)),
+ 			undefined,
+-			{ sessionId },
++			{ sessionId, studioOrigin },
+ 		);
+ 	}
+ 	// Auto-resume behaves like --continue (marking it, so the session's model/thinking are restored);
+ 	// an explicit startup goal starts fresh.
+-	if (parsed.goal === undefined && cfgAutoResume.get(activeSettings)) {
++	if (studioOrigin === undefined && parsed.goal === undefined && cfgAutoResume.get(activeSettings)) {
+ 		const manager = await continueRecent();
+ 		if (manager.getEntries().length > 0) parsed.continue = true;
  		return manager;
  	}
--	// Default case (new session) returns undefined, SDK will create one
 -	return undefined;
 +	// Default Studio startup creates the manager here so its first header carries the origin marker.
 +	return studioOrigin ? SessionManager.create(cwd, parsed.sessionDir, undefined, { studioOrigin }) : undefined;
  }
  
- /** Discover APPEND_SYSTEM.md file if no CLI append system prompt was provided */
-@@ -1966,6 +2009,7 @@ interface RunRootCommandDependencies {
+ /**
+@@ -1737,6 +1803,7 @@ export interface RunRootCommandDependencies {
  	discoverAuthStorage?: typeof discoverAuthStorage;
  	selectSession?: SessionPicker;
  	runAcpMode?: RunAcpMode;
@@ -788,325 +810,241 @@ index 78d41d3809..3b61f032f1 100644
  	createForeignSessionStore?: (source: ForeignSessionSource) => ForeignSessionStore;
  	settings?: Settings;
  	forceSetupWizard?: boolean;
-@@ -2041,6 +2085,10 @@ export async function runRootCommand(
+@@ -1799,6 +1866,10 @@ export async function runRootCommand(
+ 			registerDebugSignal();
  		}
- 		if (!parsedArgs.help && !isBunTestRuntime()) syncRelayInstallsOnStartup();
  		const mode = parsedArgs.mode || "text";
 +		if (mode === "studio-host" && parsedArgs.print) {
 +			process.stderr.write(`${chalk.red("Error: --print is not supported in studio-host mode")}\n`);
 +			process.exit(1);
 +		}
  		// RPC owns stdin. Claim its singleton stream before plugin/extension discovery can load an in-process consumer.
- 		const rpcInput = mode === "rpc" || mode === "rpc-ui" ? claimRpcInput() : undefined;
+ 		const rpcInput = isRpcMode(mode) ? claimRpcInput() : undefined;
  
-@@ -2075,8 +2123,10 @@ export async function runRootCommand(
- 		// session-critical database connection picks the right busy timeout.
- 		// See getDbBusyTimeoutMs().
- 		const isProtocolMode = mode === "rpc" || mode === "rpc-ui" || mode === "acp";
+@@ -1826,16 +1897,18 @@ export async function runRootCommand(
+ 		let cwd = getProjectDir();
+ 		// Classified before opening storage so database connections pick the right busy timeout.
+ 		const isProtocolMode = isRpcMode(mode) || mode === "acp";
 +		const isStudioHost = mode === "studio-host";
- 		// Protocol modes own stdin; treating it as prompt text would consume JSON-RPC frames before their transports start.
+ 		// Protocol modes own stdin; reading it as a prompt would consume JSON-RPC frames.
 -		const pipedInput = isProtocolMode ? undefined : await logger.time("readPipedInput", readPipedInput);
 +		const pipedInput =
 +			isProtocolMode || isStudioHost ? undefined : await logger.time("readPipedInput", readPipedInput);
- 		// Without a terminal on stdin the TUI cannot run, so such a launch is always
- 		// headless: a piped or argv prompt runs like `-p`, and one with no prompt
- 		// fails with a usage error instead of booting the interactive stack and
-@@ -2084,10 +2134,10 @@ export async function runRootCommand(
- 		const stdinIsTerminal = process.stdin.isTTY === true;
+ 		// Without a terminal on stdin the TUI cannot run: such a launch is always headless.
  		const autoPrint =
- 			(pipedInput !== undefined || !stdinIsTerminal) && !parsedArgs.print && parsedArgs.mode === undefined;
+ 			(pipedInput !== undefined || process.stdin.isTTY !== true) &&
+ 			!parsedArgs.print &&
+ 			parsedArgs.mode === undefined;
 -		const isInteractive = !parsedArgs.print && !autoPrint && parsedArgs.mode === undefined;
 +		const isInteractive = !parsedArgs.print && !autoPrint && (parsedArgs.mode === undefined || isStudioHost);
- 		// The TUI owns the Tern pane or cmux workspace it draws in; an omp its commands start sees the claim and
- 		// keeps its browser tabs out of this session's pane.
+ 		// The TUI owns its Tern pane or cmux workspace; omp processes it starts keep their browser tabs out.
 -		if (isInteractive) claimTerminal();
 +		if (isInteractive && !isStudioHost) claimTerminal();
- 		// Before session resolution: resume, fork, and import act on these same
- 		// startup-parse flags, so rejecting later would leave forked or imported
- 		// transcripts (or an opened picker) behind a usage error.
-@@ -2111,7 +2161,7 @@ export async function runRootCommand(
- 		// Only the interactive host renders a focusable Agent Hub / subagent session
- 		// tree; declare it so headless subagent optimizations (e.g. skipping replan
- 		// title refresh) can tell a focusable process from a print/RPC/eval one.
--		setInteractiveHost(isInteractive);
-+		setInteractiveHost(isInteractive || isStudioHost);
- 		if (!isInteractive) {
- 			stopPendingStartupComposer();
+ 		// Before session resolution, so a usage error leaves no forked/imported transcript behind.
+ 		validateGoalLaunch(parsedArgs, isInteractive);
+ 		validateRestoreLaunch(parsedArgs, isInteractive);
+@@ -1862,7 +1935,10 @@ export async function runRootCommand(
+ 				"discoverAuthStorage",
+ 				deps.discoverAuthStorage ?? discoverAuthStorage,
+ 				undefined,
+-				{ settings: settingsInstance },
++				{
++					settings: settingsInstance,
++					...(isStudioHost && studioAuthRetry()),
++				},
+ 			);
+ 		} catch (error) {
+ 			const message = await describeAuthBrokerStartupError(error);
+@@ -1870,6 +1946,12 @@ export async function runRootCommand(
+ 			exitWithError(`Error: ${message}`);
  		}
-@@ -2122,8 +2172,27 @@ export async function runRootCommand(
- 			? Promise.resolve(deps.settings)
- 			: logger.time("settings:init", Settings.init, { cwd, configFiles: parsedArgs.config });
- 		settingsPromise.catch(() => {});
-+		let sawBrokerRetry = false;
- 		const authStoragePromise = logger.time("discoverAuthStorage", async () =>
--			(deps.discoverAuthStorage ?? discoverAuthStorage)(undefined, { settings: await settingsPromise }),
-+			(deps.discoverAuthStorage ?? discoverAuthStorage)(undefined, {
-+				settings: await settingsPromise,
-+				...(isStudioHost
-+					? {
-+							retryUnreachableBroker: true,
-+							onBrokerRetry: ({ budgetMs }) => {
-+								if (sawBrokerRetry) return;
-+								sawBrokerRetry = true;
-+								logger.info("Waiting for the authentication broker to reconnect", { budgetMs });
-+								process.stderr.write(
-+									runtimeText(
-+										"[studio] 正在等待认证代理重连\n",
-+										"[studio] Waiting for the authentication broker to reconnect\n",
-+									),
-+								);
-+							},
-+						}
-+					: {}),
-+			}),
- 		);
- 		authStoragePromise.catch(() => {});
- 		let authStorage: AuthStorage;
-@@ -2135,8 +2204,12 @@ export async function runRootCommand(
- 			process.stderr.write(`${chalk.red(`Error: ${message}`)}\n`);
- 			process.exit(1);
- 		}
--
- 		const settingsInstance = await settingsPromise;
+ 
 +		if (isStudioHost) {
 +			applyStudioDefaults(settingsInstance);
 +			const stopMemoryCredential = await bindStudioHindsightCredential(settingsInstance, parsedArgs.bridgeTokenFile);
 +			postmortem.register("studio-memory-credential", stopMemoryCredential);
 +		}
- 		if (parsedArgs.approvalMode) {
- 			// Runtime override (not persisted): every `tools.approvalMode` read downstream
- 			// sees this value. The wrapper still honours --auto-approve / --yolo on top of it.
-@@ -2375,6 +2448,9 @@ export async function runRootCommand(
- 		}
- 		// Only createSessionManager's implicit auto-resume promotes continue here.
++
+ 		// Runtime overrides (not persisted). `--auto-approve`/`--yolo` without `--approval-mode` sets yolo so
+ 		// setup-time checks see it too.
+ 		const approvalMode = parsedArgs.approvalMode || (parsedArgs.autoApprove ? "yolo" : undefined);
+@@ -2052,6 +2134,9 @@ export async function runRootCommand(
+ 					),
+ 		);
  		const autoResumed = !explicitSessionSelection && parsedArgs.continue === true;
 +		if (isStudioHost && sessionManager) {
 +			sessionManager.setNewSessionStudioOrigin(STUDIO_HOST_SESSION_ORIGIN);
 +		}
  
- 		if ((typeof parsedArgs.resume === "string" || foreignSource) && sessionManager && !parsedArgs.noSession) {
- 			const previousCwd = cwd;
-@@ -2541,11 +2617,12 @@ export async function runRootCommand(
- 			);
- 			options.authStorage = authStorage;
- 			options.modelRegistry = modelRegistry;
--			options.hasUI = isInteractive || mode === "rpc-ui";
-+			options.hasUI = isInteractive || isStudioHost || mode === "rpc-ui";
- 			options.allowSessionModelFallback = isInteractive;
--			options.settingsApproval = isInteractive;
-+			options.settingsApproval = isInteractive || isStudioHost;
- 			options.tuiTranscript = isInteractive;
--			options.autoTitle = isInteractive;
-+			options.replyTranscript = isInteractive || isStudioHost;
-+			options.autoTitle = isInteractive || isStudioHost;
- 			options.deferHintCompression = isInteractive;
- 			options.settings = settingsInstance;
- 			options.telemetry = startupTelemetry;
-@@ -2667,8 +2744,11 @@ export async function runRootCommand(
- 			// input; the first request waits for them instead. Kept eager when argv may
- 			// carry extension flags (they must parse now), `--tools` must validate
- 			// extension tools, or a restored transcript needs extension renderers.
-+			// Studio Host never paints the TUI frame that starts deferred loading, and its
-+			// operator manifest must list extension commands from the first Hello.
- 			const deferStartupSafeExtensions =
- 				isInteractive &&
-+				!isStudioHost &&
- 				parsedArgs.unrecognizedFlags.length === 0 &&
- 				!parsedArgs.tools?.length &&
- 				!(parsedArgs.continue || parsedArgs.resume || parsedArgs.fork || parsedArgs.restore || foreignSource);
-@@ -2899,8 +2979,8 @@ export async function runRootCommand(
- 			// runInteractiveMode calls it once init has painted. None feeds the first
- 			// prompt: fallback-chain validation and the startup changelog only add header
- 			// rows, and the background refresh already raced the first prompt when it ran earlier.
--			const startDeferredStartupWork = (interactive: InteractiveMode): void => {
--				if (showsStartupChangelog) {
-+			const startDeferredStartupWork = (interactive?: InteractiveMode): void => {
-+				if (showsStartupChangelog && interactive) {
- 					void resolveStartupChangelogForDisplay({
- 						mode: cfgStartupChangelogMode.get(settingsInstance),
- 						currentVersion: VERSION,
-@@ -2927,10 +3007,7 @@ export async function runRootCommand(
- 					);
- 				}
- 			};
--			session.setScopedModelsRefresher(async () => {
--				await rebuildScopedModels(session, parsedArgs, modelRegistry, settingsInstance);
--			});
--			watchScopedModelSettings(session, parsedArgs, modelRegistry, settingsInstance);
-+			bindScopedModelRefresh(session, parsedArgs);
+ 		/** Moves startup into a resumed session's recorded project, re-resolving its settings-derived scope. */
+ 		const adoptResumedProject = async (manager: SessionManager, recordedCwd: string | undefined) => {
+@@ -2181,7 +2266,8 @@ export async function runRootCommand(
+ 				hasUI: isInteractive || mode === "rpc-ui",
+ 				allowSessionModelFallback: isInteractive,
+ 				settingsApproval: isInteractive,
+-				tuiTranscript: isInteractive,
++				tuiTranscript: isInteractive && !isStudioHost,
++				replyTranscript: isInteractive || isStudioHost,
+ 				autoTitle: isInteractive,
+ 				deferHintCompression: isInteractive,
+ 				settings: settingsInstance,
+@@ -2279,7 +2365,7 @@ export async function runRootCommand(
  
- 			if (modelFallbackMessage) {
- 				notifs.push({ kind: "warn", message: modelFallbackMessage });
-@@ -3044,38 +3121,132 @@ export async function runRootCommand(
- 				try {
- 					stopStartupWatchdog();
- 					logger.endTiming();
--					await runInteractiveMode(
--						session,
--						VERSION,
--						notifs,
--						versionCheckPromise,
--						initialArgs.messages,
--						setToolUIContext,
--						lspServers,
--						mcpManager,
--						Boolean(parsedArgs.continue || parsedArgs.resume || parsedArgs.fork || foreignSource),
--						deps.forceSetupWizard === true,
--						showStartupSplash,
--						eventBus,
--						subagentEventBus,
--						initialMessage,
--						initialImages,
--						parsedArgs.join,
--						startDeferredStartupWork,
--						startupLease,
--						initialArgs.goal,
--						parsedArgs.restore
-+					const runTui = async (runtime?: StudioHostRuntime): Promise<void> => {
-+						const startupRestore = parsedArgs.restore
- 							? async () => {
- 									const { restoreSession } = await import("./task/restore");
--									return restoreSession(session, { eventBus, subagentEventBus });
-+									return restoreSession(runtime?.session ?? session, { eventBus, subagentEventBus });
- 								}
--							: undefined,
--						modelFallbackMessage,
--					);
-+							: undefined;
-+						// The Bridge and Remote UI now own the same native session. No terminal
-+						// editor is created for the GUI; explicit restore runs only after this gate.
-+						if (isStudioHost && runtime && !(process.stdin.isTTY && process.stdout.isTTY)) {
-+							startDeferredStartupWork();
-+							if (startupRestore) await startupRestore();
-+							await runtime.waitForShutdown();
-+							await postmortem.quit(0);
-+							return;
-+						}
-+						await runInteractiveMode(
-+							session,
-+							VERSION,
-+							notifs,
-+							versionCheckPromise,
-+							initialArgs.messages,
-+							setToolUIContext,
-+							lspServers,
-+							mcpManager,
-+							Boolean(parsedArgs.continue || parsedArgs.resume || parsedArgs.fork || foreignSource),
-+							deps.forceSetupWizard === true,
-+							showStartupSplash,
-+							eventBus,
-+							subagentEventBus,
-+							initialMessage,
-+							initialImages,
-+							parsedArgs.join,
-+							startDeferredStartupWork,
-+							startupLease,
-+							initialArgs.goal,
-+							startupRestore,
-+							modelFallbackMessage,
-+							runtime?.services.loop,
-+							runtime?.services.modes,
-+							runtime?.waitForShutdown(),
-+						);
-+					};
-+					if (isStudioHost) {
-+						const { runStudioHostMode: defaultRunStudioHostMode } = await import("./studio/studio-host-mode");
-+						const { createMCPProxyTools } = await import("./task/executor");
-+						let activeToolUIContextSetter = setToolUIContext;
-+						const recreateSession = async (sessionFile: string): Promise<AgentSession> => {
-+							const reopened = await SessionManager.open(sessionFile, undefined, undefined, {
-+								suppressBreadcrumb: true,
-+							});
-+							const revivedEventBus = new EventBus();
-+							const revivedSubagentEventBus = new EventBus();
-+							const revived = await createSession({
-+								...sessionOptions,
-+								cwd: reopened.getCwd(),
-+								sessionManager: reopened,
-+								eventBus: revivedEventBus,
-+								subagentEventBus: revivedSubagentEventBus,
-+								...(extensionsResult.preparedExtensions === undefined
-+									? {}
-+									: { preloadedPreparedExtensions: extensionsResult.preparedExtensions }),
-+								...(mcpManager === undefined ? {} : { mcpManager }),
-+							});
-+							activeToolUIContextSetter = revived.setToolUIContext;
-+							bindScopedModelRefresh(revived.session, parsedArgs);
-+							await rebuildScopedModels(
-+								revived.session,
-+								parsedArgs,
-+								revived.session.modelRegistry,
-+								revived.session.settings,
-+							);
-+							const { createPersistedSubagentReviverFactory } = await import("./task/persisted-revive");
-+							AgentLifecycleManager.global().setPersistedSubagentReviverFactory(
-+								createPersistedSubagentReviverFactory({
-+									session: revived.session,
-+									authStorage,
-+									modelRegistry: revived.session.modelRegistry,
-+									settings: revived.session.settings,
-+									enableLsp: sessionOptions.enableLsp ?? true,
-+									eventBus: revivedEventBus,
-+									subagentEventBus: revivedSubagentEventBus,
-+								}),
-+								() => Math.trunc(Number(cfgTaskAgentIdleTtlMs.get(revived.session.settings)) || 0),
-+							);
-+							void revived.session.loadDeferredExtensions();
-+							revived.session.modelRegistry.refreshInBackground();
-+							void rebuildScopedModelsAfterDiscovery(
-+								revived.session,
-+								parsedArgs,
-+								revived.session.modelRegistry,
-+								revived.session.settings,
-+							).catch(error =>
-+								logger.warn("Recreated Worker scoped discovery failed", { error: String(error) }),
-+							);
-+							return revived.session;
-+						};
-+						await (deps.runStudioHostMode ?? defaultRunStudioHostMode)(
-+							session,
-+							{
-+								endpoint: parsedArgs.bridgeEndpoint,
-+								tokenFile: parsedArgs.bridgeTokenFile,
-+								runtimeEpoch: parsedArgs.bridgeRuntimeEpoch,
-+							},
-+							runTui,
-+							{
-+								mcpManager,
-+								tanCustomTools: mcpManager
-+									? createMCPProxyTools(mcpManager, session.sessionManager.getSessionId())
-+									: undefined,
-+								freshSession:
-+									!parsedArgs.resume && !parsedArgs.continue && !parsedArgs.fork && !parsedArgs.restore,
-+								setToolUIContext: (uiContext, hasUI) => activeToolUIContextSetter(uiContext, hasUI),
-+								recreateSession,
-+								...(resumedContinuations.length && typeof parsedArgs.resume === "string"
-+									? { resumedFromSessionId: parsedArgs.resume }
-+									: {}),
-+							},
-+						);
-+					} else {
-+						await runTui();
-+					}
- 				} finally {
- 					startupLease?.dispose();
- 				}
--			} else {
-+			} else if (mode === "text" || mode === "json") {
- 				// Branch-only single-shot runner: keep print-mode code out of normal interactive startup.
- 				stopStartupWatchdog();
- 				// PI_TIMING prints the tree after the run; otherwise stop recording now so a
-@@ -3098,6 +3269,8 @@ export async function runRootCommand(
- 				await disposeSessionQuietly(session);
- 				stopThemeWatcher();
- 				await postmortem.quit(exitCode);
-+			} else {
-+				throw new Error(`Unsupported non-interactive mode: ${mode}`);
- 			}
+ 		// Extension flags resolve before the session exists, so a bad `@file` leaves no junk session and
+ 		// `@file` classification is extension-aware; the result is reused via `preloadedExtensions`.
+-		if (isInteractive && !parsedArgs.trustedExtensions?.length) {
++		if (isInteractive && !isStudioHost && !parsedArgs.trustedExtensions?.length) {
+ 			// Top-level only: subagents, `/tan` forks, and worker threads never inherit the bridge.
+ 			startupTopLevelExtensions = sessionOptions.topLevelExtensions = [
+ 				...(sessionOptions.topLevelExtensions ?? []),
+@@ -2293,6 +2379,7 @@ export async function runRootCommand(
+ 		// carry extension flags, `--tools` must validate extension tools, or a restored transcript needs renderers.
+ 		const deferStartupSafeExtensions =
+ 			isInteractive &&
++			!isStudioHost &&
+ 			parsedArgs.unrecognizedFlags.length === 0 &&
+ 			!parsedArgs.tools?.length &&
+ 			!(parsedArgs.continue || parsedArgs.resume || parsedArgs.fork || parsedArgs.restore || foreignSource);
+@@ -2515,9 +2602,9 @@ export async function runRootCommand(
  		}
- 	} catch (error) {
+ 		// Interactive-only warmup runs after the live composer has had time to handle input; first-turn
+ 		// dependencies (deferred extensions and MCP) also start on demand.
+-		const startDeferredStartupWork = (interactive: InteractiveMode): void => {
++		const startDeferredStartupWork = (interactive?: InteractiveMode): void => {
+ 			startDeferredInteractiveWork?.();
+-			if (showsStartupChangelog) {
++			if (showsStartupChangelog && interactive) {
+ 				void resolveStartupChangelogForDisplay({
+ 					mode: cfgStartupChangelogMode.get(settingsInstance),
+ 					currentVersion: VERSION,
+@@ -2643,40 +2730,94 @@ export async function runRootCommand(
+ 			try {
+ 				stopStartupWatchdog();
+ 				logger.endTiming();
+-				await runInteractiveMode(
+-					session,
+-					VERSION,
+-					notifs,
+-					versionCheckPromise,
+-					initialArgs.messages,
+-					setToolUIContext,
+-					lspServers,
+-					mcpManager,
+-					// An auto-resume that failed to restore its model started fresh.
+-					Boolean(parsedArgs.continue || parsedArgs.resume || parsedArgs.fork || foreignSource),
+-					deps.forceSetupWizard === true,
+-					showStartupSplash,
+-					eventBus,
+-					subagentEventBus,
+-					initialMessage,
+-					initialImages,
+-					initialCommandStart,
+-					parsedArgs.join,
+-					startDeferredStartupWork,
+-					startupLease,
+-					initialArgs.goal,
+-					parsedArgs.restore
+-						? async () => {
+-								const { restoreSession } = await import("./task/restore");
+-								return restoreSession(session, { eventBus, subagentEventBus });
+-							}
+-						: undefined,
+-					modelFallbackMessage,
+-				);
++				const runTui = async (runtime?: StudioHostRuntime): Promise<void> => {
++					if (runtime && !(process.stdin.isTTY && process.stdout.isTTY)) {
++						startDeferredStartupWork();
++						if (parsedArgs.restore) {
++							const { restoreSession } = await import("./task/restore");
++							await restoreSession(runtime.session, { eventBus, subagentEventBus });
++						}
++						await runtime.waitForShutdown();
++						await postmortem.quit(0);
++						return;
++					}
++					await runInteractiveMode(
++						runtime?.session ?? session,
++						VERSION,
++						notifs,
++						versionCheckPromise,
++						initialArgs.messages,
++						setToolUIContext,
++						lspServers,
++						mcpManager,
++						// An auto-resume that failed to restore its model started fresh.
++						Boolean(parsedArgs.continue || parsedArgs.resume || parsedArgs.fork || foreignSource),
++						deps.forceSetupWizard === true,
++						showStartupSplash,
++						eventBus,
++						subagentEventBus,
++						initialMessage,
++						initialImages,
++						initialCommandStart,
++						parsedArgs.join,
++						startDeferredStartupWork,
++						startupLease,
++						initialArgs.goal,
++						parsedArgs.restore
++							? async () => {
++									const { restoreSession } = await import("./task/restore");
++									return restoreSession(runtime?.session ?? session, { eventBus, subagentEventBus });
++								}
++							: undefined,
++						modelFallbackMessage,
++						runtime,
++					);
++				};
++				if (isStudioHost) {
++					const { createStudioSessionRecreator, runStudioHostMode } = await import("./studio/studio-host-mode");
++					const { createMCPProxyTools } = await import("./task/executor");
++					const revival = createStudioSessionRecreator({
++						createSession,
++						sessionOptions: {
++							...sessionOptions,
++							preloadedPreparedExtensions: extensionsResult.preparedExtensions,
++							mcpManager,
++						},
++						setToolUIContext,
++						async prepareModels(revived) {
++							bindScopedModelRefresh(revived, parsedArgs);
++							await rebuildScopedModels(revived, parsedArgs, revived.modelRegistry, revived.settings);
++						},
++						onModelDiscovery(revived) {
++							rebuildScopedModelsInBackground(revived, parsedArgs, revived.modelRegistry, revived.settings);
++						},
++					});
++					await (deps.runStudioHostMode ?? runStudioHostMode)(
++						session,
++						{
++							endpoint: parsedArgs.bridgeEndpoint,
++							tokenFile: parsedArgs.bridgeTokenFile,
++							runtimeEpoch: parsedArgs.bridgeRuntimeEpoch,
++						},
++						runTui,
++						{
++							mcpManager,
++							tanCustomTools: mcpManager ? createMCPProxyTools(mcpManager, session.sessionId) : undefined,
++							freshSession:
++								!parsedArgs.resume && !parsedArgs.continue && !parsedArgs.fork && !parsedArgs.restore,
++							...revival,
++							...(resumedContinuations.length > 0 && typeof parsedArgs.resume === "string"
++								? { resumedFromSessionId: parsedArgs.resume }
++								: {}),
++						},
++					);
++				} else {
++					await runTui();
++				}
+ 			} finally {
+ 				startupLease?.dispose();
+ 			}
+-		} else {
++		} else if (mode === "text" || mode === "json") {
+ 			stopStartupWatchdog();
+ 			// PI_TIMING prints the tree after the run; otherwise stop recording so subagents do not grow it.
+ 			if (!$env.PI_TIMING) logger.endTiming();
 diff --git a/packages/coding-agent/src/thread/services/settings.ts b/packages/coding-agent/src/thread/services/settings.ts
-index 82d451ee9b..537fb041e6 100644
+index 80ab99758e..a0637acd16 100644
 --- a/packages/coding-agent/src/thread/services/settings.ts
 +++ b/packages/coding-agent/src/thread/services/settings.ts
 @@ -184,7 +184,7 @@ function replayWrite(target: Settings, write: SettingsMirrorWrite): void {
@@ -1118,42 +1056,43 @@ index 82d451ee9b..537fb041e6 100644
  		case "clearOverrideValue":
  			return target.clearOverrideValue(settingById(write.id));
  		case "setModelRole":
-diff --git a/packages/coding-agent/test/config/settings-registry.test.ts b/packages/coding-agent/test/config/settings-registry.test.ts
-index 124986633d..c61500d745 100644
---- a/packages/coding-agent/test/config/settings-registry.test.ts
-+++ b/packages/coding-agent/test/config/settings-registry.test.ts
-@@ -4,6 +4,7 @@ import * as path from "node:path";
- import { orderedSettings } from "@oh-my-pi/pi-coding-agent/config/all-settings";
- import { all, bindEffects, combine, effect, lookup } from "@oh-my-pi/pi-coding-agent/config/registry";
- import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
-+import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
- import { logger, TempDir } from "@oh-my-pi/pi-utils";
- import { YAML } from "bun";
- 
-@@ -493,6 +494,7 @@ describe("settings registry", () => {
- 			]);
- 			expect(cfgBashInterceptorPatterns.get(settings)).toEqual(DEFAULT_BASH_INTERCEPTOR_RULES);
- 		} finally {
-+			AgentStorage.close();
- 			await dir.remove();
- 		}
- 	});
-@@ -547,6 +549,7 @@ describe("settings registry", () => {
- 			await settings.reloadForCwd(other);
- 			expect(cfgBashPatterns.get(settings)).toMatchObject([{ match: "curl *", approval: "prompt" }]);
- 		} finally {
-+			AgentStorage.close();
- 			await dir.remove();
- 		}
- 	});
 diff --git a/packages/coding-agent/test/main-host-classification.test.ts b/packages/coding-agent/test/main-host-classification.test.ts
-index 8548d5a093..050c57f656 100644
+index 403b481b97..f75693a4dd 100644
 --- a/packages/coding-agent/test/main-host-classification.test.ts
 +++ b/packages/coding-agent/test/main-host-classification.test.ts
-@@ -91,3 +91,26 @@ it("standalone auth discovery routes by PI_CONFIG_FILES policy over main config"
+@@ -1,6 +1,7 @@
+ import { afterEach, expect, it } from "bun:test";
+ import { discoverAuthStorage } from "@oh-my-pi/pi-coding-agent/sdk";
+ import { parseArgs } from "@oh-my-pi/pi-coding-agent/cli/args";
++import { resolveCliArgv } from "@oh-my-pi/pi-coding-agent/cli-commands";
+ import { resetSettingsForTest } from "@oh-my-pi/pi-coding-agent/config/settings";
+ import { clearOmpExtensionCliRoots } from "@oh-my-pi/pi-coding-agent/discovery/omp-extension-roots";
+ import { runRootCommand } from "@oh-my-pi/pi-coding-agent/main";
+@@ -81,3 +82,47 @@ it("standalone auth discovery routes by PI_CONFIG_FILES policy over main config"
  		resetSettingsForTest();
  	}
  });
++
++it("consumes Studio Bridge flag values without routing them as subcommands", () => {
++	const argv = [
++		"--mode",
++		"studio-host",
++		"--bridge-endpoint",
++		"models",
++		"--bridge-token-file",
++		"config",
++		"--bridge-runtime-epoch",
++		"3",
++	];
++	expect(resolveCliArgv(argv)).toEqual({ argv: ["launch", ...argv] });
++	expect(parseArgs(argv)).toMatchObject({
++		mode: "studio-host",
++		bridgeEndpoint: "models",
++		bridgeTokenFile: "config",
++		bridgeRuntimeEpoch: 3,
++		messages: [],
++	});
++});
 +
 +it("classifies studio-host as an interactive host before opening auth storage", async () => {
 +	const previous = setInteractiveHost(false);

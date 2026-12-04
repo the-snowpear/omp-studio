@@ -84,3 +84,20 @@ export function getPreviewFormLong(zh = isZh()): InteractionForm {
 }
 
 export const PREVIEW_FORM_LONG: InteractionForm = getPreviewFormLong();
+
+export function getPreviewFormCards(zh = isZh()): InteractionForm {
+  const questions = [
+    ["inertia", zh ? "拖拽松手后继续滑行？" : "Keep gliding after release?"],
+    ["precision", zh ? "按住 Shift 时精确定位？" : "Enable precise placement while holding Shift?"],
+    ["preview", zh ? "在预览设置中显示此选项？" : "Show this option in Preview settings?"],
+  ] as const;
+  return {
+    sections: [], fields: [], hidden: [], defaults: {},
+    cards: questions.map(([name, question], index) => ({
+      id: `card:${index}`, name, question,
+      yes: zh ? "采用" : "Use it",
+      no: zh ? "不采用" : "Leave off",
+      blocks: [{ kind: "text", heading: true, spans: [{ text: question }] }],
+    })),
+  };
+}

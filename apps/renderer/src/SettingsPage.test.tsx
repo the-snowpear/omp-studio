@@ -131,8 +131,10 @@ describe("settings navigation and real preferences", () => {
       fireEvent.click(screen.getByRole("button", { name: /Binary Ninja 安装目录/ }));
     }
     const input = screen.getByRole("textbox", { name: "Binary Ninja 安装目录" });
-    await waitFor(() => expect(input).toHaveProperty("disabled", false));
-    expect(input).toHaveProperty("value", "C:/Binary Ninja");
+    await waitFor(() => {
+      expect(input).toHaveProperty("disabled", false);
+      expect(input).toHaveProperty("value", "C:/Binary Ninja");
+    });
     expect(within(input.closest(".set-row")!).getByText("环境变量")).toBeTruthy();
     fireEvent.change(input, { target: { value: "D:/Binary Ninja draft" } });
     mounted.rerender(surface("en"));
@@ -215,6 +217,37 @@ describe("Runtime settings and preview isolation", () => {
     fireEvent.change(within(row).getByRole("spinbutton"), { target: { value: "0.9" } });
     fireEvent.click(within(row).getByRole("button", { name: "应用" }));
     await waitFor(() => expect(onSet).toHaveBeenCalledWith("edit.fuzzyThreshold", 0.9, false));
+  });
+
+  it.each([false, true])("keeps native enum values as the settings language changes (preview=%s)", async preview => {
+    window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
+    const onSet = vi.fn(async () => {});
+    const values: RuntimeSettingsReadModel = { ...snapshot, "providers.fetch": "auto", "secrets.enabled": "on" };
+    const surface = (language: "zh" | "en") => <PreviewModeProvider switchEnabled><I18nProvider forcedLanguage={language}>
+      <BackgroundProvider preview={preview} theme="light"><SettingsPage onSetApprovalMode={vi.fn()} runtimeSettings={{ snapshot: values, onSet }} /></BackgroundProvider>
+    </I18nProvider></PreviewModeProvider>;
+    const mounted = render(surface("zh"));
+    openTab("工具与终端");
+    const provider = screen.getByRole("combobox", { name: "网页读取服务" });
+    selectOption(provider, "本地读取");
+    if (!preview) {
+      await waitFor(() => expect(onSet).toHaveBeenCalledWith("providers.fetch", "local", true));
+      values["providers.fetch"] = "local";
+    }
+    mounted.rerender(surface("en"));
+    expect(screen.getByRole("combobox", { name: "Web page reader" })).toBe(provider);
+    expect(provider.textContent).toBe("Local reader");
+    openTab("Permissions and security");
+    const secrets = screen.getByRole("combobox", { name: "Hide secrets" });
+    selectOption(secrets, "Off");
+    if (preview) expect(onSet).not.toHaveBeenCalled();
+    else {
+      await waitFor(() => expect(onSet).toHaveBeenCalledWith("secrets.enabled", "off", true));
+      values["secrets.enabled"] = "off";
+    }
+    mounted.rerender(surface("zh"));
+    expect(screen.getByRole("combobox", { name: "隐藏密钥" })).toBe(secrets);
+    expect(secrets.textContent).toBe("关闭");
   });
 
   it("keeps preview changes in the preview after moving between categories", () => {

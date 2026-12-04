@@ -407,9 +407,9 @@ macOS host 日志：`~/Library/Application Support/omp-studio/logs/host-YYYY-MM-
 
 | 主题 | 文件 |
 |---|---|
-| 进程入口 / 服务组装 | `studio-host-mode.ts`；Bridge 就绪前 `ensureOnDisk()` 固定空会话身份，首次发消息前也能重连恢复 |
+| 进程入口 / 服务组装 | `studio-host-mode.ts`，含回收后重建会话；Bridge 就绪前 `ensureOnDisk()` 固定空会话身份，首次发消息前也能重连恢复 |
 | 队列分组 / 待恢复输入 / Worker 回收 | `services/runtime-queue-service.ts`、`session-gui-service.ts`、`studio-host-mode.ts`；接缝 `session/agent-session.ts` 统一分组、身份和修改入口 |
-| 会话压缩阈值 / 标题元数据 | `services/session-compaction-policy.ts`、`session-titles-service.ts`；接缝 `session/session-manager.ts` 自定义条目索引、原生标题槽读取 |
+| 会话压缩阈值 / 标题元数据 | `services/session-compaction-policy.ts`、`session-titles-service.ts`；标题服务复用原生 session loader 和标题条目读取 |
 | Bridge 服务端 / 分发 | `bridge-server.ts`、`bridge-dispatcher.ts`、`bridge-protocol.ts` |
 | 暂停 | `services/pause-service.ts` |
 | Plan / Vibe / Loop / Goal | `mode-control-service.ts`、`loop-service.ts` |

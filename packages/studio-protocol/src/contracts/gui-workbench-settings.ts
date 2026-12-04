@@ -23,7 +23,7 @@ export const GUI_WORKBENCH_SETTINGS = {
   "bash.autoBackground.enabled": { type: "boolean", default: true, zh: "长命令自动转后台", en: "Background long commands" },
   "bash.direnv": { type: "enum", values: ["auto", "off"], default: "auto", zh: "direnv 环境加载", en: "Load direnv environment", note: "遵守 direnv 自身的允许列表。", noteEn: "Honors the direnv allow list." },
   "task.maxConcurrency": { type: "number", default: 32, zh: "子任务并发上限", en: "Maximum concurrent subagents", note: "0 表示不限。", noteEn: "0 means unlimited." },
-  "task.maxRecursionDepth": { type: "number", default: 2, min: -1, zh: "子任务递归深度", en: "Subagent recursion depth", note: "-1 表示不限，0 禁止递归。", noteEn: "-1 means unlimited; 0 disables recursion." },
+  "task.maxRecursionDepth": { type: "number", default: 1, min: -1, zh: "子任务递归深度", en: "Subagent recursion depth", note: "-1 表示不限，0 禁用子任务，1 只允许主会话派发子任务。", noteEn: "-1 allows unlimited nesting. 0 disables subagents. 1 lets only the main session spawn subagents." },
   "task.maxRuntimeMs": { type: "number", default: 0, zh: "子任务最长运行时间（毫秒）", en: "Subagent time limit (ms)", note: "硬时限；0 表示不限。", noteEn: "Hard time limit; 0 means unlimited." },
   "task.softRequestBudget": { type: "number", default: 200, zh: "子任务请求软预算", en: "Subagent soft request budget", note: "达到软预算后提示收尾；0 关闭预算。", noteEn: "Prompts the agent to wrap up at the soft budget; 0 disables it." },
   "retry.enabled": { type: "boolean", default: true, zh: "自动重试", en: "Automatic retries" },

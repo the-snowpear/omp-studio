@@ -7,6 +7,7 @@ import {
 import { cfgModelRoles } from "../../config/model-settings";
 import {
 	cfgProvidersCacheWarming,
+	cfgProvidersFetch,
 	cfgProvidersMaxInFlightRequests,
 	normalizeProviderMaxInFlightRequests,
 } from "../../session/settings";
@@ -50,7 +51,8 @@ import { cfgTtsrJudge } from "../../export/ttsr-settings";
 import { cfgEditAutoRepairEnabled } from "../../edit/settings";
 import { cfgPlanAutosave, cfgPlanAutosaveDir } from "../../plan-mode/settings";
 import { cfgTaskAgentServiceTierOverrides, cfgTaskEnableEffort, cfgTaskMaxEffort } from "../../task/settings";
-import { cfgImagesQuestionTimeoutMs, cfgToolsSpeculativeExecutionEnabled } from "../../tools/settings";
+import { cfgImagesQuestionTimeoutMs } from "../../tools/settings";
+import { cfgSecretsEnabled } from "../../secrets/settings";
 import { isServiceTierInheritSettingValue } from "../../config/service-tier";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { cfgSteeringMode, cfgFollowUpMode, cfgInterruptMode } from "../../modes/settings";
@@ -237,7 +239,6 @@ const GUI_SETTING_HANDLES = {
 	"providers.autoThinkingMaxEffort": cfgProvidersAutoThinkingMaxEffort,
 	"images.describeForTextModels": cfgImagesDescribeForTextModels,
 	"images.questionTimeoutMs": cfgImagesQuestionTimeoutMs,
-	"tools.speculativeExecution.enabled": cfgToolsSpeculativeExecutionEnabled,
 } as const;
 
 const RUNTIME_SETTING_HANDLES = {
@@ -265,7 +266,8 @@ const RUNTIME_SETTING_HANDLES = {
 	"providers.autoThinkingMaxEffort": cfgProvidersAutoThinkingMaxEffort,
 	"images.describeForTextModels": cfgImagesDescribeForTextModels,
 	"images.questionTimeoutMs": cfgImagesQuestionTimeoutMs,
-	"tools.speculativeExecution.enabled": cfgToolsSpeculativeExecutionEnabled,
+	"providers.fetch": cfgProvidersFetch,
+	"secrets.enabled": cfgSecretsEnabled,
 };
 type SettingValue<K extends keyof typeof RUNTIME_SETTING_HANDLES> = DefinitionValue<
 	(typeof RUNTIME_SETTING_HANDLES)[K]["definition"]
@@ -299,7 +301,8 @@ export const STUDIO_RUNTIME_SETTING_KEYS = [
 	"providers.autoThinkingMaxEffort",
 	"images.describeForTextModels",
 	"images.questionTimeoutMs",
-	"tools.speculativeExecution.enabled",
+	"providers.fetch",
+	"secrets.enabled",
 ] as const;
 
 export type StudioRuntimeSettingKey = (typeof STUDIO_RUNTIME_SETTING_KEYS)[number];
@@ -330,7 +333,8 @@ export interface StudioRuntimeSettingsSnapshot extends Required<GuiSettingsSnaps
 	"providers.autoThinkingMaxEffort": SettingValue<"providers.autoThinkingMaxEffort">;
 	"images.describeForTextModels": boolean;
 	"images.questionTimeoutMs": number;
-	"tools.speculativeExecution.enabled": boolean;
+	"providers.fetch": SettingValue<"providers.fetch">;
+	"secrets.enabled": SettingValue<"secrets.enabled">;
 }
 
 export interface StudioRuntimeSettingsActivation {
@@ -384,7 +388,6 @@ export function isStudioRuntimeSettingValue(
 		case "retry.waitForUsageReset":
 		case "task.enableEffort":
 		case "images.describeForTextModels":
-		case "tools.speculativeExecution.enabled":
 		case "compaction.experimentalContextManagement":
 			return typeof value === "boolean";
 		case "claudeResets.minBlockedMinutes":
@@ -414,6 +417,8 @@ export function isStudioRuntimeSettingValue(
 		case "ttsr.judge":
 		case "task.maxEffort":
 		case "providers.autoThinkingMaxEffort":
+		case "providers.fetch":
+		case "secrets.enabled":
 		case "features.unexpectedStopDetection":
 			return typeof value === "string" && RUNTIME_SETTING_HANDLES[key].enumValues?.includes(value) === true;
 		case "compaction.methodOrder":
@@ -546,9 +551,8 @@ export class StudioRuntimeSettingsService {
 			),
 			"images.describeForTextModels": structuredClone(cfgImagesDescribeForTextModels.get(this.session.settings)),
 			"images.questionTimeoutMs": structuredClone(cfgImagesQuestionTimeoutMs.get(this.session.settings)),
-			"tools.speculativeExecution.enabled": structuredClone(
-				cfgToolsSpeculativeExecutionEnabled.get(this.session.settings),
-			),
+			"providers.fetch": cfgProvidersFetch.get(this.session.settings),
+			"secrets.enabled": cfgSecretsEnabled.get(this.session.settings),
 		};
 	}
 

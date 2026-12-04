@@ -1,6 +1,6 @@
 import type { InteractionForm } from "@omp-studio/studio-protocol";
 import { isZh } from "../i18n";
-import { getPreviewFormLong, getPreviewFormShort } from "./formPreview";
+import { getPreviewFormCards, getPreviewFormLong, getPreviewFormShort } from "./formPreview";
 
 /**
  * Preview Deck cards. Native forms use the safe presentation DTO; legacy Ask remains a compatibility surface.
@@ -129,6 +129,13 @@ export function getPreviewDeckItems(zh = isZh()): readonly PreviewDeckItem[] {
       title: zh ? "Agent 提问" : "Agent question",
       summary: zh ? "确认惯性参数、设置入口与验收条件" : "Confirm inertia parameters, settings entry, and verification criteria",
       form: getPreviewFormLong(zh),
+    },
+    {
+      kind: "form",
+      id: "preview:deck:form:decisions",
+      title: zh ? "Agent 提问" : "Agent question",
+      summary: zh ? "确认预览交互选项" : "Confirm Preview interaction choices",
+      form: getPreviewFormCards(zh),
     },
   ];
 }

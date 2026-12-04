@@ -5,7 +5,8 @@ import type { InteractionForm } from "@omp-studio/studio-protocol";
 import { InteractionDeck } from "../InteractionDeck";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
-import { PREVIEW_FORM_LONG, PREVIEW_FORM_SHORT } from "../preview/formPreview";
+import { PreviewDeck } from "../preview/PreviewDeck";
+import { getPreviewFormCards, PREVIEW_FORM_LONG, PREVIEW_FORM_SHORT } from "../preview/formPreview";
 import { closeFormSession, FormSession, type FormInteraction, type ReadInteractionForm } from "./FormSession";
 import { QueuedDeck, type QueuedDeckItem } from "./QueuedDeck";
 
@@ -163,6 +164,53 @@ it("pages loose questions with their context and opens the invalid page on submi
   expect(screen.getByRole("textbox", { name: decay.question })).toBe(input);
   expect(document.activeElement).toBe(input);
   expect(respond).not.toHaveBeenCalled();
+});
+
+it("keeps authored card labels and boolean decisions across language changes", async () => {
+  const dto = getPreviewFormCards(false);
+  const interaction = pending(dto);
+  const readForm = () => Promise.resolve(dto);
+  const respond = vi.fn(() => Promise.resolve(true));
+  const surface = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+    <InteractionDeck interaction={interaction} readForm={readForm} onRespond={respond} disabled={false} />
+  </I18nProvider>;
+  const { rerender } = render(surface("zh"));
+  fireEvent.click(await screen.findByRole("button", { name: "Use it" }));
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  const no = screen.getByRole("button", { name: "Leave off" });
+  fireEvent.click(no);
+  rerender(surface("en"));
+  expect(screen.getByRole("button", { name: "Leave off" })).toBe(no);
+  expect(no.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(screen.getByRole("button", { name: "Skip" }));
+  rerender(surface("zh"));
+  expect(screen.getByRole("button", { name: "跳过" }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+  const review = document.querySelector(".form-review");
+  expect(review?.textContent).toContain("Leave off");
+  expect(review?.textContent).toContain("已跳过");
+  fireEvent.click(screen.getByRole("button", { name: "提交" }));
+  await waitFor(() => expect(respond).toHaveBeenCalledExactlyOnceWith("submit", { data: { inertia: true, precision: false } }));
+});
+
+it("keeps the preview card and its selection while translating it with marks off", async () => {
+  window.history.replaceState(null, "", "?preview=1&marks=off");
+  const view = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled>
+    <PreviewDeck />
+  </PreviewModeProvider></I18nProvider>;
+  const { rerender } = render(view("zh"));
+  fireEvent.click(screen.getByRole("button", { name: "关闭计划" }));
+  fireEvent.click(await screen.findByRole("button", { name: "下一个请求" }));
+  fireEvent.click(screen.getByRole("button", { name: "下一个请求" }));
+  const yes = await screen.findByRole("button", { name: "采用" });
+  fireEvent.click(yes);
+  rerender(view("en"));
+  expect(screen.getByRole("button", { name: "Use it" })).toBe(yes);
+  expect(yes.getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByText("Demo", { exact: true })).toBeNull();
+  rerender(view("zh"));
+  expect(screen.getByRole("button", { name: "采用" })).toBe(yes);
 });
 
 it("never inserts model HTML or SVG into the privileged form DOM", async () => {

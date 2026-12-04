@@ -13,6 +13,7 @@ import { spansText, type ChoiceOption } from "../../tools/html-form/parse";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import type { FormSubmitValue, InteractionForm, InteractionFormField } from "../form-protocol";
 import { validateAskImages } from "../ask-attachments-protocol";
+import { runtimeText } from "../locale";
 import { truncateUtf8 } from "./conversation-sanitizer";
 
 const FORM_SUMMARY_MAX_BYTES = 480;
@@ -118,9 +119,12 @@ export function formResultFromValue(value: unknown, form: InteractionForm, aband
 		fields.push(field);
 		byName.set(field.name, fields);
 	}
+	const cards = new Map((form.cards ?? []).filter(card => card.name).map(card => [card.name, card]));
 	const timedOut = value.timedOut === true;
 	for (const [name, fields] of byName) {
 		const raw = Object.hasOwn(value.data, name) ? value.data[name] : undefined;
+		// Native card answers are applied after field answers and may overwrite a shared name.
+		if (typeof raw === "boolean" && cards.has(name)) continue;
 		if (raw === undefined) {
 			const error = !timedOut && !abandoned && fields.length === 1 ? fieldError(fields[0]!, undefined) : undefined;
 			if (error) throw new StudioInteractionError("INVALID_ARGUMENT", `${fields[0]!.question}: ${error}`);
@@ -161,6 +165,21 @@ export function formResultFromValue(value: unknown, form: InteractionForm, aband
 				: undefined;
 		if (error) throw new StudioInteractionError("INVALID_ARGUMENT", `${fields[0]!.question}: ${error}`);
 		Object.defineProperty(data, name, { value: normalized, enumerable: true, configurable: true, writable: true });
+	}
+	for (const [name, card] of cards) {
+		const verdict = Object.hasOwn(value.data, name) ? value.data[name] : undefined;
+		if (verdict === undefined) continue;
+		if (typeof verdict === "boolean") {
+			Object.defineProperty(data, name, { value: verdict, enumerable: true, configurable: true, writable: true });
+		} else if (!byName.has(name) && !(Object.hasOwn(data, name) && data[name] === verdict)) {
+			throw new StudioInteractionError(
+				"INVALID_ARGUMENT",
+				runtimeText(
+					`请选择“${card.yes}”或“${card.no}”，也可以跳过：${card.question}`,
+					`Choose “${card.yes}” or “${card.no}”, or skip: ${card.question}`,
+				),
+			);
+		}
 	}
 	const notes: OptionNote[] = [];
 	let imageCount = 0;
@@ -500,7 +519,10 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 		const { form, signal, ...base } = input;
 		signal?.throwIfAborted();
 		const intro = form.sections.flatMap(section => section.blocks).find(block => block.kind === "text");
-		const caption = intro?.kind === "text" ? spansText(intro.spans) : (form.fields[0]?.question ?? base.title);
+		const caption =
+			intro?.kind === "text"
+				? spansText(intro.spans)
+				: (form.fields[0]?.question ?? form.cards?.[0]?.question ?? base.title);
 		const short = truncateUtf8(caption.replace(/\s+/g, " ").trim(), FORM_SUMMARY_MAX_BYTES);
 		const summary = short.text + (short.truncated ? "…" : "");
 		const cancel = () => this.cancelCommand(base.commandId, "Form was aborted");
@@ -511,9 +533,10 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 					kind: "form",
 					...base,
 					summary,
-					fieldCount: form.fields.length,
-					sectionCount: form.sections.filter(section => section.blocks.some(block => block.kind === "field"))
-						.length,
+					fieldCount: form.fields.length + (form.cards?.length ?? 0),
+					sectionCount:
+						form.sections.filter(section => section.blocks.some(block => block.kind === "field")).length +
+						(form.cards?.length ?? 0),
 				},
 				form,
 			)) as FormSubmitValue | undefined;

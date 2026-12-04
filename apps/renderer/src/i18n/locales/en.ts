@@ -498,8 +498,6 @@ export const en: LocaleDictionary = {
     "describeDesc": "Use a vision model to describe images for text models; native vision models receive images directly.",
     "timeout": "Image question timeout (ms)",
     "timeoutDesc": "Timeout for read image questions; 0 disables the timeout.",
-    "speculative": "Experimental speculative reads",
-    "speculativeDesc": "Disabled by default. Only validated and authorized local reads can execute early.",
     "invalid": "Enter a valid value."
   },
   "common": {
@@ -2500,6 +2498,12 @@ export const en: LocaleDictionary = {
     "permissions": {
       "title": "Permissions & Security",
       "desc": "Default approval modes, tool-level approval policies, and security rules. Skills / Plugins / MCP enablement is managed in Capabilities.",
+      "sectionPrivacy": "Privacy",
+      "hideSecrets": "Hide secrets",
+      "hideSecretsDesc": "Automatic mode hides pasted secrets and text marked with @s: in the Runtime. On also scans environment variables, secrets.yml and known credential patterns.",
+      "hideSecretsAuto": "Automatic",
+      "hideSecretsOn": "On",
+      "hideSecretsOff": "Off",
       "sectionDefaultMode": "Default Approval Mode",
       "sectionDefaultModeDesc": "OMP authorization semantics: Active Runtime persists to global config, other resident sessions receive non-persistent overrides.",
       "approvalMode": "Approval Mode",
@@ -2621,6 +2625,10 @@ export const en: LocaleDictionary = {
       "editSeenLine": "Seen-Line Guard",
       "editSeenLineDesc": "Only allow editing lines that have been read",
       "sectionRead": "File Reading",
+      "fetchProvider": "Web page reader",
+      "fetchProviderDesc": "Automatic mode tries the local reader first, then Parallel, Firecrawl and Jina.",
+      "fetchProviderAuto": "Automatic",
+      "fetchProviderLocal": "Local reader",
       "readLineNumbers": "Show Line Numbers by Default",
       "readLineNumbersDesc": "Display line numbers in read results",
       "readReason": "Read presentation is Runtime behavior, not connected to settings contract",

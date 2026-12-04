@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { EventEmitter } from "node:events";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -84,51 +85,48 @@ test("managed Runtime workers borrow pages so cleanup cannot close Desktop state
 	expect(ownsPage(base)).toBe(true);
 });
 
-test("embedded download start/read/wait use Studio DownloadItems even when pageEvents is set", async () => {
-	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "studio-download-chain-"));
-	const calls: string[] = [];
-	let rows = [
-		{
-			id: "saved",
-			state: "completed",
-			path: "report.txt",
-			suggestedFilename: "report.txt",
-			url: "https://same-view.test/report",
-			bytes: 5,
-		},
-	];
+test("embedded download waits settle from native relay events for the selected target", async () => {
+	const connection = new EventEmitter();
+	const page = new EventEmitter();
+	const sent: string[] = [];
 	const browser = {
-		_connection: {
-			createSession: () => {
-				throw new Error("No browser target may be attached");
+		_connection: Object.assign(connection, {
+			createSession() {
+				throw new Error("Relay downloads use the root connection");
 			},
 			send: async (method: string) => {
-				calls.push(method);
-				return { downloads: method.endsWith("list") ? rows : {} };
+				sent.push(method);
+				return { setting: null };
 			},
-		},
+		}),
 	} as unknown as Browser;
-	const downloads = new DownloadManager(browser, {} as Page, "embedded-page", {
+	const downloads = new DownloadManager(browser, page as unknown as Page, "embedded-page", {
 		perTab: false,
-		pageEvents: true,
-		managed: true,
+		relay: true,
+		notice: () => false,
 	});
+	await downloads.start();
+	const waiting = downloads.wait();
+	await Bun.sleep(0);
+	const item = {
+		id: 1,
+		url: "https://example.test/report",
+		finalUrl: "https://example.test/report",
+		filename: "report.txt",
+		suggestedFilename: "report.txt",
+		mime: "text/plain",
+		totalBytes: 5,
+		fileSize: 5,
+		bytesReceived: 5,
+		state: "complete",
+	};
 	try {
-		await downloads.start(directory);
-		expect(await downloads.read()).toEqual([
-			{ path: "report.txt", suggestedFilename: "report.txt", url: "https://same-view.test/report", bytes: 5 },
-		]);
-		expect(await downloads.wait()).toMatchObject({ path: "report.txt", bytes: 5 });
-		rows = [];
-		const waiting = downloads.wait();
-		void waiting.catch(() => {});
-		await Bun.sleep(0);
-		await downloads.close();
-		await expect(waiting).rejects.toThrow("Tab closed while waiting");
-		expect(calls.every(method => method.startsWith("Studio.downloads."))).toBe(true);
-		expect(await fs.readdir(directory)).toEqual([]);
+		connection.emit("OMP.download", { targetId: "different-page", download: item });
+		expect(downloads.list()).toEqual([]);
+		connection.emit("OMP.download", { targetId: "embedded-page", download: item });
+		expect(await waiting).toMatchObject({ path: "report.txt", bytes: 5, state: "complete" });
+		expect(sent).toContain("OMP.armDownloads");
 	} finally {
 		await downloads.close();
-		await fs.rm(directory, { recursive: true, force: true });
 	}
 });

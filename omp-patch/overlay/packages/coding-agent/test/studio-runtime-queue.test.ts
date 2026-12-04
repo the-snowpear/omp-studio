@@ -5,9 +5,11 @@ import * as path from "node:path";
 import { Agent } from "@oh-my-pi/pi-agent-core";
 import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
 import { getBundledModel } from "@oh-my-pi/pi-catalog/models";
+import { flattenRichText } from "@oh-my-pi/pi-wire";
 import { tagImageAttachmentSource } from "../src/utils/image-source";
 import { ModelRegistry } from "../src/config/model-registry";
 import { Settings } from "../src/config/settings";
+import { SessionSecrets } from "../src/secrets/session-secrets";
 import { AgentSession } from "../src/session/agent-session";
 import { AuthStorage } from "../src/session/auth-storage";
 import { SessionControlService } from "../src/studio/services/session-control-service";
@@ -139,23 +141,26 @@ test("identity-based edits and promotion retain the exact duplicate's image comp
 	}
 });
 
-test("operator abort holds image groups and never redispatches until explicit restoration", async () => {
+test("queue edits preserve a leading paste and untouched grants through hold and restore", async () => {
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "studio-queue-stop-"));
 	const auth = await AuthStorage.create(path.join(directory, "auth.db"));
 	auth.keys.setRuntime("anthropic", "test-only");
 	const mock = createMockModel({
 		responses: [{ content: ["interrupted"], delayMs: 1000 }, { content: ["restored"] }],
 	});
+	const settings = Settings.isolated({ "compaction.enabled": false, "secrets.enabled": "auto" });
+	const secrets = new SessionSecrets(settings, directory, () => directory, directory);
 	const agent = new Agent({
 		getApiKey: () => "test-only",
 		initialState: { model: getBundledModel("anthropic", "claude-sonnet-4-5")!, systemPrompt: [], tools: [] },
-		convertToLlm,
+		convertToLlm: (messages, model) => convertToLlm(messages, model, secrets.obfuscator),
 		streamFn: mock.stream,
 	});
 	const session = new AgentSession({
 		agent,
 		sessionManager: SessionManager.inMemory(),
-		settings: Settings.isolated({ "compaction.enabled": false }),
+		settings,
+		secrets,
 		modelRegistry: new ModelRegistry(auth, path.join(directory, "models.yml")),
 	});
 	const service = new StudioRuntimeQueueService(session);
@@ -170,10 +175,49 @@ test("operator abort holds image groups and never redispatches until explicit re
 		"image",
 	);
 	try {
+		const named = { type: "secret", id: "queued-credential" } as const;
+		const ephemeral = { type: "secret", id: "queued-temporary", ephemeral: true } as const;
+		const removed = { type: "secret", id: "queued-removed" } as const;
+		const namedValue = "synthetic-queued-named-884";
+		const ephemeralValue = "synthetic-queued-ephemeral-311";
+		const removedValue = "synthetic-queued-removed-593";
+		const namedGrant = await session.registerNamedSecret(named.id, namedValue);
+		const ephemeralGrant = await session.registerNamedSecret(ephemeral.id, ephemeralValue, { ephemeral: true });
+		const removedGrant = await session.registerNamedSecret(removed.id, removedValue);
+		const pasteText = "  line one\r\nline two";
+		const deletedPasteText = "superseded attachment";
+		const original = `${pasteText}
+inspect @s:${named.id} alongside the release notes and screenshot. Retire @s:${removed.id} before dawn. ${deletedPasteText}`;
+		const revised = original
+			.trimStart()
+			.replace("inspect", "verify")
+			.replace("dawn", "sunset")
+			.replace(removed.id, `${removed.id}-later`)
+			.replace(` ${deletedPasteText}`, "");
+		const edited = revised.replaceAll("\r\n", "\n");
 		const prompt = session.prompt("start");
 		while (!mock.calls.length) await Bun.sleep(5);
-		await session.followUp("preserve screenshot", [image]);
+		await session.followUp(original, [image], {
+			richText: [
+				{ type: "paste", n: 1, wrapped: true, content: pasteText },
+				"\ninspect ",
+				named,
+				" alongside the release ",
+				ephemeral,
+				"notes and ",
+				{ type: "image", n: 1 },
+				"screenshot. Retire ",
+				removed,
+				" before dawn. ",
+				{ type: "paste", n: 2, wrapped: true, content: deletedPasteText },
+			],
+		});
 		const id = service.get().entries[0]!.id;
+		const originalAtoms = flattenRichText(
+			agent.peekFollowUpQueue().findLast(message => message.role === "user")?.richText ?? [],
+		).filter(part => typeof part !== "string" && part.type !== "md");
+		expect(originalAtoms.map(part => part.type)).toEqual(["paste", "secret", "secret", "image", "secret", "paste"]);
+		expect(originalAtoms.find(part => part.type === "image")).toMatchObject({ n: 1, ref: 1 });
 		await control.abort();
 		await prompt;
 		await session.waitForIdle();
@@ -182,21 +226,46 @@ test("operator abort holds image groups and never redispatches until explicit re
 		expect(session.hasHeldQueuedMessages).toBe(true);
 		const held = service.get();
 		expect(held.entries).toHaveLength(1);
-		expect(held.entries[0]).toMatchObject({ id, state: "held", imageCount: 1 });
+		expect(held.entries[0]).toMatchObject({ id, text: original.trimStart(), state: "held", imageCount: 1 });
 		service.execute({
 			kind: "session.queue.edit",
 			sessionId: session.sessionId,
 			id,
 			queue: "followUp",
 			expectedText: held.entries[0]!.text,
-			text: "restore screenshot",
+			text: edited,
+		});
+		expect(service.get().entries[0]).toMatchObject({
+			id,
+			text: revised,
+			state: "held",
+			imageCount: 1,
 		});
 		service.execute({ kind: "session.queue.restore", sessionId: session.sessionId, id, queue: "followUp" });
+		const restoredAtoms = flattenRichText(
+			agent.peekFollowUpQueue().findLast(message => message.role === "user")?.richText ?? [],
+		).filter(part => typeof part !== "string" && part.type !== "md");
+		expect(restoredAtoms).toEqual(originalAtoms.slice(0, -2));
+		for (const [index, atom] of restoredAtoms.entries()) expect(atom).toBe(originalAtoms[index]);
 		expect(session.hasHeldQueuedMessages).toBe(false);
 		await session.waitForIdle();
 		expect(mock.calls).toHaveLength(2);
+		const delivered = mock.calls[1]!.context.messages.filter(message => message.role === "user").at(-1)!;
+		const blocks = typeof delivered.content === "string" ? [] : delivered.content;
+		expect(blocks.filter(part => part.type === "image")).toHaveLength(1);
+		const text = blocks
+			.filter(part => part.type === "text")
+			.map(part => part.text)
+			.join("");
+		expect(text).toContain(
+			`verify ${namedGrant.placeholder} alongside the release ${ephemeralGrant.placeholder}notes`,
+		);
+		expect(text).toContain(`<ATT id="1">\n${pasteText}\n</ATT>`);
+		expect(text).toContain(`screenshot. Retire @s:${removed.id}-later before sunset.`);
+		expect(text).not.toContain(deletedPasteText);
+		expect(text).not.toContain(removedGrant.placeholder);
+		for (const value of [namedValue, ephemeralValue, removedValue]) expect(text).not.toContain(value);
 		expect(JSON.stringify(mock.calls[1]!.context.messages)).toContain("/private/preserved.png");
-		expect(JSON.stringify(mock.calls[1]!.context.messages)).toContain("restore screenshot");
 		expect(service.get().entries).toEqual([]);
 	} finally {
 		await session.dispose();

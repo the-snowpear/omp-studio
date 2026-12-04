@@ -6,6 +6,9 @@ import { findLocalSession, type SessionToken } from "../../thread/session-direct
 import { sessionToken } from "../../thread/services/identity";
 import { AgentRegistry } from "../../registry/agent-registry";
 import type { AgentSession } from "../../session/agent-session";
+import type { AgentViewSession } from "../../session/agent-session-handle";
+import { revokeComputerControlForOwner } from "../../tools/computer/owner-state";
+import { runtimeText } from "../locale";
 import {
 	StudioBrowserObservationService,
 	installBrowserObservationAccess,
@@ -19,8 +22,12 @@ import type { StudioWebMcpCatalog, WebMcpInvokeResult } from "../webmcp-protocol
 import { getCfgApprovalHost, setCfgApprovalHost, type CfgApprovalHost } from "../../internal-urls/cfg-protocol";
 import { ignoreSettle, PeerCleanups } from "../../thread/services/support";
 import type { ThreadService, WorkerPeer } from "../../thread/services";
+import { setHeadlessPtyRunner } from "../../tools/bash-interactive";
 import { setDefaultToolUiFactory } from "../../tools/context";
 import { createStudioRemoteUiFactory, type StudioUiGateway } from "../remote-extension-ui";
+import { setCommitPreludeDrafts } from "../../commit/selective/prelude-definition";
+import { commitDraftStoreFor } from "./commit-drafts";
+import { runHeadlessBashPty } from "./headless-bash-pty";
 import { StudioInteractionError, type StudioInteractionGateway } from "./interaction-port";
 import {
 	managedBrowserFor,
@@ -46,7 +53,7 @@ export interface StudioThreadGlobals {
 	browser(sessionId: string): StudioManagedBrowserAccess | undefined;
 	registerBrowserHome(call: BrowserHomeCall): void;
 	retainBrowserHome(): () => void;
-	computer: ComputerScopeBridge;
+	computer: ComputerScopeBridge & { registerHome(revoke: ComputerHomeRevoke): void };
 	configuration(): CfgApprovalHost | null;
 }
 
@@ -56,6 +63,25 @@ type BrowserHomeCall = (
 ) => Promise<NativeBrowserHomeResult>;
 const browserHomes = new Map<ThreadId, BrowserHomeCall>();
 const localBrowserObservers = new WeakMap<AgentSession, StudioBrowserObservationService>();
+
+type ComputerHomeRevoke = (token: SessionToken, sessionId: string) => Promise<void>;
+const computerHomes = new Map<ThreadId, ComputerHomeRevoke>();
+
+/** Wait for strict revocation on the thread that owns this already-scoped session. */
+export async function revokeStudioComputerControl(session: AgentViewSession): Promise<void> {
+	const token = sessionToken(session);
+	if (token.home === currentThreadId()) return revokeComputerControlForOwner(session.studioEvalKernelOwnerId, true);
+	const revoke = computerHomes.get(token.home);
+	if (!revoke) {
+		throw new Error(
+			runtimeText(
+				"电脑控制所在的线程不可用，无法确认已停止。",
+				"The Computer session thread is unavailable. Stop could not be confirmed.",
+			),
+		);
+	}
+	await revoke(token, session.sessionManager.getSessionId());
+}
 
 /** Resolve only a native registry session and its actual home; the caller additionally proves the descendant scope. */
 export function studioBrowserObservationFor(sessionId: string): StudioBrowserObservationAccess | undefined {
@@ -198,6 +224,12 @@ export const studioThreadService: ThreadService = {
 				};
 			}),
 			computer: {
+				registerHome: rpcSync(revoke => {
+					computerHomes.set(peer.threadId, revoke);
+					cleanups.track(peer.threadId, () => {
+						if (computerHomes.get(peer.threadId) === revoke) computerHomes.delete(peer.threadId);
+					});
+				}),
 				has: rpcSync(hasComputerScope),
 				permits: computerRunPermits,
 				event: emitComputerLifecycle,
@@ -239,6 +271,8 @@ export const studioThreadService: ThreadService = {
 	},
 	boot(globals): void {
 		const source = globals as StudioThreadGlobals;
+		setCommitPreludeDrafts(commitDraftStoreFor);
+		setHeadlessPtyRunner(runHeadlessBashPty);
 		source.registerBrowserHome(async (token, operation) => {
 			if (token.home !== currentThreadId())
 				throw new Error("Native browser request reached a different session home.");
@@ -259,6 +293,18 @@ export const studioThreadService: ThreadService = {
 		});
 		installManagedBrowserAccess(source.browser);
 		setCfgApprovalHost(source.configuration());
+		source.computer.registerHome(async (token, sessionId) => {
+			const session = findLocalSession(token.key);
+			if (token.home !== currentThreadId() || session?.sessionManager.getSessionId() !== sessionId) {
+				throw new Error(
+					runtimeText(
+						"电脑控制会话已变更，无法确认已停止。",
+						"The Computer session changed. Stop could not be confirmed.",
+					),
+				);
+			}
+			await revokeComputerControlForOwner(session.studioEvalKernelOwnerId, true);
+		});
 		installComputerScopeBridge({
 			has: source.computer.has,
 			permits: source.computer.permits,

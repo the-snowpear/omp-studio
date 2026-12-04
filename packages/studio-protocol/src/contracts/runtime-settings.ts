@@ -31,7 +31,8 @@ export const STUDIO_RUNTIME_SETTING_KEYS = [
   "providers.judgmentProvider",
   "images.describeForTextModels",
   "images.questionTimeoutMs",
-  "tools.speculativeExecution.enabled",
+  "providers.fetch",
+  "secrets.enabled",
 ] as const;
 
 export type StudioRuntimeSettingKey = (typeof STUDIO_RUNTIME_SETTING_KEYS)[number];
@@ -94,7 +95,8 @@ export interface StudioRuntimeSettingsSnapshot extends GuiSettingsSnapshot {
   "providers.judgmentProvider"?: "auto" | "typesafe" | "llm";
   "images.describeForTextModels"?: boolean;
   "images.questionTimeoutMs"?: number;
-  "tools.speculativeExecution.enabled"?: boolean;
+  "providers.fetch"?: "auto" | "local" | "parallel" | "firecrawl" | "jina";
+  "secrets.enabled"?: "auto" | "on" | "off";
 }
 
 export type StudioRuntimeSettingValue = Exclude<StudioRuntimeSettingsSnapshot[StudioRuntimeSettingKey], undefined>;

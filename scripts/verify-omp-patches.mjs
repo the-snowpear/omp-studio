@@ -11,7 +11,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { applyOverlay, assertOverlayPresent, removeOverlay } from "./omp-overlay.mjs";
+import { applyOverlay, assertOverlayPresent, preservePromptDeclarations, removeOverlay } from "./omp-overlay.mjs";
 import {
   findBun,
   ompSourceDirectory as vendorSourceDirectory,
@@ -56,6 +56,7 @@ if (!python) {
 }
 
 const patchFiles = series.patches.map(name => join(repositoryRoot, "omp-patch", "patches", name));
+const restorePromptDeclarations = await preservePromptDeclarations(ompSourceDirectory);
 const applied = [];
 let overlayApplied = false;
 let verificationError;
@@ -92,6 +93,10 @@ for path in map(pathlib.Path, sys.argv[1:]):
 
   const bun = findBun();
   const env = toolingEnvironment({ OMP_TEST_PYTHON: python ?? "" });
+  // Host Anthropic proxy overrides disable first-party compaction tests even without network access.
+  delete env.ANTHROPIC_BASE_URL;
+  delete env.ANTHROPIC_FOUNDRY_BASE_URL;
+  delete env.ANTHROPIC_FOUNDRY_RESOURCE;
   const npmCli = process.env.npm_execpath;
   if (!npmCli) throw new Error("Run patch verification through npm run omp:verify:patches");
 
@@ -102,6 +107,7 @@ for path in map(pathlib.Path, sys.argv[1:]):
   }
   // A clean checkout has no generated transcript export assets, which the Runtime imports.
   run(bun, ["run", "gen:export-viewer"], { cwd: join(ompSourceDirectory, "packages", "coding-agent"), env });
+  // The upstream check runs gen:prompts after Studio prompts and seams are applied.
   run(bun, ["run", "check:ts"], { cwd: ompSourceDirectory, env });
   run(bun, ["test", "packages/coding-agent/test/studio-bridge-server.test.ts"], {
     cwd: ompSourceDirectory,
@@ -146,6 +152,22 @@ for path in map(pathlib.Path, sys.argv[1:]):
     "packages/coding-agent/test/bench-profiles.test.ts",
     "packages/coding-agent/test/bench-cache.test.ts",
     "packages/agent/test/anthropic-native-compaction.test.ts",
+    "packages/coding-agent/test/task/parked-subagent-shell-release.test.ts",
+    "packages/coding-agent/test/acp-lazy-startup.test.ts",
+    "packages/coding-agent/test/archive-prelude.test.ts",
+    "packages/coding-agent/test/session/recap-journal-storage.test.ts",
+    "packages/coding-agent/test/main-cross-project-resume.test.ts",
+    "packages/coding-agent/test/modes/foreign-config-migration.test.ts",
+    "packages/ai/test/auth-storage-quarantine-salvage.test.ts",
+    "packages/natives/test/commit-git-config-global.test.ts",
+    "packages/natives/test/loader-candidates.test.ts",
+    "packages/coding-agent/test/mcp-connection-status-events.test.ts",
+    "packages/coding-agent/test/mcp-manager-initial-connection-cleanup.test.ts",
+    "packages/coding-agent/test/tools/browser-schema.test.ts",
+    "packages/coding-agent/test/eval/completion-bridge.test.ts",
+    "packages/coding-agent/test/eval/js-cancel-output.test.ts",
+    "packages/coding-agent/test/bash-failure-result.test.ts",
+    "packages/utils/test/migrate-prompt.test.ts",
   ]);
   // Bun's 5s default per-test timeout is not enough on loaded CI runners
   // (SVG rasterization in read-image-question exceeded it on windows-latest).
@@ -178,6 +200,14 @@ for path in map(pathlib.Path, sys.argv[1:]):
         "Patch verification failed and the overlay could not be fully removed",
       );
     }
+  }
+  try {
+    await restorePromptDeclarations();
+  } catch (error) {
+    verificationError = new AggregateError(
+      [verificationError, error].filter(Boolean),
+      "Patch verification failed to restore generated prompt declarations",
+    );
   }
 }
 

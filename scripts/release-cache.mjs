@@ -4,6 +4,7 @@ import { appendFileSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { NATIVE_SOURCE_INPUTS } from "./native-artifact.mjs";
 import { npmInvocation, repositoryRoot } from "./omp-tooling.mjs";
 import { releasePlan } from "./release-plan.mjs";
 
@@ -39,7 +40,10 @@ export function nativeBuildFingerprint(root = repositoryRoot, ref = "HEAD") {
     if (!path?.endsWith(".patch")) continue;
     const patch = gitOutput(root, ["show", `${ref}:${path}`]);
     for (const section of patch.split(/(?=^diff --git )/mu)) {
-      if (/^diff --git a\/(?:crates\/|bazel\/|\.cargo\/|Cargo\.|MODULE\.bazel|BUILD\.bazel|\.bazel|rust-toolchain|scripts\/(?:bazel-natives|stamp-native-version|host-detect))/u.test(section)) hash.update(section);
+      const file = /^diff --git a\/(\S+) b\//u.exec(section)?.[1];
+      if (file && NATIVE_SOURCE_INPUTS.some(input => file === input || file.startsWith(`${input}/`))) {
+        hash.update(section);
+      }
     }
   }
   return hash.digest("hex");

@@ -6,12 +6,13 @@ import * as vcs from "@oh-my-pi/pi-natives/vcs";
 import { removeWithRetries } from "@oh-my-pi/pi-utils";
 import { createDraft } from "../src/commit/selective/draft";
 import { ChangeJournal } from "../src/commit/selective/journal";
+import { createCommitPrelude, setCommitPreludeDrafts } from "../src/commit/selective/prelude-definition";
 import {
 	COMMIT_DRAFT_LEASE_MS,
 	CommitDraftStore,
-	createCommitPrelude,
+	commitDraftStoreFor,
 	draftFor,
-} from "../src/commit/selective/prelude-definition";
+} from "../src/studio/services/commit-drafts";
 import { Settings } from "../src/config/settings";
 import { StudioBridgeDispatcher } from "../src/studio/bridge-dispatcher";
 import type { StudioReceipt, StudioRequest } from "../src/studio/bridge-protocol";
@@ -162,6 +163,7 @@ function prelude(f: Fixture) {
 		settings: f.session.settings,
 		hasUI: false,
 		getSessionId: () => f.session.sessionId,
+		getSessionFile: () => null,
 		getAgentId: () => "Main",
 		getArtifactsDir: () => f.artifacts,
 		getSessionSpawns: () => null,
@@ -169,6 +171,8 @@ function prelude(f: Fixture) {
 			cleanups.push(callback);
 		},
 	} as ToolSession;
+	setCommitPreludeDrafts(commitDraftStoreFor);
+	cleanups.push(() => setCommitPreludeDrafts(undefined));
 	const commit = createCommitPrelude(session);
 	return { session, commit };
 }
@@ -181,6 +185,32 @@ async function hook(f: Fixture, name: string, body: string): Promise<string> {
 }
 
 describe("native selective commit confirmation", () => {
+	it("applies Studio amend ownership in a worker's native commit prelude", async () => {
+		const f = await fixture();
+		const worker = new Worker(new URL("./studio-fixtures/commit-worker.ts", import.meta.url));
+		const commit = (amend: boolean) => {
+			const reply = Promise.withResolvers<{ ok: boolean; message?: string; details?: { amended?: string } }>();
+			worker.onmessage = event => reply.resolve(event.data);
+			worker.onerror = event => reply.reject(new Error(event.message));
+			worker.postMessage({ cwd: f.root, artifacts: f.artifacts, sessionId: f.session.sessionId, amend });
+			return reply.promise;
+		};
+		try {
+			const foreignHead = await git(f.root, ["rev-parse", "HEAD"]);
+			await f.write("Child", "file.txt", "header\nchild output\nfooter\n");
+			expect(await commit(true)).toEqual({ ok: false, message: "HEAD was not made by this session's commit flow." });
+			expect(await git(f.root, ["rev-parse", "HEAD"])).toBe(foreignHead);
+			expect(await commit(false)).toMatchObject({ ok: true });
+			const ownHead = (await git(f.root, ["rev-parse", "HEAD"])).trim();
+			await f.write("Child", "file.txt", "header\nchild amendment\nfooter\n");
+			expect(await commit(true)).toMatchObject({ ok: true, details: { amended: ownHead } });
+			expect(await git(f.root, ["rev-list", "--count", "HEAD"])).toBe("2\n");
+			expect(await git(f.root, ["show", "HEAD:file.txt"])).toBe("header\nchild amendment\nfooter\n");
+		} finally {
+			worker.terminate();
+		}
+	});
+
 	it("shows native own/other units and subtree scope, commits own only, and leaves other staged content untouched", async () => {
 		const f = await fixture();
 		await shared(f);
@@ -519,12 +549,7 @@ describe("native selective commit confirmation", () => {
 		const frozen = await store.preview(native.id, native.revision);
 		now += COMMIT_DRAFT_LEASE_MS + 1;
 		await expect(
-			store.commit(
-				native.id,
-				{ subject: "too late" },
-				{ journal: f.journal, agent: { agent: "Main" } },
-				{ revision: native.revision, previewId: frozen.id },
-			),
+			store.commit(native.id, { subject: "too late" }, {}, { revision: native.revision, previewId: frozen.id }),
 		).rejects.toThrow(/expired/);
 		expect(await git(f.root, ["rev-list", "--count", "HEAD"])).toBe("1\n");
 	});

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { InteractionId, SessionId } from "@omp-studio/client-contract";
 import type { FormAnswerData, FormChoiceField, FormTextField, InteractionForm, InteractionFormField } from "@omp-studio/studio-protocol";
 import { FormSession, type FormInteraction, type FormResponder, type ReadInteractionForm } from "./FormSession";
+import { getPreviewFormCards } from "../preview/formPreview";
 
 const owners: Array<{ session: FormSession; key: symbol }> = [];
 beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-12T00:00:00Z")); });
@@ -99,6 +100,18 @@ it("validates near the field, but inactivity submits its current unfinished nume
   expect(respond).toHaveBeenCalledExactlyOnceWith("submit", { data: { qty: "-" }, timedOut: true });
   await vi.advanceTimersByTimeAsync(10000);
   expect(respond).toHaveBeenCalledTimes(1);
+});
+
+it("submits partial cards on timeout, including false and omitting unanswered cards", async () => {
+  const { session, respond } = await opened(getPreviewFormCards(false), 2000);
+  session.setVerdict("card:0", true);
+  session.setVerdict("card:0", "skip");
+  expect(session.payload().data).toEqual({});
+  session.setVerdict("card:0", false);
+  session.setVerdict("card:1", "skip");
+  expect(session.getMeta()).toMatchObject({ filled: 2, total: 3 });
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(respond).toHaveBeenCalledExactlyOnceWith("submit", { data: { inertia: false }, timedOut: true });
 });
 
 it("keeps an elapsed deadline across detach and reconnect instead of losing it or starting a second clock", async () => {

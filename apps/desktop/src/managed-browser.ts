@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { mkdir, rename } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { BrowserWindow, Menu, Notification, View, WebContentsView, dialog, nativeImage, session, shell, type DownloadItem, type Session, type WebContents } from "electron";
 import type { BrowserElementReference, BrowserPageInspection, ManagedBrowserCommand, ManagedBrowserDownload, ManagedBrowserEvent, ManagedBrowserInspectionRequest, ManagedBrowserPage, ManagedBrowserPageOpener, ManagedBrowserPresentation, ManagedBrowserState } from "@omp-studio/studio-protocol";
 import { normalizeBrowserAddress } from "./managed-browser-address.js";
 import { faviconDataUrl, loadFavicon, pickFaviconUrl } from "./managed-browser-favicon.js";
 import { BROWSER_PICKER_POLL, BROWSER_PICKER_START, BROWSER_PICKER_STOP, BROWSER_PICKER_WORLD_ID, type BrowserPickerPoll } from "./managed-browser-picker.js";
+import type { RelayDownloadItem } from "./managed-browser-shared.js";
 import { ManagedBrowserStore } from "./managed-browser-store.js";
 import { BrowserPageActivity } from "./managed-browser-activity.js";
 import { ManagedBrowserInspection } from "./managed-browser-inspection.js";
@@ -33,6 +34,10 @@ export interface ManagedBrowserRuntime {
   changed(sessionId: string): void;
   closed(pageId: string): void;
   ownsDebugger?(pageId: string): boolean;
+  downloadStarted?(page: ManagedBrowserPage, item: RelayDownloadItem, programmatic: boolean): {
+    publish(item: RelayDownloadItem): void;
+    chooseName?(): Promise<string | undefined>;
+  };
   dispose(): Promise<void>;
 }
 
@@ -52,6 +57,7 @@ export class DesktopManagedBrowser {
   readonly #listeners = new Set<(event: ManagedBrowserEvent) => void>();
   readonly #spaces = new Map<string, { space: Session; download(event: Electron.Event, item: DownloadItem, contents: WebContents): void }>();
   readonly #downloads = new Map<string, DownloadItem>();
+  #nextDownload = 1;
   readonly #downloadDirectories = new Map<string, string>();
   readonly #surfaces = new Map<string, ManagedBrowserPresentation>();
   /** Recently resolved icons per space and icon URL; `""` remembers a URL that yielded none. */
@@ -383,10 +389,10 @@ export class DesktopManagedBrowser {
     this.#owner(sessionId, pageId);
     this.store.close(sessionId, pageId);
     this.#releasedPages.delete(pageId);
-    this.#downloadDirectories.delete(pageId);
     await this.#destroyPage(pageId);
   }
   async #destroyPage(pageId: string): Promise<void> {
+    this.#downloadDirectories.delete(pageId);
     const live = this.#pages.get(pageId);
     if (!live) return;
     live.closed = true; live.activity.dispose(); live.inspection?.dispose(); live.favicon?.abort(); this.#stopPicking(live); this.#pages.delete(pageId);
@@ -421,7 +427,9 @@ export class DesktopManagedBrowser {
           const contents = this.contents(page.id);
           if (contents && !contents.isDestroyed() && contents.debugger.isAttached()) await this.agentCommand(page.id, "Emulation.setFocusEmulationEnabled", { enabled: control === "agent" });
         }
-        if (control === "human") for (const page of this.pages(sessionId)) this.#downloadDirectories.delete(page.id);
+        if (control === "human") {
+          for (const page of this.pages(sessionId)) this.#downloadDirectories.delete(page.id);
+        }
         this.store.control(sessionId, control);
       } catch (error) { this.#error(sessionId, error); throw error; }
     };
@@ -571,11 +579,14 @@ export class DesktopManagedBrowser {
     if (request.view === "downloads") return { view: "downloads", rows: this.store.state(page.sessionId).downloads.filter(row => row.pageId === page.id).slice(-200).map(row => ({ name: row.name, url: row.url, path: row.path, bytes: row.receivedBytes, state: row.state })) };
     return live.inspection.read(request.view, true, owner);
   }
-  async downloadOperation(pageId: string, action: "enable" | "list", directory?: string): Promise<unknown> {
-    const page = this.store.page(pageId);
-    if (!page) throw new Error("Browser page no longer exists.");
-    if (action === "enable") { if (directory) { await mkdir(directory, { recursive: true }); this.#downloadDirectories.set(pageId, directory); } return {}; }
-    return this.store.state(page.sessionId).downloads.filter(download => download.pageId === pageId).map(download => ({ id: download.id, path: download.path, suggestedFilename: download.name, url: download.url, bytes: download.receivedBytes, state: download.state }));
+  async setDownloadDirectory(pageId: string, directory: string): Promise<void> {
+    const sessionId = this.store.page(pageId)?.sessionId;
+    if (!sessionId) throw new Error(desktopText("浏览器页面已关闭。", "Browser page no longer exists."));
+    if (!isAbsolute(directory) || directory.includes("\0")) {
+      throw new Error(desktopText("下载目录必须是绝对路径。", "The download directory must be an absolute path."));
+    }
+    await mkdir(directory, { recursive: true });
+    if (this.store.page(pageId) && this.store.initialControl(sessionId) === "agent") this.#downloadDirectories.set(pageId, directory);
   }
   async agentCommand(pageId: string, method: string, params?: Record<string, unknown>, sessionId?: string): Promise<unknown> {
     const live = this.#pages.get(pageId);
@@ -594,28 +605,50 @@ export class DesktopManagedBrowser {
     const page = [...this.#pages.values()].find(live => live.view.webContents === contents)?.page;
     if (!page) { item.cancel(); return; }
     const settings = this.store.state(page.sessionId).settings;
-    const targetDirectory = this.#downloadDirectories.get(page.id) ?? settings.downloadDirectory;
-    const download: ManagedBrowserDownload = { id: randomUUID(), pageId: page.id, name: basename(item.getFilename()), url: item.getURL(), path: "", receivedBytes: 0, totalBytes: item.getTotalBytes(), state: "progressing" };
+    const override = this.#downloadDirectories.get(page.id);
+    const directory = override ?? settings.downloadDirectory;
+    const askLocation = settings.askDownloadLocation && !override;
+    const chain = item.getURLChain();
+    const suggestedFilename = basename(item.getFilename());
+    const download: ManagedBrowserDownload = {
+      id: randomUUID(), pageId: page.id, name: suggestedFilename, url: chain[0] ?? item.getURL(),
+      path: "", receivedBytes: 0, totalBytes: item.getTotalBytes(), state: "progressing",
+    };
+    const relay: RelayDownloadItem = {
+      id: this.#nextDownload++, url: download.url, finalUrl: chain.at(-1) ?? item.getURL(),
+      referrer: "", filename: "", suggestedFilename, mime: item.getMimeType(),
+      totalBytes: download.totalBytes || -1, fileSize: -1, bytesReceived: 0,
+      state: "in_progress", danger: "", startTime: new Date(item.getStartTime() * 1000).toISOString(),
+    };
     this.#downloads.set(download.id, item);
-    if (settings.askDownloadLocation && !this.#downloadDirectories.has(page.id)) item.setSaveDialogOptions({ defaultPath: join(targetDirectory, download.name) });
-    else {
-      let target = join(targetDirectory, download.name), suffix = 1;
-      while (existsSync(target) || [...this.#downloads.values()].some(download => download !== item && download.getSavePath() === target)) target = join(targetDirectory, `${suffix++}-${download.name}`);
+    const occupied = (path: string) => [...this.#downloads.values()].some(other => other !== item && other.getSavePath() === path);
+    if (askLocation) {
+      item.setSaveDialogOptions({ defaultPath: join(directory, download.name) });
+    } else {
+      let target = join(directory, download.name), suffix = 1;
+      while (existsSync(target) || occupied(target)) target = join(directory, `${suffix++}-${download.name}`);
       item.setSavePath(target);
     }
     const release = this.holdActivity(page.id);
     let progressTimer: NodeJS.Timeout | undefined;
     let lastPublishedAt = 0;
-    const publish = () => {
-      if (progressTimer) { clearTimeout(progressTimer); progressTimer = undefined; }
-      lastPublishedAt = Date.now();
+    const readProgress = () => {
       download.path = item.getSavePath();
       download.receivedBytes = item.getReceivedBytes();
       download.totalBytes = item.getTotalBytes();
+      relay.filename = download.path;
+      relay.bytesReceived = download.receivedBytes;
+      relay.totalBytes = download.totalBytes || -1;
+    };
+    const publish = () => {
+      if (progressTimer) { clearTimeout(progressTimer); progressTimer = undefined; }
+      lastPublishedAt = Date.now();
       this.store.download(page.sessionId, download);
+      tracking?.publish(relay);
     };
     item.on("updated", (_event, state) => {
       download.state = state === "interrupted" ? "interrupted" : "progressing";
+      readProgress();
       const elapsed = Date.now() - lastPublishedAt;
       if (elapsed >= 100) {
         publish();
@@ -624,16 +657,43 @@ export class DesktopManagedBrowser {
         progressTimer.unref?.();
       }
     });
-    item.once("done", (_event, state) => {
-      release();
-      download.state = state; publish(); this.#downloads.delete(download.id);
+    readProgress();
+    const tracking = this.#runtime?.downloadStarted?.(page, relay, item.getInitiatorOrigin() === "");
+    item.once("done", async (_event, state) => {
+      // DownloadItem is released after this callback returns. Capture native fields before waiting for a name.
+      readProgress();
+      const end = item.getEndTime();
+      if (progressTimer) clearTimeout(progressTimer);
+      this.#downloads.delete(download.id);
+      try {
+        if (state === "completed" && tracking?.chooseName && !askLocation && download.path) {
+          const name = await tracking.chooseName();
+          if (name !== undefined && this.store.state(page.sessionId).control === "agent") {
+            const target = join(dirname(download.path), name);
+            if (target !== download.path && !occupied(target)) {
+              await rename(download.path, target).then(() => { download.path = target; }, () => {});
+            }
+          }
+        }
+        download.state = state;
+        if (download.path) download.name = basename(download.path);
+        relay.filename = download.path;
+        relay.state = state === "completed" ? "complete" : "interrupted";
+        if (state === "completed") relay.fileSize = download.receivedBytes;
+        if (state === "cancelled") relay.error = "USER_CANCELED";
+        relay.endTime = new Date(end > 0 ? end * 1000 : Date.now()).toISOString();
+        publish();
+      } finally {
+        release();
+      }
       if (state === "completed" && Notification.isSupported()) {
         const zh = (this.options.language?.() ?? (isDesktopZh() ? "zh" : "en")) === "zh";
         const notification = new Notification({ title: zh ? "下载完成" : desktopText("下载完成", "Download complete"), body: download.name });
         this.#notifications.set(download.id, notification); notification.once("close", () => this.#notifications.delete(download.id)); notification.show();
       }
     });
-    publish();
+    lastPublishedAt = Date.now();
+    this.store.download(page.sessionId, download);
   }
   async dispose(): Promise<void> {
     this.#disposed = true;

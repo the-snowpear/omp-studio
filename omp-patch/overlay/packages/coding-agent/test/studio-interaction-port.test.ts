@@ -255,6 +255,44 @@ describe("Studio native form interaction port", () => {
 		expect(() => port.readForm(pending.request.interactionId, pending.leaseGeneration)).toThrow("stale");
 	});
 
+	test("carries native card content and boolean decisions through the leased form", async () => {
+		const { port } = fixture();
+		const form = await presentHtmlForm(
+			parseHtmlForm(`<form>
+				<input type="hidden" name="scope" value="workspace">
+				<booldeck yes="Fix" no="Keep">
+					<card name="repair"><p>Repair the cache?</p></card>
+					<card name="archive" yes="Archive"><p>Archive it?</p></card>
+					<card name="retry"><p>Retry?</p></card>
+				</booldeck>
+			</form>`),
+			{ cwd: process.cwd() },
+		);
+		const result = port.form({ commandId: "native-verdicts", title: "Review", form });
+		const pending = port.pending()!;
+		const { interactionId, commandId } = pending.request;
+		const { leaseGeneration } = pending;
+		expect(port.readForm(interactionId, leaseGeneration).form.cards).toMatchObject([
+			{ name: "repair", question: "Repair the cache?", yes: "Fix", no: "Keep" },
+			{ name: "archive", question: "Archive it?", yes: "Archive", no: "Keep" },
+			{ name: "retry", question: "Retry?", yes: "Fix", no: "Keep" },
+		]);
+		const respond = {
+			kind: "interaction.respond",
+			interactionId,
+			commandId,
+			leaseGeneration,
+			decision: "submit",
+		} as const;
+		expect(() => port.respond({ ...respond, value: { data: { repair: "false" } } })).toThrow(StudioInteractionError);
+		port.respond({ ...respond, value: { data: { repair: false, archive: true }, timedOut: true } });
+		await expect(result).resolves.toMatchObject({
+			data: { repair: false, archive: true, scope: "workspace" },
+			timedOut: true,
+		});
+		expect((await result)?.data).not.toHaveProperty("retry");
+	});
+
 	test("preserves hidden and duplicate named data and native scalar/array checkbox semantics", async () => {
 		const { port } = fixture();
 		const form = await presentHtmlForm(

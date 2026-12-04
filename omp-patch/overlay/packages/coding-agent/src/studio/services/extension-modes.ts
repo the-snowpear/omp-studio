@@ -52,9 +52,7 @@ export class StudioExtensionModes implements ExtensionSessionModes {
 		const vibe = this.session.getVibeModeState();
 		const loop = this.loop.state();
 		return {
-			plan: plan
-				? { status: plan.enabled ? "active" : "paused", planFilePath: plan.planFilePath }
-				: { status: "inactive" },
+			plan: plan ? { status: "active", planFilePath: plan.planFilePath } : { status: "inactive" },
 			vibe: { status: vibe?.enabled ? "active" : "inactive" },
 			goal: goal
 				? {

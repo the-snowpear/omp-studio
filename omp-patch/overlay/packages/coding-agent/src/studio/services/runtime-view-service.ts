@@ -3,7 +3,12 @@ import { isArchiveQueryKind, type ArchiveQueryOperation } from "../archive-proto
 import { StudioArchiveService } from "./archive-service";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { isShellTrace, type ShellTrace } from "@oh-my-pi/pi-wire/shell-trace";
-import { defaultShellVizPreferences, readShellPresentation, shellVisualization } from "../../tools/shell-viz";
+import {
+	attachedShellVisualization,
+	defaultShellVizPreferences,
+	readShellPresentation,
+	restoreShellVisualization,
+} from "../../tools/shell-viz";
 import type { AgentSession } from "../../session/agent-session";
 import { SessionManager } from "../../session/session-manager";
 import { probeSessionLeases } from "../../session/session-storage";
@@ -183,7 +188,7 @@ export class StudioRuntimeViews {
 					if (!useLive || file) trace = await this.#readRecordedShell(operation, file);
 				}
 				if (!trace) return { available: false, reason: "This command has no recorded execution trace." };
-				const visualization = shellVisualization(trace);
+				const visualization = attachedShellVisualization(trace) ?? (await restoreShellVisualization(trace));
 				if (!visualization)
 					return { available: false, reason: "The native engine cannot replay this recorded shell trace." };
 				const presentation = readShellPresentation(

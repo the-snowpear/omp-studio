@@ -51,9 +51,8 @@ TypeScript patches. Always build Studio's applied source tree: upstream release
 executables and npm native modules cannot substitute for these artifacts.
 
 Like upstream, native compilation uses its explicit Bazel `//:natives-*` targets
-on Linux. Six Ubuntu 22.04 jobs cover Studio's six platforms; Linux x64 includes
-both baseline and modern addons. The pinned OMP tree owns Rust, LLVM, Zig, MSVC,
-macOS SDK and Swift toolchains. Studio pins Bazelisk and bounds concurrent compiler
+on Linux. Six Ubuntu 22.04 jobs build one addon per Studio platform. The pinned
+OMP tree owns Rust, LLVM, Zig, MSVC, macOS SDK and Swift toolchains. Studio pins Bazelisk and bounds concurrent compiler
 jobs and linker memory for GitHub-hosted runners. It does not require upstream's
 private vmon runners or remote cache service.
 

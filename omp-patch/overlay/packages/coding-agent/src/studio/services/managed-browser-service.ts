@@ -5,7 +5,7 @@ import { logger } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../../tools/tool-errors";
 import type { AgentSession } from "../../session/agent-session";
 import { startRelayServer, type RelayServer } from "../../tools/browser/relay/server";
-import type { RelayKind } from "../../tools/browser/relay/kind";
+import { installManagedBrowserPort, type RelayKind } from "../../tools/browser/relay/kind";
 import { acquireBrowser, holdBrowser, releaseBrowser } from "../../tools/browser/registry";
 import {
 	acquireTab,
@@ -47,6 +47,8 @@ export function managedBrowserFor(sessionId: string | undefined): StudioManagedB
 		ownedStudioSessions(service.session).some(session => session.sessionId === sessionId),
 	);
 }
+
+installManagedBrowserPort(managedBrowserFor);
 
 export class StudioManagedBrowserService {
 	#server?: RelayServer;

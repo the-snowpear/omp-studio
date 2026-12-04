@@ -3,7 +3,8 @@ import { createServer, type Server, type Socket } from "node:net";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { AgentSession } from "../../session/agent-session";
-import { createBrowserPrelude, type BrowserPreludeDetails } from "../../tools/browser";
+import { createBrowserPrelude } from "../../tools/browser/host-prelude";
+import type { BrowserPreludeDetails } from "../../tools/browser/actions";
 import {
 	getTab,
 	listTabs,

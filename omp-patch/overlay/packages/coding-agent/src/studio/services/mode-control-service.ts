@@ -85,7 +85,10 @@ async function writePlanFileSafely(absolutePath: string, body: string): Promise<
 	}
 }
 
-export function resolveStudioPlanSavePath(input: string, cwd: string): { absolutePath: string; relativePath: string } {
+export async function resolveStudioPlanSavePath(
+	input: string,
+	cwd: string,
+): Promise<{ absolutePath: string; relativePath: string }> {
 	if (
 		typeof input !== "string" ||
 		input !== input.trim() ||
@@ -111,7 +114,7 @@ export function resolveStudioPlanSavePath(input: string, cwd: string): { absolut
 	if (!relativeInput) {
 		throw new StudioModeError("INVALID_ARGUMENT", "Plan save path must name a file");
 	}
-	const absolutePath = confineToWorkspace(relativeInput, cwd);
+	const absolutePath = await confineToWorkspace(relativeInput, cwd);
 	if (!absolutePath) {
 		throw new StudioModeError("INVALID_ARGUMENT", "Plan save path must stay inside the workspace");
 	}
@@ -281,7 +284,7 @@ export class StudioModeControlService {
 						cwd,
 						localProtocolOptions: sessionLocalProtocolOptions(this.session.sessionManager),
 					})
-				: resolveStudioPlanSavePath(plan.planFilePath, cwd).absolutePath;
+				: (await resolveStudioPlanSavePath(plan.planFilePath, cwd)).absolutePath;
 			await mkdir(dirname(filename), { recursive: true });
 			await writeFileAtomically(filename, markdown);
 			if (this.#review === review) {
@@ -559,7 +562,10 @@ export class StudioModeControlService {
 		if (this.session.isStreaming || this.session.isCompacting) {
 			throw new StudioModeError("COMMAND_BLOCKED", "Cannot save a plan while the Runtime is busy");
 		}
-		const { absolutePath, relativePath } = resolveStudioPlanSavePath(rawPath, this.session.sessionManager.getCwd());
+		const { absolutePath, relativePath } = await resolveStudioPlanSavePath(
+			rawPath,
+			this.session.sessionManager.getCwd(),
+		);
 		try {
 			await writePlanFileSafely(absolutePath, pending.body);
 		} catch (error) {

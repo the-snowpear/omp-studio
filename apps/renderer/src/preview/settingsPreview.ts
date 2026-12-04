@@ -93,7 +93,8 @@ export const PREVIEW_RUNTIME_SETTINGS: Readonly<Record<string, string | boolean>
   "providers.judgmentProvider": "auto",
   "images.describeForTextModels": true,
   "images.questionTimeoutMs": "300000",
-  "tools.speculativeExecution.enabled": false,
+  "providers.fetch": "auto",
+  "secrets.enabled": "auto",
 
 };
 

@@ -343,15 +343,15 @@ describe("WP-030/031/032 StudioModeControlService", () => {
 		expect(await Bun.file(target).text()).toBe("outside content");
 	});
 
-	test("saveAndQuit path validation rejects absolute and traversal inputs", () => {
-		expect(() => resolveStudioPlanSavePath("../escape.md", tempDir.path())).toThrow(StudioModeError);
-		expect(() => resolveStudioPlanSavePath("C:\\escape.md", tempDir.path())).toThrow(StudioModeError);
-		expect(() => resolveStudioPlanSavePath("/escape.md", tempDir.path())).toThrow(StudioModeError);
-		expect(() => resolveStudioPlanSavePath(".", tempDir.path())).toThrow(StudioModeError);
-		expect(() => resolveStudioPlanSavePath(" plans/plan.md ", tempDir.path())).toThrow(StudioModeError);
-		expect(() => resolveStudioPlanSavePath('"plans/plan.md"', tempDir.path())).toThrow(StudioModeError);
-		expect(() => resolveStudioPlanSavePath("'plans/plan.md'", tempDir.path())).toThrow(StudioModeError);
-		expect(resolveStudioPlanSavePath("./notes/plan.md", tempDir.path()).relativePath).toBe("notes/plan.md");
+	test("saveAndQuit path validation rejects absolute and traversal inputs", async () => {
+		await expect(resolveStudioPlanSavePath("../escape.md", tempDir.path())).rejects.toThrow(StudioModeError);
+		await expect(resolveStudioPlanSavePath("C:\\escape.md", tempDir.path())).rejects.toThrow(StudioModeError);
+		await expect(resolveStudioPlanSavePath("/escape.md", tempDir.path())).rejects.toThrow(StudioModeError);
+		await expect(resolveStudioPlanSavePath(".", tempDir.path())).rejects.toThrow(StudioModeError);
+		await expect(resolveStudioPlanSavePath(" plans/plan.md ", tempDir.path())).rejects.toThrow(StudioModeError);
+		await expect(resolveStudioPlanSavePath('"plans/plan.md"', tempDir.path())).rejects.toThrow(StudioModeError);
+		await expect(resolveStudioPlanSavePath("'plans/plan.md'", tempDir.path())).rejects.toThrow(StudioModeError);
+		expect((await resolveStudioPlanSavePath("./notes/plan.md", tempDir.path())).relativePath).toBe("notes/plan.md");
 	});
 
 	test("Runtime settings expose only the typed allowlist and use Settings persistence", async () => {

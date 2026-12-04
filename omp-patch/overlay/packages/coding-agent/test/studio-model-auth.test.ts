@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test, spyOn, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { AuthStorage } from "@oh-my-pi/pi-ai";
 import { loginRiskWarning, providerPauseReason, setUnpausedProviders } from "@oh-my-pi/pi-ai/oauth";
+import * as catalogAuth from "@oh-my-pi/pi-catalog/compat/auth";
 import { Settings } from "../src/config/settings";
 import { cfgAuthUnpausedProviders } from "../src/config/model-settings";
 import { applyUnpausedProviders } from "../src/session/auth-broker-config";
@@ -18,12 +19,31 @@ beforeEach(() => {
 	settingsState = beginSettingsTest();
 });
 afterEach(() => {
+	vi.restoreAllMocks();
 	restoreSettingsTestState(settingsState);
 });
 
+const pausedProvider = "antigravity-cli";
+
+// v19.4.3 no longer ships a paused OAuth provider. Give the native login policy
+// a pause in these fixtures to exercise the same credential and operator paths.
+function pauseProvider(): void {
+	const policyFor = catalogAuth.authPolicyFor;
+	const disabledReason = catalogAuth.providerDisabledReason;
+	const policy = policyFor(pausedProvider)!;
+	const reason = "Paused until the operator confirms the account risk.";
+	spyOn(catalogAuth, "authPolicyFor").mockImplementation(id =>
+		id === pausedProvider ? { ...policy, disabled: reason } : policyFor(id),
+	);
+	spyOn(catalogAuth, "providerDisabledReason").mockImplementation(id =>
+		id === pausedProvider ? reason : disabledReason(id),
+	);
+}
+
 describe("Studio native model authentication", () => {
 	test("paused credentials stay stored; only an explicit global restore reaches the native login risk challenge", async () => {
-		const provider = "google-antigravity";
+		pauseProvider();
+		const provider = pausedProvider;
 		const auth = await AuthStorage.create(":memory:");
 		setUnpausedProviders([provider]);
 		await auth.credentials.upsert(provider, {
@@ -104,11 +124,12 @@ describe("Studio native model authentication", () => {
 	});
 
 	test("a repository unpause list never grants a paused provider or changes the operator list", async () => {
+		pauseProvider();
 		const directory = await fs.mkdtemp(path.join(os.tmpdir(), "studio-auth-project-"));
 		const agentDir = path.join(directory, "agent");
 		await Bun.write(
 			path.join(directory, ".omp", "config.yml"),
-			"auth:\n  unpausedProviders: [google-antigravity, project-only]\n",
+			"auth:\n  unpausedProviders: [antigravity-cli, project-only]\n",
 		);
 		await Bun.write(path.join(agentDir, "config.yml"), "auth:\n  unpausedProviders: [operator-only]\n");
 		const auth = await AuthStorage.create(":memory:");
@@ -121,11 +142,9 @@ describe("Studio native model authentication", () => {
 				settings,
 				modelRegistry: { authStorage: auth },
 			} as unknown as AgentSession);
-			expect(cfgAuthUnpausedProviders.get(settings)).toEqual(["google-antigravity", "project-only"]);
-			expect((await service.list("owner")).providers.find(row => row.id === "google-antigravity")?.paused).toBe(
-				true,
-			);
-			await expect(service.login("owner", "google-antigravity")).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+			expect(cfgAuthUnpausedProviders.get(settings)).toEqual(["antigravity-cli", "project-only"]);
+			expect((await service.list("owner")).providers.find(row => row.id === "antigravity-cli")?.paused).toBe(true);
+			await expect(service.login("owner", "antigravity-cli")).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
 			expect(settings.getGlobalSettings().auth).toMatchObject({ unpausedProviders: ["operator-only"] });
 		} finally {
 			service?.dispose();

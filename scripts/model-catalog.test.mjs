@@ -6,6 +6,12 @@ test("catalog generation keeps only YAML-compatible controls and marks native de
   const base = { id: "example", api: "openai-completions", contextWindow: 200000, reasoning: true, thinking: { mode: "effort", efforts: ["low", "high"], defaultLevel: "high", requiresEffort: true } };
   const catalog = buildModelCatalog({ provider: { example: base, routed: { ...base, id: "routed", thinking: { ...base.thinking, effortRouting: { high: "other-model" } } } } }, "pinned-commit");
   assert.equal(catalog.entries[0].values.thinkingConfig.requiresEffort, true);
+  const probed = buildModelCatalog({ provider: { example: {
+    ...base, providerType: "ollama", thinking: { ...base.thinking, dialectUnverified: true },
+  } } }, "pinned-commit").entries[0];
+  assert.equal(probed.providerType, "ollama");
+  assert.equal(probed.values.reasoning, true);
+  assert.equal(probed.values.thinkingConfig.dialectUnverified, true);
   assert.equal(catalog.entries[1].values.thinkingConfig, undefined);
   assert.equal(catalog.entries[1].limitation, "native-thinking");
   assert.equal(catalog.entries[1].values.contextWindow, 200000);
@@ -23,5 +29,7 @@ test("Judge-only and native search APIs stay in the directory rather than disapp
 test("checked-in catalog and bundled module reproduce from the fixed OMP source without networking", async () => {
   const catalog = await generateModelCatalog(true);
   assert.ok(catalog.entries.length > 1000);
+  assert.ok(catalog.entries.some(row => row.id === "MiniMax-M4"));
+  assert.ok(catalog.nativeProviders?.some(provider => provider.id === "kimi-code-global"));
   assert.equal(new Set(catalog.entries.map(row => row.key)).size, catalog.entries.length);
 });

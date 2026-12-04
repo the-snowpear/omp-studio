@@ -1,3 +1,7 @@
+import { setHeadlessPtyRunner } from "../tools/bash-interactive";
+import { runHeadlessBashPty } from "./services/headless-bash-pty";
+import { setCommitPreludeDrafts } from "../commit/selective/prelude-definition";
+import { commitDraftStoreFor } from "./services/commit-drafts";
 import { cfgAsyncEnabled } from "../tools/settings";
 import { cfgTaskIsolationMerge, cfgTaskBatch, cfgTaskSteps } from "../task/settings";
 import { cfgBtwInject } from "../modes/settings";
@@ -20,7 +24,8 @@ import { StudioCfgService } from "./services/cfg-service";
 import { createStudioAuthBroker } from "./services/auth-broker-service";
 import { cfgLoopConditionTimeoutMs, cfgLoopMode } from "../modes/settings";
 import { cfgPlanDefaultOnStartup, cfgPlanEnabled } from "../plan-mode/settings";
-import { cfgTaskEnableLsp } from "../task/settings";
+import { cfgTaskAgentIdleTtlMs, cfgTaskEnableLsp } from "../task/settings";
+import { EventBus } from "../utils/event-bus";
 import { StudioLiveAudioService } from "./services/live-audio-service";
 import { expandModelMentionTags } from "../session/model-mention-syntax";
 import { StudioWorkbenchService } from "./services/workbench-service";
@@ -28,7 +33,7 @@ import { StudioUpgradeService } from "./services/upgrade-service";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { CONFIG_DIR_NAME, logger, postmortem, prompt } from "@oh-my-pi/pi-utils";
+import { CONFIG_DIR_NAME, logger, postmortem } from "@oh-my-pi/pi-utils";
 import { StudioEvaluationService } from "./services/evaluation-service";
 import { invokeEvalPrelude } from "../eval/preludes";
 import { callSessionTool } from "../eval/js/tool-bridge";
@@ -40,7 +45,6 @@ import type { CustomTool } from "../extensibility/custom-tools/types";
 import type { ExtensionUIContext, ToolDefinition } from "../extensibility/extensions";
 import { IrcBus } from "../irc/bus";
 import { evaluateLoopCondition } from "../modes/loop-condition";
-import backgroundTanDispatchPrompt from "../prompts/system/background-tan-dispatch.md" with { type: "text" };
 import { AgentLifecycleManager } from "../registry/agent-lifecycle";
 import { AgentRegistry, MAIN_AGENT_ID } from "../registry/agent-registry";
 import { registerPersistedSubagents } from "../registry/persisted-agents";
@@ -269,6 +273,58 @@ export interface StudioHostModeDependencies {
 	watchParent?: (onLost: () => void) => () => void;
 	/** Hard-exit budget once the Host is gone; defaults to 15 s. */
 	hostLossExit?: { readonly delayMs: number; readonly exit: (code: number) => void };
+}
+
+interface StudioSessionRecreatorOptions {
+	createSession(options: sdk.CreateAgentSessionOptions): Promise<sdk.CreateAgentSessionResult>;
+	sessionOptions: sdk.CreateAgentSessionOptions;
+	setToolUIContext: sdk.CreateAgentSessionResult["setToolUIContext"];
+	prepareModels(session: AgentSession): Promise<void>;
+	onModelDiscovery(session: AgentSession): void;
+}
+
+/** Reopen a recycled worker's session with fresh event buses and bind the new tool UI. */
+export function createStudioSessionRecreator(options: StudioSessionRecreatorOptions) {
+	let setToolUIContext = options.setToolUIContext;
+	return {
+		setToolUIContext: (ui: ExtensionUIContext | ToolUiFactory | undefined, hasUI: boolean) =>
+			setToolUIContext(ui, hasUI),
+		async recreateSession(sessionFile: string): Promise<AgentSession> {
+			const manager = await NativeSessionManager.open(sessionFile, undefined, undefined, {
+				suppressBreadcrumb: true,
+			});
+			const eventBus = new EventBus();
+			const subagentEventBus = new EventBus();
+			const revived = await options.createSession({
+				...options.sessionOptions,
+				cwd: manager.getCwd(),
+				sessionManager: manager,
+				eventBus,
+				subagentEventBus,
+			});
+			const { session } = revived;
+			setToolUIContext = revived.setToolUIContext;
+			await options.prepareModels(session);
+			const { createPersistedSubagentReviverFactory } = await import("../task/persisted-revive");
+			AgentLifecycleManager.global().setPersistedSubagentReviverFactory(
+				createPersistedSubagentReviverFactory({
+					session,
+					authStorage: session.modelRegistry.authStorage,
+					modelRegistry: session.modelRegistry,
+					settings: session.settings,
+					enableLsp: options.sessionOptions.enableLsp ?? true,
+					eventBus,
+					subagentEventBus,
+				}),
+				() => cfgTaskAgentIdleTtlMs.get(session.settings),
+			);
+			void session.loadDeferredExtensions();
+			session.startHintCompression();
+			session.modelRegistry.refreshInBackground();
+			options.onModelDiscovery(session);
+			return session;
+		},
+	};
 }
 
 /**
@@ -805,16 +861,14 @@ export function createStudioHostRuntime(
 		},
 		registry,
 		deliver: async ({ jobId, work }) => {
-			await session.sendCustomMessage(
-				{
-					customType: BACKGROUND_TAN_DISPATCH_MESSAGE_TYPE,
-					content: prompt.render(backgroundTanDispatchPrompt, { jobId, work }),
-					display: true,
-					attribution: "user",
-					details: { jobId, work },
-				},
-				{ triggerTurn: false, deliverAs: "nextTurn" },
-			);
+			await session.sendCustomMessage({
+				customType: BACKGROUND_TAN_DISPATCH_MESSAGE_TYPE,
+				content: work,
+				display: true,
+				excludeFromContext: true,
+				attribution: "agent",
+				details: { jobId, work },
+			});
 		},
 		cleanup: {
 			cancelJob: jobId => {
@@ -1468,6 +1522,8 @@ export async function runStudioHostMode(
 	runTui: StudioHostTuiRunner,
 	dependencies: StudioHostModeDependencies = {},
 ): Promise<void> {
+	setCommitPreludeDrafts(commitDraftStoreFor);
+	setHeadlessPtyRunner(runHeadlessBashPty);
 	const bridge = dependencies.createBridge?.() ?? createConfiguredBridge(bridgeConfig);
 	const slot =
 		dependencies.recreateSession === undefined ? (session as StudioSessionSlot) : createSessionSlot(session);
@@ -1530,6 +1586,8 @@ export async function runStudioHostMode(
 		if (!(process.stdin.isTTY && process.stdout.isTTY)) await initializeStudioExtensions(session, runtime);
 		await runTui(runtime);
 	} finally {
+		setCommitPreludeDrafts(undefined);
+		setHeadlessPtyRunner(undefined);
 		stopParentWatch();
 		runtime.services.cfg?.dispose();
 		unregisterCleanup();

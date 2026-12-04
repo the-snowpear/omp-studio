@@ -175,7 +175,7 @@ export interface StudioLiveAgentPort {
 export interface StudioAgentRegistryPort {
 	awaits?: Pick<import("../../registry/agent-awaits").AgentAwaitsApi, "blockedVia" | "waitersOn">;
 	get(id: string): AgentRef | undefined;
-	list(): AgentRef[];
+	list(): readonly AgentRef[];
 	onChange(listener: (event: RegistryEvent) => void): () => void;
 }
 

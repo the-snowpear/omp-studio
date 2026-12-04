@@ -117,6 +117,8 @@
 }
 .form-answer-thumb { flex: none; width: 20px; height: 20px; border: 1px solid var(--border); border-radius: var(--r-4); object-fit: cover; }
 .form-stack-pending { flex: none; color: var(--text-faint); font-size: var(--fs-11); }
+.form-verdicts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); margin-top: var(--sp-10); }
+.form-verdicts .btn { flex: 0 1 auto; max-width: 100%; height: auto; min-height: 28px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .form-stack-count { flex: none; color: var(--text-3); font-size: var(--fs-11); font-variant-numeric: tabular-nums; }
 .form-stack-chevron { flex: none; color: var(--text-3); transition: rotate var(--dur) var(--ease-out); }
 .form-stack-summary[aria-expanded="true"] .form-stack-chevron { rotate: 90deg; }

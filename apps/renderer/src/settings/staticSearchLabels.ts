@@ -77,8 +77,13 @@ export const STATIC_SETTINGS_LABELS = [
   ],
   [
     "files",
-    "runtimeUpgrade.speculative",
-    "tools.speculativeExecution.enabled"
+    "settings.files.fetchProvider",
+    "providers.fetch"
+  ],
+  [
+    "permissions",
+    "settings.permissions.hideSecrets",
+    "secrets.enabled"
   ],
   [
     "tasks",

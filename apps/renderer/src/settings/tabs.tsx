@@ -80,14 +80,15 @@ const RUNTIME_DEFAULTS: RuntimeSettingsReadModel = {
   "providers.judgmentProvider": "auto",
   "images.describeForTextModels": true,
   "images.questionTimeoutMs": 300000,
-  "tools.speculativeExecution.enabled": false,
+  "providers.fetch": "auto",
+  "secrets.enabled": "auto",
 };
 
 export function appSource<K extends keyof AppSettings>(app: AppSettings, key: K): SettingSource {
   return app[key] === DEFAULT_APP_SETTINGS[key] ? "default" : "user";
 }
 
-type RuntimeBooleanKey = "task.enableEffort" | "images.describeForTextModels" | "tools.speculativeExecution.enabled" | "edit.autoRepair.enabled" | "extendedContext" | "compaction.asyncEnabled" | "plan.autosave" | "retry.waitForUsageReset" | "compaction.experimentalContextManagement";
+type RuntimeBooleanKey = "task.enableEffort" | "images.describeForTextModels" | "edit.autoRepair.enabled" | "extendedContext" | "compaction.asyncEnabled" | "plan.autosave" | "retry.waitForUsageReset" | "compaction.experimentalContextManagement";
 type RuntimeScalarKey =
   | "ttsr.judge"
   | "task.maxEffort"
@@ -95,7 +96,9 @@ type RuntimeScalarKey =
   | "providers.judgmentProvider"
   | "features.unexpectedStopDetection"
   | "providers.unexpectedStopModel"
-  | "providers.openai-codex.codeMode";
+  | "providers.openai-codex.codeMode"
+  | "providers.fetch"
+  | "secrets.enabled";
 
 export function runtimeHasValue<K extends StudioRuntimeSettingKey>(runtime: RuntimeSettingsCtl | undefined, demo: RuntimeDemoApi | undefined, key: K): boolean {
   if (runtime?.preview === true) return demo !== undefined;

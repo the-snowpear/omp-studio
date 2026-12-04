@@ -5,7 +5,7 @@ import type { DesktopCapture } from "@oh-my-pi/pi-natives";
 import type { AgentSession } from "../../session/agent-session";
 import type { SessionManager } from "../../session/session-manager";
 import { cfgComputerEnabled } from "../../tools/settings";
-import { computerPreludeAvailableForOwner, revokeComputerControlForOwner } from "../../tools/computer/supervisor";
+import { computerPreludeAvailableForOwner } from "../../tools/computer/owner-state";
 import { registerComputerScope, type ComputerLifecycleEvent } from "../computer-runtime-lifecycle";
 import type {
 	ComputerAction,
@@ -23,6 +23,7 @@ import { ComputerControlPolicy, type ComputerContinueIntent } from "./computer-c
 import { createComputerObserver, type ComputerObserver } from "./computer-observer";
 import { ComputerWorkspaceMedia } from "./computer-workspace-media";
 import { ownedStudioSessions, ownedStudioSessionAgent } from "./owned-sessions";
+import { revokeStudioComputerControl } from "./studio-thread-service";
 import { SessionControlError } from "./session-control-service";
 import continuePrompt from "./computer-continue.md" with { type: "text" };
 
@@ -172,13 +173,12 @@ export class StudioComputerWorkspaceService {
 					await manager.flush();
 				},
 				cancel: async () => {
+					const revoke = this.#options.revoke;
 					await Promise.all(
-						this.#owned()
-							.map(session => session.studioEvalKernelOwnerId)
-							.filter((owner): owner is string => !!owner)
-							.map(owner =>
-								this.#options.revoke ? this.#options.revoke(owner) : revokeComputerControlForOwner(owner, true),
-							),
+						this.#owned().map(session => {
+							if (!revoke) return revokeStudioComputerControl(session);
+							if (session.studioEvalKernelOwnerId) return revoke(session.studioEvalKernelOwnerId);
+						}),
 					);
 				},
 				changed: () => this.#stateChanged(),

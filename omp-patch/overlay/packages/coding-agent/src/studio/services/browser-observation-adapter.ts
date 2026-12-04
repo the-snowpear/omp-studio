@@ -1,7 +1,7 @@
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../../tools/tool-errors";
 import type { CDPSession } from "puppeteer-core";
-import type { ToolSession } from "../../tools/index";
+import type { ToolSession } from "../../tools/registry";
 import type { BrowserCaptureResult, BrowserConsoleEntry } from "../../tools/browser/console-capture";
 import type { BrowserDownload } from "../../tools/browser/downloads";
 import type { NetworkRequestRecord } from "../../tools/browser/network";
@@ -602,7 +602,7 @@ export class NativeBrowserObservationAdapter {
 				url: short(row.url),
 				path: short(row.path),
 				bytes: row.bytes,
-				state: "completed",
+				state: row.state === "complete" ? "completed" : row.state,
 			})),
 		};
 	}

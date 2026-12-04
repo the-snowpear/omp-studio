@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { ToolError } from "../../tools/tool-errors";
-import type { TabSession } from "../../tools/browser/tab-supervisor";
+import { installBrowserTabControlPort, type TabSession } from "../../tools/browser/tab-supervisor";
 
 interface ControlLease {
 	holder: string;
@@ -49,6 +49,11 @@ export function assertBrowserTabAgentControl(tab: TabSession | undefined): void 
 			"This browser tab is under Studio human control. Wait for the user to return control before acting on it.",
 		);
 }
+installBrowserTabControlPort({
+	assertAgentControl: assertBrowserTabAgentControl,
+	underAgentControl: tab => studioTabControlState(tab) === "agent",
+});
+
 export function acquireStudioTabControl(tab: TabSession, holder: string, ttlMs = STUDIO_BROWSER_LEASE_MS): void {
 	if (tab.state !== "alive") throw new ToolError("Browser target is no longer alive");
 	const previous = current(tab);

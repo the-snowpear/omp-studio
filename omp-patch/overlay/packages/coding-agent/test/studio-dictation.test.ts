@@ -67,7 +67,7 @@ async function setup(
 		getBundledModel("local", "whisper-base"),
 		getBundledModel("local", "whisper-small"),
 		getBundledModel("local", "nemotron-streaming-en-0.6b"),
-		getBundledModel("local", "parakeet-tdt-0.6b-v3"),
+		getBundledModel("local", "parakeet-tdt-0.6b-v2"),
 	];
 	let change: (() => void) | undefined;
 	let sessionId = "one";
@@ -443,7 +443,7 @@ test("inspection reports real language coverage, cache and credential sources wi
 		blockedReason: "language-unsupported",
 		mode: "streaming",
 	});
-	state.settings.setModelRole("dictation", "local/parakeet-tdt-0.6b-v3");
+	state.settings.setModelRole("dictation", "local/parakeet-tdt-0.6b-v2");
 	expect(configuration(await state.audio.dictation({ kind: "dictation.inspect", sessionId: "one" }))).toMatchObject({
 		languageSupport: "unsupported",
 	});

@@ -391,7 +391,7 @@ it("judgment polling appends new pages without idle revisions or consuming the n
 	let requests = 0;
 	const pages = vi.spyOn(JudgmentBatch.prototype, "readItems");
 	vi.spyOn(registry, "getAvailable").mockReturnValue([model]);
-	vi.spyOn(ai, "completeSimple").mockImplementation(async (_model, _context, options) => {
+	vi.spyOn(ai, "completeSimple").mockImplementation(async () => {
 		if (++requests > 51) await remaining.promise;
 		const reply = {
 			...message,
@@ -400,7 +400,6 @@ it("judgment polling appends new pages without idle revisions or consuming the n
 			api: "openai-completions",
 			content: [{ type: "text", text: "correct: yes" }],
 		} as AssistantMessage;
-		options?.onAttempt?.(reply);
 		return reply;
 	});
 	const tools = {

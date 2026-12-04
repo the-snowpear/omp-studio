@@ -9,9 +9,14 @@ import { projectToolMedia } from "../src/studio/services/conversation-media";
 import { cfgComputerEnabled } from "../src/tools/settings";
 import { StudioFeatureSettingsService } from "../src/studio/services/feature-settings-service";
 import type { AgentSession } from "../src/session/agent-session";
+import type { AgentViewSession } from "../src/session/agent-session-handle";
 import { SessionManager } from "../src/session/session-manager";
 import { StudioComputerWorkspaceService } from "../src/studio/services/computer-workspace-service";
 import type { ComputerObserver } from "../src/studio/services/computer-observer";
+import { studioThreadService } from "../src/studio/services/studio-thread-service";
+import { emptyMirrorState, RemoteAgentSession, SessionHostClient } from "../src/thread/remote-agent-session";
+import { spawnLinkedWorker } from "./helpers/t-coding-agen-34";
+import type { ComputerStopProbe } from "./studio-fixtures/computer-stop-worker";
 import {
 	computerRunPermits,
 	emitComputerLifecycle,
@@ -93,7 +98,7 @@ async function harness(capture?: () => Promise<DesktopCapture>) {
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "computer-workspace-"));
 	disposals.push(() => fs.rm(directory, { recursive: true, force: true }));
 	const root = session(crypto.randomUUID());
-	const sessions = [root];
+	const sessions: AgentViewSession[] = [root];
 	const observers: Array<ComputerObserver & { reads: number; closed: number }> = [];
 	let now = Date.now();
 	const service = new StudioComputerWorkspaceService(root, {
@@ -453,3 +458,77 @@ test("outer tool images retain private frame references before asynchronous asse
 	expect((await ready.promise).delivered).toBe(true);
 	emitComputerLifecycle({ kind: "run", identity, phase: "completed", at: Date.now() });
 });
+
+let nextComputerWorker = 100;
+
+test.each(["idle foreground grant", "pending tool call"])(
+	"stop waits for the Computer home thread during %s",
+	async scenario => {
+		const h = await harness();
+		const threadId = `w${nextComputerWorker++}` as const;
+		const key = `${threadId}:computer-stop`;
+		const sessionId = crypto.randomUUID();
+		const { worker, link } = await spawnLinkedWorker(
+			new URL("./studio-fixtures/computer-stop-worker.ts", import.meta.url),
+			`main to ${threadId}`,
+		);
+		const peer = { threadId, link };
+		disposals.push(async () => {
+			studioThreadService.onWorkerExit?.(peer, "test finished");
+			link.close("test finished");
+			worker.terminate();
+		});
+		const registered = Promise.withResolvers<ComputerStopProbe>();
+		await link.call("boot", {
+			threadId,
+			key,
+			sessionId,
+			studio: studioThreadService.globals?.(peer),
+			register: registered.resolve,
+		});
+		const child = await registered.promise;
+		disposals.push(async () => {
+			await child.releaseNative();
+			await child.releaseTool();
+			await child.close();
+		});
+		const { sessionStats, effectiveExtensionRoots, ...state } = emptyMirrorState();
+		const unreachable = () => {
+			throw new Error("Unexpected command on the remote session mirror");
+		};
+		const session = new RemoteAgentSession({
+			home: threadId,
+			key,
+			agentId: "computer-stop-child",
+			messages: [],
+			state: { ...state, sessionId, ownSessionStats: sessionStats, extensionRoots: effectiveExtensionRoots },
+			host: new SessionHostClient({ id: 0, call: unreachable, callSync: unreachable, notify: unreachable }),
+		});
+		h.sessions.push(session);
+		if (scenario === "idle foreground grant") expect(await child.acquire()).toMatchObject({ active: true });
+		else await child.startTool();
+		const query = async () =>
+			(
+				(await h.service.query({
+					kind: "computer.workspace.get",
+					sessionId: h.root.sessionId,
+				})) as ComputerWorkspaceSnapshot
+			).control;
+		const stop = h.service.stop();
+		const repeatedStop = h.service.stop();
+		void Promise.allSettled([stop, repeatedStop]);
+		expect(await Promise.race([child.nativeDraining(), stop.then(() => "stopped too early")])).toBe(
+			scenario === "idle foreground grant",
+		);
+		expect((await query()).status).toBe("stopping");
+		await child.releaseNative();
+		if (scenario === "pending tool call") {
+			await child.toolAborted();
+			expect((await query()).status).toBe("stopping");
+			await child.releaseTool();
+		}
+		const stopped = await stop;
+		expect(stopped).toMatchObject({ status: "stopped", foreground: "none" });
+		expect(await repeatedStop).toEqual(stopped);
+	},
+);

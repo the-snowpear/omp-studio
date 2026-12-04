@@ -118,8 +118,6 @@ async function snapshotProjectDirItems(
 			loadSkills({
 				cwd,
 				enabled: skillSettings?.enabled,
-				enableCodexUser: false,
-				enableClaudeUser: false,
 				enableClaudeProject: skillSettings?.enableClaudeProject,
 				enablePiUser: false,
 				enablePiProject: skillSettings?.enablePiProject,

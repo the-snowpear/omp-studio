@@ -51,7 +51,9 @@ test("Electron, native dependency bytes and nested dependency changes invalidate
 
 test("warming fills Bun downloads for six Runtime targets and Electron output only for desktop targets", () => {
   const runtime = releaseWarmMatrix({ native: true, desktop: false }).include;
-  assert.equal(runtime.length, 6);
+  assert.deepEqual(runtime.map(row => row.target).sort(), [
+    "darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "win32-arm64", "win32-x64",
+  ]);
   assert.ok(runtime.every(row => row.runtime && !row.desktop));
   const desktop = releaseWarmMatrix({ native: false, desktop: true }).include;
   assert.deepEqual(desktop.map(row => row.target).sort(), ["darwin-arm64", "linux-x64", "win32-arm64", "win32-x64"]);
@@ -97,8 +99,11 @@ test("warming follows native and desktop inputs instead of every Studio change",
   await put("omp-patch/patches/0001-studio-cli-entry.patch", "diff --git a/packages/coding-agent/src/cli.ts b/packages/coding-agent/src/cli.ts\n+TS change\n");
   const tsSeam = commit();
   assert.deepEqual(releaseWarmPlan(nativeChange, root), { native: false, desktop: false });
-  await put("omp-patch/patches/0001-studio-cli-entry.patch", "diff --git a/packages/coding-agent/src/cli.ts b/packages/coding-agent/src/cli.ts\n+TS change\ndiff --git a/crates/pi-natives/src/lib.rs b/crates/pi-natives/src/lib.rs\n+Rust change\n");
-  commit();
-  assert.deepEqual(releaseWarmPlan(tsSeam, root), { native: true, desktop: false });
+  const tsPatch = "diff --git a/packages/coding-agent/src/cli.ts b/packages/coding-agent/src/cli.ts\n+TS change\n";
+  for (const input of ["crates/web/src/lib.rs", "packages/natives/native/version-sentinel.js"]) {
+    await put("omp-patch/patches/0001-studio-cli-entry.patch", `${tsPatch}diff --git a/${input} b/${input}\n+Native change\n`);
+    commit();
+    assert.deepEqual(releaseWarmPlan(tsSeam, root), { native: true, desktop: false });
+  }
   assert.deepEqual(releaseWarmPlan(undefined, root), { native: true, desktop: true });
 });

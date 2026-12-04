@@ -1,7 +1,7 @@
 import * as os from "node:os";
 import * as path from "node:path";
 import { parseImageMetadata } from "@oh-my-pi/pi-utils";
-import { defaultFormData, fieldQuestions } from "../../tools/html-form/data";
+import { cardQuestion, defaultFormData, fieldQuestions } from "../../tools/html-form/data";
 import type { FormBlock, HtmlForm } from "../../tools/html-form/parse";
 import { resizeImage } from "../../utils/image-resize";
 import type { InteractionForm, InteractionFormBlock } from "../form-protocol";
@@ -93,28 +93,45 @@ export async function presentHtmlForm(
 ): Promise<InteractionForm> {
 	const questions = fieldQuestions(form);
 	const ids = new Map(form.fields.map((field, index) => [field, `field:${index}`]));
-	const mediaBlocks: Array<{ block: Extract<FormBlock, { kind: "image" | "svg" }>; section: number; index: number }> =
-		[];
-	const presentation: InteractionForm = {
-		sections: form.sections.map((section, sectionIndex) => ({
-			title: section.title,
-			fieldset: section.fieldset,
-			blocks: section.blocks.map((block, index): InteractionFormBlock => {
-				if (block.kind === "field")
-					return {
-						kind: "field",
-						fieldId: ids.get(block.field)!,
-						...(block.optionsEnd === undefined ? {} : { optionsEnd: block.optionsEnd }),
-					};
-				if (block.kind !== "image" && block.kind !== "svg") return block;
-				mediaBlocks.push({ block, section: sectionIndex, index });
-				return {
+	const mediaBlocks: Array<{
+		block: Extract<FormBlock, { kind: "image" | "svg" }>;
+		blocks: InteractionFormBlock[];
+		index: number;
+	}> = [];
+	const projectBlocks = (source: readonly FormBlock[]): InteractionFormBlock[] => {
+		const blocks: InteractionFormBlock[] = [];
+		for (const block of source) {
+			if (block.kind === "field") {
+				blocks.push({
+					kind: "field",
+					fieldId: ids.get(block.field)!,
+					...(block.optionsEnd === undefined ? {} : { optionsEnd: block.optionsEnd }),
+				});
+			} else if (block.kind === "image" || block.kind === "svg") {
+				mediaBlocks.push({ block, blocks, index: blocks.length });
+				blocks.push({
 					kind: "media-unavailable",
 					alt: block.alt,
 					reason: runtimeText("图示不可用", "Diagram unavailable"),
-				};
-			}),
-		})),
+				});
+			} else {
+				blocks.push(block);
+			}
+		}
+		return blocks;
+	};
+	const presentation: InteractionForm = {
+		sections: form.sections.map(section => ({ ...section, blocks: projectBlocks(section.blocks) })),
+		...(form.cards.length
+			? {
+					cards: form.cards.map((card, index) => ({
+						...card,
+						id: `card:${index}`,
+						question: cardQuestion(card),
+						blocks: projectBlocks(card.blocks),
+					})),
+				}
+			: {}),
 		fields: form.fields.map(field => ({
 			...field,
 			id: ids.get(field)!,
@@ -134,7 +151,7 @@ export async function presentHtmlForm(
 		);
 	for (const slot of mediaBlocks) {
 		options.signal?.throwIfAborted();
-		const previous = presentation.sections[slot.section]!.blocks[slot.index]!;
+		const previous = slot.blocks[slot.index]!;
 		let next: InteractionFormBlock;
 		try {
 			const media =
@@ -178,7 +195,7 @@ export async function presentHtmlForm(
 			};
 		}
 		bytes += utf8ByteLength(JSON.stringify(next)) - utf8ByteLength(JSON.stringify(previous));
-		presentation.sections[slot.section]!.blocks[slot.index] = next;
+		slot.blocks[slot.index] = next;
 	}
 	if (bytes > FORM_DTO_MAX_BYTES) {
 		throw new Error(

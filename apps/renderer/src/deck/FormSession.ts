@@ -22,6 +22,7 @@ export interface FormFieldDraft {
   readonly noteImages: Readonly<Record<number, AskImage[]>>;
   readonly noteOpen: Readonly<Record<number, boolean>>;
   readonly error?: string | undefined;
+  readonly verdict?: boolean | "skip";
 }
 
 export interface FormViewState {
@@ -103,7 +104,9 @@ export class FormSession {
         }
         this.#drafts.set(field.id, { ...EMPTY_DRAFT, text: field.kind === "text" ? field.value : "", checked });
       }
-      this.#setMeta({ phase: "open", total: form.fields.length, filled: this.#filled() });
+      const cards = form.cards ?? [];
+      for (const { id } of cards) this.#drafts.set(id, EMPTY_DRAFT);
+      this.#setMeta({ phase: "open", total: form.fields.length + cards.length, filled: this.#filled() });
       this.#setView({ ...this.#view });
       this.#startCountdown();
     }).catch(error => {
@@ -140,6 +143,7 @@ export class FormSession {
   }
 
   setText(id: string, text: string): void { this.#edit(id, { text }); }
+  setVerdict(id: string, verdict: boolean | "skip"): void { this.#edit(id, { verdict }); }
   choose(id: string, index: number): void {
     const field = this.#fields.get(id);
     if (field?.kind !== "choice" || !field.options[index] || field.options[index].disabled) return;
@@ -194,6 +198,12 @@ export class FormSession {
         notes.push({ name: field.name, question: field.question, option: spansText(option.label).replace(/\s+/g, " ").trim() || option.value, value: option.value, text, ...(images.length ? { images } : {}) });
       });
     }
+    for (const { id, name } of this.form?.cards ?? []) {
+      const verdict = this.getDraft(id).verdict;
+      if (name && typeof verdict === "boolean") {
+        Object.defineProperty(data, name, { value: verdict, enumerable: true, configurable: true, writable: true });
+      }
+    }
     return { data, ...(notes.length ? { notes } : {}), ...(timedOut ? { timedOut: true } : {}) };
   }
 
@@ -246,7 +256,7 @@ export class FormSession {
 
   #releaseDrafts(): void { this.form = undefined; this.#drafts.clear(); this.#fields.clear(); }
   #edit(id: string, patch: Partial<FormFieldDraft>): void {
-    if (this.#meta.phase !== "open" || !this.#fields.has(id)) return;
+    if (this.#meta.phase !== "open" || !this.#drafts.has(id)) return;
     this.touch(); this.#patch(id, { ...patch, error: undefined });
     this.#setMeta({ filled: this.#filled(), error: undefined, timedOut: undefined });
   }
@@ -255,7 +265,8 @@ export class FormSession {
     for (const listener of this.#fieldListeners.get(id) ?? []) listener();
   }
   #filled(): number {
-    return [...this.#fields.values()].filter(field => this.isFieldFilled(field.id)).length;
+    return [...this.#fields.values()].filter(field => this.isFieldFilled(field.id)).length
+      + (this.form?.cards?.filter(card => this.getDraft(card.id).verdict !== undefined).length ?? 0);
   }
   /** Whether a field currently holds an answer; drives the filled count and section progress. */
   isFieldFilled(id: string): boolean {

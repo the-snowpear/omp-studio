@@ -1,10 +1,11 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
-import type { FormChoiceField, FormSpan, FormTextField, InteractionForm, InteractionFormBlock, InteractionFormField } from "@omp-studio/studio-protocol";
+import type { FormChoiceField, FormSpan, FormTextField, InteractionForm, InteractionFormBlock, InteractionFormCard, InteractionFormField } from "@omp-studio/studio-protocol";
 import { spansText } from "@oh-my-pi/pi-tui/html-form/model";
 import { OTHER_LABEL } from "@oh-my-pi/pi-tui/html-form/data";
 import { askImage } from "./AskImages";
 import { AppSelect } from "../AppSelect";
 import { SvgFigureImage } from "../graphics/SvgFigureImage";
+import { LazyMermaid } from "../conversation/LazyMermaid";
 import { useI18n } from "../i18n";
 import { FormSession } from "./FormSession";
 import type { FormPage } from "./formPages";
@@ -15,7 +16,8 @@ import { StepNode } from "../conversation/StepRail";
 export function FormSpans({ spans }: { spans: readonly FormSpan[] }) {
   return <>{spans.map((span, index) => span.style === "code" ? <code key={index}>{span.text}</code>
     : span.style === "strong" ? <strong key={index}>{span.text}</strong>
-    : span.style === "em" ? <em key={index}>{span.text}</em> : <span key={index}>{span.text}</span>)}</>;
+    : span.style === "em" ? <em key={index}>{span.text}</em>
+    : span.style === "mark" ? <mark key={index}>{span.text}</mark> : <span key={index}>{span.text}</span>)}</>;
 }
 
 export function FormFields({ form, session, pages, current, disabled, jump }: {
@@ -29,13 +31,16 @@ export function FormFields({ form, session, pages, current, disabled, jump }: {
   useSyncExternalStore(session.subscribeMeta, () => session.getMeta().filled, () => 0);
   return <div className={`form-stack${stacked ? " is-stacked" : ""}`} role={stacked ? "navigation" : undefined} aria-label={zh ? "表单题组" : "Form sections"}>{pages.map((page, pageIndex) => {
     const open = pageIndex === current;
-    const done = page.fields.length > 0 && page.fields.every(field => session.isFieldFilled(field.id));
+    const done = page.card ? session.getDraft(page.card.id).verdict !== undefined
+      : page.fields.length > 0 && page.fields.every(field => session.isFieldFilled(field.id));
     return <div key={pageIndex} className={`form-stack-section${open ? " is-open" : ""}${done ? " is-done" : ""}`}>
     {stacked && <button type="button" className="form-stack-summary" aria-current={open ? "step" : undefined} aria-expanded={open} onClick={() => jump(pageIndex)}>
       <StepNode tone={open ? "active" : done ? "done" : "pending"} label={pageIndex + 1} />
       <span className="sr-only">{pageIndex + 1}</span>
       <span className="form-stack-title">{page.label || (zh ? `问题 ${pageIndex + 1}` : `Question ${pageIndex + 1}`)}</span>
-      {!open ? <span className="form-stack-answers">{page.fields.map(field => <FieldSummary key={field.id} field={field} session={session} />)}</span> : null}
+      {!open ? <span className="form-stack-answers">{page.card
+        ? <VerdictSummary card={page.card} session={session} />
+        : page.fields.map(field => <FieldSummary key={field.id} field={field} session={session} />)}</span> : null}
       {!open && !done ? <span className="form-stack-pending">{zh ? "待回答" : "Unanswered"}</span> : null}
       <Icon name="chevron-r" extra="sm form-stack-chevron" />
     </button>}
@@ -49,7 +54,7 @@ export function FormFields({ form, session, pages, current, disabled, jump }: {
     return <section key={index} className="form-section form-loose">
       {group.title.length ? <h3><FormSpans spans={group.title} /></h3> : null}{content}
     </section>;
-  })}</div></div>;
+  })}{page.card && <VerdictControls card={page.card} session={session} disabled={disabled || locked} />}</div></div>;
   })}{stacked && <div className={`form-stack-section is-review${current === pages.length ? " is-open" : ""}`}>
     <button type="button" className="form-stack-summary" aria-current={current === pages.length ? "step" : undefined} onClick={() => jump(pages.length)}>
       <StepNode tone={current === pages.length ? "active" : "pending"} icon="check" />
@@ -65,6 +70,7 @@ const FormContextBlock = memo(function FormContextBlock({ block }: { block: Excl
   switch (block.kind) {
     case "text": return <p className={block.heading ? "form-heading" : "form-context"}><FormSpans spans={block.spans} /></p>;
     case "pre": return <pre className="form-pre"><code>{block.text}</code></pre>;
+    case "mermaid": return <LazyMermaid code={block.source} />;
     case "list": {
       const items = block.items.map((spans, index) => <li key={index}><FormSpans spans={spans} /></li>);
       return block.ordered ? <ol className="form-list">{items}</ol> : <ul className="form-list">{items}</ul>;
@@ -88,6 +94,31 @@ function useFieldDraft(session: FormSession, id: string) {
   const subscribe = useCallback((listener: () => void) => session.subscribeField(id, listener), [session, id]);
   const snapshot = useCallback(() => session.getDraft(id), [session, id]);
   return useSyncExternalStore(subscribe, snapshot, snapshot);
+}
+
+function VerdictSummary({ card, session }: { card: InteractionFormCard; session: FormSession }) {
+  const { resolvedLanguage } = useI18n();
+  const { verdict } = useFieldDraft(session, card.id);
+  if (verdict === undefined) return null;
+  const label = verdict === "skip" ? (resolvedLanguage === "zh" ? "已跳过" : "Skipped") : verdict ? card.yes : card.no;
+  return <span className="form-answer-chip" data-tip={label}>{label}</span>;
+}
+
+function VerdictControls({ card, session, disabled }: { card: InteractionFormCard; session: FormSession; disabled: boolean }) {
+  const { resolvedLanguage } = useI18n();
+  const selected = useFieldDraft(session, card.id).verdict;
+  const choices = [
+    { verdict: true, label: card.yes },
+    { verdict: false, label: card.no },
+    { verdict: "skip", label: resolvedLanguage === "zh" ? "跳过" : "Skip" },
+  ] as const;
+  return <div className="form-verdicts" role="group" aria-label={card.question} data-form-field-id={card.id}>
+    {choices.map(({ verdict, label }) => <button
+      key={String(verdict)} type="button" data-form-control disabled={disabled}
+      className={`btn small ${selected === verdict ? "primary" : "outline"}`}
+      aria-pressed={selected === verdict} onClick={() => session.setVerdict(card.id, verdict)}
+    >{label}</button>)}
+  </div>;
 }
 
 function FieldSummary({ field, session }: { field: InteractionFormField; session: FormSession }) {

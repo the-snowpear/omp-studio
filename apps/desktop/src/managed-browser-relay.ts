@@ -4,12 +4,53 @@ import { lstat, readFile, readdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import type { WebContents } from "electron";
 import type { ManagedBrowserPage } from "@omp-studio/studio-protocol";
+import { desktopText } from "./desktop-language-shared.js";
+import { normalizeBrowserAddress } from "./managed-browser-address.js";
+import type { RelayDownloadItem } from "./managed-browser-shared.js";
 import type { DesktopManagedBrowser, ManagedBrowserRuntime } from "./managed-browser.js";
 
 type OverlayAction = "mount" | "unmount" | "hide" | "show";
 interface Descriptor { version: number; sessionId: string; generation: string; endpoint: string; pid: number; }
-interface TabSnapshot { studioPageId: string; studioDocumentId?: string; tabId: number; url: string; title: string; active: boolean; discarded: boolean; windowId: number; pinned: boolean; groupId: number; }
-interface RelayRequest { t: "rpc"; id: number; op: string; tabId?: number; sessionId?: string; method?: string; params?: Record<string, unknown>; url?: string; active?: boolean; action?: "enable" | "list" | OverlayAction; directory?: string; clearForeignFrames?: boolean; tabIds?: number[]; title?: string; color?: string; guid?: string; }
+// The relay protocol is pinned to the OMP runtime. Keep its native fields separate from Studio's tab identity.
+const DOWNLOADS_PROTOCOL_VERSION = 2;
+const DOWNLOAD_NAMING_TIMEOUT_MS = 2_000;
+const DOWNLOAD_START_TIMEOUT_MS = 15_000;
+interface TabSnapshot {
+  studioPageId: string;
+  studioDocumentId?: string;
+  tabId: number;
+  url: string;
+  title: string;
+  active: boolean;
+  discarded: boolean;
+  windowId: number;
+  pinned: boolean;
+  groupId: number;
+  openerTabId?: number;
+  status: "loading" | "complete" | "unloaded";
+}
+type NavigateRequest = { op: "navigateTab"; tabId: number; action: "goto" | "back" | "forward" | "reload"; url?: string; timeoutMs: number };
+type RelayRequest = { t: "rpc"; id: number } & (
+  | { op: "attach" | "detach" | "removeTab" | "activateTab"; tabId: number }
+  | { op: "createTab"; url: string; active?: boolean }
+  | { op: "send"; tabId: number; sessionId?: string; method: string; params?: Record<string, unknown> }
+  | NavigateRequest
+  | { op: "allowDownloads"; url: string }
+  | { op: "nameDownloads"; active: boolean }
+  | { op: "nameDownload"; downloadId: number; filename?: string }
+  | { op: "download"; tabId: number; url: string }
+  | { op: "group" | "ungroup"; tabIds: number[] }
+  | { op: "overlay"; tabId: number; action: OverlayAction }
+);
+type IncomingMessage = RelayRequest
+  | { t: "studioControlResult"; id: number; ok: boolean; error?: string }
+  | { t: "reload" | "input" | "callResult" };
+interface PendingDownload {
+  pageId: string;
+  url: string;
+  resolve(id: number): void;
+  reject(error: Error): void;
+}
 interface Attached { contents: WebContents; message: (event: Electron.Event, method: string, params: Record<string, unknown>, sessionId?: string) => void; detach: (event: Electron.Event, reason: string) => void; }
 interface Link {
   descriptor: Descriptor;
@@ -18,12 +59,16 @@ interface Link {
   attached: Map<number, Attached>;
   controls: Map<number, { resolve(): void; reject(error: Error): void; timer: NodeJS.Timeout }>;
   ready: boolean;
+  nameDownloads: boolean;
+  pendingNames: Map<number, (filename?: string) => void>;
+  pendingDownloads: Set<PendingDownload>;
 }
 
 export class ManagedBrowserRelay implements ManagedBrowserRuntime {
   readonly #links = new Map<string, Link>();
   readonly #pageNumbers = new Map<string, number>();
   readonly #pagesByNumber = new Map<number, string>();
+  readonly #openerNumbers = new Map<string, number>();
   readonly #instance = randomUUID();
   #nextPage = 1;
   #nextControl = 1;
@@ -142,21 +187,36 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
     return number;
   }
   #snapshot(page: ManagedBrowserPage): TabSnapshot {
-    return { studioPageId: page.id, ...(page.documentId ? { studioDocumentId: page.documentId } : {}), tabId: this.#number(page), url: page.url, title: page.title, active: this.options.manager.store.state(page.sessionId).activePageId === page.id, discarded: page.status === "crashed" || page.devtools || this.options.manager.isReleased(page.id), windowId: 1, pinned: false, groupId: -1 };
+    const manager = this.options.manager;
+    const opener = page.opener?.pageId ? manager.store.page(page.opener.pageId) : undefined;
+    if (opener?.sessionId === page.sessionId) this.#openerNumbers.set(page.id, this.#number(opener));
+    const openerTabId = this.#openerNumbers.get(page.id);
+    const tabId = this.#number(page);
+    const released = page.status === "released";
+    const crashed = page.status === "crashed";
+    return {
+      studioPageId: page.id, ...(page.documentId ? { studioDocumentId: page.documentId } : {}),
+      tabId, url: page.url, title: page.title,
+      active: manager.store.state(page.sessionId).activePageId === page.id,
+      discarded: crashed || page.devtools || manager.isReleased(page.id),
+      windowId: 1, pinned: false, groupId: -1,
+      ...(openerTabId === undefined ? {} : { openerTabId }),
+      status: page.status === "loading" ? "loading" : released || crashed ? "unloaded" : "complete",
+    };
   }
   #send(link: Link, message: unknown): void { if (link.socket.readyState === WebSocket.OPEN) link.socket.send(JSON.stringify(message)); }
   #connect(descriptor: Descriptor): void {
     const socket = new WebSocket(descriptor.endpoint.replace(/^http:/u, "ws:") + "/ext");
-    const link: Link = { descriptor, socket, signatures: new Map(), attached: new Map(), controls: new Map(), ready: false };
+    const link: Link = {
+      descriptor, socket, signatures: new Map(), attached: new Map(), controls: new Map(), ready: false,
+      nameDownloads: false, pendingNames: new Map(), pendingDownloads: new Set(),
+    };
     this.#links.set(descriptor.sessionId, link);
     this.options.manager.store.connection(descriptor.sessionId, "connecting");
     socket.addEventListener("open", () => {
       const tabs = this.options.manager.pages(descriptor.sessionId).map(page => this.#snapshot(page));
       for (const tab of tabs) link.signatures.set(tab.tabId, JSON.stringify(tab));
-      // Intentionally omit extension-only capabilities (`ompVersion`, `ompBuild`, `reloadProtocol`,
-      // `downloadsProtocol`, `overlayProtocol`, `panelProtocol`): Electron cannot `chrome.runtime.reload()`,
-      // manages downloads via `studioDownloads` instead of `findDownload`, renders Studio's own control shield
-      // instead of the page overlay, and has no Chrome extension side panel.
+      // The embedded host provides tab, debugger and download events. Extension reload, overlay and panel are Chrome-only.
       this.#send(link, {
         t: "hello",
         userAgent: `OMP Studio Electron/${process.versions.electron ?? ""}`,
@@ -164,6 +224,7 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
         tabs,
         attachedTabIds: [],
         discardedTabsProtocol: 1,
+        downloadsProtocol: DOWNLOADS_PROTOCOL_VERSION,
         instanceId: this.#instance,
         browserSession: this.#instance,
       });
@@ -175,7 +236,7 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
       }).catch(() => socket.close());
     });
     socket.addEventListener("message", event => {
-      let message: (Omit<RelayRequest, "t"> & { t: string; ok?: boolean; error?: string }) | null;
+      let message: IncomingMessage | null;
       try { message = JSON.parse(String(event.data)); } catch { socket.close(); return; }
       if (!message || typeof message !== "object") { socket.close(); return; }
       switch (message.t) {
@@ -185,7 +246,7 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
           return;
         }
         case "rpc":
-          void this.#rpc(link, { ...message, t: "rpc" }).then(result => this.#send(link, { t: "rpcResult", id: message.id, ok: true, result }), error => this.#send(link, { t: "rpcResult", id: message.id, ok: false, error: error instanceof Error ? error.message : "Browser operation failed" }));
+          void this.#rpc(link, message).then(result => this.#send(link, { t: "rpcResult", id: message.id, ok: true, result }), error => this.#send(link, { t: "rpcResult", id: message.id, ok: false, error: error instanceof Error ? error.message : "Browser operation failed" }));
           return;
         case "reload":
         case "input":
@@ -201,6 +262,8 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
   #disconnect(link: Link): void {
     for (const pending of link.controls.values()) { clearTimeout(pending.timer); pending.reject(new Error("Runtime disconnected during browser control handoff.")); }
     link.controls.clear();
+    for (const finish of link.pendingNames.values()) finish();
+    for (const pending of link.pendingDownloads) pending.reject(new Error(desktopText("下载开始前，Runtime 已断开连接。", "Runtime disconnected before the download started.")));
     for (const tabId of [...link.attached.keys()]) this.#detach(link, tabId);
     link.ready = false;
     if (link.socket.readyState < WebSocket.CLOSING) link.socket.close();
@@ -222,6 +285,10 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
     const link = this.#links.get(sessionId);
     if (!link) return;
     await this.#requestControl(link, control);
+    if (control === "human") {
+      link.nameDownloads = false;
+      for (const finish of link.pendingNames.values()) finish();
+    }
     this.changed(sessionId);
   }
   changed(sessionId: string): void {
@@ -244,7 +311,11 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
     const tabId = this.#pageNumbers.get(pageId);
     if (tabId === undefined) return;
     for (const link of this.#links.values()) if (link.attached.has(tabId)) this.#detach(link, tabId);
-    if (!this.options.manager.store.page(pageId)) { this.#pageNumbers.delete(pageId); this.#pagesByNumber.delete(tabId); }
+    if (!this.options.manager.store.page(pageId)) {
+      this.#pageNumbers.delete(pageId);
+      this.#pagesByNumber.delete(tabId);
+      this.#openerNumbers.delete(pageId);
+    }
   }
   #page(link: Link, tabId: number | undefined): ManagedBrowserPage {
     const pageId = tabId === undefined ? undefined : this.#pagesByNumber.get(tabId);
@@ -284,10 +355,113 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
     if (!attached.contents.isDestroyed() && attached.contents.debugger.isAttached()) attached.contents.debugger.detach();
     this.#send(link, { t: "detached", tabId, reason: "studio-control", relayInitiated: true });
   }
+  downloadStarted(page: ManagedBrowserPage, item: RelayDownloadItem, programmatic: boolean) {
+    // A popup can close while its download is still active. Keep its original tab ID until the item settles.
+    const tabId = this.#number(page);
+    const publish = (download: RelayDownloadItem) => {
+      const link = this.#links.get(page.sessionId);
+      if (link) this.#send(link, { t: "download", download, tabId });
+    };
+    const link = this.#links.get(page.sessionId);
+    if (!link) return { publish };
+    const name = link.nameDownloads && this.options.manager.store.initialControl(page.sessionId) !== "human"
+      ? new Promise<string | undefined>(resolve => {
+          const finish = (filename?: string) => {
+            clearTimeout(timer);
+            link.pendingNames.delete(item.id);
+            resolve(filename);
+          };
+          const timer = setTimeout(finish, DOWNLOAD_NAMING_TIMEOUT_MS);
+          link.pendingNames.set(item.id, finish);
+        })
+      : undefined;
+    publish(item);
+    if (programmatic) {
+      for (const pending of link.pendingDownloads) {
+        if (pending.pageId !== page.id || pending.url !== item.url) continue;
+        link.pendingDownloads.delete(pending);
+        pending.resolve(item.id);
+        break;
+      }
+    }
+    if (!name) return { publish };
+    return { publish, chooseName: async () => {
+      const filename = await name;
+      return this.#links.get(page.sessionId) === link && link.socket.readyState === WebSocket.OPEN ? filename : undefined;
+    } };
+  }
+  async #download(link: Link, page: ManagedBrowserPage, address: string): Promise<{ downloadId: number }> {
+    const url = URL.parse(address);
+    if (!url || (url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) {
+      throw new Error(desktopText("请输入不含凭据的 HTTP 或 HTTPS 下载地址。", "Enter an HTTP or HTTPS download URL without embedded credentials."));
+    }
+    url.hash = "";
+    const contents = await this.options.manager.ensure(page.id);
+    const release = this.options.manager.holdActivity(page.id);
+    let pending!: PendingDownload;
+    const promise = new Promise<number>((resolve, reject) => { pending = { pageId: page.id, url: url.href, resolve, reject }; });
+    const timer = setTimeout(() => pending.reject(new Error(desktopText("浏览器未开始下载。", "The browser did not start the download."))), DOWNLOAD_START_TIMEOUT_MS);
+    link.pendingDownloads.add(pending);
+    try {
+      contents.downloadURL(url.href);
+      return { downloadId: await promise };
+    } finally {
+      clearTimeout(timer);
+      link.pendingDownloads.delete(pending);
+      release();
+    }
+  }
+  async #navigate(page: ManagedBrowserPage, request: NavigateRequest): Promise<{ tab: TabSnapshot }> {
+    const manager = this.options.manager;
+    const contents = await manager.ensure(page.id);
+    const release = manager.holdActivity(page.id);
+    let finished!: () => void;
+    const promise = new Promise<void>(resolve => { finished = resolve; });
+    const sameDocument = (_event: Electron.Event, _url: string, mainFrame: boolean) => {
+      if (mainFrame) finished();
+    };
+    contents.once("did-stop-loading", finished);
+    contents.on("did-navigate-in-page", sameDocument);
+    contents.once("destroyed", finished);
+    const timer = setTimeout(finished, request.timeoutMs); // The native relay returns the current snapshot on timeout.
+    try {
+      switch (request.action) {
+        case "goto": {
+          if (!request.url) throw new Error(desktopText("导航需要网址。", "Navigation requires a URL."));
+          await Promise.race([promise, contents.loadURL(normalizeBrowserAddress(request.url)).catch(error => {
+            if ((error as { code?: string }).code !== "ERR_ABORTED") throw error;
+          })]);
+          break;
+        }
+        case "back":
+          if (contents.navigationHistory.canGoBack()) { contents.navigationHistory.goBack(); await promise; }
+          break;
+        case "forward":
+          if (contents.navigationHistory.canGoForward()) { contents.navigationHistory.goForward(); await promise; }
+          break;
+        case "reload":
+          contents.reload();
+          await promise;
+          break;
+        default:
+          throw new Error(desktopText(`不支持的浏览器导航方式 ${String(request.action)}。`, `Unsupported browser navigation ${String(request.action)}.`));
+      }
+      this.changed(page.sessionId);
+      const current = manager.store.page(page.id);
+      if (!current) throw new Error(desktopText("浏览器页面已关闭。", "Browser page no longer exists."));
+      return { tab: this.#snapshot(current) };
+    } finally {
+      clearTimeout(timer);
+      contents.removeListener("did-stop-loading", finished);
+      contents.removeListener("did-navigate-in-page", sameDocument);
+      contents.removeListener("destroyed", finished);
+      release();
+    }
+  }
   async #rpc(link: Link, request: RelayRequest): Promise<unknown> {
     const manager = this.options.manager, sessionId = link.descriptor.sessionId;
     if (request.op === "detach") { this.#detach(link, request.tabId!); return {}; }
-    if (manager.store.initialControl(sessionId) === "human" && ["createTab", "removeTab", "activateTab"].includes(request.op)) throw new Error("This chat's browser is under human control.");
+    if (manager.store.initialControl(sessionId) === "human" && ["createTab", "removeTab", "activateTab", "navigateTab", "download"].includes(request.op)) throw new Error("This chat's browser is under human control.");
     switch (request.op) {
       case "createTab":
         return {
@@ -307,20 +481,37 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
       case "group": return { grouped: {} };
       case "ungroup": return {};
       case "attach": await this.#attach(link, request.tabId!); return {};
-      case "findDownload": return null;
       case "overlay": return {};
-      case "studioDownloads": {
-        if (request.action !== "enable" && request.action !== "list") throw new Error(`Unsupported Studio download action: ${String(request.action)}`);
-        return manager.downloadOperation(this.#page(link, request.tabId).id, request.action, request.directory);
+      case "navigateTab": return this.#navigate(this.#page(link, request.tabId), request);
+      case "download": return this.#download(link, this.#page(link, request.tabId), request.url);
+      case "allowDownloads":
+        // Electron exposes no Chrome automatic-downloads setting. Existing save preferences still apply.
+        return { origin: new URL(request.url).origin, setting: null, changed: false };
+      case "nameDownloads":
+        link.nameDownloads = request.active;
+        if (!request.active) for (const finish of link.pendingNames.values()) finish();
+        return {};
+      case "nameDownload": {
+        const { filename } = request;
+        if (filename !== undefined && (!filename || filename === "." || filename === ".." || /[/\\:<>"|?*\p{Cc}]/u.test(filename))) {
+          throw new Error(desktopText("下载文件名不能包含目录或特殊字符。", "The download name must be a plain file name."));
+        }
+        link.pendingNames.get(request.downloadId)?.(filename);
+        return {};
       }
       case "send": {
         await this.#attach(link, request.tabId!);
         if (typeof request.method !== "string" || !request.method) throw new Error("Missing CDP method.");
         if (request.method === "Page.bringToFront") return {};
-        if (request.method === "Browser.setDownloadBehavior") return {};
+        if (request.method === "Browser.setDownloadBehavior") {
+          if (request.params?.behavior === "allow" && typeof request.params.downloadPath === "string") {
+            await manager.setDownloadDirectory(this.#page(link, request.tabId).id, request.params.downloadPath);
+          }
+          return {};
+        }
         return manager.agentCommand(this.#page(link, request.tabId).id, request.method, request.params, request.sessionId);
       }
-      default: throw new Error(`Unsupported Studio browser operation: ${request.op}`);
+      default: throw new Error(`Unsupported Studio browser operation: ${String((request as { op?: unknown }).op)}`);
     }
   }
   async dispose(): Promise<void> {

@@ -32,6 +32,8 @@ export interface ModelAdaptationCandidate {
   readonly webSearch?: string;
   readonly key: string;
   readonly provider: string;
+  /** Native backend identity when it differs from the credential-bearing provider. */
+  readonly providerType?: string;
   readonly id: string;
   readonly name: string;
   readonly api: string;

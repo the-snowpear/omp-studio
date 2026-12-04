@@ -498,8 +498,6 @@ const zhRaw = {
     "describeDesc": "通过视觉模型生成描述，原生支持图片的模型仍直接接收图片。",
     "timeout": "图片问答超时（毫秒）",
     "timeoutDesc": "控制 read 图片问答；0 表示不设超时。",
-    "speculative": "实验性推测读取",
-    "speculativeDesc": "默认关闭。只提前执行上游验证及授权的本地只读操作。",
     "invalid": "请输入有效值。"
   },
   "common": {
@@ -2500,6 +2498,12 @@ const zhRaw = {
     "permissions": {
       "title": "权限与安全",
       "desc": "默认审批模式、工具级审批策略与安全规则。能力启停（Skills / Plugins / MCP）在「能力中心」管理，这里只管调用时如何审批。",
+      "sectionPrivacy": "隐私",
+      "hideSecrets": "隐藏密钥",
+      "hideSecretsDesc": "自动模式会在 Runtime 中隐藏粘贴的密钥和用 @s: 标记的内容。开启后也会扫描环境变量、secrets.yml 和已知凭据格式。",
+      "hideSecretsAuto": "自动",
+      "hideSecretsOn": "开启",
+      "hideSecretsOff": "关闭",
       "sectionDefaultMode": "默认审批模式",
       "sectionDefaultModeDesc": "OMP 授权语义：活动 Runtime 持久化到全局配置，其余驻留会话收到非持久覆盖。",
       "approvalMode": "审批模式",
@@ -2621,6 +2625,10 @@ const zhRaw = {
       "editSeenLine": "Seen-Line Guard",
       "editSeenLineDesc": "只允许编辑已读过的行",
       "sectionRead": "文件读取",
+      "fetchProvider": "网页读取服务",
+      "fetchProviderDesc": "自动模式优先使用本地读取，其次依次尝试 Parallel、Firecrawl 和 Jina。",
+      "fetchProviderAuto": "自动",
+      "fetchProviderLocal": "本地读取",
       "readLineNumbers": "默认显示行号",
       "readLineNumbersDesc": "读取结果的行号显示",
       "readReason": "读取呈现为 Runtime 行为，未接入 settings contract",

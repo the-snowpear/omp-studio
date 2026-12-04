@@ -90,11 +90,11 @@ it("signs out the exact native credential when account labels are duplicated, re
 		{ credentialId: 31, position: 0, email: "same@example.test", orgId: "one", active: true },
 		{ credentialId: 47, position: 1, email: "same@example.test", orgId: "two", active: false },
 	];
-	const removeById = mock(async (provider: string, id: number) => {
+	const signOut = mock(async (provider: string, id: number) => {
 		expect(provider).toBe("anthropic");
 		const found = accounts.some(account => account.credentialId === id);
 		accounts = accounts.filter(account => account.credentialId !== id);
-		return found;
+		return { removed: found };
 	});
 	const refreshProvider = mock(async () => {}),
 		refreshScopedModels = mock(async () => {});
@@ -102,9 +102,8 @@ it("signs out the exact native credential when account labels are duplicated, re
 		credentials: {
 			list: () => [{ provider: "anthropic", credential: { type: "oauth" } }],
 			reload: async () => {},
-			removeById,
 		},
-		oauth: { accounts: () => accounts, policy: () => undefined },
+		oauth: { accounts: () => accounts, policy: () => undefined, signOut },
 		keys: { source: () => undefined, describe: () => undefined },
 	};
 	const service = new StudioAccountStatusService({
@@ -115,14 +114,14 @@ it("signs out the exact native credential when account labels are duplicated, re
 	} as unknown as AgentSession);
 	const rows = (await service.get()).accounts;
 	await expect(service.logout("other", rows[1]!.id)).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
-	expect(removeById).not.toHaveBeenCalled();
+	expect(signOut).not.toHaveBeenCalled();
 	expect(await service.logout("owner", rows[1]!.id)).toEqual({ loggedOut: true });
-	expect(removeById).toHaveBeenCalledWith("anthropic", 47);
+	expect(signOut).toHaveBeenCalledWith("anthropic", 47);
 	expect(refreshProvider).toHaveBeenCalledWith("anthropic", "online");
 	expect(refreshScopedModels).toHaveBeenCalledTimes(1);
 	expect((await service.get()).accounts.map(account => account.id)).toEqual([rows[0]!.id]);
 	await expect(service.logout("owner", rows[1]!.id)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-	expect(removeById).toHaveBeenCalledTimes(1);
+	expect(signOut).toHaveBeenCalledTimes(1);
 	service.dispose();
 });
 

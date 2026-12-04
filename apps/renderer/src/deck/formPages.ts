@@ -1,4 +1,4 @@
-import type { InteractionForm, InteractionFormField, InteractionFormSection } from "@omp-studio/studio-protocol";
+import type { InteractionForm, InteractionFormCard, InteractionFormField, InteractionFormSection } from "@omp-studio/studio-protocol";
 import { spansText } from "@oh-my-pi/pi-tui/html-form/model";
 
 export interface FormPage {
@@ -6,6 +6,7 @@ export interface FormPage {
   sections: InteractionFormSection[];
   fields: InteractionFormField[];
   firstControl?: InteractionFormField | undefined;
+  card?: InteractionFormCard;
 }
 
 function reachable(field: InteractionFormField) {
@@ -45,6 +46,11 @@ export function formPages(form: InteractionForm): FormPage[] {
   }
   const last = pages.at(-1);
   if (last) last.sections.push(...lead);
-  else if (lead.length) pages.push({ label: "", sections: lead, fields: [] });
+  for (const card of form.cards ?? []) {
+    const sections = pages.length ? [] : lead.slice();
+    sections.push({ title: [], blocks: card.blocks, fieldset: false });
+    pages.push({ label: card.question, sections, fields: [], card });
+  }
+  if (pages.length === 0 && lead.length) pages.push({ label: "", sections: lead, fields: [] });
   return pages;
 }

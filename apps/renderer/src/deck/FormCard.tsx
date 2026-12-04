@@ -64,7 +64,7 @@ export function FormCard({ session, title, summary, meta, demo, queue, disabled,
   const tabbed = pages.length > 1;
   const current = view.page;
   const review = tabbed && current === pages.length;
-  const jump = (index: number) => session.showPage(index, pages[index]?.firstControl?.id);
+  const jump = (index: number) => session.showPage(index, pages[index]?.firstControl?.id ?? pages[index]?.card?.id);
   return <div ref={root} className="ask-card form-card" onKeyDownCapture={() => session.touch()} onPointerDownCapture={() => session.touch()} onKeyDown={event => {
     if (disabled || !active || event.nativeEvent.isComposing || event.defaultPrevented) return;
     if (event.key === "Escape") { if (view.collapsed) return; event.preventDefault(); event.stopPropagation(); void session.cancel(); }
@@ -105,14 +105,20 @@ export function FormCard({ session, title, summary, meta, demo, queue, disabled,
 }
 
 function FormReview({ session }: { session: FormSession }) {
+  const { resolvedLanguage } = useI18n();
   const form = session.form!;
   const named = form.fields.filter(field => field.name);
   // The DTO already carries native question captions. Use native answer formatting for the submitted names.
-  const answers = formAnswers({ fields: named, sections: [], hidden: form.hidden }, session.payload().data);
+  const answers = formAnswers({ fields: named, sections: [], hidden: form.hidden, cards: [] }, session.payload().data);
   return <dl className="form-review">{answers.map(({ answer }, index) => {
     const field = named[index]!;
     const shown = field.kind === "text" && field.type === "password" ? "•".repeat(answer.length) : answer;
     return <div key={field.id}><dt>{field.question}</dt><dd>{shown || "—"}</dd></div>;
+  })}{form.cards?.filter(card => card.name).map(card => {
+    const verdict = session.getDraft(card.id).verdict;
+    const answer = verdict === "skip" ? (resolvedLanguage === "zh" ? "已跳过" : "Skipped")
+      : verdict === undefined ? "—" : verdict ? card.yes : card.no;
+    return <div key={card.id}><dt>{card.question}</dt><dd>{answer}</dd></div>;
   })}</dl>;
 }
 

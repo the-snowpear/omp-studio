@@ -220,6 +220,8 @@ test("full refresh updates the live authorized catalog, renews command credentia
 	await Bun.write(helperPath, "process.stdout.write(await Bun.file(process.argv[2]).text());");
 	const discovery = (endpoint: string) => ({
 		api: "openai-completions",
+		// This fixture exercises credential renewal for a known endpoint type.
+		type: "vllm",
 		baseUrl: endpoint,
 		auth: "none",
 		discovery: { type: "openai-models-list" },

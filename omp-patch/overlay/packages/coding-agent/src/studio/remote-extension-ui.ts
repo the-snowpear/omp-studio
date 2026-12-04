@@ -1,6 +1,7 @@
 import * as crypto from "node:crypto";
 import type { ImageContent } from "@oh-my-pi/pi-ai";
 import type { ToolCallContext } from "@oh-my-pi/pi-agent-core";
+import type { ApprovalUI } from "../tools/approval";
 import { parseHtmlForm } from "../tools/html-form/parse";
 import { presentHtmlForm } from "./services/form-presentation";
 import { validateAskAnswerPayload } from "./ask-attachments-protocol";
@@ -11,7 +12,6 @@ import type {
 	ExtensionAskDialogResult,
 	ExtensionAskDialogResultItem,
 	ExtensionApprovalAnswer,
-	ExtensionApprovalGrant,
 	ExtensionApprovalPrompt,
 	ExtensionCustomFactory,
 	ExtensionCustomOptions,
@@ -156,7 +156,7 @@ export function mapAskDialogValue(
  * manipulation) are safe no-ops or explicit "not supported" failures — they
  * never touch the Bridge.
  */
-export class StudioRemoteExtensionUiContext implements ExtensionUIContext {
+export class StudioRemoteExtensionUiContext implements ExtensionUIContext, ApprovalUI {
 	readonly ptyMode = "headless" as const;
 	// Stock React rendering keeps the original transcript; TUI component redraws have no effect.
 	rerenderMessage(_timestamp: number): void {}
@@ -292,46 +292,29 @@ export class StudioRemoteExtensionUiContext implements ExtensionUIContext {
 		);
 	}
 
-	async approveTool(
-		input: {
-			toolName: string;
-			toolCallId: string;
-			title: string;
-			reason?: string;
-			details: unknown;
-			approvalMode: "always-ask" | "always-ask-cached" | "write" | "yolo";
-			session?: string;
-			grants?: readonly ExtensionApprovalGrant[];
-		},
-		options?: ExtensionUIDialogOptions,
-	): Promise<ExtensionApprovalAnswer> {
-		return await this.#runWithCancel(
-			() =>
-				this.gateway.approve({
-					commandId: this.commandId,
-					title: input.title,
-					approvalType: input.toolName,
-					details: input.details,
-					...(input.session === undefined ? {} : { session: input.session }),
-					...(input.grants === undefined ? {} : { grants: input.grants }),
-				}),
-			options,
-		);
-	}
-
-	/** Built-in tool approvals: the prompt text is all upstream passes, so the card shows it as the summary. */
 	async approve(
 		prompt: ExtensionApprovalPrompt,
 		options?: ExtensionUIDialogOptions,
 	): Promise<ExtensionApprovalAnswer> {
 		const [title = "Approve tool call?"] = prompt.full.split("\n", 1);
+		const tool = prompt.tool;
+		const risk = { read: "low", write: "medium", exec: "high" } as const;
 		return await this.#runWithCancel(
 			() =>
 				this.gateway.approve({
 					commandId: this.commandId,
 					title,
-					approvalType: "tool",
-					details: { summary: prompt.full, compact: prompt.compact },
+					approvalType: tool?.name ?? "tool",
+					details: {
+						summary: prompt.full,
+						compact: prompt.compact,
+						...(tool && {
+							toolName: tool.name,
+							toolCallId: tool.toolCallId,
+							source: tool.source,
+							risk: risk[tool.tier],
+						}),
+					},
 					...(prompt.session === undefined ? {} : { session: prompt.session }),
 					...(prompt.grants === undefined ? {} : { grants: prompt.grants }),
 				}),

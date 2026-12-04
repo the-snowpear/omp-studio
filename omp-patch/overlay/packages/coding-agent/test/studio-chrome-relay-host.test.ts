@@ -17,6 +17,16 @@ afterEach(async () => {
 	for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true });
 });
 
+function chromeFixture(root: string): ChromiumBrowser {
+	return {
+		name: "Google Chrome",
+		dir: path.join(root, "local", "Google", "Chrome", "User Data"),
+		executable: "chrome",
+		keychain: "Chrome Safe Storage",
+		resourceDirs: [],
+	};
+}
+
 async function harness(extra: ChromeRelayHostEnvironment = {}) {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-relay-host-"));
 	roots.push(root);
@@ -28,7 +38,7 @@ async function harness(extra: ChromeRelayHostEnvironment = {}) {
 		installLocations: { registryFile, defaultDir, relayUrl: null },
 		hostDir: path.join(root, "relay"),
 		command: [path.join(root, "omp.exe")],
-		findInstalledBrowsers: async () => [],
+		findInstalledBrowsers: async () => (extra.installInChrome ? [chromeFixture(root)] : []),
 		runRegistry: async args => {
 			const key = args[1]!;
 			if (args[0] === "add") {
@@ -84,11 +94,11 @@ test("install, stale-build sync and repair create usable native manifests; unins
 });
 
 test("a specifically selected profile installs even when another profile already loads the extension", async () => {
-	const calls: Array<{ browser?: string; profile?: string }> = [];
+	const calls: Array<{ browser: string; profileDir: string }> = [];
 	const h = await harness({
-		installInChrome: async options => {
-			calls.push(options);
-			return [];
+		installInChrome: async (_dir, { browser, profileDir }) => {
+			calls.push({ browser: browser.name, profileDir });
+			return { profileDir, protected: true, authenticators: "hmac+encrypted", restarted: true };
 		},
 	});
 	await h.service.install({ registerChrome: false });
@@ -103,9 +113,12 @@ test("a specifically selected profile installs even when another profile already
 		JSON.stringify({ extensions: { settings: { [id]: { location: 4, state: 1 } } } }),
 	);
 	await Bun.write(path.join(userData, "Profile 1", "Preferences"), "{}");
-	await h.service.install({ browser: "Google Chrome", profile: "Profile 1", registerChrome: true });
-	expect(calls).toHaveLength(1);
-	expect(calls[0]?.profile).toBe("Profile 1");
+	const installed = await h.service.install({ browser: "Google Chrome", profile: "Profile 1", registerChrome: true });
+	const profileDir = path.join(userData, "Profile 1");
+	expect(calls).toEqual([{ browser: "Google Chrome", profileDir }]);
+	expect(installed.profileInstalls).toEqual([
+		{ browser: "Google Chrome", profileDir, authenticators: "hmac+encrypted", restarted: true },
+	]);
 	const status = await h.service.getStatus({ probeHealth: false });
 	expect(status.profiles.find(row => row.profileDir === "Default")?.enabled).toBe(true);
 	expect(status.profiles.find(row => row.profileDir === "Profile 1")?.loaded).toBe(false);
@@ -114,9 +127,9 @@ test("a specifically selected profile installs even when another profile already
 test("explicit repair recreates a missing registered extension at the same path and repairs its profile", async () => {
 	const profileCalls: string[] = [];
 	const h = await harness({
-		installInChrome: async options => {
-			profileCalls.push(options.dir);
-			return [];
+		installInChrome: async (dir, { profileDir }) => {
+			profileCalls.push(dir);
+			return { profileDir, protected: false, authenticators: "unauthenticated", restarted: false };
 		},
 	});
 	const dir = path.join(h.root, "custom-relay");

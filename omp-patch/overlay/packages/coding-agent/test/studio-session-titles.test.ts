@@ -6,7 +6,7 @@ import { SessionManager } from "../src/session/session-manager";
 import { MemorySessionStorage } from "../src/session/session-storage";
 import { serializeTitleSlot } from "../src/session/session-title-slot";
 import type { AgentSession } from "../src/session/agent-session";
-import { StudioSessionTitlesService } from "../src/studio/services/session-titles-service";
+import { peekSessionTitle, StudioSessionTitlesService } from "../src/studio/services/session-titles-service";
 import { validateSessionTitlesOperation } from "../src/studio/session-titles-protocol";
 test("saved title metadata follows the latest native rename and never changes the session identity or saved bytes", async () => {
 	const manager = SessionManager.inMemory(),
@@ -21,7 +21,7 @@ test("saved title metadata follows the latest native rename and never changes th
 		storage.writeTextSync(file, source);
 		const writes = spyOn(storage, "writeTextSync");
 		try {
-			expect(await SessionManager.peekSessionTitle(file, storage)).toEqual({
+			expect(await peekSessionTitle(file, storage)).toEqual({
 				sessionId: id,
 				title: "🔒 LOCK: Inspect stale locks",
 				source: "auto",
@@ -34,14 +34,14 @@ test("saved title metadata follows the latest native rename and never changes th
 		}
 		await manager.setSessionName("My investigation", "user");
 		storage.writeTextSync(file, snapshot());
-		expect(await SessionManager.peekSessionTitle(file, storage)).toEqual({
+		expect(await peekSessionTitle(file, storage)).toEqual({
 			sessionId: id,
 			title: "My investigation",
 			source: "user",
 		});
 		expect(manager.getSessionId()).toBe(id);
 		storage.writeTextSync(file, "damaged\n");
-		await expect(SessionManager.peekSessionTitle(file, storage)).rejects.toThrow(/damaged|incomplete/);
+		await expect(peekSessionTitle(file, storage)).rejects.toThrow(/damaged|incomplete/);
 	} finally {
 		await manager.close();
 	}
@@ -59,7 +59,7 @@ test("large saved sessions read the current title slot and legacy cards without 
 	);
 	const fullRead = spyOn(storage, "readText");
 	try {
-		expect(await SessionManager.peekSessionTitle(file, storage)).toMatchObject({
+		expect(await peekSessionTitle(file, storage)).toMatchObject({
 			sessionId: manager.getSessionId(),
 			title,
 			source: "user",
@@ -75,7 +75,7 @@ test("large saved sessions read the current title slot and legacy cards without 
 				JSON.stringify({ type: "title_change", title: "Old title", card: { code: "OLD", emoji: "📁" } }) +
 				"\n",
 		);
-		expect(await SessionManager.peekSessionTitle(file, storage)).toMatchObject({
+		expect(await peekSessionTitle(file, storage)).toMatchObject({
 			title: "Old title",
 			card: { code: "OLD", emoji: "📁" },
 		});

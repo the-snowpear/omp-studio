@@ -33,7 +33,12 @@ export function PreviewDeck({
     if (item.kind !== "form") return item;
     let session = sessionsRef.current.get(item.id);
     if (!session) {
-      session = new FormSession({ kind: "form", interactionId: item.id as InteractionId, sessionId: "preview:deck" as SessionId, leaseGeneration: 1, title: item.title, summary: item.summary, fieldCount: item.form.fields.length, sectionCount: item.form.sections.length });
+      const cardCount = item.form.cards?.length ?? 0;
+      session = new FormSession({
+        kind: "form", interactionId: item.id as InteractionId, sessionId: "preview:deck" as SessionId,
+        leaseGeneration: 1, title: item.title, summary: item.summary,
+        fieldCount: item.form.fields.length + cardCount, sectionCount: item.form.sections.length + cardCount,
+      });
       sessionsRef.current.set(item.id, session);
     } else if (session.form !== undefined && session.getMeta().phase !== "closed") {
       session.form = item.form;

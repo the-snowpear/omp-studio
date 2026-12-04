@@ -1,8 +1,8 @@
 diff --git a/packages/coding-agent/src/async/job-manager.ts b/packages/coding-agent/src/async/job-manager.ts
-index 79663312b0..7626e8cec5 100644
+index 51d88f8067..0e4d74ae32 100644
 --- a/packages/coding-agent/src/async/job-manager.ts
 +++ b/packages/coding-agent/src/async/job-manager.ts
-@@ -91,6 +91,16 @@ export class AsyncJobError extends Error {
+@@ -93,6 +93,16 @@ export class AsyncJobError extends Error {
  
  /** Progress metadata retained for renderers and multimodal completion delivery. */
  export interface AsyncJobDetails extends Record<string, unknown> {
@@ -19,7 +19,7 @@ index 79663312b0..7626e8cec5 100644
  	/** Images recovered from command output, independent of text truncation. */
  	images?: ImageContent[];
  	/** Tool output metadata needed when a completion is delivered or recovered later. */
-@@ -226,6 +236,8 @@ export interface AsyncJob {
+@@ -228,6 +238,8 @@ export interface AsyncJob {
   * that spawn one (bash), absent for in-process work (eval, task).
   */
  export interface AsyncJobProcess {
@@ -28,7 +28,7 @@ index 79663312b0..7626e8cec5 100644
  	/** Full command line; the job label is cut to 120 characters. */
  	readonly command: string;
  	/** Directory the command started in. */
-@@ -580,6 +592,10 @@ export class AsyncJobManager implements AsyncJobManagerApi {
+@@ -590,6 +602,10 @@ export class AsyncJobManager implements AsyncJobManagerApi {
  		return Math.max(1, Math.floor(value ?? DEFAULT_MAX_RUNNING_JOBS));
  	}
  
@@ -40,10 +40,10 @@ index 79663312b0..7626e8cec5 100644
  	get atCapacity(): boolean {
  		if (this.#disposed) return true;
 diff --git a/packages/coding-agent/src/commit/selective/apply.ts b/packages/coding-agent/src/commit/selective/apply.ts
-index a891afd80a..d611f71713 100644
+index bc012b48b8..9441e64e31 100644
 --- a/packages/coding-agent/src/commit/selective/apply.ts
 +++ b/packages/coding-agent/src/commit/selective/apply.ts
-@@ -1,75 +1,77 @@
+@@ -1,74 +1,76 @@
  /**
 - * Commit a {@link Draft}'s selection in a workspace other agents keep editing.
 - *
@@ -56,12 +56,11 @@ index a891afd80a..d611f71713 100644
   */
  import * as fs from "node:fs/promises";
  import * as path from "node:path";
- import type { VcsGitRepo, VcsReconciledCommit } from "@oh-my-pi/pi-natives";
+ import type { VcsCommitHookSession, VcsGitRepo, VcsReconciledCommit } from "@oh-my-pi/pi-natives";
  import * as vcs from "@oh-my-pi/pi-natives/vcs";
 +import { logger } from "@oh-my-pi/pi-utils";
  import { shortenPath } from "../../utils/render-utils";
- import type { Draft, SelectedChange } from "./draft";
- import type { ChangeJournal, JournalAgent } from "./journal";
+ import { assertNotColocatedJj, type Draft, type SelectedChange } from "./draft";
  import { formatTextPatch } from "./patch";
  
 -/** One selected path's patch, also used to diagnose a conflicting HEAD move. */
@@ -83,8 +82,7 @@ index a891afd80a..d611f71713 100644
  	body?: string | readonly string[];
 -	/** Issue references appended as `Fixes #N` lines (`123`, `"#123"`, `"owner/repo#123"`). */
  	fixes?: number | string | ReadonlyArray<number | string>;
--	/** Replace HEAD instead of adding a commit; only allowed when this session's selective commit made HEAD. */
-+	/** Only a HEAD made by this session's selective commit flow may be amended. */
+ 	/** Replace HEAD, the commit the draft was made on, with it plus this selection instead of adding a commit. */
  	amend?: boolean;
 -	/** Skip the `pre-commit` and `commit-msg` hooks, like `git commit --no-verify`. */
  	noVerify?: boolean;
@@ -130,8 +128,8 @@ index a891afd80a..d611f71713 100644
 +}
 +
 +export interface CommitContext {
-+	journal: ChangeJournal | null;
-+	agent: JournalAgent;
++	hookSession?: VcsCommitHookSession;
++	assertAmend?: (head: string | null) => void;
 +	signal?: AbortSignal;
 +	/** Present only for an operator-confirmed preview; omitting it preserves native CLI rebasing. */
 +	prepared?: PreparedSelection;
@@ -154,7 +152,7 @@ index a891afd80a..d611f71713 100644
  function shortSha(sha: string | null): string {
  	return sha?.slice(0, 10) ?? "(no commits yet)";
  }
-@@ -99,18 +101,7 @@ async function patchFor(repo: VcsGitRepo, change: SelectedChange, signal?: Abort
+@@ -98,22 +100,7 @@ async function patchFor(repo: VcsGitRepo, change: SelectedChange, signal?: Abort
  	);
  }
  
@@ -162,23 +160,28 @@ index a891afd80a..d611f71713 100644
 - * Commit the draft's selection on top of the current HEAD.
 - * @throws when a merge, cherry-pick, revert, rebase, or git am is in progress, or the index has
 - * unresolved conflicts; when nothing is selected;
-- * on `amend` when HEAD is not a selective commit of this session; when HEAD moved onto changes
-- * that conflict with the selection; when a hook fails; or when the shared index cannot be prepared.
+- * on `amend` when the branch has no commit yet or HEAD moved since the draft; when HEAD moved onto
+- * changes that conflict with the selection; when a hook fails; when the shared index cannot be prepared;
+- * or when the checkout is colocated with Jujutsu.
 - */
 -export async function commitSelection(
 -	draft: Draft,
 -	request: CommitRequest,
--	context: { journal: ChangeJournal | null; agent: JournalAgent; signal?: AbortSignal },
+-	context: {
+-		hookSession?: VcsCommitHookSession;
+-		signal?: AbortSignal;
+-	},
 -): Promise<CommitOutcome> {
 +function selectedChanges(draft: Draft): SelectedChange[] {
  	const changes = draft.selection();
  	if (changes.length === 0) {
  		if (draft.paths.length > 0) throw new Error("Nothing selected; use take() first.");
-@@ -120,49 +111,149 @@ export async function commitSelection(
+@@ -123,47 +110,148 @@ export async function commitSelection(
  				: `Nothing to commit: ${shortenPath(draft.root)} has no changes against HEAD.`,
  		);
  	}
 -	const repo = vcs.requireGit(draft.root);
+-	await assertNotColocatedJj(draft.root);
 -	const operation = await repo.operationKind(context.signal);
 -	if (operation === "unmerged-index") {
 -		throw new Error("The index has unresolved conflicts; resolve them before using commit().");
@@ -211,13 +214,7 @@ index a891afd80a..d611f71713 100644
  		if (patch) patches.push({ path: change.path, patch });
  	}
  	if (patches.length === 0) throw new Error("The selection matches HEAD; nothing to commit.");
--	const ownCommits = request.amend
--		? new Set(
--				(context.journal ? await context.journal.read() : []).flatMap(record =>
--					record.type === "commit" ? [record.sha] : [],
--				),
--			)
--		: undefined;
+-	if (request.amend && draft.head === null) throw new Error("Nothing to amend: the branch has no commits yet.");
 -	const joined = vcs.joinPatches(patches.map(entry => entry.patch));
 -	const indexPath = path.join(
 -		gitDir,
@@ -260,7 +257,7 @@ index a891afd80a..d611f71713 100644
 +export async function prepareCommitSelection(draft: Draft, signal?: AbortSignal): Promise<PreparedSelection> {
 +	const unlock = draft.acquire();
 +	let indexPath: string | undefined;
- 	try {
++	try {
 +		const changes = selectedChanges(draft);
 +		const repo = vcs.requireGit(draft.root);
 +		indexPath = privateIndexPath(repo, draft);
@@ -306,9 +303,10 @@ index a891afd80a..d611f71713 100644
 +	const message = composeMessage(request);
 +	const unlock = draft.acquire();
 +	let indexPath: string | undefined;
-+	try {
+ 	try {
 +		const changes = selectedChanges(draft);
 +		const repo = vcs.requireGit(draft.root);
++		await assertNotColocatedJj(draft.root);
 +		const operation = await repo.operationKind(context.signal);
 +		if (operation === "unmerged-index")
 +			throw new Error("The index has unresolved conflicts; resolve them before using commit().");
@@ -328,14 +326,8 @@ index a891afd80a..d611f71713 100644
 +			);
 +		}
 +		const patches = prepared?.patches ?? (await buildPatches(changes, repo, context.signal));
++		if (request.amend && draft.head === null) throw new Error("Nothing to amend: the branch has no commits yet.");
 +		const joined = prepared?.patch ?? vcs.joinPatches(patches.map(entry => entry.patch));
-+		const ownCommits = request.amend
-+			? new Set(
-+					(context.journal ? await context.journal.read() : []).flatMap(record =>
-+						record.type === "commit" ? [record.sha] : [],
-+					),
-+				)
-+			: undefined;
 +		indexPath = privateIndexPath(repo, draft);
 +		let committed: VcsReconciledCommit | undefined;
 +		let parent = draft.head;
@@ -345,8 +337,12 @@ index a891afd80a..d611f71713 100644
  			const head = (await repo.headSha(context.signal)) ?? null;
 +			if (prepared && head !== prepared.head)
 +				throw new Error("HEAD changed after preview; prepare and preview again.");
- 			if (ownCommits && (head === null || !ownCommits.has(head))) {
- 				throw new Error(`HEAD ${shortSha(head)} was not made by this session's commit flow; refusing to amend it.`);
+ 			// An amend replaces exactly the commit the draft named, never one that landed after it.
++			if (request.amend) context.assertAmend?.(head);
+ 			if (request.amend && head !== draft.head) {
+ 				throw new Error(
+ 					`HEAD moved from ${shortSha(draft.head)} to ${shortSha(head)} since the draft; build a new draft to amend ${shortSha(head)}.`,
+ 				);
  			}
 -			// Hooks see this index; preserve HEAD's sparse exclusions from the shared index.
 -			if (head === null) await fs.rm(indexPath, { force: true });
@@ -355,7 +351,7 @@ index a891afd80a..d611f71713 100644
  			try {
  				await repo.applyPatch(joined, { cached: true, indexPath }, context.signal);
  			} catch (error) {
-@@ -175,44 +266,55 @@ export async function commitSelection(
+@@ -176,12 +264,20 @@ export async function commitSelection(
  					`HEAD moved from ${shortSha(draft.head)} to ${shortSha(head)}, which changed ${blocked.join(", ") || "selected paths"}; build a new draft.`,
  				);
  			}
@@ -375,7 +371,8 @@ index a891afd80a..d611f71713 100644
 +						...(prepared ? { expectedTree: prepared.tree } : {}),
  						amend: request.amend ?? false,
  						noVerify: request.noVerify ?? false,
- 					},
+ 						hookSession: context.hookSession,
+@@ -189,26 +285,29 @@ export async function commitSelection(
  					joined,
  					context.signal,
  				);
@@ -391,12 +388,6 @@ index a891afd80a..d611f71713 100644
 +
 +		const { sha, indexNotes } = committed;
 +		const selected = patches.map(entry => entry.path);
-+		await context.journal?.recordCommit({
-+			agent: context.agent.agent,
-+			parent: context.agent.parent,
-+			sha,
-+			paths: selected,
-+		});
 +		// A committed draft is already consumed. These reads describe the durable result.
 +		const details = await repo.commitDetails(sha);
 +		const subject = details.message.split("\n", 1)[0];
@@ -416,13 +407,7 @@ index a891afd80a..d611f71713 100644
 -	const { sha, indexNotes } = committed;
 -
 -	const selected = patches.map(entry => entry.path);
--	await context.journal?.recordCommit({
--		agent: context.agent.agent,
--		parent: context.agent.parent,
--		sha,
--		paths: selected,
--	});
--	// The commit exists and is recorded: the reads below describe it and are not cancelled.
+-	// The commit exists: the reads below describe it and are not cancelled.
 -	const details = await repo.commitDetails(sha);
 -	const subject = details.message.split("\n", 1)[0];
 -	if (!request.amend) return { sha, subject, paths: selected, parent: base, indexNotes };
@@ -435,7 +420,7 @@ index a891afd80a..d611f71713 100644
 -	return { sha, subject, paths, parent, amended: base ?? undefined, indexNotes };
  }
 diff --git a/packages/coding-agent/src/commit/selective/draft.ts b/packages/coding-agent/src/commit/selective/draft.ts
-index 5af4a1e9fb..7d18856d1a 100644
+index c8afffa07a..95c5ffac71 100644
 --- a/packages/coding-agent/src/commit/selective/draft.ts
 +++ b/packages/coding-agent/src/commit/selective/draft.ts
 @@ -96,7 +96,59 @@ export type SelectedChange =
@@ -588,7 +573,7 @@ index 5af4a1e9fb..7d18856d1a 100644
  function actorName(actor: string): string {
  	switch (actor) {
  		case PRE:
-@@ -474,7 +601,7 @@ async function loadFile(
+@@ -487,7 +614,7 @@ async function loadFile(
  	journal: ChangeJournal | null,
  	signal?: AbortSignal,
  ): Promise<FileChange | PendingFile | "skip" | undefined> {
@@ -597,7 +582,7 @@ index 5af4a1e9fb..7d18856d1a 100644
  	if (head.mode === "160000") {
  		const stat = await fs.lstat(absolute).catch(error => {
  			if (!isEnoent(error)) throw error;
-@@ -497,6 +624,8 @@ async function loadFile(
+@@ -510,6 +637,8 @@ async function loadFile(
  			wholeSelected: false,
  			editors: [],
  			counts: { added: 0, removed: 0 },
@@ -606,7 +591,7 @@ index 5af4a1e9fb..7d18856d1a 100644
  		};
  	}
  	let workBytes: Uint8Array | null = null;
-@@ -523,6 +652,8 @@ async function loadFile(
+@@ -536,6 +665,8 @@ async function loadFile(
  		wholeSelected: false,
  		editors: [...new Set(records.map(record => record.agent))],
  		counts: { added: 0, removed: 0 },
@@ -615,7 +600,7 @@ index 5af4a1e9fb..7d18856d1a 100644
  	};
  	// Freeze the captured bytes, not a rendered patch: drafts retain only a blob id,
  	// and selected paths render from the object database when the commit is built.
-@@ -575,7 +706,16 @@ async function loadFile(
+@@ -588,7 +719,16 @@ async function loadFile(
  			const snapshotLines = (text: string | null) => toLines(text === null ? null : decoder.decode(cleaned[next++]));
  			const headText = headBytes === null ? null : decodeText(headBytes);
  			const workText = gitForm === null ? null : decodeText(gitForm);
@@ -633,7 +618,7 @@ index 5af4a1e9fb..7d18856d1a 100644
  			if (headText === workText) return head.mode === mode ? undefined : whole("mode", gitForm);
  			const headLines = toLines(headText);
  			const workLines = toLines(workText);
-@@ -665,7 +805,7 @@ function formatCounts(counts: Counts): string {
+@@ -678,7 +818,7 @@ function formatCounts(counts: Counts): string {
  
  /** One agent tree's proposed commit; see the module docs. */
  export class Draft {
@@ -642,7 +627,7 @@ index 5af4a1e9fb..7d18856d1a 100644
  	readonly root: string;
  	/** HEAD commit the draft was computed against; `null` before the first commit. */
  	readonly head: string | null;
-@@ -680,6 +820,9 @@ export class Draft {
+@@ -693,6 +833,9 @@ export class Draft {
  	/** Whether the session keeps a change journal; without one nothing is attributed. */
  	readonly journaled: boolean;
  	#files: FileChange[];
@@ -652,7 +637,7 @@ index 5af4a1e9fb..7d18856d1a 100644
  
  	constructor(init: DraftInit) {
  		this.root = init.root;
-@@ -699,6 +842,179 @@ export class Draft {
+@@ -712,6 +855,179 @@ export class Draft {
  		return this.#files.map(file => file.path);
  	}
  
@@ -832,7 +817,7 @@ index 5af4a1e9fb..7d18856d1a 100644
  	/** Exact content to commit per path with anything selected. */
  	selection(): SelectedChange[] {
  		const changes: SelectedChange[] = [];
-@@ -746,6 +1062,7 @@ export class Draft {
+@@ -759,6 +1075,7 @@ export class Draft {
  	 * Report unmatched targets. @throws if none match, leaving the selection unchanged.
  	 */
  	only(globs: readonly string[]): string {
@@ -840,7 +825,7 @@ index 5af4a1e9fb..7d18856d1a 100644
  		if (globs.length === 0) throw new Error("Name at least one path or glob to keep.");
  		const keep = new Set<FileChange>();
  		const unmatched: string[] = [];
-@@ -764,11 +1081,13 @@ export class Draft {
+@@ -777,11 +1094,13 @@ export class Draft {
  			file.wholeSelected = false;
  			dropped++;
  		}
@@ -854,7 +839,7 @@ index 5af4a1e9fb..7d18856d1a 100644
  		if (target.path === undefined && target.grep === undefined) {
  			throw new Error("Name a path, units, or grep pattern.");
  		}
-@@ -794,6 +1113,7 @@ export class Draft {
+@@ -825,6 +1144,7 @@ export class Draft {
  		if (pattern && touched === 0 && !plans.some(plan => plan.ops !== "whole")) {
  			throw new Error(`No change line matches /${target.grep}/.`);
  		}
@@ -863,271 +848,55 @@ index 5af4a1e9fb..7d18856d1a 100644
  	}
  
 diff --git a/packages/coding-agent/src/commit/selective/prelude-definition.ts b/packages/coding-agent/src/commit/selective/prelude-definition.ts
-index 69d1415c70..504d7644b0 100644
+index 71ef1801aa..db22490522 100644
 --- a/packages/coding-agent/src/commit/selective/prelude-definition.ts
 +++ b/packages/coding-agent/src/commit/selective/prelude-definition.ts
-@@ -8,16 +8,25 @@ import type { ToolSession } from "../../tools";
- import { resolveOutputMaxColumns } from "../../tools/output-meta";
+@@ -10,7 +10,7 @@ import { resolveOutputMaxColumns } from "../../tools/output-meta";
  import { resolveToCwd } from "../../tools/path-utils";
+ import { owningSessionId } from "../../tools/session-id";
  import { cfgCommitEnabled } from "../../tools/settings";
 -import { commitSelection } from "./apply";
--import { createDraft, type Draft, type ScopeSpec } from "./draft";
-+import {
-+	type CommitContext,
-+	type CommitOutcome,
-+	type CommitRequest,
-+	commitSelection,
-+	type PreparedSelection,
-+	prepareCommitSelection,
-+} from "./apply";
-+import { createDraft, type Draft, type ScopeSpec, type SelectionTarget } from "./draft";
++import { type CommitContext, type CommitOutcome, type CommitRequest, commitSelection } from "./apply";
+ import { createDraft, type Draft, type ScopeSpec } from "./draft";
  import { ChangeJournal } from "./journal";
  // @ts-expect-error Bun imports this JavaScript source as text instead of evaluating its module shape.
- import commitJavascript from "./prelude.js" with { type: "text" };
- import commitPython from "./prelude.py" with { type: "text" };
- import { formatPatchPreview } from "./preview";
- 
--/** Drafts kept per session; older ones expire. */
-+/** One native store shared by CLI, eval and typed clients in this Runtime process. */
- const MAX_DRAFTS = 8;
-+const MAX_DRAFT_BYTES = 64 * 1024 * 1024;
-+export const COMMIT_DRAFT_LEASE_MS = 5 * 60 * 1000;
- 
- const paramsSchema = type({ action: "'draft'", "agents?": "string | string[]", "repo?": "string > 0", "+": "reject" })
- 	.or({ action: "'show'", draft: "string > 0", "path?": "string > 0", "+": "reject" })
-@@ -44,20 +53,184 @@ const paramsSchema = type({ action: "'draft'", "agents?": "string | string[]", "
- 
- type CommitParams = typeof paramsSchema.infer;
- 
--/** Inputs shared by the eval prelude and `/commit` to draft for one session's agent. */
-+/** Inputs shared by CLI, eval and typed clients. Nothing is keyed by workspace alone. */
- export interface DraftContext {
- 	cwd: string;
--	/** Session artifacts directory holding the change journal; `null` when the session keeps none. */
+@@ -53,6 +53,7 @@ export interface DraftContext {
  	artifactsDir: string | null;
--	/** Agent drafting (root of the default scope). */
+ 	/** Agent drafting (root of the default scope). */
  	agent: string;
-+	/** Stable native session identity; omitted only for standalone, unstored draftFor callers. */
 +	sessionId?: string;
  	signal?: AbortSignal;
  }
  
--/** Draft the repository's changes for `context.agent` (see {@link createDraft}). */
--export function draftFor(context: DraftContext, scope?: ScopeSpec): Promise<Draft> {
-+export type DraftSelectionAction =
-+	| { action: "take" | "drop"; target: SelectionTarget }
-+	| { action: "only"; globs: readonly string[] };
-+
-+export interface StoredCommitDraft {
-+	readonly draft: Draft;
-+	readonly scope: ScopeSpec;
-+	readonly expiresAt: number;
-+	readonly lifetime: AbortController;
-+	prepared?: PreparedSelection;
-+}
-+
-+/** The native lease/action owner. No Studio-specific attribution and no execution receipt cache. */
-+export class CommitDraftStore {
-+	#entries = new Map<string, StoredCommitDraft>();
-+	#timer: Timer | undefined;
-+	constructor(
-+		readonly now: () => number = Date.now,
-+		readonly onEmpty?: () => void,
-+	) {}
-+
-+	#prune(): void {
-+		for (const [id, entry] of this.#entries) {
-+			if (entry.expiresAt <= this.now() || entry.draft.consumed) this.release(id);
-+		}
-+	}
-+
-+	#schedule(): void {
-+		if (this.#timer) clearTimeout(this.#timer);
-+		this.#timer = undefined;
-+		if (this.#entries.size === 0) {
-+			queueMicrotask(() => {
-+				if (this.#entries.size === 0) this.onEmpty?.();
-+			});
-+			return;
-+		}
-+		const next = Math.min(...[...this.#entries.values()].map(entry => entry.expiresAt));
-+		this.#timer = setTimeout(
-+			() => {
-+				this.#timer = undefined;
-+				this.#prune();
-+				this.#schedule();
-+			},
-+			Math.max(1, next - this.now()),
-+		);
-+		this.#timer.unref();
-+	}
-+
-+	#bytes(entry: StoredCommitDraft): number {
-+		return entry.draft.retainedBytes + 2 * (entry.prepared?.bytes ?? 0);
-+	}
-+
-+	#fit(keep: string, bytes: number): void {
-+		if (bytes > MAX_DRAFT_BYTES) throw new Error("Draft is too large to retain; narrow the repository changes.");
-+		let total = bytes;
-+		for (const [id, entry] of this.#entries) if (id !== keep) total += this.#bytes(entry);
-+		for (const [id, entry] of this.#entries) {
-+			if (this.#entries.size + (this.#entries.has(keep) ? 0 : 1) <= MAX_DRAFTS && total <= MAX_DRAFT_BYTES) break;
-+			if (id === keep || entry.draft.busy) continue;
-+			total -= this.#bytes(entry);
-+			this.release(id);
-+		}
-+		if (total > MAX_DRAFT_BYTES || (!this.#entries.has(keep) && this.#entries.size >= MAX_DRAFTS)) {
-+			throw new Error("All commit draft slots are busy; finish or release a draft.");
-+		}
-+	}
-+
-+	remember(draft: Draft, scope: ScopeSpec): StoredCommitDraft {
-+		this.#prune();
-+		this.#fit(draft.id, draft.retainedBytes);
-+		const entry: StoredCommitDraft = {
-+			draft,
-+			scope,
-+			expiresAt: this.now() + COMMIT_DRAFT_LEASE_MS,
-+			lifetime: new AbortController(),
-+		};
-+		this.#entries.set(draft.id, entry);
-+		this.#schedule();
-+		return entry;
-+	}
-+
-+	get(id: string, revision?: number): StoredCommitDraft {
-+		this.#prune();
-+		const entry = this.#entries.get(id);
-+		if (!entry) throw new Error(`Draft ${id} expired or was committed; prepare a new draft.`);
-+		if (revision !== undefined) entry.draft.assertRevision(revision);
-+		return entry;
-+	}
-+
-+	select(id: string, action: DraftSelectionAction, revision?: number): { entry: StoredCommitDraft; report: string } {
-+		const entry = this.get(id, revision);
-+		const before = entry.draft.revision;
-+		const report =
-+			action.action === "only" ? entry.draft.only(action.globs) : entry.draft[action.action](action.target);
-+		if (entry.draft.revision !== before) entry.prepared = undefined;
-+		return { entry, report };
-+	}
-+
-+	async preview(id: string, revision: number, signal?: AbortSignal): Promise<PreparedSelection> {
-+		const entry = this.get(id, revision);
-+		const combined = signal ? AbortSignal.any([signal, entry.lifetime.signal]) : entry.lifetime.signal;
-+		const prepared = await prepareCommitSelection(entry.draft, combined);
-+		combined.throwIfAborted();
-+		if (this.get(id, revision) !== entry) throw new Error("Draft expired while preparing the preview.");
-+		this.#fit(id, entry.draft.retainedBytes + 2 * prepared.bytes);
-+		entry.prepared = prepared;
-+		return prepared;
-+	}
-+
-+	prepared(id: string, revision: number, previewId: string): PreparedSelection {
-+		const entry = this.get(id, revision);
-+		if (!entry.prepared || entry.prepared.id !== previewId || entry.prepared.revision !== revision) {
-+			throw new Error("Preview expired or selection changed; preview again.");
-+		}
-+		return entry.prepared;
-+	}
-+
-+	async commit(
-+		id: string,
-+		request: CommitRequest,
-+		context: CommitContext,
-+		confirmation?: { revision: number; previewId: string },
-+	): Promise<CommitOutcome> {
-+		const entry = this.get(id, confirmation?.revision);
-+		const prepared = confirmation ? this.prepared(id, confirmation.revision, confirmation.previewId) : undefined;
-+		const signal = context.signal ? AbortSignal.any([context.signal, entry.lifetime.signal]) : entry.lifetime.signal;
-+		try {
-+			return await commitSelection(entry.draft, request, { ...context, signal, prepared });
-+		} finally {
-+			if (entry.draft.consumed) this.release(id);
-+		}
-+	}
-+
-+	release(id: string): boolean {
-+		const entry = this.#entries.get(id);
-+		if (!entry) return false;
-+		this.#entries.delete(id);
-+		entry.lifetime.abort(new Error("Commit draft released or expired."));
-+		this.#schedule();
-+		return true;
-+	}
-+
-+	clear(): void {
-+		for (const id of this.#entries.keys()) this.release(id);
-+		this.#schedule();
-+	}
-+}
-+
-+const draftStores = new Map<string, CommitDraftStore>();
-+
-+/** Process lifetime supplies Runtime isolation; native session/agent/artifact identity supplies session isolation. */
-+export function commitDraftStoreFor(context: DraftContext): CommitDraftStore {
-+	if (!context.sessionId) throw new Error("A shared commit draft requires a native session identity.");
-+	const key = JSON.stringify([context.sessionId, context.agent, context.artifactsDir]);
-+	let store = draftStores.get(key);
-+	if (!store) {
-+		store = new CommitDraftStore(Date.now, () => {
-+			if (draftStores.get(key) === store) draftStores.delete(key);
-+		});
-+		draftStores.set(key, store);
-+	}
-+	return store;
-+}
-+
-+/** Draft the repository's changes once, then make that same draft available to every native surface. */
-+export async function draftFor(context: DraftContext, scope?: ScopeSpec): Promise<Draft> {
- 	const registry = AgentRegistry.global();
--	return createDraft({
-+	const draft = await createDraft({
- 		cwd: context.cwd,
- 		journal: context.artifactsDir ? ChangeJournal.at(context.artifactsDir) : null,
- 		caller: context.agent,
-@@ -68,6 +241,8 @@ export function draftFor(context: DraftContext, scope?: ScopeSpec): Promise<Draf
- 		},
- 		signal: context.signal,
- 	});
-+	if (context.sessionId) commitDraftStoreFor(context).remember(draft, scope);
-+	return draft;
+@@ -91,6 +92,17 @@ function describeCall(parameters: unknown): string | undefined {
+ 	}
  }
  
- /** Status-tree line for a completed call: `commit.draft()`, `commit.take(CHANGELOG.md)`. */
-@@ -94,36 +269,57 @@ function describeCall(parameters: unknown): string | undefined {
++/** Optional host owner for drafts that are shared with another presentation surface. */
++export interface CommitPreludeDrafts {
++	remember(draft: Draft, scope: ScopeSpec): unknown;
++	get(id: string): { draft: Draft; scope: ScopeSpec };
++	commit(id: string, request: CommitRequest, context: CommitContext): Promise<CommitOutcome>;
++}
++let hostDrafts: ((context: DraftContext) => CommitPreludeDrafts) | undefined;
++export function setCommitPreludeDrafts(provider: typeof hostDrafts): void {
++	hostDrafts = provider;
++}
++
+ /**
+  * Create the `commit` eval prelude: draft the session agent tree's changes from its change
   * journal, adjust the selection, and commit it without touching other agents' work.
-  */
- export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefinition {
--	const drafts = new Map<string, { draft: Draft; scope: ScopeSpec }>();
--	const remember = (draft: Draft, scope: ScopeSpec) => {
--		drafts.set(draft.id, { draft, scope });
--		for (const id of drafts.keys()) {
--			if (drafts.size <= MAX_DRAFTS) break;
--			drafts.delete(id);
--		}
-+	const fallbackSessionId = `eval-${crypto.randomUUID()}`;
-+	let activeStore: CommitDraftStore | undefined;
-+	const clear = () => {
-+		activeStore?.clear();
-+		activeStore = undefined;
- 	};
--	/** Draft context in `cwd`: the session cwd unless a call targets another repository. */
-+	session.registerDisposeCallback?.(clear);
-+	session.registerSessionChangeCallback?.(clear);
-+	/** Alternate-repository drafting keeps the same native session/agent owner. */
- 	const context = (signal?: AbortSignal, cwd = session.cwd): DraftContext => ({
+@@ -109,6 +121,7 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
  		cwd,
  		artifactsDir: session.getArtifactsDir?.() ?? null,
  		agent: session.getAgentId?.() ?? MAIN_AGENT_ID,
-+		sessionId: session.getSessionId?.() ?? fallbackSessionId,
++		sessionId: session.getSessionId?.() ?? undefined,
  		signal,
  	});
--	const lookup = (id: string) => {
--		const entry = drafts.get(id);
--		if (!entry) throw new ToolError(`Draft ${id} expired or was committed; call commit.draft() again.`);
--		return entry;
--	};
+ 	const lookup = (id: string) => {
+@@ -117,17 +130,31 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
+ 		return entry;
+ 	};
  
 -	const describe = (draft: Draft) => ({ id: draft.id, head: draft.head, scope: [...draft.scope] });
 +	const describe = (draft: Draft) => ({
@@ -1136,94 +905,58 @@ index 69d1415c70..504d7644b0 100644
 +		head: draft.head,
 +		scope: [...draft.scope],
 +	});
- 	const invoke = async (params: CommitParams, signal?: AbortSignal) => {
+ 	const invoke = async (params: CommitParams, { signal, toolCallId, syncFileChanges }: EvalPreludeContext) => {
+ 		// What the calling cell wrote so far is the agent's work too: journal it before the draft reads the journal.
+ 		if (params.action === "draft" || params.action === "commit") await syncFileChanges?.();
 +		const owner = context(signal);
-+		const drafts = commitDraftStoreFor(owner);
-+		if (activeStore && activeStore !== drafts) activeStore.clear();
-+		activeStore = drafts;
++		const shared = owner.sessionId && hostDrafts ? hostDrafts(owner) : undefined;
 +		const assertCurrent = () => {
-+			const current = context();
-+			if (
-+				session.isDisposed?.() ||
-+				current.sessionId !== owner.sessionId ||
-+				current.agent !== owner.agent ||
-+				current.artifactsDir !== owner.artifactsDir
-+			) {
++			if (session.isDisposed?.() || session.getSessionId?.() !== owner.sessionId) {
 +				throw new Error("Commit draft belongs to an earlier session.");
 +			}
 +		};
  		if (params.action === "draft") {
  			const cwd = params.repo === undefined ? session.cwd : resolveToCwd(params.repo, session.cwd);
--			const draft = await draftFor(context(signal, cwd), params.agents);
+ 			const draft = await draftFor(context(signal, cwd), params.agents);
 -			remember(draft, params.agents);
-+			const draft = await draftFor({ ...owner, cwd }, params.agents);
-+			try {
-+				assertCurrent();
-+			} catch (error) {
-+				drafts.release(draft.id);
-+				throw error;
-+			}
++			assertCurrent();
++			if (shared) shared.remember(draft, params.agents);
++			else remember(draft, params.agents);
  			return { text: draft.summary(), details: describe(draft) };
  		}
 -		const { draft, scope } = lookup(params.draft);
-+		const { draft, scope } = drafts.get(params.draft);
++		const { draft, scope } = shared?.get(params.draft) ?? lookup(params.draft);
  		switch (params.action) {
  			case "show":
  				return { text: draft.show(params.path), details: undefined };
-@@ -133,18 +329,20 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
- 				const view = formatPatchPreview(patch, resolveOutputMaxColumns(session.settings));
- 				return { text: view, details: view === patch ? undefined : { patch } };
- 			}
--			case "only":
--				return { text: `${draft.only(params.globs)}\n${draft.summary()}`, details: undefined };
-+			case "only": {
-+				const { report } = drafts.select(draft.id, { action: "only", globs: params.globs });
-+				return { text: `${report}\n${draft.summary()}`, details: undefined };
-+			}
- 			case "take":
- 			case "drop": {
- 				const target = { path: params.path, units: params.units, grep: params.grep };
--				const message = params.action === "take" ? draft.take(target) : draft.drop(target);
--				return { text: `${message}\n${draft.summary()}`, details: undefined };
-+				const { report } = drafts.select(draft.id, { action: params.action, target });
-+				return { text: `${report}\n${draft.summary()}`, details: undefined };
+@@ -146,7 +173,11 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
+ 				return { text: `${message}\n${draft.summary()}`, details: undefined };
  			}
  			case "commit": {
--				const { agent, artifactsDir } = context(signal);
 -				const outcome = await commitSelection(
--					draft,
-+				const { agent, artifactsDir } = owner;
-+				const outcome = await drafts.commit(
-+					draft.id,
++				const apply = shared
++					? (_draft: Draft, request: CommitRequest, input: CommitContext) =>
++							shared.commit(draft.id, request, input)
++					: commitSelection;
++				const outcome = await apply(
+ 					draft,
  					{
  						subject: params.subject,
- 						body: params.body,
-@@ -156,18 +354,19 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
- 						journal: artifactsDir ? ChangeJournal.at(artifactsDir) : null,
- 						agent: { agent, parent: AgentRegistry.global().get(agent)?.parentId },
+@@ -161,11 +192,13 @@ export function createCommitPrelude(session: ToolSession): HostEvalPreludeDefini
+ 							PI_TOOL_CALL_ID: toolCallId,
+ 						},
  						signal,
 +						assertCurrent,
  					},
  				);
--				drafts.delete(draft.id);
+ 				drafts.delete(draft.id);
  				const remaining = await draftFor(context(signal, draft.root), scope);
 -				remember(remaining, scope);
--				const lines = [`[${draft.branch ?? "HEAD"} ${outcome.sha.slice(0, 10)}] ${outcome.subject}`];
--				if (outcome.amended) {
-+				activeStore = commitDraftStoreFor(context());
-+				const lines = [
-+					`[${draft.branch ?? "HEAD"} ${outcome.sha.slice(0, 10)}] ${outcome.subject}`,
-+					`${outcome.paths.length} path(s): ${outcome.paths.join(", ")}`,
-+				];
-+				if (outcome.amended)
++				if (shared) shared.remember(remaining, scope);
++				else remember(remaining, scope);
+ 				const lines = [`[${draft.branch ?? "HEAD"} ${outcome.sha.slice(0, 10)}] ${outcome.subject}`];
+ 				if (outcome.amended) {
  					lines.push(
- 						`amended ${outcome.amended.slice(0, 10)} (parent ${outcome.parent?.slice(0, 10) ?? "none, root commit"})`,
- 					);
--				}
--				lines.push(`${outcome.paths.length} path(s): ${outcome.paths.join(", ")}`);
- 				const placedOn = outcome.amended ?? outcome.parent;
- 				if (placedOn && placedOn !== draft.head) {
- 					lines.push(`HEAD had moved to ${placedOn.slice(0, 10)}; the selection applied cleanly on top.`);
 diff --git a/packages/coding-agent/src/job-widgets/registry.ts b/packages/coding-agent/src/job-widgets/registry.ts
 index e1e2250400..6b40395014 100644
 --- a/packages/coding-agent/src/job-widgets/registry.ts
@@ -1241,7 +974,7 @@ index e1e2250400..6b40395014 100644
  		if (this.#disposed || !job.widgetInputs || job.status !== "running" || !this.#enabled()) return;
  		let brief: JobWidgetBrief;
 diff --git a/packages/coding-agent/src/job-widgets/types.ts b/packages/coding-agent/src/job-widgets/types.ts
-index 0abd75b22d..c3490ed4cb 100644
+index 1a7d38ff3d..26b670636f 100644
 --- a/packages/coding-agent/src/job-widgets/types.ts
 +++ b/packages/coding-agent/src/job-widgets/types.ts
 @@ -76,6 +76,8 @@ export interface JobWidgetRegistry {
@@ -1254,7 +987,7 @@ index 0abd75b22d..c3490ed4cb 100644
  	 * One line on what a command's job does and when it ends, written by the
  	 * cheap model once the job has run a while; `undefined` until then, for a
 diff --git a/packages/coding-agent/src/modes/controllers/command-controller.ts b/packages/coding-agent/src/modes/controllers/command-controller.ts
-index 5c8463678c..f848c74865 100644
+index d8bde09e8f..43a07cedad 100644
 --- a/packages/coding-agent/src/modes/controllers/command-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/command-controller.ts
 @@ -1,3 +1,4 @@
@@ -1262,18 +995,7 @@ index 5c8463678c..f848c74865 100644
  import * as fs from "node:fs/promises";
  import * as os from "node:os";
  import * as path from "node:path";
-@@ -206,6 +207,10 @@ export class CommandController {
- 		private readonly ctx: InteractiveModeContext,
- 		forkTerminalDependencies: Partial<ForkTerminalDependencies> = {},
- 	) {
-+		queuedCompactionForSession(ctx.sessionManager.getSessionId())?.setSubmissionPort({
-+			wait: () => ctx.waitForSubmissionDispatches(),
-+			pending: () => ctx.hasPendingSubmission(),
-+		});
- 		this.#forkTerminalDependencies = {
- 			classifyMultiplexer,
- 			environment: () => process.env,
-@@ -2113,6 +2118,29 @@ export class CommandController {
+@@ -2186,6 +2187,29 @@ export class CommandController {
  	 * Follow-ups queued behind the request wait in `compactionQueuedMessages` and flush once it ends.
  	 */
  	runYieldCompaction(): Promise<void> {
@@ -1304,19 +1026,19 @@ index 5c8463678c..f848c74865 100644
  			this.#yieldCompactionWatcher = undefined;
  		});
 diff --git a/packages/coding-agent/src/modes/controllers/composer-prediction-controller.ts b/packages/coding-agent/src/modes/controllers/composer-prediction-controller.ts
-index 1d7444e26c..b43b8d2776 100644
+index 1d11a7744b..9857e36fad 100644
 --- a/packages/coding-agent/src/modes/controllers/composer-prediction-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/composer-prediction-controller.ts
-@@ -45,7 +45,7 @@ const NON_WORD = /[^\p{L}\p{N}]+/gu;
-  * card. Silent advisor notes and rows kept out of context (an extension's stats line sent with
-  * `excludeFromContext`) land after the turn without changing what the user would reply to.
+@@ -49,7 +49,7 @@ const NON_WORD = /[^\p{L}\p{N}]+/gu;
+  * `excludeFromContext`) land after the turn without changing what the user would reply to. So does
+  * the eval runtime snapshot, which a resumed session appends after its transcript at startup.
   */
 -function predictionAnchor(session: AgentViewSession): AgentMessage | undefined {
 +export function predictionAnchor(session: AgentViewSession): AgentMessage | undefined {
  	const messages = session.messages;
  	for (let i = messages.length - 1; i >= 0; i--) {
  		const message = messages[i];
-@@ -78,7 +78,13 @@ interface Prediction {
+@@ -84,7 +84,13 @@ interface Prediction {
  	rank: number | undefined;
  }
  
@@ -1331,7 +1053,7 @@ index 1d7444e26c..b43b8d2776 100644
  
  /**
   * Normalize a prediction reply to the single line the composer shows, or
-@@ -151,6 +157,9 @@ export class ComposerPredictionController {
+@@ -174,6 +180,9 @@ export class ComposerPredictionController {
  		this.#meterProvider = options.meterProvider;
  	}
  
@@ -1341,7 +1063,17 @@ index 1d7444e26c..b43b8d2776 100644
  	/** The prediction's alternatives for the conversation as it stands now, most likely first, if one is ready. */
  	get choices(): readonly string[] | undefined {
  		const prediction = this.#prediction();
-@@ -169,7 +178,13 @@ export class ComposerPredictionController {
+@@ -186,7 +195,8 @@ export class ComposerPredictionController {
+ 		this.cancel();
+ 		if (!cfgComposerPredictions.get(this.#ctx.settings) || this.#ctx.focusedAgentId !== undefined) return;
+ 		const session = this.#ctx.viewSession;
+-		if (session.isStreaming || session.isCompacting || this.#ctx.composer.text()) return;
++		if (session.isStreaming || session.isCompacting || (this.#ctx.composer?.text() ?? this.#ctx.editor?.getText()))
++			return;
+ 		const branch = session.sessionManager.getBranch();
+ 		for (let index = branch.length - 1; index >= 0; index--) {
+ 			const entry = branch[index]!;
+@@ -260,7 +270,13 @@ export class ComposerPredictionController {
  		// prediction), and a compaction would rewrite the history the prediction reads: skip the
  		// billed request either way.
  		const model = session.model;
@@ -1357,10 +1089,10 @@ index 1d7444e26c..b43b8d2776 100644
  		this.#abort = abort;
  		const source: PredictionSource = {
 diff --git a/packages/coding-agent/src/modes/controllers/tan-command-controller.ts b/packages/coding-agent/src/modes/controllers/tan-command-controller.ts
-index c06cd42b1b..a7844d0e5a 100644
+index 915ff8dbd0..04acd1a33b 100644
 --- a/packages/coding-agent/src/modes/controllers/tan-command-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/tan-command-controller.ts
-@@ -74,7 +74,7 @@ function tanNameFromTitle(title: string): string | undefined {
+@@ -83,7 +83,7 @@ function tanNameFromTitle(title: string): string | undefined {
   * The small model's name for a tan, from its request and the parent's latest
   * turns; `undefined` when it names none, fails, or misses {@link TAN_NAME_TIMEOUT_MS}.
   */
@@ -1370,7 +1102,7 @@ index c06cd42b1b..a7844d0e5a 100644
  	try {
  		const context = tanNameContext(work, session.messages);
 diff --git a/packages/coding-agent/src/modes/interactive-mode.ts b/packages/coding-agent/src/modes/interactive-mode.ts
-index 5519751a25..39de966734 100644
+index a34278f785..948f8ba4ff 100644
 --- a/packages/coding-agent/src/modes/interactive-mode.ts
 +++ b/packages/coding-agent/src/modes/interactive-mode.ts
 @@ -1,3 +1,4 @@
@@ -1378,32 +1110,40 @@ index 5519751a25..39de966734 100644
  /**
   * Interactive mode for the coding agent.
   * Handles TUI rendering and user interaction, delegating business logic to AgentSession.
-@@ -140,6 +141,8 @@ import { buildStaticInlineHint } from "../slash-commands/builtin-completions";
+@@ -153,6 +154,8 @@ import { buildStaticInlineHint } from "../slash-commands/builtin-completions";
  import { formatCoarseDuration } from "./view-model/chrome/format";
  import { type DictationTarget, MicCursor, type SttCallbacks, STTController, type SttState } from "../stt";
  import type { SpaceHoldHandler } from "../config/keybindings/space-hold";
 +import type { StudioLoopService, StudioLoopState } from "../studio/services/loop-service";
 +import type { StudioModeControlService, StudioModeState } from "../studio/services/mode-control-service";
- import { resolveRestartCmd } from "../subprocess/worker-client";
  
- import { parseConfiguredThinkingLevel } from "../thinking/levels";
-@@ -150,6 +153,7 @@ import type { LspStartupServerInfo } from "../tools";
- import { resolvePlanFilePath } from "../plan-mode/plan-files";
+ import {
+ 	AUTO_THINKING,
+@@ -166,6 +169,7 @@ import type { LspStartupServerInfo } from "../tools";
+ import { listPlanFiles, readPlanFile, resolvePlanFilePath } from "../plan-mode/plan-files";
  import { resolveToCwd } from "../tools/path-utils";
  import type { StreamFrameSource } from "../stream/paint-encoder";
 +import type { ToolUiFactory } from "../tools/context";
  import { StreamPublisher } from "../stream/publisher";
  import { newRecordingPath, SessionRecorder } from "../stream/recording";
  import { StreamRedactor } from "../stream/redactor";
-@@ -654,6 +658,7 @@ type PlanPreModelState = {
+@@ -763,6 +767,7 @@ type PlanPreModelState = {
  };
  
  export class InteractiveMode implements InteractiveModeContext {
-+	readonly pauseControl = studioPauseService;
++	readonly pauseControl: typeof studioPauseService | undefined;
  	#ownsStartedUi: boolean;
  	session: AgentSession;
  	sessionManager: SessionManager;
-@@ -756,6 +761,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -826,6 +831,7 @@ export class InteractiveMode implements InteractiveModeContext {
+ 	}
+ 	todoExpanded = false;
+ 	planModeEnabled = false;
++	#studioPlanPaused = false;
+ 	goalModeEnabled = false;
+ 	goalModePaused = false;
+ 	vibeModeEnabled = false;
+@@ -858,6 +864,10 @@ export class InteractiveMode implements InteractiveModeContext {
  	#loopConditionAbort: AbortController | undefined;
  	#loopAutoSubmitTimer: NodeJS.Timeout | undefined;
  	#pendingLoopIterations = 0;
@@ -1414,16 +1154,18 @@ index 5519751a25..39de966734 100644
  	#todoAutoClearTimer: NodeJS.Timeout | undefined;
  	#todoAutoClearGeneration = 0;
  	readonly #judgmentBatchProgressClearTimers = new Map<string, NodeJS.Timeout>();
-@@ -1210,7 +1219,7 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -1404,7 +1414,9 @@ export class InteractiveMode implements InteractiveModeContext {
  	#planReviewAnnotationStateBySubmission = new WeakMap<SubmittedUserInput, string>();
  	readonly lspServers: LspStartupServerInfo[] | undefined = undefined;
  	mcpManager?: MCPManager;
 -	readonly #toolUiContextSetter: (uiContext: ExtensionUIContext, hasUI: boolean) => void;
 +	readonly #toolUiContextSetter: (uiContext: ExtensionUIContext | ToolUiFactory | undefined, hasUI: boolean) => void;
- 
- 	/** The open Codex reset celebration; one at a time. */
++
++	/** The open Codex reset celebration; one at a time. */
  	#fireworks: OverlayHandle | undefined;
-@@ -1410,12 +1419,14 @@ export class InteractiveMode implements InteractiveModeContext {
+ 	readonly #btwController: BtwController;
+ 	readonly #tanCommandController: TanCommandController;
+@@ -1608,12 +1620,14 @@ export class InteractiveMode implements InteractiveModeContext {
  	constructor(
  		session: AgentSession,
  		version: string,
@@ -1439,16 +1181,17 @@ index 5519751a25..39de966734 100644
  	) {
  		this.session = session;
  		this.sessionManager = session.sessionManager;
-@@ -1445,6 +1456,8 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -1643,6 +1657,9 @@ export class InteractiveMode implements InteractiveModeContext {
  		);
  		this.#eventBus = eventBus;
  		this.#subagentEventBus = subagentEventBus;
 +		this.#studioLoopService = studioLoopService;
 +		this.#studioModeService = studioModeService;
++		this.pauseControl = studioModeService ? studioPauseService : undefined;
  		if (eventBus) {
  			this.#eventBusUnsubscribers.push(
  				eventBus.on(LSP_STARTUP_EVENT_CHANNEL, data => {
-@@ -1684,6 +1697,26 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -1916,6 +1933,26 @@ export class InteractiveMode implements InteractiveModeContext {
  			this.#frame.dictation.set(enabled ? (this.#sttController?.state ?? "idle") : undefined);
  		syncDictation(cfgSttEnabled.get(settings));
  		this.#eventBusUnsubscribers.push(cfgSttEnabled.listen(settings, syncDictation));
@@ -1464,7 +1207,7 @@ index 5519751a25..39de966734 100644
 +
 +	#syncSharedModeState(state: StudioModeState): void {
 +		this.planModeEnabled = state.plan?.status === "active";
-+		this.planModePaused = state.plan?.status === "paused";
++		this.#studioPlanPaused = state.plan?.status === "paused";
 +		this.planModePlanFilePath = state.plan?.planFilePath;
 +		this.goalModeEnabled = state.goal?.status === "active";
 +		this.goalModePaused = state.goal?.status === "paused";
@@ -1474,8 +1217,8 @@ index 5519751a25..39de966734 100644
 +		this.#updateVibeModeStatus();
  	}
  
- 	/** Show the session's status line in the composer chrome, with the generation-rate readout. */
-@@ -2644,6 +2677,7 @@ export class InteractiveMode implements InteractiveModeContext {
+ 	#attachStatusLine(): void {
+@@ -2767,6 +2804,7 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	#scheduleLoopAutoSubmit(): void {
@@ -1483,7 +1226,7 @@ index 5519751a25..39de966734 100644
  		this.#cancelLoopAutoSubmit();
  		if (!this.loopModeEnabled || !this.loopPrompt || this.#isShuttingDown) return;
  		const prompt = this.loopPrompt;
-@@ -2905,7 +2939,21 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -2965,7 +3003,21 @@ export class InteractiveMode implements InteractiveModeContext {
  		this.#notifyModeChanged();
  	}
  
@@ -1505,7 +1248,7 @@ index 5519751a25..39de966734 100644
  		const wasEnabled = this.loopModeEnabled;
  		this.loopModeEnabled = false;
  		this.loopModePaused = false;
-@@ -2921,6 +2969,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -2979,6 +3031,10 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	setLoopPrompt(prompt: string): void {
@@ -1514,11 +1257,11 @@ index 5519751a25..39de966734 100644
 +			return;
 +		}
  		if (!this.loopModeEnabled) return;
- 		// Any manual submit supersedes whatever gate is currently pending, even
- 		// one resubmitting identical text: the gate was checking the *previous*
-@@ -2949,6 +3001,10 @@ export class InteractiveMode implements InteractiveModeContext {
- 	 * user submits becomes the new loop prompt and resumes iteration.
- 	 */
+ 		// A manual submit supersedes the pending gate, which was checking the previous iteration.
+ 		this.#abortLoopCondition();
+@@ -2994,6 +3050,10 @@ export class InteractiveMode implements InteractiveModeContext {
+ 
+ 	/** Pause without exiting: the next submitted prompt becomes the loop prompt and resumes iteration. */
  	pauseLoop(): void {
 +		if (this.#studioLoopService !== undefined) {
 +			if (this.#studioLoopService.state() !== undefined) this.#studioLoopService.pause();
@@ -1527,7 +1270,7 @@ index 5519751a25..39de966734 100644
  		this.loopPrompt = undefined;
  		this.loopModePaused = true;
  		this.#cancelLoopAutoSubmit();
-@@ -2957,6 +3013,27 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -3002,6 +3062,27 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	async handleLoopCommand(args = ""): Promise<string | undefined> {
@@ -1555,13 +1298,13 @@ index 5519751a25..39de966734 100644
  		if (this.loopModeEnabled) {
  			this.disableLoopMode();
  			return undefined;
-@@ -5720,6 +5797,33 @@ export class InteractiveMode implements InteractiveModeContext {
- 		initialPrompt?: string,
- 		input?: Pick<SubmittedUserInput, "images" | "imageLinks">,
- 	): Promise<boolean> {
+@@ -5286,6 +5367,33 @@ export class InteractiveMode implements InteractiveModeContext {
+ 	}
+ 
+ 	async handlePlanModeCommand(initialPrompt?: string, input?: ModePromptInput): Promise<boolean> {
 +		if (this.#studioModeService !== undefined) {
 +			try {
-+				if (this.planModeEnabled || this.planModePaused) {
++				if (this.planModeEnabled || this.#studioPlanPaused) {
 +					if (this.planModeEnabled) {
 +						const confirmed = await this.showHookConfirm(
 +							"Exit plan mode?",
@@ -1589,10 +1332,10 @@ index 5519751a25..39de966734 100644
  		if (this.goalModeEnabled || this.goalModePaused) {
  			this.showWarning("Exit goal mode first.");
  			return false;
-@@ -5794,6 +5898,32 @@ export class InteractiveMode implements InteractiveModeContext {
- 		initialPrompt?: string,
- 		input?: Pick<SubmittedUserInput, "images" | "imageLinks">,
- 	): Promise<boolean> {
+@@ -5356,6 +5464,32 @@ export class InteractiveMode implements InteractiveModeContext {
+ 	 * context; exiting restores the previous toolset and kills every worker session.
+ 	 */
+ 	async handleVibeModeCommand(initialPrompt?: string, input?: ModePromptInput): Promise<boolean> {
 +		if (this.#studioModeService !== undefined) {
 +			try {
 +				if (this.vibeModeEnabled) {
@@ -1622,7 +1365,7 @@ index 5519751a25..39de966734 100644
  		if (this.vibeModeEnabled) {
  			await this.#exitVibeMode();
  			return false;
-@@ -6019,7 +6149,11 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5507,7 +5641,11 @@ export class InteractiveMode implements InteractiveModeContext {
  			}
  			nextBudget = parsed;
  		}
@@ -1635,18 +1378,18 @@ index 5519751a25..39de966734 100644
  		this.#resetGoalContinuationSuppression();
  		this.#scheduleGoalContinuation();
  		this.showStatus(nextBudget === undefined ? "Goal budget cleared." : `Goal budget set to ${nextBudget}.`);
-@@ -6074,6 +6208,10 @@ export class InteractiveMode implements InteractiveModeContext {
- 		input?: Pick<SubmittedUserInput, "images" | "imageLinks">,
- 	): Promise<boolean> {
+@@ -5557,6 +5695,10 @@ export class InteractiveMode implements InteractiveModeContext {
+ 
+ 	async handleGuidedGoalCommand(rest?: string, input?: ModePromptInput): Promise<boolean> {
  		try {
 +			if (this.#studioModeService !== undefined) {
 +				await this.#studioModeService.startGuidedGoal(rest);
 +				return true;
 +			}
- 			if (this.planModeEnabled || this.planModePaused) {
- 				this.#warnPlanModeBlocks();
- 				return false;
-@@ -6237,8 +6375,13 @@ export class InteractiveMode implements InteractiveModeContext {
+ 			if (this.#goalCommandBlocked()) return false;
+ 			if (this.goalModeEnabled) {
+ 				this.showStatus(GOAL_ALREADY_ACTIVE);
+@@ -5686,8 +5828,13 @@ export class InteractiveMode implements InteractiveModeContext {
  			this.showWarning("No active goal to pause.");
  			return;
  		}
@@ -1662,7 +1405,7 @@ index 5519751a25..39de966734 100644
  	}
  
  	async #resumeGoalAction(): Promise<void> {
-@@ -6246,7 +6389,11 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5695,7 +5842,11 @@ export class InteractiveMode implements InteractiveModeContext {
  			this.showWarning("No paused goal to resume.");
  			return;
  		}
@@ -1675,7 +1418,7 @@ index 5519751a25..39de966734 100644
  		this.showStatus("Goal mode resumed.");
  		this.#scheduleGoalContinuation();
  	}
-@@ -6261,8 +6408,13 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5710,8 +5861,13 @@ export class InteractiveMode implements InteractiveModeContext {
  			"This removes the goal record. Accumulated usage stays in the session log.",
  		);
  		if (!confirmed) return;
@@ -1691,10 +1434,10 @@ index 5519751a25..39de966734 100644
  	}
  
  	/** Enter through the same goal activation path as `/goal set`, then start its first turn. */
-@@ -6282,7 +6434,11 @@ export class InteractiveMode implements InteractiveModeContext {
- 		objective: string,
- 		input?: Pick<SubmittedUserInput, "images" | "imageLinks">,
- 	): Promise<boolean> {
+@@ -5728,16 +5884,24 @@ export class InteractiveMode implements InteractiveModeContext {
+ 	}
+ 
+ 	async #startGoalFromObjective(objective: string, input?: ModePromptInput): Promise<boolean> {
 -		await this.#enterGoalMode({ objective, silent: true });
 +		if (this.#studioModeService !== undefined) {
 +			await this.#studioModeService.createGoal(objective);
@@ -1702,12 +1445,10 @@ index 5519751a25..39de966734 100644
 +			await this.#enterGoalMode({ objective, silent: true });
 +		}
  		this.#resetGoalContinuationSuppression();
- 		if (this.session.isStreaming) {
- 			const images = input?.images?.length ? input.images : undefined;
-@@ -6308,10 +6464,14 @@ export class InteractiveMode implements InteractiveModeContext {
- 		objective: string,
- 		input?: Pick<SubmittedUserInput, "images" | "imageLinks">,
- 	): Promise<boolean> {
+ 		return this.#dispatchModePrompt(objective, input);
+ 	}
+ 
+ 	async #replaceGoalFromObjective(objective: string, input?: ModePromptInput): Promise<boolean> {
 -		const state = await this.session.goalRuntime.replaceGoal({ objective });
 -		this.session.setGoalModeState(state);
 -		this.goalModeEnabled = true;
@@ -1722,32 +1463,33 @@ index 5519751a25..39de966734 100644
 +		}
  		this.#resetGoalContinuationSuppression();
  		this.#updateGoalModeStatus();
- 		if (this.session.isStreaming) {
-@@ -6863,6 +7023,10 @@ export class InteractiveMode implements InteractiveModeContext {
- 		this.#cancelGoalContinuation();
+ 		if (!this.session.isStreaming) return this.#submitViaWaiter(objective, input);
+@@ -6192,6 +6356,10 @@ export class InteractiveMode implements InteractiveModeContext {
+ 		this.cancelGoalContinuation();
  		clearInterval(this.#jobsSheetTimer);
  		this.#jobsSheetTimer = undefined;
 +		this.#studioLoopUnsubscribe?.();
 +		this.#studioLoopUnsubscribe = undefined;
 +		this.#studioModeUnsubscribe?.();
 +		this.#studioModeUnsubscribe = undefined;
- 		if (this.#sttController) {
- 			this.#sttController.dispose();
- 			this.#sttController = undefined;
-@@ -7213,7 +7377,7 @@ export class InteractiveMode implements InteractiveModeContext {
+ 		this.#sttController?.dispose();
+ 		this.#sttController = undefined;
+ 		this.#extensionUiController.clearExtensionTerminalInputListeners();
+@@ -6491,7 +6659,8 @@ export class InteractiveMode implements InteractiveModeContext {
+ 		await this.shutdown({ cancellable: false });
  	}
  
- 	// Extension UI integration
 -	setToolUIContext(uiContext: ExtensionUIContext, hasUI: boolean): void {
++	// Extension UI integration
 +	setToolUIContext(uiContext: ExtensionUIContext | ToolUiFactory | undefined, hasUI: boolean): void {
  		this.#toolUiContextSetter(uiContext, hasUI);
  	}
  
 diff --git a/packages/coding-agent/src/modes/rpc/rpc-mode.ts b/packages/coding-agent/src/modes/rpc/rpc-mode.ts
-index adff20fd17..f15126b1fc 100644
+index 3742dbb4bb..990355a80b 100644
 --- a/packages/coding-agent/src/modes/rpc/rpc-mode.ts
 +++ b/packages/coding-agent/src/modes/rpc/rpc-mode.ts
-@@ -71,6 +71,7 @@ import { executeAcpBuiltinSlashCommand } from "../../slash-commands/acp-builtins
+@@ -79,6 +79,7 @@ import { executeAcpBuiltinSlashCommand } from "../../slash-commands/acp-builtins
  import { buildAvailableSlashCommands } from "../../slash-commands/available-commands";
  import { listLogoutAccounts, logoutCredential } from "../../slash-commands/helpers/logout";
  import { cfgSttEnabled } from "../../stt/settings";
@@ -1755,7 +1497,7 @@ index adff20fd17..f15126b1fc 100644
  import { defaultLoadModeForToolName } from "../../tools/essential-tools";
  import type { EventBus } from "../../utils/event-bus";
  import { selectRpcEntries } from "./rpc-compat";
-@@ -1555,9 +1556,9 @@ export function registerRpcPersistenceSurface(
+@@ -1655,9 +1656,9 @@ export function registerRpcPersistenceSurface(
  
  /** Startup options for {@link runRpcMode}. */
  export interface RpcModeOptions {
@@ -1769,10 +1511,10 @@ index adff20fd17..f15126b1fc 100644
  	subagentEventBus?: EventBus;
  	input?: ReadableStream<Uint8Array>;
 diff --git a/packages/coding-agent/src/modes/types.ts b/packages/coding-agent/src/modes/types.ts
-index b3ba764341..b13c484c04 100644
+index 901c44e294..065cc91334 100644
 --- a/packages/coding-agent/src/modes/types.ts
 +++ b/packages/coding-agent/src/modes/types.ts
-@@ -79,6 +79,8 @@ import type { ExecRun } from "../ui/transcript/exec-run";
+@@ -84,6 +84,8 @@ import type { ExecRun } from "../ui/transcript/exec-run";
  import type { AssistantMessageModel, ToolResultMedia } from "../ui/transcript/messages/assistant-message";
  import type { ReadGroup } from "../ui/transcript/read-group";
  import type { ToolCall, ToolCallResult } from "../ui/transcript/tool-block";
@@ -1781,7 +1523,7 @@ index b3ba764341..b13c484c04 100644
  import type { EventBus } from "../utils/event-bus";
  import type { ConfiguredThinkingLevel } from "../utils/render-utils";
  import type { BlockedKind } from "../utils/run-status";
-@@ -423,6 +425,7 @@ export interface AgentHubOpenOptions {
+@@ -451,6 +453,7 @@ export interface AgentHubOpenOptions {
  }
  
  export interface InteractiveModeContext {
@@ -1789,7 +1531,7 @@ index b3ba764341..b13c484c04 100644
  	// UI access
  	/**
  	 * The UI shell (`src/ui/shell`): `shell.transcript` (blocks: append/insertBefore/settle/
-@@ -725,7 +728,7 @@ export interface InteractiveModeContext {
+@@ -770,7 +773,7 @@ export interface InteractiveModeContext {
  	checkShutdownRequested(): Promise<void>;
  
  	// Extension UI integration
@@ -1847,19 +1589,19 @@ index 15bb997b47..8a1d1d60ee 100644
  			} catch (error) {
  				return usage(errorMessage(error), runtime);
 diff --git a/packages/coding-agent/src/slash-commands/builtin-control.ts b/packages/coding-agent/src/slash-commands/builtin-control.ts
-index 87ea82df74..072f0b9eba 100644
+index 0027ab7ef7..db7e53dd93 100644
 --- a/packages/coding-agent/src/slash-commands/builtin-control.ts
 +++ b/packages/coding-agent/src/slash-commands/builtin-control.ts
-@@ -28,7 +28,7 @@ function advisorUnsettledCount(session: AgentSessionHandle): number {
-  * against that same live set, so a pre-live or stale `running` ref still
-  * counts through its job. Advisors of the root and every live subagent count.
+@@ -34,7 +34,7 @@ function turnIsUnsettled(session: AgentSessionHandle): boolean {
+  * pre-live or stale `running` ref still counts through its job. Advisors of the
+  * root and every live subagent count.
   */
 -function pauseWorkStatus(root: AgentSession): PauseWorkStatus {
 +export function pauseWorkStatus(root: AgentSession): PauseWorkStatus {
  	const registry = AgentRegistry.global();
  	const liveSubagents = registry.list().filter(ref => ref.kind === "sub" && registry.isRunning(ref));
  	const liveSubagentIds = new Set(liveSubagents.map(ref => ref.id));
-@@ -51,14 +51,29 @@ const PAUSE_WORK_POLL_MS = 1_000;
+@@ -57,14 +57,30 @@ const PAUSE_WORK_POLL_MS = 1_000;
  
  /**
   * Engage the global pause gate and hold the fullscreen pause screen until the
@@ -1880,6 +1622,7 @@ index 87ea82df74..072f0b9eba 100644
 +		resume: (_epoch: number) => ({ heldMs: agentPauseGate.resume() ?? 0 }),
 +	};
 +	const existing = pauseControl.state();
++	if (existing.paused && !ctx.pauseControl) return;
 +	let pauseEpoch: number;
 +	if (existing.paused) {
 +		if (existing.pauseEpoch === undefined) throw new Error("Paused Runtime has no pause epoch");
@@ -1894,7 +1637,7 @@ index 87ea82df74..072f0b9eba 100644
  		const work = signal(pauseWorkStatus(ctx.session), {
  			equals: (a, b) => a.unsettledTurns === b.unsettledTurns && a.unfinishedJobs === b.unfinishedJobs,
  		});
-@@ -77,9 +92,11 @@ async function runPauseScreen(ctx: InteractiveModeContext): Promise<void> {
+@@ -83,9 +99,11 @@ async function runPauseScreen(ctx: InteractiveModeContext): Promise<void> {
  			dispose: () => clearInterval(timer),
  		}));
  	} finally {
@@ -1908,23 +1651,8 @@ index 87ea82df74..072f0b9eba 100644
  		}
  	}
  }
-diff --git a/packages/coding-agent/src/slash-commands/builtin-modes.ts b/packages/coding-agent/src/slash-commands/builtin-modes.ts
-index 68f3f6e067..6e5ab9c83f 100644
---- a/packages/coding-agent/src/slash-commands/builtin-modes.ts
-+++ b/packages/coding-agent/src/slash-commands/builtin-modes.ts
-@@ -420,6 +420,10 @@ export const BUILTIN_MODE_SLASH_COMMANDS: ReadonlyArray<SlashCommandSpec> = [
- 		icon: "model",
- 		description: "Switch model for this session",
- 		acpDescription: "Show current model selection",
-+		inlineHint: "[provider/model]",
-+		// `handle` implements the argument form, so headless callers (Studio
-+		// operator manifest) must be allowed to pass a selector.
-+		allowArgs: true,
- 		getTuiAutocompleteDescription: runtime => {
- 			const model = runtime.ctx.viewSession.model;
- 			return model ? `Model: ${model.provider}/${model.id}` : "Model: none selected";
 diff --git a/packages/coding-agent/src/thread/services/async-jobs-protocol.ts b/packages/coding-agent/src/thread/services/async-jobs-protocol.ts
-index cbe791eb72..082b5938f5 100644
+index a8c940c511..7566ff4e78 100644
 --- a/packages/coding-agent/src/thread/services/async-jobs-protocol.ts
 +++ b/packages/coding-agent/src/thread/services/async-jobs-protocol.ts
 @@ -1,3 +1,4 @@
@@ -1966,18 +1694,18 @@ index cbe791eb72..082b5938f5 100644
  	/** Present when the job offers widget inputs; their brief at registration. */
  	readonly brief?: JobWidgetBrief;
 diff --git a/packages/coding-agent/src/thread/services/async-jobs-remote.ts b/packages/coding-agent/src/thread/services/async-jobs-remote.ts
-index 742a22ed55..c07942c4c8 100644
+index 1c61009dc5..1c160c21dd 100644
 --- a/packages/coding-agent/src/thread/services/async-jobs-remote.ts
 +++ b/packages/coding-agent/src/thread/services/async-jobs-remote.ts
-@@ -38,6 +38,7 @@ import type {
+@@ -34,6 +34,7 @@ import type {
  import type { JobTextSource, JobWidgetInputs, JobWidgetRegistry } from "../../job-widgets/types";
- import type { RemoteObject } from "../rpc";
+ import { type RemoteObject, remoteClass } from "../rpc";
  import {
 +	JOB_STREAM_TAIL_BYTES,
  	type AsyncJobManagerProtocol,
  	type AsyncJobWire,
  	fromWireSignal,
-@@ -78,6 +79,23 @@ class WorkerJobFeed {
+@@ -72,6 +73,23 @@ class WorkerJobFeed {
  		const { process, widgetInputs } = this.#inputs;
  		return {
  			process: process ? { command: process.command, cwd: process.cwd } : undefined,
@@ -2001,7 +1729,7 @@ index 742a22ed55..c07942c4c8 100644
  			brief: widgetInputs?.brief(),
  			pull: () => this.delta(),
  		};
-@@ -85,7 +103,8 @@ class WorkerJobFeed {
+@@ -79,7 +97,8 @@ class WorkerJobFeed {
  
  	delta(): JobFeedDelta {
  		const { process, widgetInputs } = this.#inputs;
@@ -2011,7 +1739,7 @@ index 742a22ed55..c07942c4c8 100644
  		const sources: JobFeedSource[] = [];
  		for (const source of widgetInputs.sources()) {
  			const known = this.#offsets.get(source.id);
-@@ -102,7 +121,7 @@ class WorkerJobFeed {
+@@ -96,7 +115,7 @@ class WorkerJobFeed {
  				...(reset ? { reset: true } : {}),
  			});
  		}
@@ -2021,7 +1749,7 @@ index 742a22ed55..c07942c4c8 100644
  }
  
 diff --git a/packages/coding-agent/src/thread/services/async-jobs.ts b/packages/coding-agent/src/thread/services/async-jobs.ts
-index 8aa79bed21..a85af02e9e 100644
+index 453db5e9a4..83f1dc82fd 100644
 --- a/packages/coding-agent/src/thread/services/async-jobs.ts
 +++ b/packages/coding-agent/src/thread/services/async-jobs.ts
 @@ -1,3 +1,5 @@
@@ -2137,10 +1865,10 @@ index 8aa79bed21..a85af02e9e 100644
  		for (const source of delta.sources ?? []) {
  			let mirror = this.#sources.get(source.id);
 diff --git a/packages/coding-agent/src/ui/overlays/panels/pause-screen.tsx b/packages/coding-agent/src/ui/overlays/panels/pause-screen.tsx
-index 697da993e8..9c6f2d4542 100644
+index 9fb6773f1b..7370ab045a 100644
 --- a/packages/coding-agent/src/ui/overlays/panels/pause-screen.tsx
 +++ b/packages/coding-agent/src/ui/overlays/panels/pause-screen.tsx
-@@ -75,7 +75,13 @@ export function PauseScreen(props: PauseScreenProps): JSXNode {
+@@ -69,7 +69,13 @@ export function PauseScreen(props: PauseScreenProps): JSXNode {
  			<row key="hero" role="omp.pause.hero" align="center" gap="md">
  				<icon key="glyph" role="omp.pause.glyph" name="pause" />
  				<col gap="none" grow={1} shrink={1}>
@@ -2156,7 +1884,7 @@ index 697da993e8..9c6f2d4542 100644
  						key="session"
  						role="omp.pause.session"
 diff --git a/packages/coding-agent/src/ui/transcript/figures/svg.ts b/packages/coding-agent/src/ui/transcript/figures/svg.ts
-index 4ee1e54b9e..0ff8ff8de4 100644
+index 87d8478333..ed98d5aed3 100644
 --- a/packages/coding-agent/src/ui/transcript/figures/svg.ts
 +++ b/packages/coding-agent/src/ui/transcript/figures/svg.ts
 @@ -11,6 +11,8 @@ import { rasterizeSvg } from "@oh-my-pi/pi-natives";
@@ -2168,7 +1896,7 @@ index 4ee1e54b9e..0ff8ff8de4 100644
  /** CSS px per terminal row. */
  export const PX_PER_ROW = 16;
  /** Longest raster edge in device pixels (the rasterizer's surface cap). */
-@@ -32,79 +34,6 @@ export interface FigureRaster {
+@@ -39,79 +41,6 @@ export interface FigureRaster {
  	readonly h: number;
  }
  
@@ -2248,7 +1976,7 @@ index 4ee1e54b9e..0ff8ff8de4 100644
  /** The theme colors figure tokens (`var(--name)`) stand for. */
  export function figurePalette(theme: Theme): Record<string, string> {
  	const hex = (key: string, fallback: string): string => {
-@@ -132,27 +61,6 @@ export function figurePalette(theme: Theme): Record<string, string> {
+@@ -139,27 +68,6 @@ export function figurePalette(theme: Theme): Record<string, string> {
  	return palette;
  }
  
@@ -2277,24 +2005,19 @@ index 4ee1e54b9e..0ff8ff8de4 100644
  function pngSize(png: Uint8Array): { w: number; h: number } {
  	const view = new DataView(png.buffer, png.byteOffset, png.byteLength);
 diff --git a/packages/coding-agent/test/commit-selective-flow.test.ts b/packages/coding-agent/test/commit-selective-flow.test.ts
-index 8007a05618..e95a55c2c2 100644
+index 1128dd38e4..4f953b009b 100644
 --- a/packages/coding-agent/test/commit-selective-flow.test.ts
 +++ b/packages/coding-agent/test/commit-selective-flow.test.ts
-@@ -5,7 +5,11 @@ import * as fs from "node:fs/promises";
- import * as os from "node:os";
- import * as path from "node:path";
- import { type } from "@oh-my-pi/omptype";
--import { commitSelection, type CommitOutcome } from "@oh-my-pi/pi-coding-agent/commit/selective/apply";
-+import {
-+	commitSelection,
+@@ -8,6 +8,7 @@ import {
+ 	type CommitOutcome,
+ 	type CommitRequest,
+ 	commitSelection,
 +	prepareCommitSelection,
-+	type CommitOutcome,
-+} from "@oh-my-pi/pi-coding-agent/commit/selective/apply";
- import { createDraft } from "@oh-my-pi/pi-coding-agent/commit/selective/draft";
- import { ChangeJournal, type JournalRecord } from "@oh-my-pi/pi-coding-agent/commit/selective/journal";
- import { createCommitPrelude } from "@oh-my-pi/pi-coding-agent/commit/selective/prelude-definition";
-@@ -922,6 +926,47 @@ describe("selective commit flow", () => {
- 		expect(await Bun.file(path.join(root, "conflict.txt")).text()).toBe(conflict);
+ } from "@oh-my-pi/pi-coding-agent/commit/selective/apply";
+ import { createDraft, type Draft, type DraftSource } from "@oh-my-pi/pi-coding-agent/commit/selective/draft";
+ import { ChangeJournal } from "@oh-my-pi/pi-coding-agent/commit/selective/journal";
+@@ -945,6 +946,47 @@ describe("selective commit flow", () => {
+ 		});
  	});
  
 +	it("commits a confirmed preview while HEAD is unborn", async () => {
@@ -2304,7 +2027,7 @@ index 8007a05618..e95a55c2c2 100644
 +		const draft = await createDraft({ cwd: root, journal, caller: "Main" });
 +		const prepared = await prepareCommitSelection(draft);
 +		expect(prepared.head).toBeNull();
-+		await commitSelection(draft, { subject: "first" }, { journal, agent: { agent: "Main" }, prepared });
++		await commitSelection(draft, { subject: "first" }, { prepared });
 +		expect(await git(root, ["show", "HEAD:first.txt"])).toBe("first\n");
 +		expect((await git(root, ["rev-parse", "HEAD^{tree}"])).trim()).toBe(prepared.tree);
 +	});
@@ -2325,7 +2048,7 @@ index 8007a05618..e95a55c2c2 100644
 +		const hook = path.join(root, ".git", "hooks", "pre-commit");
 +		await Bun.write(hook, "#!/bin/sh\ngit add -- other.txt\n");
 +		await fs.chmod(hook, 0o755);
-+		const context = { journal, agent: { agent: "Main" }, prepared };
++		const context = { prepared };
 +		await expect(commitSelection(draft, { subject: "confirmed" }, context)).rejects.toThrow(
 +			"index changed after preview",
 +		);
@@ -2339,18 +2062,21 @@ index 8007a05618..e95a55c2c2 100644
 +	});
 +
  	it("tells an empty repository apart from an empty selection when committing", async () => {
- 		const { root, journal } = await emptyRepo();
- 		await Bun.write(path.join(root, "a.ts"), "export const a = 1;\n");
-@@ -1096,7 +1141,8 @@ describe("selective commit flow", () => {
- 		// logo.bin stands in for a Git LFS file: the clean filter turns captured bytes into a pointer.
- 		// wide.dat is not valid UTF-8, so it is committed whole, and its attribute turns CRLF into LF.
- 		await Bun.write(script, "#!/bin/sh\nprintf 'pointer:'\ncat\n");
--		await git(root, ["config", "filter.asset.clean", `sh ${script}`]);
-+		const filterScript = script.replaceAll("\\", "/").replaceAll("'", "'\\''");
-+		await git(root, ["config", "filter.asset.clean", `sh '${filterScript}'`]);
- 		await git(root, ["config", "filter.asset.required", "true"]);
- 		await Bun.write(path.join(root, ".gitattributes"), "*.bin filter=asset\nwide.dat text eol=lf\n");
- 		await Bun.write(path.join(root, "logo.bin"), Buffer.from([0, 1]));
+ 		const repo = await emptyRepo();
+ 		await repo.seed({ "a.ts": "export const a = 1;\n" });
+@@ -1054,7 +1096,11 @@ describe("selective commit flow", () => {
+ 			const script = path.join(await tempDir("omp-clean-filter-"), "clean.sh");
+ 			// logo.bin stands in for a Git LFS file; wide.dat is not valid UTF-8 and its attribute turns CRLF into LF.
+ 			await Bun.write(script, "#!/bin/sh\nprintf 'pointer:'\ncat\n");
+-			await repo.git("config", "filter.asset.clean", `sh ${script}`);
++			await repo.git(
++				"config",
++				"filter.asset.clean",
++				`sh '${script.replaceAll("\\", "/").replaceAll("'", "'\\''")}'`,
++			);
+ 			await repo.git("config", "filter.asset.required", "true");
+ 			const wide = (text: string) => Buffer.concat([Buffer.from(text), Buffer.from([0xff])]);
+ 			await repo.seed({
 diff --git a/packages/coding-agent/test/fixtures/runtime-service-worker.ts b/packages/coding-agent/test/fixtures/runtime-service-worker.ts
 index d27a1331ac..860ed98ff4 100644
 --- a/packages/coding-agent/test/fixtures/runtime-service-worker.ts
@@ -2431,21 +2157,50 @@ index d27a1331ac..860ed98ff4 100644
  		case "register":
  			return registerBody(manager(args[0]), String(args[1]), args[2] === true);
  		case "progress":
+diff --git a/packages/coding-agent/test/helpers/tcodingagen19.ts b/packages/coding-agent/test/helpers/tcodingagen19.ts
+index dd08b454bb..394ecf0faa 100644
+--- a/packages/coding-agent/test/helpers/tcodingagen19.ts
++++ b/packages/coding-agent/test/helpers/tcodingagen19.ts
+@@ -7,7 +7,6 @@ import * as path from "node:path";
+ import { Agent, type AgentOptions } from "@oh-my-pi/pi-agent-core";
+ import type { Api, Model } from "@oh-my-pi/pi-ai";
+ import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
+-import type { ExtensionUIContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+ import { resetSettingsForTest, Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+ import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
+ import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+@@ -33,7 +32,7 @@ export interface ModeHarnessOptions {
+ 	startTerminal?: boolean;
+ 	/** Hand the mode a fresh `EventBus` (exposed as `eventBus`). */
+ 	eventBus?: boolean;
+-	setToolUIContext?: (uiContext: ExtensionUIContext, hasUI: boolean) => void;
++	setToolUIContext?: ConstructorParameters<typeof InteractiveMode>[2];
+ 	/** Run after global settings init, before the session is built. */
+ 	setup?: (env: { dir: string; authStorage: AuthStorage }) => void | Promise<void>;
+ }
 diff --git a/packages/coding-agent/test/interactive-mode-loop.test.ts b/packages/coding-agent/test/interactive-mode-loop.test.ts
-index a53148870a..ea98de5951 100644
+index 4a37b0f7a1..cad722cefd 100644
 --- a/packages/coding-agent/test/interactive-mode-loop.test.ts
 +++ b/packages/coding-agent/test/interactive-mode-loop.test.ts
-@@ -11,6 +11,7 @@ import type { SubmittedUserInput } from "@oh-my-pi/pi-coding-agent/modes/types";
- import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
- import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
- import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
+@@ -2,12 +2,14 @@ import { beforeAll, afterEach, beforeEach, describe, expect, it, vi } from "bun:
+ import * as path from "node:path";
+ import { settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+ import { InputController } from "@oh-my-pi/pi-coding-agent/modes/controllers/input-controller";
+-import type { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
++import { InteractiveMode } from "@oh-my-pi/pi-coding-agent/modes/interactive-mode";
+ import * as loopCondition from "@oh-my-pi/pi-coding-agent/modes/loop-condition";
+ import type { LoopConditionVerdict } from "@oh-my-pi/pi-coding-agent/modes/loop-condition";
 +import { StudioLoopService } from "@oh-my-pi/pi-coding-agent/studio/services/loop-service";
- import { TempDir } from "@oh-my-pi/pi-utils";
- 
  import { cfgLoopMode } from "@oh-my-pi/pi-coding-agent/modes/settings";
-@@ -30,6 +31,49 @@ describe("InteractiveMode loop auto-submit", () => {
- 	let tempDir: TempDir;
- 	let pendingInput: Promise<SubmittedUserInput> | undefined;
+ import type { SubmittedUserInput } from "@oh-my-pi/pi-coding-agent/modes/types";
+ import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
++import { createModeTerminal } from "./helpers/mode-terminal";
+ import { useModeHarness } from "./helpers/tcodingagen19";
+ 
+ describe("InteractiveMode loop auto-submit", () => {
+@@ -18,6 +20,49 @@ describe("InteractiveMode loop auto-submit", () => {
+ 	/** Session activity flags the loop gate reads; every test starts idle. */
+ 	const busy = { isCompacting: false, isStreaming: false, hasPostPromptWork: false, isRunActive: false };
  
 +	it("delegates Studio Host TUI loop configuration and pause to the shared Runtime service", async () => {
 +		const service = new StudioLoopService({
@@ -2491,21 +2246,21 @@ index a53148870a..ea98de5951 100644
 +	});
 +
  	beforeAll(async () => {
- 		initTheme();
- 		resetSettingsForTest();
+ 		({ mode, session } = harness);
+ 		const filePath = path.join(harness.dir, "recap.md");
 diff --git a/packages/coding-agent/test/modes/components/pause-screen.test.ts b/packages/coding-agent/test/modes/components/pause-screen.test.ts
-index 73887ae146..27cf9ed650 100644
+index 8868660ebd..c49133d8d0 100644
 --- a/packages/coding-agent/test/modes/components/pause-screen.test.ts
 +++ b/packages/coding-agent/test/modes/components/pause-screen.test.ts
-@@ -3,6 +3,7 @@ import { agentPauseGate } from "@oh-my-pi/pi-agent-core";
- import type { InteractiveModeContext } from "@oh-my-pi/pi-coding-agent/modes/types";
- import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
- import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+@@ -16,6 +16,7 @@ import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-sessi
+ // Through the registry, as production loads it: importing builtin-control first enters the
+ // builtin-control → vibe → agent-session → builtin-registry cycle before control's commands exist.
+ import { lookupBuiltinSlashCommand } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
 +import type { PauseScreenControl } from "../../../src/modes/view-model/overlays/pause-screen";
- import { BUILTIN_CONTROL_SLASH_COMMANDS } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-control";
  import type { TuiSlashCommandRuntime } from "@oh-my-pi/pi-coding-agent/slash-commands/types";
- import type { TestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
-@@ -22,9 +23,10 @@ interface PauseRun {
+ import { VibeWaitTool } from "@oh-my-pi/pi-coding-agent/tools/vibe";
+ import { VibeSessionRegistry } from "@oh-my-pi/pi-coding-agent/vibe/runtime";
+@@ -37,9 +38,10 @@ interface PauseRun {
  	screen(): string;
  }
  
@@ -2517,28 +2272,12 @@ index 73887ae146..27cf9ed650 100644
  		showStatus: (message: string) => {
  			statuses.push(message);
  		},
-@@ -219,13 +221,40 @@ describe("pause screen", () => {
- 			expect(agentPauseGate.paused).toBe(false);
- 		});
- 
--		it("is a no-op when the gate is already engaged elsewhere", async () => {
-+		it("attaches to an existing pause and releases it on escape", async () => {
- 			agentPauseGate.pause();
- 			const run = startPause();
- 			try {
--				await run.done; // must resolve immediately, not park
--				expect(run.ctx.shell.overlays.open()).toBe(false);
--				expect(agentPauseGate.paused).toBe(true); // foreign pause not stolen
-+				expect(run.ctx.shell.overlays.open()).toBe(true);
-+				expect(agentPauseGate.paused).toBe(true);
-+				run.term.press("escape");
-+				await run.done;
-+				expect(agentPauseGate.paused).toBe(false);
-+			} finally {
-+				run.term.dispose();
-+			}
-+		});
+@@ -383,4 +385,31 @@ describe("pause screen", () => {
+ 			run.term.dispose();
+ 		}
+ 	});
 +
++	describe("gate", () => {
 +		it("does not release a newer shared pause when an older screen closes", async () => {
 +			agentPauseGate.pause();
 +			let epoch = 7;
@@ -2559,11 +2298,34 @@ index 73887ae146..27cf9ed650 100644
 +				expect(resumedEpochs).toEqual([7]);
 +				expect(agentPauseGate.paused).toBe(true);
 +				expect(run.statuses).toEqual([]);
- 			} finally {
- 				run.term.dispose();
- 			}
++			} finally {
++				run.term.dispose();
++			}
++		});
++	});
+ });
+diff --git a/packages/coding-agent/test/modes/foreign-config-migration.test.ts b/packages/coding-agent/test/modes/foreign-config-migration.test.ts
+index 98ca4c50c6..878dc47222 100644
+--- a/packages/coding-agent/test/modes/foreign-config-migration.test.ts
++++ b/packages/coding-agent/test/modes/foreign-config-migration.test.ts
+@@ -75,9 +75,14 @@ describe("findInheritedConfig", () => {
+ 		expect(claude.items.map(item => `${item.kind}:${item.name}`)).toEqual([
+ 			"context:CLAUDE.md",
+ 			"skill:review",
+-			"command:git:commit",
++			...(process.platform === "win32" ? [] : ["command:git:commit"]),
+ 			"mcp:notion",
+ 		]);
++		if (process.platform === "win32") {
++			expect(claude.notes).toEqual([expect.stringMatching(/Namespaced command .*commit\.md.*Windows/)]);
++		} else {
++			expect(claude.notes).toEqual([]);
++		}
+ 		expect(codex.items).toEqual([]);
+ 		expect(codex.notes).toHaveLength(1);
+ 		expect(codex.notes[0]).toContain("docs");
 diff --git a/packages/coding-agent/test/thread/runtime-service.test.ts b/packages/coding-agent/test/thread/runtime-service.test.ts
-index ca7e176f34..16bd2a7df0 100644
+index feca16c5d8..8279f3677b 100644
 --- a/packages/coding-agent/test/thread/runtime-service.test.ts
 +++ b/packages/coding-agent/test/thread/runtime-service.test.ts
 @@ -1,3 +1,6 @@
@@ -2573,9 +2335,9 @@ index ca7e176f34..16bd2a7df0 100644
  import { afterEach, beforeEach, describe, expect, it } from "bun:test";
  import * as fs from "node:fs";
  import * as os from "node:os";
-@@ -12,7 +15,9 @@ import { cfgSessionMaxCost } from "../../src/session/settings";
- import type { MainThreadLink, SubagentMainApi, SubagentWorkerApi } from "../../src/thread/protocol";
- import { type RpcFrame, RpcLink } from "../../src/thread/rpc";
+@@ -9,7 +12,9 @@ import { ArtifactManager } from "../../src/session/artifacts";
+ import { CostGate } from "../../src/session/cost-gate";
+ import { cfgSessionMaxCost } from "../../src/session/settings";
  import type { ThreadService, WorkerPeer } from "../../src/thread/services";
 -import { asyncJobsThreadService } from "../../src/thread/services/async-jobs";
 +import { nativeShellStreams } from "../../src/tools/shell-steps";
@@ -2584,7 +2346,7 @@ index ca7e176f34..16bd2a7df0 100644
  import { runtimeThreadService } from "../../src/thread/services/runtime";
  import { settingsThreadService } from "../../src/thread/services/settings";
  import { EventBus } from "../../src/utils/event-bus";
-@@ -104,6 +109,79 @@ async function jobId(probe: Probe, manager: AsyncJobManager, ownerId: string, wi
+@@ -80,6 +85,79 @@ async function jobId(probe: Probe, manager: AsyncJobManager, ownerId: string, wi
  }
  
  describe("runtime thread services: async jobs", () => {

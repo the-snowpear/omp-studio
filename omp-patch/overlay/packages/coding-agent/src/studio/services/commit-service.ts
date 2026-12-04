@@ -1,12 +1,7 @@
-import { ChangeJournal } from "../../commit/selective/journal";
-import {
-	commitDraftStoreFor,
-	type DraftContext,
-	draftFor,
-	type StoredCommitDraft,
-} from "../../commit/selective/prelude-definition";
+import { sessionShellEnv } from "../../exec/bash-executor";
+import { commitDraftStoreFor, type DraftContext, draftFor, type StoredCommitDraft } from "./commit-drafts";
 import type { Settings } from "../../config/settings";
-import { AgentRegistry, MAIN_AGENT_ID } from "../../registry/agent-registry";
+import { MAIN_AGENT_ID } from "../../registry/agent-registry";
 import { parseCommitArgs } from "../../slash-commands/builtin-commit";
 import { cfgCommitEnabled } from "../../tools/settings";
 import type {
@@ -24,7 +19,11 @@ export interface CommitServiceSession {
 	readonly sessionId: string;
 	readonly transcriptEpoch: number;
 	readonly settings: Settings;
-	readonly sessionManager: { getCwd(): string; getArtifactsDir(): string | null };
+	readonly sessionManager: {
+		getCwd(): string;
+		getArtifactsDir(): string | null;
+		getSessionFile?(): string | undefined;
+	};
 	getAgentId(): string | undefined;
 }
 interface Binding {
@@ -199,7 +198,6 @@ export class StudioCommitService {
 					} as SelectiveCommitResultMap[K];
 				}
 				case "commit.draft.execute": {
-					const { artifactsDir, agent } = binding.context;
 					const result = await store.commit(
 						operation.draftId,
 						{
@@ -210,8 +208,13 @@ export class StudioCommitService {
 							noVerify: operation.options?.noVerify,
 						},
 						{
-							journal: artifactsDir ? ChangeJournal.at(artifactsDir) : null,
-							agent: { agent, parent: AgentRegistry.global().get(agent)?.parentId },
+							hookSession: {
+								...sessionShellEnv({
+									id: binding.context.sessionId,
+									file: this.session.sessionManager.getSessionFile?.(),
+								}),
+								PI_TOOL_CALL_ID: "studio.commit",
+							},
 							signal: combined,
 							assertCurrent: () => this.#assertCurrent(binding),
 						},

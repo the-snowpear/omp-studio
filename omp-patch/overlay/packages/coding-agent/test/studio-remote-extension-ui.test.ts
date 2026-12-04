@@ -220,20 +220,15 @@ describe("WP-041 Studio Remote Extension UI", () => {
 		expect(() => ui.custom(async () => null, { signal: cancelled.signal })).toThrow("extension cancelled");
 	});
 
-	test("approveTool maps to an approval card and resolves strictly boolean", async () => {
+	test("native approval prompts keep tool metadata and settle cancellation as deny", async () => {
 		const { port, gateway, opened } = fixture();
 		const ui = new StudioRemoteExtensionUiContext(gateway, "studio-tool:call-6");
-		const promise = ui.approveTool(
-			{
-				toolName: "bash",
-				toolCallId: "call-6",
-				title: "Allow bash?",
-				reason: "exec tier",
-				details: { toolName: "bash", toolCallId: "call-6", reason: "exec tier", summary: "rm -rf x", risk: "high" },
-				approvalMode: "always-ask",
-			},
-			{ signal: undefined },
-		);
+		const prompt = {
+			full: "Allow bash?\nCommand: git status",
+			compact: "git status",
+			tool: { name: "bash", toolCallId: "call-6", tier: "exec", source: "mode" } as const,
+		};
+		const approved = ui.approve(prompt);
 		expect(opened[0]!.request).toMatchObject({
 			kind: "approval",
 			commandId: "studio-tool:call-6",
@@ -242,15 +237,8 @@ describe("WP-041 Studio Remote Extension UI", () => {
 			details: { toolName: "bash", toolCallId: "call-6", risk: "high" },
 		});
 		respond(port, true);
-		await expect(promise).resolves.toBe("once");
-		// deny: cancel resolves false
-		const denied = ui.approveTool({
-			toolName: "bash",
-			toolCallId: "call-6b",
-			title: "Allow bash?",
-			details: { toolName: "bash", toolCallId: "call-6b", summary: "x", risk: "high" },
-			approvalMode: "write",
-		});
+		await expect(approved).resolves.toBe("once");
+		const denied = ui.approve(prompt);
 		respond(port, undefined, "cancel");
 		await expect(denied).resolves.toBe("deny");
 	});

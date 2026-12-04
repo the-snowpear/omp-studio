@@ -42,6 +42,17 @@ test("GUI settings report session override provenance and reject invalid thresho
 	).toBe("INVALID_ARGUMENT");
 });
 
+test("Studio sets the native URL reader and secret hiding modes", async () => {
+	const settings = Settings.isolated();
+	const service = new StudioRuntimeSettingsService({ settings } as AgentSession);
+	await service.set("providers.fetch", "local", false);
+	expect(service.snapshot()["providers.fetch"]).toBe("local");
+	for (const mode of ["on", "off", "auto"] as const) {
+		await service.set("secrets.enabled", mode, false);
+		expect(service.snapshot()["secrets.enabled"]).toBe(mode);
+	}
+});
+
 test("GUI settings change live queue handling and native consumers", async () => {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), "studio-settings-live-"));
 	let session: LiveAgentSession | undefined;

@@ -368,7 +368,7 @@ describe("native Actions on existing jobs", () => {
 			name: "github",
 			label: "GitHub",
 			description: "Native watch fixture",
-			concurrency: "parallel",
+			effect: "read",
 			parameters: type({ op: "string" }),
 			execute,
 		} as unknown as AgentTool;
