@@ -156,6 +156,7 @@ node scripts/check.mjs --list          # 看有哪些组和包
 - `apps/renderer` 源码不能直接 import Node 内置模块或 `electron`，必须走 preload
 - Renderer 源码不能相对导入 vendor TypeScript。图表和 SVG 通过 Vite 别名加载，类型检查使用独立声明。
 - Renderer 设置与 `packages/*/src` 的新增生产文件按功能命名，不按 Runtime 版本命名
+- 接缝补丁中，上游生产源码对 `studio/` 的反向导入冻结到文件与模块配对。删除导入时同提交删表。
 - `packages/*/src` 不能 import `@omp-studio/testkit`（演示数据留在渲染层 preview）
 - `PREVIEW_MODE_SWITCH_ENABLED` 只有 `preview/mode.ts` 一处定义，只有 `preview/` 读它
 - `studio-protocol/src/contracts/` 里只有白名单列出的文件可以 `throw`（防止重复校验器长回来）

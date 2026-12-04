@@ -208,6 +208,138 @@ test("production files are organized by feature, not runtime version", () => {
   assert.deepEqual(violations, [], "name new production files for the feature they implement");
 });
 
+const COMPOSITION_ROOT_STUDIO_IMPORTS = {
+  "cli.ts": [
+    "studio/antigravity-mcp-smoke",
+    "studio/antigravity-mcp-worker",
+    "studio/session-purge-worker",
+    "studio/session-telemetry-probe",
+    "studio/stats-worker",
+  ],
+  "main.ts": [
+    "studio/hindsight-credential",
+    "studio/locale",
+    "studio/services/loop-service",
+    "studio/services/mode-control-service",
+    "studio/settings-defaults",
+    "studio/studio-host-mode",
+  ],
+  "sdk.ts": ["studio/antigravity-mcp-command"],
+};
+
+// Remove an entry in the same change that moves or removes its import.
+const LEGACY_UPSTREAM_STUDIO_IMPORTS = {
+  "daemon/client.ts": ["studio/locale"],
+  "modes/controllers/command-controller.ts": ["studio/services/queued-compaction-service"],
+  "modes/interactive-mode.ts": [
+    "studio/services/loop-service",
+    "studio/services/mode-control-service",
+    "studio/services/pause-service",
+  ],
+  "ratchet/prelude-definition.ts": ["studio/services/ratchet-boundary"],
+  "session/agent-session.ts": ["studio/computer-runtime-lifecycle"],
+  "session/context-usage-runtime.ts": ["studio/services/session-compaction-policy"],
+  "session/session-maintenance.ts": ["studio/services/session-compaction-policy"],
+  "session/session-manager.ts": ["studio/session-titles-protocol"],
+  "thread/services/index.ts": ["studio/services/studio-thread-service"],
+  "thread/session-mirror.ts": ["studio/services/conversation-entry-identity"],
+  "thread/session-publisher.ts": ["studio/services/conversation-entry-identity"],
+  "tools/browser.ts": ["studio/services/browser-tab-control", "studio/services/managed-browser-service"],
+  "tools/browser/tab-supervisor.ts": ["studio/services/browser-tab-control"],
+  "tools/computer.ts": ["studio/computer-runtime-lifecycle"],
+  "tools/computer/protocol.ts": ["studio/computer-runtime-lifecycle"],
+  "tools/computer/supervisor.ts": ["studio/computer-runtime-lifecycle"],
+  "tools/computer/worker.ts": ["studio/computer-runtime-lifecycle"],
+};
+
+// A hunk can begin midway through an import, so match its `from` clause directly.
+const PATCH_STUDIO_IMPORT = /(?:\bfrom\s*|\b(?:import|require)\s*\(\s*|^\s*import\s*)(["'])(?:\.\/|(?:\.\.\/)+|@oh-my-pi\/pi-coding-agent\/)(studio(?:\/[^"'\r\n]+)?)\1/dgm;
+const studioImportPair = (file, module) => `${file} → ${module}`;
+
+function studioImportsInPatch(patch) {
+  const pairs = new Set();
+  for (const diff of patch.split(/^diff --git /m).slice(1)) {
+    const file = /^a\/.+? b\/([^\r\n]+)/.exec(diff)?.[1];
+    if (!file || !/^packages\/[^/]+\/src\/.*\.[cm]?[jt]sx?$/.test(file) || /\/test\/|\.test\./.test(file)) continue;
+
+    for (const hunk of diff.split(/^@@ [^\r\n]*/m).slice(1)) {
+      const addedLineStarts = new Set();
+      let source = "";
+      for (const line of hunk.split(/\r?\n/u)) {
+        if (line.startsWith("+") && !line.startsWith("+++")) addedLineStarts.add(source.length);
+        else if (!line.startsWith(" ")) continue;
+        source += `${line.slice(1)}\n`;
+      }
+      // Keep unchanged context for multiline syntax. Only a specifier on an added line counts.
+      for (const { 2: module, indices } of source.matchAll(PATCH_STUDIO_IMPORT)) {
+        const lineStart = source.lastIndexOf("\n", indices[2][0] - 1) + 1;
+        if (addedLineStarts.has(lineStart)) pairs.add(studioImportPair(file, module));
+      }
+    }
+  }
+  return pairs;
+}
+
+function compareStudioImports(actual, registered) {
+  return {
+    unregistered: [...actual].filter(pair => !registered.has(pair)).sort(),
+    stale: [...registered].filter(pair => !actual.has(pair)).sort(),
+  };
+}
+
+test("patch import scan finds new production dependencies across import forms", () => {
+  const patch = `diff --git a/packages/example/src/item.ts b/packages/example/src/item.ts
+--- a/packages/example/src/item.ts
++++ b/packages/example/src/item.ts
+@@ -1,4 +1,15 @@
+ import { kept } from "../../studio/unchanged";
+-import { replaced } from "./studio/removed";
++import { one } from "../studio/static";
+ import {
++  two,
++} from "../../studio/multiline";
++import "./studio/side-effect";
++const dynamic = import(
++  "@oh-my-pi/pi-coding-agent/studio/dynamic"
++);
++const repeated = require("../studio/dynamic");
++const required = require("./studio/require");
++const unrelated = "./studio/plain-string";
+@@ -50,1 +61,1 @@
+-} from "../studio/replaced";
++} from "../studio/hunk-continuation";
+${[
+  "packages/example/test/fixture.ts",
+  "packages/example/src/test/fixture.ts",
+  "packages/example/src/fixture.test.mts",
+  "packages/example/scripts/fixture.ts",
+].map(file => `diff --git a/${file} b/${file}
+--- a/${file}
++++ b/${file}
+@@ -1 +1 @@
++import "./studio/non-production";`).join("\n")}`;
+  const file = "packages/example/src/item.ts";
+  const actual = studioImportsInPatch(patch);
+  assert.deepEqual(actual, new Set([
+    "static", "multiline", "side-effect", "dynamic", "require", "hunk-continuation",
+  ].map(module => studioImportPair(file, `studio/${module}`))));
+  const forgotten = studioImportPair(file, "studio/removed");
+  const added = studioImportPair(file, "studio/static");
+  const registered = new Set([...actual].filter(pair => pair !== added).concat(forgotten));
+  assert.deepEqual(compareStudioImports(actual, registered), { unregistered: [added], stale: [forgotten] });
+});
+
+test("upstream patch imports of Studio match the frozen entry points and legacy pairs", () => {
+  const directory = join(root, "omp-patch/patches");
+  const actual = new Set(readdirSync(directory).filter(file => file.endsWith(".patch"))
+    .flatMap(file => [...studioImportsInPatch(sourceText(join(directory, file)))]));
+  const registered = new Set([COMPOSITION_ROOT_STUDIO_IMPORTS, LEGACY_UPSTREAM_STUDIO_IMPORTS]
+    .flatMap(table => Object.entries(table).flatMap(([file, modules]) => modules.map(module =>
+      studioImportPair(`packages/coding-agent/src/${file}`, module)))));
+  assert.deepEqual(compareStudioImports(actual, registered), { unregistered: [], stale: [] },
+    "Keep upstream-to-Studio imports frozen and remove entries when their imports go away");
+});
+
 test("host packages never import the test fixtures", () => {
   const violations = [];
   for (const unit of units) {
