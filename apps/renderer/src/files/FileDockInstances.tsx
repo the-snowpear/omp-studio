@@ -14,7 +14,7 @@ import { previewFile } from "../preview/filesPreview";
 import { getFileDocument, releaseFileDocument, type FileDocument, type FileDocumentIdentity } from "./fileDocuments";
 import { inspectFileBackend, resolveWorkspacePaths } from "./fileBackend";
 import { readFileScope } from "./filePreferences";
-import { registerFileOpener, type FileOpenIntent } from "./fileLinks";
+import { registerFileOpener, registerFileOwnerContext, type FileOpenIntent } from "./fileLinks";
 import { invalidateFilePathKinds, registerPathResolver } from "./pathResolution";
 import { requestFileClose } from "./FileCloseDialog";
 import { normalizeFileIdentityPath } from "./fileTypes";
@@ -74,7 +74,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
   const descriptorBySession = useRef(new Map<FileDocument, FilePanelDescriptor>());
   // Files belong to the Host target, so shared buffers outlive a conversation's Runtime client.
   const resolveClient = useCallback((id: string | null) => targets.readyClient(id), [targets]);
-  const latest = useRef({ workspaceId, targetId, resolveClient, view }); latest.current = { workspaceId, targetId, resolveClient, view };
+  const latest = useRef({ workspaceId, targetId, resolveClient, view, actions }); latest.current = { workspaceId, targetId, resolveClient, view, actions };
   const descriptors = Object.entries(fileViews) as [FilePanelId, FilePanelDescriptor][];
 
   const sessionFor = (descriptor: FilePanelDescriptor) => {
@@ -116,7 +116,7 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
   }, [catalog, preview, descriptorSignature]);
 
   const open = useCallback(async (intent: FileOpenIntent) => {
-    const current = latest.current, workspace = intent.source === "system" ? "" : intent.workspaceId ?? current.workspaceId;
+    const current = latest.current, workspace = intent.source === "system" ? "" : intent.workspaceId ?? current.workspaceId ?? (preview ? "preview" : undefined);
     const target = intent.targetId === undefined ? current.targetId : intent.targetId;
     if (workspace === undefined) return;
     let file: FileDocumentIdentity;
@@ -147,6 +147,15 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
           ...(intent.fragment ? { fragment: intent.fragment, mode: "preview", jump: Date.now() } : {}),
         };
         if (Object.keys(patch).length > 0) other.store.dispatch({ type: "file-state", panel, patch });
+        if (intent.forceRegion && intent.region) {
+          const location = locatePanel(other.store.getSnapshot().layout, panel);
+          if (intent.region === "right" && location?.region !== "right") {
+            other.store.dispatch({ type: "move", panels: [panel], target: { region: "right" } });
+          } else if (intent.region === "float" && location?.region !== "float") {
+            const floatRect = intent.rect ?? current.view?.store.nextWindowRect({ width: 900, height: 680 });
+            other.store.dispatch({ type: "move", panels: [panel], target: { region: "float", ...(floatRect ? { rect: floatRect } : {}) } });
+          }
+        }
         other.store.dispatch({ type: "open", panel });
         intent.onOpened?.();
         return;
@@ -157,12 +166,20 @@ export function FileDockInstances({ workspaceId, targetId, client, onSettings, a
     const session = getFileDocument(target, file, () => latest.current.resolveClient(target), preview);
     catalog.documents.set(catalogBufferKey(descriptor), session);
     const rect = intent.rect ?? current.view?.store.nextWindowRect({ width: 900, height: 680 });
-    store.dispatch({ type: "file-open", panel, descriptor, ...(rect ? { rect } : {}) });
-    if (scope === "workspace") { const location = locatePanel(store.getSnapshot().layout, panel); if (location?.groupId) store.setPin(location.groupId, "workspace"); }
+    store.dispatch({ type: "file-open", panel, descriptor, ...(rect ? { rect } : {}), ...(intent.region ? { region: intent.region } : {}) });
+    if (scope === "workspace") {
+      const location = locatePanel(store.getSnapshot().layout, panel);
+      if (location?.region === "float" && location.groupId) store.setPin(location.groupId, "workspace");
+    }
     store.dispatch({ type: "open", panel });
     intent.onOpened?.();
   }, [catalog, preview, store]);
   useEffect(() => registerFileOpener(view?.document.id ?? "standalone", intent => { void open(intent); }), [view?.document.id, open]);
+  useLayoutEffect(() => registerFileOwnerContext(view?.document.id ?? "standalone", () => ({
+    actions: latest.current.actions,
+    workspaceId: latest.current.workspaceId,
+    targetId: latest.current.targetId,
+  })), [view?.document.id]);
   useEffect(() => {
     let active = true;
     const subscriptions = new Map<StudioClient, () => void>();

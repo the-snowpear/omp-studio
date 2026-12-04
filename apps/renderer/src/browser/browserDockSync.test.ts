@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ManagedBrowserPage, ManagedBrowserState } from "@omp-studio/studio-protocol";
-import { createDefaultLayout, dockReducer, locatePanel } from "../dock/model";
+import { browserRevealTarget, createDefaultLayout, dockReducer, locatePanel } from "../dock/model";
 import { browserPagePanelId, type DockLayout } from "../dock/types";
 import { planBrowserDockSync, type BrowserDockMemory } from "./browserDockSync";
 
@@ -60,5 +60,31 @@ describe("browser pages and their dock tabs", () => {
     expect(layout.browserPages[tab("a")]?.title).toBe("Dashboard");
     ({ layout } = settle(layout, state([page("a", { title: "Dashboard (3)" })], "a"), memory));
     expect(layout.browserPages[tab("a")]?.title).toBe("Dashboard");
+  });
+
+  it("keeps a hidden browser tab tucked away while still allowing reopen and cleaning up on close", () => {
+    let { layout, memory } = settle(dockReducer(createDefaultLayout(), { type: "region", region: "right", visible: true }), state([page("a", { title: "Demo" })], "a"));
+    expect(locatePanel(layout, tab("a"))).toBeDefined();
+    layout = dockReducer(layout, { type: "hide", panels: [tab("a")] });
+    expect(locatePanel(layout, tab("a"))).toBeUndefined();
+    expect(layout.hidden[tab("a")]).toBeDefined();
+    expect(layout.right.visible).toBe(false);
+
+    // Subsequent sync passes do not force the hidden page back into the sidebar.
+    ({ layout, memory } = settle(layout, state([page("a", { title: "Demo" })], "a"), memory));
+    expect(locatePanel(layout, tab("a"))).toBeUndefined();
+    expect(browserRevealTarget(layout, "chat")).toBe(tab("a"));
+
+    // Explicit reopen restores the hidden tab and reveals the sidebar.
+    layout = dockReducer(layout, { type: "browser-page-open", panel: tab("a"), descriptor: { sessionId: "chat", pageId: "a", title: "Demo" }, reveal: true });
+    expect(locatePanel(layout, tab("a"))).toBeDefined();
+    expect(layout.right.visible).toBe(true);
+    expect(layout.hidden[tab("a")]).toBeUndefined();
+
+    // Closing on the backend removes even a hidden page cleanly.
+    layout = dockReducer(layout, { type: "hide", panels: [tab("a")] });
+    ({ layout } = settle(layout, state([], null), memory));
+    expect(layout.browserPages[tab("a")]).toBeUndefined();
+    expect(layout.hidden[tab("a")]).toBeUndefined();
   });
 });

@@ -59,7 +59,21 @@ add(
   [
     picture,
     { id: "prompt", kind: "text", text: "Alpine light · 4:5", x: 0, y: 250 },
-    { id: "generate", kind: "gen.image", params: { aspectRatio: "4:5" }, x: 352, y: 48 },
+    {
+      id: "generate",
+      kind: "gen.image",
+      params: { aspectRatio: "4:5" },
+      run: {
+        jobId: "demo-poster-run",
+        state: "completed",
+        startedAt: Date.parse("2026-10-07T06:00:00Z"),
+        finishedAt: Date.parse("2026-10-07T06:00:12Z"),
+        cost: 0.02,
+        collected: [],
+      },
+      x: 352,
+      y: 48,
+    },
   ],
   [
     { id: "source", source: "reference", target: "generate", targetPort: "inputs" },

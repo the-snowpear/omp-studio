@@ -235,6 +235,8 @@ export interface SessionHistoryEntry {
   /** OMP v18 global session pin state; optional for older Hosts. */
   readonly pinned?: boolean;
   readonly waitingForApproval?: boolean;
+  /** True when the active branch's tail assistant message stopped with an API error. */
+  readonly lastTurnError?: boolean;
 }
 
 export interface SessionHistoryMatch {
@@ -261,6 +263,8 @@ export interface ResidentSessionRow {
   readonly phase: ResidentSessionPhase;
   readonly pendingMessages: number;
   readonly waitKind?: ResidentWaitKind;
+  /** Present when the resident Worker knows whether the last turn stopped due to an API error. */
+  readonly lastTurnError?: boolean;
   /** Latest in-memory session title observed from the resident Worker. */
   readonly title?: string;
   readonly titleSource?: SessionTitleSource;
@@ -1098,6 +1102,8 @@ export interface ModelDiscoveryModel {
   readonly maxTokens?: number;
   readonly reasoning?: boolean;
   readonly image?: boolean;
+  readonly tools?: boolean;
+  readonly cost?: ModelCostMeta;
 }
 
 /** Terminal result of a non-persisting discovery probe. */

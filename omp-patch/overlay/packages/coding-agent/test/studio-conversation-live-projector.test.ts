@@ -941,6 +941,31 @@ describe("ConversationLiveProjector", () => {
 		]);
 	});
 
+	test("exhausted empty-response retries expose the final cause instead of a hidden cancellation", () => {
+		const { projector, events } = createProjector();
+		projector.project({ type: "agent_start" });
+		projector.project({
+			type: "auto_retry_end",
+			success: false,
+			attempt: 3,
+			finalError:
+				"Assistant returned empty stop after retry cap; try switching models\nraw-http-request=C:/private/request.json",
+		});
+		projector.project({ type: "agent_end", messages: [] });
+		expect(events).toEqual([
+			expect.objectContaining({ kind: "conversation.notice", source: "retry-end" }),
+			{
+				kind: "conversation.notice",
+				sessionId: "session-1",
+				level: "error",
+				message: "Assistant returned empty stop after retry cap; try switching models",
+				source: "retry-error",
+			},
+			expect.objectContaining({ kind: "conversation.turn.completed" }),
+		]);
+		projector.dispose();
+	});
+
 	test("non-terminal agent_end keeps the turn open and unexpected-stop recovery is structured", () => {
 		const session = new AgentSessionEventDouble();
 		const { projector, events } = createProjector();

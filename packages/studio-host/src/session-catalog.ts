@@ -28,6 +28,8 @@ export interface SessionCatalogEntry {
   /** True when OMP's global session pin set contains this session id. */
   pinned: boolean;
   waitingForApproval?: boolean;
+  /** True when the active branch's tail assistant message stopped with an API error. */
+  lastTurnError?: boolean;
   title?: string;
   createdAt?: string;
   modifiedAt: string;
@@ -80,6 +82,7 @@ interface ParsedHeader {
   /** Runtime metadata alone is not a conversation; at least one message must exist. */
   hasConversationMessage: boolean;
   waitingForApproval?: boolean;
+  lastTurnError?: boolean;
   timestamp?: string;
   title?: string;
   studioOrigin?: string;
@@ -167,6 +170,7 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
         archived,
         pinned: pinnedSessionIds.has(header.id),
         ...(header.waitingForApproval ? { waitingForApproval: true } : {}),
+        ...(header.lastTurnError ? { lastTurnError: true } : {}),
         modifiedAt: metadata.mtime.toISOString(),
         ...(header.lastActivityAt && { lastActivityAt: header.lastActivityAt }),
         sizeBytes: metadata.size,
@@ -253,6 +257,7 @@ async function cachedSessionHeader(
     if (header && !file.endsWith(".gz")) {
       const activity = await readSessionActivity(file, metadata.size, metadata.mtimeMs);
       header.waitingForApproval = activity.waiting;
+      header.lastTurnError = activity.lastTurnError;
       if (activity.lastActivityAt) header.lastActivityAt = activity.lastActivityAt;
     }
   } catch {
@@ -506,6 +511,8 @@ interface ApprovalNode {
   request?: { toolCallId: string; parentToolCallId?: string };
   resolved?: string;
   result?: string;
+  /** Tail outcome for `type === "message"` entries along the active branch. */
+  messageOutcome?: "error" | "other";
 }
 interface ApprovalScan {
   bytes: number;
@@ -515,6 +522,7 @@ interface ApprovalScan {
   leaf: string | null;
   lastSelfSelected: string | null;
   waiting: boolean;
+  lastTurnError: boolean;
   lastActivityAt?: string;
 }
 const approvalCache = new Map<string, ApprovalScan>();
@@ -536,8 +544,20 @@ function branchWaitingForApproval(nodes: ReadonlyMap<string, ApprovalNode>, leaf
   return false;
 }
 
+function branchLastTurnError(nodes: ReadonlyMap<string, ApprovalNode>, leaf: string | null): boolean {
+  const seen = new Set<string>();
+  for (let id = leaf; id !== null && !seen.has(id);) {
+    seen.add(id);
+    const row = nodes.get(id);
+    if (!row) break;
+    if (row.messageOutcome !== undefined) return row.messageOutcome === "error";
+    id = row.parentId;
+  }
+  return false;
+}
+
 /** Read appended approval records once; polling a growing transcript must not replay its whole body. */
-async function readSessionActivity(file: string, size: number, mtime: number): Promise<Pick<ApprovalScan, "waiting" | "lastActivityAt">> {
+async function readSessionActivity(file: string, size: number, mtime: number): Promise<Pick<ApprovalScan, "waiting" | "lastTurnError" | "lastActivityAt">> {
   const cached = approvalCache.get(file);
   if (cached?.size === size && cached.mtime === mtime) return cached;
   const append = cached !== undefined && size > cached.size;
@@ -546,7 +566,7 @@ async function readSessionActivity(file: string, size: number, mtime: number): P
   let lastSelfSelected = append ? cached.lastSelfSelected : null;
   let bytes = append ? cached.bytes : 0;
   let lastActivityAt = append ? cached.lastActivityAt : undefined;
-  if (size === 0) return { waiting: false };
+  if (size === 0) return { waiting: false, lastTurnError: false };
   const input = createReadStream(file, { start: bytes, end: size - 1 });
   let parts: Buffer[] = [];
   let partBytes = 0;
@@ -572,8 +592,11 @@ async function readSessionActivity(file: string, size: number, mtime: number): P
         if (row.type === "custom" && isRecord(row.data) && typeof row.data.toolCallId === "string") {
           if (row.customType === "tool_approval_requested") node.request = { toolCallId: row.data.toolCallId, ...(typeof row.data.parentToolCallId === "string" ? { parentToolCallId: row.data.parentToolCallId } : {}) };
           else if (row.customType === "tool_approval_resolved") node.resolved = row.data.toolCallId;
-        } else if (row.type === "message" && isRecord(row.message) && row.message.role === "toolResult" && typeof row.message.toolCallId === "string") {
-          node.result = row.message.toolCallId;
+        } else if (row.type === "message" && isRecord(row.message)) {
+          node.messageOutcome = row.message.role === "assistant" && row.message.stopReason === "error" ? "error" : "other";
+          if (row.message.role === "toolResult" && typeof row.message.toolCallId === "string") {
+            node.result = row.message.toolCallId;
+          }
         }
         nodes.set(row.id, node);
         leaf = row.activeLeafId === null ? null : typeof row.activeLeafId === "string" ? row.activeLeafId : row.id;
@@ -584,8 +607,9 @@ async function readSessionActivity(file: string, size: number, mtime: number): P
   } finally { input.destroy(); }
   if (leaf !== null && !nodes.has(leaf)) leaf = lastSelfSelected;
   const waiting = branchWaitingForApproval(nodes, leaf);
+  const lastTurnError = branchLastTurnError(nodes, leaf);
   if (approvalCache.size >= HEADER_CACHE_MAX) approvalCache.clear();
-  const scan = { bytes, size, mtime, nodes, leaf, lastSelfSelected, waiting, ...(lastActivityAt && { lastActivityAt }) };
+  const scan = { bytes, size, mtime, nodes, leaf, lastSelfSelected, waiting, lastTurnError, ...(lastActivityAt && { lastActivityAt }) };
   approvalCache.set(file, scan);
   return scan;
 }

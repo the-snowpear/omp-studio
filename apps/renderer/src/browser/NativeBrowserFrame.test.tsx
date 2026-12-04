@@ -47,3 +47,35 @@ it("does not acknowledge a late load from the replaced image", () => {
   fireEvent.load(image);
   expect(acknowledge).toHaveBeenCalledWith(second);
 });
+
+it("double-buffers incoming frames in a hidden slot until decode resolves so the visible frame never flashes blank", async () => {
+  const frames = new NativeBrowserFrames(), acknowledge = vi.fn(async () => {});
+  const first = frame(1), second = frame(2);
+  let finishDecode!: () => void;
+  const decodeSpy = vi.fn(() => new Promise<void>(resolve => { finishDecode = resolve; }));
+  const { container } = render(<NativeBrowserFrame frames={frames} state={state} preview={false} connecting={false} paused={false} error="" copy={copy} resume={() => {}} acknowledge={acknowledge} input={async () => {}} onDecodeError={() => {}} onAddress={() => {}} />);
+
+  act(() => frames.publish(first));
+  const firstImage = container.querySelector("img.is-front") as HTMLImageElement;
+  expect(firstImage.getAttribute("src")).toBe(`data:image/jpeg;base64,${first.data}`);
+  fireEvent.load(firstImage);
+  expect(acknowledge).toHaveBeenCalledWith(first);
+
+  act(() => frames.publish(second));
+  const frontWhileDecoding = container.querySelector("img.is-front") as HTMLImageElement;
+  const backWhileDecoding = container.querySelector("img.is-back") as HTMLImageElement;
+  expect(frontWhileDecoding).toBe(firstImage);
+  expect(frontWhileDecoding.getAttribute("src")).toBe(`data:image/jpeg;base64,${first.data}`);
+  expect(backWhileDecoding.getAttribute("src")).toBe(`data:image/jpeg;base64,${second.data}`);
+
+  Object.defineProperty(backWhileDecoding, "decode", { configurable: true, value: decodeSpy });
+  fireEvent.load(backWhileDecoding);
+  expect(decodeSpy).toHaveBeenCalledTimes(1);
+  expect(acknowledge).toHaveBeenCalledTimes(1);
+  expect(container.querySelector("img.is-front")).toBe(firstImage);
+
+  await act(async () => { finishDecode(); await Promise.resolve(); });
+  expect(container.querySelector("img.is-front")).toBe(backWhileDecoding);
+  expect(container.querySelector("img.is-back")).toBe(firstImage);
+  expect(acknowledge).toHaveBeenCalledWith(second);
+});

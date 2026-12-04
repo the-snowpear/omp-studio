@@ -13,8 +13,12 @@ export interface ModelParameterDraft {
   readonly pending?: boolean;
 }
 
-export function createModelParameterDraft(model?: ModelCatalogEntry | ModelOverridePatch): ModelParameterDraft {
-  const values = model ? modelParameterValues(model) : {};
+export function createModelParameterDraft(
+  model?: ModelCatalogEntry | ModelOverridePatch,
+  options?: { readonly excludeCost?: boolean },
+): ModelParameterDraft {
+  const raw = model ? modelParameterValues(model) : {};
+  const values: ModelParameterValues = options?.excludeCost ? (({ cost: _ignored, ...rest }) => rest)(raw) : raw;
   const sources = Object.fromEntries(MODEL_PARAMETER_FIELDS.filter(field => values[field] !== undefined).map(field => [field, model?.parameterSources?.[field] ?? { source: "manual" }]));
   return { values, sources };
 }

@@ -387,7 +387,35 @@ export function getPreviewInterruptedItems(zh = isZh()): readonly ConversationIt
 export const PREVIEW_INTERRUPTED_ITEMS: readonly ConversationItem[] = getPreviewInterruptedItems();
 
 /** Threads whose preview tail stands for an interrupted turn (`core.continue` demo). */
-const PREVIEW_INTERRUPTED_THREADS: ReadonlySet<string> = new Set(["t12"]);
+const PREVIEW_INTERRUPTED_THREADS: ReadonlySet<string> = new Set(["t12", "t16"]);
+
+export function getPreviewApiErrorItems(zh = isZh()): readonly ConversationItem[] {
+  return [
+    {
+      kind: "message",
+      itemId: "preview-api-error-user",
+      parentId: null,
+      createdAt: at(1),
+      role: "user",
+      content: [{ type: "text", text: zh ? "帮我用 gemini-3.6-flash 检查一下这个配置有没有问题。" : "Check whether this configuration looks valid with gemini-3.6-flash." }],
+    },
+    {
+      kind: "message",
+      itemId: "preview-api-error-assistant",
+      parentId: "preview-api-error-user",
+      createdAt: at(2),
+      role: "assistant",
+      content: [
+        {
+          type: "text",
+          text: zh
+            ? "请求失败（429 · google · gemini-3.6-flash）：Resource exhausted: quota exceeded for model gemini-3.6-flash."
+            : "Request failed (429 · google · gemini-3.6-flash): Resource exhausted: quota exceeded for model gemini-3.6-flash.",
+        },
+      ],
+    },
+  ];
+}
 
 export function previewTailInterrupted(threadId: string | undefined): boolean {
   return threadId !== undefined && PREVIEW_INTERRUPTED_THREADS.has(threadId);
@@ -396,6 +424,7 @@ export function previewTailInterrupted(threadId: string | undefined): boolean {
 /** Independent transcripts, selected through the existing preview sidebar. */
 export function previewConversationItems(threadId = "t1", zh = isZh()): readonly ConversationItem[] {
   if (threadId === "t0") return [];
+  if (threadId === "t16") return getPreviewApiErrorItems(zh);
   if (previewTailInterrupted(threadId)) return getPreviewInterruptedItems(zh);
   if (threadId === "t10") return previewGalleryItems(zh);
   if (threadId === "t15") return getPreviewContentGalleryItems(zh);

@@ -164,9 +164,11 @@ export function providerModelYamlNode(model: ModelCatalogEntry | ModelProviderMo
   if (parameters.maxContextWindow !== undefined) row.maxContextWindow = parameters.maxContextWindow;
   if (parameters.maxTokens !== undefined) row.maxTokens = parameters.maxTokens;
   if (parameters.reasoning !== undefined) row.reasoning = parameters.reasoning;
-  if (model.image) row.input = ["text", "image"];
-  if (model.tools === false) row.supportsTools = false;
-  const cost = costNode(model.cost, true);
+  const effectiveImage = model.image !== undefined ? model.image : parameters.image;
+  if (effectiveImage) row.input = ["text", "image"];
+  const effectiveTools = model.tools !== undefined ? model.tools : parameters.tools;
+  if (effectiveTools === false) row.supportsTools = false;
+  const cost = costNode(model.cost ?? parameters.cost, true);
   if (cost) row.cost = cost;
   if (model.omitMaxOutputTokens) row.omitMaxOutputTokens = true;
   if (model.premiumMultiplier !== undefined) row.premiumMultiplier = model.premiumMultiplier;

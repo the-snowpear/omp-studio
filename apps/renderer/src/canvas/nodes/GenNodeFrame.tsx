@@ -56,6 +56,50 @@ const PORT_LIMIT: Partial<Record<CanvasPort, number>> = {
   audio: 1,
 };
 
+function formatClockDuration(ms: number): string {
+  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours}:${String(minutes % 60).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function formatRunDuration(startedAt: number, finishedAt: number | undefined): string {
+  if (finishedAt === undefined || !Number.isFinite(startedAt) || !Number.isFinite(finishedAt) || finishedAt < startedAt)
+    return "";
+  const ms = finishedAt - startedAt;
+  return ms < 1000 ? "<1s" : formatClockDuration(ms);
+}
+
+function formatRunTime(at: number | undefined, language: string): { short: string; full: string } | undefined {
+  if (at === undefined || !Number.isFinite(at)) return undefined;
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return undefined;
+  const now = new Date();
+  const locale = language === "zh" ? "zh-CN" : "en-US";
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const sameDay = sameYear && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  const short = new Intl.DateTimeFormat(
+    locale,
+    sameDay
+      ? { hour: "2-digit", minute: "2-digit", hour12: false }
+      : sameYear
+        ? { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }
+        : { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false },
+  ).format(date);
+  const full = new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(date);
+  return { short, full };
+}
+
 function useElapsed(since: number | undefined, live: boolean) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -65,8 +109,7 @@ function useElapsed(since: number | undefined, live: boolean) {
     return () => clearInterval(timer);
   }, [live]);
   if (!live || since === undefined) return "";
-  const seconds = Math.max(0, Math.round((now - since) / 1000));
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return formatClockDuration(now - since);
 }
 
 export function GenNodeFrame({ item }: { item: CanvasNode }) {
@@ -112,7 +155,7 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
           const detail = await media.read(item.run.jobId);
           await reconcileJob(buffer, media, item.id, detail.job, () => true);
           const current = buffer.get().nodes.find(node => node.id === item.id)?.run;
-          buffer.patch(item.id, { run: { ...current!, state: "cancelled", canResume: false } }, false);
+          buffer.patch(item.id, { run: { ...current!, state: "cancelled", finishedAt: current?.finishedAt ?? Date.now(), canResume: false } }, false);
           await buffer.flush();
           await media.close(item.run.jobId);
         }
@@ -147,6 +190,10 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
   );
   const setCount = fields.filter((k) => params[k] !== undefined && params[k] !== "").length;
   const state = item.run?.state;
+  const runAt = !pending && item.run ? (item.run.finishedAt ?? item.run.startedAt) : undefined;
+  const runTime = formatRunTime(runAt, resolvedLanguage);
+  const runDuration = !pending && item.run ? formatRunDuration(item.run.startedAt, item.run.finishedAt) : "";
+  const runCost = item.run?.cost !== undefined ? `$${item.run.cost}` : "";
   const tone =
     state === "completed"
       ? "ok"
@@ -345,7 +392,22 @@ export function GenNodeFrame({ item }: { item: CanvasNode }) {
         {reason && !pending && !canResume && <small className="cnv-gen-reason">{reason}</small>}
         {saveStatus === "failed" && <button type="button" className="cnv-ghost" disabled={busy}
           onClick={() => void buffer.flush().catch(gen.problem)}>{t("canvas.retrySave")}</button>}
-        {item.run?.cost !== undefined && <small className="cnv-gen-reason">${item.run.cost}</small>}
+        {(runTime || runDuration || runCost) && (
+          <div className="cnv-gen-meta">
+            {runTime && runAt !== undefined && (
+              <time dateTime={new Date(runAt).toISOString()} data-tip={t("canvas.generatedAt", { time: runTime.full })}>
+                <Icon name="clock" extra="sm" />
+                {runTime.short}
+              </time>
+            )}
+            {runDuration && (
+              <span data-tip={t("canvas.runDurationTip", { duration: runDuration })}>
+                {t("canvas.runDuration", { duration: runDuration })}
+              </span>
+            )}
+            {runCost && <span data-tip={t("canvas.runCostTip", { cost: runCost })}>{runCost}</span>}
+          </div>
+        )}
       </div>
       <span className="cnv-gen-out" aria-hidden="true" />
       {review && (

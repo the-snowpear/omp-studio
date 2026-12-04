@@ -30,7 +30,25 @@
 
 ## 更新和维护目录
 
-目录由项目固定 OMP commit 的 `pi-catalog` 生成，正常应用构建和启动不联网。模型页的「检查并更新目录」手动读取本仓库 `main` 分支的 `catalog/model-catalog-v1.json`。格式兼容的更新缓存在 agent 配置目录，网络失败时保留当前目录，没有缓存时使用内置目录。
+内置基线目录由项目固定 OMP commit 的 `pi-catalog` 与 `catalog/model-overrides.json` / `catalog/model-aliases.json` 生成，正常应用构建不联网。
+
+应用启动时会在后台非阻塞地按多源触发链自动拉取最新目录（带 6 小时缓存冷却；模型页的「检查并更新目录」立即强制拉取）：
+
+1. **`models.dev`**（`https://models.dev/api.json`）——叠加在内置基线上，补充新模型及原厂上下文/输出上限、多模态、工具支持、价格与 `reasoning_options`；
+2. **`OpenRouter`**（`https://openrouter.ai/api/v1/models`）——前者失败时自动切换，提取结构化 `reasoning.supported_efforts`、`default_effort`、`mandatory`、多模态与价格，并自动过滤 `0.9 × context_length` 占位输出上限和 `:batch`/`:tee` 等路由变体；
+3. **`jsDelivr CDN`**（Studio 仓库目录镜像）→ **`GitHub Raw`**（本仓库 `main` 分支 `catalog/model-catalog-v1.json`）。
+
+全部源都不可达时保留本地缓存（`studio-model-catalog.v1.json`），没有缓存则回退内置目录。
+
+### 已配置自定义模型的自动补全
+
+目录更新后，Studio 会对 `models.yml` 中已有的自定义模型行（`providers.<id>.models`）自动补全**严格缺失**的字段（如 `cost`、`input` 多模态、`maxTokens`、`contextWindow`、`reasoning`、`thinking`），且遵守以下护栏：
+
+- **只补缺失，不覆盖**：任何已写出的字段（包括显式 `input: ["text"]` 或自定义价格）绝不改动；
+- **仅限唯一精确匹配**：`ambiguous` 多候选条目跳过；
+- **不碰 `modelOverrides`**：原生供应商覆盖项保持继承 OMP 原生目录；
+- **本地供应商跳过价格**：`local: true` 的供应商不自动填 `cost`；
+- **零扰动写入**：仅当实际新增了至少 1 个字段时，按 YAML AST 保留注释写入 `models.yml`，并把新增字段来源记录到 `studio-model-origins.v1.json`。
 
 维护命令：
 
@@ -40,6 +58,6 @@ npm run models:catalog:check
 node --test scripts/model-catalog.test.mjs
 ```
 
-别名在 `catalog/model-aliases.json` 维护，键为 `供应商/API/模型ID`，值为别名数组。目录 JSON 和内置模块应由同一次生成提交，通过 PR 更新，不手工修改生成文件。远程更新源在该文件合入 `main` 后生效。
+别名在 `catalog/model-aliases.json` 维护，键为 `供应商/API/模型ID`，值为别名数组；手工覆写在 `catalog/model-overrides.json`（`entries` 数组）维护。目录 JSON 和内置模块应由同一次生成提交，通过 PR 更新，不手工修改生成文件。
 
 预览模式使用演示目录和本地交互，不读取或保存真实配置。输入 `glm-5` 可查看唯一匹配，输入 `glm-5-gateway` 可演示目录候选有不同参数时的选择流程。

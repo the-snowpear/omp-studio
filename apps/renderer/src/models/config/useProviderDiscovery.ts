@@ -50,7 +50,15 @@ export function useProviderDiscovery({ client, editorState, catalogVersion, setE
     const stillCurrent = () => requestGeneration === fetchGeneration.current && requestIdentity === fetchIdentity.current;
     const adaptFetched = async (models: readonly import("@omp-studio/client-contract").ModelDiscoveryModel[]) => {
       const matches = await Promise.all(models.map(async model => {
-        const endpoint = { ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }), ...(model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens }), ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }) };
+        const endpoint = {
+          ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
+          ...(model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens }),
+          ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
+          ...(model.thinkingConfig ? { thinkingConfig: model.thinkingConfig } : {}),
+          ...(model.image === undefined ? {} : { image: model.image }),
+          ...(model.tools === undefined ? {} : { tools: model.tools }),
+          ...(model.cost ? { cost: model.cost } : {}),
+        };
         const input = { providerId, api: draft.api, modelId: model.id, name: model.name, endpoint, ...(catalogVersion ? { catalogVersion } : {}) };
         const result = preview ? previewModelAdaptation(input) : await client.query("models.adaptation.resolve", input).catch(() => undefined);
         return [model.id, result] as const;

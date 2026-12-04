@@ -1142,6 +1142,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
       const result = await waitReceipt<import("@omp-studio/client-contract").ModelCatalogRefreshResult>(client, handle.requestId);
       setData(current => current ? { ...current, catalog: result.catalog } : current);
       toast(result.message);
+      if ((result.backfilledModels ?? 0) > 0) void refresh();
     } catch (error) { toast(hostErrorMessage(error, t("modelConfig.toastRefreshFailed"))); }
     finally { setCatalogUpdating(false); }
   };

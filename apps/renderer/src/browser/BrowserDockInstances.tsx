@@ -9,10 +9,11 @@ import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import type { BrowserLinkIntent } from "./browserLinks";
 import { planBrowserDockSync, type BrowserDockMemory } from "./browserDockSync";
-import { browserHub, type BrowserSession, type BrowserSessionSnapshot } from "./browserSessions";
+import { browserHub, useBrowserSession, type BrowserSession, type BrowserSessionSnapshot } from "./browserSessions";
 import { supportsNativeBrowser, useManagedBrowserAvailable } from "./BrowserPane";
 import { splitAddress } from "./BrowserToolbar";
 import { ManagedBrowserPane, useBrowserCopy } from "./ManagedBrowserPane";
+import { useBrowserWatch } from "./useNativeBrowserObservation";
 
 function useSessionSnapshots(sessions: readonly BrowserSession[]): readonly BrowserSessionSnapshot[] {
   const key = sessions.map(session => session.id).join("\n");
@@ -31,8 +32,8 @@ function useSessionSnapshots(sessions: readonly BrowserSession[]): readonly Brow
  * the browser, describes them (title, site icon, state, close) and hosts each
  * page's pane. Message and terminal links for this chat open here as well.
  */
-export function BrowserDockInstances({ client, sessionId, available, capabilities, remote, onReferences }: {
-  client?: StudioClient | undefined; sessionId: string | undefined; available: boolean; capabilities: ClientBootstrap["capabilityManifest"] | undefined; remote: boolean;
+export function BrowserDockInstances({ client, sessionId, available, capabilities, remote, watching = false, onReferences }: {
+  client?: StudioClient | undefined; sessionId: string | undefined; available: boolean; capabilities: ClientBootstrap["capabilityManifest"] | undefined; remote: boolean; watching?: boolean | undefined;
   onReferences: (references: BrowserElementReference[]) => void;
 }) {
   const { preview } = usePreviewMode();
@@ -49,6 +50,12 @@ export function BrowserDockInstances({ client, sessionId, available, capabilitie
   const session = useMemo(() => hub && sessionId ? hub.session(sessionId) : null, [hub, sessionId]);
   // Only sync once the dock shows this chat's layout; a half-switched chat must not trade pages.
   const bound = !!session && scope.session === sessionId && !scope.draft;
+  const ownSnap = useBrowserSession(bound ? session : null);
+  // Keep watching while the Agent is running or any browser page exists, even when the sidebar is closed.
+  useBrowserWatch(bound ? session : null, bound && (watching || (ownSnap.state?.pages.length ?? 0) > 0));
+  useEffect(() => {
+    if (bound && session && watching) void session.read();
+  }, [bound, session, watching]);
   const tabs = (Object.entries(pages.browserPages) as [BrowserPagePanelId, (typeof pages.browserPages)[string]][]).filter(([id]) => pages.placed.has(id));
   const sessionIds = [...new Set(tabs.map(([, descriptor]) => descriptor.sessionId))];
   const sessions = useMemo(() => hub ? sessionIds.map(id => hub.session(id)) : [], [hub, sessionIds.join("\n")]);
@@ -64,16 +71,22 @@ export function BrowserDockInstances({ client, sessionId, available, capabilitie
     const title = !page ? descriptor.title || "Browser" : page.url === "about:blank" ? copy("新标签页", "New tab") : page.title && page.title !== page.url ? page.title : splitAddress(page.url).host || page.url;
     const state = page?.status === "loading" ? "busy" as const : page?.status === "error" || page?.status === "crashed" ? "error" as const : page?.status === "released" ? "muted" as const : undefined;
     const human = snap?.state?.control === "human";
+    const isNativeTab = !!page?.descriptor && page.descriptor.transport !== "embedded";
     return {
       id, title, icon: "globe", initialHeight: 320, minHeight: 180, compactLabel: title.slice(0, 2), detail: page && page.url !== "about:blank" ? `${title}\n${page.url}` : title,
       glyph: { image: page?.favicon, state, label: state === "busy" ? copy("正在加载", "Loading") : state === "error" ? copy("加载失败", "Failed to load") : state === "muted" ? copy("未加载", "Not loaded") : undefined },
-      ...(owner ? { close: {
+      ...(isNativeTab ? { close: {
+        run: () => store.dispatch({ type: "hide", panels: [id] }),
+        label: copy(`隐藏 ${title}`, `Hide ${title}`),
+        tip: copy("隐藏浏览器视图（保留 Agent 标签，可随时重开）", "Hide browser view (keeps the Agent tab open to reopen anytime)"),
+        pending: false,
+      } } : owner ? { close: {
         run: () => void owner.closePage(descriptor.pageId), label: copy(`关闭 ${title}`, `Close ${title}`),
         tip: human || !snap?.state?.pages.length ? copy("关闭网页", "Close page") : copy("关闭网页（等 Agent 当前一步做完）", "Close page (after the Agent's current step)"),
         pending: !!snap?.closing.includes(descriptor.pageId), pendingTip: copy("等 Agent 当前一步做完后关闭", "Closes after the Agent's current step"),
       } } : {}),
     };
-  }), [tabs.map(([id]) => id).join("\n"), snapshots, sessions, copy]);
+  }), [tabs.map(([id]) => id).join("\n"), snapshots, sessions, copy, store]);
   useLayoutEffect(() => { setBrowserPageDefinitions(definitions); }, [definitions, setBrowserPageDefinitions]);
   useLayoutEffect(() => () => setBrowserPageDefinitions([]), [setBrowserPageDefinitions]);
 

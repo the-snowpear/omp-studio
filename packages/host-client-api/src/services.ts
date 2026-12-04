@@ -28,6 +28,7 @@ import type {
   ClientErrorCode,
   ConversationTranscriptReadPage,
   ConfigWriteResult,
+  ContinueTurnOutcome,
   DiagnosticEntryId,
   ExtensibilityReadModel,
   McpLogsReadModel,
@@ -334,6 +335,7 @@ export type HostInvokeOutcome =
   | SessionTreeCommandOutcome
   | BtwAskOutcome
   | BtwBranchOutcome
+  | ContinueTurnOutcome
   | StudioRuntimeSettingsGetResult
   | StudioRuntimeSettingsSetResult
   | StudioPlanSaveAndQuitResult
@@ -342,6 +344,7 @@ export type HostInvokeOutcome =
 /** One session-history row as supplied by the Host-side catalog provider. */
 export interface HostCatalogEntry {
   readonly waitingForApproval?: boolean;
+  readonly lastTurnError?: boolean;
   /** Opaque OMP session identity; the facade derives all public ids from it deterministically. */
   readonly sessionId: string;
   /** Safe display title; the facade bounds and sanitizes it again. */
@@ -489,6 +492,7 @@ export type HostRuntimeInstallProbe = () => RuntimeInstallState | Promise<Runtim
 export interface HostModelsService {
   resolveAdaptation?(input: ModelAdaptationInput): Promise<ModelAdaptationResult>;
   refreshCatalog?(): Promise<ModelCatalogRefreshResult>;
+  syncCatalogOnStartup?(options?: { readonly maxAgeMs?: number }): Promise<ModelCatalogRefreshResult | undefined>;
   get(): ModelConfigReadModel | Promise<ModelConfigReadModel>;
   upsertProvider(input: ModelProviderUpsertInput): ConfigWriteResult | Promise<ConfigWriteResult>;
   deleteProvider(input: { readonly id: string; readonly expectedHash?: string }): ConfigWriteResult | Promise<ConfigWriteResult>;
@@ -739,8 +743,8 @@ export interface HostSemanticCommandService {
    * an `OperatorInvokeOutcome` (command output beside the snapshot);
    * `session.tree.navigate` / `session.tree.branch` return the snapshot plus
    * editor fill-back; `btw.ask` returns the ephemeral id and branch token,
-   * `btw.branch` the branch outcome; every other operation returns the
-   * post-command snapshot.
+   * `btw.branch` the branch outcome; `core.continue` returns whether the turn
+   * started and how it resumed. Other operations return the post-command snapshot.
    */
   invoke?(
     operation: StudioOperation,

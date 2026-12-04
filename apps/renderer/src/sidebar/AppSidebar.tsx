@@ -37,6 +37,7 @@ import { ThreadCompletedChip } from "./ThreadCompletedChip";
 import { residentForSession, residentRowsOf, threadRunningFromLive } from "./threadRunning";
 import { sidebarProjectOrder } from "./projectOrder";
 import { isPlaceholderSessionTitle, projectHasSession, provisionalThreadForHistoryEntry, sidebarThreadTitle } from "./provisionalThread";
+import { threadErrorFromLive } from "./threadError";
 import { waitKindFromLive } from "./threadWait";
 import { useGitRepository } from "../git/useGitRepository";
 import { buildGitStatusLookup } from "../git/treeStatus";
@@ -320,6 +321,17 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
     ...(liveSnapshot?.plan?.status === undefined ? {} : { planStatus: liveSnapshot.plan.status }),
     ...(liveSnapshot?.waitingForApproval === undefined ? {} : { snapshotWaitingForApproval: liveSnapshot.waitingForApproval }),
     ...(persistedWaitingForApproval === undefined ? {} : { persistedWaitingForApproval }),
+  });
+  const threadErrorForSession = (sessionId: SessionId | undefined, persistedLastTurnError?: boolean) => threadErrorFromLive({
+    ...(sessionId === undefined ? {} : { sessionId }),
+    ...(hasResidentModel ? { residents: residentRows } : {}),
+    ...(liveSnapshot?.sessionId === undefined ? {} : { snapshotSessionId: liveSnapshot.sessionId }),
+    ...(liveSnapshot?.isStreaming === undefined ? {} : { snapshotStreaming: liveSnapshot.isStreaming }),
+    ...(liveSnapshot?.isCompacting === undefined ? {} : { snapshotCompacting: liveSnapshot.isCompacting }),
+    ...(liveSnapshot?.retry === undefined ? {} : { snapshotRetryActive: true }),
+    ...(liveSnapshot?.lastTurnError === undefined ? {} : { snapshotLastTurnError: liveSnapshot.lastTurnError }),
+    ...(liveSnapshot?.lastTurnOutcome === undefined ? {} : { snapshotLastTurnOutcome: liveSnapshot.lastTurnOutcome }),
+    ...(persistedLastTurnError === undefined ? {} : { persistedLastTurnError }),
   });
   const activity = useSidebarActivity(client, residentRows, chrome.projectHistories, chrome.expandedProjects, preview);
   const isRecentlyCompleted = (id?: SessionId) => id !== undefined && activity.ended.has(id);
@@ -614,10 +626,11 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                     {visible.map((thread) => {
                       const wait = thread.id === "t3" ? chrome.previewDeckWait : thread.wait;
                       const running = thread.status === "running";
-                      const completed = thread.recentlyEnded && !running && !wait;
+                      const errored = !running && !wait && thread.lastTurnError === true;
+                      const completed = thread.recentlyEnded && !running && !wait && !errored;
                       return (
                       <div
-                        className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}`}
+                        className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
                         key={thread.id}
                         onContextMenu={(event) => openRowMenuAtCursor(event, thread.id)}
                       >
@@ -629,7 +642,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                           onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: { targetId: mdi.document.ref.targetId, workspaceId: project.id, previewProjectId: project.id, previewThreadId: thread.id }, title: thread.title, identity: thread.msgs > 0 ? { sessionId: previewSessionId(thread.id), source: { targetId: null, workspaceId: project.id as WorkspaceId, workspaceName: project.name, previewThreadId: thread.id, title: thread.title }, messages: [] } : undefined }, zh); }}
                           onClick={() => chrome.onSelectPreviewThread(thread.id)}
                         >
-                          <ThreadSpin running={running} />
+                          <ThreadSpin running={running} errored={errored} />
                           <span className="t-title"><SessionTitleMark row={previewSessionTitle(thread.id,thread.title)} title={thread.title}/><span className="t-scroll">{thread.title}</span></span>
                           {wait || running || completed ? null : <span className="t-meta">{thread.time}</span>}
                           {wait ? <ThreadWaitChip kind={wait} /> : completed ? <ThreadCompletedChip /> : null}
@@ -759,9 +772,10 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                           const transientTitle = thread.sessionId === liveSnapshot?.sessionId && liveSnapshotTitle
                             ? liveSnapshotTitle
                             : thread.title;
+                          const errored = !thread.running && threadErrorForSession(thread.sessionId);
                           return (
                           <div
-                            className={`thread-row${thread.running ? " running" : ""}`}
+                            className={`thread-row${thread.running ? " running" : ""}${errored ? " has-error" : ""}`}
                             key={`provisional:${thread.sessionId}`}
                             onContextMenu={(event: ReactMouseEvent) => openRowMenuAtCursor(event, `provisional:${String(thread.sessionId)}`)}
                           >
@@ -774,7 +788,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                               onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: { targetId: mdi.document.ref.targetId, workspaceId: thread.workspaceId, ...(thread.submitted ? { sessionId: thread.sessionId } : { draftId: thread.sessionId }) }, title: transientTitle }, zh); }}
                               onClick={() => chrome.onSelectProvisionalThread(thread)}
                             >
-                              <ThreadSpin running={thread.running} />
+                              <ThreadSpin running={thread.running} errored={errored} />
                               <span className="t-title"><SessionTitleMark row={titleMetadata.rows.get(String(thread.sessionId))} title={transientTitle}/><span className="t-scroll">{transientTitle}</span></span>
                               {/* 未发送的草稿行挂一个中性 tag，和进入历史目录后的真实会话区分。 */}
                               {!thread.submitted ? (
@@ -865,10 +879,11 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                         const resolvedEntryTitle = sidebarThreadTitle(entry, provisional, t("conversation.untitledSession"), entryLiveTitle);
                         const wait = threadWaitForSession(entry.sessionId, entry.waitingForApproval);
                         const running = entryRunning(entry);
-                        const completed = !wait && !running && isRecentlyCompleted(entry.sessionId);
+                        const errored = !wait && !running && threadErrorForSession(entry.sessionId, entry.lastTurnError);
+                        const completed = !wait && !running && !errored && isRecentlyCompleted(entry.sessionId);
                         return (
                         <div
-                          className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}`}
+                          className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
                           key={entry.historyId}
                           onContextMenu={(event) => openRowMenuAtCursor(event, entry.historyId)}
                         >
@@ -880,7 +895,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                             onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: { targetId: mdi.document.ref.targetId, workspaceId: workspace.workspaceId, sessionId: entry.sessionId, threadId: entry.threadId, historyId: entry.historyId }, title: resolvedEntryTitle }, zh); }}
                             onClick={() => chrome.onSelectThread(entry, workspace.workspaceId as WorkspaceId)}
                           >
-                            <ThreadSpin running={running} />
+                            <ThreadSpin running={running} errored={errored} />
                             <span className="t-title">
                               {entry.pinned === true ? <span className="t-pin" role="img" aria-label={t("history.pinned")}><Icon name="pin" extra="sm" /></span> : null}
                               <SessionTitleMark row={titleMetadata.rows.get(entry.sessionId ?? "")} title={resolvedEntryTitle}/><span className="t-scroll">{resolvedEntryTitle}</span>

@@ -198,7 +198,7 @@ export class CanvasProjectStore {
       } catch (error) {
         if (!(error instanceof StudioHostError) ||
           !["INVALID_ARGUMENT", "COMMAND_BLOCKED", "CAPABILITY_UNAVAILABLE"].includes(error.code)) return;
-        run = { ...binding.run, state: "failed", error: error.message, canResume: false };
+        run = { ...binding.run, state: "failed", finishedAt: Date.now(), error: error.message, canResume: false };
       }
       await this.#serial(async () => {
         const { dir } = await this.#locate(project.projectId);

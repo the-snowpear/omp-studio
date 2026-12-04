@@ -529,8 +529,8 @@ function pickExpandTarget(): { readonly row: HTMLElement; readonly header: HTMLE
     for (let index = 0; index < items.length - 1; index += 1) {
       const item = items[index]!;
       if (item.classList.contains("open") || item.dataset.status === "running") continue;
-      const header = item.querySelector<HTMLElement>("button.tl-row");
-      const probe = items[index + 1]!.querySelector<HTMLElement>("button.tl-row");
+      const header = item.querySelector<HTMLElement>(".tl-row");
+      const probe = items[index + 1]!.querySelector<HTMLElement>(".tl-row");
       if (header === null || probe === null || !onScreen(header)) continue;
       const rect = header.getBoundingClientRect();
       if (rect.top < view.top || rect.bottom > view.bottom) continue;

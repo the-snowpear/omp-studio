@@ -68,4 +68,17 @@ describe("file windows", () => {
     expect(locatePanel(store.getSnapshot().layout, diagram)).toBeUndefined();
     store.dispose();
   });
+  it("opens in the right sidebar and expands it when region is right", () => {
+    const initial = createDefaultLayout();
+    expect(initial.right.visible).toBe(false);
+    const opened = dockReducer(initial, { type: "file-open", panel, descriptor, region: "right" });
+    expect(opened.right.visible).toBe(true);
+    expect(locatePanel(opened, panel)?.region).toBe("right");
+    expect(opened.right.groups[0]?.active).toBe(panel);
+    const collapsed = dockReducer(opened, { type: "region", region: "right", visible: false });
+    expect(collapsed.right.visible).toBe(false);
+    const reopened = dockReducer(collapsed, { type: "open", panel });
+    expect(reopened.right.visible).toBe(true);
+    expect(reopened.right.groups[0]?.active).toBe(panel);
+  });
 });

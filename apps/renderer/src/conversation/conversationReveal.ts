@@ -58,7 +58,7 @@ export function revealConversationTool(
   );
   if (node === null) return false;
   if (toolNode !== null && !toolNode.classList.contains("open")) {
-    toolNode.querySelector<HTMLButtonElement>("button.tl-row")?.click();
+    toolNode.querySelector<HTMLElement>(".tl-row")?.click();
   }
   const top = scrollOffsetToCenter(scroller, node);
   if (typeof scroller.scrollTo === "function") {

@@ -18,6 +18,7 @@ export interface CanvasRunState {
   readonly jobId: string;
   readonly state: MediaJob["state"] | "submitting" | "lost";
   readonly startedAt: number;
+  readonly finishedAt?: number;
   readonly error?: string;
   readonly cost?: number;
   readonly canResume?: boolean;
@@ -83,6 +84,7 @@ export function canvasRunFromJob(job: MediaJob, collected?: readonly string[]): 
     jobId: job.id,
     state: job.state,
     startedAt: job.createdAt,
+    ...(!canvasRunActive(job.state) && Number.isFinite(job.updatedAt) ? { finishedAt: job.updatedAt } : {}),
     canResume: job.canResume,
     ...(job.error ? { error: job.error } : {}),
     ...(job.cost !== undefined ? { cost: job.cost } : {}),

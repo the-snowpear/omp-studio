@@ -5,7 +5,10 @@ import type { TernInputStep } from "../src/tools/browser/tern/keys";
 import type { TernSocketClient } from "../src/tools/browser/tern/wire";
 import { WebKitHost, type WebKitViewState } from "../src/tools/browser/webkit/host";
 import { WebKitViewer, type WebKitViewerEvents } from "../src/tools/browser/webkit/viewer";
-import { NativeBrowserObservationAdapter } from "../src/studio/services/browser-observation-adapter";
+import {
+	NativeBrowserObservationAdapter,
+	parseJpegDimensions,
+} from "../src/studio/services/browser-observation-adapter";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
 function nativeView(capture: () => Promise<string> = async () => PNG) {
@@ -182,4 +185,15 @@ test("a retired same-view viewer cannot hide the new holder's window or forward 
 		request.mockRestore();
 		supports.mockRestore();
 	}
+});
+
+test("parseJpegDimensions reads SOF0/SOF2 dimensions quickly and rejects non-JPEG bytes", () => {
+	// Minimal SOI + APP0 + SOF0 (width=1280, height=720) + EOI
+	const jpeg = Buffer.from([
+		0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x02, 0xd0, 0x05, 0x00, 0x01, 0x01,
+		0x11, 0x00, 0xff, 0xd9,
+	]);
+	expect(parseJpegDimensions(jpeg, jpeg.length)).toEqual({ width: 1280, height: 720 });
+	const png = Buffer.from(PNG, "base64");
+	expect(parseJpegDimensions(png, png.length)).toBeUndefined();
 });

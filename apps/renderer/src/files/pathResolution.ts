@@ -183,3 +183,11 @@ export async function resolvePathOnOpen(owner: string, path: string, target: Pat
     return undefined;
   }
 }
+
+export function peekFilePathKind(owner: string, path: string, target: PathTarget): FilePathKind | undefined {
+  return resolvers.get(owner)?.kind(pathKey(path, target));
+}
+
+export function hasPathResolver(owner: string): boolean {
+  return resolvers.has(owner);
+}

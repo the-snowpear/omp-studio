@@ -1,7 +1,8 @@
-import { createModelCatalogService, createModelOriginStore } from "./model-adaptation.js";
+import { createModelCatalogService, createModelOriginStore, type CatalogSourceDescriptor } from "./model-adaptation.js";
+import { isOpenRouterPlaceholderMaxTokens, parseOpenRouterPricing, parseOpenRouterReasoning } from "./model-catalog-sources.js";
 import { hostText } from "./locale.js";
-import { modelParameterValues, parseModelThinkingConfig, providerModelYamlNode, providerOverrideYamlNode } from "@omp-studio/client-contract";
-import type { ModelParameterValues, ModelParameterSources } from "@omp-studio/client-contract";
+import { modelParameterValues, modelThinkingYamlNode, parseModelThinkingConfig, providerModelYamlNode, providerOverrideYamlNode } from "@omp-studio/client-contract";
+import type { ModelCatalogDocument, ModelParameterValues, ModelParameterSources } from "@omp-studio/client-contract";
 import { migrateModelRoleConfig } from "./model-role-migration.js";
 import { readWebRouting, writeWebRouting } from "./web-routing.js";
 /**
@@ -25,6 +26,7 @@ import type {
   ModelApiKind,
   ModelAuthType,
   ModelCatalogEntry,
+  ModelCatalogRefreshResult,
   ModelExecutionMetadata,
   ModelConfigReadModel,
   ModelCostMeta,
@@ -282,6 +284,10 @@ export interface OmpModelsAdapterOptions {
   /** Agent config directory; defaults to `~/.omp/agent` (test injection). */
   readonly agentDir?: string;
   readonly catalogCachePath?: string;
+  readonly catalogSources?: readonly CatalogSourceDescriptor[];
+  readonly catalogTimeoutMs?: number;
+  readonly catalogBuiltin?: ModelCatalogDocument;
+  readonly now?: () => Date;
   /** Active workspace cwd for project-scoped role writes. */
   readonly getCwd?: () => string | undefined;
   /** Auth sqlite path; defaults to `{agentDir}/agent.db`. */
@@ -466,9 +472,8 @@ function probeReasoning(row: Record<string, unknown>): boolean | undefined {
   const capabilities = probeRecord(row.capabilities);
   if (typeof capabilities?.reasoning === "boolean" && row.reasoning === undefined && metadata?.reasoning === undefined) return capabilities.reasoning;
   if (typeof (metadata?.reasoning ?? row.reasoning) === "boolean") return (metadata?.reasoning ?? row.reasoning) as boolean;
-  if (Array.isArray(row.supported_parameters)) {
-    return row.supported_parameters.some((item) => typeof item === "string" && item.toLowerCase().includes("reasoning"));
-  }
+  const openRouterReasoning = parseOpenRouterReasoning(row);
+  if (openRouterReasoning.reasoning !== undefined) return openRouterReasoning.reasoning;
   if (Array.isArray(row.capabilities)) {
     return row.capabilities.some(
       (item) => typeof item === "string" && (item.toLowerCase() === "thinking" || item.toLowerCase() === "reasoning"),
@@ -492,17 +497,30 @@ function probeModelMeta(row: Record<string, unknown>): Omit<ModelDiscoveryModel,
     probePositiveInt(row.max_context_length) ??
     probePositiveInt(row.inputTokenLimit) ??
     probePositiveInt(topProvider?.context_length);
-  const maxTokens =
+  const rawMaxTokens =
     probePositiveInt(row.maxTokens) ??
     probePositiveInt(topProvider?.max_completion_tokens) ??
     probePositiveInt(row.max_output_tokens) ??
     probePositiveInt(row.outputTokenLimit) ??
     probePositiveInt(row.max_tokens);
+  const maxTokens = rawMaxTokens !== undefined && !(topProvider?.max_completion_tokens !== undefined && isOpenRouterPlaceholderMaxTokens(rawMaxTokens, contextWindow))
+    ? rawMaxTokens
+    : undefined;
+  const openRouterReasoning = parseOpenRouterReasoning(row, typeof row.api === "string" ? row.api : "openrouter");
   const reasoning = probeReasoning(row);
   const levels = Array.isArray(row.supported_reasoning_levels) ? row.supported_reasoning_levels.map(value => typeof value === "string" ? value.toLowerCase() : typeof probeRecord(value)?.effort === "string" ? String(probeRecord(value)?.effort).toLowerCase() : "").filter(value => ["minimal", "low", "medium", "high", "xhigh", "max"].includes(value)) : [];
   const defaultLevel = typeof row.default_reasoning_level === "string" ? row.default_reasoning_level.toLowerCase() : undefined;
-  const thinkingConfig = reasoning === false ? undefined : parseModelThinkingConfig(row.thinking) ?? parseModelThinkingConfig({ mode: "effort", efforts: levels, defaultLevel, effortMap: row.reasoning_effort_map, ...(typeof row.reasoning_required === "boolean" ? { requiresEffort: row.reasoning_required } : {}) });
+  const thinkingConfig = reasoning === false
+    ? undefined
+    : parseModelThinkingConfig(row.thinking)
+      ?? openRouterReasoning.thinkingConfig
+      ?? parseModelThinkingConfig({ mode: "effort", efforts: levels, defaultLevel, effortMap: row.reasoning_effort_map, ...(typeof row.reasoning_required === "boolean" ? { requiresEffort: row.reasoning_required } : {}) });
   const image = probeImageInput(row) ?? (typeof probeRecord(row.capabilities)?.vision === "boolean" ? probeRecord(row.capabilities)!.vision as boolean : undefined);
+  const supportedParams = Array.isArray(row.supported_parameters)
+    ? row.supported_parameters.filter((item): item is string => typeof item === "string").map(item => item.toLowerCase())
+    : undefined;
+  const tools = supportedParams ? supportedParams.includes("tools") : undefined;
+  const cost = parseOpenRouterPricing(row.pricing);
   const nativeInfo = probeRecord(row.model_info);
   const judge = row.type === "decision" || row.mode === "decisions" || nativeInfo?.mode === "decisions";
   return {
@@ -514,6 +532,8 @@ function probeModelMeta(row: Record<string, unknown>): Omit<ModelDiscoveryModel,
     ...(maxTokens === undefined ? {} : { maxTokens }),
     ...(reasoning === undefined ? {} : { reasoning }),
     ...(image === undefined ? {} : { image }),
+    ...(tools === undefined ? {} : { tools }),
+    ...(cost ? { cost } : {}),
   };
 }
 
@@ -948,6 +968,10 @@ function parametersFromYaml(row: Record<string, YamlValue>): ModelParameterValue
   const shape = asRecord(row.snapcompactShape);
   const variant = stringOf(shape?.variant);
   const frameSize = numberOf(shape?.frameSize);
+  const input = row.input;
+  const image = Array.isArray(input) ? input.includes("image") : undefined;
+  const tools = typeof row.supportsTools === "boolean" ? row.supportsTools : undefined;
+  const cost = costOf(row.cost);
   return {
     ...(variant ? { snapcompactShape: { variant, ...(frameSize === undefined ? {} : { frameSize }) } } : {}),
     ...(numberOf(row.contextWindow) === undefined ? {} : { contextWindow: numberOf(row.contextWindow)! }),
@@ -955,6 +979,9 @@ function parametersFromYaml(row: Record<string, YamlValue>): ModelParameterValue
     ...(numberOf(row.maxTokens) === undefined ? {} : { maxTokens: numberOf(row.maxTokens)! }),
     ...(typeof row.reasoning === "boolean" ? { reasoning: row.reasoning } : {}),
     ...(thinkingConfig ? { thinkingConfig } : {}),
+    ...(image === undefined ? {} : { image }),
+    ...(tools === undefined ? {} : { tools }),
+    ...(cost ? { cost } : {}),
   };
 }
 
@@ -1717,7 +1744,14 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
   const openUrl = options.openUrl;
   const doFetch = options.fetch ?? globalThis.fetch;
   const agentDirectory = options.agentDir ?? defaultAgentDir();
-  const catalog = createModelCatalogService({ cachePath: options.catalogCachePath ?? join(agentDirectory, "studio-model-catalog.v1.json"), fetch: doFetch });
+  const catalog = createModelCatalogService({
+    cachePath: options.catalogCachePath ?? join(agentDirectory, "studio-model-catalog.v1.json"),
+    fetch: doFetch,
+    ...(options.catalogSources ? { sources: options.catalogSources } : {}),
+    ...(options.catalogTimeoutMs === undefined ? {} : { timeoutMs: options.catalogTimeoutMs }),
+    ...(options.catalogBuiltin ? { builtin: options.catalogBuiltin } : {}),
+    ...(options.now ? { now: options.now } : {}),
+  });
   const origins = createModelOriginStore(agentDirectory);
 
 
@@ -2158,6 +2192,147 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       return true;
   }
 
+  /**
+   * Fill strictly missing fields (e.g. cost, multimodal input, capacity, thinking)
+   * on already-configured custom models in `models.yml` using exact catalog matches.
+   * Never overwrites any existing field, never touches `modelOverrides`, skips
+   * pricing for `local: true` providers, and preserves YAML comments/formatting.
+   */
+  async function backfillIncompleteModels(): Promise<number> {
+    const paths = await resolvePaths();
+    if (!paths || !(await fileExists(paths.modelsPath))) return 0;
+    let file;
+    try {
+      file = await readModelsFile(paths.modelsPath);
+    } catch {
+      return 0;
+    }
+    if (!file.text.trim()) return 0;
+    const doc: import("yaml").Document = parseDocument(file.text, { prettyErrors: false });
+    if (doc.errors.length > 0) return 0;
+    const providers = asRecord(file.root.providers);
+    if (!providers) return 0;
+
+    const savedSources = await origins.reader();
+    let updatedModels = 0;
+    const originUpdates = new Map<string, Record<string, { values: ModelParameterValues; sources: ModelParameterSources }>>();
+
+    for (const [providerId, rawProvider] of Object.entries(providers)) {
+      const provider = asRecord(rawProvider);
+      if (!provider || !Array.isArray(provider.models) || provider.models.length === 0) continue;
+      const providerApi = stringOf(provider.api);
+      const isLocal = provider.local === true;
+      let providerTouched = false;
+      const providerOriginRecords: Record<string, { values: ModelParameterValues; sources: ModelParameterSources }> = {};
+
+      for (let idx = 0; idx < provider.models.length; idx++) {
+        const row = asRecord(provider.models[idx]);
+        if (!row) continue;
+        const modelId = stringOf(row.id);
+        if (!modelId) continue;
+        const beforeValues = parametersFromYaml(row);
+        const existingSources = savedSources(providerId, modelId, beforeValues);
+        const kind = parseModelKind(row.kind);
+        if (kind !== undefined && kind !== "chat" && kind !== "tiny") {
+          providerOriginRecords[modelId] = { values: beforeValues, sources: existingSources };
+          continue;
+        }
+        const modelApi = mapApi(stringOf(row.api) ?? providerApi);
+        const modelName = stringOf(row.name);
+        const resolved = await catalog.resolve({ providerId, api: modelApi, modelId, ...(modelName ? { name: modelName } : {}) });
+        if (resolved.status !== "matched") {
+          providerOriginRecords[modelId] = { values: beforeValues, sources: existingSources };
+          continue;
+        }
+        const rec = resolved.values;
+        const nextSources: Record<string, import("@omp-studio/client-contract").ModelParameterOrigin> = { ...existingSources };
+        let modelTouched = false;
+        const setMissing = (yamlKey: string, paramField: import("@omp-studio/client-contract").ModelParameterField, yamlVal: unknown) => {
+          doc.setIn(["providers", providerId, "models", idx, yamlKey], yamlVal);
+          row[yamlKey] = yamlVal as YamlValue;
+          nextSources[paramField] = resolved.sources[paramField] ?? { source: "catalog", catalogVersion: resolved.catalogVersion, catalogModel: resolved.candidates[0]?.key ?? "" };
+          modelTouched = true;
+        };
+
+        if (!Object.hasOwn(row, "contextWindow") && rec.contextWindow !== undefined) {
+          setMissing("contextWindow", "contextWindow", rec.contextWindow);
+        }
+        const effectiveContext = numberOf(row.contextWindow);
+        if (!Object.hasOwn(row, "maxContextWindow") && rec.maxContextWindow !== undefined && (effectiveContext === undefined || rec.maxContextWindow >= effectiveContext)) {
+          setMissing("maxContextWindow", "maxContextWindow", rec.maxContextWindow);
+        }
+        if (!Object.hasOwn(row, "maxTokens") && rec.maxTokens !== undefined) {
+          setMissing("maxTokens", "maxTokens", rec.maxTokens);
+        }
+        if (!Object.hasOwn(row, "reasoning") && rec.reasoning !== undefined) {
+          setMissing("reasoning", "reasoning", rec.reasoning);
+        }
+        const effectiveReasoning = typeof row.reasoning === "boolean" ? row.reasoning : undefined;
+        if (!Object.hasOwn(row, "thinking") && rec.thinkingConfig && effectiveReasoning !== false) {
+          const thinkingNode = modelThinkingYamlNode(rec.thinkingConfig, undefined, undefined);
+          if (thinkingNode) setMissing("thinking", "thinkingConfig", thinkingNode);
+        }
+        if (!Object.hasOwn(row, "input") && rec.image === true) {
+          setMissing("input", "image", ["text", "image"]);
+        }
+        if (!Object.hasOwn(row, "supportsTools") && rec.tools === false) {
+          setMissing("supportsTools", "tools", false);
+        }
+        if (!Object.hasOwn(row, "cost") && !isLocal && rec.cost) {
+          setMissing("cost", "cost", {
+            input: rec.cost.input ?? 0,
+            output: rec.cost.output ?? 0,
+            cacheRead: rec.cost.cacheRead ?? 0,
+            cacheWrite: rec.cost.cacheWrite ?? 0,
+          });
+        }
+
+        if (modelTouched) {
+          updatedModels += 1;
+          providerTouched = true;
+        }
+        providerOriginRecords[modelId] = { values: parametersFromYaml(row), sources: nextSources };
+      }
+
+      if (providerTouched) {
+        for (const [overrideId, rawOverride] of Object.entries(asRecord(provider.modelOverrides) ?? {})) {
+          const overrideRow = asRecord(rawOverride);
+          if (!overrideRow) continue;
+          const values = parametersFromYaml(overrideRow);
+          providerOriginRecords[overrideId] = { values, sources: savedSources(providerId, overrideId, values) };
+        }
+        originUpdates.set(providerId, providerOriginRecords);
+      }
+    }
+
+    if (updatedModels === 0) return 0;
+
+    let latestText = "";
+    try { latestText = await readFile(paths.modelsPath, "utf8"); } catch { return 0; }
+    if (hashText(latestText) !== file.hash) return 0;
+    const rendered = doc.toString();
+    const out = file.text.includes("\r\n") ? rendered.replace(/\n/g, "\r\n") : rendered;
+    await writeFile(paths.modelsPath, out, "utf8");
+    for (const [providerId, records] of originUpdates) {
+      try { await origins.save(providerId, records); } catch { /* Provenance sidecar is best-effort. */ }
+    }
+    return updatedModels;
+  }
+
+  async function refreshAndBackfill(refreshed: ModelCatalogRefreshResult): Promise<ModelCatalogRefreshResult> {
+    const backfilledModels = await backfillIncompleteModels();
+    if (backfilledModels === 0) return refreshed;
+    const suffix = hostText(
+      `，并已自动补全 ${backfilledModels} 个自定义模型的缺失参数`,
+      `, and auto-filled missing parameters for ${backfilledModels} custom model(s)`,
+    );
+    return {
+      ...refreshed,
+      backfilledModels,
+      message: `${refreshed.message}${suffix}`,
+    };
+  }
+
   return {
     async get(): Promise<ModelConfigReadModel> {
       const paths = await resolvePaths();
@@ -2291,7 +2466,24 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
     },
 
     resolveAdaptation: (input) => catalog.resolve(input),
-    refreshCatalog: () => catalog.refresh(),
+    refreshCatalog: async () => refreshAndBackfill(await catalog.refresh()),
+    syncCatalogOnStartup: async (syncOptions) => {
+      const refreshed = await catalog.syncIfStale(syncOptions?.maxAgeMs);
+      if (refreshed) return refreshAndBackfill(refreshed);
+      const backfilledModels = await backfillIncompleteModels();
+      if (backfilledModels === 0) return undefined;
+      const status = await catalog.status();
+      return {
+        updated: false,
+        catalog: status,
+        ...(status.sourceProvider ? { sourceProvider: status.sourceProvider } : {}),
+        backfilledModels,
+        message: hostText(
+          `已自动补全 ${backfilledModels} 个自定义模型的缺失参数`,
+          `Auto-filled missing parameters for ${backfilledModels} custom model(s)`,
+        ),
+      };
+    },
 
     async upsertProvider(input: ModelProviderUpsertInput): Promise<ConfigWriteResult> {
       const paths = await resolvePaths();

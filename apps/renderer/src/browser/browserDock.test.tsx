@@ -9,7 +9,10 @@ import { WORKBENCH_PANELS } from "../panels/registry";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { BrowserDockInstances } from "./BrowserDockInstances";
+import { BrowserRevealProvider, isBrowserPageVisibleInLayout } from "./browserRevealContext";
 import { routeBrowserLink } from "./browserLinks";
+import { browserPagePanelId } from "../dock/types";
+import { ToolBody } from "../conversation/ToolBody";
 
 const ICON = "data:image/png;base64,iVBORw0KGgo=";
 const page = (id: string, patch: Partial<ManagedBrowserPage> = {}): ManagedBrowserPage => ({ id, sessionId: "chat", spaceId: "shared", title: id, url: `https://example.test/${id}`, status: "ready", canGoBack: false, canGoForward: false, zoom: 1, devtools: false, ...patch });
@@ -99,6 +102,64 @@ it("focuses an Agent service page without duplicating it, even after SPA navigat
   expect(browser.commands.filter(command => command.action === "create")).toHaveLength(0);
   expect(browser.commands.filter(command => command.action === "select").at(-1)).toMatchObject({ pageId: "dev" });
   expect(browser.commands.some(command => command.action === "take")).toBe(false);
+});
+
+it("hides a native Agent tab on close without killing it, and reopens it via BrowserRevealProvider from EvalBody", async () => {
+  const nativeDescriptor = {
+    id: "native-1",
+    generation: "native-1",
+    targetId: "target-1",
+    sessionId: "chat",
+    ownerSessionId: "owner-1",
+    ownership: "owned" as const,
+    engine: "chromium" as const,
+    transport: "frames" as const,
+    capabilities: { observe: true, control: true, nativeViewer: false, history: true, console: true, network: true, downloads: true, webmcp: true, pdf: true, cdp: true, tracing: true, zoom: false, find: false, pick: false, devtools: false, settings: false, reasons: {} },
+    name: "agent-tab",
+    title: "Pelican SVG",
+    url: "file:///C:/Playground/pelican.html",
+    kind: "spawned",
+    busy: false,
+    frozen: false,
+    observable: true,
+  };
+  const browser = fakeBrowser({
+    sessionId: "chat",
+    pages: [page("native-1", { title: "Pelican SVG", url: nativeDescriptor.url, descriptor: nativeDescriptor })],
+    activePageId: "native-1",
+    spaces: [{ id: "shared", name: "Shared" }],
+    control: "agent",
+    connection: "connected",
+    settings: { maxTabs: 16, downloadDirectory: "", askDownloadLocation: false },
+    downloads: [],
+    permissions: [],
+  });
+  const store = mount(browser);
+  const panel = browserPagePanelId("chat", "native-1");
+  await screen.findByRole("tab", { name: /Pelican SVG/ });
+  expect(isBrowserPageVisibleInLayout(store.getSnapshot().layout, panel)).toBe(true);
+
+  // Clicking × on a native Agent tab hides the panel instead of closing/killing the Agent's tab.
+  fireEvent.click(screen.getByRole("button", { name: "隐藏 Pelican SVG" }));
+  await waitFor(() => expect(isBrowserPageVisibleInLayout(store.getSnapshot().layout, panel)).toBe(false));
+  expect(browser.commands.some(command => command.action === "close-handoff")).toBe(false);
+  expect(store.getSnapshot().layout.hidden[panel]).toBeDefined();
+
+  // Reopening from EvalBody via BrowserRevealProvider brings the hidden tab and right sidebar back.
+  const reopen = () => {
+    store.dispatch({ type: "browser-page-open", panel, descriptor: { sessionId: "chat", pageId: "native-1", title: "Pelican SVG" }, reveal: true });
+    store.dispatch({ type: "browser-page-focus", panel });
+  };
+  render(
+    <I18nProvider forcedLanguage="zh">
+      <BrowserRevealProvider value={{ pageCount: 1, activeTitle: "Pelican SVG", activeUrl: nativeDescriptor.url, agentActive: true, visible: false, open: reopen }}>
+        <ToolBody tool={{ toolCallId: "eval-browser", toolName: "eval", status: "running", result: { type: "toolResult", toolName: "eval", toolCallId: "eval-browser", isError: false, data: { cells: [{ code: "await browser.open('file:///C:/Playground/pelican.html')" }] } } }} />
+      </BrowserRevealProvider>
+    </I18nProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "打开实时浏览器" }));
+  await waitFor(() => expect(isBrowserPageVisibleInLayout(store.getSnapshot().layout, panel)).toBe(true));
+  expect(store.getSnapshot().layout.right.visible).toBe(true);
 });
 
 it("does not route another conversation or preview service into the real browser", async () => {

@@ -404,9 +404,18 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
       if (action.type === "file-open") next.fileViews[action.panel] = { ...next.fileViews[action.panel], ...action.descriptor };
       else next.diagramViews[action.panel] = { ...action.descriptor };
       next.cards[action.panel] ??= { collapsed: false, height: null };
-      if (!locatePanel(next, action.panel) && !next.hidden[action.panel]) next.hidden[action.panel] = {
-        region: "float", groupId: `float-${action.panel}`, rect: action.rect ?? { x: 100, y: 70, width: action.type === "file-open" ? 800 : 900, height: action.type === "file-open" ? 640 : 680 },
-      };
+      if (!locatePanel(next, action.panel) && !next.hidden[action.panel]) {
+        if (action.type === "file-open" && action.region === "right") {
+          next.hidden[action.panel] = {
+            region: "right",
+            groupId: next.right.groups[0]?.id ?? "right-main",
+          };
+        } else {
+          next.hidden[action.panel] = {
+            region: "float", groupId: `float-${action.panel}`, rect: action.rect ?? { x: 100, y: 70, width: action.type === "file-open" ? 800 : 900, height: action.type === "file-open" ? 640 : 680 },
+          };
+        }
+      }
       return dockReducer(next, { type: "open", panel: action.panel }, locked);
     }
     case "file-close":
@@ -425,7 +434,16 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
       const { panel, descriptor } = action;
       next.browserPages[panel] = { ...next.browserPages[panel], ...descriptor };
       next.cards[panel] ??= { collapsed: false, height: null };
-      if (!locatePanel(next, panel)) { landBrowserPage(next, panel, descriptor.sessionId, action.reveal, action.after); clean(next); }
+      if (!locatePanel(next, panel)) {
+        const previous = next.hidden[panel];
+        if (previous) {
+          placeAt(next, panel, previous);
+          delete next.hidden[panel];
+        } else {
+          landBrowserPage(next, panel, descriptor.sessionId, action.reveal, action.after);
+        }
+        clean(next);
+      }
       if (action.reveal) {
         next.lastBrowserPage = panel;
         const location = locatePanel(next, panel);
@@ -444,7 +462,7 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
       const focused = next.lastBrowserPage, sessionId = focused ? next.browserPages[focused]?.sessionId : undefined;
       const group = focused && panels.includes(focused) ? allGroups(next).find(item => item.panels.includes(focused)) : undefined;
       remove(next, panels);
-      for (const id of panels) { delete next.browserPages[id]; delete next.cards[id]; }
+      for (const id of panels) { delete next.browserPages[id]; delete next.cards[id]; delete next.hidden[id]; }
       clean(next);
       if (focused && !next.browserPages[focused]) {
         // The tab that took the closed one's place is the chat's page now.
@@ -688,10 +706,13 @@ export const applyInstancePreset = (preset: DockLayout, current: DockLayout): Do
   return result;
 };
 
-/** "Browser" in a tools menu shows the chat's focused page when there is one, not a blank start page. */
+/** "Browser" in a tools menu shows the chat's focused page when there is one (even if hidden), not a blank start page. */
 export function browserRevealTarget(layout: DockLayout, sessionId?: string): PanelId {
-  const pages = (Object.keys(layout.browserPages ?? {}) as BrowserPagePanelId[]).filter(id => (sessionId === undefined || layout.browserPages[id]!.sessionId === sessionId) && locatePanel(layout, id));
-  return layout.lastBrowserPage && pages.includes(layout.lastBrowserPage) ? layout.lastBrowserPage : pages[0] ?? "browser";
+  const all = (Object.keys(layout.browserPages ?? {}) as BrowserPagePanelId[]).filter(id => sessionId === undefined || layout.browserPages[id]!.sessionId === sessionId);
+  const placed = all.filter(id => locatePanel(layout, id));
+  const hidden = all.filter(id => !locatePanel(layout, id) && layout.hidden[id]);
+  const candidates = placed.length ? placed : hidden;
+  return layout.lastBrowserPage && candidates.includes(layout.lastBrowserPage) ? layout.lastBrowserPage : candidates[0] ?? "browser";
 }
 
 export function builtInPresets(zh?: boolean): DockPreset[] {
@@ -850,8 +871,17 @@ export function normalizeLayout(value: unknown): DockLayout {
   }
   if (typeof raw.lastAgentPanel === "string" && isAgentPanelId(raw.lastAgentPanel) && layout.agentPanels[raw.lastAgentPanel]) layout.lastAgentPanel = raw.lastAgentPanel as AgentPanelId;
   for (const id of Object.keys(layout.browserPages) as BrowserPagePanelId[]) {
-    // Pages are never hidden: one that lost its place is dropped, and the next sync lands it again.
-    if (!seen.has(id)) { delete layout.browserPages[id]; continue; }
+    const old = record(hidden[id]);
+    const validHidden = !seen.has(id) && ["left", "rail", "right", "bottom", "float"].includes(String(old.region));
+    if (!seen.has(id) && !validHidden) { delete layout.browserPages[id]; continue; }
+    if (validHidden) {
+      layout.hidden[id] = {
+        region: old.region as DockLocation["region"],
+        ...(typeof old.groupId === "string" ? { groupId: old.groupId } : {}),
+        ...(typeof old.index === "number" && Number.isFinite(old.index) ? { index: Math.max(0, Math.floor(old.index)) } : {}),
+        ...(old.region === "float" && old.rect ? { rect: readRect(old.rect) } : {}),
+      };
+    }
     const card = record(record(raw.cards)[id]);
     layout.cards[id] = { collapsed: bool(card.collapsed, false), height: typeof card.height === "number" && Number.isFinite(card.height) ? Math.max(80, card.height) : null };
   }

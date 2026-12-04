@@ -154,17 +154,53 @@ function AssistantStatus({ status }: { status: Extract<TimelineRow, { type: "ass
   return null;
 }
 
-function ProviderErrorDetail({ error }: { error: ConversationMessageError }) {
-  const { resolvedLanguage } = useI18n();
+export function ProviderErrorDetail({ error }: { error: ConversationMessageError }) {
+  const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
+  const [open, setOpen] = useState(true);
+  const [dismissed, setDismissed] = useState(false);
+  const bodyId = useId();
+  useEffect(() => {
+    setOpen(true);
+    setDismissed(false);
+  }, [error.message, error.source, error.status, error.provider, error.model]);
   const meta = [error.status !== undefined ? String(error.status) : undefined, error.provider, error.model]
     .filter((part): part is string => part !== undefined && part.length > 0)
     .join(" · ");
+  if (dismissed) return null;
+  const summary = meta || t("conversation.providerError.label");
   return (
-    <div className="ev-provider-error">
-      {error.source === "agentLoop" || meta ? <div className="ev-provider-error-meta">{error.source === "agentLoop" ? <span className="chip amber xs">{zh ? "Agent 执行流程错误" : "Agent loop error"}</span> : null}{meta ? <span className="muted small">{meta}</span> : null}</div> : null}
-      <p className="ev-provider-error-text">{error.message}</p>
-    </div>
+    <section className={`ev-provider-error${open ? " is-open" : " is-collapsed"}`} aria-label={summary}>
+      <div className="ev-provider-error-head">
+        <button
+          type="button"
+          className="ev-provider-error-toggle"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          aria-label={t(`conversation.providerError.${open ? "collapse" : "expand"}`)}
+          onClick={() => setOpen((current) => !current)}
+        >
+          <Icon name="alert" extra="sm" />
+          <span className="ev-provider-error-summary">
+            {error.source === "agentLoop" ? <span className="chip amber xs">{zh ? "Agent 执行流程错误" : "Agent loop error"}</span> : null}
+            <span className="muted small">{summary}</span>
+          </span>
+          <Icon name="chevron-d" extra="sm ev-provider-error-chevron" />
+        </button>
+        <button
+          type="button"
+          className="ev-msg-copy ev-provider-error-close"
+          aria-label={t("conversation.providerError.dismiss")}
+          data-tip={t("conversation.providerError.dismiss")}
+          onClick={() => setDismissed(true)}
+        >
+          <Icon name="x" extra="sm" />
+        </button>
+      </div>
+      <div id={bodyId} className="ev-provider-error-body">
+        {open ? <p className="ev-provider-error-text">{error.message}</p> : null}
+      </div>
+    </section>
   );
 }
 

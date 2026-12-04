@@ -11,6 +11,7 @@ import { MODEL_PARAMETER_FIELDS, mergeModelParameters, modelParameterValues, typ
 import type {
   AvailableModelRecord,
   ModelCatalogEntry,
+  ModelCostMeta,
   ModelDiscoveryModel,
 } from "@omp-studio/client-contract";
 
@@ -32,6 +33,8 @@ export type FetchedModelCandidate = {
   readonly maxTokens?: number;
   readonly reasoning?: boolean;
   readonly image?: boolean;
+  readonly tools?: boolean;
+  readonly cost?: ModelCostMeta;
   readonly thinking?: ReadonlyArray<string>;
   /** Some metadata came from the local `models.db` catalog, not the endpoint. */
   readonly enriched: boolean;
@@ -62,7 +65,9 @@ export function toCandidates(
     const contextWindow = model.contextWindow ?? known?.contextWindow;
     const maxTokens = model.maxTokens ?? known?.maxTokens;
     const reasoning = model.reasoning ?? known?.reasoning;
-    const image = model.image;
+    const image = model.image ?? known?.image;
+    const tools = model.tools ?? known?.tools;
+    const cost = model.cost ?? known?.cost;
     const kind = model.kind;
     const webSearch = model.webSearch;
     const thinking = model.thinkingConfig?.efforts ?? known?.thinkingConfig?.efforts;
@@ -70,6 +75,9 @@ export function toCandidates(
       (model.contextWindow === undefined && contextWindow !== undefined)
       || (model.maxTokens === undefined && maxTokens !== undefined)
       || (model.reasoning === undefined && reasoning !== undefined)
+      || (model.image === undefined && image !== undefined)
+      || (model.tools === undefined && tools !== undefined)
+      || (model.cost === undefined && cost !== undefined)
       || thinking !== undefined
     );
     const parameters: ModelParameterValues = {
@@ -78,6 +86,9 @@ export function toCandidates(
       ...(model.contextWindow === undefined ? {} : { contextWindow: model.contextWindow }),
       ...(model.maxTokens === undefined ? {} : { maxTokens: model.maxTokens }),
       ...(model.reasoning === undefined ? {} : { reasoning: model.reasoning }),
+      ...(model.image === undefined ? {} : { image: model.image }),
+      ...(model.tools === undefined ? {} : { tools: model.tools }),
+      ...(model.cost ? { cost: model.cost } : {}),
     };
     const parameterSources = adaptation?.sources ?? Object.fromEntries(Object.keys(parameters).map(field => [field, { source: "endpoint" as const }]));
     const existing = existingIds.has(id);
@@ -93,6 +104,8 @@ export function toCandidates(
       ...(maxTokens === undefined ? {} : { maxTokens }),
       ...(reasoning === undefined ? {} : { reasoning }),
       ...(image === undefined ? {} : { image }),
+      ...(tools === undefined ? {} : { tools }),
+      ...(cost ? { cost } : {}),
       ...(kind === undefined ? {} : { kind }),
       ...(webSearch === undefined ? {} : { webSearch }),
       ...(thinking === undefined ? {} : { thinking }),
@@ -146,7 +159,8 @@ export function candidatesToEntries(
     ...(item.parameterSources ? { parameterSources: item.parameterSources } : {}),
     image: item.image === true,
     reasoning: item.reasoning === true,
-    tools: true,
+    tools: item.tools ?? true,
+    ...(item.cost ? { cost: item.cost } : {}),
     status: "available" as const,
     source: "custom" as const,
     ...(item.reasoning === true && item.thinking && item.thinking.length > 0
@@ -181,7 +195,7 @@ export function chooseFetchedModelCandidate(candidate: FetchedModelCandidate, se
   const adaptation = candidate.adaptation!;
   const choices = candidate.catalogChoices ?? adaptation.candidates;
   const endpoint = Object.fromEntries(MODEL_PARAMETER_FIELDS.filter(field => candidate.parameterSources?.[field]?.source === "endpoint").map(field => [field, candidate.parameters?.[field]])) as ModelParameterValues;
-  const { contextWindow: _ctx, maxTokens: _max, reasoning: _reasoning, thinking: _thinking, selectedCatalogKey: _pickedKey, ...rest } = candidate;
+  const { contextWindow: _ctx, maxTokens: _max, reasoning: _reasoning, image: _img, tools: _tools, cost: _cost, thinking: _thinking, selectedCatalogKey: _pickedKey, ...rest } = candidate;
   if (!selected) {
     const sources: ModelParameterSources = Object.fromEntries(MODEL_PARAMETER_FIELDS.filter(field => endpoint[field] !== undefined).map(field => [field, { source: "endpoint" as const }]));
     return {
@@ -189,6 +203,9 @@ export function chooseFetchedModelCandidate(candidate: FetchedModelCandidate, se
       ...(endpoint.contextWindow === undefined ? {} : { contextWindow: endpoint.contextWindow }),
       ...(endpoint.maxTokens === undefined ? {} : { maxTokens: endpoint.maxTokens }),
       ...(endpoint.reasoning === undefined ? {} : { reasoning: endpoint.reasoning }),
+      ...(endpoint.image === undefined ? {} : { image: endpoint.image }),
+      ...(endpoint.tools === undefined ? {} : { tools: endpoint.tools }),
+      ...(endpoint.cost ? { cost: endpoint.cost } : {}),
       ...(endpoint.thinkingConfig ? { thinking: endpoint.thinkingConfig.efforts } : {}),
       parameters: endpoint,
       parameterSources: sources,

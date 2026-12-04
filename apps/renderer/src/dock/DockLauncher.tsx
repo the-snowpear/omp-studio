@@ -4,9 +4,9 @@ import { Icon } from "../icons";
 import { useConversationDom } from "../conversationWorkspace/Context";
 import { useDock, useDockEngine } from "./DockContext";
 import { DockToolsButton, locationDescription, useDockCopy } from "./DockMenus";
-import { locatePanel, panelInstanceIds } from "./model";
+import { browserRevealTarget, locatePanel, panelInstanceIds } from "./model";
 import { TOOL_GROUPS } from "./toolGroups";
-import { isInstancePanelId, isRepeatablePanelId, isScopedPanelId, type PanelDefinition, type PanelId } from "./types";
+import { isBrowserPagePanelId, isInstancePanelId, isRepeatablePanelId, isScopedPanelId, type PanelDefinition, type PanelId } from "./types";
 import "./launcher.css";
 
 /**
@@ -118,7 +118,7 @@ export function DockLauncher({ region, expanded, onExpand, fullscreen, onFullscr
   fullscreen: boolean;
   onFullscreen: () => void;
 }) {
-  const { definitions, layout, store, preferences } = useDock();
+  const { definitions, layout, store, preferences, scope } = useDock();
   const copy = useDockCopy();
   const available = definitions.filter(definition => definition.id !== "agent-detail" && !isInstancePanelId(definition.id) && !isScopedPanelId(definition.id));
   const byId = new Map(available.map(definition => [definition.id, definition]));
@@ -127,7 +127,16 @@ export function DockLauncher({ region, expanded, onExpand, fullscreen, onFullscr
   const rest = available.filter(definition => !PRIMARY.includes(definition.id))
     .sort((a, b) => (grouped.indexOf(a.id) + 1 || 999) - (grouped.indexOf(b.id) + 1 || 999));
   const locked = preferences.locked;
-  const open = (panel: PanelId) => { if (!locked) store.openIn(panel, { region }); };
+  const open = (panel: PanelId) => {
+    if (locked) return;
+    const target = panel === "browser" ? browserRevealTarget(layout, scope.session) : panel;
+    if (isBrowserPagePanelId(target)) {
+      store.openIn(target, { region });
+      store.dispatch({ type: "browser-page-focus", panel: target });
+      return;
+    }
+    store.openIn(panel, { region });
+  };
   /** 已经摆在别处的工具会被移过来；可重复工具则在这里再开一个。 */
   const placedAt = (panel: PanelId) => locatePanel(layout, panel) ? locationDescription(layout, panel, copy) : null;
   const placement = (panel: PanelId): "same" | "another" | "move" | "open" => {

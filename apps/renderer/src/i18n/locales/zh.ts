@@ -141,6 +141,10 @@ const zhRaw = {
     "inputsLabel": "输入素材",
     "generating": "生成中",
     "runAgain": "再次生成",
+    "generatedAt": "生成时间 {time}",
+    "runDuration": "耗时 {duration}",
+    "runDurationTip": "生成耗时 {duration}",
+    "runCostTip": "本次费用 {cost}",
     "hintText": "提示词、台词或任何文字",
     "hintImage": "一张图片素材",
     "hintVideo": "一段视频素材",
@@ -695,6 +699,13 @@ const zhRaw = {
     "workspace": "EXPLORER",
     "addContext": "添加上下文",
     "fileOpen": "打开",
+    "fileOpenInRightSidebar": "在右侧栏打开",
+    "fileOpenInFloat": "在浮窗中打开",
+    "fileOpenSystem": "使用系统应用打开",
+    "fileRevealInTree": "在文件树中定位",
+    "fileOpenInBrowser": "在文件浏览器中打开",
+    "fileAddToConversation": "添加到对话",
+    "fileOpenTip": "点击打开",
     "fileOpenWith": "打开方式",
     "fileOpenWithChoose": "选择其他应用…",
     "fileRevealInExplorer": "在{fileManager}中打开",
@@ -1054,6 +1065,12 @@ const zhRaw = {
     "advisorBatch": {
       "expand": "展开审阅意见：{summary}", "collapse": "收起审阅意见：{summary}", "copy": "复制整组审阅意见"
     },
+    "providerError": {
+      "label": "服务商错误",
+      "expand": "展开错误详情",
+      "collapse": "收起错误详情",
+      "dismiss": "关闭错误提示"
+    },
     "minimapCompacting": "压缩中",
     "minimapCompactingPreview": "正在压缩当前上下文",
     "minimapCheckpointPreview": "会话在此处重置，更早的消息仍可通过会话归档查看。",
@@ -1387,6 +1404,11 @@ const zhRaw = {
     "selectAllArchived": "全选当前结果",
     "selectedCount": "已选 {count} 条",
     "clearSelection": "清空选择",
+    "unarchiveSelected": "取消归档",
+    "unarchiving": "正在取消归档 {done}/{count}…",
+    "batchUnarchived": "已取消归档 {count} 条",
+    "batchUnarchiveFailed": "{count} 条未取消归档",
+    "batchUnarchiveFailureDetail": "「{title}」取消归档失败，请重试。{reason}",
     "deleteSelected": "删除所选",
     "deleteArchivedTitle": "删除归档会话",
     "deleteArchivedDesc": "所选 {count} 条归档会话的记录和会话文件将永久删除，无法恢复。",
@@ -3536,6 +3558,7 @@ const zhRaw = {
     "waitingPlan": "待审核",
     "waitingAsk": "待回答",
     "completed": "本轮已结束",
+    "apiErrorStopped": "API 报错停止",
     "draftTag": "草稿"
   },
   "tests": {

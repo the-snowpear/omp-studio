@@ -44,8 +44,8 @@ type DeleteRequest =
   | { readonly kind: "preview"; readonly row: PreviewHistoryRow }
   | { readonly kind: "single"; readonly entry: SessionHistoryEntry }
   | { readonly kind: "batch"; readonly rows: readonly BatchRow[] };
-type BatchResult = { readonly deleted: number; readonly failures: ReadonlyArray<{ title: string; reason: string }>; readonly warnings: ReadonlyArray<{ title: string; details: string }> };
-type RowSelection = { readonly checked: boolean; readonly onChange: () => void };
+type BatchResult = { readonly action: "delete" | "unarchive"; readonly completed: number; readonly failures: ReadonlyArray<{ title: string; reason: string }>; readonly warnings: ReadonlyArray<{ title: string; details: string }> };
+type RowSelection = { readonly checked: boolean; readonly disabled: boolean; readonly onChange: () => void };
 
 const STATUS_TABS: ReadonlyArray<{ readonly id: StatusTab; readonly key: string }> = [
   { id: "all", key: "history.all" },
@@ -195,7 +195,7 @@ function HistoryRowCheckbox({ selection, title }: { selection: RowSelection; tit
   const { t } = useI18n();
   return (
     <label className="history-checkbox-label">
-      <input className="history-checkbox" type="checkbox" aria-label={t("history.selectSession", { title })} checked={selection.checked} onChange={selection.onChange} />
+      <input className="history-checkbox" type="checkbox" aria-label={t("history.selectSession", { title })} checked={selection.checked} disabled={selection.disabled} onChange={selection.onChange} />
     </label>
   );
 }
@@ -247,7 +247,7 @@ function PreviewHistRow({
         ><Icon name="refresh" extra="sm" /></button>
         <button type="button" className="icon-btn small" data-tip="Fork" aria-label="Fork" onClick={() => onAct("fork")}><Icon name="fork" extra="sm" /></button>
         {row.status === "archived" ? (
-          <button type="button" className="icon-btn small" data-tip={t("history.unarchiveSession")} aria-label={t("history.unarchiveSession")} onClick={() => onAct("unarchive")}><Icon name="external" extra="sm" /></button>
+          <button type="button" className="icon-btn small" data-tip={t("history.unarchiveSession")} aria-label={t("history.unarchiveSession")} disabled={selection?.disabled} onClick={() => onAct("unarchive")}><Icon name="external" extra="sm" /></button>
         ) : null}
         <button type="button" className="icon-btn small" data-tip={t("common.more")} aria-label={t("common.moreActions")} onClick={onMore}><Icon name="more" extra="sm" /></button>
       </div>
@@ -308,7 +308,7 @@ function HostHistRow({
         ><Icon name="refresh" extra="sm" /></button>
         <button type="button" className="icon-btn small" disabled data-tip={t("history.forkNotImplemented")} aria-label="Fork"><Icon name="fork" extra="sm" /></button>
         {archived && onUnarchive !== undefined ? (
-          <button type="button" className="icon-btn small" data-tip={t("history.unarchiveSession")} aria-label={t("history.unarchiveSession")} onClick={onUnarchive}><Icon name="external" extra="sm" /></button>
+          <button type="button" className="icon-btn small" data-tip={t("history.unarchiveSession")} aria-label={t("history.unarchiveSession")} disabled={selection?.disabled} onClick={onUnarchive}><Icon name="external" extra="sm" /></button>
         ) : null}
         <button type="button" className="icon-btn small" data-tip={t("common.more")} aria-label={t("common.moreActions")} onClick={onMore}><Icon name="more" extra="sm" /></button>
       </div>
@@ -350,7 +350,7 @@ export function HistoryPage({
   onRoute: (route: PageRoute) => void;
   onSelectThread: (entry: SessionHistoryEntry) => void;
   /** 真实模式「取消归档」（session.unarchive）；预览模式下为 undefined（走演示 toast）。 */
-  onUnarchive?: (entry: SessionHistoryEntry) => void;
+  onUnarchive?: (entry: SessionHistoryEntry) => Promise<boolean>;
   onDeleteSession?: (entry: SessionHistoryEntry, deleteManagedArtifacts?: boolean) => Promise<boolean> | boolean;
   onDeleteArchivedSessions?: DeleteArchivedSessions;
   onDeletePreviewSessions?: (ids: readonly string[]) => void;
@@ -368,7 +368,7 @@ export function HistoryPage({
   const [statusTab, setStatusTab] = useState<StatusTab>("all");
   const [notice, show, dismissNotice] = useNotice();
   const q = query.trim().toLowerCase();
-  const [previewMetadata, setPreviewMetadata] = useState<Record<string, { title?: string; pinned?: boolean }>>({});
+  const [previewMetadata, setPreviewMetadata] = useState<Record<string, { title?: string; pinned?: boolean; status?: PreviewHistoryStatus }>>({});
   const [localPreviewDeletes, setLocalPreviewDeletes] = useState<ReadonlySet<string>>(() => new Set());
   const [previewRename, setPreviewRename] = useState<{ id: string; title: string }>();
   const [leases, setLeases] = useState<Record<string, boolean | null>>({});
@@ -380,6 +380,9 @@ export function HistoryPage({
   const [deleteError, setDeleteError] = useState<unknown>();
   const deleting = processed !== undefined;
   const deleteInFlight = useRef(false);
+  const [unarchiveProgress, setUnarchiveProgress] = useState<{ done: number; count: number }>();
+  const unarchiveInFlight = useRef(false);
+  const batchBusy = deleting || unarchiveProgress !== undefined;
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [batchResult, setBatchResult] = useState<BatchResult>();
   const selectAll = useRef<HTMLInputElement>(null);
@@ -429,7 +432,7 @@ export function HistoryPage({
         if (preview) {
           removePreviewRows(confirmed.map(row => row.id));
           setSelectedIds(new Set());
-          if (marks) setBatchResult({ deleted: confirmed.length, failures: [], warnings: [] });
+          if (marks) setBatchResult({ action: "delete", completed: confirmed.length, failures: [], warnings: [] });
         } else if (onDeleteArchivedSessions) {
           const outcomes = await onDeleteArchivedSessions(confirmed.flatMap(row => row.entry ? [row.entry] : []), setProcessed);
           const byThread = new Map<ThreadId, ArchivedDeleteOutcome>(outcomes.map(outcome => [outcome.threadId, outcome]));
@@ -448,7 +451,7 @@ export function HistoryPage({
             }
           }
           setSelectedIds(failedIds);
-          setBatchResult({ deleted, failures, warnings });
+          setBatchResult({ action: "delete", completed: deleted, failures, warnings });
         }
       }
       setDeleteFor(null);
@@ -478,10 +481,10 @@ export function HistoryPage({
     if (!archiveVisible) return [];
     return preview
       ? previewRows.map(row => ({ id: row.id, title: row.title }))
-      : onDeleteArchivedSessions
+      : onDeleteArchivedSessions || onUnarchive
         ? hostRows.map(entry => ({ id: entry.historyId, title: hostHistoryTitle(entry, t("conversation.untitledSession")), entry }))
         : [];
-  }, [archiveVisible, preview, previewRows, hostRows, onDeleteArchivedSessions, t]);
+  }, [archiveVisible, preview, previewRows, hostRows, onDeleteArchivedSessions, onUnarchive, t]);
   const visibleIds = useMemo(() => new Set(selectableRows.map(row => row.id)), [selectableRows]);
   const selectedRows = selectableRows.filter(row => selectedIds.has(row.id));
   const selectedCount = selectedRows.length;
@@ -501,6 +504,7 @@ export function HistoryPage({
   }, [allSelected, selectedCount, selectableRows.length]);
   const selectionFor = (id: string): RowSelection | undefined => visibleIds.has(id) ? {
     checked: selectedIds.has(id),
+    disabled: batchBusy,
     onChange: () => setSelectedIds(current => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
@@ -508,6 +512,45 @@ export function HistoryPage({
       return next;
     }),
   } : undefined;
+  const unarchiveSelected = async () => {
+    if (unarchiveInFlight.current || deleteInFlight.current || !selectedCount || (!preview && !onUnarchive)) return;
+    const confirmed = selectedRows;
+    const failedIds = new Set<string>();
+    const failures: Array<{ title: string; reason: string }> = [];
+    unarchiveInFlight.current = true;
+    setUnarchiveProgress({ done: 0, count: confirmed.length });
+    setBatchResult(undefined);
+    try {
+      if (preview) {
+        setPreviewMetadata(current => {
+          const next = { ...current };
+          for (const row of confirmed) next[row.id] = { ...next[row.id], status: "completed" };
+          return next;
+        });
+      } else {
+        for (const [index, row] of confirmed.entries()) {
+          let restored = false;
+          let reason = "";
+          try {
+            restored = await onUnarchive!(row.entry!);
+          } catch (error) {
+            reason = hostErrorMessage(error, "");
+          }
+          if (!restored) {
+            failedIds.add(row.id);
+            failures.push({ title: row.title, reason });
+          }
+          setUnarchiveProgress({ done: index + 1, count: confirmed.length });
+        }
+        archivedHistory.refresh();
+      }
+      setSelectedIds(failedIds);
+      if (!preview || marks) setBatchResult({ action: "unarchive", completed: confirmed.length - failures.length, failures, warnings: [] });
+    } finally {
+      unarchiveInFlight.current = false;
+      setUnarchiveProgress(undefined);
+    }
+  };
   const historySessionIds = useMemo(() => (history?.entries ?? []).flatMap(row => row.sessionId ? [row.sessionId] : []), [history?.entries]);
   useEffect(() => {
     setTimeTravelSession(undefined);
@@ -596,18 +639,22 @@ export function HistoryPage({
           </button>
           {preview && marks ? <span className="chip gray xs">{t("common.demo")}</span> : null}
         </div>
-        {archiveVisible && canBatchDelete && selectableRows.length > 0 ? (
+        {archiveVisible && selectableRows.length > 0 ? (
           <div className="history-batch-toolbar">
             <label className="history-checkbox-label">
-              <input ref={selectAll} className="history-checkbox" type="checkbox" checked={allSelected} onChange={() => setSelectedIds(allSelected ? new Set() : new Set(visibleIds))} />
+              <input ref={selectAll} className="history-checkbox" type="checkbox" checked={allSelected} disabled={batchBusy} onChange={() => setSelectedIds(allSelected ? new Set() : new Set(visibleIds))} />
               {t("history.selectAllArchived")}
             </label>
             <output className="history-batch-count" aria-live="polite">{t("history.selectedCount", { count: selectedCount })}</output>
             {selectedCount > 0 ? <>
-              <button type="button" className="btn small outline" onClick={() => setSelectedIds(new Set())}>{t("history.clearSelection")}</button>
-              <button type="button" className="btn danger solid small" onClick={() => requestDelete({ kind: "batch", rows: selectedRows })} disabled={deleting}>
+              <button type="button" className="btn small outline" onClick={() => setSelectedIds(new Set())} disabled={batchBusy}>{t("history.clearSelection")}</button>
+              {preview || onUnarchive ? <button type="button" className="btn small outline" onClick={() => { void unarchiveSelected(); }} disabled={batchBusy}>
+                {unarchiveProgress ? <span className="spinner" aria-hidden="true" /> : <Icon name="external" extra="sm" />}
+                {unarchiveProgress ? t("history.unarchiving", unarchiveProgress) : t("history.unarchiveSelected")}
+              </button> : null}
+              {canBatchDelete ? <button type="button" className="btn danger solid small" onClick={() => requestDelete({ kind: "batch", rows: selectedRows })} disabled={batchBusy}>
                 <Icon name="trash" extra="sm" />{t("history.deleteSelected")}
-              </button>
+              </button> : null}
             </> : null}
           </div>
         ) : null}
@@ -615,15 +662,15 @@ export function HistoryPage({
           <div className="history-batch-result">
             <div className="history-batch-result-head">
               <div role="status">
-                <strong>{t("history.batchDeleted", { count: batchResult.deleted })}</strong>
-                {batchResult.failures.length > 0 ? <> · {t("history.batchDeleteFailed", { count: batchResult.failures.length })}</> : null}
+                <strong>{t(batchResult.action === "unarchive" ? "history.batchUnarchived" : "history.batchDeleted", { count: batchResult.completed })}</strong>
+                {batchResult.failures.length > 0 ? <> · {t(batchResult.action === "unarchive" ? "history.batchUnarchiveFailed" : "history.batchDeleteFailed", { count: batchResult.failures.length })}</> : null}
                 {batchResult.warnings.length > 0 ? <> · {t("history.batchCleanupPartial", { count: batchResult.warnings.length })}</> : null}
               </div>
               <button type="button" className="icon-btn small" aria-label={t("common.close")} onClick={() => setBatchResult(undefined)}><Icon name="x" extra="sm" /></button>
             </div>
             {batchResult.failures.length > 0 || batchResult.warnings.length > 0 ? (
               <ul>
-                {batchResult.failures.map(({ title, reason }, index) => <li key={index}>{t("history.batchFailureDetail", { title, reason })}</li>)}
+                {batchResult.failures.map(({ title, reason }, index) => <li key={index}>{t(batchResult.action === "unarchive" ? "history.batchUnarchiveFailureDetail" : "history.batchFailureDetail", { title, reason })}</li>)}
                 {batchResult.warnings.map(({ title, details }, index) => <li key={index}>{t("history.batchCleanupDetail", { title })} {details}</li>)}
               </ul>
             ) : null}

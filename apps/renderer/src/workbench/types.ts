@@ -103,7 +103,7 @@ export type ShellChrome = {
   /** Resolve and archive a submitted session whose sidebar row is still provisional. */
   onArchiveProvisionalThread: (thread: ProvisionalProjectThread) => void;
   /** 历史页「取消归档」：session.unarchive，恢复到进行中列表。 */
-  onUnarchiveThread: (entry: SessionHistoryEntry) => void;
+  onUnarchiveThread: (entry: SessionHistoryEntry) => Promise<boolean>;
   onDeleteThread: (entry: SessionHistoryEntry, workspaceId: WorkspaceId) => void;
   onDeleteProvisionalThread: (thread: ProvisionalProjectThread) => void;
   onDeletePreviewThread: (threadId: string) => void;

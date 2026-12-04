@@ -34,6 +34,8 @@ export function planBrowserDockSync({ layout, sessionId, state, memory, selectin
       if (title) actions.push({ type: "browser-page-open", panel, descriptor: { ...descriptor, title }, reveal: false });
       continue;
     }
+    // Keep a user-hidden page tucked away until they explicitly reopen it; do not re-place it behind their back.
+    if (descriptor && layout.hidden[panel]) continue;
     const fresh = !!memory && !memory.pages.has(page.id);
     const opener = page.opener?.pageId ? browserPagePanelId(sessionId, page.opener.pageId) : undefined;
     actions.push({

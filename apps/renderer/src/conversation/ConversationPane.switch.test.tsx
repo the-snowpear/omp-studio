@@ -44,6 +44,27 @@ describe("ConversationPane session switch", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([false, true])("keeps terminal retry errors visible while hiding activity-control notices (demo=%s)", (demo) => {
+    vi.useFakeTimers();
+    const base = snapshot("retry", "ready", [userRow("continue")]);
+    const failure = "Assistant returned empty stop after retry cap; try switching models";
+    const view = render(pane({
+      ...base,
+      demo,
+      state: {
+        ...base.state,
+        notices: [
+          { id: "retry", source: "retry", level: "warning", message: "Retry 3/3" },
+          { id: "end", source: "retry-end", level: "warning", message: "Retry cancelled" },
+          { id: "error", source: "retry-error", level: "error", message: failure },
+        ],
+      },
+    }));
+    expect(view.getByRole("alert").textContent).toBe(failure);
+    expect(view.queryByText("Retry 3/3")).toBeNull();
+    expect(view.queryByText("Retry cancelled")).toBeNull();
+  });
+
   it("uses the current motion tier after the retained conversation changes preference", () => {
     vi.useFakeTimers();
     const root = document.documentElement;

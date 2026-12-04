@@ -1,9 +1,9 @@
 import { useId, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import type { TranslationParams } from "../../i18n";
 import { ModelParameterEditor } from "../ModelParameterEditor";
-import { modelParameterDraftError } from "../modelParameterDraft";
+import { effectiveModelParameters, modelParameterDraftError, setManualModelParameter } from "../modelParameterDraft";
 import { AppSelect } from "../../AppSelect";
-import type { AvailableModelRecord, ModelConfigReadModel, StudioClient } from "@omp-studio/client-contract";
+import type { AvailableModelRecord, ModelConfigReadModel, ModelCostMeta, StudioClient } from "@omp-studio/client-contract";
 import type { ModelServiceContext } from "../useModelAuth";
 import { ModelSystemTemplateInspector } from "../ModelSystemTemplates";
 import { useI18n } from "../../i18n";
@@ -96,11 +96,16 @@ function RemoteCompactionFields({ draft, inherited, onChange }: SharedModelField
 }
 
 /** Four prices per million tokens, each with its own label. */
-function CostFields({ draft, placeholder, onChange, t }: { draft: SharedModelForm & { costIn: string; costOut: string; costCacheR: string; costCacheW: string }; placeholder: string; onChange: (patch: Partial<Record<"costIn" | "costOut" | "costCacheR" | "costCacheW", string>>) => void; t: T }) {
-  const cells = [["costIn", "modelConfig.modelSheet.costIn"], ["costOut", "modelConfig.modelSheet.costOut"], ["costCacheR", "modelConfig.modelSheet.costCacheRead"], ["costCacheW", "modelConfig.modelSheet.costCacheWrite"]] as const;
+function CostFields({ draft, placeholder, recommended, onChange, t }: { draft: SharedModelForm & { costIn: string; costOut: string; costCacheR: string; costCacheW: string }; placeholder: string; recommended?: ModelCostMeta | undefined; onChange: (patch: Partial<Record<"costIn" | "costOut" | "costCacheR" | "costCacheW", string>>) => void; t: T }) {
+  const cells = [
+    ["costIn", "modelConfig.modelSheet.costIn", recommended?.input],
+    ["costOut", "modelConfig.modelSheet.costOut", recommended?.output],
+    ["costCacheR", "modelConfig.modelSheet.costCacheRead", recommended?.cacheRead],
+    ["costCacheW", "modelConfig.modelSheet.costCacheWrite", recommended?.cacheWrite],
+  ] as const;
   return <div className="cost-grid">
-    {cells.map(([key, label]) => <label className="mcs-cost" key={key}><span>{t(label)}</span>
-      <input className="input mono" inputMode="decimal" placeholder={placeholder} value={draft[key]} onChange={event => onChange({ [key]: event.target.value })} /></label>)}
+    {cells.map(([key, label, rec]) => <label className="mcs-cost" key={key}><span>{t(label)}</span>
+      <input className={`input mono${draft[key] === "" && rec !== undefined ? " is-recommended" : ""}`} inputMode="decimal" placeholder={rec !== undefined ? String(rec) : placeholder} value={draft[key]} onChange={event => onChange({ [key]: event.target.value })} /></label>)}
   </div>;
 }
 
@@ -346,23 +351,28 @@ export function ModelParametersDialog({ context, availableModels, modelEditLeavi
               </details>
             </div>
 
-            {customPurpose === "chat" ? (
-              <ModelParameterEditor client={client} preview={preview}
-                input={{ providerId: modelEditHost.id, api: modelEditView.draft.api === "inherit" ? modelEditHost.api : modelEditView.draft.api, modelId: modelEditView.draft.id, name: modelEditView.draft.name }}
-                value={modelEditView.draft.parameters}
-                onChange={update => setModelEdit(current => updateModelParameterDraft(current, update))}
-                extra={<>
-                  <label className="mcs-check"><input type="checkbox" checked={modelEditView.draft.tools} onChange={event => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, tools: event.target.checked } })} /><Icon name="check" extra="sm" />{t("modelConfig.modelSheet.tools")}</label>
-                  <label className="mcs-check" data-tip={t("modelConfig.purposeUi.imageInputHint")}><input type="checkbox" checked={modelEditView.draft.image} onChange={event => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, image: event.target.checked } })} /><Icon name="check" extra="sm" />{t("modelConfig.purposeUi.imageInputLabel")}</label>
-                </>} />
-            ) : null}
+            {customPurpose === "chat" ? (() => {
+              const effectiveCustom = effectiveModelParameters(modelEditView.draft.parameters);
+              const checkedTools = effectiveCustom.tools ?? modelEditView.draft.tools;
+              const checkedImage = effectiveCustom.image ?? modelEditView.draft.image;
+              return (
+                <ModelParameterEditor client={client} preview={preview}
+                  input={{ providerId: modelEditHost.id, api: modelEditView.draft.api === "inherit" ? modelEditHost.api : modelEditView.draft.api, modelId: modelEditView.draft.id, name: modelEditView.draft.name }}
+                  value={modelEditView.draft.parameters}
+                  onChange={update => setModelEdit(current => updateModelParameterDraft(current, update))}
+                  extra={<>
+                    <label className="mcs-check"><input type="checkbox" checked={checkedTools} onChange={event => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, tools: event.target.checked, parameters: setManualModelParameter(modelEditView.draft.parameters, "tools", event.target.checked) } })} /><Icon name="check" extra="sm" />{t("modelConfig.modelSheet.tools")}</label>
+                    <label className="mcs-check" data-tip={t("modelConfig.purposeUi.imageInputHint")}><input type="checkbox" checked={checkedImage} onChange={event => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, image: event.target.checked, parameters: setManualModelParameter(modelEditView.draft.parameters, "image", event.target.checked) } })} /><Icon name="check" extra="sm" />{t("modelConfig.purposeUi.imageInputLabel")}</label>
+                  </>} />
+              );
+            })() : null}
 
             <details className="mp-advanced mc-model-adv">
               <summary data-marker="none"><span className="tw"><Icon name="chevron-r" extra="sm" /></span>{t("modelConfig.modelSheet.more")}<span className="hint">{t(customPurpose === "chat" ? "modelConfig.modelSheet.moreHint" : "modelConfig.modelSheet.moreHintMedia")}</span></summary>
               <div className="adv-body">
                 {customPurpose === "chat" ? (
                   <MoreGroup title={t("modelConfig.modelSheet.price")} hint="$ / M tokens">
-                    <CostFields draft={modelEditView.draft} placeholder="—" t={t} onChange={patch => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, ...patch } })} />
+                    <CostFields draft={modelEditView.draft} placeholder="—" recommended={effectiveModelParameters(modelEditView.draft.parameters).cost} t={t} onChange={patch => setModelEdit({ ...modelEditView, draft: { ...modelEditView.draft, ...patch } })} />
                   </MoreGroup>
                 ) : null}
                 <MoreGroup title={t("modelConfig.modelSheet.request")}>

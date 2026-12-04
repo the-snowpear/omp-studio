@@ -141,6 +141,10 @@ export const en: LocaleDictionary = {
     "inputsLabel": "Inputs",
     "generating": "Generating",
     "runAgain": "Run again",
+    "generatedAt": "Generated {time}",
+    "runDuration": "{duration}",
+    "runDurationTip": "Generation time {duration}",
+    "runCostTip": "Run cost {cost}",
     "hintText": "A prompt, a line, any text",
     "hintImage": "An image asset",
     "hintVideo": "A video asset",
@@ -695,6 +699,13 @@ export const en: LocaleDictionary = {
     "workspace": "EXPLORER",
     "addContext": "Add Context",
     "fileOpen": "Open",
+    "fileOpenInRightSidebar": "Open in Right Sidebar",
+    "fileOpenInFloat": "Open in Floating Window",
+    "fileOpenSystem": "Open with System App",
+    "fileRevealInTree": "Reveal in Explorer",
+    "fileOpenInBrowser": "Open in File Browser",
+    "fileAddToConversation": "Add to Conversation",
+    "fileOpenTip": "Click to open",
     "fileOpenWith": "Open With",
     "fileOpenWithChoose": "Choose Another App…",
     "fileRevealInExplorer": "Reveal in {fileManager}",
@@ -1054,6 +1065,12 @@ export const en: LocaleDictionary = {
     "advisorBatch": {
       "expand": "Expand advisor notes: {summary}", "collapse": "Collapse advisor notes: {summary}", "copy": "Copy advisor batch"
     },
+    "providerError": {
+      "label": "Provider error",
+      "expand": "Expand error details",
+      "collapse": "Collapse error details",
+      "dismiss": "Close error notice"
+    },
     "minimapCompacting": "Compacting",
     "minimapCompactingPreview": "Compacting the current context",
     "minimapCheckpointPreview": "The session restarts here; earlier messages remain available through the session archive.",
@@ -1387,6 +1404,11 @@ export const en: LocaleDictionary = {
     "selectAllArchived": "Select all shown",
     "selectedCount": "{count} selected",
     "clearSelection": "Clear selection",
+    "unarchiveSelected": "Unarchive selected",
+    "unarchiving": "Unarchiving {done}/{count}…",
+    "batchUnarchived": "{count} unarchived",
+    "batchUnarchiveFailed": "{count} not unarchived",
+    "batchUnarchiveFailureDetail": "Could not unarchive “{title}”. Try again. {reason}",
     "deleteSelected": "Delete selected",
     "deleteArchivedTitle": "Delete archived sessions",
     "deleteArchivedDesc": "Permanently delete the transcripts and session files for {count} selected archived sessions? This cannot be undone.",
@@ -3536,6 +3558,7 @@ export const en: LocaleDictionary = {
     "waitingPlan": "Pending Review",
     "waitingAsk": "Pending Answer",
     "completed": "Turn ended",
+    "apiErrorStopped": "Stopped due to API error",
     "draftTag": "Draft"
   },
   "tests": {

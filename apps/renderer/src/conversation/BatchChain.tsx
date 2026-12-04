@@ -12,6 +12,7 @@ import { jsonString, type ToolView } from "./conversationViewModel";
 import { applyLiveSubagentRoster, resolveSubagentMetrics, SubagentMetrics } from "./SubagentMetrics";
 import { useSubagentHoverPreview } from "./SubagentHoverContext";
 import { MOTION_MS, MOTION_SLACK_MS } from "../motion";
+import { useToolFileLink } from "../files/fileLinks";
 import {
   batchSummary,
   chainItemDetail,
@@ -19,7 +20,7 @@ import {
   resolveSubagentHubTarget,
   subagentCardKey,
   isAskPending,
-  toolHeaderFileMeta,
+  toolHeaderFileTarget,
   saPill,
   statusLabel,
   toolDiffStats,
@@ -282,7 +283,13 @@ const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail
   }
   const label = toolLabel(tool);
   const detail = showDetail ? chainItemDetail(tool, zh) : undefined;
-  const fileMeta = showDetail ? toolHeaderFileMeta(tool) : undefined;
+  const fileTarget = showDetail ? toolHeaderFileTarget(tool) : undefined;
+  const fileMeta = fileTarget?.meta;
+  const fileLink = useToolFileLink({
+    path: fileTarget?.openablePath,
+    line: fileTarget?.line,
+    defaultRegion: "right",
+  });
   const running = tool.status === "running";
   const queued = tool.status === "queued";
   const failed = tool.status === "failed";
@@ -294,41 +301,97 @@ const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail
   const aria = zh
     ? `${label}${detail ? ` · ${detail}` : ""}${diffLabel ? `，${diffLabel}` : ""}，${statusLabel(tool.status, zh)}，${open ? "收起" : "展开"}详情`
     : `${label}${detail ? ` · ${detail}` : ""}${diffLabel ? `, ${diffLabel}` : ""}, ${statusLabel(tool.status, zh)}, ${open ? "collapse" : "expand"} details`;
+  const rowClassName = `tl-row${failed ? " is-error" : ""}${running ? " is-running" : ""}`;
+  const detailNode = detail ? (
+    <>
+      <span className="tl-sep">·</span>
+      {fileLink.openable ? (
+        <button
+          type="button"
+          className={`tl-file-link${fileLink.kind === "directory" ? " is-directory" : ""}`}
+          data-tip={fileLink.tip}
+          aria-busy={fileLink.opening || undefined}
+          onMouseEnter={fileLink.refresh}
+          onFocus={fileLink.refresh}
+          onContextMenu={fileLink.onContextMenu}
+          onClick={(event) => {
+            event.stopPropagation();
+            void fileLink.activate();
+          }}
+        >
+          {fileMeta ? (
+            <span className="tl-file-icon" aria-hidden="true">
+              <Icon name={fileMeta.icon} extra="sm" />
+            </span>
+          ) : null}
+          <span className={`tl-detail${fileMeta !== undefined || kind === "glob" ? " is-path" : ""}`}>{detail}</span>
+        </button>
+      ) : (
+        <>
+          {fileMeta ? (
+            <span className="tl-file-icon" aria-hidden="true">
+              <Icon name={fileMeta.icon} extra="sm" />
+            </span>
+          ) : null}
+          <span className={`tl-detail${fileMeta !== undefined || kind === "glob" ? " is-path" : ""}`}>{detail}</span>
+        </>
+      )}
+    </>
+  ) : null;
+  const rowContent = (
+    <>
+      <span className="tl-icon">
+        {running ? <span className="spinner" /> : <Icon name={queued ? "clock" : toolIcon(kind)} extra="sm" />}
+      </span>
+      <span className="tl-name">{label}</span>
+      {tool.parentToolCallId ? <span className="chip gray xs" data-tip={`${zh ? "由工具调用" : "Called by tool"} ${tool.parentToolCallId}`}>{zh ? "嵌套" : "Nested"}</span> : null}
+      {detailNode}
+      {diff.add || diff.del ? (
+        <span className="tl-diff" aria-hidden="true">
+          {diff.add ? <span className="add">+{diff.add}</span> : null}
+          {diff.del ? <span className="del">−{diff.del}</span> : null}
+        </span>
+      ) : null}
+      <Icon name="chevron-d" extra="sm tl-chev" />
+    </>
+  );
   return (
     <div className={`tl-item${expanded ? " open" : ""}${running ? " is-running" : ""}`} data-kind={kind} data-status={tool.status} data-tool-call-id={tool.toolCallId} data-parent-tool-call-id={tool.parentToolCallId}>
-      <button
-        type="button"
-        className={`tl-row${failed ? " is-error" : ""}${running ? " is-running" : ""}`}
-        data-ftype={fileMeta?.ftype ?? undefined}
-        data-secret={fileMeta?.secret || undefined}
-        aria-expanded={open}
-        aria-label={aria}
-        onClick={() => onToggle(slot)}
-      >
-        <span className="tl-icon">
-          {running ? <span className="spinner" /> : <Icon name={queued ? "clock" : toolIcon(kind)} extra="sm" />}
-        </span>
-        <span className="tl-name">{label}</span>
-        {tool.parentToolCallId ? <span className="chip gray xs" data-tip={`${zh ? "由工具调用" : "Called by tool"} ${tool.parentToolCallId}`}>{zh ? "嵌套" : "Nested"}</span> : null}
-        {detail ? (
-          <>
-            <span className="tl-sep">·</span>
-            {fileMeta ? (
-              <span className="tl-file-icon" aria-hidden="true">
-                <Icon name={fileMeta.icon} extra="sm" />
-              </span>
-            ) : null}
-            <span className={`tl-detail${fileMeta !== undefined || kind === "glob" ? " is-path" : ""}`}>{detail}</span>
-          </>
-        ) : null}
-        {diff.add || diff.del ? (
-          <span className="tl-diff" aria-hidden="true">
-            {diff.add ? <span className="add">+{diff.add}</span> : null}
-            {diff.del ? <span className="del">−{diff.del}</span> : null}
-          </span>
-        ) : null}
-        <Icon name="chevron-d" extra="sm tl-chev" />
-      </button>
+      {fileLink.openable ? (
+        <div
+          role="button"
+          tabIndex={0}
+          className={rowClassName}
+          data-ftype={fileMeta?.ftype ?? undefined}
+          data-secret={fileMeta?.secret || undefined}
+          aria-expanded={open}
+          aria-label={aria}
+          onClick={() => onToggle(slot)}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              onToggle(slot);
+            }
+          }}
+        >
+          {rowContent}
+        </div>
+      ) : (
+        <button
+          type="button"
+          className={rowClassName}
+          data-ftype={fileMeta?.ftype ?? undefined}
+          data-secret={fileMeta?.secret || undefined}
+          aria-expanded={open}
+          aria-label={aria}
+          onMouseEnter={fileTarget?.openablePath ? fileLink.refresh : undefined}
+          onClick={() => onToggle(slot)}
+        >
+          {rowContent}
+        </button>
+      )}
+      {fileLink.menu}
       <div className="tl-card">
         <div className="tl-card-motion-inner">
           <div className="tc-body">

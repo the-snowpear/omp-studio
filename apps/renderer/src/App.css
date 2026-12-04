@@ -561,6 +561,8 @@
   justify-content: center;
 }
 .topbar:is([data-chrome-size="compact"], [data-chrome-size="narrow"]) .tb-compact-label { display: none; }
+.topbar:is([data-chrome-size="compact"], [data-chrome-size="narrow"]) .tb-browser-label { display: none; }
+.topbar:is([data-chrome-size="compact"], [data-chrome-size="narrow"]) .tb-browser-reopen { padding: 0 7px; gap: 4px; }
 .topbar:is([data-chrome-size="compact"], [data-chrome-size="narrow"]) .tb-right { flex: none; overflow: visible; }
 .topbar:is([data-chrome-size="compact"], [data-chrome-size="narrow"]) .tb-overflow { display: block; }
 .topbar[data-chrome-size="narrow"] { gap: var(--sp-4); padding-inline: var(--sp-6); }

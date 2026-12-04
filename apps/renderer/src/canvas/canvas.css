@@ -1425,6 +1425,32 @@ button.cnv-crumb:hover {
   color: var(--text-3);
   text-align: center;
 }
+.cnv-gen-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 6px;
+  font-size: var(--fs-11);
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.cnv-gen-meta > * {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.cnv-gen-meta > * + *::before {
+  content: "·";
+  margin-inline-end: 2px;
+  color: var(--text-faint);
+}
+.cnv-gen-meta .icon {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  opacity: 0.78;
+}
 .cnv-gen-error {
   display: flex;
   gap: var(--sp-6);

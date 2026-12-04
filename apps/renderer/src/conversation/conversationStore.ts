@@ -255,6 +255,7 @@ export class ConversationStore {
         && lastPageSeq !== undefined
         && streamSeq < lastPageSeq
         && ![...this.liveMessages.values()].some((msg) => msg.turnId === update.turnId)
+        && ![...this.openTurnItems.values()].includes(update.turnId)
       ) {
         this.lastStreamSeq = streamSeq;
         continue;
@@ -386,7 +387,13 @@ export class ConversationStore {
       }
       case "conversation.turn.completed": this.setLastTurnInterrupted(false); this.closeTurn(update.turnId, false); this.finishResync(); break;
       case "conversation.turn.aborted": this.setLastTurnInterrupted(true); this.closeTurn(update.turnId, true); this.finishResync(); break;
-      case "conversation.compaction.started": this.compacting = { action: update.action }; this.markStructureChanged(false); break;
+      case "conversation.compaction.started": {
+        // Manual compaction starts after aborting the old turn, whose end may
+        // have been emitted while the Runtime's agent subscription was detached.
+        // Auto compaction still belongs to the running turn and must keep it open.
+        if (update.action === "compact") this.closeOpenTurns();
+        this.compacting = { action: update.action }; this.markStructureChanged(false); break;
+      }
       case "conversation.compaction.completed": if (update.item !== undefined && !hydratedIds?.has(update.item.itemId)) this.upsertItem(update.item); this.compacting = undefined; this.markStructureChanged(); break;
       case "conversation.notice": this.notices = [...this.notices.slice(-(NOTICE_LIMIT - 1)), { id: `notice:${this.generation}:${this.notices.length}`, level: update.level, message: update.message, ...(update.source === undefined ? {} : { source: update.source }) }]; break;
     }
@@ -481,27 +488,25 @@ export class ConversationStore {
     this.markStructureChanged();
     this.trimAncillary();
   }
-  /**
-   * Settle every turn the client still holds open, with `turn.aborted` semantics.
-   *
-   * The Runtime parks a logical turn on `agent_end{isTerminal: false}` (a
-   * retryable provider error schedules a continuation) and closes it only from
-   * the terminal `agent_end` that continuation produces. A user abort supersedes
-   * the continuation, so that close event never arrives: `openTurnItems` and the
-   * folded tools would keep the tail reading as live — `working` pinned on the
-   * activity line, the stop button armed, `subagentTurnRunning` true — until the
-   * store is rebuilt by a session switch. Called when the Runtime reports idle.
-   */
-  settleOpenTurns(): boolean {
+  private closeOpenTurns(): boolean {
     const turnIds = new Set<string>();
     for (const message of this.liveMessages.values()) turnIds.add(message.turnId);
     for (const tool of this.liveTools.values()) turnIds.add(tool.turnId);
     for (const turnId of this.openTurnItems.values()) turnIds.add(turnId);
     if (turnIds.size === 0) return false;
     for (const turnId of turnIds) this.closeTurn(turnId, true);
-    // Same terminal reading as `conversation.turn.aborted`: the Runtime went idle
-    // without ever closing the turn, so this session's tail is an interrupted one
-    // and `core.continue` must stay reachable.
+    return true;
+  }
+  /**
+   * Settle every turn the client still holds open, with `turn.aborted` semantics.
+   *
+   * A user abort can supersede the continuation that would have closed the turn,
+   * leaving `openTurnItems` and folded tools active after the Runtime goes idle.
+   * Manual compaction has the same missing-terminal window while its AgentSession
+   * listener is detached; both paths use `closeOpenTurns` to keep run state honest.
+   */
+  settleOpenTurns(): boolean {
+    if (!this.closeOpenTurns()) return false;
     this.setLastTurnInterrupted(true);
     this.publishNow();
     return true;

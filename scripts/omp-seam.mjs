@@ -104,6 +104,7 @@ export const SEAM_GROUPS = Object.freeze([
       "packages/coding-agent/src/daemon/modules/predict.ts",
       "packages/coding-agent/src/predict/foreign-history.ts",
       "packages/coding-agent/src/session/turn-recovery.ts",
+      "packages/coding-agent/test/agent-session-empty-stop-guard.test.ts",
       "packages/coding-agent/src/task/executor.ts",
       "packages/coding-agent/test/task/executor-steps.test.ts",
       "packages/coding-agent/src/task/task-details.ts",

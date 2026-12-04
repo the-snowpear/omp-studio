@@ -83,6 +83,7 @@ it("promotes outputs, durably saves their nodes and only then closes a completed
   await reconcileJob(buffer, media, "g", job, () => true);
   expect(calls).toEqual(["read", "save", "read", "save", "close"]);
   expect(persisted.nodes.map((n) => n.artifactId)).toEqual([undefined, "library-result"]);
+  expect(persisted.nodes[0]?.run).toMatchObject({ state: "completed", startedAt: 1, finishedAt: 2 });
   buffer.undo();
   expect(buffer.get().nodes[0]).toMatchObject({ x: 0, run: { state: "completed" } });
   expect(buffer.get().nodes[1]?.artifactId).toBe("library-result");

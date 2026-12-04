@@ -445,6 +445,11 @@ export class ConversationLiveProjector {
 					event.success ? "Retry recovered" : "Retry cancelled",
 					"retry-end",
 				);
+				// retry-end is an activity-control notice, hidden by the Renderer.
+				// Keep terminal provider failures separate so their cause stays visible.
+				if (!event.success && event.finalError && event.finalError !== "Retry cancelled") {
+					this.#emitNotice("error", withoutRawHttpPointer(event.finalError), "retry-error");
+				}
 				return;
 			case "notice":
 				this.#emitNotice(event.level, event.message, event.source);

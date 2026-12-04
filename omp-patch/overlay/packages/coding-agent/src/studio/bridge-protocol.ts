@@ -529,6 +529,8 @@ export interface StudioOperatorStateSnapshot {
 	 * error, and the record load recovery appends after a process exit.
 	 */
 	lastTurnOutcome?: "completed" | "interrupted";
+	/** True when the last turn on the active branch stopped due to an API/provider error. */
+	lastTurnError?: boolean;
 	/** omp builds that wrote this session, oldest first, ending with the running one. */
 	runtimeIdentity?: StudioRuntimeIdentitySnapshot;
 	telemetry?: StudioSessionTelemetry;

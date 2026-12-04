@@ -123,7 +123,11 @@
 .file-split>*{flex:1 1 50%;min-width:0}
 .file-split>.file-markdown{border-left:1px solid var(--border);padding:24px 28px 48px}
 .file-diff-body{flex:1;min-height:0;overflow:auto;font-family:var(--font-mono);font-size:12px;background:var(--surface)}
-.file-reference{color:var(--accent);cursor:pointer;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px}.chip-code .file-reference{color:inherit}
+.file-reference{color:var(--accent);cursor:pointer;border-radius:var(--r-4);padding:0 2px;margin:0 -2px;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:3px;transition:background-color var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease)}
+.file-reference:hover,.file-reference:focus-visible{background:var(--accent-soft);color:var(--accent-hover)}
+.file-reference:focus-visible{outline:1.5px solid var(--accent-border);outline-offset:0}
+.chip-code .file-reference{color:inherit}
+.chip-code .file-reference:hover,.chip-code .file-reference:focus-visible{color:var(--accent)}
 .file-reference.is-directory{text-decoration-style:dotted;text-decoration-thickness:2px}
 .file-reference.is-deferred{text-decoration-style:dashed}
 .file-path-notice{margin-inline-start:8px;font-family:var(--font-ui);font-size:var(--fs-11);color:var(--red)}

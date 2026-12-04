@@ -40,4 +40,25 @@ describe("fetched model selection", () => {
       { ...candidates[1], picked: true },
     ]);
   });
+
+  it("fills missing image, tools, and cost from catalog adaptation while letting endpoint metadata win", () => {
+    const adaptations = new Map([
+      ["vision-model", {
+        catalogVersion: "v1",
+        status: "matched" as const,
+        candidates: [],
+        values: { contextWindow: 200000, image: true, tools: false, cost: { input: 3, output: 15 } },
+        sources: {
+          contextWindow: { source: "catalog" as const, catalogVersion: "v1" },
+          image: { source: "catalog" as const, catalogVersion: "v1" },
+          tools: { source: "catalog" as const, catalogVersion: "v1" },
+          cost: { source: "catalog" as const, catalogVersion: "v1" },
+        },
+      }],
+    ]);
+    const list = toCandidates([{ id: "vision-model", name: "Vision Model" }], [], [], adaptations);
+    expect(list[0]).toMatchObject({ contextWindow: 200000, image: true, tools: false, cost: { input: 3, output: 15 }, enriched: true });
+    const entries = candidatesToEntries("gateway", list);
+    expect(entries[0]).toMatchObject({ image: true, tools: false, cost: { input: 3, output: 15 } });
+  });
 });

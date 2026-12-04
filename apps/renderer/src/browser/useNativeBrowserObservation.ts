@@ -178,6 +178,18 @@ export function useNativeBrowserObservation(options: { client?: StudioClient | u
     return () => { disposed = true; epoch.current++; unbind?.(); off?.(); if (controls.current === controller) controls.current = undefined; void stop(); };
   }, [options.client, options.session, options.page?.id, descriptor?.generation, active, options.capture, options.inspection, preview, chrome, document, revision]);
 
+  useEffect(() => {
+    const view: Window = document.defaultView ?? window;
+    const onResume = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string; pageId?: string }>).detail;
+      if (!detail || !options.session || detail.sessionId !== options.session.id) return;
+      if (detail.pageId && options.page && detail.pageId !== options.page.id) return;
+      setPaused(false);
+      refresh(value => value + 1);
+    };
+    view.addEventListener("omp:browser-resume", onResume);
+    return () => view.removeEventListener("omp:browser-resume", onResume);
+  }, [document, options.session, options.page?.id]);
   const execute = useCallback(async (action: BrowserAction) => {
     try { await controls.current?.execute(action); } catch (cause) { report(cause); }
   }, [report]);

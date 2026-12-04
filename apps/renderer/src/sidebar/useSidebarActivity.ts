@@ -24,9 +24,16 @@ export function useSidebarActivity(client: StudioClient, residents: readonly Res
       for (const row of residents) {
         const last = before.get(row.sessionId);
         if (row.phase === "idle" && last && last !== "idle") {
-          if (current === next) next = new Map(current);
-          next.set(row.sessionId, { workspaceId: row.workspaceId, expires: now + RECENT_TURN_MS });
-        } else if (row.phase !== "idle" && next.has(row.sessionId)) {
+          if (row.lastTurnError === true) {
+            if (next.has(row.sessionId)) {
+              if (current === next) next = new Map(current);
+              next.delete(row.sessionId);
+            }
+          } else {
+            if (current === next) next = new Map(current);
+            next.set(row.sessionId, { workspaceId: row.workspaceId, expires: now + RECENT_TURN_MS });
+          }
+        } else if ((row.phase !== "idle" || row.lastTurnError === true) && next.has(row.sessionId)) {
           if (current === next) next = new Map(current);
           next.delete(row.sessionId);
         }
@@ -46,7 +53,7 @@ export function useSidebarActivity(client: StudioClient, residents: readonly Res
   const wanted = new Map<SessionId, WorkspaceId>();
   if (!preview) {
     for (const [id, row] of ended) wanted.set(id, row.workspaceId);
-    for (const row of residents ?? []) if (row.phase === "running" || row.phase === "compacting") wanted.set(row.sessionId, row.workspaceId);
+    for (const row of residents ?? []) if (row.phase === "running" || row.phase === "compacting" || row.lastTurnError === true) wanted.set(row.sessionId, row.workspaceId);
   }
   const missing = [...wanted].filter(([id, workspace]) => expanded.has(workspace) && histories?.[workspace]?.status === "ready" &&
     !histories[workspace]?.model?.entries.some(entry => entry.sessionId === id));

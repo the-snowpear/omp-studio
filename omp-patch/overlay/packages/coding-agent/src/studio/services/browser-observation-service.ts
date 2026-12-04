@@ -102,6 +102,12 @@ interface Observation {
 	acknowledged: number;
 	frame?: ObservedBrowserFrame | undefined;
 	displayed?: ObservedBrowserState | undefined;
+	pendingFrame?: ObservedBrowserFrame | undefined;
+	screencast: boolean;
+	screencastTried: boolean;
+	screencastFrames: number;
+	lastFrameSentAt: number;
+	pollTimer?: NodeJS.Timeout | undefined;
 	pendingCalls: number;
 	pendingInputs: number;
 	chain: Promise<void>;
@@ -411,10 +417,14 @@ export class StudioBrowserObservationService {
 			sequence: 0,
 			inFlight: 0,
 			acknowledged: 0,
+			screencast: false,
+			screencastTried: false,
+			screencastFrames: 0,
+			lastFrameSentAt: 0,
 			pendingCalls: 0,
 			pendingInputs: 0,
 			chain: Promise.resolve(),
-			timer: setInterval(() => void this.#pump(observation), 100),
+			timer: setInterval(() => void this.#pump(observation), 250),
 			pumping: false,
 			tick: 0,
 			requestedControl: false,
@@ -516,7 +526,10 @@ export class StudioBrowserObservationService {
 							studioTabControlState(o.tab, o.id) === "human",
 					);
 					o.ready = this.#bounded(o, () => o.adapter!.start()).then(() => {
-						if (this.#current(o)) o.initialized = true;
+						if (this.#current(o)) {
+							o.initialized = true;
+							if (o.visible && o.capture) void this.#pump(o);
+						}
 					});
 					void o.ready.catch(error => this.#fail(o, error));
 					continue;
@@ -545,6 +558,15 @@ export class StudioBrowserObservationService {
 							o.displayed = displayed;
 							o.acknowledged = input.sequence;
 							o.inFlight = 0;
+							if (o.visible && o.capture) {
+								if (o.pendingFrame) {
+									const next = o.pendingFrame;
+									o.pendingFrame = undefined;
+									this.#deliverFrame(o, next);
+								} else if (!o.screencast) {
+									this.#schedulePoll(o);
+								}
+							}
 						}
 						continue;
 					}
@@ -554,6 +576,13 @@ export class StudioBrowserObservationService {
 						o.visible = input.visible;
 						o.capture = input.visible && input.capture !== false;
 						o.lastPing = Date.now();
+						if (!o.visible || !o.capture) {
+							o.pendingFrame = undefined;
+							if (o.pollTimer) {
+								clearTimeout(o.pollTimer);
+								o.pollTimer = undefined;
+							}
+						}
 					}
 					if (++o.pendingInputs > 16) throw new Error("Too many pending browser controls.");
 					o.chain = o.chain.then(async () => {
@@ -591,6 +620,45 @@ export class StudioBrowserObservationService {
 			clearTimeout(timer);
 		}
 	}
+	#deliverFrame(o: Observation, frame: ObservedBrowserFrame): boolean {
+		if (!this.#current(o) || !o.visible || !o.capture || o.inFlight !== 0) return false;
+		o.frame = frame;
+		o.inFlight = ++o.sequence;
+		o.lastFrameSentAt = Date.now();
+		this.#send(o, {
+			kind: "frame",
+			observationId: o.id,
+			tabId: o.tabId,
+			generation: o.generation,
+			documentEpoch: frame.documentEpoch,
+			sequence: o.sequence,
+			data: frame.data,
+			width: frame.width,
+			height: frame.height,
+			cssWidth: frame.cssWidth,
+			cssHeight: frame.cssHeight,
+			timestamp: frame.timestamp,
+		});
+		return true;
+	}
+	#onScreencastFrame(o: Observation, frame: ObservedBrowserFrame): void {
+		o.screencastFrames++;
+		if (!this.#current(o) || !o.visible || !o.capture) return;
+		if (o.inFlight === 0) {
+			this.#deliverFrame(o, frame);
+			return;
+		}
+		o.pendingFrame = frame;
+	}
+	#schedulePoll(o: Observation): void {
+		if (o.closed || o.pollTimer || !o.visible || !o.capture || o.screencast) return;
+		const delay = Math.max(0, 33 - (Date.now() - o.lastFrameSentAt));
+		o.pollTimer = setTimeout(() => {
+			o.pollTimer = undefined;
+			void this.#pump(o);
+		}, delay);
+		o.pollTimer.unref();
+	}
 	async #pump(o: Observation): Promise<void> {
 		if (!this.#current(o) || Date.now() - o.lastPing > 15_000) {
 			this.#close(o);
@@ -610,7 +678,7 @@ export class StudioBrowserObservationService {
 				}
 				if (!o.visible || !o.capture || !o.requestedControl || !this.#current(o)) return;
 			}
-			if (o.tick++ % 10 === 0) {
+			if (o.tick++ % 4 === 0) {
 				const page = await this.#bounded(o, () => o.adapter!.state());
 				if (!this.#current(o) || !o.visible) return;
 				const control = studioTabControlState(o.tab, o.id);
@@ -642,27 +710,25 @@ export class StudioBrowserObservationService {
 					viewport: { ...o.tab.info.viewport, width: page.cssWidth, height: page.cssHeight },
 				};
 			}
+			if (o.capture && !o.screencast && !o.screencastTried) {
+				o.screencastTried = true;
+				o.screencast = await this.#bounded(o, () =>
+					o.adapter!.startScreencast(frame => this.#onScreencastFrame(o, frame)),
+				).catch(() => false);
+				if (!this.#current(o) || !o.visible || !o.capture) return;
+			}
 			if (o.capture && o.inFlight === 0) {
-				const frame = await this.#bounded(o, () =>
-					o.adapter!.frame(() => this.#current(o) && o.visible && o.capture),
-				);
-				if (!frame || !this.#current(o) || !o.visible || !o.capture) return;
-				o.frame = frame;
-				o.inFlight = ++o.sequence;
-				this.#send(o, {
-					kind: "frame",
-					observationId: o.id,
-					tabId: o.tabId,
-					generation: o.generation,
-					documentEpoch: frame.documentEpoch,
-					sequence: o.sequence,
-					data: frame.data,
-					width: frame.width,
-					height: frame.height,
-					cssWidth: frame.cssWidth,
-					cssHeight: frame.cssHeight,
-					timestamp: frame.timestamp,
-				});
+				if (o.pendingFrame) {
+					const next = o.pendingFrame;
+					o.pendingFrame = undefined;
+					this.#deliverFrame(o, next);
+				} else if (!o.screencast || (o.screencastFrames === 0 && o.sequence === 0)) {
+					const frame = await this.#bounded(o, () =>
+						o.adapter!.frame(() => this.#current(o) && o.visible && o.capture),
+					);
+					if (!frame || !this.#current(o) || !o.visible || !o.capture) return;
+					this.#deliverFrame(o, frame);
+				}
 			}
 		} catch (error) {
 			this.#fail(o, error);
@@ -707,8 +773,19 @@ export class StudioBrowserObservationService {
 			if (!o.visible || !o.capture) {
 				o.frame = undefined;
 				o.displayed = undefined;
+				o.pendingFrame = undefined;
 				o.inFlight = 0;
+				o.screencast = false;
+				o.screencastTried = false;
+				o.screencastFrames = 0;
+				if (o.pollTimer) {
+					clearTimeout(o.pollTimer);
+					o.pollTimer = undefined;
+				}
+				await o.adapter?.stopScreencast();
 				await this.#returnControl(o);
+			} else if (o.initialized) {
+				void this.#pump(o);
 			}
 			o.tick = 0;
 			return;
@@ -797,8 +874,14 @@ export class StudioBrowserObservationService {
 		o.visible = false;
 		o.capture = false;
 		clearInterval(o.timer);
+		if (o.pollTimer) {
+			clearTimeout(o.pollTimer);
+			o.pollTimer = undefined;
+		}
 		o.frame = undefined;
 		o.displayed = undefined;
+		o.pendingFrame = undefined;
+		o.screencast = false;
 		o.adapter?.dispose();
 		void this.#returnControl(o).then(
 			() => o.releaseHost?.(),

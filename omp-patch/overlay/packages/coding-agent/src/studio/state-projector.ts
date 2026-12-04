@@ -347,7 +347,11 @@ export class StudioStateProjector {
 		const jobAgents = jobs.length === 0 ? [] : this.#runtime.services.jobs.agentLinks(jobs, rootAgentId);
 		const awaitingAsyncWork = this.#awaitingAsyncWork && this.#runtime.session.isRunActive;
 		const runtimeIdentity = this.#runtimeIdentity();
-		const lastTurnOutcome = this.#runtime.session.isStreaming ? undefined : this.#lastTurnOutcome();
+		const retryActive =
+			this.#retry !== undefined && this.#retrySessionId === this.#runtime.sessionManager.getSessionId();
+		const lastTurn = this.#runtime.session.isStreaming ? undefined : this.#lastTurnTail();
+		const lastTurnOutcome = lastTurn?.outcome;
+		const lastTurnError = retryActive ? undefined : lastTurn?.error;
 		const snapshot: StudioOperatorStateSnapshot = {
 			runtimeId: this.#runtime.runtimeId,
 			runtimeEpoch: this.#runtime.runtimeEpoch,
@@ -404,7 +408,10 @@ export class StudioStateProjector {
 			// streaming state change would walk the whole session per token flush.
 			...(this.#runtime.session.isStreaming
 				? {}
-				: { ...(lastTurnOutcome === undefined ? {} : { lastTurnOutcome }) }),
+				: {
+						...(lastTurnOutcome === undefined ? {} : { lastTurnOutcome }),
+						...(lastTurnError === undefined ? {} : { lastTurnError }),
+					}),
 			...(runtimeIdentity === undefined ? {} : { runtimeIdentity }),
 			telemetry: this.#telemetrySnapshot,
 			...(this.#retry === undefined || this.#retrySessionId !== this.#runtime.sessionManager.getSessionId()
@@ -521,7 +528,7 @@ export class StudioStateProjector {
 	 * appended, and a restored conversation must still offer the operator a way
 	 * to go on.
 	 */
-	#lastTurnOutcome(): "completed" | "interrupted" | undefined {
+	#lastTurnTail(): { outcome: "completed" | "interrupted"; error: boolean } | undefined {
 		const sessionManager = this.#runtime.sessionManager as
 			| { getBranch?: () => SessionEntry[]; getEntries?: () => SessionEntry[] }
 			| undefined;
@@ -531,9 +538,15 @@ export class StudioStateProjector {
 			if (entry?.type !== "message") continue;
 			const message = entry.message;
 			if (message.role !== "assistant") return undefined;
-			return message.stopReason === "aborted" || message.stopReason === "error" ? "interrupted" : "completed";
+			if (message.stopReason === "error") return { outcome: "interrupted", error: true };
+			if (message.stopReason === "aborted") return { outcome: "interrupted", error: false };
+			return { outcome: "completed", error: false };
 		}
 		return undefined;
+	}
+
+	#lastTurnOutcome(): "completed" | "interrupted" | undefined {
+		return this.#lastTurnTail()?.outcome;
 	}
 
 	/** Current tail reading, for commands that must decide whether a turn is resumable. */

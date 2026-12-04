@@ -3,7 +3,9 @@ import type { ManagedBrowserPage } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { AppSelect } from "../AppSelect";
 import { useOptionalDock } from "../dock/DockContext";
+import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { browserPagePanelId } from "../dock/types";
+import { resumeNativeBrowserObservation } from "./browserRevealContext";
 import type { BrowserSession, BrowserSessionSnapshot } from "./browserSessions";
 import { splitAddress, type Copy } from "./BrowserToolbar";
 
@@ -20,6 +22,7 @@ export function BrowserStartPage({ session, snap, copy, pageId, unbound = false,
   session: BrowserSession | null; snap: BrowserSessionSnapshot; copy: Copy; pageId?: string | undefined; unbound?: boolean; autoFocus?: boolean;
 }) {
   const dock = useOptionalDock();
+  const document = useSurfaceDocument();
   const input = useRef<HTMLInputElement>(null);
   const [value, setValue] = useState("");
   const [working, setWorking] = useState(false), [app, setApp] = useState("inherit"), [customApp, setCustomApp] = useState(""), [argv, setArgv] = useState(""), [target, setTarget] = useState(""), [insecure, setInsecure] = useState(false);
@@ -49,8 +52,9 @@ export function BrowserStartPage({ session, snap, copy, pageId, unbound = false,
   const others = state?.pages.filter(page => page.id !== pageId) ?? [];
   const reveal = (page: ManagedBrowserPage) => {
     const panel = browserPagePanelId(session!.id, page.id);
-    dock?.store.dispatch({ type: "open", panel });
+    dock?.store.dispatch({ type: "browser-page-open", panel, descriptor: { sessionId: session!.id, pageId: page.id, ...(page.title ? { title: page.title } : {}) }, reveal: true });
     dock?.store.dispatch({ type: "browser-page-focus", panel });
+    resumeNativeBrowserObservation(document.defaultView ?? window, session!.id, page.id);
   };
   const disabled = unbound || !state || working || full || selectedApp === "custom" && !customApp.trim();
   return <div className="mb-start">

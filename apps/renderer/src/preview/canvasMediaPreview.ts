@@ -44,9 +44,19 @@ export function previewMediaSession(sessionId: string, zh: boolean): CanvasMedia
   }
   function update(id: string) {
     const d = jobs.get(id)!;
-    if (d.job.state !== "cancelled") {
-      const elapsed = Date.now() - d.job.createdAt;
-      d.job = { ...d.job, state: elapsed >= 2000 ? "completed" : elapsed >= 180 ? "running" : "queued" };
+    if (d.job.state !== "cancelled" && d.job.state !== "completed") {
+      const now = Date.now();
+      const elapsed = now - d.job.createdAt;
+      const state = elapsed >= 2000 ? "completed" : elapsed >= 180 ? "running" : "queued";
+      if (state !== d.job.state) {
+        const sample = getPreviewMediaDetails(zh).find((row) => row.job.type === d.request.type);
+        d.job = {
+          ...d.job,
+          state,
+          updatedAt: now,
+          ...(state === "completed" && sample?.job.cost !== undefined ? { cost: sample.job.cost } : {}),
+        };
+      }
     }
     return d;
   }
@@ -67,7 +77,7 @@ export function previewMediaSession(sessionId: string, zh: boolean): CanvasMedia
     resume: async (id) => update(id).job,
     cancel: async (id) => {
       const d = jobs.get(id)!;
-      return (d.job = { ...d.job, state: "cancelled" });
+      return (d.job = { ...d.job, state: "cancelled", updatedAt: Date.now() });
     },
   };
   return api;

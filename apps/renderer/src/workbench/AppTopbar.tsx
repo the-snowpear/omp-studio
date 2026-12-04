@@ -10,6 +10,7 @@ import { useSessionTitles } from "../history/useSessionTitles";
 import { SessionTitleMark } from "../history/SessionTitleMark";
 import { previewSessionTitle } from "../preview/sessionTitlePreview";
 import { AnnotationButton } from "../annotations/Annotations";
+import { useBrowserReveal } from "../browser/browserRevealContext";
 import { TokenUsagePanel } from "../usage/TokenUsagePanel";
 import { setSettingsIntent } from "../pageIntents";
 import { useEffect, useMemo, useState } from "react";
@@ -113,6 +114,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
   const { document, window } = useConversationDom();
   const { t, resolvedLanguage } = useI18n();
   const dock = useDockEngine();
+  const browserReveal = useBrowserReveal();
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [floatingDetails, setFloatingDetails] = useState<"tokens" | "context" | null>(null);
   const executionTarget = useExecutionTarget();
@@ -373,6 +375,13 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
                 <MenuItem icon="bot" onClick={() => run(() => onRoute("agent-hub"))}>{t("nav.agentHub")}</MenuItem>
                 <MenuItem icon="history" onClick={() => run(() => onRoute("history"))}>{t("nav.history")}</MenuItem>
                 <MenuItem icon="terminal" onClick={() => run(onOpenTerminal)}>{t("nav.terminal")}</MenuItem>
+                {browserReveal && browserReveal.pageCount > 0 ? (
+                  <MenuItem icon="globe" onClick={() => run(browserReveal.open)}>
+                    {zh
+                      ? (browserReveal.visible ? "定位实时浏览器" : "重新打开浏览器")
+                      : (browserReveal.visible ? "Focus live browser" : "Reopen browser")}
+                  </MenuItem>
+                ) : null}
                 <MenuItem icon="diff" onClick={() => run(onOpenChanges)}>Changes</MenuItem>
                 <MenuItem icon="branch" onClick={() => run(onOpenGit)}>Git</MenuItem>
                 <div className="menu-sep" />
@@ -440,6 +449,38 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
           )}
         </div>
         <DockRailToggle />
+        {browserReveal && browserReveal.pageCount > 0 ? (
+          browserReveal.visible ? (
+            <button
+              type="button"
+              className="icon-btn active"
+              data-tip={zh
+                ? `实时浏览器（已打开）${browserReveal.activeTitle ? ` · ${browserReveal.activeTitle}` : ""}`
+                : `Live browser (open)${browserReveal.activeTitle ? ` · ${browserReveal.activeTitle}` : ""}`}
+              aria-label={zh ? "定位实时浏览器" : "Focus live browser"}
+              onClick={browserReveal.open}
+            >
+              <Icon name="globe" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className={`tb-browser-reopen${browserReveal.agentActive ? " is-live" : ""}`}
+              data-tip={zh
+                ? `重新打开 Agent 浏览器${browserReveal.activeTitle ? ` · ${browserReveal.activeTitle}` : browserReveal.activeUrl ? ` · ${browserReveal.activeUrl}` : ""}`
+                : `Reopen Agent browser${browserReveal.activeTitle ? ` · ${browserReveal.activeTitle}` : browserReveal.activeUrl ? ` · ${browserReveal.activeUrl}` : ""}`}
+              aria-label={zh ? "重新打开浏览器" : "Reopen browser"}
+              onClick={browserReveal.open}
+            >
+              <Icon name="globe" extra="sm" />
+              {browserReveal.agentActive ? <span className="tb-browser-dot" aria-hidden="true" /> : null}
+              <span className="tb-browser-label">
+                {zh ? "浏览器" : "Browser"}
+                {browserReveal.pageCount > 1 ? ` (${browserReveal.pageCount})` : ""}
+              </span>
+            </button>
+          )
+        ) : null}
         <button className={`icon-btn${sideOpen ? " active" : ""}`} data-tip={t("menu.rightPanel")} aria-controls="sidePanel" data-dock-entry="right" aria-expanded={sideOpen} onClick={onToggleSide}><Icon name="panel" /></button>
         <button className="icon-btn" data-tip={t("shell.theme")} onClick={chrome.onToggleTheme} aria-label={t("shell.theme")}>
           <Icon name={chrome.theme === "dark" ? "moon" : "light"} />

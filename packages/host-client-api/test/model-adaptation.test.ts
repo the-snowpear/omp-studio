@@ -5,6 +5,14 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { MODEL_THINKING_MODES, modelParameterValues, thinkingForRoleModel, clampRoleThinking, type ModelCatalogDocument, type ModelThinkingConfig } from "@omp-studio/client-contract";
 import { createModelCatalogService, resolveModelAdaptation, decodeModelCatalog, MODEL_CATALOG_URL } from "../src/model-adaptation.js";
+import {
+  MODELS_DEV_CATALOG_URL,
+  OPENROUTER_CATALOG_URL,
+  STUDIO_CATALOG_CDN_URL,
+  convertModelsDevPayload,
+  convertOpenRouterPayload,
+  isOpenRouterPlaceholderMaxTokens,
+} from "../src/model-catalog-sources.js";
 import { BUILTIN_MODEL_CATALOG } from "../src/model-catalog.generated.js";
 import { createOmpModelsService, toYamlProvider } from "../src/omp-models-adapter.js";
 import { parseModelsYml } from "../src/models-yml.js";
@@ -40,25 +48,248 @@ test("different provider configurations remain ambiguous; exact providers take p
   assert.equal(resolveModelAdaptation(identical, input).status, "matched");
 });
 
-test("manual catalog refresh is offline at startup, preserves pinned drafts, and retains the cache after failure", async () => {
+test("catalog refresh tries sources in fallback order, preserves pinned drafts, and retains cache after total failure", async () => {
   const directory = await mkdtemp(join(tmpdir(), "omp-catalog-"));
   const next: ModelCatalogDocument = { ...catalog, version: "v2", entries: [{ ...catalog.entries[0]!, values: { contextWindow: 999999 } }] };
-  let calls = 0;
+  const visited: string[] = [];
+  let offlineAll = false;
   const fetch: typeof globalThis.fetch = async (url, init) => {
-    calls += 1; assert.equal(url, MODEL_CATALOG_URL); assert.equal(init?.headers, undefined);
-    if (calls > 1) throw new Error("offline");
-    return Response.json(next);
+    const href = String(url);
+    visited.push(href);
+    assert.equal(init?.headers, undefined);
+    if (offlineAll) throw new Error("offline");
+    if (href === MODELS_DEV_CATALOG_URL) throw new Error("models.dev blocked");
+    if (href === OPENROUTER_CATALOG_URL) return new Response("bad gateway", { status: 502 });
+    if (href === STUDIO_CATALOG_CDN_URL) throw new Error("cdn timeout");
+    if (href === MODEL_CATALOG_URL) return Response.json(next);
+    throw new Error(`unexpected url ${href}`);
   };
   const cachePath = join(directory, "cache.json");
   const service = createModelCatalogService({ cachePath, fetch, builtin: catalog });
-  assert.equal((await service.status()).version, "v1"); assert.equal(calls, 0);
-  assert.equal((await service.refresh()).catalog.version, "v2");
+  assert.equal((await service.status()).version, "v1"); assert.equal(visited.length, 0);
+  const refreshed = await service.refresh();
+  assert.equal(refreshed.catalog.version, "v2");
+  assert.equal(refreshed.sourceProvider, "studio-github");
+  assert.deepEqual(visited, [MODELS_DEV_CATALOG_URL, OPENROUTER_CATALOG_URL, STUDIO_CATALOG_CDN_URL, MODEL_CATALOG_URL]);
   const input = { providerId: "official", api: "anthropic-messages", modelId: "model-a-2026" };
   assert.equal((await service.resolve({ ...input, catalogVersion: "v1" })).values.contextWindow, 200000);
   assert.equal((await service.resolve(input)).values.contextWindow, 999999);
-  await assert.rejects(service.refresh(), /offline/);
+  offlineAll = true;
+  await assert.rejects(service.refresh(), /All model catalog sources failed/);
   assert.equal((await service.status()).version, "v2");
   assert.equal((await createModelCatalogService({ cachePath, fetch, builtin: catalog }).status()).version, "v2");
+});
+
+test("models.dev and OpenRouter converters map multimodal, pricing, and API-appropriate thinking while filtering 0.9x placeholders", () => {
+  assert.equal(isOpenRouterPlaceholderMaxTokens(943718, 1048576), true);
+  assert.equal(isOpenRouterPlaceholderMaxTokens(450000, 500000), true);
+  assert.equal(isOpenRouterPlaceholderMaxTokens(128000, 1048576), false);
+
+  const mdEntries = convertModelsDevPayload({
+    anthropic: {
+      id: "anthropic",
+      models: {
+        "claude-test-5": {
+          id: "claude-test-5",
+          name: "Claude Test 5",
+          reasoning: true,
+          tool_call: true,
+          modalities: { input: ["text", "image", "pdf"], output: ["text"] },
+          limit: { context: 1000000, output: 128000 },
+          cost: { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 },
+          reasoning_options: [{ type: "effort", values: ["low", "medium", "high", "max"] }, { type: "budget_tokens", min: 1024 }],
+        },
+      },
+    },
+  });
+  assert.equal(mdEntries.length, 1);
+  assert.deepEqual(mdEntries[0]!.values, {
+    contextWindow: 1000000,
+    maxTokens: 128000,
+    reasoning: true,
+    thinkingConfig: { mode: "anthropic-budget-effort", efforts: ["low", "medium", "high", "max"] },
+    image: true,
+    tools: true,
+    cost: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+  });
+
+  const orEntries = convertOpenRouterPayload({
+    data: [
+      {
+        id: "anthropic/claude-fable-test",
+        name: "Claude Fable Test",
+        context_length: 1000000,
+        top_provider: { context_length: 1000000, max_completion_tokens: 128000 },
+        architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] },
+        supported_parameters: ["tools", "reasoning", "reasoning_effort"],
+        pricing: { prompt: "0.000015", completion: "0.000075", input_cache_read: "0.0000015" },
+        reasoning: { mandatory: true, supported_efforts: ["max", "xhigh", "high", "medium", "low"], default_effort: "high" },
+      },
+      {
+        id: "z-ai/glm-5.4",
+        name: "GLM 5.4",
+        context_length: 1048576,
+        top_provider: { context_length: 1048576, max_completion_tokens: 943718 },
+        architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] },
+        supported_parameters: ["tools", "reasoning"],
+        reasoning: { mandatory: false, supported_efforts: ["max", "high", "low", "none"], default_effort: "max" },
+      },
+      { id: "z-ai/glm-5.4:batch", name: "GLM 5.4 Batch", context_length: 1048576 },
+    ],
+  });
+  assert.equal(orEntries.some(e => e.id.includes(":batch")), false);
+  const orAnthropic = orEntries.find(e => e.api === "anthropic-messages" && e.id === "claude-fable-test")!;
+  assert.equal(orAnthropic.values.thinkingConfig?.mode, "anthropic-adaptive");
+  assert.equal(orAnthropic.values.thinkingConfig?.requiresEffort, true);
+  assert.equal(orAnthropic.values.thinkingConfig?.defaultLevel, "high");
+  assert.deepEqual(orAnthropic.values.cost, { input: 15, output: 75, cacheRead: 1.5 });
+  const orGlm = orEntries.find(e => e.api === "openrouter" && e.id === "z-ai/glm-5.4")!;
+  assert.equal(orGlm.values.maxTokens, undefined);
+  assert.deepEqual(orGlm.values.thinkingConfig, { mode: "effort", efforts: ["low", "high", "max"], defaultLevel: "max", requiresEffort: false });
+});
+
+test("startup sync falls back across sources, respects staleness cooldown, and safely backfills only missing custom model fields", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "omp-startup-backfill-"));
+  const modelsPath = join(directory, "models.yml");
+  const initialYaml = [
+    "# Keep my comment",
+    "providers:",
+    "  relay:",
+    "    api: anthropic-messages",
+    "    baseUrl: https://relay.example.com",
+    "    models:",
+    "      - id: claude-fresh-1",
+    "        contextWindow: 150000",
+    "      - id: claude-manual-1",
+    "        contextWindow: 180000",
+    "        input:",
+    "          - text",
+    "        cost:",
+    "          input: 1",
+    "          output: 2",
+    "          cacheRead: 0",
+    "          cacheWrite: 0",
+    "    modelOverrides:",
+    "      claude-fresh-1:",
+    "        contextWindow: 120000",
+    "  local-vllm:",
+    "    api: anthropic-messages",
+    "    local: true",
+    "    models:",
+    "      - id: claude-fresh-1",
+    "",
+  ].join("\n");
+  await writeFile(modelsPath, initialYaml, "utf8");
+
+  let fetches = 0;
+  let currentTime = new Date("2026-12-03T10:00:00Z");
+  const fetch: typeof globalThis.fetch = async (url) => {
+    fetches += 1;
+    if (String(url) === MODELS_DEV_CATALOG_URL) throw new Error("models.dev down");
+    if (String(url) === OPENROUTER_CATALOG_URL) {
+      return Response.json({
+        data: [
+          {
+            id: "anthropic/claude-fresh-1",
+            name: "Claude Fresh 1",
+            context_length: 1000000,
+            top_provider: { max_completion_tokens: 64000 },
+            architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] },
+            supported_parameters: ["tools", "reasoning"],
+            pricing: { prompt: "0.000003", completion: "0.000015" },
+            reasoning: { mandatory: true, supported_efforts: ["low", "medium", "high"], default_effort: "medium" },
+          },
+          {
+            id: "anthropic/claude-manual-1",
+            name: "Claude Manual 1",
+            context_length: 1000000,
+            top_provider: { max_completion_tokens: 64000 },
+            architecture: { input_modalities: ["text", "image"], output_modalities: ["text"] },
+            supported_parameters: ["tools"],
+            pricing: { prompt: "0.00001", completion: "0.00005" },
+          },
+        ],
+      });
+    }
+    throw new Error(`unexpected ${String(url)}`);
+  };
+
+  const service = createOmpModelsService({
+    agentDir: directory,
+    locateOmp: async () => undefined,
+    fetch,
+    catalogBuiltin: catalog,
+    now: () => currentTime,
+  });
+
+  const first = await service.syncCatalogOnStartup!();
+  assert.equal(first?.updated, true);
+  assert.equal(first?.sourceProvider, "openrouter");
+  assert.equal(first?.backfilledModels, 3);
+
+  const afterText = await readFile(modelsPath, "utf8");
+  assert.match(afterText, /# Keep my comment/);
+  const parsed = parseModelsYml(afterText);
+  const providers = parsed.providers as Record<string, Record<string, unknown>>;
+  const relayModels = providers.relay!.models as Array<Record<string, unknown>>;
+  // Existing contextWindow preserved; missing maxTokens, reasoning, thinking, input, cost filled!
+  assert.equal(relayModels[0]!.contextWindow, 150000);
+  assert.equal(relayModels[0]!.maxTokens, 64000);
+  assert.equal(relayModels[0]!.reasoning, true);
+  assert.deepEqual(relayModels[0]!.input, ["text", "image"]);
+  assert.deepEqual(relayModels[0]!.cost, { input: 3, output: 15, cacheRead: 0, cacheWrite: 0 });
+  assert.deepEqual(relayModels[0]!.thinking, { mode: "anthropic-adaptive", efforts: ["low", "medium", "high"], defaultLevel: "medium", requiresEffort: true });
+
+  // Already-configured explicit input: ["text"] and cost stay untouched!
+  assert.deepEqual(relayModels[1]!.input, ["text"]);
+  assert.deepEqual(relayModels[1]!.cost, { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 });
+  assert.equal(relayModels[1]!.maxTokens, 64000);
+
+  // modelOverrides never touched by backfill!
+  const relayOverrides = providers.relay!.modelOverrides as Record<string, Record<string, unknown>>;
+  assert.deepEqual(relayOverrides["claude-fresh-1"], { contextWindow: 120000 });
+
+  // Local provider skips pricing backfill!
+  const localModels = providers["local-vllm"]!.models as Array<Record<string, unknown>>;
+  assert.equal(localModels[0]!.contextWindow, 1000000);
+  assert.equal(Object.hasOwn(localModels[0]!, "cost"), false);
+
+  // Second startup within cooldown skips network completely and does not rewrite models.yml!
+  const prevFetches = fetches;
+  const second = await service.syncCatalogOnStartup!();
+  assert.equal(second, undefined);
+  assert.equal(fetches, prevFetches);
+
+  // Vendor-prefixed lookup matches bare catalog entry in same API!
+  const prefixed = await service.resolveAdaptation!({ providerId: "relay", api: "anthropic-messages", modelId: "anthropic/claude-fresh-1" });
+  assert.equal(prefixed.status, "matched");
+  assert.equal(prefixed.values.contextWindow, 1000000);
+});
+
+test("OpenRouter live provider probe extracts structured reasoning efforts, pricing, tools, and drops 0.9x placeholder maxTokens", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "omp-or-probe-"));
+  const fetch: typeof globalThis.fetch = async () => Response.json({
+    data: [{
+      id: "z-ai/glm-5.4",
+      name: "GLM 5.4",
+      context_length: 1048576,
+      top_provider: { context_length: 1048576, max_completion_tokens: 943718 },
+      architecture: { input_modalities: ["text", "image"] },
+      supported_parameters: ["tools", "reasoning", "reasoning_effort"],
+      pricing: { prompt: "0.000001", completion: "0.000004" },
+      reasoning: { mandatory: true, supported_efforts: ["max", "high", "low"], default_effort: "max" },
+    }],
+  });
+  const service = createOmpModelsService({ agentDir: directory, locateOmp: async () => undefined, fetch, catalogBuiltin: catalog });
+  const probed = await service.probeProvider!({ providerId: "openrouter", endpointUrl: "https://openrouter.ai/api/v1", api: "openrouter" });
+  assert.equal(probed.ok, true);
+  assert.equal(probed.models.length, 1);
+  assert.equal(probed.models[0]!.contextWindow, 1048576);
+  assert.equal(probed.models[0]!.maxTokens, undefined);
+  assert.equal(probed.models[0]!.image, true);
+  assert.equal(probed.models[0]!.tools, true);
+  assert.deepEqual(probed.models[0]!.cost, { input: 1, output: 4 });
+  assert.deepEqual(probed.models[0]!.thinkingConfig, { mode: "effort", efforts: ["low", "high", "max"], defaultLevel: "max", requiresEffort: true });
 });
 
 test("complete thinking modes survive save/read, source records survive reopening, and external edits become manual", async () => {

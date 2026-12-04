@@ -9,6 +9,8 @@ import { Icon } from "../icons";
 import { bashDisplay } from "./bashDisplay";
 import { ChunkedRows, ChunkedText } from "./textChunks";
 import { jsonRecord, jsonString, type ToolView } from "./conversationViewModel";
+import { useToolFileLink } from "../files/fileLinks";
+import { useBrowserReveal } from "../browser/browserRevealContext";
 import {
   appliedEditResults,
   askAnswer,
@@ -18,6 +20,7 @@ import {
   hasComputerMedia,
   jsonNumber,
   jsonStringArray,
+  openableToolFilePath,
   parseTaskBrief,
   resolveFileIconMeta,
   taskJobs,
@@ -123,10 +126,31 @@ function OmittedRows({ count }: { count: number }) {
   return <div className="tc-note">\u53e6\u6709 {count} \u884c\u672a\u663e\u793a</div>;
 }
 
-function ToolFileRow({ path, suffix, allowDirectory = false }: { path: string; suffix?: string; allowDirectory?: boolean }) {
+function parsePositiveLine(value: string | number | undefined): number | undefined {
+  if (typeof value === "number") return Number.isInteger(value) && value >= 1 ? value : undefined;
+  if (typeof value !== "string") return undefined;
+  const match = /^\s*(\d+)/.exec(value);
+  if (!match) return undefined;
+  const parsed = Number(match[1]);
+  return Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined;
+}
+
+function hasTextSelection(target: EventTarget | null): boolean {
+  const doc = target instanceof Node ? target.ownerDocument : document;
+  const selection = doc?.defaultView?.getSelection?.() ?? window.getSelection?.();
+  return Boolean(selection && selection.toString().length > 0);
+}
+
+function ToolFileRow({ path, suffix, allowDirectory = false, probe = true }: { path: string; suffix?: string; allowDirectory?: boolean; probe?: boolean }) {
   const meta = resolveFileIconMeta(path, { allowBareName: true, allowDirectory });
-  return (
-    <div className="tt-file" data-ftype={meta?.ftype ?? undefined} data-secret={meta?.secret || undefined}>
+  const fileLink = useToolFileLink({
+    path: openableToolFilePath(path, { allowBareName: true, allowDirectory }),
+    allowDirectory,
+    probe,
+    defaultRegion: "right",
+  });
+  const inner = (
+    <>
       {meta ? (
         <span className="tt-file-icon" aria-hidden="true">
           <Icon name={meta.icon} extra="sm" />
@@ -134,7 +158,78 @@ function ToolFileRow({ path, suffix, allowDirectory = false }: { path: string; s
       ) : null}
       <span className="tt-file-name">{path}</span>
       {suffix ? <span className="tt-file-meta">{suffix}</span> : null}
-    </div>
+    </>
+  );
+  if (!fileLink.openable) {
+    return (
+      <div
+        className="tt-file"
+        data-ftype={meta?.ftype ?? undefined}
+        data-secret={meta?.secret || undefined}
+        onMouseEnter={meta ? fileLink.refresh : undefined}
+      >
+        {inner}
+      </div>
+    );
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className={`tt-file is-openable${fileLink.kind === "directory" ? " is-directory" : ""}`}
+        data-ftype={meta?.ftype ?? undefined}
+        data-secret={meta?.secret || undefined}
+        data-tip={fileLink.tip}
+        aria-busy={fileLink.opening || undefined}
+        onMouseEnter={fileLink.refresh}
+        onFocus={fileLink.refresh}
+        onContextMenu={fileLink.onContextMenu}
+        onClick={() => { void fileLink.activate(); }}
+      >
+        {inner}
+      </button>
+      {fileLink.menu}
+    </>
+  );
+}
+
+function MatchHitRow({
+  filePath,
+  line,
+  text,
+  tokens,
+  probe,
+}: {
+  filePath: string;
+  line: string;
+  text: string;
+  tokens: ReturnType<typeof useHighlightedBatch>[number];
+  probe: boolean;
+}) {
+  const lineNumber = parsePositiveLine(line);
+  const fileLink = useToolFileLink({
+    path: openableToolFilePath(filePath, { allowBareName: true }),
+    line: lineNumber,
+    probe,
+    defaultRegion: "right",
+  });
+  return (
+    <>
+      <div
+        className={`tt-hit${fileLink.openable ? " is-openable" : ""}`}
+        data-tip={fileLink.openable ? fileLink.tip : undefined}
+        onMouseEnter={fileLink.refresh}
+        onContextMenu={fileLink.onContextMenu}
+        onClick={fileLink.openable ? (event) => {
+          if (hasTextSelection(event.target)) return;
+          void fileLink.activate();
+        } : undefined}
+      >
+        <span className="m-line">{line}</span>
+        <span className="m-text">{tokens && tokens.length > 0 ? renderHighlightTokens(tokens) : text}</span>
+      </div>
+      {fileLink.menu}
+    </>
   );
 }
 
@@ -323,19 +418,24 @@ function MatchTree({ matches, count, lang }: { matches: JsonValue | undefined; c
       <ScrollPane containerRef={rootRef} className="tc-tree">
         {shown.map((file, fileIndex) => {
           const baseOffset = fileOffsets[fileIndex] ?? 0;
+          const probe = shown.length <= 64;
           return (
             <div key={file.file}>
-              <ToolFileRow path={file.file} {...(file.count === undefined ? {} : { suffix: ` · ${file.count}` })} />
+              <ToolFileRow path={file.file} probe={probe} {...(file.count === undefined ? {} : { suffix: ` · ${file.count}` })} />
               <ChunkedRows
                 count={file.rows.length}
                 renderRow={(index) => {
                   const row = file.rows[index]!;
                   const tokens = highlighted[baseOffset + index];
                   return (
-                    <div key={`${row.line}-${index}`} className="tt-hit">
-                      <span className="m-line">{row.line}</span>
-                      <span className="m-text">{tokens && tokens.length > 0 ? renderHighlightTokens(tokens) : row.text}</span>
-                    </div>
+                    <MatchHitRow
+                      key={`${row.line}-${index}`}
+                      filePath={file.file}
+                      line={row.line}
+                      text={row.text}
+                      tokens={tokens}
+                      probe={probe}
+                    />
                   );
                 }}
               />
@@ -380,7 +480,9 @@ function ReadBody({ tool }: { tool: ToolView }) {
   const preview = stringLines(fields.preview) ?? stringLines(displayContent?.text);
   const summary = jsonString(fields.summary);
   const codeLang = languageFromFilePath(toolFilePath(tool));
-  const markdownLines = fields.contentType === "text/markdown" ? (preview ?? tool.output?.split("\n")) : undefined;
+  const markdownLines = fields.contentType === "text/markdown"
+    || (fields.contentType === undefined && /^skill:\/\/[^/:]+\/?$/i.test(jsonString(fields.path) ?? ""))
+    ? (preview ?? tool.output?.split("\n")) : undefined;
   const markdown = markdownLines?.slice(0, TOOL_ROWS_MAX).join("\n");
   return (
     <>
@@ -760,7 +862,7 @@ function GlobBody({ tool }: { tool: ToolView }) {
           <>
             <ChunkedRows
               count={cappedFiles.rows.length}
-              renderRow={(index) => <ToolFileRow key={cappedFiles.rows[index]} path={cappedFiles.rows[index]!} allowDirectory />}
+              renderRow={(index) => <ToolFileRow key={cappedFiles.rows[index]} path={cappedFiles.rows[index]!} allowDirectory probe={cappedFiles.rows.length <= 64} />}
             />
             {cappedFiles.omitted > 0 ? <OmittedRows count={cappedFiles.omitted} /> : null}
           </>
@@ -943,12 +1045,43 @@ function EvalOutput({ output, views }: { output: string; views: readonly JsonVal
   );
 }
 
+function BrowserReopenBar() {
+  const browserReveal = useBrowserReveal();
+  const zh = useI18n().resolvedLanguage === "zh";
+  if (!browserReveal || browserReveal.pageCount <= 0) return null;
+  const label = browserReveal.activeTitle || browserReveal.activeUrl || (zh ? "实时浏览器" : "Live browser");
+  return (
+    <div className="tc-browser-reopen" role="status">
+      <Icon name="globe" extra="sm" />
+      <span title={browserReveal.activeUrl ?? label}>{label}</span>
+      <button type="button" className="btn small outline" onClick={browserReveal.open}>
+        {browserReveal.visible
+          ? (zh ? "定位浏览器" : "Focus browser")
+          : (zh ? "打开实时浏览器" : "Open live browser")}
+      </button>
+    </div>
+  );
+}
+
+function evalUsesBrowser(fields: Record<string, JsonValue>, cells: readonly JsonValue[]): boolean {
+  const pattern = /\bbrowser\b|\bpage\.(?:goto|click|screenshot|evaluate|content|locator|waitFor|title|url)\b|\bopenTab\b/i;
+  for (const entry of cells) {
+    const cell = jsonRecord(entry);
+    const code = jsonString(cell?.code);
+    if (code && pattern.test(code)) return true;
+  }
+  const code = jsonString(fields.code);
+  return !!code && pattern.test(code);
+}
+
 function EvalBody({ tool }: { tool: ToolView }) {
   const fields = toolFields(tool);
   const { resolvedLanguage } = useI18n();
   const cells = Array.isArray(fields.cells) ? fields.cells : [];
+  const showBrowserReopen = tool.status === "running" || evalUsesBrowser(fields, cells);
   return (
     <div className="tc-eval">
+      {showBrowserReopen ? <BrowserReopenBar /> : null}
       <Kv pairs={[["status", fields.status], ["id", fields.id], ["duration", fields.durationMs]]} />
       {!hasComputerMedia(tool) ? <MediaList value={fields.media ?? fields.image ?? fields.images ?? fields.screenshot ?? (fields.screenshotData !== undefined ? { data: fields.screenshotData, mimeType: fields.mimeType } : undefined)} alt={resolvedLanguage === "zh" ? "评估结果" : "Evaluation result"} /> : null}
       {cells.map((entry, index) => {
@@ -999,6 +1132,74 @@ function GithubBody({ tool }: { tool: ToolView }) {
   );
 }
 
+function LspDiagnosticRow({
+  sev,
+  sevLabel,
+  file,
+  lineText,
+  text,
+  tokens,
+  probe,
+}: {
+  sev: string;
+  sevLabel: string;
+  file: string | undefined;
+  lineText: string;
+  text: string;
+  tokens: ReturnType<typeof useHighlightedBatch>[number];
+  probe: boolean;
+}) {
+  const meta = file ? resolveFileIconMeta(file, { allowBareName: true }) : undefined;
+  const lineNumber = parsePositiveLine(lineText);
+  const fileLink = useToolFileLink({
+    path: openableToolFilePath(file, { allowBareName: true }),
+    line: lineNumber,
+    probe,
+    defaultRegion: "right",
+  });
+  return (
+    <div
+      className={`lsp-row ${sev}`}
+      data-ftype={meta?.ftype ?? undefined}
+      data-secret={meta?.secret || undefined}
+      onMouseEnter={file ? fileLink.refresh : undefined}
+    >
+      <span className="lsp-sev">{sevLabel}</span>
+      {fileLink.openable ? (
+        <button
+          type="button"
+          className="lsp-file-link"
+          data-tip={fileLink.tip}
+          aria-busy={fileLink.opening || undefined}
+          onFocus={fileLink.refresh}
+          onContextMenu={fileLink.onContextMenu}
+          onClick={() => { void fileLink.activate(); }}
+        >
+          {meta ? (
+            <span className="tt-file-icon" aria-hidden="true">
+              <Icon name={meta.icon} extra="sm" />
+            </span>
+          ) : null}
+          <span className="m-file">{file}</span>
+          {lineText ? <span className="m-line">{lineText}</span> : null}
+        </button>
+      ) : (
+        <>
+          {meta ? (
+            <span className="tt-file-icon" aria-hidden="true">
+              <Icon name={meta.icon} extra="sm" />
+            </span>
+          ) : null}
+          <span className="m-file">{file}</span>
+          <span className="m-line">{lineText}</span>
+        </>
+      )}
+      <span className="m-text">{tokens && tokens.length > 0 ? renderHighlightTokens(tokens) : text}</span>
+      {fileLink.menu}
+    </div>
+  );
+}
+
 function LspBody({ tool }: { tool: ToolView }) {
   const fields = toolFields(tool);
   const rows = Array.isArray(fields.diagnostics) ? fields.diagnostics : Array.isArray(fields.refs) ? fields.refs : [];
@@ -1018,6 +1219,7 @@ function LspBody({ tool }: { tool: ToolView }) {
   const live = useContext(ToolCardLive);
   const rootRef = useRef<HTMLDivElement>(null);
   const highlighted = useHighlightedBatch(batchEntries, { disabled: live, rootRef });
+  const probe = cappedRows.rows.length <= 64;
   return (
     <>
       <Kv pairs={[["action", fields.action]]} />
@@ -1028,26 +1230,20 @@ function LspBody({ tool }: { tool: ToolView }) {
             const row = jsonRecord(cappedRows.rows[index]) ?? {};
             const sev = jsonString(row.sev) ?? "info";
             const file = jsonString(row.file);
-            const meta = file ? resolveFileIconMeta(file, { allowBareName: true }) : undefined;
+            const lineText = String(jsonNumber(row.line) ?? jsonString(row.line) ?? "");
             const text = jsonString(row.msg) ?? jsonString(row.text) ?? "";
             const tokens = highlighted[index];
             return (
-              <div
+              <LspDiagnosticRow
                 key={index}
-                className={`lsp-row ${sev}`}
-                data-ftype={meta?.ftype ?? undefined}
-                data-secret={meta?.secret || undefined}
-              >
-                <span className="lsp-sev">{jsonString(row.sev) ?? "ref"}</span>
-                {meta ? (
-                  <span className="tt-file-icon" aria-hidden="true">
-                    <Icon name={meta.icon} extra="sm" />
-                  </span>
-                ) : null}
-                <span className="m-file">{file}</span>
-                <span className="m-line">{String(jsonNumber(row.line) ?? jsonString(row.line) ?? "")}</span>
-                <span className="m-text">{tokens && tokens.length > 0 ? renderHighlightTokens(tokens) : text}</span>
-              </div>
+                sev={sev}
+                sevLabel={jsonString(row.sev) ?? "ref"}
+                file={file}
+                lineText={lineText}
+                text={text}
+                tokens={tokens}
+                probe={probe}
+              />
             );
           }}
         />
@@ -1079,6 +1275,7 @@ function BrowserBody({ tool }: { tool: ToolView }) {
   const output = fields.output;
   return (
     <>
+      <BrowserReopenBar />
       {Array.isArray(fields.nativeWindowIds) && fields.nativeWindowIds.length > 0 && <div className="tc-native-windows">
         <Icon name="monitor" extra="sm" />
         <span className="tc-native-windows-copy">
@@ -1193,6 +1390,114 @@ function HubBody({ tool }: { tool: ToolView }) {
   return <DefaultBody tool={tool} />;
 }
 
+function FindSnippetLine({
+  filePath,
+  start,
+  end,
+  probe,
+}: {
+  filePath: string | undefined;
+  start: JsonValue | undefined;
+  end: JsonValue | undefined;
+  probe: boolean;
+}) {
+  const label = `${String(start ?? "")}–${String(end ?? "")}`;
+  const lineNumber = parsePositiveLine(jsonNumber(start) ?? jsonString(start));
+  const fileLink = useToolFileLink({
+    path: openableToolFilePath(filePath, { allowBareName: true }),
+    line: lineNumber,
+    probe,
+    defaultRegion: "right",
+  });
+  if (!fileLink.openable) return <span className="m-line">{label}</span>;
+  return (
+    <>
+      <button
+        type="button"
+        className="m-line is-openable"
+        data-tip={fileLink.tip}
+        onMouseEnter={fileLink.refresh}
+        onFocus={fileLink.refresh}
+        onContextMenu={fileLink.onContextMenu}
+        onClick={() => { void fileLink.activate(); }}
+      >
+        {label}
+      </button>
+      {fileLink.menu}
+    </>
+  );
+}
+
+function FindHitItem({
+  rel,
+  score,
+  ranges,
+  baseOffset,
+  highlighted,
+  probe,
+}: {
+  rel: string | undefined;
+  score: string;
+  ranges: readonly JsonValue[];
+  baseOffset: number;
+  highlighted: ReturnType<typeof useHighlightedBatch>;
+  probe: boolean;
+}) {
+  const meta = rel ? resolveFileIconMeta(rel, { allowBareName: true }) : undefined;
+  const fileLink = useToolFileLink({
+    path: openableToolFilePath(rel, { allowBareName: true }),
+    probe,
+    defaultRegion: "right",
+  });
+  return (
+    <details className="tc-find-hit">
+      <summary
+        className="tc-find-sum"
+        data-ftype={meta?.ftype ?? undefined}
+        data-secret={meta?.secret || undefined}
+        onMouseEnter={rel ? fileLink.refresh : undefined}
+      >
+        {fileLink.openable ? (
+          <button
+            type="button"
+            className="tc-find-file-link"
+            data-tip={fileLink.tip}
+            aria-busy={fileLink.opening || undefined}
+            onFocus={fileLink.refresh}
+            onContextMenu={fileLink.onContextMenu}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              void fileLink.activate();
+            }}
+          >
+            {meta ? <span className="tt-file-icon" aria-hidden="true"><Icon name={meta.icon} extra="sm" /></span> : null}
+            <span className="tc-find-path">{rel ?? "—"}</span>
+          </button>
+        ) : (
+          <>
+            {meta ? <span className="tt-file-icon" aria-hidden="true"><Icon name={meta.icon} extra="sm" /></span> : null}
+            <span className="tc-find-path">{rel ?? "—"}</span>
+          </>
+        )}
+        {score ? <span className="tc-find-score">{score}</span> : null}
+        {fileLink.menu}
+      </summary>
+      {ranges.map((range, rangeIndex) => {
+        const item = jsonRecord(range) ?? {};
+        const snippet = jsonString(item.snippet) ?? "";
+        const tokens = highlighted[baseOffset + rangeIndex];
+        return (
+          <pre key={rangeIndex} className="tc-find-snippet">
+            <FindSnippetLine filePath={rel} start={item.start} end={item.end} probe={probe} />
+            {tokens && tokens.length > 0 ? renderHighlightTokens(tokens) : snippet}
+          </pre>
+        );
+      })}
+    </details>
+  );
+}
+
 function FindBody({ tool }: { tool: ToolView }) {
   const fields = toolFields(tool);
   const hits = Array.isArray(fields.hits) ? fields.hits : [];
@@ -1216,33 +1521,26 @@ function FindBody({ tool }: { tool: ToolView }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const highlighted = useHighlightedBatch(snippetEntries, { disabled: live, rootRef });
   if (!hits.length) return <DefaultBody tool={tool} />;
-  return <div ref={rootRef}>
+  const probe = shownHits.length <= 64;
+  return <div ref={rootRef} className="tc-find">
     <Kv pairs={[["query", fields.query], ["elapsed", fields.elapsedMs], ["hits", hits.length]]} />
     {shownHits.map((value, index) => {
       const hit = jsonRecord(value) ?? {};
       const rel = jsonString(hit.rel);
-      const meta = rel ? resolveFileIconMeta(rel, { allowBareName: true }) : undefined;
       const ranges = Array.isArray(hit.ranges) ? hit.ranges.slice(0, 20) : [];
       const baseOffset = hitOffsets[index] ?? 0;
       const score = typeof hit.contentScore === "number" && Number.isFinite(hit.contentScore) ? `${Math.round(Math.max(0, Math.min(1, hit.contentScore)) * 100)}%` : "";
-      return <details key={index} className="tc-find-hit">
-        <summary className="tc-find-sum" data-ftype={meta?.ftype ?? undefined} data-secret={meta?.secret || undefined}>
-          {meta ? <span className="tt-file-icon" aria-hidden="true"><Icon name={meta.icon} extra="sm" /></span> : null}
-          <span className="tc-find-path">{rel ?? "—"}</span>
-          {score ? <span className="tc-find-score">{score}</span> : null}
-        </summary>
-        {ranges.map((range, rangeIndex) => {
-          const item = jsonRecord(range) ?? {};
-          const snippet = jsonString(item.snippet) ?? "";
-          const tokens = highlighted[baseOffset + rangeIndex];
-          return (
-            <pre key={rangeIndex} className="tc-find-snippet">
-              <span className="m-line">{String(item.start ?? "")}–{String(item.end ?? "")}</span>
-              {tokens && tokens.length > 0 ? renderHighlightTokens(tokens) : snippet}
-            </pre>
-          );
-        })}
-      </details>;
+      return (
+        <FindHitItem
+          key={index}
+          rel={rel}
+          score={score}
+          ranges={ranges}
+          baseOffset={baseOffset}
+          highlighted={highlighted}
+          probe={probe}
+        />
+      );
     })}
   </div>;
 }

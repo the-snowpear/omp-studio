@@ -15,6 +15,11 @@ export function browserFramePoint(rect: { left: number; top: number; width: numb
   return { x: (x - left) / width, y: (y - top) / height };
 }
 
+interface FrameSlot {
+  frame: Frame;
+  src: string;
+}
+
 /** A real capture, not an iframe/reopened URL. The text input exists only for keyboard/IME delivery to this view. */
 export function NativeBrowserFrame({ frame: suppliedFrame, frames, state, preview, connecting, paused, error, copy, resume, acknowledge, input, onDecodeError, onAddress }: {
   frame?: Frame | undefined; frames?: NativeBrowserFrames | undefined; state?: NativeBrowserState | undefined; preview: boolean; connecting: boolean; paused: boolean; error: string; copy: Copy;
@@ -23,18 +28,33 @@ export function NativeBrowserFrame({ frame: suppliedFrame, frames, state, previe
   const document = useSurfaceDocument(), view = document.defaultView;
   const frame = useSyncExternalStore(frames?.subscribe ?? noFrames, frames?.getSnapshot ?? (() => suppliedFrame));
   const picture = useRef<HTMLImageElement>(null), keyboard = useRef<HTMLTextAreaElement>(null), composing = useRef(false), compositionEvent = useRef<Event | null>(null);
+  const disposed = useRef(false);
+  useEffect(() => { disposed.current = false; return () => { disposed.current = true; }; }, []);
   const latest = useRef(frame); latest.current = frame;
   const human = state?.control === "human" && (preview || !!frame);
   const active = useRef(human); active.current = human;
   const queuedWheel = useRef<{ x: number; y: number; deltaX: number; deltaY: number; sequence: number } | undefined>(undefined);
   const wheelFrame = useRef(0);
   const [decodeError, setDecodeError] = useState("");
+  const [buffer, setBuffer] = useState<{ front: 0 | 1 | null; slots: [FrameSlot | undefined, FrameSlot | undefined]; incoming?: Frame | undefined }>({ front: null, slots: [undefined, undefined] });
+  if (!preview && frame !== buffer.incoming) {
+    if (!frame) {
+      setBuffer({ front: null, slots: [undefined, undefined], incoming: undefined });
+    } else {
+      const target: 0 | 1 = buffer.front === 0 ? 1 : 0;
+      const nextSlots: [FrameSlot | undefined, FrameSlot | undefined] = [...buffer.slots];
+      nextSlots[target] = { frame, src: `data:image/jpeg;base64,${frame.data}` };
+      setBuffer({ front: buffer.front, slots: nextSlots, incoming: frame });
+    }
+  }
+  const displayed = preview ? undefined : buffer.front !== null ? buffer.slots[buffer.front]?.frame ?? frame : frame;
+  const displayedRef = useRef(displayed); displayedRef.current = displayed;
   useEffect(() => { setDecodeError(""); }, [frame?.sequence]);
   useEffect(() => {
     const image = picture.current;
     if (!image || !human || !frame || !view) return;
     const wheel = (event: WheelEvent) => {
-      const current = latest.current;
+      const current = displayedRef.current ?? latest.current;
       if (!current || !active.current) return;
       const point = browserFramePoint(image.getBoundingClientRect(), current, event.clientX, event.clientY);
       if (!point) return;
@@ -46,34 +66,76 @@ export function NativeBrowserFrame({ frame: suppliedFrame, frames, state, previe
       if (!wheelFrame.current) wheelFrame.current = view.requestAnimationFrame(() => {
         wheelFrame.current = 0;
         const next = queuedWheel.current; queuedWheel.current = undefined;
-        if (next && active.current && next.sequence === latest.current?.sequence) void input({ kind: "wheel", ...next });
+        if (next && active.current && next.sequence === (displayedRef.current ?? latest.current)?.sequence) void input({ kind: "wheel", ...next });
       });
     };
     image.addEventListener("wheel", wheel, { passive: false });
     return () => { image.removeEventListener("wheel", wheel); view.cancelAnimationFrame(wheelFrame.current); wheelFrame.current = 0; queuedWheel.current = undefined; };
-  }, [human, !!frame, input, view]);
-  const src = preview ? PREVIEW_BROWSER_IMAGE : frame ? `data:image/jpeg;base64,${frame.data}` : undefined;
-  if (paused || !src) return <div className="mb-state" role={error || decodeError ? "alert" : "status"}>
+  }, [human, !!frame, buffer.front, input, view]);
+  const hasImage = preview || !!frame;
+  if (paused || !hasImage) return <div className="mb-state" role={error || decodeError ? "alert" : "status"}>
     <strong>{paused ? copy("已停止同页观察", "Same-page viewing stopped") : connecting ? copy("正在连接原生页面…", "Connecting to the native page…") : error ? copy("无法观察原生页面", "Native page observation unavailable") : copy("等待同页画面…", "Waiting for the same-page image…")}</strong>
     <p>{error || decodeError || copy("CLI 的标签、DOM 和登录状态保持不变；这里不会另开网页。", "The CLI tab, DOM and sign-in stay unchanged. Viewing never opens another page.")}</p>
     {!connecting ? <button type="button" className="btn small outline" onClick={resume}>{copy("继续观察", "Resume viewing")}</button> : null}
   </div>;
+  const activeFrame = displayed ?? frame;
   return <div className={`mb-native-frame${human ? " is-controlled" : ""}`} role="group" aria-label={copy("同一原生标签的实时画面", "Live image of the same native tab")}
     onMouseDown={event => {
-      if (!human || !frame) return;
+      if (!human || !activeFrame) return;
       const image = picture.current;
-      const point = image && browserFramePoint(image.getBoundingClientRect(), frame, event.clientX, event.clientY);
+      const point = image && browserFramePoint(image.getBoundingClientRect(), activeFrame, event.clientX, event.clientY);
       if (!point || (event.button !== 0 && event.button !== 2)) return;
       event.preventDefault(); keyboard.current?.focus({ preventScroll: true });
-      void input({ kind: "click", sequence: frame.sequence, ...point, button: event.button === 2 ? "right" : "left" });
+      void input({ kind: "click", sequence: activeFrame.sequence, ...point, button: event.button === 2 ? "right" : "left" });
     }} onContextMenu={event => { if (human) event.preventDefault(); }}>
-    <img ref={picture} alt={copy("当前原生浏览器画面", "Current native browser image")} src={src} draggable={false} decoding="async"
-      onLoad={event => {
-        if (preview || !frame || event.currentTarget.currentSrc && event.currentTarget.currentSrc !== src) return;
-        const image = event.currentTarget;
-        if (image.naturalWidth > 4096 || image.naturalHeight > 4096 || image.naturalWidth * image.naturalHeight > 4_000_000) { setDecodeError(copy("画面超过资源限额", "Image exceeds the capture budget")); onDecodeError(); return; }
-        void acknowledge(frame);
-      }} onError={() => { setDecodeError(copy("原生画面无法解码", "Native image could not be decoded")); onDecodeError(); }} />
+    {preview ? (
+      <img ref={picture} className="is-front" alt={copy("当前原生浏览器画面", "Current native browser image")} src={PREVIEW_BROWSER_IMAGE} draggable={false} decoding="async" />
+    ) : (
+      ([0, 1] as const).map(slotIndex => {
+        const slot = buffer.slots[slotIndex];
+        if (!slot) return null;
+        const isFront = buffer.front === slotIndex || (buffer.front === null && slotIndex === 0);
+        return <img
+          key={slotIndex}
+          ref={isFront ? picture : undefined}
+          className={isFront ? "is-front" : "is-back"}
+          alt={isFront ? copy("当前原生浏览器画面", "Current native browser image") : ""}
+          aria-hidden={isFront ? undefined : true}
+          src={slot.src}
+          draggable={false}
+          decoding="async"
+          onLoad={event => {
+            if (latest.current !== slot.frame || (event.currentTarget.currentSrc && event.currentTarget.currentSrc !== slot.src)) return;
+            const image = event.currentTarget;
+            if (image.naturalWidth > 4096 || image.naturalHeight > 4096 || image.naturalWidth * image.naturalHeight > 4_000_000) {
+              setDecodeError(copy("画面超过资源限额", "Image exceeds the capture budget"));
+              onDecodeError();
+              return;
+            }
+            const commit = () => {
+              if (disposed.current || latest.current !== slot.frame) return;
+              setBuffer(current => current.slots[slotIndex]?.frame === slot.frame ? { ...current, front: slotIndex } : current);
+              void acknowledge(slot.frame);
+            };
+            if (typeof image.decode === "function") {
+              void image.decode().then(commit, () => {
+                if (!disposed.current && latest.current === slot.frame) {
+                  setDecodeError(copy("原生画面无法解码", "Native image could not be decoded"));
+                  onDecodeError();
+                }
+              });
+            } else {
+              commit();
+            }
+          }}
+          onError={() => {
+            if (latest.current !== slot.frame) return;
+            setDecodeError(copy("原生画面无法解码", "Native image could not be decoded"));
+            onDecodeError();
+          }}
+        />;
+      })
+    )}
     <textarea ref={keyboard} className="mb-native-input" aria-label={copy("向原生页面输入；Esc 退出键盘控制", "Input to the native page; Escape leaves keyboard control")} tabIndex={human ? 0 : -1} readOnly={!human} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
       onCompositionStart={() => { composing.current = true; compositionEvent.current = null; }}
       onCompositionEnd={event => { composing.current = false; compositionEvent.current = event.nativeEvent; if (human && frame && event.data) void input({ kind: "text", sequence: frame.sequence, text: event.data.slice(0, 16384) }); event.currentTarget.value = ""; }}

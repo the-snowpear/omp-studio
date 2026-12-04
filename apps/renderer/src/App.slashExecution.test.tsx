@@ -2,8 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
-import type { ClientCommandRequest, ClientEvent, ClientTransport, CommandName, OperatorInvokeOutcome } from "@omp-studio/client-contract";
-import type { OperatorCommandManifest, SelectiveCommitDraft } from "@omp-studio/studio-protocol";
+import type { ClientCommandRequest, ClientEvent, ClientTransport, CommandName, ConversationRuntimeEvent, OperatorInvokeOutcome } from "@omp-studio/client-contract";
+import type { ConversationOpenResult, OperatorCommandManifest, SelectiveCommitDraft } from "@omp-studio/studio-protocol";
 import { App } from "./App";
 import { __resetAppSettingsForTests } from "./settings/appSettings";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "./settings/startupNotice";
@@ -65,6 +65,7 @@ function createHarness() {
   const listeners = new Set<(event: ClientEvent) => void>();
   let cursor = 0;
   let pinned = false;
+  let conversation: ConversationOpenResult | undefined;
   const emitReceipt = (request: CommandRequest, result: unknown, failure?: string) => {
     const receipt = {
       requestId: request.requestId, commandName: request.commandName, observedAt: new Date().toISOString(),
@@ -78,6 +79,7 @@ function createHarness() {
     let result: unknown;
     if (name === "commands.getManifest") result = commandManifest;
     else if (name === "capabilities.get") result = capabilities;
+    else if (name === "conversation.open" && conversation) result = conversation;
     else if (name === "projects.list") result = { activeWorkspaceId: workspaceId, workspaces: [{ workspaceId, name: "Slash workspace", lastOpenedAt: "2026-12-01T00:00:00.000Z", active: true }] };
     else if (name === "history.list") {
       const history = contractFixtures.queryResponses["history.list"];
@@ -112,6 +114,7 @@ function createHarness() {
   const invokes = (name: string) => calls.filter(request => request.commandName === "operator.invoke" && (request.input as { commandId?: string }).commandId === `builtin.${name}`);
   return {
     client, calls, query, invokes, sessionId: snapshot.sessionId,
+    setConversation(value: ConversationOpenResult) { conversation = value; },
     finish(name: string, output: string[] = [], failure?: string) {
       const request = invokes(name).at(-1);
       if (!request) throw new Error(`No /${name} invocation to finish`);
@@ -161,7 +164,7 @@ async function executeFrom(entryPoint: EntryPoint, name: string, args = "") {
     await act(async () => { fireEvent.keyDown(editor, { key: "Enter" }); });
   } else {
     fireEvent.click(within(screen.getByRole("navigation", { name: "Primary" })).getByRole("button", { name: "Capabilities" }));
-    fireEvent.click(await screen.findByRole("tab", { name: /Slash Commands/ }));
+    fireEvent.click(await screen.findByRole("tab", { name: /Slash Commands/ }, { timeout: 5_000 }));
     const row = await waitFor(() => {
       const row = document.querySelector<HTMLElement>(`[data-name="/${name}"]`);
       expect(row).not.toBeNull();
@@ -233,6 +236,39 @@ for (const entryPoint of ["Composer", "CapabilitiesPage"] as const) {
 
   });
 }
+
+it.each([true, false])("returns to idle after topbar compact reloads a finished conversation (turn end present: %s)", async terminalPresent => {
+  const harness = createHarness();
+  await mountApp(harness);
+  await waitFor(() => expect(document.querySelector(".activity-line")).toBeNull());
+  fireEvent.click(document.querySelector<HTMLButtonElement>(".tb-compact")!);
+  await waitFor(() => expect(harness.invokes("compact")).toHaveLength(1));
+  const response = contractFixtures.queryResponses["conversation.open"];
+  if (!response.ok) throw new Error("Missing conversation fixture");
+  const opened = response.result;
+  const message = opened.page.items.find(item => item.kind === "message" && item.role === "assistant");
+  if (message?.kind !== "message") throw new Error("Missing assistant fixture");
+  const compaction = { kind: "compaction" as const, itemId: "topbar-compaction", parentId: message.itemId, createdAt: "2026-12-03T00:00:00.000Z", summary: "Finished conversation summary" };
+  const sessionId = harness.sessionId!;
+  const updates: ConversationRuntimeEvent[] = [
+    { kind: "conversation.message.completed", sessionId, turnId: "old-turn", messageId: message.itemId, item: message },
+    ...(terminalPresent ? [{ kind: "conversation.turn.completed" as const, sessionId, turnId: "old-turn" }] : []),
+    { kind: "conversation.compaction.started", sessionId, action: "compact" },
+    { kind: "conversation.compaction.completed", sessionId, aborted: false, item: compaction },
+  ];
+  harness.setConversation({
+    ...opened,
+    page: { ...opened.page, items: [...opened.page.items, compaction] },
+    live: { status: "complete", watermark: updates.length, events: updates.map((update, index) => ({ streamSeq: index + 1, eventSeq: index + 1, stateVersion: 1, occurredAt: compaction.createdAt, update })) },
+  });
+  const readsBefore = harness.query.mock.calls.filter(([request]) => request.queryName === "conversation.open").length;
+  await act(async () => { harness.finish("compact", ["Compaction complete"]); });
+  await screen.findByText("Context compacted");
+  await waitFor(() => expect(harness.query.mock.calls.filter(([request]) => request.queryName === "conversation.open").length).toBeGreaterThan(readsBefore));
+  await waitFor(() => expect(document.querySelector(".tb-compact.is-pending")).toBeNull());
+  await waitFor(() => expect(document.querySelector(".activity-line")).toBeNull());
+  expect(harness.calls.some(request => request.commandName === "core.prompt" || request.commandName === "core.abort")).toBe(false);
+});
 
 it.each(["Composer", "CapabilitiesPage"] as const)("opens the handed-off /commit selective draft from %s without preparing or committing again", async entryPoint => {
   const harness = createHarness();

@@ -52,6 +52,33 @@ const baseOptions = {
   interaction: {} as DesktopInteractionHost,
 };
 
+for (const outcome of [
+  { started: true, mode: "continue" },
+  { started: true, mode: "restored" },
+  { started: false, mode: "none" },
+] as const) {
+  test(`core.continue preserves the ${outcome.mode} outcome for the Continue button`, async () => {
+    const snapshot = { sessionId: "session-a", runtimeEpoch: 1, stateVersion: 1, isStreaming: false };
+    const session = {
+      hello: () => ({}),
+      controller: {
+        publication: () => ({ snapshot }),
+        invoke: async (request: { operation: { kind: string }; requestId: string }) => {
+          assert.equal(request.operation.kind, "core.continue");
+          assert.equal(request.requestId, "continue-turn");
+          snapshot.isStreaming = outcome.started;
+          return { status: "completed", result: outcome };
+        },
+      },
+    } as unknown as DesktopRuntimeSession;
+    const commands = createDesktopSemanticCommands({ ...baseOptions, sessionRef: { current: session } });
+
+    const result = await commands.invoke!({ kind: "core.continue" }, "continue-turn" as never);
+
+    assert.deepEqual(result, outcome);
+  });
+}
+
 test("canvas deletion retries retaining paid media before removing the session catalog entry", async () => {
   const profile = await mkdtemp(join(tmpdir(), "omp-canvas-retain-"));
   const agentDir = join(profile, "agent"), sessions = join(agentDir, "sessions"), cwd = join(profile, "project");

@@ -11,6 +11,7 @@ import { LocalCredentialVault } from "./remote/local-vault.js";
 import { connectRemoteServices } from "./remote/connected-services.js";
 import { timeTravelService } from "./time-travel-service.js";
 import { RuntimeInstaller } from "@omp-studio/runtime-installer";
+import { createOmpModelsService } from "@omp-studio/host-client-api/models";
 import { defaultOmpAgentDir } from "@omp-studio/studio-host";
 import { DesktopPrediction, registerPredictionIpc } from "./prediction.js";
 import { registerSkillshareTokenIpc } from "./chrome-skillshare.js";
@@ -315,6 +316,16 @@ export async function main(): Promise<void> {
   });
   const syncMemoryCredentials = () => hostFactory.syncMemoryCredentials(() => memoryCredentials.list("local"));
   memoryCredentials.subscribe(target => { if (target === "local") void syncMemoryCredentials().catch(error => hostFactory.log.write("warn", "memory.credentials", String(error))); });
+  void ready
+    .then(() => createOmpModelsService({ agentDir: defaultOmpAgentDir() }).syncCatalogOnStartup?.())
+    .then(result => {
+      if (result && (result.updated || (result.backfilledModels ?? 0) > 0)) {
+        hostFactory.log?.write("info", "models.catalog.startup", result.message);
+      }
+    })
+    .catch(error => {
+      hostFactory.log?.write("warn", "models.catalog.startup", error instanceof Error ? error.message : String(error));
+    });
   // P0-6: GPU / low-spec probe. `getGPUInfo("basic")` cannot distinguish
   // hardware from software compositing (its fields are identical), so the
   // grading reads `app.getGPUFeatureStatus()` and only falls back to the

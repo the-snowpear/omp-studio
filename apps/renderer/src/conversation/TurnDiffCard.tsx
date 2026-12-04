@@ -2,9 +2,10 @@ import { AnnotationButton } from "../annotations/Annotations";
 import { useId, useState, type CSSProperties } from "react";
 import { Icon } from "../icons";
 import { fileTypeOf, iconNameFor, isSensitive } from "../explorer-types";
+import { useToolFileLink } from "../files/fileLinks";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
-import type { TurnFileChange } from "./toolMeta";
+import { openableToolFilePath, type TurnFileChange } from "./toolMeta";
 
 /** 限高态可见行数：超过该数的列表在卡内滚动（与 workbench.css 的 36px 行高配套）。 */
 const ROW_CAP = 6;
@@ -20,6 +21,48 @@ function stageHint(stage: TurnDiffStage, zh: boolean): string {
 function nextStage(stage: TurnDiffStage, capped: boolean): TurnDiffStage {
   if (!capped) return stage === "collapsed" ? "full" : "collapsed";
   return stage === "collapsed" ? "capped" : stage === "capped" ? "full" : "collapsed";
+}
+
+function TurnDiffFileRow({ file, zh }: { file: TurnFileChange; zh: boolean }) {
+  const ftype = fileTypeOf(file.name);
+  const fileLink = useToolFileLink({
+    path: openableToolFilePath(file.path, { allowBareName: true }),
+    defaultRegion: "right",
+  });
+  return (
+    <li
+      className={`turn-diff-row${fileLink.openable ? " is-openable" : ""}`}
+      data-ftype={ftype ?? undefined}
+      data-secret={isSensitive(file.name) || undefined}
+      role={fileLink.openable ? "button" : undefined}
+      tabIndex={fileLink.openable ? 0 : undefined}
+      data-tip={fileLink.openable ? fileLink.tip : undefined}
+      aria-busy={fileLink.opening || undefined}
+      onMouseEnter={fileLink.refresh}
+      onFocus={fileLink.refresh}
+      onContextMenu={fileLink.onContextMenu}
+      onClick={fileLink.openable ? () => { void fileLink.activate(); } : undefined}
+      onKeyDown={fileLink.openable ? (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          void fileLink.activate();
+        }
+      } : undefined}
+    >
+      <span className="turn-diff-icon" aria-hidden="true">
+        <Icon name={iconNameFor(ftype, file.name)} extra="sm" />
+      </span>
+      <span className="turn-diff-name" data-tip={fileLink.openable ? undefined : file.path}>{file.name}</span>
+      {file.dir ? <span className="turn-diff-dir" data-tip={fileLink.openable ? undefined : file.dir}>{file.dir}</span> : null}
+      {file.add || file.del ? (
+        <span className="turn-diff-file-stats">
+          {file.add ? <span className="add">+{file.add}<span className="sr-only">{zh ? " 行新增" : ` ${file.add === 1 ? "line" : "lines"} added`}</span></span> : null}
+          {file.del ? <span className="del">−{file.del}<span className="sr-only">{zh ? " 行删除" : ` ${file.del === 1 ? "line" : "lines"} removed`}</span></span> : null}
+        </span>
+      ) : null}
+      {fileLink.menu}
+    </li>
+  );
 }
 
 export function TurnDiffCard({
@@ -99,29 +142,9 @@ export function TurnDiffCard({
       >
         <div className="turn-diff-panel-inner">
           <ul className="turn-diff-files">
-            {files.map((file) => {
-              const ftype = fileTypeOf(file.name);
-              return (
-                <li
-                  key={file.path}
-                  className="turn-diff-row"
-                  data-ftype={ftype ?? undefined}
-                  data-secret={isSensitive(file.name) || undefined}
-                >
-                  <span className="turn-diff-icon" aria-hidden="true">
-                    <Icon name={iconNameFor(ftype, file.name)} extra="sm" />
-                  </span>
-                  <span className="turn-diff-name" data-tip={file.path}>{file.name}</span>
-                  {file.dir ? <span className="turn-diff-dir" data-tip={file.dir}>{file.dir}</span> : null}
-                  {file.add || file.del ? (
-                    <span className="turn-diff-file-stats">
-                      {file.add ? <span className="add">+{file.add}<span className="sr-only">{zh ? " 行新增" : ` ${file.add === 1 ? "line" : "lines"} added`}</span></span> : null}
-                      {file.del ? <span className="del">−{file.del}<span className="sr-only">{zh ? " 行删除" : ` ${file.del === 1 ? "line" : "lines"} removed`}</span></span> : null}
-                    </span>
-                  ) : null}
-                </li>
-              );
-            })}
+            {files.map((file) => (
+              <TurnDiffFileRow key={file.path} file={file} zh={zh} />
+            ))}
           </ul>
         </div>
       </div>

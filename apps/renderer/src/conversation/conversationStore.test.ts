@@ -244,6 +244,34 @@ describe("ConversationStore", () => {
     expect(store.settleOpenTurns()).toBe(false);
   });
 
+  it("keeps an automatic compaction in its active turn", () => {
+    const { store, sessionId, frames } = create();
+    store.hydrate({ items: [], headCursor: "head" as never, hasMoreBefore: false });
+    store.applyEvent(started(sessionId, "live"), 1);
+    store.applyEvent(delta(sessionId, "live", "Working on the task"), 2);
+    store.applyEvent({ kind: "conversation.compaction.started", sessionId, action: "context-full" }, 3);
+    frames.flush();
+    expect(subagentTurnRunning(store.getSnapshot().state)).toBe(true);
+    expect(store.getSnapshot().state.liveMessages.live?.aborted).toBe(false);
+    store.dispose();
+  });
+
+  it("replays a finished turn before a later compaction without reviving working", () => {
+    const { store, sessionId } = create();
+    const message = item("finished", "assistant", "Done");
+    const compaction = { kind: "compaction" as const, itemId: "compacted", parentId: message.itemId, createdAt: "later", summary: "Task complete" };
+    store.hydrate({ items: [message, compaction], headCursor: "head" as never, hasMoreBefore: false }, [
+      { streamSeq: 1, update: { kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: message.itemId, item: message } },
+      { streamSeq: 2, update: { kind: "conversation.turn.completed", sessionId, turnId: "turn" } },
+      { streamSeq: 3, update: { kind: "conversation.compaction.started", sessionId, action: "context-full" } },
+      { streamSeq: 4, update: { kind: "conversation.compaction.completed", sessionId, aborted: false, item: compaction } },
+    ], 4);
+    expect(subagentTurnRunning(store.getSnapshot().state)).toBe(false);
+    expect(store.getSnapshot().rows[0]).toMatchObject({ type: "assistant", status: "completed" });
+    expect(store.getSnapshot().state.lastTurnInterrupted).toBe(false);
+    store.dispose();
+  });
+
   it("exposes resync state immediately", () => {
     const { store } = create(); store.requireResync("gap");
     expect(store.getSnapshot().state).toMatchObject({ hydrateStatus: "resyncing", resyncRequired: true });

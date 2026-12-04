@@ -53,8 +53,9 @@ function rcFromParts(
 }
 
 function sharedModelForm(from: DraftOverride | ModelCatalogEntry | undefined, cost: ModelCostMeta | undefined): SharedModelForm {
+  const excludeCost = Boolean(from && "pricing" in from && from.pricing);
   return {
-    parameters: createModelParameterDraft(from),
+    parameters: createModelParameterDraft(from, { excludeCost }),
     kind: from?.kind ?? "",
     api: from?.api ?? "",
     bedrockMessagesApi: from?.bedrockMessagesApi === undefined ? "" : from.bedrockMessagesApi ? "true" : "false",
@@ -136,7 +137,8 @@ function sharedAdvancedFieldsFromForm(form: SharedModelForm): DraftOverride {
 }
 
 function overrideFromForm(form: DraftOverrideForm): DraftOverride | null {
-  const next: DraftOverride = { ...effectiveModelParameters(form.parameters), parameterSources: effectiveParameterSources(form.parameters), ...sharedAdvancedFieldsFromForm(form) };
+  const { image: _recImg, tools: _recTools, cost: _recCost, ...overrideParams } = effectiveModelParameters(form.parameters);
+  const next: DraftOverride = { ...overrideParams, parameterSources: effectiveParameterSources(form.parameters), ...sharedAdvancedFieldsFromForm(form) };
   if (form.name.trim()) next.name = form.name.trim();
   if (form.kind) next.kind = form.kind;
   if (form.api.trim()) next.api = form.api.trim();
@@ -186,7 +188,10 @@ export function entryFromCustomForm(providerId: string, form: CustomModelForm): 
   const id = form.id.trim();
   if (!id) return null;
   const parameters = effectiveModelParameters(form.parameters);
-  const cost = costFromFields(form.costIn, form.costOut, form.costCacheR, form.costCacheW);
+  const manualCost = costFromFields(form.costIn, form.costOut, form.costCacheR, form.costCacheW);
+  const cost = manualCost ?? parameters.cost;
+  const tools = parameters.tools ?? form.tools;
+  const image = parameters.image ?? form.image;
   const rc = rcFromParts(form.rcEnabled ? true : undefined, form.rcEndpoint, form.rcModel);
   return {
     id,
@@ -195,8 +200,8 @@ export function entryFromCustomForm(providerId: string, form: CustomModelForm): 
     ...parameters, parameters,
     parameterSources: effectiveParameterSources(form.parameters),
     reasoning: parameters.reasoning ?? false,
-    tools: form.tools,
-    image: form.image,
+    tools,
+    image,
     ...(form.kind ? { kind: form.kind } : {}),
     ...(form.webSearch ? { webSearch: form.webSearch } : {}),
     ...(cost ? { cost } : {}),

@@ -98,7 +98,7 @@ export type DockTarget = DockLocation & { split?: "before" | "after"; ownerId?: 
 export type DockAction =
   | { type: "diagram-open"; panel: DiagramPanelId; descriptor: DiagramPanelDescriptor; rect?: DockRect }
   | { type: "diagram-close"; panels: DiagramPanelId[] }
-  | { type: "file-open"; panel: FilePanelId; descriptor: FilePanelDescriptor; rect?: DockRect }
+  | { type: "file-open"; panel: FilePanelId; descriptor: FilePanelDescriptor; rect?: DockRect; region?: "right" | "float" }
   | { type: "file-close"; panels: FilePanelId[] }
   | { type: "file-state"; panel: FilePanelId; patch: Partial<FilePanelDescriptor> }
   | { type: "move"; panels: PanelId[]; target: DockTarget }

@@ -17,6 +17,7 @@ import { useExecutionTarget, useExecutionTargets, useTargetMemory } from "../wor
 import { SecondaryInteractionDeck } from "../deck/SecondaryInteractionDeck";
 import { useFormInteractionLifecycle } from "../deck/FormSession";
 import { AnnotationsProvider } from "../annotations/Annotations";
+import { BrowserRevealProvider, useLiveBrowserReopen } from "../browser/browserRevealContext";
 import { setCanvasIntent, setCapIntent, setModelConfigIntent, setSettingsIntent, setDiagnosticsIntent } from "../pageIntents";
 import { modelConfigHasUnsavedChanges } from "../models/modelConfigState";
 import { WorkbenchHealth } from "../WorkbenchHealth";
@@ -1536,6 +1537,26 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     if (streamingHistoryKey === undefined || streamingHistoryWorkspaceId === undefined) return;
     refreshSessionTitlesRef.current(streamingHistoryWorkspaceId);
   }, [streamingHistoryKey, streamingHistoryWorkspaceId]);
+  // Older Runtime binaries do not emit `lastTurnError` on snapshots/residents.
+  // When such a resident settles from running/compacting to idle, refresh its
+  // workspace history once so the Host catalog's JSONL scan surfaces API errors.
+  const previousResidentPhasesRef = useRef(new Map<SessionId, string>());
+  useEffect(() => {
+    const previous = previousResidentPhasesRef.current;
+    if (previewMode.preview) {
+      previous.clear();
+      return;
+    }
+    const refreshWorkspaces = new Set<WorkspaceId>();
+    for (const row of residentRows) {
+      const prior = previous.get(row.sessionId);
+      if (row.phase === "idle" && row.lastTurnError === undefined && (prior === "running" || prior === "compacting")) {
+        refreshWorkspaces.add(row.workspaceId);
+      }
+    }
+    previousResidentPhasesRef.current = new Map(residentRows.map((row) => [row.sessionId, row.phase]));
+    for (const workspaceId of refreshWorkspaces) void refreshProjectHistory(workspaceId);
+  }, [previewMode.preview, refreshProjectHistory, residentRows]);
   useEffect(() => () => {
     for (const id of sessionTitleRefreshTimers.current) window.clearTimeout(id);
   }, []);
@@ -1615,13 +1636,13 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     });
   };
 
-  /** 真实模式「取消归档」：session.unarchive 恢复到进行中列表。 */
-  const unarchiveThread = (entry: SessionHistoryEntry) => {
-    if (unarchiveBusyThreadIdsRef.current.has(entry.threadId)) return;
+  /** 真实模式「取消归档」：session.unarchive 恢复到进行中列表，回执结果供批量操作汇总。 */
+  const unarchiveThread = async (entry: SessionHistoryEntry): Promise<boolean> => {
+    if (unarchiveBusyThreadIdsRef.current.has(entry.threadId)) return false;
     const busy = new Set(unarchiveBusyThreadIdsRef.current);
     busy.add(entry.threadId);
     unarchiveBusyThreadIdsRef.current = busy;
-    void workspaceActionQueue.enqueue(async () => {
+    return await workspaceActionQueue.enqueue(async () => {
       try {
         const cachedWorkspaceId = Object.entries(projectHistoryCache).find(([, value]) =>
           value.model?.entries.some((candidate) => candidate.historyId === entry.historyId),
@@ -1638,8 +1659,10 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         }
         await refreshHistoryModels(targetWorkspaceId);
         setShellNotice({ text: zhRef.current ? `已恢复「${entry.title}」` : `Restored "${entry.title}"`, icon: "check" });
+        return true;
       } catch (error) {
         setShellNotice({ text: hostErrorMessage(error, zhRef.current ? "取消归档失败" : "Failed to unarchive"), icon: "alert" });
+        return false;
       } finally {
         const done = new Set(unarchiveBusyThreadIdsRef.current);
         done.delete(entry.threadId);
@@ -2956,8 +2979,17 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   // The workbench deck records the swarm under this scope and the Hub's deck reads it: same inputs, same history.
   const hubSwarmScope = agentSwarmScope(executionTarget.id, dockSelection.project ?? undefined,
     previewMode.preview ? `preview:${chrome.previewThreadId ?? "current"}` : canvasSessionId ?? snapshot?.sessionId, previewMode.preview);
+  const browserChatId = previewMode.preview ? chrome.previewThreadId : (canvasSessionId as string | undefined) ?? snapshot?.sessionId;
+  const browserReveal = useLiveBrowserReopen({
+    client,
+    sessionId: browserChatId,
+    available: hubRuntimeConnected && state.clientState?.connection.resyncRequired !== true,
+    capabilities,
+    agentBusy: snapshot?.isStreaming === true,
+  });
   return (
     <AnnotationsProvider client={client} workspaceId={hubWorkspaceId} sessionId={viewedSessionId} runtimeSessionId={snapshot?.sessionId} onInsert={insertPreparedPrompt}>
+    <BrowserRevealProvider value={browserReveal}>
     <SessionReferencesProvider workspaceId={copyWorkspaceId as WorkspaceId | undefined}
       onOpenLegacy={(entry, workspaceId) => { void openHistoryEntry(entry, workspaceId); }}>
     <BackgroundProvider key={previewMode.preview ? "background-preview" : "background-real"} preview={previewMode.preview} theme={theme}>
@@ -3532,6 +3564,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     {!showPage && healthReady ? <WorkbenchHealth /> : null}
     </BackgroundProvider>
     </SessionReferencesProvider>
+    </BrowserRevealProvider>
     </AnnotationsProvider>
   );
 }

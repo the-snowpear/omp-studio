@@ -24,6 +24,7 @@ import type { SessionCatalogEntry, StoredWorkspace } from "@omp-studio/studio-ho
 import type { ApprovalMode, RequestId, StudioOperation, ThreadId } from "@omp-studio/studio-protocol";
 import type {
   ConfigWriteResult,
+  ContinueTurnOutcome,
   StudioPlanSaveAndQuitResult,
   StudioRuntimeSettingsGetResult,
   StudioRuntimeSettingsSetResult,
@@ -121,6 +122,7 @@ function toCatalogEntry(entry: SessionCatalogEntry): HostCatalogEntry {
     modifiedAt: entry.modifiedAt,
     ...(entry.lastActivityAt && { lastActivityAt: entry.lastActivityAt }),
     ...(entry.waitingForApproval && { waitingForApproval: true }),
+    ...(entry.lastTurnError && { lastTurnError: true }),
     messageCount: 0,
     status: entry.archived ? "archived" : "active",
     origin: entry.origin,
@@ -642,6 +644,7 @@ export function createDesktopSemanticCommands(options: {
         return { snapshot: latest, result: { ...detail, images } };
       }
       if (isModelServicesKind(operation.kind)) return receipt.result as ModelServicesCommandResultMap[keyof ModelServicesCommandResultMap];
+      if (operation.kind === "core.continue") return receipt.result as ContinueTurnOutcome;
       if (isWorkbenchOperationKind(operation.kind) || isUpgradeOperationKind(operation.kind)) return { snapshot: latest, result: receipt.result };
       if (isEvaluationOperationKind(operation.kind)) return { snapshot: latest, result: receipt.result };
       if (operation.kind === "operator.invoke") {

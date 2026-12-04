@@ -106,8 +106,8 @@ function DockToolItems({ onClose, onPick, exclude }: { onClose?: (() => void) | 
       onClick={() => { store.dispatch({ type: "agent-open", panel: id as AgentPanelId, descriptor }); onClose?.(); }}>{descriptor.target.displayName ?? descriptor.target.agentId}</MenuItem>)}
     {!entries.length && !known.length ? <MenuItem icon="bot" disabled>{copy("当前会话没有子 Agent", "No agents in this session")}</MenuItem> : null}
   </MenuSection>;
-  // A page tab can sit in a hidden region or a minimized window; this finds it again.
-  const pages = (Object.keys(layout.browserPages) as BrowserPagePanelId[]).filter(id => layout.browserPages[id]!.sessionId === scope.session && locatePanel(layout, id) && !exclude?.includes(id));
+  // A page tab can sit in a hidden region, hidden slot, or a minimized window; this finds it again.
+  const pages = (Object.keys(layout.browserPages) as BrowserPagePanelId[]).filter(id => layout.browserPages[id]!.sessionId === scope.session && (locatePanel(layout, id) || layout.hidden[id]) && !exclude?.includes(id));
   const pageSection = pages.length ? <MenuSection label={copy("网页", "Web pages")} icon="globe">
     {pages.map(id => {
       const panel = definitions.find(item => item.id === id);

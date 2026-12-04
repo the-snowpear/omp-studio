@@ -63,3 +63,41 @@ it.each([false, true])("blocks payment on failed save, keeps drafts through zh/e
   await waitFor(() => expect(f.media.start).toHaveBeenCalledTimes(1));
   await act(async () => { await f.buffer.flush(); });
 });
+
+it("shows generation time, duration, and cost near the bottom and updates across zh/en/zh", () => {
+  const startedAt = Date.parse("2026-10-07T06:00:00Z");
+  const finishedAt = Date.parse("2026-10-07T06:00:12Z");
+  const f = fixture();
+  f.buffer.patch(
+    "g",
+    { run: { jobId: "done", state: "completed", startedAt, finishedAt, cost: 0.02, collected: [] } },
+    false,
+  );
+  const view = render(<Card {...f} language="zh" preview={false} />);
+  const meta = view.container.querySelector(".cnv-gen-meta")!;
+  expect(meta).toBeTruthy();
+  expect(meta.querySelector("time")?.getAttribute("dateTime")).toBe(new Date(finishedAt).toISOString());
+  expect(meta.textContent).toContain("耗时 12s");
+  expect(meta.textContent).toContain("$0.02");
+
+  view.rerender(<Card {...f} language="en" preview={false} />);
+  expect(meta.textContent).toContain("12s");
+  expect(meta.textContent).not.toContain("耗时");
+  expect(meta.querySelector("time")?.getAttribute("data-tip")).toMatch(/^Generated /);
+
+  view.rerender(<Card {...f} language="zh" preview={false} />);
+  expect(meta.textContent).toContain("耗时 12s");
+  expect(meta.querySelector("time")?.getAttribute("data-tip")).toMatch(/^生成时间 /);
+
+  // Legacy completed runs without finishedAt still display their timestamp without fabricating duration.
+  f.buffer.patch("g", { run: { jobId: "legacy", state: "completed", startedAt, cost: 0.02, collected: [] } }, false);
+  view.rerender(<Card {...f} language="zh" preview={false} />);
+  expect(view.container.querySelector(".cnv-gen-meta time")?.getAttribute("dateTime")).toBe(new Date(startedAt).toISOString());
+  expect(view.container.querySelector(".cnv-gen-meta")?.textContent).not.toContain("耗时");
+  expect(view.container.querySelector(".cnv-gen-meta")?.textContent).toContain("$0.02");
+
+  // Active runs show live elapsed in the header badge and hide settled footer time.
+  f.buffer.patch("g", { run: { jobId: "live", state: "running", startedAt } }, false);
+  view.rerender(<Card {...f} language="zh" preview={false} />);
+  expect(view.container.querySelector(".cnv-gen-meta")).toBeNull();
+});

@@ -760,38 +760,106 @@ export function resolveFileIconMeta(
   return { path: cleaned, name, icon: iconNameFor(ftype, name), ftype, secret };
 }
 
-export function toolHeaderFileMeta(tool: ToolView): FileIconMeta | undefined {
+function isVirtualNonDiskScheme(rawPath: string): boolean {
+  const trimmed = rawPath.trim();
+  const arrowRight = trimmed.includes(" → ") ? trimmed.split(" → ").at(-1)!.trim() : trimmed;
+  const withoutCount = arrowRight.replace(MULTI_FILE_COUNT_RE, "").trim();
+  if (/^file:\/\//i.test(withoutCount)) return false;
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(withoutCount) || NON_FILE_SCHEME_RE.test(withoutCount);
+}
+
+export function extractFileLineNumber(rawPath: string): number | undefined {
+  const trimmed = unwrapQuotes(rawPath.trim()).replace(HASHLINE_TAG_RE, "");
+  const hashLine = /#L(\d+)(?:C\d+)?(?:-L?\d+)?$/i.exec(trimmed);
+  if (hashLine) {
+    const line = Number(hashLine[1]);
+    return Number.isInteger(line) && line >= 1 ? line : undefined;
+  }
+  const base = trimmed.replace(LINE_ANCHOR_RE, "");
+  const schemeIndex = base.indexOf("://");
+  const minColon = schemeIndex >= 0 ? schemeIndex + 3 : 1;
+  let candidate = base;
+  let line: number | undefined;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const colon = candidate.lastIndexOf(":");
+    if (colon < minColon) break;
+    if (colon === 1 && /^[A-Za-z]:/.test(candidate)) break;
+    const part = candidate.slice(colon + 1);
+    if (!READ_SELECTOR_RE.test(part)) break;
+    const match = /^(\d+)(?:[-+:]\d+)?/.exec(part);
+    if (match) {
+      const value = Number(match[1]);
+      if (Number.isInteger(value) && value >= 1) line = value;
+    }
+    candidate = candidate.slice(0, colon);
+  }
+  return line;
+}
+
+export function openableToolFilePath(
+  rawPath: string | undefined,
+  options?: { readonly allowBareName?: boolean; readonly allowDirectory?: boolean },
+): string | undefined {
+  if (rawPath === undefined || isVirtualNonDiskScheme(rawPath)) return undefined;
+  const meta = resolveFileIconMeta(rawPath, options);
+  return meta?.path;
+}
+
+export type ToolHeaderFileTarget = {
+  readonly meta: FileIconMeta;
+  readonly openablePath: string | undefined;
+  readonly line?: number;
+};
+
+export function toolHeaderFileTarget(tool: ToolView): ToolHeaderFileTarget | undefined {
   const kind = toolKind(tool);
   const fields = toolFields(tool);
+  let candidate: string | undefined;
+  let allowBareName = false;
+  let fallbackLine: number | undefined;
   if (kind === "read") {
-    const candidate = jsonString(fields.resolvedPath) ?? jsonString(fields.path) ?? jsonString(fields.file_path) ?? jsonString(fields.target);
-    return candidate ? resolveFileIconMeta(candidate, { allowBareName: true }) : undefined;
-  }
-  if (kind === "write") {
+    candidate = jsonString(fields.resolvedPath) ?? jsonString(fields.path) ?? jsonString(fields.file_path) ?? jsonString(fields.target);
+    allowBareName = true;
+    const rawLine = jsonNumber(fields.offset) ?? jsonNumber(fields.startLine) ?? jsonNumber(jsonRecord(fields.displayContent)?.startLine);
+    if (rawLine !== undefined && Number.isInteger(rawLine) && rawLine >= 1) fallbackLine = rawLine;
+  } else if (kind === "write") {
     if (fields.touchesNoFiles === true || isPlanProposeTool(tool)) return undefined;
-    const candidate = jsonString(fields.resolvedPath) ?? jsonString(fields.path) ?? jsonString(fields.file_path) ?? jsonString(fields.target);
-    return candidate ? resolveFileIconMeta(candidate, { allowBareName: true }) : undefined;
-  }
-  if (kind === "edit") {
-    const summary = editTargetSummary(tool);
-    return summary ? resolveFileIconMeta(summary.primaryPath, { allowBareName: true }) : undefined;
-  }
-  if (kind === "ast_edit") {
-    const detail = chainItemDetail(tool);
-    return detail ? resolveFileIconMeta(detail, { allowBareName: false }) : undefined;
-  }
-  if (kind === "inspect_image" || kind === "generate_image" || kind === "tts") {
-    const candidate = jsonString(fields.path) ?? jsonString(fields.output_path) ?? jsonString(fields.target);
-    return candidate ? resolveFileIconMeta(candidate, { allowBareName: false }) : undefined;
-  }
-  if (kind === "lsp") {
+    candidate = jsonString(fields.resolvedPath) ?? jsonString(fields.path) ?? jsonString(fields.file_path) ?? jsonString(fields.target);
+    allowBareName = true;
+  } else if (kind === "edit") {
+    candidate = editTargetSummary(tool)?.primaryPath;
+    allowBareName = true;
+  } else if (kind === "ast_edit") {
+    candidate = chainItemDetail(tool);
+    allowBareName = false;
+  } else if (kind === "inspect_image" || kind === "generate_image" || kind === "tts") {
+    candidate = jsonString(fields.path) ?? jsonString(fields.output_path) ?? jsonString(fields.target);
+    allowBareName = false;
+  } else if (kind === "lsp") {
     const target = jsonString(fields.target);
-    const candidate = jsonString(fields.file)
+    candidate = jsonString(fields.file)
       ?? jsonString(jsonRecord(fields.request)?.file)
       ?? (target?.includes(" · ") ? target.split(" · ").at(-1) : target);
-    return candidate ? resolveFileIconMeta(candidate, { allowBareName: false }) : undefined;
+    allowBareName = false;
+    const rawLine = jsonNumber(fields.line) ?? jsonNumber(jsonRecord(fields.request)?.line);
+    if (rawLine !== undefined && Number.isInteger(rawLine) && rawLine >= 1) fallbackLine = rawLine;
+  } else {
+    return undefined;
   }
-  return undefined;
+  if (!candidate) return undefined;
+  const meta = resolveFileIconMeta(candidate, { allowBareName });
+  if (!meta) return undefined;
+  const openablePath = isVirtualNonDiskScheme(candidate) ? undefined : meta.path;
+  const line = extractFileLineNumber(candidate) ?? fallbackLine;
+  return {
+    meta,
+    openablePath,
+    ...(line === undefined ? {} : { line }),
+  };
+}
+
+export function toolHeaderFileMeta(tool: ToolView): FileIconMeta | undefined {
+  return toolHeaderFileTarget(tool)?.meta;
 }
 
 export function toolTarget(tool: ToolView): string {

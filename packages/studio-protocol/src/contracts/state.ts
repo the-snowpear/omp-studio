@@ -213,6 +213,8 @@ export interface OperatorStateSnapshot {
    * has run, and on Runtime versions that predate the field.
    */
   lastTurnOutcome?: "completed" | "interrupted";
+  /** True when the last turn on the active branch stopped due to an API/provider error (`stopReason === "error"`). */
+  lastTurnError?: boolean;
   /** omp builds that wrote this session, ending with the running one. */
   runtimeIdentity?: SessionBuildProvenance;
   telemetry?: SessionTelemetrySnapshot;

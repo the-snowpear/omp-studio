@@ -321,12 +321,22 @@ export function createDesktopRuntimeSessionPort(
         : snapshot?.isStreaming === true
           ? "running"
           : "idle";
+    const lastTurnError = phase !== "idle"
+      ? false
+      : snapshot?.retry !== undefined
+        ? false
+        : snapshot?.lastTurnError !== undefined
+          ? snapshot.lastTurnError
+          : snapshot?.lastTurnOutcome === "completed"
+            ? false
+            : undefined;
     return {
       sessionId: (snapshot?.sessionId ?? resident.sessionId) as ResidentSessionRow["sessionId"],
       workspaceId: resident.workspace.workspaceId as ResidentSessionRow["workspaceId"],
       phase,
       pendingMessages: snapshot?.pendingMessages ?? 0,
       ...(waitKind === undefined ? {} : { waitKind }),
+      ...(lastTurnError === undefined ? {} : { lastTurnError }),
       // The resident roster is the only live channel for non-selected
       // sessions: surface their in-memory title so sidebar rows refresh
       // without a re-selection.

@@ -61,6 +61,29 @@ test("approval badges follow the active branch and preserve it across late off-b
   assert.equal(await waiting(), undefined);
 });
 
+test("catalog tracks API-error stop state on the active branch and clears on recovery or abort", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-studio-catalog-error-"));
+  const file = join(root, "error.jsonl");
+  await writeFile(file, [
+    { type: "session", id: "api-err", studioOrigin: "studio-host" },
+    { type: "message", id: "u1", parentId: null, message: { role: "user", content: "hi" } },
+    { type: "message", id: "a1", parentId: "u1", message: { role: "assistant", stopReason: "error", errorMessage: "429 rate limit", content: [] } },
+    { type: "custom", id: "meta", parentId: "a1", customType: "note", data: {} },
+  ].map(row => JSON.stringify(row)).join("\n") + "\n");
+  const options = { sessionsRoot: root, archiveRoot: join(root, "missing") };
+  const errored = async () => (await scanSessionCatalog(options)).sessions[0]?.lastTurnError;
+  assert.equal(await errored(), true);
+  // Switching to an aborted branch is not an API error.
+  await appendFile(file, JSON.stringify({ type: "message", id: "a2", parentId: "u1", message: { role: "assistant", stopReason: "aborted", content: [] } }) + "\n");
+  assert.equal(await errored(), undefined);
+  // Returning to an error leaf restores the error marker.
+  await appendFile(file, JSON.stringify({ type: "message", id: "a3", parentId: "u1", message: { role: "assistant", stopReason: "error", errorMessage: "500 upstream", content: [] } }) + "\n");
+  assert.equal(await errored(), true);
+  // A subsequent normal completion clears the error marker.
+  await appendFile(file, JSON.stringify({ type: "message", id: "a4", parentId: "a3", message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "ok" }] } }) + "\n");
+  assert.equal(await errored(), undefined);
+});
+
 test("session catalog distinguishes Studio and CLI sessions and supports the visibility toggle", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-studio-catalog-"));
   const project = join(root, "--project--");

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
+import { useToolFileLink } from "../files/fileLinks";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { resolveFileIconMeta } from "./toolMeta";
+import { openableToolFilePath, resolveFileIconMeta } from "./toolMeta";
 import { ActivityGlyph } from "./ActivityGlyph";
 import {
   formatElapsed,
@@ -168,6 +169,10 @@ export function ActivityLine({
   const live = isLiveActivityPhase(status.phase) && status.retry?.nextRetryAt === undefined;
   const showOperation = live || status.phase === "queued" || (status.phase === "waiting" && status.label !== WORKING_LABEL);
   const fileMeta = status.filePath !== undefined ? resolveFileIconMeta(status.filePath, { allowBareName: true }) : undefined;
+  const fileLink = useToolFileLink({
+    path: openableToolFilePath(status.filePath, { allowBareName: true }),
+    defaultRegion: "right",
+  });
 
   return (
     <div className="activity-line" data-phase={status.retry?.nextRetryAt === undefined ? status.phase : "waiting"}>
@@ -190,11 +195,35 @@ export function ActivityLine({
           <>
             <span className="al-sep">·</span>
             <span className="al-op">{status.label}</span>
-            {status.detail === undefined ? null : (
+            {status.detail === undefined ? null : fileLink.openable ? (
+              <>
+                <button
+                  type="button"
+                  className="al-detail mono is-openable"
+                  data-ftype={fileMeta?.ftype ?? undefined}
+                  data-secret={fileMeta?.secret || undefined}
+                  data-tip={fileLink.tip}
+                  aria-busy={fileLink.opening || undefined}
+                  onMouseEnter={fileLink.refresh}
+                  onFocus={fileLink.refresh}
+                  onContextMenu={fileLink.onContextMenu}
+                  onClick={() => { void fileLink.activate(); }}
+                >
+                  {fileMeta ? (
+                    <span className="al-file-icon" aria-hidden="true">
+                      <Icon name={fileMeta.icon} extra="sm" />
+                    </span>
+                  ) : null}
+                  <span className="al-detail-text">{status.detail}</span>
+                </button>
+                {fileLink.menu}
+              </>
+            ) : (
               <span
                 className="al-detail mono"
                 data-ftype={fileMeta?.ftype ?? undefined}
                 data-secret={fileMeta?.secret || undefined}
+                onMouseEnter={fileMeta ? fileLink.refresh : undefined}
               >
                 {fileMeta ? (
                   <span className="al-file-icon" aria-hidden="true">

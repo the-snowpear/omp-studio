@@ -2450,6 +2450,7 @@ export class StudioHostClientFacade implements ClientTransport {
       status: entry.status,
       ...(entry.pinned === undefined ? {} : { pinned: entry.pinned }),
       ...(entry.waitingForApproval === undefined ? {} : { waitingForApproval: entry.waitingForApproval }),
+      ...(entry.lastTurnError === undefined ? {} : { lastTurnError: entry.lastTurnError }),
     };
   }
 
