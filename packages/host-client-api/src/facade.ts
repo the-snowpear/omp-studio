@@ -1,10 +1,12 @@
 import type { RuntimeViewOperation } from "@omp-studio/studio-protocol";
 import type { EvaluationCoordinator } from "@omp-studio/studio-host";
 import { isComputerWorkspaceCommand, type ComputerWorkspaceQuery, type ContextViewOperation } from "@omp-studio/studio-protocol";
+import { MODEL_SERVICES_COMMAND_KINDS } from "@omp-studio/studio-protocol";
 import { isWorkbenchOperationKind, type ArtifactTextInput } from "@omp-studio/studio-protocol";
 import { hostText, isHostLocaleZh } from "./locale.js";
 import { RuntimeModelSnapshotReads } from "./runtime-model-snapshot.js";
 import { withRuntimeModels } from "./omp-models-adapter.js";
+import type { SharedRuntimeReadCache } from "./shared-environment-reads.js";
 /**
  * StudioHostClientFacade — the P1 presentation-neutral product API.
  *
@@ -260,6 +262,8 @@ export interface StudioHostClientFacadeOptions {
   /** Optional scratch-directory factory for probe transcript copies. */
   readonly telemetryProbeWorkspace?: HostTelemetryProbeWorkspacePort;
   readonly projectReads?: SharedProjectReads;
+  /** Authority-local verified Runtime read projections shared by draft facades. */
+  readonly sharedRuntimeReads?: SharedRuntimeReadCache;
   readonly archiveTelemetry?: SharedArchiveTelemetry<SessionTelemetryReadResult | undefined>;
   /** Resolves the active workspace cwd used to scope probe requests. */
   readonly workspaceCwd?: () => string | undefined;
@@ -781,9 +785,8 @@ export class StudioHostClientFacade implements ClientTransport {
     // replayed from StudioClient's bootstrap buffer instead of being
     // mistaken for duplicates of the snapshot.
     const bootstrapCursor = this.#bus.currentCursor();
-    const now = this.#options.diagnostics.now();
-    const capabilityManifest = await this.#resolveManifest(this.#options.capabilityManifest, () => neutralCapabilityManifest(now));
-    const commandManifest = await this.#resolveManifest(this.#options.commandManifest, () => neutralCommandManifest(now));
+    const capabilityManifest = await this.#queryCapabilities();
+    const commandManifest = await this.#queryCommandManifest();
     const residents = await this.#readResidentsForBootstrap();
     // Read-only view: `selection` and the pending interaction are derived
     // fields; only the `snapshot` handed to the Client is copied below.
@@ -1467,7 +1470,7 @@ export class StudioHostClientFacade implements ClientTransport {
   async #commandLocalTask<TName extends CommandName>(
     request: ClientCommandRequest<TName>,
     execute: () => CommandResult<TName> | Promise<CommandResult<TName>>,
-    options: { readonly onAccepted?: () => void } = {},
+    options: { readonly onAccepted?: () => void; readonly onCompleted?: () => void } = {},
   ): Promise<ClientCommandAccepted<TName>> {
     const acceptedAt = this.#options.diagnostics.now();
     const replay = this.#registry.accept(request, acceptedAt);
@@ -1484,6 +1487,8 @@ export class StudioHostClientFacade implements ClientTransport {
         this.#emitTerminal(request.requestId, { requestId: request.requestId, commandName: request.commandName, status: "completed", result, observedAt: this.#options.diagnostics.now() } as CommandReceipt);
       } catch (error) {
         this.#emitTerminal(request.requestId, { requestId: request.requestId, commandName: request.commandName, status: "failed", error: toClientError(error), observedAt: this.#options.diagnostics.now() } as CommandReceipt);
+      } finally {
+        options.onCompleted?.();
       }
     })();
     return accepted;
@@ -1555,7 +1560,11 @@ export class StudioHostClientFacade implements ClientTransport {
     if (!this.#hasSnapshot()) throw unavailableError(`${request.commandName} requires a Runtime snapshot`);
     if (isComputerWorkspaceCommand(request.commandName)) await this.#requireComputerCapability(request.commandName);
     const operation = { ...request.input, kind: request.commandName } as unknown as StudioOperation;
-    return this.#commandLocalTask(request, () => service.invoke!(operation, request.requestId));
+    const invalidateModels = (MODEL_SERVICES_COMMAND_KINDS as readonly string[]).includes(request.commandName);
+    return this.#commandLocalTask(request, () => service.invoke!(operation, request.requestId), invalidateModels ? {
+      onAccepted: () => this.#invalidateModelReads(),
+      onCompleted: () => this.#invalidateModelReads(),
+    } : undefined);
   }
 
   subscribe(scope: SubscriptionScope, listener: (event: ClientEvent) => void): Unsubscribe {
@@ -2264,13 +2273,15 @@ export class StudioHostClientFacade implements ClientTransport {
 
   async #queryCapabilities(): Promise<CapabilityManifest> {
     return this.#resolveManifest(this.#options.capabilityManifest, () =>
-      neutralCapabilityManifest(this.#options.diagnostics.now()),
+      (!this.#currentSnapshotRef() ? this.#options.sharedRuntimeReads?.getReadonlyCapabilities() : undefined)
+      ?? neutralCapabilityManifest(this.#options.diagnostics.now()),
     );
   }
 
   async #queryCommandManifest(): Promise<OperatorCommandManifest> {
     return this.#resolveManifest(this.#options.commandManifest, () =>
-      neutralCommandManifest(this.#options.diagnostics.now()),
+      (!this.#currentSnapshotRef() ? this.#options.sharedRuntimeReads?.getCommandManifest() : undefined)
+      ?? neutralCommandManifest(this.#options.diagnostics.now()),
     );
   }
 
@@ -2845,6 +2856,11 @@ export class StudioHostClientFacade implements ClientTransport {
     }
   }
 
+  #invalidateModelReads(): void {
+    this.#modelReadEpoch++;
+    this.#options.sharedRuntimeReads?.invalidateModels();
+  }
+
   async #queryModels(attempt = 0): Promise<ModelConfigReadModel> {
     const service = this.#options.models;
     if (service === undefined) {
@@ -2880,9 +2896,25 @@ export class StudioHostClientFacade implements ClientTransport {
     }
     const ownSession = this.#runtimeSession();
     const ownSnapshot = this.#currentSnapshotRef();
+    const cwd = this.#options.workspaceCwd?.();
+    const locale = isHostLocaleZh() ? "zh" : "en";
+    const deferredDraft = (!ownSession || !ownSnapshot) && this.#options.runtime?.deferRuntimeForModelRead?.() === true;
+    const shared = this.#options.sharedRuntimeReads;
+    if (deferredDraft && shared) {
+      try {
+        const cached = await shared.getModelSnapshot({ cwd, locale });
+        if (cached) {
+          const config = await service.get();
+          const current = await shared.getModelSnapshot({ cwd, locale });
+          if (current?.snapshotId === cached.snapshotId && current.version === cached.version) return withRuntimeModels(config, current);
+        }
+      } catch {
+        // A failed disk fingerprint is a cache miss; the live path remains authoritative.
+      }
+    }
     const borrowed = !ownSession || !ownSnapshot ? this.#options.runtime?.readModelSession?.() : undefined;
     if ((!ownSession || !ownSnapshot) && !borrowed) {
-      if (this.#options.runtime?.deferRuntimeForModelRead?.()) return withRuntimeModels(await service.get());
+      if (deferredDraft) return withRuntimeModels(await service.get());
       try {
         await this.#ensureModelRuntime();
       } catch (error) {
@@ -2893,16 +2925,19 @@ export class StudioHostClientFacade implements ClientTransport {
     const session = borrowed?.controller ?? this.#runtimeSession();
     const snapshot = borrowed?.snapshot ?? this.#currentSnapshotRef();
     if (!session || !snapshot) return withRuntimeModels(await service.get());
-    const cwd = this.#options.workspaceCwd?.();
-    const locale = isHostLocaleZh();
     const epoch = this.#modelReadEpoch;
     const isCurrent = () => {
-      if (this.#closed || this.#options.workspaceCwd?.() !== cwd || isHostLocaleZh() !== locale || this.#modelReadEpoch !== epoch) return false;
+      if (this.#closed || this.#options.workspaceCwd?.() !== cwd || isHostLocaleZh() !== (locale === "zh") || this.#modelReadEpoch !== epoch) return false;
       const current = this.#currentSnapshotRef();
       if (borrowed) return this.#runtimeSession() === ownSession && current === ownSnapshot && (borrowed.isCurrent?.() ?? true);
       return this.#runtimeSession() === session && current?.runtimeId === snapshot.runtimeId &&
         current.runtimeEpoch === snapshot.runtimeEpoch && current.sessionId === snapshot.sessionId;
     };
+    const sharedEpoch = shared?.modelWriteEpoch;
+    const fingerprintPromise = shared ? shared.fingerprint(cwd).catch(() => undefined) : undefined;
+    const hello = borrowed
+      ? { runtimeVersion: borrowed.runtimeVersion, upstreamCommit: borrowed.upstreamCommit }
+      : this.#options.runtime?.hello();
     try {
       return await this.#modelReads.read({
         owner: session,
@@ -2910,7 +2945,18 @@ export class StudioHostClientFacade implements ClientTransport {
         sessionId: snapshot.sessionId,
         isCurrent,
         read: operation => session.readRuntimeView(operation),
-      }, service.get.bind(service), this.#readLifetime.signal);
+      }, service.get.bind(service), this.#readLifetime.signal, page => {
+        if (!shared || sharedEpoch === undefined || fingerprintPromise === undefined || (!borrowed && !hello)) return;
+        const runtimeVersion = hello?.runtimeVersion ?? "";
+        const upstreamCommit = hello?.upstreamCommit ?? "";
+        shared.setRuntimeIdentity(runtimeVersion, upstreamCommit);
+        shared.scheduleModelSnapshot({
+          cwd,
+          locale,
+          runtimeVersion,
+          upstreamCommit,
+        }, page, sharedEpoch, fingerprintPromise);
+      });
     } catch {
       this.#readLifetime.signal.throwIfAborted();
       if (!isCurrent() && attempt === 0) return this.#queryModels(1);
@@ -3192,7 +3238,7 @@ export class StudioHostClientFacade implements ClientTransport {
         case "models.webSearch.credential.remove":
           return service.removeWebSearchApiKey(request.input as never);
       }
-    }, { onAccepted: () => { this.#modelReadEpoch++; } });
+    }, { onAccepted: () => this.#invalidateModelReads(), onCompleted: () => this.#invalidateModelReads() });
   }
 
   /**

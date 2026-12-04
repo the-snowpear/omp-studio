@@ -21,7 +21,7 @@ import { threadIdFor, formatRuntimeMissingMessage, type HostRuntimeDisconnect, t
 import { desktopText } from "./desktop-language-shared.js";
 import { scanSessionCatalog, SessionDeleteServiceError, StudioHostError, removeSessionPin, type StudioSessionArchiveService, type StudioSessionDeleteService } from "@omp-studio/studio-host";
 import type { SessionCatalogEntry, StoredWorkspace } from "@omp-studio/studio-host";
-import type { ApprovalMode, RequestId, StudioOperation, ThreadId } from "@omp-studio/studio-protocol";
+import type { ApprovalMode, RequestId, SessionThinkingSelector, StudioOperation, ThreadId } from "@omp-studio/studio-protocol";
 import type {
   ConfigWriteResult,
   ContinueTurnOutcome,
@@ -110,6 +110,13 @@ const LIVE_TURN_OPERATION_KINDS = new Set<StudioOperation["kind"]>([
   "eval.completion.wait",
   "eval.completion.cancel",
   "eval.workpool.status",
+]);
+
+const SESSION_CREATE_THINKING_LEVELS = new Set<SessionThinkingSelector>([
+  "off", "minimal", "low", "medium", "high", "xhigh",
+]);
+const SESSION_CREATE_APPROVAL_MODES = new Set<ApprovalMode>([
+  "always-ask", "always-ask-cached", "write", "yolo",
 ]);
 
 export function fencesOnStateVersion(kind: StudioOperation["kind"]): boolean {
@@ -376,6 +383,12 @@ export function createDesktopSemanticCommands(options: {
       if (input?.model !== undefined && (typeof input.model !== "string" || input.model.length > 512 || !/^[^\s\u0000-\u001f-][^\u0000-\u001f]*\/[^\u0000-\u001f]+$/u.test(input.model))) {
         throw new StudioHostError("INVALID_ARGUMENT", "Startup requires a provider/model selector");
       }
+      if (input?.thinking !== undefined && !SESSION_CREATE_THINKING_LEVELS.has(input.thinking)) {
+        throw new StudioHostError("INVALID_ARGUMENT", "Choose a supported session thinking level");
+      }
+      if (input?.approvalMode !== undefined && !SESSION_CREATE_APPROVAL_MODES.has(input.approvalMode)) {
+        throw new StudioHostError("INVALID_ARGUMENT", "Choose a supported approval mode");
+      }
       if (options.switchSession === undefined) {
         throw new StudioHostError("CAPABILITY_UNAVAILABLE", "Fresh Runtime sessions are not available");
       }
@@ -384,9 +397,40 @@ export function createDesktopSemanticCommands(options: {
         next = (await options.ensureRuntime()) ?? next;
       }
       options.bindSession(next);
-      const created = next?.controller.publication()?.snapshot;
+      let created = next?.controller.publication()?.snapshot;
       if (created === undefined) {
         throw missingRuntime("Runtime is not available");
+      }
+      if (input?.thinking !== undefined && created.model?.thinking !== input.thinking) {
+        const receipt = await next!.controller.invoke({
+          type: "studio.request",
+          requestId: randomUUID() as RequestId,
+          runtimeEpoch: created.runtimeEpoch,
+          operation: { kind: "session.thinking.set", level: input.thinking },
+        });
+        if (receipt.status !== "completed" && receipt.status !== "accepted") {
+          throw new StudioHostError("COMMAND_BLOCKED", receipt.error?.message ?? "Unable to apply the selected thinking level to the new session");
+        }
+        created = next!.controller.publication()?.snapshot ?? created;
+      }
+      if (input?.approvalMode !== undefined && created.approvalMode !== input.approvalMode) {
+        if (options.applyApprovalMode) {
+          const applied = await options.applyApprovalMode(input.approvalMode);
+          if (applied.syncStatus !== "complete") {
+            throw new StudioHostError("COMMAND_BLOCKED", "Unable to synchronize the selected approval mode across Runtime sessions");
+          }
+        } else {
+          const receipt = await next!.controller.invoke({
+            type: "studio.request",
+            requestId: randomUUID() as RequestId,
+            runtimeEpoch: created.runtimeEpoch,
+            operation: { kind: "permissions.mode.set", mode: input.approvalMode, persist: true },
+          });
+          if (receipt.status !== "completed" && receipt.status !== "accepted") {
+            throw new StudioHostError("COMMAND_BLOCKED", receipt.error?.message ?? "Unable to apply the selected approval mode to the new session");
+          }
+        }
+        created = next!.controller.publication()?.snapshot ?? created;
       }
       return created;
     },

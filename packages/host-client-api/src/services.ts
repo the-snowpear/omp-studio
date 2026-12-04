@@ -256,6 +256,8 @@ export interface HostRuntimeAccess {
   readonly readModelSession?: () => {
     readonly controller: StudioRuntimeSessionController;
     readonly snapshot: OperatorStateSnapshot;
+    readonly runtimeVersion?: string;
+    readonly upstreamCommit?: string;
     readonly isCurrent?: () => boolean;
   } | undefined;
   /** Draft contexts can read configuration without starting a Runtime. */
@@ -716,7 +718,7 @@ export interface HostInteractionRespondInput {
  * fabricates a completion.
  */
 export interface HostSemanticCommandService {
-  create?(input?: { readonly noContextFiles?: boolean; readonly model?: string }): OperatorStateSnapshot | Promise<OperatorStateSnapshot>;
+  create?(input?: CommandInput<"session.create">): OperatorStateSnapshot | Promise<OperatorStateSnapshot>;
   resume(input: { readonly threadId: ThreadId; readonly model?: string }): OperatorStateSnapshot | Promise<OperatorStateSnapshot>;
   drop(input: {
     readonly threadId: ThreadId;

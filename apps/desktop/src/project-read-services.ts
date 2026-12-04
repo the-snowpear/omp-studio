@@ -1,16 +1,20 @@
 import { join, resolve } from "node:path";
 import { SessionArchiveWorkerPool, SessionTelemetryStore, type SessionArchiveReaderPort } from "@omp-studio/studio-host";
-import { SharedArchiveTelemetry, SharedProjectReads } from "@omp-studio/host-client-api";
+import { SharedArchiveTelemetry, SharedProjectReads, SharedRuntimeReadCache } from "@omp-studio/host-client-api";
 import type { QueryResult } from "@omp-studio/client-contract";
 import { registerHostReadDiagnostics } from "./desktop-performance.js";
 import { onDesktopLanguageChange } from "./desktop-language-shared.js";
 
 /** Authority lifetime; workspace paths are captured, never read from a mutable selection. */
 export class ProjectReadServices {
+  readonly runtimeReads: SharedRuntimeReadCache;
   readonly archiveBudget = new SessionArchiveWorkerPool();
   readonly metadata = new SharedProjectReads();
   readonly telemetry = new SharedArchiveTelemetry<QueryResult<"session.telemetry.read"> | undefined>();
-  readonly #stopLanguage = onDesktopLanguageChange(() => this.metadata.invalidate());
+  readonly #stopLanguage = onDesktopLanguageChange(() => {
+    this.metadata.invalidate();
+    this.runtimeReads.invalidateModels();
+  });
   readonly #stores = new Map<string, SessionTelemetryStore>();
   readonly #services = new Map<string, object>();
   readonly #unregister = registerHostReadDiagnostics(() => {
@@ -19,6 +23,9 @@ export class ProjectReadServices {
       for (const [key, value] of Object.entries(source.diagnostics())) counters[`${name}.${key}`] = value;
     return counters;
   });
+  constructor(authorityId = "local") {
+    this.runtimeReads = new SharedRuntimeReadCache({ authorityId });
+  }
   archive(cwd: string): SessionArchiveReaderPort {
     return this.archiveBudget.reader(cwd);
   }
@@ -52,6 +59,7 @@ export class ProjectReadServices {
     this.#stopLanguage();
     this.#unregister();
     await this.telemetry.dispose(); this.metadata.invalidate();
+    this.runtimeReads.dispose();
     this.#services.clear();
     await Promise.all([...this.#stores.values()].map(async store => { await store.flush(); store.dispose(); }));
     this.#stores.clear();

@@ -501,8 +501,10 @@ function bindSessionStreams(
   session: DesktopRuntimeSession,
   targetForwarders: SessionForwarders,
   onPublication?: (publication: RuntimePublication) => void,
+  onBind?: (session: DesktopRuntimeSession) => void,
 ): () => void {
   const { controller } = session;
+  onBind?.(session);
   const subscriptions = [
     session.onPublication(publication => {
       onPublication?.(publication);
@@ -523,6 +525,16 @@ function bindSessionStreams(
       }
     }
   };
+}
+
+function cacheSessionReadManifests(context: FacadeContext, session: DesktopRuntimeSession): void {
+  const hello = session.hello();
+  if (!hello) return;
+  context.projectReads.runtimeReads.setRuntimeIdentity(hello.runtimeVersion, hello.upstreamCommit);
+  const commandManifest = session.commandManifest();
+  if (commandManifest) context.projectReads.runtimeReads.setCommandManifest(commandManifest);
+  const capabilities = session.capabilityManifest();
+  if (capabilities) context.projectReads.runtimeReads.setCapabilityManifest(capabilities);
 }
 
 interface FacadeContext extends SessionForwarders {
@@ -1004,6 +1016,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
     telemetryProbe,
     telemetryProbeWorkspace,
     projectReads: context.projectReads.metadata,
+    sharedRuntimeReads: context.projectReads.runtimeReads,
     archiveTelemetry: context.projectReads.telemetry,
     workspaceCwd: () => context.workspaceCwd.current,
     diagnostics: seams.diagnostics ?? createDefaultHostDiagnosticsFactory(),
@@ -1071,10 +1084,17 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
         const candidate = context.runtimeSession?.anyConnectedSession?.(context.selectedWorkspace.current?.workspaceId);
         const snapshot = candidate?.controller.publication()?.snapshot;
         if (!candidate?.hello() || !snapshot) return undefined;
-        return { controller: candidate.controller, snapshot, isCurrent: () => {
+        const hello = candidate.hello()!;
+        return {
+          controller: candidate.controller,
+          snapshot,
+          ...(hello.runtimeVersion === undefined ? {} : { runtimeVersion: hello.runtimeVersion }),
+          ...(hello.upstreamCommit === undefined ? {} : { upstreamCommit: hello.upstreamCommit }),
+          isCurrent: () => {
           const current = candidate.controller.publication()?.snapshot;
           return candidate.hello() !== undefined && current?.sessionId === snapshot.sessionId && current?.runtimeEpoch === snapshot.runtimeEpoch;
-        } };
+          },
+        };
       },
       ...(context.deferRuntimeForModelRead ? { deferRuntimeForModelRead: context.deferRuntimeForModelRead } : {}),
       hello: () => sessionRef.current?.hello(),
@@ -1163,7 +1183,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
         // Fork/branch reuses this Worker. Recovery must follow its new identity,
         // not the session the view originally opened.
         wanted = publication.snapshot.sessionId;
-      });
+      }, candidate => cacheSessionReadManifests(root, candidate));
       const publication = controller.publication();
       if (publication) context.publications.publish(publication);
     }
@@ -1564,7 +1584,8 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
       return;
     }
     const controller = session.controller;
-    this.#detachSessionStreams = bindSessionStreams(session, this.#facadeContext);
+    this.#detachSessionStreams = bindSessionStreams(session, this.#facadeContext, undefined,
+      candidate => cacheSessionReadManifests(this.#facadeContext, candidate));
     this.#replayCurrentPublication();
     const selectedSessionId = controller.publication()?.snapshot.sessionId;
     if (replayConversation && selectedSessionId !== undefined) {
@@ -1779,8 +1800,9 @@ export async function createDesktopHostComposition(options: DesktopCompositionOp
       const residents = new IsolatedForwarder<DesktopResidentsChange>();
       const residentTerminalOutcomes = new IsolatedForwarder<ReadonlyArray<CommandLedgerEntry>>();
       const interaction = new DesktopInteractionHost(sessionRef);
+      const authority = authorityIdentityFromLease(lease);
       const facadeContext: FacadeContext = {
-        projectReads: new ProjectReadServices(),
+        projectReads: new ProjectReadServices(authority.authorityId),
         evaluationOwner: {},
         sessionFileOperations: new Map(),
         sessionPurge: createNodeSessionPurgeMaintenance({
@@ -1791,7 +1813,7 @@ export async function createDesktopHostComposition(options: DesktopCompositionOp
           },
           onDiagnostic: info => seams.hostLog?.write(info.status === "complete" ? "info" : "warn", "session.purge", JSON.stringify(info)),
         }),
-        authority: authorityIdentityFromLease(lease),
+        authority,
         platform: platform.platform,
         arch,
         backend,

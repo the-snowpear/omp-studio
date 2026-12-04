@@ -11,6 +11,7 @@ import { FileDockInstances } from "../files/FileDockInstances";
 import { DiagramDockInstances } from "../diagrams/DiagramDockInstances";
 import { useTerminalStore } from "../terminalSessions";
 import { SharedSurface, useConversationWorkspace, useConversationView, useConversationDom } from "../conversationWorkspace/Context";
+import type { DraftSessionPreset } from "../conversationWorkspace/model";
 import { browserReferenceSnapshot } from "../composer/browserReference";
 import type { BrowserElementReference } from "@omp-studio/studio-protocol";
 import { EnvironmentDockCard } from "../environment/EnvironmentCard";
@@ -226,7 +227,7 @@ const PROMPT_SEND_PHASE_LABEL: Record<PromptSendPhase, string> = {
   initiating: "Initiating",
 };
 
-export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, onComposerDraftChange, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
+export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, onComposerDraftChange, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
   workbenchVisible: boolean;
   railMode: "hidden" | "expanded" | "compact";
   state: ViewState;
@@ -242,7 +243,10 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   sessionCreating?: boolean;
   waitForNewSession?: () => Promise<NewSessionWaitResult>;
   /** Start session.create when sending from an empty workbench with no live session. */
-  ensureNewSession?: (model?: string) => void;
+  ensureNewSession?: (preset?: DraftSessionPreset) => void;
+  draftPresetEditable?: boolean;
+  draftPreset?: DraftSessionPreset;
+  onDraftPresetChange?: (preset: DraftSessionPreset) => void;
   previewProjectId?: string;
   previewThreadId?: string;
   onPreviewDeckWait?: (kind: ThreadWaitKind | undefined) => void;
@@ -1012,7 +1016,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   // the only fallback drafts/queue rows/active-row marks may use.
   // Preview is a display-layer story (its t1 run has no real session.create) and
   // keeps the old verdict; its queue is a local fixture, never a Host write.
-  const composerTarget = { selectedSessionId, sessionCreating, liveSessionId: snapshot?.sessionId };
+  const composerTarget = { selectedSessionId, sessionCreating: sessionCreating || draftPresetEditable, liveSessionId: snapshot?.sessionId };
   const composerOwner = composerOwnerSessionId(composerTarget) as SessionId | undefined;
   useEffect(() => {
     if (submittedPrompt === undefined || submittedPrompt.sessionId !== undefined || composerOwner === undefined) return;
@@ -1218,6 +1222,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     : composerRunning ? "running" : "idle";
   // Title freezes on the first accepted prompt; later drafts never override it.
   const provisionalTitle = submittedPromptTitle ?? provisionalThreadTitle(draft.text);
+  const provisionalOwner = composerOwner ?? (!preview ? mdi?.document.id as SessionId | undefined : undefined);
   const lastComposerOwnerRef = useRef<SessionId | undefined>(undefined);
   useEffect(() => {
     // The surface stopped owning the previous session (session switch or new
@@ -1226,20 +1231,20 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     // and no row menu, so only a restart could remove it. Sent conversations
     // keep their row; the reconciler decides that.
     const previousOwner = lastComposerOwnerRef.current;
-    lastComposerOwnerRef.current = composerOwner;
-    if (!preview && previousOwner !== undefined && previousOwner !== composerOwner) {
+    lastComposerOwnerRef.current = provisionalOwner;
+    if (!preview && previousOwner !== undefined && previousOwner !== provisionalOwner) {
       onProvisionalSessionChange?.({ sessionId: previousOwner, visible: false, running: false, submitted: false, final: true });
     }
     const visible = textReady || provisionalTitle !== undefined || running;
     onProvisionalSessionChange?.({
-      ...(composerOwner === undefined ? {} : { sessionId: composerOwner }),
+      ...(provisionalOwner === undefined ? {} : { sessionId: provisionalOwner }),
       ...(workspaceId === undefined ? {} : { workspaceId: workspaceId as WorkspaceId }),
       visible,
       ...(provisionalTitle === undefined ? {} : { title: provisionalTitle }),
       running,
       submitted: submittedPromptTitle !== undefined || running,
     });
-  }, [onProvisionalSessionChange, provisionalTitle, running, composerOwner, submittedPromptTitle, textReady, workspaceId, preview]);
+  }, [onProvisionalSessionChange, provisionalTitle, running, provisionalOwner, submittedPromptTitle, textReady, workspaceId, preview]);
   useEffect(() => {
     if (preview || !snapshot || !composerOwner || executionTarget.id) return;
     conversationViewLeases.setOwnerKnown();
@@ -1333,10 +1338,12 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   // A live turn stays clickable; Runtime applies the write on the next prompt.
   const approvalMode: ApprovalMode = preview
     ? previewApprovalMode
-    : executionMatches
+    : draftPresetEditable
+      ? draftPreset?.approvalMode ?? "yolo"
+      : executionMatches
       ? (snapshot?.approvalMode ?? "yolo")
       : "yolo";
-  const approvalIndeterminate = !preview && !executionMatches;
+  const approvalIndeterminate = !preview && !executionMatches && !draftPresetEditable;
   const approvalNextTurnOnly =
     !preview &&
     executionMatches &&
@@ -1368,7 +1375,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       if (!runtimeConnected || !executionMatches) {
         const model = name === "session.model.set" ? (input as CommandInput<"session.model.set">).selector : undefined;
         if (expected.selectedSessionId === undefined) {
-          ensureNewSession?.(model);
+          ensureNewSession?.(model === undefined ? undefined : { model: { selector: model, roleId: null } });
           const ready = await waitForNewSession?.();
           if (ready && !ready.ok) throw new Error(ready.error);
           createdSessionId = ready?.sessionId;
@@ -1935,8 +1942,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (!ready && slash === undefined) return;
     setComposerError(undefined);
     replaceDraft(emptySnapshot());
-    if (!preview && selectedSessionId === undefined && snapshot === undefined) {
-      ensureNewSession?.();
+    if (!preview && selectedSessionId === undefined && (snapshot === undefined || draftPresetEditable)) {
+      ensureNewSession?.(draftPresetEditable ? draftPreset : undefined);
     }
     if (!(await dispatchPrompt(payload, { waitForReady: waitForNewSession !== undefined }))) {
       replaceDraft(payload);
@@ -2880,7 +2887,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   // Draft ownership follows the same truth as the queue: on a
                   // fresh-draft surface whose session is still being created the
                   // snapshot's session must not receive this draft.
-                  const owner = composerOwner;
+                  const owner = composerOwner ?? mdi?.document.id;
                   if (owner !== undefined) onComposerDraftChange?.(owner, next);
                   // Keystrokes land in the live ref first; the render-visible
                   // `draft` follows only at a status boundary or a typing pause.
@@ -2967,14 +2974,18 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                 ) : null}
                 <ComposerApprovalPicker
                   preview={preview}
-                  mode={approvalMode}
+                  mode={draftPresetEditable ? draftPreset?.approvalMode ?? approvalMode : approvalMode}
                   {...(approvalIndeterminate ? { indeterminate: true } : {})}
-                  disabled={approvalDisabled}
+                  disabled={approvalDisabled && !draftPresetEditable}
                   nextTurnOnly={approvalNextTurnOnly}
                   onInteract={() => setComposerExpanded(true)}
                   onChange={(mode) => {
                     if (preview) {
                       setPreviewApprovalMode(mode);
+                      return;
+                    }
+                    if (draftPresetEditable) {
+                      onDraftPresetChange?.({ ...draftPreset, approvalMode: mode });
                       return;
                     }
                     void (async () => {
@@ -3031,9 +3042,12 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   preview={preview}
                   client={client}
                   refreshKey={`${selectedSessionId ?? ""}·${(preview ? previewThreadId : selectedThreadId) ?? ""}`}
-                  {...(!executionMatches || snapshot === undefined ? {} : { snapshot })}
+                  {...(!draftPresetEditable && executionMatches && snapshot !== undefined ? { snapshot } : {})}
                   can={can}
                   canStartSession={canPrepareModel}
+                  draftEditable={draftPresetEditable}
+                  {...(draftPreset === undefined ? {} : { draftPreset })}
+                  {...(onDraftPresetChange === undefined ? {} : { onDraftPresetChange })}
                   busy={busy}
                   onRun={runModelPreference}
                   openNonce={modelMenuNonce}

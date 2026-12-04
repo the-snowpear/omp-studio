@@ -223,6 +223,60 @@ interface ResidentRuntime {
   idleTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
+class RuntimePoolCoordinator {
+  #activeScoped = 0;
+  #exclusiveActive = false;
+  readonly #exclusiveQueue: Array<{ readonly operation: () => Promise<unknown>; readonly resolve: (value: unknown) => void; readonly reject: (error: unknown) => void }> = [];
+  readonly #scopedWaiters: Array<(release: () => void) => void> = [];
+  readonly #scopes = new Map<string, Promise<void>>();
+
+  runExclusive<T>(operation: () => Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      this.#exclusiveQueue.push({ operation, resolve: value => resolve(value as T), reject });
+      this.#pump();
+    });
+  }
+
+  runScoped<T>(key: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.#scopes.get(key) ?? Promise.resolve();
+    const run = previous.then(async () => {
+      const release = await this.#acquireScoped();
+      try { return await operation(); }
+      finally { release(); }
+    });
+    const tail = run.then(() => undefined, () => undefined);
+    this.#scopes.set(key, tail);
+    void tail.then(() => { if (this.#scopes.get(key) === tail) this.#scopes.delete(key); });
+    return run;
+  }
+
+  #acquireScoped(): Promise<() => void> {
+    return new Promise(resolve => {
+      if (!this.#exclusiveActive && this.#exclusiveQueue.length === 0) this.#grantScoped(resolve);
+      else this.#scopedWaiters.push(resolve);
+    });
+  }
+
+  #grantScoped(resolve: (release: () => void) => void): void {
+    this.#activeScoped++;
+    resolve(() => { this.#activeScoped--; this.#pump(); });
+  }
+
+  #pump(): void {
+    if (this.#exclusiveActive || this.#activeScoped > 0) return;
+    const exclusive = this.#exclusiveQueue.shift();
+    if (exclusive) {
+      this.#exclusiveActive = true;
+      void Promise.resolve().then(exclusive.operation).then(exclusive.resolve, exclusive.reject).finally(() => {
+        this.#exclusiveActive = false;
+        this.#pump();
+      });
+      return;
+    }
+    for (const resolve of this.#scopedWaiters.splice(0)) this.#grantScoped(resolve);
+  }
+}
+
 /**
  * POSIX Bridge and live-audio sockets live in a short profile-scoped directory
  * (sun_path limit). Desktop live audio derives the same directory to check the
@@ -287,7 +341,11 @@ export function createDesktopRuntimeSessionPort(
   let leaseStore: SessionLeaseStore | undefined = options.sessionLeaseStore;
   let runtimeEpoch = 0;
   let selection = 0;
-  let queue: Promise<unknown> = Promise.resolve();
+  let stopGeneration = 0;
+  const coordinator = new RuntimePoolCoordinator();
+  let pendingLaunches = 0;
+  const pendingStartCancels = new Map<SingleRuntimeWorkerPort, () => void>();
+  const pendingStartStops = new Map<SingleRuntimeWorkerPort, Promise<void>>();
   let lastUnavailable: HostRuntimeUnavailable | undefined;
   let lastDisconnect: HostRuntimeDisconnect | undefined;
   let sessionSink: ((session: DesktopRuntimeSession | undefined) => void) | undefined;
@@ -443,7 +501,7 @@ export function createDesktopRuntimeSessionPort(
       for (const id of nextWaiting) waiting.add(id);
       resident.lastActivityAt = publication.publishedAt;
       if (publication.snapshot.sessionId !== resident.sessionId) {
-        void serialized(async () => {
+        void runScoped(`session:${resident.sessionId}`, async () => {
           try {
             await rebindResidentIdentity(resident);
             emitResidents(publication.terminalOutcomes);
@@ -503,14 +561,16 @@ export function createDesktopRuntimeSessionPort(
     }
     return undefined;
   };
-  const serialized = <T>(operation: () => Promise<T>, allowDuringRestart = false): Promise<T> => {
-    const guarded = () => {
+  const runExclusive = <T>(operation: () => Promise<T>, allowDuringRestart = false): Promise<T> => coordinator.runExclusive(() => {
       if (restartPrepared && !allowDuringRestart) throw new Error("Runtime is restarting for an update");
       return operation();
-    };
-    const run = queue.then(guarded, guarded);
-    queue = run.then(() => undefined, () => undefined);
-    return run;
+    });
+  const runScoped = <T>(key: string, operation: () => Promise<T>): Promise<T> => {
+    if (restartPrepared) return Promise.reject(new Error("Runtime is restarting for an update"));
+    return coordinator.runScoped(key, async () => {
+      if (restartPrepared) throw new Error("Runtime is restarting for an update");
+      return operation();
+    });
   };
 
   const nextRuntimeEpoch = (): number => {
@@ -604,15 +664,6 @@ export function createDesktopRuntimeSessionPort(
       .filter((resident) => resident.workspace.workspaceId === workspaceId)
       .sort((left, right) => right.lastSelected - left.lastSelected);
 
-  const ensureCapacity = async (): Promise<void> => {
-    if (maxResidentSessions === Number.POSITIVE_INFINITY) return;
-    if (residents.size < maxResidentSessions) return;
-    // Capacity admission must never stop an existing Runtime. A Runtime owns
-    // the Bridge and its in-process Worker lifecycle; desktop-side eviction
-    // would turn memory maintenance into a visible Runtime disconnect.
-    throw new Error("Runtime worker capacity is exhausted; no Runtime Worker may be evicted");
-  };
-
   /**
    * Spawn one Worker. `launchWorkspace` overrides the active project for
    * relaunches that must land back in the workspace the previous Worker was
@@ -628,6 +679,7 @@ export function createDesktopRuntimeSessionPort(
     background = false,
     allowRelocation?: boolean,
   ): Promise<DesktopRuntimeSession | undefined> => {
+    const launchStopGeneration = stopGeneration;
     const launchContext = context;
     const selected = launchWorkspace ?? workspace;
     if (launchContext === undefined || selected === undefined) {
@@ -644,14 +696,29 @@ export function createDesktopRuntimeSessionPort(
       );
       return undefined;
     }
-    await ensureCapacity();
+    if (residents.size + pendingLaunches >= maxResidentSessions) {
+      // Capacity admission must never stop an existing Runtime. A Runtime owns
+      // the Bridge and its in-process Worker lifecycle; desktop-side eviction
+      // would turn memory maintenance into a visible Runtime disconnect.
+      throw new Error("Runtime worker capacity is exhausted; no Runtime Worker may be evicted");
+    }
+    pendingLaunches++;
+    let reserved = true;
     let lease: SessionLease | undefined;
-    const port = workerPort(resumeSessionId, model, noContextFiles, allowRelocation);
+    let port: SingleRuntimeWorkerPort | undefined;
     try {
+      port = workerPort(resumeSessionId, model, noContextFiles, allowRelocation);
       if (resumeSessionId !== undefined) {
         lease = await getLeaseStore().acquire({ sessionId: resumeSessionId, ownerId });
       }
-      const session = await port.start({ ...launchContext, workspace: selected });
+      if (launchStopGeneration !== stopGeneration) throw new Error("Runtime startup cancelled by stop");
+      let cancelStart!: () => void;
+      const cancelled = new Promise<never>((_resolve, reject) => {
+        cancelStart = () => reject(new Error("Runtime startup cancelled by stop"));
+      });
+      pendingStartCancels.set(port, cancelStart);
+      const session = await Promise.race([port.start({ ...launchContext, workspace: selected }), cancelled]);
+      pendingStartCancels.delete(port);
       if (session === undefined) {
         await port.stop();
         await lease?.release();
@@ -690,13 +757,16 @@ export function createDesktopRuntimeSessionPort(
       };
       if (evaluation) evaluationSessions.add(snapshot.sessionId);
       residents.set(snapshot.sessionId, resident);
+      pendingLaunches--;
+      reserved = false;
       trackResidentPublication(resident, session);
       emitResidents();
       if (lease.heartbeat !== undefined) {
         resident.heartbeatTimer = setInterval(() => {
           void Promise.resolve(resident.lease.heartbeat?.()).catch((error) => {
             options.log?.write("error", "runtime.worker.lease-lost", errorDetail(error));
-            void serialized(async () => {
+            const sessionIdAtLoss = resident.sessionId;
+            const restart = async () => {
               const sessionId = resident.sessionId;
               const wasActive = activeSessionId === sessionId;
               // Fence the dead writer before process shutdown/relaunch. Otherwise
@@ -713,7 +783,10 @@ export function createDesktopRuntimeSessionPort(
               if (!wasActive) return;
               const next = await launchWorker(sessionId, resident.workspace);
               sessionSink?.(next);
-            }).catch((error) => {
+            };
+            void (activeSessionId === sessionIdAtLoss
+              ? runExclusive(restart)
+              : runScoped(`session:${sessionIdAtLoss}`, restart)).catch((error) => {
               options.log?.write("error", "runtime.worker.relaunch-failed", errorDetail(error));
             });
           });
@@ -733,9 +806,11 @@ export function createDesktopRuntimeSessionPort(
       }
       return session;
     } catch (error) {
-      rememberUnavailable(port.lastUnavailable?.() ?? launchFailedFacts(error));
+      rememberUnavailable(port?.lastUnavailable?.() ?? launchFailedFacts(error));
       try {
-        await port.stop();
+        const stopping = port && pendingStartStops.get(port);
+        if (stopping) await stopping;
+        else await port?.stop();
       } catch {
         // Preserve the launch error; containment remains fail-closed.
       }
@@ -745,6 +820,12 @@ export function createDesktopRuntimeSessionPort(
         // Preserve the launch error; a held lease blocks unsafe takeover.
       }
       throw error;
+    } finally {
+      if (port) {
+        pendingStartCancels.delete(port);
+        pendingStartStops.delete(port);
+      }
+      if (reserved) pendingLaunches--;
     }
   };
 
@@ -913,14 +994,17 @@ export function createDesktopRuntimeSessionPort(
       return (connected.find(resident => resident.workspace.workspaceId === preferredWorkspaceId) ?? connected[0])?.session;
     },
     synchronizeSessionIdentity(session) {
-      return serialized(async () => {
+      const resident = [...residents.values()].find(row => row.session === session && !row.stopping);
+      if (!resident) return Promise.reject(new Error(desktopText("会话 Worker 已不再常驻", "The session Worker is no longer resident")));
+      return runScoped(`session:${resident.sessionId}`, async () => {
         const resident = [...residents.values()].find(row => row.session === session && !row.stopping);
         if (!resident) throw new Error(desktopText("会话 Worker 已不再常驻", "The session Worker is no longer resident"));
         await rebindResidentIdentity(resident);
       });
     },
     openContextSession(target, intent) {
-      return serialized(async () => {
+      const key = intent.kind === "resume" ? `session:${intent.sessionId}` : `fresh:${randomUUID()}`;
+      return runScoped(key, async () => {
         const id = intent.kind === "resume" ? intent.sessionId : undefined;
         const execution = intent.kind === "resume" ? intent.resumeWorkspace ?? target : target;
         const resident = id === undefined ? undefined : residents.get(id);
@@ -936,16 +1020,16 @@ export function createDesktopRuntimeSessionPort(
     },
     evaluationSession(sessionId) { return residents.get(sessionId)?.session; },
     openEvaluation(target) {
-      return serialized(() => launchWorker(undefined, target, undefined, true, true));
+      return runScoped(`eval:${randomUUID()}`, () => launchWorker(undefined, target, undefined, true, true));
     },
     releaseEvaluation(sessionId) {
-      return serialized(async () => {
+      return runScoped(`session:${sessionId}`, async () => {
         const resident = residents.get(sessionId);
         if (resident && evaluationSessions.has(sessionId)) await stopResident(resident);
       });
     },
     start(launchContext): Promise<DesktopRuntimeSession | undefined> {
-      return serialized(async () => {
+      return runExclusive(async () => {
         context = launchContext;
         if (launchContext.workspace !== undefined) workspace = launchContext.workspace;
         if (workspace === undefined) {
@@ -1012,11 +1096,16 @@ export function createDesktopRuntimeSessionPort(
       return allowed.every(Boolean);
     },
     stop(): Promise<void> {
-      return serialized(stopAll, true);
+      stopGeneration++;
+      for (const [port, cancel] of pendingStartCancels) {
+        cancel();
+        pendingStartStops.set(port, Promise.resolve().then(() => port.stop()).then(() => undefined, () => undefined));
+      }
+      return runExclusive(stopAll, true);
     },
     updateRestartBlocker,
     prepareRestart(beforeStop?: () => void | Promise<void>): Promise<void> {
-      return serialized(async () => {
+      return runExclusive(async () => {
         if (!context) { await beforeStop?.(); return; }
         const blocker = updateRestartBlocker();
         if (blocker) throw new UpdateRestartBlockedError(blocker);
@@ -1046,7 +1135,7 @@ export function createDesktopRuntimeSessionPort(
     withRuntimeMaintenance<T>(operation: () => Promise<T>, expectedVersion?: () => string | undefined,
       refreshContext?: () => Promise<DesktopRuntimeSessionContext>,
       recoverPrevious?: () => Promise<string | undefined>): Promise<T> {
-      return serialized(async () => {
+      return runExclusive(async () => {
         const previous = [...residents.values()];
         if (previous.some((resident) => resident.session.hello() !== undefined && !sessionCanUpdate(resident.session))) {
           throw new Error("Finish active sessions and pending interactions before updating Runtime");
@@ -1153,7 +1242,7 @@ export function createDesktopRuntimeSessionPort(
       };
     },
     rebind(next, input): Promise<DesktopRuntimeSession | undefined> {
-      return serialized(async () => {
+      return runExclusive(async () => {
         // Opening another project must not disturb the Workers of the project
         // being left: they keep their Bridge, their lease and any running
         // turn. Switching back later re-selects a live Worker instead of
@@ -1218,7 +1307,7 @@ export function createDesktopRuntimeSessionPort(
       });
     },
     switchSession(intent): Promise<DesktopRuntimeSession | undefined> {
-      return serialized(async () => {
+      return runExclusive(async () => {
         if (intent.kind === "resume") return await selectResident(intent.sessionId, intent.model, intent.resumeWorkspace, intent.allowRelocation);
         return await launchWorker(undefined, undefined, intent.model, intent.noContextFiles);
       });
@@ -1229,13 +1318,13 @@ export function createDesktopRuntimeSessionPort(
       appliedSessions: number;
       failedSessions: number;
     }> {
-      return await serialized(() => synchronizeApprovalMode(mode, source));
+      return await runExclusive(() => synchronizeApprovalMode(mode, source));
     },
     isResident(sessionId: string): boolean {
       return residents.has(sessionId);
     },
     evacuateResident(sessionId, evacuation): Promise<{ found: boolean; active?: DesktopRuntimeSession }> {
-      return serialized(async () => {
+      const run = async () => {
         const resident = residents.get(sessionId);
         if (resident === undefined) return { found: false };
         const snapshot = resident.session.controller.publication()?.snapshot;
@@ -1281,7 +1370,10 @@ export function createDesktopRuntimeSessionPort(
         } finally {
           endBatch();
         }
-      });
+      };
+      return activeSessionId === sessionId
+        ? runExclusive(run)
+        : runScoped(`session:${sessionId}`, run);
     },
     lastUnavailable() {
       return lastUnavailable;
@@ -1291,7 +1383,7 @@ export function createDesktopRuntimeSessionPort(
       return lastDisconnect ?? active?.port.lastDisconnect?.();
     },
     ensure(input?: { force?: boolean }): Promise<DesktopRuntimeSession | undefined> {
-      return serialized(async () => {
+      return runExclusive(async () => {
         const active = activeSessionId === undefined ? undefined : residents.get(activeSessionId);
         const force = input?.force === true;
         if (!force && active?.session.hello() !== undefined) {

@@ -24,6 +24,7 @@ import type {
 } from "@omp-studio/client-contract";
 import { SESSION_THINKING_SELECTORS, clampRoleThinking, roleThinkingControl } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
+import type { DraftSessionPreset } from "./conversationWorkspace/model";
 
 import { Icon } from "./icons";
 import { useI18n } from "./i18n";
@@ -371,6 +372,9 @@ export function ComposerModelPicker({
   snapshot,
   can,
   canStartSession = false,
+  draftEditable = false,
+  draftPreset,
+  onDraftPresetChange,
   onRun,
   openNonce = 0,
 }: {
@@ -383,6 +387,10 @@ export function ComposerModelPicker({
   can: (id: string) => boolean;
   /** Explicit selection may start or resume the viewed session. */
   canStartSession?: boolean;
+  /** New drafts keep model and thinking choices local until the first prompt. */
+  draftEditable?: boolean;
+  draftPreset?: DraftSessionPreset;
+  onDraftPresetChange?: (preset: DraftSessionPreset) => void;
   busy: boolean;
   onRun: <T extends CommandName>(name: T, input: CommandInput<T>) => Promise<boolean>;
   /** Increment to open the model menu from `/model`. */
@@ -478,14 +486,18 @@ export function ComposerModelPicker({
     () => {
       if (preview) return previewPick;
       if (snapshot !== undefined) return snapshotPick(snapshot, data?.roles ?? []);
+      if (draftPreset?.model) {
+        const configured = data?.roles.find(role => role.id === draftPreset.model?.roleId && role.primary === draftPreset.model.selector)?.thinking;
+        return pickWith(draftPreset.model.roleId, draftPreset.model.selector, draftPreset.thinking ?? asThinkingSelector(configured));
+      }
       const fallback = data?.roles.find(role => role.id === "default" && role.primary)
         ?? data?.roles.find(role => role.primary);
-      return fallback ? pickWith(fallback.id, fallback.primary, fallback.thinking) : null;
+      return fallback ? pickWith(fallback.id, fallback.primary, draftPreset?.thinking ?? fallback.thinking) : null;
     },
-    [preview, previewPick, snapshot, data],
+    [preview, previewPick, snapshot, data, draftPreset],
   );
-  const modelReady = preview || can("session.model.set") || canStartSession;
-  const thinkingReady = preview || can("session.thinking.set");
+  const modelReady = preview || draftEditable || can("session.model.set") || canStartSession;
+  const thinkingReady = preview || draftEditable || can("session.thinking.set");
   const taskReady = preview || can("session.taskModel.set");
   const nextTurnOnly = !preview && (snapshot?.isStreaming === true || snapshot?.isCompacting === true);
 
@@ -536,6 +548,14 @@ export function ComposerModelPicker({
   const chooseRole = (role: ModelRoleRecord) => {
     closeAll();
     if (!modelReady) return;
+    if (draftEditable) {
+      const thinking = asThinkingSelector(role.thinking);
+      const preset: DraftSessionPreset = { ...draftPreset, model: { selector: role.primary, roleId: role.id } };
+      delete preset.thinking;
+      if (thinking !== undefined) preset.thinking = thinking;
+      onDraftPresetChange?.(preset);
+      return;
+    }
     if (preview) {
       setPreviewPick(pickWith(role.id, role.primary, role.thinking));
       return;
@@ -549,6 +569,13 @@ export function ComposerModelPicker({
   const chooseModel = (selector: string, effort?: SessionThinkingSelector) => {
     closeAll();
     if (!modelReady) return;
+    if (draftEditable) {
+      const preset: DraftSessionPreset = { ...draftPreset, model: { selector, roleId: null } };
+      delete preset.thinking;
+      if (effort !== undefined) preset.thinking = effort;
+      onDraftPresetChange?.(preset);
+      return;
+    }
     if (preview) {
       const model = bySelector.get(selector);
       setPreviewPick((prev) => pickWith(null, selector, clampRoleThinking(effort ?? prev?.thinking, model) || undefined));
@@ -560,6 +587,12 @@ export function ComposerModelPicker({
   /** 滑动条提交一档：弹层保持打开，失败由父级 onRun 报错，滑块回到 Runtime 真值。 */
   const commitThinking = (id: string): Promise<boolean> => {
     if (!thinkingReady) return Promise.resolve(false);
+    if (draftEditable) {
+      const level = asThinkingSelector(id);
+      if (level === undefined) return Promise.resolve(false);
+      onDraftPresetChange?.({ ...draftPreset, thinking: level });
+      return Promise.resolve(true);
+    }
     if (preview) {
       setPreviewPick((prev) => (prev ? pickWith(prev.roleId, prev.selector, id === "off" ? undefined : id) : prev));
       return Promise.resolve(true);

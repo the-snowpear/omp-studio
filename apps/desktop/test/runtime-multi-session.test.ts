@@ -21,6 +21,12 @@ import { UpdateRestartBlockedError } from "../src/update-restart.js";
 
 const T0 = "2026-08-15T21:30:00.000Z";
 
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 function snapshot(sessionId: string, runtimeEpoch: number, streaming = false): OperatorStateSnapshot {
   return {
     runtimeId: `runtime-${sessionId}` as never,
@@ -54,7 +60,7 @@ function fakeWorkerFactory(state: {
   readonly failStop?: Set<string>;
   readonly invokes: Array<{ sessionId: string; operation: StudioOperation }>;
   readonly launchedIn: Array<{ sessionId: string; workspaceId: string; cwd: string }>;
-}): NonNullable<DesktopRuntimeSessionPortOptions["workerPortFactory"]> {
+}, beforeStart?: (sessionId: string) => Promise<void>): NonNullable<DesktopRuntimeSessionPortOptions["workerPortFactory"]> {
   let fresh = 0;
   return ({ resumeSessionId, nextRuntimeEpoch }) => {
     const sessionId = resumeSessionId ?? `fresh-${++fresh}`;
@@ -92,6 +98,7 @@ function fakeWorkerFactory(state: {
     } as unknown as DesktopRuntimeSession;
     return {
       async start(launchContext) {
+        await beforeStart?.(sessionId);
         if (state.failStartEpoch?.has(epoch)) {
           throw new Error(`start failed for ${sessionId} epoch ${epoch}`);
         }
@@ -119,6 +126,7 @@ function fakeWorkerFactory(state: {
 function createHarness(
   maxResidentSessions?: number,
   idleWorkerTtlMs = 10 * 60_000,
+  beforeStart?: (sessionId: string) => Promise<void>,
 ) {
   const state = {
     runtimeVersion: "1.0.0",
@@ -139,13 +147,75 @@ function createHarness(
     idleWorkerTtlMs,
     ownerId: "broker-test",
     sessionLeaseStore: new InMemorySessionLeaseStore(),
-    workerPortFactory: fakeWorkerFactory(state),
+    workerPortFactory: fakeWorkerFactory(state, beforeStart),
   });
   port.attachWorkspaceSink?.((workspace) => {
     state.adopted.push({ ...workspace });
   });
   return { port, state };
 }
+
+test("scoped context launches overlap and read-only resident lookups stay unblocked", async () => {
+  const started = deferred<void>(), release = deferred<void>();
+  const h = createHarness(3, 10 * 60_000, async sessionId => {
+    if (sessionId === "fresh-2") { started.resolve(); await release.promise; }
+  });
+  try {
+    await h.port.start(context);
+    const launchA = h.port.openContextSession!(WORKSPACE_A, { kind: "fresh" });
+    await started.promise;
+    const connected = h.port.anyConnectedSession!();
+    assert.ok(connected);
+    const launchB = h.port.openContextSession!(WORKSPACE_B, { kind: "resume", sessionId: "saved-b" });
+    const result = await Promise.race([
+      launchB,
+      new Promise<"blocked">(resolve => setTimeout(() => resolve("blocked"), 250)),
+    ]);
+    assert.notEqual(result, "blocked");
+    if (result === "blocked") throw new Error("Worker B startup was blocked by Worker A");
+    assert.equal(result?.controller.publication()?.snapshot.sessionId, "saved-b");
+    release.resolve();
+    assert.equal((await launchA)?.controller.publication()?.snapshot.sessionId, "fresh-2");
+  } finally { release.resolve(); await h.port.stop(); }
+});
+
+test("pending Worker launches reserve resident capacity before their startup completes", async () => {
+  const started = deferred<void>(), release = deferred<void>();
+  const h = createHarness(2, 10 * 60_000, async sessionId => {
+    if (sessionId === "fresh-2") { started.resolve(); await release.promise; }
+  });
+  try {
+    await h.port.start(context);
+    const launchA = h.port.openContextSession!(WORKSPACE_A, { kind: "fresh" });
+    await started.promise;
+    await assert.rejects(
+      h.port.openContextSession!(WORKSPACE_B, { kind: "fresh" }),
+      /capacity is exhausted/,
+    );
+    assert.equal(h.state.created.length, 2);
+    release.resolve();
+    await launchA;
+  } finally { release.resolve(); await h.port.stop(); }
+});
+
+test("stop cancels a pending context startup without waiting for its Worker start promise", async () => {
+  const started = deferred<void>(), release = deferred<void>();
+  const h = createHarness(3, 10 * 60_000, async sessionId => {
+    if (sessionId === "fresh-2") { started.resolve(); await release.promise; }
+  });
+  try {
+    await h.port.start(context);
+    const launch = h.port.openContextSession!(WORKSPACE_A, { kind: "fresh" });
+    await started.promise;
+    const stopped = await Promise.race([
+      h.port.stop().then(() => true),
+      new Promise<false>(resolve => setTimeout(() => resolve(false), 250)),
+    ]);
+    assert.equal(stopped, true);
+    await assert.rejects(launch, /cancelled by stop/);
+    assert.equal(h.port.listResidents!().residents.length, 0);
+  } finally { release.resolve(); await h.port.stop(); }
+});
 
 async function waitFor(predicate: () => boolean, timeoutMs = 500): Promise<void> {
   const deadline = Date.now() + timeoutMs;

@@ -1,154 +1,22 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
-import type { ClientBootstrap, ClientContextScope, ClientEvent, ClientTransport, ConversationMessageItem, ModelConfigReadModel, QueryInput, SessionHistoryReadModel, WorkspaceListReadModel } from "@omp-studio/client-contract";
-import { App } from "./App";
 import { __resetAppSettingsForTests, updateAppSettings } from "./settings/appSettings";
-import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "./settings/startupNotice";
-import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 import { ConversationWorkspaceStore } from "./conversationWorkspace/store";
 
-const selector = "test/chosen";
-const clients: StudioClientImpl[] = [];
+import { host, mount, selector, closeConversationTestClients } from "./test/conversationHost";
 vi.setConfig({ testTimeout: 15_000 });
 
 afterEach(async () => {
   cleanup();
   window.dispatchEvent(new Event("pagehide"));
-  for (const client of clients.splice(0)) await client.close();
+  await closeConversationTestClients();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   __resetAppSettingsForTests(null);
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-
-function host(createReady?: Promise<void>) {
-  const fixture = structuredClone(contractFixtures.bootstrap);
-  const workspaceId = fixture.residents!.residents[0]!.workspaceId;
-  const calls: Array<{ name: string; input: any; sessionId?: string; activeSessionId?: string }> = [];
-  let contextReady: Promise<void> | undefined;
-  let bootstrapReady: Promise<void> | undefined;
-  let history: SessionHistoryReadModel = { entries: [], total: 0 };
-  let workspaces: WorkspaceListReadModel = { workspaces: [], activeWorkspaceId: workspaceId };
-  const modelsResponse = contractFixtures.queryResponses["models.get"];
-  if (!modelsResponse.ok) throw new Error("models fixture");
-  const models: ModelConfigReadModel = {
-    ...modelsResponse.result,
-    roles: [],
-    availableModels: [{ provider: "test", id: "chosen", selector, name: "Chosen model", reasoning: false, kind: "chat" }],
-  };
-  const manifest = { ...fixture.capabilityManifest, capabilities: [
-    ...fixture.capabilityManifest.capabilities,
-    { id: "session.model.set", grade: "stable" as const, version: 1, evidence: "test" },
-  ] };
-  let fresh = 0;
-  function transport(scope?: ClientContextScope): ClientTransport {
-    let current: ClientBootstrap = scope ? (() => {
-      const { snapshot, stateVersion, cursor, residents, ...base } = fixture;
-      return { ...base, runtime: { status: "unavailable", classification: "unavailable" },
-        capabilityManifest: { ...manifest, capabilities: [] },
-        selected: { workspaceId, ...(scope.sessionId ? { sessionId: scope.sessionId, threadId: `thread:${scope.sessionId}` as never } : {}) } };
-    })() : { ...fixture, capabilityManifest: manifest, cursor: "0" as never, selected: { ...fixture.selected, workspaceId } };
-    let cursor = 0;
-    let streamSeq = 0;
-    const messages: ConversationMessageItem[] = [];
-    const listeners = new Set<(event: ClientEvent) => void>();
-    const emit = (event: object) => {
-      const value = { ...event, authorityEpoch: fixture.authority.authorityEpoch, cursor: String(++cursor), occurredAt: new Date().toISOString() } as ClientEvent;
-      for (const listener of listeners) listener(value);
-    };
-    const publishModel = (model = selector) => {
-      const sessionId = current.snapshot?.sessionId ?? scope?.sessionId ?? `chosen-session-${++fresh}`;
-      const snapshot = { ...fixture.snapshot!, sessionId: sessionId as never, runtimeId: `runtime:${sessionId}` as never,
-        stateVersion: ((current.snapshot?.stateVersion ?? 0) + 1) as never,
-        model: { selector: model, provider: "test", id: "chosen", thinking: "off" as const } };
-      const runtime = { ...fixture.runtime, runtimeId: snapshot.runtimeId, runtimeEpoch: snapshot.runtimeEpoch };
-      if (!current.snapshot) emit({ kind: "runtime.changed", connection: runtime });
-      current = { ...current, runtime, capabilityManifest: manifest, snapshot, stateVersion: snapshot.stateVersion, cursor: String(cursor) as never };
-      emit({ kind: "snapshot", snapshot });
-      return snapshot;
-    };
-    const conversation = (update: object) => emit({ kind: "conversation.changed", sessionId: current.snapshot!.sessionId,
-      runtimeEpoch: current.snapshot!.runtimeEpoch, stateVersion: current.snapshot!.stateVersion,
-      streamSeq: ++streamSeq, eventSeq: streamSeq, update });
-    return {
-      bootstrap: async () => { if (scope) await bootstrapReady; return current; },
-      openContext: async next => { await contextReady; return transport(next); },
-      subscribe: (_scope, listener) => { listeners.add(listener); return () => listeners.delete(listener); },
-      query: async request => {
-        if (request.queryName === "capabilities.get") return { ok: true, queryName: request.queryName, result: current.capabilityManifest };
-        if (request.queryName === "models.get") return { ok: true, queryName: request.queryName, result: models };
-        const response = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as any;
-        if (request.queryName === "history.list") response.result = history;
-        if (request.queryName === "projects.list") response.result = workspaces;
-        if (request.queryName === "conversation.open") {
-          const target = (request.input as QueryInput<"conversation.open">).target;
-          const sessionId = target.kind === "session" ? target.sessionId : target.parentSessionId;
-          response.result = { target: { kind: "session", sessionId, conversationSessionId: sessionId },
-            page: { ...response.result.page, sessionId, items: [...messages] },
-            live: { status: "complete", watermark: streamSeq, events: [] } };
-        }
-        if (request.queryName === "session.transcript.readPage") response.result = { ...response.result, sessionId: (request.input as QueryInput<"session.transcript.readPage">).sessionId, items: [...messages] };
-        return response;
-      },
-      command: async request => {
-        calls.push({ name: request.commandName, input: request.input, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}), ...(current.snapshot ? { activeSessionId: current.snapshot.sessionId } : {}) });
-        if (request.commandName === "session.create") await createReady;
-        const result = request.commandName === "session.create" || request.commandName === "session.resume" || request.commandName === "session.model.set"
-          ? publishModel((request.input as { model?: string; selector?: string }).model ?? (request.input as { selector?: string }).selector)
-          : {};
-        if (request.commandName === "core.prompt") {
-          const sessionId = current.snapshot!.sessionId, turnId = `turn:${messages.length}`;
-          const streaming = (value: boolean) => {
-            const snapshot = { ...current.snapshot!, isStreaming: value, stateVersion: (current.snapshot!.stateVersion + 1) as never };
-            current = { ...current, snapshot, stateVersion: snapshot.stateVersion };
-            emit({ kind: "snapshot", snapshot });
-          };
-          const message = (role: "user" | "assistant", text: string) => {
-            const item: ConversationMessageItem = { kind: "message", itemId: `message:${messages.length}`, parentId: messages.at(-1)?.itemId ?? null,
-              createdAt: new Date().toISOString(), role, content: [{ type: "text", text }] };
-            messages.push(item);
-            conversation({ kind: "conversation.message.completed", sessionId, turnId, messageId: item.itemId, item });
-          };
-          streaming(true);
-          message("user", (request.input as { text: string }).text);
-          setTimeout(() => {
-            message("assistant", "Fixture response");
-            conversation({ kind: "conversation.turn.completed", sessionId, turnId });
-            streaming(false);
-          }, 64);
-        }
-        emit({ kind: "command.receipt", receipt: { requestId: request.requestId, commandName: request.commandName, status: "completed", result, observedAt: new Date().toISOString() } });
-        return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
-      },
-      close: async () => { listeners.clear(); },
-    };
-  }
-  const client = new StudioClientImpl(transport());
-  clients.push(client);
-  return {
-    client, calls, workspaceId,
-    delayContext: (pending: Promise<void>) => { contextReady = pending; },
-    delayBootstrap: (pending: Promise<void>) => { bootstrapReady = pending; },
-    setHistory: (next: SessionHistoryReadModel) => { history = next; },
-    setWorkspaces: (next: WorkspaceListReadModel) => { workspaces = next; },
-  };
-}
-
-async function mount(client: StudioClientImpl) {
-  localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
-  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
-  __resetAppSettingsForTests(JSON.stringify({ language: "en", restoreLastSession: false, startupPage: "workbench" }));
-  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-  HTMLElement.prototype.scrollIntoView = vi.fn();
-  HTMLElement.prototype.scrollTo = vi.fn();
-  render(<App client={client} />);
-  await waitFor(() => expect(document.querySelector("#workbench")).not.toBeNull());
-  await waitFor(() => expect(document.querySelector('.cw-document [aria-busy="true"]#appRoot')).toBeNull());
-}
 
 it("updates disabled slash-command copy when the workbench language changes and preserves the draft", async () => {
   const h = host();
@@ -178,6 +46,21 @@ async function chooseModel() {
 }
 
 describe("model selection in a cold conversation", () => {
+  it("reuses an empty draft and focuses its Composer for repeated new-chat actions", async () => {
+    const h = host();
+    await mount(h.client);
+    const editor = document.querySelector<HTMLElement>('.cw-main-conversation [contenteditable="true"]')!;
+    const documentId = document.querySelector<HTMLElement>(".cw-main-conversation .cw-document")?.dataset.conversationDocument;
+
+    fireEvent.click(document.querySelector(".new-convo-btn")!);
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    fireEvent.click(document.querySelector(".new-convo-btn")!);
+
+    expect(document.querySelector<HTMLElement>(".cw-main-conversation .cw-document")?.dataset.conversationDocument).toBe(documentId);
+    await waitFor(() => expect(document.activeElement).toBe(editor));
+    expect(h.calls.some(call => call.name === "session.create")).toBe(false);
+  });
+
   it.each(["context", "bootstrap"] as const)("keeps a new draft interactive with cached recents while %s is pending, then sends to its own session", async pending => {
     const h = host();
     const fixture = contractFixtures.queryResponses["history.list"];
@@ -185,9 +68,13 @@ describe("model selection in a cold conversation", () => {
     const title = "Cached recent conversation";
     h.setHistory({ entries: [{ ...fixture.result.entries[0]!, title }], total: 1 });
     h.setWorkspaces({ activeWorkspaceId: h.workspaceId, workspaces: [{ workspaceId: h.workspaceId, name: "Cached project", lastOpenedAt: new Date().toISOString(), active: true }] });
+    const saved = fixture.result.entries[0]!;
+    const savedSessionId = saved.sessionId ?? "saved-session";
+    const workspace = new ConversationWorkspaceStore(localStorage);
+    workspace.open({ targetId: null, workspaceId: h.workspaceId, sessionId: savedSessionId as never, threadId: (saved.threadId ?? `thread:${savedSessionId}`) as never }, "current", undefined, title);
+    workspace.flush();
     await mount(h.client);
     await waitFor(() => expect(document.querySelector(".ce-row-title")?.textContent).toBe(title));
-    await waitFor(() => expect(document.querySelector("#projectList")?.textContent).toContain(title));
 
     let release!: () => void;
     const ready = new Promise<void>(resolve => { release = resolve; });
@@ -246,29 +133,32 @@ describe("model selection in a cold conversation", () => {
     expect(wrap.querySelector(".cw-content-loading")).toBeNull();
   });
 
-  it("selects before the first prompt, keeps the draft, and sends two prompts to that session", async () => {
+  it("stages a model choice until the first prompt and reuses the created session", async () => {
     let releaseCreate!: () => void;
     const h = host(new Promise<void>(resolve => { releaseCreate = resolve; }));
     await mount(h.client);
     fireEvent.click(document.querySelector(".new-convo-btn")!);
-    await screen.findByText("Runtime not started");
     const editor = document.querySelector<HTMLElement>('.cw-main-conversation [contenteditable="true"]')!;
     editor.textContent = "first prompt stays in the draft";
     fireEvent.input(editor);
     const selection = chooseModel();
-    await waitFor(() => expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(1));
+    await selection;
+    expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(0);
+    expect(h.calls.some(call => call.name === "session.model.set" || call.name === "runtime.ensure")).toBe(false);
+    expect(editor.textContent).toBe("first prompt stays in the draft");
     editor.textContent = "first prompt with typing during connection";
     fireEvent.input(editor);
-    releaseCreate();
-    await selection;
-    expect(h.calls.filter(call => call.name === "session.create").map(call => call.input)).toEqual([{ model: selector }]);
-    expect(h.calls.some(call => call.name === "runtime.ensure" || call.name === "core.prompt")).toBe(false);
-    expect(editor.textContent).toBe("first prompt with typing during connection");
     fireEvent.keyDown(editor, { key: "Enter" });
-    await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(1));
-    await waitFor(() => expect(document.querySelector(".cw-main-conversation .send-btn.abort")).toBeNull());
+    await waitFor(() => expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(1));
     editor.textContent = "second prompt";
     fireEvent.input(editor);
+    releaseCreate();
+    expect(h.calls.filter(call => call.name === "session.create").map(call => call.input)).toEqual([{ model: selector }]);
+    expect(h.calls.some(call => call.name === "runtime.ensure" || call.name === "core.prompt")).toBe(false);
+    await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(1));
+    await waitFor(() => expect(h.client.getState()?.entities.snapshot?.isStreaming).toBe(true));
+    await waitFor(() => expect(h.client.getState()?.entities.snapshot?.isStreaming).toBe(false));
+    expect(editor.textContent).toBe("second prompt");
     fireEvent.keyDown(editor, { key: "Enter" });
     await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(2));
     await waitFor(() => expect(document.querySelector(".cw-main-conversation .send-btn.abort")).toBeNull());

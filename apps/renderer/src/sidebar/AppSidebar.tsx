@@ -72,7 +72,7 @@ function runtimeStatusLabel(runtime: ClientBootstrap["runtime"] | undefined, t: 
   return { text: formatRuntimeStatusLabel(status, t), tone: "err" };
 }
 
-export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDialog, ompMenuAnchorRef, railCollapsed = false, avatarRef, footerBoxRef }: { state: ViewState; chrome: ShellChrome; client: StudioClient; onRoute: (route: Route) => void; onOpenAppUpdateDialog: () => void; ompMenuAnchorRef?: RefObject<HTMLButtonElement | null>; /** 左栏（rail）收起时，用户/环境入口回到侧栏底部。 */ railCollapsed?: boolean; /** 底栏里的头像圆本身：壳要量它，才能在收起/展开时把头像交接到位。 */ avatarRef?: RefObject<HTMLElement | null>; /** 底栏盒子本身：壳要用它的底边换算头像落点，这里用它盯实时高度。 */ footerBoxRef?: RefObject<HTMLElement | null> }) {
+export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDialog, ompMenuAnchorRef, railCollapsed = false, avatarRef, footerBoxRef, renderFilesPanels = true }: { renderFilesPanels?: boolean; state: ViewState; chrome: ShellChrome; client: StudioClient; onRoute: (route: Route) => void; onOpenAppUpdateDialog: () => void; ompMenuAnchorRef?: RefObject<HTMLButtonElement | null>; /** 左栏（rail）收起时，用户/环境入口回到侧栏底部。 */ railCollapsed?: boolean; /** 底栏里的头像圆本身：壳要量它，才能在收起/展开时把头像交接到位。 */ avatarRef?: RefObject<HTMLElement | null>; /** 底栏盒子本身：壳要用它的底边换算头像落点，这里用它盯实时高度。 */ footerBoxRef?: RefObject<HTMLElement | null> }) {
   const { document, window } = useConversationDom();
   const mdi = useConversationView();
   const { t, resolvedLanguage } = useI18n();
@@ -133,87 +133,6 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
   const ompBtnRef = ompMenuAnchorRef ?? fallbackOmpBtnRef;
   const ompMenuRef = useRef<HTMLDivElement>(null);
   const [ompMenuPos, setOmpMenuPos] = useState<{ left: number; bottom?: number; top?: number }>({ left: 0, bottom: 0 });
-  const [fileSearch, setFileSearch] = useState("");
-  const [fileRefreshToken, setFileRefreshToken] = useState(0);
-  const [previewFileMessage, setPreviewFileMessage] = useState<string | undefined>(undefined);
-  const [newEntryKind, setNewEntryKind] = useState<WorkspaceCreationKind | null>(null);
-  const [newEntryPanel, setNewEntryPanel] = useState<PanelId | null>(null);
-  const [newEntryPath, setNewEntryPath] = useState("");
-  const [selectedDirectoryPath, setSelectedDirectoryPath] = useState<string | undefined>(undefined);
-  const [newEntryParentPath, setNewEntryParentPath] = useState<string | undefined>(undefined);
-  const [newEntryBusy, setNewEntryBusy] = useState(false);
-  const [newEntryError, setNewEntryError] = useState<string | undefined>(undefined);
-  const newEntryInputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    setSelectedDirectoryPath(undefined);
-    setNewEntryParentPath(undefined);
-    setNewEntryKind(null);
-    setNewEntryPanel(null);
-    setNewEntryPath("");
-    setNewEntryError(undefined);
-  }, [chrome.selectedProject?.id]);
-  const beginWorkspaceEntry = (kind: WorkspaceCreationKind, panel: PanelId = "files") => {
-    if (!chrome.selectedProject || newEntryBusy) return;
-    setNewEntryKind(kind);
-    setNewEntryPanel(panel);
-    setNewEntryPath("");
-    setNewEntryParentPath(selectedDirectoryPath);
-    setFileSearch("");
-    setNewEntryError(undefined);
-  };
-  const cancelWorkspaceEntry = () => {
-    if (newEntryBusy) return;
-    setNewEntryKind(null);
-    setNewEntryPanel(null);
-    setNewEntryPath("");
-    setNewEntryParentPath(undefined);
-    setNewEntryError(undefined);
-  };
-  const handleFileTreeSelection = useCallback((node: WorkspaceFileNode | undefined) => {
-    setSelectedDirectoryPath(node?.type === "dir" ? node.path : undefined);
-  }, []);
-  const createWorkspaceEntry = async (event: ReactFormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!chrome.selectedProject || newEntryKind === null || newEntryBusy) return;
-    const name = newEntryPath.trim();
-    if (!name) {
-      setNewEntryError(t("shell.enterName"));
-      newEntryInputRef.current?.focus();
-      return;
-    }
-    if (name === "." || name === ".." || /[\\/]/.test(name)) {
-      setNewEntryError(t("shell.singleFileError"));
-      newEntryInputRef.current?.focus();
-      return;
-    }
-    const kind = newEntryKind;
-    const commandName = kind === "file" ? "workspace.file.create" : "workspace.directory.create";
-    const path = newEntryParentPath ? `${newEntryParentPath}/${name}` : name;
-    setNewEntryBusy(true);
-    setNewEntryError(undefined);
-    if (preview) {
-      if (marks) setPreviewFileMessage(`${t("common.demo")}: ${kind === "file" ? t("shell.newFile") : t("shell.newFolder")} ${path}`);
-      setNewEntryBusy(false);
-      setNewEntryKind(null);
-      setNewEntryPanel(null);
-      setNewEntryPath("");
-      setNewEntryParentPath(undefined);
-      return;
-    }
-    try {
-      const handle = await client.command(commandName, { workspaceId: chrome.selectedProject.id as WorkspaceId, path });
-      await waitReceipt(client, handle.requestId);
-      setFileRefreshToken((value) => value + 1);
-      setNewEntryKind(null);
-      setNewEntryPanel(null);
-      setNewEntryPath("");
-      setNewEntryParentPath(undefined);
-    } catch (error) {
-      setNewEntryError(hostErrorMessage(error, `${t("common.create")} ${kind === "file" ? t("shell.newFile") : t("shell.newFolder")} ${t("common.failed")}`));
-    } finally {
-      setNewEntryBusy(false);
-    }
-  };
   const runtime = state.clientState?.connection.runtime ?? state.bootstrap?.runtime;
   // 项目树按显示名排序，与 projects.list 的「最近打开」顺序解耦：
   // 切项目会刷新 lastOpenedAt，直接用 Host 顺序会让行位置在点击后跳变。
@@ -235,6 +154,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
       targets.push({ id, title: id === liveSnapshot?.sessionId && liveSnapshotTitle ? liveSnapshotTitle : title });
     };
     for (const thread of chrome.provisionalThreads) {
+      if (thread.documentId === thread.sessionId) continue;
       if (chrome.expandedProjects.has(String(thread.workspaceId))) {
         pushTarget(thread.sessionId, thread.title);
       }
@@ -335,31 +255,6 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
   });
   const activity = useSidebarActivity(client, residentRows, chrome.projectHistories, chrome.expandedProjects, preview);
   const isRecentlyCompleted = (id?: SessionId) => id !== undefined && activity.ended.has(id);
-  // Explorer git 徽章：真实模式读取选中项目的仓库状态；预览模式的徽章来自 fixtures，不查 Host。
-  const gitWorkspaceId = preview || !chrome.selectedProject ? undefined : (chrome.selectedProject.id as WorkspaceId);
-  const { repository: gitRepository, refresh: refreshGitRepository } = useGitRepository(client, gitWorkspaceId);
-  const gitStatusLookup = useMemo(() => buildGitStatusLookup(gitRepository?.changes ?? [], gitRepository?.workspacePrefix), [gitRepository]);
-  // Conversation-owned tool activity is published by the target-scoped store.
-  // Until the workbench target is mounted, the explorer has no live activity.
-  const fileActivity = EMPTY_EXPLORER_FILE_ACTIVITY;
-  const gitTokenFirstRun = useRef(false);
-  useEffect(() => {
-    if (!gitTokenFirstRun.current) { gitTokenFirstRun.current = true; return; }
-    if (gitWorkspaceId === undefined) return;
-    void refreshGitRepository();
-  }, [fileRefreshToken, gitWorkspaceId, refreshGitRepository]);
-  useEffect(() => {
-    if (gitWorkspaceId === undefined) return;
-    // 外部（终端/OMP Runtime）改文件不会推事件；窗口重新聚焦时兜底刷新，至少间隔 5s。
-    let last = Date.now();
-    const onFocus = () => {
-      if (Date.now() - last < 5000) return;
-      last = Date.now();
-      void refreshGitRepository();
-    };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [gitWorkspaceId, refreshGitRepository]);
   const ompConnected = runtime?.status === "connected";
   const ompVersion = runtime?.runtimeVersion ?? (preview ? "v0.82.1" : "—");
   const ompMeta = preview ? (marks ? `${t("runtime.ready")} · ${t("common.demo")}` : t("runtime.ready")) : (runtime ? formatRuntimeClassification(runtime.classification, (k) => t(k)) : t("common.unavailable"));
@@ -785,7 +680,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                               {...(chrome.activeProvisionalSessionId === thread.sessionId ? { "aria-current": "page" as const } : {})}
                               aria-label={transientTitle}
                               data-window-drag={mdi ? "" : undefined}
-                              onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: { targetId: mdi.document.ref.targetId, workspaceId: thread.workspaceId, ...(thread.submitted ? { sessionId: thread.sessionId } : { draftId: thread.sessionId }) }, title: transientTitle }, zh); }}
+                              onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: mdi.store.getSnapshot().documents.find(doc => doc.id === thread.documentId)?.ref ?? { targetId: mdi.document.ref.targetId, workspaceId: thread.workspaceId, ...(thread.submitted ? { sessionId: thread.sessionId } : { draftId: thread.draftId ?? thread.sessionId }) }, title: transientTitle }, zh); }}
                               onClick={() => chrome.onSelectProvisionalThread(thread)}
                             >
                               <ThreadSpin running={thread.running} errored={errored} />
@@ -1012,75 +907,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
         }}
       />
       {dock && hasDockCards ? <div className={`dock-left-cards${leftCardsExpanded ? "" : " is-folded"}`} style={{ flex: leftCardsExpanded ? `1 1 ${fileShare}%` : "0 0 auto", minHeight: 0, overflow: "hidden" }}><DockCardRegion region="left" visible={!chrome.collapsed} /></div> : null}
-      <PanelInstances base="files">{id => {
-        const suffix = id === "files" ? "" : `-${id.slice(id.indexOf("@") + 1)}`;
-        return <section className="dock-files-content" id={`sbFiles${suffix}`} aria-labelledby={`sbFilesTitle${suffix}`} >
-        <div className="sb-section-head">
-          <h2 id={`sbFilesTitle${suffix}`} className="dock-files-title">{t("shell.workspace")}</h2>
-          <DockToolbar id={id}><div className="sb-head-actions">
-            <button className={`icon-btn${newEntryPanel === id && newEntryKind === "file" ? " active" : ""}`} data-tip={t("shell.newFile")} aria-label={t("shell.newFile")} aria-pressed={newEntryPanel === id && newEntryKind === "file"} disabled={!chrome.selectedProject || newEntryBusy} onClick={() => beginWorkspaceEntry("file", id)}><Icon name="plus" extra="sm" /></button>
-            <button className={`icon-btn${newEntryPanel === id && newEntryKind === "directory" ? " active" : ""}`} data-tip={t("shell.newFolder")} aria-label={t("shell.newFolder")} aria-pressed={newEntryPanel === id && newEntryKind === "directory"} disabled={!chrome.selectedProject || newEntryBusy} onClick={() => beginWorkspaceEntry("directory", id)}><Icon name="folder" extra="sm" /></button>
-            <button className={`icon-btn${fileSearch ? " active" : ""}`} data-tip={t("common.filter")} aria-label={t("shell.filterLoadedFiles")} onClick={() => setFileSearch((value) => value ? "" : " ")}><Icon name="search" extra="sm" /></button>
-            <button className="icon-btn" data-tip={t("common.refresh")} aria-label={t("shell.refreshFileTree")} disabled={!chrome.selectedProject} onClick={() => {
-              if (!preview) { setFileRefreshToken((value) => value + 1); return; }
-              if (marks) setPreviewFileMessage(`${t("common.demo")}: ${t("shell.refreshFileTree")}`);
-            }}><Icon name="refresh" extra="sm" /></button>
-          </div></DockToolbar>
-
-        </div>
-        {fileSearch ? <div style={{ padding: "4px 10px" }}><input autoFocus={id === "files"} className="input" value={fileSearch.trim()} onChange={(event) => setFileSearch(event.target.value || " ")} placeholder={`${t("shell.filterLoadedFiles")}…`} aria-label={t("shell.filterLoadedFiles")} /></div> : null}
-        {preview && previewFileMessage ? <div className="muted tiny" role="status" style={{ padding: "2px 12px 6px" }}>{previewFileMessage}</div> : null}
-        <div className="sb-scroll">
-          {preview ? (
-            <PreviewFileTree
-              workspaceId={chrome.previewProjectId ?? "preview-workspace"}
-              label={findPreviewProject(chrome.previewProjectId, zh)?.name ?? t("shell.project")}
-              search={fileSearch.trim()}
-              onContext={(path, kind) => chrome.onAddComposerContext({ kind, path, label: fileLabel(path) })}
-              onFileAction={(action, target) => {
-                if (action.type !== "copyRelative") return;
-                void navigator.clipboard
-                  .writeText(target.path)
-                  .then(() => setPreviewFileMessage(zh ? "已复制相对路径" : "Copied relative path"))
-                  .catch(() => setPreviewFileMessage(zh ? "复制相对路径失败" : "Failed to copy relative path"));
-              }}
-            />
-          ) : chrome.selectedProject ? (
-            <RealFileTree
-              key={chrome.selectedProject.id}
-              client={client}
-              workspaceId={chrome.selectedProject.id as WorkspaceId}
-              label={chrome.selectedProject.name}
-              refreshToken={fileRefreshToken}
-              search={fileSearch.trim()}
-              gitStatus={gitStatusLookup}
-              fileActivity={fileActivity}
-              createKind={newEntryPanel === id ? newEntryKind : null}
-              createParentPath={newEntryParentPath}
-              createName={newEntryPath}
-              createBusy={newEntryBusy}
-              createError={newEntryError}
-              createInputRef={newEntryInputRef}
-              onCreateNameChange={(value) => { setNewEntryPath(value); setNewEntryError(undefined); }}
-              onCreateSubmit={(event) => void createWorkspaceEntry(event)}
-              onCreateCancel={cancelWorkspaceEntry}
-              onSelectionChange={handleFileTreeSelection}
-              onAddContext={(path, kind) => chrome.onAddComposerContext({ kind, path, label: fileLabel(path) })}
-              fileOpeners={chrome.fileOpeners}
-              fileShellUnavailable={chrome.fileShellUnavailable}
-              onFileAction={(action, target) => {
-                const projectWorkspaceId = chrome.selectedProject?.id;
-                if (projectWorkspaceId === undefined) return;
-                chrome.onFileShellAction(String(projectWorkspaceId), action, target);
-              }}
-            />
-          ) : (
-            <div className="empty">{t("conversation.noProjectSelected")}</div>
-          )}
-        </div>
-      </section>;
-      }}
-      </PanelInstances>
+      {renderFilesPanels ? <SidebarFilesPanels chrome={chrome} client={client} /> : null}
       <SkillsDrawer
         open={chrome.skillsOpen && !chrome.collapsed && state.route === "workbench"}
         drawerRef={skillsDrawerRef}
@@ -1230,5 +1057,190 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
           )
         : null}
     </aside>
+  );
+}
+
+/** File bodies belong to their document Dock, even when the shared sidebar changes owner. */
+export function SidebarFilesPanels({ chrome, client }: { chrome: ShellChrome; client: StudioClient }) {
+  const { window } = useConversationDom();
+  const { t, resolvedLanguage } = useI18n();
+  const zh = resolvedLanguage === "zh";
+  const { preview, marks } = usePreviewMode();
+  const [fileSearch, setFileSearch] = useState("");
+  const [fileRefreshToken, setFileRefreshToken] = useState(0);
+  const [previewFileMessage, setPreviewFileMessage] = useState<string | undefined>(undefined);
+  const [newEntryKind, setNewEntryKind] = useState<WorkspaceCreationKind | null>(null);
+  const [newEntryPanel, setNewEntryPanel] = useState<PanelId | null>(null);
+  const [newEntryPath, setNewEntryPath] = useState("");
+  const [selectedDirectoryPath, setSelectedDirectoryPath] = useState<string | undefined>(undefined);
+  const [newEntryParentPath, setNewEntryParentPath] = useState<string | undefined>(undefined);
+  const [newEntryBusy, setNewEntryBusy] = useState(false);
+  const [newEntryError, setNewEntryError] = useState<string | undefined>(undefined);
+  const newEntryInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setSelectedDirectoryPath(undefined);
+    setNewEntryParentPath(undefined);
+    setNewEntryKind(null);
+    setNewEntryPanel(null);
+    setNewEntryPath("");
+    setNewEntryError(undefined);
+  }, [chrome.selectedProject?.id]);
+  const beginWorkspaceEntry = (kind: WorkspaceCreationKind, panel: PanelId = "files") => {
+    if (!chrome.selectedProject || newEntryBusy) return;
+    setNewEntryKind(kind);
+    setNewEntryPanel(panel);
+    setNewEntryPath("");
+    setNewEntryParentPath(selectedDirectoryPath);
+    setFileSearch("");
+    setNewEntryError(undefined);
+  };
+  const cancelWorkspaceEntry = () => {
+    if (newEntryBusy) return;
+    setNewEntryKind(null);
+    setNewEntryPanel(null);
+    setNewEntryPath("");
+    setNewEntryParentPath(undefined);
+    setNewEntryError(undefined);
+  };
+  const handleFileTreeSelection = useCallback((node: WorkspaceFileNode | undefined) => {
+    setSelectedDirectoryPath(node?.type === "dir" ? node.path : undefined);
+  }, []);
+  const createWorkspaceEntry = async (event: ReactFormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!chrome.selectedProject || newEntryKind === null || newEntryBusy) return;
+    const name = newEntryPath.trim();
+    if (!name) {
+      setNewEntryError(t("shell.enterName"));
+      newEntryInputRef.current?.focus();
+      return;
+    }
+    if (name === "." || name === ".." || /[\\/]/.test(name)) {
+      setNewEntryError(t("shell.singleFileError"));
+      newEntryInputRef.current?.focus();
+      return;
+    }
+    const kind = newEntryKind;
+    const commandName = kind === "file" ? "workspace.file.create" : "workspace.directory.create";
+    const path = newEntryParentPath ? `${newEntryParentPath}/${name}` : name;
+    setNewEntryBusy(true);
+    setNewEntryError(undefined);
+    if (preview) {
+      if (marks) setPreviewFileMessage(`${t("common.demo")}: ${kind === "file" ? t("shell.newFile") : t("shell.newFolder")} ${path}`);
+      setNewEntryBusy(false);
+      setNewEntryKind(null);
+      setNewEntryPanel(null);
+      setNewEntryPath("");
+      setNewEntryParentPath(undefined);
+      return;
+    }
+    try {
+      const handle = await client.command(commandName, { workspaceId: chrome.selectedProject.id as WorkspaceId, path });
+      await waitReceipt(client, handle.requestId);
+      setFileRefreshToken((value) => value + 1);
+      setNewEntryKind(null);
+      setNewEntryPanel(null);
+      setNewEntryPath("");
+      setNewEntryParentPath(undefined);
+    } catch (error) {
+      setNewEntryError(hostErrorMessage(error, `${t("common.create")} ${kind === "file" ? t("shell.newFile") : t("shell.newFolder")} ${t("common.failed")}`));
+    } finally {
+      setNewEntryBusy(false);
+    }
+  };
+  // Explorer git 徽章：真实模式读取选中项目的仓库状态；预览模式的徽章来自 fixtures，不查 Host。
+  const gitWorkspaceId = preview || !chrome.selectedProject ? undefined : (chrome.selectedProject.id as WorkspaceId);
+  const { repository: gitRepository, refresh: refreshGitRepository } = useGitRepository(client, gitWorkspaceId);
+  const gitStatusLookup = useMemo(() => buildGitStatusLookup(gitRepository?.changes ?? [], gitRepository?.workspacePrefix), [gitRepository]);
+  // Conversation-owned tool activity is published by the target-scoped store.
+  // Until the workbench target is mounted, the explorer has no live activity.
+  const fileActivity = EMPTY_EXPLORER_FILE_ACTIVITY;
+  const gitTokenFirstRun = useRef(false);
+  useEffect(() => {
+    if (!gitTokenFirstRun.current) { gitTokenFirstRun.current = true; return; }
+    if (gitWorkspaceId === undefined) return;
+    void refreshGitRepository();
+  }, [fileRefreshToken, gitWorkspaceId, refreshGitRepository]);
+  useEffect(() => {
+    if (gitWorkspaceId === undefined) return;
+    // 外部（终端/OMP Runtime）改文件不会推事件；窗口重新聚焦时兜底刷新，至少间隔 5s。
+    let last = Date.now();
+    const onFocus = () => {
+      if (Date.now() - last < 5000) return;
+      last = Date.now();
+      void refreshGitRepository();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [gitWorkspaceId, refreshGitRepository]);
+  return (
+      <PanelInstances base="files">{id => {
+        const suffix = id === "files" ? "" : `-${id.slice(id.indexOf("@") + 1)}`;
+        return <section className="dock-files-content" id={`sbFiles${suffix}`} aria-labelledby={`sbFilesTitle${suffix}`} >
+        <div className="sb-section-head">
+          <h2 id={`sbFilesTitle${suffix}`} className="dock-files-title">{t("shell.workspace")}</h2>
+          <DockToolbar id={id}><div className="sb-head-actions">
+            <button className={`icon-btn${newEntryPanel === id && newEntryKind === "file" ? " active" : ""}`} data-tip={t("shell.newFile")} aria-label={t("shell.newFile")} aria-pressed={newEntryPanel === id && newEntryKind === "file"} disabled={!chrome.selectedProject || newEntryBusy} onClick={() => beginWorkspaceEntry("file", id)}><Icon name="plus" extra="sm" /></button>
+            <button className={`icon-btn${newEntryPanel === id && newEntryKind === "directory" ? " active" : ""}`} data-tip={t("shell.newFolder")} aria-label={t("shell.newFolder")} aria-pressed={newEntryPanel === id && newEntryKind === "directory"} disabled={!chrome.selectedProject || newEntryBusy} onClick={() => beginWorkspaceEntry("directory", id)}><Icon name="folder" extra="sm" /></button>
+            <button className={`icon-btn${fileSearch ? " active" : ""}`} data-tip={t("common.filter")} aria-label={t("shell.filterLoadedFiles")} onClick={() => setFileSearch((value) => value ? "" : " ")}><Icon name="search" extra="sm" /></button>
+            <button className="icon-btn" data-tip={t("common.refresh")} aria-label={t("shell.refreshFileTree")} disabled={!chrome.selectedProject} onClick={() => {
+              if (!preview) { setFileRefreshToken((value) => value + 1); return; }
+              if (marks) setPreviewFileMessage(`${t("common.demo")}: ${t("shell.refreshFileTree")}`);
+            }}><Icon name="refresh" extra="sm" /></button>
+          </div></DockToolbar>
+
+        </div>
+        {fileSearch ? <div style={{ padding: "4px 10px" }}><input autoFocus={id === "files"} className="input" value={fileSearch.trim()} onChange={(event) => setFileSearch(event.target.value || " ")} placeholder={`${t("shell.filterLoadedFiles")}…`} aria-label={t("shell.filterLoadedFiles")} /></div> : null}
+        {preview && previewFileMessage ? <div className="muted tiny" role="status" style={{ padding: "2px 12px 6px" }}>{previewFileMessage}</div> : null}
+        <div className="sb-scroll">
+          {preview ? (
+            <PreviewFileTree
+              workspaceId={chrome.previewProjectId ?? "preview-workspace"}
+              label={findPreviewProject(chrome.previewProjectId, zh)?.name ?? t("shell.project")}
+              search={fileSearch.trim()}
+              onContext={(path, kind) => chrome.onAddComposerContext({ kind, path, label: fileLabel(path) })}
+              onFileAction={(action, target) => {
+                if (action.type !== "copyRelative") return;
+                void navigator.clipboard
+                  .writeText(target.path)
+                  .then(() => setPreviewFileMessage(zh ? "已复制相对路径" : "Copied relative path"))
+                  .catch(() => setPreviewFileMessage(zh ? "复制相对路径失败" : "Failed to copy relative path"));
+              }}
+            />
+          ) : chrome.selectedProject ? (
+            <RealFileTree
+              key={chrome.selectedProject.id}
+              client={client}
+              workspaceId={chrome.selectedProject.id as WorkspaceId}
+              label={chrome.selectedProject.name}
+              refreshToken={fileRefreshToken}
+              search={fileSearch.trim()}
+              gitStatus={gitStatusLookup}
+              fileActivity={fileActivity}
+              createKind={newEntryPanel === id ? newEntryKind : null}
+              createParentPath={newEntryParentPath}
+              createName={newEntryPath}
+              createBusy={newEntryBusy}
+              createError={newEntryError}
+              createInputRef={newEntryInputRef}
+              onCreateNameChange={(value) => { setNewEntryPath(value); setNewEntryError(undefined); }}
+              onCreateSubmit={(event) => void createWorkspaceEntry(event)}
+              onCreateCancel={cancelWorkspaceEntry}
+              onSelectionChange={handleFileTreeSelection}
+              onAddContext={(path, kind) => chrome.onAddComposerContext({ kind, path, label: fileLabel(path) })}
+              fileOpeners={chrome.fileOpeners}
+              fileShellUnavailable={chrome.fileShellUnavailable}
+              onFileAction={(action, target) => {
+                const projectWorkspaceId = chrome.selectedProject?.id;
+                if (projectWorkspaceId === undefined) return;
+                chrome.onFileShellAction(String(projectWorkspaceId), action, target);
+              }}
+            />
+          ) : (
+            <div className="empty">{t("conversation.noProjectSelected")}</div>
+          )}
+        </div>
+      </section>;
+      }}
+      </PanelInstances>
   );
 }

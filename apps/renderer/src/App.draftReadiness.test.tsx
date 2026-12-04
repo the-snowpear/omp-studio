@@ -69,12 +69,12 @@ it("switches unverified-model guidance zh → en → zh on the mounted menu", as
   const view = render(viewFor("zh"));
   await waitFor(() => expect(screen.getByRole("button", { name: "选择模型" }).getAttribute("aria-description")).toBe("draft-default"));
   fireEvent.click(screen.getByRole("button", { name: "选择模型" }));
-  await screen.findByText("模型可用性尚未验证，选择模型时将按需初始化会话。");
+  await screen.findByText("模型可用性尚未验证；所选模型会在发送首条消息时应用并初始化会话。");
   view.rerender(viewFor("en"));
   await screen.findByText(/Model availability is not verified yet/);
-  expect(screen.queryByText("模型可用性尚未验证，选择模型时将按需初始化会话。")).toBeNull();
+  expect(screen.queryByText("模型可用性尚未验证；所选模型会在发送首条消息时应用并初始化会话。")).toBeNull();
   view.rerender(viewFor("zh"));
-  await screen.findByText("模型可用性尚未验证，选择模型时将按需初始化会话。");
+  await screen.findByText("模型可用性尚未验证；所选模型会在发送首条消息时应用并初始化会话。");
   expect(screen.queryByText(/Model availability is not verified yet/)).toBeNull();
   fireEvent.click(screen.getByRole("menuitemradio", { name: /@default/ }));
   await waitFor(() => expect(run).toHaveBeenCalledWith("session.model.set", expect.objectContaining({ selector: "test/draft-default" })));
@@ -161,7 +161,7 @@ it.each(["", "&marks=off"])("keeps preview models and usage separate from live c
   </PreviewModeProvider></I18nProvider>);
   await waitFor(() => expect(screen.getByRole("button", { name: "选择模型" }).getAttribute("aria-description")).not.toBe("—"));
   fireEvent.click(screen.getByRole("button", { name: "选择模型" }));
-  expect(screen.queryByText("模型可用性尚未验证，选择模型时将按需初始化会话。")).toBeNull();
+  expect(screen.queryByText("模型可用性尚未验证；所选模型会在发送首条消息时应用并初始化会话。")).toBeNull();
   expect(view.container.querySelectorAll(".ce-row").length).toBeGreaterThan(0);
   if (marks) expect(screen.queryByText("演示")).toBeNull();
   expect(query).not.toHaveBeenCalled();

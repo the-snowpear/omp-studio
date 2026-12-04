@@ -25,7 +25,7 @@ function sameDynamicDefinitions(a: DynamicPanelDefinitions, b: DynamicPanelDefin
       && !left.close === !right.close && left.close?.pending === right.close?.pending && left.close?.label === right.close?.label && left.close?.tip === right.close?.tip;
   });
 }
-type DockEngine = { store: DockStore; hosts: PanelHosts; definitions: readonly PanelDefinition[]; conversationTitle?: string | undefined; railHiddenByDefault: boolean; newConversationRailOpened: boolean; setNewConversation: (active: boolean) => void; agentCatalog: AgentDockCatalog | null; setAgentCatalog: (catalog: AgentDockCatalog | null) => void; setFileViewDefinitions: DefinitionSetter; setBrowserPageDefinitions: DefinitionSetter; setDiagramViewDefinitions: DefinitionSetter };
+export type DockEngine = { store: DockStore; hosts: PanelHosts; definitions: readonly PanelDefinition[]; conversationTitle?: string | undefined; railHiddenByDefault: boolean; newConversationRailOpened: boolean; setNewConversation: (active: boolean) => void; agentCatalog: AgentDockCatalog | null; setAgentCatalog: (catalog: AgentDockCatalog | null) => void; setFileViewDefinitions: DefinitionSetter; setBrowserPageDefinitions: DefinitionSetter; setDiagramViewDefinitions: DefinitionSetter };
 /** Extra instances reuse the registered tool's chrome, never its content adapter. */
 function scopedDefinition(id: ScopedPanelId, base: PanelDefinition): PanelDefinition {
   return {
@@ -41,6 +41,9 @@ function scopedDefinition(id: ScopedPanelId, base: PanelDefinition): PanelDefini
   };
 }
 const Context = createContext<DockEngine | null>(null);
+export function DockEngineBridge({ engine, children }: { engine: DockEngine; children: ReactNode }) {
+  return <Context.Provider value={engine}>{children}</Context.Provider>;
+}
 export function DockProvider({ children, definitions, store, ownerId, conversationTitle }: { children: ReactNode; definitions: readonly PanelDefinition[]; store?: DockStore; ownerId?: string; conversationTitle?: string }) {
   const { resolvedLanguage } = useI18n();
   const [engine] = useState(() => ({ store: store ?? new DockStore(), hosts: new PanelHosts() }));
