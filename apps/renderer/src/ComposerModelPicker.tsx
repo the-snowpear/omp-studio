@@ -7,7 +7,7 @@
  * 思考强度按当前模型能力（roleThinkingControl）过滤档位。
  *
  * 数据：预览开 = modelConfigFixtures 演示数据 + 纯本地选择；预览关 = models.get
- * 提供目录，pill 显示的当前值只来自 snapshot.model（Runtime 真值），切换走
+ * 提供目录，已有会话的 pill 来自 snapshot.model，未绑定草稿展示默认角色，切换走
  * session.model.set / session.thinking.set，不做乐观填值。流式期间也可以换模型，
  * Runtime 把选择记到下一轮用户对话，当前请求和自动重试仍用原模型。
  */
@@ -141,13 +141,18 @@ export function ComposerModelMenu({
     () => new Map((data?.availableModels ?? []).map((model) => [model.selector, model])),
     [data],
   );
-  const rolesWithModel = useMemo(
-    () => (data?.roles ?? []).filter(
-      (role) => Boolean(role.primary) && !role.issue && bySelector.has(role.primary)
-        && (bySelector.get(role.primary)?.kind ?? "chat") === "chat",
-    ),
-    [data, bySelector],
-  );
+  const rolesWithModel = useMemo(() => {
+    const unverified = data?.availability?.status === "unverified";
+    const configured = new Map(data?.providers.flatMap(provider => provider.models).map(model => [model.selector, model]));
+    return (data?.roles ?? []).filter((role) => {
+      if (!role.primary) return false;
+      if (role.issue && !(unverified && role.issue.kind === "model-unavailable")) return false;
+      const available = bySelector.get(role.primary);
+      if (available) return (available.kind ?? "chat") === "chat";
+      if (!unverified) return false;
+      return (configured.get(role.primary)?.kind ?? "chat") === "chat";
+    });
+  }, [data, bySelector]);
   /* Chat picker: Judge, speech, image and other role runners stay in their roles. */
   const groups = useMemo(
     () => (data ? groupModelsByProvider(data.availableModels.filter((model) => (model.kind ?? "chat") === "chat"), data.providers) : []),
@@ -200,6 +205,7 @@ export function ComposerModelMenu({
         ref={menuRef}
       >
         {header ? <div className="cmp-menu-header">{header}</div> : null}
+        {!preview && data?.availability?.status === "unverified" ? <div className="cmp-menu-note">{t("composer.modelUnverifiedNote")}</div> : null}
         <div className="cmp-roles">
           {inheritOption ? (
             <button
@@ -372,7 +378,7 @@ export function ComposerModelPicker({
   client: StudioClient;
   /** 会话/对话标识：切换时重取数据，菜单关闭状态也保持 pill 新鲜。 */
   refreshKey?: string;
-  /** Runtime 真值；`snapshot.model` 是 pill 当前值的唯一来源。 */
+  /** 已有会话展示 Runtime 真值；未绑定草稿只读展示配置中的默认角色。 */
   snapshot?: OperatorStateSnapshot;
   can: (id: string) => boolean;
   /** Explicit selection may start or resume the viewed session. */
@@ -383,6 +389,7 @@ export function ComposerModelPicker({
   openNonce?: number;
 }) {
   const [menu, setMenu] = useState<MenuKind>("none");
+  const [menuRefresh, setMenuRefresh] = useState(0);
   const [data, setData] = useState<ModelConfigReadModel | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -401,6 +408,11 @@ export function ComposerModelPicker({
   // 取数：挂载、切预览、切对话（refreshKey）、打开菜单时都刷新，
   // 保证菜单关闭状态下 pill 标签也跟随当前数据源。
   const menuOpen = menu !== "none";
+  const previousMenuOpen = useRef(false);
+  useEffect(() => {
+    if (menuOpen && !previousMenuOpen.current) setMenuRefresh(value => value + 1);
+    previousMenuOpen.current = menuOpen;
+  }, [menuOpen]);
   useEffect(() => {
     let cancelled = false;
     if (preview) {
@@ -429,7 +441,7 @@ export function ComposerModelPicker({
     return () => {
       cancelled = true;
     };
-  }, [menuOpen, preview, client, refreshKey, zh]);
+  }, [menuRefresh, preview, client, refreshKey, zh]);
 
   // 预览：无显式选择时默认跟随 default 角色（退而求其次第一个有模型的角色）。
   useEffect(() => {
@@ -461,9 +473,15 @@ export function ComposerModelPicker({
     [data],
   );
 
-  // 预览用本地选择，真实模式只认 Runtime 投影，避免 pill 和实际跑的模型不一致。
+  // 草稿尚未绑定 Runtime，只展示默认角色；不改 snapshot 或已验证模型目录。
   const pick = useMemo(
-    () => (preview ? previewPick : snapshotPick(snapshot, data?.roles ?? [])),
+    () => {
+      if (preview) return previewPick;
+      if (snapshot !== undefined) return snapshotPick(snapshot, data?.roles ?? []);
+      const fallback = data?.roles.find(role => role.id === "default" && role.primary)
+        ?? data?.roles.find(role => role.primary);
+      return fallback ? pickWith(fallback.id, fallback.primary, fallback.thinking) : null;
+    },
     [preview, previewPick, snapshot, data],
   );
   const modelReady = preview || can("session.model.set") || canStartSession;

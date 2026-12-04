@@ -1,15 +1,16 @@
 /**
  * Homepage token-usage adapter.
  *
- * Syncs via the official `omp stats --summary` CLI (throttled), then reads
- * aggregates from ~/.omp/stats.db. Paths, session files and folders never
- * leave this module. Opening the native dashboard spawns a hidden
+ * Reads cached aggregates from ~/.omp/stats.db and refreshes it via the
+ * official `omp stats --summary` CLI in the background (throttled). Paths,
+ * session files and folders never leave this module. Opening the native
+ * dashboard spawns a hidden
  * `omp stats` (not used as the `usage.get` sync mechanism). On Windows the
  * child is not detached — Node's `detached: true` would create a console.
  */
 
 import { execFile, spawn } from "node:child_process";
-import { access } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
@@ -125,6 +126,17 @@ async function fileExists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+async function usageDbKey(dbPath: string, nowMs: number): Promise<string | undefined> {
+  const [db, wal] = await Promise.all([
+    stat(dbPath).catch(() => undefined),
+    stat(`${dbPath}-wal`).catch(() => undefined),
+  ]);
+  if (db === undefined) return undefined;
+  // WAL commits need not change stats.db until a checkpoint. The local date
+  // also matters: the hourly series rolls over even when neither file changes.
+  return [dbPath, db.mtimeMs, db.size, wal?.mtimeMs ?? "", wal?.size ?? "", localDate(nowMs)].join("\0");
 }
 
 export async function defaultLocateOmp(): Promise<string | undefined> {
@@ -398,67 +410,76 @@ export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): Hos
     return result;
   }
 
-  let lastSyncAt = 0;
+  let lastSyncAt: number | undefined;
   let inflight: Promise<void> | undefined;
+  let locating: Promise<string | undefined> | undefined;
+  let ompMissing = false;
+  let cached: { readonly key: string; readonly model: TokenUsageReadModel } | undefined;
+  let reading: { readonly key: string; readonly result: Promise<TokenUsageReadModel | undefined> } | undefined;
 
-  async function syncOnce(): Promise<{ readonly ompPath?: string; readonly syncError?: string }> {
-    // Cheap answers first: the throttle window and an in-flight sync need no
-    // Runtime lookup at all. `locateOmp()` is cheap now that runtime evidence is
-    // cached, but it is still a file probe on the 30 s poll — order it after the
-    // decisions that can answer without it.
-    const started = now();
-    if (inflight) {
-      await inflight;
-      return {};
-    }
-    if (lastSyncAt > 0 && started - lastSyncAt < throttleMs) {
-      return {};
-    }
-    const exe = await locateOmp();
-    if (exe === undefined) {
-      // Same `exe`-classified message as before the reorder: not finding the
-      // Runtime still surfaces as a sync error, never as a generic read failure.
-      return { syncError: hostText("未找到 omp。安装 OMP 或将其加入 PATH 后即可同步用量。", "omp was not found. Install OMP or add it to PATH to sync usage.") };
-    }
-    // Re-check after the await: a concurrent caller may have started or finished
-    // the sync while the locator was resolving. Keeping this check after the
-    // await is what makes `syncOnce` single-flight.
-    if (inflight) {
-      await inflight;
-      return { ompPath: exe };
-    }
-    if (lastSyncAt > 0 && started - lastSyncAt < throttleMs) {
-      return { ompPath: exe };
-    }
+  async function syncOnce(): Promise<void> {
+    if (inflight !== undefined) return inflight;
+    if (lastSyncAt !== undefined && now() - lastSyncAt < throttleMs) return;
+    // Cover the locator as well as exec with the same flight. Empty models
+    // may await only the locator to explain a missing installation.
     inflight = (async () => {
-      try {
-        await exec(exe, ["stats", "--summary"]);
-      } catch {
-        /* keep going; an existing stats.db may still be readable */
-      } finally {
-        lastSyncAt = now();
-        inflight = undefined;
+      const exe = await (locating = locateOmp());
+      ompMissing = exe === undefined;
+      if (exe !== undefined) {
+        try {
+          await exec(exe, ["stats", "--summary"]);
+        } catch {
+          /* keep going; an existing stats.db may still be readable */
+        }
       }
-    })();
-    await inflight;
-    return { ompPath: exe };
+    })().finally(() => {
+      lastSyncAt = now();
+      inflight = undefined;
+    });
+    return inflight;
+  }
+
+  async function readCachedUsage(key: string | undefined, nowMs: number): Promise<TokenUsageReadModel | undefined> {
+    if (key === undefined || cached?.key === key) return cached?.model;
+    if (reading?.key === key) return reading.result;
+    const pending = { key, result: readUsageDb(statsDbPath, nowMs) };
+    reading = pending;
+    try {
+      const model = await pending.result;
+      if (model !== undefined) cached = { key, model };
+      return model;
+    } finally {
+      if (reading === pending) reading = undefined;
+    }
   }
 
   return {
     async get(): Promise<TokenUsageReadModel> {
-      const generatedAt = isoNow(now());
-      const sync = await syncOnce();
-      const model = await readUsageDb(statsDbPath, now());
+      let key = await usageDbKey(statsDbPath, now());
+      if (cached === undefined && key === undefined) {
+        // A cold profile needs the first sync to create stats.db.
+        await syncOnce();
+        key = await usageDbKey(statsDbPath, now());
+      } else {
+        void syncOnce().catch(() => {});
+      }
+      const nowMs = now();
+      const model = await readCachedUsage(key, nowMs);
+      if (model !== undefined && model.days.length > 0) return model;
+      // Preserve the installation hint for an empty/unreadable database, but
+      // never wait for the stats child when a database already exists.
+      await locating;
+      const syncError = ompMissing
+        ? hostText("未找到 omp。安装 OMP 或将其加入 PATH 后即可同步用量。", "omp was not found. Install OMP or add it to PATH to sync usage.")
+        : undefined;
       if (model !== undefined) {
-        if (sync.syncError !== undefined && model.days.length === 0) {
-          return { ...model, unavailableReason: sync.syncError };
-        }
-        return model;
+        return syncError === undefined ? model : { ...model, unavailableReason: syncError };
       }
-      if (sync.syncError !== undefined) {
-        return emptyModel(generatedAt, sync.syncError);
+      const generatedAt = isoNow(nowMs);
+      if (syncError !== undefined) {
+        return emptyModel(generatedAt, syncError);
       }
-      if (await fileExists(statsDbPath)) {
+      if (key !== undefined) {
         return emptyModel(generatedAt, hostText("无法读取用量库。", "Unable to read the usage database."));
       }
       return emptyModel(generatedAt, hostText("尚未同步到用量数据。可点击「打开 OMP Stats」生成统计库。", "No usage data synced yet. Click Open OMP Stats to build the stats database."));

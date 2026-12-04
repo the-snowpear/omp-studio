@@ -906,6 +906,12 @@ export function createDesktopRuntimeSessionPort(
       const resident = residents.get(sessionId);
       return workspaceId === undefined || resident?.workspace.workspaceId === workspaceId ? resident?.session : undefined;
     },
+    anyConnectedSession(preferredWorkspaceId) {
+      const connected = [...residents.values()]
+        .filter(resident => !resident.stopping && resident.session.hello() !== undefined && resident.session.controller.publication()?.snapshot !== undefined)
+        .sort((left, right) => right.lastSelected - left.lastSelected);
+      return (connected.find(resident => resident.workspace.workspaceId === preferredWorkspaceId) ?? connected[0])?.session;
+    },
     synchronizeSessionIdentity(session) {
       return serialized(async () => {
         const resident = [...residents.values()].find(row => row.session === session && !row.stopping);

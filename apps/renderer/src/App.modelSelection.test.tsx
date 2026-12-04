@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
-import type { ClientBootstrap, ClientContextScope, ClientEvent, ClientTransport, ConversationMessageItem, ModelConfigReadModel, QueryInput } from "@omp-studio/client-contract";
+import type { ClientBootstrap, ClientContextScope, ClientEvent, ClientTransport, ConversationMessageItem, ModelConfigReadModel, QueryInput, SessionHistoryReadModel, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { App } from "./App";
 import { __resetAppSettingsForTests, updateAppSettings } from "./settings/appSettings";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "./settings/startupNotice";
@@ -27,7 +27,11 @@ afterEach(async () => {
 function host(createReady?: Promise<void>) {
   const fixture = structuredClone(contractFixtures.bootstrap);
   const workspaceId = fixture.residents!.residents[0]!.workspaceId;
-  const calls: Array<{ name: string; input: any; sessionId?: string }> = [];
+  const calls: Array<{ name: string; input: any; sessionId?: string; activeSessionId?: string }> = [];
+  let contextReady: Promise<void> | undefined;
+  let bootstrapReady: Promise<void> | undefined;
+  let history: SessionHistoryReadModel = { entries: [], total: 0 };
+  let workspaces: WorkspaceListReadModel = { workspaces: [], activeWorkspaceId: workspaceId };
   const modelsResponse = contractFixtures.queryResponses["models.get"];
   if (!modelsResponse.ok) throw new Error("models fixture");
   const models: ModelConfigReadModel = {
@@ -70,15 +74,15 @@ function host(createReady?: Promise<void>) {
       runtimeEpoch: current.snapshot!.runtimeEpoch, stateVersion: current.snapshot!.stateVersion,
       streamSeq: ++streamSeq, eventSeq: streamSeq, update });
     return {
-      bootstrap: async () => current,
-      openContext: async next => transport(next),
+      bootstrap: async () => { if (scope) await bootstrapReady; return current; },
+      openContext: async next => { await contextReady; return transport(next); },
       subscribe: (_scope, listener) => { listeners.add(listener); return () => listeners.delete(listener); },
       query: async request => {
         if (request.queryName === "capabilities.get") return { ok: true, queryName: request.queryName, result: current.capabilityManifest };
         if (request.queryName === "models.get") return { ok: true, queryName: request.queryName, result: models };
         const response = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as any;
-        if (request.queryName === "history.list") response.result = { ...response.result, entries: [], total: 0 };
-        if (request.queryName === "projects.list") response.result = { ...response.result, activeWorkspaceId: workspaceId };
+        if (request.queryName === "history.list") response.result = history;
+        if (request.queryName === "projects.list") response.result = workspaces;
         if (request.queryName === "conversation.open") {
           const target = (request.input as QueryInput<"conversation.open">).target;
           const sessionId = target.kind === "session" ? target.sessionId : target.parentSessionId;
@@ -90,7 +94,7 @@ function host(createReady?: Promise<void>) {
         return response;
       },
       command: async request => {
-        calls.push({ name: request.commandName, input: request.input, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}) });
+        calls.push({ name: request.commandName, input: request.input, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}), ...(current.snapshot ? { activeSessionId: current.snapshot.sessionId } : {}) });
         if (request.commandName === "session.create") await createReady;
         const result = request.commandName === "session.create" || request.commandName === "session.resume" || request.commandName === "session.model.set"
           ? publishModel((request.input as { model?: string; selector?: string }).model ?? (request.input as { selector?: string }).selector)
@@ -124,7 +128,13 @@ function host(createReady?: Promise<void>) {
   }
   const client = new StudioClientImpl(transport());
   clients.push(client);
-  return { client, calls, workspaceId };
+  return {
+    client, calls, workspaceId,
+    delayContext: (pending: Promise<void>) => { contextReady = pending; },
+    delayBootstrap: (pending: Promise<void>) => { bootstrapReady = pending; },
+    setHistory: (next: SessionHistoryReadModel) => { history = next; },
+    setWorkspaces: (next: WorkspaceListReadModel) => { workspaces = next; },
+  };
 }
 
 async function mount(client: StudioClientImpl) {
@@ -168,6 +178,74 @@ async function chooseModel() {
 }
 
 describe("model selection in a cold conversation", () => {
+  it.each(["context", "bootstrap"] as const)("keeps a new draft interactive with cached recents while %s is pending, then sends to its own session", async pending => {
+    const h = host();
+    const fixture = contractFixtures.queryResponses["history.list"];
+    if (!fixture.ok) throw new Error("history fixture");
+    const title = "Cached recent conversation";
+    h.setHistory({ entries: [{ ...fixture.result.entries[0]!, title }], total: 1 });
+    h.setWorkspaces({ activeWorkspaceId: h.workspaceId, workspaces: [{ workspaceId: h.workspaceId, name: "Cached project", lastOpenedAt: new Date().toISOString(), active: true }] });
+    await mount(h.client);
+    await waitFor(() => expect(document.querySelector(".ce-row-title")?.textContent).toBe(title));
+    await waitFor(() => expect(document.querySelector("#projectList")?.textContent).toContain(title));
+
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    if (pending === "context") h.delayContext(ready);
+    else h.delayBootstrap(ready);
+    fireEvent.click(document.querySelector(".new-convo-btn")!);
+
+    const wrap = document.querySelector<HTMLElement>(".cw-main-conversation .convo-wrap")!;
+    expect(wrap.hasAttribute("inert")).toBe(false);
+    expect(wrap.querySelector(".cw-content-loading")).toBeNull();
+    expect(document.querySelector('.cw-document [aria-busy="true"]#appRoot')).not.toBeNull();
+    expect(wrap.querySelector(".ce-row-title")?.textContent).toBe(title);
+    for (const region of ["conversationTitle", "right", "bottom"]) {
+      const surface = document.querySelector<HTMLElement>(`.cw-shared-${region}`)!;
+      expect(surface.inert).toBe(false);
+      expect(surface.getAttribute("aria-busy")).toBe("false");
+    }
+    const editor = wrap.querySelector<HTMLElement>('[contenteditable="true"]')!;
+    editor.focus();
+    expect(document.activeElement).toBe(editor);
+    editor.textContent = "first prompt typed before the context is ready";
+    fireEvent.input(editor);
+    for (const language of ["zh", "en", "zh"] as const) {
+      act(() => updateAppSettings({ language }));
+      expect(editor.textContent).toBe("first prompt typed before the context is ready");
+      expect(wrap.querySelector(".ce-row-title")?.textContent).toBe(title);
+      expect(screen.getByRole("button", { name: language === "zh" ? "选择模型" : "Select Model" })).toBeTruthy();
+    }
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await act(async () => {});
+    expect(h.calls.filter(call => call.name === "session.create" || call.name === "core.prompt")).toHaveLength(0);
+    release();
+    await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(1));
+    const prompt = h.calls.find(call => call.name === "core.prompt")!;
+    expect(prompt.input.text).toBe("first prompt typed before the context is ready");
+    expect(prompt.activeSessionId).toMatch(/^chosen-session-/);
+    expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(1);
+    await waitFor(() => expect(document.querySelector(".cw-main-conversation .send-btn.abort")).toBeNull());
+  });
+
+  it("keeps the loading lock while opening a saved conversation", async () => {
+    const h = host();
+    const workspace = new ConversationWorkspaceStore(localStorage);
+    workspace.open({ targetId: null, workspaceId: h.workspaceId, sessionId: "saved-session" as never, threadId: "thread:saved-session" as never });
+    workspace.flush();
+    let release!: () => void;
+    h.delayBootstrap(new Promise<void>(resolve => { release = resolve; }));
+    const mounted = mount(h.client);
+    const wrap = document.querySelector<HTMLElement>(".cw-main-conversation .convo-wrap")!;
+    expect(wrap.hasAttribute("inert")).toBe(true);
+    expect(wrap.querySelector(".cw-content-loading")).not.toBeNull();
+    expect(document.querySelector<HTMLElement>(".cw-shared-conversationTitle")?.inert).toBe(true);
+    release();
+    await mounted;
+    expect(wrap.hasAttribute("inert")).toBe(false);
+    expect(wrap.querySelector(".cw-content-loading")).toBeNull();
+  });
+
   it("selects before the first prompt, keeps the draft, and sends two prompts to that session", async () => {
     let releaseCreate!: () => void;
     const h = host(new Promise<void>(resolve => { releaseCreate = resolve; }));

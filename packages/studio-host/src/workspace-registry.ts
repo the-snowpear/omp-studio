@@ -53,8 +53,15 @@ export class WorkspaceRegistry {
   readonly #workspaces = new Map<string, StoredWorkspace>();
   readonly #unavailable = new Set<string>();
   #activeWorkspaceId: string | undefined;
+  readonly #now: () => number;
+  readonly #availabilityTtlMs: number;
+  #lastAvailabilityRefreshAt: number | undefined;
+  #availabilityRefresh: { readonly forced: boolean; readonly result: Promise<void> } | undefined;
 
-  constructor(readonly path: string) {}
+  constructor(readonly path: string, options: { readonly now?: () => number; readonly availabilityTtlMs?: number } = {}) {
+    this.#now = options.now ?? Date.now;
+    this.#availabilityTtlMs = options.availabilityTtlMs ?? 5_000;
+  }
 
   async load(): Promise<void> {
     let value: unknown;
@@ -84,7 +91,7 @@ export class WorkspaceRegistry {
       }
       this.#activeWorkspaceId = file.activeWorkspaceId;
     }
-    await this.refreshAvailability();
+    await this.refreshAvailability({ force: true });
   }
 
   /** Workspaces sorted by `lastOpenedAt` descending. */
@@ -107,28 +114,47 @@ export class WorkspaceRegistry {
   }
 
   /** A removed/moved project must not remain the startup execution directory. */
-  async refreshAvailability(): Promise<void> {
-    const unavailable = await Promise.all([...this.#workspaces.values()].map(async entry => {
+  refreshAvailability(options: { readonly force?: boolean } = {}): Promise<void> {
+    const current = this.#availabilityRefresh;
+    if (current !== undefined && (!options.force || current.forced)) return current.result;
+    if (current === undefined && !options.force && this.#lastAvailabilityRefreshAt !== undefined &&
+        this.#now() - this.#lastAvailabilityRefreshAt < this.#availabilityTtlMs) return Promise.resolve();
+    // Explicit recovery must see changes made during a regular scan. Queue one
+    // forced pass after it; further callers share that pass instead of racing it.
+    const result = (current === undefined ? this.#refreshAvailability() : current.result.then(() => this.#refreshAvailability())).finally(() => {
+      if (this.#availabilityRefresh?.result === result) this.#availabilityRefresh = undefined;
+    });
+    this.#availabilityRefresh = { forced: options.force === true, result };
+    return result;
+  }
+
+  async #refreshAvailability(): Promise<void> {
+    const checks = await Promise.all([...this.#workspaces.values()].map(async entry => {
       try {
         const metadata = await lstat(entry.canonicalPath);
-        return !metadata.isDirectory() || metadata.isSymbolicLink() ? entry.workspaceId : undefined;
+        return { entry, unavailable: !metadata.isDirectory() || metadata.isSymbolicLink() };
       } catch (error) {
-        if (["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) return entry.workspaceId;
+        if (["ENOENT", "ENOTDIR", "EACCES", "EPERM"].includes((error as NodeJS.ErrnoException).code ?? "")) return { entry, unavailable: true };
         throw error;
       }
     }));
-    this.#unavailable.clear();
-    for (const id of unavailable) if (id !== undefined) this.#unavailable.add(id);
+    for (const { entry, unavailable } of checks) {
+      // A concurrent touch/upsert/remove already established newer state.
+      if (this.#workspaces.get(entry.workspaceId) !== entry) continue;
+      if (unavailable) this.#unavailable.add(entry.workspaceId);
+      else this.#unavailable.delete(entry.workspaceId);
+    }
     if (this.#activeWorkspaceId !== undefined && (this.#unavailable.has(this.#activeWorkspaceId) || this.get(this.#activeWorkspaceId)?.managed)) {
       await this.#saveRecoveryCopy();
       this.#activeWorkspaceId = this.list().find(entry => !entry.unavailable && !entry.managed)?.workspaceId;
       await this.#flush();
     }
+    this.#lastAvailabilityRefreshAt = this.#now();
   }
 
   /** Explicit recovery action: forget records only, preserving projects and sessions. */
   async forgetUnavailable(): Promise<void> {
-    await this.refreshAvailability();
+    await this.refreshAvailability({ force: true });
     const forgotten = [...this.#unavailable].filter(id => !this.#workspaces.get(id)?.managed);
     if (!forgotten.length) return;
     await this.#saveRecoveryCopy();
@@ -152,6 +178,8 @@ export class WorkspaceRegistry {
     this.#workspaces.delete(workspaceId);
     this.#unavailable.delete(workspaceId);
     if (this.#activeWorkspaceId === workspaceId) {
+      this.#activeWorkspaceId = undefined;
+      await this.refreshAvailability({ force: true });
       this.#activeWorkspaceId = this.list().find(entry => !entry.unavailable && !entry.managed)?.workspaceId;
     }
     await this.#flush();

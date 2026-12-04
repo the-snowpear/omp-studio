@@ -216,10 +216,14 @@ interface ConsideredFile {
 /** Sidebar projects each scan the same global tree; a bounded pool keeps one scan fast without flooding the FS. */
 const SCAN_CONCURRENCY = 24;
 const HEADER_CACHE_MAX = 8_192;
+const UNTITLED_ACTIVE_WINDOW_MS = 15_000;
+const EMPTY_HEADER_RECHECK_MS = 2_000;
 
 interface CachedHeader {
   readonly mtimeMs: number;
+  readonly ctimeMs: number;
   readonly size: number;
+  readonly checkedAtMs: number;
   readonly header: ParsedHeader | undefined;
 }
 
@@ -232,22 +236,26 @@ const headerCache = new Map<string, CachedHeader>();
 
 async function cachedSessionHeader(
   file: string,
-  metadata: { readonly mtimeMs: number; readonly size: number },
+  metadata: { readonly mtimeMs: number; readonly ctimeMs: number; readonly size: number },
   byteLimit: number,
   maxSessionBytes: number,
 ): Promise<ParsedHeader | undefined> {
   const key = `${byteLimit}:${maxSessionBytes}:${file}`;
   const hit = headerCache.get(key);
+  const nowMs = Date.now();
   // `SessionManager.updateSessionTitle` rewrites the fixed 256-byte title slot
-  // in place without changing file size, and sub-millisecond writes on NTFS can
-  // share `mtimeMs` with the preceding append. Re-read live untitled headers so
-  // an in-place title write is never hidden behind a same-tick cache hit.
+  // in place. ctime catches writes that preserve size/mtime; active untitled
+  // conversations still re-read immediately for same-tick NTFS writes. Old
+  // unchanged files stay cached, and fresh empty shells are briefly debounced.
   const hitHasTitle = sanitizeTitle(hit?.header?.title) !== undefined;
   if (
     hit !== undefined &&
     hit.mtimeMs === metadata.mtimeMs &&
+    hit.ctimeMs === metadata.ctimeMs &&
     hit.size === metadata.size &&
-    (file.endsWith(".jsonl.gz") || hit.header === undefined || hitHasTitle)
+    (file.endsWith(".jsonl.gz") || hit.header === undefined || hitHasTitle ||
+      nowMs - metadata.mtimeMs > UNTITLED_ACTIVE_WINDOW_MS ||
+      (!hit.header.hasConversationMessage && nowMs - hit.checkedAtMs < EMPTY_HEADER_RECHECK_MS))
   ) {
     return hit.header;
   }
@@ -265,7 +273,7 @@ async function cachedSessionHeader(
     return undefined;
   }
   if (headerCache.size >= HEADER_CACHE_MAX) headerCache.clear();
-  headerCache.set(key, { mtimeMs: metadata.mtimeMs, size: metadata.size, header });
+  headerCache.set(key, { mtimeMs: metadata.mtimeMs, ctimeMs: metadata.ctimeMs, size: metadata.size, checkedAtMs: nowMs, header });
   return header;
 }
 

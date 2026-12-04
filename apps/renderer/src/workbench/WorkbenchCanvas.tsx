@@ -396,6 +396,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const promptDispatchGate = useMemo(createComposerDispatchGate, []);
   useEffect(() => () => promptUnsub.current?.(), []);
   const { preview, marks } = usePreviewMode();
+  const draftInteractiveReady = mdi !== null && !mdi.document.ref.sessionId && (preview || state.model.workspaces !== undefined);
+  const contentLoading = state.loading && !draftInteractiveReady;
   const treeConfirm = useUserMessageTreeConfirm(preview);
   const agentViewBook = sharedSubagentViewBook;
   const contextInspectorOpened = usePanelOpened("context-viewer");
@@ -2326,8 +2328,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       </div> : null}
       <WorktreeLaunchGate client={client} context={{ sessionId: snapshot?.sessionId, available: hostWritable && runtimeConnected && executionMatches && !connection?.resyncRequired, capabilities }} visible={state.route === "workbench" && hostWritable} onGateChange={changeWorktreeGate} onOpenWorkspace={onOpenWorktree} />
       <div className={`workbench${!mdi && sideOpen ? " split-right" : ""}`} id="workbench">
-        <div ref={readingColumnRef} className={`convo-wrap${surfaceWelcome ? " is-empty" : ""}`} inert={state.loading}>
-          {state.loading && <div className="cw-content-loading" role="status"><span className="spinner" />{zh ? "正在打开对话…" : "Opening conversation…"}</div>}
+        <div ref={readingColumnRef} className={`convo-wrap${surfaceWelcome ? " is-empty" : ""}`} inert={contentLoading}>
+          {contentLoading && <div className="cw-content-loading" role="status"><span className="spinner" />{zh ? "正在打开对话…" : "Opening conversation…"}</div>}
           {!state.loading && <RuntimeLossBanner
             {...(runtime === undefined ? {} : { runtime })}
             client={client}
@@ -2368,6 +2370,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               welcome: (
                 <ConversationEmpty
                   client={client}
+                  {...(workspaceId === undefined ? {} : { workspaceId: workspaceId as WorkspaceId })}
                   {...(state.model.history === undefined ? {} : { history: state.model.history })}
                   projectName={contextProjectName}
                   {...(snapshot?.isStreaming === true && snapshot.sessionId !== undefined ? { runningSessionId: snapshot.sessionId } : {})}

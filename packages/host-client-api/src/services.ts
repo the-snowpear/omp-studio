@@ -252,6 +252,14 @@ export interface HostRuntimeAccess {
   readonly session?: StudioRuntimeSessionController;
   /** Live session holder so transcript reads follow workspace/runtime rebind. */
   readonly currentSession?: () => StudioRuntimeSessionController | undefined;
+  /** Borrow a healthy resident for model reads without binding the current context. */
+  readonly readModelSession?: () => {
+    readonly controller: StudioRuntimeSessionController;
+    readonly snapshot: OperatorStateSnapshot;
+    readonly isCurrent?: () => boolean;
+  } | undefined;
+  /** Draft contexts can read configuration without starting a Runtime. */
+  readonly deferRuntimeForModelRead?: () => boolean;
   /**
    * Optional test/composition seam. When omitted, the facade calls
    * `currentSession()?.readTranscript` / `session.readTranscript`.

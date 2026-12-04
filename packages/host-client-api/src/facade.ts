@@ -2878,23 +2878,30 @@ export class StudioHostClientFacade implements ClientTransport {
         },
       };
     }
-    try {
-      await this.#ensureModelRuntime();
-    } catch (error) {
-      this.#readLifetime.signal.throwIfAborted();
-      return withRuntimeModels(await service.get(), undefined, toClientError(error).message);
+    const ownSession = this.#runtimeSession();
+    const ownSnapshot = this.#currentSnapshotRef();
+    const borrowed = !ownSession || !ownSnapshot ? this.#options.runtime?.readModelSession?.() : undefined;
+    if ((!ownSession || !ownSnapshot) && !borrowed) {
+      if (this.#options.runtime?.deferRuntimeForModelRead?.()) return withRuntimeModels(await service.get());
+      try {
+        await this.#ensureModelRuntime();
+      } catch (error) {
+        this.#readLifetime.signal.throwIfAborted();
+        return withRuntimeModels(await service.get(), undefined, toClientError(error).message);
+      }
     }
-    const session = this.#runtimeSession();
-    const snapshot = this.#currentSnapshotRef();
+    const session = borrowed?.controller ?? this.#runtimeSession();
+    const snapshot = borrowed?.snapshot ?? this.#currentSnapshotRef();
     if (!session || !snapshot) return withRuntimeModels(await service.get());
     const cwd = this.#options.workspaceCwd?.();
     const locale = isHostLocaleZh();
     const epoch = this.#modelReadEpoch;
     const isCurrent = () => {
+      if (this.#closed || this.#options.workspaceCwd?.() !== cwd || isHostLocaleZh() !== locale || this.#modelReadEpoch !== epoch) return false;
       const current = this.#currentSnapshotRef();
-      return !this.#closed && this.#runtimeSession() === session && current?.runtimeId === snapshot.runtimeId &&
-        current.runtimeEpoch === snapshot.runtimeEpoch && current.sessionId === snapshot.sessionId &&
-        this.#options.workspaceCwd?.() === cwd && isHostLocaleZh() === locale && this.#modelReadEpoch === epoch;
+      if (borrowed) return this.#runtimeSession() === ownSession && current === ownSnapshot && (borrowed.isCurrent?.() ?? true);
+      return this.#runtimeSession() === session && current?.runtimeId === snapshot.runtimeId &&
+        current.runtimeEpoch === snapshot.runtimeEpoch && current.sessionId === snapshot.sessionId;
     };
     try {
       return await this.#modelReads.read({

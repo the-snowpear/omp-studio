@@ -227,6 +227,8 @@ export type DesktopSessionSwitchIntent =
 
 export interface DesktopRuntimeSessionPort {
   sessionFor?(sessionId: string, workspaceId?: string): DesktopRuntimeSession | undefined;
+  /** Synchronous read-only borrow from this Host's connected resident pool. */
+  anyConnectedSession?(preferredWorkspaceId?: string): DesktopRuntimeSession | undefined;
   /** Await native in-process fork/branch identity adoption and transfer the writer lease. */
   synchronizeSessionIdentity?(session: DesktopRuntimeSession): Promise<void>;
   openContextSession?(workspace: { workspaceId: string; cwd: string }, intent: DesktopSessionSwitchIntent): Promise<DesktopRuntimeSession | undefined>;
@@ -539,6 +541,7 @@ interface FacadeContext extends SessionForwarders {
   readonly seams: DesktopFacadeSeams;
   /** Live session-bundle holder; the facade's runtime access reads it. */
   readonly sessionRef: { current: DesktopRuntimeSession | undefined };
+  readonly deferRuntimeForModelRead?: () => boolean;
   readonly startup: DesktopRuntimeStartup;
   readonly runtimeTouched: { current: boolean };
   readonly connectionChanges: IsolatedForwarder<void>;
@@ -1064,6 +1067,16 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
     // interaction events are not buffered; reload never replays old deltas.
     runtime: {
       currentSession: () => sessionRef.current?.controller,
+      readModelSession: () => {
+        const candidate = context.runtimeSession?.anyConnectedSession?.(context.selectedWorkspace.current?.workspaceId);
+        const snapshot = candidate?.controller.publication()?.snapshot;
+        if (!candidate?.hello() || !snapshot) return undefined;
+        return { controller: candidate.controller, snapshot, isCurrent: () => {
+          const current = candidate.controller.publication()?.snapshot;
+          return candidate.hello() !== undefined && current?.sessionId === snapshot.sessionId && current?.runtimeEpoch === snapshot.runtimeEpoch;
+        } };
+      },
+      ...(context.deferRuntimeForModelRead ? { deferRuntimeForModelRead: context.deferRuntimeForModelRead } : {}),
       hello: () => sessionRef.current?.hello(),
       startupState: () => context.startup.pending ? "connecting" : undefined,
       onConnectionChanged: (listener) => context.connectionChanges.subscribe(listener),
@@ -1206,6 +1219,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
   };
   const context: FacadeContext = {
     ...root, sessionRef, startup, connectionChanges, interaction,
+    deferRuntimeForModelRead: () => wanted === undefined && sessionRef.current === undefined,
     selectedWorkspace: workspace, workspaceCwd: { current: workspace.current?.cwd },
     lastUnavailable: { current: undefined }, lastDisconnect: { current: undefined },
     ...createSessionForwarders(),
@@ -1257,7 +1271,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
   return {
     get hasPendingCommands() { return facade.hasPendingCommands; },
     async bootstrap() {
-      if (root.seams.workspaces) await facade.query({ queryName: "projects.list", input: {} });
+      if (!workspace.current && root.seams.workspaces) await facade.query({ queryName: "projects.list", input: {} });
       const snapshot = await facade.bootstrap();
       return { ...snapshot, selected: { ...snapshot.selected, ...(workspace.current ? { workspaceId: workspace.current.workspaceId as WorkspaceId } : {}),
         ...(wanted ? { sessionId: wanted as SessionId, threadId: threadIdFor(wanted) } : {}) } };
