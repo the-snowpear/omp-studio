@@ -1440,7 +1440,52 @@
     transform var(--dur) var(--ease-out),
     visibility 0s linear var(--dur-slow);
 }
-.batch-chain-inner { min-height: 0; overflow: hidden; }
+/* 链内左侧竖线：整条链连续不断，按模型响应（一轮）奇偶在浅灰 / 主色之间交替，只提示
+   分轮，不计数。两色拉开明度差（浅灰压低、主色接近满色），换色处再落一个端点；端点
+   绝对定位在竖线槽里，不占高度、不移动工具行。卡片整体右移让出竖线槽；竖线在
+   .batch-chain 内，链折叠时随之消失。 */
+.batch-chain-inner {
+  --tl-rail-gutter: 12px;
+  --tl-rail-x: 3px;
+  --tl-rail-w: 2px;
+  --tl-node-d: 6px;
+  --tl-rail-0: color-mix(in srgb, var(--text-faint) 28%, transparent);
+  --tl-rail-1: color-mix(in srgb, var(--accent) 85%, transparent);
+  --tl-node-0: color-mix(in srgb, var(--text-faint) 80%, transparent);
+  --tl-node-1: var(--accent);
+  min-height: 0;
+  overflow: hidden;
+  padding-left: var(--tl-rail-gutter);
+}
+.batch-chain-inner > .tl-item { position: relative; }
+.batch-chain-inner > .tl-item::before {
+  content: "";
+  position: absolute;
+  /* 向上多盖 1px：相邻 .tl-item 之间折叠后剩 1px 外边距，竖线据此首尾相接。 */
+  top: -1px;
+  bottom: 0;
+  left: calc(var(--tl-rail-x) - var(--tl-rail-gutter));
+  width: var(--tl-rail-w);
+  background: var(--tl-rail-0);
+  pointer-events: none;
+}
+.batch-chain-inner > .tl-item:first-child::before { top: 0; }
+.batch-chain-inner > .tl-item[data-band="1"]::before { background: var(--tl-rail-1); }
+/* 换色端点：相邻两轮色带必然不同，所以「前一张卡与本卡色带不同」即本卡开启新一轮。
+   圆点圆心落在两卡之间那 1px 缝上，颜色取新一轮。 */
+.batch-chain-inner > .tl-item[data-band="0"] + .tl-item[data-band="1"]::after,
+.batch-chain-inner > .tl-item[data-band="1"] + .tl-item[data-band="0"]::after {
+  content: "";
+  position: absolute;
+  top: calc(-0.5px - var(--tl-node-d) / 2);
+  left: calc(var(--tl-rail-x) + var(--tl-rail-w) / 2 - var(--tl-node-d) / 2 - var(--tl-rail-gutter));
+  width: var(--tl-node-d);
+  height: var(--tl-node-d);
+  border-radius: 50%;
+  background: var(--tl-node-0);
+  pointer-events: none;
+}
+.batch-chain-inner > .tl-item[data-band="0"] + .tl-item[data-band="1"]::after { background: var(--tl-node-1); }
 .ev-batch.open .batch-chain {
   grid-template-rows: 1fr;
   margin-top: var(--sp-4);

@@ -78,6 +78,7 @@ export const CORE_RENDERER_SUITES = [
   "src/composer/dispatch.test.ts",
   "src/composer/serialize.test.ts",
   "src/conversation/conversationStore.test.ts",
+  "src/conversation/conversationProtocolPlaceholder.test.tsx",
   "src/conversation/useConversation.test.ts",
   "src/InteractionDeck.test.tsx",
   "src/sessionLifecycle.test.ts",

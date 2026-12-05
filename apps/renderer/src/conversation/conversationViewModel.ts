@@ -50,8 +50,9 @@ export type TimelineRow =
 export const COMPACTING_ROW_ID = "compacting";
 const EMPTY_MESSAGE_PROTOCOL_PLACEHOLDER = "[System: Empty message content sanitised to satisfy protocol]";
 
-function isEmptyMessageProtocolPlaceholder(text: string): boolean {
-  return text.trim() === EMPTY_MESSAGE_PROTOCOL_PLACEHOLDER;
+function isEmptyAssistantText(text: string): boolean {
+  const trimmed = text.trim();
+  return trimmed.length === 0 || trimmed === EMPTY_MESSAGE_PROTOCOL_PLACEHOLDER;
 }
 
 export function timelineRowKey(row: TimelineRow): string { return row.type === "compacting" ? COMPACTING_ROW_ID : row.type === "compaction" || row.type === "resetBoundary" ? row.item.itemId : row.itemId; }
@@ -195,7 +196,7 @@ function assistantSegments(content: readonly ConversationContentBlock[], liveToo
   };
   for (let index = 0; index < content.length; index++) {
     const block = content[index]!;
-    if (block.type === "text" && !isEmptyMessageProtocolPlaceholder(block.text)) {
+    if (block.type === "text" && !isEmptyAssistantText(block.text)) {
       flush(); segments.push({ type: "text", key: `text-${index}`, text: block.text, ...(block.truncated ? { truncated: true } : {}), ...(streaming ? { streaming: true } : {}) });
     } else if (block.type === "thinking") {
       flush(); segments.push({ type: "thinking", key: `thinking-${index}`, text: block.text, ...(block.truncated ? { truncated: true } : {}) });

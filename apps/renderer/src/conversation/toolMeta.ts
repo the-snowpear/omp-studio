@@ -6,6 +6,8 @@ import type { IconName } from "../icons";
 import { fileTypeOf, iconNameFor, isSensitive, type FileTypeId } from "../explorer-types";
 import { jsonRecord, jsonString, type AssistantSegment, type TimelineRow, type ToolStatus, type ToolView } from "./conversationViewModel";
 import { isZh } from "../i18n";
+import type { ImageMimeType } from "../composer/types";
+import { isRasterBase64 } from "../terminalGraphics";
 
 export type ToolKind = string;
 
@@ -295,6 +297,81 @@ export function computerToolMedia(tool: ToolView): ComputerToolMediaItem[] {
 }
 export function hasComputerMedia(tool: ToolView): boolean {
   return toolKind(tool) === "computer" || toolKind(tool) === "eval" && computerToolMedia(tool).some(item => item.frame !== undefined);
+}
+
+export type ComputerFrameRef = NonNullable<ComputerToolMediaItem["frame"]>;
+
+/**
+ * 一张模型在工具结果里看过的图，供工具行与批次摘要画缩略图。
+ *
+ * - `inline`：结果里带着字节（Runtime 投影的 `data.media` 等，有大小预算）。
+ * - `frame`：电脑工具的帧引用，字节在 Computer 面板里按需读取。
+ * - `file`：字节因预算被省略，但工具参数指向一张图片文件，可以打开文件查看。
+ * - `omitted`：看过但界面拿不到（超出预算、格式不支持、归档里剥掉了），只计数。
+ */
+export type ToolImage =
+  | { readonly kind: "inline"; readonly key: string; readonly mimeType: ImageMimeType; readonly data: string; readonly url: string; readonly frame?: ComputerFrameRef }
+  | { readonly kind: "frame"; readonly key: string; readonly frame: ComputerFrameRef }
+  | { readonly kind: "file"; readonly key: string; readonly path: string }
+  | { readonly kind: "omitted"; readonly key: string; readonly count: number };
+
+export type ToolImages = { readonly items: readonly ToolImage[]; readonly count: number };
+
+const NO_TOOL_IMAGES: ToolImages = { items: [], count: 0 };
+const IMAGE_FILE_PATH = /\.(?:png|jpe?g|gif|webp|bmp|avif|svg)$/i;
+// 派生层复用 ToolView 对象（流式期间只有在跑的那张卡换对象），按身份缓存就不会每帧
+// 重扫 base64，也不会每帧拼出新的 data: URL 让 <img> 重新解码。
+const toolImagesCache = new WeakMap<ToolView, ToolImages>();
+
+export function toolImages(tool: ToolView): ToolImages {
+  const cached = toolImagesCache.get(tool);
+  if (cached !== undefined) return cached;
+  const items: ToolImage[] = [];
+  const seen = new Set<string>();
+  const pushInline = (value: JsonValue | undefined, frame?: ComputerFrameRef): boolean => {
+    const row = jsonRecord(value);
+    if (row === undefined || !isRasterBase64(row.data, row.mimeType)) return false;
+    const data = row.data, mimeType = row.mimeType as ImageMimeType;
+    const key = `${mimeType}:${data.length}:${data.slice(0, 24)}:${data.slice(-24)}`;
+    if (seen.has(key)) return true;
+    seen.add(key);
+    items.push({ kind: "inline", key, mimeType, data, url: `data:${mimeType};base64,${data}`, ...(frame === undefined ? {} : { frame }) });
+    return true;
+  };
+  const data = jsonRecord(tool.result?.data);
+  if (hasComputerMedia(tool)) {
+    for (const media of computerToolMedia(tool)) {
+      if (media.image !== undefined && pushInline(media.image, media.frame)) continue;
+      if (media.frame !== undefined) items.push({ kind: "frame", key: media.key, frame: media.frame });
+    }
+  } else {
+    const fields = toolFields(tool);
+    const each = (value: JsonValue | undefined) => {
+      if (Array.isArray(value)) for (const entry of value) pushInline(entry);
+      else pushInline(value);
+    };
+    each(data?.media);
+    each(fields.media);
+    each(fields.image);
+    each(fields.images);
+    each(fields.screenshot);
+    if (typeof fields.screenshotData === "string") pushInline({ data: fields.screenshotData, mimeType: fields.mimeType ?? null });
+  }
+  let omitted = jsonNumber(data?.mediaOmitted) ?? (data?.omitted === "image" ? 1 : 0);
+  if (omitted > 0 && items.length === 0) {
+    const kind = toolKind(tool);
+    const path = kind === "read" || kind === "inspect_image" ? toolHeaderFileTarget(tool)?.meta.path : undefined;
+    if (path !== undefined && IMAGE_FILE_PATH.test(path)) {
+      items.push({ kind: "file", key: `file:${path}`, path });
+      omitted -= 1;
+    }
+  }
+  if (omitted > 0) items.push({ kind: "omitted", key: "omitted", count: omitted });
+  const result = items.length === 0
+    ? NO_TOOL_IMAGES
+    : { items, count: items.reduce((total, item) => total + (item.kind === "omitted" ? item.count : 1), 0) };
+  toolImagesCache.set(tool, result);
+  return result;
 }
 
 const PLAN_PROPOSE_PATH = /^xd:\/\/propose\/?$/i;
@@ -1409,8 +1486,10 @@ export function batchSummary(thinking: readonly ThinkView[], tools: readonly Too
   let askFirst = "";
   let add = 0;
   let del = 0;
+  let images = 0;
   for (const tool of tools) {
     if (isAskPending(tool) || isPlanProposeTool(tool)) continue;
+    images += toolImages(tool).count;
     const kind = toolKind(tool);
     const fields = toolFields(tool);
     const path = jsonString(fields.path) ?? jsonString(fields.target);
@@ -1454,6 +1533,9 @@ export function batchSummary(thinking: readonly ThinkView[], tools: readonly Too
   }
   if (files.size) {
     parts.push(zh ? `阅读 ${files.size} 个文件` : `Read ${files.size} ${files.size === 1 ? "file" : "files"}`);
+  }
+  if (images) {
+    parts.push(zh ? `查看 ${images} 张图片` : `Viewed ${images} ${images === 1 ? "image" : "images"}`);
   }
   if (searches) {
     parts.push(zh ? `搜索 ${searches} 次` : `${searches} ${searches === 1 ? "search" : "searches"}`);

@@ -114,6 +114,8 @@ declare global {
         notify(payload: { title: string; body?: string }): Promise<void>;
         /** 用系统默认浏览器打开 https 链接（Main `shell.openExternal`，不是 Electron 窗）。 */
         openUrl(payload: { url: string }): Promise<void>;
+        /** 供应商站点图标（Main 抓取，返回小 data: URL）；旧版安装没有。 */
+        fetchProviderIcon?(payload: { url: string }): Promise<{ readonly ok: true; readonly icon: string } | { readonly ok: false; readonly reason: "skipped" | "not-found" | "invalid" }>;
         /** 打开 Host 日志目录。路径留在 Main，不回传。 */
         openLogDir(): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }>;
         /** 另存近期 Host 日志。路径留在 Main，不回传。 */

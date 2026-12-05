@@ -129,6 +129,8 @@ Git 提交就是版本历史和恢复点，日常改动不再做 `backup/` 快�
 
 只有一个检查入口：`scripts/check.mjs`。按改动范围选切片，不要每次都跑全量。
 
+本机若存在 `.tools/build-cache/run.cjs`，构建、测试和依赖安装优先经它执行（如 `node .tools/build-cache/run.cjs npm run check -- --fast`），将缓存与临时文件放到项目盘的 `tmp/build-cache/`，避免写入 C 盘。该配置仅限当前 checkout、不入库；其他 checkout 未配置时沿用原命令。
+
 ```bash
 npm run check                          # 架构约束 + 选择器规则 + 动效规则 + 编译 + 核心包/渲染测试
 npm run check -- --fast                # 只做架构约束、选择器规则、动效规则和编译

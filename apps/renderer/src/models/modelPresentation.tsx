@@ -1,6 +1,6 @@
 import type { AvailableModelRecord, ModelCatalogEntry, ModelProviderRecord } from "@omp-studio/client-contract";
-import { Brand, hasBrand } from "../brands";
 import { Icon, type IconName } from "../icons";
+import { ProviderIcon } from "./providerIcon/ProviderIcon";
 import { useI18n } from "../i18n";
 
 export const ROLE_ICONS: Record<string, IconName> = {
@@ -140,9 +140,10 @@ export function ModelPickCaps({ model }: { model: ModelPickItem }) {
   );
 }
 
-export function ProviderGlyph({ id, local = false }: { id: string; local?: boolean }) {
-  if (id && hasBrand(id)) return <Brand id={id} extra="sm" />;
-  return <Icon name={local ? "monitor" : "server"} extra="sm" />;
+/** Inline provider icon for pickers and lists; names and URLs come from the local provider directory. */
+export function ProviderGlyph({ id, name }: { id: string; local?: boolean; name?: string }) {
+  if (!id) return <Icon name="server" extra="sm" />;
+  return <ProviderIcon id={id} {...(name ? { name } : {})} />;
 }
 
 export function fmtK(n?: number): string {

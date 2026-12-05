@@ -1,0 +1,109 @@
+/* 工具行 / 批次摘要上「模型看过的图」。缩略图不高于所在行的行盒（.tl-row 最小
+   24px、.batch-sum 13px × 1.5），挂上卸下都不改变行高。 */
+.tool-thumbs {
+  --tool-thumb: 18px;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  min-width: 0;
+}
+.tl-row .tool-thumbs { margin-left: auto; }
+.tl-row .tool-thumbs + .tl-chev { margin-left: 0; }
+.tool-thumbs[data-variant="summary"] { gap: 0; }
+
+.tool-thumb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--tool-thumb);
+  height: var(--tool-thumb);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface-2);
+  color: var(--text-faint);
+  font: inherit;
+  cursor: default;
+  transition: border-color var(--dur-fast) var(--ease), scale var(--dur-fast) var(--ease);
+}
+button.tool-thumb { cursor: zoom-in; }
+button.tool-thumb:is(.is-frame, .is-file, .is-omitted) { cursor: pointer; }
+button.tool-thumb:hover { border-color: var(--accent-border); scale: 1.08; }
+button.tool-thumb:focus-visible { outline: 1.5px solid var(--accent-border); outline-offset: 1px; }
+.tool-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.tool-thumb.is-omitted { border-style: dashed; background: transparent; }
+
+/* 摘要行上叠放：后一张压住前一张的左边，外圈描一道底色把它们分开。 */
+.tool-thumbs[data-variant="summary"] .tool-thumb {
+  box-shadow: 0 0 0 1.5px var(--surface);
+}
+.tool-thumbs[data-variant="summary"] .tool-thumb + .tool-thumb { margin-left: -6px; }
+.tool-thumbs[data-variant="summary"] .tool-thumb:hover { position: relative; z-index: 1; }
+
+.tool-thumbs-more {
+  flex: none;
+  margin-left: 4px;
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  color: var(--text-faint);
+}
+
+.batch-sum-line {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+}
+.batch-sum-line > .batch-sum { flex: 1 1 auto; width: auto; min-width: 0; }
+
+.tool-thumb-peek {
+  position: fixed;
+  z-index: var(--z-tip);
+  width: 248px;
+  padding: 4px;
+  box-sizing: border-box;
+  border: 1px solid var(--border-float);
+  border-radius: var(--r-8);
+  background: var(--surface);
+  box-shadow: var(--shadow-menu);
+  pointer-events: none;
+  animation: var(--motion-pop);
+}
+.tool-thumb-peek:not([data-placed]) { visibility: hidden; }
+.tool-thumb-peek-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 150px;
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+  color: var(--text-faint);
+  overflow: hidden;
+}
+.tool-thumb-peek[data-kind="omitted"] .tool-thumb-peek-frame { height: 72px; }
+.tool-thumb-peek-frame img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.tool-thumb-peek-frame .icon { width: 28px; height: 28px; }
+.tool-thumb-peek-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 4px 2px;
+  min-width: 0;
+}
+.tool-thumb-peek-name {
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  color: var(--text-2);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tool-thumb-peek-hint { font-size: var(--fs-11); color: var(--text-faint); }

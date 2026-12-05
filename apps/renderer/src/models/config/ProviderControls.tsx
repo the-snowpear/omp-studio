@@ -2,9 +2,9 @@ import type { ModelExecutionMetadata } from "@omp-studio/client-contract";
 import { AppSelect } from "../../AppSelect";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { ModelAuthType, ModelCatalogEntry, ModelDiscoveryResult } from "@omp-studio/client-contract";
+import type { ModelAuthType, ModelCatalogEntry, ModelDiscoveryResult, ModelProviderRecord } from "@omp-studio/client-contract";
 import { resolveModelPrice } from "@omp-studio/client-contract";
-import { Brand, hasBrand } from "../../brands";
+import { ProviderIcon } from "../providerIcon/ProviderIcon";
 import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { getModelAuthTypes } from "../../preview/modelConfigFixtures";
@@ -87,12 +87,9 @@ export function DiscoveryResultBlock({ result }: { result: ModelDiscoveryResult 
   );
 }
 
-export function BrandMark({ id, local, status }: { id: string; local?: boolean; status?: string }) {
-  if (hasBrand(id)) {
-    return <span className="pv-brand"><Brand id={id} extra="lg" /></span>;
-  }
-  const tone = status === "available" ? "green" : status === "disabled" ? "purple" : "amber";
-  return <span className={`pv-fallback a-ic ${tone}`} aria-hidden="true"><Icon name={local ? "monitor" : "server"} extra="lg" /></span>;
+/** Provider card icon: user choice, built-in brand, site icon or monogram (status is shown elsewhere on the card). */
+export function BrandMark({ provider }: { provider: Pick<ModelProviderRecord, "id" | "name" | "website" | "endpointUrl"> }) {
+  return <ProviderIcon variant="tile" id={provider.id} name={provider.name} website={provider.website} endpointUrl={provider.endpointUrl} />;
 }
 
 export function AuthTypeSelect({

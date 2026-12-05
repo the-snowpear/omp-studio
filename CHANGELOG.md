@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 模型供应商支持品牌标识、网站图标、本地上传和自定义字母图标，选择保存在本机。
+- Model providers support brand marks, site icons, local uploads and custom monograms, with preferences stored locally.
+- 工具调用行与折叠摘要展示模型查看过的图片，支持大图预览和截图跳转；连续工具链按响应轮次交替显示色带。
+- Show viewed images in tool rows and collapsed summaries, with full-size previews and frame links, and alternate rail colors by response round.
+
 ### Changed
 
 - 图片窗口的缩放控件移到标题行，编辑工具改为不占用图片空间的浮窗；支持旋转、翻转、比例裁剪、画笔 / 矩形 / 箭头 / 文字标注、撤销，以及复制和另存为编辑后的副本。JPEG 保持 JPEG，其余导出 PNG，不覆盖原文件。
@@ -16,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 修复 Skills 读取与同类长工具正文无限撑高的问题；保留 Markdown 排版，加入限高与卡内滚动，并恢复缺少类型信息的技能正文解析。
 - Cap Skills reads and other long tool bodies with in-card scrolling while preserving Markdown formatting, including skill content without MIME metadata.
+- 对空 assistant 消息、空白文本和协议占位符合并相邻工具调用；实际文字与思考内容仍分段显示。
+- Merge adjacent tool calls across empty assistant messages, blank text and protocol placeholders; preserve boundaries for meaningful text and thinking.
 
 ## [0.2.14] - 2026-12-04
 

@@ -1,0 +1,50 @@
+/* Provider icons: monogram chips, fetched or uploaded pictures, and the editor. */
+
+.prov-mono {
+  --mono: var(--tint-violet);
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  color: var(--mono);
+  background: color-mix(in srgb, var(--mono) 16%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mono) 22%, transparent);
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.02em;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+}
+.prov-mono.is-inline {
+  width: 16px; height: 16px; border-radius: 4px;
+  font-size: 8px; vertical-align: -3px;
+}
+.prov-mono.is-tile { width: 32px; height: 32px; border-radius: var(--r-8); font-size: calc(12px * var(--text-font-scale)); }
+.prov-mono.is-hero { width: 40px; height: 40px; border-radius: var(--r-10); font-size: calc(15px * var(--text-font-scale)); }
+
+.prov-ic-img { object-fit: contain; }
+.prov-tile .prov-ic-img { width: 22px; height: 22px; border-radius: 4px; }
+.prov-tile.is-hero { width: 40px; height: 40px; border-radius: var(--r-10); }
+.prov-tile.is-hero .brand { width: 22px; height: 22px; }
+.prov-tile.is-hero .prov-ic-img { width: 28px; height: 28px; border-radius: 6px; }
+
+/* Editor: preview, source choice and the controls for the chosen source. */
+.prov-icon-field { grid-column: 1 / -1; }
+.prov-icon-editor {
+  display: flex; gap: var(--sp-14); align-items: flex-start;
+  padding: var(--sp-12); border: 1px solid var(--border); border-radius: var(--r-10);
+  background: var(--bg-inset);
+}
+.prov-icon-editor.is-drop { border-color: var(--accent-border); background: var(--accent-softer); }
+.prov-icon-body { display: flex; flex-direction: column; gap: var(--sp-10); min-width: 0; flex: 1; }
+.prov-icon-body .seg { align-self: flex-start; flex-wrap: wrap; }
+.prov-icon-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8); }
+.prov-icon-hint { font-size: calc(12px * var(--text-font-scale)); color: var(--text-3); }
+.prov-icon-letters { width: 64px; text-align: center; }
+.prov-swatch {
+  width: 22px; height: 22px; border-radius: 50%; padding: 0; flex: none;
+  border: 2px solid transparent; background: var(--sw); background-clip: padding-box; cursor: pointer;
+}
+.prov-swatch[aria-pressed="true"],
+.prov-swatch-custom[data-on] { border-color: var(--sw); box-shadow: inset 0 0 0 2px var(--surface); background-clip: border-box; }
+.prov-swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.prov-swatch-custom { position: relative; overflow: hidden; background: conic-gradient(#f43f5e, #f59e0b, #22c55e, #06b6d4, #6366f1, #d946ef, #f43f5e); }
+.prov-swatch-custom[data-on] { background: var(--sw); }
+.prov-swatch-custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }

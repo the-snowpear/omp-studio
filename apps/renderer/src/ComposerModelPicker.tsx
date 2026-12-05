@@ -31,6 +31,7 @@ import { hostErrorMessage } from "./hostError";
 import { MODEL_THINKING, createPreviewModelConfig } from "./preview/modelConfigFixtures";
 import { usePreviewMode } from "./preview/PreviewContext";
 import { ModelPickCaps, ModelPickCopy, ModelThinkingBadge, ProviderGlyph, ROLE_ICONS, ROLE_TINTS, groupModelsByProvider } from "./models/modelPresentation";
+import { providerIconStore } from "./models/providerIcon/providerIconStore";
 import { ThinkingSliderPopover, ThinkingTrack } from "./composer/ThinkingSlider";
 
 type MenuKind = "none" | "model" | "thinking";
@@ -293,7 +294,7 @@ export function ComposerModelMenu({
               {groups.length > 1 ? <div className="cmp-model-scopes" role="group" aria-label={zh ? "按供应商筛选" : "Filter by provider"}>
                 <button type="button" aria-pressed={!scope} onClick={() => setScope(undefined)}>{zh ? "全部" : "All"}</button>
                 {groups.map(group => <button type="button" key={group.providerId} aria-pressed={scope === group.providerId.toLowerCase()} onClick={() => setScope(value => value === group.providerId.toLowerCase() ? undefined : group.providerId.toLowerCase())}>
-                  <ProviderGlyph id={group.providerId} local={group.local} />{group.providerName}
+                  <ProviderGlyph id={group.providerId} name={group.providerName} />{group.providerName}
                 </button>)}
               </div> : null}
               {chooseEffort && <div className="cmp-model-effort">
@@ -316,7 +317,7 @@ export function ComposerModelMenu({
                 <div className="rms-group" key={group.providerId} role="group" aria-label={group.providerName}>
                   <div className="rms-group-label">
                     <span className="rms-brand" aria-hidden="true">
-                      <ProviderGlyph id={group.providerId} local={group.local} />
+                      <ProviderGlyph id={group.providerId} name={group.providerName} />
                     </span>
                     <span className="rms-group-name">{group.providerName}</span>
                     <span className="rms-group-count">{group.models.length}</span>
@@ -404,7 +405,9 @@ export function ComposerModelPicker({
   useEffect(() => {
     let cancelled = false;
     if (preview) {
-      setData(createPreviewModelConfig(zh));
+      const fixture = createPreviewModelConfig(zh);
+      providerIconStore(true).remember(fixture.providers);
+      setData(fixture);
       setLoadError(null);
       setLoading(false);
       return () => {
@@ -416,6 +419,7 @@ export function ComposerModelPicker({
       .query("models.get", {})
       .then((next) => {
         if (cancelled) return;
+        providerIconStore(false).remember(next.providers);
         setData(next);
         setLoadError(next.unavailableReason ?? null);
       })

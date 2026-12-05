@@ -460,7 +460,7 @@ export function RoleModelPicker({
                     <div className="rms-group" key={group.providerId} role="group" aria-label={group.providerName}>
                       <div className="rms-group-label">
                         <span className="rms-brand" aria-hidden="true">
-                          <ProviderGlyph id={group.providerId} local={group.local} />
+                          <ProviderGlyph id={group.providerId} name={group.providerName} />
                         </span>
                         <span className="rms-group-name">{group.providerName}</span>
                         <span className="rms-group-count">{group.models.length}</span>
