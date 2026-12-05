@@ -4,10 +4,27 @@ import { contractFixtures } from "@omp-studio/testkit";
 import { __resetAppSettingsForTests, updateAppSettings } from "../settings/appSettings";
 import { closeConversationTestClients, host, mount, selector } from "../test/conversationHost";
 import { ConversationWorkspaceStore } from "./store";
+import { useConversationView } from "./Context";
+import { useTerminalStore, type TerminalSessions } from "../terminalSessions";
+
+let terminalOwner: { store: TerminalSessions; documentId: string } | undefined;
 
 vi.mock("../HomePage", () => ({ HomePage: () => null }));
 vi.mock("../SettingsPage", () => ({ SettingsPage: () => null }));
 vi.mock("../TerminalPane", () => ({ TerminalPane: () => null }));
+vi.mock("../preview/mode", async original => ({
+  ...await original<typeof import("../preview/mode")>(),
+  PREVIEW_MODE_SWITCH_ENABLED: true,
+}));
+vi.mock("../WorkbenchHealth", async original => {
+  const { WorkbenchHealth } = await original<typeof import("../WorkbenchHealth")>();
+  return { WorkbenchHealth: () => {
+    const store = useTerminalStore();
+    const view = useConversationView();
+    if (view?.active) terminalOwner = { store, documentId: view.document.id };
+    return <WorkbenchHealth />;
+  } };
+});
 vi.setConfig({ testTimeout: 15_000 });
 
 afterEach(async () => {
@@ -16,6 +33,7 @@ afterEach(async () => {
   localStorage.clear();
   window.history.replaceState(null, "", "/");
   __resetAppSettingsForTests(null);
+  terminalOwner = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -193,22 +211,50 @@ it("allows explicitly staging Full Access (yolo) on a cold draft before first pr
   ]);
 });
 
-it("adopts the created session without sending when legacy fallback preference fails, avoiding duplicate session.create on retry", async () => {
+it.each(["session.thinking.set", "permissions.mode.set"])("retries %s on the created session before sending the first prompt", async failedCommand => {
   const h = host(undefined, false);
   seedHistory(h);
   await mount(h.client);
   const editor = typeDraft("keep my draft on fallback error");
   await choosePreset();
-  h.failNextCommand("session.thinking.set");
+  h.failNextCommand(failedCommand);
 
   fireEvent.keyDown(editor, { key: "Enter" });
-  await waitFor(() => expect(h.calls.filter(call => call.name === "session.thinking.set")).toHaveLength(1));
+  await waitFor(() => expect(h.calls.filter(call => call.name === failedCommand)).toHaveLength(1));
   await waitFor(() => expect(editor.textContent).toContain("keep my draft on fallback error"));
   expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(0);
   expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(1);
 
-  // Retry sends directly to the already-adopted session without creating a second session.
+  expect(screen.getByRole("button", { name: "Permission Mode: Review" })).toBeTruthy();
   fireEvent.keyDown(editor, { key: "Enter" });
   await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(1));
-  expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(1);
+  const writes = h.calls.map(call => call.name).filter(name => coldCommands.has(name) || name === "core.prompt");
+  expect(writes).toEqual(failedCommand === "session.thinking.set"
+    ? ["session.create", "session.thinking.set", "session.thinking.set", "permissions.mode.set", "core.prompt"]
+    : ["session.create", "session.thinking.set", "permissions.mode.set", "permissions.mode.set", "core.prompt"]);
+  expect(screen.getByRole("button", { name: "Permission Mode: Review" })).toBeTruthy();
+});
+
+it("keeps the real editor and draft mounted through a preview round trip", async () => {
+  const create = vi.fn(async () => ({ id: "terminal-original", name: "Shell", cwd: "fixture" }));
+  const dispose = vi.fn(async () => {});
+  vi.stubGlobal("ompStudioTerminal", { create, dispose, onData: () => () => {}, onExit: () => () => {} });
+  const h = host();
+  seedHistory(h);
+  await mount(h.client);
+  const editor = typeDraft("keep the original draft");
+  const { store, documentId } = terminalOwner!;
+  await act(async () => { await store.create(null, h.workspaceId, undefined, documentId); });
+
+  fireEvent.click(screen.getByRole("button", { name: "Enter preview mode" }));
+  await screen.findByRole("button", { name: "Exit preview mode" });
+  expect(editorOf()).not.toBe(editor);
+  await act(async () => {});
+  expect(store.snapshot().sessions.some(session => session.id === "terminal-original")).toBe(true);
+  expect(dispose).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Exit preview mode" }));
+  await screen.findByRole("button", { name: "Enter preview mode" });
+  expect(editorOf()).toBe(editor);
+  expect(editor.textContent).toContain("keep the original draft");
+  expect(dispose).not.toHaveBeenCalled();
 });

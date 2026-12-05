@@ -563,7 +563,7 @@ for (const connected of [false, true]) test(`draft model reads ${connected ? "bo
       privateEndpoint: fakePrivateEndpoint().port,
       resolver: { probe: fullParityProbe() }, preference: { kind: "system", executable: executablePath, allowLimited: false },
       runtimeSession: { ...root.port, sessionFor: () => undefined,
-        anyConnectedSession: preferred => { assert.equal(preferred, "workspace-draft"); return connected ? resident : undefined; },
+        connectedSessionForWorkspace: workspaceId => { assert.equal(workspaceId, "workspace-draft"); return connected ? resident : undefined; },
         openContextSession: async () => { launches++; return undefined; } },
       facade: { resolveImportWorkspace: async () => profileDirectory, models: { get: () => configuration } as HostModelsService },
     });

@@ -90,6 +90,7 @@ import { type ThreadWaitKind } from "../sidebar/threadWait";
 import { streamingProjectHistoryRefreshKey, useProjectHistories, withoutDeletedSessions } from "../sidebar/useProjectHistories";
 import { createResumeGenerationGate, ensureSelectedSessionActive, type NewSessionWaitResult } from "../sessionLifecycle";
 import { createSerialTaskQueue } from "../workspaceActionQueue";
+import { applyDraftPreset, draftSessionInput, DRAFT_PRESET_MEMORY_KEY } from "./draftSession";
 import { type ArchivePending, type ClientStateSource, type ProjectShellActionResult, type Route, type SecondaryRoute, type ShellChrome, type ShellDialog, type ThreadRowActionKind, type ViewState } from "./types";
 import { CURRENT_PROJECT, PROJECT_THREADS_INITIAL, PROJECT_THREADS_PAGE, PROJECT_THREADS_QUERY_MAX, type SelectedProject } from "./sessionSelection";
 import { SECONDARY_META, isSecondary, snapshotFrom } from "./shellState";
@@ -167,12 +168,7 @@ function isSnapshotStarted(
   );
 }
 
-const DRAFT_PRESET_MEMORY_KEY = "draft-preset";
 const COMPOSER_DRAFTS_MEMORY_KEY = "composer-drafts";
-
-function createdThinkingMatches(model: OperatorStateSnapshot["model"], desired: NonNullable<DraftSessionPreset["thinking"]>): boolean {
-  return (model?.configuredThinking ?? model?.thinking ?? "off") === desired;
-}
 
 export function AppShell({ state, client, healthReady, onRoute, selectedHistoryId, onSelectThread, onNewThread, projectsLoading, onWorkspacesChange, onHistoryChange }: {
   state: ViewState;
@@ -2061,12 +2057,14 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     const creatingScope = dockSelectionRef.current;
     const previousSessionId = client.getState?.()?.entities.snapshot?.sessionId;
     const adoptCreated = (sessionId: string) => {
-      setDraftPreset(undefined);
       adoptDraftSession({ sessionId, workspaceId: creatingScope.project, fromScope: creatingScope });
     };
     const pending = work()
       .then((created): NewSessionWaitResult => {
-        if (created?.sessionId) adoptCreated(created.sessionId);
+        if (created?.sessionId) {
+          adoptCreated(created.sessionId);
+          setDraftPreset(undefined);
+        }
         return { ok: true, ...(created?.sessionId === undefined ? {} : { sessionId: created.sessionId as SessionId }) };
       })
       .catch((error): NewSessionWaitResult => {
@@ -2086,34 +2084,33 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       });
     sessionCreateWaitRef.current = pending;
   }, [adoptDraftSession, client, setDraftPreset]);
-  const ensureNewSession = useCallback((preset?: DraftSessionPreset) => {
+  const ensureNewSession = useCallback((preset = draftPreset) => {
     if (previewMode.preview || sessionCreateWaitRef.current) return;
     runSessionCreate(() => workspaceActionQueue.enqueue(async () => {
-      const input: CommandInput<"session.create"> = {
-        ...(mdi?.document.ref.noContextFiles ? { noContextFiles: true } : {}),
-        ...(preset?.model === undefined ? {} : { model: preset.model.selector }),
-        ...(preset?.thinking === undefined ? {} : { thinking: preset.thinking }),
-        ...(preset?.approvalMode === undefined ? {} : { approvalMode: preset.approvalMode }),
-      };
-      const handle = await client.command("session.create", input);
+      const handle = await client.command("session.create", draftSessionInput(preset, mdi?.document.ref.noContextFiles));
       const created = await waitReceipt<OperatorStateSnapshot>(client, handle.requestId);
       try {
-        if (preset?.thinking !== undefined && !createdThinkingMatches(created.model, preset.thinking)) {
-          const fallback = await client.command("session.thinking.set", { level: preset.thinking });
-          await waitReceipt(client, fallback.requestId);
-        }
-        if (preset?.approvalMode !== undefined && created.approvalMode !== preset.approvalMode) {
-          const fallback = await client.command("permissions.mode.set", { mode: preset.approvalMode });
-          await waitReceipt(client, fallback.requestId);
-        }
+        await applyDraftPreset(client, created, preset, zhRef.current);
       } catch (error) {
-        const wrapped = error instanceof Error ? error : new Error(String(error));
-        throw Object.assign(wrapped, { createdSessionId: created.sessionId });
+        const message = hostErrorMessage(error, zhRef.current ? "应用会话预设失败" : "Failed to apply session preferences");
+        throw Object.assign(new Error(message), { createdSessionId: created.sessionId });
       }
       refreshSessionTitles();
       return created;
     }));
-  }, [client, mdi?.document.ref.noContextFiles, previewMode.preview, runSessionCreate, refreshSessionTitles, workspaceActionQueue]);
+  }, [client, draftPreset, mdi?.document.ref.noContextFiles, previewMode.preview, runSessionCreate, refreshSessionTitles, workspaceActionQueue]);
+
+  const retryDraftPreset = useCallback(async (sessionId: string) => {
+    if (previewMode.preview || !draftPreset || mdi?.document.ref.sessionId !== sessionId) return;
+    await workspaceActionQueue.enqueue(async () => {
+      const current = client.getState?.()?.entities.snapshot;
+      if (!current || current.sessionId !== sessionId) {
+        throw new Error(zhRef.current ? "会话已切换，请重新发送。" : "The session changed. Please send again.");
+      }
+      await applyDraftPreset(client, current, draftPreset, zhRef.current, true);
+      setDraftPreset(undefined);
+    });
+  }, [client, draftPreset, mdi?.document.ref.sessionId, previewMode.preview, setDraftPreset, workspaceActionQueue]);
 
   const reuseEmptyDraft = useCallback((targetId: string | null, workspaceId: string | undefined, noContextFiles = false) => {
     if (!mdi?.active || !mdi.view || sessionCreateWaitRef.current || creatingSession || selectedProvisionalSessionId !== undefined) return false;
@@ -3061,10 +3058,10 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const canvasThreadId = selected?.threadId ?? mdi?.document.ref.threadId ?? (mdi ? undefined : state.bootstrap?.selected?.threadId);
   const draftPresetEditable = !previewMode.preview
     && mdi !== null
-    && selectedProvisionalSessionId === undefined
     && !creatingSession
-    && isUnboundDraftRef(mdi.document.ref)
-    && canvasSessionId === undefined;
+    && (canvasSessionId === undefined
+      ? isUnboundDraftRef(mdi.document.ref)
+      : draftPreset !== undefined && mdi.document.ref.sessionId === canvasSessionId);
   const railPresented = !dock.railHiddenByDefault && dock.layout.rail.mode !== "hidden";
   const flushDockHosts = useCallback(() => {
     if (!mdi) {
@@ -3214,7 +3211,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     mdi.store.shellBridge.publish({
       documentId: mdi.document.id, viewContext: mdi, dockEngine, dockMeters,
       executionTargetId: executionTarget.id, onSelectTarget: executionTarget.select,
-      client, state, chrome, theme, route: state.route,
+      theme, route: state.route,
       titlebar: titlebarProps, nav: navProps, sidebar: sidebarProps, sessionReferences,
     });
   });
@@ -3462,6 +3459,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
             draftPresetEditable={draftPresetEditable}
             {...(draftPreset === undefined ? {} : { draftPreset })}
             onDraftPresetChange={setDraftPreset}
+            {...(draftPresetEditable && canvasSessionId !== undefined ? { retryDraftPreset } : {})}
             {...(creatingSession ? { sessionCreating: true } : {})}
             {...(previewMode.preview ? { previewProjectId: chrome.previewProjectId, previewThreadId: chrome.previewThreadId, onPreviewDeckWait: setPreviewDeckWait } : {})}
             onSelectProject={chrome.onSelectProject}
@@ -3697,5 +3695,5 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
 }
 
 function StandaloneBackground({ mdi, children, ...props }: { mdi: boolean; children: ReactNode } & Omit<ComponentProps<typeof BackgroundProvider>, "children">) {
-  return mdi ? children : <BackgroundProvider key={props.preview ? "background-preview" : "background-real"} {...props}>{children}</BackgroundProvider>;
+  return mdi ? children : <BackgroundProvider {...props}>{children}</BackgroundProvider>;
 }

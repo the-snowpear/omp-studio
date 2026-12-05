@@ -69,7 +69,13 @@ export class NodeRuntimeProcessPort implements RuntimeProcessPort {
 
     const spawned = deferred<void>();
     child.once("spawn", spawned.resolve);
-    child.once("error", spawned.reject);
+    child.once("error", error => {
+      spawned.reject(error);
+      // A failed OS spawn has no process to contain and emits no exit event.
+      if (child.pid === undefined && this.#process === child) {
+        this.#process = undefined;
+      }
+    });
     try {
       await Promise.race([spawned.promise, exit.promise.then((result) => Promise.reject(processExitError(result)))]);
       await this.options.containment.attach?.(child);
@@ -91,11 +97,12 @@ export class NodeRuntimeProcessPort implements RuntimeProcessPort {
       if (this.#process === child) {
         try {
           await this.options.containment.forceStop(child);
-          await settlesWithin(exit.promise, this.options.forceStopTimeoutMs ?? 5_000);
+          if (!(await settlesWithin(exit.promise, this.options.forceStopTimeoutMs ?? 5_000))) {
+            throw new Error("Runtime process did not exit after forced containment stop");
+          }
         } catch (forceError) {
           cleanupError = forceError;
         }
-        if (this.#process === child) this.#process = undefined;
       }
       if (cleanupError !== undefined) {
         throw new AggregateError([error, cleanupError], "Runtime startup failed and containment cleanup also failed");

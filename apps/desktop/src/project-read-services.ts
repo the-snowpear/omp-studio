@@ -7,7 +7,7 @@ import { onDesktopLanguageChange } from "./desktop-language-shared.js";
 
 /** Authority lifetime; workspace paths are captured, never read from a mutable selection. */
 export class ProjectReadServices {
-  readonly runtimeReads: SharedRuntimeReadCache;
+  readonly runtimeReads = new SharedRuntimeReadCache();
   readonly archiveBudget = new SessionArchiveWorkerPool();
   readonly metadata = new SharedProjectReads();
   readonly telemetry = new SharedArchiveTelemetry<QueryResult<"session.telemetry.read"> | undefined>();
@@ -23,9 +23,6 @@ export class ProjectReadServices {
       for (const [key, value] of Object.entries(source.diagnostics())) counters[`${name}.${key}`] = value;
     return counters;
   });
-  constructor(authorityId = "local") {
-    this.runtimeReads = new SharedRuntimeReadCache({ authorityId });
-  }
   archive(cwd: string): SessionArchiveReaderPort {
     return this.archiveBudget.reader(cwd);
   }

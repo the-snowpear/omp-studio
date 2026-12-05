@@ -7,7 +7,7 @@ import { timeTravelService } from "./time-travel-service.js";
 import { randomUUID } from "node:crypto";
 import type { WorkspaceId, WorkspaceListReadModel, SessionId } from "@omp-studio/client-contract";
 import type { ThreadId } from "@omp-studio/studio-protocol";
-import { desktopText } from "./desktop-language-shared.js";
+import { desktopText, getDesktopLanguage } from "./desktop-language-shared.js";
 
 /**
  * Desktop Host composition (FRONTEND_INTEGRATION.md §9.2).
@@ -227,8 +227,8 @@ export type DesktopSessionSwitchIntent =
 
 export interface DesktopRuntimeSessionPort {
   sessionFor?(sessionId: string, workspaceId?: string): DesktopRuntimeSession | undefined;
-  /** Synchronous read-only borrow from this Host's connected resident pool. */
-  anyConnectedSession?(preferredWorkspaceId?: string): DesktopRuntimeSession | undefined;
+  /** Synchronous read-only borrow within the requested workspace. */
+  connectedSessionForWorkspace?(workspaceId: string): DesktopRuntimeSession | undefined;
   /** Await native in-process fork/branch identity adoption and transfer the writer lease. */
   synchronizeSessionIdentity?(session: DesktopRuntimeSession): Promise<void>;
   openContextSession?(workspace: { workspaceId: string; cwd: string }, intent: DesktopSessionSwitchIntent): Promise<DesktopRuntimeSession | undefined>;
@@ -243,6 +243,8 @@ export interface DesktopRuntimeSessionPort {
    * at most once per composition.
    */
   start(context: DesktopRuntimeSessionContext): Promise<DesktopRuntimeSession | undefined>;
+  /** Signal pending launches before waiting for the composition's startup queue to drain. */
+  cancelStartup?(): void;
   /** Consult native close hooks without stopping, draining, or closing client sessions. */
   confirmClose?(): Promise<boolean>;
   /** Gracefully stops the Runtime if this port started one; no-op otherwise. */
@@ -530,11 +532,13 @@ function bindSessionStreams(
 function cacheSessionReadManifests(context: FacadeContext, session: DesktopRuntimeSession): void {
   const hello = session.hello();
   if (!hello) return;
-  context.projectReads.runtimeReads.setRuntimeIdentity(hello.runtimeVersion, hello.upstreamCommit);
+  const reads = context.projectReads.runtimeReads;
+  const scope = { cwd: context.workspaceCwd.current, locale: getDesktopLanguage() };
+  reads.setRuntimeIdentity(hello.runtimeVersion, hello.upstreamCommit);
   const commandManifest = session.commandManifest();
-  if (commandManifest) context.projectReads.runtimeReads.setCommandManifest(commandManifest);
+  if (commandManifest) reads.setCommandManifest(scope, commandManifest);
   const capabilities = session.capabilityManifest();
-  if (capabilities) context.projectReads.runtimeReads.setCapabilityManifest(capabilities);
+  if (capabilities) reads.setCapabilityManifest(scope, capabilities);
 }
 
 interface FacadeContext extends SessionForwarders {
@@ -953,7 +957,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
           } }),
       ...(context.runtimeSession?.applyApprovalMode === undefined
         ? {}
-        : { applyApprovalMode: (mode) => context.runtimeSession!.applyApprovalMode!(mode, sessionRef.current) }),
+        : { applyApprovalMode: (mode, source) => context.runtimeSession!.applyApprovalMode!(mode, source ?? sessionRef.current) }),
       ...(context.runtimeSession?.evacuateResident === undefined
         ? {}
         : { evacuateResident: (sessionId, options) => {
@@ -1081,7 +1085,9 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
     runtime: {
       currentSession: () => sessionRef.current?.controller,
       readModelSession: () => {
-        const candidate = context.runtimeSession?.anyConnectedSession?.(context.selectedWorkspace.current?.workspaceId);
+        const workspaceId = context.selectedWorkspace.current?.workspaceId;
+        if (workspaceId === undefined) return undefined;
+        const candidate = context.runtimeSession?.connectedSessionForWorkspace?.(workspaceId);
         const hello = candidate?.hello();
         const snapshot = candidate?.controller.publication()?.snapshot;
         if (!candidate || !hello || !snapshot) return undefined;
@@ -1183,7 +1189,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
         // Fork/branch reuses this Worker. Recovery must follow its new identity,
         // not the session the view originally opened.
         wanted = publication.snapshot.sessionId;
-      }, candidate => cacheSessionReadManifests(root, candidate));
+      }, candidate => cacheSessionReadManifests(context, candidate));
       const publication = controller.publication();
       if (publication) context.publications.publish(publication);
     }
@@ -1495,7 +1501,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
       startupStage("launch", stageStarted, seams);
     } catch (error) {
       seams.hostLog?.write("error", "runtime.start.fail", errorDetailForLog(error));
-      if (context.runtimeTouched.current && this.#runtimeSession !== undefined) {
+      if (!startup.closing && context.runtimeTouched.current && this.#runtimeSession !== undefined) {
         await bestEffort(() => this.#runtimeSession!.stop());
       }
       if (startup.canPublish) {
@@ -1714,6 +1720,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
       }
     };
     const startupSettled = this.#facadeContext.startup.close();
+    this.#runtimeSession?.cancelStartup?.();
     await runCleanup(() => this.#facadeContext.sessionPurge.dispose());
     for (const outcome of await Promise.allSettled([...this.#contexts].map(context => context.close()))) {
       if (outcome.status === "rejected") capture(outcome.reason);
@@ -1802,7 +1809,7 @@ export async function createDesktopHostComposition(options: DesktopCompositionOp
       const interaction = new DesktopInteractionHost(sessionRef);
       const authority = authorityIdentityFromLease(lease);
       const facadeContext: FacadeContext = {
-        projectReads: new ProjectReadServices(authority.authorityId),
+        projectReads: new ProjectReadServices(),
         evaluationOwner: {},
         sessionFileOperations: new Map(),
         sessionPurge: createNodeSessionPurgeMaintenance({

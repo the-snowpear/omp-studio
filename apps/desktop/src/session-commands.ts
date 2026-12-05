@@ -415,13 +415,13 @@ export function createDesktopSemanticCommands(options: {
         }
         created = next.controller.publication()?.snapshot ?? created;
       }
-      if (input?.approvalMode !== undefined && created.approvalMode !== input.approvalMode) {
+      if (input?.approvalMode !== undefined) {
         if (options.applyApprovalMode) {
-          const applied = await options.applyApprovalMode(input.approvalMode);
+          const applied = await options.applyApprovalMode(input.approvalMode, next);
           if (applied.syncStatus !== "complete") {
             throw new StudioHostError("COMMAND_BLOCKED", desktopText("无法将所选权限模式同步到全部 Runtime 会话。", "Unable to synchronize the selected approval mode across Runtime sessions."));
           }
-        } else {
+        } else if (created.approvalMode !== input.approvalMode) {
           const receipt = await next.controller.invoke({
             type: "studio.request",
             requestId: randomUUID() as RequestId,
@@ -541,7 +541,7 @@ export function createDesktopSemanticCommands(options: {
           "Approval mode sync is not available on this Host composition",
         );
       }
-      return await options.applyApprovalMode(mode as ApprovalMode);
+      return await options.applyApprovalMode(mode as ApprovalMode, session);
     },
     invoke: async (operation: StudioOperation, requestId?) => {
       if (requestId === undefined || requestId.length === 0) {

@@ -135,11 +135,12 @@ function facade(models: HostModelsService, runtime?: HostRuntimeAccess, invoke?:
   });
 }
 
-test("draft models.get hits verified authority cache before borrowing a Runtime, with file and write invalidation", async () => {
+test("draft models.get hits verified workspace cache before reading config or borrowing a Runtime", async () => {
   const runtime = new ModelRuntime();
   let fingerprint = "models-a";
-  const cache = new SharedRuntimeReadCache({ authorityId: "authority-a", fingerprint: async () => fingerprint });
-  const models = { get: () => config(), setRole: async () => ({ applied: true, runtimeEffect: "immediate" as const }) } as unknown as HostModelsService;
+  const cache = new SharedRuntimeReadCache({ fingerprint: async () => fingerprint });
+  let configReads = 0;
+  const models = { get: () => { configReads++; return config(); }, setRole: async () => ({ applied: true, runtimeEffect: "immediate" as const }) } as unknown as HostModelsService;
   const live = liveModels(runtime);
   const owner = facade(models, live, undefined, cache);
   let borrowed = 0;
@@ -163,6 +164,7 @@ test("draft models.get hits verified authority cache before borrowing a Runtime,
     assert.equal(cached.result.availability?.status, "verified");
     assert.deepEqual(cached.result.availableModels.map(model => model.id), ["a", "b"]);
     assert.equal(runtime.opened, reads);
+    assert.equal(configReads, 1);
     assert.equal(borrowed, 0);
     assert.equal(ensured, 0);
 
@@ -192,9 +194,10 @@ test("draft models.get hits verified authority cache before borrowing a Runtime,
 });
 
 test("shared manifests expose commands and only environment-readonly capabilities to an unbound draft", async () => {
-  const cache = new SharedRuntimeReadCache({ authorityId: "authority-a", fingerprint: async () => "same" });
-  cache.setCommandManifest({ generatedAt: "now", upstreamCommit: "commit", hash: "verified", commands: [], unclassifiedBuiltins: [] });
-  cache.setCapabilityManifest({
+  const cache = new SharedRuntimeReadCache({ fingerprint: async () => "same" });
+  const scope = { cwd: "workspace", locale: "en" as const };
+  cache.setCommandManifest(scope, { generatedAt: "now", upstreamCommit: "commit", hash: "verified", commands: [], unclassifiedBuiltins: [] });
+  cache.setCapabilityManifest(scope, {
     profile: "full-parity-v1", generatedAt: "now", hash: "runtime-hash",
     capabilities: [
       { id: "operator.manifest", grade: "stable", version: 1, evidence: "runtime" },
@@ -210,13 +213,45 @@ test("shared manifests expose commands and only environment-readonly capabilitie
     assert.equal(commands.result.hash, "verified");
     const bootstrap = await draft.bootstrap();
     assert.deepEqual(bootstrap.capabilityManifest.capabilities.map(capability => capability.id), ["operator.manifest"]);
+    assert.equal(cache.getCommandManifest({ ...scope, cwd: "other" }), undefined);
+    assert.equal(cache.getCommandManifest({ ...scope, locale: "zh" }), undefined);
   } finally { await draft.close(); }
+});
+
+test("an in-flight cached read is invalidated by a model write from another facade", async () => {
+  const fingerprintStarted = deferred<void>();
+  const fingerprintReady = deferred<string>();
+  let delayFingerprint = false;
+  const cache = new SharedRuntimeReadCache({ fingerprint: async () => {
+    if (!delayFingerprint) return "same";
+    fingerprintStarted.resolve();
+    return fingerprintReady.promise;
+  } });
+  const models = { get: () => config() } as unknown as HostModelsService;
+  const owner = facade(models, liveModels(new ModelRuntime()), undefined, cache);
+  const draft = facade(models, { hello: () => undefined, snapshot: () => undefined, deferRuntimeForModelRead: () => true }, undefined, cache);
+  try {
+    await owner.query({ queryName: "models.get", input: {} });
+    const warm = await draft.query({ queryName: "models.get", input: {} });
+    assert.ok(warm.ok && warm.result.availability?.status === "verified");
+    delayFingerprint = true;
+    const read = draft.query({ queryName: "models.get", input: {} });
+    await fingerprintStarted.promise;
+    cache.invalidateModels();
+    fingerprintReady.resolve("same");
+    const result = await read;
+    assert.ok(result.ok && result.result.availability?.status === "unverified");
+  } finally {
+    fingerprintReady.resolve("same");
+    await owner.close();
+    await draft.close();
+  }
 });
 
 test("shared verified models never cross authority cache instances", async () => {
   const runtime = new ModelRuntime();
-  const first = new SharedRuntimeReadCache({ authorityId: "authority-a", fingerprint: async () => "same" });
-  const second = new SharedRuntimeReadCache({ authorityId: "authority-b", fingerprint: async () => "same" });
+  const first = new SharedRuntimeReadCache({ fingerprint: async () => "same" });
+  const second = new SharedRuntimeReadCache({ fingerprint: async () => "same" });
   const owner = facade({ get: () => config() } as unknown as HostModelsService, liveModels(runtime), undefined, first);
   const draft = facade({ get: () => config() } as unknown as HostModelsService, {
     hello: () => undefined, snapshot: () => undefined, deferRuntimeForModelRead: () => true,

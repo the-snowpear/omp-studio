@@ -18,17 +18,18 @@ function assertTarget(target: RuntimeModelReadTarget, signal: AbortSignal): void
 
 /** Only ongoing reads share work. Each caller first obtains a live native generation; nothing is cached by cwd. */
 export class RuntimeModelSnapshotReads {
-  readonly #pending = new WeakMap<object, Map<string, Promise<{ readonly model: ModelConfigReadModel; readonly page: ModelAvailablePage }>>>();
+  readonly #pending = new WeakMap<object, Map<string, Promise<ModelConfigReadModel>>>();
 
   async read(
     target: RuntimeModelReadTarget,
     loadConfig: () => ModelConfigReadModel | Promise<ModelConfigReadModel>,
     signal: AbortSignal,
-    onVerified?: (page: ModelAvailablePage) => void | Promise<void>,
   ): Promise<ModelConfigReadModel> {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.#attempt(target, loadConfig, signal, onVerified);
+        const model = await this.#attempt(target, loadConfig, signal);
+        assertTarget(target, signal);
+        return model;
       } catch (error) {
         // A mid-page auth/config refresh expires the entire lease. Never stitch old and new pages.
         const failure = error as { code?: string; retryable?: boolean };
@@ -41,7 +42,6 @@ export class RuntimeModelSnapshotReads {
     target: RuntimeModelReadTarget,
     loadConfig: () => ModelConfigReadModel | Promise<ModelConfigReadModel>,
     signal: AbortSignal,
-    onVerified?: (page: ModelAvailablePage) => void | Promise<void>,
   ): Promise<ModelConfigReadModel> {
     assertTarget(target, signal);
     const first = await target.read({ kind: "models.available.read", sessionId: target.sessionId, limit: 200 }) as ModelAvailablePage;
@@ -62,9 +62,7 @@ export class RuntimeModelSnapshotReads {
       }
       const result = await task;
       assertTarget(target, signal);
-      await onVerified?.(result.page);
-      assertTarget(target, signal);
-      return result.model;
+      return result;
     } finally {
       signal.removeEventListener("abort", onAbort);
       await release();
@@ -76,7 +74,7 @@ export class RuntimeModelSnapshotReads {
     first: ModelAvailablePage,
     loadConfig: () => ModelConfigReadModel | Promise<ModelConfigReadModel>,
     signal: AbortSignal,
-  ): Promise<{ readonly model: ModelConfigReadModel; readonly page: ModelAvailablePage }> {
+  ): Promise<ModelConfigReadModel> {
     const config = await loadConfig();
     assertTarget(target, signal);
     const models = [...first.models];
@@ -92,7 +90,6 @@ export class RuntimeModelSnapshotReads {
     // The config read may have crossed a credential change even for a single-page catalog.
     await target.read({ kind: "models.available.read", sessionId: target.sessionId, cursor: first.cursor });
     assertTarget(target, signal);
-    const page = { ...first, models };
-    return { model: withRuntimeModels(config, page), page };
+    return withRuntimeModels(config, { ...first, models });
   }
 }

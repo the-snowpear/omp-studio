@@ -35,7 +35,9 @@ export type ModelPickGroup = {
   readonly models: ReadonlyArray<ModelPickItem>;
 };
 
-function toPickItem(model: AvailableModelRecord, entry?: ModelCatalogEntry): ModelPickItem {
+export type ModelPickerCandidate = AvailableModelRecord | (ModelCatalogEntry & { readonly provider: string });
+
+function toPickItem(model: ModelPickerCandidate, entry?: ModelCatalogEntry): ModelPickItem {
   const contextWindow = entry?.contextWindow ?? model.contextWindow;
   return {
     execution: { ...model, ...entry },
@@ -52,10 +54,10 @@ function toPickItem(model: AvailableModelRecord, entry?: ModelCatalogEntry): Mod
 }
 
 export function groupModelsByProvider(
-  models: ReadonlyArray<AvailableModelRecord>,
+  models: readonly ModelPickerCandidate[],
   providers: ReadonlyArray<ModelProviderRecord>,
 ): ModelPickGroup[] {
-  const buckets = new Map<string, AvailableModelRecord[]>();
+  const buckets = new Map<string, ModelPickerCandidate[]>();
   for (const model of models) {
     const list = buckets.get(model.provider);
     if (list) list.push(model);

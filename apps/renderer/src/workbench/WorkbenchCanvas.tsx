@@ -62,7 +62,7 @@ import { ComposerModePicker } from "../ComposerModePicker";
 import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer";
 import { dragComposerCapsule } from "../composer/capsuleDrag";
 import { useOpenFile } from "../files/fileLinks";
-import { composerSlashCatalog, composerSlashExecute, planComposerSend, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
+import { composerSlashCatalog, composerSlashExecute, planComposerSend, resolveSlashExecute, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
 import { executeSlashCommand } from "../composer/executeSlash";
 import { LuxOrbit } from "../lux/LuxOrbit";
 import { composerFollowUpEnabled, composerOwnerSessionId, composerOwnsLiveSnapshot, composerPromptEnabled, composerQueueEnabled, composerRunningForTarget, createComposerDispatchGate, promptTargetChanged, visibleQueuedMessages } from "../composer/dispatch";
@@ -227,7 +227,7 @@ const PROMPT_SEND_PHASE_LABEL: Record<PromptSendPhase, string> = {
   initiating: "Initiating",
 };
 
-export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, onComposerDraftChange, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
+export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, onComposerDraftChange, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
   workbenchVisible: boolean;
   railMode: "hidden" | "expanded" | "compact";
   state: ViewState;
@@ -247,6 +247,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   draftPresetEditable?: boolean;
   draftPreset?: DraftSessionPreset;
   onDraftPresetChange?: (preset: DraftSessionPreset) => void;
+  retryDraftPreset?: (sessionId: SessionId) => Promise<void>;
   previewProjectId?: string;
   previewThreadId?: string;
   onPreviewDeckWait?: (kind: ThreadWaitKind | undefined) => void;
@@ -1338,12 +1339,11 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   // A live turn stays clickable; Runtime applies the write on the next prompt.
   const approvalMode: ApprovalMode = preview
     ? previewApprovalMode
-    : draftPresetEditable
-      ? draftPreset?.approvalMode ?? "yolo"
-      : executionMatches
-      ? (snapshot?.approvalMode ?? "yolo")
-      : "yolo";
-  const approvalIndeterminate = !preview && !executionMatches && (!draftPresetEditable || draftPreset?.approvalMode === undefined);
+    : (draftPresetEditable ? draftPreset?.approvalMode : undefined)
+      ?? (executionMatches ? snapshot?.approvalMode : undefined)
+      ?? "yolo";
+  const approvalIndeterminate = !preview && (!executionMatches || snapshot === undefined)
+    && (!draftPresetEditable || draftPreset?.approvalMode === undefined);
   const approvalNextTurnOnly =
     !preview &&
     executionMatches &&
@@ -1719,11 +1719,12 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const dispatchPrompt = async (payload: ComposerSnapshot, options?: { readonly asFollowUp?: boolean; readonly waitForReady?: boolean }): Promise<boolean> => {
     if (!promptDispatchGate.tryEnter()) return false;
     const plan = planComposerSend(payload, slashCatalog);
-    let outboundPayload = payload;
     let optimisticRequestId: string | undefined;
     let readySessionId: SessionId | undefined;
     const targetSessionId = selectedSessionId as SessionId | undefined;
     const targetThreadId = selectedThreadId;
+    const startingDraft = options?.waitForReady && !preview && targetSessionId === undefined &&
+      (snapshot === undefined || draftPresetEditable);
     setComposerSubmitted(true);
     try {
       if (plan.kind === "execute") {
@@ -1731,21 +1732,23 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           setComposerError(zhRef.current ? "当前回合进行中，斜杠指令请等结束后再发。" : "A turn is running; wait until it finishes before sending slash commands.");
           return false;
         }
+        if (startingDraft || retryDraftPreset) {
+          const action = resolveSlashExecute(plan.command, plan.args);
+          if (action.kind === "typed" || action.kind === "invoke") {
+            if (startingDraft) ensureNewSession?.(draftPreset);
+            const ready = await waitForNewSession?.();
+            if (ready?.ok === false) throw new Error(ready.error);
+            if (targetSessionId !== undefined && retryDraftPreset) await retryDraftPreset(targetSessionId);
+          }
+        }
         return await runSlashCommand(plan.command, plan.args, payload.images);
       }
-      if (plan.kind === "apply-then-prompt") {
-        for (const step of plan.apply) {
-          const ok = await runSlashCommand(step.command, step.args);
-          if (!ok) return false;
-        }
-        if (snapshotIsEmpty(plan.snapshot) && plan.snapshot.images.length === 0) return true;
-        outboundPayload = plan.snapshot;
+      const outboundPayload = plan.kind === "prompt" ? payload : plan.snapshot;
+      const hasPrompt = outboundPayload.text.trim() !== "" || outboundPayload.images.length > 0;
+      if (!hasPrompt && plan.kind !== "apply-then-prompt") return false;
+      if (startingDraft) {
+        ensureNewSession?.(draftPreset);
       }
-      if (plan.kind === "follow-up") {
-        outboundPayload = plan.snapshot;
-      }
-      const trimmed = outboundPayload.text.trim();
-      if (!trimmed && outboundPayload.images.length === 0) return false;
       const acceptedPromptTitle = provisionalThreadTitle(outboundPayload.text);
       const rememberSubmittedPrompt = (sessionId: SessionId | undefined) => {
         if (acceptedPromptTitle === undefined) return;
@@ -1766,7 +1769,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       const resumed = targetSessionId !== undefined && snapshot?.sessionId !== targetSessionId;
       const outbound = promptInputOf(outboundPayload);
       const commandName = options?.asFollowUp === true || plan.kind === "follow-up" ? "core.followUp" : "core.prompt";
-      if (commandName === "core.prompt") {
+      if (hasPrompt && commandName === "core.prompt") {
         optimisticRequestId = `optimistic:${Date.now()}:${nextOptimisticPromptId++}`;
         const pending: PendingUser = {
           requestId: optimisticRequestId,
@@ -1776,7 +1779,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           knownItemIds: convoRef.current.state.items.map((item) => item.itemId),
           doc: outboundPayload.doc,
         };
-        const initialPhase: PromptSendPhase = sessionCreating === true || (targetSessionId === undefined && snapshot === undefined) || resumed
+        const initialPhase: PromptSendPhase = sessionCreating === true || startingDraft || resumed
           ? "starting"
           : "sending";
         convoRef.current.trackPending(pending);
@@ -1787,8 +1790,10 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         const ready = await waitForNewSession();
         if (!ready.ok) throw { code: "SESSION_CREATE_FAILED", message: ready.error };
         readySessionId = ready.sessionId;
-        rememberSubmittedPrompt(readySessionId);
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        if (readySessionId !== undefined) {
+          rememberSubmittedPrompt(readySessionId);
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }
       }
       if (worktreeWait.current) {
         await worktreeWait.current.promise;
@@ -1804,12 +1809,22 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         ...(targetSessionId === undefined ? {} : { selectedSessionId: targetSessionId }),
         ...(targetThreadId === undefined ? {} : { selectedThreadId: targetThreadId }),
       });
+      if (targetSessionId !== undefined && retryDraftPreset) await retryDraftPreset(targetSessionId);
       if (promptTargetChanged({
         sent: { selectedSessionId: targetSessionId, selectedThreadId: targetThreadId },
         current: selectedTargetRef.current,
         createdSessionId: readySessionId ?? (targetSessionId === undefined ? snapshot?.sessionId : undefined),
       })) {
         throw { code: "STATE_VERSION_CONFLICT", message: zhRef.current ? "发送期间已切换会话，本次发送已取消，草稿已恢复。" : "Session switched while sending; send cancelled and draft restored." };
+      }
+      if (plan.kind === "apply-then-prompt") {
+        for (const step of plan.apply) {
+          if (await runSlashCommand(step.command, step.args)) continue;
+          if (optimisticRequestId !== undefined) convoRef.current.dropPending(optimisticRequestId);
+          setOptimisticPrompt(undefined);
+          return false;
+        }
+        if (!hasPrompt) return true;
       }
       if (resumed) {
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -1942,9 +1957,6 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (!ready && slash === undefined) return;
     setComposerError(undefined);
     replaceDraft(emptySnapshot());
-    if (!preview && selectedSessionId === undefined && (snapshot === undefined || draftPresetEditable)) {
-      ensureNewSession?.(draftPresetEditable ? draftPreset : undefined);
-    }
     if (!(await dispatchPrompt(payload, { waitForReady: waitForNewSession !== undefined }))) {
       replaceDraft(payload);
     }
@@ -2976,7 +2988,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   preview={preview}
                   mode={approvalMode}
                   {...(approvalIndeterminate ? { indeterminate: true } : {})}
-                  disabled={approvalDisabled && !draftPresetEditable}
+                  disabled={draftPresetEditable ? sending : approvalDisabled}
                   nextTurnOnly={approvalNextTurnOnly}
                   onInteract={() => setComposerExpanded(true)}
                   onChange={(mode) => {
@@ -3042,13 +3054,13 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   preview={preview}
                   client={client}
                   refreshKey={`${selectedSessionId ?? ""}·${(preview ? previewThreadId : selectedThreadId) ?? ""}`}
-                  {...(!draftPresetEditable && executionMatches && snapshot !== undefined ? { snapshot } : {})}
+                  {...(executionMatches && snapshot !== undefined && (!draftPresetEditable || selectedSessionId !== undefined) ? { snapshot } : {})}
                   can={can}
                   canStartSession={canPrepareModel}
                   draftEditable={draftPresetEditable}
                   {...(draftPreset === undefined ? {} : { draftPreset })}
                   {...(onDraftPresetChange === undefined ? {} : { onDraftPresetChange })}
-                  busy={busy}
+                  busy={busy || sending}
                   onRun={runModelPreference}
                   openNonce={modelMenuNonce}
                 />

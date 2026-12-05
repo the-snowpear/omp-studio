@@ -94,12 +94,32 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
         if (request.commandName === "session.create") await createReady;
         if (failCommand === request.commandName) {
           failCommand = undefined;
-          emit({ kind: "command.receipt", receipt: { requestId: request.requestId, commandName: request.commandName, status: "failed", error: { code: "COMMAND_BLOCKED", message: "Unsupported thinking level" }, observedAt: new Date().toISOString() } });
+          emit({ kind: "command.receipt", receipt: { requestId: request.requestId, commandName: request.commandName, status: "failed", error: { code: "INVALID_ARGUMENT", message: "Could not apply preference" }, observedAt: new Date().toISOString() } });
           return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
         }
-        const result = request.commandName === "session.create" || request.commandName === "session.resume" || request.commandName === "session.model.set"
+        let result: unknown = request.commandName === "session.create" || request.commandName === "session.resume" || request.commandName === "session.model.set"
           ? publishModel((request.input as { model?: string; selector?: string }).model ?? (request.input as { selector?: string }).selector, atomicPreset ? request.input as CommandInput<"session.create"> : undefined)
           : {};
+        if (request.commandName === "session.thinking.set" || request.commandName === "permissions.mode.set") {
+          const snapshot = current.snapshot!;
+          const active = {
+            ...snapshot,
+            stateVersion: (snapshot.stateVersion + 1) as typeof snapshot.stateVersion,
+          };
+          if (request.commandName === "session.thinking.set") {
+            const { level } = request.input as CommandInput<"session.thinking.set">;
+            if (active.model) active.model = {
+              ...active.model, configuredThinking: level, thinking: level === "auto" ? "high" : level,
+            };
+            result = active;
+          } else {
+            const { mode } = request.input as CommandInput<"permissions.mode.set">;
+            active.approvalMode = mode;
+            result = { mode, syncStatus: "complete", appliedSessions: 1, failedSessions: 0 };
+          }
+          current = { ...current, snapshot: active, stateVersion: active.stateVersion };
+          emit({ kind: "snapshot", snapshot: active });
+        }
         if (request.commandName === "core.prompt") {
           const sessionId = current.snapshot!.sessionId, turnId = `turn:${messages.length}`;
           const streaming = (value: boolean) => {
@@ -138,7 +158,6 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
     failNextCommand: (name: string) => { failCommand = name; },
   };
 }
-
 export async function mount(client: StudioClientImpl, options: { language?: "zh" | "en"; preview?: boolean; marks?: boolean } = {}) {
   localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, options.preview ? "1" : "0");
@@ -152,4 +171,3 @@ export async function mount(client: StudioClientImpl, options: { language?: "zh"
   await waitFor(() => expect(document.querySelector("#workbench")).not.toBeNull());
   await waitFor(() => expect(document.querySelector('.cw-document [aria-busy="true"]#appRoot')).toBeNull());
 }
-

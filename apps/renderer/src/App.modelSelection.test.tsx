@@ -152,12 +152,17 @@ describe("model selection in a cold conversation", () => {
     await waitFor(() => expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(1));
     editor.textContent = "second prompt";
     fireEvent.input(editor);
+    let streamed = false;
+    const stopWatching = h.client.onState(state => {
+      if (state.entities.snapshot?.isStreaming) streamed = true;
+    });
     releaseCreate();
     expect(h.calls.filter(call => call.name === "session.create").map(call => call.input)).toEqual([{ model: selector }]);
     expect(h.calls.some(call => call.name === "runtime.ensure" || call.name === "core.prompt")).toBe(false);
     await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(1));
-    await waitFor(() => expect(h.client.getState()?.entities.snapshot?.isStreaming).toBe(true));
     await waitFor(() => expect(h.client.getState()?.entities.snapshot?.isStreaming).toBe(false));
+    stopWatching();
+    expect(streamed).toBe(true);
     expect(editor.textContent).toBe("second prompt");
     fireEvent.keyDown(editor, { key: "Enter" });
     await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(2));

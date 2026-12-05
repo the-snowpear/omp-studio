@@ -1,12 +1,11 @@
 import type { ComponentProps } from "react";
-import type { StudioClient } from "@omp-studio/client-contract";
 import type { SessionReferencesProvider } from "../composer/SessionReferences";
 import type { DockEngine } from "../dock/DockContext";
 import type { PanelMeters } from "../dock/panelMeters";
 import type { AppNavRail } from "../NavRail";
 import type { AppSidebar } from "../sidebar/AppSidebar";
 import type { Titlebar } from "../workbench/Titlebar";
-import type { Route, ShellChrome, ViewState } from "../workbench/types";
+import type { Route, ShellChrome } from "../workbench/types";
 import type { useConversationView } from "./Context";
 
 export type WorkbenchShellBinding = {
@@ -16,9 +15,6 @@ export type WorkbenchShellBinding = {
   dockMeters: PanelMeters;
   executionTargetId: string | null;
   onSelectTarget: (targetId: string | null) => Promise<void>;
-  client: StudioClient;
-  state: ViewState;
-  chrome: ShellChrome;
   theme: ShellChrome["theme"];
   route: Route;
   titlebar: ComponentProps<typeof Titlebar>;

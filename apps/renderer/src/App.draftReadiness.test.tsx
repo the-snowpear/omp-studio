@@ -22,8 +22,13 @@ afterEach(() => {
 
 function configuredModels(): ModelConfigReadModel {
   const fixture = createPreviewModelConfig(false);
+  const provider = fixture.providers[0]!;
   return {
     ...fixture,
+    providers: [{
+      ...provider, enabled: true,
+      models: [{ ...provider.models[0]!, id: "configured", selector: `${provider.id}/configured`, name: "Configured chat", kind: "chat" }],
+    }],
     roles: [{ ...fixture.roles.find(role => role.id === "default")!, primary: "test/draft-default" }],
     availableModels: [],
     availability: { status: "unverified", source: "none" },
@@ -54,6 +59,25 @@ it("shows a draft's configured default, refreshes on opening, and keeps an in-fl
   });
   expect(pill.getAttribute("aria-description")).toBe("refreshed-default");
   expect(query).toHaveBeenCalledTimes(2);
+  expect(models.availableModels).toEqual([]);
+});
+
+it("offers configured chat models in the cold draft without changing Host availability", async () => {
+  const models = configuredModels();
+  const client = { query: vi.fn(async () => models) } as unknown as StudioClient;
+  const stage = vi.fn();
+  const run = vi.fn();
+  render(<I18nProvider forcedLanguage="en"><PreviewModeProvider>
+    <ComposerModelPicker client={client} preview={false} draftEditable onDraftPresetChange={stage}
+      can={() => false} busy={false} onRun={run} />
+  </PreviewModeProvider></I18nProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Select Model" }));
+  fireEvent.click(await screen.findByRole("button", { name: "More Models" }));
+  fireEvent.click(await screen.findByRole("option", { name: /Configured chat/ }));
+  expect(stage).toHaveBeenCalledWith(expect.objectContaining({ model: {
+    selector: models.providers[0]!.models[0]!.selector, roleId: null,
+  } }));
+  expect(run).not.toHaveBeenCalled();
   expect(models.availableModels).toEqual([]);
 });
 

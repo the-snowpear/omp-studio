@@ -6,7 +6,7 @@ import { isWorkbenchOperationKind, type ArtifactTextInput } from "@omp-studio/st
 import { hostText, isHostLocaleZh } from "./locale.js";
 import { RuntimeModelSnapshotReads } from "./runtime-model-snapshot.js";
 import { withRuntimeModels } from "./omp-models-adapter.js";
-import type { SharedRuntimeReadCache } from "./shared-environment-reads.js";
+import type { RuntimeReadScope, SharedRuntimeReadCache } from "./shared-environment-reads.js";
 /**
  * StudioHostClientFacade — the P1 presentation-neutral product API.
  *
@@ -1560,7 +1560,8 @@ export class StudioHostClientFacade implements ClientTransport {
     if (!this.#hasSnapshot()) throw unavailableError(`${request.commandName} requires a Runtime snapshot`);
     if (isComputerWorkspaceCommand(request.commandName)) await this.#requireComputerCapability(request.commandName);
     const operation = { ...request.input, kind: request.commandName } as unknown as StudioOperation;
-    const invalidateModels = (MODEL_SERVICES_COMMAND_KINDS as readonly string[]).includes(request.commandName);
+    const invalidateModels = (MODEL_SERVICES_COMMAND_KINDS as readonly string[]).includes(request.commandName)
+      || request.commandName === "runtime.settings.set";
     return this.#commandLocalTask(request, () => service.invoke!(operation, request.requestId), invalidateModels ? {
       onAccepted: () => this.#invalidateModelReads(),
       onCompleted: () => this.#invalidateModelReads(),
@@ -2273,14 +2274,14 @@ export class StudioHostClientFacade implements ClientTransport {
 
   async #queryCapabilities(): Promise<CapabilityManifest> {
     return this.#resolveManifest(this.#options.capabilityManifest, () =>
-      (!this.#currentSnapshotRef() ? this.#options.sharedRuntimeReads?.getReadonlyCapabilities() : undefined)
+      (!this.#currentSnapshotRef() ? this.#options.sharedRuntimeReads?.getReadonlyCapabilities(this.#runtimeReadScope()) : undefined)
       ?? neutralCapabilityManifest(this.#options.diagnostics.now()),
     );
   }
 
   async #queryCommandManifest(): Promise<OperatorCommandManifest> {
     return this.#resolveManifest(this.#options.commandManifest, () =>
-      (!this.#currentSnapshotRef() ? this.#options.sharedRuntimeReads?.getCommandManifest() : undefined)
+      (!this.#currentSnapshotRef() ? this.#options.sharedRuntimeReads?.getCommandManifest(this.#runtimeReadScope()) : undefined)
       ?? neutralCommandManifest(this.#options.diagnostics.now()),
     );
   }
@@ -2861,6 +2862,10 @@ export class StudioHostClientFacade implements ClientTransport {
     this.#options.sharedRuntimeReads?.invalidateModels();
   }
 
+  #runtimeReadScope(): RuntimeReadScope {
+    return { cwd: this.#options.workspaceCwd?.(), locale: isHostLocaleZh() ? "zh" : "en" };
+  }
+
   async #queryModels(attempt = 0): Promise<ModelConfigReadModel> {
     const service = this.#options.models;
     if (service === undefined) {
@@ -2896,20 +2901,20 @@ export class StudioHostClientFacade implements ClientTransport {
     }
     const ownSession = this.#runtimeSession();
     const ownSnapshot = this.#currentSnapshotRef();
-    const cwd = this.#options.workspaceCwd?.();
-    const locale = isHostLocaleZh() ? "zh" : "en";
+    const scope = this.#runtimeReadScope();
+    const { cwd, locale } = scope;
     const deferredDraft = (!ownSession || !ownSnapshot) && this.#options.runtime?.deferRuntimeForModelRead?.() === true;
     const shared = this.#options.sharedRuntimeReads;
     if (deferredDraft && shared) {
+      const epoch = shared.modelWriteEpoch;
       try {
-        const cached = await shared.getModelSnapshot({ cwd, locale });
-        if (cached) {
-          const writeEpoch = shared.modelWriteEpoch;
-          const config = await service.get();
-          if (shared.modelWriteEpoch === writeEpoch && !this.#closed) return withRuntimeModels(config, cached);
-        }
+        const cached = await shared.getModels(scope);
+        this.#readLifetime.signal.throwIfAborted();
+        if (cached && shared.modelWriteEpoch === epoch && this.#options.workspaceCwd?.() === cwd &&
+            isHostLocaleZh() === (locale === "zh") && !this.#runtimeSession()) return cached;
       } catch {
         // A failed disk fingerprint is a cache miss; the live path remains authoritative.
+        this.#readLifetime.signal.throwIfAborted();
       }
     }
     const borrowed = !ownSession || !ownSnapshot ? this.#options.runtime?.readModelSession?.() : undefined;
@@ -2926,37 +2931,32 @@ export class StudioHostClientFacade implements ClientTransport {
     const snapshot = borrowed?.snapshot ?? this.#currentSnapshotRef();
     if (!session || !snapshot) return withRuntimeModels(await service.get());
     const epoch = this.#modelReadEpoch;
+    const hello = borrowed
+      ? { runtimeVersion: borrowed.runtimeVersion, upstreamCommit: borrowed.upstreamCommit }
+      : this.#options.runtime?.hello();
+    if (hello) shared?.setRuntimeIdentity(hello.runtimeVersion, hello.upstreamCommit);
+    const sharedEpoch = shared?.modelWriteEpoch;
     const isCurrent = () => {
-      if (this.#closed || this.#options.workspaceCwd?.() !== cwd || isHostLocaleZh() !== (locale === "zh") || this.#modelReadEpoch !== epoch) return false;
+      if (this.#closed || this.#options.workspaceCwd?.() !== cwd || isHostLocaleZh() !== (locale === "zh") ||
+          this.#modelReadEpoch !== epoch || shared?.modelWriteEpoch !== sharedEpoch) return false;
       const current = this.#currentSnapshotRef();
       if (borrowed) return this.#runtimeSession() === ownSession && current === ownSnapshot && (borrowed.isCurrent?.() ?? true);
       return this.#runtimeSession() === session && current?.runtimeId === snapshot.runtimeId &&
         current.runtimeEpoch === snapshot.runtimeEpoch && current.sessionId === snapshot.sessionId;
     };
-    const sharedEpoch = shared?.modelWriteEpoch;
     const fingerprintPromise = shared ? shared.fingerprint(cwd).catch(() => undefined) : undefined;
-    const hello = borrowed
-      ? { runtimeVersion: borrowed.runtimeVersion, upstreamCommit: borrowed.upstreamCommit }
-      : this.#options.runtime?.hello();
     try {
-      return await this.#modelReads.read({
+      const model = await this.#modelReads.read({
         owner: session,
-        key: JSON.stringify([snapshot.runtimeId, snapshot.runtimeEpoch, snapshot.sessionId, cwd, locale, epoch]),
+        key: JSON.stringify([snapshot.runtimeId, snapshot.runtimeEpoch, snapshot.sessionId, cwd, locale, epoch, sharedEpoch]),
         sessionId: snapshot.sessionId,
         isCurrent,
         read: operation => session.readRuntimeView(operation),
-      }, service.get.bind(service), this.#readLifetime.signal, page => {
-        if (!shared || sharedEpoch === undefined || fingerprintPromise === undefined || (!borrowed && !hello)) return;
-        const runtimeVersion = hello?.runtimeVersion ?? "";
-        const upstreamCommit = hello?.upstreamCommit ?? "";
-        shared.setRuntimeIdentity(runtimeVersion, upstreamCommit);
-        shared.scheduleModelSnapshot({
-          cwd,
-          locale,
-          runtimeVersion,
-          upstreamCommit,
-        }, page, sharedEpoch, fingerprintPromise);
-      });
+      }, service.get.bind(service), this.#readLifetime.signal);
+      if (shared && sharedEpoch !== undefined && fingerprintPromise && hello) {
+        shared.rememberModels(scope, model, sharedEpoch, fingerprintPromise);
+      }
+      return model;
     } catch {
       this.#readLifetime.signal.throwIfAborted();
       if (!isCurrent() && attempt === 0) return this.#queryModels(1);

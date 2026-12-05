@@ -21,6 +21,7 @@ import { hostText } from "./locale.js";
 import { getStatsDbPath } from "./omp-discovery/paths.js";
 import { sanitizeDisplayText } from "./read-models.js";
 import type { HostUsageService } from "./services.js";
+import { localDate, readUsageDbRows } from "./usage-db.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -33,7 +34,6 @@ const DECISION_APIS = new Set([
 const MODEL_ID_MAX = 64;
 const SYNC_THROTTLE_MS = 30_000;
 const SYNC_TIMEOUT_MS = 60_000;
-const YEAR_LOOKBACK_DAYS = 400;
 
 const DASHBOARD_URL = "http://127.0.0.1:3847/";
 const DASHBOARD_PROBE_MS = 800;
@@ -102,19 +102,6 @@ function isoNow(nowMs: number): string {
   return new Date(nowMs).toISOString();
 }
 
-function localDate(ts: number): string {
-  const date = new Date(ts);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function startOfLocalDay(ts: number): number {
-  const date = new Date(ts);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-}
-
 function labelModel(raw: string): string {
   return sanitizeDisplayText(raw, MODEL_ID_MAX) ?? "unknown";
 }
@@ -136,7 +123,7 @@ async function usageDbKey(dbPath: string, nowMs: number): Promise<string | undef
   if (db === undefined) return undefined;
   // WAL commits need not change stats.db until a checkpoint. The local date
   // also matters: the hourly series rolls over even when neither file changes.
-  return [dbPath, db.mtimeMs, db.size, wal?.mtimeMs ?? "", wal?.size ?? "", localDate(nowMs)].join("\0");
+  return [db.ino, db.mtimeMs, db.size, wal?.ino, wal?.mtimeMs, wal?.size, localDate(nowMs)].join("\0");
 }
 
 export async function defaultLocateOmp(): Promise<string | undefined> {
@@ -245,105 +232,63 @@ function collapseHours(rows: ReadonlyArray<HourRow>, kept: ReadonlySet<string>, 
 }
 
 async function readUsageDb(dbPath: string, nowMs: number): Promise<TokenUsageReadModel | undefined> {
-  let DatabaseSync: typeof import("node:sqlite").DatabaseSync | undefined;
-  try {
-    ({ DatabaseSync } = await import("node:sqlite"));
-  } catch {
-    return undefined;
+  const rows = await readUsageDbRows(dbPath, nowMs).catch(() => undefined);
+  if (!rows) return undefined;
+  const yearStartDate = `${new Date(nowMs).getFullYear()}-01-01`;
+
+  const byDateTotal = new Map<string, number>();
+  const modelDays: ModelDayRow[] = [];
+  const hourRows: HourRow[] = [];
+  const dayModelAcc = new Map<string, number>();
+
+  for (const { date, hour, model: rawModel, tokens } of rows.byHour) {
+    const model = labelModel(typeof rawModel === "string" ? rawModel : "");
+    byDateTotal.set(date, (byDateTotal.get(date) ?? 0) + tokens);
+    const key = `${date}\0${model}`;
+    dayModelAcc.set(key, (dayModelAcc.get(key) ?? 0) + tokens);
+    if (hour !== null) hourRows.push({ hour, model, tokens });
   }
-  if (DatabaseSync === undefined) return undefined;
-  if (!(await fileExists(dbPath))) return undefined;
 
-  let db: InstanceType<typeof import("node:sqlite").DatabaseSync> | undefined;
-  try {
-    db = new DatabaseSync(`file:${dbPath.replaceAll("\\", "/")}?mode=ro`, { readOnly: true });
-    const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get();
-    if (table === undefined) return undefined;
+  for (const [key, tokens] of dayModelAcc) {
+    const split = key.indexOf("\0");
+    modelDays.push({ date: key.slice(0, split), model: key.slice(split + 1), tokens });
+  }
 
-    const cutoff = nowMs - YEAR_LOOKBACK_DAYS * 86_400_000;
-    const todayStart = startOfLocalDay(nowMs);
-    const yearStartDate = `${new Date(nowMs).getFullYear()}-01-01`;
+  const collapsed = collapseModels(modelDays, yearStartDate);
+  const kept = new Set(collapsed.models.filter((id) => id !== OTHER_MODEL_ID));
+  const hours = collapseHours(hourRows, kept, collapsed.models.includes(OTHER_MODEL_ID));
 
-    const hasPurpose = db.prepare("PRAGMA table_info(messages)").all().some(column => column.name === "purpose");
-    const dayRows = db
-      .prepare(
-        `SELECT timestamp AS timestamp, model AS model, total_tokens AS tokens
-         FROM messages
-         WHERE timestamp >= ?${hasPurpose ? " AND (purpose IS NULL OR purpose = 'discarded-turn')" : ""}`,
-      )
-      .all(cutoff) as Array<{ timestamp: number; model: string; tokens: number }>;
+  const days = [...byDateTotal.entries()]
+    .sort((left, right) => left[0].localeCompare(right[0]))
+    .map(([date, totalTokens]) => ({ date, totalTokens }));
 
-    const byDateTotal = new Map<string, number>();
-    const modelDays: ModelDayRow[] = [];
-    const hourRows: HourRow[] = [];
-    const dayModelAcc = new Map<string, number>();
-
-    for (const row of dayRows) {
-      const ts = typeof row.timestamp === "number" ? row.timestamp : Number(row.timestamp);
-      const tokens = typeof row.tokens === "number" ? row.tokens : Number(row.tokens);
-      if (!Number.isFinite(ts) || !Number.isFinite(tokens) || tokens <= 0) continue;
-      const model = labelModel(typeof row.model === "string" ? row.model : "");
-      const date = localDate(ts);
-      byDateTotal.set(date, (byDateTotal.get(date) ?? 0) + tokens);
-      const key = `${date}\0${model}`;
-      dayModelAcc.set(key, (dayModelAcc.get(key) ?? 0) + tokens);
-      if (ts >= todayStart && ts < todayStart + 86_400_000) {
-        hourRows.push({ hour: new Date(ts).getHours(), model, tokens });
-      }
+  const totals = new Map<string, NonNullable<TokenUsageReadModel["offTranscript"]>[number]>();
+  const decisions: NonNullable<TokenUsageReadModel["decisionModels"]>[number][] = [];
+  for (const row of rows.sideChannels) {
+    const purpose = String(row.purpose);
+    const base = purpose.split(":")[0]!;
+    const kind = ["title", "title-fork", "title-drift"].includes(base) ? "title"
+      : ["job-caption", "job-widget", "task-completion-probe"].includes(base) ? "jobCaption"
+      : ["judge", "judge_batch"].includes(base) ? "judge"
+      : base === "cache-warm" ? "cacheWarming" : undefined;
+    const requests = Number(row.requests), tokens = Number(row.tokens);
+    if (kind) {
+      const previous = totals.get(kind);
+      totals.set(kind, { kind, requests: requests + (previous?.requests ?? 0), tokens: tokens + (previous?.tokens ?? 0) });
     }
-
-    for (const [key, tokens] of dayModelAcc) {
-      const split = key.indexOf("\0");
-      modelDays.push({ date: key.slice(0, split), model: key.slice(split + 1), tokens });
-    }
-
-    const collapsed = collapseModels(modelDays, yearStartDate);
-    const kept = new Set(collapsed.models.filter((id) => id !== OTHER_MODEL_ID));
-    const hours = collapseHours(hourRows, kept, collapsed.models.includes(OTHER_MODEL_ID));
-
-    const days = [...byDateTotal.entries()]
-      .sort((left, right) => left[0].localeCompare(right[0]))
-      .map(([date, totalTokens]) => ({ date, totalTokens }));
-
-    const sideChannels = hasPurpose ? db.prepare(
-      "SELECT purpose, api, provider, model, COUNT(*) AS requests, SUM(total_tokens) AS tokens FROM messages WHERE timestamp >= ? AND purpose IS NOT NULL AND purpose != 'discarded-turn' GROUP BY purpose, api, provider, model",
-    ).all(cutoff) : [];
-    const totals = new Map<string, NonNullable<TokenUsageReadModel["offTranscript"]>[number]>();
-    const decisions: NonNullable<TokenUsageReadModel["decisionModels"]>[number][] = [];
-    for (const row of sideChannels) {
-      const purpose = String(row.purpose);
-      const base = purpose.split(":")[0]!;
-      const kind = ["title", "title-fork", "title-drift"].includes(base) ? "title"
-        : ["job-caption", "job-widget", "task-completion-probe"].includes(base) ? "jobCaption"
-        : ["judge", "judge_batch"].includes(base) ? "judge"
-        : base === "cache-warm" ? "cacheWarming" : undefined;
-      const requests = Number(row.requests), tokens = Number(row.tokens);
-      if (kind) {
-        const previous = totals.get(kind);
-        totals.set(kind, { kind, requests: requests + (previous?.requests ?? 0), tokens: tokens + (previous?.tokens ?? 0) });
-      }
-      if (typeof row.api === "string" && DECISION_APIS.has(row.api)) {
-        decisions.push({ purpose: labelModel(purpose), provider: labelModel(String(row.provider)), model: labelModel(String(row.model)), requests, tokens });
-      }
-    }
-    return {
-      generatedAt: isoNow(nowMs),
-      offTranscript: [...totals.values()],
-      decisionModels: decisions.sort((a, b) => b.tokens - a.tokens).slice(0, 32),
-      days,
-      models: collapsed.models.map((id) => ({ id })),
-      byModel: collapsed.byModel,
-      hours,
-    };
-  } catch {
-    return undefined;
-  } finally {
-    try {
-      db?.close();
-    } catch {
-      /* ignore */
+    if (typeof row.api === "string" && DECISION_APIS.has(row.api)) {
+      decisions.push({ purpose: labelModel(purpose), provider: labelModel(String(row.provider)), model: labelModel(String(row.model)), requests, tokens });
     }
   }
+  return {
+    generatedAt: isoNow(nowMs),
+    offTranscript: [...totals.values()],
+    decisionModels: decisions.sort((a, b) => b.tokens - a.tokens).slice(0, 32),
+    days,
+    models: collapsed.models.map((id) => ({ id })),
+    byModel: collapsed.byModel,
+    hours,
+  };
 }
 
 export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): HostUsageService {
@@ -452,11 +397,14 @@ export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): Hos
   async function readCachedUsage(key: string | undefined, nowMs: number): Promise<TokenUsageReadModel | undefined> {
     if (key === undefined || cached?.key === key) return cached?.model;
     if (reading?.key === key) return reading.result;
-    const pending = { key, result: readUsageDb(statsDbPath, nowMs) };
+    const previous = reading?.result;
+    const pending = { key, result: previous
+      ? previous.then(() => readUsageDb(statsDbPath, nowMs))
+      : readUsageDb(statsDbPath, nowMs) };
     reading = pending;
     try {
       const model = await pending.result;
-      if (model !== undefined) cached = { key, model };
+      if (model !== undefined && reading === pending) cached = { key, model };
       return model;
     } finally {
       if (reading === pending) reading = undefined;
@@ -465,15 +413,16 @@ export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): Hos
 
   return {
     async get(): Promise<TokenUsageReadModel> {
-      let key = await usageDbKey(statsDbPath, now());
+      let nowMs = now();
+      let key = await usageDbKey(statsDbPath, nowMs);
       if (cached === undefined && key === undefined) {
         // A cold profile needs the first sync to create stats.db.
         await syncOnce();
-        key = await usageDbKey(statsDbPath, now());
+        nowMs = now();
+        key = await usageDbKey(statsDbPath, nowMs);
       } else {
         void syncOnce().catch(() => {});
       }
-      const nowMs = now();
       const model = await readCachedUsage(key, nowMs);
       if (model !== undefined && model.days.length > 0) return model;
       // Preserve the installation hint for an empty/unreadable database, but

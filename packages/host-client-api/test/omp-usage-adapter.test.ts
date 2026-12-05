@@ -113,11 +113,10 @@ describe("createOmpUsageService", () => {
       let clock = NOW;
       const service = createOmpUsageService({ statsDbPath: dbPath, locateOmp: async () => undefined, now: () => clock });
       const first = await service.get();
-      const reads = statements.mock.callCount();
-      assert.ok(reads > 0);
+      assert.equal(statements.mock.callCount(), 0, "usage SQL never runs on the Host thread");
       clock += 1_000;
       assert.equal(await service.get(), first);
-      assert.equal(statements.mock.callCount(), reads, "unchanged files must not reopen/query SQLite");
+      assert.equal(statements.mock.callCount(), 0);
 
       const db = new DatabaseSync(dbPath);
       try {
@@ -128,14 +127,13 @@ describe("createOmpUsageService", () => {
       await utimes(dbPath, new Date(clock), new Date(clock));
       const changed = await service.get();
       assert.equal(changed.days[0]?.totalTokens, 750);
-      assert.ok(statements.mock.callCount() > reads);
+      assert.equal(statements.mock.callCount(), 0);
 
-      const beforeMidnight = statements.mock.callCount();
       clock = new Date(2026, 7, 15, 0, 0, 1).getTime();
       const nextDay = await service.get();
       assert.deepEqual(nextDay.hours, [], "yesterday's hourly series must not survive midnight");
       assert.equal(nextDay.days[0]?.totalTokens, 750);
-      assert.ok(statements.mock.callCount() > beforeMidnight);
+      assert.equal(statements.mock.callCount(), 0);
     });
   });
 

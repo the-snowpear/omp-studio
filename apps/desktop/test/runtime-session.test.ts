@@ -288,6 +288,7 @@ async function runtimeHarness(
   t: TestContext,
   options: DesktopRuntimeSessionPortOptions = {},
   manifestOutcome: "completed" | "disconnect" | "process-exit" | "rejected" = "completed",
+  onHello?: () => void,
 ) {
   const directory = await mkdtemp(join(tmpdir(), "omp-rs-lifecycle-"));
   const lines: string[] = [];
@@ -317,6 +318,10 @@ async function runtimeHarness(
         const request = frame.body as { type: string; requestId: string; challenge: string; operation?: { kind: string } };
         let response: unknown;
         if (request.type === "studio.hello") {
+          if (onHello) {
+            onHello();
+            continue;
+          }
           response = {
             type: "studio.hello.result", requestId: request.requestId, selectedProtocolVersion: 1,
             runtimeVersion: "7.0.0-studio.1", upstreamVersion: "0.0.0", upstreamCommit: UPSTREAM,
@@ -616,6 +621,21 @@ test("stop cancels delayed recovery and disposes the retired controller", { time
   assert.equal(harness.sockets.length, connections);
   assert.equal(harness.port.listResidents?.().residents.length, 0);
   assert.equal(harness.lines.some(line => line.startsWith("runtime.reconnect.ok")), false);
+});
+
+test("stop interrupts a Worker waiting for its Bridge hello and contains the child", { timeout: 5_000 }, async t => {
+  let helloSent!: () => void;
+  const hello = new Promise<void>(resolve => { helloSent = resolve; });
+  const harness = await runtimeHarness(t, {}, "completed", helloSent);
+  const start = harness.start();
+  const cancelled = assert.rejects(start, /cancelled by stop/u);
+  await hello;
+  await harness.port.stop();
+  await cancelled;
+  assert.equal(harness.children.length, 1);
+  assert.notEqual(harness.children[0]!.exitCode, null);
+  assert.equal(harness.sockets[0]!.destroyed, true);
+  assert.deepEqual(harness.port.listResidents?.().residents, []);
 });
 
 test("pipe close before process exit preserves exit details without duplicate respawn", { timeout: 10_000 }, async t => {
