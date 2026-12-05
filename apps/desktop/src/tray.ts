@@ -86,7 +86,19 @@ export function trayStrings(locale: string, platform: NodeJS.Platform = process.
     : { tooltip: "OMP Studio", open: "Open", quit: "Quit" };
 }
 
-export function quitBusyDialogStrings(locale: string): QuitBusyStrings {
+export function scheduledPromptsPauseWarning(locale: string, count: number): string {
+  return isZh(locale)
+    ? `仍有 ${count} 条定时提示词。关闭会暂停定时发送；恢复会话时，过期的提示词会立即发送。`
+    : `${count} scheduled prompt(s) remain. Closing pauses scheduled delivery; overdue prompts send immediately when the session resumes.`;
+}
+
+export function quitBusyDialogStrings(locale: string, context = { busy: true, scheduledPromptsCount: 0 }): QuitBusyStrings {
+  const warning = context.scheduledPromptsCount > 0 ? scheduledPromptsPauseWarning(locale, context.scheduledPromptsCount) : "";
+  if (warning) return {
+    title: isZh(locale) ? "退出 OMP Studio" : "Quit OMP Studio",
+    message: [context.busy ? isZh(locale) ? "任务仍在运行，退出将中止输出并关闭 Host。" : "Tasks are still running. Quitting aborts output and shuts down the Host." : "", warning].filter(Boolean).join("\n\n"),
+    cancel: isZh(locale) ? "取消" : "Cancel", quit: isZh(locale) ? "退出" : "Quit",
+  };
   return isZh(locale)
     ? {
       title: "退出 OMP Studio",

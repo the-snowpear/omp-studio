@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { executeSlashCommand, type SlashExecution } from "./executeSlash";
 import type { OperatorCommandManifest, OperatorCommandManifestEntry } from "@omp-studio/studio-protocol";
 import {
   composerSlashCatalog,
@@ -47,6 +48,35 @@ describe("mergeSlashCatalogWithManifest", () => {
     const runtime = mergeSlashCatalogWithManifest(manifest([entry({ id: "skill.only", name: "only", source: "skill" })]));
     expect(runtime.map((command) => command.name)).toEqual(["only"]);
     expect(runtime.some((command) => command.name === "compact")).toBe(false);
+  });
+
+  it("routes schedule and sampling through typed operations even when the native command requires a terminal", () => {
+    const [schedule, sampling] = mergeSlashCatalogWithManifest(manifest([
+      entry({ id: "builtin.schedule", name: "schedule", presentation: "terminal" }),
+      entry({ id: "builtin.sampling", name: "sampling", presentation: "terminal" }),
+    ]));
+    expect(schedule?.availability).toBe("available");
+    expect(resolveSlashExecute(schedule!, "10m /a plain-text prompt")).toEqual({ kind: "typed", name: "session.schedule.add", input: { when: "10m", text: "/a plain-text prompt" } });
+    expect(resolveSlashExecute(schedule!, "")).toEqual({ kind: "native-ui", ui: "scheduled-prompts" });
+    expect(resolveSlashExecute(schedule!, "list")).toEqual({ kind: "native-ui", ui: "scheduled-prompts" });
+    expect(resolveSlashExecute(schedule!, "cancel #7")).toEqual({ kind: "typed", name: "session.schedule.cancel", input: { id: 7 } });
+    expect(resolveSlashExecute(schedule!, "cancel all")).toEqual({ kind: "typed", name: "session.schedule.cancelAll", input: {} });
+    expect(resolveSlashExecute(sampling!, "top_p default")).toEqual({ kind: "typed", name: "session.sampling.set", input: { parameter: "topP", value: null } });
+    expect(resolveSlashExecute(sampling!, "temperature 0.4")).toEqual({ kind: "typed", name: "session.sampling.set", input: { parameter: "temperature", value: 0.4 } });
+    expect(resolveSlashExecute(sampling!, "")).toEqual({ kind: "native-ui", ui: "model-picker" });
+    expect(visibleSlashCatalog(true).find(row => row.name === "schedule")?.description).toBe("定时发送纯文本提示词");
+    expect(visibleSlashCatalog(false).find(row => row.name === "schedule")?.description).toBe("Schedule a plain-text prompt for later");
+  });
+
+  it("binds typed schedules to the connected session without operator slash invocation", async () => {
+    const schedule = visibleSlashCatalog(false).find(row => row.name === "schedule")!;
+    const bootstrap = vi.fn(async () => ({ snapshot: { sessionId: "connected-session" } }));
+    const command = vi.fn();
+    const onTyped = vi.fn(async () => true);
+    const context = { client: { bootstrap, command }, preview: false, onTyped } as unknown as SlashExecution;
+    expect(await executeSlashCommand(schedule, "09:00 preserve plain text", context)).toBe(true);
+    expect(onTyped).toHaveBeenCalledWith(expect.objectContaining({ name: "session.schedule.add", input: { sessionId: "connected-session", when: "09:00", text: "preserve plain text" } }));
+    expect(command).not.toHaveBeenCalled();
   });
 
   it("projects dynamic skill, extension, template, and file commands to operator.invoke", () => {

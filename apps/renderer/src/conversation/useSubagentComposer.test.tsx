@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSubagentComposer } from "./useSubagentComposer";
 import { createSubagentViewBook, createSubagentViewState, subagentViewKey } from "./subagentViewState";
 import { snapshotFromText } from "../composer/serialize";
+import { I18nProvider } from "../i18n";
+import type { ReactNode } from "react";
 
 afterEach(cleanup);
 const agent = { agentId: "deps", kind: "task", status: "running", generation: 1 };
@@ -58,5 +60,68 @@ describe("child composer ownership", () => {
     expect(command).not.toHaveBeenCalled();
     expect(result.current.queued).toEqual([]);
     expect(result.current.draft.text).toBe("keep this");
+  });
+
+  it("runs a whitelisted command on the child generation, even while it is busy", async () => {
+    const command = vi.fn(async () => ({ requestId: "invoke-1" }));
+    const client = { command, subscribe: vi.fn(), getState: () => ({ commands: { "invoke-1": { status: "completed", result: { result: { ok: true, command: "session", output: "Child session", snapshot: agent } } } } }) };
+    const { result } = renderHook(() => useSubagentComposer({ enabled: true, running: true, agent, sessionId: "child", client: client as never }));
+    act(() => result.current.setDraft(snapshotFromText("/session info")));
+    expect(result.current.promptEnabled).toBe(true);
+    expect(result.current.queueEnabled).toBe(false);
+    act(() => result.current.submitPrompt());
+    await waitFor(() => expect(result.current.draft.text).toBe(""));
+    expect(command.mock.calls).toEqual([["agent.command.invoke", { agentId: "deps", expectedGeneration: 1, command: "session", args: "info" }]]);
+    expect(result.current.queued).toEqual([]);
+  });
+
+  it("resolves advertised aliases to the child command and retains a Runtime-rejected draft", async () => {
+    const command = vi.fn(async () => ({ requestId: "invoke-1" }));
+    const client = { command, subscribe: vi.fn(), getState: () => ({ commands: { "invoke-1": { status: "completed", result: { result: { ok: false, command: "model", message: "No matching model", snapshot: agent } } } } }) };
+    const { result } = renderHook(() => useSubagentComposer({ enabled: true, running: false, agent, sessionId: "child", client: client as never }));
+    act(() => result.current.setDraft(snapshotFromText("/models test-model")));
+    act(() => result.current.submitPrompt());
+    await waitFor(() => expect(result.current.error).toContain("No matching model"));
+    expect(command.mock.calls).toEqual([["agent.command.invoke", { agentId: "deps", expectedGeneration: 1, command: "model", args: "test-model" }]]);
+    expect(result.current.draft.text).toBe("/models test-model");
+  });
+
+  it("keeps rejected commands and queued user text through zh → en → zh without a main-session fallback", async () => {
+    let language: "zh" | "en" = "zh";
+    const wrapper = ({ children }: { children: ReactNode }) => <I18nProvider forcedLanguage={language}>{children}</I18nProvider>;
+    const command = vi.fn();
+    const viewState = createSubagentViewState();
+    const { result, rerender } = renderHook(() => useSubagentComposer({ enabled: true, running: true, agent, sessionId: "child", client: { command, subscribe: vi.fn() } as never, viewState }), { wrapper });
+    act(() => result.current.setDraft(snapshotFromText("queued work")));
+    act(() => result.current.enqueueDraft());
+    const queued = result.current.queued;
+    act(() => result.current.setDraft(snapshotFromText("/compact keep my draft")));
+    act(() => result.current.submitPrompt());
+    await waitFor(() => expect(result.current.error).toContain("此命令仅适用于主会话"));
+    expect(result.current.error).toContain("/session");
+    expect(result.current.slashCatalog.some(entry => entry.name === "compact")).toBe(false);
+    language = "en"; rerender();
+    expect(result.current.error).toContain("main-session only");
+    language = "zh"; rerender();
+    expect(result.current.error).toContain("此命令仅适用于主会话");
+    expect(result.current.draft.text).toBe("/compact keep my draft");
+    expect(result.current.queued).toBe(queued);
+    expect(command).not.toHaveBeenCalled();
+  });
+
+  it("honors the child's advertised command subset and previews allowed commands without Host writes", async () => {
+    const command = vi.fn();
+    const { result } = renderHook(() => useSubagentComposer({ enabled: true, preview: true, running: false,
+      agent: { ...agent, allowedSlashCommands: ["session"] }, sessionId: "child", client: { command, subscribe: vi.fn() } as never }));
+    expect(result.current.slashCatalog.map(entry => entry.name)).toEqual(["session"]);
+    act(() => result.current.setDraft(snapshotFromText("/model")));
+    act(() => result.current.submitPrompt());
+    await waitFor(() => expect(result.current.error).toContain("/session"));
+    expect(result.current.draft.text).toBe("/model");
+    act(() => result.current.setDraft(snapshotFromText("/session info")));
+    act(() => result.current.submitPrompt());
+    await waitFor(() => expect(result.current.draft.text).toBe(""));
+    expect(result.current.error).toBeUndefined();
+    expect(command).not.toHaveBeenCalled();
   });
 });

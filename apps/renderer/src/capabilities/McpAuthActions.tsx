@@ -21,11 +21,13 @@ export function McpAuthActions({
   previewScope = "user",
   onComplete,
   challenge,
+  onReconnect,
 }: {
   client: StudioClient;
   sessionId?: string | undefined;
   name: string;
   available: boolean;
+  onReconnect?: (() => Promise<void>) | undefined;
   preview: boolean;
   zh: boolean;
   authSupported?: boolean;
@@ -57,6 +59,11 @@ export function McpAuthActions({
     setError("");
     setResult(undefined);
     try {
+      if (action === "reconnect" && onReconnect) {
+        await onReconnect();
+        if (epoch === generation.current) setResult({ name, status: "connected" });
+        return;
+      }
       if (preview) {
         // Demo: local only, never the Host.
         const value: McpAuthResult = {

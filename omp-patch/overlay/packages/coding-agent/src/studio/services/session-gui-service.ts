@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { realizesPriorityServiceTier, serviceTierFamily, shouldSendServiceTier } from "@oh-my-pi/pi-ai";
+import { MANAGED_SKILLS_PROVIDER_ID } from "../../autolearn/managed-skills";
 import { cfgProvidersAnthropicSlowMode } from "../../session/settings";
 import type { AgentSession } from "../../session/agent-session";
 import type {
@@ -180,6 +181,7 @@ export class StudioSessionGuiService {
 						...(skill.name.includes("/") ? { namespace: skill.name.split("/")[0] } : {}),
 						conflict: /~\d+$/.test(skill.name),
 						path: skill.filePath,
+						...(skill._source?.provider === MANAGED_SKILLS_PROVIDER_ID ? { learned: true } : {}),
 					})),
 					warnings: [],
 				};

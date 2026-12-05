@@ -68,8 +68,10 @@ export interface SessionCatalogOptions {
   allowedCwd?: string;
   /** Include sessions with no conversation messages when sweeping a workspace. */
   includeEmptySessions?: boolean;
-  /** Find this exact id across registered workspaces in one catalog scan. */
-  locate?: { readonly sessionId: string; readonly workspaces: readonly { workspaceId: string; canonicalPath: string }[] };
+  /** Find exact ids across registered workspaces in one catalog scan. */
+  locate?: ({ readonly sessionId: string } | { readonly sessionIds: readonly string[] }) & {
+    readonly workspaces: readonly { workspaceId: string; canonicalPath: string }[];
+  };
   /** Includes ordinary/unmarked OMP CLI sessions and unknown future origins. */
   includeCliSessions?: boolean;
   maxSessionBytes?: number;
@@ -115,10 +117,11 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
   const includeCliSessions = options.includeCliSessions ?? false;
   const allowedCwd = options.allowedCwd;
   const lookup = options.locate;
+  const requestedIds = lookup && new Set("sessionIds" in lookup ? lookup.sessionIds : [lookup.sessionId]);
   const workspaceIds = lookup && new Map(lookup.workspaces.map(workspace =>
     [workspacePathKey(workspace.canonicalPath), workspace.workspaceId],
   ));
-  if (workspaceIds?.size === 0) return { sessions: [], diagnostics: [] };
+  if (workspaceIds?.size === 0 || requestedIds?.size === 0) return { sessions: [], diagnostics: [] };
   const maxSessionBytes = options.maxSessionBytes ?? DEFAULT_MAX_SESSION_BYTES;
   const prefixBytes = options.prefixBytes ?? DEFAULT_PREFIX_BYTES;
   if (!Number.isSafeInteger(maxSessionBytes) || maxSessionBytes <= 0) throw new TypeError("maxSessionBytes must be positive");
@@ -151,8 +154,8 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
     // created, never sent). An explicit single-session lookup may legitimately
     // target exactly such a session — the renderer resolves provisional
     // (unsent) rows through it for resume, archive and delete.
-    if (!header.hasConversationMessage && options.includeEmptySessions !== true && !(lookup && header.id === lookup.sessionId)) return {};
-    if (lookup && header.id !== lookup.sessionId) return {};
+    if (requestedIds && !requestedIds.has(header.id)) return {};
+    if (!header.hasConversationMessage && options.includeEmptySessions !== true && !requestedIds) return {};
     const workspaceId = header.cwd === undefined ? undefined : workspaceIds?.get(workspacePathKey(header.cwd));
     if (lookup && workspaceId === undefined) return {};
     if (allowedCwd !== undefined && (header.cwd === undefined || !sameWorkspaceCwd(header.cwd, allowedCwd))) {
@@ -189,7 +192,7 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
     if (result.note !== undefined) note(result.note);
     const entry = result.entry;
     if (entry === undefined) continue;
-    const key = entry.workspaceId ?? entry.sessionId;
+    const key = entry.workspaceId === undefined ? entry.sessionId : JSON.stringify([entry.workspaceId, entry.sessionId]);
     const existing = byId.get(key);
     if (existing !== undefined) {
       note("DUPLICATE_SESSION_ID");

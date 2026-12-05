@@ -101,6 +101,7 @@ export function createStudioMainWorkerSupervisor(
 			slot.isBackgroundCompacting ||
 			slot.hasPostPromptWork ||
 			slot.queuedMessageCount > 0 ||
+			(slot.scheduledPrompts?.prompts.length ?? 0) > 0 ||
 			slot.hasHeldQueuedMessages
 		)
 			return true;
@@ -221,6 +222,8 @@ export function createStudioMainWorkerSupervisor(
 				generation += 1;
 				idleSince = now();
 				emit("active");
+				// Rebind observers before any overdue prompt is delivered.
+				next.scheduledPrompts?.start();
 				arm();
 			} catch (error) {
 				if (replaced) {

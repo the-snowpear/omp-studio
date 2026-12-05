@@ -155,6 +155,15 @@ describe("tray copy", () => {
     assert.deepEqual([en.cancel, en.quit], ["Cancel", "Quit"]);
   });
 
+  test("scheduled prompts explain pause and overdue delivery without claiming the session is busy", () => {
+    const zh = quitBusyDialogStrings("zh", { busy: false, scheduledPromptsCount: 3 });
+    const en = quitBusyDialogStrings("en", { busy: false, scheduledPromptsCount: 3 });
+    assert.match(zh.message, /3 条定时提示词.*暂停.*过期.*立即发送/u);
+    assert.match(en.message, /3 scheduled prompt.*pauses.*overdue.*immediately/u);
+    assert.doesNotMatch(en.message, /still streaming|still running/u);
+    assert.match(quitBusyDialogStrings("en", { busy: true, scheduledPromptsCount: 1 }).message, /Tasks are still running/u);
+  });
+
   test("first-hide balloon copy exists for both locales", () => {
     assert.match(firstHideBalloonStrings("zh-CN").content, /系统托盘/u);
     assert.match(firstHideBalloonStrings("en-US").content, /tray/u);

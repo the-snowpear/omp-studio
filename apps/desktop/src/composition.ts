@@ -142,9 +142,12 @@ export function createDesktopApplication(deps: DesktopApplicationDeps): DesktopA
     }
   }
 
-  async function quit(options: { readonly deadlineMs?: number } = {}): Promise<void> {
-    if (!quitting && options.deadlineMs === undefined && (deps.confirmBeforeQuit || host?.confirmClose)) {
+  async function quit(options: { readonly deadlineMs?: number; readonly schedulesConfirmed?: boolean } = {}): Promise<void> {
+    const scheduledPromptsCount = host?.scheduledPromptsCount?.() ?? 0;
+    if (!quitting && options.deadlineMs === undefined && (deps.confirmBeforeQuit || host?.confirmClose || scheduledPromptsCount > 0)) {
       const check = closeCheck ??= (async () => {
+        if (!options.schedulesConfirmed && scheduledPromptsCount > 0 && deps.confirmQuitWhileBusy &&
+          !(await deps.confirmQuitWhileBusy({ busy: host?.isBusy() === true, scheduledPromptsCount }))) return false;
         if (deps.confirmBeforeQuit && !(await deps.confirmBeforeQuit())) return false;
         try { return await (host?.confirmClose?.() ?? true); }
         catch (error) {
@@ -198,14 +201,16 @@ export function createDesktopApplication(deps: DesktopApplicationDeps): DesktopA
   // shutdown or update installs) never block on a dialog.
   function requestQuit(): void {
     if (quitting || quitConfirmInFlight) return;
-    if (host?.isBusy() !== true) {
+    const busy = host?.isBusy() === true;
+    const scheduledPromptsCount = host?.scheduledPromptsCount?.() ?? 0;
+    if (!busy && scheduledPromptsCount === 0) {
       void quit();
       return;
     }
     quitConfirmInFlight = true;
-    void Promise.resolve(deps.confirmQuitWhileBusy ? deps.confirmQuitWhileBusy() : true)
+    void Promise.resolve(deps.confirmQuitWhileBusy ? deps.confirmQuitWhileBusy({ busy, scheduledPromptsCount }) : true)
       .then((confirmed) => {
-        if (confirmed) void quit();
+        if (confirmed) void quit({ schedulesConfirmed: true });
       })
       .finally(() => {
         quitConfirmInFlight = false;

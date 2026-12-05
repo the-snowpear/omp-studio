@@ -21,7 +21,32 @@ import { DockStore } from "../dock/store";
 import { locatePanel } from "../dock/model";
 import { WORKBENCH_PANELS } from "../panels/registry";
 import { createRoot } from "react-dom/client";
-import { useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
+import type { ClientBootstrap, ClientEvent, StudioClient, SubscriptionScope } from "@omp-studio/client-contract";
+import type { StudioSpeed } from "@omp-studio/studio-protocol";
+import { contractFixtures } from "@omp-studio/testkit";
+import { ScheduledPromptsBar } from "../composer/ScheduledPromptsBar";
+import { ComposerModelPicker } from "../ComposerModelPicker";
+import { ComposerSpeedControl } from "../composer/ComposerSpeedControl";
+import { useI18n } from "../i18n";
+import { scheduledPromptsPreview } from "../preview/runtimeQueuePreview";
+import { PREVIEW_ACCOUNT_STATUS, PREVIEW_SESSION_OAUTH } from "../preview/accountsPreview";
+import { PREVIEW_SAMPLING, PREVIEW_SPEED } from "../preview/sessionOptionsPreview";
+import { createPreviewModelConfig } from "../preview/modelConfigFixtures";
+import { resolveModelSelector } from "../models/modelSelector";
+import { CapabilitiesPage } from "../CapabilitiesPage";
+import { SkillsDrawer } from "../SkillsDrawer";
+import { McpRuntimePane } from "../capabilities/McpRuntimePane";
+import { getPreviewMcpRuntime } from "../preview/runtimeCatalogPreview";
+import { getPreviewFormShort } from "../preview/formPreview";
+import { useFormSession, type FormInteraction, type FormResponder } from "../deck/FormSession";
+import { QueuedDeck, type QueuedDeckItem } from "../deck/QueuedDeck";
+import { AgentPeersPane } from "../agents/AgentPeersPane";
+import { useAgentViewFocus } from "../agents/useAgentViewFocus";
+import { SubagentConversationPane } from "../conversation/SubagentConversationPane";
+import { previewHubPeers } from "../hubPreview";
+import { createPreviewDrawerItems, type SkillPreview } from "../skillsPreview";
+import { WorkspaceContext, type WorkspaceContextValue } from "../conversationWorkspace/Context";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { FeatureSettingsPane } from "../settings/FeatureSettingsPane";
@@ -48,11 +73,198 @@ function AccountHarness() {
   return <NativeModelAccessPane context={context} auth={auth} visible selected={selected} onSelect={setSelected} />;
 }
 
+function M5Elicitation({ interaction, form, onRespond }: {
+  interaction: FormInteraction;
+  form: ReturnType<typeof getPreviewFormShort>;
+  onRespond: FormResponder;
+}) {
+  const { resolvedLanguage } = useI18n();
+  const { preview, marks } = usePreviewMode();
+  const readForm = useCallback(async () => form, [form]);
+  const session = useFormSession(interaction, readForm);
+  // Both fixture languages use the same field IDs and choice values.
+  if (session.form && session.getMeta().phase !== "closed") session.form = form;
+  const { interactionId, title, summary } = interaction;
+  const items = useMemo<readonly QueuedDeckItem[]>(() => [{ kind: "form", id: interactionId, title, summary, session }], [interactionId, title, summary, session]);
+  return <QueuedDeck items={items} demo={preview && marks}
+    regionLabel={resolvedLanguage === "zh" ? "MCP 请求表单" : "MCP request form"}
+    onFormRespond={(_item, decision, value) => onRespond(decision, value)} />;
+}
+
+function M5Harness() {
+  const { preview, marks } = usePreviewMode();
+  const { resolvedLanguage } = useI18n();
+  const zh = resolvedLanguage === "zh";
+  const [snapshot, setSnapshot] = useState({ ...contractFixtures.bootstrap.snapshot!, sessionId: "m5-controlled" as never, model: { selector: PREVIEW_SPEED.model!, provider: "anthropic", id: "claude-opus-4.1", speed: "normal" as typeof PREVIEW_SPEED.selected } });
+  const runtimeSnapshot = useRef(snapshot);
+  const [previewSpeed, setPreviewSpeed] = useState<StudioSpeed>("normal");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [elicitation, setElicitation] = useState<"pending" | "accept" | "decline" | "cancel" | null>(null);
+  const [elicitationId, setElicitationId] = useState(0);
+  const [sourceLabel, setSourceLabel] = useState("");
+  const [lastChildCommand, setLastChildCommand] = useState("");
+  const [focusedAgent, setFocusedAgent] = useState<string | null>(null);
+  const agentPanel = useRef<HTMLElement>(null);
+  const child = useMemo(() => ({ agentId: "deps", displayName: "Dependencies", kind: "sub", status: "idle", generation: 1 }), []);
+  const workspace = useMemo(() => ({
+    store: { openFromDirectory: (_ref: unknown, title: string) => setSourceLabel(title) },
+    slots: {}, snapLayer: null, titleRow: null,
+  }) as unknown as WorkspaceContextValue, []);
+  const harness = useMemo(() => {
+    let schedules = scheduledPromptsPreview(false);
+    let sampling = PREVIEW_SAMPLING;
+    let accounts = PREVIEW_SESSION_OAUTH;
+    let speed = PREVIEW_SPEED;
+    let mcp = getPreviewMcpRuntime(false);
+    let managed = createPreviewDrawerItems(false).filter((skill): skill is SkillPreview => skill.kind === "skill" && skill.learned === true);
+    const receipts: Record<string, unknown> = {};
+    const listeners = new Set<(event: ClientEvent) => void>();
+    const snapshotEvent = contractFixtures.events.find(event => event.kind === "snapshot")!;
+    const publishModel = (model: typeof snapshot.model) => {
+      const selected = model.speed;
+      speed = { ...speed, model: model.selector, selected, fastActive: selected === "fast" || selected === "ultrafast", slowEnabled: selected === "slow" };
+      const next = { ...runtimeSnapshot.current, model };
+      runtimeSnapshot.current = next;
+      setSnapshot(next);
+      for (const listener of listeners) listener({ ...snapshotEvent, snapshot: next });
+    };
+    const client = {
+      query: async (name: string, input: Record<string, any>) => {
+        if (name === "agent.peers.list") return previewHubPeers(false);
+        if (name === "conversation.open") {
+          const fixture = contractFixtures.queryResponses["conversation.open"];
+          if (!fixture.ok) throw new Error(fixture.error.message);
+          const conversationSessionId = "m5-controlled-child";
+          return { ...fixture.result, target: { ...input.target, conversationSessionId }, page: { ...fixture.result.page, items: [], sessionId: conversationSessionId } };
+        }
+        if (name === "skills.get") {
+          const skills = managed.map(skill => ({
+            name: skill.name, desc: skill.desc, scope: skill.scope, sourceKind: "managed", sourceLabel: skill.src,
+            enabled: true, hide: false, provenance: skill.provenance,
+          }));
+          return { skills, managedSkills: skills, plugins: [], warnings: [], generatedAt: new Date().toISOString() };
+        }
+        if (name === "mcp.get") return { servers: [], warnings: [], generatedAt: new Date().toISOString() };
+        if (name === "commands.getManifest") {
+          const fixture = contractFixtures.queryResponses["commands.getManifest"];
+          return fixture.ok ? fixture.result : undefined;
+        }
+        return createPreviewModelConfig(false);
+      },
+      command: async (name: string, input: Record<string, any>) => {
+        let result: unknown;
+        if (name.startsWith("session.schedule.")) {
+          if (name.endsWith("cancelAll")) schedules = { ...schedules, prompts: [] };
+          if (name.endsWith("cancel")) schedules = { ...schedules, prompts: schedules.prompts.filter(row => row.id !== input.id) };
+          if (name.endsWith("add")) schedules = { ...schedules, prompts: [...schedules.prompts, { id: Math.max(0, ...schedules.prompts.map(row => row.id)) + 1, text: input.text, dueAt: Date.now() + 60_000, createdAt: Date.now() }] };
+          result = schedules;
+        } else if (name.startsWith("session.sampling.")) {
+          const key = input.parameter as "temperature" | "topP" | "topK";
+          if (name.endsWith("set")) sampling = { ...sampling, [key]: { ...sampling[key], authored: input.value, effective: input.value ?? sampling[key].inherited } };
+          result = sampling;
+        } else if (name.startsWith("session.accounts.")) {
+          if (!name.endsWith("list")) accounts = { ...accounts, accounts: accounts.accounts.map(row => ({ ...row, selection: name.endsWith("pin") && !name.endsWith("unpin") && row.credentialId === input.credentialId ? "pinned" : "available" })) };
+          result = accounts;
+        } else if (name === "session.model.set") {
+          const choice = resolveModelSelector(input.selector, createPreviewModelConfig(false).availableModels);
+          if (choice) {
+            const tier = choice.speed ?? (choice.model.selector === speed.model ? speed.selected : "normal");
+            publishModel({ selector: choice.model.selector, provider: choice.model.provider, id: choice.model.id, speed: tier });
+          }
+        } else if (name.startsWith("session.speed.")) {
+          if (name.endsWith("set")) publishModel({ ...runtimeSnapshot.current.model, speed: input.speed });
+          result = speed;
+        } else if (name === "mcp.runtime.status") result = mcp;
+        else if (name === "mcp.runtime.mount" || name === "mcp.runtime.unmount") {
+          const servers = mcp.servers.filter(row => row.name !== input.name);
+          if (name === "mcp.runtime.mount") {
+            servers.push({ name: input.name, scope: "dynamic", state: "ready", availability: "connected", transport: input.config.type, tools: 0 });
+          }
+          mcp = { ...mcp, servers, total: servers.length };
+        } else if (name === "mcp.runtime.restart") {
+          mcp = { ...mcp, servers: mcp.servers.map(row => row.name === input.name
+            ? { ...row, availability: "connected", state: "ready" } : row) };
+        } else if (name === "skills.managed.delete") {
+          managed = managed.filter(skill => skill.name !== input.name);
+          result = { name: input.name, deleted: true };
+        } else if (name === "skills.managed.list") {
+          result = { skills: managed.map(skill => ({ name: skill.name, description: skill.desc, providerId: "omp-managed", provenance: skill.provenance })) };
+        } else if (name === "session.skills.list") {
+          result = { skills: managed.map(skill => ({ id: skill.name, name: skill.name, description: skill.desc, scope: skill.scope, source: skill.src, conflict: false })) };
+        } else if (name === "agent.command.invoke") {
+          setLastChildCommand(`${input.agentId} · /${input.command} ${input.args ?? ""}`);
+          result = { ok: true, command: input.command, snapshot: child };
+        } else if (name === "agent.view.focus") setFocusedAgent(input.agentId);
+        else result = PREVIEW_ACCOUNT_STATUS;
+        const requestId = String(Object.keys(receipts).length);
+        receipts[requestId] = { status: "completed", result: { result } };
+        return { requestId };
+      },
+      getState: () => ({ commands: receipts }),
+      subscribe: ({ scope }: SubscriptionScope, listener: (event: ClientEvent) => void) => {
+        if (scope === "all" || scope === "runtime") listeners.add(listener);
+        return () => { listeners.delete(listener); };
+      },
+    } as unknown as StudioClient;
+    return client;
+  }, [child]);
+  const capabilities = useMemo(() => ({ capabilities: [
+    "session.schedule.list", "session.schedule.add", "session.schedule.cancel", "session.schedule.cancelAll",
+    "session.accounts.oauth.list", "session.accounts.pin", "session.accounts.unpin", "accounts.status",
+    "skills.managed.list", "skills.managed.delete", "mcp.runtime.status", "agent.command.invoke", "agent.view.focus",
+  ].map(id => ({ id, grade: "stable" })) }) as ClientBootstrap["capabilityManifest"], []);
+  useAgentViewFocus(agentPanel, harness, !preview, child.agentId);
+  const form = useMemo(() => ({ ...getPreviewFormShort(zh), declinable: true }), [zh]);
+  const interaction: FormInteraction | null = elicitation === "pending" ? {
+    kind: "form", interactionId: `m5-elicitation-${elicitationId}` as never, sessionId: snapshot.sessionId,
+    leaseGeneration: 1, title: zh ? "MCP 请求信息" : "MCP information request", summary: zh ? "检查输入和响应" : "Review the input and respond",
+    timeoutMs: 12_000, declinable: true, fieldCount: form.fields.length, sectionCount: form.sections.length,
+  } : null;
+
+  return <WorkspaceContext.Provider value={workspace}><main style={{ maxWidth: 1000, margin: "24px auto", padding: 24, display: "grid", gap: 24 }}>
+    <h1>{zh ? "M5 会话与能力验收" : "M5 session and capabilities checks"}</h1>
+    {preview && marks ? <p className="small muted">{zh ? "演示数据" : "Demo data"}</p> : null}
+    <ScheduledPromptsBar client={harness} sessionId={snapshot.sessionId} capabilities={capabilities} available pending={0} running={false} />
+    <section className="card" style={{ position: "relative", padding: 16, minHeight: 80 }}>
+      <ComposerModelPicker preview={preview} previewSpeed={previewSpeed} onPreviewSpeedChange={setPreviewSpeed}
+        client={harness} snapshot={snapshot} can={() => true} busy={false} onRun={async (name, input) => { await harness.command(name, input); return true; }} />
+      <ComposerSpeedControl client={harness} sessionId={snapshot.sessionId} modelSelector={snapshot.model.selector}
+        previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} available />
+    </section>
+    <AccountStatusPane client={harness} sessionId={snapshot.sessionId} capabilities={capabilities} standalone />
+    <McpRuntimePane client={harness} sessionId={snapshot.sessionId} available dynamicAvailable />
+    <section className="harness-elicitation">
+      <button className="btn small outline" onClick={() => { setElicitationId(id => id + 1); setElicitation("pending"); }}>
+        {zh ? "发起 MCP 表单" : "Start MCP elicitation"}
+      </button>
+      {interaction ? <M5Elicitation key={elicitationId} interaction={interaction} form={form}
+        onRespond={async (decision, value) => {
+          setElicitation(decision === "submit" ? "accept" : value && typeof value === "object" && "action" in value && value.action === "decline" ? "decline" : "cancel");
+          return true;
+        }} /> : null}
+      {elicitation && elicitation !== "pending" ? <output aria-label={zh ? "表单结果" : "Elicitation result"}>{elicitation}</output> : null}
+    </section>
+    <CapabilitiesPage client={harness} sessionId={snapshot.sessionId} capabilities={capabilities} runtimeAvailable />
+    <button className="btn small outline" onClick={() => setDrawerOpen(true)}>{zh ? "打开技能抽屉" : "Open skills drawer"}</button>
+    <SkillsDrawer open={drawerOpen} client={harness} runtimeSessionId={snapshot.sessionId} managedSkillsAvailable onClose={() => setDrawerOpen(false)} />
+    {sourceLabel ? <output aria-label={zh ? "来源会话" : "Source session"}>{sourceLabel}</output> : null}
+    <section ref={agentPanel} aria-label={zh ? "子代理对话" : "Subagent conversation"}>
+      <h2>{child.displayName}</h2>
+      <SubagentConversationPane client={harness} sendClient={harness} preview={preview} previewComposer
+        target={child} agents={[child]} runtimeConnected canSend parentSessionId={snapshot.sessionId} liveSessionId={snapshot.sessionId} />
+      <AgentPeersPane client={harness} available sessionId={snapshot.sessionId} />
+      {lastChildCommand ? <output aria-label={zh ? "子代理命令" : "Subagent command"}>{lastChildCommand}</output> : null}
+      {focusedAgent ? <output aria-label={zh ? "当前焦点" : "Focused agent"}>{focusedAgent}</output> : null}
+    </section>
+  </main></WorkspaceContext.Provider>;
+}
+
 function Surface() {
   const { store, layout } = useDock();
   const [answer, setAnswer] = useState<DeckAskAnswer>({ picked: ["保留", "压缩"], custom: "", note: "只压缩旧日志", noteOption: "压缩" });
   const [result, setResult] = useState("");
   const view = approvalFromInteraction({ kind: "approval", interactionId: "qa", sessionId: "qa", leaseGeneration: 1, title: "受限目录操作", approvalType: "read", detail: { source: "restriction", path: "private/credentials", reason: "每次都需批准" } } as never);
+  if (new URLSearchParams(location.search).get("surface") === "m5") return <M5Harness />;
   if (new URLSearchParams(location.search).get("surface") === "accounts") return <main><AccountHarness /><AccountStatusPane standalone client={client} available={false} /><LiveAudioPane client={client} available={false} /><TokenUsagePanel telemetry={null} view={undefined} onOpenCounter={() => {}} onClose={() => {}} /></main>;
   if (new URLSearchParams(location.search).get("surface") === "19") return <main style={{ padding: 24, display: "grid", gap: 24 }}>
     <DisassemblerPane client={client} available={false} /><PlanCard title="PLAN.md" body={"## Scope\n\nInspect the binary header."} onAction={() => {}} />
@@ -77,7 +289,16 @@ const mounted = createRoot(document.getElementById("root")!);
 document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") === "dark" ? "dark" : "light";
 function Harness() {
   const [language, setLanguage] = useState<"zh" | "en">("zh");
-  return <I18nProvider forcedLanguage={language}><button className="btn small outline" onClick={() => setLanguage(old => old === "zh" ? "en" : "zh")}>{language === "zh" ? "English" : "中文"}</button><PreviewModeProvider switchEnabled={new URLSearchParams(location.search).get("preview") === "1"}><DockProvider definitions={WORKBENCH_PANELS} store={new DockStore(null)}><Surface /></DockProvider></PreviewModeProvider></I18nProvider>;
+  const [dock] = useState(() => new DockStore(null));
+  const preview = new URLSearchParams(location.search).get("preview") === "1";
+  return <I18nProvider forcedLanguage={language}>
+    <button type="button" className="btn small outline harness-language" onClick={() => setLanguage(old => old === "zh" ? "en" : "zh")}>
+      {language === "zh" ? "English" : "中文"}
+    </button>
+    <PreviewModeProvider switchEnabled={preview}>
+      <DockProvider definitions={WORKBENCH_PANELS} store={dock}><Surface /></DockProvider>
+    </PreviewModeProvider>
+  </I18nProvider>;
 }
 mounted.render(<Harness />);
 import.meta.hot?.dispose(() => mounted.unmount());

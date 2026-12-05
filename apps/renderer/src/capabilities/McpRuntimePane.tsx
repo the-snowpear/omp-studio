@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
-import type { McpRuntimeStatus, McpAuthResult } from "@omp-studio/studio-protocol";
+import type { McpRuntimeStatus, McpAuthResult, McpMountConfig } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import { hostErrorMessage, waitReceipt } from "../hostError";
@@ -7,6 +7,7 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { getPreviewMcpRuntime, applyPreviewMcpAction } from "../preview/runtimeCatalogPreview";
 import { CatalogEmpty, CatalogHeading, useRuntimeCatalog, type RuntimeCatalogProps } from "./RuntimeCatalogShared";
 import { McpAuthActions } from "./McpAuthActions";
+import { McpMountForm } from "./McpMountForm";
 import "./mcpRuntime.css";
 
 type Server = McpRuntimeStatus["servers"][number];
@@ -40,7 +41,7 @@ function ServerTools({ server, zh }: { server: Server; zh: boolean }) {
   );
 }
 
-function ServerRow({ server, paneId, zh, props, preview, authAvailable, onComplete, enableOriginal }: {
+function ServerRow({ server, paneId, zh, props, preview, authAvailable, onComplete, enableOriginal, onRestart, onUnmount }: {
   server: Server;
   paneId: string;
   zh: boolean;
@@ -49,12 +50,17 @@ function ServerRow({ server, paneId, zh, props, preview, authAvailable, onComple
   authAvailable: boolean;
   onComplete(result: McpAuthResult): void;
   enableOriginal(): Promise<void>;
+  onRestart?: (() => Promise<void>) | undefined;
+  onUnmount(): Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   const [enabling, setEnabling] = useState(false);
-  const states = zh
-    ? { ready: "工具就绪", pending: "连接 / 加载中", failed: "启动失败", disconnected: "未连接" }
-    : { ready: "Tools ready", pending: "Connecting / loading", failed: "Startup failed", disconnected: "Disconnected" };
+  const [unmounting, setUnmounting] = useState(false);
+  const [actionError, setActionError] = useState("");
+  const availability = server.availability ?? ({ ready: "connected", pending: "connecting", failed: "error", disconnected: "inactive" } as const)[server.state];
+  const { t } = useI18n();
+  const availabilityLabel = t(`mcpRuntime.availability.${availability}`);
+  const excluded = availability === "disallowed" || availability === "platform_skipped";
   const hasTools = !!server.toolInfo?.length;
   const source = server.source;
   const sourceLabel = source ? [source.providerName, source.level === "project" ? (zh ? "项目" : "Project") : source.level === "user" ? (zh ? "用户" : "User") : (zh ? "内置" : "Native")].join(" · ") : "";
@@ -66,18 +72,30 @@ function ServerRow({ server, paneId, zh, props, preview, authAvailable, onComple
         <span className="runtime-mcp-server-icon"><Icon name={server.transport === "stdio" ? "terminal" : "server"} /></span>
         <div>
           <strong>{server.name}</strong>
+          {server.scope === "dynamic" ? <span className="runtime-mcp-scope">{t("mcpRuntime.dynamicMount")}</span> : null}
           {server.transport || sourceLabel ? <span className="runtime-mcp-source">{server.transport ? <code>{server.transport.toUpperCase()}</code> : null}{sourceLabel ? <span>{sourceLabel}</span> : null}</span> : null}
         </div>
       </div>
-      <span className={`runtime-mcp-state state-${server.state}`}><span className={server.state === "pending" ? "dot pulse" : undefined} aria-hidden="true" />{states[server.state]}</span>
+      <span className={`runtime-mcp-state state-${server.state}`}><span className={server.state === "pending" ? "dot pulse" : undefined} aria-hidden="true" />{availabilityLabel}</span>
       <button type="button" className="runtime-mcp-tool-toggle" disabled={!hasTools}
         aria-label={zh ? `查看 ${server.name} 的工具` : `View tools for ${server.name}`}
         aria-expanded={hasTools ? open : undefined} aria-controls={hasTools ? toolsId : undefined}
         onClick={() => setOpen(!open)}>
         <strong>{server.tools}</strong><span>{zh ? "个工具" : "tools"}</span>{hasTools ? <Icon name="chevron-d" extra="xs" /> : null}
       </button>
-      {preview || authAvailable ? <McpAuthActions client={props.client} sessionId={props.sessionId} name={server.name}
-        available={authAvailable} preview={preview} zh={zh} authSupported={server.transport !== "stdio"} previewScope={server.source?.level === "project" ? "project" : "user"} challenge={server.authChallenge} onComplete={onComplete} /> : <span className="runtime-mcp-actions-unavailable">{zh ? "连接操作不可用" : "Connection actions unavailable"}</span>}
+      {!excluded && (preview || authAvailable || onRestart) ? <McpAuthActions client={props.client} sessionId={props.sessionId} name={server.name}
+        available={props.available} preview={preview} zh={zh} onReconnect={onRestart} authSupported={(preview || authAvailable) && server.transport !== "stdio" && server.scope !== "dynamic"} previewScope={server.source?.level === "project" ? "project" : "user"} challenge={server.authChallenge} onComplete={onComplete} /> : <span className="runtime-mcp-actions-unavailable">{zh ? "连接操作不可用" : "Connection actions unavailable"}</span>}
+      {server.scope === "dynamic" ? <div className="runtime-mcp-mount-actions">
+        <button type="button" className="btn small danger" disabled={unmounting || (!preview && !props.available)}
+          aria-label={t("mcpRuntime.unmountServer", { name: server.name })} onClick={async () => {
+            setUnmounting(true);
+            setActionError("");
+            try { await onUnmount(); }
+            catch (cause) { setActionError(hostErrorMessage(cause, t("mcpRuntime.unmountFailed"))); }
+            finally { setUnmounting(false); }
+          }}>{t(unmounting ? "mcpRuntime.unmounting" : "mcpRuntime.unmount")}</button>
+      </div> : null}
+      {actionError ? <p role="alert" className="runtime-mcp-failure">{actionError}</p> : null}
       {server.replacedByBuiltin || server.evalNamespaceUri || server.runtime || challenge ? <div className="runtime-mcp-notes">
         {challenge ? <div className="runtime-mcp-note is-auth">
           <Icon name="lock" extra="sm" />
@@ -109,10 +127,10 @@ function ServerRow({ server, paneId, zh, props, preview, authAvailable, onComple
   );
 }
 
-export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: boolean | undefined }) {
-  const { client, sessionId, available, visible = true, authAvailable = false } = props;
+export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: boolean; dynamicAvailable?: boolean }) {
+  const { client, sessionId, available, visible = true, authAvailable = false, dynamicAvailable = false } = props;
   const { preview, marks } = usePreviewMode();
-  const { resolvedLanguage } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const paneId = useId();
   const [status, setStatus] = useState<McpRuntimeStatus>();
@@ -121,6 +139,11 @@ export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: bo
   const [refreshRevision, setRefreshRevision] = useState(0);
   const [filter, setFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
+  const [mountOpen, setMountOpen] = useState(false);
+  const [mounting, setMounting] = useState(false);
+  const [mountError, setMountError] = useState("");
+  const generation = useRef(0);
+  useEffect(() => { generation.current++; setMountOpen(false); setMounting(false); setMountError(""); return () => { generation.current++; }; }, [client, sessionId, preview]);
   const invoke = useRuntimeCatalog(client, sessionId);
   const zhRef = useRef(zh);
   zhRef.current = zh;
@@ -203,7 +226,41 @@ export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: bo
     if (preview) setStatus((current) => current ? applyPreviewMcpAction(current, result, zh) : current);
     else setRefreshRevision((value) => value + 1);
   };
+  const mount = async (name: string, config: McpMountConfig) => {
+    const epoch = generation.current;
+    setMounting(true); setMountError("");
+    try {
+      if (preview) setStatus(current => {
+        if (!current || current.servers.some(row => row.name === name)) return current;
+        return { ...current, total: current.total + 1, servers: [...current.servers, { name, scope: "dynamic", availability: "connected", state: "ready", transport: config.type, tools: 0 }] };
+      });
+      else await invoke("mcp.runtime.mount", { sessionId: sessionId!, name, config });
+      if (epoch === generation.current) { setMountOpen(false); if (!preview) setRefreshRevision(value => value + 1); }
+    } catch (cause) { if (epoch === generation.current) setMountError(hostErrorMessage(cause, t("mcpRuntime.mountFailed"))); }
+    finally { if (epoch === generation.current) setMounting(false); }
+  };
+  const serverAction = async (server: Server, action: "restart" | "unmount") => {
+    const epoch = generation.current;
+    if (preview) {
+      setStatus(current => {
+        if (!current) return current;
+        if (action === "unmount") {
+          return { ...current, total: current.total - 1, servers: current.servers.filter(row => row.name !== server.name) };
+        }
+        const servers = current.servers.map(row => {
+          if (row.name !== server.name) return row;
+          const { error: _error, ...restarted } = row;
+          return { ...restarted, state: "ready" as const, availability: "connected" as const };
+        });
+        return { ...current, servers };
+      });
+    } else {
+      await invoke(action === "restart" ? "mcp.runtime.restart" : "mcp.runtime.unmount", { sessionId: sessionId!, name: server.name });
+      if (epoch === generation.current) setRefreshRevision(value => value + 1);
+    }
+  };
   const canRead = preview || (available && !!sessionId);
+  const canMount = preview || (canRead && dynamicAvailable && status?.available === true);
   const servers = status?.available ? status.servers : [];
   const ready = servers.filter((server) => server.state === "ready").length;
   const pending = servers.filter((server) => server.state === "pending").length;
@@ -221,7 +278,8 @@ export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: bo
       <CatalogHeading title={zh ? "会话连接" : "Session connections"} scope={zh ? "MCP · 当前 Runtime" : "MCP · Current Runtime"}
         demo={preview && marks ? (zh ? "演示" : "Demo") : undefined}
         description={zh ? "查看当前会话的实际连接、工具就绪状态与授权。" : "Live connections, tool readiness, and authorization in this session."}
-        actions={<button type="button" className="btn small outline" disabled={!canRead || refreshing} onClick={() => preview ? setStatus((current) => current ?? getPreviewMcpRuntime(zh)) : setRefreshRevision((value) => value + 1)}><Icon name="refresh" extra="xs" />{refreshing ? (zh ? "刷新中…" : "Refreshing…") : (zh ? "刷新连接状态" : "Refresh connections")}</button>} />
+        actions={<><button type="button" className="btn small primary" disabled={!canMount} onClick={() => setMountOpen(true)}>{t("mcpRuntime.openMount")}</button><button type="button" className="btn small outline" disabled={!canRead || refreshing} onClick={() => preview ? setStatus((current) => current ?? getPreviewMcpRuntime(zh)) : setRefreshRevision((value) => value + 1)}><Icon name="refresh" extra="xs" />{refreshing ? (zh ? "刷新中…" : "Refreshing…") : (zh ? "刷新连接状态" : "Refresh connections")}</button></>} />
+      {mountOpen ? <McpMountForm busy={mounting} error={mountError} demo={preview && marks} onMount={mount} onCancel={() => setMountOpen(false)} /> : null}
       {error ? <p className="runtime-catalog-notice error" role="alert"><Icon name="alert-c" extra="xs" /><span>{error}{status ? (zh ? " · 下方保留上次读取的状态。" : " · The last observed status is shown below.") : ""}</span></p> : null}
       {status?.available ? <>
         <div className="runtime-mcp-overview">
@@ -241,7 +299,7 @@ export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: bo
         </div>
         {filtered.length ? <div className="runtime-mcp-rows">
           <div className="runtime-mcp-columns" aria-hidden="true"><span>{zh ? "服务器 / 连接方式" : "Server / transport"}</span><span>{zh ? "会话状态" : "Session status"}</span><span>{zh ? "工具" : "Tools"}</span><span>{zh ? "连接操作" : "Connection actions"}</span></div>
-          {filtered.map((server, index) => <ServerRow key={`${preview ? "preview" : sessionId}-${server.name}`} server={server} paneId={`${paneId}-${index}`} zh={zh} props={props} preview={preview} authAvailable={authAvailable} onComplete={onComplete} enableOriginal={async () => {
+          {filtered.map((server, index) => <ServerRow key={`${preview ? "preview" : sessionId}-${server.name}`} server={server} paneId={`${paneId}-${index}`} zh={zh} props={props} preview={preview} authAvailable={authAvailable} onComplete={onComplete} onRestart={dynamicAvailable || (preview && server.scope === "dynamic") ? () => serverAction(server, "restart") : undefined} onUnmount={() => serverAction(server, "unmount")} enableOriginal={async () => {
             if (preview) {
               setStatus(old => old && ({ ...old, servers: old.servers.map(row => { if (row.name !== server.name) return row; const { replacedByBuiltin, ...original } = row; return { ...original, state: "ready" }; }) }));
               return;

@@ -54,6 +54,7 @@ export async function discoverSkills(options: DiscoveryOptions = {}): Promise<Di
 
   return {
     skills,
+    managedSkills: allSkills.filter(skill => skill.providerId === "omp-managed"),
     plugins: [], // Plugins will be added below
     warnings: [...allWarnings, ...collisionWarnings],
   };
@@ -165,6 +166,7 @@ export async function discoverAll(options: DiscoveryOptions = {}): Promise<Disco
 
   return {
     skills: skillsResult.skills,
+    managedSkills: skillsResult.managedSkills,
     plugins,
     warnings: skillsResult.warnings,
   };

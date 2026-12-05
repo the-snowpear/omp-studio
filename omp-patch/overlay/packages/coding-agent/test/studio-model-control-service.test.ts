@@ -31,6 +31,7 @@ function fixture(
 	let current: Model | undefined = "current" in overrides ? overrides.current : sonnet;
 	let thinking: string | undefined = "medium";
 	let configured: string | undefined = "medium";
+	let speed: string | undefined;
 	let available = overrides.available ?? [sonnet, opus, model("gpt-5-mini", "openai")];
 	const settings = Settings.isolated({ "task.agentModelOverrides": overrides.taskOverrides ?? {} });
 	const session = {
@@ -63,12 +64,17 @@ function fixture(
 			configured = level;
 			thinking = level === "auto" ? "medium" : level === "off" ? undefined : level;
 		},
+		setModelSpeed(value: string) {
+			speed = value;
+			return true;
+		},
 		settings,
 	} as unknown as AgentSession;
 	return {
 		service: new StudioModelControlService(session),
 		getCurrent: () => current,
 		getConfigured: () => configured,
+		getSpeed: () => speed,
 		setAvailable: (next: Model[]) => {
 			available = next;
 		},
@@ -77,6 +83,31 @@ function fixture(
 }
 
 describe("StudioModelControlService", () => {
+	test("literal model ids win over speed suffixes, while parsed speeds and thinking apply on the next selected model", async () => {
+		const { service, getCurrent, getSpeed, getConfigured } = fixture({
+			available: [model("custom"), model("custom:fast")],
+		});
+		await service.setModel("anthropic/custom:fast");
+		expect(getCurrent()?.id).toBe("custom:fast");
+		expect(getSpeed()).toBeUndefined();
+		await service.setModel("anthropic/custom:ultrafast:high");
+		expect(getCurrent()?.id).toBe("custom");
+		expect(getSpeed()).toBe("ultrafast");
+		expect(getConfigured()).toBe("high");
+		await service.setModel("anthropic/custom:high:slow");
+		expect(getSpeed()).toBe("slow");
+		await service.setModel("anthropic/custom:std");
+		expect(getSpeed()).toBe("std");
+	});
+
+	test("a queued model speed survives a subsequent thinking edit without affecting the in-flight tier", async () => {
+		const { service, getSpeed } = fixture({ streaming: true });
+		await service.setModel("anthropic/claude-opus-4-6:fast");
+		service.setThinking("high");
+		expect(getSpeed()).toBeUndefined();
+		await service.applyPending();
+		expect(getSpeed()).toBe("fast");
+	});
 	test("projects the live session model without credentials", () => {
 		const { service } = fixture();
 		expect(service.state()).toEqual({

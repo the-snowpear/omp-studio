@@ -16,6 +16,7 @@ import { loadEntriesFromFile } from "../../session/session-loader";
 import { isAgentViewSession } from "../../session/agent-session-handle";
 import { cfgDisplayShellVisualization } from "../../modes/settings";
 import type { RuntimeViewOperation } from "../runtime-views-protocol";
+import type { AgentPeersResult } from "../agent-subcommands-protocol";
 import {
 	isSelectiveCommitKind,
 	type SelectiveCommitOperation,
@@ -46,6 +47,7 @@ function shellKey(operation: Pick<ShellRead, "sessionId" | "sourceSessionId" | "
 
 /** Reads native state and negotiates media without recording transient payloads. */
 export class StudioRuntimeViews {
+	agentPeersReader?: () => AgentPeersResult;
 	relayHostReader?: (
 		operation: Extract<ChromeRelayHostOperation, { kind: "browser.relayHost.status" }>,
 	) => Promise<unknown>;
@@ -123,6 +125,10 @@ export class StudioRuntimeViews {
 				return readStudioTaskOptions(this.session, operation.definition);
 			case "agent.messages.list":
 				return readStudioAgentMessages(this.session);
+			case "agent.peers.list":
+				if (!this.agentPeersReader)
+					throw new SessionControlError("CAPABILITY_UNAVAILABLE", "Agent peers are unavailable");
+				return this.agentPeersReader();
 			case "session.lease.read":
 				return probeSessionLeases(operation.targetSessionIds);
 			case "extensions.links.list":

@@ -1,2 +1,34 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><title>OMP 19.0.1 · 迁移界面验收</title></head><body><div id="root"></div><script type="module" src="/src/test/runtime-migration-harness.tsx"></script></body></html>
+<html class="runtime-migration-harness" lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OMP · 迁移界面验收</title>
+  <style>
+    .runtime-migration-harness body { overflow-y: auto; }
+    .runtime-migration-harness .harness-language {
+      position: sticky;
+      top: var(--sp-8);
+      z-index: calc(var(--z-menu) + 1);
+      margin: var(--sp-8) var(--sp-24);
+      background: var(--surface);
+    }
+    .harness-elicitation {
+      display: grid;
+      justify-items: start;
+      gap: var(--sp-12);
+      min-width: 0;
+    }
+    .harness-elicitation > .deck {
+      position: relative;
+      inset: auto;
+      width: 100%;
+      max-width: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/test/runtime-migration-harness.tsx"></script>
+</body>
+</html>

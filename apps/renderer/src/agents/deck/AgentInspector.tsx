@@ -10,6 +10,9 @@ import type { Caps } from "../hub/types";
 import { concurrency, tickLabel, type Lane } from "./timelineModel";
 import { AgentModelDetails } from "../../models/AgentModelDetails";
 import type { DeckCommandContext } from "./deckActions";
+import { AgentPolicyBadges } from "../AgentPolicyBadges";
+import { AgentPeersPane } from "../AgentPeersPane";
+import { missingCap } from "../hub/capabilities";
 
 type D = (key: string, params?: Record<string, string | number>) => string;
 
@@ -26,8 +29,9 @@ export type InspectorActions = {
   readonly notice: DeckNotice | null;
 };
 
-export function AgentInspector({ row, rows, lane, now, actions, marks = true, onSelect, onClose, d, modelContext }: {
+export function AgentInspector({ row, rows, lane, now, actions, marks = true, onSelect, onClose, d, modelContext, visible = true }: {
   modelContext?: DeckCommandContext;
+  visible?: boolean;
   row: DeckAgent;
   rows: readonly DeckAgent[];
   lane: Lane | undefined;
@@ -91,6 +95,9 @@ export function AgentInspector({ row, rows, lane, now, actions, marks = true, on
       {onClose ? <button type="button" className="icon-btn small ad-ins-close" aria-label={d("inspector.close")} data-tip={d("inspector.close")} onClick={onClose}><Icon name="x" extra="sm" /></button> : null}
     </header>
 
+    <AgentPolicyBadges agent={row.agent} />
+    {modelContext ? <AgentPeersPane client={modelContext.client} sessionId={modelContext.sessionId}
+      available={modelContext.online && modelContext.viewingLive && !missingCap(modelContext.capabilities, "agent.peers.list")} visible={visible} /> : null}
     <div className="ad-ins-actions">
       {confirming
         ? <div className="ad-confirm" role="alertdialog" aria-label={d("stop")}>

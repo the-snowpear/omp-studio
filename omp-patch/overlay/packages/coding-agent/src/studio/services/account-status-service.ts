@@ -15,7 +15,9 @@ import type {
 	AccountResetStatus,
 	AccountStatusResult,
 	StudioAccountStatus,
+	SessionOAuthAccountsReadModel,
 } from "../accounts-protocol";
+import { runtimeText } from "../locale";
 import { SessionControlError } from "./session-control-service";
 
 const clean = (value: string) =>
@@ -102,6 +104,63 @@ export class StudioAccountStatusService {
 	#refreshing: Promise<void> | undefined;
 	#abort: AbortController | undefined;
 	constructor(readonly session: AgentSession) {}
+
+	async listOAuth(sessionId: string): Promise<SessionOAuthAccountsReadModel> {
+		this.#requireSessionAccount(sessionId);
+		const list = await this.session.listCurrentProviderOAuthAccounts();
+		this.#requireSessionAccount(sessionId, list?.provider);
+		const sticky = list
+			? this.session.modelRegistry.authStorage.sessions.sticky?.(list.provider, sessionId)
+			: undefined;
+		return {
+			sessionId,
+			provider: list?.provider ?? null,
+			streaming: this.session.isStreaming,
+			accounts: (list?.accounts ?? []).map(account => ({
+				credentialId: account.credentialId,
+				label: clean(account.email ?? account.accountId ?? `#${account.credentialId}`),
+				active: account.active,
+				selection:
+					sticky?.credentialId === account.credentialId ? (sticky.explicit ? "pinned" : "affinity") : "available",
+			})),
+		};
+	}
+
+	async pin(sessionId: string, provider: string, credentialId: number): Promise<SessionOAuthAccountsReadModel> {
+		this.#requireSessionAccount(sessionId, provider, true);
+		if (!this.session.pinCurrentProviderOAuthAccount(credentialId))
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText(
+					"此 OAuth 账户已不可用，请刷新列表",
+					"This OAuth account is no longer available; refresh the list",
+				),
+			);
+		return this.listOAuth(sessionId);
+	}
+
+	async unpin(sessionId: string, provider: string): Promise<SessionOAuthAccountsReadModel> {
+		this.#requireSessionAccount(sessionId, provider, true);
+		// Native unpin deliberately leaves automatic cache affinity untouched.
+		this.session.unpinCurrentProviderOAuthAccount();
+		return this.listOAuth(sessionId);
+	}
+
+	#requireSessionAccount(sessionId: string, provider?: string, writing = false): void {
+		if (sessionId !== this.session.sessionId || (provider !== undefined && provider !== this.session.model?.provider))
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("会话或当前服务商已改变", "The session or current provider changed"),
+			);
+		if (writing && this.session.isStreaming)
+			throw new SessionControlError(
+				"BUSY_STREAMING",
+				runtimeText(
+					"流式输出期间不能固定或取消固定 OAuth 账户",
+					"Cannot pin or unpin an OAuth account while streaming",
+				),
+			);
+	}
 
 	#resetPolicies(provider: string): AccountResetPolicy[] {
 		const windows = resetWindowSettings[provider as keyof typeof resetWindowSettings];
@@ -211,7 +270,8 @@ export class StudioAccountStatusService {
 			const model = this.session.model?.provider === provider ? this.session.model : undefined;
 			const tier = this.session.isUltrafastModeEnabled?.() ? ("ultrafast" as const) : ("priority" as const);
 			const fastOffers = model ? serviceTierOffersByAccount(model, tier) : undefined;
-			const stickyId = auth.sessions?.sticky?.(provider, this.session.sessionId)?.credentialId;
+			const sticky = auth.sessions?.sticky?.(provider, this.session.sessionId);
+			const stickyId = sticky?.credentialId;
 			for (const account of native) {
 				const matches = this.#reports.filter(
 					report =>
@@ -247,6 +307,7 @@ export class StudioAccountStatusService {
 						: {}),
 					active: account.active,
 					activeCredential: account.active,
+					selection: stickyId === account.credentialId ? (sticky?.explicit ? "pinned" : "affinity") : "available",
 					credentialId: account.credentialId,
 					subscriptionPlan: usageSubscriptionPlan(report),
 					resetPolicies: this.#resetPolicies(provider),

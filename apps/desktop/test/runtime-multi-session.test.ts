@@ -56,8 +56,8 @@ function fakeWorkerFactory(state: {
   readonly launchedIn: Array<{ sessionId: string; workspaceId: string; cwd: string }>;
 }): NonNullable<DesktopRuntimeSessionPortOptions["workerPortFactory"]> {
   let fresh = 0;
-  return ({ resumeSessionId, nextRuntimeEpoch }) => {
-    const sessionId = resumeSessionId ?? `fresh-${++fresh}`;
+  return ({ resumeSessionId, sessionId: requestedId, nextRuntimeEpoch }) => {
+    const sessionId = resumeSessionId ?? requestedId ?? `fresh-${++fresh}`;
     const epoch = nextRuntimeEpoch();
     const runtimeVersion = state.runtimeVersion;
     state.created.push({ sessionId, epoch });
@@ -180,6 +180,46 @@ test("new conversation Workers receive the explicitly selected model at launch",
     await port.switchSession!({ kind: "fresh", model: "test/other" });
     assert.deepEqual(selected, [undefined, "test/chosen", "test/other"]);
     assert.equal(h.state.launchedIn[1]?.workspaceId, WORKSPACE_B.workspaceId);
+  } finally { await port.stop(); }
+});
+
+test("explicit session launches validate options, honor writer leases, and reject resident duplication", async () => {
+  const h = createHarness();
+  const leases = new InMemorySessionLeaseStore();
+  const factory = fakeWorkerFactory(h.state);
+  const launches: Array<{ preset?: string; sessionId?: string }> = [];
+  const port = createDesktopRuntimeSessionPort({ ownerId: "launch-options", sessionLeaseStore: leases,
+    workerPortFactory: input => { launches.push(input); return factory(input); } });
+  const sessionId = "aabbccdd-1122-3344-5566-778899aabbcc";
+  const held = await leases.acquire({ sessionId, ownerId: "other-writer" });
+  try {
+    await port.start(context);
+    for (const input of [{ preset: "--exec=evil" }, { preset: "good --exec evil" }, { sessionId: "../transcript" }, { sessionId: "--resume" }]) {
+      await assert.rejects(port.switchSession!({ kind: "fresh", ...input }));
+    }
+    const before = h.state.launchedIn.length;
+    await assert.rejects(port.switchSession!({ kind: "fresh", preset: "Review_fast-2", sessionId }));
+    assert.equal(h.state.launchedIn.length, before, "a held writer lease must reject before worker start");
+    await held.release();
+    const result = await port.switchSession!({ kind: "fresh", preset: "Review_fast-2", sessionId });
+    assert.equal(result?.controller.publication()?.snapshot.sessionId, sessionId);
+    assert.equal(launches.at(-1)?.preset, "Review_fast-2");
+    assert.equal(launches.at(-1)?.sessionId, sessionId);
+    const count = launches.length;
+    await assert.rejects(port.switchSession!({ kind: "fresh", sessionId }));
+    assert.equal(launches.length, count, "a resident identity must not spawn twice");
+  } finally { await held.release(); await port.stop(); }
+});
+
+test("pending scheduled prompts are counted across residents without becoming busy", async () => {
+  const { port, state } = createHarness();
+  state.snapshotPatch.scheduledPromptsCount = 2;
+  try {
+    await port.start(context);
+    await port.switchSession!({ kind: "fresh" });
+    assert.equal(port.scheduledPromptsCount?.(), 4);
+    assert.equal(port.listResidents?.().residents.some(row => row.phase === "running" || row.phase === "compacting"), false);
+    assert.equal(port.updateRestartBlocker?.(), undefined);
   } finally { await port.stop(); }
 });
 

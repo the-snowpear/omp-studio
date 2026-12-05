@@ -41,7 +41,7 @@ interface Harness {
   emitAllWindowsClosed(): void;
 }
 
-async function setup(options: { withTray?: boolean; withConfirm?: boolean; trayThrows?: boolean; beforeShutdown?: () => Promise<void> } = {}): Promise<Harness> {
+async function setup(options: { withTray?: boolean; withConfirm?: boolean; trayThrows?: boolean; beforeShutdown?: () => Promise<void>; scheduledPromptsCount?: number } = {}): Promise<Harness> {
   const events: string[] = [];
   let busy = false;
   let confirmAnswer = false;
@@ -63,6 +63,7 @@ async function setup(options: { withTray?: boolean; withConfirm?: boolean; trayT
       events.push("host.shutdown");
     },
     isBusy: () => busy,
+    scheduledPromptsCount: () => options.scheduledPromptsCount ?? 0,
   } as unknown as DesktopHostComposition;
 
   const window: DesktopWindow = {
@@ -110,7 +111,9 @@ async function setup(options: { withTray?: boolean; withConfirm?: boolean; trayT
     ...(options.withConfirm === false
       ? {}
       : {
-        confirmQuitWhileBusy: () => {
+        confirmQuitWhileBusy: (context?: { busy: boolean; scheduledPromptsCount: number }) => {
+          assert.equal(context?.busy, busy);
+          assert.equal(context?.scheduledPromptsCount, options.scheduledPromptsCount ?? 0);
           confirmCalls += 1;
           return Promise.resolve(confirmAnswer);
         },
@@ -236,6 +239,19 @@ describe("desktop lifecycle", () => {
     await h.flush();
     assert.equal(h.confirmCalls(), 0);
     assert.deepEqual(h.events, ["tray.dispose", "window.dispose", "host.shutdown", "app.quit"]);
+    assert.equal(h.quitCalls(), 1);
+  });
+
+  test("scheduled prompts require quit consent even while idle, without a second confirmation", async () => {
+    const h = await setup({ scheduledPromptsCount: 2 });
+    h.app.requestQuit();
+    await h.flush();
+    assert.equal(h.confirmCalls(), 1);
+    assert.equal(h.quitCalls(), 0);
+    h.setConfirmAnswer(true);
+    h.app.requestQuit();
+    await h.flush();
+    assert.equal(h.confirmCalls(), 2);
     assert.equal(h.quitCalls(), 1);
   });
 

@@ -1,3 +1,5 @@
+import { SUBAGENT_SLASH_COMMAND_KINDS } from "@omp-studio/studio-protocol";
+import { visibleSlashCatalog, type StudioSlashCommand } from "../composer/commands";
 import type { ComposerSnapshot, PromptImage } from "../composer/types";
 import type { ConversationState } from "./conversationViewModel";
 
@@ -9,6 +11,7 @@ export type SubagentComposerAgent = {
   readonly status: string;
   readonly readOnly?: boolean;
   readonly generation?: number;
+  readonly allowedSlashCommands?: readonly string[];
 };
 
 const TERMINAL_STATUS = new Set(["aborted", "failed", "released"]);
@@ -49,15 +52,34 @@ export function subagentTurnRunning(state: ConversationState): boolean {
   return Object.keys(state.openTurnItems).length > 0;
 }
 
-/**
- * Serialized composer payload for `agent.send`.
- * Disk file/image capsules become `@path` in `text`; clipboard images stay in `images`.
- */
-export function subagentComposerText(
-  snapshot: ComposerSnapshot,
-): { kind: "ready"; text: string; images?: readonly PromptImage[] } | { kind: "empty" } {
+/** Commands are target-scoped operations, never model prompts or main-session UI actions. */
+export function subagentComposerText(snapshot: ComposerSnapshot):
+  | { kind: "ready"; text: string; images?: readonly PromptImage[] }
+  | { kind: "command"; command: string; args: string }
+  | { kind: "empty" } {
   const text = snapshot.text.trim();
   if (text.length === 0) return { kind: "empty" };
+  if (text.startsWith("/")) {
+    const match = /^\/([^\s:]*)(?:[\s:]([\s\S]*))?$/u.exec(text);
+    return { kind: "command", command: match?.[1] ?? "", args: match?.[2]?.trim() ?? "" };
+  }
   if (snapshot.images.length > 0) return { kind: "ready", text, images: snapshot.images };
   return { kind: "ready", text };
+}
+
+export function subagentSlashCommands(agent?: SubagentComposerAgent): readonly string[] {
+  return agent?.allowedSlashCommands?.filter(name => (SUBAGENT_SLASH_COMMAND_KINDS as readonly string[]).includes(name))
+    ?? SUBAGENT_SLASH_COMMAND_KINDS;
+}
+
+export function subagentSlashCatalog(zh: boolean, agent?: SubagentComposerAgent): StudioSlashCommand[] {
+  const catalog = visibleSlashCatalog(zh);
+  return subagentSlashCommands(agent).map(name => {
+    const native = catalog.find(item => item.name === name);
+    return {
+      name, aliases: native?.aliases ?? [], group: native?.group ?? "session",
+      description: native?.description ?? (zh ? "在此子代理的会话中执行" : "Run in this subagent's session"),
+      allowArgs: true, availability: "available", risk: "normal", select: "complete-args",
+    };
+  });
 }

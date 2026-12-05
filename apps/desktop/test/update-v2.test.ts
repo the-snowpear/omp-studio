@@ -14,6 +14,7 @@ import { UpdateCoordinator } from "../src/update-coordinator.js";
 import { DEFAULT_UPDATE_PREFS, type UpdatePrefs } from "../src/update-prefs-store.js";
 import { migrateLegacyRuntime } from "../src/migrate-runtime.js";
 import { UpdateRestartBlockedError } from "../src/update-restart.js";
+import { getDesktopLanguage, setDesktopLanguage } from "../src/desktop-language-shared.js";
 import type { ChromeUpdatesSender } from "../src/chrome-updates.js";
 import { registerUnifiedUpdatesIpc } from "../src/unified-updates-ipc.js";
 import { CHROME_UPDATES_CHANNELS } from "../src/chrome-updates-shared.js";
@@ -53,6 +54,30 @@ for (const format of ["app", "firstInstall"] as const) test(`Linux ${format} ins
   assert.equal(coordinator.state.runtime.phase, "ready");
   assert.equal(coordinator.state.error, undefined);
   assert.equal(requests.some(url => /\.(AppImage|deb)(\.blockmap)?$/u.test(url)), false);
+});
+
+test("update restart warns about scheduled prompts in the current language but permits a confirmed update", async t => {
+  const root = await mkdtemp(join(tmpdir(), "omp-update-scheduled-"));
+  const language = getDesktopLanguage();
+  t.after(() => setDesktopLanguage(language));
+  const warnings: string[] = [];
+  let accepted = false, shutdowns = 0, installs = 0;
+  const coordinator = new UpdateCoordinator({ root, runtimeRoot: join(root, "runtimes"), repo: "owner/repo", platform: "win32-x64", appVersion: "1.0.0", keys,
+    prefs: { read: async () => DEFAULT_UPDATE_PREFS }, snapshotChanged: () => {}, isBusy: () => false,
+    scheduledPromptsCount: () => 2, confirmScheduledPromptsPause: async warning => { warnings.push(warning); return accepted; },
+    beforeQuit: async () => { shutdowns++; }, installDesktop: async () => { installs++; }, restart: () => {}, quit: () => {},
+    fetcher: fetcher([signed({ app: component() })]) });
+  await coordinator.initialize(); await coordinator.check(); await coordinator.prepare("app");
+  setDesktopLanguage("zh");
+  assert.equal((await coordinator.apply()).deferred, true);
+  assert.match(warnings[0]!, /2 条定时提示词.*暂停.*过期.*立即发送/u);
+  assert.equal(shutdowns, 0);
+  assert.equal(coordinator.state.app.phase, "ready");
+  setDesktopLanguage("en");
+  accepted = true;
+  assert.equal((await coordinator.apply()).ok, true);
+  assert.match(warnings[1]!, /2 scheduled prompt.*pauses.*overdue.*immediately/u);
+  assert.equal(shutdowns, 1); assert.equal(installs, 1);
 });
 
 test("Linux waits for a required manual desktop upgrade before downloading an incompatible Runtime", async () => {

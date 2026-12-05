@@ -7,7 +7,10 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { StudioClient } from "@omp-studio/client-contract";
+import type { ClientBootstrap, ClientEvent, StudioClient } from "@omp-studio/client-contract";
+import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
+import { act } from "@testing-library/react";
+import { PREVIEW_ACCOUNT_STATUS, PREVIEW_SESSION_OAUTH } from "../preview/accountsPreview";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
@@ -69,6 +72,61 @@ it("automatic reset consent is confirmed for exactly one native window and previ
   expect(picker.textContent).toContain("允许自动使用");
   expect(screen.getByRole("combobox", { name: "anthropic Fable 重置策略" }).textContent).toContain("使用前询问");
   expect(client.command).not.toHaveBeenCalled(); expect(client.query).not.toHaveBeenCalled();
+});
+
+it("preview account Pin is distinct from cache affinity and survives zh to en to zh without native writes", async () => {
+  history.replaceState(null, "", "/?preview=1&marks=off");
+  const client = { command: vi.fn(), query: vi.fn() } as unknown as StudioClient;
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled><AccountStatusPane client={client} standalone /></PreviewModeProvider></I18nProvider>;
+  const view = render(page("zh"));
+  const card = await screen.findByRole("region", { name: "anthropic · review@studio.dev" });
+  fireEvent.click(within(card).getByRole("button", { name: "固定账户 Pin" }));
+  await waitFor(() => expect(within(card).getByText("已固定（显式 Pin）")).toBeTruthy());
+  view.rerender(page("en"));
+  expect(within(card).getByText("Pinned (explicit)")).toBeTruthy();
+  expect(screen.getByText("Auto cache affinity", { selector: ".chip" })).toBeTruthy();
+  expect(screen.queryByText(/ · Demo/)).toBeNull();
+  view.rerender(page("zh"));
+  fireEvent.click(within(card).getByRole("button", { name: "取消账户 Pin" }));
+  await waitFor(() => expect(within(card).queryByText("已固定（显式 Pin）")).toBeNull());
+  expect(client.command).not.toHaveBeenCalled();
+  history.replaceState(null, "", "/");
+});
+
+it("real OAuth Pin uses credential identity, disables writes while streaming, and hot-switches without refetching", async () => {
+  let oauth = { ...PREVIEW_SESSION_OAUTH, sessionId: "s" };
+  const listeners = new Set<(event: ClientEvent) => void>();
+  const commands: Record<string, unknown> = {};
+  const client = {
+    command: vi.fn(async (name: string, input: { credentialId?: number }) => {
+      if (name === "session.accounts.pin") oauth = { ...oauth, accounts: oauth.accounts.map(row => ({ ...row, selection: row.credentialId === input.credentialId ? "pinned" : "available" })) };
+      if (name === "session.accounts.unpin") oauth = { ...oauth, accounts: oauth.accounts.map(row => ({ ...row, selection: "available" })) };
+      const requestId = String(Object.keys(commands).length);
+      commands[requestId] = { status: "completed", result: { result: name.startsWith("session.accounts.") ? oauth : PREVIEW_ACCOUNT_STATUS } };
+      return { requestId };
+    }), getState: () => ({ commands }),
+    subscribe: (_scope: unknown, listener: (event: ClientEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  } as unknown as StudioClient;
+  const capabilities = { capabilities: ["accounts.status", "session.accounts.oauth.list", "session.accounts.pin", "session.accounts.unpin"].map(id => ({ id, grade: "stable" })) } as ClientBootstrap["capabilityManifest"];
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><AccountStatusPane client={client} sessionId="s" capabilities={capabilities} standalone /></I18nProvider>;
+  const view = render(page("zh"));
+  const card = await screen.findByRole("region", { name: "anthropic · review@studio.dev" });
+  await waitFor(() => expect((within(card).getByRole("button", { name: "固定账户 Pin" }) as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(within(card).getByRole("button", { name: "固定账户 Pin" }));
+  await waitFor(() => expect(client.command).toHaveBeenCalledWith("session.accounts.pin", { sessionId: "s", provider: "anthropic", credentialId: 3 }));
+  await within(card).findByText("已固定（显式 Pin）");
+  const publish = (streaming: boolean) => act(() => { for (const listener of listeners) listener({ kind: "snapshot", snapshot: { sessionId: "s", isStreaming: streaming } as OperatorStateSnapshot } as ClientEvent); });
+  publish(true);
+  expect((within(card).getByRole("button", { name: "取消账户 Pin" }) as HTMLButtonElement).disabled).toBe(true);
+  const count = (client.command as ReturnType<typeof vi.fn>).mock.calls.length;
+  view.rerender(page("en"));
+  expect(within(card).getByText("Pinned (explicit)")).toBeTruthy();
+  expect((within(card).getByRole("button", { name: "Unpin account" }) as HTMLButtonElement).disabled).toBe(true);
+  view.rerender(page("zh"));
+  expect((client.command as ReturnType<typeof vi.fn>).mock.calls.length).toBe(count);
+  publish(false);
+  fireEvent.click(within(card).getByRole("button", { name: "取消账户 Pin" }));
+  await waitFor(() => expect(client.command).toHaveBeenCalledWith("session.accounts.unpin", { sessionId: "s", provider: "anthropic" }));
 });
 
 it("old runtimes are not sent account commands", async () => {

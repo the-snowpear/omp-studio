@@ -187,6 +187,7 @@ export function hubComposerAgents(
     status: agent.rawStatus,
     readOnly: agent.readOnly,
     generation: agent.generation,
+    ...(agent.allowedSlashCommands === undefined ? {} : { allowedSlashCommands: agent.allowedSlashCommands }),
   }));
 }
 
@@ -265,6 +266,10 @@ export function toHubAgent(agent: StudioAgentSnapshot, children: string[]): HubA
     status: hubStatus(agent.status),
     rawStatus: agent.status,
     task: agent.assignment ?? agent.summary ?? "—",
+    ...(agent.memoryDisabled === undefined ? {} : { memoryDisabled: agent.memoryDisabled }),
+    ...(agent.effectiveMaxEffort === undefined ? {} : { effectiveMaxEffort: agent.effectiveMaxEffort }),
+    ...(agent.peerMessagingEnabled === undefined ? {} : { peerMessagingEnabled: agent.peerMessagingEnabled }),
+    ...(agent.allowedSlashCommands === undefined ? {} : { allowedSlashCommands: agent.allowedSlashCommands }),
     ...(agent.modelRole !== undefined ? { modelRole: agent.modelRole } : {}),
     ...(agent.resolvedModel !== undefined
       ? { resolvedModel: agent.resolvedModel }
@@ -356,6 +361,10 @@ export function fromPreviewAgent(agent: PreviewAgent): HubAgent {
     currentTool: agent.currentTool ?? null,
     lastIntent: agent.lastIntent ?? null,
     retryState: agent.retryState ?? null,
+    ...(agent.memoryDisabled === undefined ? {} : { memoryDisabled: agent.memoryDisabled }),
+    ...(agent.effectiveMaxEffort === undefined ? {} : { effectiveMaxEffort: agent.effectiveMaxEffort }),
+    ...(agent.peerMessagingEnabled === undefined ? {} : { peerMessagingEnabled: agent.peerMessagingEnabled }),
+    ...(agent.allowedSlashCommands === undefined ? {} : { allowedSlashCommands: agent.allowedSlashCommands }),
     ...(agent.modelRole ? { modelRole: agent.modelRole } : {}),
     ...(agent.resolvedModel ? { resolvedModel: agent.resolvedModel } : {}),
     fallback: agent.fallback ?? null,

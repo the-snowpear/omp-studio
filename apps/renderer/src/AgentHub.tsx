@@ -45,6 +45,8 @@ import { buildDeck, type DeckAgent } from "./agents/deck/deckModel";
 import { CommsView } from "./agents/deck/CommsView";
 import { rosterKeyOf, useSwarmComms } from "./agents/deck/comms";
 import { agentSwarmScope } from "./agents/deck/swarmScope";
+import { AgentPeersPane } from "./agents/AgentPeersPane";
+import { agentFocusSupported, useAgentViewFocus } from "./agents/useAgentViewFocus";
 
 export type { HubView } from "./agents/hub/types";
 
@@ -669,6 +671,8 @@ export function AgentHubPage({
   const comms = useSwarmComms({ preview, zh, live: commsShown && (preview || deckSource === "live"), client,
     sessionId: viewingLive ? snapshot?.sessionId : undefined, rosterKey: commsRosterKey });
   const commsRows = useMemo(() => buildDeck(deckAgents, preview, zh), [deckAgents, preview, zh]);
+  useAgentViewFocus(rootRef, client, !preview && connOnline && viewingLive && workspaceTab === "agents" && agentFocusSupported(capabilities),
+    selectedAgent && !selectedAgent.peer && selectedAgent.kind !== "main" && selectedAgent.kind !== "advisor" ? selectedAgent.id : null);
   const [commsNow, setCommsNow] = useState(() => Date.now());
   useEffect(() => {
     if (!commsShown || tab !== "messages") return;
@@ -1443,6 +1447,8 @@ export function AgentHubPage({
           />
         ) : null}
 
+        <AgentPeersPane client={client} available={connOnline && viewingLive && !missingCap(capabilities, "agent.peers.list")} visible={workspaceTab === "agents"}
+          sessionId={snapshot?.sessionId} rosterKey={commsRosterKey} />
         <div className="hub-main">
           <span className="hm-ic">
             <Icon name="message" />

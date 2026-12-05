@@ -12,9 +12,10 @@ import type {
   AccountQuotaWindow,
   AccountResetPolicy,
   AccountStatusResult,
+  SessionOAuthAccountsReadModel,
 } from "@omp-studio/studio-protocol";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { PREVIEW_ACCOUNT_STATUS } from "../preview/accountsPreview";
+import { PREVIEW_ACCOUNT_STATUS, PREVIEW_SESSION_OAUTH } from "../preview/accountsPreview";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 
@@ -34,7 +35,7 @@ export function AccountStatusPane({
   capabilities?: ClientBootstrap["capabilityManifest"] | undefined;
 }) {
   const { preview, marks } = usePreviewMode();
-  const { resolvedLanguage } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const [open, setOpen] = useState(standalone);
   const [status, setStatus] = useState<AccountStatusResult>();
@@ -48,6 +49,55 @@ export function AccountStatusPane({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const generation = useRef(0);
+  const [oauth, setOauth] = useState<SessionOAuthAccountsReadModel>();
+  const [streaming, setStreaming] = useState<boolean>();
+  const [provider, setProvider] = useState<string>();
+  const [pinError, setPinError] = useState<unknown>();
+  const [pinBusy, setPinBusy] = useState(false);
+  const pinLock = useRef(false);
+  const pinEpoch = useRef(0);
+  const oauthSupported = preview || !!sessionId && available && capabilities?.capabilities.some(row => row.id === "session.accounts.oauth.list" && row.grade !== "unavailable") === true;
+  useEffect(() => {
+    pinEpoch.current++;
+    pinLock.current = false;
+    setOauth(preview ? PREVIEW_SESSION_OAUTH : undefined);
+    setStreaming(undefined); setProvider(undefined); setPinError(undefined); setPinBusy(false);
+    return () => { pinEpoch.current++; };
+  }, [client, sessionId, preview]);
+  useEffect(() => {
+    if (preview || !oauthSupported || !visible || !open) return;
+    let active = true;
+    const current = pinEpoch.current;
+    void (async () => {
+      const accepted = await client.command("session.accounts.oauth.list", { sessionId: sessionId! });
+      const response = await waitReceipt<{ result: SessionOAuthAccountsReadModel }>(client, accepted.requestId);
+      if (active && current === pinEpoch.current) setOauth(response.result);
+    })().catch(cause => { if (active && current === pinEpoch.current) setPinError(cause); });
+    const unsubscribe = client.subscribe?.({ scope: "runtime" }, event => {
+      if (event.kind !== "snapshot" || event.snapshot.sessionId !== sessionId) return;
+      setStreaming(event.snapshot.isStreaming);
+      setProvider(event.snapshot.model?.provider);
+    });
+    return () => { active = false; unsubscribe?.(); };
+  }, [client, sessionId, preview, oauthSupported, visible, open, provider]);
+  async function pinAccount(account: AccountStatusResult["accounts"][number], unpin: boolean) {
+    const operation = unpin ? "session.accounts.unpin" : "session.accounts.pin";
+    if (pinLock.current || busy || (streaming ?? oauth?.streaming) || !oauth || (!preview && !capabilities?.capabilities.some(row => row.id === operation && row.grade !== "unavailable"))) return;
+    pinLock.current = true; setPinBusy(true); setPinError(undefined);
+    const current = ++pinEpoch.current;
+    try {
+      let next: SessionOAuthAccountsReadModel;
+      if (preview) next = { ...oauth, accounts: oauth.accounts.map(row => ({ ...row, selection: !unpin && row.credentialId === account.credentialId ? "pinned" : row.selection === "pinned" ? "available" : row.selection })) };
+      else {
+        const accepted = unpin
+          ? await client.command("session.accounts.unpin", { sessionId: sessionId!, provider: account.provider })
+          : await client.command("session.accounts.pin", { sessionId: sessionId!, provider: account.provider, credentialId: account.credentialId! });
+        next = (await waitReceipt<{ result: SessionOAuthAccountsReadModel }>(client, accepted.requestId)).result;
+      }
+      if (current === pinEpoch.current) setOauth(next);
+    } catch (cause) { if (current === pinEpoch.current) setPinError(cause); }
+    finally { if (current === pinEpoch.current) { pinLock.current = false; setPinBusy(false); } }
+  }
   useEffect(() => {
     setStatus(undefined);
     setBusy(false);
@@ -279,6 +329,9 @@ export function AccountStatusPane({
               <Icon name="refresh" extra="sm" />{busy ? "…" : zh ? "刷新额度" : "Refresh quotas"}
             </button>
           </div>
+          <p className="small muted">{t("sessionAccountPin.description")}{(streaming ?? oauth?.streaming) ? (t("sessionAccountPin.streaming")) : ""}</p>
+          {!oauthSupported ? <p className="small muted">{t("sessionAccountPin.unavailable")}</p> : null}
+          {pinError !== undefined ? <p className="account-status-alert" role="alert">{hostErrorMessage(pinError, t("sessionAccountPin.failed"))}</p> : null}
           {error ? <p className="account-status-alert" role="alert">{error}</p> : null}
           {status?.usageUnavailable ? (
             <p className="account-status-alert is-warn" role="status">
@@ -288,8 +341,13 @@ export function AccountStatusPane({
             </p>
           ) : null}
           <div className="account-cards">
-          {status?.accounts.map((account) => (
-            <section className={`account-status-row account-card${account.active ? " is-active" : ""}`} key={account.id} aria-label={`${account.provider} · ${account.label}`}>
+          {status?.accounts.map((account) => {
+            const route = oauth?.provider === account.provider ? oauth.accounts.find(row => row.credentialId === account.credentialId) : undefined;
+            const selection = route?.selection ?? account.selection;
+            const unpin = selection === "pinned";
+            const operation = unpin ? "session.accounts.unpin" : "session.accounts.pin";
+            const canPin = !!route && (!provider || provider === account.provider) && (preview || available && capabilities?.capabilities.some(row => row.id === operation && row.grade !== "unavailable") === true);
+            return <section className={`account-status-row account-card${account.active ? " is-active" : ""}`} key={account.id} aria-label={`${account.provider} · ${account.label}`}>
               <div className="account-status-toolbar account-card-head">
                 <span className="account-avatar" aria-hidden>{account.provider.slice(0, 1).toUpperCase()}</span>
                 <b>{account.provider}</b>
@@ -300,6 +358,8 @@ export function AccountStatusPane({
                 {account.subscriptionPlan && <span className="chip xs purple account-plan"><Icon name="diamond" extra="xs" />{account.subscriptionPlan}</span>}
                 {account.activeCredential && <span className="chip xs green account-live" data-tip={zh ? "当前会话的请求由这个凭据发出" : "This session's requests use this credential"}><span className="dot green" aria-hidden />{zh ? "正在使用" : "In use"}</span>}
                 {account.credentialId !== undefined && <span className="chip xs outline account-credential mono">#{account.credentialId}</span>}
+                {selection === "pinned" || selection === "affinity" ? <span className={`chip xs ${selection === "pinned" ? "purple" : "gray"}`}>{selection === "pinned" ? (t("sessionAccountPin.explicit")) : (t("sessionAccountPin.affinity"))}</span> : null}
+                {account.source === "oauth" && account.credentialId !== undefined ? <button type="button" className="btn small outline" disabled={busy || pinBusy || (streaming ?? oauth?.streaming) === true || !canPin} data-tip={(streaming ?? oauth?.streaming) ? (t("sessionAccountPin.disabledStreaming")) : !canPin ? (t("sessionAccountPin.disabledProvider")) : (t("sessionAccountPin.tip"))} onClick={() => void pinAccount(account, unpin)}>{unpin ? (t("sessionAccountPin.unpin")) : (t("sessionAccountPin.pin"))}</button> : null}
                 {account.source === "oauth" ? (
                   <button className="btn small ghost danger account-signout" disabled={busy || !canLogout} onClick={() => setLogoutTarget({ id: account.id, label: account.label })}>
                     {zh ? "退出登录" : "Sign out"}
@@ -338,8 +398,8 @@ export function AccountStatusPane({
                   {!canSetPolicy ? <p>{zh ? "此 Runtime 未提供窗口策略写入能力。" : "This Runtime cannot update saved-reset window policies."}</p> : null}
                 </details> : null}
               </div> : null}
-            </section>
-          ))}
+            </section>;
+          })}
           {status?.unassigned.map((report, index) => (
             <section className="account-status-row account-card is-unassigned" key={index}>
               <div className="account-status-toolbar account-card-head">

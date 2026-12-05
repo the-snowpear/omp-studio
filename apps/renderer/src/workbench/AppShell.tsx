@@ -212,7 +212,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const collapsed = mdi ? !mdi.store.getSnapshot().sidebarVisible : !dock.layout.left.visible;
   const setCollapsed = (value: boolean) => { if (mdi) mdi.store.shared({ sidebarVisible: !value }); dock.store.dispatch({ type: "region", region: "left", visible: !value }); };
   const [skillsOpen, setSkillsOpen] = useState(false);
-  const [skillsEnabledCount, setSkillsEnabledCount] = useState(() => previewOn() ? countEnabledDrawerItems(createPreviewDrawerItems()) : 0);
+  const [skillsEnabledCount, setSkillsEnabledCount] = useState(() => previewOn() ? countEnabledDrawerItems(createPreviewDrawerItems(zh)) : 0);
   const [explorerOpen, setExplorerOpen] = useState(() => previewOn());
   /** Real projects may be expanded together; preview keeps its fixture selection below.
       启动时按本地记忆恢复各项目展开状态；从未写过记忆时保持旧行为（首启展开活动项目）。 */
@@ -2081,6 +2081,11 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     if (ui === "new-chat") { startNewChat(); return; }
     if (ui === "command-palette") { openPalette(); return; }
     if (ui === "skills-drawer") { setSkillsOpen(true); return; }
+    if (ui === "scheduled-prompts") {
+      setSlashUiIntent({ ui, args: args ?? "" }, window);
+      go("workbench");
+      return;
+    }
     setSlashUiIntent(ui === "local-files" ? { ui, name: args ?? "" } : ui, window);
     go("workbench");
   };

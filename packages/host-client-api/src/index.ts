@@ -23,6 +23,7 @@ export type {
   HostCatalogEntry,
   HostDiagnosticsFactory,
   HostExtensibilityService,
+  HostManagedSkillSources,
   HostMcpService,
   HostAgentDefinitionsService,
   HostInteractionRespondInput,

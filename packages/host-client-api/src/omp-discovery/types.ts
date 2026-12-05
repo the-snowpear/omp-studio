@@ -102,6 +102,7 @@ export interface DiscoveryWarning {
 
 export interface DiscoveryResult {
   readonly skills: DiscoveredSkill[];
+  readonly managedSkills: DiscoveredSkill[];
   readonly plugins: DiscoveredPlugin[];
   readonly warnings: DiscoveryWarning[];
 }

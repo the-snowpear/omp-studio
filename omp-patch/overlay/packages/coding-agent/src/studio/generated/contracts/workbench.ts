@@ -126,7 +126,20 @@ import type { RuntimeFeatureOperation, RuntimeFeatureResultMap } from "./runtime
 import { ANNOTATION_OPERATION_KINDS } from "./annotations";
 import type { AnnotationOperation, AnnotationResultMap } from "./annotations";
 
-import type { AccountStatusResult } from "./accounts";
+import { SESSION_ACCOUNTS_KINDS } from "./accounts";
+import type { AccountStatusResult, SessionAccountsOperation, SessionAccountsResultMap } from "./accounts";
+
+import { SCHEDULED_PROMPTS_KINDS } from "./scheduled-prompts";
+import type { ScheduledPromptsOperation, ScheduledPromptsResultMap } from "./scheduled-prompts";
+
+import { SAMPLING_KINDS } from "./sampling";
+import type { SamplingOperation, SamplingResultMap } from "./sampling";
+
+import { MANAGED_SKILLS_KINDS, MANAGED_SKILLS_READ_KINDS } from "./managed-skills";
+import type { ManagedSkillsOperation, ManagedSkillsResultMap } from "./managed-skills";
+
+import { AGENT_SUBCOMMAND_KINDS } from "./agents-jobs";
+import type { AgentSubcommandsOperation, AgentSubcommandsResultMap } from "./agents-jobs";
 
 import { SETTINGS_REGISTRY_KINDS, SETTINGS_REGISTRY_READ_KINDS } from "./settings-registry";
 import type { SettingsRegistryOperation, SettingsRegistryResultMap } from "./settings-registry";
@@ -228,6 +241,11 @@ export interface TokenCountResult {
 
 export type WorkbenchOperation =
 	| SecretsOperation
+	| ScheduledPromptsOperation
+	| SamplingOperation
+	| SessionAccountsOperation
+	| ManagedSkillsOperation
+	| AgentSubcommandsOperation
 	| SettingsRegistryOperation
 	| Exclude<
 			ChromeRelayHostOperation,
@@ -359,6 +377,11 @@ export type WorkbenchOperation =
 export interface WorkbenchResultMap
 	extends
 		SecretsResultMap,
+		ScheduledPromptsResultMap,
+		SamplingResultMap,
+		SessionAccountsResultMap,
+		ManagedSkillsResultMap,
+		AgentSubcommandsResultMap,
 		SettingsRegistryResultMap,
 		ChromeRelayHostResultMap,
 		McpAuthResultMap,
@@ -456,6 +479,11 @@ export interface WorkbenchResultMap
 
 export const WORKBENCH_OPERATION_KINDS = [
 	...SECRETS_KINDS,
+	...SCHEDULED_PROMPTS_KINDS,
+	...SAMPLING_KINDS,
+	...SESSION_ACCOUNTS_KINDS,
+	...MANAGED_SKILLS_KINDS,
+	...AGENT_SUBCOMMAND_KINDS,
 	...SETTINGS_REGISTRY_KINDS,
 	...CHROME_RELAY_HOST_KINDS.filter(kind => kind !== "browser.relayHost.status"),
 	...MCP_AUTH_KINDS,
@@ -517,6 +545,10 @@ export const WORKBENCH_OPERATION_KINDS = [
 
 export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	...SENSITIVE_OPERATION_KINDS,
+	"session.schedule.list",
+	"session.sampling.get",
+	"session.accounts.oauth.list",
+	...MANAGED_SKILLS_READ_KINDS,
 	...SETTINGS_REGISTRY_READ_KINDS,
 	...MCP_AUTH_READ_KINDS,
 	...TODO_BACKEND_READ_KINDS,
@@ -583,7 +615,12 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"benchmarks.accounts.read",
 	"benchmarks.list",
 	"benchmarks.read",
-	...RUNTIME_CATALOG_OPERATION_KINDS,
+	"templates.list",
+	"templates.get",
+	"templates.prepare",
+	"mcp.runtime.status",
+	"mcp.runtime.list",
+	"mcp.runtime.describe",
 	"judgments.list",
 	"judgments.read",
 	...ANNOTATION_OPERATION_KINDS,

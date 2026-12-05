@@ -24,6 +24,8 @@ import type { RuntimeFeatureResultMap } from "./runtime-features";
 
 import type { InteractionForm } from "./forms";
 
+import type { AgentPeersResult } from "./agents-jobs";
+
 import { MODEL_SERVICES_QUERY_KINDS } from "./model-services";
 import type { ModelServicesOperation, ModelServicesQueryInputMap, ModelServicesQueryResultMap } from "./model-services";
 
@@ -124,6 +126,10 @@ export type RuntimeViewOperation =
 			sessionId: string;
 	  }
 	| {
+			kind: "agent.peers.list";
+			sessionId: string;
+	  }
+	| {
 			kind: "session.lease.read";
 			sessionId: string;
 			targetSessionIds: string[];
@@ -198,6 +204,7 @@ export interface RuntimeViewResultMap
 	};
 	"agent.spawn.options.read": RuntimeFeatureResultMap["agent.spawn.options"];
 	"agent.messages.list": StudioAgentMessages;
+	"agent.peers.list": AgentPeersResult;
 	"session.lease.read": RuntimeFeatureResultMap["session.lease.inspect"];
 	"extensions.links.list": {
 		schemes: string[];
@@ -234,6 +241,7 @@ export const RUNTIME_VIEW_KINDS = [
 	"interaction.form.read",
 	"agent.spawn.options.read",
 	"agent.messages.list",
+	"agent.peers.list",
 	"session.lease.read",
 	"extensions.links.list",
 	"browser.webmcp.list",

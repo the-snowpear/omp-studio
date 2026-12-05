@@ -18,13 +18,13 @@ it("previews template expansion and MCP fixtures without Host or automatic sends
   expect(insert).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "放入主对话输入框" }));
   expect(insert).toHaveBeenCalledOnce(); expect(client.command).not.toHaveBeenCalled();
-  expect(screen.getByText("连接 / 加载中")).toBeTruthy(); expect(screen.getByText("启动失败")).toBeTruthy();
+  expect(screen.getByText("连接 / 加载中")).toBeTruthy(); expect(screen.getByText("连接失败")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "重新授权 filesystem" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "查看 filesystem 的工具" }));
   expect(screen.getByText("mcp_filesystem_read_file")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "重连 docs" }));
   expect(within(screen.getByRole("article", { name: "docs" })).getByText("工具就绪")).toBeTruthy();
-  expect(screen.queryByText("启动失败")).toBeNull();
+  expect(screen.queryByText("连接失败")).toBeNull();
   expect(client.command).not.toHaveBeenCalled();
 });
 

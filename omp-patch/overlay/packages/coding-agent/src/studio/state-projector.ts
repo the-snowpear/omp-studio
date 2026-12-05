@@ -115,6 +115,7 @@ export class StudioStateProjector {
 	#unsubscribeJobs: () => void = () => {};
 	#unsubscribeMemoryCredential: () => void = () => {};
 	#unsubscribeSessionTitle: () => void = () => {};
+	#unsubscribeScheduledPrompts: () => void = () => {};
 	readonly #unsubscribeSessionChange: () => void;
 	readonly #unsubscribeConversation: () => void;
 	readonly #unsubscribeWorker: () => void;
@@ -270,12 +271,19 @@ export class StudioStateProjector {
 					: () => {};
 		};
 		bindSessionTitle();
+		const bindScheduledPrompts = (): void => {
+			this.#unsubscribeScheduledPrompts();
+			this.#unsubscribeScheduledPrompts =
+				runtime.session.scheduledPrompts?.subscribe(() => this.commitStateChange()) ?? (() => {});
+		};
+		bindScheduledPrompts();
 		this.#unsubscribeSessionChange =
 			typeof runtime.session.registerSessionChangeCallback === "function"
 				? runtime.session.registerSessionChangeCallback(() => {
 						bindJobManager();
 						bindMemoryCredential();
 						bindSessionTitle();
+						bindScheduledPrompts();
 						this.commitStateChange();
 					})
 				: () => {};
@@ -289,6 +297,7 @@ export class StudioStateProjector {
 				bindJobManager();
 				bindMemoryCredential();
 				bindSessionTitle();
+				bindScheduledPrompts();
 				this.commitStateChange();
 			}) ?? (() => {});
 	}
@@ -352,6 +361,7 @@ export class StudioStateProjector {
 		const lastTurn = this.#runtime.session.isStreaming ? undefined : this.#lastTurnTail();
 		const lastTurnOutcome = lastTurn?.outcome;
 		const lastTurnError = retryActive ? undefined : lastTurn?.error;
+		const scheduled = this.#runtime.session.scheduledPrompts?.prompts ?? [];
 		const snapshot: StudioOperatorStateSnapshot = {
 			runtimeId: this.#runtime.runtimeId,
 			runtimeEpoch: this.#runtime.runtimeEpoch,
@@ -395,6 +405,8 @@ export class StudioStateProjector {
 			...(taskModel === undefined ? {} : { taskModel }),
 			live,
 			pendingMessages: this.#runtime.session.queuedMessageCount,
+			scheduledPromptsCount: scheduled.length,
+			...(scheduled[0] ? { nextScheduledAt: scheduled[0].dueAt } : {}),
 			waitingForApproval: sessionWaitingForApproval(this.#runtime.sessionManager),
 			ptyInputWaits: readStudioPtyInputWaits(this.#runtime.session),
 			activeCommandIds: [],
@@ -778,6 +790,7 @@ export class StudioStateProjector {
 		this.#unsubscribeJobs();
 		this.#unsubscribeMemoryCredential();
 		this.#unsubscribeSessionTitle();
+		this.#unsubscribeScheduledPrompts();
 		this.#unsubscribeSessionChange();
 		this.#unsubscribeConversation();
 		this.#unsubscribeWorker();

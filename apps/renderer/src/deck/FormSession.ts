@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import type { ClientInteraction } from "@omp-studio/client-contract";
 import type {
   AskImage, FormAnswerData, FormAnswerValue, FormChoiceField, FormOptionNote, FormSubmitValue,
-  InteractionForm, InteractionFormField,
+  InteractionForm, InteractionFormField, FormDismissValue,
 } from "@omp-studio/studio-protocol";
 import { choiceValue, fieldError, textValue } from "@oh-my-pi/pi-tui/html-form/data";
 import { spansText } from "@oh-my-pi/pi-tui/html-form/model";
@@ -11,7 +11,7 @@ import { formPages } from "./formPages";
 
 export type FormInteraction = Extract<ClientInteraction, { kind: "form" }>;
 export type ReadInteractionForm = (interaction: FormInteraction, signal: AbortSignal) => Promise<InteractionForm>;
-export type FormResponder = (decision: "submit" | "cancel", value?: FormSubmitValue) => void | Promise<boolean>;
+export type FormResponder = (decision: "submit" | "cancel", value?: FormSubmitValue | FormDismissValue) => void | Promise<boolean>;
 
 export interface FormFieldDraft {
   readonly text: string;
@@ -63,7 +63,7 @@ export class FormSession {
   #loading: Promise<void> | undefined;
   #reader: ReadInteractionForm | undefined;
   #readAbort = new AbortController();
-  #pendingTimeout: FormSubmitValue | undefined;
+  #pendingTimeout: FormSubmitValue | FormDismissValue | undefined;
   #timeoutAttempted = false;
   #countdownStarted = false;
 
@@ -71,6 +71,8 @@ export class FormSession {
     this.interaction = interaction;
     this.#meta = { phase: "loading", filled: 0, total: interaction.fieldCount };
   }
+
+  get declinable(): boolean { return this.interaction.declinable === true || this.form?.declinable === true; }
 
   getView = (): FormViewState => this.#view;
   getMeta = (): FormMetaState => this.#meta;
@@ -220,6 +222,7 @@ export class FormSession {
 
   async submit(timedOut = this.#meta.timedOut === true): Promise<boolean> {
     if (this.#meta.phase !== "open" || !this.form) return false;
+    if (timedOut && this.declinable) return this.cancel();
     const surface = this.#responseSurface();
     if (!surface) return false;
     if (!timedOut) {
@@ -234,11 +237,15 @@ export class FormSession {
     this.#pendingTimeout = undefined;
     return this.#respond(surface, "submit", this.payload(timedOut));
   }
-  async cancel(): Promise<boolean> {
+  async decline(): Promise<boolean> {
+    if (!this.declinable) return false;
+    return this.cancel("decline");
+  }
+  async cancel(action: FormDismissValue["action"] = "cancel"): Promise<boolean> {
     const surface = this.#responseSurface();
     if (!surface || this.#meta.phase === "submitting" || this.#meta.phase === "closed") return false;
     this.#pendingTimeout = undefined;
-    return this.#respond(surface, "cancel");
+    return this.#respond(surface, "cancel", this.declinable ? { action } : undefined);
   }
 
   /** Terminal/lease fencing stops the only timer and rejects late reads or receipts. */
@@ -285,7 +292,7 @@ export class FormSession {
     const surfaces = [...this.#surfaces.values()].reverse();
     return surfaces.find(surface => surface.active && !surface.disabled) ?? surfaces.find(surface => !surface.disabled);
   }
-  async #respond(surface: Surface, decision: "submit" | "cancel", value?: FormSubmitValue): Promise<boolean> {
+  async #respond(surface: Surface, decision: "submit" | "cancel", value?: FormSubmitValue | FormDismissValue): Promise<boolean> {
     this.#stopCountdown(); this.#setMeta({ phase: "submitting", error: undefined, remaining: undefined });
     try {
       const ok = await surface.respond(decision, value);
@@ -306,7 +313,7 @@ export class FormSession {
       const left = this.#deadline - Date.now();
       if (left <= 0) {
         this.#stopCountdown();
-        this.#pendingTimeout = this.payload(true);
+        this.#pendingTimeout = this.declinable ? { action: "cancel", timedOut: true } : this.payload(true);
         this.#setMeta({ remaining: 0, timedOut: true });
         this.#flushTimeout();
       } else this.#setMeta({ remaining: Math.ceil(left / 1000) });
@@ -318,7 +325,7 @@ export class FormSession {
     if (!value || !surface || this.#timeoutAttempted || this.#meta.phase !== "open") return;
     this.#timeoutAttempted = true;
     this.#pendingTimeout = undefined;
-    void this.#respond(surface, "submit", value);
+    void this.#respond(surface, this.declinable ? "cancel" : "submit", value);
   }
   #stopCountdown(): void { if (this.#tick !== undefined) window.clearInterval(this.#tick); this.#tick = undefined; }
 }
@@ -328,7 +335,8 @@ const liveSessions = new Map<string, FormSession>();
 const interactionKey = (interaction: Pick<FormInteraction, "sessionId" | "interactionId" | "leaseGeneration">) => `${interaction.sessionId}:${interaction.interactionId}:${interaction.leaseGeneration}`;
 
 export function partialFormResponse(interaction: FormInteraction): FormSubmitValue | undefined {
-  return liveSessions.get(interactionKey(interaction))?.payload();
+  const session = liveSessions.get(interactionKey(interaction));
+  return interaction.declinable || session?.declinable ? undefined : session?.payload();
 }
 
 export function closeFormSession(interaction: Pick<FormInteraction, "sessionId" | "interactionId" | "leaseGeneration">): void {

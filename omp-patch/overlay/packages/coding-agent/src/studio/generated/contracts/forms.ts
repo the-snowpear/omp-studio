@@ -127,6 +127,8 @@ export interface InteractionFormCard {
 }
 
 export interface InteractionForm {
+	/** MCP elicitation requires an explicit accept; timeout and dismissal cancel. */
+	declinable?: boolean;
 	acceptImages?: boolean;
 	sections: InteractionFormSection[];
 	fields: InteractionFormField[];
@@ -137,7 +139,13 @@ export interface InteractionForm {
 	defaults: FormAnswerData;
 }
 
-/** Native formDialog result. Timeout submits current values, even when an unfinished field is invalid. */
+/** A cancel decision never includes the elicitation's field data. */
+export type FormDismissValue = {
+	action: "decline" | "cancel";
+	timedOut?: boolean;
+};
+
+/** Native non-declinable formDialog result; its timeout may submit current values. */
 export interface FormSubmitValue {
 	data: FormAnswerData;
 	notes?: FormOptionNote[];

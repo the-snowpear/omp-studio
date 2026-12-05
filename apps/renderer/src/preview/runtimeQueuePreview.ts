@@ -1,7 +1,15 @@
-import type { RuntimeQueueResult } from "@omp-studio/studio-protocol";
+import type { RuntimeQueueResult, ScheduledPromptsReadModel } from "@omp-studio/studio-protocol";
 import { isZh } from "../i18n";
 
 export const previewHintCompression = { skills: 2, mcp: 1 };
+
+export const scheduledPromptsPreview = (zh: boolean, now = Date.now()): ScheduledPromptsReadModel => ({
+  sessionId: "preview-scheduled",
+  prompts: [
+    { id: 1, text: zh ? "检查测试结果并汇报" : "Check test results and report back", dueAt: now + 10 * 60_000, createdAt: now },
+    { id: 2, text: zh ? "额度恢复后继续审核" : "Continue review after quota resets", dueAt: now + 45 * 60_000, createdAt: now },
+  ],
+});
 
 export const runtimeQueuePreview = (zh = isZh()): RuntimeQueueResult => ({
   compactionMode: "handoff",

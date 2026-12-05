@@ -61,6 +61,7 @@ export interface RuntimeSkillIdentity {
 	scope?: "workspace" | "global" | "builtin" | "runtime";
 	conflict: boolean;
 	path?: string;
+	learned?: true;
 }
 
 export type SessionGuiOperation =

@@ -7,6 +7,10 @@ import {
 	type WorkbenchOperation,
 } from "../workbench-protocol";
 import { StudioSecretsService } from "./secrets-service";
+import { StudioScheduledPromptsService } from "./scheduled-prompts-service";
+import { StudioSamplingService } from "./sampling-service";
+import { StudioManagedSkillsService } from "./managed-skills-service";
+import type { StudioAgentHubService } from "./agent-hub-service";
 import { StudioChromeRelayHostService } from "./chrome-relay-host-service";
 import { StudioTodoBackendService } from "./todo-backend-service";
 import { StudioSearchCredentialsService } from "./search-credentials-service";
@@ -109,7 +113,11 @@ export function projectLeftoverProcess(proc: LeftoverProcess): StudioLeftoverPro
 
 /** Uses the current worker's native ToolSession and its lifecycle/owner subscriptions. */
 export class StudioWorkbenchService {
+	agentHub?: StudioAgentHubService;
 	readonly secrets: StudioSecretsService;
+	readonly scheduledPrompts: StudioScheduledPromptsService;
+	readonly sampling: StudioSamplingService;
+	readonly managedSkills: StudioManagedSkillsService;
 	readonly advisorConfig: StudioAdvisorConfigService;
 	readonly contextView: StudioContextViewService;
 	readonly titles: StudioSessionTitlesService;
@@ -161,6 +169,9 @@ export class StudioWorkbenchService {
 		readonly runtimeEpoch: () => number = () => 0,
 	) {
 		this.secrets = new StudioSecretsService(session);
+		this.scheduledPrompts = new StudioScheduledPromptsService(session);
+		this.sampling = new StudioSamplingService(session);
+		this.managedSkills = new StudioManagedSkillsService(session);
 		this.advisorConfig = new StudioAdvisorConfigService(session);
 		this.contextView = new StudioContextViewService(session);
 		this.titles = new StudioSessionTitlesService(session);
@@ -258,7 +269,32 @@ export class StudioWorkbenchService {
 		throw new SessionControlError("COMMAND_BLOCKED", "Unknown native model operation");
 	}
 	readonly #handlers = createWorkbenchHandlers({
+		agentSubcommands: operation => {
+			const hub = this.agentHub;
+			if (!hub) throw new SessionControlError("CAPABILITY_UNAVAILABLE", "Subagent commands are unavailable");
+			if (operation.kind === "agent.view.focus") return hub.notifyFocusedAgent(operation.agentId);
+			return hub.invokeCommand({ ...operation, callerAgentId: this.session.getAgentId() ?? "Main" });
+		},
 		secrets: operation => this.secrets.execute(operation),
+		scheduledPrompts: operation => {
+			if (operation.kind === "session.schedule.list") return this.scheduledPrompts.list(operation.sessionId);
+			if (operation.kind === "session.schedule.add")
+				return this.scheduledPrompts.add(operation.sessionId, operation.when, operation.text);
+			if (operation.kind === "session.schedule.cancel")
+				return this.scheduledPrompts.cancel(operation.sessionId, operation.id);
+			return this.scheduledPrompts.cancelAll(operation.sessionId);
+		},
+		sampling: operation =>
+			operation.kind === "session.sampling.get"
+				? this.sampling.get(operation.sessionId)
+				: this.sampling.set(operation.sessionId, operation.parameter, operation.value),
+		sessionAccounts: operation => {
+			if (operation.kind === "session.accounts.oauth.list") return this.accounts.listOAuth(operation.sessionId);
+			if (operation.kind === "session.accounts.pin")
+				return this.accounts.pin(operation.sessionId, operation.provider, operation.credentialId);
+			return this.accounts.unpin(operation.sessionId, operation.provider);
+		},
+		managedSkills: operation => this.managedSkills.execute(operation),
 		settingsRegistry: operation => this.settingsRegistry.execute(operation),
 		todoBackend: operation => this.todoBackend.execute(operation),
 		mcpAuth: operation => this.runtimeFeatures.mcpAuth.execute(operation),

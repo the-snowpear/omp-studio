@@ -171,6 +171,18 @@ test("Host maps Runtime mirror commands to StudioOperation and forwards typed re
         requestId: "request-plan-save" as CommandRequestId,
         idempotencyKey: "idem-plan-save" as IdempotencyKey,
       },
+      {
+        commandName: "agent.command.invoke" as const,
+        input: { agentId: "child", expectedGeneration: 2, command: "session", args: "info" },
+        requestId: "request-agent-invoke" as CommandRequestId,
+        idempotencyKey: "idem-agent-invoke" as IdempotencyKey,
+      },
+      {
+        commandName: "agent.view.focus" as const,
+        input: { agentId: "child" },
+        requestId: "request-agent-focus" as CommandRequestId,
+        idempotencyKey: "idem-agent-focus" as IdempotencyKey,
+      },
     ];
     for (const request of requests) {
       const accepted = await facade.command(request);
@@ -182,6 +194,8 @@ test("Host maps Runtime mirror commands to StudioOperation and forwards typed re
       { kind: "runtime.settings.get", keys: ["extendedContext"] },
       { kind: "runtime.settings.set", key: "extendedContext", value: false, persist: true },
       { kind: "mode.plan.review.saveAndQuit", path: "plans/plan.md" },
+      { kind: "agent.command.invoke", agentId: "child", expectedGeneration: 2, command: "session", args: "info" },
+      { kind: "agent.view.focus", agentId: "child" },
     ]);
   } finally {
     unsubscribe();

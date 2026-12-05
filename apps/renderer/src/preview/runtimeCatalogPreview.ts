@@ -152,8 +152,11 @@ export function getPreviewMcpRuntime(zh = isZh()): McpRuntimeStatus {
     idleStopMinutes: 5,
     ready: false,
     settled: false,
-    total: 4,
+    total: 7,
     servers: [
+      { name: "temporary-tools", scope: "dynamic", availability: "connected", state: "ready", transport: "stdio", tools: 0 },
+      { name: "restricted-server", scope: "configured", availability: "disallowed", state: "disconnected", transport: "http", tools: 0 },
+      { name: "other-platform", scope: "configured", availability: "platform_skipped", state: "disconnected", transport: "stdio", tools: 0 },
       { name: "node_repl", replacedByBuiltin: "node_repl", state: "disconnected", transport: "stdio", tools: 0 },
       { name: "filesystem", evalNamespaceUri: "help://eval/filesystem", runtime: { era: "modern", state: "running", pid: 18420, links: 3 }, state: "ready", transport: "stdio", source: { providerName: "OMP", level: "project" }, tools: 11, toolInfo: buildFilesystemTools(zh) },
       { name: "github", state: "pending", transport: "http", source: { providerName: "OMP", level: "user" }, tools: 0 },

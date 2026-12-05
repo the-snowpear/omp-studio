@@ -17,6 +17,7 @@ import type {
 	ExtensionCustomOptions,
 	ExtensionFormDialogOptions,
 	ExtensionFormDialogResult,
+	ExtensionFormDismissal,
 	ExtensionTheme,
 	ExtensionUIContext,
 	ExtensionUIDialogOptions,
@@ -52,7 +53,16 @@ function toolCallCommandId(toolCall: ToolCallContext | undefined, sessionId?: st
 
 export type StudioUiGateway = Pick<
 	StudioInteractionGateway,
-	"select" | "ask" | "form" | "confirm" | "input" | "approve" | "editor" | "cancelCommand" | "notify"
+	| "select"
+	| "ask"
+	| "form"
+	| "declinableFormDialog"
+	| "confirm"
+	| "input"
+	| "approve"
+	| "editor"
+	| "cancelCommand"
+	| "notify"
 > & { readonly generation?: number };
 
 function isOtherOption(option: ExtensionUISelectItem): boolean {
@@ -267,6 +277,38 @@ export class StudioRemoteExtensionUiContext implements ExtensionUIContext, Appro
 		);
 		if (answered?.timedOut) dialogOptions?.onTimeout?.();
 		return answered;
+	};
+
+	declinableFormDialog = async (
+		html: string,
+		dialogOptions?: ExtensionUIDialogOptions,
+	): Promise<ExtensionFormDialogResult | ExtensionFormDismissal> => {
+		try {
+			this.#assertCurrent();
+			dialogOptions?.signal?.throwIfAborted();
+			const form = await presentHtmlForm(parseHtmlForm(html), {
+				cwd: process.cwd(),
+				acceptImages: dialogOptions?.acceptImages === true,
+				signal: dialogOptions?.signal,
+			});
+			const answered = await this.#runWithCancel(
+				() =>
+					this.gateway.declinableFormDialog({
+						commandId: this.commandId,
+						title: runtimeText("MCP 请求信息", "MCP information request"),
+						form: { ...form, declinable: true },
+						declinable: true,
+						signal: dialogOptions?.signal,
+						...(dialogOptions?.timeout === undefined ? {} : { timeoutMs: dialogOptions.timeout }),
+					}),
+				dialogOptions,
+			);
+			if (typeof answered !== "string" && (answered.timedOut || answered.abandoned)) return "cancel";
+			return answered;
+		} catch (error) {
+			if (dialogOptions?.signal?.aborted) return "cancel";
+			throw error;
+		}
 	};
 
 	async confirm(title: string, message: string, dialogOptions?: ExtensionUIDialogOptions): Promise<boolean> {

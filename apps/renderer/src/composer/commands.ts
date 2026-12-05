@@ -31,6 +31,7 @@ export type SlashNativeUi =
   | "user-message-branch"
   | "context-viewer"
   | "local-files"
+  | "scheduled-prompts"
   | "plan-review";
 
 export type SlashSelect = "run-now" | "complete-args" | "native-ui" | "chip";
@@ -301,6 +302,11 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
     select: "chip",
     typed: { name: "loop.enable", fromArgs: (args) => (args ? { prompt: args } : {}) },
   }),
+  cmd("schedule", "Schedule a plain-text prompt for later", "session", {
+    allowArgs: true, hint: "[<10m|09:00|reset> <prompt> | list | cancel <id|all>]", select: "complete-args", invokeId: "builtin.schedule", typed: { name: "session.schedule.list" },
+    subcommands: [{ name: "list", description: "List pending scheduled prompts" }, { name: "cancel", description: "Cancel one or all scheduled prompts", usage: "<id|all>" }],
+  }),
+  cmd("sampling", "Session sampling overrides (does not change models.yml)", "model", { allowArgs: true, hint: "[temperature|top_p|top_k] [value|default]", ui: "model-picker", invokeId: "builtin.sampling", typed: { name: "session.sampling.get" } }),
   cmd("queue", "Queue to send after current turn", "session", {
     allowArgs: true,
     hint: "<message>",
@@ -359,11 +365,12 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
   cmd("tree", "Open session tree", "session", { select: "native-ui", ui: "session-tree" }),
   cmd("session", "Session info / delete / pin account", "session", {
     allowArgs: true,
-    hint: "[info|delete|pin]",
+    hint: "[info|delete|pin [account]|unpin]",
     subcommands: [
       { name: "info", description: "Session info" },
       { name: "delete", description: "Delete current session" },
-      { name: "pin", description: "Pin OAuth account", usage: "[account]" },
+      { name: "pin", description: "Explicitly pin this session's OAuth account", usage: "[account]" },
+      { name: "unpin", description: "Release this session's explicit OAuth account Pin" },
     ],
     select: "complete-args",
     invokeId: "builtin.session",
@@ -494,6 +501,8 @@ const SLASH_ZH_OVERRIDES: Record<string, SlashZhOverride> = {
   },
   "guided-goal": { description: "访谈后进入目标模式" },
   loop: { description: "循环重提下一条消息" },
+  schedule: { description: "定时发送纯文本提示词", subcommands: { list: "查看待发送的定时提示词", cancel: "取消单条或全部定时提示词" } },
+  sampling: { description: "会话采样覆盖（不修改 models.yml）" },
   queue: { description: "排队到本轮结束后发送" },
   settings: { description: "打开设置" },
   setup: { description: "打开供应商配置" },
@@ -530,7 +539,8 @@ const SLASH_ZH_OVERRIDES: Record<string, SlashZhOverride> = {
     subcommands: {
       info: "会话信息",
       delete: "删除当前会话",
-      pin: "固定 OAuth 账号",
+      pin: "显式固定本会话的 OAuth 账户",
+      unpin: "取消本会话的显式 OAuth 账户 Pin",
     },
   },
   pause: { description: "暂停 Runtime" },
@@ -751,6 +761,20 @@ function resolveModeControl(command: StudioSlashCommand, args: string): SlashExe
 export function resolveSlashExecute(command: StudioSlashCommand, args: string): SlashExecute {
   const trimmed = args.trim();
   if (command.availability === "hidden" || command.availability === "disabled") return { kind: "none" };
+  if (command.name === "schedule" && command.typed?.name === "session.schedule.list") {
+    const [verb = "", ...rest] = trimmed.split(/\s+/u);
+    if (!verb || verb === "list") return { kind: "native-ui", ui: "scheduled-prompts" };
+    if (verb === "cancel") return rest[0] === "all"
+      ? { kind: "typed", name: "session.schedule.cancelAll", input: {} }
+      : { kind: "typed", name: "session.schedule.cancel", input: { id: Number(rest[0]?.replace(/^#/u, "")) } };
+    return { kind: "typed", name: "session.schedule.add", input: { when: verb, text: trimmed.slice(verb.length).trimStart() } };
+  }
+  if (command.name === "sampling" && command.typed?.name === "session.sampling.get" && trimmed) {
+    const [key, value] = trimmed.split(/\s+/u);
+    if (value === undefined) return { kind: "typed", name: "session.sampling.get", input: {} };
+    const parameter = key === "top_p" ? "topP" : key === "top_k" ? "topK" : key;
+    return { kind: "typed", name: "session.sampling.set", input: { parameter, value: value === "default" || value === "reset" ? null : Number(value) } };
+  }
   if (command.select === "chip" && isModeControlArgs(command, trimmed)) {
     return resolveModeControl(command, trimmed);
   }

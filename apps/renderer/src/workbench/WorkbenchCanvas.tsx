@@ -77,6 +77,7 @@ import type { StudioSpeed } from "@omp-studio/studio-protocol";
 import { ComposerSpeedControl } from "../composer/ComposerSpeedControl";
 import { SessionModelRecovery } from "../models/SessionModelRecovery";
 import { RuntimeQueueBar } from "../composer/RuntimeQueueBar";
+import { ScheduledPromptsBar, type ScheduledPromptAction, type ScheduledPromptsHandle } from "../composer/ScheduledPromptsBar";
 import { MessageQueueBar, type QueuedMessage } from "../MessageQueueBar";
 import { injectMagicKeyword, type MagicKeyword } from "../composerMode";
 import { RuntimeLossBanner } from "../RuntimeLossBanner";
@@ -373,6 +374,11 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   // 流式期间按 Enter 的消息先排本地队列，本轮 run 结束后由 flush effect 按序发送。
   const [queuedMessages, setQueuedMessages] = useTargetMemory<QueuedMessage[]>("composer-queue", () => []);
   const [previewSpeeds, setPreviewSpeeds] = useState<Record<string, StudioSpeed>>({});
+  const previewSpeedKey = previewThreadId ?? "new";
+  const previewSpeed = previewSpeeds[previewSpeedKey] ?? "normal";
+  const setPreviewSpeed = (speed: StudioSpeed) => {
+    setPreviewSpeeds(values => ({ ...values, [previewSpeedKey]: speed }));
+  };
   const [queueEdit, setQueueEdit] = useState<QueueEditState | undefined>(undefined);
   const [contextProjectMenuOpen, setContextProjectMenuOpen] = useState(false);
   const [contextProjectQuery, setContextProjectQuery] = useState("");
@@ -384,6 +390,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const [previewApprovalMode, setPreviewApprovalMode] = useState<ApprovalMode>("yolo");
   const [magicKeyword, setMagicKeyword] = useState<MagicKeyword | null>(null);
   const [modelMenuNonce, setModelMenuNonce] = useState(0);
+  const [scheduleOpen, setScheduleOpen] = useState<{ view: "add" | "list" }>();
+  const scheduleRef = useRef<ScheduledPromptsHandle>(null);
   const [modeMenuNonce, setModeMenuNonce] = useState(0);
   const [modeOpenToggles, setModeOpenToggles] = useState(false);
   const [changesFocus, setChangesFocus] = useState<{ key: number; path?: string; turnId?: string }>({ key: 0 });
@@ -2164,6 +2172,10 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   function openSlashUi(ui: SlashNativeUi, args?: string): void {
     if (ui === "context-viewer") { openContextInspector(); return; }
     if (ui === "local-files") { openLocalFiles(args); return; }
+    if (ui === "scheduled-prompts") {
+      setScheduleOpen({ view: args === "list" ? "list" : "add" });
+      return;
+    }
     if (ui === "model-picker") {
       setModelMenuNonce((value) => value + 1);
       return;
@@ -2207,6 +2219,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const openSlashIntent = (intent: SlashUiIntent) => {
     if (typeof intent === "string") openSlashUi(intent);
     else if (intent.ui === "local-files") openLocalFiles(intent.name);
+    else if (intent.ui === "scheduled-prompts") openSlashUi(intent.ui, intent.args);
     else openSelectiveCommit(intent.intent);
   };
   const openSlashUiRef = useRef(openSlashIntent);
@@ -2247,6 +2260,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         return true;
       },
       onTyped: bound => run(bound.name, bound.input as CommandInput<CommandName>),
+      onSchedule: bound => scheduleRef.current?.run({ ...bound.input, kind: bound.name } as ScheduledPromptAction) ?? Promise.resolve(false),
       onCommit: openSelectiveCommit,
       onPinCompleted: () => onPinCompleted?.(),
       onCompactPending: (pending, token) => onCompactPending?.(pending, token),
@@ -2630,6 +2644,17 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               };
               replaceDraft(merged); composerInputRef.current?.focus();
             }} /> : null)}
+            {preview || can("session.schedule.list") || scheduleOpen ? <ScheduledPromptsBar
+              ref={scheduleRef}
+              openRequest={scheduleOpen}
+              client={client}
+              sessionId={executionMatches ? snapshot?.sessionId : undefined}
+              capabilities={capabilities}
+              available={workbenchVisible && runtimeConnected && executionMatches && !connection?.resyncRequired}
+              pending={snapshot?.scheduledPromptsCount ?? 0}
+              running={Boolean(snapshot?.isStreaming || snapshot?.isCompacting || snapshot?.compactionMode === "handoff")}
+              showDemo={previewThreadId === "t1"}
+            /> : null}
             <MessageQueueBar
               messages={sessionQueue}
               running={preview ? previewThreadId === "t1" : running}
@@ -3024,7 +3049,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                     onMention: () => { setComposerExpanded(true); composerInputRef.current?.openMention("@"); },
                     onCommands: () => { setComposerExpanded(true); composerInputRef.current?.openCommandMenu(); },
                   }}
-                  {...(preview || (can("session.speed.get") && can("session.speed.set")) ? { speedControl: <ComposerSpeedControl previewSelected={previewSpeeds[previewThreadId ?? "new"] ?? "normal"} onPreviewChange={value => setPreviewSpeeds(values => ({ ...values, [previewThreadId ?? "new"]: value }))} client={client} sessionId={snapshot?.sessionId} modelSelector={snapshot?.model?.selector} available={runtimeConnected && executionMatches && !connection?.resyncRequired} /> } : {})}
+                  {...(preview || (can("session.speed.get") && can("session.speed.set")) ? { speedControl: <ComposerSpeedControl previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} client={client} sessionId={snapshot?.sessionId} modelSelector={snapshot?.model?.selector} available={runtimeConnected && executionMatches && !connection?.resyncRequired} /> } : {})}
                   preview={preview}
                   {...(snapshot === undefined ? {} : { snapshot })}
                   can={can}
@@ -3041,6 +3066,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                 <span className="spacer" />
                 <ComposerModelPicker
                   preview={preview}
+                  previewSpeed={previewSpeed}
+                  onPreviewSpeedChange={setPreviewSpeed}
                   client={client}
                   refreshKey={`${selectedSessionId ?? ""}·${(preview ? previewThreadId : selectedThreadId) ?? ""}`}
                   {...(!executionMatches || snapshot === undefined ? {} : { snapshot })}

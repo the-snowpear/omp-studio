@@ -7,6 +7,7 @@ import type { LiveAudioState } from "./live-audio.js";
 import type { ShellVizPreferences, ShellVizPresentation } from "./shell-view.js";
 import type { RuntimeFeatureResultMap } from "./runtime-features.js";
 import type { InteractionForm } from "./forms.js";
+import type { AgentPeersResult } from "./agents-jobs.js";
 import { MODEL_SERVICES_QUERY_KINDS, type ModelServicesOperation, type ModelServicesQueryInputMap, type ModelServicesQueryResultMap } from "./model-services.js";
 
 export interface PromptCacheStatus {
@@ -58,6 +59,7 @@ export type RuntimeViewOperation =
   | { kind: "interaction.form.read"; sessionId: string; interactionId: string; leaseGeneration: number }
   | { kind: "agent.spawn.options.read"; sessionId: string; definition: string }
   | { kind: "agent.messages.list"; sessionId: string }
+  | { kind: "agent.peers.list"; sessionId: string }
   | { kind: "session.lease.read"; sessionId: string; targetSessionIds: string[] }
   | { kind: "extensions.links.list"; sessionId: string; sourceSessionId?: string; agentId?: string }
   | { kind: "browser.webmcp.list"; sessionId: string; pageId: string; options?: WebMcpListOptions }
@@ -74,6 +76,7 @@ export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServic
   "interaction.form.read": { form: InteractionForm };
   "agent.spawn.options.read": RuntimeFeatureResultMap["agent.spawn.options"];
   "agent.messages.list": StudioAgentMessages;
+  "agent.peers.list": AgentPeersResult;
   "session.lease.read": RuntimeFeatureResultMap["session.lease.inspect"];
   "extensions.links.list": { schemes: string[] };
   "browser.webmcp.list": StudioWebMcpCatalog;
@@ -85,7 +88,7 @@ export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServic
   "live.webrtc.mute": LiveAudioState;
   "live.webrtc.release": LiveAudioState;
 }
-export const RUNTIME_VIEW_KINDS = ["browser.relayHost.status",...ARCHIVE_QUERY_KINDS,...SELECTIVE_COMMIT_QUERY_KINDS, ...PROMPT_HISTORY_QUERY_KINDS, ...MODEL_SERVICES_QUERY_KINDS, "runtime.close.confirm", "interaction.form.read", "agent.spawn.options.read", "agent.messages.list", "session.lease.read", "extensions.links.list", "browser.webmcp.list", "session.cache.get", "shell.view.read", "shell.view.release", "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute", "live.webrtc.release"] as const;
+export const RUNTIME_VIEW_KINDS = ["browser.relayHost.status",...ARCHIVE_QUERY_KINDS,...SELECTIVE_COMMIT_QUERY_KINDS, ...PROMPT_HISTORY_QUERY_KINDS, ...MODEL_SERVICES_QUERY_KINDS, "runtime.close.confirm", "interaction.form.read", "agent.spawn.options.read", "agent.messages.list", "agent.peers.list", "session.lease.read", "extensions.links.list", "browser.webmcp.list", "session.cache.get", "shell.view.read", "shell.view.release", "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute", "live.webrtc.release"] as const;
 export function isRuntimeViewKind(kind: string): kind is RuntimeViewOperation["kind"] {
   return (RUNTIME_VIEW_KINDS as readonly string[]).includes(kind);
 }

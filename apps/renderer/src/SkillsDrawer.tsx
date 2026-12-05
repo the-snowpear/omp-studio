@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from "react-dom";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { Icon, type IconName } from "./icons";
-import { toDrawerItems } from "./extensibilityMap";
+import { pluginToPreview, toDrawerItems } from "./extensibilityMap";
 import {
   createPreviewDrawerItems,
   drawerItemIcon,
@@ -17,12 +17,15 @@ import {
   withUniqueDrawerKeys,
   type DrawerCat,
   type DrawerItem,
+  type SkillPreview,
   type SkillScope,
   type SkillTone,
 } from "./skillsPreview";
 import { usePreviewMode } from "./preview/PreviewContext";
 import { useI18n } from "./i18n";
-import { loadRuntimeSkills } from "./skills/runtimeSkills";
+import { loadLearnedSkills, loadRuntimeSkills, runtimeSkillToPreview, useRuntimeSkillsRefresh } from "./skills/runtimeSkills";
+import { ForgetSkillDialog } from "./skills/ForgetSkillDialog";
+import { ManagedSkillProvenance } from "./skills/ManagedSkillProvenance";
 import { MOTION_MS, MOTION_SLACK_MS, STAGGER_MS, motionReduced } from "./motion";
 
 type GroupKey = "workspace" | "global" | "builtin-plugin" | "runtime";
@@ -208,6 +211,7 @@ export function SkillsDrawer({
   onInsertSkill,
   onRemoveSkill,
   runtimeSessionId,
+  managedSkillsAvailable = false,
 }: {
   open: boolean;
   drawerRef?: RefObject<HTMLElement | null>;
@@ -220,6 +224,7 @@ export function SkillsDrawer({
   onInsertSkill?: (skill: { name: string; desc?: string }) => void;
   onRemoveSkill?: (name: string) => void;
   runtimeSessionId?: string | null;
+  managedSkillsAvailable?: boolean;
 }) {
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
@@ -227,8 +232,19 @@ export function SkillsDrawer({
   const [collapsed, setCollapsed] = useState<Set<GroupKey>>(() => new Set());
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const { preview } = usePreviewMode();
-  const [items, setItems] = useState<DrawerItem[]>(() => preview ? createPreviewDrawerItems(zh) : []);
+  const { preview, marks } = usePreviewMode();
+  const [realItems, setRealItems] = useState<DrawerItem[]>([]);
+  const [realLearned, setRealLearned] = useState<SkillPreview[]>([]);
+  const [previewOverrides, setPreviewOverrides] = useState<Record<string, Partial<DrawerItem> | null>>({});
+  const [forgetting, setForgetting] = useState<string>();
+  const previewItems = useMemo(() => preview ? createPreviewDrawerItems(zh).flatMap(item => {
+    const override = previewOverrides[drawerItemKey(item)];
+    return override === null ? [] : [{ ...item, ...override } as DrawerItem];
+  }) : [], [preview, previewOverrides, zh]);
+  const items = preview ? previewItems : realItems;
+  const learned = useMemo(() => preview
+    ? previewItems.filter((item): item is SkillPreview => item.kind === "skill" && item.learned === true)
+    : realLearned, [preview, previewItems, realLearned]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [slots, setSlots] = useState<FilterSlot[]>([]);
   const [filterEpoch, setFilterEpoch] = useState(0);
@@ -238,7 +254,6 @@ export function SkillsDrawer({
   slotsRef.current = slots;
 
   const refreshEpoch = useRef(0);
-  const wasOpenRef = useRef(open);
   const retryTimersRef = useRef(new Set<number>());
 
   useEffect(() => {
@@ -253,39 +268,38 @@ export function SkillsDrawer({
   const refresh = useCallback(async () => {
     const epoch = ++refreshEpoch.current;
     if (preview) {
-      setItems(createPreviewDrawerItems(zh));
       setLoadError(null);
       return;
     }
     try {
       const next = await client.query("skills.get", {});
       if (epoch !== refreshEpoch.current) return;
+      const learned = await loadLearnedSkills(client, next, managedSkillsAvailable && open && cat === "learned" ? runtimeSessionId ?? undefined : undefined);
+      if (epoch !== refreshEpoch.current) return;
+      setRealLearned(learned);
       if (runtimeSessionId !== undefined) {
         const skills = runtimeSessionId ? await loadRuntimeSkills(client, runtimeSessionId) : [];
         if (epoch !== refreshEpoch.current) return;
-        setItems([...skills.map(skill => ({kind: "skill" as const, name: skill.name, desc: skill.description + (skill.conflict ? (zh ? " · 名称冲突" : " · Name conflict") : ""), src: [skill.namespace, skill.source].filter(Boolean).join(" · "), scope: skill.scope ?? "runtime", path: "", enabled: true, loaded: true, session: true})), ...toDrawerItems(next).filter(item => item.kind !== "skill")]);
+        setRealItems([...skills.map(skill => runtimeSkillToPreview(skill, next, zh)), ...next.plugins.map(pluginToPreview)]);
         setLoadError(runtimeSessionId ? null : (zh ? "Runtime 技能身份不可用" : "Runtime skill identities unavailable"));
       } else {
-        setItems(toDrawerItems(next));
+        setRealItems(toDrawerItems(next));
         setLoadError(next.unavailableReason ?? null);
       }
     } catch (error) {
       if (epoch !== refreshEpoch.current) return;
       const message = error instanceof Error ? error.message : "skills.get failed";
-      setItems([]);
+      setRealItems([]);
+      setRealLearned([]);
       setLoadError(message);
     }
-  }, [client, preview, runtimeSessionId, zh]);
+  }, [cat, client, managedSkillsAvailable, open, preview, runtimeSessionId, zh]);
+  useRuntimeSkillsRefresh(client, refresh);
 
   useEffect(() => {
     void refresh();
+    return () => { refreshEpoch.current += 1; };
   }, [refresh]);
-
-  useEffect(() => {
-    const openedNow = open && !wasOpenRef.current;
-    wasOpenRef.current = open;
-    if (openedNow && !preview) void refresh();
-  }, [open, preview, refresh]);
 
   const skillAdded = (item: DrawerItem): boolean => {
     if (item.kind !== "skill") return isDrawerItemAdded(item);
@@ -344,12 +358,12 @@ export function SkillsDrawer({
   const pluginN = items.filter((item) => item.kind === "plugin").length;
   const visible = useMemo(
     () =>
-      items.filter((item) => {
+      (cat === "learned" ? learned : items).filter((item) => {
         if (cat === "skill" && item.kind !== "skill") return false;
         if (cat === "plugin" && item.kind !== "plugin") return false;
         return matchesDrawerQuery(item, query);
       }),
-    [items, cat, query],
+    [items, learned, cat, query],
   );
 
   useLayoutEffect(() => {
@@ -397,9 +411,7 @@ export function SkillsDrawer({
 
   const patchItem = (target: DrawerItem, patch: Partial<DrawerItem>) => {
     const id = drawerItemKey(target);
-    setItems((current) =>
-      current.map((item) => (drawerItemKey(item) === id ? ({ ...item, ...patch } as DrawerItem) : item)),
-    );
+    setPreviewOverrides(current => ({ ...current, [id]: { ...current[id], ...patch } }));
   };
 
   const retryItem = (item: DrawerItem) => {
@@ -495,26 +507,28 @@ export function SkillsDrawer({
         items={([
           ["all", t("common.all"), items.length],
           ["skill", t("skills.tabSkills"), skillN],
+          ["learned", t("skills.learned"), learned.length],
           ["plugin", t("skills.tabPlugins"), pluginN],
-        ] as const).map(([id, label, count]) => ({ id, label, icon: id === "all" ? "layers" : id === "skill" ? "sparkles" : "package", buttonId: `sd-tab-${id}`, panelId: "sdBody", badge: <span className="count">{count}</span> }))}
+        ] as const).map(([id, label, count]) => ({ id, label, icon: id === "all" ? "layers" : id === "learned" ? "brain" : id === "skill" ? "sparkles" : "package", buttonId: `sd-tab-${id}`, panelId: "sdBody", badge: <span className="count">{count}</span> }))}
         onChange={key => { setCat(key); setFilterEpoch(epoch => epoch + 1); }} />
       <div className="sd-body" id="sdBody" tabIndex={-1}>
+        {cat === "learned" && preview && marks ? <span className="chip gray xs">{t("skills.previewBadge")}</span> : null}
         {grouped.length === 0 ? (
           <div className="sd-empty">
             <Icon name="search" extra="lg" />
-            {preview
+            {cat === "learned" && !query && !loadError ? t("skills.learnedEmpty") : preview
               ? t("skills.emptyNoMatch")
               : loadError
                 ? loadError
                 : items.length === 0
                   ? t("skills.emptyNone")
                   : t("skills.emptyNoMatch")}
-            <br />
+            {cat === "learned" && !loadError && !query ? null : <><br />
             {preview
               ? t("skills.emptyNoMatchHint")
               : loadError
                 ? t("skills.emptyLoadError")
-                : t("skills.emptyScannedHint")}
+                : t("skills.emptyScannedHint")}</>}
           </div>
         ) : (
           grouped.map((group) => {
@@ -549,13 +563,16 @@ export function SkillsDrawer({
                           item={slot.item}
                           added={skillAdded(slot.item)}
                           used={skillUsed(slot.item)}
-                          insertDisabled={!preview && slot.item.kind === "skill" && onInsertSkill === undefined}
+                          insertDisabled={!preview && slot.item.kind === "skill" && (onInsertSkill === undefined || (cat === "learned" && !items.some(item => item.kind === "skill" && item.name === slot.item.name && item.learned && item.loaded)))}
                           drawerOpen={open}
                           filterEpoch={filterEpoch}
                           phase={slot.phase}
                           onPrimary={() => primaryItem(slot.item)}
                           onToggle={() => (isDrawerItemError(slot.item) ? retryItem(slot.item) : toggleItem(slot.item))}
                           onOpenHub={() => onOpenHub?.({ tab: slot.item.kind === "plugin" ? "plugins" : "skills", name: slot.item.name })}
+                          showProvenance={cat === "learned"}
+                          canForget={preview || (managedSkillsAvailable && !!runtimeSessionId)}
+                          onForget={() => setForgetting(slot.item.name)}
                         />
                       </SkillSlot>
                     ))
@@ -579,6 +596,21 @@ export function SkillsDrawer({
           <span className="label">{t("skills.enterHub")}</span>
         </a>
       </div>
+      {open && forgetting ? <ForgetSkillDialog
+        key={forgetting}
+        name={forgetting}
+        client={client}
+        sessionId={runtimeSessionId}
+        onCancel={() => setForgetting(undefined)}
+        onForgot={() => {
+          if (preview) {
+            setPreviewOverrides(current => {
+              const item = learned.find(skill => skill.name === forgetting);
+              return item ? { ...current, [drawerItemKey(item)]: null } : current;
+            });
+          }
+        }}
+      /> : null}
     </aside>,
     document.body,
   );
@@ -667,6 +699,9 @@ function SkillCard({
   onPrimary,
   onToggle,
   onOpenHub,
+  showProvenance,
+  canForget,
+  onForget,
 }: {
   item: DrawerItem;
   added: boolean;
@@ -678,6 +713,9 @@ function SkillCard({
   onPrimary: () => void;
   onToggle: () => void;
   onOpenHub?: () => void;
+  showProvenance: boolean;
+  canForget: boolean;
+  onForget: () => void;
 }) {
   const { t } = useI18n();
   const err = isDrawerItemError(item);
@@ -845,13 +883,14 @@ function SkillCard({
       onPointerEnter={onCardEnter}
       onPointerLeave={onCardLeave}
       onClick={(event) => {
+        if (insertDisabled) return;
         suppressRef.current = true;
         hideFly();
         onPrimary();
         if (event.detail > 0) event.currentTarget.blur();
       }}
       onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
+        if (!insertDisabled && event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault();
           onPrimary();
         }
@@ -959,6 +998,15 @@ function SkillCard({
           {!retrying && !added && !err && meta ? <span className="sk-meta">{meta}</span> : null}
         </div>
       </div>
+      {showProvenance && item.kind === "skill" && item.learned ? <div className="managed-skill-drawer-meta">
+        {item.provenance ? <ManagedSkillProvenance provenance={item.provenance} /> : null}
+        <button type="button" className="btn small ghost danger managed-skill-forget" disabled={!canForget}
+          data-tip={!canForget ? t("skills.forgetUnavailable") : undefined}
+          aria-label={t("skills.forgetAria", { name: item.name })}
+          onClick={event => { event.stopPropagation(); hideFly(true); onForget(); }}>
+          <Icon name="trash" extra="sm" />{t("skills.forget")}
+        </button>
+      </div> : null}
       {flyRect
         ? createPortal(
             <SkillFlyout

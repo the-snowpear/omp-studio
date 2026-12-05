@@ -16,6 +16,7 @@ export type SlashExecution = {
   readonly onBtw: (question: string, command: StudioSlashCommand, args: string, images?: readonly PromptImageInput[] | undefined) => Promise<boolean>;
   readonly onPreview: (command: StudioSlashCommand, args: string) => Promise<boolean> | boolean;
   readonly onTyped: (command: BoundSlashCommand) => Promise<boolean>;
+  readonly onSchedule?: (command: BoundSlashCommand) => Promise<boolean>;
   readonly onCommit: (intent: Omit<SelectiveCommitIntent, "key">) => void;
   readonly onPinCompleted: () => Promise<void> | void;
   readonly onCompactPending: (pending: boolean, token?: number) => number | void;
@@ -40,7 +41,7 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
   const execute = resolveSlashExecute(command, args);
   if (execute.kind === "none") return false;
   if (execute.kind === "native-ui") {
-    context.onNativeUi(execute.ui);
+    context.onNativeUi(execute.ui, execute.ui === "scheduled-prompts" ? args.trim() : undefined);
     return true;
   }
   if (command.side && execute.kind === "invoke") {
@@ -49,6 +50,9 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
   if (execute.kind === "typed" && execute.name === "btw.ask") {
     const question = typeof execute.input.question === "string" ? execute.input.question : args.trim();
     return context.onBtw(question, command, args, context.images);
+  }
+  if (execute.kind === "typed" && execute.name.startsWith("session.schedule.") && context.onSchedule) {
+    return context.onSchedule(execute);
   }
   if (context.preview) {
     if (execute.kind === "invoke" && execute.commandId === "builtin.commit") {
@@ -60,6 +64,12 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
   if (execute.kind === "typed") {
     const bound = bindSlashTypedCommand(execute, context.threadId === undefined ? {} : { threadId: context.threadId });
     if (!bound.ok) { context.onBindError(bound.error); return false; }
+    if (bound.name.startsWith("session.schedule.") || bound.name.startsWith("session.sampling.")) {
+      try {
+        const bootstrap = await context.client.bootstrap();
+        return await context.onTyped({ ...bound, input: { ...bound.input, sessionId: bootstrap.snapshot?.sessionId } });
+      } catch (error) { context.onInvokeError(command, error); return false; }
+    }
     return context.onTyped(bound);
   }
   const compacting = execute.commandId === "builtin.compact";

@@ -32,10 +32,10 @@ function client() {
   } as unknown as StudioClient & { command: ReturnType<typeof vi.fn> };
 }
 
-function deck(agents: readonly StudioAgentSnapshot[], options: { links: DeckLinks; client?: StudioClient; language?: "zh" | "en"; width?: number; height?: number; online?: boolean; viewingLive?: boolean }) {
+function deck(agents: readonly StudioAgentSnapshot[], options: { links: DeckLinks; client?: StudioClient; language?: "zh" | "en"; width?: number; height?: number; online?: boolean; viewingLive?: boolean; capabilities?: ClientBootstrap["capabilityManifest"] }) {
   return <I18nProvider forcedLanguage={options.language ?? "zh"}>
     <AgentDeck instanceKey="test|agents" scope="test" agents={agents} ready source="live" visible width={options.width ?? 0} height={options.height ?? 0} region="right"
-      openedIds={[]} links={options.links} commandContext={{ client: options.client, capabilities, preview: false, viewingLive: options.viewingLive ?? true, online: options.online ?? true }} />
+      openedIds={[]} links={options.links} commandContext={{ client: options.client, capabilities: options.capabilities ?? capabilities, preview: false, viewingLive: options.viewingLive ?? true, online: options.online ?? true }} />
   </I18nProvider>;
 }
 
@@ -58,6 +58,23 @@ describe("Agents deck", () => {
     expect(link.onOpen).toHaveBeenCalledWith(expect.objectContaining({ id: DEPS }));
     fireEvent.click(screen.getAllByRole("button", { name: "回到主对话" })[0]!);
     expect(link.onMain).toHaveBeenCalledOnce();
+  });
+
+  it("reports the inspected agent only while its real pane is focused, and shows native policy badges", async () => {
+    const agents = getPreviewDockAgents(true), host = client(), link = links();
+    const manifest = { capabilities: [...capabilities.capabilities, { id: "agent.view.focus", grade: "stable" }] } as ClientBootstrap["capabilityManifest"];
+    render(deck(agents, { links: link, client: host, capabilities: manifest }));
+    expect(host.command).not.toHaveBeenCalled();
+    const origin = card(/deps 子 Agent/);
+    act(() => origin.focus());
+    fireEvent.click(origin);
+    const sheet = screen.getByRole("dialog", { name: "deps 子 Agent" });
+    expect(within(sheet).getByText("禁用长期记忆")).toBeTruthy();
+    expect(within(sheet).getByText("思考上限：high")).toBeTruthy();
+    expect(within(sheet).getByText("跨代理通信：未开启")).toBeTruthy();
+    expect(host.command.mock.calls.filter(call => call[0] === "agent.view.focus" && call[1].agentId === DEPS)).toHaveLength(1);
+    await act(async () => { fireEvent.click(within(sheet).getByRole("button", { name: "关闭详情" })); });
+    expect(host.command).toHaveBeenLastCalledWith("agent.view.focus", { agentId: null });
   });
 
   it("stops an agent only after confirmation, with the generation the user saw", async () => {

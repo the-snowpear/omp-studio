@@ -139,6 +139,7 @@ export type ClientInteraction =
     })
   | (ClientInteractionBase & {
       readonly kind: "form";
+      readonly declinable?: boolean;
       /** Body is read once into the transient FormSession, not retained in the reducer. */
       readonly summary: string;
       readonly fieldCount: number;

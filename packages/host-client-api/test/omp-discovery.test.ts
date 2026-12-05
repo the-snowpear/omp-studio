@@ -271,6 +271,43 @@ describe("omp-discovery scope alignment", () => {
       const c = result.skills.find((skill) => skill.name === "c");
       assert.equal(c?.sourceLabel, "OMP");
       assert.equal(c?.scope, "global");
+      assert.equal(result.managedSkills?.find((skill) => skill.name === "c")?.desc, "managed");
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test("lists learned provenance with links only for registered workspace and history matches", async () => {
+    const { home, cwd } = await makeEnv();
+    try {
+      const privateRoot = join(home, "unregistered");
+      await writeSkill(join(home, ".omp", "agent", "managed-skills"), "learned", [
+        "---", "name: learned", "description: Review changes", "x-omp-provenance:",
+        "  generator: learn", `  updated: "${NOW}"`,
+        `  projects: [${JSON.stringify(cwd)}, ${JSON.stringify(privateRoot)}]`,
+        "  sessions: [native-known, native-unknown]", "---", "",
+      ].join("\n"));
+      const lookups: string[][] = [];
+      const service = createOmpExtensibilityService({ home, cwd, getManagedSkillSources: ids => {
+        lookups.push([...ids]);
+        return {
+          workspaces: [{ workspaceId: "registered", root: cwd }],
+          sessions: [
+            { workspaceId: "registered", sessionId: "studio-known", nativeSessionId: "native-known", label: "Review" },
+            { workspaceId: "unregistered", sessionId: "studio-unknown", nativeSessionId: "native-unknown" },
+          ],
+        };
+      } });
+      const result = await service.get();
+      assert.deepEqual(lookups, [["native-known", "native-unknown"]]);
+      const provenance = result.managedSkills?.[0]?.provenance;
+      assert.deepEqual(provenance, {
+        generator: "learn", updated: NOW, projectCount: 2, sessionCount: 2,
+        sessions: [{ workspaceId: "registered", sessionId: "studio-known", label: "Review" }],
+      });
+      assert.ok(!JSON.stringify(provenance).includes("native-unknown"));
+      assert.ok(!JSON.stringify(provenance).includes(privateRoot));
+      assert.deepEqual((await createOmpExtensibilityService({ home, cwd }).get()).managedSkills?.[0]?.provenance?.sessions, []);
     } finally {
       await rm(home, { recursive: true, force: true });
     }

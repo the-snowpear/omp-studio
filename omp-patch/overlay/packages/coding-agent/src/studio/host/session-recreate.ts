@@ -42,6 +42,8 @@ export function createSessionSlot(initial: AgentSession): StudioSessionSlot {
 		get(_target, property) {
 			if (property === "replace")
 				return (next: AgentSession) => {
+					// A replacement must not leave the retired scheduler's timers armed.
+					current.scheduledPrompts?.stop();
 					current = next;
 					attach(next);
 				};

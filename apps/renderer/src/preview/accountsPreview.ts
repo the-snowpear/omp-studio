@@ -1,4 +1,11 @@
-import type { AccountStatusResult } from "@omp-studio/studio-protocol";
+import type { AccountStatusResult, SessionOAuthAccountsReadModel } from "@omp-studio/studio-protocol";
+export const PREVIEW_SESSION_OAUTH: SessionOAuthAccountsReadModel = {
+  sessionId: "preview-accounts", provider: "anthropic", streaming: false,
+  accounts: [
+    { credentialId: 1, label: "mira@studio.dev", active: true, selection: "affinity" },
+    { credentialId: 3, label: "review@studio.dev", active: false, selection: "available" },
+  ],
+};
 const previewNow = Date.now();
 export const PREVIEW_ACCOUNT_STATUS: AccountStatusResult = {
   refreshing: false,
@@ -13,6 +20,7 @@ export const PREVIEW_ACCOUNT_STATUS: AccountStatusResult = {
       organization: "OMP Studio",
       source: "oauth",
       active: true,
+      selection: "affinity",
       reportedAt: previewNow,
       resetPolicies: [
         { window: "5h", key: "claudeResets.autoRedeem5h", mode: "unset", source: "default" },
@@ -55,7 +63,7 @@ export const PREVIEW_ACCOUNT_STATUS: AccountStatusResult = {
       },
     },
     {
-      id: "preview-kiro", provider: "kiro", label: "studio@kiro.example", source: "oauth", active: false, credentialId: 2,
+      id: "preview-kiro", provider: "kiro", label: "studio@kiro.example", source: "oauth", active: false, credentialId: 2, selection: "pinned",
       reportedAt: previewNow, resets: { state: "unfetched", credits: [] },
       limits: [
         { id: "kiro:credits", label: "Monthly plan", status: "exhausted", usedFraction: 1, resetsAt: previewNow + 3 * 86400000 },
@@ -73,6 +81,10 @@ export const PREVIEW_ACCOUNT_STATUS: AccountStatusResult = {
       ],
       limits: [{ id: "openai-codex:primary", label: "5 Hour", status: "unknown" }],
       resets: { state: "unfetched", credits: [] },
+    },
+    {
+      id: "preview-claude-review", provider: "anthropic", label: "review@studio.dev", source: "oauth", active: false,
+      credentialId: 3, selection: "available", reportedAt: previewNow, limits: [], resets: { state: "unfetched", credits: [] },
     },
     {
       id: "preview-litellm", provider: "litellm", label: "Studio gateway", source: "api-key", active: false,

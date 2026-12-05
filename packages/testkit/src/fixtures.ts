@@ -296,6 +296,7 @@ const QUERY_INPUTS = {
   "interaction.form.read": { sessionId: SESSION_ID, interactionId: "form-fixture", leaseGeneration: 1 },
   "agent.spawn.options.read": { sessionId: SESSION_ID, definition: "reviewer" },
   "agent.messages.list": { sessionId: SESSION_ID },
+  "agent.peers.list": { sessionId: SESSION_ID },
   "session.lease.read": { sessionId: SESSION_ID, targetSessionIds: [SESSION_ID] },
   "extensions.links.list": { sessionId: SESSION_ID },
   "browser.webmcp.list": { sessionId: SESSION_ID, pageId: "page-fixture" },
@@ -421,6 +422,7 @@ const QUERY_RESPONSES = {
   "interaction.form.read": { ok: false, queryName: "interaction.form.read", error: { code: "CAPABILITY_UNAVAILABLE", message: "No pending form in this contract fixture" } },
   "agent.spawn.options.read": { ok: true, queryName: "agent.spawn.options.read", result: { stepsAdvertised: false, autoParallel: "off", effortSelection: false, modelSelection: false, maxEffort: "max", models: [] } },
   "agent.messages.list": { ok: true, queryName: "agent.messages.list", result: { messages: [], truncated: false } },
+  "agent.peers.list": { ok: true, queryName: "agent.peers.list", result: { peers: [], peerMessagingEnabled: false } },
   "session.lease.read": { ok: true, queryName: "session.lease.read", result: { held: [SESSION_ID], unknown: [] } },
   "extensions.links.list": { ok: true, queryName: "extensions.links.list", result: { schemes: [] } },
   "browser.webmcp.list": { ok: true, queryName: "browser.webmcp.list", result: { pageId: "page-fixture", status: "unavailable", tools: [], truncated: false, untrusted: true, invocationAvailable: false, reason: "No connected browser" } },
@@ -779,6 +781,18 @@ const COMMAND_SESSION_RESUME: ClientCommandRequest<"session.resume"> = {
 const COMMAND_REQUESTS: ReadonlyArray<ClientCommandRequest> = [
   COMMAND_RUNTIME_INSTALL,
   COMMAND_SESSION_RESUME,
+  {
+    commandName: "agent.command.invoke",
+    requestId: "cmd-agent-invoke" as CommandRequestId,
+    idempotencyKey: "idem-agent-invoke" as IdempotencyKey,
+    input: { agentId: AGENT_ID, expectedGeneration: 1, command: "session", args: "info" },
+  },
+  {
+    commandName: "agent.view.focus",
+    requestId: "cmd-agent-focus" as CommandRequestId,
+    idempotencyKey: "idem-agent-focus" as IdempotencyKey,
+    input: { agentId: AGENT_ID },
+  },
 ];
 
 /**
@@ -787,20 +801,12 @@ const COMMAND_REQUESTS: ReadonlyArray<ClientCommandRequest> = [
  * carries exactly the requestId its request carried — the adapter must
  * never rewrite or re-derive it.
  */
-const COMMAND_ACCEPTED: ReadonlyArray<ClientCommandAccepted> = [
-  {
-    commandName: "runtime.install",
-    requestId: COMMAND_RUNTIME_INSTALL.requestId,
-    status: "accepted",
-    acceptedAt: T_ACCEPTED,
-  },
-  {
-    commandName: "session.resume",
-    requestId: COMMAND_SESSION_RESUME.requestId,
-    status: "accepted",
-    acceptedAt: T_ACCEPTED,
-  },
-];
+const COMMAND_ACCEPTED: ReadonlyArray<ClientCommandAccepted> = COMMAND_REQUESTS.map(request => ({
+  commandName: request.commandName,
+  requestId: request.requestId,
+  status: "accepted",
+  acceptedAt: T_ACCEPTED,
+}));
 
 const SNAPSHOT_EVENT: ClientEvent = {
   authorityEpoch: AUTHORITY_EPOCH,

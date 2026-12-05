@@ -23,7 +23,7 @@ import type {
   StudioClient,
 } from "@omp-studio/client-contract";
 import { SESSION_THINKING_SELECTORS, clampRoleThinking, roleThinkingControl } from "@omp-studio/client-contract";
-import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
+import type { OperatorStateSnapshot, StudioSpeed } from "@omp-studio/studio-protocol";
 
 import { Icon } from "./icons";
 import { useI18n } from "./i18n";
@@ -32,6 +32,8 @@ import { MODEL_THINKING, createPreviewModelConfig } from "./preview/modelConfigF
 import { usePreviewMode } from "./preview/PreviewContext";
 import { ModelPickCaps, ModelPickCopy, ModelThinkingBadge, ProviderGlyph, ROLE_ICONS, ROLE_TINTS, groupModelsByProvider } from "./models/modelPresentation";
 import { ThinkingSliderPopover, ThinkingTrack } from "./composer/ThinkingSlider";
+import { AdvancedSampling } from "./composer/AdvancedSampling";
+import { resolveModelSelector } from "./models/modelSelector";
 
 type MenuKind = "none" | "model" | "thinking";
 
@@ -87,6 +89,7 @@ export function ComposerModelMenu({
   placement = "up",
   note,
   header,
+  footer,
   inheritOption,
   isRoleSelected,
   isModelSelected,
@@ -104,6 +107,7 @@ export function ComposerModelMenu({
   note?: ReactNode;
   /** 渲染在角色列表上方的模式切换行（如 Task 子代理模式）；不传则不渲染。 */
   header?: ReactNode;
+  footer?: ReactNode;
   /** 列表首位的「继承」选项；不传则不渲染（SubagentsPanel 等复用方不受影响）。 */
   inheritOption?: {
     label: string;
@@ -165,7 +169,8 @@ export function ComposerModelMenu({
     ...SESSION_THINKING_SELECTORS.filter((id) => id !== "auto")
       .map((id) => ({ id, label: MODEL_THINKING.find((item) => item.id === id)?.label ?? id })),
   ], [zh]);
-  const query = search.trim().toLowerCase();
+  const parsedSelector = resolveModelSelector(search, data?.availableModels ?? []);
+  const query = (parsedSelector?.model.selector ?? search.trim()).toLowerCase();
   const slash = query.indexOf("/");
   const groupQuery = slash < 0 ? scope : query.slice(0, slash);
   const modelQuery = slash < 0 ? query : query.slice(slash + 1);
@@ -287,7 +292,11 @@ export function ComposerModelMenu({
             <div className="cmp-model-filter">
               <label className="cmp-model-search">
                 <Icon name="search" extra="sm" />
-                <input aria-label={zh ? "搜索模型" : "Search models"} placeholder={zh ? "搜索模型，或 provider/model" : "Search models, or provider/model"} value={search} onChange={event => setSearch(event.target.value)} />
+                <input aria-label={t("sampling.searchModel")} placeholder={t("sampling.searchModelPlaceholder")} value={search} onChange={event => setSearch(event.target.value)} onKeyDown={event => {
+                  if (event.key === "Enter" && parsedSelector && !disabled && (parsedSelector.model.kind ?? "chat") === "chat") {
+                    event.preventDefault(); onChooseModel(search.trim(), effort);
+                  }
+                }} />
                 {search ? <button type="button" className="cmp-model-clear" aria-label={zh ? "清除搜索" : "Clear search"} onClick={() => setSearch("")}><Icon name="x" extra="xs" /></button> : null}
               </label>
               {groups.length > 1 ? <div className="cmp-model-scopes" role="group" aria-label={zh ? "按供应商筛选" : "Filter by provider"}>
@@ -331,7 +340,7 @@ export function ComposerModelMenu({
                         aria-selected={on}
                         className={`menu-item rms-option${on ? " is-on" : ""}`}
                         disabled={disabled}
-                        onClick={() => onChooseModel(model.selector, effort)}
+                        onClick={() => onChooseModel(parsedSelector?.model.selector === model.selector ? search.trim() : model.selector, effort)}
                       >
                         <ModelPickCopy model={model} />
                         <ModelPickCaps model={model} />
@@ -345,6 +354,7 @@ export function ComposerModelMenu({
             </div>
           </div>
         ) : null}
+        {footer}
         {preview && marks ? (
           <div className="cmp-menu-note">
             <span className="chip gray xs">{t("common.demo")}</span>
@@ -360,6 +370,8 @@ export function ComposerModelMenu({
 
 export function ComposerModelPicker({
   preview,
+  previewSpeed,
+  onPreviewSpeedChange,
   client,
   refreshKey = "",
   snapshot,
@@ -369,6 +381,8 @@ export function ComposerModelPicker({
   openNonce = 0,
 }: {
   preview: boolean;
+  previewSpeed?: StudioSpeed;
+  onPreviewSpeedChange?: (speed: StudioSpeed) => void;
   client: StudioClient;
   /** 会话/对话标识：切换时重取数据，菜单关闭状态也保持 pill 新鲜。 */
   refreshKey?: string;
@@ -490,6 +504,7 @@ export function ComposerModelPicker({
   const modelLabel = pick
     ? selectedModel?.name ?? modelShortName(pick.selector)
     : "—";
+  const modelSpeed = preview ? previewSpeed : snapshot?.model?.speed;
   const thinkingLabel = selectedModel?.thinkingConfig?.unverified ? (resolvedLanguage === "zh" ? "待探测" : "Awaiting probe") : thinking.items.find((item) => item.id === thinking.value)?.label ?? "—";
 
   const closeAll = () => {
@@ -515,11 +530,17 @@ export function ComposerModelPicker({
     void onRun(name, input).finally(() => setSelecting(false));
   };
 
+  const selectPreviewModel = (next: ComposerPick, speed?: StudioSpeed) => {
+    setPreviewPick(next);
+    const tier = speed ?? (next.selector !== previewPick?.selector ? "normal" : undefined);
+    if (tier !== undefined) onPreviewSpeedChange?.(tier);
+  };
+
   const chooseRole = (role: ModelRoleRecord) => {
     closeAll();
     if (!modelReady) return;
     if (preview) {
-      setPreviewPick(pickWith(role.id, role.primary, role.thinking));
+      selectPreviewModel(pickWith(role.id, role.primary, role.thinking));
       return;
     }
     const thinking = asThinkingSelector(role.thinking);
@@ -532,8 +553,10 @@ export function ComposerModelPicker({
     closeAll();
     if (!modelReady) return;
     if (preview) {
-      const model = bySelector.get(selector);
-      setPreviewPick((prev) => pickWith(null, selector, clampRoleThinking(effort ?? prev?.thinking, model) || undefined));
+      const parsed = resolveModelSelector(selector, data?.availableModels ?? []);
+      const model = parsed?.model ?? bySelector.get(selector);
+      const thinking = clampRoleThinking(effort ?? parsed?.thinking ?? previewPick?.thinking, model) || undefined;
+      selectPreviewModel(pickWith(null, model?.selector ?? selector, thinking), parsed?.speed);
       return;
     }
     apply("session.model.set", { selector, ...(effort ? { thinking: effort } : {}) });
@@ -543,7 +566,7 @@ export function ComposerModelPicker({
   const commitThinking = (id: string): Promise<boolean> => {
     if (!thinkingReady) return Promise.resolve(false);
     if (preview) {
-      setPreviewPick((prev) => (prev ? pickWith(prev.roleId, prev.selector, id === "off" ? undefined : id) : prev));
+      setPreviewPick((prev) => (prev ? { ...prev, ...pickWith(prev.roleId, prev.selector, id === "off" ? undefined : id) } : prev));
       return Promise.resolve(true);
     }
     const level = asThinkingSelector(id);
@@ -597,6 +620,7 @@ export function ComposerModelPicker({
         >
           <Icon name="cpu" extra="sm cmp-compact-icon" />
           <span className="cmp-pill-label">{modelLabel}</span>
+          {modelSpeed ? <span className="chip gray xs" aria-label={t("sampling.currentSpeed")}>{modelSpeed}</span> : null}
           {taskModel ? (
             <span
               className="cmp-task-dot"
@@ -613,6 +637,7 @@ export function ComposerModelPicker({
             loadError={loadError}
             preview={preview}
             disabled={selecting || (taskPicking ? !taskReady : !modelReady)}
+            footer={!taskPicking ? <AdvancedSampling client={client} sessionId={snapshot?.sessionId} modelSelector={pick?.selector} preview={preview} can={can} /> : null}
             header={
               <button
                 type="button"

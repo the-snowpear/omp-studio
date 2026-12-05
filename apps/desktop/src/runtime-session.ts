@@ -93,6 +93,19 @@ import { startMemoryCredentialBroker, type MemoryCredentialProvider } from "./me
 import { UpdateRestartBlockedError, updateRestartBlockerForSnapshot } from "./update-restart.js";
 import { desktopText, getDesktopLanguage, onDesktopLanguageChange } from "./desktop-language-shared.js";
 
+export interface RuntimeSessionLaunchOptions {
+  readonly preset?: string;
+  readonly sessionId?: string;
+}
+
+/** Validate at the launch boundary; values are forwarded as separate argv elements, never shell text. */
+export function checkRuntimeSessionLaunchOptions(input: RuntimeSessionLaunchOptions): void {
+  if (input.preset !== undefined && (typeof input.preset !== "string" || input.preset.length > 128 || !/^[a-zA-Z][\w-]*$/u.test(input.preset)))
+    throw new Error(desktopText("预设名必须以字母开头，且仅含字母、数字、下划线或连字符", "Preset names must start with a letter and contain only letters, numbers, underscores or hyphens"));
+  if (input.sessionId !== undefined && (typeof input.sessionId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(input.sessionId)))
+    throw new Error(desktopText("会话 ID 必须是小写 UUID", "Session ID must be a lowercase UUID"));
+}
+
 /** Process lifecycle only; workspace/session coordination belongs to the resident pool. */
 export type SingleRuntimeWorkerPort = Pick<
   DesktopRuntimeSessionPort,
@@ -144,6 +157,8 @@ export interface DesktopRuntimeSessionPortOptions {
   readonly workerPortFactory?: (input: {
     readonly resumeSessionId?: string;
     readonly model?: string;
+    readonly preset?: string;
+    readonly sessionId?: string;
     readonly allowRelocation?: boolean;
     readonly nextRuntimeEpoch: () => number;
   }) => SingleRuntimeWorkerPort;
@@ -526,14 +541,15 @@ export function createDesktopRuntimeSessionPort(
     return leaseStore;
   };
 
-  const workerPort = (resumeSessionId?: string, model?: string, noContextFiles?: boolean, allowRelocation?: boolean): SingleRuntimeWorkerPort => {
+  const workerPort = (resumeSessionId?: string, model?: string, noContextFiles?: boolean, allowRelocation?: boolean, startup: RuntimeSessionLaunchOptions = {}): SingleRuntimeWorkerPort => {
     const port =
       options.workerPortFactory?.({
         ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
         ...(model === undefined ? {} : { model }),
+        ...startup,
         ...(allowRelocation === undefined ? {} : { allowRelocation }),
         nextRuntimeEpoch,
-      }) ?? createSingleDesktopRuntimeSessionPort(workerOptions, installerFor, resumeSessionId, nextRuntimeEpoch, model, noContextFiles, allowRelocation);
+      }) ?? createSingleDesktopRuntimeSessionPort(workerOptions, installerFor, resumeSessionId, nextRuntimeEpoch, model, noContextFiles, allowRelocation, startup);
     port.attachSessionSink?.((session) => {
       // Ownership comes from the Worker port, never from a returned snapshot.
       // A launch is selected only after admission; late callbacks from retired
@@ -627,7 +643,11 @@ export function createDesktopRuntimeSessionPort(
     evaluation = false,
     background = false,
     allowRelocation?: boolean,
+    startup: RuntimeSessionLaunchOptions = {},
   ): Promise<DesktopRuntimeSession | undefined> => {
+    checkRuntimeSessionLaunchOptions(startup);
+    const requestedId = resumeSessionId ?? startup.sessionId;
+    if (requestedId !== undefined && residents.has(requestedId)) throw new Error(desktopText("会话已有常驻 Worker，不能重复启动", "This session already has a resident Worker; a second launch is not allowed"));
     const launchContext = context;
     const selected = launchWorkspace ?? workspace;
     if (launchContext === undefined || selected === undefined) {
@@ -646,10 +666,11 @@ export function createDesktopRuntimeSessionPort(
     }
     await ensureCapacity();
     let lease: SessionLease | undefined;
-    const port = workerPort(resumeSessionId, model, noContextFiles, allowRelocation);
+    const port = workerPort(resumeSessionId, model, noContextFiles, allowRelocation, startup);
     try {
-      if (resumeSessionId !== undefined) {
-        lease = await getLeaseStore().acquire({ sessionId: resumeSessionId, ownerId });
+      // --session-id may open an existing transcript; acquire its writer lease before spawning too.
+      if (requestedId !== undefined) {
+        lease = await getLeaseStore().acquire({ sessionId: requestedId, ownerId });
       }
       const session = await port.start({ ...launchContext, workspace: selected });
       if (session === undefined) {
@@ -662,8 +683,8 @@ export function createDesktopRuntimeSessionPort(
       if (snapshot === undefined || session.hello() === undefined) {
         throw new Error("Runtime Worker did not publish a ready Session snapshot");
       }
-      if (resumeSessionId !== undefined && snapshot.sessionId !== resumeSessionId) {
-        if (snapshot.resumedFromSessionId !== resumeSessionId && snapshot.continuationOf !== resumeSessionId) throw new Error("Runtime Worker authenticated a different Session identity");
+      if (requestedId !== undefined && snapshot.sessionId !== requestedId) {
+        if (snapshot.resumedFromSessionId !== requestedId && snapshot.continuationOf !== requestedId) throw new Error("Runtime Worker authenticated a different Session identity");
         await lease?.release();
         lease = await getLeaseStore().acquire({ sessionId: snapshot.sessionId, ownerId });
       }
@@ -925,7 +946,8 @@ export function createDesktopRuntimeSessionPort(
         if (resident) await stopResident(resident);
         return launchWorker(id, execution, intent.model,
           intent.kind === "fresh" ? intent.noContextFiles : undefined, false, true,
-          intent.kind === "resume" ? intent.allowRelocation : undefined);
+          intent.kind === "resume" ? intent.allowRelocation : undefined,
+          intent.kind === "fresh" ? { ...(intent.preset === undefined ? {} : { preset: intent.preset }), ...(intent.sessionId === undefined ? {} : { sessionId: intent.sessionId }) } : {});
       });
     },
     evaluationSession(sessionId) { return residents.get(sessionId)?.session; },
@@ -1135,6 +1157,9 @@ export function createDesktopRuntimeSessionPort(
     listResidents(): ResidentsReadModel {
       return structuredClone(listResidents());
     },
+    scheduledPromptsCount(): number {
+      return [...residents.values()].reduce((count, resident) => count + (resident.session.controller.publication()?.snapshot.scheduledPromptsCount ?? 0), 0);
+    },
     attachResidentsSink(listener) {
       residentSinks.add(listener);
       try {
@@ -1214,7 +1239,8 @@ export function createDesktopRuntimeSessionPort(
     switchSession(intent): Promise<DesktopRuntimeSession | undefined> {
       return serialized(async () => {
         if (intent.kind === "resume") return await selectResident(intent.sessionId, intent.model, intent.resumeWorkspace, intent.allowRelocation);
-        return await launchWorker(undefined, undefined, intent.model, intent.noContextFiles);
+        return await launchWorker(undefined, undefined, intent.model, intent.noContextFiles, false, false, undefined,
+          { ...(intent.preset === undefined ? {} : { preset: intent.preset }), ...(intent.sessionId === undefined ? {} : { sessionId: intent.sessionId }) });
       });
     },
     async applyApprovalMode(mode: ApprovalMode, source?: DesktopRuntimeSession): Promise<{
@@ -1321,6 +1347,7 @@ function createSingleDesktopRuntimeSessionPort(
   initialModel?: string,
   initialNoContextFiles?: boolean,
   initialAllowRelocation?: boolean,
+  startup: RuntimeSessionLaunchOptions = {},
 ): SingleRuntimeWorkerPort {
   // POSIX Runtimes lead their own process group so stopping one also stops
   // the tool processes it started; Windows keeps the kill-based fallback.
@@ -1680,6 +1707,9 @@ function createSingleDesktopRuntimeSessionPort(
       if (resumeModel !== undefined) extra.push("--model", resumeModel);
       if (resumeSessionId !== undefined) {
         extra.push("--resume", resumeSessionId);
+      } else {
+        if (startup.preset !== undefined) extra.push("--preset", startup.preset);
+        if (startup.sessionId !== undefined) extra.push("--session-id", startup.sessionId);
       }
       const launchEpoch = nextRuntimeEpoch();
       // The bridge parent has current-user-only ACLs. Children inherit them.

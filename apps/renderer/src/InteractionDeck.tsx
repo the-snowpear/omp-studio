@@ -372,7 +372,8 @@ function LiveFormQueue({ interaction, readForm, onRespond, disabled, leaving }: 
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const session = useFormSession(interaction, readForm);
-  const items = useMemo<readonly QueuedDeckItem[]>(() => [{ kind: "form", id: interaction.interactionId, title: interaction.title, summary: interaction.summary, session }], [session]);
+  const { interactionId, title, summary } = interaction;
+  const items = useMemo<readonly QueuedDeckItem[]>(() => [{ kind: "form", id: interactionId, title, summary, session }], [interactionId, title, summary, session]);
   return <QueuedDeck items={items} regionLabel={zh ? "待处理的审批与提问" : "Pending approvals & questions"} disabled={disabled} {...(leaving === undefined ? {} : { leaving })} onFormRespond={(_item, decision, value) => onRespond(decision, value)} />;
 }
 

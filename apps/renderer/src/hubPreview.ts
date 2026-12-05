@@ -4,7 +4,7 @@
  * page and must not be written through to Host commands.
  */
 
-import type { JobActionsView, JobInspection, JobWidgetView } from "@omp-studio/studio-protocol";
+import type { AgentPeersResult, JobActionsView, JobInspection, JobWidgetView, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { isZh } from "./i18n";
 
 export type PreviewTool = { name: string; args?: string };
@@ -20,7 +20,7 @@ export type PreviewMetrics = {
   contextWindow?: number | null;
 };
 
-export type PreviewAgent = {
+export type PreviewAgent = Pick<StudioAgentSnapshot, "memoryDisabled" | "effectiveMaxEffort" | "peerMessagingEnabled" | "allowedSlashCommands"> & {
   id: string;
   name: string;
   kind: string;
@@ -213,6 +213,17 @@ export function previewJobInspections(now = Date.now(), zh = isZh()): Record<str
   };
 }
 
+export function previewHubPeers(zh: boolean): AgentPeersResult {
+  return {
+    peerMessagingEnabled: true,
+    peers: [
+      { id: "main", agentId: "main", displayName: zh ? "主对话" : "Main conversation", projectLabel: "omp-studio", scope: "tree", status: "running" },
+      { id: "agent-019fcb01", agentId: "agent-019fcb01", displayName: zh ? "deps 子 Agent" : "deps subagent", projectLabel: "omp-studio", scope: "tree", status: "running" },
+      { id: "48217", displayName: "agent://48217", projectLabel: "design-system", workspaceLabel: "review", scope: "external", status: "idle" },
+    ],
+  };
+}
+
 export function buildPreviewHub(now = Date.now(), zh = isZh()): PreviewHub {
   const ago = (seconds: number) => now - seconds * 1000;
   return {
@@ -228,6 +239,7 @@ export function buildPreviewHub(now = Date.now(), zh = isZh()): PreviewHub {
     agents: [
       {
         id: "agent-019fcb01", name: zh ? "deps 子 Agent" : "deps subagent", kind: "sub", parentId: "main",
+        memoryDisabled: true, effectiveMaxEffort: "high", peerMessagingEnabled: false,
         status: "running", activity: "thinking",
         task: zh ? "审计 @earendil-works/pi-* 0.82.1 变更，确认 mermaid 类型签名" : "Audit @earendil-works/pi-* 0.82.1 changes and verify mermaid type signatures",
         currentTool: { name: "Grep", args: '"pi-core" in package-lock.json' },

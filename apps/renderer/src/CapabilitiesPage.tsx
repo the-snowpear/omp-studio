@@ -1,7 +1,9 @@
 import { WorkspaceTabs, WorkspacePanel } from "./workspaces/Workspace";
 import { DisassemblerPane } from "./capabilities/DisassemblerPane";
 import { SkillsharePane } from "./skillshare/SkillsharePane";
-import { loadRuntimeSkills } from "./skills/runtimeSkills";
+import { loadLearnedSkills, loadRuntimeSkills, runtimeSkillToPreview, useRuntimeSkillsRefresh } from "./skills/runtimeSkills";
+import { ForgetSkillDialog } from "./skills/ForgetSkillDialog";
+import { ManagedSkillProvenance } from "./skills/ManagedSkillProvenance";
 import { ResourcesPane } from "./capabilities/ResourcesPane";
 import { McpRuntimePane, PromptTemplatesPane } from "./capabilities/RuntimeCatalogPanes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -207,15 +209,26 @@ export function CapabilitiesPage({
   onInsertPrompt?: (text: string) => void;
   onRunSlash?: (command: StudioSlashCommand, args: string) => Promise<boolean>;
 }) {
-  const { t } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const { preview, marks } = usePreviewMode();
-  const { resolvedLanguage } = useI18n(); const zh = resolvedLanguage === "zh";
-  const [skillsView,setSkillsView] = useState<"local"|"registry">("local");
+  const zh = resolvedLanguage === "zh";
+  const [skillsView, setSkillsView] = useState<"local" | "learned" | "registry">("local");
   const [mcpView,setMcpView] = useState<"config"|"runtime">("config");
   const [commandsView,setCommandsView] = useState<"commands"|"templates">("commands");
   const supports = (id:string) => capabilities?.capabilities.some(row=>row.id===id&&row.grade!=="unavailable") === true;
+  const canReadLearned = runtimeAvailable && supports("skills.managed.list");
+  const canForget = preview || (runtimeAvailable && !!sessionId && supports("skills.managed.delete"));
   const [tab, setTab] = useState<CapTab>("skills");
-  const [skills, setSkills] = useState<SkillPreview[]>(() => preview ? previewSkills(zh) : []);
+  const [realSkills, setRealSkills] = useState<SkillPreview[]>([]);
+  const [realLearnedSkills, setRealLearnedSkills] = useState<SkillPreview[]>([]);
+  const [previewSkillOverrides, setPreviewSkillOverrides] = useState<Record<string, boolean | null>>({});
+  const [forgetting, setForgetting] = useState<string>();
+  const demoSkills = useMemo(() => preview ? previewSkills(zh).flatMap(skill => {
+    const override = previewSkillOverrides[skill.name];
+    return override === null ? [] : [{ ...skill, enabled: override ?? skill.enabled }];
+  }) : [], [preview, previewSkillOverrides, zh]);
+  const skills = preview ? demoSkills : realSkills;
+  const learnedSkills = preview ? demoSkills.filter(skill => skill.learned) : realLearnedSkills;
   const [plugins, setPlugins] = useState<PluginPreview[]>(() => preview ? previewPlugins(zh) : []);
   const [mcp, setMcp] = useState<PreviewMcp[]>(() => preview ? createPreviewMcp(zh) : []);
   const [mcpServers, setMcpServers] = useState<McpServerRecord[]>([]);
@@ -256,7 +269,6 @@ export function CapabilitiesPage({
   const refresh = useCallback(async () => {
     const epoch = ++refreshEpoch.current;
     if (preview) {
-      setSkills(previewSkills(zh));
       setPlugins(previewPlugins(zh));
       setMcp(createPreviewMcp(zh));
       setMcpServers([]);
@@ -272,23 +284,20 @@ export function CapabilitiesPage({
     if (epoch !== refreshEpoch.current) return;
     let identityError: string | null = null;
     let nextSkills: SkillPreview[] = [];
+    let nextLearned: SkillPreview[] = [];
     let nextPlugins: PluginPreview[] = [];
     if (skillsResult.status === "fulfilled") {
+      const inventory = skillsResult.value;
+      try {
+        nextLearned = await loadLearnedSkills(client, inventory, canReadLearned && skillsView === "learned" ? sessionId : undefined);
+      } catch (error) {
+        identityError = hostErrorMessage(error, zh ? "无法读取已学习技能" : "Could not read learned skills");
+      }
       if (sessionId) {
         try {
           const identities = await loadRuntimeSkills(client, sessionId);
           if (epoch !== refreshEpoch.current) return;
-          const inventory = skillsResult.value.skills;
-          nextSkills = identities.map(skill => {
-            const matches = inventory.filter(row => row.name === skill.name && (!skill.scope || row.scope === skill.scope));
-            const source = matches.length === 1 && !skill.conflict ? matches[0] : undefined;
-            const managedScope = source?.scope === "workspace" ? "project" : source?.scope === "global" ? "user" : undefined;
-            return { kind: "skill", name: skill.name,
-              desc: skill.description + (skill.conflict ? (zh ? " · 名称冲突" : " · Name conflict") : ""),
-              src: [skill.namespace, skill.source].filter(Boolean).join(" · "),
-              scope: skill.scope ?? "runtime", path: skill.path ?? "", enabled: source?.enabled ?? true,
-              ...(managedScope && { managedScope }), loaded: true, session: true };
-          });
+          nextSkills = identities.map(skill => runtimeSkillToPreview(skill, inventory, zh));
         } catch (error) {
           if (epoch !== refreshEpoch.current) return;
           nextSkills = [];
@@ -298,7 +307,8 @@ export function CapabilitiesPage({
       nextPlugins = skillsResult.value.plugins.map(pluginToPreview);
     }
     if (epoch !== refreshEpoch.current) return;
-    setSkills(nextSkills);
+    setRealSkills(nextSkills);
+    setRealLearnedSkills(nextLearned);
     setPlugins(nextPlugins);
     if (mcpResult.status === "fulfilled") {
       setMcp([]);
@@ -314,7 +324,8 @@ export function CapabilitiesPage({
         ? (mcpResult.reason instanceof Error ? mcpResult.reason.message : "mcp.get failed")
         : skillsResult.value.unavailableReason ?? mcpResult.value.unavailableReason ?? null;
     setLoadError(identityError ?? loadError);
-  }, [client, preview, sessionId, zh]);
+  }, [canReadLearned, client, preview, sessionId, skillsView, zh]);
+  useRuntimeSkillsRefresh(client, refresh);
 
   useEffect(() => {
     void refresh();
@@ -482,7 +493,7 @@ export function CapabilitiesPage({
    */
   const toggleSkill = async (skill: SkillPreview) => {
     if (preview) {
-      setSkills((current) => current.map((item) => item.name === skill.name ? { ...item, enabled: !item.enabled } : item));
+      setPreviewSkillOverrides(current => ({ ...current, [skill.name]: !skill.enabled }));
       return;
     }
     const next = !skill.enabled;
@@ -568,22 +579,24 @@ export function CapabilitiesPage({
     });
   };
 
-  const renderSkills = () => {
+  const renderSkills = (learnedOnly = false) => {
+    const rows = learnedOnly ? learnedSkills : skills;
     const fail = skills.filter((skill) => Boolean(skill.error)).length;
     const disabled = skills.filter((skill) => skill.enabled === false).length;
     const ok = preview ? skills.filter((skill) => skill.session).length : skills.length - fail - disabled;
     return (
       <>
 
-        <Summary
+        {!learnedOnly ? <Summary
           total={skills.length}
           stats={[
             { cls: "green", n: ok, label: preview ? t("capabilities.available") : t("capabilities.configured") },
             { cls: "gray", n: disabled, label: t("common.disabled") },
             { cls: "red", n: fail, label: t("common.failed") },
           ]}
-        />
-        {withUniqueDrawerKeys(skills).map(({ item: skill, key }) => {
+        /> : null}
+        {learnedOnly && rows.length === 0 ? <p className="empty" role="status">{t("skills.learnedEmpty")}</p> : null}
+        {withUniqueDrawerKeys(rows).map(({ item: skill, key }) => {
           const scope = scopeOf(t, skill);
           const tone = skill.error ? "amber" : preview ? (skill.session ? "purple" : "gray") : "purple";
           const sourcePath = skill.path && skill.path !== skill.src ? skill.path : "";
@@ -600,13 +613,19 @@ export function CapabilitiesPage({
                 <div className="cap-item-main">
                   <div className="cap-item-name-row">
                     <span className="cap-item-name">{skill.name}</span>
-                    <span className={`cap-scope ${scope.cls}`}>{scope.label}</span>
+                    {learnedOnly ? <span className="chip outline xs">{t("skills.learned")}</span>
+                      : <span className={`cap-scope ${scope.cls}`}>{scope.label}</span>}
                     {skill.src ? <span className="chip outline xs">{skill.src}</span> : null}
                   </div>
-                  <Stepper loaded={skill.loaded} session={skill.session} configuredOnly={!preview && !sessionId} />
+                  {!learnedOnly ? <Stepper loaded={skill.loaded} session={skill.session} configuredOnly={!preview && !sessionId} /> : null}
                 </div>
                 <div className="cap-item-actions">
-                  {preview ? (
+                  {learnedOnly ? <button type="button" className="btn small outline danger" disabled={!canForget}
+                    aria-label={t("skills.forgetAria", { name: skill.name })}
+                    data-tip={!canForget ? t("skills.forgetUnavailable") : undefined}
+                    onClick={() => setForgetting(skill.name)}>
+                    <Icon name="trash" extra="sm" />{t("skills.forget")}
+                  </button> : <>{preview ? (
                     <Switch
                       on={skill.enabled}
                       label={t("capabilities.toggleSkillAria", { name: skill.name })}
@@ -639,11 +658,13 @@ export function CapabilitiesPage({
                     </button>
                   )}
                   <Disabled className="icon-btn small danger" tip={CONTRACT.remove}><Icon name="trash" extra="sm" /></Disabled>
+                  </>}
                 </div>
               </div>
               <div className="cap-item-body">
                 <p className="cap-item-desc">{skill.desc}</p>
                 {sourcePath ? <span className="cap-source" data-tip={sourcePath}>{sourcePath}</span> : null}
+                {learnedOnly && skill.provenance ? <ManagedSkillProvenance provenance={skill.provenance} /> : null}
               </div>
               {skill.error ? (
                 <div className="cap-error">
@@ -973,14 +994,35 @@ export function CapabilitiesPage({
   const tabBody = (id: CapTab) => {
     if(id==="resources")return <ResourcesPane client={client} sessionId={sessionId} available={runtimeAvailable}/>;
     if (id === "disassembler") return <DisassemblerPane initialPath={highlight || undefined} client={client} sessionId={sessionId} available={runtimeAvailable} capabilities={capabilities} visible={tab === "disassembler"} />;
-    if (id === "skills") return <><WorkspaceTabs<"local"|"registry"> id="cap-skills-view" label={zh?"技能来源":"Skill source"} value={skillsView} onChange={setSkillsView} items={[{id:"local",icon:"book",label:zh?"已发现技能":"Discovered skills"},{id:"registry",icon:"package",label:"Skillshare"}]}/><WorkspacePanel id="cap-skills-view" name="local" active={skillsView==="local"}>{renderSkills()}</WorkspacePanel><WorkspacePanel id="cap-skills-view" name="registry" active={skillsView==="registry"}><SkillsharePane client={client} sessionId={sessionId} available={runtimeAvailable&&supports("skillshare.status")} visible={tab==="skills"&&skillsView==="registry"}/></WorkspacePanel></>;
+    if (id === "skills") return <>
+      <WorkspaceTabs<"local" | "learned" | "registry"> id="cap-skills-view" label={t("skills.categoriesAria")} value={skillsView} onChange={setSkillsView} items={[
+        { id: "local", icon: "book", label: t("skills.discovered") },
+        { id: "learned", icon: "brain", label: t("skills.learned") },
+        { id: "registry", icon: "package", label: "Skillshare" },
+      ]} />
+      <WorkspacePanel id="cap-skills-view" name="local" active={skillsView === "local"}>
+        {skillsView === "local" ? renderSkills() : null}
+      </WorkspacePanel>
+      <WorkspacePanel id="cap-skills-view" name="learned" active={skillsView === "learned"}>
+        {skillsView === "learned" ? renderSkills(true) : null}
+      </WorkspacePanel>
+      <WorkspacePanel id="cap-skills-view" name="registry" active={skillsView === "registry"}>
+        <SkillsharePane client={client} sessionId={sessionId} available={runtimeAvailable && supports("skillshare.status")} visible={tab === "skills" && skillsView === "registry"} />
+      </WorkspacePanel>
+    </>;
     if (id === "plugins") return renderPlugins();
-    if (id === "mcp") return <><WorkspaceTabs<"config"|"runtime"> id="cap-mcp-view" label="MCP" value={mcpView} onChange={setMcpView} items={[{id:"config",icon:"settings",label:zh?"服务器配置":"Server configuration"},{id:"runtime",icon:"pulse",label:zh?"会话连接":"Session connections"}]}/><WorkspacePanel id="cap-mcp-view" name="config" active={mcpView==="config"}>{renderMcp()}</WorkspacePanel><WorkspacePanel id="cap-mcp-view" name="runtime" active={mcpView==="runtime"}><McpRuntimePane client={client} sessionId={sessionId} available={runtimeAvailable&&supports("mcp.runtime.status")} authAvailable={runtimeAvailable&&supports("mcp.auth.reauth")} visible={tab==="mcp"&&mcpView==="runtime"}/></WorkspacePanel></>;
+    if (id === "mcp") return <><WorkspaceTabs<"config"|"runtime"> id="cap-mcp-view" label="MCP" value={mcpView} onChange={setMcpView} items={[{id:"config",icon:"settings",label:zh?"服务器配置":"Server configuration"},{id:"runtime",icon:"pulse",label:zh?"会话连接":"Session connections"}]}/><WorkspacePanel id="cap-mcp-view" name="config" active={mcpView==="config"}>{renderMcp()}</WorkspacePanel><WorkspacePanel id="cap-mcp-view" name="runtime" active={mcpView==="runtime"}><McpRuntimePane client={client} sessionId={sessionId} available={runtimeAvailable&&supports("mcp.runtime.status")} authAvailable={runtimeAvailable&&supports("mcp.auth.reauth")} dynamicAvailable={runtimeAvailable&&supports("mcp.runtime.mount")} visible={tab==="mcp"&&mcpView==="runtime"}/></WorkspacePanel></>;
     return <><WorkspaceTabs<"commands"|"templates"> id="cap-command-view" label={zh?"指令与模板":"Commands and templates"} value={commandsView} onChange={setCommandsView} items={[{id:"commands",icon:"slash",label:zh?"指令":"Commands"},{id:"templates",icon:"file",label:zh?"提示词模板":"Prompt templates"}]}/><WorkspacePanel id="cap-command-view" name="commands" active={commandsView==="commands"}>{renderSlash()}</WorkspacePanel><WorkspacePanel id="cap-command-view" name="templates" active={commandsView==="templates"}><PromptTemplatesPane client={client} sessionId={sessionId} available={runtimeAvailable&&supports("templates.list")} visible={tab==="slash"&&commandsView==="templates"} onInsert={onInsertPrompt}/></WorkspacePanel></>;
   };
 
   return (
     <div className="page-wide">
+      {forgetting ? <ForgetSkillDialog name={forgetting} client={client} sessionId={sessionId}
+        onCancel={() => setForgetting(undefined)}
+        onForgot={() => {
+          if (preview) setPreviewSkillOverrides(current => ({ ...current, [forgetting]: null }));
+        }}
+      /> : null}
       <div className="cap-page-heading">
         <div>
           <h1>{t("capabilities.pageTitle")}</h1>

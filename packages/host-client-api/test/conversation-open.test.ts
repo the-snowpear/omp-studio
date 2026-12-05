@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { PublicAuthorityIdentity, RuntimeInstallState, SessionId } from "@omp-studio/client-contract";
 import type { HostBackend, StudioRuntimeSessionController } from "@omp-studio/studio-host";
-import type { ConversationOpenResult, RuntimeEpoch } from "@omp-studio/studio-protocol";
+import type { ConversationOpenResult, RuntimeEpoch, RuntimeViewOperation } from "@omp-studio/studio-protocol";
 
 import { createDefaultHostDiagnosticsFactory, StudioHostClientFacade } from "../src/index.js";
 
@@ -23,6 +23,10 @@ test("facade exposes conversation.open as a typed query", async () => {
   };
   const runtimeSession = {
     openConversation: async () => result,
+    readRuntimeView: async (operation: RuntimeViewOperation) => {
+      assert.deepEqual(operation, { kind: "agent.peers.list", sessionId });
+      return { peers: [], peerMessagingEnabled: false };
+    },
     onConversationEvent: () => () => undefined,
     onConversationResync: () => () => undefined,
   } as unknown as StudioRuntimeSessionController;
@@ -52,6 +56,9 @@ test("facade exposes conversation.open as a typed query", async () => {
     });
     assert.equal(response.ok, true);
     if (response.ok) assert.deepEqual(response.result, result);
+    assert.deepEqual(await facade.query({ queryName: "agent.peers.list", input: { sessionId } }), {
+      ok: true, queryName: "agent.peers.list", result: { peers: [], peerMessagingEnabled: false },
+    });
   } finally {
     await facade.close();
   }

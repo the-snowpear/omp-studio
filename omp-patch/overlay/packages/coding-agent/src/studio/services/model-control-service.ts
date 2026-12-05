@@ -1,4 +1,8 @@
 import { cfgTaskAgentModelOverrides } from "../../task/settings";
+import { splitCliModelSpeed } from "../../config/model-resolver";
+import { MAX_THINKING_SUFFIX_OPTIONS, splitThinkingSuffix } from "../../config/model-selector";
+import type { ModelSpeed } from "../../config/service-tier";
+import { runtimeText } from "../locale";
 import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
 import type { Model } from "@oh-my-pi/pi-ai";
 import type { AgentSession } from "../../session/agent-session";
@@ -26,11 +30,13 @@ export interface StudioModelState {
 	thinking?: string;
 	/** What the operator selected: a concrete level or `auto`. */
 	configuredThinking?: string;
+	speed?: "normal" | "fast" | "ultrafast" | "slow";
 }
 
 type PendingSessionPreference = {
 	model?: Model;
 	thinking?: ConfiguredThinkingLevel;
+	speed?: ModelSpeed;
 };
 
 /**
@@ -82,13 +88,15 @@ export class StudioModelControlService {
 
 	/** Switch the live session model, optionally pinning a thinking level with it. */
 	async setModel(selector: string, thinking?: string): Promise<StudioModelState> {
-		const level = thinking === undefined ? undefined : this.#parseLevel(thinking);
-		const model = await this.#resolve(selector);
+		const selection = await this.#resolve(selector);
+		const level = thinking === undefined ? selection.thinking : this.#parseLevel(thinking);
+		const pending = { ...selection, ...(level === undefined ? {} : { thinking: level }) };
 		if (this.#shouldDefer()) {
-			this.#pending = level === undefined ? { model } : { model, thinking: level };
-			return this.#requireState();
+			this.#pending = pending;
+		} else {
+			await this.#commit(pending);
 		}
-		await this.#commit({ model, ...(level === undefined ? {} : { thinking: level }) });
+		this.#notifyChanged();
 		return this.#requireState();
 	}
 
@@ -100,9 +108,7 @@ export class StudioModelControlService {
 		}
 		if (this.#shouldDefer()) {
 			this.#pending =
-				this.#pending?.model === undefined
-					? { thinking: parsed }
-					: { model: this.#pending.model, thinking: parsed };
+				this.#pending?.model === undefined ? { thinking: parsed } : { ...this.#pending, thinking: parsed };
 			return this.#requireState();
 		}
 		this.session.setThinkingLevel(parsed);
@@ -156,7 +162,7 @@ export class StudioModelControlService {
 			this.#notifyChanged();
 			return this.taskState();
 		}
-		const model = await this.#resolve(selector);
+		const { model } = await this.#resolve(selector);
 		const canonical = `${model.provider}/${model.id}`;
 		cfgTaskAgentModelOverrides.override(this.session.settings, { ...current, task: canonical });
 		this.#notifyChanged();
@@ -183,16 +189,39 @@ export class StudioModelControlService {
 				throw new StudioModelControlError("COMMAND_BLOCKED", errorMessage(error));
 			}
 			if (pending.thinking !== undefined) this.session.setThinkingLevel(pending.thinking);
+			if (pending.speed !== undefined && !this.session.setModelSpeed(pending.speed)) {
+				throw new StudioModelControlError(
+					"COMMAND_BLOCKED",
+					runtimeText(
+						"模型已切换，但不支持所选服务档位",
+						"The model switched, but does not support the selected speed",
+					),
+				);
+			}
 			return;
 		}
 		if (pending.thinking !== undefined) this.session.setThinkingLevel(pending.thinking);
 	}
 
 	#identity(model: Model): StudioModelState {
+		const speed = this.#pending?.speed;
 		return {
 			selector: `${model.provider}/${model.id}`,
 			provider: model.provider,
 			id: model.id,
+			...(speed
+				? { speed: speed === "std" ? ("normal" as const) : speed }
+				: typeof this.session.isFastModeEnabled === "function"
+					? {
+							speed: this.session.isUltrafastModeEnabled?.()
+								? ("ultrafast" as const)
+								: this.session.isFastModeEnabled()
+									? ("fast" as const)
+									: this.session.isSlowModeEnabled?.()
+										? ("slow" as const)
+										: ("normal" as const),
+						}
+					: {}),
 		};
 	}
 
@@ -221,11 +250,31 @@ export class StudioModelControlService {
 	}
 
 	/** Accept the canonical `provider/id` selector plus a bare model id, like `/model`. */
-	async #resolve(selector: string): Promise<Model> {
+	async #resolve(selector: string): Promise<PendingSessionPreference & { model: Model }> {
 		const wanted = selector.trim();
 		if (wanted.length === 0) throw new StudioModelControlError("INVALID_ARGUMENT", "Model selector is empty");
-		let available = this.session.getAvailableModels();
-		let match = available.find(model => `${model.provider}/${model.id}` === wanted || model.id === wanted);
+		const resolve = (available: readonly Model[]): (PendingSessionPreference & { model: Model }) | undefined => {
+			const find = (value: string) =>
+				available.find(
+					model =>
+						`${model.provider}/${model.id}`.toLowerCase() === value.toLowerCase() ||
+						model.id.toLowerCase() === value.toLowerCase(),
+				);
+			const literal = find(wanted);
+			if (literal) return { model: literal };
+			const speed = splitCliModelSpeed(wanted, available);
+			const base = find(speed.base);
+			const thinking = base ? undefined : splitThinkingSuffix(speed.base, -1, MAX_THINKING_SUFFIX_OPTIONS);
+			const model = base ?? find(thinking?.base ?? speed.base);
+			return model
+				? {
+						model,
+						...(speed.speed ? { speed: speed.speed } : {}),
+						...(thinking?.level ? { thinking: thinking.level } : {}),
+					}
+				: undefined;
+		};
+		let match = resolve(this.session.getAvailableModels());
 		if (match === undefined && this.session.modelRegistry !== undefined) {
 			// models.yml is written by the desktop Host in another process, so the
 			// Runtime registry can still hold the pre-write snapshot. Reload local
@@ -238,8 +287,7 @@ export class StudioModelControlService {
 				// A refresh can fail after the static reload already happened; the
 				// retry below still sees that partial progress.
 			}
-			available = this.session.getAvailableModels();
-			match = available.find(model => `${model.provider}/${model.id}` === wanted || model.id === wanted);
+			match = resolve(this.session.getAvailableModels());
 		}
 		if (match === undefined) {
 			throw new StudioModelControlError("INVALID_ARGUMENT", `Model is not available: ${wanted}`);

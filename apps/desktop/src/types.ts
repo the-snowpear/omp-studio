@@ -60,6 +60,8 @@ export interface DesktopHostComposition {
    * gate for the tray quit confirmation; never surfaced to the renderer.
    */
   isBusy(): boolean;
+  /** Informational live-snapshot total; pending schedules never make isBusy true. */
+  scheduledPromptsCount?(): number;
   /** Main-only maintenance; absent when managed installation is unavailable. */
   rollbackRuntime?(): Promise<void>;
   pruneRuntimes?(): Promise<void>;
@@ -196,7 +198,7 @@ export interface DesktopApplicationDeps {
   }) => DesktopTray | undefined;
   /** Native confirmation before a tray-initiated quit while sessions are busy. */
   readonly confirmBeforeQuit?: () => Promise<boolean>;
-  readonly confirmQuitWhileBusy?: () => Promise<boolean>;
+  readonly confirmQuitWhileBusy?: (context?: { readonly busy: boolean; readonly scheduledPromptsCount: number }) => Promise<boolean>;
   /** Actually quit the app (Electron `app.quit()` in production). */
   readonly quit: () => void;
   readonly log?: (message: string) => void;

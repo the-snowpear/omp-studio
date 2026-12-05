@@ -16,6 +16,7 @@ import type { LiveAudioState } from "./live-audio-protocol";
 import type { ShellVizPreferences, ShellVizPresentation } from "./shell-view-protocol";
 import type { RuntimeFeatureResultMap } from "./runtime-features-protocol";
 import type { InteractionForm } from "./form-protocol";
+import type { AgentPeersResult } from "./agent-subcommands-protocol";
 import {
 	MODEL_SERVICES_QUERY_KINDS,
 	type ModelServicesOperation,
@@ -75,6 +76,7 @@ export type RuntimeViewOperation =
 	| { kind: "interaction.form.read"; sessionId: string; interactionId: string; leaseGeneration: number }
 	| { kind: "agent.spawn.options.read"; sessionId: string; definition: string }
 	| { kind: "agent.messages.list"; sessionId: string }
+	| { kind: "agent.peers.list"; sessionId: string }
 	| { kind: "session.lease.read"; sessionId: string; targetSessionIds: string[] }
 	| { kind: "extensions.links.list"; sessionId: string; sourceSessionId?: string; agentId?: string }
 	| { kind: "browser.webmcp.list"; sessionId: string; pageId: string; options?: WebMcpListOptions }
@@ -103,6 +105,7 @@ export interface RuntimeViewResultMap
 	"interaction.form.read": { form: InteractionForm };
 	"agent.spawn.options.read": RuntimeFeatureResultMap["agent.spawn.options"];
 	"agent.messages.list": StudioAgentMessages;
+	"agent.peers.list": AgentPeersResult;
 	"session.lease.read": RuntimeFeatureResultMap["session.lease.inspect"];
 	"extensions.links.list": { schemes: string[] };
 	"browser.webmcp.list": StudioWebMcpCatalog;
@@ -124,6 +127,7 @@ export const RUNTIME_VIEW_KINDS = [
 	"interaction.form.read",
 	"agent.spawn.options.read",
 	"agent.messages.list",
+	"agent.peers.list",
 	"session.lease.read",
 	"extensions.links.list",
 	"browser.webmcp.list",

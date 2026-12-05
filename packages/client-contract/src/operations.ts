@@ -1,6 +1,8 @@
 import type { RuntimeViewOperation, RuntimeViewResultMap, FormSubmitValue, InteractionForm, ModelServicesCommandInputMap, ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
 import type { TimeTravelSettings, TimeTravelTimeline, TimeTravelRestorePreview, TimeTravelRestoreInput, TimeTravelRestoreResult } from "./time-travel.js";
-type RuntimeViewQueryMap = { [K in RuntimeViewOperation["kind"]]: Omit<Extract<RuntimeViewOperation, { kind: K }>, "kind"> };
+type RuntimeViewQueryMap = {
+  [K in RuntimeViewOperation["kind"]]: Omit<Extract<RuntimeViewOperation, { kind: K }>, "kind">;
+};
 import type { EvaluationRecord, EvaluationSpec, EvaluationPlan, EvaluationContext, EvaluationListInput, EvaluationResultPage, EvaluationStartInput, EvaluationControlInput, EvaluationExportInput, EvaluationExportResult } from "@omp-studio/studio-protocol";
 import type { ClientInteraction } from "./lifecycle.js";
 import type { GitHubTarget, GitHubRepositories, GitHubListInput, GitHubItemPage, GitHubItemInput, GitHubItemDetail, GitHubDiscussionPage, GitHubFilesPage, GitHubFileDiff } from "./github.js";
@@ -466,7 +468,10 @@ export type PromptTextInput = {
 /** Public semantic command inputs exposed by the Runtime control surface. */
 export type EvaluationCommandInputMap = { [K in EvaluationOperation["kind"]]: Omit<Extract<EvaluationOperation, {kind:K}>, "kind"> };
 type UpgradeInputMap = { [K in UpgradeOperation["kind"]]: Omit<Extract<UpgradeOperation, { kind: K }>, "kind" | "fallbackCwd"> };
-type WorkbenchInputMap = { [K in WorkbenchOperation["kind"]]: Omit<Extract<WorkbenchOperation, { kind: K }>, "kind" | "inputTransfers" | "targetCwd" | "executionCwd"> };
+type WorkbenchInputMap = {
+  [K in Exclude<WorkbenchOperation["kind"], "agent.command.invoke" | "agent.view.focus">]:
+    Omit<Extract<WorkbenchOperation, { kind: K }>, "kind" | "inputTransfers" | "targetCwd" | "executionCwd">;
+};
 export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, UpgradeInputMap, WorkbenchInputMap, ModelServicesCommandInputMap {
   "core.prompt": PromptTextInput;
   "core.steer": PromptTextInput;
@@ -569,6 +574,9 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
     readonly richText?: readonly import("@omp-studio/studio-protocol").RichTextPart[];
     readonly images?: ReadonlyArray<PromptImageInput>;
   };
+  /** Run a supported command against the chosen child session. */
+  "agent.command.invoke": { readonly agentId: string; readonly expectedGeneration: number; readonly command: string; readonly args?: string };
+  "agent.view.focus": { readonly agentId: string | null };
   /** Stop a subagent. Confirmed in the Agent Hub dialog; Runtime does not issue a second gate. */
   "agent.kill": { readonly agentId: string; readonly expectedGeneration: number };
   /** Reattach a live session to a parked subagent. */

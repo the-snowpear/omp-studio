@@ -81,6 +81,7 @@ export const SEAM_GROUPS = Object.freeze([
 			"packages/coding-agent/src/registry/persisted-scan.ts",
 			"packages/coding-agent/src/session/agent-session-types.ts",
 			"packages/coding-agent/src/session/agent-session-handle.ts",
+			"packages/coding-agent/src/slash-commands/subagent-commands.ts",
 			"packages/agent/src/agent.ts",
 			"packages/coding-agent/src/thread/session-publisher.ts",
 			"packages/coding-agent/src/thread/session-mirror.ts",

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Icon } from "../../icons";
 import { AgentAvatar } from "../AgentAvatar";
+import { AgentPolicyBadges } from "../AgentPolicyBadges";
 import { type Caps, type HubAgent } from "./types";
 import { activityPill, fmtAge, fmtDur, hubDurationMs, hubTone, isAdvisor } from "./projection";
 
@@ -124,6 +125,7 @@ export function HubDossierHead({
           ) : null}
         </div>
       </div>
+      <AgentPolicyBadges agent={agent} />
       <div className="hub-dossier-actions">
         <button
           className="btn small primary"

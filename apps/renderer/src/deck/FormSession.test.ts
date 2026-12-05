@@ -114,6 +114,18 @@ it("submits partial cards on timeout, including false and omitting unanswered ca
   expect(respond).toHaveBeenCalledExactlyOnceWith("submit", { data: { inertia: false }, timedOut: true });
 });
 
+it("cancels an MCP elicitation on inactivity without submitting draft or defaults", async () => {
+  const dto = { ...form([text("port", "port", "42", "number")], [], { port: 42 }), declinable: true };
+  const { session, respond } = await opened(dto, 2000);
+  session.setText("port", "50");
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(respond).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(respond).toHaveBeenCalledExactlyOnceWith("cancel", { action: "cancel", timedOut: true });
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(respond).toHaveBeenCalledTimes(1);
+});
+
 it("keeps an elapsed deadline across detach and reconnect instead of losing it or starting a second clock", async () => {
   const { session, key, respond } = await opened(form([text("qty", "qty", "2", "number")], [], { qty: 2 }), 2000);
   session.setText("qty", "5");

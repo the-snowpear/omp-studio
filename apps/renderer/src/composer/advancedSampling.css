@@ -1,0 +1,9 @@
+.advanced-sampling { border-top: 1px solid var(--border); margin-top: 6px; padding: 8px 12px; font-size: var(--fs-12); }
+.advanced-sampling summary { cursor: pointer; color: var(--text-2); padding: 4px 0; }
+.advanced-sampling summary .chip { margin-left: 8px; }
+.sampling-body { display: grid; gap: 12px; padding-top: 6px; animation: var(--motion-unfold); }
+.sampling-row { display: grid; gap: 6px; }
+.sampling-label { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-family: var(--font-mono); }
+.sampling-label input { width: 110px; min-width: 0; }
+.sampling-values, .sampling-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.sampling-body p { margin: 0; line-height: 1.5; }

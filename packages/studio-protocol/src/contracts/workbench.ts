@@ -39,7 +39,11 @@ import { RUNTIME_CATALOG_OPERATION_KINDS, type RuntimeCatalogOperation, type Run
 import { JUDGMENT_OPERATION_KINDS, type JudgmentOperation, type JudgmentResultMap } from "./judgments.js";
 import { RUNTIME_FEATURE_KINDS, RUNTIME_FEATURE_READ_KINDS, type RuntimeFeatureOperation, type RuntimeFeatureResultMap } from "./runtime-features.js";
 import { ANNOTATION_OPERATION_KINDS, type AnnotationOperation, type AnnotationResultMap } from "./annotations.js";
-import { type AccountStatusResult } from "./accounts.js";
+import { SESSION_ACCOUNTS_KINDS, type AccountStatusResult, type SessionAccountsOperation, type SessionAccountsResultMap } from "./accounts.js";
+import { SCHEDULED_PROMPTS_KINDS, type ScheduledPromptsOperation, type ScheduledPromptsResultMap } from "./scheduled-prompts.js";
+import { SAMPLING_KINDS, type SamplingOperation, type SamplingResultMap } from "./sampling.js";
+import { MANAGED_SKILLS_KINDS, MANAGED_SKILLS_READ_KINDS, type ManagedSkillsOperation, type ManagedSkillsResultMap } from "./managed-skills.js";
+import { AGENT_SUBCOMMAND_KINDS, type AgentSubcommandsOperation, type AgentSubcommandsResultMap } from "./agents-jobs.js";
 import { SETTINGS_REGISTRY_KINDS, SETTINGS_REGISTRY_READ_KINDS, type SettingsRegistryOperation, type SettingsRegistryResultMap } from "./settings-registry.js";
 /** Shared, presentation-neutral tools added with OMP 18.3.0. */
 export interface StudioServiceSpec {
@@ -108,6 +112,11 @@ export interface TokenCountResult {
 
 export type WorkbenchOperation =
  | SecretsOperation
+ | ScheduledPromptsOperation
+ | SamplingOperation
+ | SessionAccountsOperation
+ | ManagedSkillsOperation
+ | AgentSubcommandsOperation
  | SettingsRegistryOperation
  | Exclude<ChromeRelayHostOperation, { kind: "browser.relayHost.status" }> | McpAuthOperation | TodoBackendOperation
  | Extract<SelectiveCommitOperation, { kind: keyof SelectiveCommitCommandInputMap }>
@@ -164,7 +173,7 @@ export type WorkbenchOperation =
   | { kind: "runtime.models.describe"; selector: string }
  | { kind: "runtime.models.list"; modelKind?: string; cursor?: string; limit?: number };
 
-export interface WorkbenchResultMap extends SecretsResultMap, SettingsRegistryResultMap, ChromeRelayHostResultMap, McpAuthResultMap, TodoBackendResultMap, SelectiveCommitCommandResultMap, PromptHistoryCommandResultMap, SearchCredentialsResultMap, ExtensionLinkResultMap, WebMcpResultMap, EvaluationWorkspaceResultMap, AdvisorConfigResultMap, LocalResourceResultMap, DictationResultMap,SessionGuiResultMap, SessionTitlesResultMap, PredictionResultMap, MaintenanceResultMap, ArchiveResultMap, AgentModelResultMap, SessionRestoreResultMap, RuntimeQueueResultMap, NativePreferenceResultMap, FeatureSettingsResultMap, SessionPortabilityResultMap, SessionCompressionResultMap, SessionWorktreeResultMap, NativePlanReviewResultMap, RatchetResultMap, ComputerObservationResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceCommand["kind"]>, BrowserObservationResultMap, DisassemblerResultMap, SessionOptionsResultMap, SkillshareResultMap, LiveAudioResultMap, AnnotationResultMap, JudgmentResultMap, RuntimeCatalogResultMap, BenchmarkResultMap, MediaResultMap, RuntimeFeatureResultMap {
+export interface WorkbenchResultMap extends SecretsResultMap, ScheduledPromptsResultMap, SamplingResultMap, SessionAccountsResultMap, ManagedSkillsResultMap, AgentSubcommandsResultMap, SettingsRegistryResultMap, ChromeRelayHostResultMap, McpAuthResultMap, TodoBackendResultMap, SelectiveCommitCommandResultMap, PromptHistoryCommandResultMap, SearchCredentialsResultMap, ExtensionLinkResultMap, WebMcpResultMap, EvaluationWorkspaceResultMap, AdvisorConfigResultMap, LocalResourceResultMap, DictationResultMap,SessionGuiResultMap, SessionTitlesResultMap, PredictionResultMap, MaintenanceResultMap, ArchiveResultMap, AgentModelResultMap, SessionRestoreResultMap, RuntimeQueueResultMap, NativePreferenceResultMap, FeatureSettingsResultMap, SessionPortabilityResultMap, SessionCompressionResultMap, SessionWorktreeResultMap, NativePlanReviewResultMap, RatchetResultMap, ComputerObservationResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceCommand["kind"]>, BrowserObservationResultMap, DisassemblerResultMap, SessionOptionsResultMap, SkillshareResultMap, LiveAudioResultMap, AnnotationResultMap, JudgmentResultMap, RuntimeCatalogResultMap, BenchmarkResultMap, MediaResultMap, RuntimeFeatureResultMap {
   "accounts.status": AccountStatusResult;
  "accounts.status.details": AccountStatusResult;
   "accounts.logout": { loggedOut: true };
@@ -182,7 +191,7 @@ export interface WorkbenchResultMap extends SecretsResultMap, SettingsRegistryRe
   "runtime.models.describe": { model: RuntimeModelChoice };
  "runtime.models.list": { models: RuntimeModelChoice[]; total: number; nextCursor?: string };
 }
-export const WORKBENCH_OPERATION_KINDS = [...SECRETS_KINDS, ...SETTINGS_REGISTRY_KINDS,...CHROME_RELAY_HOST_KINDS.filter(kind => kind !== "browser.relayHost.status"), ...MCP_AUTH_KINDS, ...TODO_BACKEND_KINDS,
+export const WORKBENCH_OPERATION_KINDS = [...SECRETS_KINDS, ...SCHEDULED_PROMPTS_KINDS, ...SAMPLING_KINDS, ...SESSION_ACCOUNTS_KINDS, ...MANAGED_SKILLS_KINDS, ...AGENT_SUBCOMMAND_KINDS, ...SETTINGS_REGISTRY_KINDS,...CHROME_RELAY_HOST_KINDS.filter(kind => kind !== "browser.relayHost.status"), ...MCP_AUTH_KINDS, ...TODO_BACKEND_KINDS,
 ...SELECTIVE_COMMIT_COMMAND_KINDS, ...PROMPT_HISTORY_COMMAND_KINDS,
  ...SEARCH_CREDENTIAL_KINDS,
  ...EXTENSION_LINK_KINDS, ...WEBMCP_KINDS,
@@ -201,7 +210,7 @@ export const WORKBENCH_OPERATION_KINDS = [...SECRETS_KINDS, ...SETTINGS_REGISTRY
 ...BROWSER_OBSERVATION_KINDS,
 ...DISASSEMBLER_KINDS,
 ...SESSION_OPTIONS_KINDS,...SKILLSHARE_OPERATION_KINDS, ...LIVE_AUDIO_OPERATION_KINDS, ...MEDIA_OPERATION_KINDS, ...BENCHMARK_OPERATION_KINDS, ...RUNTIME_CATALOG_OPERATION_KINDS, ...JUDGMENT_OPERATION_KINDS, ...ANNOTATION_OPERATION_KINDS, ...RUNTIME_FEATURE_KINDS, "accounts.status", "accounts.status.details", "accounts.logout", "services.list", "services.start", "services.stop", "services.restart", "services.mode.set", "services.send", "services.logs", "services.leftovers.list", "services.leftovers.adopt", "services.leftovers.terminate", "tokens.count", "runtime.models.list", "runtime.models.describe"] as const;
-export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [...SENSITIVE_OPERATION_KINDS, ...SETTINGS_REGISTRY_READ_KINDS, ...MCP_AUTH_READ_KINDS, ...TODO_BACKEND_READ_KINDS,
+export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [...SENSITIVE_OPERATION_KINDS, "session.schedule.list", "session.sampling.get", "session.accounts.oauth.list", ...MANAGED_SKILLS_READ_KINDS, ...SETTINGS_REGISTRY_READ_KINDS, ...MCP_AUTH_READ_KINDS, ...TODO_BACKEND_READ_KINDS,
  "search.credentials.list",
  "evaluation.runtime.plan", "evaluation.runtime.read", "evaluation.runtime.rows", "evaluation.runtime.report", "evaluation.runtime.patch", "evaluation.runtime.control",...SESSION_GUI_READ_KINDS,
 "dictation.inspect",
@@ -216,7 +225,7 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [...S
 "computer.status", "computer.capture", "computer.stop", "computer.observe.release",
 "browser.tabs.get", "browser.observe.prepare", "browser.managed.prepare",
 "disassembler.status", "disassembler.metadata.read", "disassembler.query", "disassembler.edit.prepare", "disassembler.cancel",
-"session.speed.get", "session.budget.get", "session.warming.get", "models.presets.list","skillshare.status", "skillshare.home", "skillshare.search", "skillshare.package", "skillshare.installed", "skillshare.tokens", "skillshare.action", "live.audio.status", "live.audio.mute", "live.audio.release", "media.models", "media.list", "media.read", "benchmarks.accounts.read", "benchmarks.list", "benchmarks.read", ...RUNTIME_CATALOG_OPERATION_KINDS, "judgments.list", "judgments.read", ...ANNOTATION_OPERATION_KINDS, ...RUNTIME_FEATURE_READ_KINDS, "accounts.status", "accounts.status.details", "services.list", "services.logs", "services.leftovers.list", "tokens.count", "runtime.models.list", "runtime.models.describe"];
+"session.speed.get", "session.budget.get", "session.warming.get", "models.presets.list","skillshare.status", "skillshare.home", "skillshare.search", "skillshare.package", "skillshare.installed", "skillshare.tokens", "skillshare.action", "live.audio.status", "live.audio.mute", "live.audio.release", "media.models", "media.list", "media.read", "benchmarks.accounts.read", "benchmarks.list", "benchmarks.read", "templates.list", "templates.get", "templates.prepare", "mcp.runtime.status", "mcp.runtime.list", "mcp.runtime.describe", "judgments.list", "judgments.read", ...ANNOTATION_OPERATION_KINDS, ...RUNTIME_FEATURE_READ_KINDS, "accounts.status", "accounts.status.details", "services.list", "services.logs", "services.leftovers.list", "tokens.count", "runtime.models.list", "runtime.models.describe"];
 export function isWorkbenchOperationKind(value: string): value is WorkbenchOperation["kind"] {
   return (WORKBENCH_OPERATION_KINDS as readonly string[]).includes(value);
 }

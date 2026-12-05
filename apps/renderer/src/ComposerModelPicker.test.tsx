@@ -1,12 +1,16 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { useState } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
+import type { StudioSpeed } from "@omp-studio/studio-protocol";
 import { contractFixtures } from "@omp-studio/testkit";
 import { ComposerModelMenu, ComposerModelPicker } from "./ComposerModelPicker";
+import { ComposerSpeedControl } from "./composer/ComposerSpeedControl";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { createPreviewModelConfig } from "./preview/modelConfigFixtures";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
+import { selectOption } from "./test/selectOption";
 
 afterEach(() => { cleanup(); localStorage.removeItem(PREVIEW_MODE_STORAGE_KEY); });
 it("excludes a Judge model from role shortcuts as well as the full chat model list", () => {
@@ -47,6 +51,60 @@ it("shows a model's full selector and keeps thinking levels in the open picker w
   expect(option.textContent).toContain("关闭 · low · high");
   view.rerender(menu("en"));
   expect(option.textContent).toContain("Off · low · high");
+});
+
+it("typed and pasted model selectors honor literal IDs before speed and thinking suffixes", () => {
+  const source = createPreviewModelConfig(false);
+  const data = { ...source, availableModels: [
+    { provider: "test", id: "chat", name: "Chat", selector: "test/chat", reasoning: true },
+    { provider: "test", id: "chat:fast", name: "Literal fast", selector: "test/chat:fast", reasoning: true },
+  ], roles: [] };
+  const choose = vi.fn();
+  render(<I18nProvider forcedLanguage="en"><ComposerModelMenu data={data} loading={false} loadError={null} preview={false} isRoleSelected={() => false} isModelSelected={() => false} onChooseRole={() => {}} onChooseModel={choose} onClose={() => {}} /></I18nProvider>);
+  fireEvent.click(screen.getByRole("button", { name: /More models/i }));
+  const input = screen.getByRole("textbox", { name: "Search models" });
+  for (const selector of ["test/chat:fast", "test/chat:ultrafast:high", "test/chat:high:slow", "test/chat:std"]) {
+    fireEvent.change(input, { target: { value: selector } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(choose).toHaveBeenLastCalledWith(selector, undefined);
+  }
+  expect(choose).toHaveBeenCalledTimes(4);
+});
+
+it("shares the preview speed between model suffixes and the speed control", () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  const onRun = vi.fn(async () => true);
+  const client = { command: vi.fn() } as unknown as StudioClient;
+  function PreviewSession() {
+    const [speed, setSpeed] = useState<StudioSpeed>("normal");
+    return <>
+      <ComposerModelPicker preview previewSpeed={speed} onPreviewSpeedChange={setSpeed}
+        client={client} can={() => true} busy={false} onRun={onRun} />
+      <ComposerSpeedControl client={client} previewSelected={speed} onPreviewChange={setSpeed} available={false} />
+    </>;
+  }
+  render(<I18nProvider forcedLanguage="en"><PreviewModeProvider switchEnabled><PreviewSession /></PreviewModeProvider></I18nProvider>);
+  const selectModel = (selector: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "Select Model" }));
+    fireEvent.click(screen.getByRole("button", { name: /More models/i }));
+    const input = screen.getByRole("textbox", { name: "Search models" });
+    fireEvent.change(input, { target: { value: selector } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  const speed = screen.getByRole("combobox", { name: "Service speed" });
+  const badge = screen.getByLabelText("Current service speed");
+  selectModel("anthropic/claude-opus-4.8:fast");
+  expect(speed.textContent).toBe("Fast");
+  expect(badge.textContent).toBe("fast");
+  selectModel("anthropic/claude-opus-4.8:std");
+  expect(speed.textContent).toBe("Normal");
+  selectOption(speed, "Fast");
+  expect(badge.textContent).toBe("fast");
+  selectModel("anthropic/claude-sonnet-4.5");
+  expect(speed.textContent).toBe("Normal");
+  expect(badge.textContent).toBe("normal");
+  expect(onRun).not.toHaveBeenCalled();
+  expect(client.command).not.toHaveBeenCalled();
 });
 
 it.each(["switch", "close"])("keeps queued thinking changes bound to their conversation (%s)", async (action) => {

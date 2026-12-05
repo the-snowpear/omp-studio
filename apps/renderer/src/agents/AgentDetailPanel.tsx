@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClientBootstrap, SessionId, StudioClient } from "@omp-studio/client-contract";
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import type { MentionCandidate } from "../composer/types";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { previewAgentDisplay } from "../preview/agentDockPreview";
+import { getPreviewDockAgents, previewAgentDisplay } from "../preview/agentDockPreview";
 import { SubagentConversationPane } from "../conversation/SubagentConversationPane";
 import { formatAgentCost, formatSubagentDuration, subagentDurationMs } from "../conversation/SubagentMetrics";
 import type { SubagentHubTarget } from "../conversation/toolMeta";
@@ -20,6 +20,9 @@ import { deckTone } from "./deck/deckModel";
 import { TaskStepsView } from "./TaskStepsView";
 import { previewTaskStepsForAgent } from "../preview/taskStepsPreview";
 import { AgentModelDetails } from "../models/AgentModelDetails";
+import { AgentPolicyBadges } from "./AgentPolicyBadges";
+import { AgentPeersPane } from "./AgentPeersPane";
+import { agentFocusSupported, useAgentViewFocus } from "./useAgentViewFocus";
 
 /** From this body width the details move out of their tab into a column beside the conversation. */
 const AGENT_DETAIL_WIDE_MIN = 1080;
@@ -81,6 +84,14 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
   const demo = preview ? previewAgentDisplay(target.agentId, zh) : undefined;
   const historical = !preview && parentSessionId !== liveSessionId;
   const inactive = !preview && (historical || !runtimeConnected);
+  const peersAvailable = !inactive && contextAvailable && modelCapabilities?.capabilities.some(
+    capability => capability.id === "agent.peers.list" && capability.grade !== "unavailable",
+  ) === true;
+  const focusRef = useRef<HTMLElement | null>(null);
+  const setRoot = useCallback((node: HTMLElement | null) => { rootRef(node); focusRef.current = node; }, [rootRef]);
+  useAgentViewFocus(focusRef, client, !preview && visible && !inactive && contextAvailable && agentFocusSupported(modelCapabilities),
+    agent?.kind === "advisor" || agent?.kind === "main" || agent?.peer ? null : target.agentId);
+  const policies = preview ? getPreviewDockAgents(zh).find(row => row.agentId === target.agentId) : agent;
   const duration = agent ? subagentDurationMs(agent) : undefined;
   const name = agent?.displayName ?? target.displayName ?? target.agentId;
   const model = agent?.resolvedModel ?? target.resolvedModel;
@@ -125,7 +136,7 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
   }, [btwIntent, preview, canBtw, viewState]);
   // The conversation keeps one stable position in the tree in both layouts, so a
   // resize across the threshold never remounts it (no lost scroll or subscription).
-  return <section className={`agent-detail${wide ? " is-wide" : ""}`} ref={rootRef} data-live={visible && (preview || runtimeConnected && !historical) || undefined} aria-label={zh ? `子 Agent ${target.agentId}` : `Agent ${target.agentId}`} onPointerDownCapture={onActivate} onFocusCapture={onActivate}>
+  return <section className={`agent-detail${wide ? " is-wide" : ""}`} ref={setRoot} data-live={visible && (preview || runtimeConnected && !historical) || undefined} aria-label={zh ? `子 Agent ${target.agentId}` : `Agent ${target.agentId}`} onPointerDownCapture={onActivate} onFocusCapture={onActivate}>
     <header className="agent-detail-head">
       <div className="agent-detail-identity">
         <AgentAvatar agentId={target.agentId} name={name} tone={inactive || !agent ? "stopped" : deckTone(agent.status, demo?.tone)} size={24} className="agent-detail-avatar" />
@@ -138,6 +149,7 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
         {preview && marks ? <span className="chip gray xs">{zh ? "演示" : "Demo"}</span> : null}
         {agent ? <span className={`agent-status is-${inactive ? "inactive" : demo?.tone ?? agent.status}`} title={status}><span>{status}</span></span> : null}
       </div>
+      <AgentPolicyBadges agent={policies} />
       {!contextAvailable ? <div className="agent-detail-notice small muted" role="status">{zh ? "所属会话未激活 · 只读" : "Parent session inactive · read only"}</div> : null}
       {historical ? <div className="agent-detail-notice small muted">{zh ? "历史对话 · 只读" : "History · read only"}</div> : null}
       {sourceMissing ? <p className="agent-detail-notice small muted" role="status">{zh ? "来源不在已加载的主对话中，请加载更早消息后再定位。" : "Load earlier messages in the main conversation to locate the source."}</p> : null}
@@ -162,10 +174,11 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
         {...(viewState === undefined ? {} : { viewState })} {...(workspaceId === undefined ? {} : { workspaceId })}
         {...(loadMentions === undefined ? {} : { loadMentions })} {...(pendingInteractionSessionId === undefined ? {} : { pendingInteractionSessionId })} />
     </div>
-    {shown === "details" ? <div className="agent-detail-metadata"><AgentModelDetails client={client} sessionId={parentSessionId} agentId={target.agentId} available={runtimeConnected && !historical} capabilities={modelCapabilities} running={agent?.status === "running"} previewModel={model} />{taskSteps ? <TaskStepsView state={taskSteps} zh={zh} /> : null}<dl>{metrics.filter(([, value]) => value !== undefined && value !== "").map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></div> : null}
+    {shown === "details" ? <div className="agent-detail-metadata"><AgentPeersPane client={client} available={peersAvailable} visible={visible} sessionId={parentSessionId} /><AgentModelDetails client={client} sessionId={parentSessionId} agentId={target.agentId} available={runtimeConnected && !historical} capabilities={modelCapabilities} running={agent?.status === "running"} previewModel={model} />{taskSteps ? <TaskStepsView state={taskSteps} zh={zh} /> : null}<dl>{metrics.filter(([, value]) => value !== undefined && value !== "").map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></div> : null}
     {btwVisited ? <div className="agent-detail-btw" hidden={shown !== "btw"}><AgentBtwPane client={preview ? undefined : client} sessionId={parentSessionId} agentId={target.agentId} {...(viewState ? { viewState: viewState.btw } : {})}
       available={visible && shown === "btw" && canBtw && runtimeConnected && !historical && agent?.hasLiveSession === true} /></div> : null}
     {wide ? <aside className="agent-detail-aside" aria-label={zh ? "子 Agent 详情" : "Agent details"}><AgentModelDetails client={client} sessionId={parentSessionId} agentId={target.agentId} available={runtimeConnected && !historical} capabilities={modelCapabilities} running={agent?.status === "running"} previewModel={model} />
+      <AgentPeersPane client={client} available={peersAvailable} visible={visible} sessionId={parentSessionId} />
       <div className="agent-detail-stats">
         {([[zh ? "运行时间" : "Duration", metric(4)], ["Tokens", metric(5)], [zh ? "费用" : "Cost", metric(6)]] as const).map(([label, stat]) =>
           <div key={label} className="agent-detail-stat"><span>{label}</span><strong>{stat || "—"}</strong></div>)}

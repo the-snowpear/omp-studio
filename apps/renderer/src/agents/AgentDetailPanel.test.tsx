@@ -103,7 +103,7 @@ describe("Agent dock entry points", () => {
     const query = vi.fn(async (_name: string, input: { cursor?: string }) => input.cursor
       ? { ...base, items: [{ ...base.items[0]!, itemId: "older-user", content: [{ type: "text", text: "earlier reading position" }] }], hasMoreBefore: false, olderCursor: undefined }
       : { ...base, olderCursor: "older", hasMoreBefore: true });
-    const client = { query, command: vi.fn(), subscribe: () => () => {} } as unknown as StudioClient;
+    const client = { query, command: vi.fn(), bootstrap: async () => ({ capabilityManifest: { capabilities: [] } }), subscribe: () => () => {} } as unknown as StudioClient;
     const viewState = createSubagentViewState();
     viewState.reading = { following: false, rows: 2, conversationSessionId: base.sessionId,
       anchor: { itemId: "older-user", offset: 12, scrollTop: 40, scrollHeight: 1000 } };
@@ -118,7 +118,7 @@ describe("Agent dock entry points", () => {
     localStorage.setItem("omp.previewMode", "0");
     const query = vi.fn(async () => conversationPages.userAssistant);
     const command = vi.fn();
-    const client = { query, command, subscribe: () => () => {} } as unknown as StudioClient;
+    const client = { query, command, bootstrap: async () => ({ capabilityManifest: { capabilities: [] } }), subscribe: () => () => {} } as unknown as StudioClient;
     render(<PreviewModeProvider switchEnabled><AgentDetailPanel target={{ agentId: "agent-019fcb01" }} scope="history"
       agents={PREVIEW_DOCK_AGENTS} visible client={client} conversationClient={client} runtimeConnected canSend canBtw
       parentSessionId={"history" as SessionId} liveSessionId={"live" as SessionId} onMain={vi.fn()} onOpenHub={vi.fn()} onRevealSource={async () => false} /></PreviewModeProvider>);

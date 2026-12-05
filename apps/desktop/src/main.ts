@@ -387,6 +387,19 @@ export async function main(): Promise<void> {
       prefs: createUpdatePrefsStore({ appDataDirectory: join(app.getPath("appData"), "omp-studio") }),
       snapshotChanged: (snapshot: UnifiedUpdateSnapshot) => { for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send(CHROME_UPDATES_CHANNELS.changed, snapshot); },
       isBusy: () => hostFactory.isBusy(), getRestartBlocker: () => fileViewerIpc?.hasDirty() ? desktopText("请先保存或关闭有未保存修改的文件，再重启更新。", "Save or close files with unsaved changes before restarting to update.") : hostFactory.updateRestartBlocker(),
+      scheduledPromptsCount: () => hostFactory.scheduledPromptsCount(),
+      confirmScheduledPromptsPause: async (warning: string) => {
+        const options = {
+          type: "warning" as const,
+          title: desktopText("重启更新", "Restart to update"),
+          message: warning,
+          buttons: [desktopText("取消", "Cancel"), desktopText("重启更新", "Restart to update")],
+          defaultId: 0, cancelId: 0, noLink: true,
+        };
+        const owner = rendererWindow !== null && !rendererWindow.isDestroyed() ? rendererWindow : undefined;
+        const picked = owner ? await dialog.showMessageBox(owner, options) : await dialog.showMessageBox(options);
+        return picked.response === 1;
+      },
       beforeQuit: (onShutdownStarted: () => void) => hostFactory.shutdownForUpdate(onShutdownStarted),
       fetcher: net.fetch.bind(net) as typeof fetch, log: hostFactory.log,
       restart: () => { app.relaunch({ args: relaunchArguments(process.argv), ...(appImage ? { execPath: appImage } : {}) }); app.quit(); }, quit: () => app.quit(), differential: electronDifferentialDownload,
@@ -1317,8 +1330,8 @@ export async function main(): Promise<void> {
         return undefined;
       }
     },
-    confirmQuitWhileBusy: async () => {
-      const options = quitBusyMessageBoxOptions(quitBusyDialogStrings(getDesktopLanguage()));
+    confirmQuitWhileBusy: async (context) => {
+      const options = quitBusyMessageBoxOptions(quitBusyDialogStrings(getDesktopLanguage(), context));
       const owner = rendererWindow !== null && !rendererWindow.isDestroyed() ? rendererWindow : undefined;
       const picked = owner !== undefined
         ? await dialog.showMessageBox(owner, options)

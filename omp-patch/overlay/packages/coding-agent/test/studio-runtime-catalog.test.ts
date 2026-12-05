@@ -1,4 +1,8 @@
-import type { MCPManager } from "../src/mcp/manager";
+import * as path from "node:path";
+import "../src/discovery";
+import { MCPManager } from "../src/mcp/manager";
+import { useMcpConfigFixture } from "./helpers/Ucodingagen29";
+import { FakeHost } from "./mcp-host/link-fake-host";
 import { beforeEach } from "bun:test";
 import { resetSettingsForTest } from "../src/config/settings";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
@@ -47,6 +51,7 @@ it("reports native startup readiness without connecting, probing or exposing cre
 	const waits: number[] = [];
 	const connections = { ready: { tools: [{ name: "tool" }], config: { token: "must-not-leak" } } };
 	const manager = {
+		listServers: () => [],
 		waitForStartup: async (timeout: number) => {
 			waits.push(timeout);
 			return { connected: ["ready"], pending: ["slow"], failed: [{ name: "failed", error: "token=must-not-leak" }] };
@@ -109,6 +114,75 @@ it("reports native startup readiness without connecting, probing or exposing cre
 	});
 	expect(JSON.stringify(result)).not.toContain("must-not-leak");
 	expect(JSON.stringify(result)).not.toContain("/private/config");
+});
+
+const dirs = useMcpConfigFixture();
+it("projects allow-list and platform skips and operates dynamic mounts through the native manager", async () => {
+	const host = new FakeHost();
+	host.answer = (request, tunnel) => {
+		if (request.id === undefined) return;
+		if (request.method === "subscriptions/listen") tunnel.acknowledge(request);
+		else if (request.method === "server/discover") {
+			tunnel.push({ id: request.id, result: { resultType: "complete", capabilities: { tools: {} } } });
+		} else if (request.method === "tools/list") {
+			tunnel.push({ id: request.id, result: { tools: [{ name: "ping", inputSchema: { type: "object" } }] } });
+		}
+	};
+	const config = { type: "http", url: "https://server.example.test/mcp" } as const;
+	const file = path.join(dirs.project, ".omp", "mcp.json");
+	const saved = JSON.stringify({
+		mcpServers: {
+			other: config,
+			platform: { ...config, platforms: [process.platform === "win32" ? "linux" : "win32"] },
+		},
+	});
+	await Bun.write(file, saved, { createPath: true });
+	const manager = new MCPManager(dirs.project, undefined, undefined, host);
+	try {
+		const allowed = ["platform"];
+		await manager.discoverAndConnect({ allowedServers: allowed });
+		const sessionId = "mcp-status";
+		const service = new StudioRuntimeCatalogService(
+			{
+				sessionId,
+				sessionManager: { getCwd: () => dirs.project },
+				settings: Settings.isolated({ "mcp.allowedServers": allowed }),
+				getAllToolInfos: () => [],
+				mcpEvalNamespaceForServer: () => undefined,
+			} as unknown as AgentSession,
+			manager,
+		);
+		const status = async () => (await service.execute({ kind: "mcp.runtime.status", sessionId })) as McpRuntimeStatus;
+		expect((await status()).servers).toMatchObject([
+			{ name: "other", scope: "configured", availability: "disallowed" },
+			{ name: "platform", scope: "configured", availability: "platform_skipped" },
+		]);
+		const name = "temporary";
+		await expect(service.execute({ kind: "mcp.runtime.mount", sessionId, name, config })).resolves.toMatchObject({
+			server: { name, scope: "dynamic", status: "connected" },
+		});
+		expect((await status()).servers.find(row => row.name === name)).toMatchObject({
+			scope: "dynamic",
+			availability: "connected",
+		});
+		await expect(service.execute({ kind: "mcp.runtime.describe", sessionId, name })).resolves.toMatchObject({
+			server: { name, tools: [expect.any(String)] },
+		});
+		const beforeRestart = host.tunnel.sent.filter(message => message.method === "tools/list").length;
+		await expect(service.execute({ kind: "mcp.runtime.restart", sessionId, name })).resolves.toMatchObject({
+			server: { name, status: "connected" },
+		});
+		expect(host.tunnel.sent.filter(message => message.method === "tools/list")).toHaveLength(beforeRestart + 1);
+		await expect(service.execute({ kind: "mcp.runtime.unmount", sessionId, name })).resolves.toEqual({
+			name,
+			unmounted: true,
+		});
+		await expect(service.execute({ kind: "mcp.runtime.list", sessionId })).resolves.toMatchObject({ servers: [] });
+		expect((await status()).servers.some(row => row.name === name)).toBe(false);
+		expect(await Bun.file(file).text()).toBe(saved);
+	} finally {
+		await manager.disconnectAll();
+	}
 });
 
 beforeEach(async () => {

@@ -1,5 +1,6 @@
 import type { CommandInput, CommandResult, QueryInput, QueryResult } from "@omp-studio/client-contract";
 import type { ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
+import type { ManagedSkillSourceRegistry } from "./managed-skill-provenance.js";
 import type { ModelAdaptationInput, ModelAdaptationResult, ModelCatalogRefreshResult } from "@omp-studio/client-contract";
 /**
  * Injected service ports consumed by {@link StudioHostClientFacade}.
@@ -383,6 +384,10 @@ export interface HostSessionCatalogProvider {
   resolveThreadId?(threadId: string): Promise<string | undefined>;
 }
 
+export type HostManagedSkillSources = (
+  sessionIds: readonly string[],
+) => ManagedSkillSourceRegistry | undefined | Promise<ManagedSkillSourceRegistry | undefined>;
+
 /** Runtime-independent persistent transcript reader owned by the Host/Broker. */
 export interface HostSessionArchiveProvider {
   prefetch?(sessionId: string): Promise<ConversationTranscriptReadPage | undefined>;
@@ -708,7 +713,7 @@ export interface HostInteractionRespondInput {
  * fabricates a completion.
  */
 export interface HostSemanticCommandService {
-  create?(input?: { readonly noContextFiles?: boolean; readonly model?: string }): OperatorStateSnapshot | Promise<OperatorStateSnapshot>;
+  create?(input?: { readonly noContextFiles?: boolean; readonly model?: string; readonly preset?: string; readonly sessionId?: string }): OperatorStateSnapshot | Promise<OperatorStateSnapshot>;
   resume(input: { readonly threadId: ThreadId; readonly model?: string }): OperatorStateSnapshot | Promise<OperatorStateSnapshot>;
   drop(input: {
     readonly threadId: ThreadId;
@@ -744,7 +749,8 @@ export interface HostSemanticCommandService {
    * `session.tree.navigate` / `session.tree.branch` return the snapshot plus
    * editor fill-back; `btw.ask` returns the ephemeral id and branch token,
    * `btw.branch` the branch outcome; `core.continue` returns whether the turn
-   * started and how it resumed. Other operations return the post-command snapshot.
+   * started and how it resumed. Workbench operations, including focused subagent
+   * commands, return their domain result alongside the post-command snapshot.
    */
   invoke?(
     operation: StudioOperation,

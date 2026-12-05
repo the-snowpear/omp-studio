@@ -1,14 +1,52 @@
 import { selectOption } from "../test/selectOption";
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { StudioClient } from "@omp-studio/client-contract";
-import type { StudioSpeed } from "@omp-studio/studio-protocol";
+import type { ClientEvent, StudioClient } from "@omp-studio/client-contract";
+import type { OperatorStateSnapshot, SessionSpeedState, StudioSpeed } from "@omp-studio/studio-protocol";
+import { PREVIEW_SPEED } from "../preview/sessionOptionsPreview";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { ComposerSpeedControl } from "./ComposerSpeedControl";
 afterEach(() => { cleanup(); localStorage.clear(); });
+it("refreshes on snapshot model and suffix-tier changes and discards the retired model read", async () => {
+  let next: SessionSpeedState = { ...PREVIEW_SPEED, model: "test/first", selected: "fast" };
+  let release!: () => void;
+  let delayed = true;
+  const listeners = new Set<(event: ClientEvent) => void>();
+  const commands: Record<string, unknown> = {};
+  let serial = 0;
+  const client = {
+    command: vi.fn(async () => {
+      const requestId = String(++serial);
+      const result = next;
+      if (delayed) { delayed = false; await new Promise<void>(resolve => { release = resolve; }); }
+      commands[requestId] = { status: "completed", result: { result } };
+      return { requestId };
+    }), getState: () => ({ commands }),
+    subscribe: (_scope: unknown, listener: (event: ClientEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  } as unknown as StudioClient;
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><ComposerSpeedControl client={client} sessionId="s" available /></I18nProvider>;
+  const view = render(page("zh"));
+  await act(async () => {});
+  next = { ...PREVIEW_SPEED, model: "test/second", selected: "ultrafast", fastActive: true };
+  const publish = () => act(() => { for (const listener of listeners) listener({ kind: "snapshot", snapshot: { sessionId: "s", model: { selector: next.model, provider: "test", id: "second", speed: next.selected } } as OperatorStateSnapshot } as ClientEvent); });
+  publish();
+  await waitFor(() => expect(screen.getByRole("combobox").textContent).toBe("Ultrafast"));
+  await act(async () => release());
+  expect(screen.getByRole("combobox").textContent).toBe("Ultrafast");
+  next = { ...next, selected: "normal", fastActive: false };
+  publish();
+  expect(screen.getByRole("combobox").textContent).toBe("Normal");
+  await act(async () => {});
+  const reads = (client.command as ReturnType<typeof vi.fn>).mock.calls.length;
+  view.rerender(page("en"));
+  expect(screen.getByRole("combobox", { name: "Service speed" }).textContent).toBe("Normal");
+  view.rerender(page("zh"));
+  expect(screen.getByRole("combobox", { name: "服务档位" }).textContent).toBe("Normal");
+  expect(client.command).toHaveBeenCalledTimes(reads);
+});
 it("preview exposes supported speeds and preserves its selection when the menu reopens without a native write", async () => {
  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
  const client = { command: vi.fn() } as unknown as StudioClient;

@@ -131,13 +131,13 @@ function FormProgress({ session }: { session: FormSession }) {
 
 /** Countdown and filled count update only this leaf, never the input subtree or conversation. */
 function FormSummary({ session, compact }: { session: FormSession; compact?: boolean | undefined }) {
-  const { resolvedLanguage } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const state = useSyncExternalStore(session.subscribeMeta, session.getMeta, session.getMeta);
   return <span className={`form-summary${compact ? " is-compact" : ""}`}>
     <span>{state.filled}/{state.total} {zh ? "已填" : "filled"}</span>
-    {state.remaining === undefined ? null : <span className="form-countdown" data-tip={zh ? "输入会重置闲置倒计时；超时提交当前值" : "Typing resets the idle timer; submitting current values on timeout"}><Icon name="clock" extra="sm" />{state.remaining}s</span>}
-    {state.phase === "submitting" ? <span role="status">{state.timedOut ? (zh ? "超时提交当前值…" : "Timed out; submitting current values…") : (zh ? "提交中…" : "Submitting…")}</span> : state.timedOut && !state.error && state.phase === "open" ? <span role="status">{zh ? "闲置超时，等待连接后提交当前值" : "Idle timeout; waiting to submit current values once connected"}</span> : null}
+    {state.remaining === undefined ? null : <span className="form-countdown" data-tip={session.declinable ? t("mcpRuntime.formCountdown") : (zh ? "输入会重置闲置倒计时；超时提交当前值" : "Typing resets the idle timer; submitting current values on timeout")}><Icon name="clock" extra="sm" />{state.remaining}s</span>}
+    {state.phase === "submitting" ? <span role="status">{state.timedOut ? (session.declinable ? t("mcpRuntime.formTimedOut") : (zh ? "超时提交当前值…" : "Timed out; submitting current values…")) : (zh ? "提交中…" : "Submitting…")}</span> : state.timedOut && !state.error && state.phase === "open" ? <span role="status">{session.declinable ? t("mcpRuntime.formTimeoutWait") : (zh ? "闲置超时，等待连接后提交当前值" : "Idle timeout; waiting to submit current values once connected")}</span> : null}
   </span>;
 }
 function FormError({ session }: { session: FormSession }) {
@@ -149,13 +149,14 @@ function FormError({ session }: { session: FormSession }) {
 function FormFooter({ session, disabled, hidden, onNext, canSubmit }: {
   session: FormSession; disabled?: boolean | undefined; hidden: boolean; onNext?: (() => void) | undefined; canSubmit: boolean;
 }) {
-  const { resolvedLanguage } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const phase = useSyncExternalStore(session.subscribeMeta, () => session.getMeta().phase, () => "loading" as const);
   const locked = disabled || phase === "submitting" || phase === "closed";
   return <div className="dk-actions" hidden={hidden}>
     <button type="button" className="btn lg outline" disabled={locked} onClick={() => { void session.cancel(); }}>{zh ? "取消" : "Cancel"}</button>
+    {session.declinable ? <button type="button" className="btn lg outline" disabled={locked} onClick={() => { void session.decline(); }}>{t("mcpRuntime.formDecline")}</button> : null}
     {onNext ? <button type="button" className={canSubmit ? "btn lg outline" : "btn lg primary"} disabled={locked} onClick={onNext}>{zh ? "下一页" : "Next"}</button> : null}
-    {canSubmit ? <button type="button" className="btn lg primary" disabled={locked || phase === "loading"} onClick={() => { void session.submit(); }}>{zh ? "提交" : "Submit"}</button> : null}
+    {canSubmit ? <button type="button" className="btn lg primary" disabled={locked || phase === "loading"} onClick={() => { void session.submit(); }}>{session.declinable ? t("mcpRuntime.formAccept") : (zh ? "提交" : "Submit")}</button> : null}
   </div>;
 }

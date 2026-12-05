@@ -14,7 +14,8 @@ import { cachedUpdatePath, downloadDifferentialArtifact, isVerifiedFile, type Di
 import type { UpdatePrefs } from "./update-prefs-store.js";
 import type { HostLog } from "./host-log.js";
 import { UpdateRestartBlockedError } from "./update-restart.js";
-import { desktopText } from "./desktop-language-shared.js";
+import { desktopText, getDesktopLanguage } from "./desktop-language-shared.js";
+import { scheduledPromptsPauseWarning } from "./tray.js";
 
 interface Journal {
   schema: 2; authorized: boolean;
@@ -44,6 +45,8 @@ export interface UpdateCoordinatorOptions {
   snapshotChanged: (snapshot: UnifiedUpdateSnapshot) => void;
   isBusy: () => boolean;
   getRestartBlocker?: () => string | undefined;
+  scheduledPromptsCount?: () => number;
+  confirmScheduledPromptsPause?: (warning: string) => Promise<boolean>;
   beforeQuit: (onShutdownStarted: () => void) => Promise<void>;
   /** Omitted for system-managed Linux installations. Runtime updates remain available. */
   installDesktop?: (path: string, release: ComponentRelease, rollback: boolean, envelope: SignedUpdateManifest, previous?: { path: string; envelope: SignedUpdateManifest }) => Promise<void>;
@@ -500,6 +503,11 @@ export class UpdateCoordinator {
       } else if (targetApp) {
         const current = await this.installer.currentManifest();
         if (current && (current.manifest.studioProtocol.max < targetApp.studioProtocol.min || current.manifest.studioProtocol.min > targetApp.studioProtocol.max)) throw new Error(desktopText("请同时准备兼容的 Runtime 更新", "Prepare a compatible Runtime update together"));
+      }
+      const scheduledCount = this.options.scheduledPromptsCount?.() ?? 0;
+      if (scheduledCount > 0 && this.options.confirmScheduledPromptsPause &&
+        !await this.options.confirmScheduledPromptsPause(scheduledPromptsPauseWarning(getDesktopLanguage(), scheduledCount))) {
+        return { ok: true, deferred: true, message: desktopText("已取消重启，定时提示词继续等待发送", "Restart cancelled; scheduled prompts remain active") };
       }
       const finalBlocker = this.restartBlocker();
       if (finalBlocker) throw new UpdateRestartBlockedError(finalBlocker);

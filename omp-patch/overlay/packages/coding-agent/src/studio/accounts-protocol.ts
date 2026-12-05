@@ -1,3 +1,5 @@
+import { runtimeText } from "./locale";
+
 export interface AccountQuotaScope {
 	provider: string;
 	accountId?: string;
@@ -71,6 +73,8 @@ export interface StudioAccountStatus {
 	fastEligibility?: { model: string; tier: "priority" | "ultrafast"; state: "eligible" | "unavailable" | "unknown" };
 	credentialId?: number;
 	activeCredential?: boolean;
+	/** Explicit /session pin is different from automatic provider cache affinity. */
+	selection?: "pinned" | "affinity" | "available";
 	resetPolicies?: AccountResetPolicy[];
 	id: string;
 	provider: string;
@@ -89,4 +93,46 @@ export interface AccountStatusResult {
 	refreshing: boolean;
 	usageUnavailable: boolean;
 	truncated: boolean;
+}
+
+export interface SessionOAuthAccountsReadModel {
+	sessionId: string;
+	provider: string | null;
+	streaming: boolean;
+	accounts: Array<{
+		credentialId: number;
+		label: string;
+		active: boolean;
+		selection: "pinned" | "affinity" | "available";
+	}>;
+}
+export type SessionAccountsOperation =
+	| { kind: "session.accounts.oauth.list"; sessionId: string }
+	| { kind: "session.accounts.pin"; sessionId: string; provider: string; credentialId: number }
+	| { kind: "session.accounts.unpin"; sessionId: string; provider: string };
+export const SESSION_ACCOUNTS_KINDS = [
+	"session.accounts.oauth.list",
+	"session.accounts.pin",
+	"session.accounts.unpin",
+] as const;
+export type SessionAccountsResultMap = { [K in SessionAccountsOperation["kind"]]: SessionOAuthAccountsReadModel };
+export function isSessionAccountsKind(kind: string): kind is SessionAccountsOperation["kind"] {
+	return (SESSION_ACCOUNTS_KINDS as readonly string[]).includes(kind);
+}
+export function validateSessionAccountsOperation(value: unknown): void {
+	if (!value || typeof value !== "object" || Array.isArray(value))
+		throw new Error(runtimeText("账户操作无效", "Invalid account operation"));
+	const input = value as Record<string, unknown>;
+	if (typeof input.kind !== "string" || !isSessionAccountsKind(input.kind))
+		throw new Error(runtimeText("未知账户操作", "Unknown account operation"));
+	if (typeof input.sessionId !== "string" || !input.sessionId || input.sessionId.length > 512)
+		throw new Error(runtimeText("需要会话标识", "Session identity required"));
+	if (input.kind === "session.accounts.oauth.list") return;
+	if (typeof input.provider !== "string" || !input.provider || input.provider.length > 512)
+		throw new Error(runtimeText("需要服务商标识", "Provider identity required"));
+	if (
+		input.kind === "session.accounts.pin" &&
+		(!Number.isSafeInteger(input.credentialId) || (input.credentialId as number) < 1)
+	)
+		throw new Error(runtimeText("需要 OAuth 凭据标识", "OAuth credential identity required"));
 }

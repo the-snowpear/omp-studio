@@ -51,6 +51,7 @@ export type RemoteInteractionRequest =
     })
   | (InteractionBase & {
       kind: "form";
+      declinable?: boolean;
       summary: string;
       fieldCount: number;
       sectionCount: number;

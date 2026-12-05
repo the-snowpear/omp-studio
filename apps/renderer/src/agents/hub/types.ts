@@ -22,7 +22,7 @@ export type Notice = { kind: "ok" | "warn" | "err"; text: string };
 
 export type Modal = { kind: "spawn" } | { kind: "kill"; agentId: string };
 
-export type HubAgent = {
+export type HubAgent = Pick<StudioAgentSnapshot, "memoryDisabled" | "effectiveMaxEffort" | "peerMessagingEnabled" | "allowedSlashCommands"> & {
   peer?: boolean;
   waitingOn?: string[];
   waiters?: Array<{waiter:string; since:number; via:string[]}>;

@@ -27,8 +27,9 @@ import type {
 } from "@omp-studio/client-contract";
 
 import { hostText } from "./locale.js";
+import { mapManagedSkillProvenance, readManagedSkillSources, type ManagedSkillSourceRegistry } from "./managed-skill-provenance.js";
 import { redactText, sanitizeDisplayText } from "./read-models.js";
-import type { HostExtensibilityService } from "./services.js";
+import type { HostExtensibilityService, HostManagedSkillSources } from "./services.js";
 import { discoverAll, discoverSkills } from "./omp-discovery/index.js";
 import type { DiscoveredSkill, DiscoveredPlugin } from "./omp-discovery/types.js";
 import { collectDeclaredItems } from "./omp-discovery/plugin-manifest.js";
@@ -50,6 +51,8 @@ export interface OmpExtensibilityAdapterOptions {
   readonly cwd?: string;
   readonly getCwd?: () => string | undefined;
   readonly now?: () => string;
+  /** Only registered workspaces and authorized history entries; absence means no provenance links. */
+  readonly getManagedSkillSources?: HostManagedSkillSources;
   /** Main-injected Explorer open; paths never leave this adapter. */
   readonly revealDirectory?: (absDir: string) => Promise<void>;
 }
@@ -84,9 +87,11 @@ function sourceLabelOf(kind: PluginSourceKind): string {
 /**
  * Convert DiscoveredSkill to SkillRecord (display-layer contract).
  */
-function toSkillRecord(skill: DiscoveredSkill): SkillRecord {
+function toSkillRecord(skill: DiscoveredSkill, registry?: ManagedSkillSourceRegistry): SkillRecord {
   const desc = safeDesc(skill.description);
+  const provenance = skill.providerId === "omp-managed" ? mapManagedSkillProvenance(skill.frontmatter, registry) : undefined;
   return {
+    ...(provenance ? { provenance } : {}),
     name: safeName(skill.name, "skill"),
     desc,
     scope: skill.scope,
@@ -357,10 +362,18 @@ export function createOmpExtensibilityService(
         const cwd = resolveCwd();
 
         // Call the new discovery layer
-        const { skills, plugins, warnings } = await discoverAll({ home, cwd });
+        const { skills, managedSkills, plugins, warnings } = await discoverAll({ home, cwd });
 
+        const sessionIds = new Set(managedSkills.flatMap(skill => [
+          ...(readManagedSkillSources(skill.frontmatter)?.sessionIds ?? []),
+        ]));
+        let registry: ManagedSkillSourceRegistry | undefined;
+        if (sessionIds.size > 0 && options.getManagedSkillSources) {
+          registry = await Promise.resolve().then(() => options.getManagedSkillSources!([...sessionIds])).catch(() => undefined);
+        }
         return {
-          skills: skills.map(toSkillRecord),
+          skills: skills.map(skill => toSkillRecord(skill, registry)),
+          ...(managedSkills.length ? { managedSkills: managedSkills.map(skill => toSkillRecord(skill, registry)) } : {}),
           plugins: plugins.map(toPluginRecord),
           warnings: warnings.map((w) => redactText(w.message)).slice(0, 32),
           generatedAt,

@@ -8,7 +8,7 @@ import { PlanCard } from "./PlanCard";
 import { type DeckQueue } from "./PromptHead";
 import { NO_ASK_ANSWER, type AskHeader, type DeckAskAnswer, type DeckAskQuestion } from "./types";
 import type { SlideDir } from "../pageTransition";
-import type { FormSubmitValue } from "@omp-studio/studio-protocol";
+import type { FormSubmitValue, FormDismissValue } from "@omp-studio/studio-protocol";
 import { FormCard } from "./FormCard";
 import { QuestionHeightHandle } from "./QuestionHeightHandle";
 import type { FormSession } from "./FormSession";
@@ -127,7 +127,7 @@ export function QueuedDeck({
   readonly onCurrentKind?: (kind: "plan" | "ask" | null) => void;
   readonly onAskSubmit?: (item: QueuedAskItem, answer: DeckAskAnswer) => boolean | Promise<boolean>;
   readonly onAskCancel?: (item: QueuedAskItem) => boolean | Promise<boolean>;
-  readonly onFormRespond?: (item: QueuedFormItem, decision: "submit" | "cancel", value?: FormSubmitValue) => void | Promise<boolean>;
+  readonly onFormRespond?: (item: QueuedFormItem, decision: "submit" | "cancel", value?: FormSubmitValue | FormDismissValue) => void | Promise<boolean>;
   readonly onPlanAction?: (item: Extract<QueuedDeckItem, { kind: "plan" }>) => void;
   readonly onPlanSaveAndQuit?: (item: Extract<QueuedDeckItem, { kind: "plan" }>) => void;
 }) {

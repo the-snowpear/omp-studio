@@ -207,6 +207,7 @@ export async function startSharedHost(
           return {
             ...status(),
             busy: composition.isBusy() || terminals.busy,
+            scheduledPromptsCount: composition.scheduledPromptsCount?.() ?? 0,
             runtimeStatus: composition.status,
             cwd: factory.activeWorkspaceCwd(),
             restartBlocker: factory.updateRestartBlocker(),
@@ -389,5 +390,5 @@ export async function startSharedHost(
     })();
     return closing;
   }
-  return { status, close, prepareStop, confirmClose: () => composition.confirmClose?.() ?? Promise.resolve(true) };
+  return { status, close, prepareStop, confirmClose: () => composition.confirmClose?.() ?? Promise.resolve(true), scheduledPromptsCount: () => composition.scheduledPromptsCount?.() ?? 0 };
 }

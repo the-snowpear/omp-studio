@@ -1,4 +1,26 @@
 import {
+	SCHEDULED_PROMPTS_KINDS,
+	validateScheduledPromptsOperation,
+	type ScheduledPromptsOperation,
+} from "./scheduled-prompts-protocol";
+import { SAMPLING_KINDS, validateSamplingOperation, type SamplingOperation } from "./sampling-protocol";
+import {
+	AGENT_SUBCOMMAND_KINDS,
+	validateAgentSubcommandsOperation,
+	type AgentSubcommandsOperation,
+} from "./agent-subcommands-protocol";
+import {
+	SESSION_ACCOUNTS_KINDS,
+	validateSessionAccountsOperation,
+	type SessionAccountsOperation,
+} from "./accounts-protocol";
+import {
+	MANAGED_SKILLS_KINDS,
+	MANAGED_SKILLS_READ_KINDS,
+	validateManagedSkillsOperation,
+	type ManagedSkillsOperation,
+} from "./managed-skills-protocol";
+import {
 	SETTINGS_REGISTRY_KINDS,
 	SETTINGS_REGISTRY_READ_KINDS,
 	validateSettingsRegistryOperation,
@@ -82,7 +104,14 @@ import {
 	type SecretsOperation,
 } from "./secrets-protocol";
 import type { WorkbenchOperation as BaseWorkbenchOperation } from "./generated/contracts/workbench";
-export type WorkbenchOperation = BaseWorkbenchOperation | SecretsOperation;
+export type WorkbenchOperation =
+	| BaseWorkbenchOperation
+	| AgentSubcommandsOperation
+	| SecretsOperation
+	| ScheduledPromptsOperation
+	| SamplingOperation
+	| SessionAccountsOperation
+	| ManagedSkillsOperation;
 export type {
 	StudioServiceSpec,
 	StudioServiceRow,
@@ -95,6 +124,10 @@ import type { StudioServiceSpec } from "./generated/contracts/workbench";
 
 export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	...SENSITIVE_OPERATION_KINDS,
+	"session.schedule.list",
+	"session.sampling.get",
+	"session.accounts.oauth.list",
+	...MANAGED_SKILLS_READ_KINDS,
 	...SETTINGS_REGISTRY_READ_KINDS,
 	...TODO_BACKEND_READ_KINDS,
 	...MCP_AUTH_READ_KINDS,
@@ -164,7 +197,12 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"benchmarks.accounts.read",
 	"benchmarks.list",
 	"benchmarks.read",
-	...RUNTIME_CATALOG_OPERATION_KINDS,
+	"templates.list",
+	"templates.get",
+	"templates.prepare",
+	"mcp.runtime.status",
+	"mcp.runtime.list",
+	"mcp.runtime.describe",
 	"judgments.list",
 	"judgments.read",
 	...RUNTIME_FEATURE_READ_KINDS,
@@ -191,7 +229,12 @@ function registerDomain<const K extends readonly WorkbenchOperation["kind"][]>(
 
 /** One kind-to-domain table serves both input validation and service dispatch. */
 export const WORKBENCH_DOMAINS = {
+	agentSubcommands: registerDomain(AGENT_SUBCOMMAND_KINDS, validateAgentSubcommandsOperation),
 	secrets: registerDomain(SECRETS_KINDS, validateSecretsOperation),
+	scheduledPrompts: registerDomain(SCHEDULED_PROMPTS_KINDS, validateScheduledPromptsOperation),
+	sampling: registerDomain(SAMPLING_KINDS, validateSamplingOperation),
+	sessionAccounts: registerDomain(SESSION_ACCOUNTS_KINDS, validateSessionAccountsOperation),
+	managedSkills: registerDomain(MANAGED_SKILLS_KINDS, validateManagedSkillsOperation),
 	settingsRegistry: registerDomain(SETTINGS_REGISTRY_KINDS, validateSettingsRegistryOperation),
 	todoBackend: registerDomain(TODO_BACKEND_KINDS, validateTodoBackendOperation),
 	mcpAuth: registerDomain(MCP_AUTH_KINDS, validateMcpAuthOperation),

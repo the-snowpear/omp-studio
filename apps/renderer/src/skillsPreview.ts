@@ -4,14 +4,16 @@
  */
 
 import type { IconName } from "./icons";
-import { isZh } from "./i18n";
+import type { ManagedSkillProvenanceView } from "@omp-studio/studio-protocol";
 
 export type SkillScope = "workspace" | "global" | "builtin" | "runtime";
 export type DrawerKind = "skill" | "plugin";
-export type DrawerCat = "all" | "skill" | "plugin";
+export type DrawerCat = "all" | "skill" | "plugin" | "learned";
 
 export type SkillPreview = {
   kind: "skill";
+  learned?: boolean;
+  provenance?: ManagedSkillProvenanceView;
   managedScope?: "user" | "project";
   name: string;
   desc: string;
@@ -205,7 +207,7 @@ export function itemTone(item: DrawerItem): SkillTone {
   return COLOR_BY_NAME[item.name] ?? COLOR_BY_NAME[item.name.trim().toLowerCase()] ?? hashTone(item.name);
 }
 
-export function createPreviewDrawerItems(zh = isZh()): DrawerItem[] {
+export function createPreviewDrawerItems(zh: boolean): DrawerItem[] {
   return [
     {
       kind: "skill",
@@ -256,10 +258,22 @@ export function createPreviewDrawerItems(zh = isZh()): DrawerItem[] {
     {
       kind: "skill",
       name: "oss-audit",
+      learned: true,
       desc: zh ? "开源仓库发布前合规检查" : "Pre-release compliance audit for open-source repositories",
       src: zh ? "托管" : "Managed",
       scope: "builtin",
       path: "omp:builtin/oss-audit",
+      provenance: {
+        generator: "learn",
+        created: "2026-10-12T09:00:00.000Z",
+        updated: "2026-10-15T14:20:00.000Z",
+        projectCount: 1,
+        sessionCount: 2,
+        sessions: [
+          { workspaceId: "preview-studio", sessionId: "preview-oss-audit", label: zh ? "审查发布依赖" : "Review release dependencies" },
+          { workspaceId: "preview-studio", sessionId: "preview-release-audit", label: zh ? "复核许可证清单" : "Verify license inventory" },
+        ],
+      },
       enabled: true,
       loaded: true,
       session: true,
@@ -351,6 +365,7 @@ export function matchesDrawerQuery(item: DrawerItem, query: string): boolean {
  */
 export function drawerItemKey(item: DrawerItem): string {
   if (item.kind === "plugin") return `plugin:${item.src}:${item.name}`;
+  if (item.learned) return `skill:managed:${item.name}`;
   return `skill:${item.scope}:${item.src}:${item.name}`;
 }
 

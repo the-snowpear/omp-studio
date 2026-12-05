@@ -1086,6 +1086,9 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
         drawerRef={skillsDrawerRef}
         client={client}
         runtimeSessionId={liveSnapshot?.sessionId ?? null}
+        managedSkillsAvailable={runtime?.status === "connected" && usableCapabilityManifest(
+          state.model.capabilities, state.clientState?.connection.capabilityManifest, state.bootstrap?.capabilityManifest,
+        )?.capabilities.some(row => row.id === "skills.managed.delete" && row.grade !== "unavailable") === true}
         onClose={chrome.onToggleSkills}
         onEnabledCountChange={chrome.onSkillsEnabledCount}
         onOpenHub={(intent) => chrome.onOpenCapabilities(intent?.tab, intent?.name)}

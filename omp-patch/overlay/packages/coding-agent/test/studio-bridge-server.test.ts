@@ -452,6 +452,7 @@ describe("WP-011 Studio Bridge runtime server", () => {
 				pause: { paused: false },
 				live: { status: "off" },
 				pendingMessages: 0,
+				scheduledPromptsCount: 0,
 				activeCommandIds: [],
 				agentsRevision: 0,
 				jobsRevision: 0,

@@ -45,6 +45,26 @@ async function local(dto: InteractionForm, id: string): Promise<FormSession> {
   return session;
 }
 
+it.each([
+  ["Accept", "submit", { data: { port: 42 } }],
+  ["Decline", "cancel", { action: "decline" }],
+  ["Cancel", "cancel", { action: "cancel" }],
+] as const)("sends the explicit elicitation choice for %s", async (button, decision, value) => {
+  const form: InteractionForm = {
+    declinable: true, hidden: [], defaults: { port: 42 },
+    fields: [{ kind: "text", id: "port", name: "port", question: "Port", label: [{ text: "Port" }], type: "number", multiline: false, value: "42", placeholder: "", required: true, rows: 1 }],
+    sections: [{ title: [], fieldset: false, blocks: [{ kind: "field", fieldId: "port" }] }],
+  };
+  const interaction = { ...pending(form), declinable: true };
+  const respond = vi.fn(async () => true);
+  render(<I18nProvider forcedLanguage="en"><InteractionDeck interaction={interaction}
+    readForm={async () => form} onRespond={respond} disabled={false} /></I18nProvider>);
+  const control = await screen.findByRole<HTMLButtonElement>("button", { name: button });
+  await waitFor(() => expect(control.disabled).toBe(false));
+  fireEvent.click(control);
+  await waitFor(() => expect(respond).toHaveBeenCalledExactlyOnceWith(decision, value));
+});
+
 it("preserves field DOM and edits through fieldset navigation, collapse, expansion and metadata refresh", async () => {
   const interaction = pending(PREVIEW_FORM_LONG);
   const read = vi.fn<ReadInteractionForm>(() => Promise.resolve(PREVIEW_FORM_LONG));
@@ -64,7 +84,8 @@ it("preserves field DOM and edits through fieldset navigation, collapse, expansi
   fireEvent.click(screen.getByRole("button", { name: "展开 / Show" }));
   expect(screen.getByRole("textbox", { name: "惯性衰减系数" })).toBe(input);
   fireEvent.click(screen.getByRole("button", { name: "放大表单" }));
-  rerender(<InteractionDeck interaction={{ ...interaction, summary: "更新的摘要" }} readForm={read} onRespond={respond} disabled={false} />);
+  rerender(<InteractionDeck interaction={{ ...interaction, title: "更新的表单标题", summary: "更新的摘要" }} readForm={read} onRespond={respond} disabled={false} />);
+  expect(screen.getByText("更新的表单标题")).toBeTruthy();
   expect(screen.getByRole("textbox", { name: "惯性衰减系数" })).toBe(input);
   expect(input.value).toBe("0.85");
   expect(read).toHaveBeenCalledTimes(1);

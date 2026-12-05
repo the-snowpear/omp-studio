@@ -1,0 +1,15 @@
+.managed-skill-provenance { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-secondary); }
+.managed-skill-provenance dl { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; }
+.managed-skill-provenance dl > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.managed-skill-provenance dt { color: var(--text-muted); }
+.managed-skill-provenance dd { margin: 0; }
+.managed-skill-provenance p { margin: 6px 0; }
+.managed-skill-sessions { display: flex; flex-wrap: wrap; gap: 6px; }
+.managed-skill-sessions .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.managed-skill-confirm { width: min(460px, calc(100vw - 32px)); padding: 24px; }
+.managed-skill-confirm h2 { margin: 0 0 12px; font-size: 17px; }
+.managed-skill-confirm p { line-height: 1.6; overflow-wrap: anywhere; }
+.managed-skill-confirm .dk-actions { margin-top: 20px; justify-content: flex-end; }
+.sk-card:has(.managed-skill-drawer-meta) { flex-wrap: wrap; }
+.managed-skill-drawer-meta { flex-basis: 100%; min-width: 0; padding: 0 8px 4px; cursor: default; }
+.managed-skill-drawer-meta .managed-skill-forget { margin-top: 6px; font-size: 11px; }

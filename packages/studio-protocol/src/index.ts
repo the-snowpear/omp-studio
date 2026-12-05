@@ -107,3 +107,6 @@ export * from "./contracts/search-credentials.js";
 
 export * from "./contracts/mcp-auth.js";
 export * from "./contracts/todo-backend.js";
+export * from "./contracts/scheduled-prompts.js";
+export * from "./contracts/sampling.js";
+export * from "./contracts/managed-skills.js";

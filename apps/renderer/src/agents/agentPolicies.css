@@ -1,0 +1,12 @@
+.agent-policy-badges { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin-block: var(--sp-6); }
+.agent-peers { margin-block: var(--sp-8); padding: var(--sp-8) var(--sp-12); border: 1px solid var(--border); border-radius: var(--r-6); color: var(--text-2); font-size: var(--fs-12); }
+.agent-peers > summary { cursor: pointer; font-weight: var(--fw-semibold); }
+.agent-peers > summary .chip { margin-inline-start: var(--sp-6); }
+.agent-peers-policy { color: var(--text-3); }
+.agent-peers-groups { display: flex; flex-wrap: wrap; gap: var(--sp-16); }
+.agent-peers-group { flex: 1 1 220px; min-width: 0; }
+.agent-peers-group h4 { margin-block: var(--sp-8) var(--sp-4); font-size: inherit; }
+.agent-peers-group ul { list-style: none; margin: 0; padding: 0; }
+.agent-peers-group li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-8); padding-block: var(--sp-4); overflow-wrap: anywhere; }
+.agent-peers-group li span { color: var(--text-3); }
+.agent-peers-group li code { color: var(--text-2); }

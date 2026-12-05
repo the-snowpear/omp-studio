@@ -43,7 +43,7 @@ const QUERY_NAMES = new Set<QueryName>([
   "timeTravel.settings.get", "timeTravel.storage.get", "timeTravel.timeline.read",
   "timeTravel.restore.preview", "commit.draft.prepare", "commit.draft.read",
   "commit.draft.preview", "commit.draft.release", "agent.spawn.options.read",
-  "agent.messages.list", "extensions.links.list", "artifacts.text.read",
+  "agent.messages.list", "agent.peers.list", "extensions.links.list", "artifacts.text.read",
   "artifacts.list", "artifacts.storage.get", "skills.get",
   "mcp.get", "mcp.logs.get", "agents.definitions.get",
   "projects.list", "fs.places", "fs.list",
@@ -123,6 +123,7 @@ export class WorkspaceFacade {
       case "commit.draft.release":
       case "agent.spawn.options.read":
       case "agent.messages.list":
+      case "agent.peers.list":
       case "extensions.links.list": {
         return this.#context.runtime.readRuntimeView(request);
       }

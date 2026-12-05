@@ -11,7 +11,7 @@ export type SubagentViewState = {
   draft: ComposerSnapshot;
   queued: SubagentQueuedMessage[];
   queueEdit: QueueEditState | undefined;
-  error: string | undefined;
+  error: string | { kind: "slashUnavailable"; commands: readonly string[] } | { kind: "sendFailed"; detail: string } | undefined;
   nextQueueId: number;
   contentTab?: "chat" | "details" | "btw";
   btwVisited?: boolean;

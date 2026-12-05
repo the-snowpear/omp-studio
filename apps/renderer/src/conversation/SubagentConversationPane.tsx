@@ -115,6 +115,7 @@ function SubagentConversationSurface({
     ...(preview ? { preview: true } : {}),
     ...(viewState === undefined ? {} : { viewState }),
   });
+  const queueDraft = running && !composer.commandDraft;
   const scroll = useConversationScroll({
     scrollerRef,
     identityKey: snapshot.identityKey,
@@ -242,7 +243,8 @@ function SubagentConversationSurface({
             compact={running}
             {...(workspaceId === undefined ? {} : { workspaceId })}
             {...(loadMentions === undefined ? {} : { loadMentions })}
-            onRunCommand={() => composer.rejectSlash()}
+            slashCatalog={composer.slashCatalog}
+            onRunCommand={composer.runCommand}
             onChange={composer.setDraft}
             onSubmit={composer.submitPrompt}
             onQueue={composer.enqueueDraft}
@@ -264,11 +266,11 @@ function SubagentConversationSurface({
               </button>
             </div>
             <div className="cb-group">
-              <button type="button" className="send-btn" disabled={running ? !composer.queueEnabled : !composer.promptEnabled}
-                aria-label={running
+              <button type="button" className="send-btn" disabled={queueDraft ? !composer.queueEnabled : !composer.promptEnabled}
+                aria-label={running && !composer.commandDraft
                   ? (zh ? `排队发送给 ${target.agentId}` : `Queue message for ${target.agentId}`)
                   : (zh ? `发送给 ${target.agentId}` : `Send to ${target.agentId}`)}
-                data-tip={running ? (zh ? "排队发送" : "Queue") : (zh ? "发送" : "Send")} onClick={running ? composer.enqueueDraft : composer.submitPrompt}>
+                data-tip={queueDraft ? (zh ? "排队发送" : "Queue") : (zh ? "发送" : "Send")} onClick={queueDraft ? composer.enqueueDraft : composer.submitPrompt}>
                 <Icon name="arrow-u" extra="sm" />
               </button>
             </div>
@@ -276,7 +278,7 @@ function SubagentConversationSurface({
           <p className="sr-only" id={hintId}>{
             composer.queueEdit !== undefined
               ? (zh ? "正在编辑排队消息。Enter 写回原位，Escape 取消。" : "Editing queued message. Press Enter to save in place, or Escape to cancel.")
-              : running
+              : queueDraft
                 ? (zh
                     ? `按 Enter 将消息加入排队栏，本轮结束后发给子 Agent。${formatShortcut(SHORTCUTS.followUp, "hint")} 作为后续消息发送。`
                     : `Press Enter to queue for subagent after this turn. ${formatShortcut(SHORTCUTS.followUp, "hint")} to send as follow-up.`)

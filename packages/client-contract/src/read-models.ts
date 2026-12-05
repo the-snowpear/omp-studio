@@ -1,4 +1,5 @@
 import type { ModelThinkingConfig } from "./model-thinking.js";
+import type { ManagedSkillProvenanceView } from "@omp-studio/studio-protocol";
 import type { RuntimeModelDiscovery, RuntimeModelThinking } from "@omp-studio/studio-protocol";
 import type { ModelParameterValues, ModelParameterSources, ModelCatalogStatus } from "./model-adaptation.js";
 /**
@@ -875,6 +876,7 @@ export type SkillSourceKind = "native" | "plugin" | "managed";
  * introspection and are therefore omitted.
  */
 export interface SkillRecord {
+  readonly provenance?: ManagedSkillProvenanceView;
   readonly name: string;
   readonly desc: string;
   readonly scope: SkillScope;
@@ -922,6 +924,8 @@ export interface PluginRecord {
  */
 export interface ExtensibilityReadModel {
   readonly skills: ReadonlyArray<SkillRecord>;
+  /** All learned skills, including names shadowed by another provider. */
+  readonly managedSkills?: ReadonlyArray<SkillRecord>;
   readonly plugins: ReadonlyArray<PluginRecord>;
   /** Pre-redacted collision / parse notes. Never paths. */
   readonly warnings: ReadonlyArray<string>;

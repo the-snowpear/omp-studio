@@ -11,6 +11,7 @@ import { checkRichText, type StudioRichTextPart } from "./secrets-protocol";
 import { isUpgradeOperationKind, validateUpgradeOperation, type UpgradeOperation } from "./runtime-upgrade-protocol";
 import * as crypto from "node:crypto";
 export * from "./bridge-capabilities";
+import type { OperatorStateSnapshot } from "./generated/contracts/state";
 import {
 	CONVERSATION_LIMITS,
 	type ConversationRuntimeEvent,
@@ -275,6 +276,7 @@ export type StudioRemoteInteractionRequest =
 	  }
 	| {
 			kind: "form";
+			declinable?: boolean;
 			interactionId: string;
 			commandId: string;
 			title: string;
@@ -453,7 +455,10 @@ export interface StudioRuntimeIdentitySnapshot {
 	history: Array<StudioRuntimeIdentity | null>;
 }
 
-export interface StudioOperatorStateSnapshot {
+export interface StudioOperatorStateSnapshot extends Pick<
+	OperatorStateSnapshot,
+	"scheduledPromptsCount" | "nextScheduledAt"
+> {
 	continuationOf?: string;
 	resumedFromSessionId?: string;
 	runtimeId: string;

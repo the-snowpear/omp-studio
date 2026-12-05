@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
-import type { Generation } from "@omp-studio/studio-protocol";
+import type { AgentCommandInvokeResult, Generation } from "@omp-studio/studio-protocol";
 import {
   canFlushQueuedMessage,
   composerFollowUpEnabled,
@@ -23,7 +23,9 @@ import type { ChipComposerHandle } from "../composer/ChipComposer";
 import type { QueuedMessage } from "../MessageQueueBar";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { useI18n } from "../i18n";
-import { subagentComposerText, type SubagentComposerAgent } from "./subagentComposerGate";
+import { subagentComposerText, subagentSlashCatalog, subagentSlashCommands, type SubagentComposerAgent } from "./subagentComposerGate";
+import { lookupSlashCommand, type StudioSlashCommand } from "../composer/commands";
+import { snapshotFromText } from "../composer/serialize";
 import { createSubagentViewState, useSubagentViewField, type SubagentViewState } from "./subagentViewState";
 
 export type SubagentComposerClient = Pick<StudioClient, "command" | "subscribe">;
@@ -49,9 +51,7 @@ export function useSubagentComposer(input: {
   readonly sessionId: string | undefined;
   readonly viewState?: SubagentViewState;
 }) {
-  const { resolvedLanguage } = useI18n();
-  const zhRef = useRef(resolvedLanguage === "zh");
-  zhRef.current = resolvedLanguage === "zh";
+  const { t, resolvedLanguage } = useI18n();
   const composerRef = useRef<ChipComposerHandle | null>(null);
   const [localState] = useState(createSubagentViewState);
   const viewState = input.viewState ?? localState;
@@ -74,13 +74,14 @@ export function useSubagentComposer(input: {
   const pendingInteraction = input.pendingInteraction === true;
   const channelReady = input.enabled && input.agent !== undefined && !sending && (preview || input.client !== null);
   const textReady = !snapshotIsEmpty(draft);
-  const promptEnabled = composerPromptEnabled({
+  const commandDraft = subagentComposerText(draft).kind === "command";
+  const promptEnabled = commandDraft ? channelReady && textReady : composerPromptEnabled({
     textReady,
     running: input.running,
     pendingInteraction,
     promptChannelReady: channelReady,
   });
-  const queueEnabled = composerQueueEnabled({
+  const queueEnabled = !commandDraft && composerQueueEnabled({
     textReady,
     running: input.running,
     promptChannelReady: channelReady,
@@ -121,7 +122,7 @@ export function useSubagentComposer(input: {
       await waitReceipt(client as StudioClient, handle.requestId);
       return true;
     } catch (cause) {
-      setError(hostErrorMessage(cause, zhRef.current ? "发送给子 Agent 失败" : "Failed to send to subagent"));
+      setError({ kind: "sendFailed", detail: hostErrorMessage(cause, "") });
       return false;
     } finally {
       sendingRef.current = false;
@@ -129,11 +130,46 @@ export function useSubagentComposer(input: {
     }
   }, [input.agent, input.client, input.preview, input.enabled, setError]);
 
+  const invokeCommand = useCallback(async (name: string, args: string): Promise<boolean> => {
+    if (!input.enabled || sendingRef.current) return false;
+    const command = lookupSlashCommand(name, subagentSlashCatalog(resolvedLanguage === "zh", input.agent))?.name ?? name;
+    const commands = subagentSlashCommands(input.agent);
+    if (!commands.includes(command)) {
+      setError({ kind: "slashUnavailable", commands });
+      return false;
+    }
+    if (input.preview) { setError(undefined); return true; }
+    const { client, agent } = input;
+    if (!client || agent?.generation === undefined) return false;
+    sendingRef.current = true;
+    setSending(true);
+    setError(undefined);
+    try {
+      const handle = await client.command("agent.command.invoke", {
+        agentId: agent.agentId, expectedGeneration: agent.generation as Generation, command,
+        ...(args ? { args } : {}),
+      });
+      const { result } = await waitReceipt<{ result: AgentCommandInvokeResult }>(client, handle.requestId);
+      if (!result.ok) {
+        setError({ kind: "sendFailed", detail: result.message ?? result.output ?? "" });
+        return false;
+      }
+      return true;
+    } catch (cause) {
+      setError({ kind: "sendFailed", detail: hostErrorMessage(cause, "") });
+      return false;
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  }, [input.agent, input.client, input.enabled, input.preview, resolvedLanguage, setError]);
+
   const sendSnapshot = useCallback(async (payload: ComposerSnapshot, mode: "prompt" | "steer" | "followUp"): Promise<boolean> => {
     const parsed = subagentComposerText(payload);
     if (parsed.kind === "empty") return false;
+    if (parsed.kind === "command") return invokeCommand(parsed.command, parsed.args);
     return deliver(mode, parsed.text, parsed.images, payload.richText ?? composerDocToRichText(payload.doc));
-  }, [deliver]);
+  }, [deliver, invokeCommand]);
 
   const clearDraft = () => {
     composerRef.current?.clear();
@@ -184,7 +220,15 @@ export function useSubagentComposer(input: {
       return;
     }
     const payload = takeSnapshot();
-    if (snapshotIsEmpty(payload) || subagentComposerText(payload).kind === "empty") return;
+    const parsed = subagentComposerText(payload);
+    if (snapshotIsEmpty(payload) || parsed.kind === "empty") return;
+    if (parsed.kind === "command") {
+      const revision = editRevisionRef.current;
+      void sendSnapshot(payload, "prompt").then(ok => {
+        if (ok && editRevisionRef.current === revision) clearDraft();
+      });
+      return;
+    }
     if (!channelReady || !input.running || queueKey === undefined) return;
     viewState.nextQueueId += 1;
     setQueued((queue) => [...queue, { ...queueEntryOf(payload, viewState.nextQueueId, queueKey),
@@ -282,9 +326,22 @@ export function useSubagentComposer(input: {
     });
   }, [channelReady, input.running, input.agent?.generation, pendingInteraction, queueEdit, queueKey, queued, sendSnapshot, sending, flushTick, setQueued]);
 
-  const rejectSlash = useCallback(() => {
-    setError(zhRef.current ? "子 Agent 不支持斜杠指令" : "Subagents do not support slash commands");
-  }, []);
+  const runCommand = (command: StudioSlashCommand, args: string) => {
+    const payload = snapshotFromText(`/${command.name}${args ? ` ${args}` : ""}`);
+    const revision = editRevisionRef.current;
+    // ChipComposer clears accepted menu items synchronously. Restore a rejected
+    // command only if the operator has not already started another draft.
+    void sendSnapshot(payload, "prompt").then(ok => {
+      if (!ok && editRevisionRef.current <= revision + 1 && snapshotIsEmpty(takeSnapshot())) {
+        composerRef.current?.setSnapshot(payload);
+        setDraft(payload);
+      }
+    });
+  };
+  const zh = resolvedLanguage === "zh";
+  const errorText = typeof error === "string" ? error : error?.kind === "slashUnavailable"
+    ? t("agentControl.slashUnavailable", { commands: error.commands.map(name => `/${name}`).join(", ") })
+    : error?.kind === "sendFailed" ? `${t("agentControl.operationFailed")}${error.detail ? ` · ${error.detail}` : ""}` : undefined;
 
   return {
     composerRef,
@@ -293,7 +350,9 @@ export function useSubagentComposer(input: {
     queued,
     staleQueue: queued.some(entry => entry.sessionId !== queueKey || entry.agentGeneration !== input.agent?.generation),
     queueEdit,
-    error,
+    error: errorText,
+    slashCatalog: subagentSlashCatalog(zh, input.agent),
+    commandDraft,
     running: input.running,
     promptEnabled,
     queueEnabled,
@@ -306,7 +365,7 @@ export function useSubagentComposer(input: {
     cancelEdit,
     removeQueued,
     sendQueuedNow,
-    rejectSlash,
+    runCommand,
     setError,
   };
 }

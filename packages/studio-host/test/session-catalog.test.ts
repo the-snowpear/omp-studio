@@ -159,6 +159,16 @@ test("locates exact session IDs in registered workspaces, including the cold arc
     ["ws-one", "First", false], ["ws-two", "Second", true],
   ]);
   assert.ok(!JSON.stringify(result).includes("unregistered"));
+  const batch = await scanSessionCatalog({
+    sessionsRoot: sessions, archiveRoot: archive, includeCliSessions: true,
+    locate: { sessionIds: ["same-id", "same-id-other"], workspaces: [
+      { workspaceId: "ws-one", canonicalPath: projects[0]! },
+      { workspaceId: "ws-two", canonicalPath: projects[1]! },
+    ] },
+  });
+  assert.deepEqual(batch.sessions.map(entry => [entry.workspaceId, entry.sessionId]).sort(), [
+    ["ws-one", "same-id"], ["ws-two", "same-id"], ["ws-two", "same-id-other"],
+  ]);
 });
 
 test("single-session locate reaches a metadata-only session the list views hide", async () => {

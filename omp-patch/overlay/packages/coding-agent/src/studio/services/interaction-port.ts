@@ -7,7 +7,11 @@ import type {
 } from "../bridge-protocol";
 import type { StudioRuntimeCommandArbiter } from "../command-arbiter";
 import type { CfgApproval } from "../../internal-urls/cfg-protocol";
-import type { ExtensionApprovalAnswer, ExtensionApprovalGrant } from "../../extensibility/extensions/types";
+import type {
+	ExtensionApprovalAnswer,
+	ExtensionApprovalGrant,
+	ExtensionFormDismissal,
+} from "../../extensibility/extensions/types";
 import { fieldError, isArrayChoice, textValue, type HtmlFormValue, type OptionNote } from "../../tools/html-form/data";
 import { spansText, type ChoiceOption } from "../../tools/html-form/parse";
 import { isRecord } from "@oh-my-pi/pi-utils";
@@ -47,6 +51,7 @@ export interface StudioFormInput {
 	commandId: string;
 	title: string;
 	form: InteractionForm;
+	declinable?: boolean;
 	timeoutMs?: number;
 	/** Local native cancellation only; never projected into the pending request or Bridge DTO. */
 	signal?: AbortSignal;
@@ -126,6 +131,7 @@ export interface StudioInteractionPort {
 		}>;
 	}): Promise<unknown>;
 	form(input: StudioFormInput): Promise<FormSubmitValue | undefined>;
+	declinableFormDialog(input: StudioFormInput): Promise<FormSubmitValue | ExtensionFormDismissal>;
 }
 
 /** One executing-service check, before resolving the interaction; a failed submission leaves the card open. */
@@ -422,6 +428,10 @@ export class StudioInteractionGateway implements StudioInteractionPort {
 		return this.#requirePort().form(input);
 	}
 
+	declinableFormDialog(input: StudioFormInput): Promise<FormSubmitValue | ExtensionFormDismissal> {
+		return this.#requirePort().declinableFormDialog(input);
+	}
+
 	readForm(interactionId: string, leaseGeneration: number): { form: InteractionForm } {
 		return this.#requirePort().readForm(interactionId, leaseGeneration);
 	}
@@ -566,6 +576,24 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 	}
 
 	async form(input: StudioFormInput): Promise<FormSubmitValue | undefined> {
+		const value = await this.#formRequest(input);
+		return typeof value === "string" ? undefined : value;
+	}
+
+	async declinableFormDialog(input: StudioFormInput): Promise<FormSubmitValue | ExtensionFormDismissal> {
+		try {
+			return (
+				(await this.#formRequest({ ...input, declinable: true, form: { ...input.form, declinable: true } })) ??
+				"cancel"
+			);
+		} catch (error) {
+			if (input.signal?.aborted || (error instanceof StudioInteractionError && error.code === "INTERACTION_STALE"))
+				return "cancel";
+			throw error;
+		}
+	}
+
+	async #formRequest(input: StudioFormInput): Promise<FormSubmitValue | ExtensionFormDismissal | undefined> {
 		const { form, signal, ...base } = input;
 		signal?.throwIfAborted();
 		const intro = form.sections.flatMap(section => section.blocks).find(block => block.kind === "text");
@@ -589,7 +617,7 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 						(form.cards?.length ?? 0),
 				},
 				form,
-			)) as FormSubmitValue | undefined;
+			)) as FormSubmitValue | ExtensionFormDismissal | undefined;
 			signal?.throwIfAborted();
 			return value;
 		} finally {
@@ -619,8 +647,17 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 		if (operation.leaseGeneration !== undefined && operation.leaseGeneration !== pending.leaseGeneration) {
 			throw new StudioInteractionError("INTERACTION_STALE", "Interaction lease is stale");
 		}
-		const value =
-			pending.request.kind === "form" && operation.value !== undefined
+		const elicitation = pending.request.kind === "form" && pending.form?.declinable === true;
+		const formValue = operation.value as { action?: string; timedOut?: boolean; abandoned?: boolean } | undefined;
+		// A timeout/abandon is never consent, even if an old client sends a submit with data.
+		const dismissed =
+			elicitation &&
+			(operation.decision === "cancel" || formValue?.timedOut === true || formValue?.abandoned === true);
+		const value = dismissed
+			? formValue?.timedOut !== true && (operation.value === "decline" || formValue?.action === "decline")
+				? "decline"
+				: "cancel"
+			: pending.request.kind === "form" && operation.value !== undefined
 				? formResultFromValue(operation.value, pending.form!, operation.decision === "cancel")
 				: operation.decision === "cancel" && pending.request.kind !== "ask"
 					? undefined
@@ -633,7 +670,7 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 			interactionId: pending.request.interactionId,
 			commandId: pending.request.commandId,
 			leaseGeneration: pending.leaseGeneration,
-			outcome: operation.decision === "cancel" ? "cancelled" : "submitted",
+			outcome: operation.decision === "cancel" || dismissed ? "cancelled" : "submitted",
 		});
 		pending.resolve(value);
 		this.#drain();
@@ -916,5 +953,11 @@ export class StudioScriptedInteractionPort implements StudioInteractionPort {
 		input.signal?.throwIfAborted();
 		const value = this.responses.shift();
 		return Promise.resolve(value === undefined ? undefined : formResultFromValue(value, input.form));
+	}
+	declinableFormDialog(input: StudioFormInput): Promise<FormSubmitValue | ExtensionFormDismissal> {
+		const value = this.responses.shift() as FormSubmitValue | ExtensionFormDismissal | undefined;
+		if (input.signal?.aborted || value === undefined || value === "cancel") return Promise.resolve("cancel");
+		if (value === "decline") return Promise.resolve("decline");
+		return Promise.resolve(value.timedOut || value.abandoned ? "cancel" : formResultFromValue(value, input.form));
 	}
 }

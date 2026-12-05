@@ -24,14 +24,15 @@ export function ComposerSpeedControl({
   onPreviewChange?: (value: StudioSpeed) => void;
 }) {
   const { preview } = usePreviewMode();
-  const { resolvedLanguage } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const [speed, setSpeed] = useState<SessionSpeedState>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>();
   const [confirm, setConfirm] = useState<StudioSpeed>();
   const generation = useRef(0);
   const lock = useRef(false);
+  const writes = useRef(0);
   useEffect(() => {
     const epoch = ++generation.current;
     lock.current = false;
@@ -41,29 +42,39 @@ export function ComposerSpeedControl({
         : undefined,
     );
     setBusy(false);
-    setError("");
+    setError(undefined);
     setConfirm(undefined);
-    if (!preview && available && sessionId)
-      void (async () => {
-        const handle = await client.command("session.speed.get", { sessionId });
-        const response = await waitReceipt<{ result: SessionSpeedState }>(
-          client,
-          handle.requestId,
-        );
-        if (epoch === generation.current) setSpeed(response.result);
-      })().catch((cause) => {
-        if (epoch === generation.current)
-          setError(
-            hostErrorMessage(
-              cause,
-              zh ? "无法读取服务档位" : "Cannot read service speed",
-            ),
-          );
-      });
+    let revision = 0;
+    let currentModel = modelSelector;
+    let currentTier: StudioSpeed | undefined;
+    const refresh = async () => {
+      const read = ++revision;
+      try {
+        const handle = await client.command("session.speed.get", { sessionId: sessionId! });
+        const response = await waitReceipt<{ result: SessionSpeedState }>(client, handle.requestId);
+        if (epoch === generation.current && read === revision && (!currentModel || response.result.model === currentModel)) setSpeed(response.result);
+      } catch (cause) { if (epoch === generation.current && read === revision) setError(cause); }
+    };
+    if (!preview && available && sessionId) void refresh();
+    const unsubscribe = !preview && available && sessionId && client.subscribe ? client.subscribe({ scope: "runtime" }, event => {
+      if (event.kind !== "snapshot" || event.snapshot.sessionId !== sessionId || !event.snapshot.model) return;
+      const model = event.snapshot.model;
+      if (model.selector === currentModel && model.speed === currentTier) return;
+      currentModel = model.selector;
+      currentTier = model.speed;
+      // Invalidate in-flight reads before another model's tier can land.
+      revision++;
+      writes.current++;
+      lock.current = false; setBusy(false);
+      setConfirm(undefined);
+      setSpeed(previous => previous?.model === model.selector && model.speed ? { ...previous, selected: model.speed, fastActive: model.speed === "fast" || model.speed === "ultrafast", slowEnabled: model.speed === "slow" } : undefined);
+      void refresh();
+    }) : undefined;
     return () => {
       generation.current++;
+      unsubscribe?.();
     };
-  }, [client, sessionId, modelSelector, available, preview, zh, previewSelected]);
+  }, [client, sessionId, modelSelector, available, preview, previewSelected]);
   async function apply(value: StudioSpeed) {
     if (
       !speed?.model ||
@@ -73,8 +84,9 @@ export function ComposerSpeedControl({
       return;
     lock.current = true;
     setBusy(true);
-    setError("");
+    setError(undefined);
     const epoch = generation.current;
+    const write = ++writes.current;
     try {
       if (preview) {
         onPreviewChange?.(value);
@@ -94,19 +106,14 @@ export function ComposerSpeedControl({
           client,
           handle.requestId,
         );
-        if (epoch === generation.current) setSpeed(response.result);
+        if (epoch === generation.current && write === writes.current) setSpeed(response.result);
       }
-      if (epoch === generation.current) setConfirm(undefined);
+      if (epoch === generation.current && write === writes.current) setConfirm(undefined);
     } catch (cause) {
-      if (epoch === generation.current)
-        setError(
-          hostErrorMessage(
-            cause,
-            zh ? "服务档位未更改" : "Service speed was not changed",
-          ),
-        );
+      if (epoch === generation.current && write === writes.current)
+        setError(cause);
     } finally {
-      if (epoch === generation.current) {
+      if (epoch === generation.current && write === writes.current) {
         lock.current = false;
         setBusy(false);
       }
@@ -164,7 +171,7 @@ export function ComposerSpeedControl({
             : ""}
         </p>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error !== undefined ? <p role="alert">{hostErrorMessage(error, t("sampling.speedFailed"))}</p> : null}
       {confirm ? (
         <div
           role="dialog"

@@ -103,6 +103,8 @@ export interface SessionModelState {
 	thinking?: SessionThinkingLevel;
 	/** What the operator selected: a concrete level or `auto`. */
 	configuredThinking?: SessionThinkingSelector;
+	/** Selected native tier, refreshed even when only a :speed suffix changes. */
+	speed?: "normal" | "fast" | "ultrafast" | "slow";
 }
 
 export interface PauseState {
@@ -180,6 +182,10 @@ export interface OperatorStateSnapshot {
 	pause?: PauseState;
 	live?: LiveState;
 	pendingMessages: number;
+	/** Pending native /schedule prompts, including while the session is idle. */
+	scheduledPromptsCount?: number;
+	/** Earliest pending scheduled prompt, as epoch milliseconds. */
+	nextScheduledAt?: number;
 	pendingInteraction?: StudioPendingInteraction;
 	activeCommandIds: CommandId[];
 	agentsRevision: number;

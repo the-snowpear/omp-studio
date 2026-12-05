@@ -45,7 +45,7 @@ import type { Win32PlatformServices, Win32AuthorityLockServices, Win32EndpointPr
 import { Win32PlatformPort, Win32AuthorityLock, Win32PrivateEndpoint } from "@omp-studio/platform-win32";
 import type { DarwinPlatformServices, DarwinEndpointProviders } from "@omp-studio/platform-darwin";
 import { DarwinPlatformPort, DarwinPrivateEndpoint } from "@omp-studio/platform-darwin";
-import { CanvasProjectStore, WorkspaceRegistry, createProcessProbe, ensurePrivateSocketDirectory, resolveCurrentWindowsUserSid, type RuntimeResolverEnvironment } from "@omp-studio/studio-host";
+import { CanvasProjectStore, WorkspaceRegistry, createProcessProbe, ensurePrivateSocketDirectory, resolveCurrentWindowsUserSid, scanSessionCatalog, type RuntimeResolverEnvironment } from "@omp-studio/studio-host";
 import { artifactLibraryForProfile } from "./artifact-library.js";
 import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
 import { startCanvasMedia } from "./canvas-media.js";
@@ -503,6 +503,7 @@ export interface ProductionDesktopHostFactory extends DesktopHostFactory {
   /** Current active workspace cwd, used by the local PTY manager. */
   activeWorkspaceCwd(): string | undefined;
   isBusy(): boolean;
+  scheduledPromptsCount(): number;
   updateRestartBlocker(): string | undefined;
   rollbackRuntime(): Promise<void>;
   pruneRuntimes(): Promise<void>;
@@ -688,6 +689,19 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     resolveImportWorkspace: async (workspaceId) => { await ensureRegistry(); return registry.get(workspaceId)?.canonicalPath; },
     registerImportedWorkspace: async (cwd) => { await ensureRegistry(); return (await registry.upsertByPath(cwd, new Date().toISOString(), undefined, false)).workspaceId; },
     hostLog,
+    managedSkillSources: async sessionIds => {
+      await ensureRegistry();
+      const workspaces = registry.list().filter(entry => !entry.managed);
+      const { sessions } = await scanSessionCatalog({ includeCliSessions: true, locate: { workspaces, sessionIds } });
+      return {
+        workspaces: workspaces.map(entry => ({ workspaceId: entry.workspaceId, root: entry.canonicalPath })),
+        sessions: sessions.map(entry => ({
+          workspaceId: entry.workspaceId!,
+          sessionId: entry.sessionId,
+          ...(entry.title ? { label: entry.title } : {}),
+        })),
+      };
+    },
     catalog: createWorkspaceSessionCatalog(
       () => workspaceCwd.current,
       async (workspaceId) => {
@@ -788,6 +802,9 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     },
     isBusy(): boolean {
       return activeComposition?.isBusy() ?? false;
+    },
+    scheduledPromptsCount(): number {
+      return activeComposition?.scheduledPromptsCount?.() ?? 0;
     },
     updateRestartBlocker(): string | undefined {
       return activeComposition?.updateRestartBlocker?.();

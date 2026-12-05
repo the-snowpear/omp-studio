@@ -838,6 +838,7 @@ export function createStudioHostRuntime(
 			},
 		},
 		{
+			session,
 			confirmationGate: async action =>
 				await interaction.confirm({
 					commandId: `agent.${action.kind}:${action.agentId}`,
@@ -861,6 +862,8 @@ export function createStudioHostRuntime(
 		},
 	);
 	agentsRef.current = agents;
+	workbench.agentHub = agents;
+	workbench.views.agentPeersReader = () => agents.listPeers();
 	const transcript = new StudioSessionTranscriptService(() => ({
 		runtimeEpoch: bridgeConfig.runtimeEpoch as number,
 		sessionId: session.sessionManager.getSessionId(),
@@ -974,6 +977,7 @@ export function createStudioHostRuntime(
 			? session.registerSessionChangeCallback(() => {
 					attachQueueCapture();
 					attachApprovalObserver();
+					session.scheduledPrompts?.start();
 					const nextSessionId = session.sessionManager.getSessionId();
 					if (nextSessionId !== loopSessionId) {
 						loopSessionId = nextSessionId;
@@ -1164,6 +1168,8 @@ export async function runStudioHostMode(
 		dependencies.setToolUIContext?.(createStudioRemoteUiFactory(runtime.services.interaction), true);
 		setStudioThreadInteraction(runtime.services.interaction);
 		if (!(process.stdin.isTTY && process.stdout.isTTY)) await initializeStudioExtensions(session, runtime);
+		// Arm only after Bridge and tool UI are ready: overdue prompts may run immediately.
+		slot.scheduledPrompts?.start();
 		await runTui(runtime);
 	} finally {
 		setCommitPreludeDrafts(undefined);

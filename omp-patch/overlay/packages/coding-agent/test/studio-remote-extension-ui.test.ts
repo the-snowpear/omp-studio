@@ -12,6 +12,7 @@ import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { createDefaultToolUiContext } from "@oh-my-pi/pi-coding-agent/tools/context";
 import { ApprovalBroker } from "@oh-my-pi/pi-coding-agent/tools/approval";
+import { elicitHandler } from "@oh-my-pi/pi-coding-agent/mcp/elicitation";
 import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { logger, TempDir } from "@oh-my-pi/pi-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
@@ -450,6 +451,36 @@ async function pendingForm(port: StudioRemoteInteractionPort) {
 }
 
 const NATIVE_FORM = `<form><input type="hidden" name="kind" value="deploy"><fieldset><legend>Storage</legend><p>Database?</p><label><input type="radio" name="db" value="sqlite" checked>SQLite</label><label><input type="radio" name="db" value="pg">Postgres</label><label>Replicas<input type="number" name="replicas" value="2" min="1" required></label></fieldset></form>`;
+
+describe("Studio MCP elicitation", () => {
+	test.each([
+		{
+			decision: "submit" as const,
+			value: { data: { port: 42 } },
+			expected: { action: "accept", content: { port: 42 } },
+		},
+		{ decision: "cancel" as const, value: { action: "decline" }, expected: { action: "decline" } },
+		{ decision: "cancel" as const, value: undefined, expected: { action: "cancel" } },
+		{ decision: "submit" as const, value: { data: { port: 42 }, timedOut: true }, expected: { action: "cancel" } },
+	])("resolves $expected.action from the native MCP handler", async ({ decision, value, expected }) => {
+		const { gateway, port, resolved } = fixture();
+		const ui = new StudioRemoteExtensionUiContext(gateway, "mcp:request");
+		const elicit = elicitHandler({ hasUI: true, ui })!;
+		const result = elicit(
+			"demo",
+			{
+				message: "Choose a port",
+				requestedSchema: { type: "object", properties: { port: { type: "integer" } } },
+			},
+			undefined,
+		);
+		const pending = await pendingForm(port);
+		expect(pending.request).toMatchObject({ declinable: true });
+		respond(port, value, decision);
+		await expect(result).resolves.toEqual(expected);
+		expect(resolved[0]?.outcome).toBe(expected.action === "accept" ? "submitted" : "cancelled");
+	});
+});
 
 describe("Studio native HTML form UI", () => {
 	test("uses the native parsed form and only exposes summary metadata until the transient read", async () => {

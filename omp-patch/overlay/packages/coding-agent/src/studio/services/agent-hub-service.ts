@@ -1,5 +1,3 @@
-import { agentMesh } from "../../irc/mesh";
-import { isAgentViewSession } from "../../session/agent-session-handle";
 /**
  * StudioAgentHubService - presentation-neutral agent roster and control
  * service for the Studio Agent Hub (05_AGENT_HUB_AND_JOBS.md, WP-050..WP-053).
@@ -18,8 +16,23 @@ import { isAgentViewSession } from "../../session/agent-session-handle";
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import * as path from "node:path";
+import { agentMesh } from "../../irc/mesh";
+import type { MeshPeer } from "../../irc/mesh-protocol";
 import type { AgentKind, AgentRef, RegistryEvent } from "../../registry/agent-registry";
+import type { AgentSession } from "../../session/agent-session";
+import { isAgentViewSession, isLocalAgentSession } from "../../session/agent-session-handle";
+import { extractSessionInit } from "../../session/session-manager";
+import { SUBAGENT_COMMANDS } from "../../slash-commands/subagent-commands";
+import { cfgTaskCrossInstance, cfgTaskPeerMessaging, taskEffortCeiling } from "../../task/settings";
 import type { TaskStepState } from "../../task/task-details";
+import type {
+	AgentCommandInvokeResult,
+	AgentPeersResult,
+	StudioAgentPeerSnapshot,
+} from "../agent-subcommands-protocol";
+import { runtimeText } from "../locale";
+import { executeSubagentCommand } from "./agent-subcommands";
 
 const MAX_MESSAGE_TEXT = 64 * 1024;
 const MAX_ID_LENGTH = 512;
@@ -111,6 +124,10 @@ export interface StudioAgentSnapshot {
 	nestedPatchPaths?: string[];
 	isolated?: boolean;
 	canRevive?: boolean;
+	memoryDisabled?: boolean;
+	effectiveMaxEffort?: string;
+	peerMessagingEnabled?: boolean;
+	allowedSlashCommands?: readonly string[];
 }
 
 /**
@@ -265,6 +282,10 @@ export class StudioAgentHubError extends Error {
 }
 
 export interface StudioAgentHubServiceOptions {
+	/** The owning root session, not whichever Agent pane last received focus. */
+	session?: AgentSession;
+	/** Native cross-project discovery; injectable without changing the process-global mesh. */
+	peers?: () => readonly MeshPeer[];
 	confirmationGate?: StudioConfirmationGate;
 	/** Active job ids for an agent; production wiring reads AsyncJobManager rows. */
 	activeJobIdsFor?: (agentId: string) => string[];
@@ -283,7 +304,10 @@ export interface StudioAgentHubServiceOptions {
 	transcriptMessageLimit?: number;
 }
 
-interface StudioTerminalRecord {
+interface StudioTerminalRecord extends Pick<
+	StudioAgentSnapshot,
+	"memoryDisabled" | "effectiveMaxEffort" | "peerMessagingEnabled" | "allowedSlashCommands"
+> {
 	agentId: string;
 	displayName: string;
 	kind: AgentKind;
@@ -319,7 +343,24 @@ function clampInt(value: number, min: number, max: number): number {
 	return Math.min(max, Math.max(min, value));
 }
 
+/** Basenames handle both Windows and POSIX advertisements, independent of the host OS. */
+function peerLabel(value: string): string {
+	return (
+		path.posix
+			.basename(
+				value
+					.replaceAll("\\", "/")
+					.replace(/[\u0000-\u001f]/gu, "")
+					.replace(/\/+$/u, ""),
+			)
+			.replace(/^[a-z]:$/iu, "") || runtimeText("工作区", "Workspace")
+	);
+}
+
 export class StudioAgentHubService {
+	readonly #session?: AgentSession;
+	readonly #discoverPeers: () => readonly MeshPeer[];
+	#focusedAgentId: string | null = null;
 	readonly #registry: StudioAgentRegistryPort;
 	readonly #lifecycle: StudioAgentLifecyclePort;
 	readonly #irc: StudioIrcBusPort;
@@ -352,6 +393,8 @@ export class StudioAgentHubService {
 		transcript: StudioTranscriptReaderPort,
 		options: StudioAgentHubServiceOptions = {},
 	) {
+		this.#session = options.session;
+		this.#discoverPeers = options.peers ?? (() => agentMesh()?.peers({ allProjects: true }) ?? []);
 		this.#registry = registry;
 		this.#lifecycle = lifecycle;
 		this.#irc = irc;
@@ -450,6 +493,164 @@ export class StudioAgentHubService {
 		const entry = this.#resolveEntry(agentId);
 		if (!entry) throw new StudioAgentHubError("AGENT_NOT_FOUND", `Agent "${agentId}" was not found`);
 		return structuredClone(entry.snapshot);
+	}
+
+	/** Generation-fenced command execution on the child, never on the main session. */
+	async invokeCommand(args: {
+		agentId: string;
+		expectedGeneration: number;
+		command: string;
+		args?: string;
+		callerAgentId: string;
+	}): Promise<AgentCommandInvokeResult> {
+		const entry = this.#requireLiveEntry(args.agentId, "command");
+		if (entry.snapshot.generation !== args.expectedGeneration) {
+			throw new StudioAgentHubError(
+				"AGENT_GENERATION_CONFLICT",
+				runtimeText(
+					"子代理已更换运行代次，请刷新后重试。",
+					"The subagent changed; refresh before running a command.",
+				),
+				entry.snapshot,
+			);
+		}
+		this.#assertScope(args.callerAgentId, args.agentId, entry);
+		const owner = this.#owner();
+		if (owner && !this.#inTree(entry.ref, owner))
+			throw new StudioAgentHubError(
+				"NOT_OWNER",
+				runtimeText("只能控制当前会话的子代理。", "Only this session's subagents can be controlled."),
+			);
+		if (entry.ref.kind !== "sub" || entry.ref.history?.readOnly || entry.ref.status === "aborted") {
+			throw new StudioAgentHubError(
+				"READ_ONLY_TARGET",
+				runtimeText("此目标没有子代理命令控制权限。", "This target has no subagent command controls."),
+			);
+		}
+		const target = entry.ref.session;
+		if (!target)
+			throw new StudioAgentHubError(
+				"LIFECYCLE_ERROR",
+				runtimeText("请先恢复此子代理，再执行命令。", "Revive this subagent before running commands."),
+			);
+		try {
+			const result = await executeSubagentCommand(target, args.command, args.args?.trim() ?? "");
+			return { ...result, snapshot: this.#resolveEntry(args.agentId)?.snapshot ?? entry.snapshot };
+		} catch {
+			return {
+				ok: false,
+				command: args.command,
+				message: runtimeText(
+					"子代理命令执行失败；主会话未执行此命令。",
+					"The subagent command failed; it was not run in the main session.",
+				),
+				snapshot: this.#resolveEntry(args.agentId)?.snapshot ?? entry.snapshot,
+			};
+		}
+	}
+
+	/** Native mesh roster plus this root's registry; no filesystem fields cross this boundary. */
+	listPeers(): AgentPeersResult {
+		const owner = this.#owner();
+		const settings = owner?.settings;
+		const peerMessagingEnabled = settings ? cfgTaskPeerMessaging.get(settings) : false;
+		if (!owner) return { peers: [], peerMessagingEnabled };
+		const projectLabel = peerLabel(owner.sessionManager.getCwd());
+		const peers: StudioAgentPeerSnapshot[] = this.#registry
+			.list()
+			.filter(ref => ref.kind !== "advisor" && this.#inTree(ref, owner))
+			.map(ref => ({
+				id: ref.id,
+				agentId: ref.id,
+				displayName: peerLabel(ref.displayName),
+				projectLabel,
+				scope: "tree",
+				status: ref.status,
+			}));
+		if (settings && cfgTaskCrossInstance.get(settings)) {
+			for (const peer of this.#discoverPeers()) {
+				if (peer.pid === process.pid) continue;
+				peers.push({
+					id: String(peer.pid),
+					displayName: `agent://${peer.pid}`,
+					scope: "external",
+					projectLabel: peerLabel(peer.project),
+					...(peer.cwd ? { workspaceLabel: peerLabel(peer.cwd) } : {}),
+					status: peer.status,
+				});
+				for (const agent of peer.agents)
+					peers.push({
+						id: `${peer.pid}/${agent.id}`,
+						agentId: agent.id,
+						displayName: peerLabel(agent.id),
+						projectLabel: peerLabel(peer.project),
+						scope: "external",
+						status: agent.status,
+					});
+			}
+		}
+		return { peers, peerMessagingEnabled };
+	}
+
+	/** Focus is one root-owned signal, not a subscription per visible Agent pane. */
+	async notifyFocusedAgent(agentId: string | null): Promise<{ changed: boolean }> {
+		if (this.#disposed || agentId === this.#focusedAgentId) return { changed: false };
+		const owner = this.#owner();
+		if (!owner) return { changed: false };
+		const ref = agentId === null ? undefined : this.#registry.get(agentId);
+		if (agentId !== null && (!ref || ref.kind !== "sub" || !this.#inTree(ref, owner))) {
+			throw new StudioAgentHubError(
+				"NOT_OWNER",
+				runtimeText("只能聚焦当前会话的子代理。", "Only this session's subagents can be focused."),
+			);
+		}
+		const target = agentId === null ? owner : ref?.session;
+		if (!target) return { changed: false };
+		const previousAgentId = this.#focusedAgentId ?? undefined;
+		this.#focusedAgentId = agentId;
+		await owner.extensionRunner?.emit({
+			type: "agent_view_changed",
+			agentId: agentId ?? undefined,
+			previousAgentId,
+			sessionId: target.sessionManager.getSessionId(),
+		});
+		return { changed: true };
+	}
+
+	#owner(): AgentSession | undefined {
+		if (this.#session) return this.#session;
+		const root = this.#registry.list().find(ref => ref.kind === "main")?.session;
+		return root && isLocalAgentSession(root) ? root : undefined;
+	}
+
+	#inTree(ref: AgentRef, owner: AgentSession): boolean {
+		const sessionId = owner.sessionManager.getSessionId();
+		const root = this.#registry
+			.list()
+			.find(candidate => candidate.session?.sessionManager.getSessionId() === sessionId);
+		return root !== undefined && (ref === root || this.#isAncestor(root.id, ref.parentId));
+	}
+
+	#policies(
+		ref: AgentRef,
+	): Pick<
+		StudioAgentSnapshot,
+		"memoryDisabled" | "effectiveMaxEffort" | "peerMessagingEnabled" | "allowedSlashCommands"
+	> {
+		if (ref.kind === "advisor") return {};
+		const session = ref.session;
+		const view = session && (isAgentViewSession(session) || isLocalAgentSession(session)) ? session : undefined;
+		const settings = view?.settings ?? this.#owner()?.settings;
+		if (!settings) return {};
+		const init = view?.sessionManager.getBranch ? extractSessionInit(view.sessionManager.getBranch()) : null;
+		const ceiling = taskEffortCeiling(settings);
+		const cap = typeof ceiling === "function" ? ceiling(session?.model) : ceiling;
+		return {
+			...(init?.memory === false ? { memoryDisabled: true } : {}),
+			...(ref.kind === "sub" && cap !== "max" ? { effectiveMaxEffort: cap } : {}),
+			peerMessagingEnabled: cfgTaskPeerMessaging.get(settings),
+			...(ref.kind === "sub" ? { allowedSlashCommands: Object.keys(SUBAGENT_COMMANDS) } : {}),
+		};
 	}
 
 	async send(args: {
@@ -915,6 +1116,7 @@ export class StudioAgentHubService {
 			hasTranscript: ref.session !== null || ref.sessionFile !== null,
 			unreadCount: this.#irc.unreadCount(agentId),
 			activeJobIds: this.#activeJobIdsFor(agentId),
+			...this.#policies(ref),
 			...this.#taskProgressFor?.(agentId),
 			...(usage !== undefined
 				? {
@@ -973,6 +1175,14 @@ export class StudioAgentHubService {
 			hasTranscript: terminal.hasTranscript,
 			unreadCount: 0,
 			activeJobIds: [],
+			...(terminal.memoryDisabled === undefined ? {} : { memoryDisabled: terminal.memoryDisabled }),
+			...(terminal.effectiveMaxEffort === undefined ? {} : { effectiveMaxEffort: terminal.effectiveMaxEffort }),
+			...(terminal.peerMessagingEnabled === undefined
+				? {}
+				: { peerMessagingEnabled: terminal.peerMessagingEnabled }),
+			...(terminal.allowedSlashCommands === undefined
+				? {}
+				: { allowedSlashCommands: terminal.allowedSlashCommands }),
 			...(terminal.usage !== undefined ? { usage: { ...terminal.usage } } : {}),
 			...(terminal.modelRole !== undefined ? { modelRole: terminal.modelRole } : {}),
 			...(terminal.resolvedModel !== undefined ? { resolvedModel: terminal.resolvedModel } : {}),
@@ -991,6 +1201,7 @@ export class StudioAgentHubService {
 			agentId: ref.id,
 			displayName: ref.displayName,
 			kind: ref.kind,
+			...this.#policies(ref),
 			...(ref.parentId !== undefined ? { parentAgentId: ref.parentId } : {}),
 			status,
 			generation,

@@ -981,6 +981,9 @@ test("sensitive mutations are blocked with RESYNC_REQUIRED while resync is requi
   assert.equal(isSensitiveCommand("runtime.settings.get"), false);
   assert.equal(isSensitiveCommand("runtime.settings.set"), true);
   assert.equal(isSensitiveCommand("mode.plan.review.saveAndQuit"), true);
+  assert.equal(isSensitiveCommand("agent.command.invoke"), true);
+  assert.equal(isSensitiveCommand("agent.view.focus"), false);
+  assert.equal(isSensitiveCommand("skills.managed.delete"), true);
   // workspace mutations change Host-side selection, so they are sensitive too
   assert.equal(isSensitiveCommand("workspace.open"), true);
   assert.equal(isSensitiveCommand("workspace.pick"), true);

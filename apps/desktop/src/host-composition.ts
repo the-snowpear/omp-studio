@@ -66,6 +66,7 @@ import {
   type HostAgentDefinitionsService,
   type HostDiagnosticsFactory,
   type HostExtensibilityService,
+  type HostManagedSkillSources,
   type HostGitHubService,
   type HostGitService,
   type HostMcpService,
@@ -223,7 +224,7 @@ export interface DesktopRuntimeSessionContext {
 /** Main-only launch intent. A prepared workspace is registered by the execution service, never a client path. */
 export type DesktopSessionSwitchIntent =
   | { kind: "resume"; sessionId: string; model?: string; resumeWorkspace?: { workspaceId: string; cwd: string }; allowRelocation?: boolean }
-  | { kind: "fresh"; noContextFiles?: boolean; model?: string };
+  | { kind: "fresh"; noContextFiles?: boolean; model?: string; preset?: string; sessionId?: string };
 
 export interface DesktopRuntimeSessionPort {
   sessionFor?(sessionId: string, workspaceId?: string): DesktopRuntimeSession | undefined;
@@ -245,6 +246,8 @@ export interface DesktopRuntimeSessionPort {
   confirmClose?(): Promise<boolean>;
   /** Gracefully stops the Runtime if this port started one; no-op otherwise. */
   stop(): Promise<void>;
+  /** Live snapshot total, informational only; never a busy/restart blocker. */
+  scheduledPromptsCount?(): number;
   updateRestartBlocker?(): string | undefined;
   prepareRestart?(beforeStop?: () => void | Promise<void>): Promise<void>;
   /** Stop idle workers for an installation, then restore their sessions using
@@ -356,6 +359,7 @@ export interface DesktopFacadeSeams {
   readonly commands?: HostSemanticCommandService;
   readonly models?: HostModelsService;
   readonly extensibility?: HostExtensibilityService;
+  readonly managedSkillSources?: HostManagedSkillSources;
   readonly mcp?: HostMcpService;
   readonly agentDefinitions?: HostAgentDefinitionsService;
   readonly getWorkspaceCwd?: () => string | undefined;
@@ -751,13 +755,17 @@ function managedRuntimeInstallService(context: FacadeContext): HostRuntimeInstal
 
 /** Keep the shared adapters' closure chain outside buildFacade: retaining its
  * lexical scope would also retain a closed view's sessionRef and event owners. */
-function projectAdapterFactories(backend: HostBackend, openUrl: DesktopFacadeSeams["openUrl"], revealDirectory: DesktopFacadeSeams["revealDirectory"]) {
+function projectAdapterFactories(backend: HostBackend, { openUrl, revealDirectory, managedSkillSources }: DesktopFacadeSeams) {
   return {
     models: (cwd: string | undefined) => createOmpModelsService({
       locateOmp: async () => (await backend.installer.currentManifest())?.entrypointPath ?? (await defaultLocateOmp()),
       getCwd: () => cwd, ...(openUrl ? { openUrl } : {}),
     }),
-    skills: (cwd: string | undefined) => createOmpExtensibilityService({ getCwd: () => cwd, ...(revealDirectory ? { revealDirectory } : {}) }),
+    skills: (cwd: string | undefined) => createOmpExtensibilityService({
+      getCwd: () => cwd,
+      ...(revealDirectory ? { revealDirectory } : {}),
+      ...(managedSkillSources ? { getManagedSkillSources: managedSkillSources } : {}),
+    }),
     mcp: (cwd: string | undefined) => createOmpMcpService({ getCwd: () => cwd }),
     agents: (cwd: string | undefined) => createOmpAgentDefinitionsService({ getCwd: () => cwd }),
   };
@@ -765,7 +773,7 @@ function projectAdapterFactories(backend: HostBackend, openUrl: DesktopFacadeSea
 
 function buildFacade(context: FacadeContext): { readonly facade: StudioHostClientFacade; readonly commands: HostSemanticCommandService } {
   const seams = context.seams;
-  const projectAdapters = projectAdapterFactories(context.backend, seams.openUrl, seams.revealDirectory);
+  const projectAdapters = projectAdapterFactories(context.backend, seams);
   const sessionRef = context.sessionRef;
   const catalog = seams.catalog ?? createWorkspaceSessionCatalog(() => context.workspaceCwd.current);
   const residents: HostResidentsService = seams.residents ?? {
@@ -1489,6 +1497,11 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     }
     const snapshot = this.#sessionRef.current?.controller.publication()?.snapshot;
     return snapshot?.isStreaming === true || snapshot?.isCompacting === true;
+  }
+
+  scheduledPromptsCount(): number {
+    return this.#runtimeSession?.scheduledPromptsCount?.()
+      ?? this.#sessionRef.current?.controller.publication()?.snapshot.scheduledPromptsCount ?? 0;
   }
 
   async rollbackRuntime(): Promise<void> {

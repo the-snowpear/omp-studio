@@ -88,6 +88,7 @@ export function mapRemoteInteractionToClient(
       return {
         ...base,
         kind: "form",
+        ...(request.declinable === undefined ? {} : { declinable: request.declinable }),
         summary: request.summary,
         fieldCount: request.fieldCount,
         sectionCount: request.sectionCount,
