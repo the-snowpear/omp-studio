@@ -30,6 +30,8 @@ export interface GcSummary {
 	policy: GcPolicy;
 	rows: Array<{ category: GcCategory; candidates: number; changed: number; bytes: number; skippedActive: number }>;
 	strip?: GcStripSummary;
+	/** Native stats rows removed by archive reconciliation. Retained fork rows are excluded. */
+	toolApprovals?: { candidates: number; removed: number };
 	errors: string[];
 }
 export interface GcPreview {

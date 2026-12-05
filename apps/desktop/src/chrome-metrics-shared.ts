@@ -34,17 +34,24 @@ export interface ProcessMemoryRow {
   readonly kind: ProcessKind;
   /** 同类型内的序号，从 1 开始。用来在 UI 上区分而不暴露 pid。 */
   readonly ordinal: number;
-  /** 当前工作集（KB，Electron 的单位）。 */
+  /** 含共享页的驻留工作集，单位 KiB；跨进程求和不去重共享页。 */
   readonly workingSetKb: number;
-  /** 峰值工作集（KB）；Electron 在部分平台不提供，缺失时省略。 */
   readonly peakWorkingSetKb?: number;
+  /** Windows 专用驻留工作集，可与任务管理器的专用工作集列对照。 */
+  readonly privateWorkingSetKb?: number;
+  /** 专用提交量，不等于专用驻留工作集。 */
+  readonly privateBytesKb?: number;
 }
 
 export interface ProcessMemorySample {
   readonly capturedAt: string;
+  readonly platform?: string;
   readonly rows: readonly ProcessMemoryRow[];
-  /** 所有进程工作集之和（KB）——「整个应用吃了多少」的那个数。 */
+  /** 仅 Electron 进程的工作集之和，含重复计入的共享页。 */
   readonly totalWorkingSetKb: number;
+  /** 只有所有进程均采集成功才提供合计，避免把部分结果当成总数。 */
+  readonly totalPrivateWorkingSetKb?: number;
+  readonly totalPrivateBytesKb?: number;
 }
 
 const KINDS: ReadonlySet<string> = new Set(PROCESS_KINDS);
@@ -66,12 +73,16 @@ export function parseChromeMetricsPayload(value: unknown): boolean {
  * 只取 `type` 与 `memory`：`pid`、`name`、`serviceName`、`integrityLevel` 都不外传。
  * 按工作集降序，方便一眼看出是谁在涨。
  */
+export interface AppProcessMetric {
+  readonly pid?: number;
+  readonly type?: unknown;
+  readonly memory?: { readonly workingSetSize?: number; readonly peakWorkingSetSize?: number; readonly privateBytes?: number };
+}
+
 export function projectProcessMemory(
-  metrics: ReadonlyArray<{
-    readonly type?: unknown;
-    readonly memory?: { readonly workingSetSize?: unknown; readonly peakWorkingSetSize?: unknown };
-  }>,
+  metrics: readonly AppProcessMetric[],
   capturedAt: string,
+  options: { platform?: string; privateWorkingSets?: ReadonlyMap<number, number> } = {},
 ): ProcessMemorySample {
   const counts = new Map<ProcessKind, number>();
   const rows: ProcessMemoryRow[] = [];
@@ -82,6 +93,8 @@ export function projectProcessMemory(
       ? Math.round(entry.memory.workingSetSize)
       : 0;
     const peak = entry.memory?.peakWorkingSetSize;
+    const privateWorkingSetKb = entry.pid === undefined ? undefined : options.privateWorkingSets?.get(entry.pid);
+    const privateBytesKb = entry.memory?.privateBytes;
     const ordinal = (counts.get(kind) ?? 0) + 1;
     counts.set(kind, ordinal);
     totalWorkingSetKb += workingSetKb;
@@ -90,8 +103,21 @@ export function projectProcessMemory(
       ordinal,
       workingSetKb,
       ...(typeof peak === "number" && peak > 0 ? { peakWorkingSetKb: Math.round(peak) } : {}),
+      ...(privateWorkingSetKb === undefined ? {} : { privateWorkingSetKb }),
+      ...(privateBytesKb === undefined ? {} : { privateBytesKb: Math.round(privateBytesKb) }),
     });
   }
   rows.sort((left, right) => right.workingSetKb - left.workingSetKb);
-  return { capturedAt, rows, totalWorkingSetKb };
+  const total = (key: "privateWorkingSetKb" | "privateBytesKb") =>
+    rows.length > 0 && rows.every(row => row[key] !== undefined)
+      ? rows.reduce((sum, row) => sum + row[key]!, 0)
+      : undefined;
+  const totalPrivateWorkingSetKb = total("privateWorkingSetKb");
+  const totalPrivateBytesKb = total("privateBytesKb");
+  return {
+    capturedAt, rows, totalWorkingSetKb,
+    ...(options.platform === undefined ? {} : { platform: options.platform }),
+    ...(totalPrivateWorkingSetKb === undefined ? {} : { totalPrivateWorkingSetKb }),
+    ...(totalPrivateBytesKb === undefined ? {} : { totalPrivateBytesKb }),
+  };
 }

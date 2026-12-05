@@ -208,6 +208,7 @@ const COMPOSITION_ROOT_STUDIO_IMPORTS = {
     "studio/antigravity-mcp-smoke",
     "studio/antigravity-mcp-worker",
     "studio/runtime-ports",
+    "studio/project-move-worker",
     "studio/session-purge-worker",
     "studio/session-telemetry-probe",
     "studio/stats-worker",

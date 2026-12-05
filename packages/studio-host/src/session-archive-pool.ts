@@ -13,6 +13,7 @@ export class SessionArchiveWorkerPool {
   #worker: Worker | undefined;
   #next = 0;
   #closed = false;
+  #suspended = false;
   readonly #secret = randomBytes(32);
   readonly #pending = new Map<number, { resolve(value: unknown): void; reject(error: unknown): void; release(): void }>();
   #stats: Record<string, number> = { entries: 0, rawBytes: 0, estimatedBytes: 0, workerHeapBytes: 0 };
@@ -55,6 +56,7 @@ export class SessionArchiveWorkerPool {
   }
   #request<T>(cwd: string, method: ArchiveWorkerMethod, args: unknown[], signal?: AbortSignal): Promise<T> {
     if (this.#closed) return Promise.reject(new Error("Archive worker pool is closed"));
+    if (this.#suspended) return Promise.reject(new Error("Session archives are being moved"));
     if (signal?.aborted) return Promise.reject(signal.reason);
     const worker = this.#start(), id = ++this.#next;
     worker.ref();
@@ -70,7 +72,15 @@ export class SessionArchiveWorkerPool {
   }
   async dispose(): Promise<void> {
     this.#closed = true;
-    const worker = this.#worker;
-    if (worker) await worker.terminate();
+    await this.#worker?.terminate();
+  }
+  async suspend<T>(operation: () => Promise<T>): Promise<T> {
+    this.#suspended = true;
+    try {
+      await this.#worker?.terminate();
+      return await operation();
+    } finally {
+      this.#suspended = false;
+    }
   }
 }

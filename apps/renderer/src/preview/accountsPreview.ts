@@ -87,6 +87,14 @@ export const PREVIEW_ACCOUNT_STATUS: AccountStatusResult = {
       credentialId: 3, selection: "available", reportedAt: previewNow, limits: [], resets: { state: "unfetched", credits: [] },
     },
     {
+      id: "preview-copilot", provider: "github-copilot", label: "studio-reviewer", source: "oauth", active: false,
+      subscriptionPlan: "Pro", reportedAt: previewNow, resets: { state: "unfetched", credits: [] },
+      limits: [
+        { id: "copilot:premium", label: "AI Credits", status: "ok", usedFraction: 0.25, amount: { unit: "credits", used: 12.5, limit: 50, remaining: 37.5 } },
+        { id: "copilot:chat", label: "Chat Requests", status: "ok", usedFraction: 0.2, amount: { unit: "requests", used: 10, limit: 50, remaining: 40 } },
+      ],
+    },
+    {
       id: "preview-litellm", provider: "litellm", label: "Studio gateway", source: "api-key", active: false,
       reportedAt: previewNow,
       limits: [

@@ -5,6 +5,7 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { previewFile, previewFileBlob, previewPathKind } from "../preview/filesPreview";
 import { useOpenFileBrowser } from "../fileBrowser/fileBrowserLinks";
 import { useI18n } from "../i18n";
+import { hasStudioInternalScheme, SpillLink } from "../conversation/SpillLink";
 import type { FileViewerActions } from "./fileActions";
 import { FileLinkContextMenu } from "./FileLinkMenu";
 import { parseFileReference, relativeFileReference, type FileReference } from "./fileTypes";
@@ -215,6 +216,7 @@ export function FileLink({ href, children, inline = false }: { href: string; chi
   const kind = path === null ? undefined : preview ? previewPathKind(path) : isNetworkPath(path) ? "deferred" : reported;
   useEffect(() => { setFailure(undefined); }, [path, targetId, workspaceId, preview]);
   useEffect(() => { if (kind === "file" || kind === "directory") setFailure(undefined); }, [kind]);
+  if (hasStudioInternalScheme(href)) return <SpillLink uri={href}>{children}</SpillLink>;
   if (!reference || path === null) return <>{children}</>;
   const message = failure === "missing" ? (zh ? "路径不存在" : "Path does not exist")
     : failure === "unavailable" ? (zh ? "暂时无法确认此路径，请重试" : "Unable to resolve this path right now. Try again.") : undefined;

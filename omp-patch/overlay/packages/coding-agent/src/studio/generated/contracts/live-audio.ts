@@ -4,6 +4,8 @@ export interface LiveAudioState {
 	audioId?: string;
 	attached: boolean;
 	voice: string;
+	/** Runtime-provided Codex voice IDs. A custom endpoint may accept other IDs. */
+	voices?: readonly string[];
 	endpoint?: string;
 	apiKeyConfigured?: boolean;
 	phase: "off" | "prepared" | "connecting" | "listening" | "speaking" | "working" | "muted" | "error";

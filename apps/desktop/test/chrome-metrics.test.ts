@@ -67,7 +67,7 @@ test("载荷校验：只接受空对象或 undefined", () => {
   assert.equal(parseChromeMetricsPayload(null), false);
 });
 
-test("不受信任的调用方、畸形载荷与采样异常都返回 null 而不抛", () => {
+test("不受信任的调用方、畸形载荷与采样异常都返回 null 而不抛", async () => {
   const handlers = new Map<string, (event: { sender: ChromeMetricsSender }, payload?: unknown) => unknown>();
   const ipcMain = {
     handle(channel: string, listener: (event: { sender: ChromeMetricsSender }, payload?: unknown) => unknown) {
@@ -93,15 +93,63 @@ test("不受信任的调用方、畸形载荷与采样异常都返回 null 而�
   const [listener] = [...handlers.values()];
   assert.ok(listener !== undefined);
 
-  assert.equal((listener({ sender: sender() }, {}) as { totalWorkingSetKb: number }).totalWorkingSetKb, 10);
+  assert.equal(((await listener({ sender: sender() }, {})) as { totalWorkingSetKb: number }).totalWorkingSetKb, 10);
   assert.equal(listener({ sender: sender() }, { pid: 1 }), null, "畸形载荷");
   assert.equal(listener({ sender: sender({ isDestroyed: () => true }) }, {}), null, "已销毁的 sender");
   trusted = false;
   assert.equal(listener({ sender: sender() }, {}), null, "不受信任的 sender");
   trusted = true;
   throwOnSample = true;
-  assert.equal(listener({ sender: sender() }, {}), null, "采样抛错时不外泄");
+  assert.equal(await listener({ sender: sender() }, {}), null, "采样抛错时不外泄");
 
   handle.dispose();
   assert.equal(handlers.size, 0);
+});
+
+test("private resident, shared-inclusive working set and private commit stay separate", () => {
+  const metrics = [
+    { pid: 11, type: "Browser", memory: { workingSetSize: 400_000, privateBytes: 300_000 } },
+    { pid: 22, type: "Tab", memory: { workingSetSize: 1_400_000, privateBytes: 900_000 } },
+  ];
+  const sample = projectProcessMemory(metrics, AT, {
+    platform: "win32", privateWorkingSets: new Map([[11, 100_000], [22, 700_000]]),
+  });
+  assert.equal(sample.totalWorkingSetKb, 1_800_000);
+  assert.equal(sample.totalPrivateWorkingSetKb, 800_000);
+  assert.equal(sample.totalPrivateBytesKb, 1_200_000);
+  assert.equal(sample.platform, "win32");
+  assert.deepEqual(sample.rows.map(row => row.privateWorkingSetKb), [700_000, 100_000]);
+  assert.ok(sample.rows.every(row => !("pid" in row)));
+
+  const partial = projectProcessMemory(metrics, AT, { privateWorkingSets: new Map([[11, 0]]) });
+  assert.equal(partial.totalPrivateWorkingSetKb, undefined, "a subtotal must not masquerade as a total");
+  assert.equal(partial.rows.find(row => row.kind === "Browser")?.privateWorkingSetKb, 0);
+  assert.equal(partial.rows.find(row => row.kind === "Tab")?.privateWorkingSetKb, undefined);
+});
+
+test("concurrent windows share one asynchronous OS sample", async () => {
+  let listener: (event: { sender: ChromeMetricsSender }, payload?: unknown) => unknown = () => null;
+  let calls = 0;
+  let complete!: (values: ReadonlyMap<number, number>) => void;
+  const handle = registerChromeMetricsIpc({
+    ipcMain: { handle: (_channel, receive) => { listener = receive; }, removeHandler() {} },
+    isTrustedSender: () => true,
+    actions: {
+      platform: "win32", now: () => new Date(AT),
+      appMetrics: () => [{ pid: 11, type: "Browser", memory: { workingSetSize: 100 } }],
+      privateWorkingSets: async pids => {
+        calls++;
+        assert.deepEqual(pids, [11]);
+        return new Promise(resolve => { complete = resolve; });
+      },
+    },
+  });
+  const first = listener({ sender: sender() }, {});
+  const second = listener({ sender: sender() }, {});
+  assert.equal(first, second);
+  assert.equal(calls, 1);
+  complete(new Map([[11, 40]]));
+  const result = await first as { totalPrivateWorkingSetKb: number };
+  assert.equal(result.totalPrivateWorkingSetKb, 40);
+  handle.dispose();
 });

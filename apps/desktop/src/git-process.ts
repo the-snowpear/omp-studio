@@ -12,6 +12,7 @@ export interface ProcessRunOptions {
   readonly args: ReadonlyArray<string>;
   readonly cwd?: string;
   readonly stdin?: string;
+  readonly env?: NodeJS.ProcessEnv;
   readonly timeoutMs?: number;
   readonly outputLimit?: number;
   readonly readOnly?: boolean;
@@ -116,6 +117,7 @@ export class HostProcessRunner {
       LC_ALL: "C",
       LANG: "C",
       ...(options.readOnly === true ? { GIT_OPTIONAL_LOCKS: "0" } : {}),
+      ...options.env,
     };
     if (this.#commandLineTools !== undefined) {
       const unavailable = await this.#commandLineTools.unavailableReason(options.command, env);

@@ -11,6 +11,7 @@ import {
   parseChromeMetricsPayload,
   projectProcessMemory,
   type ProcessMemorySample,
+  type AppProcessMetric,
 } from "./chrome-metrics-shared.js";
 
 export interface ChromeMetricsSender {
@@ -28,10 +29,9 @@ export interface ChromeMetricsIpcMain {
 
 export interface ChromeMetricsActions {
   /** `app.getAppMetrics()`。返回值只被投影，不会原样外传。 */
-  appMetrics(): ReadonlyArray<{
-    readonly type?: unknown;
-    readonly memory?: { readonly workingSetSize?: unknown; readonly peakWorkingSetSize?: unknown };
-  }>;
+  appMetrics(): readonly AppProcessMetric[];
+  readonly platform?: string;
+  privateWorkingSets?(pids: readonly number[]): Promise<ReadonlyMap<number, number>>;
   now(): Date;
 }
 
@@ -46,16 +46,29 @@ export interface ChromeMetricsIpcHandle {
 }
 
 export function registerChromeMetricsIpc(options: ChromeMetricsIpcOptions): ChromeMetricsIpcHandle {
-  options.ipcMain.handle(CHROME_METRICS_CHANNELS.sample, (event, payload): ProcessMemorySample | null => {
-    const sender = event.sender;
-    // 与其余 chrome 面一致：不受信任的调用方或畸形载荷一律返回 null，不抛。
-    if (sender.isDestroyed() || !options.isTrustedSender(sender)) return null;
-    if (!parseChromeMetricsPayload(payload)) return null;
+  let pending: Promise<ProcessMemorySample | null> | undefined;
+  const sample = async (): Promise<ProcessMemorySample | null> => {
     try {
-      return projectProcessMemory(options.actions.appMetrics(), options.actions.now().toISOString());
+      const metrics = options.actions.appMetrics();
+      const platform = options.actions.platform;
+      const pids = metrics.flatMap(entry => entry.pid === undefined ? [] : [entry.pid]);
+      const privateWorkingSets = platform === "win32" && options.actions.privateWorkingSets
+        ? await options.actions.privateWorkingSets(pids)
+        : undefined;
+      return projectProcessMemory(metrics, options.actions.now().toISOString(), {
+        ...(platform === undefined ? {} : { platform }),
+        ...(privateWorkingSets === undefined ? {} : { privateWorkingSets }),
+      });
     } catch {
       return null;
     }
+  };
+  options.ipcMain.handle(CHROME_METRICS_CHANNELS.sample, (event, payload) => {
+    const sender = event.sender;
+    if (sender.isDestroyed() || !options.isTrustedSender(sender)) return null;
+    if (!parseChromeMetricsPayload(payload)) return null;
+    // Multiple Studio windows share one in-flight OS probe.
+    return pending ??= sample().finally(() => { pending = undefined; });
   });
   return {
     dispose() {

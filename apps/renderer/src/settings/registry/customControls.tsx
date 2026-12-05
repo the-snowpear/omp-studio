@@ -17,6 +17,7 @@ import { ComputerSettings } from "../../computer/ComputerSettings";
 import { MemoryCredentialPane } from "../MemoryCredentialPane";
 import { TodoBackendSettings } from "../TodoBackendSettings";
 import { DictationSettingsPane } from "../DictationSettingsPane";
+import { ToolInterceptorRulesEditor } from "../ToolInterceptorRulesEditor";
 
 export function LegacyRuntimeRows({ runtime, names = GUI_SETTING_KEYS, title, inspectBackend }: {
   runtime?: RuntimeSettingsCtl | undefined;
@@ -142,6 +143,7 @@ export function RegistryRuleControl({ item, scope, disabled, zh, label, save }: 
   const value = item.editableLayers?.[scope] ?? [];
   return <div className="feature-control is-wide"><p className="feature-status">{t(item.editableLayers ? "settings.registry.inheritedRules" : "settings.registry.layersUnavailable")}</p>
     {item.id === "bash.patterns" ? <BashRulesEditor key={scope} value={value as FeatureSettingValue} disabled={disabled} zh={zh} label={label} save={next => save(next as SettingsRegistryValue)} />
+      : item.id === "toolInterceptor.rules" ? <ToolInterceptorRulesEditor key={scope} value={value} disabled={disabled} label={label} save={save} />
       : <StructuredRulesEditor value={value} disabled={disabled} label={label} save={save} />}
   </div>;
 }

@@ -42,6 +42,7 @@ export * as nativePreferences from "./contracts/native-preferences";
 export * as planReview from "./contracts/plan-review";
 export * as predictionChannel from "./contracts/prediction-channel";
 export * as prediction from "./contracts/prediction";
+export * as processDiagnostics from "./contracts/process-diagnostics";
 export * as promptHistory from "./contracts/prompt-history";
 export * as protocol from "./contracts/protocol";
 export * as ratchet from "./contracts/ratchet";

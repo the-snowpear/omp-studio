@@ -14,6 +14,8 @@ import {
 import { resolveBenchTargets, type BenchRuntime } from "../../cli/bench-runtime";
 import { initialArray } from "../../if-bench/actions";
 import { runIfBench, type IfBenchModelReport } from "../../if-bench/runner";
+import { runSizeBench } from "../../size-bench/runner";
+import { doublingRungs, runWmBench } from "../../wm-bench/runner";
 import {
 	getJudgmentBatch,
 	runEvalJudgmentBatch,
@@ -29,7 +31,11 @@ import type {
 	EvaluationNativeSnapshot,
 	EvaluationWorkspaceOperation,
 	EvaluationResultRow,
+	EvaluationMetricRow,
+	ModelSizeEvaluationSpec,
+	WorkingMemoryEvaluationSpec,
 } from "../evaluation-workspace-protocol";
+import { calibrationOptions } from "../evaluation-workspace-protocol";
 import { EvaluationRatchetRunner } from "./evaluation-ratchet-runner";
 import { validateBenchmarkAccountSelection } from "../benchmarks-protocol";
 import { cfgModelRoles } from "../../config/model-settings";
@@ -126,6 +132,24 @@ export function evaluationPlan(spec: EvaluationSpec): EvaluationPlan {
 			notes: ["Each model stops at its first failed turn. Native refusal retries may add requests."],
 		};
 	}
+	if (spec.kind === "wm-bench" || spec.kind === "size-bench") {
+		let phase: EvaluationPlan["phases"][number];
+		if (spec.kind === "wm-bench") {
+			const { start, max, refine, maxTokens, par } = calibrationOptions(spec);
+			const requests = doublingRungs(start, max).length + (start < max ? refine : 0);
+			phase = { name: spec.kind, requests, concurrency: par, maxTokens };
+		} else {
+			const { probesPerFamily, probePar } = calibrationOptions(spec);
+			phase = { name: spec.kind, requests: 2 * probesPerFamily, concurrency: probePar };
+		}
+		return {
+			spec,
+			requests: phase.requests * spec.models.length,
+			upperBound: spec.kind === "wm-bench",
+			phases: [phase],
+			notes: [],
+		};
+	}
 	if (spec.kind === "judgment") {
 		if (!spec.attachId) {
 			if (!spec.items.length) throw new Error("Add at least one item");
@@ -214,7 +238,7 @@ export class StudioEvaluationWorkspaceService {
 					cachePrefixContent: await readBoundedUtf8File(op.spec.cachePrefixFile, op.spec.cachePrefixBytes ?? 8192),
 				};
 			}
-			if (op.spec.kind === "benchmark" || op.spec.kind === "instruction") {
+			if ("models" in op.spec) {
 				const targets = await resolveBenchTargets(
 					op.spec.models,
 					this.session.modelRegistry,
@@ -369,7 +393,9 @@ export class StudioEvaluationWorkspaceService {
 	async #run(id: string, task: Task): Promise<void> {
 		try {
 			if (task.spec.kind === "benchmark") await this.#benchmark(id, task, task.spec);
-			else if (task.spec.kind === "instruction") {
+			else if (task.spec.kind === "wm-bench" || task.spec.kind === "size-bench") {
+				await this.#calibration(id, task, task.spec);
+			} else if (task.spec.kind === "instruction") {
 				const spec = task.spec,
 					runtime = this.#runtime();
 				const targets = await resolveBenchTargets(spec.models, runtime.modelRegistry, runtime.settings, () => {});
@@ -589,6 +615,146 @@ export class StudioEvaluationWorkspaceService {
 		} catch (error) {
 			this.#error(id, task, error);
 		}
+	}
+	async #calibration(
+		id: string,
+		task: Task,
+		spec: WorkingMemoryEvaluationSpec | ModelSizeEvaluationSpec,
+	): Promise<void> {
+		const runtime = this.#runtime();
+		const targets = await resolveBenchTargets(spec.models, runtime.modelRegistry, runtime.settings, () => {});
+		const requestsPerModel = evaluationPlan(spec).phases[0]!.requests;
+		task.view.total = targets.length * requestsPerModel;
+		const signal = task.abort.signal;
+		signal.throwIfAborted();
+		const common = {
+			targets,
+			runtime,
+			signal,
+			stream: this.dependencies.streamSimple ?? streamSimple,
+			now: this.dependencies.now ?? (() => performance.now()),
+			randomSessionId: () => Bun.randomUUIDv7(),
+		};
+		const recordProbe = (row: EvaluationResultRow, failed: boolean) => {
+			task.rows.push(row);
+			task.view.completed++;
+			if (failed) task.view.failed++;
+			this.#changed(id, task);
+		};
+		const recordModel = (row: EvaluationMetricRow, cost: number) => {
+			task.view.metrics.push(row);
+			task.view.cost = (task.view.cost ?? 0) + cost;
+			this.#changed(id, task);
+		};
+		if (spec.kind === "wm-bench") {
+			task.report = await runWmBench({
+				...common,
+				...calibrationOptions(spec),
+				observer: {
+					probeFinished: (label, attempt) =>
+						recordProbe(
+							{
+								key: `${label}:${attempt.size}`,
+								model: label,
+								phase: attempt.phase,
+								data: attempt,
+							},
+							attempt.result.status === "provider",
+						),
+					modelFinished: report => {
+						if (report.attempts.length === 0) return;
+						const failed = report.attempts.filter(attempt => attempt.result.status === "provider").length;
+						// The native runner reports a missing credential without starting a request.
+						if (!task.rows.some(row => row.model === report.label)) {
+							const attempt = report.attempts[0]!;
+							recordProbe(
+								{
+									key: `${report.label}:${attempt.size}`,
+									model: report.label,
+									phase: attempt.phase,
+									data: attempt,
+								},
+								true,
+							);
+						}
+						recordModel(
+							{
+								id: report.selector,
+								label: report.label,
+								state: signal.aborted ? "cancelled" : failed ? "failed" : "completed",
+								completed: report.attempts.length,
+								total: requestsPerModel,
+								failed,
+								metrics: {
+									span: report.estimate.span,
+									lowerBound: report.estimate.lowerBound,
+									upperBound: report.estimate.upperBound,
+									cost: report.cost,
+								},
+								detail: { estimate: report.estimate },
+							},
+							report.cost,
+						);
+					},
+				},
+			});
+			return;
+		}
+		const progress = new Map<string, number>();
+		task.report = await runSizeBench({
+			...common,
+			...calibrationOptions(spec),
+			observer: {
+				probeFinished: (label, family, status) => {
+					const index = (progress.get(label) ?? 0) + 1;
+					progress.set(label, index);
+					recordProbe(
+						{ key: `${label}:${index}`, model: label, phase: family, data: { index, status } },
+						status === "error",
+					);
+				},
+				modelFinished: report => {
+					if (report.preflightError) {
+						recordProbe(
+							{
+								key: `${report.label}:preflight`,
+								model: report.label,
+								data: { status: "error", error: report.preflightError },
+							},
+							true,
+						);
+					}
+					const completed = progress.get(report.label) ?? Number(!!report.preflightError);
+					if (!completed) return;
+					const { estimate } = report;
+					recordModel(
+						{
+							id: report.selector,
+							label: report.label,
+							state: signal.aborted ? "cancelled" : report.providerErrors ? "partial" : "completed",
+							completed,
+							total: requestsPerModel,
+							failed: report.providerErrors,
+							metrics: {
+								totalB: signal.aborted ? null : estimate.totalB,
+								pi90LowB: signal.aborted ? null : estimate.pi90LowB,
+								pi90HighB: signal.aborted ? null : estimate.pi90HighB,
+								factAccuracy: report.factAnswered ? report.factAccuracy : null,
+								verbatimAccuracy: report.verbatimAnswered ? report.verbatimAccuracy : null,
+								cost: report.cost,
+							},
+							detail: {
+								factAnswered: report.factAnswered,
+								verbatimAnswered: report.verbatimAnswered,
+								...(!signal.aborted && { estimate }),
+								...(report.preflightError && { error: report.preflightError }),
+							},
+						},
+						report.cost,
+					);
+				},
+			},
+		});
 	}
 	async #benchmark(id: string, task: Task, spec: PerformanceEvaluationSpec): Promise<void> {
 		const project = (rows: readonly BenchTableRow[]) => {

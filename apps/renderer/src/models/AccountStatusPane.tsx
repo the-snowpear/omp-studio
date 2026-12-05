@@ -265,10 +265,20 @@ export function AccountStatusPane({
       {windows.length ? <div className="account-quota-grid">{windows.map(limit => {
         const used = limit.usedFraction;
         const tone = limit.status === "exhausted" || (used ?? 0) >= 0.95 ? "danger" : limit.status === "warning" || (used ?? 0) >= 0.8 ? "warn" : "";
+        const copilot = limit.id.startsWith("copilot:");
+        const amount = copilot ? limit.amount : undefined;
+        const creditMeter = amount?.unit === "credits";
+        const unit = creditMeter ? (zh ? "积分" : "credits") : (zh ? "次" : "requests");
+        const copilotLabels: Record<string, string> = {
+          "copilot:premium": creditMeter ? (zh ? "AI 积分" : "AI Credits") : (zh ? "高级请求" : "Premium Requests"),
+          "copilot:chat": creditMeter ? (zh ? "聊天 AI 积分" : "Chat AI Credits") : (zh ? "聊天请求" : "Chat Requests"),
+          "copilot:completions": creditMeter ? (zh ? "补全 AI 积分" : "Completion AI Credits") : (zh ? "补全请求" : "Completions"),
+        };
+        const formatAmount = (value: number) => new Intl.NumberFormat(zh ? "zh" : "en", { maximumFractionDigits: 9 }).format(value);
         const label = limit.id === "kiro:credits" ? (zh ? "月度计划额度" : "Monthly plan")
           : limit.id.startsWith("kiro:bonus") ? (zh ? "赠送额度" : "Bonus credits")
           : limit.id.startsWith("kiro:add-on") ? (zh ? "已购额度" : "Purchased credits")
-          : limit.id === "kiro:overage" ? (zh ? "超额用量" : "Overage") : limit.label;
+          : limit.id === "kiro:overage" ? (zh ? "超额用量" : "Overage") : copilotLabels[limit.id] ?? (copilot && limit.model ? (zh ? "模型" : "Model") : limit.label);
         return <div key={limit.id} className={`account-quota is-${limit.status}`}>
           <div className="account-quota-head">
             <span className="account-quota-label">{label}{limit.model ? <span className="muted"> · {limit.model}</span> : null}</span>
@@ -281,6 +291,9 @@ export function AccountStatusPane({
             {statusLabel(limit.status)}
             {limit.resetsAt === undefined ? "" : ` · ${limit.resetLabel ?? (zh ? "恢复时间" : "Recovers")} ${new Date(limit.resetsAt).toLocaleString()}`}
           </span>
+          {amount?.used !== undefined && <span className="small muted">
+            {formatAmount(amount.used)}{amount.limit === undefined ? "" : ` / ${formatAmount(amount.limit)}`} {unit}
+          </span>}
           {limit.scope ? <details className="account-quota-scope">
             <summary>{zh ? "额度作用域" : "Quota scope"}{limit.scope.shared ? (zh ? " · 共享额度" : " · Shared quota") : ""}{limit.scope.tier ? " · " + limit.scope.tier : ""}</summary>
             <dl>{Object.entries(limit.scope).filter(([key]) => key !== "shared").map(([key, value]) => <div key={key}><dt>{scopeLabel(key)}</dt><dd>{String(value)}</dd></div>)}</dl>

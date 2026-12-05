@@ -62,6 +62,7 @@ import { desktopText } from "./desktop-language-shared.js";
 import { startHostPerformance } from "./desktop-performance.js";
 import { createDesktopGitService } from "./git-service.js";
 import { createDesktopGithubService } from "./github-service.js";
+import { DesktopGitLabService } from "./gitlab-service.js";
 import { GitWriteQueue, HostProcessRunner } from "./git-process.js";
 import { createDesktopRuntimeSessionPort, type DesktopRuntimeSessionPortOptions } from "./runtime-session.js";
 import type { MemoryCredentialProvider } from "./memory-credentials.js";
@@ -641,6 +642,10 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     // does not require the Runtime to be ready (resident sessions, if any, are
     // evacuated by the sweep itself).
     deleteWorkspaceSessions: deleteSessions,
+    async moveWorkspace(id, destination) {
+      if (!activeComposition?.moveWorkspace) throw new Error(desktopText("此 Host 不支持移动项目文件夹", "This Host cannot move project folders"));
+      await activeComposition.moveWorkspace(registry, id, destination);
+    },
   });
   const workspaces = {
     list: () => innerWorkspaces.list(),
@@ -648,6 +653,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     openPath: (input: { readonly path: string }) => innerWorkspaces.openPath!(input),
     forgetUnavailable: () => innerWorkspaces.forgetUnavailable!(),
     remove: innerWorkspaces.remove!,
+    move: innerWorkspaces.move!,
     async open(input: { readonly workspaceId: WorkspaceId }) {
       const alreadyActive = registry.activeWorkspaceId === input.workspaceId;
       const runtimeBound = activeComposition?.status === "ready";
@@ -717,6 +723,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
     systemFiles: createSystemFileService({ registry, ...options.systemFiles }),
     git,
     github,
+    gitlab: new DesktopGitLabService(registry, git, gitProcessRunner),
     disposeHostOperations: () => {
       stopPerformance?.(); stopPerformance = undefined;
       gitProcessRunner.cancelAll();

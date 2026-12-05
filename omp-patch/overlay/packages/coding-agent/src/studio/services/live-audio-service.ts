@@ -4,8 +4,10 @@ import { createServer, type Server, type Socket } from "node:net";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { LiveSessionController, type LiveSessionControllerOptions } from "../../live/controller";
-import { cfgLiveEndpoint, cfgLiveApiKey, resolveLiveVoice } from "../../live/settings";
+import { cfgLiveEndpoint, cfgLiveApiKey, cfgLiveSleepPrevention, resolveLiveVoice } from "../../live/settings";
+import { DEFAULT_LIVE_VOICE, LIVE_VOICE_OPTIONS } from "../../live/voices";
 import type { AgentSession } from "../../session/agent-session";
+import { startPowerAssertion, type PowerAssertionHandle } from "../../session/power-assertion-backend";
 import { isSttModelCached } from "../../stt/downloader";
 import { resolveSttModelSpec } from "../../stt/models";
 import type {
@@ -43,6 +45,7 @@ interface Capture {
 	expiresAt: number;
 	onAudio?: (error: Error | null, samples: Float32Array) => void;
 	controller?: Controller;
+	powerAssertion?: PowerAssertionHandle;
 	dictation?: StudioDictationCapture;
 	started: boolean;
 	closed: boolean;
@@ -55,14 +58,17 @@ interface WebRtcCapture {
 	sdpOffer: string;
 	ownerTimer?: NodeJS.Timeout;
 	controller?: Controller;
+	powerAssertion?: PowerAssertionHandle;
 	started: boolean;
 	closed: boolean;
 }
 type LiveCaptureTarget = Capture | WebRtcCapture;
+const voiceIds = LIVE_VOICE_OPTIONS.map(option => option.value);
 const blank = (available: boolean): LiveAudioState => ({
 	available,
 	attached: false,
-	voice: "sol",
+	voice: DEFAULT_LIVE_VOICE,
+	voices: voiceIds,
 	phase: "off",
 	muted: false,
 	inputLevel: 0,
@@ -100,6 +106,7 @@ export class StudioLiveAudioService {
 			directory?: string;
 			socketDirectory?: string;
 			createController?: (options: LiveSessionControllerOptions) => Controller;
+			startPowerAssertion?: typeof startPowerAssertion;
 			prepareTimeoutMs?: number;
 			webRtcOwnerTimeoutMs?: number;
 			dictationFlushTimeoutMs?: number;
@@ -187,7 +194,23 @@ export class StudioLiveAudioService {
 					},
 				});
 				capture.controller = controller;
-				return { start: () => controller.start(), stop: () => this.#release(capture) };
+				return {
+					start: async () => {
+						await controller.start();
+						if (capture.closed || this.#current() !== capture) return;
+						const mode = cfgLiveSleepPrevention.get(this.session.settings);
+						if (mode !== "off") {
+							capture.powerAssertion = (this.options.startPowerAssertion ?? startPowerAssertion)({
+								reason: "omp live call",
+								idle: true,
+								display: mode === "display",
+								system: false,
+								user: false,
+							});
+						}
+					},
+					stop: () => this.#release(capture),
+				};
 			},
 		};
 		this.#unsubscribe =
@@ -326,6 +349,8 @@ export class StudioLiveAudioService {
 					model: configuration.model,
 					language: configuration.language,
 					cloud: configuration.cloud,
+					localModels: configuration.localModels,
+					transcriptionApi: configuration.transcriptionApi,
 					downloadRequired: configuration.downloadRequired,
 					...(configuration.downloadSize ? { downloadSize: configuration.downloadSize } : {}),
 				};
@@ -349,6 +374,8 @@ export class StudioLiveAudioService {
 					model: configuration.model,
 					language: configuration.language,
 					cloud: configuration.cloud,
+					localModels: configuration.localModels,
+					transcriptionApi: configuration.transcriptionApi,
 					downloadRequired: configuration.downloadRequired,
 					...(configuration.downloadSize ? { downloadSize: configuration.downloadSize } : {}),
 				};
@@ -637,6 +664,9 @@ export class StudioLiveAudioService {
 	}
 
 	#closeSocket(capture: LiveCaptureTarget, graceful = false): void {
+		const assertion = capture.powerAssertion;
+		capture.powerAssertion = undefined;
+		assertion?.stop();
 		if (capture.kind === "webrtc") {
 			if (capture.ownerTimer) clearTimeout(capture.ownerTimer);
 			capture.ownerTimer = undefined;

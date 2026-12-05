@@ -116,6 +116,13 @@ const explorerLabel = zh.shell.openInExplorer.replace("{fileManager}", fileManag
 const PROJECT_MENU_ITEMS = ["在外部编辑器中打开项目", "在终端中打开", explorerLabel];
 
 describe("AppSidebar project row more menu", () => {
+  it("opens the move action for the chosen project through its project menu", () => {
+    const onMoveProject = vi.fn();
+    renderSidebar({ preview: false, chrome: baseChrome({ onMoveProject }), state: baseState() });
+    fireEvent.click(within(projectRow("omp-studio")).getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "移动项目文件夹…" }));
+    expect(onMoveProject).toHaveBeenCalledWith(workspaceId);
+  });
   it("opens the top-bar style project menu on the ⋯ button and routes the pick to that row's workspace", () => {
     const chrome = baseChrome();
     renderSidebar({ preview: false, chrome, state: baseState() });

@@ -3,7 +3,7 @@ import type { StudioPendingInteraction } from "./interactions";
 
 import type { BenchmarkAccountSelection } from "./benchmarks";
 
-export type EvaluationKind = "benchmark" | "instruction" | "judgment" | "ratchet";
+export type EvaluationKind = "benchmark" | "instruction" | "wm-bench" | "size-bench" | "judgment" | "ratchet";
 
 export type EvaluationState =
 	| "preparing"
@@ -40,6 +40,25 @@ export interface InstructionEvaluationSpec {
 	maxTokens?: number;
 	nyaMax?: number;
 	concurrency?: number;
+}
+
+export interface WorkingMemoryEvaluationSpec {
+	kind: "wm-bench";
+	models: string[];
+	start?: number;
+	max?: number;
+	refine?: number;
+	seed?: number;
+	maxTokens?: number;
+	concurrency?: number;
+}
+
+export interface ModelSizeEvaluationSpec {
+	kind: "size-bench";
+	models: string[];
+	probes?: number;
+	concurrency?: number;
+	probeConcurrency?: number;
 }
 
 export type EvaluationQuestion =
@@ -113,6 +132,8 @@ export interface RatchetEvaluationSpec {
 export type EvaluationSpec =
 	| PerformanceEvaluationSpec
 	| InstructionEvaluationSpec
+	| WorkingMemoryEvaluationSpec
+	| ModelSizeEvaluationSpec
 	| JudgmentEvaluationSpec
 	| RatchetEvaluationSpec;
 

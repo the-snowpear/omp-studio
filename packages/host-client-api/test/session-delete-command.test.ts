@@ -146,7 +146,8 @@ test("Host local commands replay pending acceptance and terminal receipts withou
     mcp: { refresh: input => run("mcp.refresh", input, write) } as NonNullable<StudioHostClientFacadeOptions["mcp"]>,
     agentDefinitions: { delete: input => run("agents.definition.delete", input, write) } as NonNullable<StudioHostClientFacadeOptions["agentDefinitions"]>,
     models: { setRole: input => run("models.roles.set", input, write) } as NonNullable<StudioHostClientFacadeOptions["models"]>,
-    workspaces: { open: (input: { readonly workspaceId: WorkspaceId }) => run("workspace.open", input, projects), pick: async () => projects, list: () => ({ workspaces: [] }) } as NonNullable<StudioHostClientFacadeOptions["workspaces"]>,
+    workspaces: { open: (input: { readonly workspaceId: WorkspaceId }) => run("workspace.open", input, projects),
+      move: input => run("workspace.move", input, projects), pick: async () => projects, list: () => ({ workspaces: [] }) } as NonNullable<StudioHostClientFacadeOptions["workspaces"]>,
     workspaceFiles: { createFile: input => run("workspace.file.create", input, file) } as NonNullable<StudioHostClientFacadeOptions["workspaceFiles"]>,
     systemFiles: { rename: input => run("fs.rename", input, renamed) } as NonNullable<StudioHostClientFacadeOptions["systemFiles"]>,
   });
@@ -159,6 +160,7 @@ test("Host local commands replay pending acceptance and terminal receipts withou
     { commandName: "agents.definition.delete", input: { name: "agent", scope: "user" }, result: write },
     { commandName: "models.roles.set", input: { roleId: "default", selector: "provider/model" }, result: write },
     { commandName: "workspace.open", input: { workspaceId }, result: projects },
+    { commandName: "workspace.move", input: { workspaceId, destination: "D:/projects/moved" }, result: projects },
     { commandName: "workspace.file.create", input: { workspaceId, path: "notes.txt" }, result: file },
     { commandName: "fs.rename", input: { path: "D:/workspace/notes.txt", name: "renamed.txt" }, result: renamed },
     { commandName: "session.archive", input: { threadId: "thread-a" as ThreadId }, result: write },
@@ -187,7 +189,7 @@ test("Host local commands replay pending acceptance and terminal receipts withou
       const { receipt } = await waitForReceipt(events, request.requestId);
       assert.equal(receipt.status, "completed");
       assert.deepEqual(receipt.result, scenario.result);
-      assert.deepEqual(events.map(event => event.kind), ["command.accepted", "command.receipt"]);
+      assert.deepEqual(events.map(event => event.kind).filter(kind => kind !== "state.changed"), ["command.accepted", "command.receipt"]);
       assert.equal(await reads.read("replay-probe", async () => "cached"), "cached");
       const replayId = `local-${index}-terminal` as CommandRequestId;
       assert.deepEqual(await facade.command({ ...request, requestId: replayId }), { ...accepted, requestId: replayId });

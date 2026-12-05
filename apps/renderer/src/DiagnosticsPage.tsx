@@ -1,6 +1,7 @@
 import { SessionCompressionPane } from "./diagnostics/SessionCompressionPane";
 import { WorkspaceRecoveryPane } from "./diagnostics/WorkspaceRecoveryPane";
 import { NativeMaintenancePane } from "./diagnostics/NativeMaintenancePane";
+import { ProcessDiagnosticsPane } from "./diagnostics/ProcessDiagnosticsPane";
 import { WorkspacePanel } from "./workspaces/Workspace";
 import { PageTabBar } from "./PageTabBar";
 import type { NativePreferencesContext } from "./settings/NativePreferencesPane";
@@ -921,6 +922,7 @@ export function DiagnosticsPage({
       </div>
 
       <ProcessMemoryPanel enabled={workspaceTab === "runtime"} preview={preview} demo={preview && marks} />
+      <ProcessDiagnosticsPane active={workspaceTab === "runtime"} client={client} context={nativeContext} />
       <WorkspaceRecoveryPane client={recoveryClient ?? client} {...(onOpenRecoveryWorkspace ? { onOpenWorkspace: onOpenRecoveryWorkspace } : {})} {...(onChooseRemoteWorkspace ? { onChooseRemoteWorkspace } : {})} />
 
       <SessionBuildList

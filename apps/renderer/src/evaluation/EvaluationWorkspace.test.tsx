@@ -56,7 +56,7 @@ it("coalesces slow workspace and history reads and resumes them when the window 
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
   expect(query).toHaveBeenCalledTimes(7);
 });
-it("four evaluation surfaces remain local in preview, including rerun review and Ratchet approval", async () => {
+it("evaluation surfaces remain local in preview, including rerun review and Ratchet approval", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
   const client = { command: vi.fn(), query: vi.fn() } as unknown as StudioClient;
   render(
@@ -75,6 +75,12 @@ it("four evaluation surfaces remain local in preview, including rerun review and
   await screen.findByRole("button", { name: "按此配置复跑" });
   fireEvent.click(screen.getByRole("tab", { name: "指令遵循" }));
   await screen.findByText("连续指令测试");
+  fireEvent.click(screen.getByRole("tab", { name: "工作记忆跨度" }));
+  await screen.findByText("名单筛选跨度");
+  expect(await screen.findByText("跨度估算")).toBeTruthy();
+  fireEvent.click(screen.getByRole("tab", { name: "参数量估算" }));
+  await screen.findByText("参数量校准估算");
+  expect(await screen.findByText("参数量估算（十亿）")).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "模型评判" }));
   await screen.findByText("支持工单分类");
   fireEvent.click(screen.getByRole("tab", { name: "Ratchet" }));
@@ -83,4 +89,25 @@ it("four evaluation surfaces remain local in preview, including rerun review and
   await screen.findByRole("button", { name: "启动／继续迭代" });
   expect(client.command).not.toHaveBeenCalled();
   expect(client.query).not.toHaveBeenCalled();
+});
+
+it("keeps a working memory draft during zh → en → zh", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  const client = { command: vi.fn(), query: vi.fn() } as unknown as StudioClient;
+  const page = (language: "zh" | "en") => (
+    <I18nProvider forcedLanguage={language}>
+      <PreviewModeProvider switchEnabled>
+        <EvaluationPage client={client} available />
+      </PreviewModeProvider>
+    </I18nProvider>
+  );
+  const { rerender } = render(page("zh"));
+  fireEvent.click(screen.getByRole("tab", { name: "工作记忆跨度" }));
+  fireEvent.click(await screen.findByRole("button", { name: "新建评测" }));
+  const start = await screen.findByLabelText<HTMLInputElement>("起始名单长度");
+  fireEvent.change(start, { target: { value: "16" } });
+  rerender(page("en"));
+  expect(screen.getByLabelText<HTMLInputElement>("Starting list length").value).toBe("16");
+  rerender(page("zh"));
+  expect(screen.getByLabelText<HTMLInputElement>("起始名单长度").value).toBe("16");
 });

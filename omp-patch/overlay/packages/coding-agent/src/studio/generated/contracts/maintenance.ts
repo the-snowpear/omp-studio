@@ -41,6 +41,11 @@ export interface GcSummary {
 		skippedActive: number;
 	}>;
 	strip?: GcStripSummary;
+	/** Native stats rows removed by archive reconciliation. Retained fork rows are excluded. */
+	toolApprovals?: {
+		candidates: number;
+		removed: number;
+	};
 	errors: string[];
 }
 

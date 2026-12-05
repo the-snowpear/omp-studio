@@ -186,6 +186,7 @@ export class StudioSessionDeleteService {
     let nativeCleanup: SessionPurgeResult = { status: "partial", reason: "runtime-unavailable" };
     if (this.#purgeRows !== undefined) {
       try {
+        // The worker verifies the compressed file and resolves its original stats identity.
         nativeCleanup = await this.#purgeRows({ sessionId, sessionFile: sessionPath, agentDir: this.#agentDir });
       } catch {
         nativeCleanup = { status: "partial", reason: "process-failed" };

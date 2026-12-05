@@ -101,6 +101,9 @@ export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 
 /** Shared by the hello manifest and packaging's static expected identity. */
 export const STUDIO_LIMITED_CAPABILITIES: Readonly<Record<string, { limitations: readonly string[] }>> = {
+	"diagnostics.debug.capture": {
+		limitations: ["Requires the private artifact channel. CPU profiling depends on the Runtime inspector."],
+	},
 	"live.start": {
 		limitations: ["Requires a frontend-owned authenticated audio device and media sideband"],
 	},

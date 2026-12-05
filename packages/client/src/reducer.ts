@@ -303,6 +303,8 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
 "archive.recaps.list": false,
 "archive.prompts.search": false,
 "archive.session.inspect": false,
+ "diagnostics.debug.status": false,
+ "diagnostics.debug.capture": true,
  "accounts.status.details":false,
  "runtime.models.describe":false,
  "session.restore.inspect":false,
@@ -491,6 +493,7 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "workspace.pick": true,
   "workspace.forgetUnavailable": true,
   "workspace.remove": true,
+  "workspace.move": true,
   "workspace.file.create": true,
   "workspace.file.writeText": true,
   "workspace.directory.create": true,
@@ -729,6 +732,7 @@ function preserveHostOwnedCommand(command: CommandState): boolean {
     || command.commandName === "workspace.pick"
     || command.commandName === "workspace.forgetUnavailable"
     || command.commandName === "workspace.remove"
+    || command.commandName === "workspace.move"
     || command.commandName === "session.archive"
     || command.commandName === "session.unarchive"
     || command.commandName === "session.delete"

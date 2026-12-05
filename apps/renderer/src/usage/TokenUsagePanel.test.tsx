@@ -44,3 +44,18 @@ it("shows an honest empty state and keeps the separate counter available", () =>
   fireEvent.click(screen.getByRole("button", { name: "离线 Token 计数" }));
   expect(onOpenCounter).toHaveBeenCalledOnce();
 });
+
+it("shows reported Copilot credits as a lower bound with separate subagent and retry attribution across languages", () => {
+  const snapshot = { ...telemetry, copilotCredits: { unit: "credits" as const, reported: 1.275, unreportedCalls: 1,
+    subagents: { reported: 0.625, unreportedCalls: 0 }, retries: { reported: 0.15, unreportedCalls: 1 } } };
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><TokenUsagePanel telemetry={snapshot} view={undefined} onClose={() => {}} onOpenCounter={() => {}} /></I18nProvider>;
+  const view = render(page("zh"));
+  expect(screen.getByRole("region", { name: "Copilot AI 积分" }).textContent).toContain("1.275+");
+  expect(screen.getByText("其中子代理").nextElementSibling?.textContent).toBe("0.625");
+  expect(screen.getByText("其中重试前已计费的尝试").nextElementSibling?.textContent).toBe("0.15+");
+  view.rerender(page("en"));
+  expect(screen.getByRole("region", { name: "Copilot AI Credits" }).textContent).toContain("1.275+");
+  expect(screen.getByText("Of which discarded retry attempts")).toBeTruthy();
+  view.rerender(page("zh"));
+  expect(screen.getByText("服务端未报告费用的调用").nextElementSibling?.textContent).toBe("1");
+});

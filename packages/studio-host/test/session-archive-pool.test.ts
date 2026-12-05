@@ -33,6 +33,11 @@ test("one lazy archive Worker serves pages and revisions across view lifetimes, 
     assert.equal((await pool.reader(secondCwd).readPage({ sessionId: "session-b" })).items[0]?.itemId, "other");
     assert.equal((await pool.reader(cwd).readPage({ sessionId: "session-a" })).items.length, 3);
     assert.equal(pool.diagnostics().indexedSessions, 2);
+    await pool.suspend(async () => {
+      assert.equal(pool.diagnostics().workers, 0);
+      await assert.rejects(pool.reader(cwd).readPage({ sessionId: "session-a" }), /being moved/);
+    });
+    assert.equal((await pool.reader(cwd).readPage({ sessionId: "session-a" })).items.length, 3);
   } finally { await pool.dispose(); }
   assert.equal(pool.diagnostics().workers, 0);
 });

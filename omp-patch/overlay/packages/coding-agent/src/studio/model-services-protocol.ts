@@ -1,5 +1,6 @@
 import type { RuntimeModelChoice } from "./workbench-protocol";
 import type { AccountResetPolicy, AccountResetPolicyKey } from "./accounts-protocol";
+import type { ProviderEngineDetection } from "./generated/contracts/model-services";
 import { runtimeText } from "./locale";
 
 export interface ModelSystemPromptSelection {
@@ -85,6 +86,7 @@ export interface RuntimeModelThinking {
 	suppressWhenOff?: boolean;
 	requiresEffort?: boolean;
 	unverified?: boolean;
+	dialectUnverified?: boolean;
 }
 export interface RuntimeModelCost {
 	input: number;
@@ -171,6 +173,7 @@ export interface ModelAvailablePage {
 	total: number;
 	truncated: boolean;
 	models: RuntimeAvailableModel[];
+	providerEngines?: Readonly<Record<string, ProviderEngineDetection>>;
 }
 export interface ModelProviderRoster {
 	total?: number;

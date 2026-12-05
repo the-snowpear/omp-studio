@@ -1,0 +1,33 @@
+.tc-gitlab,
+.tc-forge-group {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+.tc-forge-group {
+  padding: 9px 10px;
+  border-left: 2px solid var(--border);
+}
+.tc-forge-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+.tc-forge-row small {
+  flex-basis: 100%;
+}
+.tc-forge-checkout {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.tc-forge-log summary {
+  cursor: pointer;
+}
+.tc-forge-output {
+  min-width: 0;
+  overflow: auto;
+  max-height: 26rem;
+}

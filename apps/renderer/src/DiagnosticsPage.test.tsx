@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CommandReceipt, CommandRequestId, EnvironmentReadModel, RuntimeConnection, StudioClient } from "@omp-studio/client-contract";
+import type { ClientBootstrap, CommandReceipt, CommandRequestId, EnvironmentReadModel, RuntimeConnection, StudioClient } from "@omp-studio/client-contract";
 import { DiagnosticsPage, DIAGNOSTICS_INTENT_KEY, setDiagnosticsIntent } from "./DiagnosticsPage";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
@@ -29,6 +29,66 @@ function fakeClient(): StudioClient & { readonly query: ReturnType<typeof vi.fn>
     readonly command: ReturnType<typeof vi.fn>;
   };
 }
+
+it("shows native credential policy and only displays prediction acceptance from the native journal", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  const capabilities = { capabilities: ["diagnostics.debug.status", "diagnostics.debug.capture"].map(id => ({ id, grade: "stable" })) } as ClientBootstrap["capabilityManifest"];
+  const command = vi.fn(async (name: string) => ({ requestId: name }));
+  const client = { ...fakeClient(), command, subscribe: (scope: { requestId: string }, receive: (event: unknown) => void) => {
+    const result = scope.requestId === "diagnostics.debug.status"
+      ? { platform: "linux", captures: ["memory"], authEncryption: { mode: "on", source: "environment", keychainAvailable: false, sealingNewWrites: false },
+          predictions: { source: "native-history", offered: 3, accepted: 1 } }
+      : { id: "captured", kind: "memory", asset: { artifactId: "library-id", name: "runtime-memory.json" } };
+    queueMicrotask(() => receive({ kind: "command.receipt", receipt: { requestId: scope.requestId, status: "completed", result: { result } } }));
+    return () => {};
+  } } as unknown as StudioClient;
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+    <PreviewModeProvider switchEnabled>
+      <DiagnosticsPage client={client} recoveryClient={recoveryClient} nativeContext={{ sessionId: "session", available: true, capabilities }} />
+    </PreviewModeProvider>
+  </I18nProvider>;
+  const { rerender } = render(page("zh"));
+  expect(await screen.findByText("OMP_AUTH_ENCRYPT")).toBeTruthy();
+  expect(screen.getByText("33.3% · 1/3")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "内存统计" }));
+  await screen.findByText("runtime-memory.json");
+  expect(command).toHaveBeenCalledWith("diagnostics.debug.capture", { sessionId: "session", capture: { kind: "memory" } });
+  rerender(page("en"));
+  expect(screen.getByText("Forced on")).toBeTruthy();
+  expect(screen.getByText("New local credential writes are stored in plaintext")).toBeTruthy();
+  expect((screen.getByRole("button", { name: "CPU profile (10 s)" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByText("runtime-memory.json")).toBeTruthy();
+  rerender(page("zh"));
+  expect(screen.getByText("强制开启")).toBeTruthy();
+  expect(screen.getByText("runtime-memory.json")).toBeTruthy();
+  expect(command).toHaveBeenCalledTimes(2);
+});
+
+it("uses the capture fixture with markers off and keeps its result through a language switch", async () => {
+  const client = fakeClient();
+  const previous = window.location.href;
+  window.history.replaceState({}, "", "?preview=1&marks=off");
+  try {
+    const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+      <PreviewModeProvider switchEnabled>
+        <DiagnosticsPage client={client} recoveryClient={recoveryClient} />
+      </PreviewModeProvider>
+    </I18nProvider>;
+    const { rerender } = render(page("zh"));
+    fireEvent.click(screen.getByRole("button", { name: "进程概况" }));
+    expect(screen.getByText("omp-report.json")).toBeTruthy();
+    rerender(page("en"));
+    expect(screen.getByText("OS keychain")).toBeTruthy();
+    expect(screen.getByText("omp-report.json")).toBeTruthy();
+    expect(screen.queryByText("Demo", { exact: true })).toBeNull();
+    rerender(page("zh"));
+    expect(screen.getByText("系统密钥库")).toBeTruthy();
+    expect(screen.getByText("omp-report.json")).toBeTruthy();
+    expect(client.command).not.toHaveBeenCalled();
+  } finally {
+    window.history.replaceState({}, "", previous);
+  }
+});
 
 // The recovery inventory uses a root client, independent of the Runtime fixtures below.
 const recoveryClient = { query: async () => ({ workspaces: [] }) } as unknown as StudioClient;

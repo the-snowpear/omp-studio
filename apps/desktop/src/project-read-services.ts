@@ -1,9 +1,10 @@
 import { join, resolve } from "node:path";
-import { SessionArchiveWorkerPool, SessionTelemetryStore, type SessionArchiveReaderPort } from "@omp-studio/studio-host";
+import { SessionArchiveWorkerPool, SessionTelemetryStore, type SessionArchiveReaderPort, type WorkspaceMovePaths } from "@omp-studio/studio-host";
 import { SharedArchiveTelemetry, SharedProjectReads } from "@omp-studio/host-client-api";
 import type { QueryResult } from "@omp-studio/client-contract";
 import { registerHostReadDiagnostics } from "./desktop-performance.js";
 import { onDesktopLanguageChange } from "./desktop-language-shared.js";
+import { IsolatedForwarder } from "./interaction-host.js";
 
 /** Authority lifetime; workspace paths are captured, never read from a mutable selection. */
 export class ProjectReadServices {
@@ -13,6 +14,7 @@ export class ProjectReadServices {
   readonly #stopLanguage = onDesktopLanguageChange(() => this.metadata.invalidate());
   readonly #stores = new Map<string, SessionTelemetryStore>();
   readonly #services = new Map<string, object>();
+  readonly #moves = new IsolatedForwarder<WorkspaceMovePaths>();
   readonly #unregister = registerHostReadDiagnostics(() => {
     const counters: Record<string, number> = {};
     for (const [name, source] of [["archiveCache", this.archiveBudget], ["projectReads", this.metadata], ["telemetryReads", this.telemetry]] as const)
@@ -21,6 +23,14 @@ export class ProjectReadServices {
   });
   archive(cwd: string): SessionArchiveReaderPort {
     return this.archiveBudget.reader(cwd);
+  }
+  onMoved(listener: (paths: WorkspaceMovePaths) => void): () => void {
+    return this.#moves.subscribe(listener);
+  }
+  projectMoved(paths: WorkspaceMovePaths): void {
+    this.metadata.invalidate();
+    this.telemetry.invalidate();
+    this.#moves.publish(paths);
   }
   /** Bind once per method call; an awaited read cannot follow a later cwd change. */
   scoped<T extends object>(kind: string, current: () => string | undefined, create: (cwd: string | undefined) => T): T {

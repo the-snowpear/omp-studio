@@ -1,4 +1,4 @@
-import type { CommandInput, CommandResult, QueryInput, QueryResult } from "@omp-studio/client-contract";
+import type { CommandInput, CommandResult, GitLabQuery, QueryInput, QueryResult } from "@omp-studio/client-contract";
 import type { ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
 import type { ManagedSkillSourceRegistry } from "./managed-skill-provenance.js";
 import type { ModelAdaptationInput, ModelAdaptationResult, ModelCatalogRefreshResult } from "@omp-studio/client-contract";
@@ -495,6 +495,7 @@ export type HostRuntimeInstallProbe = () => RuntimeInstallState | Promise<Runtim
  * the facade only publishes the public read model and write receipts.
  */
 export interface HostModelsService {
+  previewProviderIcon?(value: string): Promise<{ image?: string }>;
   resolveAdaptation?(input: ModelAdaptationInput): Promise<ModelAdaptationResult>;
   refreshCatalog?(): Promise<ModelCatalogRefreshResult>;
   syncCatalogOnStartup?(options?: { readonly maxAgeMs?: number }): Promise<ModelCatalogRefreshResult | undefined>;
@@ -609,6 +610,7 @@ export interface HostWorkspaceService {
   pick(input?: { readonly name?: string }): Promise<WorkspaceListReadModel>;
   forgetUnavailable?(): Promise<WorkspaceListReadModel>;
   remove?(input: { readonly workspaceId: WorkspaceId; readonly deleteSessions?: boolean }): Promise<WorkspaceListReadModel>;
+  move?(input: CommandInput<"workspace.move">): Promise<WorkspaceListReadModel>;
 }
 
 /** Host-owned workspace-relative file tree and mutation adapter. */
@@ -662,6 +664,10 @@ export interface HostGitService {
   onExternalRepositoryChange?(listener: (change: { readonly workspaceId: WorkspaceId }) => void): () => void;
   /** Optional: release Host-side resources (watchers, timers). */
   dispose?(): void;
+}
+
+export interface HostGitLabService {
+  query<K extends GitLabQuery>(name: K, input: QueryInput<K>): Promise<QueryResult<K>>;
 }
 
 /** Host-owned GitHub CLI adapter. Tokens and gh configuration never cross this port. */

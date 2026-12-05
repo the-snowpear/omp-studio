@@ -67,6 +67,9 @@ export function projectAvailableRuntimeModel(model: Model, discovery?: ProviderD
 						...(thinking.suppressWhenOff === undefined ? {} : { suppressWhenOff: thinking.suppressWhenOff }),
 						...(thinking.requiresEffort === undefined ? {} : { requiresEffort: thinking.requiresEffort }),
 						...(thinking.unverified === undefined ? {} : { unverified: thinking.unverified }),
+						...(thinking.dialectUnverified === undefined
+							? {}
+							: { dialectUnverified: thinking.dialectUnverified }),
 					},
 				}
 			: {}),
@@ -207,7 +210,7 @@ export class StudioModelRosterService {
 		const available = operation.providers
 			? registry.getAvailableForProviders(new Set(operation.providers), "all")
 			: registry.getAvailable("all");
-		return this.#snapshots.create(
+		const page = this.#snapshots.create(
 			operation.sessionId,
 			this.#version,
 			available
@@ -216,6 +219,7 @@ export class StudioModelRosterService {
 			operation.limit ?? 200,
 			available.length,
 		);
+		return { ...page, providerEngines: registry.describeProviderEngines(available.map(model => model.provider)) };
 	}
 
 	/** Explicit operator refresh, including native command-backed credentials and every provider kind. */

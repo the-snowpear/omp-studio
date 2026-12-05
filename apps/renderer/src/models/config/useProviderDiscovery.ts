@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import type { StudioClient } from "@omp-studio/client-contract";
+import { providerDraftApi, type StudioClient } from "@omp-studio/client-contract";
 import { useI18n } from "../../i18n";
 import { usePreviewMode } from "../../preview/PreviewContext";
 import { hostErrorMessage } from "../../hostError";
@@ -26,7 +26,7 @@ export function useProviderDiscovery({ client, editorState, catalogVersion, setE
   const fetchIdentity = useRef("");
   const [rawFetchDetail, setFetchDetail] = useState<RawFetchDetail | null>(null);
   const [candidates, setCandidates] = useState<FetchedModelCandidate[] | null>(null);
-  const currentFetchIdentity = JSON.stringify([editorState?.id, editorState?.api, editorState?.transport, editorState?.endpointUrl]);
+  const currentFetchIdentity = JSON.stringify([editorState?.id, editorState && providerDraftApi(editorState), editorState?.transport, editorState?.endpointUrl]);
   fetchIdentity.current = currentFetchIdentity;
   useEffect(() => { fetchGeneration.current += 1; setCandidates(null); setFetching(false); }, [currentFetchIdentity]);
   /**
@@ -40,6 +40,7 @@ export function useProviderDiscovery({ client, editorState, catalogVersion, setE
     // editor's exit animation must not resurrect a closed form.
     if (editorState === null) return;
     const providerId = draft.id.trim();
+    const api = providerDraftApi(draft);
     const endpointUrl = draft.endpointUrl.trim();
     if (!providerId || !endpointUrl) {
       toast(!providerId ? t("modelConfig.toastFillProviderIdFirst") : t("modelConfig.toastFillBaseUrlFirst"));
@@ -59,7 +60,7 @@ export function useProviderDiscovery({ client, editorState, catalogVersion, setE
           ...(model.tools === undefined ? {} : { tools: model.tools }),
           ...(model.cost ? { cost: model.cost } : {}),
         };
-        const input = { providerId, api: draft.api, modelId: model.id, name: model.name, endpoint, ...(catalogVersion ? { catalogVersion } : {}) };
+        const input = { providerId, api, modelId: model.id, name: model.name, endpoint, ...(catalogVersion ? { catalogVersion } : {}) };
         const result = preview ? previewModelAdaptation(input) : await client.query("models.adaptation.resolve", input).catch(() => undefined);
         return [model.id, result] as const;
       }));
@@ -84,7 +85,7 @@ export function useProviderDiscovery({ client, editorState, catalogVersion, setE
       const result = await runProbe(client, {
         providerId,
         endpointUrl,
-        api: draft.api,
+        api,
         transport: draft.transport || "direct",
         advertisedReasoning: draft.advertisedReasoning !== false,
         ...(secret ? { apiKey: secret } : {}),

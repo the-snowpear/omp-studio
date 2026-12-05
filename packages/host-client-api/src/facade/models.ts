@@ -40,7 +40,7 @@ type ModelsCommandName =
 const QUERY_NAMES = new Set<QueryName>([
   "models.available.read", "models.available.release", "models.antigravity.readiness",
   "models.systemTemplates.list", "models.systemTemplates.inspect", "models.systemTemplates.file.read",
-  "models.auth.providers.read", "models.adaptation.resolve", "models.get",
+  "models.auth.providers.read", "models.adaptation.resolve", "models.get", "models.provider.iconPreview",
 ]);
 
 /** Model configuration, availability, authentication and provider policy. */
@@ -84,6 +84,12 @@ export class ModelsFacade {
       }
       case "models.get": {
         const result = await this.#queryModels();
+        return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
+      }
+      case "models.provider.iconPreview": {
+        const service = this.#context.options.models;
+        const { value } = request.input as { value: string };
+        const result = await service?.previewProviderIcon?.(value) ?? {};
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
     }

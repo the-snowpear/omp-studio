@@ -1,13 +1,20 @@
 import type { DictationConfiguration } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 
+export function dictationModeLabel(mode: DictationConfiguration["mode"], zh: boolean): string {
+  if (mode === "streaming") return zh ? "边说边显示" : "Live words";
+  if (mode === "segmented") return zh ? "停顿后分段显示" : "Updates between phrases";
+  return zh ? "停止后转写" : "Transcribes after stopping";
+}
+
 export function DictationDetails({ configuration }: { configuration: DictationConfiguration }) {
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const t = (cn: string, en: string) => zh ? cn : en;
-  const mode = configuration.mode === "streaming" ? t("边说边显示", "Live words") : configuration.mode === "segmented" ? t("停顿后分段显示", "Updates between phrases") : t("停止后转写", "Transcribes after stopping");
+  const mode = dictationModeLabel(configuration.mode, zh);
   return <div className="dictation-details">
     <div><span className="dictation-model">{configuration.model || t("未选择模型", "No model selected")}</span><span className="chip gray xs">{configuration.cloud ? t("云端", "Cloud") : t("本机", "Local")}</span></div>
     <p>{configuration.language || t("自动检测语言", "Detect language")} · {mode}</p>
+    {configuration.transcriptionApi === "xai-stt" ? <p className="tiny muted"><code>xAI /stt</code> · {t("返回逐词时间戳。服务不支持提示词、温度或分段时间戳。", "Returns word timestamps. The API does not accept prompts, temperature, or segment timestamps.")}</p> : null}
     <p>{t("按住说话", "Hold to talk")}：{(configuration.hotkeys?.pushToTalk ?? ["space"]).join(" / ") || t("未绑定", "Unassigned")} · {t("切换录音", "Toggle recording")}：{configuration.hotkeys?.toggle.join(" / ") || t("未绑定", "Unassigned")}</p>
     {configuration.languageSupport === "unsupported" ? <p className="dictation-warning">{t("当前模型不支持所选语言，请更换模型或语言。", "This model does not support the selected language. Choose another model or language.")}</p> : configuration.languageSupport === "unknown" ? <p className="tiny muted">{t("该模型的语言覆盖尚未确认，请用短句测试后再长段听写。", "Language coverage is unverified. Test a short phrase before a longer recording.")}</p> : null}
     {configuration.providerPolicy?.mode === "active-provider" ? <p className="dictation-policy" data-blocked={configuration.blockedReason === "provider-restricted" || undefined}>

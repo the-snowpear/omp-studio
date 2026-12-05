@@ -2,6 +2,77 @@ import { describe, expect, it, mock } from "bun:test";
 import { Settings } from "../src/config/settings";
 import type { AgentSession } from "../src/session/agent-session";
 import { projectQuota, StudioAccountStatusService } from "../src/studio/services/account-status-service";
+import { githubCopilotUsageProvider } from "../../ai/src/usage/github-copilot";
+import { buildStudioSessionTelemetry, type StudioTelemetrySessionPort } from "../src/studio/session-telemetry";
+import type { SessionEntry } from "../src/session/session-entries";
+
+it.each([true, false])("preserves native Copilot token_based_billing=%s quota units", async tokenBasedBilling => {
+	const report = await githubCopilotUsageProvider.fetchUsage(
+		{
+			provider: "github-copilot",
+			credential: { type: "oauth", accessToken: "fixture" },
+		},
+		{
+			fetch: async input =>
+				String(input).endsWith("/copilot_internal/user")
+					? Response.json({
+							copilot_plan: "business",
+							token_based_billing: tokenBasedBilling,
+							quota_snapshots: {
+								premium_interactions: {
+									entitlement: 1500,
+									remaining: 1000,
+									percent_remaining: 66.7,
+									unlimited: false,
+								},
+							},
+						})
+					: Response.json({ login: "fixture" }),
+		},
+	);
+	expect(report).not.toBeNull();
+	const quota = projectQuota(report!);
+	expect(quota.find(row => row.id === "copilot:premium")?.amount).toMatchObject({
+		unit: tokenBasedBilling ? "credits" : "requests",
+		used: 500,
+		limit: 1500,
+	});
+});
+
+it("attributes reported Copilot credits to subagents and discarded retries without double counting", () => {
+	const entries = [
+		{
+			id: "retry",
+			type: "model_usage",
+			purpose: "discarded-turn",
+			usage: { aiu: { nano: 150_000_000 }, totalTokens: 20 },
+		},
+		{ id: "missing", type: "model_usage", purpose: "discarded-turn", usage: { aiuMissing: true, totalTokens: 10 } },
+	] as unknown as SessionEntry[];
+	const session: StudioTelemetrySessionPort = {
+		messages: [],
+		getContextBreakdown: () => undefined,
+		getSessionStats: () => ({
+			tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			cost: 0,
+			aiu: { nano: 1_275_000_000, unknownCalls: 2 },
+		}),
+		sessionManager: {
+			getEntriesView: () => entries,
+			getUsageStatistics: () => ({ aiuNano: 650_000_000, aiuUnknownCalls: 1 }),
+		},
+	};
+	const input = { sessionId: "credits", capturedAt: "2026-12-06T00:00:00Z", session };
+	const credits = {
+		unit: "credits" as const,
+		reported: 1.275,
+		unreportedCalls: 2,
+		subagents: { reported: 0.625, unreportedCalls: 1 },
+		retries: { reported: 0.15, unreportedCalls: 1 },
+	};
+	expect(buildStudioSessionTelemetry(input).copilotCredits).toEqual(credits);
+	expect(buildStudioSessionTelemetry(input).copilotCredits).toEqual(credits);
+});
 
 describe("Studio read-only account status", () => {
 	it("refreshes status without redemption or ambiguous cross-organization quota assignment", async () => {

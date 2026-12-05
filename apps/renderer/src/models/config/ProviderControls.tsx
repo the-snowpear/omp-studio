@@ -236,6 +236,9 @@ export function ModelCaps({ model }: { model: ModelCatalogEntry }) {
       {model.maxContextWindow ? <span className="chip gray xs" data-tip={t("modelConfig.extendedWindow")}>{fmtK(model.maxContextWindow)} ext</span> : null}
       {model.image ? <span className="chip blue xs chip-icon" data-tip={t("modelConfig.tipImage")}><Icon name="image" extra="sm" /></span> : null}
       {model.reasoning ? <span className="chip purple xs chip-icon" data-tip={t("modelConfig.tipThinking")}><Icon name="brain" extra="sm" /></span> : null}
+      {model.thinkingConfig?.dialectUnverified ? <span className="chip amber xs">
+        {zh ? "Thinking 协议未验证" : "Thinking dialect unverified"}
+      </span> : null}
       {model.tools ? <span className="chip gray xs chip-icon" data-tip={t("modelConfig.tipTools")}><Icon name="wrench" extra="sm" /></span> : null}
       {showRate ? <span className="chip gray xs">${rate(current.cost?.input)}/${rate(current.cost?.output)}</span> : null}
       {statusChip}

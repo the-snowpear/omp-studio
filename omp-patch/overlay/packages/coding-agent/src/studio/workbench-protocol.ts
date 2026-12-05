@@ -58,6 +58,8 @@ import { PREDICTION_KINDS } from "./generated/contracts/prediction-channel";
 import { validatePredictionChannelOperation } from "./prediction-channel-protocol";
 import { MAINTENANCE_OPERATION_KINDS, MAINTENANCE_READ_KINDS } from "./generated/contracts/maintenance";
 import { validateMaintenanceOperation } from "./maintenance-protocol";
+import { PROCESS_DIAGNOSTICS_KINDS, PROCESS_DIAGNOSTICS_READ_KINDS } from "./generated/contracts/process-diagnostics";
+import { validateProcessDiagnosticsOperation } from "./process-diagnostics-protocol";
 import { ARCHIVE_OPERATION_KINDS } from "./generated/contracts/archive";
 import { validateArchiveOperation } from "./archive-protocol";
 import { AGENT_MODEL_KINDS } from "./generated/contracts/agent-model";
@@ -146,6 +148,7 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"prediction.prepare",
 	"prediction.release",
 	...MAINTENANCE_READ_KINDS,
+	...PROCESS_DIAGNOSTICS_READ_KINDS,
 	...ARCHIVE_OPERATION_KINDS,
 	"agent.model.inspect",
 	"session.restore.inspect",
@@ -254,6 +257,7 @@ export const WORKBENCH_DOMAINS = {
 	titles: registerDomain(SESSION_TITLES_KINDS, validateSessionTitlesOperation),
 	prediction: registerDomain(PREDICTION_KINDS, validatePredictionChannelOperation),
 	maintenance: registerDomain(MAINTENANCE_OPERATION_KINDS, validateMaintenanceOperation),
+	processDiagnostics: registerDomain(PROCESS_DIAGNOSTICS_KINDS, validateProcessDiagnosticsOperation),
 	archive: registerDomain(ARCHIVE_OPERATION_KINDS, validateArchiveOperation),
 	agentModels: registerDomain(AGENT_MODEL_KINDS, validateAgentModelOperation),
 	sessionRestore: registerDomain(SESSION_RESTORE_KINDS, validateSessionRestoreOperation),

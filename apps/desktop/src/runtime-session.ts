@@ -48,6 +48,7 @@ import {
   createBridgeBootstrap,
   createWindowsBridgeAclPort,
   ensurePrivateSocketDirectory,
+  relativeWorkspacePath,
   sweepStaleSockets,
   type BridgeBootstrap,
   type RuntimeContainmentPort,
@@ -57,6 +58,8 @@ import {
   type WindowsBridgeAclPort,
 } from "@omp-studio/studio-host";
 import { timeTravelService } from "./time-travel-service.js";
+import { observeForgeUpdates } from "./forge-updates.js";
+import { IsolatedForwarder } from "./interaction-host.js";
 import { registerPerformanceController } from "./desktop-performance.js";
 import { desktopSocketTmpRoot } from "./platform/desktop-paths.js";
 import type {
@@ -234,6 +237,7 @@ interface ResidentRuntime {
   lastActivityAt: string;
   lastCommitSeq: number;
   unsubscribePublication: (() => void) | undefined;
+  unsubscribeForge: (() => void) | undefined;
   heartbeatTimer: ReturnType<typeof setInterval> | undefined;
   idleTimer: ReturnType<typeof setTimeout> | undefined;
 }
@@ -307,6 +311,7 @@ export function createDesktopRuntimeSessionPort(
   let lastDisconnect: HostRuntimeDisconnect | undefined;
   let sessionSink: ((session: DesktopRuntimeSession | undefined) => void) | undefined;
   const residentSinks = new Set<(change: DesktopResidentsChange) => void>();
+  const forgeChanges = new IsolatedForwarder<WorkspaceId>();
   /**
    * Several owners follow the active project (the composition's facade context
    * and the Main-process workspace cwd used by chrome), so this is a set
@@ -442,6 +447,9 @@ export function createDesktopRuntimeSessionPort(
 
   const trackResidentPublication = (resident: ResidentRuntime, session: DesktopRuntimeSession): void => {
     resident.unsubscribePublication?.();
+    resident.unsubscribeForge?.();
+    const onForgeEvent = observeForgeUpdates(() => forgeChanges.publish(resident.workspace.workspaceId as WorkspaceId));
+    resident.unsubscribeForge = session.controller.onConversationEvent?.(forward => onForgeEvent(forward.envelope.event));
     resident.unsubscribePublication = undefined;
     resident.session = session;
     const current = session.controller.publication();
@@ -590,6 +598,7 @@ export function createDesktopRuntimeSessionPort(
       throw error;
     }
     resident.unsubscribePublication?.();
+    resident.unsubscribeForge?.();
     resident.unsubscribePublication = undefined;
     if (resident.heartbeatTimer !== undefined) clearInterval(resident.heartbeatTimer);
     resident.heartbeatTimer = undefined;
@@ -706,6 +715,7 @@ export function createDesktopRuntimeSessionPort(
         lastActivityAt: new Date().toISOString(),
         lastCommitSeq: 0,
         unsubscribePublication: undefined,
+        unsubscribeForge: undefined,
         heartbeatTimer: undefined,
         idleTimer: undefined,
       };
@@ -923,6 +933,32 @@ export function createDesktopRuntimeSessionPort(
 
   return {
     supportsConcurrentSessions: true,
+    attachForgeSink: listener => forgeChanges.subscribe(listener),
+    withWorkspaceMove(paths, operation) {
+      return serialized(async () => {
+        const writers = [...residents.values()].filter(resident =>
+          relativeWorkspacePath(paths.source, resident.workspace.cwd) !== undefined);
+        if ([...residents.values()].some(resident =>
+          relativeWorkspacePath(paths.destination, resident.workspace.cwd) !== undefined)) {
+          throw new Error(desktopText("目标位置仍有常驻会话", "A resident session still uses the destination"));
+        }
+        for (const resident of writers) {
+          if (await resident.port.confirmClose?.() === false) {
+            throw new Error(desktopText("请关闭该项目的常驻会话后重试", "Close the project's resident sessions and try again"));
+          }
+        }
+        for (const resident of writers) {
+          const wasActive = resident.sessionId === activeSessionId;
+          await stopResident(resident);
+          if (wasActive) sessionSink?.(undefined);
+        }
+        await operation();
+        if (workspace) {
+          const suffix = relativeWorkspacePath(paths.source, workspace.cwd);
+          if (suffix !== undefined) adoptWorkspace({ ...workspace, cwd: join(paths.destination, suffix) });
+        }
+      });
+    },
     sessionFor(sessionId, workspaceId) {
       const resident = residents.get(sessionId);
       return workspaceId === undefined || resident?.workspace.workspaceId === workspaceId ? resident?.session : undefined;

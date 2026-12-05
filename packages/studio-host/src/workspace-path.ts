@@ -10,7 +10,7 @@
  * NFD spellings of a name as the same file.
  */
 import { realpath as fsRealpath } from "node:fs/promises";
-import { posix, win32 } from "node:path";
+import { isAbsolute, relative, sep, posix, win32 } from "node:path";
 
 /** `/var`, `/tmp` and `/etc` are fixed symlinks into `/private` on every Mac. */
 const MAC_PRIVATE_ALIAS = /^\/private(?=\/(?:var|tmp|etc)(?:\/|$))/u;
@@ -29,6 +29,13 @@ export function workspacePathKey(path: string, platform: NodeJS.Platform = proce
 
 export function sameWorkspacePath(left: string, right: string, platform: NodeJS.Platform = process.platform): boolean {
   return workspacePathKey(left, platform) === workspacePathKey(right, platform);
+}
+
+/** Preserve the original spelling of descendants after comparing platform path identities. */
+export function relativeWorkspacePath(root: string, candidate: string): string | undefined {
+  const key = relative(workspacePathKey(root), workspacePathKey(candidate));
+  if (isAbsolute(key) || key === ".." || key.startsWith(`..${sep}`)) return undefined;
+  return key ? resolveFor(process.platform, candidate).split(sep).slice(-key.split(sep).length).join(sep) : "";
 }
 
 export interface CanonicalWorkspacePathOptions {

@@ -168,7 +168,11 @@ export function EvaluationPage({
       pendingIntentRef.current !== undefined;
     prevScopeRef.current = { client, workspaceId, preview };
     if (isPreviewLocaleOnly) {
-      previewRecords.current = previewEvaluationRecords(zh);
+      const titles = new Map(previewEvaluationRecords(zh).map(row => [row.id, row.title]));
+      previewRecords.current = previewRecords.current.map(row => {
+        const title = titles.get(row.id);
+        return title === undefined ? row : { ...row, title };
+      });
       setRecords(previewRecords.current);
       return;
     }
@@ -398,7 +402,7 @@ export function EvaluationPage({
   const review = () =>
     void action(async () => {
       if (!draft) return;
-      if ((draft.kind === "benchmark" || draft.kind === "instruction") && !draft.models.length)
+      if ("models" in draft && !draft.models.length)
         throw new Error(t("请选择至少一个模型。", "Select at least one model."));
       if (revising && draft.kind === "ratchet" && record) {
         if (preview)

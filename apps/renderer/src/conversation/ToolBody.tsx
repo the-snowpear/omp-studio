@@ -26,15 +26,21 @@ import {
   resolveFileIconMeta,
   taskJobs,
   toolActionsView,
+  toolDeclineNotice,
   toolFields,
   toolFilePath,
   toolKind,
+  toolResultFields,
   xdevToolName,
   type EditDiffRow,
 } from "./toolMeta";
 import { ToolCardScroll } from "./useToolCardFollowScroll";
 import { CompletionRing, JobTile, type JobTileData } from "./JobWidget";
 import { MarkdownText } from "./markdown";
+import { SpillLink, hasStudioInternalScheme, isStudioInternalUri } from "./SpillLink";
+import { parseMergeRequestLink } from "../git/mrLink";
+import { useForgeStatus } from "../git/ForgeCollection";
+import "./gitlabTool.css";
 import type { JobWidgetView } from "@omp-studio/studio-protocol";
 import { ComputerToolMedia } from "../computer/ComputerToolMedia";
 import { ActionsSteps } from "./ActionsSteps";
@@ -54,7 +60,7 @@ function ScrollPane(props: Omit<ComponentProps<typeof ToolCardScroll>, "follow">
 }
 
 export function TruncationMark() {
-  const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
+  const zh = useI18n().resolvedLanguage === "zh";
   return (
     <span className="chip gray xs" role="note" aria-label={zh ? "已截断" : "Truncated"}>
       {zh ? "已截断" : "Truncated"}
@@ -1155,6 +1161,77 @@ function GithubBody({ tool }: { tool: ToolView }) {
   );
 }
 
+function GitLabBody({ tool }: { tool: ToolView }) {
+  const { resolvedLanguage } = useI18n();
+  const zh = resolvedLanguage === "zh";
+  const status = useForgeStatus();
+  const fields = toolFields(tool);
+  const data = toolResultFields(tool);
+  const op = jsonString(fields.op) ?? "";
+  const path = jsonString(fields.path);
+  const mr = path ? parseMergeRequestLink(path) : undefined;
+  const watch = jsonRecord(data.watch);
+  const rows = (value: JsonValue | undefined) => Array.isArray(value)
+    ? value.map(row => jsonRecord(row)).filter(row => row !== undefined) : [];
+  const jobs = rows(watch?.jobs);
+  const failed = rows(watch?.failedLogs);
+  const checkouts = rows(data.checkouts);
+  const failedNames = jsonStringArray(data.failedJobs) ?? [];
+  const output = tool.result?.output ?? tool.output ?? jsonString(data.output) ?? "";
+  const headline = op === "job_log" ? (zh ? "任务日志" : "Job log")
+    : op === "mr_checkout" ? (zh ? "检出合并请求" : "Merge request checkouts")
+      : op.startsWith("pipeline") ? (zh ? "持续集成流水线" : "CI pipelines")
+        : op === "search_mrs" || mr?.kind === "list" ? (zh ? "合并请求列表" : "Merge requests")
+          : mr?.kind === "diff" ? (zh ? "合并请求差异" : "Merge request diff")
+            : op === "mr_discussions" ? (zh ? "合并请求讨论" : "Merge request discussions")
+              : op.startsWith("mr_") || mr ? (zh ? "合并请求" : "Merge request") : "GitLab";
+  const pipelineId = watch?.pipelineId ?? data.pipelineId ?? fields.pipeline;
+  const jobId = data.jobId ?? fields.job;
+  const state = jsonString(watch?.status ?? data.status);
+  return <div className="tc-gitlab">
+    <div className="tc-label"><Icon name="branch" extra="sm" /> {headline}</div>
+    <Kv pairs={[
+      [zh ? "项目" : "Project", data.repo ?? fields.repo],
+      [zh ? "流水线" : "Pipeline", pipelineId],
+      [zh ? "任务" : "Job", jobId],
+      [zh ? "分支" : "Branch", watch?.ref ?? data.branch ?? fields.ref],
+      [zh ? "状态" : "Status", state ? status(state) : undefined],
+    ]} />
+    {path && mr ? <SpillLink uri={path}>{path}</SpillLink> : null}
+    {jobs.length ? <section className="tc-forge-group" aria-label={zh ? "流水线任务" : "Pipeline jobs"}>
+      {jobs.map((job, index) => <div className="tc-forge-row" key={jsonNumber(job.id) ?? index}>
+        <strong>{jsonString(job.name)}</strong><span>{jsonString(job.stage)}</span>
+        <span className="chip xs gray">{status(jsonString(job.status))}</span>
+        {jsonString(job.failureReason) ? <small>{jsonString(job.failureReason)}</small> : null}
+      </div>)}
+    </section> : null}
+    {failed.length || failedNames.length ? <section className="tc-forge-group" aria-label={zh ? "失败任务" : "Failed jobs"}>
+      <div className="tc-label">{zh ? "失败任务" : "Failed jobs"}</div>
+      {failed.length ? failed.map((job, index) => <details key={jsonNumber(job.jobId) ?? index} className="tc-forge-log">
+        <summary>{jsonString(job.jobName)}{job.stage ? " · " + jsonString(job.stage) : ""}</summary>
+        {job.available === true && typeof job.tail === "string"
+          ? <ScrollPane className="tc-scroll"><ChunkedText text={job.tail} /></ScrollPane>
+          : <p className="tc-note">{jsonString(job.unavailableReason) ?? (zh ? "日志暂不可用" : "Log unavailable")}</p>}
+      </details>) : failedNames.map((name, index) => <div className="tc-forge-row" key={index}>{name}</div>)}
+    </section> : null}
+    {checkouts.length ? <section className="tc-forge-group" aria-label={zh ? "检出结果" : "Checkout results"}>
+      {checkouts.map((checkout, index) => <div className="tc-forge-checkout" key={index}>
+        <Kv pairs={[
+          [zh ? "合并请求" : "Merge request", checkout.mrIid ? "!" + String(checkout.mrIid) : undefined],
+          [zh ? "分支" : "Branch", checkout.branch],
+          [zh ? "远端" : "Remote", checkout.remote],
+          [zh ? "工作树" : "Worktree", checkout.worktreePath],
+        ]} />
+        {checkout.reused === true ? <span className="chip gray xs">{zh ? "已复用" : "Reused"}</span> : null}
+      </div>)}
+    </section> : null}
+    {output ? <div className="tc-forge-output">
+      {watch && tool.status === "running" ? <ScrollPane className="tc-scroll"><ChunkedText text={output} /></ScrollPane>
+        : <MarkdownText text={output} />}
+    </div> : null}
+  </div>;
+}
+
 function LspDiagnosticRow({
   sev,
   sevLabel,
@@ -1624,6 +1701,7 @@ function WebSearchBody({ tool }: { tool: ToolView }) {
   const answer = jsonString(data?.answer) ?? jsonString(response.answer) ?? jsonString(fields.answer) ?? jsonString(fields.output);
   const provider = jsonString(data?.provider) ?? jsonString(response.provider) ?? jsonString(fields.provider);
   const openExternal = (event: MouseEvent<HTMLAnchorElement>, url: string) => {
+    if (hasStudioInternalScheme(url)) { event.preventDefault(); return; }
     const chrome = (globalThis as { ompStudioChrome?: { openUrl?: (args: { url: string }) => unknown } }).ompStudioChrome;
     if (chrome?.openUrl === undefined) return;
     event.preventDefault(); chrome.openUrl({ url });
@@ -1641,6 +1719,9 @@ function WebSearchBody({ tool }: { tool: ToolView }) {
         {cites.map((entry, index) => {
           const cite = jsonRecord(entry) ?? {};
           const rawUrl = jsonString(cite.url) ?? (typeof entry === "string" ? entry : undefined);
+          if (rawUrl && hasStudioInternalScheme(rawUrl)) {
+            return isStudioInternalUri(rawUrl) ? <SpillLink key={index} uri={rawUrl}>{jsonString(cite.title) ?? rawUrl}</SpillLink> : null;
+          }
           const url = rawUrl === undefined ? undefined : normalizeUrl(rawUrl);
           if (url === undefined) return null;
           const title = jsonString(cite.title) ?? rawUrl;
@@ -1782,6 +1863,8 @@ export const ToolBody = memo(function ToolBody({ tool, follow }: { tool: ToolVie
   const kind = toolKind(tool);
   const fields = toolFields(tool);
   const refusal = jsonString(fields.errorKind);
+  const declineNotice = toolDeclineNotice(tool);
+  const { t } = useI18n();
   const live = follow ?? tool.status === "running";
   const inner =
     kind === "find" ? <FindBody tool={tool} /> :
@@ -1797,6 +1880,7 @@ export const ToolBody = memo(function ToolBody({ tool, follow }: { tool: ToolVie
     kind === "debug" ? <DebugBody tool={tool} /> :
     kind === "eval" ? <EvalBody tool={tool} /> :
     kind === "github" ? <GithubBody tool={tool} /> :
+    kind === "gitlab" ? <GitLabBody tool={tool} /> :
     kind === "lsp" ? <LspBody tool={tool} /> :
     kind === "inspect_image" ? <InspectBody tool={tool} /> :
     kind === "browser" ? <BrowserBody tool={tool} /> :
@@ -1825,6 +1909,11 @@ export const ToolBody = memo(function ToolBody({ tool, follow }: { tool: ToolVie
   return (
     <ToolCardLive.Provider value={live}>
       {tool.truncated === true ? <TruncationMark /> : null}
+      {declineNotice?.kind === "redirect" ? <aside className="tc-policy-notice" role="status" aria-label={t("toolInterceptor.redirect")}>
+        <strong>{t("toolInterceptor.redirect")} <code>{declineNotice.suggestedTool ?? declineNotice.toolName}</code></strong>
+        {declineNotice.suggestedTool ? <span className="tc-policy-origin">{t("toolInterceptor.originalTool", { tool: declineNotice.toolName })}</span> : null}
+        {declineNotice.reason ? <p>{declineNotice.reason}</p> : null}
+      </aside> : declineNotice?.kind === "user-refusal" ? <p className="tc-user-refusal" role="status">{t("toolInterceptor.denied")}</p> : null}
       {refusal ? <p role="status" className="tc-label">Edit refusal · {refusal}</p> : null}
       {inner}
       <ToolMedia tool={tool} />

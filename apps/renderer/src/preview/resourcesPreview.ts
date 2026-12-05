@@ -79,10 +79,13 @@ export function createPreviewLocalFiles(zh = isZh()): PreviewLocalFile[] {
 }
 
 export const PREVIEW_RESOURCE_EXAMPLES = {
+  git: "git://",
+  session: "session://",
   local: PREVIEW_RESOURCE.uri,
   omp: "omp://docs",
   attachment: "attachment://1",
   conflict: "conflict://1/ours",
+  mr: "mr://gitlab.example.com/studio/tools/omp-studio/47",
 } as const;
 
 const DOCS = "# OMP documentation\n\nBuilt-in documentation available to the runtime.\n\n## Getting started\n\n- Sessions and conversation history\n- Tools and command reference\n- Configuration and model roles\n\n## Working with resources\n\nlocal:// - files owned by the active session\nomp://docs - built-in documentation index\nattachment://1 - an image attached to this session\nconflict://1/ours - one side of a registered conflict\n\n## Editing local files\n\nOpen an existing UTF-8 text file, edit its contents, and save\nagainst the version returned when the file was opened.\n\nExternal changes require reopening the original file.\n";
@@ -101,7 +104,15 @@ export function readPreviewResource(uri: string, offset = 0, version?: string, z
   let text: string;
   let resourceVersion: string;
   if (uri === "artifact://1") return { ...readPreviewResource("local://1.log", offset, version, zh), uri };
-  if (uri.startsWith("local://")) {
+  if (uri.startsWith("git://")) {
+    text = uri === "git://" ? (zh ? "# Git 状态\n\n当前工作区干净。\n\n- 分支：main\n- 最近提交：`git://commit/abcdef123456`\n- 分支详情：`git://branch/main`\n" : "# Git status\n\nThe current workspace is clean.\n\n- Branch: main\n- Latest commit: `git://commit/abcdef123456`\n- Branch details: `git://branch/main`\n")
+      : (zh ? `# Git 资源\n\n地址：\`${uri}\`\n\n请在真实模式中读取 Runtime 返回的仓库内容。` : `# Git resource\n\nAddress: \`${uri}\`\n\nThe Runtime supplies the repository content in real mode.`);
+    resourceVersion = "a".repeat(64);
+  } else if (uri.startsWith("session://")) {
+    text = uri === "session://" ? (zh ? "# 最近会话\n\n- 会话：`session://01JDEMO0000000000000000000` · Workspace migration\n" : "# Recent sessions\n\n- Session: `session://01JDEMO0000000000000000000` · Workspace migration\n")
+      : (zh ? `# 会话记录\n\n地址：\`${uri}\`\n\n此记录只读。` : `# Session transcript\n\nAddress: \`${uri}\`\n\nThis transcript is read-only.`);
+    resourceVersion = "b".repeat(64);
+  } else if (uri.startsWith("local://")) {
     const file = createPreviewLocalFiles(zh).find(file => file.uri === uri);
     if (!file) throw new Error(zh ? "没有此本地资源" : "Local resource not found");
     text = file.text;
@@ -110,6 +121,11 @@ export function readPreviewResource(uri: string, offset = 0, version?: string, z
     text = DOCS; resourceVersion = "d".repeat(64);
   } else if (uri === "attachment://1") {
     return { uri, version: "e".repeat(64), offset: 0, total: 1, text: "Session attachment · workspace wireframe", truncated: false, image: { mimeType: "image/png", data: ATTACHMENT_PNG } };
+  } else if (uri.startsWith("mr://")) {
+    text = uri.includes("/diff")
+      ? "```diff\n--- a/src/theme.ts\n+++ b/src/theme.ts\n@@ -1 +1 @@\n-export const theme = 'light';\n+export const theme = getTheme();\n```"
+      : (zh ? "# !47 修复 Mermaid 主题切换\n\n合并到 main\n\n**审批**：通过" : "# !47 Fix Mermaid theme switching\n\nMerges into main\n\n**Approval**: approved");
+    resourceVersion = "c".repeat(64);
   } else if (Object.hasOwn(CONFLICT, uri)) {
     text = CONFLICT[uri as keyof typeof CONFLICT]; resourceVersion = "f".repeat(64);
   } else throw new Error(zh ? "找不到此资源，请检查地址" : "Resource not found; check the URI");

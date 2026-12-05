@@ -53,6 +53,7 @@ export function projectQuota(report: UsageReport, details = false): AccountQuota
 		return {
 			id: clean(limit.id) || "quota",
 			amount: {
+				// The provider normalizes token_based_billing per quota window.
 				unit: limit.amount.unit,
 				...(finite(limit.amount.used) ? { used: limit.amount.used } : {}),
 				...(finite(limit.amount.limit) ? { limit: limit.amount.limit } : {}),

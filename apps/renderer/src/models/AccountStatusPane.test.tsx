@@ -10,6 +10,25 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { ClientBootstrap, ClientEvent, StudioClient } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import { act } from "@testing-library/react";
+
+it.each(["credits", "requests"] as const)("displays Copilot %s with the native unit through zh/en/zh", async unit => {
+  const status = { ...PREVIEW_ACCOUNT_STATUS, accounts: [{ ...PREVIEW_ACCOUNT_STATUS.accounts[0]!, provider: "github-copilot",
+    limits: [{ id: "copilot:premium", label: "Native quota", status: "ok", amount: { unit, used: 500, limit: 1500, remaining: 1000 } }] }], unassigned: [] };
+  const commands: Record<string, unknown> = {};
+  const client = { command: vi.fn(async () => {
+    commands.status = { status: "completed", result: { result: status } };
+    return { requestId: "status" };
+  }), getState: () => ({ commands }), subscribe: () => () => {} } as unknown as StudioClient;
+  const capabilities = { capabilities: [{ id: "accounts.status", grade: "stable" }] } as ClientBootstrap["capabilityManifest"];
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><AccountStatusPane client={client} sessionId="s" capabilities={capabilities} standalone /></I18nProvider>;
+  const view = render(page("zh"));
+  expect(await screen.findByText(unit === "credits" ? "AI 积分" : "高级请求")).toBeTruthy();
+  view.rerender(page("en"));
+  expect(screen.getByText(unit === "credits" ? "AI Credits" : "Premium Requests")).toBeTruthy();
+  expect(screen.getByText(unit === "credits" ? /500.*1,500.*credits/ : /500.*1,500.*requests/)).toBeTruthy();
+  view.rerender(page("zh"));
+  expect(screen.getByText(unit === "credits" ? "AI 积分" : "高级请求")).toBeTruthy();
+});
 import { PREVIEW_ACCOUNT_STATUS, PREVIEW_SESSION_OAUTH } from "../preview/accountsPreview";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";

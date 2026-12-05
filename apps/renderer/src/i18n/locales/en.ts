@@ -1,6 +1,22 @@
 import type { LocaleDictionary } from "./zh";
 
 export const en: LocaleDictionary = {
+  toolInterceptor: {
+    judgeNote: "Question-based rules require a configured judge model role.",
+    failOpenNote: "Rules fail open: the tool call proceeds if the judge role is unavailable, times out, or errors. This is workflow guidance, not an enforcement boundary.",
+    rule: "Rule {index}", pathGroup: "Path group {index}", preserved: "Preserved entry {index}",
+    tools: "Tool names or globs", suggestedTool: "Suggested replacement tool", whenPolicy: "Approval policy filter", anyPolicy: "Any policy",
+    pattern: "Regex prefilter", flags: "Regex flags", question: "Yes/no question for judge", threshold: "Minimum probability (0–1)", message: "Guidance when matched",
+    addRule: "Add rule", addPathGroup: "Add path group", addPathKey: "Add path scope key", choosePathKey: "Choose a path key…",
+    removeRule: "Remove rule", removeEntry: "Remove entry", moveEntryUp: "Move entry up", moveEntryDown: "Move entry down", moveRuleUp: "Move rule up", moveRuleDown: "Move rule down", save: "Save rules",
+    redirect: "Redirected by tool rule", denied: "Denied by user", originalTool: "Original tool: {tool}",
+    validation: {
+      path: "A path group needs at least one non-empty path scope.", paths: "Path lists must contain only non-empty strings.",
+      message: "Rule {rule}.{nested} needs guidance text.", tools: "Tool names must be a string or a list of strings.",
+      policy: "Approval policy must be prompt or allow.", threshold: "Minimum probability must be between 0 and 1.", fields: "Suggested tool, pattern, flags, and question fields must be strings.",
+      pattern: "The regex pattern or flags are invalid.",
+    },
+  },
   schedule: {
     due: "Due · waiting for delivery while busy",
     missingDetails: "Enter a delivery time and a prompt.",

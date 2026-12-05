@@ -46,7 +46,7 @@ it("previews PR discussion and selected diffs as a reference without invoking th
   const client = { query: vi.fn(), command: vi.fn() } as unknown as StudioClient;
   const insert = vi.fn();
   render(<I18nProvider forcedLanguage="en"><PreviewModeProvider><GitHubPanel client={client} kind="pr" onReference={insert} /></PreviewModeProvider></I18nProvider>);
-  fireEvent.click(await screen.findByText("修复 Mermaid 主题切换并补充回归验证"));
+  fireEvent.click(await screen.findByText("Fix Mermaid theme switching and add regression test"));
   fireEvent.click(await screen.findByRole("tab", { name: "Discussion (2)" }));
   expect(screen.getByText("components/MermaidBlock.tsx:146")).toBeTruthy();
   fireEvent.click(screen.getByRole("tab", { name: "Files" }));
@@ -59,7 +59,7 @@ it("previews PR discussion and selected diffs as a reference without invoking th
   expect(insert.mock.calls[0]![0]).toMatchObject({ repository: { remote: "origin" }, item: { number: 47 }, comments: expect.any(Array), diffs: [expect.objectContaining({ path: "components/MermaidBlock.tsx" })] });
   expect(client.query).not.toHaveBeenCalled(); expect(client.command).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
-  expect(screen.getByText("修复 Mermaid 主题切换并补充回归验证")).toBeTruthy();
+  expect(screen.getByText("Fix Mermaid theme switching and add regression test")).toBeTruthy();
 });
 
 it("queries only the selected repository and preserves a loaded list when selecting details", async () => {
@@ -94,7 +94,7 @@ it("keeps preview PR actions local even inside the shared provider", async () =>
   render(<I18nProvider forcedLanguage="en"><PreviewModeProvider><GitWorkspaceProvider client={client}>
     <Revision /><GitHubPanel client={client} kind="pr" onReference={vi.fn()} />
   </GitWorkspaceProvider></PreviewModeProvider></I18nProvider>);
-  fireEvent.click(await screen.findByRole("button", { name: /完善模型与 MCP 入口.*#44/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Refine model and MCP entry points.*#44/ }));
   fireEvent.click(await screen.findByRole("button", { name: "Mark ready" }));
   expect(await screen.findByRole("button", { name: "Merge" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Mark ready" })).toBeNull();

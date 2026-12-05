@@ -5,6 +5,7 @@ import { type MediaDetail, isWorkbenchOperationKind, WORKBENCH_OPERATION_KINDS, 
 import { type QueueTakeback } from "@omp-studio/studio-protocol";
 import type { RuntimeMediaFiles } from "./runtime-media-files.js";
 import { isEvaluationOperationKind, isModelServicesKind, MODEL_SERVICES_COMMAND_KINDS, type ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
+import type { ProcessCaptureResult, ProcessDiagnosticsStatus } from "@omp-studio/studio-protocol";
 /**
  * Desktop semantic commands: session.create / session.resume / session.drop / interaction.respond
  * and P4 invoke that forwards the client requestId.
@@ -214,6 +215,7 @@ export function createDesktopSemanticCommands(options: {
   readonly makeDeleteService?: (cwd: string) => StudioSessionDeleteService;
   /** Shared by the root Host and all of its scoped conversation clients. */
   readonly sessionFileOperations?: Map<ThreadId, Promise<unknown>>;
+  readonly isMovingProject?: () => boolean;
   readonly finishManagedArtifacts?: (sessionId: string, deleteManagedArtifacts: boolean, workspaceId?: string) => Promise<void>;
   /** Lazy telemetry store so deleted sessions leave no telemetry record. */
   readonly telemetryStore?: () => { readonly remove?: (sessionId: string) => Promise<void> | void };
@@ -245,6 +247,11 @@ export function createDesktopSemanticCommands(options: {
   const archiveFactory = options.archive;
   const sessionFileOperations = options.sessionFileOperations ?? new Map();
   function withSessionFileOperation<T>(threadId: ThreadId, run: () => Promise<T>): Promise<T> {
+    if (options.isMovingProject?.()) {
+      return Promise.reject(new StudioHostError("CAPABILITY_UNAVAILABLE", desktopText(
+        "项目文件夹正在迁移，请在迁移完成后重试", "A project folder is moving. Try again after the move finishes",
+      )));
+    }
     const previous = sessionFileOperations.get(threadId) ?? Promise.resolve();
     const pending = previous.catch(() => undefined).then(run);
     sessionFileOperations.set(threadId, pending);
@@ -514,6 +521,9 @@ export function createDesktopSemanticCommands(options: {
       if (snapshot === undefined || hello === undefined) {
         throw missingRuntime("Runtime snapshot is unavailable");
       }
+      if (operation.kind === "diagnostics.debug.capture" && (!mediaDirectory || !options.mediaFiles)) {
+        throw missingRuntime(desktopText("此连接无法保存诊断产物", "This connection cannot save diagnostic artifacts"));
+      }
       if (operation.kind === "worktrees.session.resume.prepare") {
         // A new selection supersedes both aliases of an earlier preparation,
         // including when this attempt fails or now needs an explicit workspace.
@@ -622,6 +632,15 @@ export function createDesktopSemanticCommands(options: {
           const result = { ...native,asset:{...native.asset,artifactId:record.artifactId} };
           return {snapshot:latest,result:operation.kind === "maintenance.session.export"?result:{...(receipt.result as SessionExportStatus),result}};
         }
+      }
+      if (operation.kind === "diagnostics.debug.status" && (!mediaDirectory || !options.mediaFiles)) {
+        const status = receipt.result as ProcessDiagnosticsStatus;
+        return { snapshot: latest, result: { ...status, captures: [], unavailableReason: "artifact-channel" } };
+      }
+      if (operation.kind === "diagnostics.debug.capture") {
+        const { id, asset, ...capture } = receipt.result as ProcessCaptureResult;
+        const record = await options.mediaFiles!.promote(mediaDirectory!, operation.sessionId, mediaWorkspaceId, id, asset);
+        return { snapshot: latest, result: { ...capture, id, asset: { ...asset, artifactId: record.artifactId } } };
       }
       if (operation.kind === "media.read") {
         if (!mediaDirectory || !options.mediaFiles) throw missingRuntime("The private desktop media channel is unavailable");

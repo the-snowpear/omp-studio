@@ -94,6 +94,7 @@ export const KIND_ICON: Record<string, IconName> = {
   debug: "bug",
   eval: "flask",
   github: "commit",
+  gitlab: "branch",
   lsp: "cpu",
   inspect_image: "image",
   browser: "globe",
@@ -139,6 +140,7 @@ export const KIND_LABEL: Record<string, string> = {
   debug: "Debug",
   eval: "Eval",
   github: "GitHub",
+  gitlab: "GitLab",
   lsp: "LSP",
   inspect_image: "Inspect",
   browser: "Browser",
@@ -229,6 +231,27 @@ export function toolResultFields(tool: ToolView): { readonly [key: string]: Json
   const data = jsonRecord(tool.result?.data) ?? {};
   const inner = jsonRecord(jsonRecord(data.xdev)?.inner);
   return inner === undefined ? data : { ...data, ...inner };
+}
+
+export type ToolDeclineNotice =
+  | { readonly kind: "redirect"; readonly toolName: string; readonly reason: string; readonly suggestedTool?: string }
+  | { readonly kind: "user-refusal" };
+
+/** Split native tool-policy guidance from a direct user refusal. */
+export function toolDeclineNotice(tool: ToolView): ToolDeclineNotice | undefined {
+  const fields = toolResultFields(tool);
+  const output = tool.result?.output ?? tool.output ?? jsonString(fields.error) ?? jsonString(fields.message) ?? "";
+  const text = output.trim();
+  const redirect = /^Tool "([^"]+)" is blocked by tool policy\.\s*\r?\nReason: ([\s\S]*)$/u.exec(text);
+  if (redirect) {
+    let reason = redirect[2]!.trim();
+    const suggestion = /\r?\n(?:\(Suggested tool: `([^`]+)`\)|Use the `([^`]+)` tool instead\.)\s*$/u.exec(reason);
+    const suggestedTool = suggestion?.[1] ?? suggestion?.[2];
+    if (suggestion) reason = reason.slice(0, suggestion.index).trim();
+    return { kind: "redirect", toolName: redirect[1]!, reason, ...(suggestedTool ? { suggestedTool } : {}) };
+  }
+  if (/^(?:Tool call rejected by user|Tool "[^"]+" is blocked by user policy\.|Denied by user)$/iu.test(text)) return { kind: "user-refusal" };
+  return undefined;
 }
 
 export function toolActionsView(tool: ToolView): JobActionsView | undefined {
@@ -421,6 +444,7 @@ export function toolKind(tool: ToolView): ToolKind {
   const raw = tool.toolName.trim().toLowerCase();
   if (raw === "read" || raw === "write") {
     const target = jsonString(jsonRecord(tool.arguments)?.path) ?? "";
+    if (raw === "read" && /^mr:\/\//iu.test(target)) return "gitlab";
     if (/^proc:\/\//iu.test(target)) return "process";
     if (/^agent:\/\//iu.test(target)) return "agent_message";
     if (/^omp:\/\//iu.test(target)) return "documentation";
@@ -926,7 +950,7 @@ export function chainItemDetail(tool: ToolView, zh = isZh()): string {
     return [action, subject].filter(Boolean).join(" · ");
   }
   if (kind === "browser") return [jsonString(fields.action), jsonString(fields.url) ?? target].filter(Boolean).join(" · ");
-  if (kind === "github") return jsonString(fields.op) ?? target ?? "";
+  if (kind === "github" || kind === "gitlab") return jsonString(fields.op) ?? target ?? "";
   if (kind === "eval") return jsonString(fields.lang) ?? target ?? "";
   if (kind === "todo") return jsonString(fields.op) ?? target ?? "";
   if (kind === "hub") return jsonString(fields.op) ?? target ?? jsonString(fields.hubKind) ?? "";
@@ -1483,7 +1507,7 @@ export function batchSummary(thinking: readonly ThinkView[], tools: readonly Too
     }
     if (kind === "grep" || kind === "ast_grep" || kind === "glob") searches += 1;
     if (kind === "bash") commands += 1;
-    if (kind === "web" || kind === "web_search" || kind === "mcp" || kind === "browser" || kind === "github") fetches += 1;
+    if (kind === "web" || kind === "web_search" || kind === "mcp" || kind === "browser" || kind === "github" || kind === "gitlab") fetches += 1;
     if (kind === "task") {
       const list = fields.agents;
       if (Array.isArray(list)) agents += list.length;

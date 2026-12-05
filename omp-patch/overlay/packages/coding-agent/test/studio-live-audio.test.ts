@@ -1,5 +1,5 @@
 import { Settings } from "../src/config/settings";
-import { expect, it } from "bun:test";
+import { expect, it, mock } from "bun:test";
 import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { connect, type Socket } from "node:net";
 import type { AgentSession } from "../src/session/agent-session";
 import { liveAudioSocketName, StudioLiveAudioService } from "../src/studio/services/live-audio-service";
 import { StudioLiveService } from "../src/studio/services/live-service";
+import { LIVE_VOICE_OPTIONS } from "../src/live/voices";
 
 /** POSIX sockets live in the Host's short `OMP_STUDIO_SOCKET_DIR`; Windows uses named pipes. */
 async function shortSocketDirectory(): Promise<string | undefined> {
@@ -165,6 +166,78 @@ it("derives the same socket name as the desktop Host", () => {
 	// The same vector is asserted in Studio's packages/studio-host/test/socket-paths.test.ts.
 	expect(liveAudioSocketName("00000000-0000-4000-8000-000000000000")).toBe("a-db8055e0e0307d5a.sock");
 });
+
+it("loads all 26 native Live voice IDs without display-label translation", async () => {
+	const audio = new StudioLiveAudioService({ sessionId: "one", settings: Settings.isolated() } as AgentSession);
+	try {
+		const state = await audio.execute({ kind: "live.audio.status", sessionId: "one" });
+		expect(state.voices).toEqual(LIVE_VOICE_OPTIONS.map(voice => voice.value));
+		expect(new Set(state.voices).size).toBe(26);
+		expect(state.voices).toContain("haetsal");
+		expect(state.voices).toContain("viola");
+	} finally {
+		audio.dispose();
+	}
+});
+
+for (const mode of ["off", "idle", "display"] as const) {
+	for (const end of ["stop", "dispose", "terminal"] as const) {
+		it(`holds Live power for ${mode} until ${end}, independently of agent turns`, async () => {
+			const release = mock(() => {});
+			const acquire = mock(() => ({ stop: release }));
+			let terminal: (() => void) | undefined;
+			const audio = new StudioLiveAudioService(
+				{
+					sessionId: "one",
+					settings: Settings.isolated({ "live.sleepPrevention": mode }),
+				} as AgentSession,
+				{
+					startPowerAssertion: acquire,
+					createController: options => {
+						terminal = () => options.callbacks.onTerminal();
+						return {
+							sdpAnswer: "answer",
+							muted: false,
+							toggleMute() {},
+							async start() {
+								options.callbacks.onPhase("listening");
+							},
+							async stop() {
+								options.callbacks.onTerminal();
+							},
+						};
+					},
+				},
+			);
+			const control = new StudioLiveService(audio.factory);
+			audio.bindControl(control);
+			try {
+				expect(acquire).not.toHaveBeenCalled();
+				await audio.connectWebRtc({ sessionId: "one", audioId: "power", sdpOffer: "offer" });
+				expect(acquire).toHaveBeenCalledTimes(mode === "off" ? 0 : 1);
+				if (mode !== "off")
+					expect(acquire).toHaveBeenCalledWith({
+						reason: "omp live call",
+						idle: true,
+						display: mode === "display",
+						system: false,
+						user: false,
+					});
+				expect(release).not.toHaveBeenCalled();
+				if (end === "stop") await control.stop();
+				else if (end === "dispose") audio.dispose();
+				else terminal!();
+				expect(release).toHaveBeenCalledTimes(mode === "off" ? 0 : 1);
+				await control.stop();
+				audio.dispose();
+				expect(release).toHaveBeenCalledTimes(mode === "off" ? 0 : 1);
+			} finally {
+				control.dispose();
+				audio.dispose();
+			}
+		});
+	}
+}
 
 it.skipIf(process.platform === "win32")(
 	"reports audio unavailable instead of failing to bind without a short socket directory",

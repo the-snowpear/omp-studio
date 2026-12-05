@@ -150,6 +150,7 @@ export type ShellChrome = {
   onOpenProjectDirectory: (project?: SelectedProject) => void;
   /** 侧栏项目行 ⋯ 菜单「移除项目」：打开确认对话框（AppShell 内），确认后发 workspace.remove。 */
   onRemoveProject: (workspaceId: WorkspaceId) => void;
+  onMoveProject?: (workspaceId: WorkspaceId) => void;
   /** undefined = 可用；否则为禁用原因（无真实 workspace / 非桌面端）。 */
   projectShellUnavailable: string | undefined;
   /** undefined = 桌面 shell 函数（外部编辑器 / 项目目录）存在；否则为原因（非桌面端）。

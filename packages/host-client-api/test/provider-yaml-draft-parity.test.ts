@@ -82,6 +82,7 @@ function upsertFromDraft(editor: ProviderYamlDraft): ModelProviderUpsertInput {
     id: editor.id.trim(),
     name: editor.name.trim(),
     api: editor.api,
+    ...(editor.type === undefined ? {} : { type: editor.type || null }),
     endpointUrl: editor.endpointUrl,
     website: editor.website,
     note: editor.note,
@@ -127,6 +128,17 @@ function upsertFromDraft(editor: ProviderYamlDraft): ModelProviderUpsertInput {
     modelOverrides: Object.keys(editor.modelOverrides).length > 0 ? editor.modelOverrides : null,
   };
 }
+
+test("round-trips the serving engine independently from the discovery protocol", () => {
+  const editor = draft({ type: "sglang", discoveryType: "openai-models-list" });
+  const previous = { unknownEngineConfig: "keep", discovery: { injectV1: false } };
+  const form = draftProviderYamlNode(editor, previous);
+  assert.deepEqual(form, toYamlProvider(upsertFromDraft(editor), previous));
+  assert.equal(form.type, "sglang");
+  assert.deepEqual(form.discovery, { injectV1: false, type: "openai-models-list" });
+  assert.equal(form.unknownEngineConfig, "keep");
+  assert.equal(draftProviderYamlNode({ ...editor, type: "" }, form).type, undefined);
+});
 
 interface ParityCase {
   readonly name: string;

@@ -1,6 +1,7 @@
-export const LIVE_AUDIO_VOICES = ["arbor", "breeze", "cove", "ember", "juniper", "maple", "sol", "spruce", "vale"] as const;
 export interface LiveAudioState {
   available: boolean; audioId?: string; attached: boolean; voice: string;
+  /** Runtime-provided Codex voice IDs. A custom endpoint may accept other IDs. */
+  voices?: readonly string[];
   endpoint?: string;
   apiKeyConfigured?: boolean;
   phase: "off" | "prepared" | "connecting" | "listening" | "speaking" | "working" | "muted" | "error";

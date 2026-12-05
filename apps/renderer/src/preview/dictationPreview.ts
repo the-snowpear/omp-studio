@@ -1,5 +1,15 @@
-import type { DictationConfiguration, DictationProgress } from "@omp-studio/studio-protocol";
+import type { DictationConfiguration, DictationLocalModel, DictationProgress } from "@omp-studio/studio-protocol";
 import { isZh } from "../i18n";
+
+const localModels: Array<Omit<DictationLocalModel, "languageSupport"> & { coverage: "multilingual" | "english" | "unverified" }> = [
+  { id: "whisper-base", label: "Whisper base", mode: "segmented", downloadSize: "~60 MB", coverage: "multilingual" },
+  { id: "whisper-small", label: "Whisper small", mode: "segmented", downloadSize: "~190 MB", coverage: "multilingual" },
+  { id: "whisper-large-v3-turbo", label: "Whisper large-v3-turbo", mode: "segmented", downloadSize: "~600 MB", coverage: "multilingual" },
+  { id: "fluid-speech-pro", label: "Fluid Speech Pro", mode: "segmented", downloadSize: "~800 MB", coverage: "unverified" },
+  { id: "parakeet-tdt-0.6b-v2", label: "Parakeet TDT 0.6B v2", mode: "segmented", downloadSize: "~650 MB", coverage: "english" },
+  { id: "gigaam-multilingual-v2", label: "GigaAM Multilingual v2", mode: "segmented", downloadSize: "~800 MB", coverage: "unverified" },
+  { id: "nemotron-streaming-en-0.6b", label: "Nemotron Speech 0.6B", mode: "streaming", downloadSize: "~630 MB", coverage: "english" },
+];
 
 export function getPreviewDictationConfiguration(zh = isZh()): DictationConfiguration {
   return {
@@ -8,6 +18,10 @@ export function getPreviewDictationConfiguration(zh = isZh()): DictationConfigur
     available: true,
     enabled: true,
     model: "local/whisper-small",
+    localModels: localModels.map(({ coverage, ...model }) => ({
+      ...model,
+      languageSupport: coverage === "unverified" ? "unknown" : coverage === "english" && zh ? "unsupported" : "supported",
+    })),
     language: zh ? "zh" : "en",
     submitTrigger: "never",
     mode: "segmented",

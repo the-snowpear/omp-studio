@@ -37,6 +37,7 @@ import { StudioDisassemblerService } from "./disassembler-service";
 import { StudioSessionTitlesService } from "./session-titles-service";
 import { StudioPredictionService } from "./prediction-service";
 import { StudioMaintenanceService } from "./maintenance-service";
+import { StudioProcessDiagnosticsService } from "./process-diagnostics-service";
 import { StudioArchiveService } from "./archive-service";
 import { StudioAgentModelService } from "./agent-model-service";
 import type { Model } from "@oh-my-pi/pi-ai";
@@ -123,6 +124,7 @@ export class StudioWorkbenchService {
 	readonly titles: StudioSessionTitlesService;
 	readonly prediction: StudioPredictionService;
 	readonly maintenance: StudioMaintenanceService;
+	readonly processDiagnostics: StudioProcessDiagnosticsService;
 	readonly archive: StudioArchiveService;
 	readonly agentModels: StudioAgentModelService;
 	readonly sessionRestore: StudioSessionRestoreService;
@@ -178,6 +180,7 @@ export class StudioWorkbenchService {
 		this.prediction = new StudioPredictionService(session);
 		if (typeof session.runEphemeralTurn === "function") this.prediction.enableMessagePrediction(session);
 		this.maintenance = new StudioMaintenanceService(session);
+		this.processDiagnostics = new StudioProcessDiagnosticsService(session);
 		this.archive = new StudioArchiveService(session);
 		this.agentModels = new StudioAgentModelService(session);
 		this.sessionRestore = new StudioSessionRestoreService(session);
@@ -311,6 +314,7 @@ export class StudioWorkbenchService {
 		titles: operation => this.titles.execute(operation),
 		prediction: operation => this.prediction.execute(operation),
 		maintenance: operation => this.maintenance.execute(operation),
+		processDiagnostics: operation => this.processDiagnostics.execute(operation),
 		archive: operation => this.archive.execute(operation),
 		agentModels: operation => this.agentModels.execute(operation),
 		sessionRestore: operation => this.sessionRestore.execute(operation),

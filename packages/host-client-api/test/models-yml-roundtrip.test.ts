@@ -6,6 +6,38 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { createOmpModelsService } from "../src/omp-models-adapter.js";
 
+test("preserves top-level provider icons and previews bounded raster data from the config folder", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "studio-provider-icons-"));
+  try {
+    const modelsFile = join(directory, "models.yml");
+    await writeFile(modelsFile, "providerIcons:\n  another: cpu\nproviders:\n  gateway:\n    api: openai-completions\n    extra: keep\n");
+    const service = createOmpModelsService({ agentDir: directory });
+    const base = { id: "gateway", name: "Gateway", api: "openai-completions", auth: { type: "none" as const } };
+    await service.upsertProvider({ ...base, api: "", type: "vllm", discovery: { type: "openai-models-list" }, icon: "mark.png" });
+    const model = await service.get();
+    assert.deepEqual(model.providerIcons, { another: "cpu", gateway: "mark.png" });
+    assert.deepEqual(model.providers[0]?.engine, { type: "vllm", source: "explicit" });
+    assert.equal(model.providers[0]?.api, "openai-completions");
+    assert.equal(model.providers[0]?.engineDefaultsApi, true);
+    assert.equal(model.providers[0]?.discovery?.type, "openai-models-list");
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6X8AAAAASUVORK5CYII=", "base64");
+    await writeFile(join(directory, "mark.png"), png);
+    await writeFile(join(directory, "fake.png"), "<svg onload='alert(1)'></svg>");
+    assert.equal((await service.previewProviderIcon!("mark.png")).image, `data:image/png;base64,${png.toString("base64")}`);
+    for (const value of ["fake.png", "../profile.png", "https://example.test/mark.png"]) {
+      assert.deepEqual(await service.previewProviderIcon!(value), {});
+    }
+    await service.upsertProvider({ ...base, icon: null });
+    const result = parseYaml(await readFile(modelsFile, "utf8"));
+    assert.deepEqual(result.providerIcons, { another: "cpu" });
+    assert.deepEqual(result.providers.gateway.discovery, { type: "openai-models-list" });
+    assert.equal(result.providers.gateway.type, "vllm");
+    assert.equal(result.providers.gateway.extra, "keep");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 for (const [name, apiKey] of [
   ["numeric credential", "001234567890123456789"],
   ["alias-like credential", "*local-token"],

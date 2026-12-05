@@ -21,8 +21,25 @@ import type {
 } from "../src/studio/dictation-protocol";
 import { StudioLiveAudioService } from "../src/studio/services/live-audio-service";
 import { KeybindingsManager } from "../src/config/keybindings/keybindings";
+import { STT_MODELS } from "../src/stt/models";
 
 const cleanups: (() => Promise<void>)[] = [];
+
+test("inspection reads the native STT catalog including new local engines and xAI capability differences", async () => {
+	const f = await setup();
+	const local = configuration(await f.audio.dictation({ kind: "dictation.inspect", sessionId: "one" }));
+	expect(local.localModels?.map(model => model.id)).toEqual(STT_MODELS.map(model => model.key));
+	for (const id of ["fluid-speech-pro", "parakeet-tdt-0.6b-v2", "gigaam-multilingual-v2"]) {
+		expect(local.localModels?.find(model => model.id === id)?.mode).toBe("segmented");
+	}
+	cfgOffline.set(f.settings, false);
+	for (const api of ["openai-transcriptions", "xai-stt"] as const) {
+		f.cloud({ ...getBundledModel("openai", "whisper-1"), provider: api === "xai-stt" ? "xai" : "openai", api }, true);
+		const cloud = configuration(await f.audio.dictation({ kind: "dictation.inspect", sessionId: "one" }));
+		expect(cloud).toMatchObject({ transcriptionApi: api, mode: "batch", cloud: true, credentials: "configured" });
+		expect(cloud.blockedReason).toBeUndefined();
+	}
+});
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0)) await cleanup();
 	vi.restoreAllMocks();

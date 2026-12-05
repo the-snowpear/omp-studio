@@ -23,6 +23,7 @@ import { modelConfigHasUnsavedChanges } from "../models/modelConfigState";
 import { WorkbenchHealth } from "../WorkbenchHealth";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { RemoveProjectDialog } from "./RemoveProjectDialog";
+import { MoveProjectDialog } from "./MoveProjectDialog";
 import { applyTypography } from "../settings/typography";
 import { useWorkbenchLayout } from "../layout/useWorkbenchLayout";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
@@ -2596,6 +2597,9 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   /** 侧栏项目行 ⋯「移除项目」确认对话框目标；null = 未打开。 */
   const [removeProjectFor, setRemoveProjectFor] = useState<{ id: WorkspaceId; name: string } | null>(null);
   const [removeProjectBusy, setRemoveProjectBusy] = useState(false);
+  const [moveProjectFor, setMoveProjectFor] = useState<{ id: WorkspaceId; root: string } | null>(null);
+  const [moveProjectBusy, setMoveProjectBusy] = useState(false);
+  const [moveProjectError, setMoveProjectError] = useState<string>();
   const [removeProjectError, setRemoveProjectError] = useState<string>();
   const { openRenameDialog, renameOpen, renameBusy, setRenameOpen, renameValue, setRenameValue, submitRename, renameError } = useSessionRename({ renameTargetSessionId, selected, renameTargetWorkspaceId, threadTitle, workspaceActionQueue, snapshot, can, client, refreshHistoryAfterTitle, patchSessionHistoryMetadata, setShellNotice, ensureWorkspaceActive });
   const realActiveWorkspace = state.model.workspaces?.workspaces.find((workspace) => workspace.active);
@@ -2660,6 +2664,40 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     if (row === undefined) return;
     setRemoveProjectError(undefined);
     setRemoveProjectFor({ id: workspaceId, name: row.name });
+  };
+
+  const requestMoveProject = (workspaceId: WorkspaceId) => {
+    if (previewMode.preview || moveProjectBusy) return;
+    const row = state.model.workspaces?.workspaces.find(candidate => candidate.workspaceId === workspaceId);
+    if (!row?.root || row.unavailable) return;
+    setMoveProjectError(undefined);
+    setMoveProjectFor({ id: workspaceId, root: row.root });
+  };
+
+  const confirmMoveProject = (destination: string) => {
+    const target = moveProjectFor;
+    if (!target || moveProjectBusy || previewMode.preview) return;
+    setMoveProjectBusy(true);
+    setMoveProjectError(undefined);
+    void workspaceActionQueue.enqueue(async () => {
+      try {
+        const handle = await client.command("workspace.move", { workspaceId: target.id, destination });
+        const workspaces = await waitReceipt<WorkspaceListReadModel>(client, handle.requestId, null);
+        const before = new Map(state.model.workspaces?.workspaces.map(row => [row.workspaceId, row.root]));
+        onWorkspacesChange(workspaces);
+        for (const row of workspaces.workspaces) {
+          if (before.has(row.workspaceId) && before.get(row.workspaceId) !== row.root) {
+            clearProjectHistory(row.workspaceId);
+            void refreshProjectHistory(row.workspaceId);
+          }
+        }
+        setMoveProjectFor(null);
+      } catch (error) {
+        setMoveProjectError(hostErrorMessage(error, zh ? "移动项目文件夹失败" : "Could not move the project folder"));
+      } finally {
+        setMoveProjectBusy(false);
+      }
+    });
   };
 
   const confirmRemoveProject = (deleteSessions: boolean) => {
@@ -2905,6 +2943,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     onOpenProjectInEditor: openProjectInEditor,
     onOpenProjectDirectory: openProjectDirectory,
     onRemoveProject: requestRemoveProject,
+    onMoveProject: requestMoveProject,
     projectShellUnavailable,
     projectShellFunctionsUnavailable,
     projectShellAction: shellAction,
@@ -3533,6 +3572,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
           onCancel={() => { if (!removeProjectBusy) setRemoveProjectFor(null); }}
         />
       ) : null}
+      {moveProjectFor && !previewMode.preview ? <MoveProjectDialog root={moveProjectFor.root} busy={moveProjectBusy} error={moveProjectError}
+        onConfirm={confirmMoveProject} onCancel={() => setMoveProjectFor(null)} /> : null}
       <ToastHost message={shellNotice?.partialDeletion ? partialSessionDeletionNotice(shellNotice.partialDeletion.title, shellNotice.partialDeletion.details, resolvedLanguage === "zh") : shellNotice?.text ?? null} icon={shellNotice?.icon ?? "info"} sticky={shellNotice?.sticky === true} onDismiss={() => setShellNotice(null)} />
       <CommandPalette
         ref={paletteRef}

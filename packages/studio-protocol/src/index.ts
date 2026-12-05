@@ -98,6 +98,7 @@ export * from "./contracts/session-worktrees.js";
 export * from "./contracts/plan-review.js";
 
 export * from "./contracts/evaluation-workspace.js";
+export * from "./contracts/process-diagnostics.js";
 export * from "./contracts/managed-browser.js";
 
 export * from "./contracts/extension-links.js";

@@ -45,6 +45,7 @@ export interface OmpWorkspaceAdapterOptions {
    * workspace is removed with `deleteSessions`.
    */
   readonly deleteWorkspaceSessions?: (cwd: string) => Promise<{ readonly deleted: number; readonly warnings: number }>;
+  readonly moveWorkspace?: (workspaceId: WorkspaceId, destination: string) => Promise<void>;
   readonly now?: () => string;
 }
 
@@ -81,6 +82,10 @@ export function createOmpWorkspaceService(options: OmpWorkspaceAdapterOptions): 
 
   let removal: Promise<unknown> = Promise.resolve();
   return {
+    ...(options.moveWorkspace ? { async move(input: { readonly workspaceId: WorkspaceId; readonly destination: string }) {
+      await options.moveWorkspace!(input.workspaceId, input.destination);
+      return toModel(options.registry);
+    } } : {}),
     async list(): Promise<WorkspaceListReadModel> {
       const previous = options.registry.activeWorkspaceId;
       await options.registry.refreshAvailability();

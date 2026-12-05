@@ -33,6 +33,7 @@ export function previewGc(categories: GcCategory[], strip?: GcStripOptions): GcP
         bytes: category === "archive" ? 0 : 4194304,
         skippedActive: category === "archive" ? 2 : 0,
       })),
+      ...(categories.includes("archive") ? { toolApprovals: { candidates: 14, removed: 0 } } : {}),
       ...(strip ? {
         strip: {
           idleDays: Math.floor(strip.idleDays ?? 30),

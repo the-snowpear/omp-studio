@@ -13,6 +13,7 @@ import type {
 	EvaluationNativeSnapshot,
 	EvaluationResultPage,
 	EvaluationWorkspaceResultMap,
+	EvaluationSpec,
 	RatchetEvaluationSpec,
 } from "../src/studio/evaluation-workspace-protocol";
 import { EvaluationRatchetRunner } from "../src/studio/services/evaluation-ratchet-runner";
@@ -220,6 +221,45 @@ it("cancelling instruction work aborts the native request instead of scheduling 
 		service.dispose();
 	}
 });
+
+for (const [spec, requests] of [
+	[{ kind: "wm-bench", models: ["mock/bench"], max: 32, refine: 1 }, 4],
+	[{ kind: "size-bench", models: ["mock/bench"], probes: 6, probeConcurrency: 1 }, 12],
+] satisfies [EvaluationSpec, number][]) {
+	it(`${spec.kind} plans native probes and cancels the active stream and queued probes`, async () => {
+		const started = Promise.withResolvers<AbortSignal>();
+		let requestsStarted = 0;
+		const service = new StudioEvaluationWorkspaceService(makeSession(), {
+			streamSimple: (_model, _context, options) => {
+				requestsStarted++;
+				const signal = options!.signal!;
+				return Object.assign(
+					(async function* () {
+						const cancelled = Promise.withResolvers<void>();
+						signal.addEventListener("abort", () => cancelled.resolve(), { once: true });
+						started.resolve(signal);
+						await cancelled.promise;
+						yield { type: "done", message };
+					})(),
+					{ result: async () => message },
+				) as unknown as AssistantMessageEventStream;
+			},
+		});
+		const id = crypto.randomUUID();
+		try {
+			const plan = await service.execute({ kind: "evaluation.runtime.plan", spec });
+			expect(plan).toMatchObject({ requests, resolvedModels: ["mock/bench"] });
+			await service.execute({ kind: "evaluation.runtime.start", id, title: spec.kind, spec });
+			const signal = await started.promise;
+			await service.execute({ kind: "evaluation.runtime.control", id, action: "cancel" });
+			expect(signal.aborted).toBe(true);
+			expect(await settle(service, id)).toMatchObject({ state: "cancelled", completed: 0, failed: 0 });
+			expect(requestsStarted).toBe(1);
+		} finally {
+			service.dispose();
+		}
+	});
+}
 
 it("exports one JSON snapshot across report chunks and refreshes the next export", async () => {
 	const id = "2ca83f12-a51e-4a29-9b28-9ec567045a92";

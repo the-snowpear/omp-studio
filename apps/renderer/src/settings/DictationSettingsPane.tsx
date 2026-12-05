@@ -7,7 +7,7 @@ import { FeatureSettingsPane } from "./FeatureSettingsPane";
 import { SettingRow } from "./SettingRow";
 import { useAppSettings } from "./appSettings";
 import { MicrophoneSetup } from "../media/MicrophoneSetup";
-import { DictationDetails } from "../composer/DictationDetails";
+import { DictationDetails, dictationModeLabel } from "../composer/DictationDetails";
 import { dictationCommand } from "../composer/dictationClient";
 import { isValidDictationShortcut } from "../composer/dictationKeyboard";
 import { getPreviewDictationConfiguration } from "../preview/dictationPreview";
@@ -39,6 +39,19 @@ export function DictationSettingsPane(props: FeatureSettingsProps & { onModels?(
     <FeatureSettingsPane {...props} group="dictation" onSaved={saved} />
     <div className="dictation-settings-extras">
       {configuration ? <DictationDetails configuration={configuration} /> : null}
+      {!!configuration?.localModels?.length && <details className="dictation-model-catalog">
+        <summary>{t("本地转写模型", "Local transcription models")} ({configuration.localModels.length})</summary>
+        <ul>
+          {configuration.localModels.map(model => <li key={model.id}>
+            <strong>{model.label}</strong> <code>{model.id}</code>
+            <div className="tiny muted">{dictationModeLabel(model.mode, zh)} · {model.downloadSize} · {{
+              supported: t("支持当前语言", "Supports selected language"),
+              unsupported: t("不支持当前语言", "Selected language unsupported"),
+              unknown: t("语言支持待确认", "Language support unverified"),
+            }[model.languageSupport]}</div>
+          </li>)}
+        </ul>
+      </details>}
       {props.onModels ? <button type="button" className="btn small outline" onClick={props.onModels}>{t("配置 Dictation 模型角色", "Configure the Dictation model role")}</button> : null}
       <SettingRow label={t("切换录音快捷键", "Toggle recording shortcut")} desc={t("按住说话与切换录音沿用原生按键配置，这里可添加 Alt+H 等快捷键。仅在主输入框与 BTW 聚焦时生效。", "Native hold and toggle bindings are respected. Add a shortcut such as Alt+H here; it applies only in the focused composer or BTW.")}>
         <div className="dictation-shortcut"><input className="input" aria-label={t("听写切换快捷键", "Dictation toggle shortcut")} value={shortcut} placeholder="Alt+H" onChange={event => setShortcut(event.target.value)} /><button type="button" className="btn small outline" disabled={!isValidDictationShortcut(shortcut)} onClick={() => { if (!preview) update({ dictationToggleShortcut: shortcut.trim() }); }}>{t("应用", "Apply")}</button></div>

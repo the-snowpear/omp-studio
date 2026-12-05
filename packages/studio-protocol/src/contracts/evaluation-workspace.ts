@@ -1,7 +1,7 @@
 import type { StudioPendingInteraction } from "./interactions.js";
 import type { BenchmarkAccountSelection } from "./benchmarks.js";
 
-export type EvaluationKind = "benchmark" | "instruction" | "judgment" | "ratchet";
+export type EvaluationKind = "benchmark" | "instruction" | "wm-bench" | "size-bench" | "judgment" | "ratchet";
 export type EvaluationState =
   | "preparing"
   | "ready"
@@ -35,6 +35,23 @@ export interface InstructionEvaluationSpec {
   maxTokens?: number;
   nyaMax?: number;
   concurrency?: number;
+}
+export interface WorkingMemoryEvaluationSpec {
+  kind: "wm-bench";
+  models: string[];
+  start?: number;
+  max?: number;
+  refine?: number;
+  seed?: number;
+  maxTokens?: number;
+  concurrency?: number;
+}
+export interface ModelSizeEvaluationSpec {
+  kind: "size-bench";
+  models: string[];
+  probes?: number;
+  concurrency?: number;
+  probeConcurrency?: number;
 }
 export type EvaluationQuestion =
   | { type: "bool"; instructions: string; criteria?: { true?: string; false?: string } }
@@ -77,6 +94,8 @@ export interface RatchetEvaluationSpec {
 export type EvaluationSpec =
   | PerformanceEvaluationSpec
   | InstructionEvaluationSpec
+  | WorkingMemoryEvaluationSpec
+  | ModelSizeEvaluationSpec
   | JudgmentEvaluationSpec
   | RatchetEvaluationSpec;
 export interface EvaluationPlan {
@@ -227,7 +246,7 @@ export const evaluationTerminal = (state: EvaluationState): boolean =>
 /** Rendering/export helpers operate on the same recorded values. */
 export function evaluationComparable(a: EvaluationRecord, b: EvaluationRecord): boolean {
   const comparable = (spec: EvaluationSpec): unknown => {
-    if (spec.kind === "benchmark" || spec.kind === "instruction") {
+    if ("models" in spec) {
       const { models: _models, ...settings } = spec;
       return settings;
     }

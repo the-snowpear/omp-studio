@@ -11,15 +11,19 @@ import { WorkspaceEmpty, WorkspacePanel, WorkspaceTabs } from "../workspaces/Wor
 import { CapabilityEditor } from "./CapabilityEditor";
 import { ResourceTextView } from "./ResourceTextView";
 import { LocalFilesPane, resourceLanguage } from "./LocalFilesPane";
+import { MarkdownText } from "../conversation/markdown";
 import "./resources.css";
 
 type ResourceProps = { client: StudioClient; sessionId: string | undefined; available: boolean };
 type Scheme = keyof typeof PREVIEW_RESOURCE_EXAMPLES;
 const PROTOCOLS: { scheme: Scheme; icon: IconName; title: [string, string]; description: [string, string] }[] = [
+  { scheme: "git", icon: "branch", title: ["Git 资源", "Git resources"], description: ["读取当前工作区的 Git 状态、提交、分支和标签。", "Read Git status, commits, branches and tags from the current workspace."] },
+  { scheme: "session", icon: "message", title: ["会话历史", "Session history"], description: ["读取当前项目的历史会话列表或指定会话记录。", "Read recent sessions for this project or a specific session transcript."] },
   { scheme: "local", icon: "folder", title: ["会话文件", "Session files"], description: ["读取当前会话的 local:// 文件。需要修改时，请使用「本地文件」页签。", "Read files owned by the current session. To edit an existing text file, use Local files."] },
   { scheme: "omp", icon: "book", title: ["内置文档", "Built-in documentation"], description: ["omp:// 或 omp://docs 读取 Runtime 内置文档索引，不是会话文件目录。", "omp:// or omp://docs reads the Runtime's built-in documentation index, not a session file directory."] },
   { scheme: "attachment", icon: "attach", title: ["会话附件", "Session attachments"], description: ["通过已有的 attachment:// URI 读取当前会话中的图片。这里不枚举附件，请使用对话中已有的地址。", "Read a session image using an existing attachment:// URI. Attachments are not listed here; use an address from the conversation."] },
   { scheme: "conflict", icon: "diff", title: ["已注册冲突", "Registered conflicts"], description: ["读取已注册的 conflict:// 冲突块。地址可带 /ours、/theirs 或 /base；这里不扫描或列举文件冲突。", "Read a registered conflict:// block, optionally with /ours, /theirs or /base. This reader does not scan or list file conflicts."] },
+  { scheme: "mr", icon: "branch", title: ["GitLab 合并请求", "GitLab merge requests"], description: ["使用 mr:// 地址读取合并请求、讨论或差异。", "Read merge requests, discussions or diffs by their mr:// URI."] },
 ];
 
 export function ResourcesPane({ client, sessionId, available }: ResourceProps) {
@@ -54,7 +58,15 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
   const lock = useRef(false);
   const logStyles = useRef(new Map<number, LogStyle>());
   const protocol = PROTOCOLS.find(item => uri.trim().startsWith(`${item.scheme}://`));
-  const hasTarget = !!protocol && (protocol.scheme === "omp" || uri.trim().length > protocol.scheme.length + 3);
+  const hasTarget = !!protocol && (protocol.scheme === "omp" || protocol.scheme === "mr" || protocol.scheme === "git" || protocol.scheme === "session" || uri.trim().length > protocol.scheme.length + 3);
+  const targetUri = initialUri ?? uri;
+  const resourceScheme = targetUri.split(":", 1)[0];
+  const mergeRequest = resourceScheme === "mr";
+  const internalDocument = mergeRequest || resourceScheme === "git" || resourceScheme === "session";
+  const internalLabel = resourceScheme === "git" ? (zh ? "Git 资源" : "Git resource")
+    : resourceScheme === "session" ? (zh ? "会话记录" : "Session transcript")
+      : mergeRequest ? (zh ? "GitLab 合并请求" : "GitLab merge request")
+        : (zh ? "资源输出" : "Resource output");
 
   useEffect(() => {
     const generation = ++epoch.current;
@@ -72,7 +84,7 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
 
   useEffect(() => {
     if (supported && initialUri) { setUri(initialUri); void read(initialUri); }
-  }, [initialUri, supported]);
+  }, [initialUri, supported, preview && internalDocument ? resolvedLanguage : ""]);
 
   async function read(targetUri: string, cursor?: { offset: number; version: string; previous: number[] }) {
     if (lock.current || !supported || !targetUri.trim()) return;
@@ -88,7 +100,7 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
       }
       if (generation !== epoch.current) return;
       if (!cursor) logStyles.current.clear();
-      const log = initialUri && !result.image ? displayLog(result.text, logStyles.current.get(result.offset)) : undefined;
+      const log = initialUri && !mergeRequest && !result.image ? displayLog(result.text, logStyles.current.get(result.offset)) : undefined;
       if (log && result.nextOffset !== undefined) logStyles.current.set(result.nextOffset, log.endStyle);
       setLoaded({ page: result, log }); setPreviousOffsets(cursor?.previous ?? []);
       setRecent(current => [result.uri, ...current.filter(item => item !== result.uri)].slice(0, 12));
@@ -107,7 +119,9 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
   let empty: ReactNode;
   if (initialUri) {
     const loading = checking || busy;
-    empty = !error && <WorkspaceEmpty icon="console" title={loading ? (zh ? "正在读取日志" : "Loading log") : (zh ? "日志暂不可用" : "Log unavailable")}>
+    empty = !error && <WorkspaceEmpty icon={mergeRequest || resourceScheme === "git" ? "branch" : resourceScheme === "session" ? "message" : "console"} title={loading
+      ? (mergeRequest ? (zh ? "正在读取合并请求" : "Loading merge request") : resourceScheme === "session" ? (zh ? "正在读取会话" : "Loading session") : resourceScheme === "git" ? (zh ? "正在读取 Git 信息" : "Loading Git details") : (zh ? "正在读取日志" : "Loading log"))
+      : (mergeRequest ? (zh ? "合并请求暂不可用" : "Merge request unavailable") : resourceScheme === "session" ? (zh ? "会话暂不可用" : "Session unavailable") : resourceScheme === "git" ? (zh ? "Git 资源暂不可用" : "Git resource unavailable") : (zh ? "日志暂不可用" : "Log unavailable"))}>
       {loading ? initialUri : unavailable}
     </WorkspaceEmpty>;
   } else {
@@ -128,7 +142,7 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
       </header>}
       {page.image && <figure className="resources-image"><img alt={page.uri} src={`data:${page.image.mimeType};base64,${page.image.data}`} /></figure>}
       {(page.text || !page.image) && (initialUri
-        ? <ResourceTextView key={page.offset} uri={page.uri} text={page.text} log={loaded?.log} label={zh ? "资源正文" : "Resource content"} readOnly />
+        ? internalDocument ? <MarkdownText text={page.text} /> : <ResourceTextView key={page.offset} uri={page.uri} text={page.text} log={loaded?.log} label={zh ? "资源正文" : "Resource content"} readOnly />
         : <CapabilityEditor value={page.text} label={zh ? "资源正文" : "Resource content"} language={resourceLanguage(page.uri)} readOnly className="resources-text-editor" />)}
       <div className="resources-pagination">
         <span>{zh ? `第 ${previousOffsets.length + 1} 页` : `Page ${previousOffsets.length + 1}`} · {page.total ? page.offset + 1 : 0}-{page.nextOffset ?? page.total} / {page.total}{page.truncated && page.nextOffset === undefined ? (zh ? " · 内容已截断" : " · Truncated") : ""}</span>
@@ -147,9 +161,9 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
     </div> : empty}
   </>;
 
-  if (initialUri) return <section className="resources-reader resources-window resources-log" aria-label={zh ? "后台输出日志" : "Background output log"} aria-busy={checking || busy}>
+  if (initialUri) return <section className="resources-reader resources-window resources-log" aria-label={internalLabel} aria-busy={checking || busy}>
     <header className="resources-log-header">
-      <div><span className="resources-log-label">{zh ? "后台日志" : "Background log"}</span><h3>{initialUri}</h3></div>
+      <div><span className="resources-log-label">{internalLabel}</span><h3>{initialUri}</h3></div>
       {preview && marks && <span className="resources-demo">{zh ? "演示" : "Demo"}</span>}
       <button type="button" className="btn ghost" disabled={checking || busy || !supported} onClick={() => void read(initialUri)}><Icon name="refresh" />{zh ? "重新读取" : "Read again"}</button>
     </header>

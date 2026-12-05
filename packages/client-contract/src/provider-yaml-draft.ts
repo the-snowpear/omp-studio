@@ -40,6 +40,23 @@ const API_ALIASES: Record<string, string> = {
 
 export type YamlNode = { [key: string]: unknown };
 
+/** OMP catalog endpoint-type identifiers, independent of discovery protocols. */
+export const PROVIDER_ENGINE_TYPES = [
+  "vllm", "sglang", "tensorrt-llm", "dynamo", "lmdeploy", "mlx-lm", "mistral.rs", "tabbyapi",
+  "koboldcpp", "localai", "xinference", "llama.cpp", "lm-studio", "ollama", "litellm", "openrouter",
+] as const;
+
+/** Update one top-level provider icon while preserving every other entry. */
+export function providerIconYamlMap(previous: YamlNode | undefined, id: string, icon: string | null): YamlNode {
+  const next = { ...previous };
+  const value = icon?.trim();
+  if (!value) {
+    delete next[id];
+    return next;
+  }
+  return { ...next, [id]: value };
+}
+
 /** The subset of the provider editor draft the YAML node is derived from. */
 export interface ProviderYamlDraft {
   id: string;
@@ -47,6 +64,8 @@ export interface ProviderYamlDraft {
   website: string;
   note: string;
   api: string;
+  type?: string;
+  icon?: string;
   endpointUrl: string;
   local: boolean;
   authType: string;
@@ -69,6 +88,11 @@ export interface ProviderYamlDraft {
 export function mapApiAlias(api: string | undefined): string {
   if (!api) return "openai-completions";
   return API_ALIASES[api] ?? api;
+}
+
+/** An explicit engine defaults the provider to chat completions in OMP. */
+export function providerDraftApi(draft: Pick<ProviderYamlDraft, "api" | "type">): string {
+  return draft.api || (draft.type ? "openai-completions" : "");
 }
 
 /** The provider's node already in `models.yml`, or `undefined` for a new one. */
@@ -323,6 +347,10 @@ export function draftProviderYamlNode(
   // Provider-level `api` is chat-only in OMP; empty means each model names its own.
   if (draft.api) next.api = mapApiAlias(draft.api);
   else delete next.api;
+  if (draft.type !== undefined) {
+    if (draft.type.trim()) next.type = draft.type.trim();
+    else delete next.type;
+  }
   delete next.enabled;
   if (draft.local) next.local = true;
   else delete next.local;

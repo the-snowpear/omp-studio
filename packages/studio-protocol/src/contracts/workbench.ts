@@ -19,6 +19,7 @@ import { FEATURE_SETTINGS_KINDS, FEATURE_SETTINGS_READ_KINDS, type FeatureSettin
 import { SESSION_TITLES_KINDS, type SessionTitlesOperation, type SessionTitlesResultMap } from "./session-titles.js";
 import { PREDICTION_KINDS, type PredictionChannelOperation, type PredictionResultMap } from "./prediction-channel.js";
 import { MAINTENANCE_OPERATION_KINDS, MAINTENANCE_READ_KINDS, type MaintenanceOperation, type MaintenanceResultMap } from "./maintenance.js";
+import { PROCESS_DIAGNOSTICS_KINDS, PROCESS_DIAGNOSTICS_READ_KINDS, type ProcessDiagnosticsOperation, type ProcessDiagnosticsResultMap } from "./process-diagnostics.js";
 import { ARCHIVE_OPERATION_KINDS, type ArchiveOperation, type ArchiveResultMap } from "./archive.js";
 import { AGENT_MODEL_KINDS, type AgentModelOperation, type AgentModelResultMap } from "./agent-model.js";
 import { SESSION_RESTORE_KINDS, type SessionRestoreOperation, type SessionRestoreResultMap } from "./session-restore.js";
@@ -131,6 +132,7 @@ export type WorkbenchOperation =
  | SessionTitlesOperation
  | PredictionChannelOperation
  | MaintenanceOperation
+ | ProcessDiagnosticsOperation
  | ArchiveOperation
   | AgentModelOperation
  | SessionRestoreOperation
@@ -173,7 +175,7 @@ export type WorkbenchOperation =
   | { kind: "runtime.models.describe"; selector: string }
  | { kind: "runtime.models.list"; modelKind?: string; cursor?: string; limit?: number };
 
-export interface WorkbenchResultMap extends SecretsResultMap, ScheduledPromptsResultMap, SamplingResultMap, SessionAccountsResultMap, ManagedSkillsResultMap, AgentSubcommandsResultMap, SettingsRegistryResultMap, ChromeRelayHostResultMap, McpAuthResultMap, TodoBackendResultMap, SelectiveCommitCommandResultMap, PromptHistoryCommandResultMap, SearchCredentialsResultMap, ExtensionLinkResultMap, WebMcpResultMap, EvaluationWorkspaceResultMap, AdvisorConfigResultMap, LocalResourceResultMap, DictationResultMap,SessionGuiResultMap, SessionTitlesResultMap, PredictionResultMap, MaintenanceResultMap, ArchiveResultMap, AgentModelResultMap, SessionRestoreResultMap, RuntimeQueueResultMap, NativePreferenceResultMap, FeatureSettingsResultMap, SessionPortabilityResultMap, SessionCompressionResultMap, SessionWorktreeResultMap, NativePlanReviewResultMap, RatchetResultMap, ComputerObservationResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceCommand["kind"]>, BrowserObservationResultMap, DisassemblerResultMap, SessionOptionsResultMap, SkillshareResultMap, LiveAudioResultMap, AnnotationResultMap, JudgmentResultMap, RuntimeCatalogResultMap, BenchmarkResultMap, MediaResultMap, RuntimeFeatureResultMap {
+export interface WorkbenchResultMap extends SecretsResultMap, ScheduledPromptsResultMap, SamplingResultMap, SessionAccountsResultMap, ManagedSkillsResultMap, AgentSubcommandsResultMap, SettingsRegistryResultMap, ChromeRelayHostResultMap, McpAuthResultMap, TodoBackendResultMap, SelectiveCommitCommandResultMap, PromptHistoryCommandResultMap, SearchCredentialsResultMap, ExtensionLinkResultMap, WebMcpResultMap, EvaluationWorkspaceResultMap, AdvisorConfigResultMap, LocalResourceResultMap, DictationResultMap,SessionGuiResultMap, SessionTitlesResultMap, PredictionResultMap, MaintenanceResultMap, ProcessDiagnosticsResultMap, ArchiveResultMap, AgentModelResultMap, SessionRestoreResultMap, RuntimeQueueResultMap, NativePreferenceResultMap, FeatureSettingsResultMap, SessionPortabilityResultMap, SessionCompressionResultMap, SessionWorktreeResultMap, NativePlanReviewResultMap, RatchetResultMap, ComputerObservationResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceCommand["kind"]>, BrowserObservationResultMap, DisassemblerResultMap, SessionOptionsResultMap, SkillshareResultMap, LiveAudioResultMap, AnnotationResultMap, JudgmentResultMap, RuntimeCatalogResultMap, BenchmarkResultMap, MediaResultMap, RuntimeFeatureResultMap {
   "accounts.status": AccountStatusResult;
  "accounts.status.details": AccountStatusResult;
   "accounts.logout": { loggedOut: true };
@@ -199,6 +201,7 @@ export const WORKBENCH_OPERATION_KINDS = [...SECRETS_KINDS, ...SCHEDULED_PROMPTS
 ...SESSION_TITLES_KINDS,
  ...PREDICTION_KINDS,
 ...MAINTENANCE_OPERATION_KINDS,
+...PROCESS_DIAGNOSTICS_KINDS,
 ...ARCHIVE_OPERATION_KINDS,
 ...AGENT_MODEL_KINDS,
 ...SESSION_RESTORE_KINDS,
@@ -216,6 +219,7 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [...S
 "dictation.inspect",
 "prediction.status","prediction.prepare","prediction.release",
 ...MAINTENANCE_READ_KINDS,
+...PROCESS_DIAGNOSTICS_READ_KINDS,
 ...ARCHIVE_OPERATION_KINDS,
  "agent.model.inspect",
  "session.restore.inspect",

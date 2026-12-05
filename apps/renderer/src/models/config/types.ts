@@ -18,6 +18,8 @@ export type Draft = {
   website: string;
   note: string;
   api: string;
+  type: string;
+  icon: string;
   endpointUrl: string;
   local: boolean;
   enabled: boolean;

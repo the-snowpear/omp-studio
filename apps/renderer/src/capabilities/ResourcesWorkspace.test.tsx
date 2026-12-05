@@ -204,7 +204,7 @@ describe("URI resources", () => {
     expect(within(screen.getByRole("navigation", { name: "最近访问的资源" })).queryByText("omp://docs")).toBeNull();
   });
 
-  it("uses all four preview protocols, preserves local edits, and hides demo copy with marks off without Host calls", async () => {
+  it("uses all seven preview protocols, preserves local edits, and hides demo copy with marks off without Host calls", async () => {
     window.history.replaceState({}, "", "/?marks=off");
     const client = clientWith(); render(surface(client, "s", true)); await ready();
     fireEvent.change(editor(), { target: { value: "Preview-only edit" } }); fireEvent.click(button("保存到原文件"));
@@ -212,6 +212,12 @@ describe("URI resources", () => {
     fireEvent.click(button("重新打开")); await waitFor(() => expect(editor().value).toBe("Preview-only edit"));
     await reader(); fireEvent.click(button("读取"));
     await screen.findByDisplayValue(/This is a local preview resource/);
+    fireEvent.click(button("git://")); fireEvent.click(button("读取"));
+    await screen.findByDisplayValue(/Git 状态/);
+    fireEvent.click(button("session://")); fireEvent.click(button("读取"));
+    await screen.findByDisplayValue(/最近会话/);
+    fireEvent.click(button("mr://")); fireEvent.click(button("读取"));
+    await screen.findByDisplayValue(/修复 Mermaid 主题切换/);
     fireEvent.click(button("omp://")); fireEvent.click(button("读取"));
     await screen.findByDisplayValue(/OMP documentation/);
     fireEvent.click(button("下一页")); await screen.findByDisplayValue(/Working with resources/);

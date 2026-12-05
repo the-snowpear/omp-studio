@@ -11,9 +11,11 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { copyFile, lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { basename, dirname } from "node:path";
-import { canonicalWorkspacePath, sameWorkspacePath } from "./workspace-path.js";
+import { copyFile, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { canonicalWorkspacePath, relativeWorkspacePath, sameWorkspacePath } from "./workspace-path.js";
+
+export interface WorkspaceMovePaths { readonly source: string; readonly destination: string }
 
 /** Host-internal stored workspace record. Never crosses into a contract shape. */
 export interface StoredWorkspace {
@@ -53,6 +55,7 @@ export class WorkspaceRegistry {
   readonly #workspaces = new Map<string, StoredWorkspace>();
   readonly #unavailable = new Set<string>();
   #activeWorkspaceId: string | undefined;
+  #writes: Promise<unknown> = Promise.resolve();
 
   constructor(readonly path: string) {}
 
@@ -107,7 +110,11 @@ export class WorkspaceRegistry {
   }
 
   /** A removed/moved project must not remain the startup execution directory. */
-  async refreshAvailability(): Promise<void> {
+  refreshAvailability(): Promise<void> {
+    return this.#write(() => this.#refreshAvailability());
+  }
+
+  async #refreshAvailability(): Promise<void> {
     const unavailable = await Promise.all([...this.#workspaces.values()].map(async entry => {
       try {
         const metadata = await lstat(entry.canonicalPath);
@@ -127,16 +134,18 @@ export class WorkspaceRegistry {
   }
 
   /** Explicit recovery action: forget records only, preserving projects and sessions. */
-  async forgetUnavailable(): Promise<void> {
-    await this.refreshAvailability();
-    const forgotten = [...this.#unavailable].filter(id => !this.#workspaces.get(id)?.managed);
-    if (!forgotten.length) return;
-    await this.#saveRecoveryCopy();
-    for (const id of forgotten) {
-      this.#workspaces.delete(id);
-      this.#unavailable.delete(id);
-    }
-    await this.#flush();
+  forgetUnavailable(): Promise<void> {
+    return this.#write(async () => {
+      await this.#refreshAvailability();
+      const forgotten = [...this.#unavailable].filter(id => !this.#workspaces.get(id)?.managed);
+      if (!forgotten.length) return;
+      await this.#saveRecoveryCopy();
+      for (const id of forgotten) {
+        this.#workspaces.delete(id);
+        this.#unavailable.delete(id);
+      }
+      await this.#flush();
+    });
   }
 
   /**
@@ -144,17 +153,19 @@ export class WorkspaceRegistry {
    * directory and its sessions on disk. When the removed record is active,
    * activation moves to the most recent still-available record (or clears).
    */
-  async remove(workspaceId: string): Promise<void> {
-    if (this.#workspaces.get(workspaceId) === undefined) {
-      throw new Error(`unknown workspace id: ${workspaceId}`);
-    }
-    await this.#saveRecoveryCopy();
-    this.#workspaces.delete(workspaceId);
-    this.#unavailable.delete(workspaceId);
-    if (this.#activeWorkspaceId === workspaceId) {
-      this.#activeWorkspaceId = this.list().find(entry => !entry.unavailable && !entry.managed)?.workspaceId;
-    }
-    await this.#flush();
+  remove(workspaceId: string): Promise<void> {
+    return this.#write(async () => {
+      if (this.#workspaces.get(workspaceId) === undefined) {
+        throw new Error(`unknown workspace id: ${workspaceId}`);
+      }
+      await this.#saveRecoveryCopy();
+      this.#workspaces.delete(workspaceId);
+      this.#unavailable.delete(workspaceId);
+      if (this.#activeWorkspaceId === workspaceId) {
+        this.#activeWorkspaceId = this.list().find(entry => !entry.unavailable && !entry.managed)?.workspaceId;
+      }
+      await this.#flush();
+    });
   }
 
   /**
@@ -163,76 +174,135 @@ export class WorkspaceRegistry {
    * same canonical path (case-insensitive on win32) reuses its id, updates
    * `lastOpenedAt` and makes it active; a new path gets a fresh opaque id.
    */
-  async upsertByPath(dir: string, nowIso: string = new Date().toISOString(), displayName?: string, activate = true, managed?: "canvas"): Promise<StoredWorkspace> {
-    let metadata;
-    try {
-      metadata = await lstat(dir);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        throw new Error(`workspace directory does not exist: ${dir}`);
+  upsertByPath(dir: string, nowIso: string = new Date().toISOString(), displayName?: string, activate = true, managed?: "canvas"): Promise<StoredWorkspace> {
+    return this.#write(async () => {
+      let metadata;
+      try {
+        metadata = await lstat(dir);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          throw new Error(`workspace directory does not exist: ${dir}`);
+        }
+        throw error;
       }
-      throw error;
-    }
-    if (metadata.isSymbolicLink()) {
-      throw new Error(`workspace directory must not be a symbolic link: ${dir}`);
-    }
-    if (!metadata.isDirectory()) {
-      throw new Error(`workspace path is not a directory: ${dir}`);
-    }
-    const canonicalPath = await canonicalizeDirectory(dir);
-    const existing = this.#findByPath(canonicalPath);
-    if (existing !== undefined) {
-      const refreshed: StoredWorkspace = {
-        ...existing,
+      if (metadata.isSymbolicLink()) {
+        throw new Error(`workspace directory must not be a symbolic link: ${dir}`);
+      }
+      if (!metadata.isDirectory()) {
+        throw new Error(`workspace path is not a directory: ${dir}`);
+      }
+      const canonicalPath = await canonicalizeDirectory(dir);
+      const existing = this.#findByPath(canonicalPath);
+      if (existing !== undefined) {
+        const refreshed: StoredWorkspace = {
+          ...existing,
+          canonicalPath,
+          ...(displayName === undefined ? {} : { name: displayName }),
+          lastOpenedAt: nowIso,
+        };
+        this.#workspaces.set(refreshed.workspaceId, refreshed);
+        this.#unavailable.delete(refreshed.workspaceId);
+        if (activate && !existing.managed) this.#activeWorkspaceId = refreshed.workspaceId;
+        await this.#flush();
+        return structuredClone(refreshed);
+      }
+      const created: StoredWorkspace = {
+        workspaceId: randomBytes(16).toString("base64url"),
         canonicalPath,
-        ...(displayName === undefined ? {} : { name: displayName }),
+        ...(managed ? { managed } : {}),
+        name: displayName ?? basename(canonicalPath),
         lastOpenedAt: nowIso,
       };
-      this.#workspaces.set(refreshed.workspaceId, refreshed);
-      this.#unavailable.delete(refreshed.workspaceId);
-      if (activate && !existing.managed) this.#activeWorkspaceId = refreshed.workspaceId;
+      this.#workspaces.set(created.workspaceId, created);
+      if (activate && !managed) this.#activeWorkspaceId = created.workspaceId;
       await this.#flush();
-      return structuredClone(refreshed);
-    }
-    const created: StoredWorkspace = {
-      workspaceId: randomBytes(16).toString("base64url"),
-      canonicalPath,
-      ...(managed ? { managed } : {}),
-      name: displayName ?? basename(canonicalPath),
-      lastOpenedAt: nowIso,
-    };
-    this.#workspaces.set(created.workspaceId, created);
-    if (activate && !managed) this.#activeWorkspaceId = created.workspaceId;
-    await this.#flush();
-    return structuredClone(created);
+      return structuredClone(created);
+    });
   }
 
   /**
    * Mark an existing workspace as just-opened (and active). Throws when the
    * id is unknown or the directory no longer exists.
    */
-  async touch(workspaceId: string, nowIso: string = new Date().toISOString()): Promise<StoredWorkspace> {
-    const existing = this.#workspaces.get(workspaceId);
-    if (!existing || existing.managed) {
-      throw new Error(`unknown workspace id: ${workspaceId}`);
-    }
-    try {
-      const metadata = await lstat(existing.canonicalPath);
-      if (!metadata.isDirectory() || metadata.isSymbolicLink()) {
-        throw new Error(`workspace directory is no longer a real directory: ${existing.canonicalPath}`);
+  touch(workspaceId: string, nowIso: string = new Date().toISOString()): Promise<StoredWorkspace> {
+    return this.#write(async () => {
+      const existing = this.#workspaces.get(workspaceId);
+      if (!existing || existing.managed) {
+        throw new Error(`unknown workspace id: ${workspaceId}`);
       }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        throw new Error(`workspace directory no longer exists: ${existing.canonicalPath}`);
+      try {
+        const metadata = await lstat(existing.canonicalPath);
+        if (!metadata.isDirectory() || metadata.isSymbolicLink()) {
+          throw new Error(`workspace directory is no longer a real directory: ${existing.canonicalPath}`);
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          throw new Error(`workspace directory no longer exists: ${existing.canonicalPath}`);
+        }
+        throw error;
       }
-      throw error;
-    }
-    const refreshed: StoredWorkspace = { ...existing, lastOpenedAt: nowIso };
-    this.#workspaces.set(refreshed.workspaceId, refreshed);
-    this.#unavailable.delete(refreshed.workspaceId);
-    this.#activeWorkspaceId = refreshed.workspaceId;
-    await this.#flush();
-    return structuredClone(refreshed);
+      const refreshed: StoredWorkspace = { ...existing, lastOpenedAt: nowIso };
+      this.#workspaces.set(refreshed.workspaceId, refreshed);
+      this.#unavailable.delete(refreshed.workspaceId);
+      this.#activeWorkspaceId = refreshed.workspaceId;
+      await this.#flush();
+      return structuredClone(refreshed);
+    });
+  }
+
+  /** Hold registry writes through the native transaction. Threads use workspace IDs and pins use session IDs. */
+  move(
+    workspaceId: string,
+    destination: string,
+    prepare: (workspace: StoredWorkspace, destination: string) => Promise<WorkspaceMovePaths>,
+    coordinate: (paths: WorkspaceMovePaths, publish: (nativeMove: (paths: WorkspaceMovePaths) => Promise<void>) => Promise<void>) => Promise<void>,
+    conflict: () => Error,
+  ): Promise<void> {
+    return this.#write(async () => {
+      const workspace = this.#workspaces.get(workspaceId);
+      if (!workspace || workspace.managed) throw conflict();
+      const paths = await prepare(workspace, destination);
+      const next = new Map(this.#workspaces);
+      for (const [id, entry] of this.#workspaces) {
+        const relative = relativeWorkspacePath(workspace.canonicalPath, entry.canonicalPath);
+        if (relative === undefined) {
+          if (relativeWorkspacePath(paths.destination, entry.canonicalPath) !== undefined) throw conflict();
+          continue;
+        }
+        if (entry.managed) throw conflict();
+        const canonicalPath = join(paths.destination, relative);
+        next.set(id, { ...entry, canonicalPath, ...(entry.name === basename(entry.canonicalPath) ? { name: basename(canonicalPath) } : {}) });
+      }
+      const temporary = await this.#stage([...next.values()]);
+      let nativeCommitted = false;
+      try {
+        await coordinate(paths, async nativeMove => {
+          await nativeMove(paths);
+          nativeCommitted = true;
+          try {
+            await rename(temporary, this.path);
+          } catch (error) {
+            try {
+              await nativeMove({ source: paths.destination, destination: paths.source });
+              nativeCommitted = false;
+            } catch (rollback) {
+              throw new AggregateError([error, rollback], `Workspace registry publication and project rollback failed. Prepared registry: ${temporary}`);
+            }
+            throw error;
+          }
+          for (const [id, entry] of next) this.#workspaces.set(id, entry);
+          this.#unavailable.delete(workspaceId);
+        });
+      } finally {
+        if (!nativeCommitted) await rm(temporary, { force: true }).catch(() => undefined);
+      }
+    });
+  }
+
+  #write<T>(operation: () => Promise<T>): Promise<T> {
+    const run = this.#writes.then(operation, operation);
+    this.#writes = run.catch(() => undefined);
+    return run;
   }
 
   /** Path-insensitive lookup: win32 compares case-insensitively. */
@@ -243,18 +313,22 @@ export class WorkspaceRegistry {
     return undefined;
   }
 
-  async #flush(): Promise<void> {
+  async #stage(workspaces: StoredWorkspace[]): Promise<string> {
     await mkdir(dirname(this.path), { recursive: true });
     const file: StoredRegistryFile = {
       ...(this.#activeWorkspaceId === undefined ? {} : { activeWorkspaceId: this.#activeWorkspaceId }),
-      workspaces: this.list().map(({ unavailable, ...entry }) => entry),
+      workspaces,
     };
     const temporary = `${this.path}.${randomBytes(6).toString("hex")}.tmp`;
     await writeFile(temporary, `${JSON.stringify(file, null, 2)}\n`, {
       encoding: "utf8",
       flag: "wx",
     });
-    await rename(temporary, this.path);
+    return temporary;
+  }
+
+  async #flush(): Promise<void> {
+    await rename(await this.#stage(this.list().map(({ unavailable, ...entry }) => entry)), this.path);
   }
 
   async #saveRecoveryCopy(): Promise<void> {

@@ -6,6 +6,7 @@ type RuntimeViewQueryMap = {
 import type { EvaluationRecord, EvaluationSpec, EvaluationPlan, EvaluationContext, EvaluationListInput, EvaluationResultPage, EvaluationStartInput, EvaluationControlInput, EvaluationExportInput, EvaluationExportResult } from "@omp-studio/studio-protocol";
 import type { ClientInteraction } from "./lifecycle.js";
 import type { GitHubTarget, GitHubRepositories, GitHubListInput, GitHubItemPage, GitHubItemInput, GitHubItemDetail, GitHubDiscussionPage, GitHubFilesPage, GitHubFileDiff } from "./github.js";
+import type { GitLabQueryInputMap, GitLabQueryResultMap } from "./forge.js";
 import type { ContextViewOperation, ContextViewResultMap, ComputerWorkspaceQuery, ComputerWorkspaceResultMap } from "@omp-studio/studio-protocol";
 import type { ModelAdaptationInput, ModelAdaptationResult, ModelCatalogRefreshResult } from "./model-adaptation.js";
 import type { WorkbenchOperation, WorkbenchResultMap } from "@omp-studio/studio-protocol";
@@ -110,7 +111,7 @@ export type EmptyInput = Readonly<Record<string, never>>;
 type ContextViewQueryMap = { [K in ContextViewOperation["kind"]]: Omit<Extract<ContextViewOperation, { kind: K }>, "kind"> };
 type ComputerWorkspaceQueryMap = { [K in ComputerWorkspaceQuery["kind"]]: Omit<Extract<ComputerWorkspaceQuery, { kind: K }>, "kind"> };
 type SecretsQueryMap = { [K in Exclude<import("@omp-studio/studio-protocol").SecretsOperation["kind"], "richText.submit">]: Omit<Extract<import("@omp-studio/studio-protocol").SecretsOperation, { kind: K }>, "kind"> };
-export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, ContextViewQueryMap, ComputerWorkspaceQueryMap {
+export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, ContextViewQueryMap, ComputerWorkspaceQueryMap, GitLabQueryInputMap {
   "canvas.projects.list": EmptyInput;
   "canvas.project.read": { projectId: string };
   "canvas.project.runs": { projectId: string };
@@ -146,6 +147,7 @@ export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, Con
   "session.state": EmptyInput;
   "home.get": EmptyInput;
   "models.get": EmptyInput;
+  "models.provider.iconPreview": { readonly value: string };
   "models.adaptation.resolve": ModelAdaptationInput;
   "skills.get": EmptyInput;
   "mcp.get": EmptyInput;
@@ -213,7 +215,7 @@ export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, Con
   "github.pr.checks": GitHubTarget & { readonly number: number };
 }
 
-export interface QueryResultMap extends Omit<import("@omp-studio/studio-protocol").SecretsResultMap, "richText.submit">, RuntimeViewResultMap, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]> {
+export interface QueryResultMap extends Omit<import("@omp-studio/studio-protocol").SecretsResultMap, "richText.submit">, RuntimeViewResultMap, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]>, GitLabQueryResultMap {
   "canvas.projects.list": { projects: CanvasProject[] };
   "canvas.project.read": { project: CanvasProject; document: CanvasDocument };
   "canvas.project.runs": { runs: CanvasRunBinding[] };
@@ -245,6 +247,7 @@ export interface QueryResultMap extends Omit<import("@omp-studio/studio-protocol
   "session.state": OperatorStateSnapshot;
   "home.get": HomeReadModel;
   "models.get": ModelConfigReadModel;
+  "models.provider.iconPreview": { readonly image?: string };
   "models.adaptation.resolve": ModelAdaptationResult;
   /** Configured OMP skills + plugins. Not Runtime CapabilityManifest. */
   "skills.get": ExtensibilityReadModel;
@@ -337,6 +340,9 @@ export interface ModelProviderUpsertInput {
   readonly note?: string;
   /** Chat protocol; "" writes none, and each model then names its own `api`. */
   readonly api: ModelApiKind | string;
+  /** Null clears the explicit engine or provider mark. Omission keeps the saved value. */
+  readonly type?: string | null;
+  readonly icon?: string | null;
   readonly endpointUrl?: string;
   readonly local?: boolean;
   readonly enabled?: boolean;
@@ -722,6 +728,7 @@ interface CoreCommandInputMap {
   "workspace.forgetUnavailable": EmptyInput;
   /** Remove one registry record; project and session files stay intact. */
   "workspace.remove": { readonly workspaceId: WorkspaceId; readonly deleteSessions?: boolean };
+  "workspace.move": { readonly workspaceId: WorkspaceId; readonly destination: string };
   /** Create an empty file inside the selected workspace. */
   "workspace.file.create": { readonly workspaceId: WorkspaceId; readonly path: string };
   "workspace.file.writeText": import("./files.js").WorkspaceFileWrite;
@@ -880,6 +887,7 @@ interface CoreCommandResultMap {
   "workspace.pick": WorkspaceListReadModel;
   "workspace.forgetUnavailable": WorkspaceListReadModel;
   "workspace.remove": WorkspaceListReadModel;
+  "workspace.move": WorkspaceListReadModel;
   "workspace.file.create": WorkspaceFileMutationResult;
   "workspace.file.writeText": import("./files.js").WorkspaceFileSaveResult;
   "fs.file.writeText": import("./system-files.js").SystemFileSaveResult;

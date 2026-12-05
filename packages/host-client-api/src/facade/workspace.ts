@@ -57,10 +57,12 @@ const QUERY_NAMES = new Set<QueryName>([
   "github.discussion.list", "github.pr.files", "github.pr.diff",
   "github.auth.get", "github.pr.list", "github.pr.get",
   "github.pr.checks",
+  "gitlab.repositories.list", "gitlab.auth.get", "gitlab.items.list", "gitlab.items.get", "gitlab.discussion.list",
+  "gitlab.mr.files", "gitlab.mr.diff", "gitlab.pipelines.list", "gitlab.pipeline.get",
 ]);
 
 const COMMAND_PREFIXES = [
-  "canvas.", "timeTravel.", "workspace.", "fs.", "git.", "github.", "forge.",
+  "canvas.", "timeTravel.", "workspace.", "fs.", "git.", "github.", "gitlab.", "forge.",
   "commit.", "artifacts.", "annotations.", "resource.", "services.", "extensions.",
   "skills.", "plugins.", "mcp.", "todo.", "agents.", "agent.", "templates.",
 ];
@@ -250,6 +252,19 @@ export class WorkspaceFacade {
         const service = this.#requireGit(request.queryName);
         return { ok: true, queryName: request.queryName, result: await service.commitDiff(request.input as { readonly workspaceId: WorkspaceId; readonly oid: string; readonly path: string }) } as ClientQueryResponse;
       }
+      case "gitlab.repositories.list":
+      case "gitlab.auth.get":
+      case "gitlab.items.list":
+      case "gitlab.items.get":
+      case "gitlab.discussion.list":
+      case "gitlab.mr.files":
+      case "gitlab.mr.diff":
+      case "gitlab.pipelines.list":
+      case "gitlab.pipeline.get": {
+        const service = this.#context.options.gitlab;
+        if (!service) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 未提供 GitLab 协作读取", "GitLab collaboration is unavailable on this Host"));
+        return { ok: true, queryName: request.queryName, result: await service.query(request.queryName, request.input as never) } as ClientQueryResponse;
+      }
       case "github.repositories.list": return { ok: true, queryName: request.queryName, result: await this.#requireGithub(request.queryName).repositories(request.input as never) } as ClientQueryResponse;
       case "github.items.list": return { ok: true, queryName: request.queryName, result: await this.#requireGithub(request.queryName).items(request.input as never) } as ClientQueryResponse;
       case "github.items.get": return { ok: true, queryName: request.queryName, result: await this.#requireGithub(request.queryName).item(request.input as never) } as ClientQueryResponse;
@@ -331,8 +346,9 @@ export class WorkspaceFacade {
       case "workspace.openPath":
       case "workspace.forgetUnavailable":
       case "workspace.remove":
+      case "workspace.move":
       case "workspace.pick": {
-        return this.#commandWorkspace(request as ClientCommandRequest<"workspace.open" | "workspace.pick" | "workspace.openPath" | "workspace.forgetUnavailable" | "workspace.remove">);
+        return this.#commandWorkspace(request as ClientCommandRequest<"workspace.open" | "workspace.pick" | "workspace.openPath" | "workspace.forgetUnavailable" | "workspace.remove" | "workspace.move">);
       }
       case "workspace.file.writeText":
       case "fs.file.writeText":
@@ -394,12 +410,16 @@ export class WorkspaceFacade {
     this.#context.subscriptions.gitProgress = options.git?.onProgress?.((progress) => {
       this.#context.bus.emit({ kind: "operation.progress", progress });
     });
-    this.#context.subscriptions.gitExternal = options.git?.onExternalRepositoryChange?.((change) => {
+    const offGit = options.git?.onExternalRepositoryChange?.((change) => {
       this.#context.bus.emit({
         kind: "git.repository.changed",
         repository: { workspaceId: change.workspaceId, reason: "external" },
       });
     });
+    const offForge = options.onForgeChanged?.(workspaceId => this.#context.bus.emit({
+      kind: "git.repository.changed", repository: { workspaceId, reason: "collaboration" },
+    }));
+    this.#context.subscriptions.gitExternal = () => { offGit?.(); offForge?.(); };
     this.#context.subscriptions.githubProgress = options.github?.onProgress?.((progress) => {
       this.#context.bus.emit({ kind: "operation.progress", progress });
     });
@@ -613,7 +633,7 @@ export class WorkspaceFacade {
    * never as a fabricated success.
    */
   async #commandWorkspace(
-    request: ClientCommandRequest<"workspace.open" | "workspace.pick" | "workspace.openPath" | "workspace.forgetUnavailable" | "workspace.remove">,
+    request: ClientCommandRequest<"workspace.open" | "workspace.pick" | "workspace.openPath" | "workspace.forgetUnavailable" | "workspace.remove" | "workspace.move">,
   ): Promise<ClientCommandAccepted> {
     const service = this.#context.options.workspaces;
     if (service === undefined) {
@@ -623,6 +643,13 @@ export class WorkspaceFacade {
       );
     }
     return this.#context.commandLocalTask(request, async () => {
+      if (request.commandName === "workspace.move") {
+        if (!service.move) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持移动项目文件夹", "This Host cannot move project folders"));
+        const result = await service.move((request as ClientCommandRequest<"workspace.move">).input);
+        this.#lastWorkspaceModel = result;
+        this.#context.bus.emit({ kind: "state.changed" });
+        return result;
+      }
       if (request.commandName === "workspace.openPath" && !service.openPath) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持从路径打开项目，请更新 Host", "This Host does not support opening projects by path; please update the Host"));
       if (request.commandName === "workspace.forgetUnavailable" && !service.forgetUnavailable) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持清理失效项目记录，请更新 Host", "This Host does not support forgetting unavailable projects; please update the Host"));
       if (request.commandName === "workspace.remove" && !service.remove) throw clientError("CAPABILITY_UNAVAILABLE", hostText("此 Host 不支持移除项目记录，请更新 Host", "This Host does not support removing project records; please update the Host"));

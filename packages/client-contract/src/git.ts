@@ -7,6 +7,7 @@
  */
 
 import type { CommandRequestId, GitRepositoryId, GitWorktreeId, WorkspaceId } from "./ids.js";
+import type { ForgeCheck } from "./forge.js";
 
 export type GitFileState =
   | "unmodified"
@@ -246,13 +247,7 @@ export interface GitHubAuthReadModel {
 
 export type GitHubPullRequestState = "open" | "closed" | "merged";
 
-export interface GitHubCheckRecord {
-  readonly name: string;
-  readonly state: string;
-  readonly bucket: "pass" | "fail" | "pending" | "skipping" | "cancel";
-  readonly link?: string;
-  readonly workflow?: string;
-}
+export type GitHubCheckRecord = ForgeCheck;
 
 export interface GitHubPullRequestRecord {
   readonly number: number;
@@ -333,5 +328,5 @@ export interface GitRepositoryChanged {
   readonly workspaceId: WorkspaceId;
   readonly repositoryId?: GitRepositoryId;
   readonly revision?: string;
-  readonly reason: "command" | "workspace" | "external";
+  readonly reason: "command" | "workspace" | "external" | "collaboration";
 }

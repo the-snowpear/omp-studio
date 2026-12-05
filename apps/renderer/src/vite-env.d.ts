@@ -183,12 +183,17 @@ declare global {
          */
         sampleProcessMemory(): Promise<{
           readonly capturedAt: string;
+          readonly platform?: string;
           readonly totalWorkingSetKb: number;
+          readonly totalPrivateWorkingSetKb?: number;
+          readonly totalPrivateBytesKb?: number;
           readonly rows: ReadonlyArray<{
             readonly kind: string;
             readonly ordinal: number;
             readonly workingSetKb: number;
             readonly peakWorkingSetKb?: number;
+            readonly privateWorkingSetKb?: number;
+            readonly privateBytesKb?: number;
           }>;
         } | null>;
         copyImage(input: {          mime: "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/svg+xml";

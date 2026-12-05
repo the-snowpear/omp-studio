@@ -172,13 +172,17 @@ test("deletion waits for native maintenance after ownership checks and before un
       assert.equal(await exists(seed.sessionFile), true);
       entered();
       await pending;
-      return { status: "complete", diagnostic: { history: { status: "absent" }, stats: { status: "absent" } } };
+      return { status: "complete", diagnostic: { history: { status: "absent" }, stats: {
+        status: "purged", deletedRows: 4, toolApprovalsDeleted: 2,
+      } } };
     };
     const deletion = service({ ...seed, purgeRows }).delete("session-a");
     await started;
     assert.equal(await exists(seed.sessionFile), true, "unlink waits for the one-shot worker to close");
     finish();
-    assert.equal((await deletion).nativeCleanup.status, "complete");
+    assert.deepEqual((await deletion).nativeCleanup, { status: "complete", diagnostic: {
+      history: { status: "absent" }, stats: { status: "purged", deletedRows: 4, toolApprovalsDeleted: 2 },
+    } });
     assert.equal(calls, 1);
     assert.equal(await exists(seed.sessionFile), false);
   } finally { await rm(seed.root, { recursive: true, force: true }); }

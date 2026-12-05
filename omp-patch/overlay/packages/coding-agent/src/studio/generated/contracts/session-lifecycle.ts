@@ -18,6 +18,7 @@ export type SessionPurgeStoreDiagnostic =
 	| {
 			status: "purged";
 			deletedRows: number;
+			toolApprovalsDeleted?: number;
 	  }
 	| {
 			status: "absent";

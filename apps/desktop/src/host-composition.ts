@@ -68,6 +68,7 @@ import {
   type HostExtensibilityService,
   type HostManagedSkillSources,
   type HostGitHubService,
+  type HostGitLabService,
   type HostGitService,
   type HostMcpService,
   type HostManifestProvider,
@@ -102,8 +103,12 @@ import {
   type HostBackendOptions,
   createNodeSessionTelemetryProbe,
   createNodeSessionPurgeMaintenance,
+  createWorkspaceMoveService,
+  relativeWorkspacePath,
   supportsSessionPurgeMaintenance,
   type SessionPurgeMaintenancePort,
+  type WorkspaceMovePaths,
+  type WorkspaceRegistry,
   createPathLocator,
   type RuntimePublication,
   type RuntimeResolution,
@@ -124,6 +129,7 @@ import {
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 
 import { join } from "node:path";
+import { runProjectMoveRuntime, supportsProjectMove } from "./project-move-runtime.js";
 import type {
   ApprovalMode,
   CapabilityManifest,
@@ -227,6 +233,8 @@ export type DesktopSessionSwitchIntent =
   | { kind: "fresh"; noContextFiles?: boolean; model?: string; preset?: string; sessionId?: string };
 
 export interface DesktopRuntimeSessionPort {
+  withWorkspaceMove?(paths: WorkspaceMovePaths, operation: () => Promise<void>): Promise<void>;
+  attachForgeSink?(listener: (workspaceId: WorkspaceId) => void): () => void;
   sessionFor?(sessionId: string, workspaceId?: string): DesktopRuntimeSession | undefined;
   /** Await native in-process fork/branch identity adoption and transfer the writer lease. */
   synchronizeSessionIdentity?(session: DesktopRuntimeSession): Promise<void>;
@@ -373,6 +381,7 @@ export interface DesktopFacadeSeams {
   readonly systemFiles?: HostSystemFileService;
   readonly git?: HostGitService;
   readonly github?: HostGitHubService;
+  readonly gitlab?: HostGitLabService;
   readonly usage?: HostUsageService;
   readonly openUrl?: (url: string) => Promise<void>;
   /** Main-injected Explorer open for Host-owned skill directories. */
@@ -534,6 +543,7 @@ interface FacadeContext extends SessionForwarders {
   /** Private, profile-bound maintenance shared by every conversation facade. */
   readonly sessionPurge: SessionPurgeMaintenancePort;
   readonly sessionFileOperations: Map<ThreadId, Promise<unknown>>;
+  readonly projectMoving: { current: boolean };
   /** One usage adapter per Host: it caches the resolved dashboard endpoint. */
   usage?: HostUsageService;
   readonly authority: PublicAuthorityIdentity;
@@ -918,6 +928,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       deleteService: currentDeleteService,
       makeDeleteService,
       sessionFileOperations: context.sessionFileOperations,
+      isMovingProject: () => context.projectMoving.current,
       finishManagedArtifacts: async (sessionId, cascade, workspaceId) => {
         const library = artifactLibraryForProfile(context.profileDirectory);
         try { await runtimeMediaFilesForLibrary(library).finishSession(join(context.profileDirectory, "bridge", "media-v1"), sessionId, cascade, workspaceId); }
@@ -1059,6 +1070,8 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
     ...(seams.systemFiles === undefined ? {} : { systemFiles: seams.systemFiles }),
     ...(seams.git === undefined ? {} : { git: seams.git }),
     ...(seams.github === undefined ? {} : { github: seams.github }),
+    ...(seams.gitlab === undefined ? {} : { gitlab: seams.gitlab }),
+    ...(context.runtimeSession?.attachForgeSink ? { onForgeChanged: context.runtimeSession.attachForgeSink } : {}),
     usage: seams.usage ?? (context.usage ??= createOmpUsageService({
       ...(seams.openUrl === undefined ? {} : { openUrl: seams.openUrl }),
       // The managed Runtime ships its own `omp`; a machine without OMP on PATH
@@ -1237,6 +1250,8 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
           if (input.workspaceId === workspace.current?.workspaceId) await selectWorkspace(model.activeWorkspaceId);
           return projectModel(model);
         } } : {}),
+        ...(root.seams.workspaces.move ? { move: async (input: Parameters<NonNullable<HostWorkspaceService["move"]>>[0]) =>
+          projectModel(await root.seams.workspaces!.move!(input)) } : {}),
         open: async ({ workspaceId }) => {
           const model = await root.seams.workspaces!.list();
           if (!model.workspaces.some(row => row.workspaceId === workspaceId)) throw new Error(desktopText("项目记录已不存在", "Project record no longer exists"));
@@ -1262,6 +1277,15 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
   };
   bindResident();
   const offResidents = pool.attachResidentsSink?.(bindResident);
+  const offMove = root.projectReads.onMoved(paths => {
+    if (!workspace.current) return;
+    const suffix = relativeWorkspacePath(paths.source, workspace.current.cwd);
+    if (suffix === undefined) return;
+    startup.changeWorkspace();
+    workspace.current = { ...workspace.current, cwd: join(paths.destination, suffix) };
+    context.workspaceCwd.current = workspace.current.cwd;
+    bind(undefined);
+  });
   return {
     get hasPendingCommands() { return facade.hasPendingCommands; },
     async bootstrap() {
@@ -1275,6 +1299,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
     async close() {
       await startup.close();
       offResidents?.();
+      offMove();
       detachSessionStreams?.();
       detachSessionStreams = undefined;
       sessionRef.current = undefined;
@@ -1615,6 +1640,40 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     return this.#deleteWorkspaceSessions(cwd, retainForWorkspace);
   }
 
+  async moveWorkspace(registry: WorkspaceRegistry, id: string, destination: string): Promise<void> {
+    const context = this.#facadeContext;
+    context.startup.assertOpen();
+    const pool = this.#runtimeSession;
+    const installed = await context.backend.installer.currentManifest();
+    if (!pool?.withWorkspaceMove || !installed || !supportsProjectMove(installed.manifest)) {
+      throw new Error(desktopText("请安装支持项目迁移的 Studio Runtime", "Install a Studio Runtime that supports moving projects"));
+    }
+    const move = createWorkspaceMoveService({
+      registry,
+      coordinate: async (paths, publish) => {
+        context.projectMoving.current = true;
+        try {
+          // Archive and delete commands may release a Worker, so drain them before taking the Worker queue.
+          await Promise.allSettled(context.sessionFileOperations.values());
+          await pool.withWorkspaceMove!(paths, () => context.projectReads.archiveBudget.suspend(async () => {
+            await publish(next => runProjectMoveRuntime(installed.entrypointPath, context.profileDirectory, next));
+            context.projectReads.projectMoved(paths);
+          }));
+        } finally {
+          context.projectMoving.current = false;
+        }
+      },
+    });
+    await move(id, destination);
+    const selected = context.selectedWorkspace.current;
+    if (selected) {
+      const stored = registry.get(selected.workspaceId);
+      if (stored && stored.canonicalPath !== selected.cwd) {
+        await this.rebindWorkspace({ workspaceId: selected.workspaceId, cwd: stored.canonicalPath }, { launchIfMissing: false });
+      }
+    }
+  }
+
   /**
    * Bind the view to another workspace: delegates to the port's optional
    * `rebind`, which selects a Worker already resident for that workspace and,
@@ -1782,6 +1841,7 @@ export async function createDesktopHostComposition(options: DesktopCompositionOp
         projectReads: new ProjectReadServices(),
         evaluationOwner: {},
         sessionFileOperations: new Map(),
+        projectMoving: { current: false },
         sessionPurge: createNodeSessionPurgeMaintenance({
           workingDirectory: profileDirectory,
           executablePath: async () => {

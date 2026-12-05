@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import type { SessionTelemetrySnapshot } from "@omp-studio/studio-protocol";
+import type { ReportedCredits, SessionCopilotCredits, SessionTelemetrySnapshot } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import { usePreviewMode } from "../preview/PreviewContext";
@@ -19,6 +19,7 @@ export interface TokenUsageData {
   offTranscript?: readonly {kind: string; requests: number; tokens: number}[] | undefined;
   decisionModels?: readonly {purpose: string; provider: string; model: string; requests: number; tokens: number}[] | undefined;
   details: UsageRow[];
+  copilotCredits?: SessionCopilotCredits | undefined;
 }
 
 function formatCost(value: number): string {
@@ -57,6 +58,7 @@ function liveTokenUsage(telemetry: SessionTelemetrySnapshot, zh: boolean): Token
   }
   return {
     total: fmtTokens(tokens.total),
+    copilotCredits: telemetry.copilotCredits,
     offTranscript: telemetry.offTranscript, decisionModels: telemetry.decisionModels,
     turn: turn ? fmtTokens(turn.total) : "—",
     cost: formatCost(tokens.cost),
@@ -80,6 +82,20 @@ function UsageRows({ rows }: { rows: UsageRow[] }) {
   return <dl className="usage-rows">{rows.map(row => <div className="usage-row" key={row.label}>
     <dt>{row.label}</dt><dd>{row.value}</dd>
   </div>)}</dl>;
+}
+
+function CopilotCredits({ credits, zh }: { credits: SessionCopilotCredits; zh: boolean }) {
+  const number = new Intl.NumberFormat(zh ? "zh" : "en", { maximumFractionDigits: 9 });
+  const format = (charge: ReportedCredits) => `${number.format(charge.reported)}${charge.unreportedCalls ? "+" : ""}`;
+  const rows = [
+    ...(credits.subagents ? [{ label: zh ? "其中子代理" : "Of which subagents", value: format(credits.subagents) }] : []),
+    ...(credits.retries ? [{ label: zh ? "其中重试前已计费的尝试" : "Of which discarded retry attempts", value: format(credits.retries) }] : []),
+    ...(credits.unreportedCalls ? [{ label: zh ? "服务端未报告费用的调用" : "Calls without a reported charge", value: number.format(credits.unreportedCalls) }] : []),
+  ];
+  const title = zh ? "Copilot AI 积分" : "Copilot AI Credits";
+  return <section className="usage-round" aria-label={title}>
+    <UsageRows rows={[{ label: title, value: format(credits) }, ...rows]} />
+  </section>;
 }
 
 export function TokenUsagePanel({ telemetry, view, onOpenCounter, onClose }: {
@@ -108,6 +124,7 @@ export function TokenUsagePanel({ telemetry, view, onOpenCounter, onClose }: {
           <div><span className="usage-label">{t("shell.totalTokens")}</span><strong>{data.total}</strong><span className="usage-sub">{zh ? "本轮" : "This turn"} <b>{data.turn}</b></span></div>
           <div><span className="usage-label">{t("shell.cost")}</span><strong>{data.cost}</strong><span className="usage-sub">{zh ? "缓存命中" : "Cache hit"} <b className="usage-cache-hit">{data.cacheHit}</b></span></div>
         </div>
+        {data.copilotCredits && <CopilotCredits credits={data.copilotCredits} zh={zh} />}
         <section className="usage-composition" aria-label={t("shell.composition")}>
           <div className="usage-section-label">{zh ? "用量构成" : "Token breakdown"}</div>
           <div className="usage-bar" aria-hidden="true">{data.parts.filter(part => part.weight > 0).map(part => <i key={part.kind} className={`usage-${part.kind}`} style={{ flexGrow: part.weight }} />)}</div>

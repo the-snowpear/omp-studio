@@ -5,6 +5,7 @@ import { PreviewSurface } from "../preview/PreviewContext";
 import { registerFileBrowser } from "../fileBrowser/fileBrowserLinks";
 import { FileDocumentContext, FileLink, LocalFileImage, registerFileOpener } from "./fileLinks";
 import { registerPathResolver } from "./pathResolution";
+import { SpillViewer } from "../conversation/SpillLink";
 
 vi.mock("../conversationWorkspace/Context", () => ({ useConversationView: () => ({ document: { ref: { targetId: "current-ssh", workspaceId: "current-workspace" } } }) }));
 const stops: (() => void)[] = [];
@@ -16,6 +17,17 @@ afterEach(() => {
 });
 const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const files = (paths: readonly string[]) => paths.map(path => ({ path, kind: "file" as const }));
+
+it("routes git, session and mr file links to Studio and never calls an external URL opener", () => {
+  const open = vi.fn(), openUrl = vi.fn(), openExternal = vi.fn();
+  vi.stubGlobal("ompStudioChrome", { openUrl, openExternal });
+  const uris = ["git://status", "session://recent", "mr://gitlab.example.com/group/project/41/diff/all"];
+  render(<SpillViewer.Provider value={open}>{uris.map(uri => <FileLink key={uri} href={uri} inline>{uri}</FileLink>)}</SpillViewer.Provider>);
+  for (const uri of uris) fireEvent.click(screen.getByRole("button", { name: uri }));
+  expect(open.mock.calls).toEqual(uris.map(uri => [uri]));
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(openUrl).not.toHaveBeenCalled(); expect(openExternal).not.toHaveBeenCalled();
+});
 
 it("decodes local Markdown image paths and retains an explicit local source in a remote chat", async () => {
   const open = vi.fn(async () => ({ id: "image", url: "omp-file://viewer/image" })), release = vi.fn(async () => {});

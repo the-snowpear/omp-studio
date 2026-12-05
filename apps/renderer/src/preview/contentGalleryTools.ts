@@ -46,6 +46,12 @@ export function getContentGalleryVariants(zh = isZh()): readonly Card[] {
   return [
     { name: "Read", path: "docs/UPSTREAM-SYNC.md", contentType: "text/markdown", preview: zh ? ["## Markdown 读取结果", "", "**类型检查通过**，保留 `MermaidTheme` 返回类型。", "", "- [x] 文档入口", "- [ ] 窄窗口复查"] : ["## Markdown read result", "", "**Type check passed**, keeping `MermaidTheme` return type.", "", "- [x] Docs entry", "- [ ] Narrow-window recheck"] },
     { name: "GitHub", kind: "github", op: "run_watch", status: "error", watch: previewActionsWatch(true) as unknown as JsonValue, output: zh ? "原生 workflow watch 遇到失败后结束；剩余排队作业保留最后观察状态，不推算进度。" : "Native workflow watch stopped on failure; remaining queued jobs keep their last observed state without extrapolated progress." },
+    { name: "GitLab", kind: "gitlab", op: "search_mrs", repo: "gitlab.example.com/studio/tools/omp-studio",
+      output: zh ? "- [!47 修复 Mermaid 主题切换](mr://gitlab.example.com/studio/tools/omp-studio/47)" : "- [!47 Fix Mermaid theme switching](mr://gitlab.example.com/studio/tools/omp-studio/47)" },
+    { name: "GitLab", kind: "gitlab", op: "pipeline_watch", repo: "gitlab.example.com/studio/tools/omp-studio",
+      watch: { pipelineId: 217, status: "failed", ref: "fix/mermaid-theme", jobs: [
+        { id: 701, name: "typecheck", stage: "build", status: "success" }, { id: 702, name: "renderer", stage: "test", status: "failed" },
+      ], failedLogs: [{ jobId: 702, jobName: "renderer", available: true, tail: "MermaidBlock.test.tsx\nExpected active theme: dark\nReceived: light" }] } },
     { name: "Edit", kind: "edit", status: "error", isError: true, output: zh ? "历史部分编辑记录：主题类型变更已应用，另一文件被拒绝。只审核 perFileResults 中已应用的结果。" : "Historical partial edit: theme type update applied while another file was rejected. Review only applied items in perFileResults.", perFileResults: [
       { path: "components/MermaidBlock.tsx", op: "update", diff: "-147|const theme: string = getCodeTheme();\n+147|const theme: MermaidTheme = getCodeTheme();" },
       { path: "hooks/useCodeTheme.ts", isError: true, diff: "", errorText: zh ? "历史记录中的匹配失败；没有已应用差异。" : "Historical match failure; no diff applied." },

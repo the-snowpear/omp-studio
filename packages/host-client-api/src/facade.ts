@@ -58,6 +58,7 @@ import {
   type HostSystemFileService,
   type HostGitService,
   type HostGitHubService,
+  type HostGitLabService,
 } from "./services.js";
 import type { SharedProjectReads, SharedArchiveTelemetry } from "./shared-reads.js";
 import { HistoryFacade } from "./facade/history.js";
@@ -131,6 +132,8 @@ export interface StudioHostClientFacadeOptions {
   readonly git?: HostGitService;
   /** Optional Host-owned GitHub CLI adapter. Independent of Runtime availability. */
   readonly github?: HostGitHubService;
+  readonly gitlab?: HostGitLabService;
+  readonly onForgeChanged?: (listener: (workspaceId: import("@omp-studio/client-contract").WorkspaceId) => void) => () => void;
   readonly usage?: HostUsageService;
   /** Bounded idempotency registry capacity (default 512). */
   readonly registryCapacity?: number;

@@ -293,6 +293,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
         <MenuItem icon="folder-open" disabled={shellReason !== undefined} title={shellReason} onClick={() => runRowAction(() => chrome.onOpenProjectDirectory(project))}>{t("shell.openInExplorer", { fileManager: fileManagerName(t) })}</MenuItem>
         <div className="menu-sep" />
         <MenuItem icon={open ? "chevron-u" : "chevron-d"} onClick={() => runRowAction(() => chrome.onToggleProject(project))}>{open ? t("common.collapse") : t("common.expand")}</MenuItem>
+        {chrome.onMoveProject ? <MenuItem icon="folder" disabled={previewProject || busyReason !== undefined} title={previewProject ? previewReason : busyReason} onClick={() => runRowAction(() => chrome.onMoveProject?.(project.id as WorkspaceId))}>{zh ? "移动项目文件夹…" : "Move Project Folder..."}</MenuItem> : null}
         <MenuItem icon="trash" danger disabled={previewProject || busyReason !== undefined} title={previewProject ? previewReason : busyReason} onClick={() => runRowAction(() => chrome.onRemoveProject(project.id as WorkspaceId))}>{t("shell.removeProject")}</MenuItem>
       </>}
     />;

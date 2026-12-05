@@ -265,6 +265,9 @@ export function NativeMaintenancePane({
                 changed: row.candidates,
               })),
               ...(plan.summary.strip ? { strip: { ...plan.summary.strip, changed: plan.summary.strip.candidates } } : {}),
+              ...(plan.summary.toolApprovals ? { toolApprovals: {
+                ...plan.summary.toolApprovals, removed: plan.summary.toolApprovals.candidates,
+              } } : {}),
             }
           : await read("maintenance.gc.apply", {
               sessionId: sessionId!,
@@ -616,6 +619,11 @@ export function NativeMaintenancePane({
               </table>
             </div>
             </> : null}
+            {summary.toolApprovals ? (
+              <p className="tiny muted">{summary.applied
+                ? (zh ? `已移除 ${summary.toolApprovals.removed} 条工具审批记录` : `${summary.toolApprovals.removed} tool approval records removed`)
+                : (zh ? `计划移除 ${summary.toolApprovals.candidates} 条工具审批记录` : `${summary.toolApprovals.candidates} tool approval records to remove`)}</p>
+            ) : null}
             {summary.strip ? <div className="maintenance-strip-result mx-reveal">
               <h4>{zh ? "供应商回放信息" : "Provider replay data"}</h4>
               <p className="tiny muted">

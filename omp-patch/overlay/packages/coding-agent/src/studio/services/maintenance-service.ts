@@ -77,6 +77,7 @@ function projectGc(result: GcResult, policy: GcPolicy, stripIdleDays?: number): 
 		checkedAt: Date.now(),
 		policy,
 		rows,
+		...(result.archive?.toolApprovals && { toolApprovals: result.archive.toolApprovals }),
 		...(result.strip && stripIdleDays !== undefined
 			? {
 					strip: {
@@ -141,6 +142,7 @@ export class StudioMaintenanceService {
 			compress: false,
 			blobs: categories.includes("blobs"),
 			archive: categories.includes("archive"),
+			countToolApprovals: categories.includes("archive"),
 			wal: categories.includes("wal"),
 			stale: categories.includes("stale"),
 			strip: strip !== undefined,

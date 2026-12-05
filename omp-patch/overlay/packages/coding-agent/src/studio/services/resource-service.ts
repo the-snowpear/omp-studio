@@ -6,11 +6,15 @@ import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { runtimeText } from "../locale";
+import { MrProtocolHandler } from "../../internal-urls/mr-protocol";
+import { isGitlabHostSegment, resolveDefaultGitlabProjectMemoized } from "../../tools/glab-mr";
 import {
 	LocalProtocolHandler,
 	OmpProtocolHandler,
 	AttachmentProtocolHandler,
 	ConflictProtocolHandler,
+	GitProtocolHandler,
+	SessionProtocolHandler,
 	parseInternalUrl,
 	sessionResolveContext,
 	type ProtocolHandler,
@@ -71,13 +75,25 @@ export class StudioResourceService {
 			omp: new OmpProtocolHandler(),
 			attachment: new AttachmentProtocolHandler(),
 			conflict: new ConflictProtocolHandler(),
+			mr: new MrProtocolHandler(),
+			git: new GitProtocolHandler(),
+			session: new SessionProtocolHandler(),
 		};
 		const legacyId = /^artifact:\/\/(\d+)$/.exec(operation.uri)?.[1];
 		const uri = legacyId === undefined ? operation.uri : spillUrl(legacyId);
 		const scheme = uri.split(":")[0]!;
 		const handler = handlers[scheme]!;
-		const url = parseInternalUrl(uri);
 		const context = sessionResolveContext(this.session.studioToolSession);
+		let url = parseInternalUrl(uri);
+		if (scheme === "mr" && url.rawHost && !isGitlabHostSegment(url.rawHost) && !/^\d+$/u.test(url.rawHost)) {
+			const project = await resolveDefaultGitlabProjectMemoized(this.session.studioToolSession.cwd).catch(
+				() => undefined,
+			);
+			const [host, group] = project?.split("/") ?? [];
+			if (host && group === url.rawHost && url.pathname.length > 1) {
+				url = parseInternalUrl("mr://" + host + "/" + uri.slice(5));
+			}
+		}
 		let content = "";
 		let bytes: Uint8Array | undefined;
 		let image: ResourcePage["image"];

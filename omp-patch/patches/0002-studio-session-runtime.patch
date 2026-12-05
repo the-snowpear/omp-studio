@@ -60,6 +60,117 @@ index 9de98c255e..9c204756ab 100644
  			this.#restoreUndeliveredQueuedMessages(loopAbortController);
  			resolveRun?.();
  			if (this.#detachController === detachController) this.#detachController = undefined;
+diff --git a/packages/ai/src/auth-broker/discover.ts b/packages/ai/src/auth-broker/discover.ts
+index fa3df6b208..cc976556ff 100644
+--- a/packages/ai/src/auth-broker/discover.ts
++++ b/packages/ai/src/auth-broker/discover.ts
+@@ -666,11 +666,30 @@ export function openLocalAuthCredentialStore(agentDir: string = getAgentDir()):
+ }
+ 
+ async function openLocalStore(agentDir: string, readConfig: ReadAuthSettings): Promise<SqliteAuthCredentialStore> {
+-	const env = $env.OMP_AUTH_ENCRYPT;
+-	const encrypt: CredentialEncryption = env ? parseFlag(env) : ((await readConfig()).encrypt ?? "auto");
++	const { encrypt } = await localAuthEncryptionPolicy(readConfig);
+ 	return SqliteAuthCredentialStore.open(getAgentDbPath(agentDir), { encrypt });
+ }
+ 
++/** Resolve the same global/env policy used to open the store, without opening or rewriting it. */
++export async function readLocalAuthEncryptionPolicy(
++	agentDir: string = getAgentDir(),
++	persistedSettings?: PersistedAuthSettings,
++): Promise<LocalAuthEncryptionPolicy> {
++	return localAuthEncryptionPolicy(authSettingsReader({ agentDir, persistedSettings }));
++}
++
++interface LocalAuthEncryptionPolicy {
++	encrypt: CredentialEncryption;
++	source: "environment" | "global" | "default";
++}
++
++async function localAuthEncryptionPolicy(readConfig: ReadAuthSettings): Promise<LocalAuthEncryptionPolicy> {
++	const env = $env.OMP_AUTH_ENCRYPT;
++	if (env) return { encrypt: parseFlag(env), source: "environment" };
++	const encrypt = (await readConfig()).encrypt;
++	return encrypt === undefined ? { encrypt: "auto", source: "default" } : { encrypt, source: "global" };
++}
++
+ /**
+  * Create an AuthStorage instance, using the broker when configured and falling
+  * back to the local SQLite store otherwise. This is the single source of truth
+diff --git a/packages/ai/src/auth-broker/hybrid-store.ts b/packages/ai/src/auth-broker/hybrid-store.ts
+index 2e7f1d7188..e262f3fbe2 100644
+--- a/packages/ai/src/auth-broker/hybrid-store.ts
++++ b/packages/ai/src/auth-broker/hybrid-store.ts
+@@ -78,6 +78,10 @@ export class HybridAuthCredentialStore implements AuthCredentialStore {
+ 		return (this.#routes ??= new Set([...DEVICE_BOUND_PROVIDERS, ...this.#local.listBrokerLocalProviders()]));
+ 	}
+ 
++	get localEncryptionEnabled(): boolean {
++		return this.#local.localEncryptionEnabled;
++	}
++
+ 	close(): void {
+ 		this.#broker.close();
+ 		this.#local.close();
+diff --git a/packages/ai/src/auth/pool.ts b/packages/ai/src/auth/pool.ts
+index b7ab5a3249..e0de0fbd66 100644
+--- a/packages/ai/src/auth/pool.ts
++++ b/packages/ai/src/auth/pool.ts
+@@ -134,6 +134,10 @@ export class CredentialPool implements CredentialsApi {
+ 		return this.#closed;
+ 	}
+ 
++	get localEncryptionEnabled(): boolean | undefined {
++		return this.#store.localEncryptionEnabled;
++	}
++
+ 	/** Snapshot generation; refilters first so a pause change shows as a new generation. */
+ 	get generation(): number {
+ 		this.#syncPause();
+diff --git a/packages/ai/src/auth/sqlite-credential-store.ts b/packages/ai/src/auth/sqlite-credential-store.ts
+index d8ff92da3e..f812089663 100644
+--- a/packages/ai/src/auth/sqlite-credential-store.ts
++++ b/packages/ai/src/auth/sqlite-credential-store.ts
+@@ -732,6 +732,10 @@ export class SqliteAuthCredentialStore implements AuthCredentialStore {
+ 		if (options.encrypt === false && sealedRows && this.#cipher) this.#unseal(this.#cipher);
+ 	}
+ 
++	get localEncryptionEnabled(): boolean {
++		return this.#encrypt;
++	}
++
+ 	/** Rewrite every row `cipher` opens in plaintext; rows sealed under another key stay sealed. */
+ 	#unseal(cipher: CredentialCipher): void {
+ 		this.#db
+diff --git a/packages/ai/src/auth/store.ts b/packages/ai/src/auth/store.ts
+index a0247a70ad..b594dd0429 100644
+--- a/packages/ai/src/auth/store.ts
++++ b/packages/ai/src/auth/store.ts
+@@ -251,7 +251,10 @@ export interface AuthCredentialStore
+ 		Partial<CredentialBlockStore>,
+ 		Partial<CredentialRefreshLeaseStore>,
+ 		Partial<UsageLedgerStore>,
+-		Partial<CredentialUpstream> {}
++		Partial<CredentialUpstream> {
++	/** Whether the active local store seals new writes. */
++	readonly localEncryptionEnabled?: boolean | undefined;
++}
+ 
+ /** Narrow stores that implement the complete durable refresh-lease concern. */
+ export function hasRefreshLeases(
+diff --git a/packages/ai/src/auth/types.ts b/packages/ai/src/auth/types.ts
+index 8d97d5aa2e..ca5952f7e6 100644
+--- a/packages/ai/src/auth/types.ts
++++ b/packages/ai/src/auth/types.ts
+@@ -905,6 +905,8 @@ export type OAuthLoginController = OAuthController & {
+ 
+ /** Stored credential pool operations used by the AuthStorage facade. */
+ export interface CredentialsApi {
++	/** Sealing for new local writes, when this process owns the store. */
++	readonly localEncryptionEnabled?: boolean | undefined;
+ 	/** Read the current credential snapshot generation. */
+ 	readonly generation: number;
+ 	/** Subscribe to credential snapshot generation changes. */
 diff --git a/packages/coding-agent/src/archive/archive.ts b/packages/coding-agent/src/archive/archive.ts
 index 41038bbf6e..5481d6393c 100644
 --- a/packages/coding-agent/src/archive/archive.ts
@@ -84,10 +195,19 @@ index 41038bbf6e..5481d6393c 100644
  		.reverse();
  	const prompts = HistoryStorage.open().getRecent(limit, { sessionId: info.id }).map(toArchivePrompt).reverse();
 diff --git a/packages/coding-agent/src/cli/gc-cli.ts b/packages/coding-agent/src/cli/gc-cli.ts
-index ad77e3d470..39075cc0ee 100644
+index ad77e3d470..ebc877c665 100644
 --- a/packages/coding-agent/src/cli/gc-cli.ts
 +++ b/packages/coding-agent/src/cli/gc-cli.ts
-@@ -122,6 +122,11 @@ export interface GcCommandArgs {
+@@ -103,6 +103,8 @@ export interface GcCommandFlags {
+ 	agentDir?: string;
+ 	blobs?: boolean;
+ 	archive?: boolean;
++	/** Count approvals with the native archive reconciliation during a read-only scan. */
++	countToolApprovals?: boolean;
+ 	wal?: boolean;
+ 	stale?: boolean;
+ 	compress?: boolean;
+@@ -122,6 +124,11 @@ export interface GcCommandArgs {
  	progress?: ProgressOutput;
  	/** SQLite busy timeout for WAL checkpoints; defaults to {@link WAL_CHECKPOINT_BUSY_TIMEOUT_MS}. Tests shorten it. */
  	walBusyTimeoutMs?: number;
@@ -99,7 +219,187 @@ index ad77e3d470..39075cc0ee 100644
  }
  
  export interface BlobGcResult {
-@@ -1974,7 +1979,11 @@ async function tryAcquireSessionTreeLeases(
+@@ -142,6 +149,7 @@ export interface ArchiveGcResult {
+ 	archived: number;
+ 	historyRowsDeleted: number;
+ 	statsRowsDeleted: number;
++	toolApprovals?: { candidates: number; removed: number };
+ 	ftsRebuilt: boolean;
+ 	/** Session staging temps past the write grace, left by a killed or crashed writer. */
+ 	wouldDeleteTemps: number;
+@@ -262,6 +270,7 @@ interface ArchiveCandidate {
+ }
+ 
+ interface ResolvedGcOptions {
++	countToolApprovals: boolean;
+ 	apply: boolean;
+ 	json: boolean;
+ 	agentDir: string;
+@@ -347,6 +356,7 @@ async function resolveOptions({
+ 	const read = <T>(setting: Setting<T>): T => (settings ? setting.get(settings) : setting.default);
+ 	return {
+ 		apply: flags.apply === true,
++		countToolApprovals: flags.countToolApprovals === true,
+ 		json: flags.json === true,
+ 		agentDir,
+ 		runBlobs: selected ? flags.blobs === true : read(cfgGcBlobs),
+@@ -1319,7 +1329,7 @@ function buildStatsCleanupPlans(
+ 	}));
+ 	const nodes = [...archivedNodes, ...retainedNodes];
+ 
+-	const db = new Database(dbPath);
++	const db = new Database(dbPath, { readonly: true });
+ 	try {
+ 		db.run("PRAGMA busy_timeout = 5000");
+ 		for (const storedPath of collectStoredStatsSessionPaths(db)) {
+@@ -1544,19 +1554,45 @@ async function populateStatsTransferTargets(context: StatsCleanupContext): Promi
+  * The retained file's own offset is never rewritten: it already describes that
+  * file's byte position, while every archived historical offset is deleted.
+  */
+-function reconcileStatsRowsForSessions(dbPath: string, plans: StatsCleanupPlan[]): number {
+-	if (plans.length === 0) return 0;
+-	const db = new Database(dbPath);
++function reconcileStatsRowsForSessions(dbPath: string, plans: StatsCleanupPlan[], apply: boolean) {
++	if (plans.length === 0) return { deleted: 0, approvals: 0 };
++	const db = new Database(dbPath, { readonly: !apply });
+ 	try {
+ 		db.run("PRAGMA busy_timeout = 5000");
+-		const sessionTables = STATS_SESSION_TABLES.filter(
+-			table => tableExists(db, table) && tableHasColumn(db, table, "session_file"),
+-		);
++		const tables = apply ? STATS_SESSION_TABLES : (["tool_approvals"] as const);
++		const sessionTables = tables.filter(table => tableExists(db, table) && tableHasColumn(db, table, "session_file"));
+ 		const entryTables = STATS_ENTRY_TABLES.filter(
+ 			table =>
+ 				sessionTables.includes(table) &&
+ 				STATS_IDENTITY_COLUMNS[table].every(column => tableHasColumn(db, table, column)),
+ 		);
++		if (!apply) {
++			if (!entryTables.includes("tool_approvals")) return { deleted: 0, approvals: 0 };
++			// Reuse the exact rekey/delete statements on a temporary key-only projection.
++			// It accounts for duplicate copies and overlapping transfers without writing stats.db.
++			db.run(`
++				PRAGMA temp_store = MEMORY;
++				CREATE TEMP TABLE tool_approvals (
++					session_file TEXT NOT NULL,
++					tool_call_id TEXT NOT NULL,
++					PRIMARY KEY (session_file, tool_call_id)
++				) WITHOUT ROWID;
++			`);
++			using add = db.prepare(`
++				INSERT OR IGNORE INTO temp.tool_approvals
++				SELECT session_file, tool_call_id FROM main.tool_approvals
++				WHERE session_file = ? OR (session_file >= ? AND session_file < ?)
++			`);
++			for (const plan of plans) {
++				if (plan.preserveAll) continue;
++				for (const file of plan.sessionPaths) {
++					const prefix = `${sessionArtifactsPath(file)}${path.sep}`;
++					const end = `${prefix.slice(0, -1)}${String.fromCharCode(path.sep.charCodeAt(0) + 1)}`;
++					add.run(file, prefix, end);
++				}
++				for (const target of plan.transfers) add.run(target.path, "", "");
++			}
++		}
+ 
+ 		db.run(`
+ 			CREATE TEMP TABLE gc_retained_entries (
+@@ -1614,6 +1650,7 @@ function reconcileStatsRowsForSessions(dbPath: string, plans: StatsCleanupPlan[]
+ 			),
+ 		}));
+ 		let deleted = 0;
++		let approvals = 0;
+ 		const tx = db.transaction((cleanupPlans: StatsCleanupPlan[]) => {
+ 			for (const plan of cleanupPlans) {
+ 				if (plan.preserveAll) continue;
+@@ -1643,13 +1680,15 @@ function reconcileStatsRowsForSessions(dbPath: string, plans: StatsCleanupPlan[]
+ 							!entryTables.some(entryTable => entryTable === table);
+ 						if (requiresTransfer) continue;
+ 						const result = statement.run(sessionPath, nestedPrefix) as SqliteRunResult;
+-						deleted += sqliteNumber(result.changes);
++						const count = sqliteNumber(result.changes);
++						deleted += count;
++						if (table === "tool_approvals") approvals += count;
+ 					}
+ 				}
+ 			}
+ 		});
+ 		tx(plans);
+-		return deleted;
++		return { deleted, approvals };
+ 	} finally {
+ 		db.close();
+ 	}
+@@ -1696,6 +1735,7 @@ async function cleanupStatsRowsForArchivedSessions(
+ 	newlyArchivedSessions: SessionInfo[],
+ 	result: ArchiveGcResult,
+ ): Promise<void> {
++	result.toolApprovals = { candidates: 0, removed: 0 };
+ 	const dbPath = statsDbPath(options);
+ 	if (!(await pathExists(dbPath))) return;
+ 	const sessionsRoot = getSessionsDir(options.agentDir);
+@@ -1707,7 +1747,7 @@ async function cleanupStatsRowsForArchivedSessions(
+ 			id: session.id,
+ 			parentSession: session.parentSessionPath,
+ 			historicalPaths: [],
+-			identities: createStatsIdentities(),
++			identities: options.apply ? createStatsIdentities() : await collectSessionStatsIdentities(session.path),
+ 		});
+ 	}
+ 
+@@ -1727,14 +1767,16 @@ async function cleanupStatsRowsForArchivedSessions(
+ 		result.errors.push(`stats cleanup scan: ${errorMessage(error)}`);
+ 	}
+ 	try {
+-		retainedSessions = await listActiveSessions(sessionsRoot, options.track);
++		retainedSessions = (await listActiveSessions(sessionsRoot, options.track)).filter(
++			session => !archivedByPath.has(path.resolve(session.path)),
++		);
+ 	} catch (error) {
+ 		result.errors.push(`stats cleanup scan: ${errorMessage(error)}`);
+ 		return;
+ 	}
+ 
+ 	try {
+-		await withStatsSyncLock(dbPath, async () => {
++		const reconcile = async () => {
+ 			const retainedStatsSessions = await Promise.all(
+ 				retainedSessions.map(async session => {
+ 					const header = await readSessionLineageHeader(session.path);
+@@ -1752,8 +1794,12 @@ async function cleanupStatsRowsForArchivedSessions(
+ 			);
+ 			const context = buildStatsCleanupPlans([...archivedByPath.values()], retainedStatsSessions, dbPath);
+ 			await populateStatsTransferTargets(context);
+-			result.statsRowsDeleted = reconcileStatsRowsForSessions(dbPath, context.plans);
+-		});
++			const { deleted, approvals } = reconcileStatsRowsForSessions(dbPath, context.plans, options.apply);
++			if (options.apply) result.statsRowsDeleted = deleted;
++			result.toolApprovals = { candidates: approvals, removed: options.apply ? approvals : 0 };
++		};
++		if (options.apply) await withStatsSyncLock(dbPath, reconcile);
++		else await reconcile();
+ 	} catch (error) {
+ 		result.errors.push(`stats cleanup: ${errorMessage(error)}`);
+ 	}
+@@ -1881,7 +1927,16 @@ async function runArchiveGc(
+ 	result.wouldArchive = candidates.length;
+ 	// Before archiving moves transcripts away from the temps staged beside them.
+ 	await sweepSessionStagingFiles(options, sessionsRoot, registeredSessionPaths, result);
+-	if (!options.apply) return result;
++	if (!options.apply) {
++		if (options.countToolApprovals)
++			await cleanupStatsRowsForArchivedSessions(
++				options,
++				archiveRoot,
++				candidates.map(candidate => candidate.session),
++				result,
++			);
++		return result;
++	}
+ 
+ 	const archivedSessionIds: string[] = [];
+ 	const archivedSessions: SessionInfo[] = [];
+@@ -1974,7 +2029,11 @@ async function tryAcquireSessionTreeLeases(
   * deleted, so it stays resumable. Leftover scratch directories from a killed
   * run are removed first. A session that fails is reported and skipped.
   */
@@ -112,7 +412,7 @@ index ad77e3d470..39075cc0ee 100644
  	const sessionsRoot = getSessionsDir(options.agentDir);
  	const method = await compressMethod(sessionsRoot);
  	const result: CompressGcResult = {
-@@ -2026,7 +2035,7 @@ async function runCompressGc(options: ResolvedGcOptions, archiveRoot: string): P
+@@ -2026,7 +2085,7 @@ async function runCompressGc(options: ResolvedGcOptions, archiveRoot: string): P
  			result.errors.push(`${transcript}: ${errorMessage(error)}`);
  			continue;
  		}
@@ -121,7 +421,7 @@ index ad77e3d470..39075cc0ee 100644
  		for (const file of files) {
  			try {
  				const candidate = await compressCandidate(file);
-@@ -2043,6 +2052,11 @@ async function runCompressGc(options: ResolvedGcOptions, archiveRoot: string): P
+@@ -2043,6 +2102,11 @@ async function runCompressGc(options: ResolvedGcOptions, archiveRoot: string): P
  				result.skippedLive += 1;
  				continue;
  			}
@@ -133,7 +433,7 @@ index ad77e3d470..39075cc0ee 100644
  			result.sessions += 1;
  			result.wouldCompress += candidates.length;
  			for (const candidate of candidates) {
-@@ -2472,7 +2486,8 @@ function renderText(result: GcResult): string {
+@@ -2472,7 +2536,8 @@ function renderText(result: GcResult): string {
  	return `${lines.join("\n")}\n`;
  }
  
@@ -143,7 +443,7 @@ index ad77e3d470..39075cc0ee 100644
  	const options = await resolveOptions(args);
  	const archiveRoot = getArchivedSessionsDir(options.agentDir);
  	const result = await withGcLock(options.agentDir, async lockPath => {
-@@ -2487,12 +2502,17 @@ export async function runGcCommand(args: GcCommandArgs): Promise<GcResult> {
+@@ -2487,12 +2552,17 @@ export async function runGcCommand(args: GcCommandArgs): Promise<GcResult> {
  		if (options.runStrip) next.strip = await runStripGc(options, archiveRoot);
  		if (options.runBlobs) next.blobs = await runBlobGc(options, archiveRoot);
  		if (options.runArchive) next.archive = await runArchiveGc(options, archiveRoot, registeredSessionPaths);
@@ -176,6 +476,58 @@ index 1e110f2dba..acc7919835 100644
  	provider: string,
  	identity: OAuthAccountIdentity,
  	limits: UsageLimit[] | undefined,
+diff --git a/packages/coding-agent/src/config/model-registry.ts b/packages/coding-agent/src/config/model-registry.ts
+index 5d1bcb004b..4d2b405b64 100644
+--- a/packages/coding-agent/src/config/model-registry.ts
++++ b/packages/coding-agent/src/config/model-registry.ts
+@@ -181,7 +181,12 @@ import {
+ 	validateProviderConfiguration,
+ } from "./models-config";
+ import { probeEndpointType } from "./endpoint-type-probe";
+-import { endpointTypeProbeBaseUrl, resolveProviderApi, resolveProviderEndpointType } from "./provider-endpoint-type";
++import {
++	endpointTypeProbeBaseUrl,
++	impliedEndpointType,
++	resolveProviderApi,
++	resolveProviderEndpointType,
++} from "./provider-endpoint-type";
+ import type { ModelOverride, ModelsConfig, ProviderAuthMode } from "./models-config-schema";
+ import { setConfiguredProviderIcons } from "./provider-icons";
+ import { type Settings, settings } from "./settings";
+@@ -1302,6 +1307,33 @@ export class ModelRegistry {
+ 		);
+ 	}
+ 
++	/** Synchronous provenance. Reading this never starts an endpoint or inference probe. */
++	describeProviderEngines(providers: Iterable<string>) {
++		const configured =
++			(this.#ignoreLocalModelConfig ? undefined : this.#modelsConfigFile.tryLoad().value?.providers) ?? {};
++		const entries = new Map<string, { type: string; source: "explicit" | "discovery" | "name" | "probe-cache" }>();
++		for (const provider of new Set([
++			...Object.keys(configured),
++			...providers,
++			...this.#runtimeEndpointProbes.keys(),
++		])) {
++			const config = this.#runtimeEndpointProbes.get(provider)?.config ?? configured[provider] ?? {};
++			const detected = this.#detectedEndpointTypes.get(provider);
++			const type = resolveProviderEndpointType(provider, config, detected);
++			if (type === undefined) continue;
++			const source =
++				config.type !== undefined
++					? "explicit"
++					: config.discovery && impliedEndpointType(config.discovery.type) !== undefined
++						? "discovery"
++						: resolveProviderEndpointType(provider, config) !== undefined
++							? "name"
++							: "probe-cache";
++			entries.set(provider, { type, source });
++		}
++		return Object.fromEntries(entries);
++	}
++
+ 	#withDetectedEndpointTypes(
+ 		overlays: CustomModelOverlay[],
+ 		targets: ReadonlyMap<string, EndpointProbeTarget>,
 diff --git a/packages/coding-agent/src/daemon/modules/predict.ts b/packages/coding-agent/src/daemon/modules/predict.ts
 index 686df3574c..7b5171b56f 100644
 --- a/packages/coding-agent/src/daemon/modules/predict.ts
@@ -2015,6 +2367,141 @@ index 910e0dbcec..fdd9f491e6 100644
  	}
  
  	/** Arms a prewalk immediately for an explicit slash-command request; it takes over a matching auto arm. */
+diff --git a/packages/coding-agent/src/session/project-move.ts b/packages/coding-agent/src/session/project-move.ts
+index 6b4623114e..381a176352 100644
+--- a/packages/coding-agent/src/session/project-move.ts
++++ b/packages/coding-agent/src/session/project-move.ts
+@@ -1,9 +1,12 @@
+ import { Database } from "bun:sqlite";
+ import * as fs from "node:fs";
+ import * as path from "node:path";
++import { compose } from "node:stream";
+ import { pipeline } from "node:stream/promises";
++import { createGunzip, createGzip } from "node:zlib";
+ import {
+ 	type FileLockHandle,
++	getAgentDir,
+ 	getComposerCacheDbPath,
+ 	getCustomSessionFilesDir,
+ 	getHistoryDbPath,
+@@ -21,7 +24,7 @@ import { getDbBusyTimeoutMs } from "@oh-my-pi/pi-utils/env";
+ import { CliUsageError } from "@oh-my-pi/pi-utils/cli";
+ import { mapWithConcurrencyLimit } from "../task/parallel";
+ import { CHANGE_BLOBS_DIR, CHANGE_JOURNAL_FILE, LOCAL_ROOT_DIR } from "./artifacts-dir-entries";
+-import { readSessionHeaderPrefix, type SessionHeaderPrefix } from "./session-header-id";
++import { readSessionHeaderPrefix, sessionHeaderFromPrefix, type SessionHeaderPrefix } from "./session-header-id";
+ import { parseTerminalBreadcrumb, sessionDirForCwd, sessionDirNamesForCwd } from "./session-paths";
+ import { findActiveSessionDraft, tryAcquireProjectMoveLock, tryAcquireSessionLease } from "./session-storage";
+ 
+@@ -69,6 +72,21 @@ interface Journal {
+ }
+ 
+ async function journalAt(file: string): Promise<Journal | undefined> {
++	if (file.endsWith(".jsonl.gz")) {
++		const stream = compose(fs.createReadStream(file), createGunzip());
++		const chunks: Buffer[] = [];
++		let bytes = 0;
++		for await (const chunk of stream) {
++			chunks.push(chunk);
++			bytes += chunk.length;
++			if (bytes < 16 * 1024) continue;
++			const prefix = sessionHeaderFromPrefix(Buffer.concat(chunks, bytes));
++			if (prefix) return { file, prefix };
++			if (bytes >= 1024 * 1024) return undefined;
++		}
++		const prefix = sessionHeaderFromPrefix(Buffer.concat(chunks, bytes));
++		return prefix ? { file, prefix } : undefined;
++	}
+ 	const prefix = await readSessionHeaderPrefix(file);
+ 	return prefix ? { file, prefix } : undefined;
+ }
+@@ -92,7 +110,7 @@ async function collectManaged(roots: readonly Rename[], sessions: string, rebase
+ 		if (entry.isSymbolicLink() && exact) throw new CliUsageError(`Session directory is a symlink: ${dir}`);
+ 		if (!entry.isDirectory()) continue;
+ 		const entries = await list(dir);
+-		const top = entries.filter(file => !file.name.startsWith(".") && file.name.endsWith(".jsonl"));
++		const top = entries.filter(file => !file.name.startsWith(".") && /\.jsonl(?:\.gz)?$/u.test(file.name));
+ 		const { results: found } = await mapWithConcurrencyLimit(top, 16, async item =>
+ 			item.isFile() ? journalAt(path.join(dir, item.name)) : undefined,
+ 		);
+@@ -142,7 +160,7 @@ async function collectNested(dir: string, journals: Map<string, Journal>, change
+ 		const file = path.join(dir, item.name);
+ 		if (item.isDirectory()) await collectNested(file, journals, changeFiles);
+ 		else if (item.isFile() && item.name === CHANGE_JOURNAL_FILE) changeFiles.add(file);
+-		else if (item.isFile() && item.name.endsWith(".jsonl")) {
++		else if (item.isFile() && /\.jsonl(?:\.gz)?$/u.test(item.name)) {
+ 			const journal = await journalAt(file);
+ 			if (journal) journals.set(file, journal);
+ 		}
+@@ -294,6 +312,26 @@ async function stageJournal(
+ 	);
+ 	const delta = Math.max(0, updated.length - (end - start));
+ 	const edit = await stage(file, file, scratch, async (staged, mode) => {
++		if (file.endsWith(".jsonl.gz")) {
++			const replacement = delta === 0 ? Buffer.alloc(end - start, 0x20) : updated;
++			updated.copy(replacement);
++			await pipeline(
++				compose(fs.createReadStream(file), createGunzip()),
++				async function* (chunks) {
++					let offset = 0;
++					for await (const chunk of chunks) {
++						const next = offset + chunk.length;
++						if (offset < start) yield chunk.subarray(0, start - offset);
++						if (offset <= start && next > start) yield replacement;
++						if (next > end) yield chunk.subarray(Math.max(0, end - offset));
++						offset = next;
++					}
++				},
++				createGzip({ level: 9 }),
++				fs.createWriteStream(staged, { flags: "wx", mode }),
++			);
++			return;
++		}
+ 		if (delta === 0) {
+ 			// Leave the indexed byte offsets unchanged when the header still fits.
+ 			await fs.promises.copyFile(file, staged, fs.constants.COPYFILE_FICLONE);
+@@ -400,6 +438,7 @@ export async function moveProject(source: string, destination: string): Promise<
+ 		return mapped === physical ? value : mapped;
+ 	};
+ 	const sessions = getSessionsDir();
++	const archive = path.join(getAgentDir(), "archive", "sessions");
+ 	const stores = [
+ 		["history", getHistoryDbPath()],
+ 		["transcripts", getTranscriptIndexDbPath()],
+@@ -407,6 +446,7 @@ export async function moveProject(source: string, destination: string): Promise<
+ 	];
+ 	for (const internal of [
+ 		sessions,
++		archive,
+ 		getTerminalSessionsDir(),
+ 		getCustomSessionFilesDir(),
+ 		...stores.map(([, file]) => file),
+@@ -428,9 +468,15 @@ export async function moveProject(source: string, destination: string): Promise<
+ 	try {
+ 		if (await lstat(marker))
+ 			throw new CliUsageError(`A previous OMP project move was interrupted; inspect ${marker} before retrying`);
+-		const activeDraft = findActiveSessionDraft(cwd => rebase(cwd) !== cwd);
++		const activeDraft = findActiveSessionDraft(
++			cwd => rebase(cwd) !== cwd || relativePathWithinNormalizedRoot(to, cwd) !== null,
++		);
+ 		if (activeDraft) throw new CliUsageError(`Close active OMP session ${activeDraft} before moving this directory`);
+ 		const { buckets, journals, changeFiles } = await collectManaged(roots, sessions, rebase);
++		const archived = await collectManaged(roots, archive, rebase);
++		buckets.push(...archived.buckets);
++		for (const [file, journal] of archived.journals) journals.set(file, journal);
++		for (const file of archived.changeFiles) changeFiles.add(file);
+ 		const targets = new Set<string>();
+ 		for (const move of buckets) {
+ 			if (targets.has(move.to)) throw new CliUsageError(`Multiple session directories would land at ${move.to}`);
+@@ -456,7 +502,7 @@ export async function moveProject(source: string, destination: string): Promise<
+ 					additionalDirectories.some(dir => typeof dir === "string" && rebase(dir) !== dir)) ||
+ 				(typeof parentSession === "string" && moveFile(parentSession) !== parentSession)
+ 			) {
+-				const changes = path.join(file.slice(0, -6), CHANGE_JOURNAL_FILE);
++				const changes = path.join(file.replace(/\.jsonl(?:\.gz)?$/u, ""), CHANGE_JOURNAL_FILE);
+ 				if ((await lstat(changes))?.isFile()) changeFiles.add(changes);
+ 			} else journals.delete(file);
+ 		}
 diff --git a/packages/coding-agent/src/session/queued-messages.ts b/packages/coding-agent/src/session/queued-messages.ts
 index 96bd19f6de..3134409d86 100644
 --- a/packages/coding-agent/src/session/queued-messages.ts
@@ -2200,15 +2687,53 @@ index 96bd19f6de..3134409d86 100644
  export function queueChipText(message: AgentMessage): string {
  	const rich = readMessageRichText(message);
 diff --git a/packages/coding-agent/src/session/session-db-purge.ts b/packages/coding-agent/src/session/session-db-purge.ts
-index b2d1c13bac..1eccc3045f 100644
+index b2d1c13bac..cf02c2056b 100644
 --- a/packages/coding-agent/src/session/session-db-purge.ts
 +++ b/packages/coding-agent/src/session/session-db-purge.ts
-@@ -156,15 +156,37 @@ function deleteStatsRowsForSession(db: Database, sessionPath: string): number {
- 	return deleted;
- }
- 
+@@ -130,11 +130,10 @@ export function deleteHistoryRowsForSessions(
+  * and `instr` defeats the `session_file` index, full-scanning every table
+  * (tens of seconds on a multi-GB stats.db).
+  */
+-function deleteStatsRowsForSession(db: Database, sessionPath: string): number {
++function deleteStatsRowsForSession(db: Database, sessionPaths: readonly string[]) {
+ 	const sessionTables = STATS_SESSION_TABLES.filter(
+ 		table => tableExists(db, table) && tableHasColumn(db, table, "session_file"),
+ 	);
+-	if (sessionTables.length === 0) return 0;
+ 	using statements = new DisposableStack();
+ 	const deletionStatements = sessionTables.map(table => ({
+ 		table,
+@@ -143,17 +142,34 @@ function deleteStatsRowsForSession(db: Database, sessionPath: string): number {
+ 		),
+ 	}));
+ 	let deleted = 0;
++	let approvals = 0;
+ 	const tx = db.transaction(() => {
+-		const nestedPrefix = `${sessionArtifactsPath(sessionPath)}${path.sep}`;
+-		// Smallest string greater than every string starting with `nestedPrefix`.
+-		const nestedEnd = `${nestedPrefix.slice(0, -1)}${String.fromCharCode(nestedPrefix.charCodeAt(nestedPrefix.length - 1) + 1)}`;
+-		for (const { statement } of deletionStatements) {
+-			const result = statement.run(sessionPath, nestedPrefix, nestedEnd) as SqliteRunResult;
+-			deleted += sqliteNumber(result.changes);
++		for (const sessionPath of sessionPaths) {
++			const nestedPrefix = `${sessionArtifactsPath(sessionPath)}${path.sep}`;
++			// Smallest string greater than every string starting with `nestedPrefix`.
++			const nestedEnd = `${nestedPrefix.slice(0, -1)}${String.fromCharCode(nestedPrefix.charCodeAt(nestedPrefix.length - 1) + 1)}`;
++			for (const { table, statement } of deletionStatements) {
++				const result = statement.run(sessionPath, nestedPrefix, nestedEnd) as SqliteRunResult;
++				const count = sqliteNumber(result.changes);
++				deleted += count;
++				if (table === "tool_approvals") approvals += count;
++			}
+ 		}
+ 	});
+ 	tx();
+-	return deleted;
++	return { deleted, approvals };
++}
++
 +export type SessionPurgeStoreDiagnostic =
-+	| { status: "purged"; deletedRows: number }
++	| { status: "purged"; deletedRows: number; toolApprovalsDeleted?: number }
 +	| { status: "absent" }
 +	| { status: "skipped"; reason: "test-default-paths" | "session-id-unavailable" }
 +	| { status: "failed"; reason: "store-unavailable" };
@@ -2217,10 +2742,10 @@ index b2d1c13bac..1eccc3045f 100644
 +export interface SessionPurgeDiagnostic {
 +	history: SessionPurgeStoreDiagnostic;
 +	stats: SessionPurgeStoreDiagnostic;
-+}
-+
+ }
+ 
  export interface PurgeDeletedSessionRowsOptions {
- 	/** Skip the header read when the caller already knows the session id. */
+@@ -161,10 +177,22 @@ export interface PurgeDeletedSessionRowsOptions {
  	sessionId?: string;
  	/** Skip the header read when the caller already holds the transcript. */
  	content?: string;
@@ -2230,6 +2755,8 @@ index b2d1c13bac..1eccc3045f 100644
 -	/** Override the resolved `stats.db` path (tests). */
 +	/** Override the resolved `stats.db` path (tests and private profile-bound maintenance). */
  	statsDbPath?: string;
++	/** Original managed path when the Host removed an archived session. */
++	originalStatsSessionPath?: string;
 +	/** Optional coarse diagnostic. Failures, including this callback, never change delete semantics. */
 +	onDiagnostic?: (diagnostic: SessionPurgeDiagnostic) => void;
 +}
@@ -2243,7 +2770,7 @@ index b2d1c13bac..1eccc3045f 100644
  }
  
  /**
-@@ -183,25 +205,40 @@ export interface PurgeDeletedSessionRowsOptions {
+@@ -183,25 +211,44 @@ export interface PurgeDeletedSessionRowsOptions {
  export function purgeDeletedSessionRows(sessionPath: string, options?: PurgeDeletedSessionRowsOptions): void {
  	const testDefaultPaths =
  		isBunTestRuntime() && !process.env.PI_CODING_AGENT_DIR && !options?.historyDbPath && !options?.statsDbPath;
@@ -2281,7 +2808,11 @@ index b2d1c13bac..1eccc3045f 100644
  			try {
  				db.run("PRAGMA busy_timeout = 5000");
 -				deleteStatsRowsForSession(db, sessionPath);
-+				diagnostic.stats = { status: "purged", deletedRows: deleteStatsRowsForSession(db, sessionPath) };
++				const paths = options?.originalStatsSessionPath
++					? [sessionPath, options.originalStatsSessionPath]
++					: [sessionPath];
++				const { deleted, approvals } = deleteStatsRowsForSession(db, paths);
++				diagnostic.stats = { status: "purged", deletedRows: deleted, toolApprovalsDeleted: approvals };
  			} finally {
  				db.close();
  			}
@@ -2950,6 +3481,121 @@ index dcbbcc726d..2e7c9302c7 100644
  		this.#retryAttempt = 0;
  
  		// Re-attempt the turn
+diff --git a/packages/coding-agent/src/size-bench/runner.ts b/packages/coding-agent/src/size-bench/runner.ts
+index db2ae3e765..8de3689d2d 100644
+--- a/packages/coding-agent/src/size-bench/runner.ts
++++ b/packages/coding-agent/src/size-bench/runner.ts
+@@ -76,6 +76,7 @@ export interface SizeBenchRunOptions {
+ 	par: number;
+ 	probePar: number;
+ 	stream: StreamSimpleFn;
++	signal?: AbortSignal;
+ 	now: () => number;
+ 	randomSessionId: () => string;
+ 	observer?: SizeBenchObserver;
+@@ -93,8 +94,11 @@ interface ProbeResponse {
+ export async function runSizeBench(options: SizeBenchRunOptions): Promise<SizeBenchSummary> {
+ 	const facts = SIZE_BENCH_PROBES.facts.slice(0, options.probesPerFamily);
+ 	const verbatims = SIZE_BENCH_PROBES.verbatim.slice(0, options.probesPerFamily);
+-	const models = await runWithConcurrency(options.targets.length, options.par, index =>
+-		runTarget(options.targets[index]!, facts, verbatims, options),
++	const models = await runWithConcurrency(
++		options.targets.length,
++		options.par,
++		index => runTarget(options.targets[index]!, facts, verbatims, options),
++		options.signal,
+ 	);
+ 	return {
+ 		probesPerFamily: options.probesPerFamily,
+@@ -155,6 +159,7 @@ async function runTarget(
+ 				},
+ 				{
+ 					apiKey,
++					signal: options.signal,
+ 					sessionId,
+ 					maxTokens,
+ 					temperature: 0,
+@@ -196,40 +201,47 @@ async function runTarget(
+ 	// oxlint-disable-next-line unicorn/no-new-array -- length preallocation
+ 	const verbatimOutcomes: VerbatimProbeOutcome[] = new Array<VerbatimProbeOutcome>(verbatims.length);
+ 
+-	await runWithConcurrency(totalJobs, options.probePar, async jobIndex => {
+-		const isFact = jobIndex % 2 === 0;
+-		const itemIndex = Math.floor(jobIndex / 2);
+-		if (isFact) {
+-			const probe = facts[itemIndex]!;
+-			const response = await askOne(
+-				factSystemPrompt,
+-				`In what year was ${probe.label} (${probe.desc}) founded or established?`,
+-			);
+-			const outcome: FactProbeOutcome = response.ok
+-				? scoreFactProbe(response.text, probe.year, probe.tier)
+-				: { tier: probe.tier, ok: false, pred: null, correct: false, refused: false, absError: null };
+-			factOutcomes[itemIndex] = outcome;
+-			const status: SizeBenchProbeStatus = !outcome.ok
+-				? "error"
+-				: outcome.correct
+-					? "correct"
+-					: outcome.refused
+-						? "refused"
+-						: "wrong";
+-			options.observer?.probeFinished?.(label, "fact", status);
+-		} else {
+-			const probe = verbatims[itemIndex]!;
+-			const response = await askOne(verbatimSystemPrompt, `"${probe.prefix}"`);
+-			const outcome: VerbatimProbeOutcome = response.ok
+-				? scoreVerbatimProbe(response.text, probe.answer)
+-				: { ok: false, pred: "", correct: false };
+-			verbatimOutcomes[itemIndex] = outcome;
+-			const status: SizeBenchProbeStatus = !outcome.ok ? "error" : outcome.correct ? "correct" : "wrong";
+-			options.observer?.probeFinished?.(label, "verbatim", status);
+-		}
+-	});
++	await runWithConcurrency(
++		totalJobs,
++		options.probePar,
++		async jobIndex => {
++			const isFact = jobIndex % 2 === 0;
++			const itemIndex = Math.floor(jobIndex / 2);
++			if (isFact) {
++				const probe = facts[itemIndex]!;
++				const response = await askOne(
++					factSystemPrompt,
++					`In what year was ${probe.label} (${probe.desc}) founded or established?`,
++				);
++				if (options.signal?.aborted) return;
++				const outcome: FactProbeOutcome = response.ok
++					? scoreFactProbe(response.text, probe.year, probe.tier)
++					: { tier: probe.tier, ok: false, pred: null, correct: false, refused: false, absError: null };
++				factOutcomes[itemIndex] = outcome;
++				const status: SizeBenchProbeStatus = !outcome.ok
++					? "error"
++					: outcome.correct
++						? "correct"
++						: outcome.refused
++							? "refused"
++							: "wrong";
++				options.observer?.probeFinished?.(label, "fact", status);
++			} else {
++				const probe = verbatims[itemIndex]!;
++				const response = await askOne(verbatimSystemPrompt, `"${probe.prefix}"`);
++				if (options.signal?.aborted) return;
++				const outcome: VerbatimProbeOutcome = response.ok
++					? scoreVerbatimProbe(response.text, probe.answer)
++					: { ok: false, pred: "", correct: false };
++				verbatimOutcomes[itemIndex] = outcome;
++				const status: SizeBenchProbeStatus = !outcome.ok ? "error" : outcome.correct ? "correct" : "wrong";
++				options.observer?.probeFinished?.(label, "verbatim", status);
++			}
++		},
++		options.signal,
++	);
+ 
+-	const metrics = summarizeSizeBench(factOutcomes, verbatimOutcomes);
++	const metrics = summarizeSizeBench(factOutcomes.filter(Boolean), verbatimOutcomes.filter(Boolean));
+ 	const providerErrors =
+ 		factOutcomes.filter(item => !item.ok).length + verbatimOutcomes.filter(item => !item.ok).length;
+ 	const duration = options.now() - startedAt;
 diff --git a/packages/coding-agent/src/slash-commands/subagent-commands.ts b/packages/coding-agent/src/slash-commands/subagent-commands.ts
 index 7dd19cab76..cc47b2361b 100644
 --- a/packages/coding-agent/src/slash-commands/subagent-commands.ts
@@ -3681,6 +4327,82 @@ index 6863a292ff..39e56b7c65 100644
  	steer: async (publisher, text, images, options) => settle(publisher, publisher.session.steer(text, images, options)),
  	abort: async (publisher, options) => settle(publisher, publisher.session.abort(options)),
  	dispose: async (publisher, options) => settle(publisher, publisher.session.dispose(options)),
+diff --git a/packages/coding-agent/src/wm-bench/runner.ts b/packages/coding-agent/src/wm-bench/runner.ts
+index eb141cc7ea..14f96b2d8c 100644
+--- a/packages/coding-agent/src/wm-bench/runner.ts
++++ b/packages/coding-agent/src/wm-bench/runner.ts
+@@ -132,6 +132,7 @@ export interface WmBenchRunOptions {
+ 	maxTokens: number;
+ 	par: number;
+ 	stream: StreamSimpleFn;
++	signal?: AbortSignal;
+ 	now: () => number;
+ 	randomSessionId: () => string;
+ 	observer?: WmBenchObserver;
+@@ -214,8 +215,11 @@ export async function runWmBench(options: WmBenchRunOptions): Promise<WmBenchSum
+ 		return fixture;
+ 	};
+ 
+-	const models = await runWithConcurrency(options.targets.length, options.par, index =>
+-		runTarget(options.targets[index]!, getCase, options),
++	const models = await runWithConcurrency(
++		options.targets.length,
++		options.par,
++		index => runTarget(options.targets[index]!, getCase, options),
++		options.signal,
+ 	);
+ 	const cases = [...caseMap.values()].sort((a, b) => a.size - b.size);
+ 	return {
+@@ -277,7 +281,8 @@ async function runTarget(
+ 	let largestPass: number | null = null;
+ 	let stopAttempt: WmBenchAttempt | null = null;
+ 
+-	const probe = async (size: number, phase: WmBenchPhase): Promise<WmBenchAttempt> => {
++	const probe = async (size: number, phase: WmBenchPhase): Promise<WmBenchAttempt | undefined> => {
++		if (options.signal?.aborted) return;
+ 		options.observer?.probeStarted?.(label, size, phase, largestPass, stopAttempt?.size ?? null);
+ 		const { input, expected } = getCase(size);
+ 		const startedAt = options.now();
+@@ -291,6 +296,7 @@ async function runTarget(
+ 				},
+ 				{
+ 					apiKey,
++					signal: options.signal,
+ 					sessionId,
+ 					maxTokens: outputBudget,
+ 					temperature: 0,
+@@ -302,6 +308,7 @@ async function runTarget(
+ 				},
+ 			);
+ 			const drained = await drainBenchStream(response, options.now);
++			if (options.signal?.aborted) return;
+ 			if (!drained.ok) throw new Error(drained.error);
+ 			const { message } = drained;
+ 			if (message.stopReason === "aborted") throw new Error("request aborted");
+@@ -331,6 +338,7 @@ async function runTarget(
+ 				cost: Number.isFinite(message.usage.cost?.total) ? (message.usage.cost?.total ?? 0) : 0,
+ 			};
+ 		} catch (error) {
++			if (options.signal?.aborted) return;
+ 			const duration = options.now() - startedAt;
+ 			attempt = {
+ 				size,
+@@ -349,6 +357,7 @@ async function runTarget(
+ 	// Phase 1: double list size until first non-pass or max.
+ 	for (let size = options.start; ; size = Math.min(size * 2, options.max)) {
+ 		const attempt = await probe(size, "double");
++		if (!attempt) break;
+ 		if (attempt.result.status === "pass") {
+ 			largestPass = size;
+ 			options.observer?.probeFinished?.(label, attempt, largestPass, null);
+@@ -368,6 +377,7 @@ async function runTarget(
+ 			const mid = Math.floor((lo + hi) / 2);
+ 			if (mid <= lo || mid >= hi) break;
+ 			const attempt = await probe(mid, "bisect");
++			if (!attempt) break;
+ 			if (attempt.result.status === "pass") {
+ 				lo = mid;
+ 				largestPass = mid;
 diff --git a/packages/coding-agent/test/acp-lazy-startup.test.ts b/packages/coding-agent/test/acp-lazy-startup.test.ts
 index b89e469a6b..3530b7dcc6 100644
 --- a/packages/coding-agent/test/acp-lazy-startup.test.ts
@@ -3773,6 +4495,34 @@ index 2862245798..fa60274bcb 100644
  	if (originalAgentDir) {
  		setAgentDir(originalAgentDir);
  	} else {
+diff --git a/packages/coding-agent/test/gc-cli.test.ts b/packages/coding-agent/test/gc-cli.test.ts
+index a3d83f913c..8a5d5ab9f7 100644
+--- a/packages/coding-agent/test/gc-cli.test.ts
++++ b/packages/coding-agent/test/gc-cli.test.ts
+@@ -1100,10 +1100,22 @@ describe("runGcCommand cold-session archive", () => {
+ 				[child, childStat.size, childStat.mtimeMs],
+ 			],
+ 		});
++		const preview = await archiveGc({ apply: false, countToolApprovals: true });
++		expect(preview.archive).toMatchObject({
++			errors: [],
++			wouldArchive: 2,
++			archived: 0,
++			toolApprovals: { candidates: 2, removed: 0 },
++		});
++		expect(stats("SELECT session_file, tool_call_id FROM tool_approvals")).toHaveLength(3);
+ 
+ 		const result = await archiveGc();
+ 
+-		expect(result.archive).toMatchObject({ errors: [], archived: 2 });
++		expect(result.archive).toMatchObject({
++			errors: [],
++			archived: 2,
++			toolApprovals: { candidates: 2, removed: 2 },
++		});
+ 		expect(stats("SELECT session_file, tool_call_id FROM tool_approvals")).toEqual([
+ 			{ session_file: child, tool_call_id: "call_shared" },
+ 		]);
 diff --git a/packages/coding-agent/test/helpers/agent-session-9.ts b/packages/coding-agent/test/helpers/agent-session-9.ts
 index 2a849281dd..c674b4bad3 100644
 --- a/packages/coding-agent/test/helpers/agent-session-9.ts
@@ -3842,6 +4592,28 @@ index ce90ded851..55fcc206ba 100644
  	for (const [key, value] of savedEnv) {
  		if (value === undefined) delete process.env[key];
  		else process.env[key] = value;
+diff --git a/packages/coding-agent/test/project-move.test.ts b/packages/coding-agent/test/project-move.test.ts
+index d884ab080b..34b0a815cd 100644
+--- a/packages/coding-agent/test/project-move.test.ts
++++ b/packages/coding-agent/test/project-move.test.ts
+@@ -25,7 +25,7 @@ let source: string;
+ let destination: string;
+ 
+ beforeEach(async () => {
+-	temp = TempDir.createSync("omp-project-move-");
++	temp = TempDir.createSync("@omp-project-move-");
+ 	root = await fs.realpath(temp.path());
+ 	agentDir = path.join(root, "agent");
+ 	sessionRoot = getSessionsDir(agentDir);
+@@ -124,7 +124,7 @@ test("moves nested session buckets, sidecars and history without rewriting conve
+ 	expect(moved).toEqual({ code: 0, stdout: `${destination}\n`, stderr: "" });
+ 	expect(await fs.stat(source).catch(() => undefined)).toBeUndefined();
+ 	expect(await Bun.file(path.join(newCwd, "keep.txt")).text()).toBe("workspace data");
+-	expect(await Bun.file(unrelated).text()).toContain(`${source}-neighbor`);
++	expect((await readSessionHeaderPrefix(unrelated))?.header.cwd).toBe(`${source}-neighbor`);
+ 	const current = await Bun.file(relocatedJournal).bytes();
+ 	const header = await readSessionHeaderPrefix(relocatedJournal);
+ 	expect(header?.header).toMatchObject({ id, cwd: newCwd, additionalDirectories: [destination, root] });
 diff --git a/packages/coding-agent/test/session/recap-journal-storage.test.ts b/packages/coding-agent/test/session/recap-journal-storage.test.ts
 index 8357bb818a..d0d973dc1d 100644
 --- a/packages/coding-agent/test/session/recap-journal-storage.test.ts

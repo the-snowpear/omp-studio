@@ -771,9 +771,9 @@ test("a runtime epoch change via snapshot marks in-flight commands outcome_unkno
   }
 });
 
-test("workspace commands survive the Runtime epoch change they trigger", () => {
+for (const commandName of ["workspace.open", "workspace.move"] as const) test(commandName + " survives the Runtime epoch change it triggers", () => {
   let state = bootedState();
-  state = issue(state, "workspace.open", REQ_1);
+  state = issue(state, commandName, REQ_1);
   state = reduceClientState(state, { type: "event", event: accepted(REQ_1, 11) });
   state = reduceClientState(state, { type: "event", event: snapshotEvent(12, snapshot(2, 2)) });
   assert.equal(state.commands[REQ_1]?.status, "accepted");

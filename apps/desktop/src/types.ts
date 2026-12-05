@@ -17,6 +17,7 @@
  */
 
 import type { ClientTransport } from "@omp-studio/client-contract";
+import type { WorkspaceRegistry } from "@omp-studio/studio-host";
 
 /** Public Host availability as surfaced to the window (no secrets). */
 export type DesktopRuntimeStatus = "ready" | "read-only";
@@ -71,6 +72,7 @@ export interface DesktopHostComposition {
    * has no session cleanup wired.
    */
   deleteWorkspaceSessions?(cwd: string, retainForWorkspace?: string): Promise<{ readonly deleted: number; readonly warnings: number }>;
+  moveWorkspace?(registry: WorkspaceRegistry, workspaceId: string, destination: string): Promise<void>;
   updateRestartBlocker?(): string | undefined;
   prepareUpdateRestart?(onShutdownStarted?: () => void): Promise<void>;
 }

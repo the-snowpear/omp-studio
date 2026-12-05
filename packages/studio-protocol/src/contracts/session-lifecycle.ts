@@ -14,7 +14,7 @@ export interface SessionResumePreparation {
 }
 
 export type SessionPurgeStoreDiagnostic =
-  | { status: "purged"; deletedRows: number }
+  | { status: "purged"; deletedRows: number; toolApprovalsDeleted?: number }
   | { status: "absent" }
   | { status: "skipped"; reason: "test-default-paths" | "session-id-unavailable" }
   | { status: "failed"; reason: "store-unavailable" };

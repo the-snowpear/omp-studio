@@ -70,6 +70,11 @@ export interface RuntimeModelThinking {
   suppressWhenOff?: boolean;
   requiresEffort?: boolean;
   unverified?: boolean;
+  dialectUnverified?: boolean;
+}
+export interface ProviderEngineDetection {
+  type: string;
+  source: "explicit" | "discovery" | "name" | "probe-cache";
 }
 export interface RuntimeModelCost { input: number; output: number; cacheRead: number; cacheWrite: number }
 export interface RuntimeModelLongContextCost extends RuntimeModelCost { inputThreshold: number; inputThresholdInclusive?: boolean }
@@ -139,6 +144,7 @@ export interface ModelAvailablePage {
   total: number;
   truncated: boolean;
   models: RuntimeAvailableModel[];
+  providerEngines?: Readonly<Record<string, ProviderEngineDetection>>;
 }
 export interface ModelProviderRoster {
   total?: number;

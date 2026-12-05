@@ -385,6 +385,7 @@ export interface StudioEventEnvelope {
 }
 
 export interface StudioSessionTelemetry {
+	copilotCredits?: import("./generated/contracts/telemetry").SessionCopilotCredits;
 	offTranscript?: Array<{ kind: "title" | "jobCaption" | "judge" | "cacheWarming"; requests: number; tokens: number }>;
 	decisionModels?: Array<{ purpose: string; provider: string; model: string; requests: number; tokens: number }>;
 	treeCost?: number;

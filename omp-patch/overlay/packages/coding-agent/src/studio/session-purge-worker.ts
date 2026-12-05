@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { getAgentDir } from "@oh-my-pi/pi-utils/dirs";
+import { getAgentDir, getSessionsDir } from "@oh-my-pi/pi-utils/dirs";
+import { isEnoent } from "@oh-my-pi/pi-utils";
 import { purgeDeletedSessionRows, type SessionPurgeDiagnostic } from "../session/session-db-purge";
 import type {
 	StudioSessionPurgeRequest,
@@ -36,6 +37,7 @@ function parseRequest(raw: string): StudioSessionPurgeRequest {
 
 /** Runs no session, settings, credentials, extensions, or model discovery. The Host already located the identity. */
 export async function purgeStudioSessionRows(input: StudioSessionPurgeRequest): Promise<StudioSessionPurgeResult> {
+	let originalStatsSessionPath: string | undefined;
 	try {
 		// The CLI has bootstrapped the same profile as its normal Runtime. Never redirect a
 		// resident/native global resolver to a client-supplied database or another profile.
@@ -50,17 +52,28 @@ export async function purgeStudioSessionRows(input: StudioSessionPurgeRequest): 
 				relative !== "" && relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 			);
 		};
-		if (
-			!(inside(path.join(root, "sessions")) || inside(path.join(root, "archive", "sessions"))) ||
-			!(file.endsWith(".jsonl") || file.endsWith(".jsonl.gz"))
-		)
+		const sessions = path.join(root, "sessions");
+		const archive = path.join(root, "archive", "sessions");
+		const archived = inside(archive);
+		if (!(inside(sessions) || archived) || !(file.endsWith(".jsonl") || file.endsWith(".jsonl.gz")))
 			return { status: "partial", reason: "session-unavailable" };
+		if (archived && file.endsWith(".jsonl.gz")) {
+			const relative = path.relative(archive, file);
+			const original = path.join(getSessionsDir(input.agentDir), relative.slice(0, -".gz".length));
+			try {
+				await fs.lstat(original);
+			} catch (error) {
+				if (!isEnoent(error)) throw error;
+				originalStatsSessionPath = original;
+			}
+		}
 	} catch {
 		return { status: "partial", reason: "session-unavailable" };
 	}
 	let diagnostic: SessionPurgeDiagnostic | undefined;
 	purgeDeletedSessionRows(input.sessionFile, {
 		sessionId: input.sessionId,
+		originalStatsSessionPath,
 		onDiagnostic: result => {
 			diagnostic = result;
 		},

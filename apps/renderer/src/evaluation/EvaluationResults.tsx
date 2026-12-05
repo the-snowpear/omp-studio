@@ -163,7 +163,17 @@ export function EvaluationResults({
             ["durationMs", t("耗时 ms", "Duration ms")],
             ["cost", "USD"],
           ]
-        : [
+        : kind === "wm-bench" ? [
+            ["span", t("跨度估算", "Estimated span")],
+            ["lowerBound", t("下界", "Lower bound")],
+            ["upperBound", t("上界", "Upper bound")],
+            ["cost", "USD"],
+          ] : kind === "size-bench" ? [
+            ["totalB", t("参数量估算（十亿）", "Estimated parameters (B)")],
+            ["pi90LowB", t("90% 预测区间下界（十亿）", "90% prediction interval low (B)")],
+            ["pi90HighB", t("90% 预测区间上界（十亿）", "90% prediction interval high (B)")],
+            ["cost", "USD"],
+          ] : [
             ["train", t("训练均值", "Train mean")],
             ["test", t("留出均值", "Held-out mean")],
             ["testHalf", t("95% 区间半宽", "95% CI half-width")],
@@ -171,6 +181,12 @@ export function EvaluationResults({
   const best = asObject(record.detail.best).variant;
   return (
     <>
+      {kind === "size-bench" ? (
+        <p className="eval-hint">{t(
+          "参数量根据事实问答与逐字续写成绩，经开放权重模型的回归曲线校准估算。区间反映该方法的预测不确定性。",
+          "Parameter counts are estimates calibrated by regression on open-weight models using factual recall and verbatim completion. The interval reflects prediction uncertainty.",
+        )}</p>
+      ) : null}
       {kind === "ratchet" ? <RatchetChart metrics={record.metrics} t={t} /> : null}
       {kind === "benchmark" ? (
         <div className="eval-toolbar eval-ranking">
@@ -332,7 +348,8 @@ export function EvaluationResults({
           {page.rows.map((row) => {
             const data = asObject(row.data),
               open = expanded === row.key,
-              failed = !!data.error || data.ok === false || data.passed === false;
+              failed = !!data.error || data.ok === false || data.passed === false ||
+                data.status === "error" || asObject(data.result).status === "provider";
             const source =
               record.spec.kind === "judgment"
                 ? record.spec.items.find((item) => String(item.key) === String(data.key ?? row.key))
@@ -349,6 +366,11 @@ export function EvaluationResults({
                     <strong>
                       {kind === "instruction"
                         ? `${t("第", "Turn")} ${data.turn} ${t("轮", "")}`
+                        : kind === "wm-bench"
+                          ? t(`${data.size} 个名字`, `${data.size} names`)
+                        : kind === "size-bench"
+                          ? row.phase === "fact" ? t("事实问答", "Factual recall")
+                            : row.phase === "verbatim" ? t("逐字续写", "Verbatim completion") : t("凭据检查", "Credential check")
                         : kind === "ratchet"
                           ? String(data.variant)
                           : String(data.key ?? row.key.split(":").at(-1))}
@@ -382,6 +404,14 @@ export function EvaluationResults({
                       )
                     ) : kind === "ratchet" ? (
                       String(data.change ?? "")
+                    ) : kind === "wm-bench" ? (
+                      asObject(data.result).status === "pass" ? t("通过", "Passed")
+                        : asObject(data.result).status === "output-limit" ? t("达到输出上限", "Output limit reached")
+                          : failed ? t("请求失败", "Request failed") : t("未通过", "Failed")
+                    ) : kind === "size-bench" ? (
+                      data.status === "correct" ? t("正确", "Correct")
+                        : data.status === "refused" ? t("未作答", "Refused")
+                          : failed ? t("请求失败", "Request failed") : t("错误答案", "Incorrect")
                     ) : row.phase === "cache" ? (
                       t("冷／热配对", "Cold / warm pair")
                     ) : (

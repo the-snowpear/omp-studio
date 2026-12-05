@@ -1,10 +1,23 @@
 import type { SessionId } from "./ids.js";
+import type { AccountUsageUnit } from "./accounts.js";
+
+export interface ReportedCredits {
+  readonly reported: number;
+  readonly unreportedCalls: number;
+}
+
+export interface SessionCopilotCredits extends ReportedCredits {
+  readonly unit: Extract<AccountUsageUnit, "credits">;
+  readonly subagents?: ReportedCredits;
+  readonly retries?: ReportedCredits;
+}
 
 /** Sanitized, numeric-only Runtime telemetry for the active session. */
 export interface SessionTelemetrySnapshot {
   readonly offTranscript?: ReadonlyArray<{ kind: "title" | "jobCaption" | "judge" | "cacheWarming"; requests: number; tokens: number }>;
   readonly decisionModels?: ReadonlyArray<{ purpose: string; provider: string; model: string; requests: number; tokens: number }>;
   readonly treeCost?: number;
+  readonly copilotCredits?: SessionCopilotCredits;
   readonly budget?: { warnCost: number | null; maxCost: number | null; limitReached: boolean };
   readonly editRejections?: Record<string, number>;
   readonly advisorCost?: number;

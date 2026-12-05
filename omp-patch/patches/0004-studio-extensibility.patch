@@ -8100,6 +8100,27 @@ index e7e3d10101..fdf3dc3002 100644
  	});
  
  	it("preserves an infinite wait's bounded timeout through the rendered browser call", async () => {
+diff --git a/packages/coding-agent/test/tools/gh.test.ts b/packages/coding-agent/test/tools/gh.test.ts
+index f4eefa1b7f..903b41ac9a 100644
+--- a/packages/coding-agent/test/tools/gh.test.ts
++++ b/packages/coding-agent/test/tools/gh.test.ts
+@@ -1795,6 +1795,16 @@ describe("github pr_update", () => {
+ 		expect(writes.some(argv => argv.includes("--undo"))).toBe(args.draft);
+ 	});
+ 
++	it("invalidates the edited pull request after all update steps succeed", async () => {
++		cachePr("acme/repo");
++		cachePr("other/repo");
++		vi.spyOn(github, "text").mockResolvedValue("");
++		mockJson({ number: 42, title: "Updated" });
++		await update({ title: "Updated", draft: false });
++		expect(getCached("acme/repo", "pr", 42, true)).toBeNull();
++		expect(getCached("other/repo", "pr", 42, true)).not.toBeNull();
++	});
++
+ 	it("names the applied steps and invalidates only the target repo's cache when a later step fails", async () => {
+ 		cachePr("acme/repo");
+ 		cachePr("other/repo");
 diff --git a/packages/natives/native/index.d.ts b/packages/natives/native/index.d.ts
 index fd7ca8b5d2..e0508d57c0 100644
 --- a/packages/natives/native/index.d.ts

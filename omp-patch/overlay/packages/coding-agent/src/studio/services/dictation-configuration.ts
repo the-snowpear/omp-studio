@@ -1,13 +1,24 @@
 import type { Api, Model } from "@oh-my-pi/pi-catalog/types";
+import { isTranscriptionApi } from "@oh-my-pi/pi-ai/transcription";
 import { stableStringifyJson } from "@oh-my-pi/pi-utils";
 import { createHash } from "node:crypto";
 import type { AgentSession } from "../../session/agent-session";
 import { cfgOffline } from "../../config/auxiliary-model-policy";
 import { cfgProvidersTinyModelDevice, cfgProvidersTinyModelDtype } from "../../session/settings";
-import { getSttModelSpec, resolveSttModelSpec, sttLanguageSupport } from "../../stt/models";
+import {
+	getSttModelSpec,
+	resolveSttModelSpec,
+	STT_MODELS,
+	sttLanguageSupport,
+	type SttModelSpec,
+} from "../../stt/models";
 import { cfgSttEnabled, cfgSttLanguage, cfgSttSubmitTrigger } from "../../stt/settings";
 import { resolveSttRoleModel, sttProviderAllowed } from "../../stt/stt-controller";
 import type { DictationConfiguration } from "../dictation-protocol";
+
+function localMode(spec: SttModelSpec): "streaming" | "segmented" {
+	return spec.engine === "sherpa" && spec.mode === "online" ? "streaming" : "segmented";
+}
 
 /** Side-effect-free: no OAuth refresh, command-backed key execution, model download or microphone. */
 export function inspectDictationConfiguration(
@@ -29,10 +40,11 @@ export function inspectDictationConfiguration(
 	const providerRestricted = !sttProviderAllowed(settings, model, activeProvider);
 	const spec = resolveSttModelSpec(model?.id);
 	const cloud = !!model && model.api !== "local-inference";
+	const transcriptionApi = model && isTranscriptionApi(model.api) ? model.api : undefined;
 	const modelAvailable =
 		(!model && !settings.getModelRole("dictation")) ||
-		(!!model &&
-			(model.api === "openai-transcriptions" || (model.api === "local-inference" && !!getSttModelSpec(model.id))));
+		!!transcriptionApi ||
+		(model?.api === "local-inference" && !!getSttModelSpec(model.id));
 	const enabled = cfgSttEnabled.get(settings);
 	const language = cfgSttLanguage.get(settings);
 	const submitTrigger = cfgSttSubmitTrigger.get(settings);
@@ -94,12 +106,20 @@ export function inspectDictationConfiguration(
 			available,
 			enabled,
 			model: model ? `${model.provider}/${model.id}` : spec.key,
+			localModels: STT_MODELS.map(local => ({
+				id: local.key,
+				label: local.label,
+				mode: localMode(local),
+				languageSupport: sttLanguageSupport(local, language),
+				downloadSize: local.sizeHint,
+			})),
+			...(transcriptionApi ? { transcriptionApi } : {}),
 			language,
 			submitTrigger,
 			languageSupport,
 			cloud,
 			credentials,
-			mode: cloud ? "batch" : spec.engine === "sherpa" && spec.mode === "online" ? "streaming" : "segmented",
+			mode: cloud ? "batch" : localMode(spec),
 			downloadRequired: false,
 			...(!cloud ? { downloadSize: spec.sizeHint } : {}),
 			...(blockedReason ? { blockedReason } : {}),

@@ -88,6 +88,36 @@ async function fixture(keyless = false) {
 	};
 }
 
+test("model roster reports the selected engine source and the native thinking dialect flag", async () => {
+	const fx = await fixture(true);
+	try {
+		fx.config.providers[provider] = {
+			...fx.config.providers[provider],
+			...{ type: "sglang", discovery: { type: "openai-models-list" } },
+		};
+		await Bun.write(fx.modelsPath, JSON.stringify(fx.config));
+		await fx.registry.refresh("offline");
+		expect((await fx.read()).providerEngines?.[provider]).toEqual({ type: "sglang", source: "explicit" });
+		const model = buildModel({
+			provider,
+			id: "dialect",
+			name: "Dialect",
+			api: "openai-completions",
+			baseUrl: "https://models.invalid/v1",
+			input: ["text"],
+			contextWindow: 32000,
+			maxTokens: 2048,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			reasoning: true,
+			thinking: { mode: "effort", efforts: [Effort.Low, Effort.High], dialectUnverified: true },
+		});
+		expect(projectAvailableRuntimeModel(model).thinkingConfig?.dialectUnverified).toBe(true);
+		expect(fx.registry.describeProviderEngines(["dev-vllm"])["dev-vllm"]).toEqual({ type: "vllm", source: "name" });
+	} finally {
+		await fx.close();
+	}
+});
+
 test("OpenRouter reads native policy/freshness and credential/endpoint namespaces instead of other cache rows", async () => {
 	const directory = TempDir.createSync("studio-openrouter-snapshot-");
 	const modelsPath = path.join(directory.path(), "models.yml"),

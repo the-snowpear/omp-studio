@@ -11,7 +11,8 @@ export function supportsSessionPurgeMaintenance(manifest: RuntimeInstallationMan
   return (
     (manifest.upstreamVersion === "18.20.2" && manifest.upstreamCommit === "7c49c11aa5bbaf3f418406583096168ad5b8c6dc") ||
     (manifest.upstreamVersion === "19.0.1" && manifest.upstreamCommit === "f40f335845f0b136453d12fec8d6057011082766") ||
-    (manifest.upstreamVersion === "19.2.1" && manifest.upstreamCommit === "b55cd1bb664d8ab46ddc77f2a34eb47555dbf1ac")
+    (manifest.upstreamVersion === "19.2.1" && manifest.upstreamCommit === "b55cd1bb664d8ab46ddc77f2a34eb47555dbf1ac") ||
+    (manifest.upstreamVersion === "19.4.3" && manifest.upstreamCommit === "95ebe3e61da61c2d6e1bfaee8e95f604db5312f0")
   ) && /^studio\.[1-9]\d*$/u.test(manifest.patchsetVersion);
 }
 

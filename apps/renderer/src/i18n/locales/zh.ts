@@ -1,6 +1,22 @@
 type DeepString<T> = { readonly [K in keyof T]: T[K] extends string ? string : DeepString<T[K]> };
 
 const zhRaw = {
+  toolInterceptor: {
+    judgeNote: "基于问题的规则需要配置 judge 模型角色。",
+    failOpenNote: "规则采用 fail-open：judge 不可用、超时或出错时，工具调用会继续执行。它用于工作流提示，不是强制安全边界。",
+    rule: "规则 {index}", pathGroup: "路径分组 {index}", preserved: "保留的配置项 {index}",
+    tools: "工具名或 glob", suggestedTool: "建议替代工具", whenPolicy: "审批策略匹配", anyPolicy: "任意策略",
+    pattern: "正则预筛选模式", flags: "正则 flags", question: "交给 judge 的是非问题", threshold: "最低概率阈值（0–1）", message: "触发时显示的指引",
+    addRule: "添加规则", addPathGroup: "添加路径分组", addPathKey: "添加路径范围键", choosePathKey: "选择路径键…",
+    removeRule: "删除规则", removeEntry: "移除此项", moveEntryUp: "上移此项", moveEntryDown: "下移此项", moveRuleUp: "上移规则", moveRuleDown: "下移规则", save: "保存规则",
+    redirect: "规则建议改用", denied: "已由用户拒绝", originalTool: "原工具：{tool}",
+    validation: {
+      path: "路径分组需要至少一个非空路径范围。", paths: "路径列表必须只包含非空字符串。",
+      message: "规则 {rule}.{nested} 需要填写触发指引。", tools: "工具名必须是字符串或字符串列表。",
+      policy: "审批策略只能是 prompt 或 allow。", threshold: "最低概率阈值必须在 0 到 1 之间。", fields: "建议工具、模式、flags 与问题字段必须是字符串。",
+      pattern: "正则模式或 flags 无效。",
+    },
+  },
   schedule: {
     due: "等待发送（忙碌时稍后重试）",
     missingDetails: "输入发送时间和提示词。",

@@ -30,10 +30,19 @@ async function fixture(archived = false) {
 	history.run("INSERT INTO session_recaps VALUES ('source', 'gone'), ('other', 'retained')");
 	using stats = new Database(statsDbPath);
 	stats.run("CREATE TABLE messages (session_file TEXT, text TEXT)");
+	stats.run(
+		"CREATE TABLE tool_approvals (session_file TEXT, tool_call_id TEXT, PRIMARY KEY (session_file, tool_call_id))",
+	);
 	stats.run("INSERT INTO messages VALUES (?, 'root'), (?, 'child'), (?, 'sibling')", [
 		sessionFile,
 		childFile,
 		path.join(directory, "source-other", "other.jsonl"),
+	]);
+	const original = path.join(agentDir, "sessions", "--temporary--", "source.jsonl");
+	stats.run("INSERT INTO tool_approvals VALUES (?, 'root'), (?, 'child'), (?, 'keep')", [
+		archived ? original : sessionFile,
+		path.join(path.dirname(original), "source", "child.jsonl"),
+		path.join(path.dirname(original), "source-other", "other.jsonl"),
 	]);
 	return { root, home, agentDir, sessionFile, historyDbPath, statsDbPath, childFile };
 }
@@ -163,8 +172,11 @@ test("the private CLI purge worker cleans an archived transcript in the selected
 		const response = JSON.parse(stdout) as StudioSessionPurgeResponse;
 		expect(response.requestId).toBe("purge-test");
 		expect(response.result.status).toBe("complete");
+		expect(response.result.diagnostic?.stats).toMatchObject({ status: "purged", toolApprovalsDeleted: 2 });
 		expect(remainingHistory(files.historyDbPath)).toEqual(["other"]);
 		expect(remainingStats(files.statsDbPath)).toEqual(["sibling"]);
+		using stats = new Database(files.statsDbPath, { readonly: true });
+		expect(stats.query("SELECT tool_call_id FROM tool_approvals").all()).toEqual([{ tool_call_id: "keep" }]);
 		expect(await fs.readdir(path.dirname(files.sessionFile))).toEqual(["source.jsonl.gz"]);
 	} finally {
 		await fs.rm(files.root, { recursive: true, force: true });

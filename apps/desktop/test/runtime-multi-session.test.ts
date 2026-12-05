@@ -166,6 +166,28 @@ const context = {
 const WORKSPACE_A = { workspaceId: "workspace-a", cwd: "C:/workspace" };
 const WORKSPACE_B = { workspaceId: "workspace-b", cwd: "C:/other" };
 
+test("project relocation fences launches until scoped residents stop and native work completes", async () => {
+  const { port, state } = createHarness();
+  await port.start(context);
+  const nested = { workspaceId: "nested", cwd: join(WORKSPACE_A.cwd, "nested") };
+  await port.openContextSession!(nested, { kind: "resume", sessionId: "nested-session" });
+  await port.openContextSession!(WORKSPACE_B, { kind: "resume", sessionId: "other-session" });
+  await assert.rejects(port.withWorkspaceMove!({ source: WORKSPACE_A.cwd, destination: WORKSPACE_B.cwd }, async () => {
+    assert.fail("destination conflict must be checked before invoking the native move");
+  }), /resident session/i);
+  assert.deepEqual(state.stopped, []);
+
+  const destination = join("C:/", "relocated");
+  await port.withWorkspaceMove!({ source: WORKSPACE_A.cwd, destination }, async () => {
+    assert.deepEqual(state.stopped, ["fresh-1", "nested-session"]);
+    assert.equal(port.isResident?.("other-session"), true);
+  });
+  assert.equal(state.adopted.at(-1)?.cwd, destination);
+  await port.switchSession!({ kind: "resume", sessionId: "fresh-1" });
+  assert.equal(state.launchedIn.at(-1)?.cwd, destination);
+  await port.stop();
+});
+
 test("new conversation Workers receive the explicitly selected model at launch", async () => {
   const h = createHarness();
   const selected: Array<string | undefined> = [];

@@ -19,7 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FormEvent, CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import type { ClientBootstrap, AvailableModelRecord, ModelCatalogEntry, ConfigWriteResult, ModelConfigReadModel, ModelDiscoveryResult, ModelFallbackRevertPolicy, ModelProviderRecord, ModelRoleRecord, ModelRoleStorage, StudioClient } from "@omp-studio/client-contract";
-import { modelAcceptsRole, isModelEnvConfigName } from "@omp-studio/client-contract";
+import { modelAcceptsRole, isModelEnvConfigName, providerDraftApi } from "@omp-studio/client-contract";
 import { Brand, hasBrand } from "./brands";
 import { Icon } from "./icons";
 import { useI18n } from "./i18n";
@@ -49,6 +49,7 @@ import { FetchedModelsPanel } from "./models/config/FetchedModelsPanel";
 import { RoleAssignControl, RoleModelPicker, RoleThinkingSeg } from "./models/config/RoleControls";
 import { ModelParametersDialog } from "./models/config/ModelParametersDialog";
 import { FeatureSettingsPane } from "./settings/FeatureSettingsPane";
+import { ProviderEngineFields, ProviderEngineStatus, ProviderIcon } from "./models/config/ProviderEngineFields";
 
 export { MC_INTENT_KEY, setModelConfigIntent, type McTab } from "./pageIntents";
 
@@ -1104,7 +1105,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
     try {
       const result = await runProbe(client, {
         providerId,
-        ...(editorState ? { api: editorState.api, transport: editorState.transport || "direct" } : {}),
+        ...(editorState ? { api: providerDraftApi(editorState), transport: editorState.transport || "direct" } : {}),
         ...(endpointUrl !== undefined ? { endpointUrl } : {}),
         ...(apiKey ? { apiKey } : {}),
         ...(discoveryType ? { discoveryType } : {}),
@@ -1450,10 +1451,11 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
 
   /* Provider editor. A provider is an endpoint (address, credentials and an
      optional chat protocol); purpose and protocol belong to each model. */
-  const editorPurposes = editor ? purposeCounts(editor.models, editor.api) : [];
+  const editorApi = editor ? providerDraftApi(editor) : "";
+  const editorPurposes = editor ? purposeCounts(editor.models, editorApi) : [];
   // A new model starts as the purpose the user started from, else as the
   // provider's most common one.
-  const addPurpose: ModelPurpose = editorStart ?? [...editorPurposes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? (editor?.api ? "chat" : "image");
+  const addPurpose: ModelPurpose = editorStart ?? [...editorPurposes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? (editorApi ? "chat" : "image");
   const starterOf = (purpose: ModelPurpose | null) => PROVIDER_STARTERS.find((item) => item.purpose === purpose);
   const pickStarter = (starter: ProviderStarter) => {
     if (!editorState) return;
@@ -1482,11 +1484,11 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   // because one bad provider fails the whole models.yml.
   const editorIssues: string[] = [];
   if (editor) {
-    if (!editor.api && editor.discoveryType) editorIssues.push(t("modelConfig.purposeUi.issueDiscovery"));
+    if (!editorApi && editor.discoveryType) editorIssues.push(t("modelConfig.purposeUi.issueDiscovery"));
     for (const model of editor.models) {
-      const issue = modelProtocolIssue(model, editor.api);
+      const issue = modelProtocolIssue(model, editorApi);
       if (issue === "missing") editorIssues.push(t("modelConfig.purposeUi.issueMissing", { id: model.id || t("modelConfig.newModel") }));
-      else if (issue === "mismatch") editorIssues.push(t("modelConfig.purposeUi.issueMismatch", { id: model.id, api: effectiveModelApi(model, editor.api) ?? "" }));
+      else if (issue === "mismatch") editorIssues.push(t("modelConfig.purposeUi.issueMismatch", { id: model.id, api: effectiveModelApi(model, editorApi) ?? "" }));
     }
   }
   const editorSteps = editor ? [
@@ -1498,23 +1500,23 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   const scrollToStep = (id: string) => {
     document.getElementById(id)?.scrollIntoView({ behavior: motionReduced() ? "auto" : "smooth", block: "start" });
   };
-  const editorRequestLines = editor ? providerRequestLines(editor.endpointUrl, editor.api, editor.models) : [];
-  const editorNeedsVersion = editor ? [editor.api, ...editor.models.map((model) => effectiveModelApi(model, editor.api) ?? "")].some((api) => baseUrlLacksVersion(editor.endpointUrl, api)) : false;
+  const editorRequestLines = editor ? providerRequestLines(editor.endpointUrl, editorApi, editor.models) : [];
+  const editorNeedsVersion = editor ? [editorApi, ...editor.models.map((model) => effectiveModelApi(model, editorApi) ?? "")].some((api) => baseUrlLacksVersion(editor.endpointUrl, api)) : false;
   const addModelDraft = (purpose: ModelPurpose = addPurpose) => {
     const draft = blankCustomForm();
     // Chat follows the provider's protocol when it has one; any other purpose
     // gets its own runner protocol, which implies the purpose without `kind:`.
-    const api = purpose === "chat" ? (editor?.api ? "inherit" : defaultApiFor("chat")) : defaultApiFor(purpose);
-    return { ...draft, api, kind: kindFor(purpose, api === "inherit" ? editor?.api : api) };
+    const api = purpose === "chat" ? (editorApi ? "inherit" : defaultApiFor("chat")) : defaultApiFor(purpose);
+    return { ...draft, api, kind: kindFor(purpose, api === "inherit" ? editorApi : api) };
   };
   /** Purpose, protocol and address tags for one model row, plus what OMP would reject. */
   const modelTags = (model: ModelCatalogEntry) => {
-    const api = effectiveModelApi(model, editor?.api);
-    const issue = modelProtocolIssue(model, editor?.api);
+    const api = effectiveModelApi(model, editorApi);
+    const issue = modelProtocolIssue(model, editorApi);
     return (
       <>
-        <PurposeChip purpose={modelPurpose(model, editor?.api)} />
-        {api && api !== editor?.api ? <span className="mc-proto-tag mono" data-tip={t("modelConfig.purposeUi.ownProtocolTip")}>{api}</span> : null}
+        <PurposeChip purpose={modelPurpose(model, editorApi)} />
+        {api && api !== editorApi ? <span className="mc-proto-tag mono" data-tip={t("modelConfig.purposeUi.ownProtocolTip")}>{api}</span> : null}
         {model.baseUrl ? <span className="mc-proto-tag is-addr" data-tip={model.baseUrl}><Icon name="globe" extra="sm" />{t("modelConfig.purposeUi.ownAddress")}</span> : null}
         {issue ? <span className="mc-proto-tag is-issue" role="note"><Icon name="alert" extra="sm" />{issue === "missing" ? t("modelConfig.purposeUi.tagMissing") : t("modelConfig.purposeUi.tagMismatch")}</span> : null}
       </>
@@ -1522,7 +1524,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   };
   /** Models in purpose order, with a heading per purpose once there is more than one. */
   const groupedModels = (models: readonly ModelCatalogEntry[], render: (model: ModelCatalogEntry) => ReactNode) => {
-    const groups = MODEL_PURPOSES.map((purpose) => [purpose, models.filter((model) => modelPurpose(model, editor?.api) === purpose)] as const).filter(([, rows]) => rows.length > 0);
+    const groups = MODEL_PURPOSES.map((purpose) => [purpose, models.filter((model) => modelPurpose(model, editorApi) === purpose)] as const).filter(([, rows]) => rows.length > 0);
     if (groups.length < 2) return models.map(render);
     return groups.map(([purpose, rows]) => (
       <div className="mc-model-group" key={purpose} data-purpose={purpose}>
@@ -1837,8 +1839,18 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                     <option value="">{t("modelConfig.purposeUi.noChatProtocol")}</option>
                     {apiTypesFor("chat", editor.api || undefined).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                   </AppSelect>
-                  <span className="desc">{editor.api ? t("modelConfig.purposeUi.chatProtocolDesc") : t("modelConfig.purposeUi.noChatProtocolDesc")}</span>
+                  <span className="desc">{editor.api ? t("modelConfig.purposeUi.chatProtocolDesc")
+                    : editor.type ? (zh ? "由服务引擎默认使用 OpenAI Chat Completions。" : "This engine defaults to OpenAI Chat Completions.")
+                    : t("modelConfig.purposeUi.noChatProtocolDesc")}</span>
                 </div>
+                <ProviderEngineFields
+                  client={client} preview={preview} id={editor.id} type={editor.type} icon={editor.icon}
+                  engine={providerBaseline?.id === editor.id && providerBaseline.endpointUrl === editor.endpointUrl &&
+                    providerBaseline.discoveryType === editor.discoveryType && providerBaseline.type === editor.type
+                    ? providers.find(item => item.id === editor.id)?.engine : undefined}
+                  onType={type => setEditor({ ...editor, type })}
+                  onIcon={icon => setEditor({ ...editor, icon })}
+                />
                 {editorRequestLines.length ? (
                   <div className="mp-req-preview" aria-live="polite">
                     <span className="mp-req-label">{t("modelConfig.purposeUi.requestPreview")}</span>
@@ -1865,7 +1877,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                     <button type="button" role="tab" aria-selected={modelsTab === "custom"} className={modelsTab === "custom" ? "active" : undefined} onClick={() => setModelsTab("custom")}>Custom Models</button>
                   </div>
                   {(() => {
-                    const missing = !editor.id.trim() ? t("modelConfig.fillProviderIdFirst") : !editor.endpointUrl.trim() ? t("modelConfig.fillBaseUrlFirst") : !editor.api ? t("modelConfig.purposeUi.fetchNeedsChat") : "";
+                    const missing = !editor.id.trim() ? t("modelConfig.fillProviderIdFirst") : !editor.endpointUrl.trim() ? t("modelConfig.fillBaseUrlFirst") : !editorApi ? t("modelConfig.purposeUi.fetchNeedsChat") : "";
                     return (
                       <span className="mc-fetch-group">
                         {missing ? <span className="mc-fetch-reason" role="note"><Icon name="info" extra="sm" />{t("modelConfig.purposeUi.fetchBlocked", { reason: missing })}</span> : null}
@@ -1920,7 +1932,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                           <RoleAssignControl
                             selector={sel}
                             open={assignPopSel === sel}
-                            roles={rolesForModel(model, editor.api, sel)}
+                            roles={rolesForModel(model, editorApi, sel)}
                             modCount={roleAssignModCount(roleAssignDraft[sel], roles, sel)}
                             showSave={false}
                             {...(roleAssignDraft[sel] ? { initialPicked: roleAssignDraft[sel] } : {})}
@@ -1966,7 +1978,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                     {editor.models.some((m) => m.source === "custom") ? null : (
                       <div className="mc-models-empty" data-purpose={addPurpose}>
                         <span className="mc-models-empty-ic" aria-hidden="true"><Icon name={PURPOSE_ICON[addPurpose]} /></span>
-                        <div><b>{t("modelConfig.purposeUi.emptyTitle", { purpose: purposeLabel(addPurpose) })}</b><span>{addPurpose === "chat" && editor.api ? t("modelConfig.purposeUi.emptyChat") : t("modelConfig.purposeUi.runnerNoModelList")}</span></div>
+                        <div><b>{t("modelConfig.purposeUi.emptyTitle", { purpose: purposeLabel(addPurpose) })}</b><span>{addPurpose === "chat" && editorApi ? t("modelConfig.purposeUi.emptyChat") : t("modelConfig.purposeUi.runnerNoModelList")}</span></div>
                       </div>
                     )}
                     {groupedModels(editor.models.filter((m) => m.source === "custom"), (model) => {
@@ -1983,7 +1995,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                             <RoleAssignControl
                               selector={sel}
                               open={assignPopSel === sel}
-                              roles={rolesForModel(model, editor.api, sel)}
+                              roles={rolesForModel(model, editorApi, sel)}
                               disabled={!model.id}
                               modCount={roleAssignModCount(roleAssignDraft[sel], roles, sel)}
                               showSave={false}
@@ -2094,7 +2106,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                       </div>
                     </span>
                   ) : null}
-                  <button type="button" className="btn outline" disabled={busy || testing.has(editExisting ? editor.id : EDITOR_PENDING_KEY)} onClick={() => void onTest("editor", editExisting ? editor.id : undefined, editor.api, editor.endpointUrl, editorTestSecret(editor))}>{testing.has(editExisting ? editor.id : EDITOR_PENDING_KEY) ? t("modelConfig.testingConnection") : t("modelConfig.testConnection")}</button>
+                  <button type="button" className="btn outline" disabled={busy || testing.has(editExisting ? editor.id : EDITOR_PENDING_KEY)} onClick={() => void onTest("editor", editExisting ? editor.id : undefined, editorApi, editor.endpointUrl, editorTestSecret(editor))}>{testing.has(editExisting ? editor.id : EDITOR_PENDING_KEY) ? t("modelConfig.testingConnection") : t("modelConfig.testConnection")}</button>
                   <button type="submit" className="btn primary" disabled={busy || editorIssues.length > 0} data-tip={editorIssues[0]}><Icon name="check" extra="sm" />{editExisting ? t("modelConfig.saveChanges") : t("modelConfig.addProvider")}</button>
                 </span>
               </div>
@@ -2169,7 +2181,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                         data-tip={t("modelConfig.drag")}
                         onPointerDown={(event) => onProviderDragPointerDown(event, provider.id)}
                       />
-                      <BrandMark id={provider.id} local={provider.local} status={provider.status} />
+                      <ProviderIcon id={provider.id} icon={provider.icon} local={provider.local} status={provider.status} client={client} preview={preview} />
                       <div className="pv-title">
                         <div className="pv-name">
                           <span className="pv-name-text">{provider.name}</span>
@@ -2182,6 +2194,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                           <span className="pv-id">{provider.id}</span>
                           {subline ? <span className="pv-url ellipsis" data-tip={provider.endpointUrl || undefined}>{subline}</span> : null}
                         </div>
+                        {provider.engine ? <div className="pv-engine"><ProviderEngineStatus engine={provider.engine} /></div> : null}
                       </div>
                       {/* At rest the tail shows the model count; on hover or focus the row tools take its place. */}
                       <div className="pv-tail">

@@ -66,6 +66,9 @@ import type { PredictionChannelOperation, PredictionResultMap } from "./predicti
 import { MAINTENANCE_OPERATION_KINDS, MAINTENANCE_READ_KINDS } from "./maintenance";
 import type { MaintenanceOperation, MaintenanceResultMap } from "./maintenance";
 
+import { PROCESS_DIAGNOSTICS_KINDS, PROCESS_DIAGNOSTICS_READ_KINDS } from "./process-diagnostics";
+import type { ProcessDiagnosticsOperation, ProcessDiagnosticsResultMap } from "./process-diagnostics";
+
 import { ARCHIVE_OPERATION_KINDS } from "./archive";
 import type { ArchiveOperation, ArchiveResultMap } from "./archive";
 
@@ -272,6 +275,7 @@ export type WorkbenchOperation =
 	| SessionTitlesOperation
 	| PredictionChannelOperation
 	| MaintenanceOperation
+	| ProcessDiagnosticsOperation
 	| ArchiveOperation
 	| AgentModelOperation
 	| SessionRestoreOperation
@@ -399,6 +403,7 @@ export interface WorkbenchResultMap
 		SessionTitlesResultMap,
 		PredictionResultMap,
 		MaintenanceResultMap,
+		ProcessDiagnosticsResultMap,
 		ArchiveResultMap,
 		AgentModelResultMap,
 		SessionRestoreResultMap,
@@ -501,6 +506,7 @@ export const WORKBENCH_OPERATION_KINDS = [
 	...SESSION_TITLES_KINDS,
 	...PREDICTION_KINDS,
 	...MAINTENANCE_OPERATION_KINDS,
+	...PROCESS_DIAGNOSTICS_KINDS,
 	...ARCHIVE_OPERATION_KINDS,
 	...AGENT_MODEL_KINDS,
 	...SESSION_RESTORE_KINDS,
@@ -565,6 +571,7 @@ export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
 	"prediction.prepare",
 	"prediction.release",
 	...MAINTENANCE_READ_KINDS,
+	...PROCESS_DIAGNOSTICS_READ_KINDS,
 	...ARCHIVE_OPERATION_KINDS,
 	"agent.model.inspect",
 	"session.restore.inspect",

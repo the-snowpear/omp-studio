@@ -164,7 +164,13 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
       endpointUrl: "http://localhost:1234/v1", local: true, enabled: true,
       auth: { type: "none", hasSecret: false },
       discovery: { type: "lm-studio", timeoutMs: 5000 },
-      models: [],
+      engine: { type: "lm-studio", source: "discovery" },
+      icon: "cpu",
+      models: [{
+        id: "qwen3", selector: "lm-studio/qwen3", name: "Qwen3",
+        image: false, tools: true, reasoning: true, status: "unavailable", source: "discovery",
+        thinkingConfig: { mode: "effort", efforts: ["low", "high"], dialectUnverified: true },
+      }],
     }),
     provider({
       id: "zhipu", name: zh ? "Zhipu / 智谱" : "Zhipu AI", source: "builtin", status: "disabled",
@@ -261,6 +267,7 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
   );
   return {
     providers,
+    providerIcons: { "lm-studio": "cpu" },
     catalog: { version: "2026.10", upstreamCommit: "preview", source: "builtin" },
     presets: [...getModelPresets(zh), { group: zh ? "登录与云服务" : "Login & Cloud", items: [
       { id: "mistral", name: "Mistral", desc: zh ? "Vibe 浏览器登录或 API Key" : "Vibe browser login or API key", api: "openai-completions", auth: ["oauth", "api-key"], oauth: true, endpoint: "https://api.mistral.ai/v1" },

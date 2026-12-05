@@ -7,7 +7,7 @@
  * randomness, so screenshots stay stable; the panel walks this loop one step
  * per sampling tick to look alive.
  */
-import type { ProcessMemorySample } from "../ProcessMemoryPanel";
+import type { ProcessMemorySample } from "../processMemory";
 
 const LOOP = 96;
 
@@ -38,10 +38,17 @@ function step(index: number): ProcessMemorySample["rows"] {
 export function previewMemoryHistory(cursor: number, count: number, intervalMs: number, now: number): ProcessMemorySample[] {
   return Array.from({ length: count }, (_, offset) => {
     const index = cursor - count + 1 + offset;
-    const rows = step(index);
+    const rows = step(index).map(row => ({
+      ...row,
+      privateWorkingSetKb: Math.round(row.workingSetKb * (row.kind === "Tab" ? 0.65 : 0.42)),
+      privateBytesKb: Math.round(row.workingSetKb * (row.kind === "Tab" ? 0.95 : 0.7)),
+    }));
     return {
       capturedAt: new Date(now - (count - 1 - offset) * intervalMs).toISOString(),
+      platform: "win32",
       totalWorkingSetKb: rows.reduce((sum, row) => sum + row.workingSetKb, 0),
+      totalPrivateWorkingSetKb: rows.reduce((sum, row) => sum + row.privateWorkingSetKb, 0),
+      totalPrivateBytesKb: rows.reduce((sum, row) => sum + row.privateBytesKb, 0),
       rows,
     };
   });

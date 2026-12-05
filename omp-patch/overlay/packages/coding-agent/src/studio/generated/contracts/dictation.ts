@@ -13,7 +13,20 @@ export type DictationPhase =
 	| "error"
 	| "cancelled";
 
-export interface DictationConfiguration {
+export interface DictationLocalModel {
+	id: string;
+	label: string;
+	mode: "streaming" | "segmented";
+	languageSupport: "supported" | "unsupported" | "unknown";
+	downloadSize: string;
+}
+
+export interface DictationModelDetails {
+	localModels?: readonly DictationLocalModel[];
+	transcriptionApi?: "openai-transcriptions" | "xai-stt";
+}
+
+export interface DictationConfiguration extends DictationModelDetails {
 	protocolVersion: 2;
 	configurationId: string;
 	/** Native auxiliary-provider policy; offline does not disable network access. */
@@ -129,7 +142,7 @@ export type DictationEvent =
 			requestId: string;
 	  };
 
-export interface DictationState {
+export interface DictationState extends DictationModelDetails {
 	available: boolean;
 	enabled: boolean;
 	audioId?: string;

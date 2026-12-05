@@ -8,6 +8,7 @@ import { createDesktopHostComposition } from "../host-composition.js";
 import { createDesktopRuntimeSessionPort } from "../runtime-session.js";
 import { createDesktopGitService } from "../git-service.js";
 import { createDesktopGithubService } from "../github-service.js";
+import { DesktopGitLabService } from "../gitlab-service.js";
 import { GitWriteQueue, HostProcessRunner } from "../git-process.js";
 import { createWorkspaceFileService } from "../workspace-files.js";
 import { createSystemFileService } from "../system-files.js";
@@ -74,6 +75,7 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
       await composition?.rebindWorkspace(undefined);
     },
     deleteWorkspaceSessions: path => composition!.deleteWorkspaceSessions!(path),
+    moveWorkspace: (id, destination) => composition!.moveWorkspace!(registry, id, destination),
   });
   const { key: authorityKey, liveness } = remoteAuthority(stateDirectory);
   const unavailable = async (): Promise<never> => { throw new Error("Desktop system actions are unavailable on this remote Host"); };
@@ -106,6 +108,7 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
         workspaceFiles: createWorkspaceFileService({ registry }),
         systemFiles: createSystemFileService({ registry }),
         git, github,
+        gitlab: new DesktopGitLabService(registry, git, runner),
         catalog: createWorkspaceSessionCatalog(() => cwd, workspaceId => registry.get(workspaceId)?.canonicalPath, () => registry.list()),
         getWorkspaceCwd: () => cwd,
         getActiveWorkspace: () => {

@@ -420,7 +420,7 @@ export function EvaluationConfig({
       </div>
     ) : null;
   const modelFields =
-    spec.kind === "benchmark" || spec.kind === "instruction" ? (
+    "models" in spec ? (
       <section className="eval-config-section">
         <h3>{t("选择模型", "Models")}</h3>
         <div className="eval-model-search">
@@ -630,6 +630,29 @@ export function EvaluationConfig({
               "Turns stay sequential per model and stop at the first failure. Prompts, temperature and scoring follow the native engine.",
             )}
           </p>
+        </section>
+      ) : null}
+      {spec.kind === "wm-bench" ? (
+        <section className="eval-config-section">
+          <h3>{t("跨度搜索", "Span search")}</h3>
+          <div className="eval-fields">
+            {numeric("start", t("起始名单长度", "Starting list length"), "8", 2)}
+            {numeric("max", t("最大名单长度", "Maximum list length"), t("原生上限", "Native limit"), 2)}
+            {numeric("refine", t("最多二分次数", "Maximum bisection steps"), "2", 0)}
+            {numeric("seed", t("随机种子", "Random seed"), "1", 0)}
+            {numeric("maxTokens", t("每次输出令牌上限", "Output token limit per probe"), "32768")}
+            {numeric("concurrency", t("同时测试的模型数", "Concurrent models"), "4")}
+          </div>
+        </section>
+      ) : null}
+      {spec.kind === "size-bench" ? (
+        <section className="eval-config-section">
+          <h3>{t("校准设置", "Calibration settings")}</h3>
+          <div className="eval-fields">
+            {numeric("probes", t("每类探测题数（两类）", "Probes per family (two families)"), t("完整题集", "Full set"), 6)}
+            {numeric("concurrency", t("同时测试的模型数", "Concurrent models"), "2")}
+            {numeric("probeConcurrency", t("每个模型的并发请求", "Concurrent probes per model"), "12")}
+          </div>
         </section>
       ) : null}
       {spec.kind === "judgment" ? (

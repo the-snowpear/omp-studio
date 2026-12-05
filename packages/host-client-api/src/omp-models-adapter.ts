@@ -1,7 +1,7 @@
 import { createModelCatalogService, createModelOriginStore, type CatalogSourceDescriptor } from "./model-adaptation.js";
 import { isOpenRouterPlaceholderMaxTokens, parseOpenRouterPricing, parseOpenRouterReasoning } from "./model-catalog-sources.js";
 import { hostText } from "./locale.js";
-import { modelParameterValues, modelThinkingYamlNode, parseModelThinkingConfig, providerModelYamlNode, providerOverrideYamlNode } from "@omp-studio/client-contract";
+import { modelParameterValues, modelThinkingYamlNode, parseModelThinkingConfig, providerIconYamlMap, providerModelYamlNode, providerOverrideYamlNode } from "@omp-studio/client-contract";
 import type { ModelCatalogDocument, ModelParameterValues, ModelParameterSources } from "@omp-studio/client-contract";
 import { migrateModelRoleConfig } from "./model-role-migration.js";
 import { readWebRouting, writeWebRouting } from "./web-routing.js";
@@ -57,6 +57,7 @@ import { parseModelsYml, redactModelsYmlText, restoreRedactedApiKeys, serializeM
 import { getAgentDir, getProjectConfigDir } from "./omp-discovery/paths.js";
 import type { HostModelsService } from "./services.js";
 import type { ModelAvailablePage } from "@omp-studio/studio-protocol";
+import { readProviderIconPreview } from "./provider-icon-preview.js";
 import { toClientError } from "./services.js";
 
 const execFileAsync = promisify(execFile);
@@ -1137,6 +1138,7 @@ function providerFromYaml(
 ): ModelProviderRecord {
   const yaml: ProviderYaml = {};
   const baseUrl = stringOf(raw.baseUrl);
+  const type = stringOf(raw.type);
   const apiKey = stringOf(raw.apiKey);
   const api = stringOf(raw.api);
   const authName = stringOf(raw.auth);
@@ -1191,7 +1193,9 @@ function providerFromYaml(
     statusDetail,
     // No `api:` means the provider has no chat protocol of its own: each model
     // then names one (OMP only accepts chat protocols at provider level).
-    api: (yaml.api ?? preset?.api) ? mapApi(yaml.api ?? preset?.api) : "",
+    api: (yaml.api ?? type ?? preset?.api) ? mapApi(yaml.api ?? (type ? "openai-completions" : preset?.api)) : "",
+    ...(type && yaml.api === undefined ? { engineDefaultsApi: true } : {}),
+    ...(type ? { type, engine: { type, source: "explicit" as const } } : {}),
     configurationMode: id === "antigravity-cli" || yaml.api === "antigravity-acp" ? "managed" : "http",
     ...(endpointUrl === undefined ? {} : { endpointUrl }),
     local: Boolean(preset?.local ?? raw.local === true),
@@ -1259,7 +1263,7 @@ function providersFromAvailable(
 }
 
 /** Combine configuration with one current, complete Runtime generation. Recommendations never authorize selectors. */
-export function withRuntimeModels(config: ModelConfigReadModel, snapshot?: Pick<ModelAvailablePage, "sessionId" | "version" | "total" | "truncated" | "models">, reason?: string): ModelConfigReadModel {
+export function withRuntimeModels(config: ModelConfigReadModel, snapshot?: Pick<ModelAvailablePage, "sessionId" | "version" | "total" | "truncated" | "models" | "providerEngines">, reason?: string): ModelConfigReadModel {
   const available = (snapshot?.models ?? []) as ReadonlyArray<AvailableModelRecord>;
   const bySelector = new Map(available.map(model => [model.selector, model]));
   const providers: ModelProviderRecord[] = config.providers.map(provider => {
@@ -1289,7 +1293,11 @@ export function withRuntimeModels(config: ModelConfigReadModel, snapshot?: Pick<
     return { ...role, issue: { kind: "model-missing" as const, detail: hostText(`${role.primary} 当前不在可用模型列表中`, `${role.primary} is not currently in the available models list`) } };
   });
   return {
-    ...config, providers, roles, availableModels: available,
+    ...config, providers: providers.map(provider => {
+      const engine = provider.type ? provider.engine : snapshot?.providerEngines?.[provider.id];
+      const icon = config.providerIcons?.[provider.id];
+      return { ...provider, ...(engine && { engine }), ...(icon && { icon }) };
+    }), roles, availableModels: available,
     availability: snapshot
       ? { status: "verified", source: "runtime", sessionId: snapshot.sessionId, version: snapshot.version, total: snapshot.total, truncated: snapshot.truncated }
       : { status: "unverified", source: "none", reason: reason ?? hostText("尚未从当前 Runtime 验证模型可用性", "Model availability has not been verified by the current Runtime") },
@@ -1315,6 +1323,11 @@ export function toYamlProvider(input: ModelProviderUpsertInput, previous: Record
   // APIs live on each model. An empty value writes no provider protocol.
   if (input.api) next.api = mapApi(input.api);
   else delete next.api;
+  if (input.type !== undefined) {
+    const type = input.type?.trim();
+    if (type) next.type = type;
+    else delete next.type;
+  }
   delete next.enabled;
   if (typeof input.local === "boolean") {
     if (input.local) next.local = true;
@@ -1845,7 +1858,18 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
     return { text, hash: hashText(text), root };
   }
 
+  function applyProviderIcon(root: Record<string, YamlValue>, input: ModelProviderUpsertInput): void {
+    if (input.icon === undefined) return;
+    const icons = providerIconYamlMap(asRecord(root.providerIcons), input.id, input.icon) as Record<string, YamlValue>;
+    if (Object.keys(icons).length) root.providerIcons = icons;
+    else delete root.providerIcons;
+  }
+
   async function writeModelsFile(modelsPath: string, root: Record<string, YamlValue>, expectedHash?: string): Promise<string> {
+    if (root.providerIcons != null && !Object.entries(asRecord(root.providerIcons) ?? { invalid: null }).every(([, icon]) =>
+      typeof icon === "string" && !/[\u0000-\u001f\u007f]/u.test(icon) && icon.length <= 1024)) {
+      throw { code: "INVALID_ARGUMENT", message: hostText("providerIcons 必须是从供应商 ID 到图标名称或文件路径的映射。", "providerIcons must map provider IDs to icon names or file paths.") };
+    }
     for (const [id, value] of Object.entries(asRecord(root.providers) ?? {})) {
       const provider = asRecord(value) ?? {};
       const models = Array.isArray(provider.models) ? provider.models : [];
@@ -2334,6 +2358,11 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
   }
 
   return {
+    async previewProviderIcon(value) {
+      const paths = await resolvePaths();
+      const image = paths ? await readProviderIconPreview(paths.modelsPath, value) : undefined;
+      return image ? { image } : {};
+    },
     async get(): Promise<ModelConfigReadModel> {
       const paths = await resolvePaths();
       if (!paths) {
@@ -2379,7 +2408,12 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       const providersMap = asRecord(file.root.providers) ?? {};
       // This is configuration, not a second model registry. Only the facade's
       // live Runtime snapshot may populate availableModels or diagnose a role.
-      const providers = Object.keys(providersMap).map((id) => providerFromYaml(id, asRecord(providersMap[id]) ?? {}, [], disabled, authenticated));
+      const providerIcons = stringMapOf(file.root.providerIcons);
+      const providers = Object.keys(providersMap).map((id) => {
+        const record = providerFromYaml(id, asRecord(providersMap[id]) ?? {}, [], disabled, authenticated);
+        const icon = providerIcons?.[id];
+        return icon ? { ...record, icon } : record;
+      });
       const roleDefs = [
         ...builtinRoles().map((role) => ({ ...role, builtin: true })),
         ...Object.entries({ ...Object.fromEntries(Object.keys(modelRoles).map(id => [id, { name: id, desc: hostText("自定义角色", "Custom role") }])), ...tags })
@@ -2450,6 +2484,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
           return [...fromPresets, ...fromYaml];
         })(),
         generatedModelsYml: redactModelsYmlText(file.text || serializeModelsYml(file.root)),
+        ...(providerIcons && { providerIcons }),
         generatedConfigYml,
         modelsPath: paths.modelsPath,
         contentHash: file.hash,
@@ -2492,6 +2527,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       const providers = asRecord(file.root.providers) ?? {};
       providers[input.id] = toYamlProvider(input, asRecord(providers[input.id]));
       file.root.providers = providers;
+      applyProviderIcon(file.root, input);
       const contentHash = await writeModelsFile(paths.modelsPath, file.root, input.expectedHash);
       if (typeof input.enabled === "boolean") {
         await applyProviderEnabled(paths.configPath, input.id, input.enabled);
@@ -2528,6 +2564,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
         const providers = asRecord(root.providers) ?? {};
         providers[input.overlay.id] = toYamlProvider(input.overlay, asRecord(providers[input.overlay.id]));
         root.providers = providers;
+        applyProviderIcon(root, input.overlay);
       }
       const contentHash = await writeModelsFile(paths.modelsPath, root, input.expectedHash);
       const sourcesSaved = !input.overlay || await saveProviderOrigins(input.overlay, asRecord(asRecord(root.providers)?.[input.overlay.id])!);

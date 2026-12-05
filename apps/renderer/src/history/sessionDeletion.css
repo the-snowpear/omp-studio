@@ -107,3 +107,19 @@
   flex: 1;
   min-width: 0;
 }
+.project-move-fields {
+  display: grid;
+  gap: 8px;
+}
+.project-move-fields > div:first-child {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+.project-move-fields code {
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-xs, 12px);
+}
+.project-move-fields small {
+  color: var(--text-3);
+}

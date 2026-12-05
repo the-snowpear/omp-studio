@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { preloadSyncHighlight } from "../highlight/toolCodeHighlight";
 import { ToolBody, TOOL_ROWS_MAX } from "./ToolBody";
+import { SpillViewer } from "./SpillLink";
 import { CHUNK_LINES } from "./textChunks";
 import { I18nProvider } from "../i18n";
 import type { ToolView } from "./conversationViewModel";
@@ -10,6 +11,8 @@ import { TurnDiffCard } from "./TurnDiffCard";
 import { buildChangesDockMeter } from "./ChangesDockMeter";
 import { collectTurnFileChanges } from "./toolMeta";
 import { sessionFileDiffs } from "./sessionDiff";
+
+afterEach(cleanup);
 
 it.each(["bash", "eval"])("shows %s landed files on a failed nested call and switches zh/en without losing their identity", toolName => {
   const tool: ToolView = { toolCallId: "shell-child", parentToolCallId: "parent", toolName, status: "failed", result: {
@@ -44,6 +47,43 @@ it.each(["bash", "eval"])("shows %s landed files on a failed nested call and swi
   expect(meter.label).toContain("Partial");
   expect(meter.detail).toContain("src/gone.ts · Deleted");
   review.unmount();
+});
+
+it.each([
+  'Tool "eval" is blocked by tool policy.\nReason: Use a direct shell invocation.\n(Suggested tool: `bash`)',
+  'Tool "eval" is blocked by tool policy.\nReason: Use a direct shell invocation.\nUse the `bash` tool instead.',
+])("distinguishes tool-policy redirects from a user refusal and follows zh/en hot switching", output => {
+  const tool: ToolView = { toolCallId: "redirect", toolName: "eval", status: "failed", result: {
+    type: "toolResult", toolCallId: "redirect", toolName: "eval", isError: true, output,
+  } };
+  const view = render(<I18nProvider forcedLanguage="zh"><ToolBody tool={tool} /></I18nProvider>);
+  expect(view.getByRole("status", { name: "规则建议改用" }).textContent).toContain("bash");
+  expect(view.container.textContent).toContain("Use a direct shell invocation.");
+  expect(view.container.querySelector(".tc-user-refusal")).toBeNull();
+  view.rerender(<I18nProvider forcedLanguage="en"><ToolBody tool={tool} /></I18nProvider>);
+  expect(view.getByRole("status", { name: "Redirected by tool rule" }).textContent).toContain("bash");
+  view.rerender(<I18nProvider forcedLanguage="zh"><ToolBody tool={tool} /></I18nProvider>);
+  expect(view.getByRole("status", { name: "规则建议改用" })).toBeTruthy();
+});
+
+it("keeps user refusal styling distinct and sends internal citations to the Runtime resource viewer", () => {
+  const refused: ToolView = { toolCallId: "refused", toolName: "bash", status: "failed", output: "Denied by user" };
+  const view = render(<I18nProvider forcedLanguage="zh"><ToolBody tool={refused} /></I18nProvider>);
+  expect(view.container.querySelector(".tc-user-refusal")?.textContent).toBe("已由用户拒绝");
+  expect(view.container.querySelector(".tc-policy-notice")).toBeNull();
+  view.unmount();
+
+  const open = vi.fn(), openUrl = vi.fn();
+  (globalThis as unknown as { ompStudioChrome?: { openUrl: typeof openUrl } }).ompStudioChrome = { openUrl };
+  const cited: ToolView = { toolCallId: "internal-cite", toolName: "web_search", status: "succeeded", result: {
+    type: "toolResult", toolCallId: "internal-cite", toolName: "web_search", isError: false,
+    data: { response: { sources: [{ title: "Commit", url: "git://commit/abcdef123456" }] } },
+  } };
+  const citation = render(<I18nProvider forcedLanguage="en"><SpillViewer.Provider value={open}><ToolBody tool={cited} /></SpillViewer.Provider></I18nProvider>);
+  fireEvent.click(citation.getByRole("button", { name: "Commit" }));
+  expect(open).toHaveBeenCalledWith("git://commit/abcdef123456");
+  expect(openUrl).not.toHaveBeenCalled();
+  delete (globalThis as unknown as { ompStudioChrome?: unknown }).ompStudioChrome;
 });
 
 it("shows native Eval restart status and structured fallback attempts", async () => {

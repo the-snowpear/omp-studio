@@ -1,4 +1,4 @@
-import { SpillLink, isSpillUri, linkSpillText } from "./SpillLink";
+import { SpillLink, hasStudioInternalScheme, isSpillUri, isStudioInternalUri, linkSpillText } from "./SpillLink";
 import { FileLink, LocalFileImage } from "../files/fileLinks";
 import { parseFileReference } from "../files/fileTypes";
 import { NumericMarkdownTable } from "./NumericMarkdownTable";
@@ -154,6 +154,7 @@ function componentsFor(streaming: boolean, magic: boolean, highlightEligible = f
     a: ({ href, children }) => {
       if (staticPreview) return <span className="md-static-link">{prose(children)}</span>;
       const url = typeof href === "string" ? href.trim() : "";
+      if (hasStudioInternalScheme(url)) return isStudioInternalUri(url) ? <SpillLink uri={url}>{children}</SpillLink> : <>{children}</>;
       if (isSpillUri(url)) return <SpillLink uri={url}>{children}</SpillLink>;
       return parseFileReference(url, true) ? <FileLink href={url}>{prose(children)}</FileLink> : <ExtensionAwareLink href={markdownWebUrl(url)} safe={isSafeMarkdownUrl(url)}>{prose(children)}</ExtensionAwareLink>;
     },
@@ -176,7 +177,7 @@ function componentsFor(streaming: boolean, magic: boolean, highlightEligible = f
       if (className) return <code className={className}>{children}</code>;
       if (staticPreview) return <code className="chip-code">{children}</code>;
       const text = nodeText(children);
-      if (isSpillUri(text)) return <code className="chip-code"><SpillLink uri={text}>{children}</SpillLink></code>;
+      if (isSpillUri(text) || isStudioInternalUri(text)) return <code className="chip-code"><SpillLink uri={text}>{children}</SpillLink></code>;
       return <code className="chip-code">{parseFileReference(text) ? <FileLink href={text} inline>{children}</FileLink> : children}</code>;
     },
     pre: ({ children }) => {

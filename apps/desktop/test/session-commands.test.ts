@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,13 +7,15 @@ import { gzipSync } from "node:zlib";
 import { test } from "node:test";
 
 import type { HostCatalogEntry, HostSessionCatalogProvider } from "@omp-studio/host-client-api";
+import type { CommandRequestId } from "@omp-studio/client-contract";
 import { threadIdFor } from "@omp-studio/host-client-api";
-import { SessionDeleteServiceError, type StudioSessionArchiveService, type StudioSessionDeleteService } from "@omp-studio/studio-host";
+import { ArtifactLibrary, SessionDeleteServiceError, type StudioSessionArchiveService, type StudioSessionDeleteService } from "@omp-studio/studio-host";
 import type { DesktopRuntimeSession, DesktopSessionSwitchIntent } from "../src/host-composition.js";
 import type { ThreadId } from "@omp-studio/studio-protocol";
 
 import type { DesktopInteractionHost } from "../src/interaction-host.js";
 import { createDesktopSemanticCommands } from "../src/session-commands.js";
+import { RuntimeMediaFiles } from "../src/runtime-media-files.js";
 
 const T0 = "2026-08-31T03:00:00.000Z";
 
@@ -51,6 +54,49 @@ const baseOptions = {
   bindSession: () => {},
   interaction: {} as DesktopInteractionHost,
 };
+
+test("diagnostic capture promotes the connected Runtime's private output into Artifact library", async () => {
+  const profile = await mkdtemp(join(tmpdir(), "omp-debug-artifact-"));
+  try {
+    const library = new ArtifactLibrary({ profileDirectory: profile });
+    const sessionId = "active-session";
+    const root = join(profile, "media");
+    const output = join(root, "outputs", createHash("sha256").update(sessionId).digest("hex"));
+    await mkdir(output, { recursive: true });
+    const id = randomUUID();
+    const body = JSON.stringify({ memory: { rss: 2048 } });
+    await writeFile(join(output, id + ".bin"), body);
+    const asset = { artifactId: id, name: "memory.json", kind: "export", mimeType: "application/json",
+      bytes: Buffer.byteLength(body), sha256: createHash("sha256").update(body).digest("hex") };
+    const snapshot = { sessionId, runtimeEpoch: 1, stateVersion: 1 };
+    const session = {
+      hello: () => ({}), mediaDirectory: () => root,
+      controller: {
+        publication: () => ({ snapshot }),
+        invoke: async ({ operation }: { operation: { kind: string } }) => ({
+          status: "completed",
+          result: operation.kind === "diagnostics.debug.capture" ? { id, asset, kind: "memory", capturedAt: 1 }
+            : { platform: process.platform, captures: ["memory"] },
+        }),
+      },
+    } as unknown as DesktopRuntimeSession;
+    const invoke = createDesktopSemanticCommands({ ...baseOptions,
+      sessionRef: { current: session }, mediaFiles: new RuntimeMediaFiles(library),
+    }).invoke!;
+    const result = await invoke({ kind: "diagnostics.debug.capture", sessionId, capture: { kind: "memory" } }, "capture" as CommandRequestId);
+    const promoted = (result as { result: { asset: { artifactId: string } } }).result.asset;
+    assert.notEqual(promoted.artifactId, id);
+    const stored = await library.resolve(promoted.artifactId);
+    assert.equal(stored.record.sessionId, sessionId);
+    assert.equal(stored.record.sha256, asset.sha256);
+    const disconnected = createDesktopSemanticCommands({ ...baseOptions, sessionRef: { current: session } }).invoke!;
+    const status = await disconnected({ kind: "diagnostics.debug.status", sessionId }, "status" as CommandRequestId);
+    assert.deepEqual((status as { result: unknown }).result, { platform: process.platform, captures: [], unavailableReason: "artifact-channel" });
+    await assert.rejects(async () => disconnected({ kind: "diagnostics.debug.capture", sessionId, capture: { kind: "memory" } }, "blocked" as CommandRequestId));
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+});
 
 for (const outcome of [
   { started: true, mode: "continue" },

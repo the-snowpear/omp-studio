@@ -218,7 +218,7 @@ export function entryFromCustomForm(providerId: string, form: CustomModelForm): 
 
 export function blankDraft(): Draft {
   return {
-    id: "", name: "", website: "", note: "", api: "openai-completions", endpointUrl: "",
+    id: "", name: "", website: "", note: "", api: "openai-completions", type: "", icon: "", endpointUrl: "",
     local: false, enabled: true, authType: "api-key", apiKey: "", envName: "", command: "",
     discoveryType: "", headersText: "", disableStrictTools: false,
     transport: "", remoteCompactionEnabled: false, remoteCompactionEndpoint: "", remoteCompactionModel: "",
@@ -236,7 +236,9 @@ export function draftFromProvider(provider: ModelProviderRecord): Draft {
     name: provider.name,
     website: provider.website ?? "",
     note: provider.note ?? "",
-    api: runner ? "" : provider.api,
+    api: runner || provider.engineDefaultsApi ? "" : provider.api,
+    type: provider.type ?? "",
+    icon: provider.icon ?? "",
     endpointUrl: provider.endpointUrl ?? "",
     local: provider.local,
     enabled: provider.enabled,
@@ -384,6 +386,8 @@ export function draftsEqual(left: Draft, right: Draft): boolean {
     || left.envName !== right.envName
     || left.command !== right.command
     || left.discoveryType !== right.discoveryType
+    || left.type !== right.type
+    || left.icon !== right.icon
     || left.discoveryTimeoutMs !== right.discoveryTimeoutMs
     || left.advertisedReasoning !== right.advertisedReasoning
     || left.headersText !== right.headersText
@@ -442,6 +446,8 @@ export function providerUpsertFromDraft(editor: Draft, contentHash?: string): Mo
     id: editor.id.trim(),
     name: editor.name.trim(),
     api: editor.api,
+    type: editor.type || null,
+    icon: editor.icon.trim() || null,
     // Explicit (possibly empty) values: the Host writer deletes the YAML key
     // when the string is blank, so clearing a field really removes it — sparse
     // omission would silently keep the old value behind the card’s back.
@@ -534,6 +540,8 @@ export function previewProviderFromDraft(editor: Draft): ModelProviderRecord {
     status: editor.enabled ? "available" : "disabled",
     statusDetail: "Demo · Not written to Host",
     api: editor.api,
+    ...(editor.type && { type: editor.type, engine: { type: editor.type, source: "explicit" as const } }),
+    ...(editor.icon.trim() && { icon: editor.icon.trim() }),
     ...(editor.endpointUrl ? { endpointUrl: editor.endpointUrl } : {}),
     local: editor.local,
     enabled: editor.enabled,

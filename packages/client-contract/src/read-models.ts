@@ -1,6 +1,6 @@
 import type { ModelThinkingConfig } from "./model-thinking.js";
 import type { ManagedSkillProvenanceView } from "@omp-studio/studio-protocol";
-import type { RuntimeModelDiscovery, RuntimeModelThinking } from "@omp-studio/studio-protocol";
+import type { ProviderEngineDetection, RuntimeModelDiscovery, RuntimeModelThinking } from "@omp-studio/studio-protocol";
 import type { ModelParameterValues, ModelParameterSources, ModelCatalogStatus } from "./model-adaptation.js";
 /**
  * Public read models for the P0 surface: environment, capability, diagnostic,
@@ -591,6 +591,12 @@ export interface ModelProviderRecord {
   readonly statusDetail: string;
   /** Chat protocol at provider level; "" when the provider has none and each model names its own. */
   readonly api: ModelApiKind | string;
+  /** Explicit models.yml serving engine, independent of model discovery. */
+  readonly type?: string;
+  /** No api was authored in models.yml. OMP derives Chat Completions from type. */
+  readonly engineDefaultsApi?: boolean;
+  readonly engine?: ProviderEngineDetection;
+  readonly icon?: string;
   /** Managed native transports cannot be saved as ordinary HTTP providers. */
   readonly configurationMode?: "http" | "managed";
   readonly endpointUrl?: string;
@@ -842,6 +848,7 @@ export interface ModelConfigReadModel {
   readonly availability?: ModelAvailability;
   readonly catalog?: ModelCatalogStatus;
   readonly providers: ReadonlyArray<ModelProviderRecord>;
+  readonly providerIcons?: Readonly<Record<string, string>>;
   readonly presets: ReadonlyArray<ModelPresetGroup>;
   readonly roles: ReadonlyArray<ModelRoleRecord>;
   readonly cycleOrder: ReadonlyArray<string>;

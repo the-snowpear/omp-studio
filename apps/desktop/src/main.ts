@@ -73,6 +73,7 @@ import { registerChromeNotifyIpc, notifyPtyInputWait } from "./chrome-notify.js"
 import { registerChromeOpenUrlIpc } from "./chrome-open-url.js";
 import { registerChromeLogsIpc } from "./chrome-logs.js";
 import { registerChromeMetricsIpc } from "./chrome-metrics.js";
+import { windowsPrivateWorkingSets } from "./platform/windows-process-memory.js";
 import { registerChromePerformanceIpc } from "./chrome-performance.js";
 import { logRendererPerformance } from "./desktop-performance.js";
 import { CONVERSATION_VIEW_CHANNEL } from "./conversation-views.js";
@@ -860,7 +861,12 @@ export async function main(): Promise<void> {
         },
       },
       isTrustedSender,
-      actions: { appMetrics: () => app.getAppMetrics(), now: () => new Date() },
+      actions: {
+        appMetrics: () => app.getAppMetrics(),
+        platform: process.platform,
+        privateWorkingSets: windowsPrivateWorkingSets,
+        now: () => new Date(),
+      },
     });
     const disposePerformance = registerChromePerformanceIpc({ ipcMain, isTrustedSender, emit: logRendererPerformance });
     const disposeMediaAccess = registerMediaAccessIpc({

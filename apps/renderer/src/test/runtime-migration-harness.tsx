@@ -1,4 +1,5 @@
 import { LiveAudioPane } from "../media/LiveAudioPane";
+import { M6MigrationHarness } from "./M6MigrationHarness";
 import { TokenUsagePanel } from "../usage/TokenUsagePanel";
 import { AccountStatusPane } from "../models/AccountStatusPane";
 import { NativeModelAccessPane } from "../models/NativeModelAccessPane";
@@ -265,6 +266,7 @@ function Surface() {
   const [result, setResult] = useState("");
   const view = approvalFromInteraction({ kind: "approval", interactionId: "qa", sessionId: "qa", leaseGeneration: 1, title: "受限目录操作", approvalType: "read", detail: { source: "restriction", path: "private/credentials", reason: "每次都需批准" } } as never);
   if (new URLSearchParams(location.search).get("surface") === "m5") return <M5Harness />;
+  if (new URLSearchParams(location.search).get("surface") === "m6") return <M6MigrationHarness />;
   if (new URLSearchParams(location.search).get("surface") === "accounts") return <main><AccountHarness /><AccountStatusPane standalone client={client} available={false} /><LiveAudioPane client={client} available={false} /><TokenUsagePanel telemetry={null} view={undefined} onOpenCounter={() => {}} onClose={() => {}} /></main>;
   if (new URLSearchParams(location.search).get("surface") === "19") return <main style={{ padding: 24, display: "grid", gap: 24 }}>
     <DisassemblerPane client={client} available={false} /><PlanCard title="PLAN.md" body={"## Scope\n\nInspect the binary header."} onAction={() => {}} />
