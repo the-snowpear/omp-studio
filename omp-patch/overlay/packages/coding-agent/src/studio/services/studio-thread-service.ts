@@ -22,6 +22,7 @@ import type { StudioWebMcpCatalog, WebMcpInvokeResult } from "../webmcp-protocol
 import { getCfgApprovalHost, setCfgApprovalHost, type CfgApprovalHost } from "../../internal-urls/cfg-protocol";
 import { ignoreSettle, PeerCleanups } from "../../thread/services/support";
 import type { ThreadService, WorkerPeer } from "../../thread/services";
+import { registerExtraThreadService } from "../../thread/services/index";
 import { setHeadlessPtyRunner } from "../../tools/bash-interactive";
 import { setDefaultToolUiFactory } from "../../tools/context";
 import { createStudioRemoteUiFactory, type StudioUiGateway } from "../remote-extension-ui";
@@ -324,3 +325,5 @@ export const studioThreadService: ThreadService = {
 		cleanups.release(peer.threadId);
 	},
 };
+
+registerExtraThreadService(studioThreadService, import.meta.resolve("../runtime-ports"));

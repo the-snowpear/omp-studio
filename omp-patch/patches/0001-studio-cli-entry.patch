@@ -1,12 +1,13 @@
 diff --git a/packages/coding-agent/src/cli.ts b/packages/coding-agent/src/cli.ts
-index 79bda08695..b9bbe9d8a9 100755
+index 79bda08695..1da83e0d24 100755
 --- a/packages/coding-agent/src/cli.ts
 +++ b/packages/coding-agent/src/cli.ts
-@@ -52,12 +52,15 @@ import {
+@@ -52,12 +52,16 @@ import {
  	TRANSCRIPT_INDEX_WORKER_ARG,
  } from "./cli/worker-selectors";
  import type * as JsProcessEntry from "./eval/js/process-entry";
 +import type * as StudioSessionPurgeEntry from "./studio/session-purge-worker";
++import type * as StudioRuntimePorts from "./studio/runtime-ports";
  import type { WorkerInbound as JsWorkerInbound, WorkerOutbound as JsWorkerOutbound } from "./eval/js/worker-protocol";
  import { DAEMON_WORKER_ARG } from "./daemon/protocol";
  import { MNEMOPI_EMBED_WORKER_ARG } from "./mnemopi/embed-protocol";
@@ -18,7 +19,16 @@ index 79bda08695..b9bbe9d8a9 100755
  import type * as WorkerClient from "./subprocess/worker-client";
  import { captureProgramResumeToken, getProgramResumeToken } from "./utils/program-resume-token";
  
-@@ -198,8 +201,12 @@ async function runSmokeTest(): Promise<void> {
+@@ -160,6 +164,8 @@ async function showHelp(config: CliConfig<CommandMetadata>): Promise<void> {
+  * tarball installs all exercise it on every CI run.
+  */
+ async function runSmokeTest(): Promise<void> {
++	const { installStudioRuntimePorts }: typeof StudioRuntimePorts = require("./studio/runtime-ports");
++	installStudioRuntimePorts();
+ 	const { smokeTestSpotlightWorker, smokeTestSyncWorker, startServer } = await import("@oh-my-pi/omp-stats");
+ 	const { smokeTestTinyTitleWorker } = await import("./tiny/title-client");
+ 	const { smokeTestSttWorker } = await import("./stt/asr-client");
+@@ -198,8 +204,12 @@ async function runSmokeTest(): Promise<void> {
  		await smokeTestComputerWorker();
  		await smokeTestTtsWorker();
  		await smokeTestMnemopiEmbedWorker();
@@ -32,7 +42,7 @@ index 79bda08695..b9bbe9d8a9 100755
  	} finally {
  		await cleanupDaemon();
  	}
-@@ -215,7 +222,16 @@ const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
+@@ -215,7 +225,16 @@ const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
  const STT_WORKER_ARG = "__omp_worker_stt";
  const TTS_WORKER_ARG = "__omp_worker_tts";
  
@@ -50,7 +60,25 @@ index 79bda08695..b9bbe9d8a9 100755
  	if (arg === TINY_WORKER_ARG) {
  		await runTinyWorker();
  		return true;
-@@ -336,6 +352,11 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
+@@ -257,6 +276,8 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
+ 	if (arg === COMPUTER_WORKER_ARG) {
+ 		const parentPort = getWorkerParentPort();
+ 		if (parentPort) installWorkerInbox(parentPort);
++		const { installStudioRuntimePorts }: typeof StudioRuntimePorts = require("./studio/runtime-ports");
++		installStudioRuntimePorts();
+ 		const { startComputerWorker } = await import("./tools/computer/worker-entry");
+ 		startComputerWorker();
+ 		return true;
+@@ -270,6 +291,8 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
+ 	if (arg === SUBAGENT_WORKER_ARG) {
+ 		const parentPort = getWorkerParentPort();
+ 		if (parentPort) installWorkerInbox(parentPort);
++		const { installStudioRuntimePorts }: typeof StudioRuntimePorts = require("./studio/runtime-ports");
++		installStudioRuntimePorts();
+ 		await import("./thread/subagent-worker-entry");
+ 		return true;
+ 	}
+@@ -336,6 +359,11 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
  		await runAutoUpdateWorker();
  		return true;
  	}
@@ -62,7 +90,7 @@ index 79bda08695..b9bbe9d8a9 100755
  	return false;
  }
  
-@@ -545,7 +566,10 @@ export async function runCli(argv: string[]): Promise<void> {
+@@ -545,7 +573,10 @@ export async function runCli(argv: string[]): Promise<void> {
  	if (isWorker) {
  		// Invoke dispatch first so its inbox is installed before asynchronous
  		// process-name setup yields; neither dependency belongs in prepaint.
@@ -74,7 +102,7 @@ index 79bda08695..b9bbe9d8a9 100755
  		if (!dispatched) {
  			process.stderr.write(`Error: unknown worker selector: ${workerSelector}\n`);
  			process.exitCode = 1;
-@@ -597,6 +621,14 @@ export async function runCli(argv: string[]): Promise<void> {
+@@ -597,6 +628,14 @@ export async function runCli(argv: string[]): Promise<void> {
  	// A failed install is reported once the launch has a warning sink (`main.ts`,
  	// `ensureSqliteLockShim`); this module stays free of pi-utils' env snapshot.
  	if (isProcessEntry && !helpOrVersion) installSqliteLockShim();
@@ -315,10 +343,10 @@ index bee3653691..530b320e07 100644
  		if (mcpObj) {
  			delete mcpObj.discoveryMode;
 diff --git a/packages/coding-agent/src/daemon/client.ts b/packages/coding-agent/src/daemon/client.ts
-index e2e8ef02ff..698b3e7d0a 100644
+index e2e8ef02ff..1a1c715064 100644
 --- a/packages/coding-agent/src/daemon/client.ts
 +++ b/packages/coding-agent/src/daemon/client.ts
-@@ -11,8 +11,15 @@ import * as fs from "node:fs/promises";
+@@ -11,8 +11,14 @@ import * as fs from "node:fs/promises";
  import * as os from "node:os";
  import * as path from "node:path";
  import { IpcConnection, spawnBreakaway } from "@oh-my-pi/pi-natives";
@@ -326,7 +354,6 @@ index e2e8ef02ff..698b3e7d0a 100644
 -import { resolveCliEntryCmd, resolveWorkerSpawnCmd, workerEnvFromParent } from "../subprocess/worker-client";
 +import { isEexist, isEnoent, logger, postmortem, toError } from "@oh-my-pi/pi-utils";
 +import type { Subprocess } from "bun";
-+import { runtimeText } from "../studio/locale";
 +import {
 +	resolveCliEntryCmd,
 +	resolveWorkerSpawnCmd,
@@ -336,7 +363,25 @@ index e2e8ef02ff..698b3e7d0a 100644
  import { daemonBuildId } from "./build";
  import { claimDaemonLaunch, liveHandover } from "./launch";
  import { canonicalProjectDir, daemonDir, daemonEndpoint, daemonTcpAddress, daemonTokenPath } from "./paths";
-@@ -106,6 +113,10 @@ interface ConnectOptions {
+@@ -44,6 +50,17 @@ import { daemonAddress, readStartFailure, startBackoffError, startRetryAt } from
+ 
+ export { canonicalProjectDir };
+ 
++export type DaemonLocaleFormatter = (zh: string, en: string) => string;
++let daemonLocaleFormatter: DaemonLocaleFormatter = (_zh, en) => en;
++
++export function registerDaemonLocaleFormatter(format: DaemonLocaleFormatter | undefined): void {
++	daemonLocaleFormatter = format ?? ((_zh, en) => en);
++}
++
++export function formatDaemonLocale(zh: string, en: string): string {
++	return daemonLocaleFormatter(zh, en);
++}
++
+ /** Per-attempt dial timeout. */
+ const DIAL_TIMEOUT_MS = 250;
+ /** How long a freshly spawned (or re-exec'ing, or exiting) daemon gets to start answering. */
+@@ -106,6 +123,10 @@ interface ConnectOptions {
  	upgrade: boolean;
  	/** Re-dial after the connection drops while anything listens for events. */
  	reconnect: boolean;
@@ -347,7 +392,7 @@ index e2e8ef02ff..698b3e7d0a 100644
  }
  
  interface Link {
-@@ -186,11 +197,17 @@ function dial(): Promise<IpcConnection> {
+@@ -186,11 +207,17 @@ function dial(): Promise<IpcConnection> {
   * daemon breaks away from those jobs where they permit it (issue #20722). It
   * has no console either way, so its units spawn hidden.
   */
@@ -367,7 +412,7 @@ index e2e8ef02ff..698b3e7d0a 100644
  		const [application, ...args] = spawn.cmd;
  		spawnBreakaway({ application, args, env, cwd });
  		return;
-@@ -200,10 +217,11 @@ function spawnDaemon(): void {
+@@ -200,10 +227,11 @@ function spawnDaemon(): void {
  		env,
  		stdin: "ignore",
  		stdout: "ignore",
@@ -382,7 +427,7 @@ index e2e8ef02ff..698b3e7d0a 100644
  }
  
  function abortError(op: DaemonOp["op"]): Error {
-@@ -220,9 +238,9 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined, o
+@@ -220,9 +248,9 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined, o
  	return Promise.race([promise, aborted]).finally(() => signal.removeEventListener("abort", abort));
  }
  
@@ -394,7 +439,7 @@ index e2e8ef02ff..698b3e7d0a 100644
  			`${lastError?.message ?? "endpoint unavailable"}. Runtime dir: ${daemonDir()}. ` +
  			"Run `omp --smoke-test` to verify daemon startup, or `omp ps` to inspect it.",
  	);
-@@ -697,7 +715,8 @@ class DaemonConnection implements DaemonClient {
+@@ -697,7 +725,8 @@ class DaemonConnection implements DaemonClient {
  	 * exits is waited out, then replaced when `mode` is `start`.
  	 */
  	async #establish(token: string, mode: DialMode): Promise<Link> {
@@ -404,7 +449,7 @@ index e2e8ef02ff..698b3e7d0a 100644
  		let launchCheckedAt: number | undefined;
  		let lastError: Error | undefined;
  		for (;;) {
-@@ -708,15 +727,19 @@ class DaemonConnection implements DaemonClient {
+@@ -708,15 +737,19 @@ class DaemonConnection implements DaemonClient {
  				lastError = toError(error);
  				if (mode === "probe") throw lastError;
  				if (mode === "start" && (launchCheckedAt === undefined || Date.now() - launchCheckedAt >= RESPAWN_MS)) {
@@ -432,7 +477,7 @@ index e2e8ef02ff..698b3e7d0a 100644
  				}
  			}
  			if (conn) {
-@@ -729,7 +752,7 @@ class DaemonConnection implements DaemonClient {
+@@ -729,7 +762,7 @@ class DaemonConnection implements DaemonClient {
  					launchCheckedAt = undefined;
  				}
  			}
@@ -441,7 +486,7 @@ index e2e8ef02ff..698b3e7d0a 100644
  			await Bun.sleep(DIAL_RETRY_MS);
  		}
  	}
-@@ -1028,6 +1051,8 @@ let cancelExitCleanup: (() => void) | undefined;
+@@ -1028,6 +1061,8 @@ let cancelExitCleanup: (() => void) | undefined;
   * `startup-only` returns a temporary connection that the caller must close.
   */
  export function daemonClient(mode?: "startup-only"): Promise<DaemonClient> {
@@ -450,7 +495,7 @@ index e2e8ef02ff..698b3e7d0a 100644
  	const startupOnly = mode === "startup-only";
  	if (!startupOnly && shared) return shared;
  	const client = new DaemonConnection({ spawn: true, upgrade: true, reconnect: !startupOnly });
-@@ -1199,14 +1224,16 @@ export async function probeDaemon(): Promise<DaemonClient | undefined> {
+@@ -1199,14 +1234,16 @@ export async function probeDaemon(): Promise<DaemonClient | undefined> {
  	}
  }
  
@@ -472,7 +517,7 @@ index e2e8ef02ff..698b3e7d0a 100644
   */
  export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>> {
  	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-daemon-smoke-"));
-@@ -1215,32 +1242,80 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
+@@ -1215,32 +1252,83 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
  	await closeDaemonClient();
  	process.env[DAEMON_DIR_ENV] = root;
  	delete process.env[DAEMON_TCP_ENV];
@@ -500,7 +545,7 @@ index e2e8ef02ff..698b3e7d0a 100644
 +			if (child) {
 +				if (child.exitCode !== null || child.signalCode !== null) {
 +					throw new Error(
-+						runtimeText(
++						formatDaemonLocale(
 +							`smoke-test: daemon 在探针完成前退出 (${child.exitCode ?? child.signalCode})`,
 +							`smoke-test: daemon exited before the probe completed (${child.exitCode ?? child.signalCode})`,
 +						),
@@ -525,7 +570,7 @@ index e2e8ef02ff..698b3e7d0a 100644
 +				} else child?.kill("SIGKILL");
 +			} else child?.kill("SIGKILL");
 +		} catch (error) {
-+			logger.debug(runtimeText("Smoke-test daemon 关闭失败", "Smoke-test daemon shutdown failed"), {
++			logger.debug(formatDaemonLocale("Smoke-test daemon 关闭失败", "Smoke-test daemon shutdown failed"), {
 +				error: toError(error).message,
 +			});
 +			child?.kill("SIGKILL");
@@ -547,7 +592,7 @@ index e2e8ef02ff..698b3e7d0a 100644
 +				// Disposable-directory cleanup must not replace a successful probe
 +				// or hide the worker/hello failure already being propagated.
 +				process.stderr.write(
-+					runtimeText(
++					formatDaemonLocale(
 +						`smoke-test: 无法清理临时 daemon 目录 ${root}: ${toError(error).message}\n`,
 +						`smoke-test: could not remove temporary daemon directory ${root}: ${toError(error).message}\n`,
 +					),
@@ -563,7 +608,10 @@ index e2e8ef02ff..698b3e7d0a 100644
 +		await client.connect();
 +		if (!child) {
 +			throw new Error(
-+				runtimeText("smoke-test: 未启动本次探针的 daemon 子进程", "smoke-test: daemon child was not started"),
++				formatDaemonLocale(
++					"smoke-test: 未启动本次探针的 daemon 子进程",
++					"smoke-test: daemon child was not started",
++				),
 +			);
 +		}
 +		smokeDaemon = { root, client, child };
@@ -575,7 +623,7 @@ index e2e8ef02ff..698b3e7d0a 100644
  }
  
  /**
-@@ -1248,7 +1323,8 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
+@@ -1248,7 +1336,8 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
   * ping it (distribution smoke test). Run under {@link isolateDaemonForSmokeTest}.
   */
  export async function smokeTestDaemon(): Promise<void> {
@@ -585,13 +633,13 @@ index e2e8ef02ff..698b3e7d0a 100644
  	try {
  		await client.connect();
  		const ping = await client.request({ op: "ping" });
-@@ -1258,7 +1334,15 @@ export async function smokeTestDaemon(): Promise<void> {
+@@ -1258,7 +1347,15 @@ export async function smokeTestDaemon(): Promise<void> {
  		if (ping.build !== daemonBuildId()) {
  			throw new Error(`daemon build ${ping.build} is not this build ${daemonBuildId()}`);
  		}
 +		if (smoke && (smoke.child.exitCode !== null || smoke.child.signalCode !== null || ping.pid !== smoke.child.pid)) {
 +			throw new Error(
-+				runtimeText(
++				formatDaemonLocale(
 +					"smoke-test: 响应的 daemon 不是本次探针启动的实例",
 +					"smoke-test: daemon response did not come from the owned probe process",
 +				),

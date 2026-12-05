@@ -288,6 +288,11 @@ const started = Date.now();
 const staticChecks = [];
 if (plan.arch) {
   staticChecks.push({
+    name: "protocol-mirror",
+    command: process.execPath,
+    args: [join(root, "scripts", "sync-studio-protocol.mjs"), "--check"],
+  });
+  staticChecks.push({
     name: "arch",
     command: process.execPath,
     args: ["--test", join(root, "scripts", "architecture.test.mjs")],

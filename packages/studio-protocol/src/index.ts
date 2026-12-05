@@ -85,6 +85,7 @@ export * from "./contracts/disassembler.js";
 export * from "./contracts/prediction-channel.js";
 
 export * from "./contracts/feature-settings.js";
+export * from "./contracts/settings-registry.js";
 export * from "./contracts/session-compaction.js";
 
 export * from "./contracts/session-portability.js";

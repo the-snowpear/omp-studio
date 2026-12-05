@@ -2,8 +2,9 @@ import type { AgentSessionEvent } from "../../session/agent-session-events";
 import type { SessionManager } from "../../session/session-manager";
 import { isHarnessInjectedUserMessage, publicConversationRole } from "./conversation-visibility";
 
-/** Private display metadata; the public OMP RPC event schema stays native. */
-export type StudioAgentSessionEvent = AgentSessionEvent & { studioEntryId?: string; parentToolCallId?: string };
+import { registerSessionEntryIdentityFactory, type StudioAgentSessionEvent } from "../../thread/session-publisher";
+
+export type { StudioAgentSessionEvent } from "../../thread/session-publisher";
 
 /** Reserves display identities before the home thread can persist the corresponding entry. */
 export class StudioConversationEntryIdentity {
@@ -52,3 +53,7 @@ export class StudioConversationEntryIdentity {
 		return { ...event, studioEntryId: id };
 	}
 }
+
+export const createStudioSessionEntryIdentity = (manager: SessionManager): StudioConversationEntryIdentity =>
+	new StudioConversationEntryIdentity(manager);
+registerSessionEntryIdentityFactory(createStudioSessionEntryIdentity);

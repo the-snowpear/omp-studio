@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { registerQueuedCompactionPort } from "../../modes/types";
 import type { CompactOptions } from "../../extensibility/extensions/types";
 import type { AgentSession } from "../../session/agent-session";
 import { continuesConversation, conversationPosition } from "../../modes/utils/conversation-position";
@@ -117,3 +118,5 @@ export class StudioQueuedCompactionService {
 		owners.delete(this.#sessionId);
 	}
 }
+
+registerQueuedCompactionPort(queuedCompactionForSession);

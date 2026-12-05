@@ -463,51 +463,70 @@ index dbbdcbce7f..8015a2cf6c 100644
  	historyDbPath: string;
  	/** SmolLM weights directory. */
 diff --git a/packages/coding-agent/src/ratchet/prelude-definition.ts b/packages/coding-agent/src/ratchet/prelude-definition.ts
-index 930e5f8047..3195a09dab 100644
+index 930e5f8047..be4dea37c3 100644
 --- a/packages/coding-agent/src/ratchet/prelude-definition.ts
 +++ b/packages/coding-agent/src/ratchet/prelude-definition.ts
-@@ -1,3 +1,8 @@
-+import {
-+	enforceStudioRatchetBoundary,
-+	notifyStudioRatchetGate,
-+	notifyStudioRatchetSetup,
-+} from "../studio/services/ratchet-boundary";
- import { type } from "@oh-my-pi/omptype";
- import type { AgentToolResult, ToolApprovalDecision } from "@oh-my-pi/pi-agent-core";
- import type { ModelCost } from "@oh-my-pi/pi-catalog/types";
-@@ -194,9 +199,11 @@ async function invokeRatchet(
+@@ -29,6 +29,27 @@ import {
+ 	trainView,
+ } from "./ratchet";
+ 
++export interface RatchetBoundaryPort {
++	enforce(cwd: string, parameters: { action: string; flow: string }): Promise<void>;
++	setup(cwd: string, parameters: Record<string, unknown>): Promise<void>;
++	gate(cwd: string, flow: string, variant: string, result: unknown): Promise<void>;
++}
++
++const unboundedRatchet: RatchetBoundaryPort = {
++	enforce: async () => {},
++	setup: async () => {},
++	gate: async () => {},
++};
++let ratchetBoundaryPort = unboundedRatchet;
++
++export function registerRatchetBoundaryPort(port: RatchetBoundaryPort | undefined): void {
++	ratchetBoundaryPort = port ?? unboundedRatchet;
++}
++
++export function getRatchetBoundaryPort(): RatchetBoundaryPort {
++	return ratchetBoundaryPort;
++}
++
+ const direction = type("'higher' | 'lower'");
+ const price = type({
+ 	in: "number >= 0",
+@@ -194,9 +215,11 @@ async function invokeRatchet(
  	lookup: PriceLookup,
  ): Promise<AgentToolResult<unknown>> {
  	const cwd = session.cwd;
-+	await enforceStudioRatchetBoundary(cwd, params);
++	await ratchetBoundaryPort.enforce(cwd, params);
  	const lockKey = `${cwd}\0${params.flow}`;
  	if (params.action === "init") {
  		const state = await withFlowLock(lockKey, () => initFlow(cwd, params.flow, params));
-+		await notifyStudioRatchetSetup(cwd, params);
++		await ratchetBoundaryPort.setup(cwd, params);
  		return result(`ratchet flow ${state.flow} ready`, state);
  	}
  	switch (params.action) {
-@@ -207,6 +214,7 @@ async function invokeRatchet(
+@@ -207,6 +230,7 @@ async function invokeRatchet(
  				await saveState(cwd, fresh);
  				return fresh;
  			});
-+			await notifyStudioRatchetSetup(cwd, params);
++			await ratchetBoundaryPort.setup(cwd, params);
  			return result(`plan updated for ${state.flow}`, state);
  		}
  		case "split": {
-@@ -216,6 +224,7 @@ async function invokeRatchet(
+@@ -216,6 +240,7 @@ async function invokeRatchet(
  				await saveState(cwd, fresh);
  				return fresh;
  			});
-+			await notifyStudioRatchetSetup(cwd, params);
++			await ratchetBoundaryPort.setup(cwd, params);
  			return result(
  				`split ${state.flow}: ${state.train_ids.length} train / ${state.test_ids.length} test (seed ${state.split_seed})`,
  				{ train_ids: state.train_ids, test_ids: state.test_ids, seed: state.split_seed },
-@@ -254,6 +263,7 @@ async function invokeRatchet(
+@@ -254,6 +279,7 @@ async function invokeRatchet(
  			const gate = await withFlowLock(lockKey, async () =>
  				gateVariant(cwd, await requireState(cwd, params.flow), params.variant, params.change ?? "", lookup),
  			);
-+			await notifyStudioRatchetGate(cwd, params.flow, params.variant, gate);
++			await ratchetBoundaryPort.gate(cwd, params.flow, params.variant, gate);
  			const lines = [`${gate.variant}: ${gate.decision} — ${gate.reasons.join("; ")}`];
  			for (const warning of gate.warnings) lines.push(`warning: ${warning}`);
  			if (gate.plateau)
@@ -664,14 +683,14 @@ index d236f14331..1567fef42e 100644
  	attribution?: MessageAttribution;
  	/** Called synchronously with the messages pushed onto the steering queue. See {@link PromptOptions.onPromptQueued}. */
 diff --git a/packages/coding-agent/src/session/agent-session.ts b/packages/coding-agent/src/session/agent-session.ts
-index 7cefe194f6..20fde0f3cd 100644
+index 7cefe194f6..213c20ee9d 100644
 --- a/packages/coding-agent/src/session/agent-session.ts
 +++ b/packages/coding-agent/src/session/agent-session.ts
 @@ -177,6 +177,7 @@ import { releaseJudgmentBatches } from "../eval/judgment-batch-bridge";
  import type { EvalPreludeDefinition } from "../eval/preludes";
  import { livePythonKernelsOwnedBy, type PythonResult } from "../eval/py/executor";
  import { PythonMemoryGuard } from "../eval/py/memory-guard";
-+import { computerUserMessageStarted, computerToolResultDelivered } from "../studio/computer-runtime-lifecycle";
++import { getComputerObservationPort } from "../tools/computer/protocol";
  import { EVAL_STATE_CONTEXT_TYPE, formatEvalStateContext, isEvalStateContext } from "../eval/state";
  import { WorkPoolRegistry } from "../task/workpool";
  import { type BashResult, drainAbortedShells, releaseShellSessions } from "../exec/bash-executor";
@@ -836,9 +855,9 @@ index 7cefe194f6..20fde0f3cd 100644
  	 * the recovery wait always sees the in-flight handler and blocks until it — and
  	 * everything it schedules — settles. */
  	#dispatchAgentEvent = async (event: AgentEvent): Promise<void> => {
-+		if (event.type === "message_start") computerUserMessageStarted(this.sessionId, event.message);
++		if (event.type === "message_start") getComputerObservationPort().consumeIntent(this.sessionId, event.message);
 +		if (event.type === "tool_execution_end")
-+			computerToolResultDelivered(this.sessionId, event.toolCallId, event.result);
++			getComputerObservationPort().deliver(this.sessionId, event.toolCallId, event.result);
  		// Revoke before the first await: delayed end-of-turn maintenance must
  		// never revoke a foreground-control grant acquired by a later prompt.
  		const computerControlRevocation =
@@ -1705,14 +1724,14 @@ index 7cefe194f6..20fde0f3cd 100644
  		return { path: filePath, files: entries.map(([name]) => name), subagentCount, subagentError };
  	}
 diff --git a/packages/coding-agent/src/session/context-usage-runtime.ts b/packages/coding-agent/src/session/context-usage-runtime.ts
-index a1c493ff92..31e25907a5 100644
+index a1c493ff92..33137c35d3 100644
 --- a/packages/coding-agent/src/session/context-usage-runtime.ts
 +++ b/packages/coding-agent/src/session/context-usage-runtime.ts
 @@ -12,6 +12,7 @@ import type { AgentSession } from "./agent-session";
  import { resolveSpeculationMethod } from "./compaction-methods";
  import { estimateInlineSavings } from "./snapcompact-inline";
  import { resolveModelCompactionSettings } from "./model-compaction-threshold";
-+import { resolveSessionCompactionSettings } from "../studio/services/session-compaction-policy";
++import { resolveSessionCompactionSettings } from "./context-usage";
  import { resolveSpeculationLeadTokens } from "./speculation-lead";
  
  import { cfgSnapcompactShape, cfgSnapcompactSystemPrompt, cfgSnapcompactToolResults } from "./context-settings";
@@ -1726,10 +1745,41 @@ index a1c493ff92..31e25907a5 100644
  		snapcompact,
  	});
 diff --git a/packages/coding-agent/src/session/context-usage.ts b/packages/coding-agent/src/session/context-usage.ts
-index 953221be35..1061d156f8 100644
+index 953221be35..6f8eed82cb 100644
 --- a/packages/coding-agent/src/session/context-usage.ts
 +++ b/packages/coding-agent/src/session/context-usage.ts
-@@ -275,16 +275,17 @@ export function toolSchemaFragments(tool: ContextTool, options: ToolSchemaFragme
+@@ -4,6 +4,30 @@ import { effectiveReserveTokens, resolveThresholdTokens } from "@oh-my-pi/pi-age
+ import type { Tool as AiTool, Model } from "@oh-my-pi/pi-ai";
+ import { renderToolExamples } from "@oh-my-pi/pi-ai/dialect";
+ import { stripSchemaDescriptions, toolWireSchema } from "@oh-my-pi/pi-ai/utils/schema";
++import type { ScopeLike } from "../config/registry";
++import type { CompactionSettings as RuntimeCompactionSettings } from "./context-settings";
++import { resolveModelCompactionSettings } from "./model-compaction-threshold";
++import type { SessionManager } from "./session-manager";
++
++export type CompactionPolicyResolver = (
++	settings: ScopeLike,
++	model: Model | null | undefined,
++	manager: SessionManager,
++) => RuntimeCompactionSettings;
++
++let compactionPolicyResolver: CompactionPolicyResolver = resolveModelCompactionSettings;
++
++export function registerCompactionPolicyResolver(resolve: CompactionPolicyResolver | undefined): void {
++	compactionPolicyResolver = resolve ?? resolveModelCompactionSettings;
++}
++
++export function resolveSessionCompactionSettings(
++	settings: ScopeLike,
++	model: Model | null | undefined,
++	manager: SessionManager,
++): RuntimeCompactionSettings {
++	return compactionPolicyResolver(settings, model, manager);
++}
+ 
+ type ContextTool = Pick<AiTool, "name" | "description" | "parameters" | "examples">;
+ 
+@@ -275,16 +299,17 @@ export function toolSchemaFragments(tool: ContextTool, options: ToolSchemaFragme
  	// parameters value whose wire schema stringifies to `undefined` (e.g. a
  	// callable schema that escaped normalization). A non-string fragment is
  	// fatal inside the native tokenizer, so only real strings are kept.
@@ -2240,7 +2290,7 @@ index 961ce8a244..f39ae270c7 100644
  
  export interface SessionEntryBase {
 diff --git a/packages/coding-agent/src/session/session-maintenance.ts b/packages/coding-agent/src/session/session-maintenance.ts
-index 5906bdcf70..f39fad92d0 100644
+index 5906bdcf70..0e8a46ec1f 100644
 --- a/packages/coding-agent/src/session/session-maintenance.ts
 +++ b/packages/coding-agent/src/session/session-maintenance.ts
 @@ -149,7 +149,7 @@ import {
@@ -2248,7 +2298,7 @@ index 5906bdcf70..f39fad92d0 100644
  	cfgSnapcompactShape,
  } from "./context-settings";
 -import { resolveModelCompactionSettings } from "./model-compaction-threshold";
-+import { resolveSessionCompactionSettings } from "../studio/services/session-compaction-policy";
++import { resolveSessionCompactionSettings } from "./context-usage";
  import { cfgProvidersOpenaiCodexDaybreak, cfgRetry } from "./settings";
  
  export type CompactionCheckResult = Readonly<{
@@ -3267,34 +3317,73 @@ index ff260323b1..05f9cb44ff 100644
  		return this.#view.isRetrying;
  	}
 diff --git a/packages/coding-agent/src/thread/services/index.ts b/packages/coding-agent/src/thread/services/index.ts
-index 1346f7794c..811b94240f 100644
+index 1346f7794c..50de1d4a72 100644
 --- a/packages/coding-agent/src/thread/services/index.ts
 +++ b/packages/coding-agent/src/thread/services/index.ts
-@@ -17,6 +17,7 @@ import { runtimeThreadService } from "./runtime";
- import { runtimeIdentityThreadService } from "./runtime-identity";
+@@ -3,6 +3,8 @@
+  * order. Codecs and exported classes are matched in this order, so services
+  * whose codecs others' payloads embed (session/ref identity) come first.
+  */
++import { getEnvironmentData, isMainThread, setEnvironmentData } from "node:worker_threads";
++import { workerHostEntry } from "@oh-my-pi/pi-utils/worker-host";
+ import type { ThreadService } from "../services";
+ import { agentsThreadService } from "./agents";
+ import { asyncJobsThreadService } from "./async-jobs";
+@@ -18,7 +20,7 @@ import { runtimeIdentityThreadService } from "./runtime-identity";
  import { settingsThreadService } from "./settings";
  import { telemetryThreadService } from "./telemetry";
-+import { studioThreadService } from "../../studio/services/studio-thread-service";
  
- export const THREAD_SERVICES: readonly ThreadService[] = [
+-export const THREAD_SERVICES: readonly ThreadService[] = [
++const threadServices: ThreadService[] = [
  	identityThreadService,
-@@ -32,6 +33,7 @@ export const THREAD_SERVICES: readonly ThreadService[] = [
- 	integrationsThreadService,
- 	runtimeThreadService,
- 	asyncJobsThreadService,
-+	studioThreadService,
+ 	// Early, so a worker's `logger.flush()` waits for main from the first service boot on.
+ 	loggerThreadService,
+@@ -35,3 +37,36 @@ export const THREAD_SERVICES: readonly ThreadService[] = [
  	// Last: its entry points run subagents against every service above.
  	executorThreadService,
  ];
++
++/** A live list: installers may register after import, before a worker boots its services. */
++export const THREAD_SERVICES: readonly ThreadService[] = threadServices;
++
++const EXTRA_SERVICE_MODULES = "omp.extra-thread-service-modules";
++const extraServiceModules = new Map<string, string>();
++
++/** A self-registering module also mounts the service in direct-module workers (SDKs and tests). */
++export function registerExtraThreadService(service: ThreadService, workerModule?: string): () => void {
++	const existing = threadServices.findIndex(candidate => candidate.name === service.name);
++	if (existing >= 0) return () => {};
++	threadServices.splice(threadServices.indexOf(executorThreadService), 0, service);
++	if (workerModule) {
++		extraServiceModules.set(service.name, workerModule);
++		setEnvironmentData(EXTRA_SERVICE_MODULES, [...extraServiceModules.values()]);
++	}
++	return () => {
++		const index = threadServices.indexOf(service);
++		if (index >= 0) threadServices.splice(index, 1);
++		if (extraServiceModules.delete(service.name)) {
++			setEnvironmentData(EXTRA_SERVICE_MODULES, [...extraServiceModules.values()]);
++		}
++	};
++}
++
++// CLI workers mount adapters in argv dispatch; source-module fallbacks inherit and load them here.
++if (!isMainThread && workerHostEntry() === null) {
++	queueMicrotask(() => {
++		for (const modulePath of (getEnvironmentData(EXTRA_SERVICE_MODULES) as string[] | undefined) ?? []) {
++			require(modulePath);
++		}
++	});
++}
 diff --git a/packages/coding-agent/src/thread/session-mirror.ts b/packages/coding-agent/src/thread/session-mirror.ts
-index 81c0aafd73..a52171f235 100644
+index 81c0aafd73..152c67b4fc 100644
 --- a/packages/coding-agent/src/thread/session-mirror.ts
 +++ b/packages/coding-agent/src/thread/session-mirror.ts
 @@ -42,6 +42,7 @@ import type {
  	ToolExecutionUpdateEvent,
  } from "../session/agent-session-handle";
  import type { AgentSessionEvent, AgentSessionEventListener } from "../session/agent-session-events";
-+import type { StudioAgentSessionEvent } from "../studio/services/conversation-entry-identity";
++import type { StudioAgentSessionEvent } from "./session-publisher";
  import type {
  	AgentSessionDisposeOptions,
  	EphemeralTurnOptions,
@@ -3335,38 +3424,62 @@ index 81c0aafd73..a52171f235 100644
  	>;
  	runState: RpcMethod<[key: string, state: SessionRunState], void>;
 diff --git a/packages/coding-agent/src/thread/session-publisher.ts b/packages/coding-agent/src/thread/session-publisher.ts
-index 6863a292ff..b2cf58317c 100644
+index 6863a292ff..fbe5700de0 100644
 --- a/packages/coding-agent/src/thread/session-publisher.ts
 +++ b/packages/coding-agent/src/thread/session-publisher.ts
-@@ -54,7 +54,12 @@ import { logger } from "@oh-my-pi/pi-utils";
+@@ -54,7 +54,9 @@ import { logger } from "@oh-my-pi/pi-utils";
  import type { Rule } from "../capability/rule";
  import type { OverlayLayers, Settings } from "../config/settings";
  import type { Skill } from "../extensibility/skills";
 +import { observeNestedToolCalls } from "../extensibility/extensions/wrapper";
  import type { AgentSession } from "../session/agent-session";
-+import {
-+	StudioConversationEntryIdentity,
-+	type StudioAgentSessionEvent,
-+} from "../studio/services/conversation-entry-identity";
++import type { SessionManager } from "../session/session-manager";
  import type { AgentSessionEvent } from "../session/agent-session-events";
  import type { AgentViewToolSchema } from "../session/agent-session-handle";
  import {
-@@ -206,7 +211,10 @@ export class SessionPublisher {
+@@ -82,6 +84,26 @@ import {
+ 	type WireStreamUpdate,
+ } from "./session-mirror";
+ 
++/** Optional display identities carried on native events without changing their public schema. */
++export type StudioAgentSessionEvent = AgentSessionEvent & { studioEntryId?: string; parentToolCallId?: string };
++
++export interface SessionEntryIdentityPort {
++	prepare(event: StudioAgentSessionEvent): StudioAgentSessionEvent;
++}
++
++export type SessionEntryIdentityFactory = (manager: SessionManager) => SessionEntryIdentityPort;
++
++const passthroughEntryIdentity: SessionEntryIdentityPort = { prepare: event => event };
++let sessionEntryIdentityFactory: SessionEntryIdentityFactory = () => passthroughEntryIdentity;
++
++export function registerSessionEntryIdentityFactory(factory: SessionEntryIdentityFactory | undefined): void {
++	sessionEntryIdentityFactory = factory ?? (() => passthroughEntryIdentity);
++}
++
++export function createSessionEntryIdentity(manager: SessionManager): SessionEntryIdentityPort {
++	return sessionEntryIdentityFactory(manager);
++}
++
+ /** Full state of a local session, as published to main (see {@link PublishedSessionState}). */
+ export function captureSessionState(session: AgentSession): PublishedSessionState {
+ 	const extensionRoots = session.extensionRootsProvider;
+@@ -206,7 +228,10 @@ export class SessionPublisher {
  	#streamBase: AgentMessage | undefined;
  	readonly #gate: QueuedMessageGate;
  	readonly #unsubscribe: () => void;
 +	readonly #unsubscribeNested: () => void;
-+	readonly #studioIdentity: StudioConversationEntryIdentity;
++	readonly #entryIdentity: SessionEntryIdentityPort;
  	readonly #unsubscribeRunState: () => void;
 +	readonly #unsubscribePause: () => void;
  	readonly #unsubscribeWakeState: () => void;
  
  	constructor(session: AgentSession, bridge: SessionBridgeClient) {
-@@ -236,8 +244,30 @@ export class SessionPublisher {
+@@ -236,8 +261,30 @@ export class SessionPublisher {
  			},
  		};
  		session.agent.queuedMessageGate = this.#gate;
-+		this.#studioIdentity = new StudioConversationEntryIdentity(session.sessionManager);
++		this.#entryIdentity = createSessionEntryIdentity(session.sessionManager);
  		this.#unsubscribe = session.subscribe(event => this.#onEvent(event));
 +		this.#unsubscribeNested = observeNestedToolCalls(event => {
 +			if (event.sessionId !== session.sessionId) return;
@@ -3393,7 +3506,7 @@ index 6863a292ff..b2cf58317c 100644
  		// `ircWakesPending` gates main's idle parking and, like `hasPendingWake`, changes without an event.
  		this.#unsubscribeWakeState = session.subscribeWakeState(() => this.schedule());
  		session.addDisposer(() => this.close());
-@@ -286,7 +316,9 @@ export class SessionPublisher {
+@@ -286,7 +333,9 @@ export class SessionPublisher {
  		this.#closed = true;
  		if (this.session.agent.queuedMessageGate === this.#gate) this.session.agent.queuedMessageGate = undefined;
  		this.#unsubscribe();
@@ -3403,18 +3516,18 @@ index 6863a292ff..b2cf58317c 100644
  		this.#unsubscribeWakeState();
  		this.#bridge.remote.notify("closed", this.#key);
  	}
-@@ -300,8 +332,9 @@ export class SessionPublisher {
+@@ -300,8 +349,9 @@ export class SessionPublisher {
  		});
  	}
  
 -	#onEvent(event: AgentSessionEvent): void {
 +	#onEvent(event: StudioAgentSessionEvent): void {
  		if (this.#closed) return;
-+		event = this.#studioIdentity.prepare(event);
++		event = this.#entryIdentity.prepare(event);
  		// Streaming ticks only move the cursor; main derives `streamMessage` from forwarded updates.
  		const tick = event.type === "message_update" || event.type === "tool_execution_update";
  		if (!this.#watched) {
-@@ -510,6 +543,8 @@ export class SessionPublisher {
+@@ -510,6 +560,8 @@ export class SessionPublisher {
  		const followUp = session.agent.peekFollowUpQueue().filter(isUserAuthoredQueuedMessage);
  		return {
  			providerSessionId: session.sessionId,
@@ -3423,7 +3536,7 @@ index 6863a292ff..b2cf58317c 100644
  			sessionName: manager.getSessionName(),
  			leafId: manager.getLeafId(),
  			agentEffort: session.agent.state.thinkingLevel,
-@@ -528,6 +563,8 @@ export class SessionPublisher {
+@@ -528,6 +580,8 @@ export class SessionPublisher {
  			hasAbortedToolCallTail: !session.isStreaming && session.hasAbortedToolCallTail,
  			isAutoThinking: session.isAutoThinking,
  			isCompacting: session.isCompacting,
@@ -3432,7 +3545,7 @@ index 6863a292ff..b2cf58317c 100644
  			compactionSpeculation: session.compactionSpeculation,
  			contextUsageRevision: session.contextUsageRevision,
  			contextUsage: toWireData(session.getContextUsage()),
-@@ -585,6 +622,8 @@ function localModel(session: AgentSession, model: Model): Model {
+@@ -585,6 +639,8 @@ function localModel(session: AgentSession, model: Model): Model {
  
  /** Worker-side implementation of {@link SessionHostProtocol}; commands flush state before their result posts. */
  export const SESSION_HOST_SERVE: RpcServe<SessionPublisher, SessionHostProtocol> = {

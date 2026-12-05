@@ -1,7 +1,10 @@
 import { GUI_SETTING_DEFINITIONS, type GuiSettingKey } from "@omp-studio/studio-protocol";
 import { translate } from "../i18n";
 import type { SettingsGroupId } from "../pageIntents";
-import { FEATURE_SETTINGS_DEFINITIONS } from "./FeatureSettingsPane";
+import { FEATURE_SETTINGS_DEFINITIONS, localizeRegistryItem } from "./registry/localeOverrides";
+import { settingsRegistryGroup } from "./registry/domainMapping";
+import { SETTINGS_REGISTRY_PREVIEW_BASE } from "./registry/settingsRegistryPreview";
+import type { SettingsRegistryItem } from "@omp-studio/studio-protocol";
 import { nativePreferenceDescriptions, nativePreferenceEnglishDescriptions } from "./NativePreferencesPane";
 import { UNSUPPORTED_SETTINGS } from "./UnsupportedSettings";
 import { STATIC_SETTINGS_LABELS } from "./staticSearchLabels";
@@ -99,7 +102,7 @@ const extras: SettingSearchItem[] = [
   { id:"retry.waitForUsageReset", group:"models", zh:"等待模型额度恢复", en:"Wait for quota reset", targetZh:"等待模型额度恢复", targetEn:"Wait for quota reset", keywords:"retry.waitForUsageReset" },
 ];
 
-export const SETTINGS_CATALOG: readonly SettingSearchItem[] = [
+const LOCAL_AND_LEGACY_CATALOG: readonly SettingSearchItem[] = [
   ...localKeys.map(([id, group, key, keywords]) => item(id, group, key, key, keywords)),
   ...STATIC_SETTINGS_LABELS.map(([group, key, config]) => item(`existing:${key}`, group as ActiveSettingsGroup, key, key, `${config} ${key} ${translate("zh", `${key}Desc`)} ${translate("en", `${key}Desc`)}`)),
   { id: "todo.backend", group: "files", zh: "Todo 后端", en: "Todo backend", targetZh: "同步到", targetEn: "Mirror to", keywords: "todo.backend external tracker sync 外部 后端 同步" },
@@ -123,3 +126,16 @@ export const SETTINGS_CATALOG: readonly SettingSearchItem[] = [
   })),
   ...extras,
 ];
+
+export function buildSettingsCatalog(items: readonly SettingsRegistryItem[]): readonly SettingSearchItem[] {
+  const catalog = new Map(LOCAL_AND_LEGACY_CATALOG.map(item => [item.id, item]));
+  for (const setting of items) {
+    const zh = localizeRegistryItem(setting, "zh"), en = localizeRegistryItem(setting, "en");
+    const previous = catalog.get(setting.id);
+    catalog.set(setting.id, { id: setting.id, group: settingsRegistryGroup(setting), zh: zh.label, en: en.label,
+      targetZh: zh.label, targetEn: en.label, keywords: [previous?.keywords, setting.id, zh.description, en.description, setting.label, setting.description].filter(Boolean).join(" ") });
+  }
+  return [...catalog.values()];
+}
+// Static descriptors make search useful before a worker connects; values are never read from this catalog.
+export const SETTINGS_CATALOG = buildSettingsCatalog(SETTINGS_REGISTRY_PREVIEW_BASE);

@@ -987,11 +987,11 @@ index 1a7d38ff3d..26b670636f 100644
  	 * One line on what a command's job does and when it ends, written by the
  	 * cheap model once the job has run a while; `undefined` until then, for a
 diff --git a/packages/coding-agent/src/modes/controllers/command-controller.ts b/packages/coding-agent/src/modes/controllers/command-controller.ts
-index d8bde09e8f..43a07cedad 100644
+index d8bde09e8f..c81c6923bd 100644
 --- a/packages/coding-agent/src/modes/controllers/command-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/command-controller.ts
 @@ -1,3 +1,4 @@
-+import { queuedCompactionForSession } from "../../studio/services/queued-compaction-service";
++import { getQueuedCompactionPort } from "../types";
  import * as fs from "node:fs/promises";
  import * as os from "node:os";
  import * as path from "node:path";
@@ -999,7 +999,7 @@ index d8bde09e8f..43a07cedad 100644
  	 * Follow-ups queued behind the request wait in `compactionQueuedMessages` and flush once it ends.
  	 */
  	runYieldCompaction(): Promise<void> {
-+		const shared = queuedCompactionForSession(this.ctx.sessionManager.getSessionId());
++		const shared = getQueuedCompactionPort(this.ctx.sessionManager.getSessionId());
 +		const pending = this.ctx.yieldCompaction;
 +		if (shared && pending) {
 +			if (this.#yieldCompactionWatcher) return this.#yieldCompactionWatcher;
@@ -1102,24 +1102,22 @@ index 915ff8dbd0..04acd1a33b 100644
  	try {
  		const context = tanNameContext(work, session.messages);
 diff --git a/packages/coding-agent/src/modes/interactive-mode.ts b/packages/coding-agent/src/modes/interactive-mode.ts
-index a34278f785..948f8ba4ff 100644
+index a34278f785..bfdf80f426 100644
 --- a/packages/coding-agent/src/modes/interactive-mode.ts
 +++ b/packages/coding-agent/src/modes/interactive-mode.ts
-@@ -1,3 +1,4 @@
-+import { studioPauseService } from "../studio/services/pause-service";
+@@ -1,3 +1,11 @@
++import {
++	getPauseControlPort,
++	type PauseControlPort,
++	type LoopControlPort,
++	type LoopControlState,
++	type ModeControlPort,
++	type ModeControlState,
++} from "./types";
  /**
   * Interactive mode for the coding agent.
   * Handles TUI rendering and user interaction, delegating business logic to AgentSession.
-@@ -153,6 +154,8 @@ import { buildStaticInlineHint } from "../slash-commands/builtin-completions";
- import { formatCoarseDuration } from "./view-model/chrome/format";
- import { type DictationTarget, MicCursor, type SttCallbacks, STTController, type SttState } from "../stt";
- import type { SpaceHoldHandler } from "../config/keybindings/space-hold";
-+import type { StudioLoopService, StudioLoopState } from "../studio/services/loop-service";
-+import type { StudioModeControlService, StudioModeState } from "../studio/services/mode-control-service";
- 
- import {
- 	AUTO_THINKING,
-@@ -166,6 +169,7 @@ import type { LspStartupServerInfo } from "../tools";
+@@ -166,6 +174,7 @@ import type { LspStartupServerInfo } from "../tools";
  import { listPlanFiles, readPlanFile, resolvePlanFilePath } from "../plan-mode/plan-files";
  import { resolveToCwd } from "../tools/path-utils";
  import type { StreamFrameSource } from "../stream/paint-encoder";
@@ -1127,34 +1125,34 @@ index a34278f785..948f8ba4ff 100644
  import { StreamPublisher } from "../stream/publisher";
  import { newRecordingPath, SessionRecorder } from "../stream/recording";
  import { StreamRedactor } from "../stream/redactor";
-@@ -763,6 +767,7 @@ type PlanPreModelState = {
+@@ -763,6 +772,7 @@ type PlanPreModelState = {
  };
  
  export class InteractiveMode implements InteractiveModeContext {
-+	readonly pauseControl: typeof studioPauseService | undefined;
++	readonly pauseControl: PauseControlPort | undefined;
  	#ownsStartedUi: boolean;
  	session: AgentSession;
  	sessionManager: SessionManager;
-@@ -826,6 +831,7 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -826,6 +836,7 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  	todoExpanded = false;
  	planModeEnabled = false;
-+	#studioPlanPaused = false;
++	#planModePaused = false;
  	goalModeEnabled = false;
  	goalModePaused = false;
  	vibeModeEnabled = false;
-@@ -858,6 +864,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -858,6 +869,10 @@ export class InteractiveMode implements InteractiveModeContext {
  	#loopConditionAbort: AbortController | undefined;
  	#loopAutoSubmitTimer: NodeJS.Timeout | undefined;
  	#pendingLoopIterations = 0;
-+	readonly #studioLoopService: StudioLoopService | undefined;
-+	#studioLoopUnsubscribe: (() => void) | undefined;
-+	readonly #studioModeService: StudioModeControlService | undefined;
-+	#studioModeUnsubscribe: (() => void) | undefined;
++	readonly #loopControl: LoopControlPort | undefined;
++	#loopControlUnsubscribe: (() => void) | undefined;
++	readonly #modeControl: ModeControlPort | undefined;
++	#modeControlUnsubscribe: (() => void) | undefined;
  	#todoAutoClearTimer: NodeJS.Timeout | undefined;
  	#todoAutoClearGeneration = 0;
  	readonly #judgmentBatchProgressClearTimers = new Map<string, NodeJS.Timeout>();
-@@ -1404,7 +1414,9 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -1404,7 +1419,9 @@ export class InteractiveMode implements InteractiveModeContext {
  	#planReviewAnnotationStateBySubmission = new WeakMap<SubmittedUserInput, string>();
  	readonly lspServers: LspStartupServerInfo[] | undefined = undefined;
  	mcpManager?: MCPManager;
@@ -1165,7 +1163,7 @@ index a34278f785..948f8ba4ff 100644
  	#fireworks: OverlayHandle | undefined;
  	readonly #btwController: BtwController;
  	readonly #tanCommandController: TanCommandController;
-@@ -1608,12 +1620,14 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -1608,12 +1625,14 @@ export class InteractiveMode implements InteractiveModeContext {
  	constructor(
  		session: AgentSession,
  		version: string,
@@ -1176,38 +1174,38 @@ index a34278f785..948f8ba4ff 100644
  		eventBus?: EventBus,
  		frame?: AppFrame,
  		subagentEventBus?: EventBus,
-+		studioLoopService?: StudioLoopService,
-+		studioModeService?: StudioModeControlService,
++		loopControl?: LoopControlPort,
++		modeControl?: ModeControlPort,
  	) {
  		this.session = session;
  		this.sessionManager = session.sessionManager;
-@@ -1643,6 +1657,9 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -1643,6 +1662,9 @@ export class InteractiveMode implements InteractiveModeContext {
  		);
  		this.#eventBus = eventBus;
  		this.#subagentEventBus = subagentEventBus;
-+		this.#studioLoopService = studioLoopService;
-+		this.#studioModeService = studioModeService;
-+		this.pauseControl = studioModeService ? studioPauseService : undefined;
++		this.#loopControl = loopControl;
++		this.#modeControl = modeControl;
++		this.pauseControl = getPauseControlPort();
  		if (eventBus) {
  			this.#eventBusUnsubscribers.push(
  				eventBus.on(LSP_STARTUP_EVENT_CHANNEL, data => {
-@@ -1916,6 +1933,26 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -1916,6 +1938,26 @@ export class InteractiveMode implements InteractiveModeContext {
  			this.#frame.dictation.set(enabled ? (this.#sttController?.state ?? "idle") : undefined);
  		syncDictation(cfgSttEnabled.get(settings));
  		this.#eventBusUnsubscribers.push(cfgSttEnabled.listen(settings, syncDictation));
-+		if (this.#studioLoopService !== undefined) {
-+			this.#studioLoopUnsubscribe = this.#studioLoopService.onChange(state => this.#syncSharedLoopState(state));
-+			this.#syncSharedLoopState(this.#studioLoopService.state());
++		if (this.#loopControl !== undefined) {
++			this.#loopControlUnsubscribe = this.#loopControl.onChange(state => this.#syncSharedLoopState(state));
++			this.#syncSharedLoopState(this.#loopControl.state());
 +		}
-+		if (this.#studioModeService !== undefined) {
-+			this.#studioModeUnsubscribe = this.#studioModeService.onChange(state => this.#syncSharedModeState(state));
-+			this.#syncSharedModeState(this.#studioModeService.state());
++		if (this.#modeControl !== undefined) {
++			this.#modeControlUnsubscribe = this.#modeControl.onChange(state => this.#syncSharedModeState(state));
++			this.#syncSharedModeState(this.#modeControl.state());
 +		}
 +	}
 +
-+	#syncSharedModeState(state: StudioModeState): void {
++	#syncSharedModeState(state: ModeControlState): void {
 +		this.planModeEnabled = state.plan?.status === "active";
-+		this.#studioPlanPaused = state.plan?.status === "paused";
++		this.#planModePaused = state.plan?.status === "paused";
 +		this.planModePlanFilePath = state.plan?.planFilePath;
 +		this.goalModeEnabled = state.goal?.status === "active";
 +		this.goalModePaused = state.goal?.status === "paused";
@@ -1218,64 +1216,64 @@ index a34278f785..948f8ba4ff 100644
  	}
  
  	#attachStatusLine(): void {
-@@ -2767,6 +2804,7 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -2767,6 +2809,7 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	#scheduleLoopAutoSubmit(): void {
-+		if (this.#studioLoopService !== undefined) return;
++		if (this.#loopControl !== undefined) return;
  		this.#cancelLoopAutoSubmit();
  		if (!this.loopModeEnabled || !this.loopPrompt || this.#isShuttingDown) return;
  		const prompt = this.loopPrompt;
-@@ -2965,7 +3003,21 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -2965,7 +3008,21 @@ export class InteractiveMode implements InteractiveModeContext {
  		this.#notifyModeChanged();
  	}
  
-+	#syncSharedLoopState(state: StudioLoopState | undefined): void {
++	#syncSharedLoopState(state: LoopControlState | undefined): void {
 +		this.loopModeEnabled = state !== undefined;
 +		this.loopModePaused = state?.status === "paused";
 +		this.loopPrompt = state?.prompt;
-+		this.loopLimit = this.#studioLoopService?.limitState();
++		this.loopLimit = this.#loopControl?.limitState();
 +		this.loopCondition = state?.condition;
 +		this.#syncLoopModeStatus();
 +	}
 +
  	disableLoopMode(message = "Loop mode disabled."): void {
-+		if (this.#studioLoopService !== undefined) {
-+			const wasEnabled = this.#studioLoopService.disable().disabled;
++		if (this.#loopControl !== undefined) {
++			const wasEnabled = this.#loopControl.disable().disabled;
 +			if (wasEnabled) this.showStatus(message);
 +			return;
 +		}
  		const wasEnabled = this.loopModeEnabled;
  		this.loopModeEnabled = false;
  		this.loopModePaused = false;
-@@ -2979,6 +3031,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -2979,6 +3036,10 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	setLoopPrompt(prompt: string): void {
-+		if (this.#studioLoopService !== undefined) {
-+			if (this.#studioLoopService.state() !== undefined) this.#studioLoopService.capturePrompt(prompt);
++		if (this.#loopControl !== undefined) {
++			if (this.#loopControl.state() !== undefined) this.#loopControl.capturePrompt(prompt);
 +			return;
 +		}
  		if (!this.loopModeEnabled) return;
  		// A manual submit supersedes the pending gate, which was checking the previous iteration.
  		this.#abortLoopCondition();
-@@ -2994,6 +3050,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -2994,6 +3055,10 @@ export class InteractiveMode implements InteractiveModeContext {
  
  	/** Pause without exiting: the next submitted prompt becomes the loop prompt and resumes iteration. */
  	pauseLoop(): void {
-+		if (this.#studioLoopService !== undefined) {
-+			if (this.#studioLoopService.state() !== undefined) this.#studioLoopService.pause();
++		if (this.#loopControl !== undefined) {
++			if (this.#loopControl.state() !== undefined) this.#loopControl.pause();
 +			return;
 +		}
  		this.loopPrompt = undefined;
  		this.loopModePaused = true;
  		this.#cancelLoopAutoSubmit();
-@@ -3002,6 +3062,27 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -3002,6 +3067,27 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	async handleLoopCommand(args = ""): Promise<string | undefined> {
-+		if (this.#studioLoopService !== undefined) {
-+			if (this.#studioLoopService.state() !== undefined) {
++		if (this.#loopControl !== undefined) {
++			if (this.#loopControl.state() !== undefined) {
 +				this.disableLoopMode();
 +				return undefined;
 +			}
@@ -1284,9 +1282,9 @@ index a34278f785..948f8ba4ff 100644
 +				this.showError(parsed);
 +				return undefined;
 +			}
-+			this.#studioLoopService.enableFromConfig(undefined, parsed.limit, parsed.condition);
++			this.#loopControl.enableFromConfig(undefined, parsed.limit, parsed.condition);
 +			const limitSuffix = parsed.limit ? ` Limited to ${describeLoopLimit(parsed.limit)}.` : "";
-+			const remaining = this.#studioLoopService.limitState();
++			const remaining = this.#loopControl.limitState();
 +			const remainingSuffix = remaining ? ` ${describeLoopLimitRuntime(remaining)}.` : "";
 +			const conditionSuffix = parsed.condition ? ` Continuing ${describeLoopCondition(parsed.condition)}.` : "";
 +			const tail = parsed.prompt ? "Repeating it after each turn." : "Your next prompt will repeat after each turn.";
@@ -1298,13 +1296,13 @@ index a34278f785..948f8ba4ff 100644
  		if (this.loopModeEnabled) {
  			this.disableLoopMode();
  			return undefined;
-@@ -5286,6 +5367,33 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5286,6 +5372,33 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	async handlePlanModeCommand(initialPrompt?: string, input?: ModePromptInput): Promise<boolean> {
-+		if (this.#studioModeService !== undefined) {
++		if (this.#modeControl !== undefined) {
 +			try {
-+				if (this.planModeEnabled || this.#studioPlanPaused) {
++				if (this.planModeEnabled || this.#planModePaused) {
 +					if (this.planModeEnabled) {
 +						const confirmed = await this.showHookConfirm(
 +							"Exit plan mode?",
@@ -1312,11 +1310,11 @@ index a34278f785..948f8ba4ff 100644
 +						);
 +						if (!confirmed) return false;
 +					}
-+					await this.#studioModeService.exitPlan(true);
++					await this.#modeControl.exitPlan(true);
 +					this.showStatus("Plan mode disabled.");
 +					return false;
 +				}
-+				await this.#studioModeService.enterPlan();
++				await this.#modeControl.enterPlan();
 +				this.showStatus(`Plan mode enabled. Plan file: ${this.planModePlanFilePath ?? "local://PLAN.md"}`);
 +				if (initialPrompt && this.onInputCallback) {
 +					this.onInputCallback(
@@ -1332,14 +1330,14 @@ index a34278f785..948f8ba4ff 100644
  		if (this.goalModeEnabled || this.goalModePaused) {
  			this.showWarning("Exit goal mode first.");
  			return false;
-@@ -5356,6 +5464,32 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5356,6 +5469,32 @@ export class InteractiveMode implements InteractiveModeContext {
  	 * context; exiting restores the previous toolset and kills every worker session.
  	 */
  	async handleVibeModeCommand(initialPrompt?: string, input?: ModePromptInput): Promise<boolean> {
-+		if (this.#studioModeService !== undefined) {
++		if (this.#modeControl !== undefined) {
 +			try {
 +				if (this.vibeModeEnabled) {
-+					const result = await this.#studioModeService.exitVibe();
++					const result = await this.#modeControl.exitVibe();
 +					this.showStatus(
 +						result.killed > 0
 +							? `Vibe mode disabled. Killed ${result.killed} worker session${result.killed === 1 ? "" : "s"}.`
@@ -1347,7 +1345,7 @@ index a34278f785..948f8ba4ff 100644
 +					);
 +					return false;
 +				}
-+				await this.#studioModeService.enterVibe();
++				await this.#modeControl.enterVibe();
 +				this.showStatus(
 +					"Vibe mode enabled. You direct fast/good worker sessions; toolset is read + optional parent Todo + vibe tools.",
 +				);
@@ -1365,38 +1363,38 @@ index a34278f785..948f8ba4ff 100644
  		if (this.vibeModeEnabled) {
  			await this.#exitVibeMode();
  			return false;
-@@ -5507,7 +5641,11 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5507,7 +5646,11 @@ export class InteractiveMode implements InteractiveModeContext {
  			}
  			nextBudget = parsed;
  		}
 -		await this.session.goalRuntime.onBudgetMutated(nextBudget);
-+		if (this.#studioModeService !== undefined) {
-+			await this.#studioModeService.setGoalBudget(nextBudget);
++		if (this.#modeControl !== undefined) {
++			await this.#modeControl.setGoalBudget(nextBudget);
 +		} else {
 +			await this.session.goalRuntime.onBudgetMutated(nextBudget);
 +		}
  		this.#resetGoalContinuationSuppression();
  		this.#scheduleGoalContinuation();
  		this.showStatus(nextBudget === undefined ? "Goal budget cleared." : `Goal budget set to ${nextBudget}.`);
-@@ -5557,6 +5695,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5557,6 +5700,10 @@ export class InteractiveMode implements InteractiveModeContext {
  
  	async handleGuidedGoalCommand(rest?: string, input?: ModePromptInput): Promise<boolean> {
  		try {
-+			if (this.#studioModeService !== undefined) {
-+				await this.#studioModeService.startGuidedGoal(rest);
++			if (this.#modeControl !== undefined) {
++				await this.#modeControl.startGuidedGoal(rest);
 +				return true;
 +			}
  			if (this.#goalCommandBlocked()) return false;
  			if (this.goalModeEnabled) {
  				this.showStatus(GOAL_ALREADY_ACTIVE);
-@@ -5686,8 +5828,13 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5686,8 +5833,13 @@ export class InteractiveMode implements InteractiveModeContext {
  			this.showWarning("No active goal to pause.");
  			return;
  		}
 -		await this.session.goalRuntime.pauseGoal();
 -		await this.#exitGoalMode({ paused: true, reason: "paused" });
-+		if (this.#studioModeService !== undefined) {
-+			await this.#studioModeService.pauseGoal();
++		if (this.#modeControl !== undefined) {
++			await this.#modeControl.pauseGoal();
 +			this.showStatus("Goal mode paused.");
 +		} else {
 +			await this.session.goalRuntime.pauseGoal();
@@ -1405,27 +1403,27 @@ index a34278f785..948f8ba4ff 100644
  	}
  
  	async #resumeGoalAction(): Promise<void> {
-@@ -5695,7 +5842,11 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5695,7 +5847,11 @@ export class InteractiveMode implements InteractiveModeContext {
  			this.showWarning("No paused goal to resume.");
  			return;
  		}
 -		await this.#enterGoalMode({ resume: true, silent: true });
-+		if (this.#studioModeService !== undefined) {
-+			await this.#studioModeService.resumeGoal();
++		if (this.#modeControl !== undefined) {
++			await this.#modeControl.resumeGoal();
 +		} else {
 +			await this.#enterGoalMode({ resume: true, silent: true });
 +		}
  		this.showStatus("Goal mode resumed.");
  		this.#scheduleGoalContinuation();
  	}
-@@ -5710,8 +5861,13 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5710,8 +5866,13 @@ export class InteractiveMode implements InteractiveModeContext {
  			"This removes the goal record. Accumulated usage stays in the session log.",
  		);
  		if (!confirmed) return;
 -		await this.session.goalRuntime.dropGoal();
 -		await this.#exitGoalMode({ reason: "dropped" });
-+		if (this.#studioModeService !== undefined) {
-+			await this.#studioModeService.dropGoal();
++		if (this.#modeControl !== undefined) {
++			await this.#modeControl.dropGoal();
 +			this.showStatus("Goal dropped.");
 +		} else {
 +			await this.session.goalRuntime.dropGoal();
@@ -1434,13 +1432,13 @@ index a34278f785..948f8ba4ff 100644
  	}
  
  	/** Enter through the same goal activation path as `/goal set`, then start its first turn. */
-@@ -5728,16 +5884,24 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -5728,16 +5889,24 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  
  	async #startGoalFromObjective(objective: string, input?: ModePromptInput): Promise<boolean> {
 -		await this.#enterGoalMode({ objective, silent: true });
-+		if (this.#studioModeService !== undefined) {
-+			await this.#studioModeService.createGoal(objective);
++		if (this.#modeControl !== undefined) {
++			await this.#modeControl.createGoal(objective);
 +		} else {
 +			await this.#enterGoalMode({ objective, silent: true });
 +		}
@@ -1453,8 +1451,8 @@ index a34278f785..948f8ba4ff 100644
 -		this.session.setGoalModeState(state);
 -		this.goalModeEnabled = true;
 -		this.goalModePaused = false;
-+		if (this.#studioModeService !== undefined) {
-+			await this.#studioModeService.replaceGoal(objective);
++		if (this.#modeControl !== undefined) {
++			await this.#modeControl.replaceGoal(objective);
 +		} else {
 +			const state = await this.session.goalRuntime.replaceGoal({ objective });
 +			this.session.setGoalModeState(state);
@@ -1464,18 +1462,18 @@ index a34278f785..948f8ba4ff 100644
  		this.#resetGoalContinuationSuppression();
  		this.#updateGoalModeStatus();
  		if (!this.session.isStreaming) return this.#submitViaWaiter(objective, input);
-@@ -6192,6 +6356,10 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -6192,6 +6361,10 @@ export class InteractiveMode implements InteractiveModeContext {
  		this.cancelGoalContinuation();
  		clearInterval(this.#jobsSheetTimer);
  		this.#jobsSheetTimer = undefined;
-+		this.#studioLoopUnsubscribe?.();
-+		this.#studioLoopUnsubscribe = undefined;
-+		this.#studioModeUnsubscribe?.();
-+		this.#studioModeUnsubscribe = undefined;
++		this.#loopControlUnsubscribe?.();
++		this.#loopControlUnsubscribe = undefined;
++		this.#modeControlUnsubscribe?.();
++		this.#modeControlUnsubscribe = undefined;
  		this.#sttController?.dispose();
  		this.#sttController = undefined;
  		this.#extensionUiController.clearExtensionTerminalInputListeners();
-@@ -6491,7 +6659,8 @@ export class InteractiveMode implements InteractiveModeContext {
+@@ -6491,7 +6664,8 @@ export class InteractiveMode implements InteractiveModeContext {
  		await this.shutdown({ cancellable: false });
  	}
  
@@ -1511,7 +1509,7 @@ index 3742dbb4bb..990355a80b 100644
  	subagentEventBus?: EventBus;
  	input?: ReadableStream<Uint8Array>;
 diff --git a/packages/coding-agent/src/modes/types.ts b/packages/coding-agent/src/modes/types.ts
-index 901c44e294..065cc91334 100644
+index 901c44e294..904674a950 100644
 --- a/packages/coding-agent/src/modes/types.ts
 +++ b/packages/coding-agent/src/modes/types.ts
 @@ -84,6 +84,8 @@ import type { ExecRun } from "../ui/transcript/exec-run";
@@ -1523,7 +1521,100 @@ index 901c44e294..065cc91334 100644
  import type { EventBus } from "../utils/event-bus";
  import type { ConfiguredThinkingLevel } from "../utils/render-utils";
  import type { BlockedKind } from "../utils/run-status";
-@@ -451,6 +453,7 @@ export interface AgentHubOpenOptions {
+@@ -97,6 +99,92 @@ import type { TrackSegment } from "./view-model/chrome/segment-track";
+ import type { TurnUsageSummary } from "./view-model/overlays/usage-row";
+ import type { LoopConditionConfig, LoopLimitRuntime } from "./view-model/status-line/loop";
+ import type { ContextUsage } from "./view-model/status-line/types";
++import type { LoopLimitConfig } from "./loop-limit";
++
++/** Presentation-neutral authorities implemented by the mounted runtime. */
++export interface PauseControlPort extends PauseScreenControl {
++	onChange(listener: (state: { paused: boolean; pauseEpoch?: number; pausedAt?: string }) => void): () => void;
++}
++
++export interface LoopControlState {
++	status: "waiting" | "running" | "paused";
++	prompt?: string;
++	iterations?: number;
++	condition?: LoopConditionConfig;
++	evaluatingCondition?: boolean;
++}
++
++export interface LoopControlPort {
++	state(): LoopControlState | undefined;
++	onChange(listener: (state: LoopControlState | undefined) => void): () => void;
++	limitState(): LoopLimitRuntime | undefined;
++	enableFromConfig(
++		prompt: string | undefined,
++		limit: LoopLimitConfig | undefined,
++		condition?: LoopConditionConfig,
++	): {
++		initialPrompt?: string;
++		state: LoopControlState;
++	};
++	disable(): { disabled: boolean };
++	capturePrompt(prompt: string): LoopControlState;
++	pause(): LoopControlState;
++}
++
++export interface ModeControlState {
++	plan?: { status: "active" | "paused" | "off" | "review"; planFilePath?: string; title?: string; body?: string };
++	goal?: {
++		status: "active" | "paused" | "complete" | "off";
++		objective?: string;
++		tokenBudget?: number;
++		tokensUsed?: number;
++	};
++	vibe?: { enabled: boolean; workerAgentIds: string[] };
++}
++
++export interface ModeControlPort {
++	state(): ModeControlState;
++	onChange(listener: (state: ModeControlState) => void): () => void;
++	enterPlan(initialPrompt?: string): Promise<ModeControlState>;
++	exitPlan(discardDraft?: boolean): Promise<ModeControlState>;
++	enterVibe(initialPrompt?: string): Promise<ModeControlState>;
++	exitVibe(): Promise<{ killed: number; state: ModeControlState }>;
++	setGoalBudget(tokenBudget?: number): Promise<ModeControlState>;
++	startGuidedGoal(initial?: string): Promise<{ started: true }>;
++	pauseGoal(): Promise<ModeControlState>;
++	resumeGoal(): Promise<ModeControlState>;
++	dropGoal(): Promise<ModeControlState>;
++	createGoal(objective: string, tokenBudget?: number): Promise<ModeControlState>;
++	replaceGoal(objective: string, tokenBudget?: number): Promise<ModeControlState>;
++}
++
++export interface QueuedCompactionPort {
++	readonly running: boolean;
++	readonly error: string | undefined;
++	enqueue(instructions?: string, options?: CompactOptions): void;
++	wait(): Promise<void>;
++}
++
++let pauseControlPort: PauseControlPort | undefined;
++let queuedCompactionPort: (sessionId: string) => QueuedCompactionPort | undefined = () => undefined;
++
++export function registerPauseControlPort(port: PauseControlPort | undefined): void {
++	pauseControlPort = port;
++}
++
++export function getPauseControlPort(): PauseControlPort | undefined {
++	return pauseControlPort;
++}
++
++export function registerQueuedCompactionPort(
++	resolve: ((sessionId: string) => QueuedCompactionPort | undefined) | undefined,
++): void {
++	queuedCompactionPort = resolve ?? (() => undefined);
++}
++
++export function getQueuedCompactionPort(sessionId: string): QueuedCompactionPort | undefined {
++	return queuedCompactionPort(sessionId);
++}
+ 
+ export type CompactionQueuedMessage = {
+ 	text: string;
+@@ -451,6 +539,7 @@ export interface AgentHubOpenOptions {
  }
  
  export interface InteractiveModeContext {
@@ -1531,7 +1622,7 @@ index 901c44e294..065cc91334 100644
  	// UI access
  	/**
  	 * The UI shell (`src/ui/shell`): `shell.transcript` (blocks: append/insertBefore/settle/
-@@ -770,7 +773,7 @@ export interface InteractiveModeContext {
+@@ -770,7 +859,7 @@ export interface InteractiveModeContext {
  	checkShutdownRequested(): Promise<void>;
  
  	// Extension UI integration

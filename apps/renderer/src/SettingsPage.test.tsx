@@ -328,10 +328,10 @@ describe("Runtime settings and preview isolation", () => {
     selectOption(screen.getByRole("combobox", { name: "运行设置保存范围" }), "仅当前会话");
     const toggle = screen.getByRole("switch", { name: "OTLP 导出" });
     expect((toggle as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("此项只能保存到用户配置")).toBeTruthy();
+    expect(within(toggle.closest(".set-row")!).getByText("此设置只能保存到用户配置。")).toBeTruthy();
     selectOption(screen.getByRole("combobox", { name: "运行设置保存范围" }), "用户配置");
     fireEvent.click(toggle);
-    expect(await screen.findByText("等待重启")).toBeTruthy();
+    expect(await within(toggle.closest(".set-row")!).findByText("已保存，需重启 Runtime 后生效。")).toBeTruthy();
   });
 
   it("does not report an old session's pending save after switching sessions", async () => {

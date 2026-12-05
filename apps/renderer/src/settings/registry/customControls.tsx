@@ -1,14 +1,24 @@
-import { AppSelect } from "../AppSelect";
+import { AppSelect } from "../../AppSelect";
 import { Fragment, useEffect, useState } from "react";
 import { GUI_SETTING_DEFINITIONS, GUI_SETTING_KEYS, type GuiSettingKey } from "@omp-studio/studio-protocol";
 import type { StudioRuntimeSettingValue } from "@omp-studio/client-contract";
-import { useI18n } from "../i18n";
-import { usePreviewMode } from "../preview/PreviewContext";
-import type { RuntimeSettingsCtl } from "./tabs";
-import { SettingRow, SettingSection, Switch } from "./SettingRow";
-import { useHasSettingsScope, useSettingsScope } from "./SettingsScope";
+import { useI18n } from "../../i18n";
+import { usePreviewMode } from "../../preview/PreviewContext";
+import type { RuntimeSettingsCtl } from "../tabs";
+import { SettingRow, SettingSection, Switch } from "../SettingRow";
+import { useHasSettingsScope, useSettingsScope } from "../SettingsScope";
+import type { SettingsRegistryItem, SettingsRegistryScope, SettingsRegistryValue, FeatureSettingKey, FeatureSettingRow, FeatureSettingValue } from "@omp-studio/studio-protocol";
+import type { StudioClient } from "@omp-studio/client-contract";
+import type { NativePreferencesContext } from "../NativePreferencesPane";
+import type { ActiveSettingsGroup } from "../catalog";
+import { BashRulesEditor } from "../BashRulesEditor";
+import { TaskDelegationSettings } from "../TaskDelegationSettings";
+import { ComputerSettings } from "../../computer/ComputerSettings";
+import { MemoryCredentialPane } from "../MemoryCredentialPane";
+import { TodoBackendSettings } from "../TodoBackendSettings";
+import { DictationSettingsPane } from "../DictationSettingsPane";
 
-export function Runtime1844Rows({ runtime, names = GUI_SETTING_KEYS, title, inspectBackend }: {
+export function LegacyRuntimeRows({ runtime, names = GUI_SETTING_KEYS, title, inspectBackend }: {
   runtime?: RuntimeSettingsCtl | undefined;
   names?: readonly GuiSettingKey[] | undefined;
   title?: string | undefined;
@@ -100,4 +110,45 @@ function RuntimeSetting({ name, runtime, persist }: { name: GuiSettingKey; runti
       {error ? <span role="alert" className="small">{error}</span> : null}
     </div>
   </SettingRow>;
+}
+
+export const registryCustomSettingIds: ReadonlySet<string> = new Set([
+  "task.steps", "task.autoParallel", "computer.enabled", "computer.display", "computer.maxWidth", "computer.maxHeight", "computer.takeover",
+  "stt.enabled", "stt.language", "stt.submitTrigger", "todo.backend", "spelling.autocomplete",
+]);
+
+/** Keep specialized lifecycle/credential flows, not parallel generic writes to the same setting. */
+export function RegistryCustomControls({ group, items, client, context, visible, runtime, memoryTargetId, onSaved, save, clear, onDictationModels }: {
+  group: ActiveSettingsGroup; items: readonly SettingsRegistryItem[]; client?: StudioClient | undefined; context?: NativePreferencesContext | undefined;
+  visible: boolean; runtime: RuntimeSettingsCtl; memoryTargetId: string | null; onSaved(): void;
+  save(id: string, value: SettingsRegistryValue, scope: SettingsRegistryScope): Promise<boolean>;
+  clear(id: string, scope: SettingsRegistryScope): Promise<boolean>;
+  onDictationModels?: (() => void) | undefined;
+}) {
+  const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
+  const [scope] = useSettingsScope();
+  const props = { client, context, visible };
+  const rows: FeatureSettingRow[] = items.filter(item => item.id === "task.steps" || item.id === "task.autoParallel").map(item => ({ key: item.id as FeatureSettingKey, value: item.effectiveValue as FeatureSettingValue, source: item.source }));
+  switch (group) {
+    case "tasks": return <><TaskDelegationSettings rows={rows} disabled={false} zh={zh} save={(id, value) => void save(id, value as SettingsRegistryValue, scope)} clear={id => void clear(id, "session")} /><ComputerSettings {...props} onSaved={onSaved} /></>;
+    case "voice": return <DictationSettingsPane {...props} {...(onDictationModels ? { onModels: onDictationModels } : {})} />;
+    case "files": return <TodoBackendSettings {...props} />;
+    case "context": return <MemoryCredentialPane runtime={runtime} targetId={memoryTargetId} client={client} inspect />;
+    default: return null;
+  }
+}
+export function RegistryRuleControl({ item, scope, disabled, zh, label, save }: { item: SettingsRegistryItem; scope: SettingsRegistryScope; disabled: boolean; zh: boolean; label: string; save(value: SettingsRegistryValue): void }) {
+  const { t } = useI18n();
+  const value = item.editableLayers?.[scope] ?? [];
+  return <div className="feature-control is-wide"><p className="feature-status">{t(item.editableLayers ? "settings.registry.inheritedRules" : "settings.registry.layersUnavailable")}</p>
+    {item.id === "bash.patterns" ? <BashRulesEditor key={scope} value={value as FeatureSettingValue} disabled={disabled} zh={zh} label={label} save={next => save(next as SettingsRegistryValue)} />
+      : <StructuredRulesEditor value={value} disabled={disabled} label={label} save={save} />}
+  </div>;
+}
+function StructuredRulesEditor({ value, disabled, label, save }: { value: SettingsRegistryValue; disabled: boolean; label: string; save(value: SettingsRegistryValue): void }) {
+  const { t } = useI18n();
+  const serialized = JSON.stringify(value, null, 2);
+  const [draft, setDraft] = useState(serialized), [error, setError] = useState(false);
+  useEffect(() => { setDraft(serialized); setError(false); }, [serialized]);
+  return <><textarea className="input mono" rows={5} aria-label={label} value={draft} disabled={disabled} onChange={event => { setDraft(event.target.value); setError(false); }} /><button className="btn small outline" disabled={disabled} onClick={() => { let parsed: SettingsRegistryValue; try { parsed = JSON.parse(draft) as SettingsRegistryValue; } catch { setError(true); return; } save(parsed); }}>{t("settings.registry.apply")}</button>{error ? <p role="alert">{t("settings.registry.jsonError")}</p> : null}</>;
 }

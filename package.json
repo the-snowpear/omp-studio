@@ -41,6 +41,8 @@
     "preview": "node scripts/preview.mjs",
     "models:catalog:generate": "node scripts/model-catalog.mjs",
     "models:catalog:check": "node scripts/model-catalog.mjs --check",
+    "protocol:sync": "node scripts/sync-studio-protocol.mjs",
+    "protocol:sync:check": "node scripts/sync-studio-protocol.mjs --check",
     "build": "npm run build:packages && npm run build -w @omp-studio/renderer && npm run build -w @omp-studio/desktop && node scripts/bundle-remote-host.mjs && node scripts/bundle-web-host.mjs",
     "web": "node apps/desktop/dist/web-host/host.mjs",
     "build:remote": "npm run build:packages && npm run build -w @omp-studio/desktop && node scripts/bundle-remote-host.mjs",

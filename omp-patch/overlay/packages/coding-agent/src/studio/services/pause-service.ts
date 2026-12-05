@@ -1,4 +1,5 @@
 import { type AgentPauseGate, agentPauseGate } from "@oh-my-pi/pi-agent-core";
+import { registerPauseControlPort } from "../../modes/types";
 
 export interface StudioPauseState {
 	paused: boolean;
@@ -77,3 +78,4 @@ export class StudioPauseService {
 }
 
 export const studioPauseService = new StudioPauseService();
+registerPauseControlPort(studioPauseService);

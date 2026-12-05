@@ -27,7 +27,7 @@ export function InteractionTab({ ctl, demo, prediction }: { ctl: SettingsCtl; de
   );
 }
 
-export function PermissionsTab({ ctl, demo, runtime }: { ctl: SettingsCtl; demo?: RuntimeDemoApi | undefined; runtime?: RuntimeSettingsCtl | undefined }) {
+export function PermissionsTab({ ctl, demo, runtime, registry = false }: { ctl: SettingsCtl; demo?: RuntimeDemoApi | undefined; runtime?: RuntimeSettingsCtl | undefined; registry?: boolean }) {
   const { t } = useI18n();
   const { approvalMode, setApprovalMode, forgetApprovals } = ctl;
   const [forgetState, setForgetState] = useState<"idle" | "busy" | "done" | "failed">("idle");
@@ -88,7 +88,7 @@ export function PermissionsTab({ ctl, demo, runtime }: { ctl: SettingsCtl; demo?
           </button>
         </SettingRow>
       </SettingSection>
-      <SettingSection title={t("settings.permissions.sectionPrivacy")}>
+      {!registry ? <SettingSection title={t("settings.permissions.sectionPrivacy")}>
         <RuntimeScalarRow
           runtime={runtime}
           demo={demo}
@@ -102,7 +102,7 @@ export function PermissionsTab({ ctl, demo, runtime }: { ctl: SettingsCtl; demo?
             ["off", t("settings.permissions.hideSecretsOff")],
           ]}
         />
-      </SettingSection>
+      </SettingSection> : null}
     </>
   );
 }

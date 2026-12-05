@@ -6159,17 +6159,17 @@ index 4592648df8..98e690409d 100644
  		const child = this.#transport.child;
  		if (!child) return;
 diff --git a/packages/coding-agent/src/tools/computer.ts b/packages/coding-agent/src/tools/computer.ts
-index 8b4b8f2d8a..73f4b7b2a7 100644
+index 8b4b8f2d8a..6226e69444 100644
 --- a/packages/coding-agent/src/tools/computer.ts
 +++ b/packages/coding-agent/src/tools/computer.ts
-@@ -23,6 +23,7 @@ import {
- import { type ComputerController, ComputerSupervisor } from "./computer/supervisor";
- import { computerTurnInFlight, registerComputerController } from "./computer/owner-state";
- import type { ToolSession } from "./index";
-+import { computerRunPermits, hasComputerScope } from "../studio/computer-runtime-lifecycle";
- import { renderFunctionRun, renderStatusCallChain } from "./run-code";
- import { ToolError, throwIfAborted } from "./tool-errors";
- import { clampTimeout } from "./tool-timeouts";
+@@ -15,6 +15,7 @@ import { type ComputerCallStep, isReadOnlyComputerCall, renderComputerCall } fro
+ import {
+ 	type ComputerScreenshot,
+ 	type ComputerSessionSnapshot,
++	getComputerObservationPort,
+ 	modelChoosesTakeover,
+ 	type RunErrorPayload,
+ 	screenStateNotice,
 @@ -377,12 +378,23 @@ async function runComputer(
  	params: ComputerRunParams | ComputerCallParams,
  	context: EvalPreludeContext,
@@ -6177,7 +6177,7 @@ index 8b4b8f2d8a..73f4b7b2a7 100644
 -	const signal = context.signal;
 +	const sessionId = session.getSessionId?.() ?? session.getEvalSessionId?.() ?? "computer";
 +	const ownerId = session.getEvalKernelOwnerId?.() ?? undefined;
-+	const permits = await computerRunPermits(sessionId, ownerId);
++	const permits = await getComputerObservationPort().permits(sessionId, ownerId);
 +	const signals = [...permits.map(permit => permit.signal), ...(context.signal ? [context.signal] : [])];
 +	const signal = signals.length ? AbortSignal.any(signals) : undefined;
  	const code = resolveComputerRunCode(params);
@@ -6185,7 +6185,7 @@ index 8b4b8f2d8a..73f4b7b2a7 100644
  	const readOnly = params.action === "call" ? isReadOnlyComputerCall(params.chain) : (params.read_only ?? false);
  	const timeoutSeconds = clampTimeout("computer", params.timeout, cfgToolsMaxTimeout.get(session.settings));
  	const snapshot = buildComputerSnapshot(session, readOnly);
-+	if (hasComputerScope(sessionId, ownerId))
++	if (getComputerObservationPort().has(sessionId, ownerId))
 +		snapshot.activity = {
 +			runId: crypto.randomUUID(),
 +			sessionId,
@@ -6252,19 +6252,212 @@ index 5986d22266..6d33bd3919 100644
  				Object.defineProperty(observation, "ax", { enumerable: false });
  			}
 diff --git a/packages/coding-agent/src/tools/computer/protocol.ts b/packages/coding-agent/src/tools/computer/protocol.ts
-index 0f976f95eb..86cdf05b41 100644
+index 0f976f95eb..e5f75e6bfe 100644
 --- a/packages/coding-agent/src/tools/computer/protocol.ts
 +++ b/packages/coding-agent/src/tools/computer/protocol.ts
-@@ -12,6 +12,8 @@ import screenStateTemplate from "../../prompts/tools/computer-screen-state.md" w
+@@ -1,5 +1,14 @@
++import { randomUUID } from "node:crypto";
+ import type { ImageContent, TextContent } from "@oh-my-pi/pi-ai";
+-import type { CaptureRegion, DesktopCapabilities, DesktopScreenState } from "@oh-my-pi/pi-natives";
++import type {
++	CaptureRegion,
++	DesktopCapabilities,
++	DesktopDragResult,
++	DesktopFocusReturn,
++	DesktopObservation,
++	DesktopScreenState,
++	DesktopTypeResult,
++} from "@oh-my-pi/pi-natives";
+ import * as prompt from "@oh-my-pi/pi-utils/prompt";
+ import escapeAfterCallMessage from "../../prompts/tools/computer-escape-after-call.md" with { type: "text" };
+ import escapeRefusedMessage from "../../prompts/tools/computer-escape-refused.md" with { type: "text" };
+@@ -12,6 +21,185 @@ import screenStateTemplate from "../../prompts/tools/computer-screen-state.md" w
  
  export { COMPUTER_WORKER_ARG } from "../../cli/worker-selectors";
  
-+import type { ComputerLifecycleEvent, ComputerRunIdentity } from "../../studio/computer-runtime-lifecycle";
++/** Host-owned policy and telemetry; an unmounted runtime has no observation scope. */
++export interface ComputerRunIdentity {
++	runId: string;
++	sessionId: string;
++	toolCallId?: string;
++	invocationId?: string;
++}
++
++export type ComputerLifecycleEvent =
++	| { kind: "run"; identity: ComputerRunIdentity; phase: "running" | "completed" | "failed" | "cancelled"; at: number }
++	| {
++			kind: "action";
++			identity: ComputerRunIdentity;
++			actionId: string;
++			method: string;
++			target?: string;
++			mode: "read" | "background" | "takeover" | "unknown";
++			phase: "running" | "completed" | "failed" | "cancelled";
++			unconfirmed?: string;
++			focusReturn?: DesktopFocusReturn;
++			at: number;
++	  }
++	| { kind: "frame"; identity: ComputerRunIdentity; screenshot: ComputerScreenshot; actionId?: string; at: number }
++	| {
++			kind: "control";
++			identity: ComputerRunIdentity;
++			foreground: "none" | "requested" | "held" | "unknown";
++			at: number;
++	  };
++
++export interface ComputerRunPermit {
++	signal: AbortSignal;
++	revision: number;
++}
++
++export interface ComputerActionContext {
++	snapshot: ComputerSessionSnapshot;
++	frameActions: WeakMap<object, string>;
++	emit(event: ComputerLifecycleEvent): void;
++}
++
++export interface ComputerActionObservation {
++	settle(phase: "completed" | "failed" | "cancelled", value?: unknown): void;
++}
++
++export interface ComputerObservationPort {
++	has(sessionId: string, ownerId?: string): boolean;
++	permits(sessionId: string, ownerId?: string): Promise<ComputerRunPermit[]>;
++	event(event: ComputerLifecycleEvent): void;
++	consumeIntent(sessionId: string, message: unknown): void;
++	deliver(sessionId: string, toolCallId: string, result: unknown): void;
++}
++
++const unobservedComputer: ComputerObservationPort = {
++	has: () => false,
++	permits: async () => [],
++	event() {},
++	consumeIntent() {},
++	deliver() {},
++};
++let computerObservationPort = unobservedComputer;
++
++export function registerComputerObservationPort(port: ComputerObservationPort | undefined): void {
++	computerObservationPort = port ?? unobservedComputer;
++}
++
++export function getComputerObservationPort(): ComputerObservationPort {
++	return computerObservationPort;
++}
++
++const LIFECYCLE_METHODS = new Set([
++	"cancel",
++	"retire",
++	"holdDisplayUntilReleased",
++	"releaseDisplayAwake",
++	"setRunDeadline",
++	"controlState",
++	"close",
++	"settle",
++]);
++const READ_METHODS = new Set([
++	"listDisplays",
++	"listWindows",
++	"listApplications",
++	"capture",
++	"captureRegion",
++	"observe",
++	"axSnapshot",
++	"axQuery",
++	"axElementAt",
++	"axFocused",
++	"axNode",
++	"axAttributes",
++	"axChildren",
++	"axParent",
++]);
++const TARGET_METHODS = new Set([
++	"capture",
++	"captureRegion",
++	"observe",
++	"click",
++	"moveMouse",
++	"drag",
++	"scroll",
++	"typeText",
++	"keyChord",
++	"holdKeys",
++	"holdMouse",
++	"raiseWindow",
++	"axSnapshot",
++	"axQuery",
++]);
++const FOCUS_METHODS = new Set([
++	"click",
++	"moveMouse",
++	"scroll",
++	"keyChord",
++	"holdKeys",
++	"holdMouse",
++	"axClick",
++	"axKeyChord",
++]);
++
++type ActionPhase = Extract<ComputerLifecycleEvent, { kind: "action" }>["phase"];
++
++/** Worker-local tracing follows snapshot.activity, even without a mounted host observation port. */
++export function startComputerAction(
++	session: { controlState(): { active: boolean } },
++	context: ComputerActionContext | undefined,
++	method: string,
++	args: readonly unknown[],
++): ComputerActionObservation | undefined {
++	const identity = context?.snapshot.activity;
++	if (!context || !identity || LIFECYCLE_METHODS.has(method)) return;
++	const actionId = randomUUID();
++	const target = TARGET_METHODS.has(method) && typeof args[0] === "string" ? args[0] : undefined;
++	const report = (phase: ActionPhase, settled?: unknown) => {
++		const typing =
++			method === "typeText" || method === "axType" ? (settled as DesktopTypeResult | undefined) : undefined;
++		const focusReturn =
++			typing?.focusReturn ??
++			(method === "drag"
++				? (settled as DesktopDragResult | undefined)?.focusReturn
++				: FOCUS_METHODS.has(method)
++					? (settled as DesktopFocusReturn | undefined)
++					: undefined);
++		context.emit({
++			kind: "action",
++			identity,
++			actionId,
++			method,
++			target,
++			phase,
++			at: Date.now(),
++			mode: READ_METHODS.has(method) ? "read" : focusReturn ? "takeover" : "unknown",
++			...(typing?.unconfirmed && { unconfirmed: typing.unconfirmed }),
++			...(focusReturn && { focusReturn }),
++		});
++	};
++	report("running");
++	return {
++		settle(phase, value) {
++			if (value && typeof value === "object") {
++				const frame = method === "observe" ? (value as DesktopObservation).capture : value;
++				context.frameActions.set(frame, actionId);
++			}
++			report(phase, value);
++			if (phase === "completed" && (method === "acquireControl" || method === "releaseControl")) {
++				context.emit({
++					kind: "control",
++					identity,
++					foreground: session.controlState().active ? "held" : "none",
++					at: Date.now(),
++				});
++			}
++		},
++	};
++}
 +
  /** Frozen run settings transferred from the host session to the worker. */
  export interface ComputerSessionSnapshot {
  	cwd: string;
-@@ -29,6 +31,8 @@ export interface ComputerSessionSnapshot {
+@@ -29,6 +217,8 @@ export interface ComputerSessionSnapshot {
  	 * `release-display` rather than for the native grace period after its last request.
  	 */
  	displayTurn?: number;
@@ -6273,7 +6466,7 @@ index 0f976f95eb..86cdf05b41 100644
  }
  
  /**
-@@ -145,6 +149,14 @@ export function screenStateNotice(
+@@ -145,6 +335,14 @@ export function screenStateNotice(
  
  /** Screenshot or zoom emitted during one computer run, with its full input coordinate frame. */
  export interface ComputerScreenshot {
@@ -6288,7 +6481,7 @@ index 0f976f95eb..86cdf05b41 100644
  	path: string;
  	width: number;
  	height: number;
-@@ -171,8 +183,9 @@ export interface RunErrorPayload {
+@@ -171,8 +369,9 @@ export interface RunErrorPayload {
  
  /** Events emitted by the persistent computer worker. */
  export type ComputerWorkerOutbound =
@@ -6300,23 +6493,19 @@ index 0f976f95eb..86cdf05b41 100644
  	| { type: "result"; id: string; ok: true; payload: ComputerRunOk }
  	| { type: "result"; id: string; ok: false; error: RunErrorPayload; output?: ComputerRunOk }
 diff --git a/packages/coding-agent/src/tools/computer/supervisor.ts b/packages/coding-agent/src/tools/computer/supervisor.ts
-index 16f128c2c8..55a9781d88 100644
+index 16f128c2c8..ada0b0e014 100644
 --- a/packages/coding-agent/src/tools/computer/supervisor.ts
 +++ b/packages/coding-agent/src/tools/computer/supervisor.ts
-@@ -30,6 +30,12 @@ import {
- 	type ToolReply,
- } from "./protocol";
- 
-+import {
-+	computerRunPermits,
-+	emitComputerLifecycle,
+@@ -19,6 +19,8 @@ import {
+ 	COMPUTER_WORKER_ARG,
+ 	type ComputerEscapeScope,
+ 	type ComputerRunResult,
 +	type ComputerRunIdentity,
-+} from "../../studio/computer-runtime-lifecycle";
-+
- const START_TIMEOUT_MS = 10_000;
- const CLOSE_TIMEOUT_MS = 1_500;
- const GRACE_MS = 750;
-@@ -50,6 +56,7 @@ function controlPolicy(context: ApprovalContextSource): ApprovalPolicy {
++	getComputerObservationPort,
+ 	type ComputerSessionSnapshot,
+ 	type ComputerWorkerInbound,
+ 	type ComputerWorkerOutbound,
+@@ -50,6 +52,7 @@ function controlPolicy(context: ApprovalContextSource): ApprovalPolicy {
  
  /** Runs desktop scripts and owns their persistent worker session. */
  export interface ComputerController {
@@ -6324,7 +6513,7 @@ index 16f128c2c8..55a9781d88 100644
  	run(
  		code: string,
  		timeoutMs: number,
-@@ -57,7 +64,7 @@ export interface ComputerController {
+@@ -57,7 +60,7 @@ export interface ComputerController {
  		signal?: AbortSignal,
  		context?: AgentToolContext,
  	): Promise<ComputerRunResult>;
@@ -6333,7 +6522,7 @@ index 16f128c2c8..55a9781d88 100644
  	/** The owner's agent turn `turn` ended: let the display sleep now, keeping control, refs and the worker. */
  	releaseDisplay?(turn: number): void;
  	/**
-@@ -183,6 +190,9 @@ function errorFromPayload(payload: RunErrorPayload): Error {
+@@ -183,6 +186,9 @@ function errorFromPayload(payload: RunErrorPayload): Error {
  
  /** Supervises one lazy, crash-isolated computer worker per agent session. */
  export class ComputerSupervisor implements ComputerController {
@@ -6343,7 +6532,7 @@ index 16f128c2c8..55a9781d88 100644
  	readonly #session: ToolSession;
  	readonly #createWorker: ComputerWorkerFactory;
  	readonly #callSessionTool: ComputerSessionToolCaller;
-@@ -193,7 +203,8 @@ export class ComputerSupervisor implements ComputerController {
+@@ -193,7 +199,8 @@ export class ComputerSupervisor implements ComputerController {
  	#startResolve?: () => void;
  	#pendingCapabilities = new Map<string, PendingCapabilities>();
  	#pending = new Map<string, PendingRun>();
@@ -6353,7 +6542,7 @@ index 16f128c2c8..55a9781d88 100644
  	/**
  	 * Snapshots of runs waiting for the worker to start: a resume the worker gets before their `run` would find
  	 * nothing to hold, so it moves them to the turn that went on here.
-@@ -201,6 +212,7 @@ export class ComputerSupervisor implements ComputerController {
+@@ -201,6 +208,7 @@ export class ComputerSupervisor implements ComputerController {
  	readonly #startingRuns = new Set<ComputerSessionSnapshot>();
  	#nextId = 0;
  	#controlEpoch = 0;
@@ -6361,11 +6550,14 @@ index 16f128c2c8..55a9781d88 100644
  	readonly #escapeStops: ComputerEscapeStops;
  	/** Key the worker's native sessions count the user's Escape stops under. */
  	readonly #escapeKey = `computer-${Snowflake.next()}`;
-@@ -283,6 +295,11 @@ export class ComputerSupervisor implements ComputerController {
+@@ -283,6 +291,14 @@ export class ComputerSupervisor implements ComputerController {
  	): Promise<ComputerRunResult> {
  		this.#admit(signal);
  		const epoch = this.#controlEpoch;
-+		const permits = await computerRunPermits(snapshot.sessionId, this.#session.getEvalKernelOwnerId?.() ?? undefined);
++		const permits = await getComputerObservationPort().permits(
++			snapshot.sessionId,
++			this.#session.getEvalKernelOwnerId?.() ?? undefined,
++		);
 +		if (permits.length)
 +			signal = AbortSignal.any([...permits.map(permit => permit.signal), ...(signal ? [signal] : [])]);
 +		if (epoch !== this.#controlEpoch) throw new ToolAbortError();
@@ -6373,18 +6565,18 @@ index 16f128c2c8..55a9781d88 100644
  		const session = { ...snapshot };
  		this.#startingRuns.add(session);
  		try {
-@@ -296,6 +313,10 @@ export class ComputerSupervisor implements ComputerController {
+@@ -296,6 +312,10 @@ export class ComputerSupervisor implements ComputerController {
  		const { promise, resolve, reject } = Promise.withResolvers<ComputerRunResult>();
  		const pending: PendingRun = { resolve, reject, signal, context, toolCalls: new Map() };
  		this.#pending.set(id, pending);
 +		const identity: ComputerRunIdentity | undefined = session.activity;
 +		if (identity) this.#lastIdentity = identity;
 +		let phase: "completed" | "failed" | "cancelled" = "failed";
-+		if (identity) emitComputerLifecycle({ kind: "run", identity, phase: "running", at: Date.now() });
++		if (identity) getComputerObservationPort().event({ kind: "run", identity, phase: "running", at: Date.now() });
  		const abort = (): void => {
  			this.#safeSend({ type: "abort", id });
  			for (const controller of pending.toolCalls.values()) controller.abort(signal?.reason);
-@@ -315,6 +336,7 @@ export class ComputerSupervisor implements ComputerController {
+@@ -315,6 +335,7 @@ export class ComputerSupervisor implements ComputerController {
  				const own = error instanceof Error && !(error instanceof ToolAbortError) ? error.message : undefined;
  				throw new ToolError(own ? `${own}\n\n${ESCAPE_STOPPED_MESSAGE}` : ESCAPE_STOPPED_MESSAGE);
  			}
@@ -6392,12 +6584,12 @@ index 16f128c2c8..55a9781d88 100644
  			if (!this.#escapeStopped()) return result;
  			// The stop landed after the script finished, its input out: keep what it did, led by the user's stop.
  			const { error } = result;
-@@ -329,6 +351,13 @@ export class ComputerSupervisor implements ComputerController {
+@@ -329,6 +350,13 @@ export class ComputerSupervisor implements ComputerController {
  		} finally {
  			signal?.removeEventListener("abort", abort);
  			this.#pending.delete(id);
 +			if (identity)
-+				emitComputerLifecycle({
++				getComputerObservationPort().event({
 +					kind: "run",
 +					identity,
 +					phase: signal?.aborted || epoch !== this.#controlEpoch ? "cancelled" : phase,
@@ -6406,14 +6598,14 @@ index 16f128c2c8..55a9781d88 100644
  		}
  	}
  
-@@ -368,10 +397,16 @@ export class ComputerSupervisor implements ComputerController {
+@@ -368,10 +396,16 @@ export class ComputerSupervisor implements ComputerController {
  				this.#startResolve = undefined;
  				this.#startReject = undefined;
  				return;
 -			case "control-revoked":
 -				this.#revocations.get(message.id)?.();
 +			case "activity":
-+				emitComputerLifecycle(message.event);
++				getComputerObservationPort().event(message.event);
 +				return;
 +			case "control-revoked": {
 +				const pending = this.#revocations.get(message.id);
@@ -6425,7 +6617,7 @@ index 16f128c2c8..55a9781d88 100644
  			case "result": {
  				const pending = this.#pending.get(message.id);
  				if (!pending) return;
-@@ -395,7 +430,9 @@ export class ComputerSupervisor implements ComputerController {
+@@ -395,7 +429,9 @@ export class ComputerSupervisor implements ComputerController {
  			case "control-request": {
  				const pending = this.#pending.get(message.runId);
  				if (pending)
@@ -6436,7 +6628,7 @@ index 16f128c2c8..55a9781d88 100644
  				return;
  			}
  			case "tool-call": {
-@@ -410,12 +447,14 @@ export class ComputerSupervisor implements ComputerController {
+@@ -410,12 +446,14 @@ export class ComputerSupervisor implements ComputerController {
  					this.#reply(message.id, { ok: false, error });
  					return;
  				}
@@ -6457,7 +6649,7 @@ index 16f128c2c8..55a9781d88 100644
  				);
  			}
  		}
-@@ -488,7 +527,12 @@ export class ComputerSupervisor implements ComputerController {
+@@ -488,7 +526,12 @@ export class ComputerSupervisor implements ComputerController {
  		return controller.signal.aborted || this.#pending.get(message.runId) !== pending ? "denied" : verdict;
  	}
  
@@ -6471,7 +6663,7 @@ index 16f128c2c8..55a9781d88 100644
  		this.#controlEpoch += 1;
  		for (const pending of this.#pending.values()) {
  			for (const controller of pending.toolCalls.values()) controller.abort(new ToolAbortError());
-@@ -496,12 +540,24 @@ export class ComputerSupervisor implements ComputerController {
+@@ -496,12 +539,24 @@ export class ComputerSupervisor implements ComputerController {
  		if (!this.#worker) return;
  		const id = `computer-revoke-${++this.#nextId}`;
  		const acknowledged = Promise.withResolvers<void>();
@@ -6486,7 +6678,7 @@ index 16f128c2c8..55a9781d88 100644
 +				"Timed out revoking computer control",
 +			);
 +			if (this.#lastIdentity)
-+				emitComputerLifecycle({
++				getComputerObservationPort().event({
 +					kind: "control",
 +					identity: this.#lastIdentity,
 +					foreground: "none",
@@ -6498,7 +6690,7 @@ index 16f128c2c8..55a9781d88 100644
  		} finally {
  			this.#revocations.delete(id);
  		}
-@@ -569,9 +625,9 @@ export class ComputerSupervisor implements ComputerController {
+@@ -569,9 +624,9 @@ export class ComputerSupervisor implements ComputerController {
  		this.#pending.clear();
  		for (const pending of this.#pendingCapabilities.values()) pending.reject(reason);
  		this.#pendingCapabilities.clear();
@@ -6511,7 +6703,7 @@ index 16f128c2c8..55a9781d88 100644
  
  	async reset(): Promise<void> {
 diff --git a/packages/coding-agent/src/tools/computer/worker.ts b/packages/coding-agent/src/tools/computer/worker.ts
-index 4eaf30c393..f4affb946a 100644
+index 4eaf30c393..2cb3d548dc 100644
 --- a/packages/coding-agent/src/tools/computer/worker.ts
 +++ b/packages/coding-agent/src/tools/computer/worker.ts
 @@ -1,4 +1,5 @@
@@ -6520,15 +6712,16 @@ index 4eaf30c393..f4affb946a 100644
  import * as fs from "node:fs/promises";
  import * as os from "node:os";
  import * as path from "node:path";
-@@ -68,6 +69,7 @@ import {
- 	type ToolReply,
- } from "./protocol";
- import { describeWindowMiss, matchesWindowApp } from "./window-miss";
-+import { type ComputerLifecycleEvent, startComputerAction } from "../../studio/computer-runtime-lifecycle";
- 
- /** A native input call; resolves to its takeover focus report when it took over. */
- type InputCall = Promise<DesktopFocusReturn | null | void>;
-@@ -134,6 +136,8 @@ export interface NativeDesktopSession {
+@@ -51,6 +52,8 @@ import { ToolAbortError, ToolError, throwIfAborted } from "../tool-errors";
+ import { unknownOptionsMessage } from "./option-errors";
+ import {
+ 	type ComputerEscapeScope,
++	type ComputerLifecycleEvent,
++	startComputerAction,
+ 	type ComputerRunOk,
+ 	type ComputerScreenshot,
+ 	type ComputerSessionSnapshot,
+@@ -134,6 +137,8 @@ export interface NativeDesktopSession {
  	axClick(ref: string, opts?: PointerOptions | null): InputCall;
  	axType(ref: string, text: string, opts?: PointerOptions | null): TypeCall;
  	axKeyChord(ref: string, keys: string[], opts?: PointerOptions | null): InputCall;
@@ -6537,7 +6730,7 @@ index 4eaf30c393..f4affb946a 100644
  	close(): Promise<void>;
  }
  
-@@ -194,6 +198,7 @@ const controlAcquireKeys = ["reason"] satisfies Array<keyof ControlAcquireOption
+@@ -194,6 +199,7 @@ const controlAcquireKeys = ["reason"] satisfies Array<keyof ControlAcquireOption
  type PendingTool = { resolve(value: unknown): void; reject(reason?: unknown): void };
  interface ActiveRun {
  	id: string;
@@ -6545,7 +6738,7 @@ index 4eaf30c393..f4affb946a 100644
  	/** Escape stops the user acknowledged; any more stop the run. */
  	acknowledgedEscapeStops: number;
  	ac: AbortController;
-@@ -214,6 +219,8 @@ interface ComputerRunContext {
+@@ -214,6 +220,8 @@ interface ComputerRunContext {
  	backgroundMoveNote: boolean;
  	confirmControl(reason: string): Promise<ControlVerdict>;
  	screenshots: ComputerScreenshot[];
@@ -6554,7 +6747,7 @@ index 4eaf30c393..f4affb946a 100644
  }
  
  type RunContextAccessor = () => ComputerRunContext;
-@@ -756,12 +763,13 @@ async function captureScreenshot(
+@@ -756,12 +764,13 @@ async function captureScreenshot(
  	region?: CaptureRegion,
  ): Promise<ScreenshotResult> {
  	strictOptions(options, screenshotKeys, "screenshot");
@@ -6569,7 +6762,7 @@ index 4eaf30c393..f4affb946a 100644
  }
  
  /** A tree read's text, closed by the covered note when its window appeared fully covered around the read. */
-@@ -773,11 +781,10 @@ function treeText(snapshot: { text: string; covered?: boolean }): string {
+@@ -773,11 +782,10 @@ function treeText(snapshot: { text: string; covered?: boolean }): string {
  async function emitScreenshot(
  	context: ComputerRunContext,
  	frame: DesktopCapture,
@@ -6582,7 +6775,7 @@ index 4eaf30c393..f4affb946a 100644
  	const result: ScreenshotResult = {
  		path: destination,
  		width: frame.width,
-@@ -788,13 +795,29 @@ async function emitScreenshot(
+@@ -788,13 +796,29 @@ async function emitScreenshot(
  	};
  	if (frame.screenLocked) result.screenLocked = true;
  	if (frame.covered) result.covered = true;
@@ -6615,7 +6808,7 @@ index 4eaf30c393..f4affb946a 100644
  		const scaled = frame.width !== frame.sourceWidth || frame.height !== frame.sourceHeight;
  		const dimensions = `${frame.width}×${frame.height}${scaled ? ` (scaled from ${frame.sourceWidth}×${frame.sourceHeight})` : ""}`;
  		const coordinates = `coordinateWidth=${frame.coordinateWidth} coordinateHeight=${frame.coordinateHeight}`;
-@@ -1382,19 +1405,16 @@ class Win extends WindowAccess {
+@@ -1382,19 +1406,16 @@ class Win extends WindowAccess {
  
  	async observe(options?: ScreenshotOptions & AxOptions): Promise<ObservationResult> {
  		strictOptions(options, observeKeys, "observe");
@@ -6639,7 +6832,7 @@ index 4eaf30c393..f4affb946a 100644
  		return { ...screenshot, ax, nodeCount, truncated };
  	}
  
-@@ -1477,9 +1497,7 @@ export class ComputerWorkerCore {
+@@ -1477,9 +1498,7 @@ export class ComputerWorkerCore {
  				if (this.#active?.id === message.id) this.#active.ac.abort(new ToolAbortError());
  				return;
  			case "revoke-control":
@@ -6650,7 +6843,7 @@ index 4eaf30c393..f4affb946a 100644
  				return;
  			case "release-display":
  				this.#releasedTurn = Math.max(this.#releasedTurn, message.turn);
-@@ -1504,6 +1522,27 @@ export class ComputerWorkerCore {
+@@ -1504,6 +1523,27 @@ export class ComputerWorkerCore {
  		);
  	}
  
@@ -6678,7 +6871,7 @@ index 4eaf30c393..f4affb946a 100644
  	/** Returns the raw session; the desktop scope gets `#guarded`, which checks for the user's Escape on every access. */
  	async #ensureSession(snapshot: ComputerSessionSnapshot, escape: ComputerEscapeScope): Promise<NativeDesktopSession> {
  		if (this.#session) return this.#session;
-@@ -1553,6 +1592,7 @@ export class ComputerWorkerCore {
+@@ -1553,6 +1593,7 @@ export class ComputerWorkerCore {
  		const signal = AbortSignal.any([timeoutSignal, ac.signal, runAc.signal]);
  		const active: ActiveRun = {
  			id: message.id,
@@ -6686,7 +6879,7 @@ index 4eaf30c393..f4affb946a 100644
  			acknowledgedEscapeStops: message.escape.acknowledged,
  			ac,
  			signal,
-@@ -1579,6 +1619,14 @@ export class ComputerWorkerCore {
+@@ -1579,6 +1620,14 @@ export class ComputerWorkerCore {
  			output,
  			backgroundMoveNote: false,
  			screenshots,
@@ -6701,7 +6894,7 @@ index 4eaf30c393..f4affb946a 100644
  			confirmControl: reason =>
  				this.#confirmControl(active, reason, deadline - Math.min(CONTROL_ANSWER_RESERVE_MS, message.timeoutMs / 4)),
  		};
-@@ -1662,7 +1710,17 @@ export class ComputerWorkerCore {
+@@ -1662,7 +1711,17 @@ export class ComputerWorkerCore {
  			if (failure === undefined && !signal.aborted) this.#session?.retire();
  			else if (!nativeCancelled) this.#session?.cancel();
  			runAc.abort(postmortem.markExpectedCleanupError(new ToolAbortError("Computer run ended")));
@@ -6719,7 +6912,7 @@ index 4eaf30c393..f4affb946a 100644
  		}
  		const partial = (): ComputerRunOk => ({ displays: output.finish(), screenshots, returnValue: undefined });
  		if (failure !== undefined) {
-@@ -1710,19 +1768,31 @@ export class ComputerWorkerCore {
+@@ -1710,19 +1769,31 @@ export class ComputerWorkerCore {
  				if (typeof value !== "function") return value;
  				return (...args: unknown[]): unknown => {
  					this.#checkEscape();
@@ -6764,7 +6957,7 @@ index 4eaf30c393..f4affb946a 100644
  				};
  			},
  		});
-@@ -1802,13 +1872,19 @@ export class ComputerWorkerCore {
+@@ -1802,13 +1873,19 @@ export class ComputerWorkerCore {
  	async #confirmControl(active: ActiveRun, reason: string, answerDeadline: number): Promise<ControlVerdict> {
  		throwIfAborted(active.signal);
  		const timeoutMs = Math.max(0, Math.floor(answerDeadline - performance.now()));

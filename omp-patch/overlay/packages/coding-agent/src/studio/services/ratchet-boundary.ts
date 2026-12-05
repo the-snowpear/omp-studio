@@ -1,4 +1,5 @@
 import * as path from "node:path";
+import { registerRatchetBoundaryPort, type RatchetBoundaryPort } from "../../ratchet/prelude-definition";
 import { requireState, RatchetError } from "../../ratchet/ratchet";
 interface Boundary {
 	flow: string;
@@ -67,3 +68,10 @@ export async function notifyStudioRatchetGate(
 	const boundary = boundaries.get(path.resolve(cwd));
 	if (boundary?.flow === flow) await boundary.onGate?.(variant, result);
 }
+
+export const studioRatchetBoundaryPort: RatchetBoundaryPort = {
+	enforce: enforceStudioRatchetBoundary,
+	setup: notifyStudioRatchetSetup,
+	gate: notifyStudioRatchetGate,
+};
+registerRatchetBoundaryPort(studioRatchetBoundaryPort);

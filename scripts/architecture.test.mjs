@@ -189,12 +189,7 @@ test("renderer sources use the browser primitive boundary for vendor TypeScript"
   assert.deepEqual(violations, [], "use the Vite browser primitives and their separate declarations");
 });
 
-const LEGACY_VERSIONED_SETTINGS = new Set([
-  "apps/renderer/src/settings/runtime18180Settings.ts",
-  "apps/renderer/src/settings/runtime18202Settings.ts",
-  "apps/renderer/src/settings/Runtime1844Rows.tsx",
-  "apps/renderer/src/settings/runtime1921Settings.ts",
-]);
+const LEGACY_VERSIONED_SETTINGS = new Set([]);
 
 test("production files are organized by feature, not runtime version", () => {
   const directories = [
@@ -212,6 +207,7 @@ const COMPOSITION_ROOT_STUDIO_IMPORTS = {
   "cli.ts": [
     "studio/antigravity-mcp-smoke",
     "studio/antigravity-mcp-worker",
+    "studio/runtime-ports",
     "studio/session-purge-worker",
     "studio/session-telemetry-probe",
     "studio/stats-worker",
@@ -225,27 +221,8 @@ const COMPOSITION_ROOT_STUDIO_IMPORTS = {
   "sdk.ts": ["studio/antigravity-mcp-command"],
 };
 
-// Remove an entry in the same change that moves or removes its import.
-const LEGACY_UPSTREAM_STUDIO_IMPORTS = {
-  "daemon/client.ts": ["studio/locale"],
-  "modes/controllers/command-controller.ts": ["studio/services/queued-compaction-service"],
-  "modes/interactive-mode.ts": [
-    "studio/services/loop-service",
-    "studio/services/mode-control-service",
-    "studio/services/pause-service",
-  ],
-  "ratchet/prelude-definition.ts": ["studio/services/ratchet-boundary"],
-  "session/agent-session.ts": ["studio/computer-runtime-lifecycle"],
-  "session/context-usage-runtime.ts": ["studio/services/session-compaction-policy"],
-  "session/session-maintenance.ts": ["studio/services/session-compaction-policy"],
-  "thread/services/index.ts": ["studio/services/studio-thread-service"],
-  "thread/session-mirror.ts": ["studio/services/conversation-entry-identity"],
-  "thread/session-publisher.ts": ["studio/services/conversation-entry-identity"],
-  "tools/computer.ts": ["studio/computer-runtime-lifecycle"],
-  "tools/computer/protocol.ts": ["studio/computer-runtime-lifecycle"],
-  "tools/computer/supervisor.ts": ["studio/computer-runtime-lifecycle"],
-  "tools/computer/worker.ts": ["studio/computer-runtime-lifecycle"],
-};
+// All legacy deep upstream-to-Studio reverse imports were inverted to Seam Ports in M3.
+const LEGACY_UPSTREAM_STUDIO_IMPORTS = {};
 
 // A hunk can begin midway through an import, so match its `from` clause directly.
 const PATCH_STUDIO_IMPORT = /(?:\bfrom\s*|\b(?:import|require)\s*\(\s*|^\s*import\s*)(["'])(?:\.\/|(?:\.\.\/)+|@oh-my-pi\/pi-coding-agent\/)(studio(?:\/[^"'\r\n]+)?)\1/dgm;

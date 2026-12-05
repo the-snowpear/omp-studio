@@ -2,7 +2,10 @@ import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { daemonClient, isolateDaemonForSmokeTest, probeDaemon, smokeTestDaemon } from "../src/daemon/client";
 import { DAEMON_DIR_ENV, DAEMON_IDLE_EXIT_GRACE_ENV, DAEMON_TCP_ENV } from "../src/daemon/protocol";
+import { installStudioRuntimePorts } from "../src/studio/runtime-ports";
 import { isAlive, waitFor } from "./fixtures/daemon-harness";
+
+installStudioRuntimePorts();
 
 const envKeys = [DAEMON_DIR_ENV, DAEMON_TCP_ENV, DAEMON_IDLE_EXIT_GRACE_ENV, "OMP_STUDIO_LOCALE"] as const;
 let previous: Record<string, string | undefined>;

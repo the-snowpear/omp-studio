@@ -171,6 +171,9 @@ export function createInitialClientState(ui: ClientUiState = EMPTY_UI): ClientSt
  * listed explicitly as `false`.
  */
 const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
+  "settings.registry.read": false,
+  "settings.value.set": true,
+  "settings.override.clear": true,
   "commit.draft.select": true,
   "commit.draft.execute": true,
   "history.prompts.delete": true,

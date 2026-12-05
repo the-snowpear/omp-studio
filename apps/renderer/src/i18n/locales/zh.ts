@@ -2170,6 +2170,16 @@ const zhRaw = {
     "statusLocalServiceNotRunning": "本地服务未运行"
   },
   "settings": {
+    registry: {
+      title: "原生运行设置", scope: "运行设置保存范围", global: "用户配置", session: "当前会话",
+      loading: "正在读取生效配置…", saved: "已保存；更高优先级的配置仍然生效。", demoSaved: "演示设置已更新。",
+      apply: "应用", clearSession: "清除会话覆盖", clearGlobal: "恢复用户配置继承",
+      configured: "已配置（内容已隐藏）", notConfigured: "尚未配置", effective: "当前生效值",
+      readOnly: "只读；请使用对应的专用设置面板。", globalOnly: "此设置只能保存到用户配置。",
+      warning: "注意：", restart: "已保存，需重启 Runtime 后生效。", jsonError: "请检查 JSON 语法。",
+      writeError: "无法保存运行设置。", inheritedRules: "只编辑所选层的原始规则；不会复制项目规则或展平路径分组。",
+      layersUnavailable: "此 Runtime 未提供原始规则层，暂时只读。",
+    },
     "title": "设置",
     "subtitle": "全局外观、交互偏好、启动行为与权限控制",
     "tabs": {

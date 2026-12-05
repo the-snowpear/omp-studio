@@ -2170,6 +2170,16 @@ export const en: LocaleDictionary = {
     "statusLocalServiceNotRunning": "Local service not running"
   },
   "settings": {
+    registry: {
+      title: "Native Runtime settings", scope: "Runtime setting scope", global: "User configuration", session: "Current session",
+      loading: "Reading effective settings…", saved: "Saved; higher-priority configuration still takes precedence.", demoSaved: "Demo settings updated.",
+      apply: "Apply", clearSession: "Clear session override", clearGlobal: "Restore inherited user configuration",
+      configured: "Configured (value hidden)", notConfigured: "Not configured", effective: "Effective value",
+      readOnly: "Read-only; use the corresponding dedicated settings panel.", globalOnly: "This setting can only be saved globally.",
+      warning: "Warning:", restart: "Saved; takes effect after a Runtime restart.", jsonError: "Check the JSON syntax.",
+      writeError: "Cannot save Runtime settings.", inheritedRules: "Edit only the authored rules in this layer; project rules and path groups are preserved.",
+      layersUnavailable: "This Runtime does not provide authored rule layers. Read-only until upgraded.",
+    },
     "title": "Settings",
     "subtitle": "Global appearance, interaction preferences, startup behavior, and permissions",
     "tabs": {

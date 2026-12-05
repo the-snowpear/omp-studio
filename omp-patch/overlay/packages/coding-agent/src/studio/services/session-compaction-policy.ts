@@ -1,6 +1,7 @@
 import type { Model } from "@oh-my-pi/pi-ai";
 import type { ScopeLike } from "../../config/registry";
 import type { CompactionSettings } from "../../session/context-settings";
+import { registerCompactionPolicyResolver } from "../../session/context-usage";
 import { resolveModelCompactionSettings } from "../../session/model-compaction-threshold";
 import type { SessionManager } from "../../session/session-manager";
 import {
@@ -41,3 +42,5 @@ export function resolveSessionCompactionSettings(
 					: -1,
 	};
 }
+
+registerCompactionPolicyResolver(resolveSessionCompactionSettings);
