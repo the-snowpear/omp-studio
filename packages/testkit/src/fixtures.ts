@@ -382,6 +382,11 @@ const QUERY_INPUTS = {
   "computer.activity.list": { sessionId: SESSION_ID, limit: 50 },
   "computer.frame.get": { sessionId: SESSION_ID, frameId: "11111111-1111-4111-8111-111111111111" },
   "computer.structure.get": { sessionId: SESSION_ID, leaseId: "fixture-lease", targetId: "display:fixture" },
+  "secrets.detectPaste": { sessionId: SESSION_ID, text: "fixture plain text" },
+  "secrets.register": { sessionId: SESSION_ID, name: "fixture-secret", value: "" },
+  "secrets.listMeta": { sessionId: SESSION_ID },
+  "secrets.remove": { sessionId: SESSION_ID, id: "fixture-secret" },
+  "secrets.activate": { sessionId: SESSION_ID, id: "fixture-secret" },
 } satisfies { readonly [K in QueryName]: QueryInput<K> };
 
 const QUERY_RESPONSES = {
@@ -750,6 +755,11 @@ const QUERY_RESPONSES = {
     queryName: "github.pr.checks",
     result: { workspaceId: WORKSPACE_ID, pullRequestNumber: 1, checks: [], overall: "neutral" },
   },
+  "secrets.detectPaste": { ok: false, queryName: "secrets.detectPaste", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
+  "secrets.register": { ok: false, queryName: "secrets.register", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
+  "secrets.listMeta": { ok: false, queryName: "secrets.listMeta", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
+  "secrets.remove": { ok: false, queryName: "secrets.remove", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
+  "secrets.activate": { ok: false, queryName: "secrets.activate", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
 } satisfies { readonly [K in QueryName]: ClientQueryResponse<K> };
 
 const COMMAND_RUNTIME_INSTALL: ClientCommandRequest<"runtime.install"> = {

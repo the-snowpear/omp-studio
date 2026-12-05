@@ -97,6 +97,52 @@ it("keeps a background tool live across the parent turn and applies its final ca
 });
 
 describe("ConversationStore", () => {
+  it.each(["text", "thinking"] as const)("replaces the %s hold-back prefix, including buffered chunks and empty snapshots", blockType => {
+    const { store, sessionId, frames } = create();
+    store.applyEvent(started(sessionId, "stream"));
+    const send = (text: string, updateMode: "append" | "replace" = "append") => store.applyEvent({
+      kind: "conversation.message.delta", sessionId, turnId: "turn", messageId: "stream", blockId: blockType, blockType, delta: text, updateMode,
+    } as ConversationRuntimeEvent);
+    send("settled prefix"); frames.flush();
+    send(" pending suffix");
+    send("masked $$SEC1$$", "replace"); send(" done"); frames.flush();
+    expect(store.getSnapshot().state.liveMessages.stream?.blocks).toEqual([{ blockId: blockType, blockType, text: "masked $$SEC1$$ done" }]);
+    send("", "replace"); frames.flush();
+    expect(store.getSnapshot().state.liveMessages.stream?.blocks[0]?.text).toBe("");
+    store.dispose();
+  });
+
+  it("allows a terminal replacement to recover a capped UTF-8 block before completing with authoritative text", () => {
+    const { store, sessionId, frames } = create();
+    store.applyEvent(started(sessionId, "stream"));
+    store.applyEvent(delta(sessionId, "stream", "文".repeat(100_000))); frames.flush();
+    expect(store.getSnapshot().state.liveMessages.stream?.blocks[0]?.truncated).toBe(true);
+    store.applyEvent({ ...delta(sessionId, "stream", "short snapshot"), updateMode: "replace" } as ConversationRuntimeEvent);
+    store.applyEvent(delta(sessionId, "stream", " tail")); frames.flush();
+    expect(store.getSnapshot().state.liveMessages.stream?.blocks[0]).toEqual({ blockId: "text", blockType: "text", text: "short snapshot tail" });
+    store.applyEvent({ kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: "stream", item: item("stream", "assistant", "final masked text") }); frames.flush();
+    expect(store.getSnapshot().rows).toMatchObject([{ type: "assistant", segments: [{ type: "text", text: "final masked text" }] }]);
+    expect(store.getSnapshot().state.liveMessages).toEqual({});
+    store.dispose();
+  });
+
+  it("keeps concurrent numeric call ids in invocation order and ignores stale completion or duplicate starts", () => {
+    const { store, sessionId, frames } = create();
+    store.applyEvent(started(sessionId, "parallel"));
+    const startTool = (toolCallId: string, parentToolCallId?: string) => store.applyEvent({ kind: "conversation.tool.started", sessionId, turnId: "turn", messageId: "parallel", toolCallId, toolName: "bash", startedAt: "now", ...(parentToolCallId ? { parentToolCallId } : {}) });
+    const tools = () => store.getSnapshot().rows.flatMap(row => row.type === "assistant" ? row.segments.flatMap(segment => segment.type === "batch" ? segment.tools : []) : []);
+    startTool("12"); startTool("2"); startTool("9", "12"); frames.flush();
+    expect(tools().map(tool => [tool.toolCallId, tool.status])).toEqual([["12", "running"], ["2", "running"], ["9", "running"]]);
+    const complete = (toolCallId: string, turnId = "turn") => store.applyEvent({ kind: "conversation.tool.completed", sessionId, turnId, toolCallId, completedAt: "now", result: { type: "toolResult", toolCallId, isError: false, output: toolCallId } });
+    complete("9"); startTool("9", "12"); complete("12", "stale-turn"); frames.flush();
+    expect(tools().map(tool => [tool.toolCallId, tool.status])).toEqual([["12", "running"], ["2", "running"], ["9", "succeeded"]]);
+    store.applyEvent({ kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: "parallel", item: { ...item("parallel", "assistant", ""), content: [{ type: "toolCall", toolCallId: "12", toolName: "bash" }, { type: "toolCall", toolCallId: "2", toolName: "bash" }] } });
+    complete("2"); complete("12"); store.applyEvent({ kind: "conversation.turn.completed", sessionId, turnId: "turn" }); frames.flush();
+    expect(tools().map(tool => tool.toolCallId)).toEqual(["12", "2", "9"]);
+    expect(tools()[2]).toMatchObject({ parentToolCallId: "12", status: "succeeded" });
+    store.dispose();
+  });
+
   it("hydrates, prepends without duplicates, and preserves oldest-to-newest order", () => {
     const { store } = create();
     store.hydrate({ items: [item("b", "assistant", "B")], olderCursor: "older" as never, headCursor: "head" as never, hasMoreBefore: true });

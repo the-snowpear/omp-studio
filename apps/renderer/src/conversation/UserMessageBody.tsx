@@ -1,3 +1,8 @@
+import type { RichTextPart } from "@omp-studio/studio-protocol";
+import { composerDocToRichText, richTextToComposerDoc } from "../composer/richTextAdapter";
+import { writeRichClipboard } from "../composer/richPaste";
+import { chipPayload } from "../composer/ingest";
+import { readDoc } from "../composer/editorDom";
 import { GitHubReferencePreview } from "../composer/GitHubReferencePreview";
 import { SessionReferenceDialog } from "../composer/SessionReferenceDialog";
 import { useSessionReferences } from "../composer/SessionReferences";
@@ -84,7 +89,8 @@ function UserCapsule({
   return (<>
     <span
       className={`cm-chip cm-chip-${chip.kind} is-static`}
-      title={chip.path ?? chip.name ?? chip.label}
+      title={chip.kind === "secret" ? undefined : chip.path ?? chip.name ?? chip.label}
+      data-chip={chipPayload(chip)}
       data-copy={copy}
       {...(chip.reference ? { role: "button", tabIndex: 0,
         onClick: () => setReferenceOpen(true), onKeyDown: (event: KeyboardEvent<HTMLSpanElement>) => {
@@ -208,6 +214,8 @@ function RichUserText({
 export function UserMessageBody({
   text,
   doc,
+  richText,
+  sessionId,
   thumbs,
   magicKeywords,
   copyText,
@@ -215,6 +223,8 @@ export function UserMessageBody({
 }: {
   text: string;
   doc?: ComposerDoc;
+  richText?: readonly RichTextPart[];
+  sessionId?: string;
   thumbs?: readonly UserMessageThumb[];
   magicKeywords?: boolean;
   copyText?: string;
@@ -224,8 +234,8 @@ export function UserMessageBody({
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const [preview, setPreview] = useState<ImagePreviewSubject | null>(null);
   const display = useMemo(
-    () => attachUserThumbs(displayDocForUserMessage(text, doc, undefined, zh), thumbs ?? []),
-    [text, doc, thumbs, zh],
+    () => attachUserThumbs(richText ? richTextToComposerDoc(richText, { ...(sessionId ? { sessionId } : {}), zh }) : displayDocForUserMessage(text, doc, undefined, zh), thumbs ?? []),
+    [text, doc, richText, sessionId, thumbs, zh],
   );
     const chips = docHasDisplayChips(display);
     // 每个 subject 都带一份等长的 data URL（`imagePreviewUrl` 是字符串拼接），
@@ -248,8 +258,11 @@ export function UserMessageBody({
     if (!range.intersectsNode(host)) return;
     if (host.querySelector(".cm-chip") === null) return;
     const serialized = serializedCopyFromHost(host, range);
-    if (serialized.length === 0) return;
+    const copied = host.ownerDocument.createElement("div");
+    copied.append(range.cloneContents());
+    const selected = readDoc(copied, new Map());
     event.preventDefault();
+    writeRichClipboard(event.clipboardData, composerDocToRichText(selected), sessionId);
     event.clipboardData.setData("text/plain", serialized);
   };
 
@@ -287,7 +300,7 @@ export function UserMessageBody({
     <ImagePreview image={preview} onClose={() => setPreview(null)} />
   );
 
-  if (actions === undefined && (copyText === undefined || copyText.length === 0) && thumbsRow === null) {
+  if (!chips && actions === undefined && (copyText === undefined || copyText.length === 0) && thumbsRow === null) {
     return (
       <>
         {body}

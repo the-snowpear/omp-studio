@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { NamedSecretsPane } from "./NamedSecretsPane";
 import { AppSelect } from "../AppSelect";
 import { useI18n } from "../i18n";
 import { SettingRow, SettingSection, Switch } from "./SettingRow";
@@ -88,6 +89,7 @@ export function PermissionsTab({ ctl, demo, runtime, registry = false }: { ctl: 
           </button>
         </SettingRow>
       </SettingSection>
+      <NamedSecretsPane />
       {!registry ? <SettingSection title={t("settings.permissions.sectionPrivacy")}>
         <RuntimeScalarRow
           runtime={runtime}

@@ -14,6 +14,13 @@ import { acquireTab, getTab, listTabs, releaseTab, runInTab } from "../src/tools
 import { StudioBrowserObservationService } from "../src/studio/services/browser-observation-service";
 import { studioTabIdentity } from "../src/studio/services/browser-tab-control";
 import { type BrowserObservationEvent } from "../src/studio/browser-observation-protocol";
+import { EventEmitter } from "node:events";
+import type { CDPSession } from "puppeteer-core";
+import type { ChromeDialogSources } from "../src/tools/browser/chrome-dialogs";
+import {
+	NativeBrowserObservationAdapter,
+	readBrowserChromeDialogs,
+} from "../src/studio/services/browser-observation-adapter";
 
 test("native Edge keeps Chromium-only actions available without granting them to an unknown engine", async () => {
 	const sessionId = "engine-probe",
@@ -226,3 +233,120 @@ test.skipIf(process.env.OMP_STUDIO_BROWSER_E2E !== "1" || !process.env.OMP_STUDI
 	},
 	60000,
 );
+
+test("native Chrome dialogs are explicitly unavailable on Windows/Linux and report missing macOS Accessibility", async () => {
+	let nativeReads = 0;
+	const sources: ChromeDialogSources = {
+		platform: "win32",
+		roster: () => {
+			nativeReads++;
+			return [];
+		},
+		tabs: () => [],
+		withAx: async use => {
+			nativeReads++;
+			return use({ granted: false } as Parameters<Parameters<ChromeDialogSources["withAx"]>[0]>[0]);
+		},
+	};
+	for (const platform of ["win32", "linux"])
+		expect(await readBrowserChromeDialogs("workspace", { ...sources, platform })).toEqual({
+			available: false,
+			unavailableReason: "macos-accessibility-only",
+			rows: [],
+		});
+	expect(nativeReads).toBe(0);
+	const denied = await readBrowserChromeDialogs("workspace", { ...sources, platform: "darwin" });
+	expect(denied.available).toBe(false);
+	expect(denied.unavailableReason).toContain("Accessibility");
+	expect(denied.rows).toEqual([]);
+});
+
+test("passive inspection separates JavaScript and DOM dialogs and preserves download v2 warnings without attributing ambiguous files", async () => {
+	const cdp = Object.assign(new EventEmitter(), {
+		send: async (method: string) =>
+			method === "Runtime.evaluate"
+				? { result: { value: [{ selector: "#export", text: "Export report", buttons: ["Export", "Cancel"] }] } }
+				: {},
+		detach: async () => {},
+	});
+	const connection = Object.assign(new EventEmitter(), { send: async () => ({}), createSession: () => cdp });
+	const tab = {
+		backend: "worker",
+		name: "download-v2",
+		targetId: "target-v2",
+		ownerSessionId: "owner-v2",
+		state: "alive",
+		frozen: false,
+		browser: { kind: { kind: "relay" }, browser: { _connection: connection } },
+	} as unknown as TabSession;
+	const create = spyOn(tabSupervisor, "createStudioBrowserObservation").mockResolvedValue(
+		cdp as unknown as CDPSession,
+	);
+	const run = spyOn(tabSupervisor, "runInTab").mockResolvedValue({ returnValue: [] } as Awaited<
+		ReturnType<typeof runInTab>
+	>);
+	const adapter = new NativeBrowserObservationAdapter(tab, {} as ToolSession, () => true);
+	try {
+		await adapter.start();
+		for (const type of ["alert", "confirm", "prompt", "beforeunload"]) {
+			cdp.emit("Page.javascriptDialogOpening", { type, message: "Native dialog", defaultPrompt: "Keep me" });
+			const dialogs = await adapter.dialogs();
+			expect(dialogs.jsDialogs).toEqual({
+				available: true,
+				rows: [{ type, message: "Native dialog", defaultValue: "Keep me" }],
+			});
+			expect(dialogs.pageDialogs).toMatchObject({
+				available: false,
+				unavailableReason: "js-dialog-blocks-page",
+				rows: [],
+			});
+			cdp.emit("Page.javascriptDialogClosed");
+		}
+		expect((await adapter.dialogs()).pageDialogs).toEqual({
+			available: true,
+			rows: [{ selector: "#export", text: "Export report", buttons: ["Export", "Cancel"] }],
+		});
+		const download = {
+			id: 11,
+			url: "https://download.test/report",
+			filename: "/downloads/report.zip",
+			suggestedFilename: "report.zip",
+			state: "in_progress",
+			danger: "uncommon",
+			fileSize: -1,
+			bytesReceived: 24,
+		};
+		connection.emit("OMP.download", { targetId: "somebody-else", download });
+		expect((await adapter.inspect("downloads")).rows).toEqual([]);
+		connection.emit("OMP.download", { targetId: tab.targetId, download });
+		connection.emit("OMP.download", {
+			targetId: tab.targetId,
+			download: { ...download, id: 12, state: "interrupted", danger: "safe", error: "NETWORK_FAILED" },
+		});
+		connection.emit("OMP.downloadSeen", {
+			targetId: tab.targetId,
+			url: download.url,
+			reason: "matched two tabs, so omp gave it to none",
+		});
+		const inspection = await adapter.inspect("downloads");
+		expect(inspection.rows).toMatchObject([
+			{
+				name: "report.zip",
+				state: "dangerous",
+				danger: "uncommon",
+				ambiguous: false,
+				tabId: studioTabIdentity(tab),
+			},
+			{ state: "interrupted", interruptReason: "NETWORK_FAILED", danger: "safe" },
+			{ state: "unattributed", ambiguous: true, attributionReason: "matched two tabs, so omp gave it to none" },
+		]);
+		expect(inspection.rows.at(-1)).not.toHaveProperty("tabId");
+		adapter.dispose();
+		expect(connection.listenerCount("OMP.download")).toBe(0);
+		expect(connection.listenerCount("OMP.downloadSeen")).toBe(0);
+	} finally {
+		adapter.dispose();
+		create.mockRestore();
+		run.mockRestore();
+	}
+});

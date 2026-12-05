@@ -1,13 +1,14 @@
 import { AppSelect } from "../AppSelect";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClientBootstrap, StudioClient } from "@omp-studio/client-contract";
-import type { BrowserObservationEvent, BrowserObservationInput, BrowserObservationResultMap, StudioBrowserTab } from "@omp-studio/studio-protocol";
+import type { BrowserInspectionView, BrowserObservationEvent, BrowserObservationInput, BrowserObservationResultMap, BrowserPageInspection, StudioBrowserTab } from "@omp-studio/studio-protocol";
 import { BrowserStartPanel } from "./ManagedBrowserPane";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { WorkspaceEmpty } from "../workspaces/Workspace";
-import { getPreviewBrowserTab, PREVIEW_BROWSER_IMAGE } from "../preview/browserPreview";
+import { getPreviewBrowserTab, previewBrowserInspection, PREVIEW_BROWSER_IMAGE } from "../preview/browserPreview";
+import { BrowserInspectionContent } from "./BrowserInspection";
 import "./browser.css";
 import { useSurfaceDocument, useSurfaceChrome } from "../dock/SurfaceContext";
 import { useBrowserVisible } from "./useNativeBrowserObservation";
@@ -50,6 +51,8 @@ function LegacyBrowserPane({ client, sessionId, available, visible, capabilities
   const [tabs, setTabs] = useState<StudioBrowserTab[]>([]); const [selected, setSelected] = useState("");
   const [state, setState] = useState<Extract<BrowserObservationEvent, { kind: "state" }>>();
   const [frame, setFrame] = useState<Extract<BrowserObservationEvent, { kind: "frame" }>>();
+  const [inspection, setInspection] = useState<BrowserPageInspection>();
+  const [inspectionView, setInspectionView] = useState<BrowserInspectionView | "activity">("activity");
   const [error, setError] = useState(""); const [busy, setBusy] = useState(false); const [observing, setObserving] = useState(false); const [url, setUrl] = useState("");
   const observation = useRef<string | undefined>(undefined); const epoch = useRef(0); const scope = useRef(""); const urlDirty = useRef(false); const picture = useRef<HTMLImageElement>(null);
   const chrome = useSurfaceChrome();
@@ -61,10 +64,11 @@ function LegacyBrowserPane({ client, sessionId, available, visible, capabilities
   const enabled = preview || (available && !!sessionId && capabilities?.capabilities.some(item => item.id === "browser.tabs.get" && item.grade !== "unavailable") === true);
   const canObserve = preview || (enabled && !!chrome?.attachBrowserObservation && capabilities?.capabilities.some(item => item.id === "browser.observe.prepare" && item.grade !== "unavailable") === true);
   const human = state?.control === "human";
-  const detach = useCallback(() => { const id = observation.current; observation.current = undefined; if (id) void chrome?.detachBrowserObservation?.({ observationId: id }); setObserving(false); setFrame(undefined); setState(undefined); }, [chrome]);
+  const detach = useCallback(() => { const id = observation.current; observation.current = undefined; if (id) void chrome?.detachBrowserObservation?.({ observationId: id }); setObserving(false); setFrame(undefined); setState(undefined); setInspection(undefined); }, [chrome]);
   const send = useCallback(async (input: BrowserObservationInput) => {
     if (preview) {
       const demoTab = getPreviewBrowserTab(zhRef.current);
+      if (input.kind === "inspect") setInspection(previewBrowserInspection(input.view, zhRef.current));
       if (input.kind === "take" || input.kind === "release") setState(current => ({ kind: "state", observationId: "demo", tabId: demoTab.id, title: demoTab.title, url: demoTab.url, busy: false, frozen: false, ...current, control: input.kind === "take" ? "human" : "agent" }));
       return;
     }
@@ -83,6 +87,7 @@ function LegacyBrowserPane({ client, sessionId, available, visible, capabilities
     const demoTab = getPreviewBrowserTab(zh);
     setTabs([demoTab]);
     setState(current => current ? { ...current, title: demoTab.title, url: demoTab.url } : current);
+    setInspection(current => current ? previewBrowserInspection(current.view, zh) : current);
   }, [preview, zh]);
   useEffect(() => {
     epoch.current++; detach();
@@ -103,8 +108,9 @@ function LegacyBrowserPane({ client, sessionId, available, visible, capabilities
       if (!active || observation.current !== event.observationId) return;
       if (event.kind === "frame") setFrame(event);
       else if (event.kind === "state") { setState(event); if (!urlDirty.current) setUrl(event.url); }
+      else if (event.kind === "inspection") setInspection(event.inspection);
       else if (event.kind === "error") setError(event.message);
-      else { observation.current = undefined; setObserving(false); setFrame(undefined); setState(undefined); }
+      else { observation.current = undefined; setObserving(false); setFrame(undefined); setState(undefined); setInspection(undefined); }
     });
     const heartbeat = setInterval(() => { if (observation.current && !document.hidden) void send({ kind: "ping" }); }, 5000);
     const hide = () => { if (document.hidden) { epoch.current++; detach(); } }; document.addEventListener("visibilitychange", hide);
@@ -115,7 +121,7 @@ function LegacyBrowserPane({ client, sessionId, available, visible, capabilities
     const target = tabs.find(tab => tab.id === selected); if (!target?.observable || !canObserve || busy || !visible) return;
     const generation = ++epoch.current; detach(); setBusy(true); setError(""); urlDirty.current = false; setUrl(target.url);
     try {
-      if (preview) { setObserving(true); setState({ kind: "state", observationId: "demo", tabId: target.id, title: target.title, url: target.url, busy: false, frozen: false, control: "agent" }); return; }
+      if (preview) { setObserving(true); setState({ kind: "state", observationId: "demo", tabId: target.id, title: target.title, url: target.url, busy: false, frozen: false, control: "agent" }); setInspection(previewBrowserInspection(inspectionView === "activity" ? "console" : inspectionView, zh)); return; }
       const handle = await client.command("browser.observe.prepare", { sessionId: sessionId!, tabId: selected });
       const { result } = await waitReceipt<{ result: BrowserObservationResultMap["browser.observe.prepare"] }>(client, handle.requestId);
       if (generation !== epoch.current || !visible || document.hidden) return; observation.current = result.observationId;
@@ -124,7 +130,7 @@ function LegacyBrowserPane({ client, sessionId, available, visible, capabilities
       const attached = await chrome?.attachBrowserObservation?.(attachment);
       if (generation !== epoch.current) { void chrome?.detachBrowserObservation?.({ observationId: result.observationId }); return; }
       if (!attached?.ok) throw new Error(attached?.message ?? "Desktop observation unavailable");
-      if (result.generation) await send({ kind: "visibility", visible: true, capture: true });
+      if (result.generation) { await send({ kind: "visibility", visible: true, capture: true }); await send({ kind: "inspect", view: inspectionView === "activity" ? "console" : inspectionView }); }
       setObserving(true);
     } catch (cause) { if (generation === epoch.current) { detach(); setError(hostErrorMessage(cause, zh ? "无法观察此标签" : "Cannot observe this tab")); } }
     finally { if (generation === epoch.current) setBusy(false); }
@@ -148,6 +154,7 @@ function LegacyBrowserPane({ client, sessionId, available, visible, capabilities
         {frame || preview ? <img ref={picture} alt={zh ? "当前浏览器画面" : "Current browser image"} draggable={false} src={preview ? PREVIEW_BROWSER_IMAGE : `data:image/jpeg;base64,${frame!.data}`} onLoad={event => { const image = event.currentTarget; if (image.naturalWidth > 4096 || image.naturalHeight > 4096 || image.naturalWidth * image.naturalHeight > 4_000_000) { setError(zh ? "画面超过资源限制" : "Frame exceeds the resource budget"); detach(); return; } if (!preview && frame) void send({ kind: "ack", sequence: frame.sequence }); }} onError={() => { setError(zh ? "浏览器画面无法解码" : "Browser frame could not be decoded"); detach(); }} onContextMenu={event => event.preventDefault()} onMouseDown={event => { if (!human || !frame) return; event.preventDefault(); event.currentTarget.parentElement?.focus(); const point = coordinates(event.clientX, event.clientY); if (point) void send({ kind: "click", sequence: frame.sequence, ...point, button: event.button === 2 ? "right" : "left" }); }} /> : <p>{zh ? "等待浏览器画面…" : "Waiting for browser frames…"}</p>}
       </div>
       <p className="browser-hint">{human ? zh ? "点击画面后可输入、滚动或粘贴。关闭面板会释放接管。" : "Click the image to type, scroll or paste. Closing the panel releases control." : zh ? "观看使用 OMP 的同一标签，不会打开另一份网页。" : "Viewing uses OMP's same tab and does not open another page."}</p>
+      <div className="browser-legacy-inspection"><div className="browser-toolbar"><AppSelect aria-label={zh ? "浏览器检查视图" : "Browser inspection view"} value={inspectionView} onChange={event => { const view = event.target.value as BrowserInspectionView | "activity"; setInspectionView(view); setInspection(undefined); void send({ kind: "inspect", view: view === "activity" ? "console" : view }); }}><option value="activity">{zh ? "弹窗与活动" : "Dialogs and activity"}</option><option value="console">Console</option><option value="network">Network</option><option value="downloads">{zh ? "下载" : "Downloads"}</option></AppSelect><button type="button" className="btn small outline" onClick={() => void send({ kind: "inspect", view: inspectionView === "activity" ? "console" : inspectionView })}>{zh ? "刷新检查" : "Refresh inspection"}</button></div><BrowserInspectionContent inspection={inspection} activityOnly={inspectionView === "activity"} copy={(cn, en) => zh ? cn : en} /></div>
     </> : null}
   </section>;
 }

@@ -4,6 +4,11 @@ import * as path from "node:path";
 import { logger } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../../tools/tool-errors";
 import type { AgentSession } from "../../session/agent-session";
+import type { EvalPreludeDefinition } from "../../eval/preludes";
+import type { BrowserParams, BrowserPreludeDetails } from "../../tools/browser/actions";
+import type { ActDecision } from "../../tools/act/decide";
+import type { FormSummary } from "../../tools/browser/forms";
+import type { BrowserActivitySummary } from "../browser-observation-protocol";
 import { startRelayServer, type RelayServer } from "../../tools/browser/relay/server";
 import { installManagedBrowserPort, type RelayKind } from "../../tools/browser/relay/kind";
 import { acquireBrowser, holdBrowser, releaseBrowser } from "../../tools/browser/registry";
@@ -26,6 +31,108 @@ import type {
 	WebMcpInvokeResult,
 } from "../webmcp-protocol";
 import { ownedStudioSessions } from "./owned-sessions";
+
+type PreludeInvoke = NonNullable<EvalPreludeDefinition["invoke"]>;
+
+/** A scoped observer of the existing browser prelude, never another action/judge executor.
+ * v19.4.3 exposes act's decision as details.value, but expect only returns a boolean;
+ * its native confidence/rejection wording is retained in summary rather than invented.
+ */
+export class StudioBrowserActivity {
+	readonly #rows = new WeakMap<TabSession, BrowserActivitySummary[]>();
+	readonly #bindings = new Map<EvalPreludeDefinition, { original: PreludeInvoke; observed: PreludeInvoke }>();
+	#disposed = false;
+	constructor(readonly session: AgentSession) {
+		this.attach();
+	}
+	attach(): void {
+		if (this.#disposed) return;
+		const definition = this.session.studioToolSession?.getEvalPreludes?.().find(row => row.name === "browser");
+		if (!definition?.invoke || this.#bindings.has(definition)) return;
+		const original = definition.invoke;
+		const observed: PreludeInvoke = async (parameters, context) => {
+			const params = parameters as BrowserParams;
+			const form =
+				params.action === "call" && Array.isArray(params.chain)
+					? params.chain.find(step => step.method === "form")
+					: undefined;
+			const method =
+				params.action === "act" || params.action === "expect" ? params.action : form ? "form" : undefined;
+			const name = params.name ?? "main";
+			const tab =
+				getTab(params.app === "embedded" ? `${this.session.sessionId}::${name}` : name) ??
+				getTab(`${this.session.sessionId}::${name}`);
+			if (!method || !tab || tab.ownerSessionId !== this.session.studioEvalKernelOwnerId)
+				return original.call(definition, parameters, context);
+			const intent =
+				method === "act"
+					? params.intent
+					: method === "expect"
+						? params.condition
+						: typeof form?.args?.[0] === "string"
+							? form.args[0]
+							: undefined;
+			const row: BrowserActivitySummary = {
+				id: context.toolCallId,
+				method,
+				status: "running",
+				...(intent === undefined ? {} : { intent: intent.slice(0, 4096) }),
+			};
+			const rows = this.#rows.get(tab) ?? [];
+			this.#rows.set(tab, [...rows, row].slice(-20));
+			try {
+				const result = await original.call(definition, parameters, context);
+				row.status = result.isError ? "rejected" : "completed";
+				const summary = result.content
+					.filter(item => item.type === "text")
+					.map(item => item.text)
+					.join("\n")
+					.slice(0, 4096);
+				if (summary) row.summary = summary;
+				if (result.isError) row.rejection = summary;
+				else {
+					const value = (result.details as BrowserPreludeDetails).value;
+					if (method === "act") {
+						const decision = value as ActDecision;
+						row.matchedAction = {
+							ref: decision.ref,
+							role: decision.role,
+							label: decision.label.slice(0, 4096),
+							action: decision.acted,
+						};
+						row.confidence = decision.probability;
+					} else if (method === "expect") {
+						row.pass = value as boolean;
+						if (!row.pass) {
+							row.status = "rejected";
+							row.rejection = summary;
+						}
+					} else {
+						const forms = (Array.isArray(value) ? value : [value]) as FormSummary[];
+						row.fields = forms.reduce((count, entry) => count + entry.fields.length, 0);
+					}
+				}
+				return result;
+			} catch (cause) {
+				row.status = "rejected";
+				row.rejection = String(cause).slice(0, 4096);
+				throw cause;
+			}
+		};
+		this.#bindings.set(definition, { original, observed });
+		definition.invoke = observed;
+	}
+	read(tab: TabSession): BrowserActivitySummary[] {
+		this.attach();
+		return this.#rows.get(tab) ?? [];
+	}
+	dispose(): void {
+		this.#disposed = true;
+		for (const [definition, { original, observed }] of this.#bindings)
+			if (definition.invoke === observed) definition.invoke = original;
+		this.#bindings.clear();
+	}
+}
 
 const services = new Map<string, StudioManagedBrowserService>();
 

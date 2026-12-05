@@ -1,3 +1,4 @@
+import { composerDocToRichText, localizedAtomChipLabel, richTextToPlainCopy } from "./richTextAdapter";
 import { nextGithubReference, serializeGithubReference } from "./githubReference";
 import { nextBrowserReference, serializeBrowserReference } from "./browserReference";
 import { gitCommitReferenceLabel, nextGitCommitReference, serializeGitCommitReference } from "./gitCommitReference";
@@ -18,8 +19,8 @@ export function localizeImageChipLabel(label: string, zh: boolean): string {
 
 function localizeImageChips(doc: ComposerDoc, zh: boolean): ComposerDoc {
   return { nodes: doc.nodes.map(node => {
-    if (node.type !== "chip" || node.chip.kind !== "image") return node;
-    const label = localizeImageChipLabel(node.chip.label, zh);
+    if (node.type !== "chip") return node;
+    const label = node.chip.kind === "image" ? localizeImageChipLabel(node.chip.label, zh) : localizedAtomChipLabel(node.chip, zh);
     return label === node.chip.label ? node : { ...node, chip: { ...node.chip, label } };
   }) };
 }
@@ -37,6 +38,9 @@ export function quoteMentionPath(path: string): string {
 
 export function serializeChip(chip: ComposerChip, imageIndex?: number): string {
   switch (chip.kind) {
+    case "secret": return chip.secretAtom?.ephemeral ? "" : `@s:${chip.secretAtom?.id ?? chip.name ?? ""}`;
+    case "video": return chip.atom?.type === "video" ? `$$VID${chip.atom.ref ?? chip.atom.n}$$` : chip.path ? `@${quoteMentionPath(chip.path)}` : chip.label;
+    case "paste": return chip.atom?.type === "paste" ? richTextToPlainCopy(chip.atom.content) : "";
     case "github": return chip.reference && chip.reference.kind !== "commit" && chip.reference.kind !== "browser" ? serializeGithubReference(chip.reference) : chip.label;
     case "browser": return chip.reference?.kind === "browser" ? serializeBrowserReference(chip.reference) : chip.label;
     case "session": return chip.sessionReference ? serializeSessionReference(chip.sessionReference) : chip.label;
@@ -85,7 +89,7 @@ export function serializeDoc(doc: ComposerDoc): { text: string; images: PromptIm
 
 export function snapshotFromDoc(doc: ComposerDoc): ComposerSnapshot {
   const { text, images } = serializeDoc(doc);
-  return { text, images, doc };
+  return { text, images, doc, ...(doc.nodes.some(node => node.type === "chip" && node.chip.kind !== "mode") ? { richText: composerDocToRichText(doc) } : {}) };
 }
 
 export function hasSerializedReference(text: string): boolean {
@@ -123,7 +127,7 @@ export function docIsEmpty(doc: ComposerDoc): boolean {
 }
 
 export function snapshotIsEmpty(snapshot: ComposerSnapshot): boolean {
-  if (snapshot.doc.nodes.some((node) => node.type === "chip" && node.chip.kind === "mode")) return false;
+  if (snapshot.doc.nodes.some((node) => node.type === "chip")) return false;
   return snapshot.text.trim().length === 0 && snapshot.images.length === 0;
 }
 
@@ -161,6 +165,7 @@ function firstMatch(
 }
 
 function mentionChipFromPath(raw: string): ComposerChip {
+  if (/^s:[a-z0-9][a-z0-9._-]{0,63}$/u.test(raw)) return { id: newChipId(), kind: "secret", label: `@${raw}`, secretAtom: { kind: "secret", id: raw.slice(2) } };
   const normalized = raw.replaceAll("\\", "/");
   if (normalized.endsWith("/")) {
     const path = normalized.replace(/\/+$/u, "");

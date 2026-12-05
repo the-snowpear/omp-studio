@@ -39,6 +39,11 @@ function chipLabelHtml(label: string): string {
   return `<span class="cm-chip-sizer" aria-hidden="true">${inner}</span><span class="cm-chip-clip"><span class="cm-chip-scroll">${inner}</span></span>`;
 }
 
+export function relabelChipElement(chip: HTMLElement, label: string, zh: boolean): void {
+  writeChipLabel(chip, label);
+  chip.querySelector(".cm-chip-x")?.setAttribute("aria-label", removeChipLabel(label, zh));
+}
+
 function writeChipLabel(chip: HTMLElement, label: string): void {
   const host = chip.querySelector(".cm-chip-label");
   if (host) host.innerHTML = chipLabelHtml(label);
@@ -92,7 +97,7 @@ export function createChipElement(chip: ComposerChip, document: Document = globa
     span.setAttribute("aria-label", chip.label);
   }
   span.dataset.chip = chipPayload(chip);
-  span.title = chip.path ?? chip.name ?? chip.label;
+  if (chip.kind !== "secret") span.title = chip.path ?? chip.name ?? chip.label;
   const icon = chip.kind === "mode" ? "" : iconSvg(chipIconName(chip.kind), "sm");
   span.innerHTML = `${icon}<span class="cm-chip-label">${chipLabelHtml(chip.label)}</span>${removeButtonHtml(chip.label)}`;
   return span;

@@ -2,7 +2,7 @@ import { setAskText } from "./test/askEditor";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ClientInteraction, InteractionId, SessionId } from "@omp-studio/client-contract";
-import { InteractionDeck, InteractionPrompt } from "./InteractionDeck";
+import { InteractionDeck, InteractionPrompt, type ExternalApprovalResolution } from "./InteractionDeck";
 import { I18nProvider } from "./i18n";
 import { PreviewSurface } from "./preview/PreviewContext";
 
@@ -90,6 +90,59 @@ function ask(questions: ReadonlyArray<{ id: string; question: string; header?: s
 }
 
 describe("InteractionDeck real cards", () => {
+  it.each([false, true])("closes only the exact externally answered tool and keeps its notice reactive (preview=%s)", preview => {
+    const onRespond = vi.fn();
+    const active = { ...approval("Allow nested?"), detail: { toolCallId: "nested", parentToolCallId: "eval", toolName: "bash" } } as ClientInteraction;
+    const resolution: ExternalApprovalResolution = { by: "extension", toolCallId: "nested", parentToolCallId: "eval", approved: true, interactionId: active.interactionId, leaseGeneration: 1 };
+    const surface = (language: "zh" | "en", externalResolution?: ExternalApprovalResolution, interaction: ClientInteraction | null = active) => <I18nProvider forcedLanguage={language}><PreviewSurface preview={preview}><InteractionDeck interaction={interaction} externalResolution={externalResolution} disabled={false} onRespond={onRespond} /></PreviewSurface></I18nProvider>;
+    const view = render(surface("zh"));
+    expect(view.getByRole("button", { name: "允许一次" })).toBeTruthy();
+    view.rerender(surface("zh", { ...resolution, toolCallId: "sibling" }));
+    expect(view.getByRole("button", { name: "允许一次" })).toBeTruthy();
+    view.rerender(surface("zh", { ...resolution, parentToolCallId: "other-eval" }));
+    expect(view.getByRole("button", { name: "允许一次" })).toBeTruthy();
+    view.rerender(surface("zh", { ...resolution, leaseGeneration: 2 }));
+    expect(view.getByRole("button", { name: "允许一次" })).toBeTruthy();
+    view.rerender(surface("zh", resolution));
+    expect(view.queryByRole("button", { name: "允许一次" })).toBeNull();
+    expect(view.getByRole("status").textContent).toBe("已由外部扩展批准");
+    view.rerender(surface("en", resolution, null));
+    expect(view.getByRole("status").textContent).toBe("Approved by external extension");
+    expect(view.getByRole("status").getAttribute("data-tool-call-id")).toBe("nested");
+    view.rerender(surface("zh", resolution, null));
+    expect(view.getByRole("status").textContent).toBe("已由外部扩展批准");
+    expect(onRespond).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("reports external denial briefly without leaving an actionable approval", async () => {
+    vi.useFakeTimers();
+    try {
+      const active = { ...approval("Allow?"), detail: { toolCallId: "denied" } } as ClientInteraction;
+      const resolution: ExternalApprovalResolution = { by: "extension", toolCallId: "denied", approved: false };
+      const view = render(<I18nProvider forcedLanguage="en"><InteractionDeck interaction={active} externalResolution={resolution} onRespond={() => {}} disabled={false} /></I18nProvider>);
+      expect(view.getByRole("status").textContent).toBe("Denied by external extension");
+      expect(view.queryByRole("button", { name: "Allow once" })).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_100); });
+      expect(view.queryByRole("status")).toBeNull();
+      view.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("does not apply a previous card's late submit failure to the next concurrent approval", async () => {
+    let finish!: (value: boolean) => void;
+    const first = approval("First");
+    const second = { ...approval("Second"), interactionId: "next-approval" as InteractionId };
+    const response = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    const view = render(<InteractionPrompt interaction={first} onRespond={response} />);
+    fireEvent.click(view.getByRole("button", { name: "允许一次" }));
+    view.rerender(<InteractionPrompt interaction={second} onRespond={response} />);
+    await act(async () => { finish(false); });
+    expect(view.container.textContent).not.toContain("提交未完成");
+    expect((view.getByRole("button", { name: "允许一次" }) as HTMLButtonElement).disabled).toBe(false);
+    view.unmount();
+  });
+
   it("select uses the preview Ask layout and submits the picked option id", () => {
     const onRespond = vi.fn();
     render(<InteractionPrompt interaction={select("Which backend?", ["SQLite", "PostgreSQL"])} onRespond={onRespond} />);

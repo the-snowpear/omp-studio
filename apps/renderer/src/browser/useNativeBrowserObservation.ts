@@ -60,7 +60,8 @@ export function useNativeBrowserObservation(options: { client?: StudioClient | u
   const zhRef = useRef(zh);
   zhRef.current = zh;
   const descriptor = options.page?.descriptor;
-  const eligible = descriptor?.transport === "frames" && descriptor.capabilities.observe;
+  const tabId = descriptor?.transport === "embedded" ? descriptor.generation : options.page?.id;
+  const eligible = !!descriptor && descriptor.capabilities.observe && (descriptor.transport === "frames" || descriptor.transport === "embedded" && !!options.inspection);
   const active = shown && eligible && (!options.capture || !paused);
   useEffect(() => {
     if (preview && active && options.inspection && current.current && !current.current.stopped) {
@@ -136,7 +137,7 @@ export function useNativeBrowserObservation(options: { client?: StudioClient | u
     controls.current = controller;
     const off = !preview ? chrome?.onBrowserObservation?.(event => {
       if (disposed || epoch.current !== run || !handle || handle.stopped || event.observationId !== handle.id) return;
-      if ("tabId" in event && event.tabId !== options.page!.id) return;
+      if ("tabId" in event && event.tabId !== tabId) return;
       if ("generation" in event && event.generation !== handle.generation) return;
       if (event.kind === "state") {
         if (handle.loaded && event.documentEpoch !== handle.loaded.documentEpoch) { handle.loaded = undefined; frames.publish(undefined); }
@@ -160,7 +161,7 @@ export function useNativeBrowserObservation(options: { client?: StudioClient | u
         if (options.capture) { handle.frame = previewBrowserFrame(options.page!.id, descriptor.generation); frames.publish(handle.frame); }
         if (options.inspection) setInspection(previewBrowserInspection(options.inspection, zhRef.current));
       } else {
-        const receipt = await options.client!.command("browser.observe.prepare", { sessionId: options.session!.id, tabId: options.page!.id });
+        const receipt = await options.client!.command("browser.observe.prepare", { sessionId: options.session!.id, tabId: tabId! });
         const result = (await waitReceipt<{ result: BrowserObservationResultMap["browser.observe.prepare"] }>(options.client!, receipt.requestId)).result;
         if (disposed || epoch.current !== run) { await chrome?.detachBrowserObservation?.({ observationId: result.observationId }); return; }
         handle = { id: result.observationId, generation: result.generation ?? descriptor.generation, taking: false, stopped: false, returned: new Set() };
@@ -173,7 +174,7 @@ export function useNativeBrowserObservation(options: { client?: StudioClient | u
         if (options.inspection) await send({ kind: "inspect", view: options.inspection });
         heartbeat = view.setInterval(() => { if (!document.hidden && !disposed) void send({ kind: "ping" }).catch(report); }, 5000);
       }
-      if (!disposed) unbind = options.session!.bindPage(options.page!.id, controller);
+      if (!disposed && descriptor.transport !== "embedded") unbind = options.session!.bindPage(options.page!.id, controller);
     })().catch(cause => { if (!disposed && epoch.current === run) { report(cause); void stop(); } }).finally(() => { if (!disposed && epoch.current === run) setConnecting(false); });
     return () => { disposed = true; epoch.current++; unbind?.(); off?.(); if (controls.current === controller) controls.current = undefined; void stop(); };
   }, [options.client, options.session, options.page?.id, descriptor?.generation, active, options.capture, options.inspection, preview, chrome, document, revision]);

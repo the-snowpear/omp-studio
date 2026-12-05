@@ -75,18 +75,26 @@ import { RUNTIME_FEATURE_KINDS, RUNTIME_FEATURE_READ_KINDS } from "./generated/c
 import { validateRuntimeFeatureOperation } from "./runtime-features-protocol";
 import { ANNOTATION_OPERATION_KINDS } from "./generated/contracts/annotations";
 import { validateAnnotationOperation } from "./annotations-protocol";
+import {
+	SECRETS_KINDS,
+	SENSITIVE_OPERATION_KINDS,
+	validateSecretsOperation,
+	type SecretsOperation,
+} from "./secrets-protocol";
+import type { WorkbenchOperation as BaseWorkbenchOperation } from "./generated/contracts/workbench";
+export type WorkbenchOperation = BaseWorkbenchOperation | SecretsOperation;
 export type {
 	StudioServiceSpec,
 	StudioServiceRow,
 	StudioLeftoverProcess,
 	RuntimeModelChoice,
 	TokenCountResult,
-	WorkbenchOperation,
 	WorkbenchResultMap,
 } from "./generated/contracts/workbench";
-import type { StudioServiceSpec, WorkbenchOperation } from "./generated/contracts/workbench";
+import type { StudioServiceSpec } from "./generated/contracts/workbench";
 
 export const WORKBENCH_READ_KINDS: readonly WorkbenchOperation["kind"][] = [
+	...SENSITIVE_OPERATION_KINDS,
 	...SETTINGS_REGISTRY_READ_KINDS,
 	...TODO_BACKEND_READ_KINDS,
 	...MCP_AUTH_READ_KINDS,
@@ -183,6 +191,7 @@ function registerDomain<const K extends readonly WorkbenchOperation["kind"][]>(
 
 /** One kind-to-domain table serves both input validation and service dispatch. */
 export const WORKBENCH_DOMAINS = {
+	secrets: registerDomain(SECRETS_KINDS, validateSecretsOperation),
 	settingsRegistry: registerDomain(SETTINGS_REGISTRY_KINDS, validateSettingsRegistryOperation),
 	todoBackend: registerDomain(TODO_BACKEND_KINDS, validateTodoBackendOperation),
 	mcpAuth: registerDomain(MCP_AUTH_KINDS, validateMcpAuthOperation),

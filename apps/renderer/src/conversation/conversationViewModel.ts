@@ -8,6 +8,7 @@ import type {
   JsonValue,
   OpaqueCursor,
 } from "@omp-studio/client-contract";
+import type { ConversationAtomReferences, RichTextPart } from "@omp-studio/studio-protocol";
 import type { ComposerDoc } from "../composer/types";
 import type { ConversationIdentity } from "./conversationHost";
 import type { UserMessageThumb, UserThumbMap } from "./userMessageThumbs";
@@ -17,7 +18,7 @@ export type ToolProgress = { readonly progress: number; readonly total?: number;
 export type ToolStatus = "queued" | "running" | "succeeded" | "failed" | "aborted" | "missing";
 export type LiveBlock = { readonly blockId: string; readonly blockType: "text" | "thinking"; readonly text: string; readonly truncated?: boolean };
 export type LiveMessage = { readonly messageId: string; readonly turnId: string; readonly role: ConversationMessageItem["role"]; readonly createdAt: string; readonly blocks: readonly LiveBlock[]; readonly aborted: boolean };
-export type LiveTool = { readonly parentToolCallId?: string; readonly presentation?: "reply" | undefined; readonly replies?: readonly string[] | undefined; readonly toolCallId: string; readonly messageId: string; readonly turnId: string; readonly toolName: string; readonly arguments?: JsonValue; readonly output?: string; readonly truncated?: boolean; readonly result?: Extract<ConversationContentBlock, { type: "toolResult" }>; readonly status: ToolStatus; readonly progress?: ToolProgress };
+export type LiveTool = { readonly invocationOrder?: number; readonly parentToolCallId?: string; readonly presentation?: "reply" | undefined; readonly replies?: readonly string[] | undefined; readonly toolCallId: string; readonly messageId: string; readonly turnId: string; readonly toolName: string; readonly arguments?: JsonValue; readonly output?: string; readonly truncated?: boolean; readonly result?: Extract<ConversationContentBlock, { type: "toolResult" }>; readonly status: ToolStatus; readonly progress?: ToolProgress };
 export type PendingUser = { readonly requestId: string; readonly text: string; readonly draft: string; readonly status: "pending" | "failed"; readonly knownItemIds: readonly string[]; readonly error?: string; readonly doc?: ComposerDoc };
 export type ConversationNotice = { readonly id: string; readonly level: "info" | "warning" | "error"; readonly message: string; readonly source?: string };
 export type HydrateStatus = "idle" | "loading" | "ready" | "error" | "resyncing" | "unavailable";
@@ -35,12 +36,12 @@ export type ConversationState = {
 };
 export type ToolView = { readonly parentToolCallId?: string; readonly presentation?: "reply" | undefined; readonly replies?: readonly string[] | undefined; readonly toolCallId: string; readonly toolName: string; readonly arguments?: JsonValue; readonly output?: string; readonly result?: Extract<ConversationContentBlock, { type: "toolResult" }>; readonly status: ToolStatus; readonly truncated?: boolean; readonly progress?: ToolProgress };
 export type AssistantSegment =
-  | { readonly type: "text"; readonly key: string; readonly text: string; readonly truncated?: boolean; readonly streaming?: boolean }
+  | { readonly type: "text"; readonly key: string; readonly text: string; readonly atomReferences?: ConversationAtomReferences; readonly truncated?: boolean; readonly streaming?: boolean }
   | { readonly type: "thinking"; readonly key: string; readonly text: string; readonly truncated?: boolean }
   | { readonly type: "batch"; readonly key: string; readonly tools: readonly ToolView[] };
 export type TimelineRow =
-  | { readonly type: "user"; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly pending?: PendingUser["status"]; readonly requestId?: string; readonly error?: string; readonly doc?: ComposerDoc; readonly thumbs?: readonly UserMessageThumb[] }
-  | { readonly type: "extension"; readonly excludeFromContext?: boolean; readonly asyncNotify?: boolean; readonly itemId: string; readonly createdAt: string; readonly text: string }
+  | { readonly type: "user"; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly richText?: readonly RichTextPart[]; readonly atomReferences?: ConversationAtomReferences; readonly pending?: PendingUser["status"]; readonly requestId?: string; readonly error?: string; readonly doc?: ComposerDoc; readonly thumbs?: readonly UserMessageThumb[] }
+  | { readonly type: "extension"; readonly excludeFromContext?: boolean; readonly asyncNotify?: boolean; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly atomReferences?: ConversationAtomReferences }
   | { readonly type: "advisor"; readonly itemId: string; readonly createdAt: string; readonly notes: readonly Extract<ConversationContentBlock, { type: "text" }>[] }
   | { readonly type: "assistant"; readonly itemId: string; readonly createdAt: string; readonly segments: readonly AssistantSegment[]; readonly status: "streaming" | "completed" | "aborted" | "error"; readonly presentation?: "process" | "reply"; readonly turnOpen?: boolean; readonly error?: ConversationMessageError }
   | { readonly type: "compaction"; readonly item: ConversationCompactionItem }
@@ -145,18 +146,22 @@ export function toolResultStatus(result: Extract<ConversationContentBlock, { typ
   return state === "unknown" ? "missing" : state === "cancelled" ? "aborted" : state === "running" ? "running" : state === "failed" || result.isError ? "failed" : "succeeded";
 }
 function toolViews(content: readonly ConversationContentBlock[], live: readonly LiveTool[], turnOpen: boolean): readonly ToolView[] {
+  // Object keys that happen to be numeric are enumerated numerically, not in
+  // invocation order. The store's ordinal also survives out-of-order completion.
+  live = [...live].sort((a, b) => (a.invocationOrder ?? 0) - (b.invocationOrder ?? 0));
   const results = new Map(content.filter((block): block is Extract<ConversationContentBlock, { type: "toolResult" }> => block.type === "toolResult").map((block) => [block.toolCallId, block]));
   const liveById = new Map(live.map((tool) => [tool.toolCallId, tool]));
   const persisted = content.filter((block): block is Extract<ConversationContentBlock, { type: "toolCall" }> => block.type === "toolCall").map((call): ToolView => {
     const persistedResult = results.get(call.toolCallId);
     const liveTool = liveById.get(call.toolCallId);
+    const parentToolCallId = liveTool?.parentToolCallId ?? (call as typeof call & { parentToolCallId?: string }).parentToolCallId;
     const result = backgroundToolState(persistedResult) || backgroundToolState(liveTool?.result) ? liveTool?.result ?? persistedResult : persistedResult ?? liveTool?.result;
     const status = liveTool && backgroundToolState(result) ? liveTool.status : result !== undefined ? toolResultStatus(result) : liveTool?.status ?? (turnOpen ? "running" : "missing");
     return {
       presentation: liveTool?.presentation ?? call.presentation,
       replies: liveTool?.replies,
       toolCallId: call.toolCallId,
-      ...(liveTool?.parentToolCallId ? { parentToolCallId: liveTool.parentToolCallId } : {}),
+      ...(parentToolCallId ? { parentToolCallId } : {}),
       toolName: call.toolName,
       ...(call.arguments === undefined ? {} : { arguments: call.arguments }),
       ...(liveTool?.output === undefined ? {} : { output: liveTool.output }),
@@ -169,7 +174,7 @@ function toolViews(content: readonly ConversationContentBlock[], live: readonly 
   const known = new Set(persisted.map((tool) => tool.toolCallId));
   return [...persisted, ...live.filter((tool) => !known.has(tool.toolCallId)).map((tool): ToolView => ({ presentation: tool.presentation, replies: tool.replies, ...(tool.parentToolCallId ? { parentToolCallId: tool.parentToolCallId } : {}), toolCallId: tool.toolCallId, toolName: tool.toolName, ...(tool.arguments === undefined ? {} : { arguments: tool.arguments }), ...(tool.output === undefined ? {} : { output: tool.output }), ...(tool.result === undefined ? {} : { result: tool.result }), status: tool.status, ...(tool.truncated ? { truncated: true } : {}), ...(tool.progress === undefined || tool.status !== "running" ? {} : { progress: tool.progress }) }))];
 }
-function assistantSegments(content: readonly ConversationContentBlock[], liveTools: readonly LiveTool[], turnOpen: boolean, streaming = false): readonly AssistantSegment[] {
+function assistantSegments(content: readonly ConversationContentBlock[], liveTools: readonly LiveTool[], turnOpen: boolean, streaming = false, itemAtomReferences?: ConversationAtomReferences): readonly AssistantSegment[] {
   const segments: AssistantSegment[] = [];
   const tools = toolViews(content, liveTools, turnOpen), byId = new Map(tools.map(tool => [tool.toolCallId, tool]));
   const seen = new Set<string>();
@@ -196,7 +201,8 @@ function assistantSegments(content: readonly ConversationContentBlock[], liveToo
   for (let index = 0; index < content.length; index++) {
     const block = content[index]!;
     if (block.type === "text" && !isEmptyMessageProtocolPlaceholder(block.text)) {
-      flush(); segments.push({ type: "text", key: `text-${index}`, text: block.text, ...(block.truncated ? { truncated: true } : {}), ...(streaming ? { streaming: true } : {}) });
+      const atomReferences = block.atomReferences ?? itemAtomReferences;
+      flush(); segments.push({ type: "text", key: `text-${index}`, text: block.text, ...(atomReferences === undefined ? {} : { atomReferences }), ...(block.truncated ? { truncated: true } : {}), ...(streaming ? { streaming: true } : {}) });
     } else if (block.type === "thinking") {
       flush(); segments.push({ type: "thinking", key: `thinking-${index}`, text: block.text, ...(block.truncated ? { truncated: true } : {}) });
     } else if (block.type === "toolCall") {
@@ -216,16 +222,16 @@ function liveToolsByMessage(state: ConversationState): Map<string, LiveTool[]> {
 
 function persistedTimelineRow(state: ConversationState, item: ConversationItem, tools: readonly LiveTool[], cache: TimelineRowCache): TimelineRow {
   if (item.kind === "compaction" || item.kind === "resetBoundary") return cachedRow(cache, item.itemId, [item], () => item.kind === "compaction" ? { type: "compaction", item } : { type: "resetBoundary", item });
-  if (item.role === "extension" || item.asyncNotify) return cachedRow(cache, item.itemId, [item], () => ({ type: "extension", ...(item.excludeFromContext ? { excludeFromContext: true } : {}), ...(item.asyncNotify ? { asyncNotify: true } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item) }));
+  if (item.role === "extension" || item.asyncNotify) return cachedRow(cache, item.itemId, [item], () => ({ type: "extension", ...(item.excludeFromContext ? { excludeFromContext: true } : {}), ...(item.asyncNotify ? { asyncNotify: true } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }) }));
   if (item.role === "advisor") return cachedRow(cache, item.itemId, [item], () => ({
     type: "advisor", itemId: item.itemId, createdAt: item.createdAt, notes: item.content.filter(block => block.type === "text"),
   }));
   if (item.role === "user") {
     const doc = state.userDisplays[item.itemId]; const thumbs = state.userThumbs[item.itemId];
-    return cachedRow(cache, item.itemId, [item, doc, thumbs], () => ({ type: "user", itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(doc === undefined ? {} : { doc }), ...(thumbs === undefined ? {} : { thumbs }) }));
+    return cachedRow(cache, item.itemId, [item, doc, thumbs], () => ({ type: "user", itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(item.richText === undefined ? {} : { richText: item.richText }), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }), ...(doc === undefined ? {} : { doc }), ...(thumbs === undefined ? {} : { thumbs }) }));
   }
   const turnOpen = state.openTurnItems[item.itemId] !== undefined; const error = state.messageErrors?.[item.itemId];
-  return cachedRow(cache, item.itemId, [item, ...tools, turnOpen, error], () => ({ type: "assistant", itemId: item.itemId, createdAt: item.createdAt, segments: assistantSegments(item.content, tools, turnOpen), status: error === undefined ? "completed" : "error", presentation: "reply", ...(turnOpen ? { turnOpen: true } : {}), ...(error === undefined ? {} : { error }) }));
+  return cachedRow(cache, item.itemId, [item, ...tools, turnOpen, error], () => ({ type: "assistant", itemId: item.itemId, createdAt: item.createdAt, segments: assistantSegments(item.content, tools, turnOpen, false, item.atomReferences), status: error === undefined ? "completed" : "error", presentation: "reply", ...(turnOpen ? { turnOpen: true } : {}), ...(error === undefined ? {} : { error }) }));
 }
 
 export function buildPersistedTimelineRow(state: ConversationState, item: ConversationItem, cache: TimelineRowCache = new Map()): TimelineRow {

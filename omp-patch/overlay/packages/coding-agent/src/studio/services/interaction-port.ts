@@ -17,6 +17,28 @@ import { runtimeText } from "../locale";
 import { truncateUtf8 } from "./conversation-sanitizer";
 
 const FORM_SUMMARY_MAX_BYTES = 480;
+/** Private cancellation cause; external answers settle the broker, not the Studio dialog. */
+type CancellationOutcome = "aborted" | "expired" | "external";
+export interface StudioExternalApprovalResolution {
+	by: "extension";
+	toolCallId: string;
+	parentToolCallId?: string;
+	toolName?: string;
+	approved: boolean;
+	reason?: string;
+}
+export type StudioApprovalResolutionNotice = StudioExternalApprovalResolution & {
+	interactionId?: string;
+	commandId: string;
+	leaseGeneration?: number;
+	closedPending?: boolean;
+};
+export type StudioInteractionResolution = StudioInteractionResolvedEvent & {
+	resolutionSource?: "extension";
+	toolCallId?: string;
+	parentToolCallId?: string;
+	approved?: boolean;
+};
 type InteractionInput<T = StudioRemoteInteractionRequest> = T extends StudioRemoteInteractionRequest
 	? Omit<T, "interactionId">
 	: never;
@@ -268,6 +290,7 @@ export class StudioInteractionError extends Error {
 	constructor(
 		readonly code: "INTERACTION_STALE" | "NOT_OWNER" | "INVALID_ARGUMENT",
 		message: string,
+		readonly resolutionSource?: "extension",
 	) {
 		super(message);
 		this.name = "StudioInteractionError";
@@ -277,19 +300,38 @@ export class StudioInteractionError extends Error {
 /** Late-bound bridge between the Runtime-owned TUI and the active bridge dispatcher. */
 export class StudioInteractionGateway implements StudioInteractionPort {
 	#port: StudioRemoteInteractionPort | undefined;
+	#onBoundExternalResolution: ((resolution: StudioApprovalResolutionNotice) => void) | undefined;
 	#generation = 0;
 
 	get generation(): number {
 		return this.#generation;
 	}
 
-	constructor(readonly onNotice?: (message: string, level: "info" | "warning" | "error") => void) {}
+	constructor(
+		readonly onNotice?: (message: string, level: "info" | "warning" | "error") => void,
+		readonly onExternalApprovalResolution?: (resolution: StudioApprovalResolutionNotice) => void,
+	) {}
+
+	/** Fed by the native typed tool_approval_resolved event, never inferred from UI text. */
+	notifyExternalApprovalResolution(
+		input: StudioExternalApprovalResolution,
+	): StudioApprovalResolutionNotice | undefined {
+		const resolution = this.#port?.notifyExternalApprovalResolution(input);
+		if (resolution) {
+			this.onExternalApprovalResolution?.(resolution);
+			this.#onBoundExternalResolution?.(resolution);
+		}
+		return resolution;
+	}
 
 	notify(message: string, level: "info" | "warning" | "error" = "info"): void {
 		this.onNotice?.(message, level);
 	}
 
-	bind(port: StudioRemoteInteractionPort): void {
+	bind(
+		port: StudioRemoteInteractionPort,
+		onExternalResolution?: (resolution: StudioApprovalResolutionNotice) => void,
+	): void {
 		if (this.#port !== undefined && this.#port !== port) {
 			throw new StudioInteractionError("INTERACTION_STALE", "Another interaction bridge is already bound");
 		}
@@ -297,12 +339,14 @@ export class StudioInteractionGateway implements StudioInteractionPort {
 			this.#port = port;
 			this.#generation++;
 		}
+		this.#onBoundExternalResolution = onExternalResolution;
 	}
 
 	unbind(port: StudioRemoteInteractionPort): void {
 		if (this.#port !== port) return;
 		port.cancel("Interaction bridge generation ended");
 		this.#port = undefined;
+		this.#onBoundExternalResolution = undefined;
 		this.#generation++;
 	}
 
@@ -390,7 +434,7 @@ export class StudioInteractionGateway implements StudioInteractionPort {
 	cancelCommand(
 		commandId: string,
 		reason = "Runtime interaction was cancelled",
-		outcome: "aborted" | "expired" = "aborted",
+		outcome: CancellationOutcome = "aborted",
 	): void {
 		this.#port?.cancelCommand(commandId, reason, outcome);
 	}
@@ -411,11 +455,17 @@ export class StudioInteractionGateway implements StudioInteractionPort {
 export class StudioRemoteInteractionPort implements StudioInteractionPort {
 	#pending: PendingInteraction | undefined;
 	#waiting: WaitingInteraction[] = [];
+	// The broker closes its dialog before publishing the typed resolution. Keep
+	// only its cancelled identity briefly; never retain prompt text or form data.
+	readonly #abortedApprovals = new Map<
+		string,
+		{ commandId: string; interactionId?: string; leaseGeneration?: number; parentToolCallId?: string }
+	>();
 
 	constructor(
 		private readonly arbiter: StudioRuntimeCommandArbiter,
 		private readonly onOpen: (pending: StudioPendingInteraction, event: StudioInteractionRequiredEvent) => void,
-		private readonly onClose: (event: StudioInteractionResolvedEvent) => void,
+		private readonly onClose: (event: StudioInteractionResolution) => void,
 	) {}
 
 	pending(): StudioPendingInteraction | undefined {
@@ -622,25 +672,78 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 			queued.deferred.reject(new StudioInteractionError("INTERACTION_STALE", reason));
 		this.#waiting = [];
 		this.#cancelPending(reason, outcome);
+		this.#abortedApprovals.clear();
+	}
+
+	/** Close only this native approval; a late or duplicate answer cannot close the next card. */
+	notifyExternalApprovalResolution(
+		input: StudioExternalApprovalResolution,
+	): StudioApprovalResolutionNotice | undefined {
+		const pending = this.#pending;
+		const detail =
+			pending?.request.kind === "approval" ? (pending.request.details as { toolCallId?: string }) : undefined;
+		const queued = this.#waiting.find(
+			item =>
+				item.input.kind === "approval" &&
+				(item.input.details as { toolCallId?: string } | undefined)?.toolCallId === input.toolCallId,
+		);
+		let emittedClose = false;
+		if (detail?.toolCallId === input.toolCallId && pending) {
+			this.#rememberAbortedApproval(pending.request, pending);
+			this.#cancelPending("Approval resolved by extension", "external", input);
+			this.#drain();
+			emittedClose = true;
+		} else if (queued) {
+			this.#rememberAbortedApproval(queued.input);
+			this.cancelCommand(queued.input.commandId, "Approval resolved by extension", "external");
+		}
+		const identity = this.#abortedApprovals.get(input.toolCallId);
+		if (!identity) return undefined;
+		this.#abortedApprovals.delete(input.toolCallId);
+		const notice: StudioApprovalResolutionNotice = {
+			...identity,
+			...input,
+			...(emittedClose ? { closedPending: true } : {}),
+			...(input.parentToolCallId === undefined && identity.parentToolCallId
+				? { parentToolCallId: identity.parentToolCallId }
+				: {}),
+		};
+		return notice;
+	}
+
+	#rememberAbortedApproval(request: InteractionInput, pending?: PendingInteraction): void {
+		if (request.kind !== "approval") return;
+		const detail = request.details as { toolCallId?: string; parentToolCallId?: string } | undefined;
+		if (!detail?.toolCallId) return;
+		this.#abortedApprovals.set(detail.toolCallId, {
+			commandId: request.commandId,
+			...(pending ? { interactionId: pending.request.interactionId, leaseGeneration: pending.leaseGeneration } : {}),
+			...(detail.parentToolCallId === undefined ? {} : { parentToolCallId: detail.parentToolCallId }),
+		});
+		if (this.#abortedApprovals.size > 256) this.#abortedApprovals.delete(this.#abortedApprovals.keys().next().value!);
 	}
 
 	cancelCommand(
 		commandId: string,
 		reason = "Runtime interaction was cancelled",
-		outcome: "aborted" | "expired" = "aborted",
+		outcome: CancellationOutcome = "aborted",
 	): void {
 		this.#waiting = this.#waiting.filter(queued => {
 			if (queued.input.commandId !== commandId) return true;
-			queued.deferred.reject(new StudioInteractionError("INTERACTION_STALE", reason));
+			if (outcome === "aborted") this.#rememberAbortedApproval(queued.input);
+			queued.deferred.reject(
+				new StudioInteractionError("INTERACTION_STALE", reason, outcome === "external" ? "extension" : undefined),
+			);
 			return false;
 		});
 		if (this.#pending?.request.commandId === commandId) this.#cancelPending(reason, outcome);
 		this.#drain();
 	}
 
-	#cancelPending(reason: string, outcome: "aborted" | "expired"): void {
+	#cancelPending(reason: string, outcome: CancellationOutcome, external?: StudioExternalApprovalResolution): void {
 		const pending = this.#pending;
 		if (pending === undefined) return;
+		if (outcome === "aborted") this.#rememberAbortedApproval(pending.request, pending);
 		this.arbiter.completeInteraction(
 			pending.request.interactionId,
 			pending.request.commandId,
@@ -649,14 +752,37 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 		);
 		delete pending.form;
 		this.#pending = undefined;
+		const detail =
+			pending.request.kind === "approval"
+				? (pending.request.details as { toolCallId?: string; parentToolCallId?: string })
+				: undefined;
 		this.onClose({
 			kind: "interaction.resolved",
 			interactionId: pending.request.interactionId,
 			commandId: pending.request.commandId,
 			leaseGeneration: pending.leaseGeneration,
-			outcome,
+			outcome: outcome === "external" ? "submitted" : outcome,
+			...(outcome === "external"
+				? {
+						resolutionSource: "extension" as const,
+						...(external?.toolCallId !== undefined
+							? { toolCallId: external.toolCallId }
+							: detail?.toolCallId === undefined
+								? {}
+								: { toolCallId: detail.toolCallId }),
+						...(external?.parentToolCallId !== undefined
+							? { parentToolCallId: external.parentToolCallId }
+							: detail?.parentToolCallId === undefined
+								? {}
+								: { parentToolCallId: detail.parentToolCallId }),
+						...(external?.toolName === undefined ? {} : { toolName: external.toolName }),
+						...(external?.approved === undefined ? {} : { approved: external.approved }),
+					}
+				: {}),
 		});
-		pending.reject(new StudioInteractionError("INTERACTION_STALE", reason));
+		pending.reject(
+			new StudioInteractionError("INTERACTION_STALE", reason, outcome === "external" ? "extension" : undefined),
+		);
 	}
 
 	async #stringRequest(
@@ -723,7 +849,7 @@ export class StudioRemoteInteractionPort implements StudioInteractionPort {
 				owner: lease.owner,
 				leaseGeneration: lease.generation,
 			});
-		} catch (error) {
+		} catch (_error) {
 			this.#cancelPending("Interaction publication failed", "aborted");
 			this.#drain();
 		}

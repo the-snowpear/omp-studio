@@ -44,8 +44,9 @@ import { conversationViewLeases } from "../conversation/conversationViews";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useConversationWidth } from "../settings/ConversationWidthContext";
 import { useReadingColumn } from "../layout/useReadingColumn";
-import type { ClientInteraction, CommandName, CommandState, CommandInput, InteractionResponseValue, OperatorInvokeOutcome, SessionHistoryEntry, SessionId, SessionTreeCommandOutcome, ThreadId, StudioPlanSaveAndQuitResult, Unsubscribe, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
+import type { ClientInteraction, CommandName, CommandState, CommandInput, InteractionResponseValue, OperatorInvokeOutcome, PromptTextInput, SessionHistoryEntry, SessionId, SessionTreeCommandOutcome, ThreadId, StudioPlanSaveAndQuitResult, Unsubscribe, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
 import { selectComposerReceipt, selectComposerTerminal } from "@omp-studio/client";
+import { promptInputFromSnapshot, snapshotFromRichText } from "../composer/richTextAdapter";
 import { type ShellEventLogEntry } from "../shellMemory";
 import type { ApprovalMode, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import type { OperatorCommandManifest } from "@omp-studio/studio-protocol";
@@ -528,6 +529,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const runtime = connection?.runtime ?? state.bootstrap?.runtime;
   const commands = state.clientState?.commands ?? {};
   const pendingInteraction = state.clientState?.interaction.pending ?? null;
+  const externalApprovalResolution = preview ? null : (state.clientState?.interaction.externalResolution ?? null);
   useFormInteractionLifecycle(pendingInteraction);
   const readForm = useCallback(async (interaction: Extract<ClientInteraction, { kind: "form" }>) => {
     const result = await client.query("interaction.form.read", { sessionId: interaction.sessionId, interactionId: interaction.interactionId, leaseGeneration: interaction.leaseGeneration });
@@ -1448,7 +1450,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     convo.dropPending(requestId);
   };
   const applyComposerFill = (fill: UserMessageEditorFill) => {
-    const restored = snapshotFromTextAndImages(fill.text ?? "", fill.images);
+    const restored = fill.richText && fill.richText.length > 0
+      ? snapshotFromRichText(fill.richText, { ...(composerOwner ? { sessionId: composerOwner } : {}), ...(fill.images ? { images: fill.images } : {}), zh: zhRef.current })
+      : snapshotFromTextAndImages(fill.text ?? "", fill.images);
     replaceDraft(restored);
     setComposerError(undefined);
     queueMicrotask(() => composerInputRef.current?.focus());
@@ -1675,9 +1679,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       onPreviewDone: () => { if (marks) setStatusToast(zhRef.current ? "演示：已从这条消息新建会话（未调用 Host）" : "Demo: branched a new session from this message (Host not called)"); },
     });
   };
-  const promptInputOf = (payload: ComposerSnapshot): { text: string; images?: PromptImageInput[] } => {
+  const promptInputOf = (payload: ComposerSnapshot): PromptTextInput => {
     const text = injectMagicKeyword(payload.text.trim(), magicKeyword);
-    return payload.images.length === 0 ? { text } : { text, images: [...payload.images] };
+    return promptInputFromSnapshot(payload, text);
   };
   const prepareDictationSession = async (signal: AbortSignal): Promise<string> => {
     const expected = selectedTargetRef.current;
@@ -1736,7 +1740,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         outboundPayload = plan.snapshot;
       }
       const trimmed = outboundPayload.text.trim();
-      if (!trimmed && outboundPayload.images.length === 0) return false;
+      const hasRichAtoms = Array.isArray(outboundPayload.richText) && outboundPayload.richText.some(part => typeof part !== "string");
+      if (!trimmed && outboundPayload.images.length === 0 && !hasRichAtoms) return false;
       const acceptedPromptTitle = provisionalThreadTitle(outboundPayload.text);
       const rememberSubmittedPrompt = (sessionId: SessionId | undefined) => {
         if (acceptedPromptTitle === undefined) return;
@@ -1982,6 +1987,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       text: payload.text,
       ...(payload.images.length > 0 ? { images: payload.images } : {}),
       doc: payload.doc,
+      ...(payload.richText === undefined ? {} : { richText: payload.richText }),
       ...(ownerSessionId === undefined ? {} : { sessionId: ownerSessionId }),
     };
   };
@@ -2392,6 +2398,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
             {deckInteraction ? (
               <InteractionDeck partialAsk={partialAsk}
                 interaction={deckInteraction}
+                externalResolution={externalApprovalResolution}
                 onRespond={respondInDeck}
                 onRefresh={refreshInteraction}
                 readForm={readForm}
@@ -2422,6 +2429,13 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                 planExpanded={planDialogOpen}
                 onPlanExpandedChange={setPlanDialogOpen}
                 planOriginRef={planDialogOriginRef}
+              />
+            ) : externalApprovalResolution ? (
+              <InteractionDeck
+                interaction={null}
+                externalResolution={externalApprovalResolution}
+                onRespond={respondInDeck}
+                disabled={interactionDisabled}
               />
             ) : null}
             {((!preview && planReview === undefined) || (preview && !previewPlanActive)) && planDialogOpen && planView !== undefined ? (
@@ -2855,6 +2869,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               <div className="composer-ctx" aria-label={zh ? "已引用的上下文" : "Referenced context"} role="group" />
               <label className="sr-only" htmlFor="composerInput">{zh ? "消息输入框。发送给 Runtime 的文本。" : "Message input box. Text to send to the Runtime."}</label>
               <ChipComposer
+                {...(!preview && runtimeConnected && executionMatches && snapshot?.sessionId ? { secrets: { client, sessionId: snapshot.sessionId } } : {})}
                 prediction={{client,sessionId:snapshot?.sessionId,available:runtimeConnected&&executionMatches&&can("prediction.prepare"),nextMessageAvailable:can("composer.predictions")}}
                 ref={composerInputRef}
                 id="composerInput"

@@ -10,8 +10,25 @@ export type JsonValue = JsonPrimitive | readonly JsonValue[] | { readonly [key: 
 
 export type ConversationRole = "user" | "assistant" | "system" | "extension" | "advisor";
 
+/** Structural mirror of pi-wire RichText; no Runtime dependency in public contracts. */
+export type RichTextAtom =
+  | { readonly type: "secret"; readonly id: string; readonly n?: number; readonly ephemeral?: boolean; readonly ref?: string }
+  | (({ readonly type: "image" } | { readonly type: "video" }) & { readonly n: number; readonly ref?: number; readonly dims?: { readonly w: number; readonly h: number }; readonly blob?: string; readonly link?: string })
+  | { readonly type: "paste"; readonly n: number; readonly ref?: number; readonly content: RichText; readonly wrapped?: boolean }
+  | { readonly type: "model"; readonly selector: string; readonly agent?: string; readonly name: string }
+  | { readonly type: "skill"; readonly name: string; readonly path?: string }
+  | { readonly type: "mention"; readonly url: string; readonly category: string; readonly label: string; readonly fallbackLabel?: string; readonly agent?: string };
+export type RichTextPart = string | { readonly type: "md"; readonly data: string } | RichTextAtom;
+export type RichText = RichTextPart | readonly RichText[];
+export interface ConversationAtomReference {
+  readonly token: string;
+  readonly sessionId: string;
+  readonly atom: RichTextAtom;
+}
+export type ConversationAtomReferences = Readonly<Record<string, ConversationAtomReference>>;
+
 export type ConversationContentBlock =
-  | { type: "text"; text: string; truncated?: boolean; advisor?: string; severity?: "nit" | "concern" | "blocker" }
+  | { type: "text"; text: string; richText?: readonly RichTextPart[]; atomReferences?: ConversationAtomReferences; truncated?: boolean; advisor?: string; severity?: "nit" | "concern" | "blocker" }
   | { type: "thinking"; text: string; truncated?: boolean }
   | {
       type: "toolCall";
@@ -38,6 +55,8 @@ export type ConversationMessageItem = {
   createdAt: string;
   role: ConversationRole;
   content: readonly ConversationContentBlock[];
+  richText?: readonly RichTextPart[];
+  atomReferences?: ConversationAtomReferences;
   excludeFromContext?: boolean;
   asyncNotify?: boolean;
 };
@@ -317,6 +336,8 @@ export type ConversationRuntimeEvent =
       messageId: string;
       blockId: string;
       blockType: "text" | "thinking";
+      /** Omitted means append; terminal obfuscation may correct earlier text. */
+      updateMode?: "append" | "replace";
       delta: string;
     }
   | {

@@ -1,4 +1,5 @@
 import type { AgentId, Generation, JobId, OpaqueCursor } from "./ids";
+import type { RichTextPart } from "./conversation";
 import type { JobWidgetView } from "./runtime-features";
 import type { JobActionsView } from "./job-actions";
 
@@ -133,6 +134,7 @@ export type AgentOperation =
       expectedGeneration: Generation;
       text: string;
       mode: "prompt" | "steer" | "followUp";
+      richText?: readonly RichTextPart[];
       images?: unknown[];
     }
   | { kind: "agent.kill"; agentId: AgentId; expectedGeneration: Generation }

@@ -6,6 +6,7 @@ import { useToolFileLink } from "../files/fileLinks";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
 import { openableToolFilePath, type TurnFileChange } from "./toolMeta";
+import { FileStat } from "./ChangesPanel";
 
 /** 限高态可见行数：超过该数的列表在卡内滚动（与 workbench.css 的 36px 行高配套）。 */
 const ROW_CAP = 6;
@@ -54,6 +55,8 @@ function TurnDiffFileRow({ file, zh }: { file: TurnFileChange; zh: boolean }) {
       </span>
       <span className="turn-diff-name" data-tip={fileLink.openable ? undefined : file.path}>{file.name}</span>
       {file.dir ? <span className="turn-diff-dir" data-tip={fileLink.openable ? undefined : file.dir}>{file.dir}</span> : null}
+      <FileStat status={file.status} />
+      {file.partial ? <span className="chip gray xs">{zh ? "部分完成" : "Partial"}</span> : null}
       {file.add || file.del ? (
         <span className="turn-diff-file-stats">
           {file.add ? <span className="add">+{file.add}<span className="sr-only">{zh ? " 行新增" : ` ${file.add === 1 ? "line" : "lines"} added`}</span></span> : null}

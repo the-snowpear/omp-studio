@@ -53,6 +53,7 @@ export * as runtimeUpgrade from "./contracts/runtime-upgrade";
 export * as runtimeViews from "./contracts/runtime-views";
 export * as runtime from "./contracts/runtime";
 export * as searchCredentials from "./contracts/search-credentials";
+export * as secrets from "./contracts/secrets";
 export * as selectiveCommit from "./contracts/selective-commit";
 export * as sessionCompaction from "./contracts/session-compaction";
 export * as sessionCompression from "./contracts/session-compression";

@@ -161,9 +161,9 @@ export interface StudioAgentTranscriptPage {
  */
 export interface StudioLiveAgentPort {
 	readonly isStreaming: boolean;
-	prompt(text: string, options?: { images?: readonly unknown[] }): Promise<boolean>;
-	steer(text: string, images?: readonly unknown[]): Promise<void>;
-	followUp(text: string, images?: readonly unknown[]): Promise<void>;
+	prompt(text: string, options?: { images?: readonly unknown[]; richText?: readonly unknown[] }): Promise<boolean>;
+	steer(text: string, images?: readonly unknown[], options?: { richText?: readonly unknown[] }): Promise<void>;
+	followUp(text: string, images?: readonly unknown[], options?: { richText?: readonly unknown[] }): Promise<void>;
 	abort(options?: { reason?: string }): Promise<void>;
 }
 
@@ -458,6 +458,7 @@ export class StudioAgentHubService {
 		text: string;
 		mode: StudioAgentSendMode;
 		callerAgentId: string;
+		richText?: readonly unknown[];
 		images?: readonly unknown[];
 	}): Promise<{
 		outcome: StudioAgentDeliveryOutcome;
@@ -467,7 +468,8 @@ export class StudioAgentHubService {
 		this.#validateId(args.agentId);
 		this.#validateGeneration(args.expectedGeneration);
 		const text = args.text.trim();
-		if (text.length === 0 || text.length > MAX_MESSAGE_TEXT) {
+		const richText = Array.isArray(args.richText) && args.richText.length > 0 ? args.richText : undefined;
+		if ((text.length === 0 && richText === undefined) || text.length > MAX_MESSAGE_TEXT) {
 			throw new StudioAgentHubError("INVALID_ARGUMENT", "Message text must be between 1 and 64 KiB");
 		}
 		if (args.mode !== "prompt" && args.mode !== "steer" && args.mode !== "followUp") {
@@ -508,19 +510,29 @@ export class StudioAgentHubService {
 		}
 		const wasStreaming = live.isStreaming;
 		const images = args.images;
+		const richOptions = richText === undefined ? undefined : { richText };
 		try {
 			if (args.mode === "prompt") {
-				const submitted = images === undefined ? await live.prompt(text) : await live.prompt(text, { images });
+				const submitted =
+					images === undefined && richText === undefined
+						? await live.prompt(text)
+						: await live.prompt(text, {
+								...(images === undefined ? {} : { images }),
+								...(richText === undefined ? {} : { richText }),
+							});
 				if (submitted === false) {
 					throw new StudioAgentHubError("DELIVERY_FAILED", `Message to "${args.agentId}" was not accepted`);
 				}
 			} else if (args.mode === "steer") {
-				if (images === undefined) await live.steer(text);
-				else await live.steer(text, images);
-			} else if (images === undefined) {
+				if (images === undefined && richOptions === undefined) await live.steer(text);
+				else if (richOptions === undefined) await live.steer(text, images);
+				else await live.steer(text, images, richOptions);
+			} else if (images === undefined && richOptions === undefined) {
 				await live.followUp(text);
-			} else {
+			} else if (richOptions === undefined) {
 				await live.followUp(text, images);
+			} else {
+				await live.followUp(text, images, richOptions);
 			}
 		} catch (error) {
 			if (error instanceof StudioAgentHubError) throw error;

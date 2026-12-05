@@ -1,0 +1,113 @@
+import type { RichText, RichTextAtom, RichTextPart, SecretAtom } from "@omp-studio/studio-protocol";
+import type { PromptTextInput } from "@omp-studio/client-contract";
+import { defaultImageChipLabel, normalizeDoc, serializeChip, snapshotFromDoc } from "./serialize";
+import { fileLabel, newChipId, type ComposerChip, type ComposerDoc, type ComposerSnapshot, type PromptImage } from "./types";
+
+export const RICH_TEXT_CLIPBOARD_TYPE = "application/x-omp-richtext";
+
+export function flattenRichText(rich: RichText): RichTextPart[] {
+  return Array.isArray(rich) ? rich.flatMap(part => flattenRichText(part)) : [rich as RichTextPart];
+}
+
+export function localizedAtomChipLabel(chip: ComposerChip, zh: boolean): string {
+  if (chip.kind === "secret" && chip.secretAtom?.ephemeral) return zh ? "临时秘密" : "Session secret";
+  if (chip.kind === "paste" && chip.atom?.type === "paste") return `${zh ? "粘贴" : "Paste"}${chip.atom.n}`;
+  if (chip.kind === "video" && chip.atom?.type === "video") return `${zh ? "视频" : "Video"}${chip.atom.n}`;
+  return chip.label;
+}
+
+function secretFields(atom: { id: string; n?: number; ephemeral?: boolean; ref?: string }) {
+  return { id: atom.id, ...(atom.n === undefined ? {} : { n: atom.n }), ...(atom.ephemeral === undefined ? {} : { ephemeral: atom.ephemeral }), ...(atom.ref === undefined ? {} : { ref: atom.ref }) };
+}
+
+export function secretChip(atom: SecretAtom, sessionId?: string, zh = true): ComposerChip {
+  return { id: newChipId(), kind: "secret", label: atom.ephemeral ? (zh ? "临时秘密" : "Session secret") : `@s:${atom.id}`,
+    secretAtom: { kind: "secret", ...secretFields(atom) },
+    ...(sessionId ? { sessionRef: { sessionId, ...(atom.ref === undefined ? {} : { ref: atom.ref }) } } : {}) };
+}
+
+export function composerDocToRichText(doc: ComposerDoc): readonly RichTextPart[] {
+  let image = 0, video = 0, paste = 0;
+  return doc.nodes.flatMap((node): RichTextPart[] => {
+    if (node.type === "text") return [node.value];
+    const chip = node.chip;
+    if (chip.kind === "mode") return [];
+    if (chip.kind === "secret" && chip.secretAtom) {
+      return [{ type: "secret", ...secretFields(chip.secretAtom) }];
+    }
+    if (chip.kind === "image" && chip.image && !chip.path) {
+      image++;
+      const atom = chip.atom?.type === "image" ? chip.atom : undefined;
+      return [{ type: "image", n: image, ...(atom?.ref === undefined ? {} : { ref: atom.ref }), ...(atom?.dims ? { dims: atom.dims } : {}) }];
+    }
+    if (chip.atom) return [chip.atom];
+    if (chip.kind === "video") return [{ type: "video", n: ++video, ...(chip.path ? { link: chip.path } : {}) }];
+    if (chip.kind === "paste") return [{ type: "paste", n: ++paste, content: [], wrapped: true }];
+    if (chip.kind === "model") return [{ type: "model", selector: chip.name ?? chip.label, name: chip.label }];
+    if (chip.kind === "skill") return [{ type: "skill", name: chip.name ?? chip.label, ...(chip.path ? { path: chip.path } : {}) }];
+    // Existing Studio references retain their stable serialized representation.
+    return [serializeChip(chip)];
+  });
+}
+
+export function richTextToComposerDoc(rich: RichText, options: { sessionId?: string; images?: readonly PromptImage[]; zh?: boolean } = {}): ComposerDoc {
+  const { sessionId, images, zh = true } = options;
+  return normalizeDoc({ nodes: flattenRichText(rich).map(part => {
+    if (typeof part === "string" || part.type === "md") return { type: "text" as const, value: typeof part === "string" ? part : part.data };
+    if (part.type === "secret") return { type: "chip" as const, chip: secretChip({ kind: "secret", ...part }, sessionId, zh) };
+    let chip: ComposerChip;
+    const sessionRef = sessionId ? { sessionId, ...("ref" in part && part.ref !== undefined ? { ref: part.ref } : {}) } : undefined;
+    switch (part.type) {
+      case "image": case "video":
+        chip = { id: newChipId(), kind: part.type, label: part.type === "image" ? defaultImageChipLabel(part.n, zh) : `${zh ? "视频" : "Video"}${part.n}`,
+          atom: part, ...(sessionRef ? { sessionRef } : {}), ...(part.link ? { path: part.link } : {}),
+          ...(part.type === "image" && images?.[part.n - 1] ? { image: images[part.n - 1] } : {}) };
+        break;
+      case "paste": chip = { id: newChipId(), kind: "paste", label: `${zh ? "粘贴" : "Paste"}${part.n}`, atom: part, ...(sessionRef ? { sessionRef } : {}) }; break;
+      case "model": chip = { id: newChipId(), kind: "model", label: part.name, name: part.selector, atom: part, ...(sessionRef ? { sessionRef } : {}) }; break;
+      case "skill": chip = { id: newChipId(), kind: "skill", label: part.name, name: part.name, ...(part.path ? { path: part.path } : {}), atom: part }; break;
+      case "mention": chip = { id: newChipId(), kind: part.category === "folder" ? "dir" : part.category === "agent" ? "agent" : "file", label: part.label || fileLabel(part.url), path: part.url, atom: part }; break;
+    }
+    return { type: "chip" as const, chip };
+  }) });
+}
+
+/** The send path must use this rather than picking just text/images from a draft. */
+export function promptInputFromSnapshot(snapshot: ComposerSnapshot, text = snapshot.text): PromptTextInput {
+  return { text, richText: snapshot.richText ?? composerDocToRichText(snapshot.doc), ...(snapshot.images.length ? { images: [...snapshot.images] } : {}) };
+}
+
+export function snapshotFromRichText(rich: RichText, options: Parameters<typeof richTextToComposerDoc>[1] = {}): ComposerSnapshot {
+  return snapshotFromDoc(richTextToComposerDoc(rich, options));
+}
+
+function plainAtom(atom: RichTextAtom): string {
+  switch (atom.type) {
+    case "secret": return atom.ephemeral ? "" : atom.id ? `@s:${atom.id}` : "";
+    case "image": return `[图${atom.n}]`;
+    case "video": return `$$VID${atom.ref ?? atom.n}$$`;
+    case "paste": return richTextToPlainCopy(atom.content);
+    case "model": return `^${atom.selector}`;
+    case "skill": return `/skill:${atom.name}`;
+    case "mention": return `@${atom.url}`;
+  }
+}
+export function richTextToPlainCopy(rich: RichText): string {
+  return flattenRichText(rich).map(part => typeof part === "string" ? part : part.type === "md" ? part.data : plainAtom(part)).join("");
+}
+
+/** Project clipboard atoms field-by-field, never stringify arbitrary chip objects. */
+export function clipboardRichText(rich: RichText): readonly RichTextPart[] {
+  return flattenRichText(rich).map(part => {
+    if (typeof part === "string") return part;
+    switch (part.type) {
+      case "secret": return { type: "secret", ...secretFields(part) };
+      case "paste": return { type: "paste", n: part.n, ...(part.ref === undefined ? {} : { ref: part.ref }), ...(part.wrapped === undefined ? {} : { wrapped: part.wrapped }), content: clipboardRichText(part.content) };
+      case "image": case "video": return { type: part.type, n: part.n, ...(part.ref === undefined ? {} : { ref: part.ref }), ...(part.dims ? { dims: part.dims } : {}), ...(part.link ? { link: part.link } : {}) };
+      case "model": return { type: "model", selector: part.selector, name: part.name, ...(part.agent ? { agent: part.agent } : {}) };
+      case "skill": return { type: "skill", name: part.name, ...(part.path ? { path: part.path } : {}) };
+      case "mention": return { type: "mention", url: part.url, category: part.category, label: part.label, ...(part.fallbackLabel ? { fallbackLabel: part.fallbackLabel } : {}), ...(part.agent ? { agent: part.agent } : {}) };
+      case "md": return { type: "md", data: part.data };
+    }
+  });
+}

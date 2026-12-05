@@ -23,7 +23,7 @@ export function MentionMenu({
   const title = trigger === "^"
     ? t("runtimeUpgrade.modelMention")
     : trigger === "@"
-      ? (zh ? "引用文件 / 文件夹 / Agent" : "Mention File / Folder / Agent")
+      ? (query.startsWith("s:") ? (zh ? "命名秘密 @s:" : "Named secrets @s:") : (zh ? "引用文件 / 文件夹 / Agent / @s: 秘密" : "Mention File / Folder / Agent / @s: Secret"))
       : (zh ? "指令已改到输入开头的 /" : "Commands moved to / at the start");
   return (
     <div className="cm-mention" role="listbox" aria-label={title}>

@@ -1,5 +1,6 @@
 /** Align Studio user-bubble Restore with OMP `/tree` on a user node. */
 
+import type { RichTextPart } from "@omp-studio/studio-protocol";
 import { isZh } from "../i18n";
 
 export type UserMessageTreeConfirmKind = "restore" | "branch";
@@ -66,6 +67,7 @@ export type UserMessageRestoreDisableInput = {
 
 export type UserMessageEditorFill = {
   readonly text?: string;
+  readonly richText?: readonly RichTextPart[];
   readonly images?: ReadonlyArray<{
     readonly type: "image";
     readonly mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/svg+xml";
@@ -87,7 +89,12 @@ export function userMessageRestoreDisabledReason(input: UserMessageRestoreDisabl
 function fillFrom(fallbackText: string, receipt?: UserMessageEditorFill): UserMessageEditorFill {
   const text = receipt?.text !== undefined ? receipt.text : fallbackText;
   const images = receipt?.images;
-  return images === undefined || images.length === 0 ? { text } : { text, images };
+  const richText = receipt?.richText;
+  return {
+    text,
+    ...(richText === undefined || richText.length === 0 ? {} : { richText }),
+    ...(images === undefined || images.length === 0 ? {} : { images }),
+  };
 }
 
 export async function executeUserMessageRestore(input: {

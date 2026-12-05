@@ -1,7 +1,7 @@
 import { AnnotationButton } from "../annotations/Annotations";
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ConversationMessageError } from "@omp-studio/client-contract";
-import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
+import type { ConversationAtomReferences, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { useAppSettings, type ToolActivityDetail } from "../settings/appSettings";
@@ -25,6 +25,8 @@ function formatTime(iso: string): string {
 
 function MessageBody({
   text,
+  atomReferences,
+  sessionId,
   streaming,
   truncated,
   magicKeywords,
@@ -33,6 +35,8 @@ function MessageBody({
   branch,
 }: {
   text: string;
+  atomReferences?: ConversationAtomReferences;
+  sessionId?: string;
   streaming?: boolean;
   truncated?: boolean;
   magicKeywords?: boolean;
@@ -51,6 +55,8 @@ function MessageBody({
   const body = (
     <MarkdownText
       text={text}
+      {...(atomReferences === undefined ? {} : { atomReferences })}
+      {...(sessionId === undefined ? {} : { sessionId })}
       {...(streaming === true ? { streaming: true } : {})}
       {...(truncated === true ? { truncated: true, mark: <TruncationMark /> } : {})}
       {...(magicKeywords === true ? { magicKeywords: true } : {})}
@@ -343,6 +349,7 @@ function renderAssistantSegments(
     allowCopy?: boolean;
     inlinePlans?: Readonly<Record<string, PlanCreatedLink>>;
     demo?: boolean;
+    sessionId?: string;
   } = {},
 ): ReactNode[] {
   const showThinking = options.showThinking !== false;
@@ -364,6 +371,8 @@ function renderAssistantSegments(
         <MessageBody
           key={`body-${bodyCount}`}
           text={segment.text}
+          {...(segment.atomReferences === undefined ? {} : { atomReferences: segment.atomReferences })}
+          {...(options.sessionId === undefined ? {} : { sessionId: options.sessionId })}
           {...(showStreaming && segment.streaming === true ? { streaming: true } : {})}
           {...(segment.truncated === true ? { truncated: true } : {})}
           {...(lastText === segment ? { copyText: lastText.text } : {})}
@@ -464,6 +473,7 @@ export type AssistantRunEntry = {
 /** Render one visual assistant response for all assistant rows in a turn. */
 function AssistantRunViewInner({
   entries,
+  sessionId,
   expandAll = false,
   tail = true,
   demo,
@@ -473,6 +483,7 @@ function AssistantRunViewInner({
   retryTurn,
 }: {
   entries: readonly AssistantRunEntry[];
+  sessionId?: string;
   expandAll?: boolean;
   tail?: boolean;
   demo?: boolean;
@@ -509,6 +520,7 @@ function AssistantRunViewInner({
     ...(liveAgents === undefined ? {} : { liveAgents }),
     ...(inlinePlans === undefined ? {} : { inlinePlans }),
     ...(demo === true ? { demo: true } : {}),
+    ...(sessionId === undefined ? {} : { sessionId }),
   } as const;
   const process = entries.every((entry) => entry.row.presentation === "process");
   const gallery = entries.length === 1 && expandAll && !hasAssistantText(segments);
@@ -597,7 +609,7 @@ function AssistantRunViewInner({
 }
 
 export const AssistantRunView = memo(AssistantRunViewInner, (previous, next) => {
-  if (previous.expandAll !== next.expandAll || previous.tail !== next.tail || previous.demo !== next.demo) return false;
+  if (previous.expandAll !== next.expandAll || previous.tail !== next.tail || previous.demo !== next.demo || previous.sessionId !== next.sessionId) return false;
   if (previous.onReviewChanges !== next.onReviewChanges || previous.onInspectSubagent !== next.onInspectSubagent || previous.liveAgents !== next.liveAgents) return false;
   if (previous.retryTurn?.disabled !== next.retryTurn?.disabled || previous.retryTurn?.reason !== next.retryTurn?.reason) return false;
   if (previous.retryTurn?.onRetry !== next.retryTurn?.onRetry) return false;
@@ -672,6 +684,7 @@ function CompactionRule({ item }: { item: Extract<TimelineRow, { type: "compacti
 
 export const ConversationItemView = memo(function ConversationItemView({
   row,
+  sessionId,
   onRestore,
   onRestoreUserMessage,
   onBranchUserMessage,
@@ -691,6 +704,7 @@ export const ConversationItemView = memo(function ConversationItemView({
   onToggleAdvisor,
 }: {
   row: TimelineRow;
+  sessionId?: string;
   onRestore?: (requestId: string) => void;
   onRestoreUserMessage?: (itemId: string, text: string) => void;
   onBranchUserMessage?: (itemId: string, text: string) => void;
@@ -715,7 +729,7 @@ export const ConversationItemView = memo(function ConversationItemView({
   if (row.type === "advisor") return <AdvisorMessage row={row} {...(advisorOpen === undefined ? {} : { open: advisorOpen })} {...(onToggleAdvisor === undefined ? {} : { onToggle: onToggleAdvisor })} />;
   if (row.type === "extension") return <div className="ev ev-extension" data-item-id={row.itemId}>
     <div className="ev-head"><span className="who">{row.asyncNotify ? resolvedLanguage === "zh" ? "后台输出通知" : "Background output" : resolvedLanguage === "zh" ? "扩展通知" : "Extension notice"}</span>{row.excludeFromContext && <span className="chip gray xs ev-context-excluded" data-tip={resolvedLanguage === "zh" ? "这条消息只显示在界面里，模型看不到" : "Shown here only. The model does not see this message."}><Icon name="eye-off" extra="xs" />{resolvedLanguage === "zh" ? "仅界面可见" : "UI only"}</span>}<span>{formatTime(row.createdAt)}</span></div>
-    <MessageBody text={row.text} copyText={row.text} />
+    <MessageBody text={row.text} copyText={row.text} {...(row.atomReferences === undefined ? {} : { atomReferences: row.atomReferences })} {...(sessionId === undefined ? {} : { sessionId })} />
   </div>;
   if (row.type === "user") {
     const committed = isCommittedUserRow(row);
@@ -751,6 +765,8 @@ export const ConversationItemView = memo(function ConversationItemView({
           text={row.text}
           magicKeywords
           {...(row.doc === undefined ? {} : { doc: row.doc })}
+          {...(row.richText === undefined ? {} : { richText: row.richText })}
+          {...(sessionId === undefined ? {} : { sessionId })}
           {...(row.thumbs === undefined ? {} : { thumbs: row.thumbs })}
           {...(row.text.length > 0 ? { copyText: row.text } : {})}
           {...(restore === undefined && branch === undefined && row.text.length === 0
@@ -803,6 +819,7 @@ export const ConversationItemView = memo(function ConversationItemView({
       ...(liveAgents === undefined ? {} : { liveAgents }),
       ...(planBind?.byToolCallId === undefined ? {} : { inlinePlans: planBind.byToolCallId }),
       ...(demo === true ? { demo: true } : {}),
+      ...(sessionId === undefined ? {} : { sessionId }),
     } as const;
     if (gallery) {
       return (

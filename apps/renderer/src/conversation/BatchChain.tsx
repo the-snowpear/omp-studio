@@ -474,17 +474,18 @@ export function BatchChain({
   const [manualOpen, setManualOpen] = useState<boolean | undefined>(undefined);
   const [overrides, setOverrides] = useState<Readonly<Record<string, boolean>>>({});
   const open = manualOpen ?? (running || liveTail || askOnly || expandAll);
-  const itemOpen = (slot: string) => overrides[slot] ?? (slot === activeKey || expandAll || askOnly);
+  const runningIds = new Set(visible.filter(tool => tool.status === "running").map(tool => tool.toolCallId));
+  const itemOpen = (slot: string) => overrides[slot] ?? (runningIds.has(slot) || slot === activeKey || expandAll || askOnly);
   const bodyId = useId();
   // 默认展开态取决于「点击那一刻」的 activeKey/expandAll/askOnly，但 handler 必须保
   // 持同一身份，否则每帧新建的 `() => toggleItem(slot)` 会让每张卡的 memo 全部失效。
-  const itemDefaults = useRef({ activeKey, expandAll, askOnly });
-  itemDefaults.current = { activeKey, expandAll, askOnly };
+  const itemDefaults = useRef({ activeKey, runningIds, expandAll, askOnly });
+  itemDefaults.current = { activeKey, runningIds, expandAll, askOnly };
   const toggleItem = useCallback((slot: string) => {
     const defaults = itemDefaults.current;
     setOverrides((previous) => ({
       ...previous,
-      [slot]: !(previous[slot] ?? (slot === defaults.activeKey || defaults.expandAll || defaults.askOnly)),
+      [slot]: !(previous[slot] ?? (defaults.runningIds.has(slot) || slot === defaults.activeKey || defaults.expandAll || defaults.askOnly)),
     }));
   }, []);
   const toggleOpen = () => setManualOpen(!open);

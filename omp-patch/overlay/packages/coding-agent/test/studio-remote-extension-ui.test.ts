@@ -11,6 +11,7 @@ import { initializeExtensions } from "@oh-my-pi/pi-coding-agent/modes/runtime-in
 import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { createDefaultToolUiContext } from "@oh-my-pi/pi-coding-agent/tools/context";
+import { ApprovalBroker } from "@oh-my-pi/pi-coding-agent/tools/approval";
 import { EventBus } from "@oh-my-pi/pi-coding-agent/utils/event-bus";
 import { logger, TempDir } from "@oh-my-pi/pi-utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
@@ -69,6 +70,105 @@ function respond(port: StudioRemoteInteractionPort, value: unknown, decision: "s
 }
 
 describe("WP-041 Studio Remote Extension UI", () => {
+	test("ApprovalBroker's first external answer retains queued nested identity and never cancels its concurrent sibling", async () => {
+		const { port, resolved } = fixture();
+		const notices: unknown[] = [];
+		const gateway = new StudioInteractionGateway(undefined, notice => notices.push(notice));
+		gateway.bind(port);
+		const batch = {
+			batchId: "batch",
+			index: 0,
+			total: 2,
+			toolCalls: [
+				{ id: "eval-parent", name: "eval" },
+				{ id: "unrelated", name: "bash" },
+			],
+		};
+		const ui = createStudioRemoteUiFactory(gateway)(batch, "session");
+		batch.index = 1; // The factory captured identity, not this mutable batch index.
+		const bothOpened = Promise.withResolvers<void>();
+		let dialogs = 0;
+		const approvalUi = {
+			select: ui.select.bind(ui),
+			approve: async (...args: Parameters<NonNullable<typeof ui.approve>>) => {
+				const answer = ui.approve!(...args);
+				if (++dialogs === 2) bothOpened.resolve();
+				return answer;
+			},
+			notify: ui.notify.bind(ui),
+		};
+		const journal = SessionManager.inMemory();
+		const broker = new ApprovalBroker({
+			hasHandlers: () => true,
+			records: () => journal,
+			emit: async event => {
+				if (event.type === "tool_approval_resolved" && event.by === "extension")
+					gateway.notifyExternalApprovalResolution({ ...event, by: "extension" });
+			},
+		});
+		const request = (id: string) =>
+			broker.request(
+				approvalUi,
+				async () => ({
+					full: "Allow edit?",
+					compact: "edit",
+					tool: { name: "edit", toolCallId: id, tier: "write", source: "mode" },
+				}),
+				{
+					subject: {
+						approvalId: id,
+						sessionId: "session",
+						toolCallId: id,
+						parentToolCallId: "eval-parent",
+						toolName: "edit",
+						approvalMode: "always-ask",
+						safetyChecks: false,
+					},
+					answerable: true,
+				},
+			);
+		const first = request("child-a");
+		const second = request("child-b");
+		await bothOpened.promise;
+		expect(port.pending()?.request).toMatchObject({
+			commandId: "studio-tool:session:eval-parent:approval:child-a",
+			details: { toolCallId: "child-a", parentToolCallId: "eval-parent" },
+		});
+		expect(broker.resolve("child-b", "once")).toBe(true);
+		expect(broker.resolve("child-b", "deny")).toBe(false);
+		await expect(second).resolves.toEqual({ answer: "once", by: "extension" });
+		expect(notices).toMatchObject([
+			{
+				toolCallId: "child-b",
+				parentToolCallId: "eval-parent",
+				approved: true,
+				commandId: "studio-tool:session:eval-parent:approval:child-b",
+			},
+		]);
+		expect(port.pending()?.request.commandId).toBe("studio-tool:session:eval-parent:approval:child-a");
+		respond(port, true);
+		await expect(first).resolves.toEqual({ answer: "once", by: "local" });
+		expect(broker.resolve("child-a", "deny")).toBe(false);
+		expect(resolved).toHaveLength(1); // The externally answered queued dialog was never published.
+	});
+
+	test("a pre-aborted approval never cancels a sibling already waiting on the same UI context", async () => {
+		const { port, gateway } = fixture();
+		const ui = new StudioRemoteExtensionUiContext(gateway, "shared", "parent");
+		const prompt = (id: string) => ({
+			full: "Allow?",
+			compact: "Allow?",
+			tool: { name: "edit", toolCallId: id, tier: "write", source: "mode" } as const,
+		});
+		const first = ui.approve(prompt("first"));
+		const signal = new AbortController();
+		signal.abort();
+		await expect(ui.approve(prompt("second"), { signal: signal.signal })).rejects.toThrow("Aborted");
+		expect(port.pending()?.request.commandId).toBe("shared:approval:first");
+		respond(port, true);
+		await expect(first).resolves.toBe("once");
+	});
+
 	test("Ask custom images and note images keep their question ownership", async () => {
 		const { port, gateway } = fixture();
 		const ui = new StudioRemoteExtensionUiContext(gateway, "ask-images");

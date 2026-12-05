@@ -13,7 +13,7 @@ const capabilities = { capabilities: ["models.systemTemplates.list", "models.sys
 const list: ModelSystemTemplatesList = { sessionId: "owner", version: "config-v1", bindings: [{ pattern: "gpt", file: "~/prompts/gpt.md", source: "global", editable: true, effective: true }] };
 const inspection: ModelSystemTemplateInspection = { selector: "p/model", selection: { source: "discovered-text", path: "/workspace/SYSTEM.md", matchedTemplate: { pattern: "model", path: "/templates/model.md" } }, preview: "native {{literal}} preview", live: { selection: { source: "discovered-text", path: "/workspace/SYSTEM.md", matchedTemplate: { pattern: "model", path: "/templates/model.md" } }, content: "actual native {{literal}} prompt", matchesPreview: false }, truncated: false };
 
-it("shows the native applied source and content instead of expanding Handlebars or calling slash templates", async () => {
+it("shows the native applied source and content instead of expanding Jinja client-side or calling slash templates", async () => {
   const client = { query: vi.fn(async () => inspection), command: vi.fn() } as unknown as StudioClient;
   render(<I18nProvider forcedLanguage="en"><PreviewModeProvider switchEnabled><ModelSystemTemplateInspector context={{ client, sessionId: "owner", available: true, capabilities }} selector="p/model" visible /></PreviewModeProvider></I18nProvider>);
   await screen.findByText("/workspace/SYSTEM.md");
@@ -87,4 +87,37 @@ it("preview/marks-off uses local template fixtures without a Host read or a demo
   await screen.findByText("~/studio-prompts/claude.md");
   expect(screen.queryByText(/Demo|演示/)).toBeNull();
   expect(client.query).not.toHaveBeenCalled(); expect(client.command).not.toHaveBeenCalled();
+});
+
+it("preserves a native Jinja TemplateError line and translates fallback guidance without rerender requests or file writes", async () => {
+  const error = Object.assign(new Error("Legacy syntax is not supported (line 7:3: {{#if tools}})"), { name: "TemplateError", line: 7, column: 3 });
+  const client = { query: vi.fn(async () => { throw error; }), command: vi.fn() } as unknown as StudioClient;
+  const context = { client, sessionId: "owner", available: true, capabilities };
+  const surface = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled><ModelSystemTemplateInspector context={context} selector="p/model" visible /></PreviewModeProvider></I18nProvider>;
+  const mounted = render(surface("zh"));
+  expect((await screen.findByRole("alert")).textContent).toContain("TemplateError: Legacy syntax");
+  expect(screen.getByRole("alert").textContent).toContain("line 7:3");
+  mounted.rerender(surface("en"));
+  expect(screen.getByRole("alert").textContent).toContain("Studio never rewrites template files automatically");
+  expect(screen.getByRole("alert").textContent).toContain("{{#if tools}}");
+  mounted.rerender(surface("zh"));
+  expect(screen.getByRole("alert").textContent).toContain("原生错误和行号保留如上");
+  expect(client.query).toHaveBeenCalledOnce();
+  expect(client.command).not.toHaveBeenCalled();
+});
+
+it("shows the native bundled fallback instead of pretending a legacy system template rendered successfully", async () => {
+  const value: ModelSystemTemplateInspection = { selector: "p/model", selection: { source: "bundled", path: "/templates/legacy.md", fallback: "invalid" }, preview: "Bundled system prompt", truncated: false };
+  const client = { query: vi.fn(async () => value), command: vi.fn() } as unknown as StudioClient;
+  const context = { client, sessionId: "owner", available: true, capabilities };
+  const surface = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><ModelSystemTemplateInspector context={context} selector="p/model" visible /></I18nProvider>;
+  const mounted = render(surface("zh"));
+  expect((await screen.findByRole("status")).textContent).toContain("已回退到内置系统提示");
+  mounted.rerender(surface("en"));
+  expect(screen.getByRole("status").textContent).toContain("original template file is unchanged");
+  fireEvent.click(screen.getByText("View native rendered content", { selector: "summary" }));
+  expect(screen.getByText("Bundled system prompt", { selector: "pre" })).toBeTruthy();
+  mounted.rerender(surface("zh"));
+  expect(screen.getByRole("status").textContent).toContain("原模板文件保持不变");
+  expect(client.command).not.toHaveBeenCalled();
 });

@@ -26,8 +26,13 @@ function description(row: PromptTemplateRow) {
   return row.description.endsWith(row.source) ? row.description.slice(0, -row.source.length).trimEnd() : row.description;
 }
 
-function TemplateSource({ content }: { content: string }) {
-  return <pre>{content.split(/(\$ARGUMENTS|\$@\[\d+(?::\d*)?\]|\$@|\$\d+|\{\{[\s\S]*?\}\})/g).map((part, index) => index % 2 ? <mark key={index}>{part}</mark> : part)}</pre>;
+export function TemplateSource({ content }: { content: string }) {
+  const parts = content.split(/(\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}|\{#[\s\S]*?#\}|\$ARGUMENTS|\$@\[\d+(?::\d*)?\]|\$@|\$\d+)/g);
+  return <pre>{parts.map((part, index) => {
+    if (!(index % 2)) return part;
+    const kind = part.startsWith("{{") ? "expression" : part.startsWith("{%") ? "statement" : part.startsWith("{#") ? "comment" : "argument";
+    return <mark key={index} data-template-token={kind}>{kind === "expression" ? part.split(/(\|\s*[a-zA-Z_]\w*)/g).map((piece, offset) => offset % 2 ? <strong key={offset} data-template-token="filter">{piece}</strong> : piece) : part}</mark>;
+  })}</pre>;
 }
 
 export function PromptTemplatesPane({ client, sessionId, available, visible = true, onInsert }: RuntimeCatalogProps & { onInsert?: ((text: string) => void) | undefined }) {
@@ -46,6 +51,7 @@ export function PromptTemplatesPane({ client, sessionId, available, visible = tr
   const [sourceOpen, setSourceOpen] = useState(true);
   const [busy, setBusy] = useState<Busy>();
   const [error, setError] = useState("");
+  const [templateFailure, setTemplateFailure] = useState(false);
   const generation = useRef(0);
   const busyRef = useRef(false);
   const selectedRef = useRef<PromptTemplateRow | undefined>(undefined);
@@ -91,8 +97,16 @@ export function PromptTemplatesPane({ client, sessionId, available, visible = tr
     busyRef.current = true;
     setBusy(operation);
     setError("");
+    setTemplateFailure(false);
     try { await action(epoch); }
-    catch (cause) { if (epoch === generation.current) setError(hostErrorMessage(cause, zhRef.current ? "模板操作失败" : "Template operation failed")); }
+    catch (cause) {
+      if (epoch === generation.current) {
+        const message = hostErrorMessage(cause, zhRef.current ? "模板操作失败" : "Template operation failed");
+        setError(cause instanceof Error && cause.name === "TemplateError" ? `TemplateError: ${message}` : message);
+        setTemplateFailure(operation === "prepare");
+        if (operation === "prepare") setPrepared(undefined);
+      }
+    }
     finally { if (epoch === generation.current) { busyRef.current = false; setBusy(undefined); } }
   }, []);
 
@@ -154,7 +168,7 @@ export function PromptTemplatesPane({ client, sessionId, available, visible = tr
         demo={preview && marks ? (zh ? "演示" : "Demo") : undefined}
         description={zh ? "选择模板，填写参数，预览后放入主对话。" : "Choose a template, add arguments, then preview and insert into your conversation."}
         actions={<><span className="runtime-template-count">{rows.length}{cursor ? "+" : ""}<span>{zh ? "个模板" : "templates"}</span></span><button type="button" className="btn small outline" disabled={!!busy || !canRead} onClick={() => void run("list", (epoch) => load(epoch))}><Icon name="refresh" extra="xs" />{busy === "list" ? (zh ? "刷新中…" : "Refreshing…") : (zh ? "刷新模板列表" : "Refresh templates")}</button></>} />
-      {error ? <p role="alert" className="runtime-catalog-notice error"><Icon name="alert-c" extra="xs" /><span>{error}</span></p> : null}
+      {error ? <div role="alert" className="runtime-catalog-notice error"><Icon name="alert-c" extra="xs" /><div><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 }}>{error}</pre>{templateFailure ? <p>{zh ? "未生成可插入的展开结果；模板原文和参数已保留。请按 Jinja2 子集语法手动修复并重新加载；Studio 不会自动改写模板文件。" : "No insertable expansion was produced; the original source and arguments are retained. Fix the template manually using the Jinja2 subset and reload it. Studio never rewrites template files automatically."}</p> : null}</div></div> : null}
       {!canRead ? <CatalogEmpty icon="file-code" title={zh ? "连接活动会话后可用" : "Connect an active session"}>{zh ? "模板读取自当前会话，连接后可查看、展开并插入。" : "Templates come from the active session. Connect to inspect, expand, and insert them."}</CatalogEmpty> : <div className="runtime-template-layout">
         <aside className="runtime-template-library" aria-label={zh ? "已加载模板列表" : "Loaded template library"}>
           <div className="runtime-catalog-search"><Icon name="search" extra="xs" /><input type="search" aria-label={zh ? "筛选模板" : "Filter templates"} placeholder={zh ? "搜索模板…" : "Search templates…"} value={filter} onChange={(event) => setFilter(event.target.value)} /></div>
@@ -177,7 +191,7 @@ export function PromptTemplatesPane({ client, sessionId, available, visible = tr
             <form className="runtime-template-arguments" onSubmit={(event) => { event.preventDefault(); expand(); }}>
               <label htmlFor={`${paneId}-arguments`}>{zh ? "参数" : "Arguments"}<span>{zh ? "含空格的参数用引号包裹" : "Quote arguments that contain spaces"}</span></label>
               <div><input id={`${paneId}-arguments`} className="input mono" aria-label={zh ? "参数（可用引号包住含空格的参数）" : "Arguments (quote values containing spaces)"} placeholder={zh ? '例如："src/app.ts" "重点检查错误处理"' : 'e.g. "src/app.ts" "focus on error handling"'} maxLength={32000} value={args} disabled={!!busy} onChange={(event) => { setArgs(event.target.value); setPrepared(undefined); }} /><button type="submit" className={`btn small ${prepared === undefined ? "primary" : "outline"}`} disabled={!!busy || !canRead}><Icon name="wand" extra="xs" />{busy === "prepare" ? (zh ? "展开中…" : "Expanding…") : (zh ? "预览展开结果" : "Preview expansion")}</button></div>
-              <span className="runtime-template-arguments-hint">{zh ? "支持 $1、$2、$ARGUMENTS 和原生模板语法。Enter 预览。" : "Supports $1, $2, $ARGUMENTS, and native template syntax. Enter to preview."}</span>
+              <span className="runtime-template-arguments-hint">{zh ? "Jinja2 子集：{{ 表达式 | filter }}、{% 控制语句 %}、{# 注释 #}；兼容 $1、$ARGUMENTS、$@ 和 $@[1:]。Enter 预览。" : "Jinja2 subset: {{ expression | filter }}, {% statements %}, {# comments #}; also $1, $ARGUMENTS, $@, and $@[1:]. Enter to preview."}</span>
             </form>
             <div className={`runtime-template-output${prepared !== undefined ? " prepared" : ""}`}>
               <div className="runtime-template-output-heading"><span><Icon name="eye" extra="xs" />{zh ? "展开预览" : "Expansion preview"}</span><span>{prepared === undefined ? (zh ? "等待预览" : "Awaiting preview") : prepared.length ? `${prepared.length.toLocaleString()} ${zh ? "字符" : "characters"}` : (zh ? "展开结果为空" : "Expansion is empty")}</span></div>

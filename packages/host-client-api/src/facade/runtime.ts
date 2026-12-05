@@ -1,4 +1,6 @@
-import type { RuntimeViewOperation } from "@omp-studio/studio-protocol";
+import { randomUUID } from "node:crypto";
+import { isSensitiveOperationKind } from "@omp-studio/studio-protocol";
+import type { RuntimeViewOperation, SecretsOperation, StudioRequest } from "@omp-studio/studio-protocol";
 import { isComputerWorkspaceCommand, type ComputerWorkspaceQuery, type ContextViewOperation } from "@omp-studio/studio-protocol";
 import { isWorkbenchOperationKind } from "@omp-studio/studio-protocol";
 import type {
@@ -225,6 +227,22 @@ export class RuntimeFacade {
   }
 
   async query(request: ClientQueryRequest): Promise<ClientQueryResponse | undefined> {
+    if (isSensitiveOperationKind(request.queryName)) {
+      const runtime = this.#context.options.runtime;
+      const session = runtime?.currentSession?.() ?? runtime?.session;
+      const snapshot = session?.publication()?.snapshot;
+      if (!session || !snapshot) throw unavailableError("Secret protection requires a connected Runtime");
+      // A query response is private to its caller: no command registry, event bus,
+      // diagnostics payload, or broadcast snapshot ever owns this input.
+      try {
+        const receipt = await session.invoke({ type: "studio.request", requestId: randomUUID(), runtimeEpoch: snapshot.runtimeEpoch,
+          operation: { ...request.input, kind: request.queryName } as SecretsOperation } as StudioRequest);
+        if (receipt.status !== "completed") throw unavailableError("Secret operation unavailable");
+        return { ok: true, queryName: request.queryName, result: receipt.result } as ClientQueryResponse;
+      } catch {
+        throw unavailableError("Secret operation unavailable");
+      }
+    }
     switch (request.queryName) {
       case "computer.workspace.get":
       case "computer.activity.list":
@@ -878,6 +896,11 @@ export class RuntimeFacade {
         interactionId: event.interactionId,
         leaseGeneration: event.leaseGeneration,
         outcome: event.outcome,
+        ...(event.resolutionSource === undefined ? {} : { resolutionSource: event.resolutionSource }),
+        ...(event.toolCallId === undefined ? {} : { toolCallId: event.toolCallId }),
+        ...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
+        ...(event.toolName === undefined ? {} : { toolName: event.toolName }),
+        ...(event.approved === undefined ? {} : { approved: event.approved }),
       });
       return;
     }
@@ -1436,7 +1459,19 @@ export class RuntimeFacade {
     if (service?.invoke === undefined) throw clientError("CAPABILITY_UNAVAILABLE", `${request.commandName} is not available on this Host`);
     if (!this.hasSnapshot()) throw unavailableError(`${request.commandName} requires a Runtime snapshot`);
     if (isComputerWorkspaceCommand(request.commandName)) await this.requireComputerCapability(request.commandName);
-    const operation = { ...request.input, kind: request.commandName } as unknown as StudioOperation;
+    const input = request.input as { text?: string; richText?: unknown };
+    const snapshot = this.currentSnapshotRef();
+    const hasRichAtoms = Array.isArray(input.richText) && input.richText.some(part => typeof part !== "string");
+    const richMode = request.commandName === "core.prompt" ? "prompt" : request.commandName === "core.steer" ? "steer" : request.commandName === "core.followUp" ? "followUp" : undefined;
+    let operation: StudioOperation;
+    if (richMode && hasRichAtoms) {
+      operation = { ...request.input, kind: "richText.submit", mode: richMode, sessionId: snapshot?.sessionId } as unknown as StudioOperation;
+    } else if ((richMode || request.commandName === "agent.send") && !hasRichAtoms && input.richText !== undefined) {
+      const { richText: _plainRich, ...rest } = request.input as Record<string, unknown>;
+      operation = { ...rest, kind: request.commandName } as unknown as StudioOperation;
+    } else {
+      operation = { ...request.input, kind: request.commandName } as unknown as StudioOperation;
+    }
     return this.#context.commandLocalTask(request, () => service.invoke!(operation, request.requestId));
   }
 }

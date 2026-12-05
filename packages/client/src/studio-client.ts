@@ -146,6 +146,7 @@ export class StudioClientImpl implements StudioClient {
     options?: CommandOptions,
   ): Promise<CommandHandle<TName>> {
     this.assertOpen();
+    if (name.startsWith("secrets.")) throw { code: "INVALID_ARGUMENT", message: "Use the private secrets query channel" };
     // Workspace-wide clients can be queried without opening a conversation.
     // Establish the event stream before a command can emit its completion.
     // Concurrent first commands share bootstrap's in-flight initialization.

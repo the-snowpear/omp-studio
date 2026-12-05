@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { JsonValue } from "@omp-studio/client-contract";
 import type { AssistantSegment, ToolView } from "./conversationViewModel";
 import { sessionFileDiffs } from "./sessionDiff";
-import { collectTurnFileChanges, toolDiffStats } from "./toolMeta";
+import { collectTurnFileChanges, commandFileChanges, toolDiffStats } from "./toolMeta";
 
 function segments(...tools: ToolView[]): AssistantSegment[] {
   return [{ type: "batch", key: "tools", tools }];
@@ -18,6 +18,42 @@ function nativeResult(data: JsonValue, status: "succeeded" | "failed" = "succeed
 }
 
 describe("sessionFileDiffs", () => {
+  it.each(["bash", "eval"])("projects %s file dispatches despite parent failure, retaining nested attribution and explicit deletion", toolName => {
+    const tool: ToolView = {
+      toolCallId: "shell-child", parentToolCallId: "eval-parent", toolName, status: "failed",
+      arguments: { changes: [{ tool: "write", mode: "execute", exitCode: 0, args: { path: "forged.ts", content: "not applied" } }] },
+      result: { type: "toolResult", toolCallId: "shell-child", isError: true, data: { exitCode: 7, changes: [
+        { tool: "write", mode: "execute", exitCode: 0, args: { path: "src/new.ts", content: "first\nsecond" }, inner: { resolvedPath: "src/new.ts" } },
+        { tool: "edit", mode: "execute", exitCode: 0, args: { path: "src/modified.ts" }, inner: { path: "src/modified.ts", diff: "-1|before\n+1|after" } },
+        { tool: "edit", mode: "execute", exitCode: 0, args: { path: "src/deleted.ts", op: "delete" }, inner: { path: "src/deleted.ts", op: "delete", diff: "-1|gone" } },
+        { tool: "edit", mode: "execute", exitCode: 0, args: { path: "src/empty.ts", op: "delete" }, inner: { path: "src/empty.ts", op: "delete", diff: "", diffOmitted: true } },
+        { tool: "write", mode: "help", exitCode: 0, args: { path: "help.ts", content: "no" } },
+        { tool: "edit", mode: "execute", exitCode: 1, args: { path: "rejected.ts" }, inner: { diff: "+1|no" } },
+      ] } },
+    };
+    const source = segments(tool);
+    const files = collectTurnFileChanges(source);
+    expect(files.map(file => [file.path, file.status, file.partial])).toEqual([
+      ["src/new.ts", "added", true], ["src/modified.ts", "modified", true], ["src/deleted.ts", "deleted", true], ["src/empty.ts", "deleted", true],
+    ]);
+    expect(toolDiffStats(tool)).toEqual({ add: 3, del: 2 });
+    expect(commandFileChanges(tool).every(change => change.toolCallId === "shell-child" && change.parentToolCallId === "eval-parent")).toBe(true);
+    const diffs = sessionFileDiffs(source);
+    expect([...diffs.keys()]).toEqual(files.map(file => file.path));
+    expect(diffs.get("src/new.ts")?.hunks[0]).toMatchObject({ operation: "create", toolCallId: "shell-child", parentToolCallId: "eval-parent" });
+    expect(diffs.get("src/deleted.ts")?.hunks[0]?.lines).toMatchObject([{ mark: "-", text: "gone" }]);
+    expect(diffs.get("src/empty.ts")).toMatchObject({ truncated: true, partial: true, hunks: [{ operation: "delete", lines: [] }] });
+  });
+
+  it.each(["running", "aborted"] as const)("retains observed dispatches while a parent is %s without inventing a top-level tool", status => {
+    const tool: ToolView = { toolCallId: "eval", parentToolCallId: "parent", toolName: "eval", status, result: {
+      type: "toolResult", toolCallId: "eval", isError: false, data: { changes: [{ tool: "edit", mode: "execute", exitCode: 0, args: { path: "src/retained.ts" }, inner: { diff: "-1|old" } }] },
+    } };
+    expect(collectTurnFileChanges(segments(tool))).toMatchObject([{ path: "src/retained.ts", status: "modified", partial: true }]);
+    expect(sessionFileDiffs(segments(tool)).get("src/retained.ts")?.hunks[0]).toMatchObject({ toolCallId: "eval", parentToolCallId: "parent" });
+    expect(segments(tool)[0]).toMatchObject({ tools: [tool] });
+  });
+
   it("excludes process control and peer messaging from workspace changes while retaining Windows file paths", () => {
     const paths = ["proc://server/kill", "agent://reviewer", "omp://tools/read.md", "local://generated.txt", "D:\\project\\actual.txt"];
     const diffs = sessionFileDiffs(segments(...paths.map((path, index) => ({ toolCallId: String(index), toolName: "write", status: "succeeded" as const, arguments: { path, content: "hello" } }))));

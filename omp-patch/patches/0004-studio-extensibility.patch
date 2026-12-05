@@ -2259,7 +2259,7 @@ index 99b312a3e6..4d3b550054 100644
  		parentToolCallId: entry.parentToolCallId,
  		signal: entry.signal,
 diff --git a/packages/coding-agent/src/extensibility/extensions/runner.ts b/packages/coding-agent/src/extensibility/extensions/runner.ts
-index fd3f07f305..6e6a1e93cd 100644
+index fd3f07f305..0dc1be4f4b 100644
 --- a/packages/coding-agent/src/extensibility/extensions/runner.ts
 +++ b/packages/coding-agent/src/extensibility/extensions/runner.ts
 @@ -589,6 +589,12 @@ interface DeliveryTurn {
@@ -2275,7 +2275,39 @@ index fd3f07f305..6e6a1e93cd 100644
  interface TodoBackendList {
  	backend: string;
  	sessionId: string;
-@@ -704,6 +710,7 @@ export class ExtensionRunner {
+@@ -639,12 +645,29 @@ export class ExtensionRunner {
+ 	#toolApprovalPreviewWaiter?: (toolCallId: string) => Promise<void>;
+ 	/** Grant keys (see `sessionApprovalScope`) approved "for this session", each prefixed by the session it covers. */
+ 	#sessionApprovals = new Set<string>();
++	#approvalResolutionObserver?: (event: import("./types").ToolApprovalResolvedEvent) => void;
+ 	/** Tool approvals open right now, answered by the host's dialog or by an extension, reported to handlers and the journal. */
+ 	readonly approvalBroker = new ApprovalBroker({
+-		hasHandlers: type => this.hasHandlers(type),
+-		emit: event => this.emit(event),
++		hasHandlers: type =>
++			this.hasHandlers(type) ||
++			(type === "tool_approval_resolved" && this.#approvalResolutionObserver !== undefined),
++		emit: event => {
++			if (event.type === "tool_approval_resolved") {
++				try {
++					this.#approvalResolutionObserver?.(event);
++				} catch {
++					// Host observer failure must never block tool approval settlement.
++				}
++			}
++			return this.emit(event);
++		},
+ 		records: () => this.approvalRecords,
+ 	});
++	setApprovalResolutionObserver(
++		observer: ((event: import("./types").ToolApprovalResolvedEvent) => void) | undefined,
++	): void {
++		this.#approvalResolutionObserver = observer;
++	}
+ 	#trackUserWait?: UserWaitTracker;
+ 	#errorListeners: Set<ExtensionErrorListener> = new Set();
+ 	#getModel: () => Model | undefined = () => undefined;
+@@ -704,6 +727,7 @@ export class ExtensionRunner {
  	#sessionStartEvent: RunnerEmitEvent | undefined;
  	/** The newest todo list not yet handed to its backend; see {@link syncTodoBackend}. */
  	#todoPending: TodoBackendList | undefined;
@@ -2283,7 +2315,7 @@ index fd3f07f305..6e6a1e93cd 100644
  	/** Tail of the todo backend calls, which run one at a time. Never rejects. */
  	#todoCalls: Promise<void> = Promise.resolve();
  	/** A delivery is queued and has not started: a list set meanwhile goes out with it. */
-@@ -1019,6 +1026,35 @@ export class ExtensionRunner {
+@@ -1019,6 +1043,35 @@ export class ExtensionRunner {
  		return this.#toolCallPreflight?.judge?.(purpose, settingsOverride);
  	}
  
@@ -2319,7 +2351,7 @@ index fd3f07f305..6e6a1e93cd 100644
  	initialize(
  		actions: ExtensionActions,
  		contextActions: ExtensionContextActions,
-@@ -1777,8 +1813,8 @@ export class ExtensionRunner {
+@@ -1777,8 +1830,8 @@ export class ExtensionRunner {
  	}
  
  	/** Link schemes claimed with `registerLinkScheme`; none while `extensionRenderers.assistantText` is off. */
@@ -2330,7 +2362,7 @@ index fd3f07f305..6e6a1e93cd 100644
  		const owners = new Map<string, Extension>();
  		for (const ext of this.#drawingExtensions()) {
  			for (const scheme of ext.linkSchemes) {
-@@ -1797,6 +1833,10 @@ export class ExtensionRunner {
+@@ -1797,6 +1850,10 @@ export class ExtensionRunner {
  		return [...owners.keys()];
  	}
  
@@ -2341,7 +2373,7 @@ index fd3f07f305..6e6a1e93cd 100644
  	/** Todo backends by id. When extensions reuse an id, the first one loaded keeps it. */
  	getTodoBackends(): Map<string, { extension: Extension; definition: TodoBackendDefinition }> {
  		const backends = new Map<string, { extension: Extension; definition: TodoBackendDefinition }>();
-@@ -1817,6 +1857,7 @@ export class ExtensionRunner {
+@@ -1817,6 +1874,7 @@ export class ExtensionRunner {
  	syncTodoBackend(backend: string, phases: TodoPhase[]): void {
  		if (this.#todoClosed) return;
  		this.#todoPending = { backend, phases, sessionId: this.sessionManager.getSessionId() };
@@ -2349,7 +2381,7 @@ index fd3f07f305..6e6a1e93cd 100644
  		if (this.#sessionStartEvent) this.#queueTodoBackendCall();
  	}
  
-@@ -1984,6 +2025,7 @@ export class ExtensionRunner {
+@@ -1984,6 +2042,7 @@ export class ExtensionRunner {
  		if (!pending || pending.sessionId !== this.sessionManager.getSessionId()) return;
  		const owner = this.getTodoBackends().get(pending.backend);
  		if (!owner) {
@@ -2357,7 +2389,7 @@ index fd3f07f305..6e6a1e93cd 100644
  			if (this.#reportedTodoBackend === pending.backend) return;
  			this.#reportedTodoBackend = pending.backend;
  			this.emitError({
-@@ -2003,8 +2045,11 @@ export class ExtensionRunner {
+@@ -2003,8 +2062,11 @@ export class ExtensionRunner {
  			(sent === "none"
  				? pending.phases.length === 0
  				: sent?.extension === extension && sent.definition === definition && Bun.deepEquals(sent.list, pending))
@@ -2370,7 +2402,7 @@ index fd3f07f305..6e6a1e93cd 100644
  		this.#todoSent = undefined;
  		const taken = await this.#runHandlerWithTimeout(
  			async (event, ctx) => {
-@@ -2019,6 +2064,8 @@ export class ExtensionRunner {
+@@ -2019,6 +2081,8 @@ export class ExtensionRunner {
  			this.#todoGivenUp.signal,
  		);
  		if (taken) this.#todoSent = { list: pending, extension, definition };
@@ -2379,7 +2411,7 @@ index fd3f07f305..6e6a1e93cd 100644
  	}
  
  	/** Report, once per id, the extensions whose registration of the selected id loses to `owner`. */
-@@ -2047,8 +2094,8 @@ export class ExtensionRunner {
+@@ -2047,8 +2111,8 @@ export class ExtensionRunner {
  	 * Like a command or shortcut, a click is the user's own action, and its handler may open a
  	 * dialog: it runs without the event-handler timeout. A failure is reported, not thrown.
  	 */

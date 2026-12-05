@@ -230,6 +230,11 @@ export type ClientEvent =
       readonly interactionId: InteractionId;
       readonly leaseGeneration: number;
       readonly outcome: "submitted" | "cancelled" | "aborted" | "expired";
+      readonly resolutionSource?: "extension";
+      readonly toolCallId?: string;
+      readonly parentToolCallId?: string;
+      readonly toolName?: string;
+      readonly approved?: boolean;
     })
   | (ClientEventBase & { readonly kind: "command.receipt"; readonly receipt: CommandReceipt })
   | (ClientEventBase & { readonly kind: "runtime.changed"; readonly connection: RuntimeConnection })

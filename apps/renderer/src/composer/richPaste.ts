@@ -1,4 +1,45 @@
+import type { RichText, RichTextPart } from "@omp-studio/studio-protocol";
+import { clipboardRichText, RICH_TEXT_CLIPBOARD_TYPE, richTextToPlainCopy } from "./richTextAdapter";
 import { isImageMimeType, type PromptImage } from "./types";
+
+export function writeRichClipboard(data: Pick<DataTransfer, "setData">, richText: RichText, sessionId?: string): void {
+  const safe = clipboardRichText(richText);
+  data.setData("text/plain", richTextToPlainCopy(safe));
+  data.setData(RICH_TEXT_CLIPBOARD_TYPE, JSON.stringify({ version: 1, sessionId, richText: safe }));
+}
+
+/** Clipboard is untrusted input. Reconstruct only the public atom schema. */
+export function readRichClipboard(data: Pick<DataTransfer, "getData">, sessionId?: string): readonly RichTextPart[] | undefined {
+  const raw = data.getData(RICH_TEXT_CLIPBOARD_TYPE);
+  if (!raw || raw.length > 1024 * 1024) return undefined;
+  try {
+    const envelope = JSON.parse(raw) as { version?: unknown; sessionId?: unknown; richText?: unknown };
+    if (envelope.version !== 1 || !Array.isArray(envelope.richText)) return undefined;
+    let budget = 4096;
+    const read = (value: unknown, depth: number): RichTextPart[] => {
+      if (--budget < 0 || depth > 16) throw new Error("Clipboard document too large");
+      if (typeof value === "string") return [value];
+      if (Array.isArray(value)) return value.flatMap(part => read(part, depth + 1));
+      if (!value || typeof value !== "object") return [];
+      const part = value as Record<string, unknown>;
+      switch (part.type) {
+        case "secret":
+          if (typeof part.id !== "string" || !/^[a-z0-9][a-z0-9._-]{0,63}$/u.test(part.id)) return [];
+          if (part.ephemeral && (!sessionId || envelope.sessionId !== sessionId)) return [];
+          return [{ type: "secret", id: part.id, ...(typeof part.n === "number" ? { n: part.n } : {}), ...(part.ephemeral === true ? { ephemeral: true } : {}) }];
+        case "md": return typeof part.data === "string" ? [{ type: "md", data: part.data }] : [];
+        case "paste": return [{ type: "paste", n: Number(part.n) || 1, wrapped: part.wrapped === true, content: read(part.content, depth + 1) }];
+        case "image": case "video":
+          return [{ type: part.type, n: Number(part.n) || 1, ...(typeof part.ref === "number" && envelope.sessionId === sessionId ? { ref: part.ref } : {}), ...(typeof part.link === "string" ? { link: part.link } : {}) }];
+        case "model": return typeof part.selector === "string" && typeof part.name === "string" ? [{ type: "model", selector: part.selector, name: part.name }] : [];
+        case "skill": return typeof part.name === "string" ? [{ type: "skill", name: part.name, ...(typeof part.path === "string" ? { path: part.path } : {}) }] : [];
+        case "mention": return typeof part.url === "string" && typeof part.category === "string" && typeof part.label === "string" ? [{ type: "mention", url: part.url, category: part.category, label: part.label }] : [];
+        default: return [];
+      }
+    };
+    return read(envelope.richText, 0);
+  } catch { return undefined; }
+}
 
 /**
  * Clipboard `text/html` → Markdown with ordered images.

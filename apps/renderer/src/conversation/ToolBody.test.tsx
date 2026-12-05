@@ -3,6 +3,48 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { preloadSyncHighlight } from "../highlight/toolCodeHighlight";
 import { ToolBody, TOOL_ROWS_MAX } from "./ToolBody";
 import { CHUNK_LINES } from "./textChunks";
+import { I18nProvider } from "../i18n";
+import type { ToolView } from "./conversationViewModel";
+import { ChangesPanel } from "./ChangesPanel";
+import { TurnDiffCard } from "./TurnDiffCard";
+import { buildChangesDockMeter } from "./ChangesDockMeter";
+import { collectTurnFileChanges } from "./toolMeta";
+import { sessionFileDiffs } from "./sessionDiff";
+
+it.each(["bash", "eval"])("shows %s landed files on a failed nested call and switches zh/en without losing their identity", toolName => {
+  const tool: ToolView = { toolCallId: "shell-child", parentToolCallId: "parent", toolName, status: "failed", result: {
+    type: "toolResult", toolCallId: "shell-child", isError: true, data: { changes: [
+      { tool: "write", mode: "execute", exitCode: 0, args: { path: "src/new.ts", content: "landed content" }, inner: { resolvedPath: "src/new.ts" } },
+      { tool: "edit", mode: "execute", exitCode: 0, args: { path: "src/gone.ts", op: "delete" }, inner: { path: "src/gone.ts", op: "delete", diff: "", diffOmitted: true } },
+    ] },
+  } };
+  const surface = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><ToolBody tool={tool} /></I18nProvider>;
+  const view = render(surface("zh"));
+  expect(view.getByLabelText("已落盘的文件变更")).toBeTruthy();
+  expect(view.container.textContent).toContain("删除");
+  const file = view.container.querySelector('[data-tool-call-id="shell-child"]');
+  expect(file?.getAttribute("data-parent-tool-call-id")).toBe("parent");
+  view.rerender(surface("en"));
+  expect(view.getByLabelText("Applied file changes")).toBeTruthy();
+  expect(view.container.textContent).toContain("Deleted");
+  expect(view.container.textContent).toContain("landed content");
+  expect(view.container.querySelector('[data-tool-call-id="shell-child"]')).toBe(file);
+  view.rerender(surface("zh"));
+  expect(view.getByLabelText("已落盘的文件变更")).toBeTruthy();
+  view.unmount();
+
+  const segments = [{ type: "batch" as const, key: "files", tools: [tool] }];
+  const files = collectTurnFileChanges(segments);
+  const diffs = sessionFileDiffs(segments);
+  const review = render(<I18nProvider forcedLanguage="en"><ChangesPanel turns={[]} turnId="last" onTurnChange={() => {}} files={files.map(change => ({ file: change.path, add: change.add, del: change.del, ...diffs.get(change.path)! }))} expanded={new Set(files.map(change => change.path))} onToggle={() => {}} split={false} onSplit={() => {}} /><TurnDiffCard files={files} defaultOpen /></I18nProvider>);
+  expect(review.container.textContent).toContain("The file was deleted");
+  expect(review.container.textContent).toContain("Partial");
+  expect(review.container.querySelector('[data-tool-call-id="shell-child"]')?.getAttribute("data-parent-tool-call-id")).toBe("parent");
+  const meter = buildChangesDockMeter({ files, preview: false, marks: true, zh: false });
+  expect(meter.label).toContain("Partial");
+  expect(meter.detail).toContain("src/gone.ts · Deleted");
+  review.unmount();
+});
 
 it("shows native Eval restart status and structured fallback attempts", async () => {
   const output = '{"attempts":[{"model":"primary","outcome":"failed"},{"model":"fallback","outcome":"succeeded"}]}';

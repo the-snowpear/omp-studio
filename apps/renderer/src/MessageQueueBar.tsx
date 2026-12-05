@@ -1,3 +1,5 @@
+import type { RichTextPart } from "@omp-studio/studio-protocol";
+import { UserMessageBody } from "./conversation/UserMessageBody";
 import { useState, type ReactNode } from "react";
 import { Icon } from "./icons";
 import { usePreviewMode } from "./preview/PreviewContext";
@@ -12,6 +14,7 @@ export interface QueuedMessage {
   text: string;
   images?: ReadonlyArray<PromptImage>;
   doc?: ComposerDoc;
+  richText?: readonly RichTextPart[];
   /** Session that owned the draft. Flush must not send this into another thread. */
   sessionId?: string;
 }
@@ -63,7 +66,7 @@ export function MessageQueueBar({ messages, running, sendEnabled, demo, editingI
               const editing = editingId === entry.id;
               return (
                 <div className={`qs-item${editing ? " editing" : ""}`} role="listitem" key={entry.id}>
-                  <span className="qs-text">{entry.text}</span>
+                  <span className="qs-text">{entry.richText || entry.doc ? <UserMessageBody text={entry.text} {...(entry.doc ? { doc: entry.doc } : {})} {...(entry.richText ? { richText: entry.richText } : {})} {...(entry.sessionId ? { sessionId: entry.sessionId } : {})} /> : entry.text}</span>
                   <span className="qs-status">
                     {editing ? <span className="qs-editing">{zh ? "编辑中" : "Editing"}</span> : null}
                     <span className="qs-actions">

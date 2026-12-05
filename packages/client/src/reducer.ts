@@ -49,6 +49,7 @@ import type {
   CommandState,
   EventCursor,
   IdempotencyKey,
+  InteractionId,
   RuntimeConnection,
   RuntimeEpoch,
   ResidentsReadModel,
@@ -100,8 +101,19 @@ export interface ClientEntitiesState {
  * unmount the Renderer between every `state.changed`. Renderer reads the
  * pending card from here — never by scanning commands.
  */
+export interface ExternalApprovalResolutionNotice {
+  readonly by: "extension";
+  readonly toolCallId: string;
+  readonly parentToolCallId?: string;
+  readonly toolName?: string;
+  readonly approved?: boolean;
+  readonly interactionId?: InteractionId;
+  readonly leaseGeneration?: number;
+}
+
 export interface ClientInteractionState {
   readonly pending: ClientInteraction | null;
+  readonly externalResolution?: ExternalApprovalResolutionNotice | null;
 }
 
 export interface ClientState {
@@ -171,6 +183,12 @@ export function createInitialClientState(ui: ClientUiState = EMPTY_UI): ClientSt
  * listed explicitly as `false`.
  */
 const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
+  "secrets.detectPaste": true,
+  "secrets.register": true,
+  "secrets.listMeta": true,
+  "secrets.remove": true,
+  "secrets.activate": true,
+  "richText.submit": true,
   "settings.registry.read": false,
   "settings.value.set": true,
   "settings.override.clear": true,
@@ -1028,6 +1046,9 @@ function reduceSnapshot(state: ClientState, event: Extract<ClientEvent, { readon
     },
     interaction: {
       pending: pendingAfterSnapshot(state.interaction.pending, snapshot, sessionChanged),
+      ...(!sessionChanged && state.interaction.externalResolution !== undefined
+        ? { externalResolution: state.interaction.externalResolution }
+        : {}),
     },
   };
 }
@@ -1127,18 +1148,39 @@ function reduceInteractionResolved(
   event: Extract<ClientEvent, { readonly kind: "interaction.resolved" }>,
 ): ClientState {
   const connection = advanceConnection(state.connection, event);
+  const externalResolution: ExternalApprovalResolutionNotice | undefined =
+    event.resolutionSource === "extension" && event.toolCallId !== undefined
+      ? {
+          by: "extension",
+          toolCallId: event.toolCallId,
+          ...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
+          ...(event.toolName === undefined ? {} : { toolName: event.toolName }),
+          ...(event.approved === undefined ? {} : { approved: event.approved }),
+          interactionId: event.interactionId,
+          leaseGeneration: event.leaseGeneration,
+        }
+      : undefined;
   // Only the matching interactionId + leaseGeneration clears the pending
   // card; late generations and duplicates are idempotent no-ops. The
   // original command's terminal receipt stays the only completion evidence.
   const pending = state.interaction.pending;
-  if (
-    pending === null ||
-    pending.interactionId !== event.interactionId ||
-    pending.leaseGeneration !== event.leaseGeneration
-  ) {
+  const matchesPending =
+    pending !== null &&
+    pending.interactionId === event.interactionId &&
+    pending.leaseGeneration === event.leaseGeneration;
+  if (!matchesPending && externalResolution === undefined) {
     return { ...state, connection };
   }
-  return { ...state, connection, interaction: { pending: null } };
+  return {
+    ...state,
+    connection,
+    interaction: {
+      pending: matchesPending ? null : pending,
+      ...(externalResolution === undefined
+        ? (state.interaction.externalResolution === undefined ? {} : { externalResolution: state.interaction.externalResolution })
+        : { externalResolution }),
+    },
+  };
 }
 
 function reduceCommandReceipt(state: ClientState, event: Extract<ClientEvent, { readonly kind: "command.receipt" }>): ClientState {

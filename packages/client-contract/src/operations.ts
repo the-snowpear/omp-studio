@@ -107,7 +107,8 @@ export type EmptyInput = Readonly<Record<string, never>>;
 
 type ContextViewQueryMap = { [K in ContextViewOperation["kind"]]: Omit<Extract<ContextViewOperation, { kind: K }>, "kind"> };
 type ComputerWorkspaceQueryMap = { [K in ComputerWorkspaceQuery["kind"]]: Omit<Extract<ComputerWorkspaceQuery, { kind: K }>, "kind"> };
-export interface QueryInputMap extends RuntimeViewQueryMap, ContextViewQueryMap, ComputerWorkspaceQueryMap {
+type SecretsQueryMap = { [K in Exclude<import("@omp-studio/studio-protocol").SecretsOperation["kind"], "richText.submit">]: Omit<Extract<import("@omp-studio/studio-protocol").SecretsOperation, { kind: K }>, "kind"> };
+export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, ContextViewQueryMap, ComputerWorkspaceQueryMap {
   "canvas.projects.list": EmptyInput;
   "canvas.project.read": { projectId: string };
   "canvas.project.runs": { projectId: string };
@@ -210,7 +211,7 @@ export interface QueryInputMap extends RuntimeViewQueryMap, ContextViewQueryMap,
   "github.pr.checks": GitHubTarget & { readonly number: number };
 }
 
-export interface QueryResultMap extends RuntimeViewResultMap, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]> {
+export interface QueryResultMap extends Omit<import("@omp-studio/studio-protocol").SecretsResultMap, "richText.submit">, RuntimeViewResultMap, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]> {
   "canvas.projects.list": { projects: CanvasProject[] };
   "canvas.project.read": { project: CanvasProject; document: CanvasDocument };
   "canvas.project.runs": { runs: CanvasRunBinding[] };
@@ -458,6 +459,7 @@ export type PromptImageInput = {
 
 export type PromptTextInput = {
   readonly text: string;
+  readonly richText?: readonly import("@omp-studio/studio-protocol").RichTextPart[];
   readonly images?: ReadonlyArray<PromptImageInput>;
 };
 
@@ -564,6 +566,7 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
     readonly expectedGeneration: number;
     readonly text: string;
     readonly mode: "prompt" | "steer" | "followUp";
+    readonly richText?: readonly import("@omp-studio/studio-protocol").RichTextPart[];
     readonly images?: ReadonlyArray<PromptImageInput>;
   };
   /** Stop a subagent. Confirmed in the Agent Hub dialog; Runtime does not issue a second gate. */

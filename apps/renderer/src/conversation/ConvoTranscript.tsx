@@ -261,6 +261,7 @@ export function ConvoTranscript({
   scrollerRef,
   rows,
   stateScopeKey = "",
+  sessionId,
   demo,
   onRestore,
   onRestoreUserMessage,
@@ -278,6 +279,7 @@ export function ConvoTranscript({
   rows: readonly TimelineRow[];
   /** UI disclosure state belongs to one conversation, independently of virtual row mounts. */
   stateScopeKey?: string;
+  sessionId?: string;
   demo?: boolean;
   onRestore?: (requestId: string) => void;
   onRestoreUserMessage?: (itemId: string, text: string) => void;
@@ -413,6 +415,7 @@ export function ConvoTranscript({
         return (
           <AssistantRunView
             entries={entries}
+            {...(sessionId === undefined ? {} : { sessionId })}
             {...(visualItem.end === latestAssistant ? {} : { tail: false })}
             {...(demo === true ? { expandAll: true, demo: true } : {})}
             {...(onReviewChanges === undefined ? {} : { onReviewChanges })}
@@ -428,6 +431,7 @@ export function ConvoTranscript({
       return (
         <ConversationItemView
           row={row}
+          {...(sessionId === undefined ? {} : { sessionId })}
           {...(row.type === "advisor" ? { advisorOpen: advisorOverrides.get(row.itemId) ?? row.notes.some(note => note.severity === "blocker"), onToggleAdvisor } : {})}
           {...(visualItem.index === latestAssistant ? {} : { tail: false })}
           {...(demo === true ? { expandAll: true, demo: true } : {})}
@@ -460,6 +464,7 @@ export function ConvoTranscript({
       onRetryTurn,
       retryTurnDisabledReason,
       rows,
+      sessionId,
       userBranchDisabledReason,
       userRestoreDisabledReason,
     ],
@@ -467,7 +472,7 @@ export function ConvoTranscript({
   const renderItem = useCallback(
     (index: number): ReactNode => {
       const visualItem = visualItems[index]!;
-      const deps: unknown[] = [demo, onInspectSubagent, liveAgents, onReviewChanges];
+      const deps: unknown[] = [demo, sessionId, onInspectSubagent, liveAgents, onReviewChanges];
       if (visualItem.kind === "assistantRun") {
         deps.push(visualItem.end === latestAssistant, onRetryTurn, retryTurnDisabledReason);
         for (let rowIndex = visualItem.start; rowIndex <= visualItem.end; rowIndex += 1) {

@@ -1,4 +1,77 @@
+import { flattenRichText, type RichText, type RichTextPart, type RichTextAtom } from "@oh-my-pi/pi-wire";
+import { richTextFromProviderText, type ProviderWireResolver } from "../../atoms/format";
+import { buildWireReferenceResolver } from "../../atoms/session-refs";
+import { scanWireReferences } from "../../atoms/wire-reference";
 import { isReplyWrite } from "../../session/transcript/reply-write";
+
+/** Public projection deliberately strips media bytes and any secret object extras. */
+export function publicRichText(rich: RichText): readonly RichTextPart[] {
+	return flattenRichText(rich).map(part => {
+		if (typeof part === "string") return sanitizePublicText(part, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES).text;
+		switch (part.type) {
+			case "secret":
+				return {
+					type: "secret",
+					id: part.id,
+					...(part.n === undefined ? {} : { n: part.n }),
+					...(part.ephemeral === undefined ? {} : { ephemeral: part.ephemeral }),
+					...(part.ref === undefined ? {} : { ref: part.ref }),
+				};
+			case "paste":
+				return {
+					type: "paste",
+					n: part.n,
+					ref: part.ref,
+					wrapped: part.wrapped,
+					content: publicRichText(part.content),
+				};
+			case "image":
+			case "video":
+				return { type: part.type, n: part.n, ref: part.ref, dims: part.dims, link: part.link };
+			case "model":
+				return { type: "model", selector: part.selector, name: part.name, agent: part.agent };
+			case "skill":
+				return { type: "skill", name: part.name, path: part.path };
+			case "mention":
+				return {
+					type: "mention",
+					url: part.url,
+					category: part.category,
+					label: part.label,
+					fallbackLabel: part.fallbackLabel,
+					agent: part.agent,
+				};
+			case "md":
+				return { type: "md", data: sanitizePublicText(part.data, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES).text };
+		}
+	});
+}
+
+export function projectBodyAtoms(
+	text: string,
+	sessionId: string,
+	resolver: ProviderWireResolver,
+	authored?: RichText,
+): {
+	richText?: readonly RichTextPart[];
+	atomReferences?: Record<string, { token: string; sessionId: string; atom: RichTextAtom }>;
+} {
+	const atomReferences: Record<string, { token: string; sessionId: string; atom: RichTextAtom }> = {};
+	for (const reference of scanWireReferences(text)) {
+		if (reference.kind === "SEC") continue;
+		const atom = resolver.resolveAtom(reference.kind, reference.n);
+		if (atom)
+			atomReferences[reference.token] = {
+				token: reference.token,
+				sessionId,
+				atom: publicRichText(atom)[0] as RichTextAtom,
+			};
+	}
+	const richText = publicRichText(authored ?? richTextFromProviderText(text, undefined, resolver));
+	return richText.some(part => typeof part !== "string")
+		? { richText, ...(Object.keys(atomReferences).length ? { atomReferences } : {}) }
+		: {};
+}
 import { readModelMentions } from "../../session/model-mentions";
 import { expandModelMentionTags } from "../../session/model-mention-syntax";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -360,9 +433,15 @@ function projectConversationWindow(
 	window: readonly IndexedConversationItem[],
 	entries: readonly SessionEntry[],
 	resolveToolResult?: StudioToolResultResolver,
+	sessionId = "",
 ): ConversationItem[] {
 	const items: ConversationItem[] = [];
-	const mentions = new Map(readModelMentions(entries).map(mention => [mention.agent, mention.selector]));
+	const modelMentions = readModelMentions(entries);
+	const mentions = new Map(modelMentions.map(mention => [mention.agent, mention.selector]));
+	const resolver = buildWireReferenceResolver(
+		entries.flatMap(entry => (entry.type === "message" ? [entry.message] : [])),
+		modelMentions,
+	);
 	for (const indexed of window) {
 		const { entry } = indexed;
 		if (entry.type === "message" && asRecord(entry.message)?.role === "toolResult") {
@@ -404,6 +483,32 @@ function projectConversationWindow(
 						toolCallId: result.toolCallId,
 					})),
 				],
+			};
+		}
+		if (item.kind === "message") {
+			const authored =
+				entry.type === "message" && entry.message.role === "user" ? entry.message.richText : undefined;
+			item = {
+				...item,
+				...projectBodyAtoms(
+					item.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("\n"),
+					sessionId,
+					resolver,
+					authored,
+				),
+				content: item.content.map(block =>
+					block.type === "text"
+						? {
+								...block,
+								...projectBodyAtoms(
+									block.text,
+									sessionId,
+									resolver,
+									item!.kind === "message" && item!.role === "user" ? authored : undefined,
+								),
+							}
+						: block,
+				),
 			};
 		}
 		items.push(item);
@@ -632,7 +737,12 @@ export function readConversationTranscriptPage(
 		}
 	}
 	const start = selectTranscriptPageStart(publicItems, endExclusive, limit);
-	let items = projectConversationWindow(publicItems.slice(start, endExclusive), source.branch, source.toolResult);
+	let items = projectConversationWindow(
+		publicItems.slice(start, endExclusive),
+		source.branch,
+		source.toolResult,
+		source.sessionId,
+	);
 	let hasMoreBefore = start > 0;
 	const headCursor = encodeConversationCursor(
 		{

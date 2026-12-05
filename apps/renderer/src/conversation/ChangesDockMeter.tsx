@@ -6,7 +6,7 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import type { TimelineRow } from "./conversationViewModel";
 import { listSessionChangeTurns, SESSION_CHANGE_LAST_ID, type TurnFileChange } from "./toolMeta";
 
-type ChangeRow = Pick<TurnFileChange, "path" | "add" | "del">;
+type ChangeRow = Pick<TurnFileChange, "path" | "add" | "del" | "status" | "partial">;
 
 export type ChangesDockMeterInput = {
   /** 与面板默认口径一致：最近一轮的改动文件。 */
@@ -33,8 +33,9 @@ export function buildChangesDockMeter({ files, preview, marks, zh }: ChangesDock
       : [];
   const fileCount = files.length === 0 ? emptyLabel : zh ? `${files.length} 个文件` : `${files.length} ${files.length === 1 ? "file" : "files"}`;
   const delta = add > 0 || del > 0 ? `${add > 0 ? `+${add}` : ""}${add > 0 && del > 0 ? " " : ""}${del > 0 ? `−${del}` : ""}` : undefined;
-  const label = [fileCount, delta, demo].filter(Boolean).join(" · ");
-  const rows = files.slice(0, 8).map(file => `${file.path}${file.add > 0 ? ` +${file.add}` : ""}${file.del > 0 ? ` −${file.del}` : ""}`);
+  const partial = files.some(file => file.partial) ? (zh ? "部分完成" : "Partial") : "";
+  const label = [fileCount, delta, partial, demo].filter(Boolean).join(" · ");
+  const rows = files.slice(0, 8).map(file => `${file.path}${file.status === "deleted" ? (zh ? " · 已删除" : " · Deleted") : ""}${file.add > 0 ? ` +${file.add}` : ""}${file.del > 0 ? ` −${file.del}` : ""}${file.partial ? (zh ? " · 部分完成" : " · Partial") : ""}`);
   return {
     kind: "status", total: add + del || files.length, counts, emptyLabel, stale: false,
     tone: "normal", label,

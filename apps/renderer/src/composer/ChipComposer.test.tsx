@@ -108,10 +108,10 @@ it("keeps rich paste at its original caret when clipboard image decoding finishe
   const image = png("aW1hZ2U=");
   const readImage = vi.spyOn(ingest, "fileToPromptImage").mockReturnValue(pending.promise);
   try {
-    render(<ChipComposer ref={ref} onSubmit={send} />);
+    render(<ChipComposer ref={ref} onSubmit={send} secrets={passthroughSecrets()} />);
     const editor = editorOf();
     editor.focus();
-    pasteText(editor, "left right");
+    typeText(editor, "left right");
     selectText(editor.firstChild!, 5);
     const html = '<p><strong>PASTE</strong></p><img src="file:///clipboard.png" alt="picture"><p>TAIL</p>';
     fireEvent.paste(editor, { clipboardData: {
@@ -121,6 +121,7 @@ it("keeps rich paste at its original caret when clipboard image decoding finishe
     await waitFor(() => expect(readImage).toHaveBeenCalledOnce());
     selectText(editor.firstChild!, 10);
     await act(async () => { pending.resolve(image); });
+    await waitFor(() => expect(ref.current!.getSnapshot().images).toEqual([image]));
     const snapshot = ref.current!.getSnapshot();
     const imageIndex = snapshot.doc.nodes.findIndex(node => node.type === "chip" && node.chip.kind === "image");
     const textOf = (nodes: typeof snapshot.doc.nodes) => nodes.map(node => node.type === "text" ? node.value : "").join("");
@@ -167,8 +168,24 @@ function binding(): ComposerDictationBinding {
   return { enabled: true, active: false, toggleShortcut: "", onStart: vi.fn(), onStop: vi.fn(), onCancel: vi.fn(), onInterrupt: vi.fn() };
 }
 
-function pasteText(editor: HTMLElement, text: string): void {
-  fireEvent.paste(editor, { clipboardData: { files: [], getData: (type: string) => type === "text/plain" ? text : "" } });
+// Keyboard/menu/dictation tests seed actual typed input. Clipboard tests below
+// explicitly connect the Runtime detection channel and await its result.
+function typeText(editor: HTMLElement, text: string): void {
+  act(() => insertPlainText(editor, text));
+  fireEvent.input(editor, { inputType: "insertText", data: text });
+}
+
+function passthroughSecrets() {
+  return {
+    sessionId: "session-test",
+    client: {
+      query: vi.fn(async (_name: string, input: { text?: string }) => ({
+        detected: false,
+        richText: input?.text ? [input.text] : [],
+        atoms: [],
+      })) as unknown as import("@omp-studio/client-contract").StudioClient["query"],
+    },
+  };
 }
 
 describe("ChipComposer dictation", () => {
@@ -183,7 +200,7 @@ describe("ChipComposer dictation", () => {
     render(<ChipComposer ref={ref} onChange={onChange} />);
     const editor = editorOf();
     editor.focus();
-    pasteText(editor, "before after");
+    typeText(editor,"before after");
     selectText(editor.firstChild!, 7);
     stubNativeEditing(editor);
     onChange.mockClear();
@@ -223,11 +240,11 @@ describe("ChipComposer dictation", () => {
     render(<ChipComposer ref={ref} />);
     const editor = editorOf();
     editor.focus();
-    pasteText(editor, "left right");
+    typeText(editor,"left right");
     selectText(editor.firstChild!, 5);
     stubNativeEditing(editor);
     act(() => ref.current!.beginDictation("a"));
-    pasteText(editor, "typed ");
+    typeText(editor,"typed ");
     act(() => {
       ref.current!.updateDictation("a", "voice ", "partial");
       expect(ref.current!.commitDictation("a", "voice ")).toEqual({ applied: true, unchanged: false });
@@ -240,7 +257,7 @@ describe("ChipComposer dictation", () => {
     render(<ChipComposer ref={ref} />);
     const editor = editorOf();
     editor.focus();
-    pasteText(editor, "left selected right");
+    typeText(editor,"left selected right");
     selectText(editor.firstChild!, 5, 13);
     stubNativeEditing(editor);
     act(() => ref.current!.beginDictation("a"));
@@ -260,7 +277,7 @@ describe("ChipComposer dictation", () => {
     render(<ChipComposer ref={ref} />);
     const editor = editorOf();
     editor.focus();
-    pasteText(editor, "original");
+    typeText(editor,"original");
     selectText(editor.firstChild!, 2);
     stubNativeEditing(editor);
     act(() => {
@@ -304,7 +321,7 @@ describe("ChipComposer dictation", () => {
     render(<ChipComposer dictation={dictation} onSubmit={onSubmit} onFollowUp={onFollowUp} onRunCommand={onRunCommand} />);
     const editor = editorOf();
     editor.focus();
-    pasteText(editor, "/model");
+    typeText(editor,"/model");
     fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true });
     fireEvent.keyDown(editor, { key: "Enter", repeat: true });
     expect(dictation.onStop).toHaveBeenCalledTimes(1);
@@ -322,7 +339,7 @@ describe("ChipComposer dictation", () => {
     render(<ChipComposer ref={ref} dictation={dictation} />);
     const editor = editorOf();
     editor.focus();
-    pasteText(editor, "/model");
+    typeText(editor,"/model");
     fireEvent.keyDown(editor, { key: " ", code: "Space" });
     act(() => vi.advanceTimersByTime(1000));
     expect(dictation.onStart).not.toHaveBeenCalled();
@@ -400,12 +417,7 @@ describe("ChipComposer", () => {
     render(<ChipComposer ref={ref} placeholder="msg" onRunCommand={onRunCommand} />);
     const editor = editorOf();
     editor.focus();
-    fireEvent.paste(editor, {
-      clipboardData: {
-        files: [],
-        getData: (type: string) => (type === "text/plain" ? "keep this draft" : ""),
-      },
-    });
+    typeText(editor, "keep this draft");
     act(() => {
       ref.current?.openCommandMenu();
     });
@@ -420,12 +432,7 @@ describe("ChipComposer", () => {
     render(<ChipComposer ref={ref} placeholder="msg" onRunCommand={onRunCommand} />);
     const editor = editorOf();
     editor.focus();
-    fireEvent.paste(editor, {
-      clipboardData: {
-        files: [],
-        getData: (type: string) => (type === "text/plain" ? "keep this draft" : ""),
-      },
-    });
+    typeText(editor, "keep this draft");
     act(() => {
       ref.current?.openCommandMenu();
     });
@@ -456,12 +463,7 @@ describe("ChipComposer", () => {
     render(<ChipComposer ref={ref} placeholder="msg" />);
     const editor = editorOf();
     editor.focus();
-    fireEvent.paste(editor, {
-      clipboardData: {
-        files: [],
-        getData: (type: string) => (type === "text/plain" ? "keep this draft" : ""),
-      },
-    });
+    typeText(editor, "keep this draft");
     act(() => {
       ref.current?.openCommandMenu();
     });
@@ -475,14 +477,9 @@ describe("ChipComposer", () => {
     render(<ChipComposer ref={ref} placeholder="msg" onRunCommand={onRunCommand} />);
     const editor = editorOf();
     editor.focus();
-    fireEvent.paste(editor, {
-      clipboardData: {
-        files: [],
-        getData: (type: string) => (type === "text/plain" ? "/fast" : ""),
-      },
-    });
+    typeText(editor, "/fast");
     fireEvent.mouseDown(screen.getByRole("option", { name: /\/fast/ }));
-    pasteText(editor, "帮我加速");
+    typeText(editor,"帮我加速");
     expect(onRunCommand).not.toHaveBeenCalled();
     const snapshot = ref.current?.getSnapshot();
     expect(snapshot?.text).toBe("帮我加速");
@@ -495,12 +492,7 @@ describe("ChipComposer", () => {
     render(<ChipComposer ref={ref} placeholder="msg" onRunCommand={onRunCommand} />);
     const editor = editorOf();
     editor.focus();
-    fireEvent.paste(editor, {
-      clipboardData: {
-        files: [],
-        getData: (type: string) => (type === "text/plain" ? "keep this draft" : ""),
-      },
-    });
+    typeText(editor, "keep this draft");
     act(() => {
       ref.current?.openCommandMenu();
     });
@@ -515,12 +507,7 @@ describe("ChipComposer", () => {
     render(<ChipComposer ref={ref} placeholder="msg" onRunCommand={onRunCommand} />);
     const editor = editorOf();
     editor.focus();
-    fireEvent.paste(editor, {
-      clipboardData: {
-        files: [],
-        getData: (type: string) => (type === "text/plain" ? "/model" : ""),
-      },
-    });
+    typeText(editor, "/model");
     fireEvent.mouseDown(screen.getByRole("option", { name: /\/model/ }));
     expect(onRunCommand).toHaveBeenCalledWith(expect.objectContaining({ name: "model" }), "");
     expect(ref.current?.getSnapshot().text).toBe("");
@@ -531,12 +518,7 @@ describe("ChipComposer", () => {
     render(<ChipComposer ref={ref} placeholder="msg" />);
     const editor = editorOf();
     editor.focus();
-    fireEvent.paste(editor, {
-      clipboardData: {
-        files: [],
-        getData: (type: string) => (type === "text/plain" ? "see src/app" : ""),
-      },
-    });
+    typeText(editor, "see src/app");
     expect(screen.queryByRole("listbox", { name: "指令" })).toBeNull();
     expect(ref.current?.getSnapshot().text).toBe("see src/app");
   });
@@ -546,12 +528,7 @@ describe("ChipComposer", () => {
     render(<ChipComposer ref={ref} placeholder="msg" />);
     const editor = editorOf();
     editor.focus();
-    fireEvent.paste(editor, {
-      clipboardData: {
-        files: [],
-        getData: (type: string) => (type === "text/plain" ? "a/model" : ""),
-      },
-    });
+    typeText(editor, "a/model");
     expect(screen.queryByRole("listbox", { name: "指令" })).toBeNull();
     act(() => {
       ref.current?.openCommandMenu();
@@ -565,12 +542,7 @@ describe("ChipComposer", () => {
     render(<ChipComposer ref={ref} placeholder="msg" />);
     const editor = editorOf();
     editor.focus();
-    fireEvent.paste(editor, {
-      clipboardData: {
-        files: [],
-        getData: (type: string) => (type === "text/plain" ? "/model" : ""),
-      },
-    });
+    typeText(editor, "/model");
     expect(screen.getByRole("listbox", { name: "指令" })).toBeDefined();
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole("listbox", { name: "指令" })).toBeNull();
@@ -586,11 +558,11 @@ describe("ChipComposer", () => {
     render(<><button type="button">Outside</button><ChipComposer ref={ref} /></>);
     const editor = editorOf();
     editor.focus();
-    pasteText(editor, "/mod");
+    typeText(editor,"/mod");
     expect(screen.getByRole("listbox", { name: "指令" })).toBeDefined();
     if (close === "Escape") fireEvent.keyDown(editor, { key: "Escape" });
     else fireEvent.pointerDown(screen.getByRole("button", { name: "Outside" }));
-    pasteText(editor, "el");
+    typeText(editor,"el");
     expect(ref.current!.getSnapshot().text).toBe("/model");
     expect(screen.queryByRole("listbox", { name: "指令" })).toBeNull();
     screen.getByRole("button", { name: "Outside" }).focus();
@@ -599,7 +571,7 @@ describe("ChipComposer", () => {
     act(() => ref.current!.openCommandMenu());
     expect(screen.getByRole("listbox", { name: "指令" })).toBeDefined();
     act(() => ref.current!.clear());
-    pasteText(editor, "/");
+    typeText(editor,"/");
     expect(screen.getByRole("listbox", { name: "指令" })).toBeDefined();
   });
 
@@ -608,11 +580,11 @@ describe("ChipComposer", () => {
     render(<ChipComposer ref={ref} onSubmit={onSubmit} />);
     const editor = editorOf();
     editor.focus();
-    pasteText(editor, "/compact");
+    typeText(editor,"/compact");
     expect(screen.getByRole("listbox", { name: "指令" })).toBeDefined();
-    pasteText(editor, separator);
+    typeText(editor,separator);
     expect(screen.queryByRole("listbox", { name: "指令" })).toBeNull();
-    pasteText(editor, "keep the decisions");
+    typeText(editor,"keep the decisions");
     expect(screen.queryByRole("listbox", { name: "指令" })).toBeNull();
     if (separator === " ") {
       fireEvent.keyDown(editor, { key: "Enter" });
@@ -626,11 +598,11 @@ describe("ChipComposer", () => {
     render(<ChipComposer ref={ref} />);
     const editor = editorOf();
     editor.focus();
-    pasteText(editor, "/compac");
+    typeText(editor,"/compac");
     if (accept === "Tab") fireEvent.keyDown(editor, { key: "Tab" });
     else fireEvent.mouseDown(screen.getByRole("option", { name: /\/compact/ }));
     expect(screen.queryByRole("listbox", { name: "指令" })).toBeNull();
-    pasteText(editor, "keep this context\nthen continue");
+    typeText(editor,"keep this context\nthen continue");
     expect(screen.queryByRole("listbox", { name: "指令" })).toBeNull();
     expect(ref.current!.getSnapshot().text).toBe("/compact keep this context\nthen continue");
   });
@@ -639,7 +611,7 @@ describe("ChipComposer", () => {
     render(<ChipComposer />);
     const editor = editorOf();
     editor.focus();
-    pasteText(editor, "/mod");
+    typeText(editor,"/mod");
     expect(screen.getByRole("listbox", { name: "指令" })).toBeDefined();
     act(() => {
       selectText(editor.firstChild!, 0);
@@ -845,10 +817,10 @@ describe("ChipComposer", () => {
     expect(ref.current?.getSnapshot().text).toContain("/skill:beta");
   });
 
-  it("pastes a path as plain text instead of a capsule", () => {
+  it("pastes a path as plain text instead of a capsule", async () => {
     const ref = createRef<ChipComposerHandle>();
     const onChange = vi.fn();
-    render(<ChipComposer ref={ref} placeholder="msg" onChange={onChange} />);
+    render(<ChipComposer ref={ref} placeholder="msg" onChange={onChange} secrets={passthroughSecrets()} />);
     const editor = editorOf();
     editor.focus();
 
@@ -859,13 +831,13 @@ describe("ChipComposer", () => {
       },
     });
 
-    expect(ref.current?.getSnapshot().text).toBe("apps/renderer/src/App.tsx");
+    await waitFor(() => expect(ref.current?.getSnapshot().text).toBe("apps/renderer/src/App.tsx"));
     expect(editor.querySelector(".cm-chip")).toBeNull();
   });
 
-  it("strips markup from a rich-text paste", () => {
+  it("strips markup from a rich-text paste", async () => {
     const ref = createRef<ChipComposerHandle>();
-    render(<ChipComposer ref={ref} placeholder="msg" />);
+    render(<ChipComposer ref={ref} placeholder="msg" secrets={passthroughSecrets()} />);
     const editor = editorOf();
     editor.focus();
 
@@ -876,8 +848,8 @@ describe("ChipComposer", () => {
       },
     });
 
+    await waitFor(() => expect(ref.current?.getSnapshot().text).toBe("hello"));
     expect(editor.querySelector("b")).toBeNull();
-    expect(ref.current?.getSnapshot().text).toBe("hello");
   });
 
   it("folds the toolbar @ into an agent capsule and does not show @", async () => {
@@ -1016,12 +988,7 @@ describe("ChipComposer", () => {
     );
     const editor = editorOf();
     editor.focus();
-    fireEvent.paste(editor, {
-      clipboardData: {
-        files: [],
-        getData: (type: string) => (type === "text/plain" ? "later" : ""),
-      },
-    });
+    typeText(editor, "later");
     fireEvent.keyDown(editor, { key: "Enter" });
     expect(onQueue).toHaveBeenCalledTimes(1);
     expect(onFollowUp).not.toHaveBeenCalled();
@@ -1041,12 +1008,7 @@ describe("ChipComposer", () => {
     );
     const editor = editorOf();
     editor.focus();
-    fireEvent.paste(editor, {
-      clipboardData: {
-        files: [],
-        getData: (type: string) => (type === "text/plain" ? "/btw why the rename?" : ""),
-      },
-    });
+    typeText(editor, "/btw why the rename?");
     fireEvent.keyDown(editor, { key: "Enter" });
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onQueue).not.toHaveBeenCalled();

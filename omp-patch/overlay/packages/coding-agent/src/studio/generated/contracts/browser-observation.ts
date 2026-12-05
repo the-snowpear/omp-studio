@@ -136,15 +136,95 @@ export interface BrowserNetworkRow {
 	failure?: string;
 }
 
-export interface BrowserDownloadRow {
+export interface BrowserDownloadWarnings {
+	/** Native Chrome danger verdict; safe/accepted verdicts are not warnings. */
+	danger?: string;
+	interruptReason?: string;
+	/** The Runtime could not attribute this download to one tab. */
+	ambiguous?: boolean;
+	tabId?: string;
+	attributionReason?: string;
+}
+
+export type BrowserDownloadState =
+	| "progressing"
+	| "completed"
+	| "cancelled"
+	| "interrupted"
+	| "blocked"
+	| "dangerous"
+	| "unattributed";
+
+export interface BrowserDownloadRow extends BrowserDownloadWarnings {
 	name: string;
 	url: string;
 	path?: string;
 	bytes?: number;
-	state: string;
+	state: BrowserDownloadState;
 }
 
-export type BrowserPageInspection =
+export interface BrowserDialogClass<Row> {
+	available: boolean;
+	/** Stable availability reason, or the native failure (for example denied Accessibility access). */
+	unavailableReason?: string;
+	rows: Row[];
+}
+
+export interface BrowserJsDialogRow {
+	type: string;
+	message: string;
+	defaultValue?: string;
+}
+
+export interface BrowserPageDialogRow {
+	selector: string;
+	text: string;
+	buttons: string[];
+	frame?: string;
+}
+
+export interface BrowserChromeDialogRow {
+	id: string;
+	tab?: string;
+	kind: string;
+	title: string;
+	text: string;
+	buttons: string[];
+	size: string;
+}
+
+export interface BrowserDialogState {
+	jsDialogs: BrowserDialogClass<BrowserJsDialogRow>;
+	pageDialogs: BrowserDialogClass<BrowserPageDialogRow>;
+	/** Native popups require macOS Accessibility, not a DOM or JS-dialog handler. */
+	chromeDialogs: BrowserDialogClass<BrowserChromeDialogRow>;
+}
+
+/** Observed native calls only. Reading activity must never start a judge request. */
+export interface BrowserActivitySummary {
+	id: string;
+	method: "act" | "expect" | "form";
+	intent?: string;
+	status: "running" | "completed" | "rejected";
+	matchedAction?: {
+		ref: string;
+		role: string;
+		label: string;
+		action: string | null;
+	};
+	confidence?: number;
+	pass?: boolean;
+	fields?: number;
+	summary?: string;
+	rejection?: string;
+}
+
+export interface BrowserInspectionDetails {
+	dialogs?: BrowserDialogState;
+	activity?: BrowserActivitySummary[];
+}
+
+export type BrowserPageInspection = (
 	| {
 			view: "console";
 			rows: BrowserConsoleRow[];
@@ -159,7 +239,9 @@ export type BrowserPageInspection =
 			view: "downloads";
 			rows: BrowserDownloadRow[];
 			reason?: string;
-	  };
+	  }
+) &
+	BrowserInspectionDetails;
 
 /** Private window-owned channel. Frames, input and logs never enter a transcript or global reducer. */
 export type BrowserObservationEvent =

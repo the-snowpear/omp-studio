@@ -3,11 +3,20 @@ import type { JsonValue } from "@omp-studio/client-contract";
 import type { ChangesDiffHunk, ChangesDiffLine } from "./ChangesPanel";
 import type { AssistantSegment, ToolView } from "./conversationViewModel";
 import { jsonRecord, jsonString } from "./conversationViewModel";
-import { appliedEditResults, editDiffRows, toolFields, toolFilePath, toolKind, toolResultFields } from "./toolMeta";
+import { appliedEditResults, commandFileChanges, editDiffRows, toolFields, toolFilePath, toolKind, toolResultFields } from "./toolMeta";
 
 type FileEditKind = "write" | "edit" | "ast_edit";
 type DiffMark = "+" | "-" | " ";
-type DiffBlock = { readonly kind: FileEditKind; readonly lines: readonly ChangesDiffLine[]; readonly truncated?: boolean; readonly partial?: boolean };
+type DiffBlock = {
+  readonly kind: FileEditKind;
+  readonly lines: readonly ChangesDiffLine[];
+  readonly truncated?: boolean;
+  readonly partial?: boolean;
+  readonly source?: "Bash" | "Eval";
+  readonly toolCallId?: string;
+  readonly parentToolCallId?: string;
+  readonly operation?: "create" | "update" | "delete";
+};
 
 export type SessionFileDiff = {
   readonly hunks: readonly ChangesDiffHunk[];
@@ -141,6 +150,19 @@ export function sessionFileDiffs(segments: readonly AssistantSegment[]): Readonl
   for (const segment of segments) {
     if (segment.type !== "batch") continue;
     for (const tool of segment.tools) {
+      for (const change of commandFileChanges(tool)) {
+        const raw = change.kind === "write" ? contentLines(change.args.content) : undefined;
+        const lines = raw === undefined ? editLines(change.fields.diff) : raw.map((text, index) => diffLine("+", "", String(index + 1), text));
+        addBlock(files, change.path, {
+          kind: change.kind, lines: lines.slice(0, PATCH_LINE_CAP),
+          source: toolKind(tool) === "bash" ? "Bash" : "Eval",
+          toolCallId: change.toolCallId,
+          ...(change.parentToolCallId === undefined ? {} : { parentToolCallId: change.parentToolCallId }),
+          operation: change.operation,
+          ...(change.partial ? { partial: true } : {}),
+          ...(tool.truncated || change.fields.diffOmitted === true || lines.length > PATCH_LINE_CAP ? { truncated: true } : {}),
+        });
+      }
       const kind = editKind(tool);
       if (kind === undefined) continue;
       const applied = appliedEditResults(tool);
@@ -185,11 +207,14 @@ export function sessionFileDiffs(segments: readonly AssistantSegment[]): Readonl
 
   const result = new Map<string, SessionFileDiff>();
   for (const [path, blocks] of files) {
-    const visibleBlocks = blocks.filter(block => block.lines.length > 0);
+    const visibleBlocks = blocks.filter(block => block.lines.length > 0 || block.operation !== undefined);
     result.set(path, {
       hunks: visibleBlocks.map((block, index) => ({
-        hunkLabel: `@@ ${BLOCK_LABEL[block.kind]} · ${index + 1}/${visibleBlocks.length} @@`,
+        hunkLabel: `@@ ${block.source ? `${block.source} · ` : ""}${BLOCK_LABEL[block.kind]} · ${index + 1}/${visibleBlocks.length} @@`,
         lines: block.lines,
+        ...(block.toolCallId === undefined ? {} : { toolCallId: block.toolCallId }),
+        ...(block.parentToolCallId === undefined ? {} : { parentToolCallId: block.parentToolCallId }),
+        ...(block.operation === undefined ? {} : { operation: block.operation }),
       })),
       ...(blocks.some((block) => block.truncated === true) ? { truncated: true } : {}),
       ...(blocks.some((block) => block.partial === true) ? { partial: true } : {}),

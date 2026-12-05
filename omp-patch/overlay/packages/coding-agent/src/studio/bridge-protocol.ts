@@ -7,6 +7,7 @@ import type { SessionOwnerOperation } from "./session-owner-protocol";
 import { isContextViewKind, type ContextViewOperation } from "./context-view-protocol";
 import type { ImageContent } from "@oh-my-pi/pi-ai";
 import { isWorkbenchOperationKind, validateWorkbenchOperation, type WorkbenchOperation } from "./workbench-protocol";
+import { checkRichText, type StudioRichTextPart } from "./secrets-protocol";
 import { isUpgradeOperationKind, validateUpgradeOperation, type UpgradeOperation } from "./runtime-upgrade-protocol";
 import * as crypto from "node:crypto";
 export * from "./bridge-capabilities";
@@ -187,6 +188,7 @@ export type StudioOperation =
 			expectedGeneration: number;
 			text: string;
 			mode: "prompt" | "steer" | "followUp";
+			richText?: readonly StudioRichTextPart[];
 			images?: unknown[];
 	  }
 	| { kind: "agent.kill"; agentId: string; expectedGeneration: number }
@@ -311,6 +313,11 @@ export interface StudioInteractionResolvedEvent {
 	commandId: string;
 	leaseGeneration: number;
 	outcome: "submitted" | "cancelled" | "aborted" | "expired";
+	resolutionSource?: "extension";
+	toolCallId?: string;
+	parentToolCallId?: string;
+	toolName?: string;
+	approved?: boolean;
 }
 
 export interface StudioRequest {
@@ -992,16 +999,25 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				throw new StudioFrameError("Invalid agent effort");
 			}
 			break;
-		case "agent.send":
-			exactKeys(operation, ["kind", "agentId", "expectedGeneration", "text", "mode", "images"]);
+		case "agent.send": {
+			exactKeys(operation, ["kind", "agentId", "expectedGeneration", "text", "mode", "richText", "images"]);
+			const hasRichText = Array.isArray(operation.richText) && operation.richText.length > 0;
 			if (
 				!nonEmptyString(operation.agentId) ||
 				!Number.isSafeInteger(operation.expectedGeneration) ||
 				(operation.expectedGeneration as number) < 1 ||
-				!nonEmptyString(operation.text) ||
+				(hasRichText ? typeof operation.text !== "string" : !nonEmptyString(operation.text)) ||
 				!new Set(["prompt", "steer", "followUp"]).has(operation.mode as string)
 			) {
 				throw new StudioFrameError("Invalid agent message");
+			}
+			if (operation.richText !== undefined) {
+				if (!Array.isArray(operation.richText)) throw new StudioFrameError("Invalid agent rich text");
+				try {
+					checkRichText(operation.richText);
+				} catch {
+					throw new StudioFrameError("Invalid agent rich text");
+				}
 			}
 			if (operation.images !== undefined) {
 				if (
@@ -1012,6 +1028,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				}
 			}
 			break;
+		}
 		case "agent.kill":
 		case "agent.revive":
 		case "agent.release":

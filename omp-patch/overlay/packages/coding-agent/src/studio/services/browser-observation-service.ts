@@ -33,7 +33,7 @@ import {
 	type ObservedBrowserFrame,
 	type ObservedBrowserState,
 } from "./browser-observation-adapter";
-import { managedBrowserFor, StudioManagedBrowserService } from "./managed-browser-service";
+import { managedBrowserFor, StudioBrowserActivity, StudioManagedBrowserService } from "./managed-browser-service";
 import type { StudioWebMcpCatalog, WebMcpInvokeResult, WebMcpListOptions, WebMcpOperation } from "../webmcp-protocol";
 import { ownedStudioSessions } from "./owned-sessions";
 import { SessionControlError } from "./session-control-service";
@@ -131,13 +131,16 @@ export class StudioBrowserObservationService {
 	readonly #engines = new WeakMap<object, Promise<"chromium" | "webkit" | "unknown">>();
 	readonly #notices = new WeakMap<TabSession, string[]>();
 	#nativeWebMcp?: StudioManagedBrowserService;
+	readonly #activity: StudioBrowserActivity;
 	#disposed = false;
 	constructor(
 		readonly session: AgentSession,
 		readonly directory = process.env.OMP_STUDIO_MEDIA_ROOT,
 		readonly socketDirectory = process.env.OMP_STUDIO_SOCKET_DIR,
 		readonly retainHost?: () => () => void,
-	) {}
+	) {
+		this.#activity = new StudioBrowserActivity(session);
+	}
 	#owners(): Map<string, string> {
 		const owners = new Map<string, string>();
 		for (const session of ownedStudioSessions(this.session)) {
@@ -269,6 +272,7 @@ export class StudioBrowserObservationService {
 	}
 	/** Only tabs homed in this thread. The caller's existing thread broker can aggregate descendants. */
 	async tabs(): Promise<StudioBrowserTab[]> {
+		this.#activity.attach();
 		return await Promise.all(this.#tabs().map(tab => this.#describe(tab)));
 	}
 	async #allTabs(): Promise<StudioBrowserTab[]> {
@@ -817,7 +821,10 @@ export class StudioBrowserObservationService {
 				throw new Error(
 					descriptor.capabilities.reasons[input.view] ?? "This native view cannot expose this inspection.",
 				);
-			const inspection = await this.#bounded(o, () => o.adapter!.inspect(input.view));
+			const inspection = {
+				...(await this.#bounded(o, () => o.adapter!.inspect(input.view))),
+				activity: this.#activity.read(o.tab),
+			};
 			if (this.#current(o) && o.visible)
 				this.#send(o, {
 					kind: "inspection",
@@ -901,5 +908,6 @@ export class StudioBrowserObservationService {
 		this.#disposed = true;
 		for (const observation of this.#observations.values()) this.#close(observation);
 		this.#nativeWebMcp?.dispose();
+		this.#activity.dispose();
 	}
 }

@@ -1,9 +1,13 @@
+import { clipboardRichText } from "./richTextAdapter";
 import type { IconName } from "../icons";
 import type { ComposerChip, ComposerChipKind, PromptImage } from "./types";
 import { isImageMimeType } from "./types";
 
 export function chipIconName(kind: ComposerChipKind): IconName {
   switch (kind) {
+    case "secret": return "lock";
+    case "video": return "play";
+    case "paste": return "file";
     case "session": return "message";
     case "browser": return "globe";
     case "github": return "link";
@@ -66,6 +70,9 @@ export function chipPayload(chip: ComposerChip): string {
     id: chip.id,
     kind: chip.kind,
     label: chip.label,
+    ...(chip.secretAtom ? { secretAtom: { kind: "secret", id: chip.secretAtom.id, n: chip.secretAtom.n, ephemeral: chip.secretAtom.ephemeral, ref: chip.secretAtom.ref } } : {}),
+    ...(chip.atom ? { atom: clipboardRichText(chip.atom)[0] } : {}),
+    ...(chip.sessionRef ? { sessionRef: chip.sessionRef } : {}),
     ...(chip.reference ? { reference: chip.reference } : {}),
     ...(chip.sessionReference ? { sessionReference: chip.sessionReference } : {}),
     ...(chip.path === undefined ? {} : { path: chip.path }),
@@ -79,13 +86,16 @@ export function parseChipPayload(value: string): Omit<ComposerChip, "image"> | n
     if (typeof parsed.id !== "string" || typeof parsed.kind !== "string" || typeof parsed.label !== "string") {
       return null;
     }
-    if (parsed.kind !== "file" && parsed.kind !== "dir" && parsed.kind !== "image" && parsed.kind !== "skill" && parsed.kind !== "agent" && parsed.kind !== "model" && parsed.kind !== "mode" && parsed.kind !== "github" && parsed.kind !== "git-commit" && parsed.kind !== "browser" && parsed.kind !== "session") {
+    if (parsed.kind !== "secret" && parsed.kind !== "video" && parsed.kind !== "paste" && parsed.kind !== "file" && parsed.kind !== "dir" && parsed.kind !== "image" && parsed.kind !== "skill" && parsed.kind !== "agent" && parsed.kind !== "model" && parsed.kind !== "mode" && parsed.kind !== "github" && parsed.kind !== "git-commit" && parsed.kind !== "browser" && parsed.kind !== "session") {
       return null;
     }
     return {
       id: parsed.id,
       kind: parsed.kind,
       label: parsed.label,
+      ...(parsed.secretAtom ? { secretAtom: parsed.secretAtom } : {}),
+      ...(parsed.atom ? { atom: parsed.atom } : {}),
+      ...(parsed.sessionRef ? { sessionRef: parsed.sessionRef } : {}),
       ...((parsed.kind === "github" || parsed.kind === "git-commit" || parsed.kind === "browser") && parsed.reference ? { reference: parsed.reference } : {}),
       ...(parsed.kind === "session" && parsed.sessionReference ? { sessionReference: parsed.sessionReference } : {}),
       ...(typeof parsed.path === "string" ? { path: parsed.path } : {}),

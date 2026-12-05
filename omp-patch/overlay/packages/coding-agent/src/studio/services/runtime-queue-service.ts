@@ -1,3 +1,4 @@
+import { publicRichText } from "./session-transcript-service";
 import { StudioHandoffService } from "./handoff-service";
 import type { StudioQueuedCompactionService } from "./queued-compaction-service";
 import type { RuntimeQueueEntry } from "../runtime-queue-protocol";
@@ -20,8 +21,10 @@ export class StudioRuntimeQueueService {
 		const entries = [];
 		let size = 0;
 		for (const entry of native.slice(0, 100)) {
+			const draft = entry.state === "queued" ? this.session.getStudioQueueDraft?.(entry.id) : undefined;
 			const row = {
 				...entry,
+				...(draft?.richText ? { richText: publicRichText(draft.richText), sessionId: this.session.sessionId } : {}),
 				text: entry.text.slice(0, 32768),
 				editable: entry.editable && entry.text.length <= 32768,
 			};

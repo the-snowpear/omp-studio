@@ -18,6 +18,24 @@ async function nextFrame(): Promise<void> {
 }
 
 describe("BatchChain expand", () => {
+  it("keeps all concurrent bodies live in invocation order and preserves per-call collapse when a sibling completes", () => {
+    const first = { ...bash("first", "first running"), status: "running" as const };
+    const second = { ...bash("second", "second running"), status: "running" as const, parentToolCallId: "parent-eval" };
+    const items: ChainItem[] = [{ kind: "tool", tool: first }, { kind: "tool", tool: second }];
+    const view = render(<BatchChain items={items} batchKey="parallel" />);
+    const cards = () => [...view.container.querySelectorAll<HTMLElement>(".tl-item")];
+    expect(cards().map(card => card.dataset.toolCallId)).toEqual(["first", "second"]);
+    expect(cards().map(card => card.querySelector(".tc-body")?.textContent)).toEqual(expect.arrayContaining([expect.stringContaining("first running"), expect.stringContaining("second running")]));
+    const firstCard = cards()[0]!;
+    fireEvent.click(firstCard.querySelector(".tl-row")!);
+    expect(firstCard.querySelector(".tc-body")?.childElementCount).toBe(0);
+    view.rerender(<BatchChain items={[{ kind: "tool", tool: first }, { kind: "tool", tool: { ...second, status: "succeeded", output: "second done" } }]} batchKey="parallel" />);
+    expect(cards()[0]).toBe(firstCard);
+    expect(firstCard.querySelector(".tc-body")?.childElementCount).toBe(0);
+    expect(cards()[1]?.dataset.parentToolCallId).toBe("parent-eval");
+    expect(cards().map(card => card.dataset.toolCallId)).toEqual(["first", "second"]);
+  });
+
   it("mounts a tool body on first open and only then starts the transition", async () => {
     const items: ChainItem[] = [{ kind: "tool", tool: bash("b1", "first output") }, { kind: "tool", tool: bash("b2", "second output") }];
     const { container } = render(<BatchChain items={items} batchKey="chain" />);

@@ -1049,8 +1049,57 @@ export function appliedEditResults(tool: ToolView): AppliedEditResults | undefin
   return { files, partial: files.length > 0 && (rejected || tool.status === "failed" || tool.result?.isError === true || data.isError === true) };
 }
 
+export type CommandFileChange = {
+  readonly kind: "write" | "edit";
+  readonly path: string;
+  readonly args: { readonly [key: string]: JsonValue };
+  readonly fields: { readonly [key: string]: JsonValue };
+  readonly operation: "create" | "update" | "delete";
+  readonly toolCallId: string;
+  readonly parentToolCallId?: string;
+  readonly partial: boolean;
+};
+
+/** Bash/Eval's observed file I/O, not AST Edit's unrelated { file, before, after } records. */
+export function commandFileChanges(tool: ToolView): readonly CommandFileChange[] {
+  const kind = toolKind(tool);
+  if (kind !== "bash" && kind !== "eval") return [];
+  const data = toolResultFields(tool);
+  if (!Array.isArray(data.changes)) return [];
+  const partial = tool.status !== "succeeded" || tool.result?.isError === true || data.isError === true
+    || (jsonNumber(data.exitCode) ?? 0) !== 0 || data.timedOut === true;
+  return data.changes.flatMap(entry => {
+    const dispatch = jsonRecord(entry);
+    if (dispatch?.mode !== "execute" || dispatch.exitCode !== 0 || (dispatch.tool !== "write" && dispatch.tool !== "edit")) return [];
+    const args = jsonRecord(dispatch.args) ?? {};
+    const fields = jsonRecord(dispatch.inner) ?? {};
+    const path = jsonString(fields.resolvedPath) ?? jsonString(fields.path) ?? jsonString(args.path);
+    if (path === undefined) return [];
+    return [{
+      kind: dispatch.tool, path, args, fields,
+      operation: dispatch.tool === "write" ? "create" : fields.op === "delete" || args.op === "delete" ? "delete" : "update",
+      toolCallId: tool.toolCallId,
+      ...(tool.parentToolCallId === undefined ? {} : { parentToolCallId: tool.parentToolCallId }),
+      partial,
+    }];
+  });
+}
+
+function commandChangeStats(change: CommandFileChange): { add: number; del: number } {
+  const content = change.args.content;
+  return change.kind === "write"
+    ? { add: typeof content === "string" && content.length > 0 ? content.split("\n").length : 0, del: 0 }
+    : editDiffStats(change.fields.diff);
+}
+
 export function toolDiffStats(tool: ToolView): { readonly add: number; readonly del: number } {
   const kind = toolKind(tool);
+  if (kind === "bash" || kind === "eval") {
+    return commandFileChanges(tool).reduce((total, change) => {
+      const stats = commandChangeStats(change);
+      return { add: total.add + stats.add, del: total.del + stats.del };
+    }, { add: 0, del: 0 });
+  }
   const applied = appliedEditResults(tool);
   if (applied !== undefined) {
     return applied.files.reduce((total, file) => {
@@ -1143,6 +1192,11 @@ function addTurnFile(
 }
 
 function collectToolFileChanges(tool: ToolView, files: Map<string, FileChangeAcc>): void {
+  for (const change of commandFileChanges(tool)) {
+    const stats = commandChangeStats(change);
+    const status = change.operation === "create" ? "added" : change.operation === "delete" ? "deleted" : "modified";
+    addTurnFile(files, change.path, stats.add, stats.del, change.kind, change.partial, status);
+  }
   const kind = asFileEditKind(toolKind(tool));
   if (kind === undefined) return;
   const applied = appliedEditResults(tool);

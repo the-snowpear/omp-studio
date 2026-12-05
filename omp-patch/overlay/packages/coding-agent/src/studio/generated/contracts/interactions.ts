@@ -137,4 +137,10 @@ export interface StudioInteractionResolvedEvent {
 	commandId: CommandId;
 	leaseGeneration: number;
 	outcome: "submitted" | "cancelled" | "aborted" | "expired";
+	/** Present when an extension settled an open tool approval via ApprovalBroker. */
+	resolutionSource?: "extension";
+	toolCallId?: string;
+	parentToolCallId?: string;
+	toolName?: string;
+	approved?: boolean;
 }

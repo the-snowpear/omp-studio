@@ -1,0 +1,147 @@
+import { randomUUID } from "node:crypto";
+import { flattenRichText, type RichTextPart } from "@oh-my-pi/pi-wire";
+import { detectPastedSecrets, isUnsafeSecretName } from "../../secrets/detect";
+import { normalizeSecretId } from "../../secrets/id";
+import type { UserSecretStore } from "../../secrets/store";
+import type { AgentSession } from "../../session/agent-session";
+import { takeSensitiveInput, type SecretAtom, type SecretsOperation } from "../secrets-protocol";
+import { runtimeText } from "../locale";
+import { captureStudioSessionInput, SessionControlError, SessionControlService } from "./session-control-service";
+
+/** Value-bearing operations live only here and in the native session registry.
+ * Vault metadata is opt-in per session; no automatic vault enumeration/import. */
+export class StudioSecretsService {
+	#vaultSession: string | undefined;
+	constructor(readonly session: AgentSession) {}
+
+	async #vault(): Promise<UserSecretStore | undefined> {
+		if (this.#vaultSession !== this.session.sessionId) return undefined;
+		try {
+			const store = await this.session.userSecretStore;
+			// Upstream permits owner-only plaintext DB storage without a keychain.
+			// Studio deliberately does not: named writes require AES-256-GCM.
+			return store.encrypted ? store : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	#atom(id: string): SecretAtom | undefined {
+		const info = this.session.obfuscator?.describeNamedSecret(id);
+		return info
+			? { kind: "secret", id, ...(info.n === undefined ? {} : { n: info.n }), ephemeral: info.ephemeral }
+			: undefined;
+	}
+
+	async #ephemeral(value: string): Promise<SecretAtom> {
+		const id = `e-${randomUUID()}`;
+		await this.session.registerNamedSecret(id, value, { ephemeral: true });
+		return this.#atom(id)!;
+	}
+
+	async execute(operation: SecretsOperation): Promise<unknown> {
+		const sensitive = takeSensitiveInput(operation);
+		const checkOwner = captureStudioSessionInput(this.session);
+		if (operation.sessionId !== this.session.sessionId)
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("秘密属于另一会话。", "The secret belongs to another session"),
+			);
+		try {
+			switch (operation.kind) {
+				case "secrets.detectPaste": {
+					const text = sensitive.text ?? "";
+					const spans = detectPastedSecrets(text);
+					const richText: RichTextPart[] = [];
+					const atoms: SecretAtom[] = [];
+					let at = 0;
+					for (const span of spans) {
+						if (span.start > at) richText.push(text.slice(at, span.start));
+						checkOwner();
+						const atom = await this.#ephemeral(span.value);
+						checkOwner();
+						atoms.push(atom);
+						const { kind: _, ...reference } = atom;
+						richText.push({ type: "secret", ...reference });
+						at = span.end;
+					}
+					if (at < text.length) richText.push(text.slice(at));
+					return { detected: spans.length > 0, richText, atoms };
+				}
+				case "secrets.listMeta": {
+					if (operation.optIn === true) this.#vaultSession = operation.sessionId;
+					if (operation.optIn === false) this.#vaultSession = undefined;
+					const store = await this.#vault();
+					checkOwner();
+					return {
+						optedIn: this.#vaultSession === operation.sessionId,
+						vaultAvailable: !!store,
+						entries: store?.listMeta() ?? [],
+					};
+				}
+				case "secrets.register": {
+					const entry =
+						operation.atom &&
+						this.session.obfuscator
+							?.getNamedSecrets()
+							.find(entry => entry.id === operation.atom!.id && entry.ephemeral);
+					// Never accept a foreign/unregistered ephemeral atom as a named grant.
+					const value = sensitive.value ?? entry?.value;
+					if (!value) throw new Error("Secret input unavailable");
+					const name = sensitive.name?.trim();
+					const id = name && !isUnsafeSecretName(name, value) ? normalizeSecretId(name) : undefined;
+					const store = id ? await this.#vault() : undefined;
+					checkOwner();
+					if (store && id) {
+						if (store.has(id)) throw new Error("Secret name already exists");
+						store.set(id, value);
+						await this.session.registerNamedSecret(id, value);
+						checkOwner();
+						return { atom: this.#atom(id), saved: true };
+					}
+					return { atom: entry ? this.#atom(entry.id) : await this.#ephemeral(value), saved: false };
+				}
+				case "secrets.activate": {
+					if (!(await this.#vault())) return {};
+					checkOwner();
+					await this.session.activateNamedSecret(operation.id);
+					checkOwner();
+					return { atom: this.#atom(operation.id) };
+				}
+				case "secrets.remove": {
+					const store = await this.#vault();
+					checkOwner();
+					return { removed: store?.delete(operation.id) ?? false };
+				}
+				case "richText.submit": {
+					// Explicit atoms are the grant; raw $$SECn$$ strings are never resolved.
+					for (const part of flattenRichText(operation.richText)) {
+						if (typeof part === "string" || part.type !== "secret") continue;
+						if (part.ephemeral) {
+							if (!this.#atom(part.id)?.ephemeral) throw new Error("Session-only secret unavailable");
+						} else {
+							if (!(await this.#vault())) throw new Error("Vault opt-in required");
+							await this.session.activateNamedSecret(part.id);
+						}
+					}
+					checkOwner();
+					const control = new SessionControlService(this.session);
+					if (operation.mode === "prompt")
+						return await control.prompt(operation.text, operation.images, undefined, operation.richText);
+					await control[operation.mode](operation.text, operation.images, undefined, operation.richText);
+					return { started: false };
+				}
+			}
+		} catch {
+			// Storage/native errors may include their inputs. Nothing from that
+			// error is serialized to the Bridge, generic logs, or diagnostics.
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText(
+					"秘密操作不可用；输入未作为明文插入。",
+					"Secret operation unavailable; input was not inserted as plaintext",
+				),
+			);
+		}
+	}
+}

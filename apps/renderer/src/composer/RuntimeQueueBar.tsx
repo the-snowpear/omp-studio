@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import type { RichTextPart } from "@omp-studio/studio-protocol";
+import { UserMessageBody } from "../conversation/UserMessageBody";
+type RichQueueEntry = RuntimeQueueEntry & { richText?: readonly RichTextPart[]; sessionId?: string };
 import type {
   ClientBootstrap,
   CommandInput,
@@ -345,7 +348,7 @@ export function RuntimeQueueBar({
               data-queue-id={entry.id}
             >
               <div className="qs-item">
-                <span className="qs-text">{entry.text}</span>
+                <span className="qs-text">{(entry as RichQueueEntry).richText ? <UserMessageBody text={entry.text} richText={(entry as RichQueueEntry).richText!} {...(sessionId ? { sessionId } : {})} /> : entry.text}</span>
                 <span className="qs-status">
                   {entry.imageCount ? (
                     <span>

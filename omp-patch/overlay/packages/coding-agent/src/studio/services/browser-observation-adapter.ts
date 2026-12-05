@@ -1,6 +1,11 @@
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../../tools/tool-errors";
-import type { CDPSession } from "puppeteer-core";
+import type { CDPSession, Connection } from "puppeteer-core";
+import { browserConnection } from "../../tools/browser/launch";
+import { listChromeDialogs, type ChromeDialogSources } from "../../tools/browser/chrome-dialogs";
+import { PAGE_DIALOGS_EXPRESSION } from "../../tools/browser/page-dialogs";
+import type { RelayDownloadItem } from "../../tools/browser/relay/protocol";
+import { studioTabIdentity } from "./browser-tab-control";
 import type { ToolSession } from "../../tools/registry";
 import type { BrowserCaptureResult, BrowserConsoleEntry } from "../../tools/browser/console-capture";
 import type { BrowserDownload } from "../../tools/browser/downloads";
@@ -13,6 +18,10 @@ import type {
 	BrowserObservationInput,
 	BrowserPageInspection,
 	BrowserInspectionView,
+	BrowserDialogState,
+	BrowserDownloadRow,
+	BrowserJsDialogRow,
+	BrowserPageDialogRow,
 } from "../browser-observation-protocol";
 
 export interface ObservedBrowserState {
@@ -33,6 +42,45 @@ export interface ObservedBrowserFrame extends ObservedBrowserState {
 const RAW_BYTES = 2 * 1024 * 1024;
 const REQUEST_MS = 3_000;
 const short = (value: string) => value.slice(0, 4096);
+const dangerous = (verdict: string) => !["", "safe", "accepted", "allowlistedByPolicy"].includes(verdict);
+
+/** Native popups are not DOM dialogs and must never be promised on Windows/Linux. */
+export async function readBrowserChromeDialogs(
+	tabName: string,
+	sources?: ChromeDialogSources,
+): Promise<BrowserDialogState["chromeDialogs"]> {
+	if ((sources?.platform ?? process.platform) !== "darwin")
+		return { available: false, unavailableReason: "macos-accessibility-only", rows: [] };
+	try {
+		const rows = await listChromeDialogs(sources);
+		return {
+			available: true,
+			rows: rows
+				.filter(row => row.tab === tabName)
+				.slice(0, 50)
+				.map(row => ({
+					...row,
+					title: short(row.title),
+					text: short(row.text),
+					buttons: row.buttons.slice(0, 20).map(short),
+				})),
+		};
+	} catch (cause) {
+		return { available: false, unavailableReason: short(String(cause)), rows: [] };
+	}
+}
+
+function downloadRow(row: BrowserDownload, tabId: string): BrowserDownloadRow {
+	return {
+		name: short(row.suggestedFilename),
+		url: short(row.url),
+		path: short(row.path),
+		bytes: row.bytes,
+		state: row.state === "complete" ? "completed" : row.state,
+		tabId,
+		...(row.error === undefined ? {} : { interruptReason: short(row.error) }),
+	};
+}
 
 /** Fast SOF header scan for JPEG dimensions (<0.01ms) to avoid full image metadata parsing per frame. */
 export function parseJpegDimensions(buffer: Buffer, length: number): { width: number; height: number } | undefined {
@@ -76,6 +124,9 @@ export class NativeBrowserObservationAdapter {
 	// One reusable raw buffer per observation, never a screenshot-save path.
 	#raw: Buffer | undefined = Buffer.allocUnsafe(RAW_BYTES);
 	#cdp?: CDPSession;
+	#connection?: Connection;
+	#jsDialog?: BrowserJsDialogRow;
+	readonly #downloadUpdates = new Map<string, BrowserDownloadRow>();
 	#cursor?: number;
 	#documentEpoch = 0;
 	#lastUrl?: string;
@@ -110,8 +161,27 @@ export class NativeBrowserObservationAdapter {
 			}
 			this.#cdp = cdp;
 			cdp.on("Page.frameNavigated", event => {
-				if (!event.frame.parentId) this.#documentEpoch++;
+				if (!event.frame.parentId) {
+					this.#documentEpoch++;
+					this.#jsDialog = undefined;
+				}
 			});
+			cdp.on("Page.javascriptDialogOpening", event => {
+				this.#jsDialog = {
+					type: event.type,
+					message: short(event.message),
+					...(event.defaultPrompt === undefined ? {} : { defaultValue: short(event.defaultPrompt) }),
+				};
+			});
+			cdp.on("Page.javascriptDialogClosed", () => {
+				this.#jsDialog = undefined;
+			});
+			if (this.#tab.browser.kind.kind === "relay") {
+				const connection = browserConnection(this.#tab.browser.browser);
+				this.#connection = connection;
+				connection.on("OMP.download", this.#onDownload);
+				connection.on("OMP.downloadSeen", this.#onDownloadSeen);
+			}
 			await cdp.send("Page.enable");
 		} else if (this.#tab.backend !== "webkit" && this.#tab.backend !== "tern") {
 			throw new ToolError("This native backend exposes no raw same-page capture channel.");
@@ -543,6 +613,107 @@ export class NativeBrowserObservationAdapter {
 			});
 		else await this.#op("input", { events });
 	}
+	#rememberDownload(key: string, row: BrowserDownloadRow): void {
+		this.#downloadUpdates.delete(key);
+		this.#downloadUpdates.set(key, row);
+		if (this.#downloadUpdates.size > 200) this.#downloadUpdates.delete(this.#downloadUpdates.keys().next().value!);
+	}
+	readonly #onDownload = (event: unknown): void => {
+		const row = event as { targetId: string; download: RelayDownloadItem };
+		if (row.targetId !== this.#tab.targetId || !this.#current()) return;
+		const item = row.download;
+		this.#rememberDownload(String(item.id), {
+			name: short(item.suggestedFilename || item.filename),
+			url: short(item.url),
+			path: short(item.filename),
+			bytes: item.state === "complete" && item.fileSize >= 0 ? item.fileSize : item.bytesReceived,
+			state:
+				item.state === "complete"
+					? "completed"
+					: item.state === "interrupted"
+						? "interrupted"
+						: dangerous(item.danger)
+							? "dangerous"
+							: "progressing",
+			danger: short(item.danger),
+			tabId: studioTabIdentity(this.#tab),
+			ambiguous: false,
+			...(item.error === undefined ? {} : { interruptReason: short(item.error) }),
+		});
+	};
+	readonly #onDownloadSeen = (event: unknown): void => {
+		const row = event as { targetId: string; url: string; reason: string };
+		if (row.targetId !== this.#tab.targetId || !this.#current()) return;
+		// v2's private notice explicitly says when its attributor gave a download to no tab.
+		// Preserve the native reason rather than guessing a tab from a matching URL.
+		if (!row.reason.endsWith("so omp gave it to none")) return;
+		this.#rememberDownload(`unattributed:${row.url}`, {
+			name: short(row.url),
+			url: short(row.url),
+			state: "unattributed",
+			ambiguous: true,
+			attributionReason: short(row.reason),
+		});
+	};
+	async dialogs(): Promise<BrowserDialogState> {
+		this.#check();
+		const chromeDialogs = await readBrowserChromeDialogs(this.#tab.name);
+		let jsDialogs: BrowserDialogState["jsDialogs"] = {
+			available: true,
+			rows: this.#jsDialog ? [this.#jsDialog] : [],
+		};
+		let pageDialogs: BrowserDialogState["pageDialogs"];
+		try {
+			if (this.#tab.backend === "tern" || this.#tab.backend === "webkit") {
+				const dialog = await this.#tab.ternTab.dialog();
+				jsDialogs = {
+					available: true,
+					rows: dialog.open
+						? [
+								{
+									type: dialog.type ?? "JavaScript",
+									message: short(dialog.message ?? ""),
+									...(dialog.defaultValue === undefined ? {} : { defaultValue: short(dialog.defaultValue) }),
+								},
+							]
+						: [],
+				};
+			}
+			if (jsDialogs.rows.length || this.#tab.frozen) {
+				pageDialogs = {
+					available: false,
+					unavailableReason: jsDialogs.rows.length ? "js-dialog-blocks-page" : "page-frozen",
+					rows: [],
+				};
+			} else {
+				let rows: BrowserPageDialogRow[];
+				if (this.#cdp) {
+					const value = await this.#cdp.send("Runtime.evaluate", {
+						expression: PAGE_DIALOGS_EXPRESSION,
+						returnByValue: true,
+						timeout: REQUEST_MS,
+					});
+					if (value.exceptionDetails)
+						throw new ToolError(value.exceptionDetails.exception?.description ?? value.exceptionDetails.text);
+					rows = value.result.value as BrowserPageDialogRow[];
+				} else if (this.#tab.backend === "tern" || this.#tab.backend === "webkit")
+					rows = await this.#tab.ternTab.pageDialogs();
+				else throw new ToolError("This backend has no passive dialog channel.");
+				pageDialogs = {
+					available: true,
+					rows: rows.slice(0, 50).map(row => ({
+						...row,
+						text: short(row.text),
+						selector: short(row.selector),
+						buttons: row.buttons.slice(0, 20).map(short),
+					})),
+				};
+			}
+		} catch (cause) {
+			pageDialogs = { available: false, unavailableReason: short(String(cause)), rows: [] };
+		}
+		return { jsDialogs, pageDialogs, chromeDialogs };
+	}
 	async inspect(view: BrowserInspectionView): Promise<BrowserPageInspection> {
 		this.#check();
 		let value: unknown;
@@ -569,6 +740,7 @@ export class NativeBrowserObservationAdapter {
 			const entries = (value as BrowserCaptureResult<BrowserConsoleEntry>).entries;
 			return {
 				view,
+				dialogs: await this.dialogs(),
 				rows: entries.slice(-200).map(row => ({
 					level: row.level,
 					text: short(row.text),
@@ -595,15 +767,24 @@ export class NativeBrowserObservationAdapter {
 						}
 					: {}),
 			};
+		const updates = [...this.#downloadUpdates.values()];
+		const completed = (value as BrowserDownload[])
+			.slice(-200)
+			.map(row => downloadRow(row, studioTabIdentity(this.#tab)));
 		return {
 			view: "downloads",
-			rows: (value as BrowserDownload[]).slice(-200).map(row => ({
-				name: short(row.suggestedFilename),
-				url: short(row.url),
-				path: short(row.path),
-				bytes: row.bytes,
-				state: row.state === "complete" ? "completed" : row.state,
-			})),
+			rows: [
+				...completed.filter(
+					row =>
+						!updates.some(
+							update =>
+								!update.ambiguous &&
+								update.url === row.url &&
+								(update.path === row.path || update.name === row.name),
+						),
+				),
+				...updates,
+			].slice(-200),
 		};
 	}
 	get viewerVisible(): boolean {
@@ -622,6 +803,10 @@ export class NativeBrowserObservationAdapter {
 		this.#abort.abort();
 		void this.stopScreencast().catch(() => undefined);
 		this.#raw = undefined;
+		this.#connection?.off("OMP.download", this.#onDownload);
+		this.#connection?.off("OMP.downloadSeen", this.#onDownloadSeen);
+		this.#connection = undefined;
+		this.#downloadUpdates.clear();
 		this.#cdp?.removeAllListeners();
 		void this.#cdp?.detach().catch(() => undefined);
 		// Detach only the observation and same-view viewer, never the CLI block.

@@ -104,6 +104,7 @@ export class ConversationStore {
   private items: ConversationItem[] = [];
   private liveMessages = new Map<string, MutableMessage>();
   private liveTools = new Map<string, LiveTool>();
+  private nextToolOrder = 0;
   private readonly toolOutputTails = new Map<string, ToolOutputTail>();
   private liveToolsCache: { readonly [toolCallId: string]: LiveTool } | undefined;
   private liveOrder: string[] = [];
@@ -325,11 +326,20 @@ export class ConversationStore {
           if (message.blocks.size >= LIVE_BLOCK_LIMIT) break;
           block = { blockId: update.blockId, blockType: update.blockType, text: "", pending: [], bytes: 0, truncated: false }; message.blocks.set(update.blockId, block);
         }
-        if (block.blockType !== update.blockType || block.truncated) break;
+        if (block.blockType !== update.blockType) break;
+        // A secret's settled prefix can change at block end. Replacements are
+        // authoritative, including an empty snapshot and a formerly capped block.
+        const mode = (update as typeof update & { readonly updateMode?: "append" | "replace" }).updateMode;
+        if (mode === "replace") {
+          const clipped = truncateUtf8(update.delta, LIVE_BLOCK_MAX_BYTES);
+          block.text = clipped.text; block.pending = []; block.bytes = utf8ByteLength(clipped.text);
+          block.truncated = clipped.truncated; message.dirty = true; break;
+        }
+        if (block.truncated) break;
         const room = LIVE_BLOCK_MAX_BYTES - block.bytes;
-        if (room <= 0) { block.truncated = true; break; }
-        const clipped = truncateUtf8(update.delta, room); const delta = clipped.text; if (delta.length > 0) { block.pending.push(delta); block.bytes += utf8ByteLength(delta); message.dirty = true; }
-        if (clipped.truncated) block.truncated = true; break;
+        const clipped = truncateUtf8(update.delta, room);
+        if (clipped.text.length > 0) { block.pending.push(clipped.text); block.bytes += utf8ByteLength(clipped.text); message.dirty = true; }
+        if (clipped.truncated) { block.truncated = true; message.dirty = true; } break;
       }
       case "conversation.message.completed": {
         if (update.item.role === "assistant") {
@@ -337,7 +347,7 @@ export class ConversationStore {
           // cards missing from the final message, which can never receive a result.
           const callIds = new Set(update.item.content.flatMap(block => block.type === "toolCall" ? [block.toolCallId] : []));
           for (const [id, tool] of this.liveTools) {
-            if (tool.messageId === update.messageId && tool.turnId === update.turnId && tool.result === undefined && !callIds.has(id)) {
+            if (tool.messageId === update.messageId && tool.turnId === update.turnId && tool.result === undefined && !callIds.has(id) && !(tool.parentToolCallId && callIds.has(tool.parentToolCallId))) {
               this.deleteLiveTool(id);
             }
           }
@@ -352,14 +362,15 @@ export class ConversationStore {
       }
       case "conversation.tool.started": {
         const existing = this.liveTools.get(update.toolCallId);
-        // A streamed call can reuse another message's ID until dispatch assigns its own.
-        if (existing && existing.messageId !== update.messageId && this.liveMessages.has(update.messageId)) break;
-        while (this.liveTools.size >= LIVE_TOOL_LIMIT) {
+        // Identity never moves between concurrent messages/turns, even if a
+        // provider briefly reuses a provisional id. A duplicate start is not a restart.
+        if (existing && (existing.messageId !== update.messageId || existing.turnId !== update.turnId)) break;
+        while (!existing && this.liveTools.size >= LIVE_TOOL_LIMIT) {
           const oldest = this.liveTools.keys().next().value as string | undefined;
           if (oldest === undefined) break;
           this.deleteLiveTool(oldest);
         }
-        this.setLiveTool(update.toolCallId, { ...(existing?.messageId === update.messageId && existing.turnId === update.turnId ? existing : {}), ...(update.presentation ? { presentation: update.presentation } : {}), ...(update.parentToolCallId ? { parentToolCallId: update.parentToolCallId } : {}), toolCallId: update.toolCallId, messageId: update.messageId, turnId: update.turnId, toolName: update.toolName, ...(update.arguments === undefined ? {} : { arguments: update.arguments }), status: "running" }); this.openTurnItems.set(update.messageId, update.turnId);
+        this.setLiveTool(update.toolCallId, { ...existing, invocationOrder: existing?.invocationOrder ?? this.nextToolOrder++, ...(update.presentation ? { presentation: update.presentation } : {}), ...(update.parentToolCallId ? { parentToolCallId: update.parentToolCallId } : {}), toolCallId: update.toolCallId, messageId: update.messageId, turnId: update.turnId, toolName: update.toolName, ...(update.arguments === undefined ? {} : { arguments: update.arguments }), status: existing?.status ?? "running" }); this.openTurnItems.set(update.messageId, update.turnId);
         this.markRowChanged(update.messageId); break;
       }
       case "conversation.tool.updated": {
@@ -400,7 +411,7 @@ export class ConversationStore {
   }
 
   private toolForEvent(toolCallId: string, turnId: string): LiveTool | undefined {
-    const live = this.liveTools.get(toolCallId); if (live) return live;
+    const live = this.liveTools.get(toolCallId); if (live) return live.turnId === turnId ? live : undefined;
     for (const item of this.items) {
       if (item.kind !== "message") continue;
       const call = item.content.find(block => block.type === "toolCall" && block.toolCallId === toolCallId);
@@ -471,7 +482,12 @@ export class ConversationStore {
         if (item.kind !== "message") return item; const tools = byMessage.get(item.itemId); if (tools === undefined) return item;
         const resultIds = new Set(item.content.filter((block) => block.type === "toolResult").map((block) => block.toolCallId));
         const results = tools.flatMap((tool) => tool.result !== undefined && !resultIds.has(tool.toolCallId) ? [tool.result] : []);
-        return results.length === 0 ? item : { ...item, content: [...item.content, ...results] };
+        const callIds = new Set(item.content.filter(block => block.type === "toolCall").map(block => block.toolCallId));
+        const nestedCalls = tools.filter(tool => tool.parentToolCallId && !callIds.has(tool.toolCallId)).map(tool => ({
+          type: "toolCall" as const, toolCallId: tool.toolCallId, toolName: tool.toolName, parentToolCallId: tool.parentToolCallId,
+          ...(tool.arguments === undefined ? {} : { arguments: tool.arguments }),
+        }));
+        return results.length === 0 && nestedCalls.length === 0 ? item : { ...item, content: [...item.content, ...nestedCalls, ...results] };
       });
     }
     for (const [id, tool] of this.liveTools) {

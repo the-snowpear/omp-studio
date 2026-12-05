@@ -1,3 +1,6 @@
+import { buildWireReferenceResolver } from "../../atoms/session-refs";
+import type { ModelMention } from "../../session/model-mention-syntax";
+import { projectBodyAtoms } from "./session-transcript-service";
 import { isReplyWrite, toolResultReplies } from "../../session/transcript/reply-write";
 import { asyncJobState } from "../../session/transcript/tool-execution";
 import { projectToolMedia } from "./conversation-media";
@@ -46,6 +49,8 @@ export interface ConversationLiveClock {
 }
 
 export interface ConversationLiveBindTarget {
+	readonly messages?: readonly AgentMessage[];
+	readonly modelMentions?: readonly ModelMention[];
 	subscribe(listener: (event: AgentSessionEvent) => void): () => void;
 }
 
@@ -344,7 +349,9 @@ export class ConversationLiveProjector {
 		return () => this.#listeners.delete(listener);
 	}
 
+	#target: ConversationLiveBindTarget | undefined;
 	bind(target: ConversationLiveBindTarget): void {
+		this.#target = target;
 		this.#unsubscribe?.();
 		this.#unsubscribe = target.subscribe(event => this.project(event));
 	}
@@ -356,6 +363,7 @@ export class ConversationLiveProjector {
 		this.#sessionId = identity.sessionId;
 		this.#runtimeEpoch = identity.runtimeEpoch;
 		this.#generation += 1;
+		this.#target = undefined;
 		if (target !== undefined) this.bind(target);
 	}
 
@@ -551,6 +559,41 @@ export class ConversationLiveProjector {
 		if (stream.type === "text_delta" || stream.type === "thinking_delta") {
 			const blockType = stream.type === "text_delta" ? "text" : "thinking";
 			this.#appendDelta(open, stream.contentIndex, blockType, stream.delta);
+			return;
+		}
+		if (stream.type === "text_end" || stream.type === "thinking_end") {
+			const blockType = stream.type === "text_end" ? "text" : "thinking";
+			const block = message.content[stream.contentIndex];
+			const final = stream.content;
+			const text =
+				typeof final === "string"
+					? final
+					: block?.type === "text"
+						? block.text
+						: block?.type === "thinking"
+							? block.thinking
+							: "";
+			const blockId = this.#blockId(open.messageId, stream.contentIndex, blockType);
+			const sanitized = sanitizePublicText(text, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
+			if ((open.blocks.get(blockId)?.text ?? "") !== sanitized.text) {
+				this.#pending.delete(`${open.messageId}:${blockId}`);
+				open.blocks.set(blockId, {
+					blockType,
+					text: sanitized.text,
+					bytes: utf8ByteLength(sanitized.text),
+					truncated: sanitized.truncated,
+				});
+				this.#emit({
+					kind: "conversation.message.delta",
+					sessionId: this.#sessionId,
+					turnId: open.turnId,
+					messageId: open.messageId,
+					blockId,
+					blockType,
+					delta: sanitized.text,
+					updateMode: "replace",
+				} as ConversationRuntimeEvent);
+			} else this.#flushPendingKey(`${open.messageId}:${blockId}`);
 			return;
 		}
 		if (stream.type === "text_start" || stream.type === "thinking_start") {
@@ -1105,13 +1148,29 @@ export class ConversationLiveProjector {
 		open.completed = true;
 		const content =
 			message !== undefined ? this.#contentFromMessage(open, message) : this.#contentFromLiveBuffers(open);
+		const resolver = buildWireReferenceResolver(
+			this.#target?.messages ?? (message ? [message] : []),
+			this.#target?.modelMentions,
+		);
+		const authored = message?.role === "user" ? message.richText : undefined;
+		const bodyAtoms = projectBodyAtoms(
+			content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("\n"),
+			this.#sessionId,
+			resolver,
+			authored,
+		);
 		const item: ConversationMessageItem = {
+			...bodyAtoms,
 			kind: "message",
 			itemId: open.messageId,
 			parentId: open.parentId,
 			createdAt: open.createdAt,
 			role: open.role,
-			content,
+			content: content.map(block =>
+				block.type === "text"
+					? { ...block, ...projectBodyAtoms(block.text, this.#sessionId, resolver, authored) }
+					: block,
+			),
 			...(message?.role === "custom" && message.excludeFromContext ? { excludeFromContext: true } : {}),
 			...(message?.role === "custom" && message.customType === "async-notify" ? { asyncNotify: true } : {}),
 		};

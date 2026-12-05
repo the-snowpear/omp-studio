@@ -6,12 +6,18 @@ import { AppSelect } from "../AppSelect";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { PREVIEW_SYSTEM_TEMPLATES, PREVIEW_SYSTEM_TEMPLATE_CONTENT, previewSystemTemplateInspection } from "../preview/modelServicesPreview";
+import { PREVIEW_SYSTEM_TEMPLATES, previewSystemTemplateInspection } from "../preview/modelServicesPreview";
+import { PREVIEW_JINJA_SYSTEM_TEMPLATE_CONTENT } from "../preview/runtimeCatalogPreview";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { modelServiceAvailable, type ModelServiceContext } from "./useModelAuth";
 import "./modelServices.css";
 
 type BindingDraft = { pattern: string; file: string; baseline?: ModelSystemTemplateBinding };
+
+function templateErrorMessage(cause: unknown, fallback: string): string {
+  const message = hostErrorMessage(cause, fallback);
+  return cause instanceof Error && cause.name === "TemplateError" ? `TemplateError: ${message}` : message;
+}
 
 /** config.yml's pattern→file associations; body editing uses Studio's existing CodeMirror foundation. */
 export function ModelSystemTemplates({ context, visible, models = [], onDirty, onSaved }: {
@@ -41,7 +47,7 @@ export function ModelSystemTemplates({ context, visible, models = [], onDirty, o
     try {
       const next = preview ? PREVIEW_SYSTEM_TEMPLATES : await context.client!.query("models.systemTemplates.list", { sessionId: context.sessionId! });
       if (generation === epoch.current) { setList(next); setError(""); }
-    } catch (cause) { if (generation === epoch.current) setError(hostErrorMessage(cause, zhRef.current ? "无法读取系统模板配置" : "System template configuration unavailable")); }
+    } catch (cause) { if (generation === epoch.current) setError(templateErrorMessage(cause, zhRef.current ? "无法读取系统模板配置" : "System template configuration unavailable")); }
   }, [visible, listAvailable, preview, context.client, context.sessionId]);
   useEffect(() => {
     epoch.current++; setList(undefined); setDraft(undefined); setFile(undefined); setText(""); setError(""); setBusy(false); lock.current = false;
@@ -65,10 +71,10 @@ export function ModelSystemTemplates({ context, visible, models = [], onDirty, o
     if (!draft?.baseline || bindingDirty || lock.current) return;
     const generation = epoch.current; lock.current = true; setBusy(true); setError("");
     try {
-      const next = preview ? { pattern: draft.pattern, file: draft.file, content: PREVIEW_SYSTEM_TEMPLATE_CONTENT, version: "preview-file-v1", exists: true, editable: true }
+      const next = preview ? { pattern: draft.pattern, file: draft.file, content: PREVIEW_JINJA_SYSTEM_TEMPLATE_CONTENT, version: "preview-file-v1", exists: true, editable: true }
         : await context.client!.query("models.systemTemplates.file.read", { sessionId: context.sessionId!, pattern: draft.pattern });
       if (generation === epoch.current) { setFile(next); setText(next.content); }
-    } catch (cause) { if (generation === epoch.current) setError(hostErrorMessage(cause, zh ? "无法打开模板文件" : "Template file could not be opened")); }
+    } catch (cause) { if (generation === epoch.current) setError(templateErrorMessage(cause, zh ? "无法打开模板文件" : "Template file could not be opened")); }
     finally { if (generation === epoch.current) { lock.current = false; setBusy(false); } }
   };
   const saveBinding = async (remove = false) => {
@@ -91,7 +97,7 @@ export function ModelSystemTemplates({ context, visible, models = [], onDirty, o
         setDraft(remove || !binding ? undefined : { pattern: binding.pattern, file: binding.file, baseline: binding });
         onSaved?.();
       }
-    } catch (cause) { if (generation === epoch.current) setError(hostErrorMessage(cause, zh ? "系统模板关联保存失败" : "System template association could not be saved")); }
+    } catch (cause) { if (generation === epoch.current) setError(templateErrorMessage(cause, zh ? "系统模板关联保存失败" : "System template association could not be saved")); }
     finally { if (generation === epoch.current) { lock.current = false; setBusy(false); } }
   };
   const saveFile = async () => {
@@ -106,7 +112,7 @@ export function ModelSystemTemplates({ context, visible, models = [], onDirty, o
         next = await context.client!.query("models.systemTemplates.file.read", { sessionId: context.sessionId!, pattern: file.pattern });
       }
       if (generation === epoch.current) { setFile(next); setText(next.content); onSaved?.(); }
-    } catch (cause) { if (generation === epoch.current) setError(hostErrorMessage(cause, zh ? "文件保存失败；草稿已保留，请重新读取版本后处理冲突" : "File save failed; your draft is retained. Reopen the current version to resolve the conflict")); }
+    } catch (cause) { if (generation === epoch.current) setError(templateErrorMessage(cause, zh ? "文件保存失败；草稿已保留，请重新读取版本后处理冲突" : "File save failed; your draft is retained. Reopen the current version to resolve the conflict")); }
     finally { if (generation === epoch.current) { lock.current = false; setBusy(false); } }
   };
   if (!visible) return null;
@@ -114,7 +120,7 @@ export function ModelSystemTemplates({ context, visible, models = [], onDirty, o
     <header className="model-native-toolbar"><div><h3>{zh ? "模型系统模板" : "Model system templates"}{preview && marks ? zh ? " · 演示" : " · Demo" : ""}</h3><p className="sec-desc">config.yml · systemPromptTemplates</p></div><button className="btn small outline" disabled={!listAvailable || busy || dirty} onClick={() => void reload()}><Icon name="refresh" extra="sm" />{zh ? "重读" : "Reload"}</button><button className="btn small outline" disabled={!canBind || busy} onClick={() => edit()}><Icon name="plus" extra="sm" />{zh ? "添加关联" : "Add association"}</button></header>
     <details className="model-template-rules"><summary><Icon name="info" extra="sm" />{zh ? "匹配与优先级规则" : "Matching and precedence"}</summary><p>{zh ? "原生最长 substring 匹配（忽略大小写）。文件须为绝对路径或 ~/ 路径；SYSTEM.md / SYSTEM_TEMPLATE.md 和显式提示优先。缺失、空或无效模板回退到内置提示。这里不是 slash 模板，也不是 models.yml 的模型覆盖。" : "Native longest-substring matching is case-insensitive. Files use absolute or ~/ paths. SYSTEM.md / SYSTEM_TEMPLATE.md and explicit prompts take precedence; missing, empty or invalid templates fall back to the bundled prompt. This is not a slash template or models.yml override."}</p></details>
     {!listAvailable ? <p className="small muted">{zh ? "当前 Runtime 未提供系统模板读模型。连接新版 Runtime 后可配置。" : "This Runtime has no system-template read model. Connect an updated Runtime to configure it."}</p> : null}
-    {error ? <p role="alert">{error}</p> : null}
+    {error ? <div role="alert"><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{error}</pre><p className="small muted">{zh ? "原生错误和行号保留如上。无效的系统模板由原生回退到内置提示；Studio 不会自动改写模板文件。" : "The native diagnostic and line number are preserved above. Native rendering falls back to the bundled prompt for invalid system templates; Studio never rewrites template files automatically."}</p></div> : null}
     <div className={`model-template-layout${draft ? " is-editing" : ""}`}>
       <div className="model-template-list" role="list" aria-label={zh ? "系统模板关联" : "System template associations"}>
         {list?.bindings.map(binding => <button type="button" role="listitem" key={`${binding.source}:${binding.pattern}`} className={`model-template-binding${draft?.baseline === binding ? " active" : ""}`} onClick={() => edit(binding)}>
@@ -146,7 +152,7 @@ export function ModelSystemTemplateInspector({ context, selector, visible }: { c
   useEffect(() => {
     let active = true; setInspection(undefined); setError("");
     if (!visible || !selector || !available) return;
-    void (preview ? Promise.resolve(previewSystemTemplateInspection(selector)) : context.client!.query("models.systemTemplates.inspect", { sessionId: context.sessionId!, selector })).then(result => { if (active) setInspection(result); }).catch(cause => { if (active) setError(hostErrorMessage(cause, zhRef.current ? "系统提示检查不可用" : "System prompt inspection unavailable")); });
+    void (preview ? Promise.resolve(previewSystemTemplateInspection(selector)) : context.client!.query("models.systemTemplates.inspect", { sessionId: context.sessionId!, selector })).then(result => { if (active) setInspection(result); }).catch(cause => { if (active) setError(templateErrorMessage(cause, zhRef.current ? "系统提示检查不可用" : "System prompt inspection unavailable")); });
     return () => { active = false; };
   }, [context.client, context.sessionId, visible, selector, available, preview, refresh]);
   if (!visible) return null;
@@ -155,8 +161,9 @@ export function ModelSystemTemplateInspector({ context, selector, visible }: { c
   return <section className="model-template-inspection" aria-label={zh ? "实际系统提示来源" : "System prompt source"}>
     <header className="model-native-toolbar"><h4>{zh ? "系统提示来源与原生预览" : "System prompt source and native preview"}{preview && marks ? zh ? " · 演示" : " · Demo" : ""}</h4><button className="btn small outline" disabled={!available} onClick={() => setRefresh(value => value + 1)}>{zh ? "检查" : "Inspect"}</button></header>
     {!available ? <p className="small muted">{zh ? "此 Runtime 未提供原生系统提示预览。" : "Native system prompt inspection is unavailable on this Runtime."}</p> : null}
-    {error ? <p role="alert">{error}</p> : null}
+    {error ? <div role="alert"><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{error}</pre><p className="small muted">{zh ? "原生错误和行号保留如上。无效的系统模板由原生回退到内置提示；Studio 不会自动改写模板文件。" : "The native diagnostic and line number are preserved above. Native rendering falls back to the bundled prompt for invalid system templates; Studio never rewrites template files automatically."}</p></div> : null}
     {selection ? <dl><div><dt>{inspection?.live ? zh ? "实际已应用来源" : "Applied source" : zh ? "原生选择来源" : "Native selection"}</dt><dd>{sourceName}</dd></div>{selection.matchedTemplate ? <div><dt>{zh ? "最长匹配" : "Longest match"}</dt><dd><code>{selection.matchedTemplate.pattern}</code> · {selection.matchedTemplate.path}{selection.source !== "model-template" ? zh ? " · 未生效" : " · Not selected" : ""}</dd></div> : <div><dt>{zh ? "模型配置匹配" : "Model binding"}</dt><dd>{zh ? "没有匹配的关联" : "No matching association"}</dd></div>}{selection.path ? <div><dt>{zh ? "来源文件" : "Source file"}</dt><dd>{selection.path}</dd></div> : null}{selection.fallback ? <div><dt>{zh ? "回退原因" : "Fallback reason"}</dt><dd>{({ missing: zh ? "文件缺失" : "Missing file", empty: zh ? "模板为空" : "Empty template", invalid: zh ? "模板无效" : "Invalid template" })[selection.fallback]}</dd></div> : null}</dl> : null}
-    {inspection ? <><p className="small muted">{zh ? "预览由原生 builder 按当前会话 / 工具上下文渲染，不切换模型、不发送请求、不在客户端执行 Handlebars。" : "The native builder renders against this session and tool context. It does not switch models, send requests or run client-side Handlebars."}</p>{inspection.live && !inspection.live.matchesPreview ? <p className="small muted">{zh ? "当前已应用提示与本次重渲染不同；保留原生缓存 / 当前轮次的提示绑定。" : "The applied prompt differs from this preview; native cache/current-turn prompt binding is retained."}</p> : null}<details><summary>{inspection.live ? zh ? "查看实际当前内容" : "View applied content" : zh ? "查看原生渲染内容" : "View native rendered content"}</summary><pre>{inspection.live?.content ?? inspection.preview}</pre></details>{inspection.live && !inspection.live.matchesPreview ? <details><summary>{zh ? "查看重新渲染预览" : "View rebuilt preview"}</summary><pre>{inspection.preview}</pre></details> : null}{inspection.truncated ? <p className="small muted">{zh ? "内容超过读取预算，已截断。" : "Content exceeds the read budget and is truncated."}</p> : null}</> : null}
+    {selection?.fallback === "invalid" ? <p role="status" className="small muted">{zh ? "原生 Jinja2 子集渲染失败，已回退到内置系统提示；原模板文件保持不变，请手动修复后重新加载。" : "Native Jinja2-subset rendering failed and fell back to the bundled system prompt. The original template file is unchanged; fix it manually and reload."}</p> : null}
+    {inspection ? <><p className="small muted">{zh ? "预览由原生 builder 按 Jinja2 子集语法和当前会话 / 工具上下文渲染，不切换模型、不发送请求，也不在客户端执行模板。" : "The native builder renders the Jinja2 subset against this session and tool context. It does not switch models, send requests or execute templates client-side."}</p>{inspection.live && !inspection.live.matchesPreview ? <p className="small muted">{zh ? "当前已应用提示与本次重渲染不同；保留原生缓存 / 当前轮次的提示绑定。" : "The applied prompt differs from this preview; native cache/current-turn prompt binding is retained."}</p> : null}<details><summary>{inspection.live ? zh ? "查看实际当前内容" : "View applied content" : zh ? "查看原生渲染内容" : "View native rendered content"}</summary><pre>{inspection.live?.content ?? inspection.preview}</pre></details>{inspection.live && !inspection.live.matchesPreview ? <details><summary>{zh ? "查看重新渲染预览" : "View rebuilt preview"}</summary><pre>{inspection.preview}</pre></details> : null}{inspection.truncated ? <p className="small muted">{zh ? "内容超过读取预算，已截断。" : "Content exceeds the read budget and is truncated."}</p> : null}</> : null}
   </section>;
 }

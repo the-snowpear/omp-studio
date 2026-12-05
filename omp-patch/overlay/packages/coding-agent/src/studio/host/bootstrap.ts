@@ -955,11 +955,25 @@ export function createStudioHostRuntime(
 				await timeTravel.capture("before");
 			}) ?? (() => {});
 	};
+	const attachApprovalObserver = () => {
+		session.extensionRunner?.setApprovalResolutionObserver?.(event => {
+			if (event.by !== "extension") return;
+			interaction.notifyExternalApprovalResolution({
+				by: "extension",
+				toolCallId: event.toolCallId,
+				toolName: event.toolName,
+				approved: event.approved,
+				...(event.reason === undefined ? {} : { reason: event.reason }),
+			});
+		});
+	};
 	attachQueueCapture();
+	attachApprovalObserver();
 	const unsubscribeSessionChange =
 		typeof session.registerSessionChangeCallback === "function"
 			? session.registerSessionChangeCallback(() => {
 					attachQueueCapture();
+					attachApprovalObserver();
 					const nextSessionId = session.sessionManager.getSessionId();
 					if (nextSessionId !== loopSessionId) {
 						loopSessionId = nextSessionId;
@@ -982,6 +996,7 @@ export function createStudioHostRuntime(
 		if (nextGeneration === boundWorkerGeneration) return;
 		boundWorkerGeneration = nextGeneration;
 		attachQueueCapture();
+		attachApprovalObserver();
 		if (typeof session.sessionManager.clearReservedMessageIds === "function") {
 			session.sessionManager.clearReservedMessageIds();
 		}
@@ -1054,6 +1069,7 @@ export function createStudioHostRuntime(
 			credentialBroker.close();
 			performanceSampler.dispose();
 			unsubscribeQueueCapture();
+			session.extensionRunner?.setApprovalResolutionObserver?.(undefined);
 			timeTravel.dispose();
 			session.setBeforeNextUserTurn(undefined);
 			session.setAfterUserTurn?.(undefined);

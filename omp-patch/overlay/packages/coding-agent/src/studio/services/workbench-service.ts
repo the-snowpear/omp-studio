@@ -6,6 +6,7 @@ import {
 	type StudioServiceRow,
 	type WorkbenchOperation,
 } from "../workbench-protocol";
+import { StudioSecretsService } from "./secrets-service";
 import { StudioChromeRelayHostService } from "./chrome-relay-host-service";
 import { StudioTodoBackendService } from "./todo-backend-service";
 import { StudioSearchCredentialsService } from "./search-credentials-service";
@@ -108,6 +109,7 @@ export function projectLeftoverProcess(proc: LeftoverProcess): StudioLeftoverPro
 
 /** Uses the current worker's native ToolSession and its lifecycle/owner subscriptions. */
 export class StudioWorkbenchService {
+	readonly secrets: StudioSecretsService;
 	readonly advisorConfig: StudioAdvisorConfigService;
 	readonly contextView: StudioContextViewService;
 	readonly titles: StudioSessionTitlesService;
@@ -158,6 +160,7 @@ export class StudioWorkbenchService {
 		mcpManager?: MCPManager,
 		readonly runtimeEpoch: () => number = () => 0,
 	) {
+		this.secrets = new StudioSecretsService(session);
 		this.advisorConfig = new StudioAdvisorConfigService(session);
 		this.contextView = new StudioContextViewService(session);
 		this.titles = new StudioSessionTitlesService(session);
@@ -255,6 +258,7 @@ export class StudioWorkbenchService {
 		throw new SessionControlError("COMMAND_BLOCKED", "Unknown native model operation");
 	}
 	readonly #handlers = createWorkbenchHandlers({
+		secrets: operation => this.secrets.execute(operation),
 		settingsRegistry: operation => this.settingsRegistry.execute(operation),
 		todoBackend: operation => this.todoBackend.execute(operation),
 		mcpAuth: operation => this.runtimeFeatures.mcpAuth.execute(operation),

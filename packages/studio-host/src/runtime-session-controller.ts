@@ -20,6 +20,7 @@ import type {
   StudioReceipt,
   StudioRequest,
 } from "@omp-studio/studio-protocol";
+import { isSensitiveOperationKind } from "@omp-studio/studio-protocol";
 import { StudioBridgeClient } from "./bridge-client.js";
 import { BtwEventFanout, type StudioBtwForward } from "./btw-events.js";
 import { CommandLedger } from "./command-ledger.js";
@@ -177,6 +178,9 @@ export class StudioRuntimeSessionController {
   async invoke(request: StudioRequest): Promise<StudioReceipt> {
     const snapshot = this.bridge.projectionSnapshot();
     if (snapshot === undefined) throw new Error("Runtime snapshot is required before command invocation");
+    // Sensitive queries never become ledger rows (including failures/replays).
+    // Their Runtime service returns only value-free atoms and metadata.
+    if (isSensitiveOperationKind(request.operation.kind)) return this.bridge.invoke(request);
     const provisionalCommandId = request.requestId as unknown as CommandId;
     this.ledger.request(provisionalCommandId, request, snapshot.runtimeId, snapshot.stateVersion);
     this.#publish(snapshot);

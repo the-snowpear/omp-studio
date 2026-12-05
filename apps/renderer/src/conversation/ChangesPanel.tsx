@@ -19,6 +19,10 @@ export type ChangesDiffLine =
 export type ChangesDiffHunk = {
   readonly hunkLabel: string;
   readonly lines: readonly ChangesDiffLine[];
+  /** Observed Bash/Eval changes stay attributed to the actual invoking call. */
+  readonly toolCallId?: string;
+  readonly parentToolCallId?: string;
+  readonly operation?: "create" | "update" | "delete";
 };
 
 export type ChangesDiffFile = {
@@ -38,9 +42,14 @@ export type ChangesTurnOption = {
   readonly del: number;
 };
 
+function observedFileStatus(file: ChangesDiffFile): TreeGitStatus | undefined {
+  const operation = file.hunks.at(-1)?.operation;
+  return operation === "delete" ? "deleted" : operation === "create" ? "added" : operation === "update" ? "modified" : undefined;
+}
+
 function PartialEditBadge() {
   const { resolvedLanguage } = useI18n();
-  return <span className="ch-partial-tag"><Icon name="alert-c" extra="sm" />{resolvedLanguage === "zh" ? "部分编辑" : "Partial edit"}</span>;
+  return <span className="ch-partial-tag"><Icon name="alert-c" extra="sm" />{resolvedLanguage === "zh" ? "部分完成" : "Partial"}</span>;
 }
 
 export function FileStat({ status }: { status: TreeGitStatus | undefined }) {
@@ -105,17 +114,18 @@ export function DiffDisplayMode({ split, onSplit }: { split: boolean; onSplit: (
 
 /** `bare`: the wide detail pane shows the truncation chip in its own header. */
 function FileDiff({ file, split, bare = false }: { file: ChangesDiffFile; split: boolean; bare?: boolean }) {
-  const { t } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const lines = file.hunks.flatMap((hunk) => hunk.lines);
+  const deleted = file.hunks.at(-1)?.operation === "delete";
   return (
     <div className={`ch-file-diff diff-scroll${split ? " diff-split" : ""}`}>
       <div className="ch-file-diff-inner">
         {file.truncated && !bare ? <span className="chip gray xs">{t("changes.truncated")}</span> : null}
         {lines.length === 0 ? (
-          <div className="ch-file-diff-empty">{t("changes.noDiffToShow")}</div>
+          <div className="ch-file-diff-empty">{deleted ? (resolvedLanguage === "zh" ? "文件已删除，差异预览已省略。" : "The file was deleted; its diff preview was omitted.") : t("changes.noDiffToShow")}</div>
         ) : (
           file.hunks.map((hunk, hunkIndex) => (
-            <div className="ch-file-hunk" key={`${file.file}-${hunkIndex}`}>
+            <div className="ch-file-hunk" key={`${file.file}-${hunkIndex}`} data-tool-call-id={hunk.toolCallId} data-parent-tool-call-id={hunk.parentToolCallId}>
               <div className="diff-head-row">{hunk.hunkLabel}</div>
               <ChunkedRows
                 count={hunk.lines.length}
@@ -269,6 +279,7 @@ export function ChangesPanel({
                 </span>
                 <span className="ch-file-meta">
                   <span className="ch-file-name">{display.name}</span>
+                  <FileStat status={file.hunks.at(-1)?.operation === "delete" ? "deleted" : file.hunks.at(-1)?.operation === "create" ? "added" : undefined} />
                   {file.partial ? <PartialEditBadge /> : null}
                   {display.dir ? <span className="ch-file-dir">{display.dir}</span> : null}
                 </span>

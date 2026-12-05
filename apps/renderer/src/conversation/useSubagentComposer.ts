@@ -15,6 +15,8 @@ import {
   switchQueueEdit,
   type QueueEditState,
 } from "../composer/queueEdit";
+import { composerDocToRichText } from "../composer/richTextAdapter";
+import type { RichTextPart } from "@omp-studio/studio-protocol";
 import { snapshotIsEmpty } from "../composer/serialize";
 import { emptySnapshot, type ComposerSnapshot, type PromptImage } from "../composer/types";
 import type { ChipComposerHandle } from "../composer/ChipComposer";
@@ -31,6 +33,7 @@ function queueEntryOf(payload: ComposerSnapshot, id: number, sessionId: string):
     id,
     text: payload.text,
     doc: payload.doc,
+    richText: payload.richText ?? composerDocToRichText(payload.doc),
     sessionId,
     ...(payload.images.length > 0 ? { images: payload.images } : {}),
   };
@@ -96,6 +99,7 @@ export function useSubagentComposer(input: {
     mode: "prompt" | "steer" | "followUp",
     text: string,
     images?: readonly PromptImage[],
+    richText?: readonly RichTextPart[],
   ): Promise<boolean> => {
     if (!input.enabled || sendingRef.current) return false;
     if (input.preview === true) return true;
@@ -111,6 +115,7 @@ export function useSubagentComposer(input: {
         expectedGeneration: agent.generation as Generation,
         text,
         mode,
+        ...(richText ? { richText } : {}),
         ...(images !== undefined && images.length > 0 ? { images: [...images] } : {}),
       });
       await waitReceipt(client as StudioClient, handle.requestId);
@@ -127,7 +132,7 @@ export function useSubagentComposer(input: {
   const sendSnapshot = useCallback(async (payload: ComposerSnapshot, mode: "prompt" | "steer" | "followUp"): Promise<boolean> => {
     const parsed = subagentComposerText(payload);
     if (parsed.kind === "empty") return false;
-    return deliver(mode, parsed.text, parsed.images);
+    return deliver(mode, parsed.text, parsed.images, payload.richText ?? composerDocToRichText(payload.doc));
   }, [deliver]);
 
   const clearDraft = () => {

@@ -29,6 +29,99 @@ function fixture() {
 }
 
 describe("WP-040 Runtime InteractionPort", () => {
+	test("external approval answers close only their stable tool identity and reject every late GUI answer", async () => {
+		const { port, opened, resolved } = fixture();
+		const first = port.approve({
+			commandId: "tool:first",
+			title: "First",
+			approvalType: "edit",
+			details: { toolCallId: "child-a", parentToolCallId: "eval-a" },
+		});
+		const rejected = first.catch(error => error);
+		const second = port.approve({
+			commandId: "tool:second",
+			title: "Second",
+			approvalType: "edit",
+			details: { toolCallId: "child-b", parentToolCallId: "eval-a" },
+		});
+		const request = opened[0]!.request;
+		expect(
+			port.notifyExternalApprovalResolution({ by: "extension", toolCallId: "unknown", approved: true }),
+		).toBeUndefined();
+		const notice = port.notifyExternalApprovalResolution({ by: "extension", toolCallId: "child-a", approved: true });
+		expect(notice).toMatchObject({
+			toolCallId: "child-a",
+			parentToolCallId: "eval-a",
+			interactionId: request.interactionId,
+			commandId: "tool:first",
+			approved: true,
+		});
+		expect(await rejected).toMatchObject({ code: "INTERACTION_STALE", resolutionSource: "extension" });
+		expect(resolved).toHaveLength(1);
+		expect(resolved[0]).toMatchObject({
+			resolutionSource: "extension",
+			toolCallId: "child-a",
+			parentToolCallId: "eval-a",
+		});
+		expect(port.pending()?.request.commandId).toBe("tool:second");
+		expect(
+			port.notifyExternalApprovalResolution({ by: "extension", toolCallId: "child-a", approved: false }),
+		).toBeUndefined();
+		expect(() =>
+			port.respond({
+				kind: "interaction.respond",
+				commandId: request.commandId,
+				interactionId: request.interactionId,
+				decision: "submit",
+				value: true,
+			}),
+		).toThrow("stale");
+		const next = port.pending()!.request;
+		port.respond({
+			kind: "interaction.respond",
+			interactionId: next.interactionId,
+			commandId: next.commandId,
+			decision: "submit",
+			value: true,
+		});
+		await expect(second).resolves.toBe("once");
+		expect(
+			port.notifyExternalApprovalResolution({ by: "extension", toolCallId: "child-b", approved: false }),
+		).toBeUndefined();
+	});
+
+	test("the broker's dialog abort keeps only identity for its later typed external resolution", async () => {
+		const { port, resolved } = fixture();
+		const notices: unknown[] = [];
+		const gateway = new StudioInteractionGateway(undefined, resolution => notices.push(resolution));
+		gateway.bind(port);
+		const answer = port.approve({
+			commandId: "tool:aborted",
+			title: "Approval",
+			approvalType: "bash",
+			details: { toolCallId: "nested", parentToolCallId: "eval-parent" },
+		});
+		const rejected = answer.catch(error => error);
+		port.cancelCommand("tool:aborted", "Interaction aborted");
+		await rejected;
+		const resolution = {
+			by: "extension" as const,
+			toolCallId: "nested",
+			toolName: "bash",
+			approved: false,
+			reason: "policy",
+		};
+		expect(gateway.notifyExternalApprovalResolution(resolution)).toMatchObject({
+			...resolution,
+			parentToolCallId: "eval-parent",
+		});
+		expect(gateway.notifyExternalApprovalResolution(resolution)).toBeUndefined();
+		expect(notices).toHaveLength(1);
+		expect(resolved).toHaveLength(1);
+		gateway.unbind(port);
+		expect(gateway.notifyExternalApprovalResolution({ ...resolution, toolCallId: "other" })).toBeUndefined();
+	});
+
 	test("confirm publishes one opaque request and resolves only an explicit true submit", async () => {
 		const { opened, port, resolved } = fixture();
 		const result = port.confirm({

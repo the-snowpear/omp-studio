@@ -31,7 +31,11 @@ import type { PredictionResult } from "@omp-studio/studio-protocol";
 import { emptySnapshot, newChipId } from "./types";
 import { defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc, snapshotIsEmpty, displayDocFromSerializedText, hasSerializedReference } from "./serialize";
 import { fileToPromptImage, imagePreviewUrl, isImageFile } from "./ingest";
-import { richPasteFromHtml, richPasteHasText, type RichPaste } from "./richPaste";
+import { richPasteFromHtml, richPasteHasText, readRichClipboard, writeRichClipboard, type RichPaste } from "./richPaste";
+import { useSecretsChannel, type SecretsChannel } from "./useSecretsChannel";
+import { SecretNamePopover } from "./SecretNamePopover";
+import { clipboardRichText, composerDocToRichText, richTextToComposerDoc, secretChip, localizedAtomChipLabel } from "./richTextAdapter";
+import type { RichTextPart, SecretAtom } from "@omp-studio/studio-protocol";
 import {
   chipRemoveTarget,
   createChipElement,
@@ -48,6 +52,7 @@ import {
   removeConflictingModeChips,
   removeSkillChipsByName,
   renumberImageChips,
+  relabelChipElement,
   syncChipTruncation,
   replaceMention,
   writeDoc,
@@ -89,6 +94,7 @@ export type ChipComposerHandle = ComposerDictationHandle & {
 };
 
 type Props = {
+  secrets?: SecretsChannel;
   dictation?: ComposerDictationBinding;
  prediction?:ComposerPrediction;
   predict?: (before:string,prefix:string,version:number)=>Promise<PredictionResult>;
@@ -212,6 +218,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     fileAccept,
     resolveImagePaste,
     sessionReferences,
+    secrets,
     placeholder,
     disabled,
     submitDisabled = false,
@@ -243,6 +250,10 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const zh = resolvedLanguage === "zh";
   const document = useSurfaceDocument(), window = surfaceWindow(document);
   const executionTarget = useExecutionTarget();
+  const secretChannel = useSecretsChannel(secrets, dropTarget?.sessionId, workspaceId);
+  const [secretNaming, setSecretNaming] = useState<{ chipId: string; atom: SecretAtom }>();
+  const [secretPasteFailed, setSecretPasteFailed] = useState(false);
+  useEffect(() => { setSecretNaming(undefined); }, [secretChannel?.sessionId]);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const [githubPreview, setGithubPreview] = useState<GitHubReferenceSnapshot | GitCommitReferenceSnapshot | BrowserReferenceSnapshot>();
   const [sessionPreview, setSessionPreview] = useState<{ chipId: string; reference: SessionReference }>();
@@ -362,6 +373,13 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     // next to a `/plan` chip must not re-measure every capsule twice.
     if (chipSignature(editor) !== chipSignatureRef.current) {
       renumberImageChips(editor, zh);
+      for (const element of editor.querySelectorAll<HTMLElement>(".cm-chip-secret, .cm-chip-video, .cm-chip-paste")) {
+        const chip = parseChipPayload(element.dataset.chip ?? "");
+        if (!chip) continue;
+        const label = localizedAtomChipLabel(chip, zh);
+        element.dataset.chip = chipPayload({ ...chip, label });
+        relabelChipElement(element, label, zh);
+      }
       refreshSessionChips(editor);
       chipSignatureRef.current = chipSignature(editor);
       syncChipTruncation(editor);
@@ -686,6 +704,13 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     const editor = editorRef.current;
     if (editor) {
       renumberImageChips(editor, zh);
+      for (const element of editor.querySelectorAll<HTMLElement>(".cm-chip-secret, .cm-chip-video, .cm-chip-paste")) {
+        const chip = parseChipPayload(element.dataset.chip ?? "");
+        if (!chip) continue;
+        const label = localizedAtomChipLabel(chip, zh);
+        element.dataset.chip = chipPayload({ ...chip, label });
+        relabelChipElement(element, label, zh);
+      }
       refreshSessionChips(editor);
       chipSignatureRef.current = chipSignature(editor);
       imageChipKeyRef.current = imageChipKey(snapshotOf(editor, imagesRef.current));
@@ -852,6 +877,17 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   }));
 
   useEffect(() => {
+    if (mention?.trigger === "@" && mention.query.startsWith("s:")) {
+      let cancelled = false;
+      setCandidates([]);
+      if (secretChannel) void secretChannel.client.query("secrets.listMeta", { sessionId: secretChannel.sessionId, optIn: true }).then(result => {
+        if (cancelled) return;
+        const needle = mention.query.slice(2).toLowerCase();
+        setCandidates(result.entries.filter(row => row.id.includes(needle)).slice(0, 12).map(row => ({ kind: "secret", id: `secret:${row.id}`, name: row.id, label: `@s:${row.id}`, detail: zh ? "命名秘密" : "Named secret" })));
+        setActiveIndex(0);
+      }).catch(() => {});
+      return () => { cancelled = true; };
+    }
     if (!mention || loadMentions === undefined) {
       setCandidates([]);
       return;
@@ -865,7 +901,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     return () => {
       cancelled = true;
     };
-  }, [mention, loadMentions]);
+  }, [mention, loadMentions, secretChannel, zh]);
 
   const acceptMention = (item: MentionCandidate): void => {
     const editor = editorRef.current;
@@ -876,6 +912,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       id: newChipId(),
       kind: item.kind,
       label: item.label,
+      ...(item.kind === "secret" ? { secretAtom: { kind: "secret" as const, id: item.name ?? item.label.slice(3) }, ...(secretChannel ? { sessionRef: { sessionId: secretChannel.sessionId } } : {}) } : {}),
       ...(item.path === undefined ? {} : { path: item.path }),
       ...(item.name === undefined ? {} : { name: item.name }),
     };
@@ -1204,7 +1241,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   // Files on the clipboard (Explorer Ctrl+C, screenshot) become capsules. Rich
   // HTML (documents, web pages) becomes Markdown with ordered images; code-editor
   // copies and Ctrl+Shift+V stay plain text, so a pasted path stays a path.
-  const onPaste = (event: ClipboardEvent<HTMLDivElement>): void => {
+  const pasteChecked = (event: ClipboardEvent<HTMLDivElement>): void => {
     const data = event.clipboardData;
     if (!data) return;
     event.preventDefault();
@@ -1260,6 +1297,68 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     refreshMention();
   };
 
+  const onPaste = (event: ClipboardEvent<HTMLDivElement>): void => {
+    const data = event.clipboardData;
+    const editor = editorRef.current;
+    if (!data || !editor) return;
+    event.preventDefault();
+    const custom = readRichClipboard(data, secretChannel?.sessionId);
+    const plain = data.getData("text/plain");
+    const rich = !plainPasteRef.current ? richPasteFromHtml(data.getData("text/html"), plain) : null;
+    const htmlText = rich?.parts.map(part => part.kind === "text" ? part.text : part.alt).join("") ?? "";
+    const range = window.getSelection()?.rangeCount ? window.getSelection()!.getRangeAt(0).cloneRange() : undefined;
+    if (!plain && !htmlText && !custom) { pasteChecked(event); return; }
+    if (!secretChannel) {
+      setSecretPasteFailed(true);
+      onError?.(zh ? "秘密检测不可用，粘贴未插入。请先连接会话。" : "Secret detection unavailable; paste not inserted. Connect a session first.");
+      return;
+    }
+    setSecretPasteFailed(false);
+    void enqueueAttachment(async current => {
+      try {
+        const detect = (text: string) => secretChannel.client.query("secrets.detectPaste", { sessionId: secretChannel.sessionId, text });
+        let safe: readonly RichTextPart[] | undefined;
+        if (custom) {
+          const scan = async (parts: readonly RichTextPart[]): Promise<RichTextPart[]> => {
+            const result: RichTextPart[] = [];
+            for (const part of parts) {
+              if (typeof part === "string" || part.type === "md") result.push(...(await detect(typeof part === "string" ? part : part.data)).richText);
+              else if (part.type === "paste") result.push({ ...part, content: await scan(clipboardRichText(part.content)) });
+              else result.push(part);
+            }
+            return result;
+          };
+          safe = await scan(custom);
+        } else {
+          const result = await detect(plain);
+          const converted = htmlText && htmlText !== plain ? await detect(htmlText) : undefined;
+          safe = result.detected ? result.richText : converted?.detected ? converted.richText : undefined;
+        }
+        if (!current() || editorRef.current !== editor) return false;
+        if (range && editor.contains(range.commonAncestorContainer)) { const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range); }
+        if (!safe) { pasteChecked(event); return true; }
+        const doc = richTextToComposerDoc(safe, { sessionId: secretChannel.sessionId, zh });
+        const elements: Node[] = [];
+        let naming: { chipId: string; atom: SecretAtom } | undefined;
+        for (const node of doc.nodes) {
+          if (node.type === "text") elements.push(document.createTextNode(node.value));
+          else {
+            elements.push(createChipElement(node.chip, document));
+            if (!naming && node.chip.secretAtom?.ephemeral) naming = { chipId: node.chip.id, atom: node.chip.secretAtom };
+          }
+        }
+        dictationEditorRef.current?.beforeEdit();
+        insertNodesAtCaret(editor, elements);
+        emit(); refreshMention();
+        if (naming) setSecretNaming(naming);
+        return true;
+      } catch {
+        if (current()) setSecretPasteFailed(true);
+        return false;
+      }
+    });
+  };
+
   const onDrop = (event: DragEvent<HTMLDivElement>): void => {
     event.preventDefault();
     if (!event.dataTransfer?.files || event.dataTransfer.files.length === 0) return;
@@ -1274,12 +1373,12 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     const selection = editor.ownerDocument.getSelection();
     if (!event.clipboardData || !selection?.rangeCount || selection.isCollapsed) return;
     const range = selection.getRangeAt(0);
-    if (!editor.contains(range.commonAncestorContainer) || !sessionChipElements(editor).some(chip => range.intersectsNode(chip))) return;
+    if (!editor.contains(range.commonAncestorContainer) || !Array.from(editor.querySelectorAll(".cm-chip")).some(chip => range.intersectsNode(chip))) return;
     const copied = editor.ownerDocument.createElement("div");
     copied.append(range.cloneContents());
     const snapshot = snapshotFromDoc(readDoc(copied, imagesRef.current));
     event.preventDefault();
-    event.clipboardData.setData("text/plain", snapshot.text);
+    writeRichClipboard(event.clipboardData, snapshot.richText ?? composerDocToRichText(snapshot.doc), secretChannel?.sessionId);
     if (event.type !== "cut") return;
     dictationEditorRef.current?.beforeEdit();
     range.deleteContents();
@@ -1419,6 +1518,15 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
 
   return (
     <div ref={rootRef} className={`chip-composer${compact ? " is-compact" : ""}`} style={{position:"relative"}}>
+      {secretNaming ? <SecretNamePopover onClose={() => setSecretNaming(undefined)} onSave={async name => {
+        if (!secretChannel) return;
+        await secretChannel.client.query("secrets.listMeta", { sessionId: secretChannel.sessionId, optIn: true });
+        const result = await secretChannel.client.query("secrets.register", { sessionId: secretChannel.sessionId, atom: secretNaming.atom, name });
+        const editor = editorRef.current;
+        const element = editor && Array.from(editor.querySelectorAll<HTMLElement>(".cm-chip-secret")).find(element => parseChipPayload(element.dataset.chip ?? "")?.id === secretNaming.chipId);
+        if (element) { element.replaceWith(createChipElement({ ...secretChip(result.atom, secretChannel.sessionId, zh), id: secretNaming.chipId }, document)); emit(); }
+      }} /> : null}
+      {secretPasteFailed ? <small className="cm-prediction-error" role="status">{zh ? "秘密检测不可用；粘贴未插入" : "Secret detection unavailable; paste not inserted"}</small> : null}
       {thumbs.length > 0 ? (
         <div className="cm-thumbs" aria-label={zh ? "已附加的图片" : "Attached images"}>
           {thumbs.map((thumb) => (

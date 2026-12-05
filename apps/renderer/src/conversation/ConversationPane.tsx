@@ -374,6 +374,7 @@ export function ConversationPane({
           scrollerRef={scrollerRef}
           rows={displayRows}
           stateScopeKey={previewThreadId ?? state.identity?.sessionId ?? ""}
+          {...(state.identity?.sessionId === undefined ? {} : { sessionId: state.identity.sessionId })}
           demo={demo}
           {...(onRestore === undefined ? {} : { onRestore })}
           {...(onRestoreUserMessage === undefined ? {} : { onRestoreUserMessage })}

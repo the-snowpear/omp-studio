@@ -330,6 +330,7 @@ export class StudioHostClientFacade implements ClientTransport {
 
   async command<TName extends CommandName>(request: ClientCommandRequest<TName>): Promise<ClientCommandAccepted<TName>> {
     this.#assertOpen();
+    if (request.commandName.startsWith("secrets.")) throw clientError("INVALID_ARGUMENT", "Use the private secrets query channel");
     validateEnvelope(request);
     const replay = this.#registry.getByRequestId(request.requestId);
     if (this.#runtime.installInProgress && !(request.commandName === "runtime.install" && replay !== undefined)) {

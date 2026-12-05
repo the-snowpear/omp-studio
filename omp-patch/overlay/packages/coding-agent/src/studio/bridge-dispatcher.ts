@@ -313,7 +313,21 @@ export class StudioBridgeDispatcher {
 				this.projector.emitInteractionResolved(event);
 			},
 		);
-		runtime.services.interaction.bind(this.#interactions);
+		runtime.services.interaction.bind(this.#interactions, notice => {
+			if (notice.closedPending || notice.interactionId === undefined || notice.leaseGeneration === undefined) return;
+			this.projector.emitInteractionResolved({
+				kind: "interaction.resolved",
+				interactionId: notice.interactionId,
+				commandId: notice.commandId,
+				leaseGeneration: notice.leaseGeneration,
+				outcome: "submitted",
+				resolutionSource: "extension",
+				toolCallId: notice.toolCallId,
+				...(notice.parentToolCallId === undefined ? {} : { parentToolCallId: notice.parentToolCallId }),
+				...(notice.toolName === undefined ? {} : { toolName: notice.toolName }),
+				approved: notice.approved,
+			});
+		});
 		this.#unsubscribeBtw = runtime.services.btw.onChange(snapshot => this.projector.emitBtwChanged(snapshot));
 	}
 

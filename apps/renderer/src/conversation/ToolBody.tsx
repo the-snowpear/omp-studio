@@ -15,6 +15,7 @@ import {
   appliedEditResults,
   askAnswer,
   computerToolMedia,
+  commandFileChanges,
   editDiffRows,
   extractEditInputPaths,
   hasComputerMedia,
@@ -650,6 +651,26 @@ function EditBody({ tool }: { tool: ToolView }) {
   );
 }
 
+function CommandChanges({ tool }: { tool: ToolView }) {
+  const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
+  const changes = commandFileChanges(tool);
+  if (changes.length === 0) return null;
+  return <section className="tc-tree tc-edit-multi" aria-label={zh ? "已落盘的文件变更" : "Applied file changes"}>
+    {changes.some(change => change.partial) ? <p className="tc-note" role="note">{zh ? "命令未完整完成；以下文件变更已落盘。" : "The command did not finish successfully; these file changes were applied."}</p> : null}
+    {changes.map((change, index) => {
+      const rows = capRows(editDiffRows(change.fields.diff));
+      const label = change.operation === "create" ? (zh ? "新建" : "Created") : change.operation === "delete" ? (zh ? "删除" : "Deleted") : (zh ? "修改" : "Modified");
+      const code = contentLines(change.args.content);
+      return <div className="tc-edit-file" key={`${change.path}:${index}`} data-tool-call-id={change.toolCallId} data-parent-tool-call-id={change.parentToolCallId}>
+        <ToolFileRow path={change.path} suffix={label} probe={change.operation !== "delete"} />
+        {change.kind === "write" && code ? <CodeLines lines={code} language={languageFromFilePath(change.path)} /> : null}
+        {rows.rows.length > 0 ? <DiffRowsView rows={rows.rows} omitted={rows.omitted} singleGutter language={languageFromFilePath(change.path)} /> : null}
+        {change.fields.diffOmitted === true ? <p className="tc-note">{zh ? "文件已更改，差异预览已省略。" : "The file changed; its diff preview was omitted."}</p> : null}
+      </div>;
+    })}
+  </section>;
+}
+
 function BashBody({ tool }: { tool: ToolView }) {
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const fields = toolFields(tool);
@@ -680,6 +701,7 @@ function BashBody({ tool }: { tool: ToolView }) {
         ))}
       </ScrollPane>
       <ShellView toolCallId={tool.toolCallId} running={running} maxRows={TOOL_ROWS_MAX} />
+      <CommandChanges tool={tool} />
       <div className="tc-foot">
         {running ? (
           <span className="chip blue xs">{zh ? "运行中" : "Running"}</span>
@@ -1083,6 +1105,7 @@ function EvalBody({ tool }: { tool: ToolView }) {
     <div className="tc-eval">
       {showBrowserReopen ? <BrowserReopenBar /> : null}
       <Kv pairs={[["status", fields.status], ["id", fields.id], ["duration", fields.durationMs]]} />
+      <CommandChanges tool={tool} />
       {!hasComputerMedia(tool) ? <MediaList value={fields.media ?? fields.image ?? fields.images ?? fields.screenshot ?? (fields.screenshotData !== undefined ? { data: fields.screenshotData, mimeType: fields.mimeType } : undefined)} alt={resolvedLanguage === "zh" ? "评估结果" : "Evaluation result"} /> : null}
       {cells.map((entry, index) => {
         const cell = jsonRecord(entry) ?? {};

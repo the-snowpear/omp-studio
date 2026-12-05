@@ -1,0 +1,12 @@
+.browser-inspection-details { display: flex; flex-direction: column; gap: 14px; padding-top: 14px; }
+.browser-inspection-details section { padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.browser-inspection-details h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; margin: 0 0 8px; font-size: var(--fs-12); font-weight: var(--fw-semibold); }
+.browser-inspection-details h3 code, .browser-inspection-note { color: var(--text-3); font-weight: var(--fw-normal); }
+.browser-inspection-details p { margin: 6px 0; line-height: 1.6; overflow-wrap: anywhere; }
+.browser-inspection-details article { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 10px; padding: 10px; border: 1px solid var(--border); border-radius: var(--r-6); background: var(--surface); }
+.browser-inspection-details article header, .browser-dialog-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.browser-inspection-details pre { max-width: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--fs-12); }
+.browser-download-warnings { display: flex; flex-basis: 100%; flex-direction: column; align-items: flex-start; gap: 5px; min-width: 0; color: var(--text-3); font-size: var(--fs-11); overflow-wrap: anywhere; }
+.browser-download-warnings:empty { display: none; }
+.browser-download-warnings .chip { max-width: 100%; white-space: normal; }
+.browser-legacy-inspection { padding: 12px; border: 1px solid var(--border); border-radius: var(--r-6); }
