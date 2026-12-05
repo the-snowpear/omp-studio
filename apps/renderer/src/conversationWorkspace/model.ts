@@ -8,6 +8,10 @@ export type DraftSessionPreset = {
   thinking?: SessionThinkingSelector;
   approvalMode?: ApprovalMode;
 };
+export const isUnboundDraftRef = (ref: ConversationRef | undefined): boolean =>
+  ref !== undefined && ref.sessionId === undefined && ref.historyId === undefined;
+export const isDraftInteractiveReady = (document: ConversationDocument | undefined, preview: boolean, hasWorkspaces: boolean): boolean =>
+  document !== undefined && isUnboundDraftRef(document.ref) && (preview || hasWorkspaces);
 export type ConversationViewId = string;
 export type Rect = DockRect;
 export type ConversationView = {

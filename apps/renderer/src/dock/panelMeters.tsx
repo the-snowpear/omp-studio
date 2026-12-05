@@ -27,7 +27,11 @@ export class PanelMeters {
 }
 const Context = createContext<PanelMeters | null>(null);
 export const DockMetersBridge = Context.Provider;
-export function useDockMeters() { return useContext(Context)!; }
+export function useDockMeters(): PanelMeters {
+  const value = useContext(Context);
+  if (!value) throw new Error("DockMetersProvider is required");
+  return value;
+}
 export function DockMetersProvider({ children }: { children: ReactNode }) {
   const [meters] = useState(() => new PanelMeters());
   return <Context.Provider value={meters}>{children}</Context.Provider>;

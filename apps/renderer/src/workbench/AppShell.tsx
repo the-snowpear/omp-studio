@@ -3,7 +3,7 @@ import { pickProject as chooseHostProject } from "../web/chooseProject";
 import { useWorkspaceFileActions } from "../files/useWorkspaceFileActions";
 import { ConversationTitleSurface, SharedSurface, useConversationView, useConversationDom } from "../conversationWorkspace/Context";
 import { invalidateProjectHistoryReads } from "../conversationWorkspace/projectReads";
-import { conversationDockScope, type ConversationRef, type DraftSessionPreset } from "../conversationWorkspace/model";
+import { conversationDockScope, isUnboundDraftRef, type ConversationRef, type DraftSessionPreset } from "../conversationWorkspace/model";
 import { useTerminalStore } from "../terminalSessions";
 import { EvaluationActivity } from "../evaluation/EvaluationActivity";
 import { agentSwarmScope } from "../agents/deck/swarmScope";
@@ -167,6 +167,13 @@ function isSnapshotStarted(
   );
 }
 
+const DRAFT_PRESET_MEMORY_KEY = "draft-preset";
+const COMPOSER_DRAFTS_MEMORY_KEY = "composer-drafts";
+
+function createdThinkingMatches(model: OperatorStateSnapshot["model"], desired: NonNullable<DraftSessionPreset["thinking"]>): boolean {
+  return (model?.configuredThinking ?? model?.thinking ?? "off") === desired;
+}
+
 export function AppShell({ state, client, healthReady, onRoute, selectedHistoryId, onSelectThread, onNewThread, projectsLoading, onWorkspacesChange, onHistoryChange }: {
   state: ViewState;
   healthReady: boolean;
@@ -236,7 +243,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const [selectedProject, setSelectedProject] = useState<SelectedProject | null>(() => previewOn() ? CURRENT_PROJECT : null);
   const composerRef = useRef<ChipComposerHandle | null>(null);
   const composerFocusPending = useRef(false);
-  const [draftPreset, setDraftPreset] = useTargetMemory<DraftSessionPreset | undefined>("draft-preset", () => undefined);
+  const [draftPreset, setDraftPreset] = useTargetMemory<DraftSessionPreset | undefined>(DRAFT_PRESET_MEMORY_KEY, () => undefined);
   const [composerInsertion, setComposerInsertion] = useState<{ owner: string | undefined; text: string }>();
   const clearComposerInsertion = useCallback(() => setComposerInsertion(undefined), []);
   const [selectedProvisionalSessionId, setSelectedProvisionalSessionId] = useTargetMemory<string | undefined>("provisional-session", () => undefined);
@@ -331,9 +338,9 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   /* 每个会话的草稿快照不进 React state：击键时写 state 会把整个 AppShell
      （58 处 state）按字符重渲一次。草稿只在「挂载/切会话恢复」边界被读，
      用 ref 簿记即可（`composer/draftStore.ts`）。 */
-  const [composerDraftBook] = useTargetMemory("composer-drafts", () => {
+  const [composerDraftBook] = useTargetMemory(COMPOSER_DRAFTS_MEMORY_KEY, () => {
     const book = createComposerDraftBook();
-    executionTarget.memory.set("composer-drafts", book);
+    executionTarget.memory.set(COMPOSER_DRAFTS_MEMORY_KEY, book);
     return book;
   });
   const [draftSkills, setDraftSkills] = useState<ReadonlySet<string>>(() => new Set());
@@ -493,7 +500,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const railAvatarRef = useRef<HTMLElement | null>(null);
   const footerAvatarRef = useRef<HTMLElement | null>(null);
   const footerBoxRef = useRef<HTMLElement | null>(null);
-  const identityFlight = useIdentityFlight({ collapsed: railCollapsed, profile, railAvatarRef, footerAvatarRef, footerRef: footerBoxRef });
+  const identityFlight = useIdentityFlight({ collapsed: railCollapsed, profile, railAvatarRef, footerAvatarRef, footerRef: footerBoxRef, enabled: !mdi });
   const setRailCollapsedWithFlight = (next: boolean) => {
     /* 先量源头像，再改状态：改完它就被 56px 的裁切带走了。 */
     identityFlight.begin(next);
@@ -868,7 +875,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   // describes the session just left, so its title, stored drafts, and sidebar
   // row must not be presented as this surface's own.
   const localDraft = !previewMode.preview && mdi && selectedProvisionalSessionId === undefined && selected?.sessionId === undefined
-    && mdi.document.ref.sessionId === undefined && mdi.document.ref.historyId === undefined ? mdi.document : undefined;
+    && isUnboundDraftRef(mdi.document.ref) ? mdi.document : undefined;
   const activeComposerOwner = composerOwnerSessionId({
     selectedSessionId: selectedProvisionalSessionId ?? selected?.sessionId,
     sessionCreating: creatingSession || localDraft !== undefined,
@@ -1816,11 +1823,13 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const discardLocalDraft = (thread: ProvisionalProjectThread) => {
     if (!mdi || thread.documentId !== thread.sessionId) return false;
     const memory = fileTargets.scope(executionTarget.id, thread.documentId).memory;
-    (memory.get("composer-drafts") as ReturnType<typeof createComposerDraftBook> | undefined)?.set(thread.documentId, emptySnapshot());
-    memory.delete("draft-preset");
+    const draftBook = memory.get(COMPOSER_DRAFTS_MEMORY_KEY) as ReturnType<typeof createComposerDraftBook> | undefined;
+    draftBook?.set(thread.documentId, emptySnapshot());
+    memory.delete(DRAFT_PRESET_MEMORY_KEY);
     provisionalStore.exclude(thread.sessionId);
     setProvisionalThreadsBySession(current => {
-      const { [thread.sessionId]: removed, ...remaining } = current;
+      const remaining = { ...current };
+      delete remaining[thread.sessionId];
       return remaining;
     });
     mdi.store.discardDraft(thread.documentId);
@@ -2050,15 +2059,23 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     if (sessionCreateWaitRef.current) return;
     setCreatingSession(true);
     const creatingScope = dockSelectionRef.current;
+    const previousSessionId = client.getState?.()?.entities.snapshot?.sessionId;
+    const adoptCreated = (sessionId: string) => {
+      setDraftPreset(undefined);
+      adoptDraftSession({ sessionId, workspaceId: creatingScope.project, fromScope: creatingScope });
+    };
     const pending = work()
       .then((created): NewSessionWaitResult => {
-        if (created?.sessionId) {
-          setDraftPreset(undefined);
-          adoptDraftSession({ sessionId: created.sessionId, workspaceId: creatingScope.project, fromScope: creatingScope });
-        }
+        if (created?.sessionId) adoptCreated(created.sessionId);
         return { ok: true, ...(created?.sessionId === undefined ? {} : { sessionId: created.sessionId as SessionId }) };
       })
       .catch((error): NewSessionWaitResult => {
+        const createdSessionId = (error as { createdSessionId?: string } | null)?.createdSessionId
+          ?? (() => {
+            const currentSessionId = client.getState?.()?.entities.snapshot?.sessionId;
+            return currentSessionId !== undefined && currentSessionId !== previousSessionId ? currentSessionId : undefined;
+          })();
+        if (createdSessionId !== undefined) adoptCreated(createdSessionId);
         const message = hostErrorMessage(error, zhRef.current ? "新建对话失败" : "Failed to create conversation");
         setShellNotice({ text: message, icon: "alert" });
         return { ok: false, error: message };
@@ -2068,7 +2085,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         if (sessionCreateWaitRef.current === pending) sessionCreateWaitRef.current = null;
       });
     sessionCreateWaitRef.current = pending;
-  }, [adoptDraftSession]);
+  }, [adoptDraftSession, client, setDraftPreset]);
   const ensureNewSession = useCallback((preset?: DraftSessionPreset) => {
     if (previewMode.preview || sessionCreateWaitRef.current) return;
     runSessionCreate(() => workspaceActionQueue.enqueue(async () => {
@@ -2080,13 +2097,18 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       };
       const handle = await client.command("session.create", input);
       const created = await waitReceipt<OperatorStateSnapshot>(client, handle.requestId);
-      if (preset?.thinking !== undefined && created.model?.thinking !== preset.thinking) {
-        const fallback = await client.command("session.thinking.set", { level: preset.thinking });
-        await waitReceipt(client, fallback.requestId);
-      }
-      if (preset?.approvalMode !== undefined && created.approvalMode !== preset.approvalMode) {
-        const fallback = await client.command("permissions.mode.set", { mode: preset.approvalMode });
-        await waitReceipt(client, fallback.requestId);
+      try {
+        if (preset?.thinking !== undefined && !createdThinkingMatches(created.model, preset.thinking)) {
+          const fallback = await client.command("session.thinking.set", { level: preset.thinking });
+          await waitReceipt(client, fallback.requestId);
+        }
+        if (preset?.approvalMode !== undefined && created.approvalMode !== preset.approvalMode) {
+          const fallback = await client.command("permissions.mode.set", { mode: preset.approvalMode });
+          await waitReceipt(client, fallback.requestId);
+        }
+      } catch (error) {
+        const wrapped = error instanceof Error ? error : new Error(String(error));
+        throw Object.assign(wrapped, { createdSessionId: created.sessionId });
       }
       refreshSessionTitles();
       return created;
@@ -2097,7 +2119,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     if (!mdi?.active || !mdi.view || sessionCreateWaitRef.current || creatingSession || selectedProvisionalSessionId !== undefined) return false;
     const { document } = mdi;
     if (mdi.store.demo && document.ref.previewThreadId !== "t0") return false;
-    if (document.ref.sessionId !== undefined || document.ref.historyId !== undefined) return false;
+    if (!isUnboundDraftRef(document.ref)) return false;
     if (document.ref.targetId !== targetId || (document.ref.workspaceId ?? null) !== (workspaceId ?? null)) return false;
     if (!!document.ref.noContextFiles !== noContextFiles) return false;
     const draft = composerRef.current?.getSnapshot() ?? emptySnapshot();
@@ -3041,8 +3063,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     && mdi !== null
     && selectedProvisionalSessionId === undefined
     && !creatingSession
-    && mdi.document.ref.sessionId === undefined
-    && mdi.document.ref.historyId === undefined
+    && isUnboundDraftRef(mdi.document.ref)
     && canvasSessionId === undefined;
   const railPresented = !dock.railHiddenByDefault && dock.layout.rail.mode !== "hidden";
   const flushDockHosts = useCallback(() => {
@@ -3209,9 +3230,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     <div className="app" id="appRoot" aria-busy={state.loading}>
       {!mdi ? <AppBackgroundLayer route={state.route} theme={theme} /> : null}
       <a className="skip-link" href="#convoScroll">{zh ? "跳到对话内容" : "Skip to conversation"}</a>
-      {!mdi ? <>
-      <Titlebar {...titlebarProps} />
-      </> : null}
+      {!mdi ? <Titlebar {...titlebarProps} /> : null}
       {sessionActionError ? (
         <div className="empty" role="alert" style={{ padding: "8px 16px" }}>
           <p className="muted small">{sessionActionError}</p>
@@ -3221,9 +3240,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
           width observer must never cover or measure it. */}
       <div className="app-shell">
         {!mdi ? identityFlight.ghost : null}
-        {!mdi ? <>
-        <AppNavRail {...navProps} />
-        </> : null}
+        {!mdi ? <AppNavRail {...navProps} /> : null}
       {showPage ? (
         <SharedSurface region="page">
         <SecondaryPage
@@ -3396,7 +3413,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       {!mdi || mdi.active ? <><LuxAmbient /><LuxSpotlight enabled={appSettings.light === "vivid"} /></> : null}
       <div hidden={workbenchHidden} inert={workbenchHidden} ref={layout.rootRef} className={`app-body adaptive-workbench ${mdi ? "" : shellClass}`} data-layout-overlay={layout.overlay ?? undefined}>
         {layout.overlay ? <button type="button" className="layout-overlay-backdrop" aria-label={t("common.close")} onClick={layout.dismissOverlay} /> : null}
-        {mdi ? <SidebarFilesPanels chrome={chrome} client={client} /> : <SharedSurface region="sidebar"><AppSidebar {...sidebarProps} /></SharedSurface>}
+        {mdi ? <SidebarFilesPanels chrome={chrome} client={client} /> : <AppSidebar {...sidebarProps} />}
         <div className="main-col">
           <ConversationTitleSurface>
           <AppTopbar

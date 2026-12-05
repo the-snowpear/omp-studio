@@ -11,7 +11,7 @@ import { FileDockInstances } from "../files/FileDockInstances";
 import { DiagramDockInstances } from "../diagrams/DiagramDockInstances";
 import { useTerminalStore } from "../terminalSessions";
 import { SharedSurface, useConversationWorkspace, useConversationView, useConversationDom } from "../conversationWorkspace/Context";
-import type { DraftSessionPreset } from "../conversationWorkspace/model";
+import { isDraftInteractiveReady, type DraftSessionPreset } from "../conversationWorkspace/model";
 import { browserReferenceSnapshot } from "../composer/browserReference";
 import type { BrowserElementReference } from "@omp-studio/studio-protocol";
 import { EnvironmentDockCard } from "../environment/EnvironmentCard";
@@ -400,7 +400,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const promptDispatchGate = useMemo(createComposerDispatchGate, []);
   useEffect(() => () => promptUnsub.current?.(), []);
   const { preview, marks } = usePreviewMode();
-  const draftInteractiveReady = mdi !== null && !mdi.document.ref.sessionId && (preview || state.model.workspaces !== undefined);
+  const draftInteractiveReady = isDraftInteractiveReady(mdi?.document, preview, state.model.workspaces !== undefined);
   const contentLoading = state.loading && !draftInteractiveReady;
   const treeConfirm = useUserMessageTreeConfirm(preview);
   const agentViewBook = sharedSubagentViewBook;
@@ -1343,7 +1343,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       : executionMatches
       ? (snapshot?.approvalMode ?? "yolo")
       : "yolo";
-  const approvalIndeterminate = !preview && !executionMatches && !draftPresetEditable;
+  const approvalIndeterminate = !preview && !executionMatches && (!draftPresetEditable || draftPreset?.approvalMode === undefined);
   const approvalNextTurnOnly =
     !preview &&
     executionMatches &&
@@ -2974,7 +2974,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                 ) : null}
                 <ComposerApprovalPicker
                   preview={preview}
-                  mode={draftPresetEditable ? draftPreset?.approvalMode ?? approvalMode : approvalMode}
+                  mode={approvalMode}
                   {...(approvalIndeterminate ? { indeterminate: true } : {})}
                   disabled={approvalDisabled && !draftPresetEditable}
                   nextTurnOnly={approvalNextTurnOnly}

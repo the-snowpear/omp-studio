@@ -1082,17 +1082,17 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       currentSession: () => sessionRef.current?.controller,
       readModelSession: () => {
         const candidate = context.runtimeSession?.anyConnectedSession?.(context.selectedWorkspace.current?.workspaceId);
+        const hello = candidate?.hello();
         const snapshot = candidate?.controller.publication()?.snapshot;
-        if (!candidate?.hello() || !snapshot) return undefined;
-        const hello = candidate.hello()!;
+        if (!candidate || !hello || !snapshot) return undefined;
         return {
           controller: candidate.controller,
           snapshot,
           ...(hello.runtimeVersion === undefined ? {} : { runtimeVersion: hello.runtimeVersion }),
           ...(hello.upstreamCommit === undefined ? {} : { upstreamCommit: hello.upstreamCommit }),
           isCurrent: () => {
-          const current = candidate.controller.publication()?.snapshot;
-          return candidate.hello() !== undefined && current?.sessionId === snapshot.sessionId && current?.runtimeEpoch === snapshot.runtimeEpoch;
+            const current = candidate.controller.publication()?.snapshot;
+            return candidate.hello() !== undefined && current?.sessionId === snapshot.sessionId && current?.runtimeEpoch === snapshot.runtimeEpoch;
           },
         };
       },

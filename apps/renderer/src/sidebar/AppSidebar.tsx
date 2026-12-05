@@ -1062,6 +1062,15 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
 
 /** File bodies belong to their document Dock, even when the shared sidebar changes owner. */
 export function SidebarFilesPanels({ chrome, client }: { chrome: ShellChrome; client: StudioClient }) {
+  return (
+    <PanelInstances base="files">{(id, visibility) => (
+      <SidebarFilesPanelBody id={id} visible={visibility.visible} chrome={chrome} client={client} />
+    )}</PanelInstances>
+  );
+}
+
+/** Mounted lazily inside DockPanel so inactive or unopened conversations skip git polling and focus listeners. */
+function SidebarFilesPanelBody({ id, visible, chrome, client }: { id: PanelId; visible: boolean; chrome: ShellChrome; client: StudioClient }) {
   const { window } = useConversationDom();
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -1070,7 +1079,6 @@ export function SidebarFilesPanels({ chrome, client }: { chrome: ShellChrome; cl
   const [fileRefreshToken, setFileRefreshToken] = useState(0);
   const [previewFileMessage, setPreviewFileMessage] = useState<string | undefined>(undefined);
   const [newEntryKind, setNewEntryKind] = useState<WorkspaceCreationKind | null>(null);
-  const [newEntryPanel, setNewEntryPanel] = useState<PanelId | null>(null);
   const [newEntryPath, setNewEntryPath] = useState("");
   const [selectedDirectoryPath, setSelectedDirectoryPath] = useState<string | undefined>(undefined);
   const [newEntryParentPath, setNewEntryParentPath] = useState<string | undefined>(undefined);
@@ -1081,14 +1089,12 @@ export function SidebarFilesPanels({ chrome, client }: { chrome: ShellChrome; cl
     setSelectedDirectoryPath(undefined);
     setNewEntryParentPath(undefined);
     setNewEntryKind(null);
-    setNewEntryPanel(null);
     setNewEntryPath("");
     setNewEntryError(undefined);
   }, [chrome.selectedProject?.id]);
-  const beginWorkspaceEntry = (kind: WorkspaceCreationKind, panel: PanelId = "files") => {
+  const beginWorkspaceEntry = (kind: WorkspaceCreationKind) => {
     if (!chrome.selectedProject || newEntryBusy) return;
     setNewEntryKind(kind);
-    setNewEntryPanel(panel);
     setNewEntryPath("");
     setNewEntryParentPath(selectedDirectoryPath);
     setFileSearch("");
@@ -1097,7 +1103,6 @@ export function SidebarFilesPanels({ chrome, client }: { chrome: ShellChrome; cl
   const cancelWorkspaceEntry = () => {
     if (newEntryBusy) return;
     setNewEntryKind(null);
-    setNewEntryPanel(null);
     setNewEntryPath("");
     setNewEntryParentPath(undefined);
     setNewEntryError(undefined);
@@ -1128,7 +1133,6 @@ export function SidebarFilesPanels({ chrome, client }: { chrome: ShellChrome; cl
       if (marks) setPreviewFileMessage(`${t("common.demo")}: ${kind === "file" ? t("shell.newFile") : t("shell.newFolder")} ${path}`);
       setNewEntryBusy(false);
       setNewEntryKind(null);
-      setNewEntryPanel(null);
       setNewEntryPath("");
       setNewEntryParentPath(undefined);
       return;
@@ -1138,7 +1142,6 @@ export function SidebarFilesPanels({ chrome, client }: { chrome: ShellChrome; cl
       await waitReceipt(client, handle.requestId);
       setFileRefreshToken((value) => value + 1);
       setNewEntryKind(null);
-      setNewEntryPanel(null);
       setNewEntryPath("");
       setNewEntryParentPath(undefined);
     } catch (error) {
@@ -1161,7 +1164,7 @@ export function SidebarFilesPanels({ chrome, client }: { chrome: ShellChrome; cl
     void refreshGitRepository();
   }, [fileRefreshToken, gitWorkspaceId, refreshGitRepository]);
   useEffect(() => {
-    if (gitWorkspaceId === undefined) return;
+    if (gitWorkspaceId === undefined || !visible) return;
     // 外部（终端/OMP Runtime）改文件不会推事件；窗口重新聚焦时兜底刷新，至少间隔 5s。
     let last = Date.now();
     const onFocus = () => {
@@ -1171,76 +1174,72 @@ export function SidebarFilesPanels({ chrome, client }: { chrome: ShellChrome; cl
     };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [gitWorkspaceId, refreshGitRepository]);
+  }, [gitWorkspaceId, visible, refreshGitRepository]);
+  const suffix = id === "files" ? "" : `-${id.slice(id.indexOf("@") + 1)}`;
   return (
-      <PanelInstances base="files">{id => {
-        const suffix = id === "files" ? "" : `-${id.slice(id.indexOf("@") + 1)}`;
-        return <section className="dock-files-content" id={`sbFiles${suffix}`} aria-labelledby={`sbFilesTitle${suffix}`} >
-        <div className="sb-section-head">
-          <h2 id={`sbFilesTitle${suffix}`} className="dock-files-title">{t("shell.workspace")}</h2>
-          <DockToolbar id={id}><div className="sb-head-actions">
-            <button className={`icon-btn${newEntryPanel === id && newEntryKind === "file" ? " active" : ""}`} data-tip={t("shell.newFile")} aria-label={t("shell.newFile")} aria-pressed={newEntryPanel === id && newEntryKind === "file"} disabled={!chrome.selectedProject || newEntryBusy} onClick={() => beginWorkspaceEntry("file", id)}><Icon name="plus" extra="sm" /></button>
-            <button className={`icon-btn${newEntryPanel === id && newEntryKind === "directory" ? " active" : ""}`} data-tip={t("shell.newFolder")} aria-label={t("shell.newFolder")} aria-pressed={newEntryPanel === id && newEntryKind === "directory"} disabled={!chrome.selectedProject || newEntryBusy} onClick={() => beginWorkspaceEntry("directory", id)}><Icon name="folder" extra="sm" /></button>
-            <button className={`icon-btn${fileSearch ? " active" : ""}`} data-tip={t("common.filter")} aria-label={t("shell.filterLoadedFiles")} onClick={() => setFileSearch((value) => value ? "" : " ")}><Icon name="search" extra="sm" /></button>
-            <button className="icon-btn" data-tip={t("common.refresh")} aria-label={t("shell.refreshFileTree")} disabled={!chrome.selectedProject} onClick={() => {
-              if (!preview) { setFileRefreshToken((value) => value + 1); return; }
-              if (marks) setPreviewFileMessage(`${t("common.demo")}: ${t("shell.refreshFileTree")}`);
-            }}><Icon name="refresh" extra="sm" /></button>
-          </div></DockToolbar>
-
-        </div>
-        {fileSearch ? <div style={{ padding: "4px 10px" }}><input autoFocus={id === "files"} className="input" value={fileSearch.trim()} onChange={(event) => setFileSearch(event.target.value || " ")} placeholder={`${t("shell.filterLoadedFiles")}…`} aria-label={t("shell.filterLoadedFiles")} /></div> : null}
-        {preview && previewFileMessage ? <div className="muted tiny" role="status" style={{ padding: "2px 12px 6px" }}>{previewFileMessage}</div> : null}
-        <div className="sb-scroll">
-          {preview ? (
-            <PreviewFileTree
-              workspaceId={chrome.previewProjectId ?? "preview-workspace"}
-              label={findPreviewProject(chrome.previewProjectId, zh)?.name ?? t("shell.project")}
-              search={fileSearch.trim()}
-              onContext={(path, kind) => chrome.onAddComposerContext({ kind, path, label: fileLabel(path) })}
-              onFileAction={(action, target) => {
-                if (action.type !== "copyRelative") return;
-                void navigator.clipboard
-                  .writeText(target.path)
-                  .then(() => setPreviewFileMessage(zh ? "已复制相对路径" : "Copied relative path"))
-                  .catch(() => setPreviewFileMessage(zh ? "复制相对路径失败" : "Failed to copy relative path"));
-              }}
-            />
-          ) : chrome.selectedProject ? (
-            <RealFileTree
-              key={chrome.selectedProject.id}
-              client={client}
-              workspaceId={chrome.selectedProject.id as WorkspaceId}
-              label={chrome.selectedProject.name}
-              refreshToken={fileRefreshToken}
-              search={fileSearch.trim()}
-              gitStatus={gitStatusLookup}
-              fileActivity={fileActivity}
-              createKind={newEntryPanel === id ? newEntryKind : null}
-              createParentPath={newEntryParentPath}
-              createName={newEntryPath}
-              createBusy={newEntryBusy}
-              createError={newEntryError}
-              createInputRef={newEntryInputRef}
-              onCreateNameChange={(value) => { setNewEntryPath(value); setNewEntryError(undefined); }}
-              onCreateSubmit={(event) => void createWorkspaceEntry(event)}
-              onCreateCancel={cancelWorkspaceEntry}
-              onSelectionChange={handleFileTreeSelection}
-              onAddContext={(path, kind) => chrome.onAddComposerContext({ kind, path, label: fileLabel(path) })}
-              fileOpeners={chrome.fileOpeners}
-              fileShellUnavailable={chrome.fileShellUnavailable}
-              onFileAction={(action, target) => {
-                const projectWorkspaceId = chrome.selectedProject?.id;
-                if (projectWorkspaceId === undefined) return;
-                chrome.onFileShellAction(String(projectWorkspaceId), action, target);
-              }}
-            />
-          ) : (
-            <div className="empty">{t("conversation.noProjectSelected")}</div>
-          )}
-        </div>
-      </section>;
-      }}
-      </PanelInstances>
+    <section className="dock-files-content" id={`sbFiles${suffix}`} aria-labelledby={`sbFilesTitle${suffix}`}>
+      <div className="sb-section-head">
+        <h2 id={`sbFilesTitle${suffix}`} className="dock-files-title">{t("shell.workspace")}</h2>
+        <DockToolbar id={id}><div className="sb-head-actions">
+          <button className={`icon-btn${newEntryKind === "file" ? " active" : ""}`} data-tip={t("shell.newFile")} aria-label={t("shell.newFile")} aria-pressed={newEntryKind === "file"} disabled={!chrome.selectedProject || newEntryBusy} onClick={() => beginWorkspaceEntry("file")}><Icon name="plus" extra="sm" /></button>
+          <button className={`icon-btn${newEntryKind === "directory" ? " active" : ""}`} data-tip={t("shell.newFolder")} aria-label={t("shell.newFolder")} aria-pressed={newEntryKind === "directory"} disabled={!chrome.selectedProject || newEntryBusy} onClick={() => beginWorkspaceEntry("directory")}><Icon name="folder" extra="sm" /></button>
+          <button className={`icon-btn${fileSearch ? " active" : ""}`} data-tip={t("common.filter")} aria-label={t("shell.filterLoadedFiles")} onClick={() => setFileSearch((value) => value ? "" : " ")}><Icon name="search" extra="sm" /></button>
+          <button className="icon-btn" data-tip={t("common.refresh")} aria-label={t("shell.refreshFileTree")} disabled={!chrome.selectedProject} onClick={() => {
+            if (!preview) { setFileRefreshToken((value) => value + 1); return; }
+            if (marks) setPreviewFileMessage(`${t("common.demo")}: ${t("shell.refreshFileTree")}`);
+          }}><Icon name="refresh" extra="sm" /></button>
+        </div></DockToolbar>
+      </div>
+      {fileSearch ? <div style={{ padding: "4px 10px" }}><input autoFocus={id === "files"} className="input" value={fileSearch.trim()} onChange={(event) => setFileSearch(event.target.value || " ")} placeholder={`${t("shell.filterLoadedFiles")}…`} aria-label={t("shell.filterLoadedFiles")} /></div> : null}
+      {preview && previewFileMessage ? <div className="muted tiny" role="status" style={{ padding: "2px 12px 6px" }}>{previewFileMessage}</div> : null}
+      <div className="sb-scroll">
+        {preview ? (
+          <PreviewFileTree
+            workspaceId={chrome.previewProjectId ?? "preview-workspace"}
+            label={findPreviewProject(chrome.previewProjectId, zh)?.name ?? t("shell.project")}
+            search={fileSearch.trim()}
+            onContext={(path, kind) => chrome.onAddComposerContext({ kind, path, label: fileLabel(path) })}
+            onFileAction={(action, target) => {
+              if (action.type !== "copyRelative") return;
+              void navigator.clipboard
+                .writeText(target.path)
+                .then(() => setPreviewFileMessage(zh ? "已复制相对路径" : "Copied relative path"))
+                .catch(() => setPreviewFileMessage(zh ? "复制相对路径失败" : "Failed to copy relative path"));
+            }}
+          />
+        ) : chrome.selectedProject ? (
+          <RealFileTree
+            key={chrome.selectedProject.id}
+            client={client}
+            workspaceId={chrome.selectedProject.id as WorkspaceId}
+            label={chrome.selectedProject.name}
+            refreshToken={fileRefreshToken}
+            search={fileSearch.trim()}
+            gitStatus={gitStatusLookup}
+            fileActivity={fileActivity}
+            createKind={newEntryKind}
+            createParentPath={newEntryParentPath}
+            createName={newEntryPath}
+            createBusy={newEntryBusy}
+            createError={newEntryError}
+            createInputRef={newEntryInputRef}
+            onCreateNameChange={(value) => { setNewEntryPath(value); setNewEntryError(undefined); }}
+            onCreateSubmit={(event) => void createWorkspaceEntry(event)}
+            onCreateCancel={cancelWorkspaceEntry}
+            onSelectionChange={handleFileTreeSelection}
+            onAddContext={(path, kind) => chrome.onAddComposerContext({ kind, path, label: fileLabel(path) })}
+            fileOpeners={chrome.fileOpeners}
+            fileShellUnavailable={chrome.fileShellUnavailable}
+            onFileAction={(action, target) => {
+              const projectWorkspaceId = chrome.selectedProject?.id;
+              if (projectWorkspaceId === undefined) return;
+              chrome.onFileShellAction(String(projectWorkspaceId), action, target);
+            }}
+          />
+        ) : (
+          <div className="empty">{t("conversation.noProjectSelected")}</div>
+        )}
+      </div>
+    </section>
   );
 }

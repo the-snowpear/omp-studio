@@ -121,7 +121,8 @@ export class WorkspaceRegistry {
         this.#now() - this.#lastAvailabilityRefreshAt < this.#availabilityTtlMs) return Promise.resolve();
     // Explicit recovery must see changes made during a regular scan. Queue one
     // forced pass after it; further callers share that pass instead of racing it.
-    const result = (current === undefined ? this.#refreshAvailability() : current.result.then(() => this.#refreshAvailability())).finally(() => {
+    const run = () => this.#refreshAvailability();
+    const result = (current === undefined ? run() : current.result.then(run, run)).finally(() => {
       if (this.#availabilityRefresh?.result === result) this.#availabilityRefresh = undefined;
     });
     this.#availabilityRefresh = { forced: options.force === true, result };

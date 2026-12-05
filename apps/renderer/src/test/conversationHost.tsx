@@ -22,6 +22,7 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
   let bootstrapReady: Promise<void> | undefined;
   let history: SessionHistoryReadModel = { entries: [], total: 0 };
   let workspaces: WorkspaceListReadModel = { workspaces: [], activeWorkspaceId: workspaceId };
+  let failCommand: string | undefined;
   const modelsResponse = contractFixtures.queryResponses["models.get"];
   if (!modelsResponse.ok) throw new Error("models fixture");
   const models: ModelConfigReadModel = {
@@ -53,7 +54,11 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
       const sessionId = current.snapshot?.sessionId ?? scope?.sessionId ?? `chosen-session-${++fresh}`;
       const snapshot = { ...fixture.snapshot!, sessionId: sessionId as never, runtimeId: `runtime:${sessionId}` as never,
         stateVersion: ((current.snapshot?.stateVersion ?? 0) + 1) as never,
-        model: { selector: model, provider: "test", id: "chosen", thinking: preset?.thinking === "auto" ? "off" : preset?.thinking ?? "off" as const },
+        model: {
+          selector: model, provider: "test", id: "chosen",
+          thinking: preset?.thinking === "auto" ? "high" : (preset?.thinking ?? "off"),
+          ...(preset?.thinking === undefined ? {} : { configuredThinking: preset.thinking }),
+        },
         approvalMode: preset?.approvalMode ?? fixture.snapshot!.approvalMode };
       const runtime = { ...fixture.runtime, runtimeId: snapshot.runtimeId, runtimeEpoch: snapshot.runtimeEpoch };
       if (!current.snapshot) emit({ kind: "runtime.changed", connection: runtime });
@@ -87,6 +92,11 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
       command: async request => {
         calls.push({ name: request.commandName, input: request.input, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}), ...(current.snapshot ? { activeSessionId: current.snapshot.sessionId } : {}) });
         if (request.commandName === "session.create") await createReady;
+        if (failCommand === request.commandName) {
+          failCommand = undefined;
+          emit({ kind: "command.receipt", receipt: { requestId: request.requestId, commandName: request.commandName, status: "failed", error: { code: "COMMAND_BLOCKED", message: "Unsupported thinking level" }, observedAt: new Date().toISOString() } });
+          return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
+        }
         const result = request.commandName === "session.create" || request.commandName === "session.resume" || request.commandName === "session.model.set"
           ? publishModel((request.input as { model?: string; selector?: string }).model ?? (request.input as { selector?: string }).selector, atomicPreset ? request.input as CommandInput<"session.create"> : undefined)
           : {};
@@ -125,6 +135,7 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
     delayBootstrap: (pending: Promise<void>) => { bootstrapReady = pending; },
     setHistory: (next: SessionHistoryReadModel) => { history = next; },
     setWorkspaces: (next: WorkspaceListReadModel) => { workspaces = next; },
+    failNextCommand: (name: string) => { failCommand = name; },
   };
 }
 

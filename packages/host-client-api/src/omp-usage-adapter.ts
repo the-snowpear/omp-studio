@@ -423,7 +423,17 @@ export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): Hos
     // Cover the locator as well as exec with the same flight. Empty models
     // may await only the locator to explain a missing installation.
     inflight = (async () => {
-      const exe = await (locating = locateOmp());
+      let exe: string | undefined;
+      try {
+        const probe = Promise.resolve(locateOmp());
+        locating = probe.then(
+          (value) => { ompMissing = value === undefined; return value; },
+          () => { ompMissing = true; return undefined; },
+        );
+        exe = await probe;
+      } catch {
+        exe = undefined;
+      }
       ompMissing = exe === undefined;
       if (exe !== undefined) {
         try {

@@ -2,7 +2,7 @@ import { FileCloseDialog } from "./files/FileCloseDialog";
 import { revealWorkbenchAfterPaint } from "./bootSplash";
 import { ConversationWorkspace } from "./conversationWorkspace/Workspace";
 import { initializeConversationClient, resyncConversationClient } from "./conversationWorkspace/client";
-import { bindConnectionReads } from "./conversationWorkspace/projectReads";
+import { isDraftInteractiveReady } from "./conversationWorkspace/model";
 import { ShellReadinessContext, useConversationView } from "./conversationWorkspace/Context";
 import { DockStore } from "./dock/store";
 import { DockProvider } from "./dock/DockContext";
@@ -11,7 +11,7 @@ import { DockFloatingLayer } from "./dock/DockRegions";
 import "./dock/dock.css";
 import "./dock/menus.css";
 import "./dock/integration.css";
-import { ExecutionTargets, useExecutionTarget, useExecutionTargets, useTargetMemory } from "./workspaces/ExecutionTargets";
+import { ExecutionTargets, useExecutionTarget, useTargetMemory } from "./workspaces/ExecutionTargets";
 import { RemoteScopeNotice } from "./workspaces/RemoteScopeNotice";
 import { modelConfigHasUnsavedChanges } from "./models/modelConfigState";
 import { EMBED_SET_ROUTE_EVENT, WEBSITE_EMBED_SOURCE, consumePendingEmbedRoute, isEmbedMode, postEmbedMessage, setCurrentEmbedRoute } from "./embed/websiteEmbed";
@@ -74,8 +74,6 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   zhRef.current = zh;
   const client = inputClient as ClientStateSource;
   const executionTarget = useExecutionTarget();
-  const executionTargets = useExecutionTargets();
-  bindConnectionReads(client, executionTargets.client(executionTarget.id));
   const connectionStatus = executionTarget.inventory.statuses.find(status => status.id === executionTarget.id)?.state;
   const connectionRevision = useRef(executionTarget.syncRevision);
   const previousConnectionStatus = useRef(connectionStatus);
@@ -199,7 +197,7 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   }, [client]);
 
   const preview = usePreviewMode().preview;
-  const draftInteractiveReady = mdi !== null && !mdi.document.ref.sessionId && (preview || state.model.workspaces !== undefined);
+  const draftInteractiveReady = isDraftInteractiveReady(mdi?.document, preview, state.model.workspaces !== undefined);
   const startupReady = (!mdi || mdi.active) && (preview || !state.loading || draftInteractiveReady);
   useEffect(() => { if (startupReady) return revealWorkbenchAfterPaint(); }, [startupReady]);
   const runtimeEpoch = state.clientState?.connection.runtimeEpoch;

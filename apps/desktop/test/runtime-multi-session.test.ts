@@ -217,6 +217,40 @@ test("stop cancels a pending context startup without waiting for its Worker star
   } finally { release.resolve(); await h.port.stop(); }
 });
 
+test("concurrent stop calls cancel and stop a pending worker launch only once", async () => {
+  const started = deferred<void>(), release = deferred<void>();
+  let pendingStops = 0;
+  let workerCount = 0;
+  const h = createHarness();
+  const baseFactory = fakeWorkerFactory(h.state, async sessionId => {
+    if (sessionId === "fresh-2") { started.resolve(); await release.promise; }
+  });
+  const port = createDesktopRuntimeSessionPort({
+    ownerId: "stop-idempotent-test",
+    sessionLeaseStore: new InMemorySessionLeaseStore(),
+    workerPortFactory: input => {
+      const id = ++workerCount;
+      const worker = baseFactory(input);
+      const originalStop = worker.stop.bind(worker);
+      return {
+        ...worker,
+        stop: async () => {
+          if (id === 2) pendingStops++;
+          return originalStop();
+        },
+      };
+    },
+  });
+  try {
+    await port.start(context);
+    const launch = port.openContextSession!(WORKSPACE_A, { kind: "fresh" });
+    await started.promise;
+    await Promise.all([port.stop(), port.stop()]);
+    await assert.rejects(launch, /cancelled by stop/);
+    assert.equal(pendingStops, 1);
+  } finally { release.resolve(); await port.stop(); }
+});
+
 async function waitFor(predicate: () => boolean, timeoutMs = 500): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!predicate()) {

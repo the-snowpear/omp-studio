@@ -765,8 +765,7 @@ export function createDesktopRuntimeSessionPort(
         resident.heartbeatTimer = setInterval(() => {
           void Promise.resolve(resident.lease.heartbeat?.()).catch((error) => {
             options.log?.write("error", "runtime.worker.lease-lost", errorDetail(error));
-            const sessionIdAtLoss = resident.sessionId;
-            const restart = async () => {
+            void runExclusive(async () => {
               const sessionId = resident.sessionId;
               const wasActive = activeSessionId === sessionId;
               // Fence the dead writer before process shutdown/relaunch. Otherwise
@@ -783,10 +782,7 @@ export function createDesktopRuntimeSessionPort(
               if (!wasActive) return;
               const next = await launchWorker(sessionId, resident.workspace);
               sessionSink?.(next);
-            };
-            void (activeSessionId === sessionIdAtLoss
-              ? runExclusive(restart)
-              : runScoped(`session:${sessionIdAtLoss}`, restart)).catch((error) => {
+            }).catch((error) => {
               options.log?.write("error", "runtime.worker.relaunch-failed", errorDetail(error));
             });
           });
@@ -1097,9 +1093,13 @@ export function createDesktopRuntimeSessionPort(
     },
     stop(): Promise<void> {
       stopGeneration++;
-      for (const [port, cancel] of pendingStartCancels) {
+      const cancels = [...pendingStartCancels.entries()];
+      pendingStartCancels.clear();
+      for (const [port, cancel] of cancels) {
         cancel();
-        pendingStartStops.set(port, Promise.resolve().then(() => port.stop()).then(() => undefined, () => undefined));
+        if (!pendingStartStops.has(port)) {
+          pendingStartStops.set(port, Promise.resolve().then(() => port.stop()).then(() => undefined, () => undefined));
+        }
       }
       return runExclusive(stopAll, true);
     },
@@ -1324,7 +1324,7 @@ export function createDesktopRuntimeSessionPort(
       return residents.has(sessionId);
     },
     evacuateResident(sessionId, evacuation): Promise<{ found: boolean; active?: DesktopRuntimeSession }> {
-      const run = async () => {
+      return runExclusive(async () => {
         const resident = residents.get(sessionId);
         if (resident === undefined) return { found: false };
         const snapshot = resident.session.controller.publication()?.snapshot;
@@ -1370,10 +1370,7 @@ export function createDesktopRuntimeSessionPort(
         } finally {
           endBatch();
         }
-      };
-      return activeSessionId === sessionId
-        ? runExclusive(run)
-        : runScoped(`session:${sessionId}`, run);
+      });
     },
     lastUnavailable() {
       return lastUnavailable;

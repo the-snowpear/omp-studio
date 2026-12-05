@@ -409,18 +409,20 @@ export function ComposerModelPicker({
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
 
+  const menuRef = useRef<MenuKind>(menu);
+  menuRef.current = menu;
+  const openMenu = (next: Exclude<MenuKind, "none">) => {
+    if (menuRef.current === "none") setMenuRefresh((value) => value + 1);
+    menuRef.current = next;
+    setMenu(next);
+  };
+
   useEffect(() => {
-    if (openNonce > 0) setMenu("model");
+    if (openNonce > 0) openMenu("model");
   }, [openNonce]);
 
   // 取数：挂载、切预览、切对话（refreshKey）、打开菜单时都刷新，
   // 保证菜单关闭状态下 pill 标签也跟随当前数据源。
-  const menuOpen = menu !== "none";
-  const previousMenuOpen = useRef(false);
-  useEffect(() => {
-    if (menuOpen && !previousMenuOpen.current) setMenuRefresh(value => value + 1);
-    previousMenuOpen.current = menuOpen;
-  }, [menuOpen]);
   useEffect(() => {
     let cancelled = false;
     if (preview) {
@@ -643,7 +645,7 @@ export function ComposerModelPicker({
               closeAll();
               return;
             }
-            setMenu("model");
+            openMenu("model");
           }}
         >
           <Icon name="cpu" extra="sm cmp-compact-icon" />
@@ -726,7 +728,13 @@ export function ComposerModelPicker({
                 ? t("composer.thinkingNotSupported")
                 : `${t("composer.reasoningEffort")}: ${thinkingLabel}`
           }
-          onClick={() => setMenu((current) => (current === "thinking" ? "none" : "thinking"))}
+          onClick={() => {
+            if (menu === "thinking") {
+              closeAll();
+              return;
+            }
+            openMenu("thinking");
+          }}
         >
           <Icon name="brain" extra="sm cmp-compact-icon" />
           <span className="cmp-pill-label">{thinkingLabel}</span>

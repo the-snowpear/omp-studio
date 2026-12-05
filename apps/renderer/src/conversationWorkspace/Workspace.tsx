@@ -30,7 +30,7 @@ import { snapCells } from "./snap";
 import { WindowSnapButton, SnapAssist, SnapDividers } from "../dock/SnapLayout";
 import { dragConversation } from "./drag";
 import { createConversationClient, initializeConversationClient } from "./client";
-import { acquireProjectReads, cachedProjectReads } from "./projectReads";
+import { acquireProjectReads, bindConnectionReads, cachedProjectReads } from "./projectReads";
 import { WorkspaceEmpty } from "./WorkspaceEmpty";
 import { ToolWindowTabs, WindowTabAdd, WindowTabs } from "./Tabs";
 import { ConversationLayoutPreview } from "./LayoutPreview";
@@ -138,16 +138,21 @@ function ConversationDocumentHost({ enabled, record, client: initialClient, stor
   zhRef.current = resolvedLanguage === "zh";
   const registry = useExecutionTargets();
   const registryRef = useRef(registry); registryRef.current = registry;
-  const [client] = useState(() => createConversationClient(async () => {
-    const target = store.demo || record.ref.targetId === null ? initialClient : await registryRef.current.readyClient(record.ref.targetId);
-    const workspaceId = record.ref.workspaceId ?? (!store.demo && record.ref.draftId !== "initial" ? (await initializeConversationClient(target)).selected?.workspaceId : undefined);
-    if (!workspaceId || store.demo) return { client: target, owned: false };
-    if (!target.openContext) throw new Error(zhRef.current ? "此 Host 需要升级后才能打开多个对话窗口。" : "Upgrade this Host to open multiple conversation windows.");
-    const opened = await target.openContext({ workspaceId: workspaceId as WorkspaceId, ...(record.ref.sessionId ? { sessionId: record.ref.sessionId as SessionId } : {}) });
-    const shared = acquireProjectReads(target, workspaceId as WorkspaceId);
-    return { client: opened, owned: true, project: shared.reads, releaseProject: shared.release };
-  }, !!record.ref.sessionId && !store.demo,
-  !store.demo && record.ref.workspaceId ? cachedProjectReads(record.ref.targetId === null ? initialClient : registryRef.current.client(record.ref.targetId), record.ref.workspaceId as WorkspaceId) : undefined, !store.demo));
+  const [client] = useState(() => {
+    const rawTarget = record.ref.targetId === null ? initialClient : registryRef.current.client(record.ref.targetId);
+    const created = createConversationClient(async () => {
+      const target = store.demo || record.ref.targetId === null ? initialClient : await registryRef.current.readyClient(record.ref.targetId);
+      const workspaceId = record.ref.workspaceId ?? (!store.demo && record.ref.draftId !== "initial" ? (await initializeConversationClient(target)).selected?.workspaceId : undefined);
+      if (!workspaceId || store.demo) return { client: target, owned: false };
+      if (!target.openContext) throw new Error(zhRef.current ? "此 Host 需要升级后才能打开多个对话窗口。" : "Upgrade this Host to open multiple conversation windows.");
+      const opened = await target.openContext({ workspaceId: workspaceId as WorkspaceId, ...(record.ref.sessionId ? { sessionId: record.ref.sessionId as SessionId } : {}) });
+      const shared = acquireProjectReads(target, workspaceId as WorkspaceId);
+      return { client: opened, owned: true, project: shared.reads, releaseProject: shared.release };
+    }, !!record.ref.sessionId && !store.demo,
+    !store.demo && record.ref.workspaceId ? cachedProjectReads(rawTarget, record.ref.workspaceId as WorkspaceId) : undefined, !store.demo);
+    if (!store.demo) bindConnectionReads(created, rawTarget);
+    return created;
+  });
   const host = hosts.get(record.id);
   const surface = useSyncExternalStore(useCallback(listener => { host.listeners.add(listener); return () => { host.listeners.delete(listener); }; }, [host]), () => host.surface);
   const view = state.views.find(view => view.documentId === record.id);

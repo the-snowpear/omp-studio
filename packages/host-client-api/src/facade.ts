@@ -2904,9 +2904,9 @@ export class StudioHostClientFacade implements ClientTransport {
       try {
         const cached = await shared.getModelSnapshot({ cwd, locale });
         if (cached) {
+          const writeEpoch = shared.modelWriteEpoch;
           const config = await service.get();
-          const current = await shared.getModelSnapshot({ cwd, locale });
-          if (current?.snapshotId === cached.snapshotId && current.version === cached.version) return withRuntimeModels(config, current);
+          if (shared.modelWriteEpoch === writeEpoch && !this.#closed) return withRuntimeModels(config, cached);
         }
       } catch {
         // A failed disk fingerprint is a cache miss; the live path remains authoritative.

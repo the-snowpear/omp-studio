@@ -202,7 +202,9 @@ function liveSession(initial: OperatorStateSnapshot = SNAPSHOT): LiveHandle {
         }
         if (operation?.kind === "session.thinking.set") {
           handle.setSnapshot({ ...handle.snapshot, model: {
-            selector: "test/chosen", provider: "test", id: "chosen", thinking: operation.level,
+            selector: "test/chosen", provider: "test", id: "chosen",
+            thinking: operation.level === "auto" ? "high" : operation.level,
+            configuredThinking: operation.level,
           } });
         }
         if (operation?.kind === "permissions.mode.set") {
@@ -737,6 +739,36 @@ test("session.create applies staged model, thinking and approval before returnin
     assert.deepEqual(live.invokes.map(request => "operation" in request ? request.operation.kind : ""), [
       "session.thinking.set", "permissions.mode.set",
     ]);
+  });
+});
+
+test("session.create accepts max and auto thinking selectors and respects configuredThinking", async () => {
+  await withReady(async ({ composition, live }) => {
+    for (const level of ["max", "auto"] as const) {
+      const requestId = `req-create-${level}` as CommandRequestId;
+      const receiptPromise = new Promise<Extract<ClientEvent, { kind: "command.receipt" }>>((resolve) => {
+        const unsubscribe = composition.facade.subscribe({ scope: "all" }, event => {
+          if (event.kind === "command.receipt" && event.receipt.requestId === requestId) {
+            unsubscribe(); resolve(event);
+          }
+        });
+      });
+      await composition.facade.command({
+        commandName: "session.create",
+        input: { model: "test/chosen", thinking: level },
+        idempotencyKey: `idem-create-${level}` as IdempotencyKey,
+        requestId,
+      });
+      const event = await receiptPromise;
+      assert.equal(event.receipt.status, "completed");
+      if (event.receipt.status !== "completed") return;
+      const result = event.receipt.result as OperatorStateSnapshot;
+      assert.equal(result.model?.configuredThinking, level);
+    }
+    assert.deepEqual(
+      live.invokes.map(request => "operation" in request && request.operation.kind === "session.thinking.set" ? request.operation.level : undefined),
+      ["max", "auto"],
+    );
   });
 });
 

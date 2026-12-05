@@ -21,7 +21,7 @@ import { threadIdFor, formatRuntimeMissingMessage, type HostRuntimeDisconnect, t
 import { desktopText } from "./desktop-language-shared.js";
 import { scanSessionCatalog, SessionDeleteServiceError, StudioHostError, removeSessionPin, type StudioSessionArchiveService, type StudioSessionDeleteService } from "@omp-studio/studio-host";
 import type { SessionCatalogEntry, StoredWorkspace } from "@omp-studio/studio-host";
-import type { ApprovalMode, RequestId, SessionThinkingSelector, StudioOperation, ThreadId } from "@omp-studio/studio-protocol";
+import { SESSION_THINKING_SELECTORS, type ApprovalMode, type RequestId, type SessionModelState, type SessionThinkingSelector, type StudioOperation, type ThreadId } from "@omp-studio/studio-protocol";
 import type {
   ConfigWriteResult,
   ContinueTurnOutcome,
@@ -112,12 +112,14 @@ const LIVE_TURN_OPERATION_KINDS = new Set<StudioOperation["kind"]>([
   "eval.workpool.status",
 ]);
 
-const SESSION_CREATE_THINKING_LEVELS = new Set<SessionThinkingSelector>([
-  "off", "minimal", "low", "medium", "high", "xhigh",
-]);
+const SESSION_CREATE_THINKING_SELECTORS = new Set<SessionThinkingSelector>(SESSION_THINKING_SELECTORS);
 const SESSION_CREATE_APPROVAL_MODES = new Set<ApprovalMode>([
   "always-ask", "always-ask-cached", "write", "yolo",
 ]);
+
+function snapshotThinkingMatches(model: SessionModelState | undefined, desired: SessionThinkingSelector): boolean {
+  return (model?.configuredThinking ?? model?.thinking ?? "off") === desired;
+}
 
 export function fencesOnStateVersion(kind: StudioOperation["kind"]): boolean {
   return !LIVE_TURN_OPERATION_KINDS.has(kind);
@@ -383,11 +385,11 @@ export function createDesktopSemanticCommands(options: {
       if (input?.model !== undefined && (typeof input.model !== "string" || input.model.length > 512 || !/^[^\s\u0000-\u001f-][^\u0000-\u001f]*\/[^\u0000-\u001f]+$/u.test(input.model))) {
         throw new StudioHostError("INVALID_ARGUMENT", "Startup requires a provider/model selector");
       }
-      if (input?.thinking !== undefined && !SESSION_CREATE_THINKING_LEVELS.has(input.thinking)) {
-        throw new StudioHostError("INVALID_ARGUMENT", "Choose a supported session thinking level");
+      if (input?.thinking !== undefined && !SESSION_CREATE_THINKING_SELECTORS.has(input.thinking)) {
+        throw new StudioHostError("INVALID_ARGUMENT", desktopText("请选择受支持的思考强度。", "Choose a supported session thinking level."));
       }
       if (input?.approvalMode !== undefined && !SESSION_CREATE_APPROVAL_MODES.has(input.approvalMode)) {
-        throw new StudioHostError("INVALID_ARGUMENT", "Choose a supported approval mode");
+        throw new StudioHostError("INVALID_ARGUMENT", desktopText("请选择受支持的权限模式。", "Choose a supported approval mode."));
       }
       if (options.switchSession === undefined) {
         throw new StudioHostError("CAPABILITY_UNAVAILABLE", "Fresh Runtime sessions are not available");
@@ -398,39 +400,39 @@ export function createDesktopSemanticCommands(options: {
       }
       options.bindSession(next);
       let created = next?.controller.publication()?.snapshot;
-      if (created === undefined) {
+      if (next === undefined || created === undefined) {
         throw missingRuntime("Runtime is not available");
       }
-      if (input?.thinking !== undefined && created.model?.thinking !== input.thinking) {
-        const receipt = await next!.controller.invoke({
+      if (input?.thinking !== undefined && !snapshotThinkingMatches(created.model, input.thinking)) {
+        const receipt = await next.controller.invoke({
           type: "studio.request",
           requestId: randomUUID() as RequestId,
           runtimeEpoch: created.runtimeEpoch,
           operation: { kind: "session.thinking.set", level: input.thinking },
         });
         if (receipt.status !== "completed" && receipt.status !== "accepted") {
-          throw new StudioHostError("COMMAND_BLOCKED", receipt.error?.message ?? "Unable to apply the selected thinking level to the new session");
+          throw new StudioHostError("COMMAND_BLOCKED", receipt.error?.message ?? desktopText("无法为新会话应用所选思考强度。", "Unable to apply the selected thinking level to the new session."));
         }
-        created = next!.controller.publication()?.snapshot ?? created;
+        created = next.controller.publication()?.snapshot ?? created;
       }
       if (input?.approvalMode !== undefined && created.approvalMode !== input.approvalMode) {
         if (options.applyApprovalMode) {
           const applied = await options.applyApprovalMode(input.approvalMode);
           if (applied.syncStatus !== "complete") {
-            throw new StudioHostError("COMMAND_BLOCKED", "Unable to synchronize the selected approval mode across Runtime sessions");
+            throw new StudioHostError("COMMAND_BLOCKED", desktopText("无法将所选权限模式同步到全部 Runtime 会话。", "Unable to synchronize the selected approval mode across Runtime sessions."));
           }
         } else {
-          const receipt = await next!.controller.invoke({
+          const receipt = await next.controller.invoke({
             type: "studio.request",
             requestId: randomUUID() as RequestId,
             runtimeEpoch: created.runtimeEpoch,
             operation: { kind: "permissions.mode.set", mode: input.approvalMode, persist: true },
           });
           if (receipt.status !== "completed" && receipt.status !== "accepted") {
-            throw new StudioHostError("COMMAND_BLOCKED", receipt.error?.message ?? "Unable to apply the selected approval mode to the new session");
+            throw new StudioHostError("COMMAND_BLOCKED", receipt.error?.message ?? desktopText("无法为新会话应用所选权限模式。", "Unable to apply the selected approval mode to the new session."));
           }
         }
-        created = next!.controller.publication()?.snapshot ?? created;
+        created = next.controller.publication()?.snapshot ?? created;
       }
       return created;
     },

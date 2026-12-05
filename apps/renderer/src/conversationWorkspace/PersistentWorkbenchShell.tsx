@@ -24,10 +24,19 @@ const Context = createContext<{
   toggleRail: () => void;
 } | null>(null);
 
+/** Subscribes only to theme so shell chrome updates do not re-render BackgroundProvider. */
+function WorkspaceBackgroundProvider({ store, preview, children }: { store: ConversationWorkspaceStore; preview: boolean; children: ReactNode }) {
+  const { settings } = useAppSettings();
+  const theme = useSyncExternalStore(
+    store.shellBridge.subscribe,
+    () => store.shellBridge.getSnapshot()?.theme ?? settings.theme,
+  );
+  return <BackgroundProvider key={preview ? "background-preview" : "background-real"} preview={preview} theme={theme}>{children}</BackgroundProvider>;
+}
+
 /** Subscribing here updates chrome without sending shell publications back through document renders. */
 export function WorkspaceShellProvider({ store, preview, children }: { store: ConversationWorkspaceStore; preview: boolean; children: ReactNode }) {
   const binding = useSyncExternalStore(store.shellBridge.subscribe, store.shellBridge.getSnapshot);
-  const { settings } = useAppSettings();
   const { profile } = useOperatorProfile();
   const railAvatarRef = useRef<HTMLElement>(null);
   const footerAvatarRef = useRef<HTMLElement>(null);
@@ -38,12 +47,12 @@ export function WorkspaceShellProvider({ store, preview, children }: { store: Co
     identity.begin(!binding.nav.collapsed);
     binding.nav.onToggleCollapsed();
   };
-  return <BackgroundProvider key={preview ? "background-preview" : "background-real"} preview={preview} theme={binding?.theme ?? settings.theme}>
+  return <WorkspaceBackgroundProvider store={store} preview={preview}>
     <Context.Provider value={{ binding, railAvatarRef, footerAvatarRef, footerRef, toggleRail }}>
       {children}
       {identity.ghost}
     </Context.Provider>
-  </BackgroundProvider>;
+  </WorkspaceBackgroundProvider>;
 }
 
 function ActiveShellContext({ binding, children }: { binding: WorkbenchShellBinding; children: ReactNode }) {
@@ -58,7 +67,9 @@ function ActiveShellContext({ binding, children }: { binding: WorkbenchShellBind
 
 /** Slot wrappers and their DOM retain identity when the active document changes. */
 export function WorkbenchShellRegion({ region }: { region: "background" | "title" | "navigation" | "sidebar" }) {
-  const { binding, railAvatarRef, footerAvatarRef, footerRef, toggleRail } = useContext(Context)!;
+  const shell = useContext(Context);
+  if (!shell) throw new Error("WorkspaceShellProvider is required");
+  const { binding, railAvatarRef, footerAvatarRef, footerRef, toggleRail } = shell;
   return <div className={`cw-shared-content cw-shared-${region}`} data-conversation-owner={binding?.documentId}>
     {binding ? <ActiveShellContext binding={binding}>
       {region === "background" ? <AppBackgroundLayer route={binding.route} theme={binding.theme} /> : null}

@@ -176,3 +176,39 @@ it.each([true, false])("keeps the preview shell persistent and fixture reads iso
   if (!marks) expect(document.querySelectorAll(".demo-mark, .preview-mark")).toHaveLength(0);
   expect(h.calls).toEqual([]);
 });
+
+it("allows explicitly staging Full Access (yolo) on a cold draft before first prompt", async () => {
+  const h = host();
+  seedHistory(h);
+  await mount(h.client);
+  const editor = typeDraft("run in full access");
+  fireEvent.click(screen.getByRole("button", { name: /Permission Mode/ }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /^Full Access/ }));
+  expect(h.calls.filter(call => coldCommands.has(call.name))).toEqual([]);
+
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(1));
+  expect(h.calls.filter(call => call.name === "session.create").map(call => call.input)).toEqual([
+    { approvalMode: "yolo" },
+  ]);
+});
+
+it("adopts the created session without sending when legacy fallback preference fails, avoiding duplicate session.create on retry", async () => {
+  const h = host(undefined, false);
+  seedHistory(h);
+  await mount(h.client);
+  const editor = typeDraft("keep my draft on fallback error");
+  await choosePreset();
+  h.failNextCommand("session.thinking.set");
+
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(h.calls.filter(call => call.name === "session.thinking.set")).toHaveLength(1));
+  await waitFor(() => expect(editor.textContent).toContain("keep my draft on fallback error"));
+  expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(0);
+  expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(1);
+
+  // Retry sends directly to the already-adopted session without creating a second session.
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(h.calls.filter(call => call.name === "core.prompt")).toHaveLength(1));
+  expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(1);
+});

@@ -67,6 +67,7 @@ export function useIdentityFlight({
   railAvatarRef,
   footerAvatarRef,
   footerRef,
+  enabled = true,
 }: {
   readonly collapsed: boolean;
   readonly profile: { readonly displayName: string; readonly avatarSrc: string };
@@ -76,6 +77,7 @@ export function useIdentityFlight({
   readonly footerAvatarRef: RefObject<HTMLElement | null>;
   /** 底栏盒子本身（高度还在长的时候要用它的底边换算落点）。 */
   readonly footerRef: RefObject<HTMLElement | null>;
+  readonly enabled?: boolean;
 }): { readonly begin: (next: boolean) => void; readonly ghost: ReactNode } {
   const ghostRef = useRef<HTMLDivElement | null>(null);
   const animationRef = useRef<Animation | null>(null);
@@ -106,7 +108,7 @@ export function useIdentityFlight({
   useLayoutEffect(() => {
     const pending = pendingRef.current;
     pendingRef.current = null;
-    if (pending === null) return;
+    if (!enabled || pending === null) return;
     const rail = document.querySelector<HTMLElement>(".app-rail");
     const duration = rail === null ? MOTION_MS.slow : transitionMs(rail);
     /* 减动效档把过渡压到 0s：此时不飞，直接换。 */
@@ -152,16 +154,16 @@ export function useIdentityFlight({
     animationRef.current = animation;
     animation.onfinish = () => stop();
     return () => stop();
-  }, [collapsed, footerAvatarRef, footerRef, railAvatarRef, stop]);
+  }, [collapsed, enabled, footerAvatarRef, footerRef, railAvatarRef, stop]);
 
-  const ghost = createPortal(
+  const ghost = enabled ? createPortal(
     <div ref={ghostRef} className="identity-ghost" aria-hidden="true">
       {profile.avatarSrc
         ? <img src={profile.avatarSrc} alt="" draggable={false} />
         : <span>{avatarInitial(profile.displayName)}</span>}
     </div>,
     document.body,
-  );
+  ) : null;
 
   return { begin, ghost };
 }

@@ -52,8 +52,7 @@ export async function fingerprintRuntimeModelFiles(cwd: string | undefined, home
 export class SharedRuntimeReadCache {
   readonly authorityId: string;
   readonly #fingerprint: RuntimeReadFingerprint;
-  readonly #models = new Map<string, { readonly fingerprint: string; readonly page: ModelAvailablePage }>();
-  readonly #latestModelKey = new Map<string, string>();
+  readonly #models = new Map<string, { readonly runtimeIdentity: string; readonly fingerprint: string; readonly page: ModelAvailablePage }>();
   readonly #pendingStores = new Map<string, Promise<void>>();
   #modelWriteEpoch = 0;
   #runtimeIdentity: string | undefined;
@@ -85,7 +84,6 @@ export class SharedRuntimeReadCache {
   invalidateModels(): void {
     this.#modelWriteEpoch++;
     this.#models.clear();
-    this.#latestModelKey.clear();
     this.#pendingStores.clear();
   }
 
@@ -101,13 +99,11 @@ export class SharedRuntimeReadCache {
     const pending = this.#pendingStores.get(scopeKey);
     if (pending) await pending;
     const environmentKey = JSON.stringify([this.authorityId, input.cwd ?? "", input.locale, this.#modelWriteEpoch]);
-    const key = this.#latestModelKey.get(environmentKey);
-    const cached = key === undefined ? undefined : this.#models.get(key);
+    const cached = this.#models.get(environmentKey);
     if (!cached) return undefined;
     const fingerprint = await this.#fingerprint(input.cwd);
-    if (cached.fingerprint !== fingerprint) {
-      this.#models.delete(key!);
-      this.#latestModelKey.delete(environmentKey);
+    if (cached.fingerprint !== fingerprint || (this.#runtimeIdentity !== undefined && cached.runtimeIdentity !== this.#runtimeIdentity)) {
+      this.#models.delete(environmentKey);
       return undefined;
     }
     return cached.page;
@@ -138,9 +134,8 @@ export class SharedRuntimeReadCache {
     const fingerprint = await this.#fingerprint(input.cwd);
     if (this.#modelWriteEpoch !== expectedEpoch || fingerprint !== expectedFingerprint) return;
     const environmentKey = JSON.stringify([this.authorityId, input.cwd ?? "", input.locale, expectedEpoch]);
-    const key = JSON.stringify([this.authorityId, input.runtimeVersion, input.upstreamCommit, input.cwd ?? "", input.locale, expectedEpoch]);
-    this.#models.set(key, { fingerprint, page });
-    this.#latestModelKey.set(environmentKey, key);
+    const runtimeIdentity = JSON.stringify([input.runtimeVersion, input.upstreamCommit]);
+    this.#models.set(environmentKey, { runtimeIdentity, fingerprint, page });
   }
 
   setCommandManifest(manifest: OperatorCommandManifest): void {
