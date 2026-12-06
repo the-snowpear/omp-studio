@@ -1,0 +1,129 @@
+# OMP 19.4.3 迁移报告
+
+目标上游固定为正式标签 `v19.4.3`，提交 `95ebe3e61da61c2d6e1bfaee8e95f604db5312f0`。最终 Runtime 为 `19.4.3-studio.25`，`patchsetDigest` 为 `sha256:a1483f33407321efebae8d13a4d2fc203efd1e3fbf2014f4edef34b1dd308866`。工具链使用 Bun `1.4.4`、Rust `nightly-2026-11-08`；Studio workspace 仍为 `0.2.14`。本轮在本地分支 `codex/omp-1943-integration` 完成，不发布安装包、不创建 Tag、不推送远端，也不安装到用户配置目录。
+
+里程碑提交链：`c6e2e027`（M1）→ `23203e54`（M2）→ `5de7aa91`（M3）→ `ada0df21`（M4）→ `783df8f7`（M5）→ `52e60677`（M6）→ 本报告所在的 M7 提交。M7 同时收录最终 Windows daemon 启动修复、跨阶段 GUI 验收入口及迁移归档；最终完整提交身份可由 `git log --format='%H %s' 52e60677..HEAD` 查询，不在提交自身嵌入不可自洽的哈希。
+
+## Runtime、架构与工作台
+
+- M1 修复 Ghidra Worker 的 Python 字符串语法、设置首进 `files` 加载及来源徽章，并隔离 Renderer 的 vendor 图形源码编译边界；M2 对齐新上游目录、Bun / Rust 工具链、原生线程和并发工具模型。IDA、Ghidra、Binary Ninja Worker 增加 `ast.parse` 门禁。
+- M3 直接消费上游 `orderedSettings()` 统一元数据，收口 `settings.registry.read`、`settings.value.set`、`settings.override.clear`，按用途分组、搜索并显示 `default` / `user` / `project` / `env` / `overlay` / `runtime` 来源。敏感设置只返回配置状态和来源。`scripts/sync-studio-protocol.mjs` 从契约生成 Runtime 镜像，Workbench 以领域表注册校验和处理器；Facade 拆为 `shared` / `runtime` / `history` / `models` / `workspace`，Host 模式拆为 `host/` 下的启动、监督、会话重建和 Eval 桥接模块。
+- M4 接入 RichText / Secrets 元数据通道和粘贴拦截，临时秘密以无值锁芯片流转，原子引用绑定到所属会话；对话 `$$IMG1$$` 支持内联芯片和悬浮预览。Bash / Eval `ToolCommandDispatch` 提供已落盘文件变更，嵌套或失败工具仍保留父调用身份。审批复用原生 `ApprovalBroker`，并发按 `AgentTool.effect` / `earlierSettled` 对齐；Browser Relay v2 覆盖 JavaScript、文件选择和下载三类弹窗。系统及提示模板适配 Jinja2。
+- M5 接入 `/schedule` 增查消及待发提示对空闲回收的阻塞，`/sampling` 覆盖与恢复继承、OAuth 账户 Pin、`:fast` 档位和 `--preset`；MCP Elicitation 支持接受、拒绝、取消，动态挂载随进程结束；Learned Skills 显示来源并允许忘记；焦点子代理 slash 使用明确目标和 generation，Peers 显示当前树及跨项目名册。
+- M6 对齐 Provider 引擎、`providerIcons`、`auth.encrypt` 诊断，增加 `wm-bench` / `size-bench` 与有界 `diagnostics.debug.capture`；Git / GitLab 使用 Forge-Neutral 语义，工作区移动经 `workspace.move`。Live 动态列出全部 26 个音色，设置提供 `speech.cloud`，账户显示 Copilot AI 积分；工具拦截规则由 `ToolInterceptorRulesEditor` 编辑，内部资源通过 `git://`、`session://`、`mr://` 打开。
+- M7 Canary 发现 Windows 编译大体积 Runtime 时 `CreateProcessW` / `spawnBreakaway` 会阻塞调用方约 6 秒，而先启动的 daemon 会在原有 3 秒 idle grace 到期后退出，导致调用方无法拨号。`daemon/server.ts` 现在对尚无认证客户端的首次启动保留至少 15 秒，首次认证 hello 后恢复原有 idle grace；不增加公共配置或协议。真实 daemon 回归以 50 ms 普通 idle grace 等待 1,000 ms 再连接，并确认断开后 3 秒内以 0 退出。
+
+功能到代码的当前地图见 [`doc/feature-index.md`](../../doc/feature-index.md) 的「OMP 19.4.3 适配入口」。
+
+## Seam 瘦身与架构结算
+
+以下从 Git 基线 `2dffd7ba`（`v19.2.1` / `studio.22`）与最终工作树逐项计算。接缝文件数为四份 patch 的唯一 `diff --git` 路径；patch 行数包含文件头、上下文和增删行。Overlay 总数包含生产源码、测试及生成镜像，因此与只数 `src/` 的口径不同。最终 patch 已包含 M7 daemon 修改，不能用 M6 HEAD 的旧值代替。
+
+| 指标 | 基线 | 最终 `19.4.3-studio.25` | 变化 |
+| --- | ---: | ---: | ---: |
+| Seam 分组 | 4 | 4 | 0 |
+| 唯一 Seam 文件 | 180 | 213 | +33 |
+| 四份 patch 总行数 | 16,600 | 17,403 | +803 |
+| patch 新增 / 删除行（不含 `+++` / `---` 文件头） | 7,482 / 1,229 | 7,660 / 1,396 | +178 / +167 |
+| Overlay 全部文件 | 326 | 448 | +122 |
+| Overlay `src/` 文件 | 199 | 305 | +106 |
+| Overlay `test/` 文件 | 127 | 143 | +16 |
+| `settings/` 下版本化 `runtime\d+` 生产文件 | 4 | 0 | -4 |
+| 旧深层上游 → Studio 反向导入文件 / 模块配对 | 17 / 20 | 0 / 0 | 全部倒置 |
+
+本轮包含 M2–M6 新能力与上游路径变化，接缝净文件数和行数实际增长；瘦身结算指所有权收口、旧平行实现删除和深层依赖清零，并不宣称 patch 总量下降。反向导入口径排除 `cli.ts` / `main.ts` / `sdk.ts` 组合根；组合根的明确注入仍由架构测试逐对登记。计数脚本及逐路径 JSON 留在本地证据目录的 `migration-counts.py` / `migration-counts.json`。
+
+| 结算类别 | 最终落点与保留理由 |
+| --- | --- |
+| 保留：Desktop 原生安全红线 | 四个 Rust 文件 `crates/natives/src/desktop/{ax,frame,mod,types}.rs` 保留 observation-only、捕获几何反算及撤销控制后的输入 drain 屏障；TypeScript 不能等价替代。 |
+| 保留：VCS 原子确认 | `crates/vcs/src/git/{mutate,types}.rs`、`crates/natives/src/vcs.rs` 保留 `expectedTree` 和 hook 后树校验；稳定队列对象身份 / 伴随消息原子组、selective commit `PreparedSelection`、Python 串行上下文内原子 checkpoint 均保留。 |
+| 重落点：v19.4.3 上游变化 | 会话维护、线程 / 工具、CLI 路由、转录与 Browser Relay 的路径和 API 按固定正式标签迁移；保留仍反映真实行为差异的上游断言，只有 Studio 专属回归迁入 `studio-*` 测试。 |
+| 上游吸收 | `ApprovalBroker` 和 Browser Relay v2 复用原生机制，Studio 只提供 typed adapter、交互投影和生命周期接入，不保留平行的审批 / Relay 协议。 |
+| 迁入 Overlay：浏览器原语与业务所有权 | 上游不存在的 `tools/html-form/model.ts`、`ui/transcript/figures/svg-source.ts`；`CommitDraftStore` 位于 `services/commit-drafts.ts`，`recreateSession` 位于 `host/session-recreate.ts`，标题服务位于 `services/session-titles-service.ts`。 |
+| 迁入 Overlay：六类 Seam Port 实现 | SessionQueuePort、ApprovalToolPort、BrowserHostAdapter、ComputerObservationPort、CommitConfirmationPort、DisasmWorkerPort 的 Studio 业务实现留在 Overlay；上游仅留薄接口 / 注册接缝。`runtime-ports.ts` 在组合根安装注入，旧深层反向导入归零。 |
+| 删除 | `auto-graph/{chart-plan,chart-svg,table-data}.ts` 三处类型污染 patch；重复的 `expectedHead: ""` 特例；无人消费的旧 PTY `waitingConsoles` / `subscribePtyInputWait` / `readPtyInputWaits` 注册表；四份按 Runtime 版本命名的设置文件。 |
+| 新增：Canary 实测修复 | `daemon/server.ts` 首客户端启动宽限与 `studio-daemon-smoke.test.ts` 真进程回归；接缝分组登记在 `scripts/omp-seam.mjs`，只通过标准 regen 生成 patch。 |
+
+## 已确认暂不迁移：扩展 Composer 钩子与自定义 UI
+
+**2026-11-27 项目负责人确认的范围决定继续有效。** 本轮不接入 `ctx.ui.composer` 的 `addKeyHandler`、`addDecorator`、`setSubmitTransform`、`setShape`，也不把 `ctx.ui.custom()` 的终端组件、`fullscreen`、`onHandle({ closed, close })` 及生命周期桥接成 React 自定义界面。
+
+`remote-extension-ui.ts` 保持可选 Composer 能力检测和明确的中英文 custom 不支持提示，预先取消不创建界面或伪造句柄。该边界不影响 Studio 自有 Composer、图片、秘密芯片、标准 Ask / 表单 / 审批，也不代表禁用所有扩展；原始决定及原因见 [19.2.1 迁移报告](omp-19.2.1.md)。
+
+## §7.1 源码、目录与生产门禁
+
+M7-A2 在最终 `studio.25` 源码上顺序完成下列门禁，权威原始记录为本机 `D:\Project\omp-studio\tmp\build-cache\temp\m7-evidence\m7-canary-and-gates.md`。失败的诊断尝试保留日志，不计为通过。
+
+| 门禁 | 最终结果 | 耗时 / 精确口径 |
+| --- | --- | --- |
+| 独立干净 patch 重放 | exit 0 | 1,140 秒；175 套 / 1,472 项，1,465 通过、0 失败、7 跳过 |
+| `models:catalog:check` | exit 0 | 9 秒；6,421 模型，目录版本 `e71dcf7da4f4f7de` |
+| `check -- --production` | exit 0 | wall 298 秒，检查器 294.5 秒；架构、选择器 / 动效、全编译、核心测试、Renderer、沙箱 preload、远端 Host 和 Web Host |
+| `test:tooling` | exit 0 | 153 秒；162 项，161 通过、0 失败、1 跳过 |
+| `sync-studio-protocol.mjs --check` | exit 0 | 4 秒；80 文件 / 878 声明一致 |
+
+重放包括 `check:ts`、`gen:prompts`（287 个声明 / 13 个 judge 资源）、三个 Python Worker 的 `ast.parse`，以及 CLI `--version`、`--help`、`stats --help`、`--smoke-test`。首轮重放的 JS Eval Worker 初始化冒烟超时后，未改源码或放宽超时，完整从干净树重跑通过。Production 与 tooling 使用标准 `omp:overlay:apply` 后的输入：前者需要 Studio 的 `svg-source.ts`，后者需导入 `studio/bridge-protocol.ts`；直接以未应用 fork 的 vendor 执行所产生的缺文件失败不属于源码通过证据。
+
+专项 daemon 最终回归为 8 通过、0 失败、10 个上游 Windows 跳过。额外广泛上游探查为 89 通过、47 跳过、2 失败；两项分别是 Windows 删除 daemon 临时目录的 EBUSY，以及非共享 LSP 启动未在 20 秒内记录 PID。两项均在未修改的上游 server 对照中原样复现，明确保留在 `a2-before-fix-controls.log`，不伪称完整上游全部测试通过。
+
+M7-B 更新开发 harness 后，于 2026-12-06 对同一 `studio.25` 再次顺序执行以下四项，全部 exit 0。五个 M7-A2 Runtime / patch 文件在复核前后的 SHA-256 完全一致，harness 更新没有改变 Runtime 身份；原始命令、UTC 时间与 wall 耗时见本地 `gui-acceptance/final-gates.json`。
+
+| M7-B 最终复核 | 结果 | Wall 秒 / 精确口径 |
+| --- | --- | --- |
+| `sync-studio-protocol.mjs --check` | exit 0 | 4.257；80 文件 / 878 声明一致 |
+| `npm run check -- --production` | exit 0 | 296.901；检查器 293.2 秒，全部检查通过 |
+| `npm run test:tooling` | exit 0 | 151.712；162 项，161 通过、0 失败、1 跳过 |
+| `npm run models:catalog:check` | exit 0 | 6.773；6,421 模型，版本 `e71dcf7da4f4f7de` |
+
+## §7.2 Windows x64 Canary
+
+最终本地产物位于 `D:\Project\omp-studio\tmp\build-cache\temp\m7-canary\omp-19.4.3-studio.25-win32-x64`。`omp.exe` 为 PE x64，335,623,168 字节，SHA-256 为 `b692dd6efa00b010690384ccd5a303a615a752b84af81d5cc8af7539c861a27c`；`--version`、`--smoke-test` 及独立 `probeRuntimeIdentity` 全部通过。
+
+使用隔离开发密钥 `omp-studio-local`，经生产 Runtime Installer 独立验证 Ed25519 签名、SHA-256 和全部必需文件覆盖（2 个 checksum 文件）。能力摘要 `sha256:0405ed8dcf841d54d1113535abe415ee0cd17c54b3c8a31aef49e41be478059d`，命令清单摘要 `sha256:15f89d13fd66037aa686f4b4bd885f38a88b042731a701cc0e1c6f88ed35b14c`。`crates/web` 的 `omp-web` 已链接进 native addon，并以本地 HTML、零网络请求验证基地址解析和脚本移除；addon SHA-256 为 `fb9b1bb07b4bf12ae3d26fc7e4d4921924342dea033d91401dd8cbcb2933239f`。
+
+| Bridge 探针 | 结果 | 毫秒 |
+| --- | --- | ---: |
+| 1 统一设置注册表 | 通过 | 238 |
+| 2 Secrets 粘贴检测及元数据 | 通过 | 10 |
+| 3 定时提示与空闲回收阻塞 | 通过 | 306,052 |
+| 4 会话采样覆盖 | 通过 | 11 |
+| 5 MCP 动态状态及可拒绝 Elicitation | 通过 | 124 |
+| 6 Managed / Learned Skills | 通过 | 2 |
+| 7 Browser Relay v2 握手及下载 RPC | 通过 | 6,889 |
+| 8 反汇编后端状态及 Python Workers | 通过 | 350 |
+| 9 WM / Size Bench 规格 | 通过 | 9 |
+| 10 有界、脱敏的进程诊断 | 通过 | 156 |
+| 11 优雅退出及后代清理 | 通过 | 5,901 |
+
+共 11/11 通过。探针 3 有 306,049 ms 无 Bridge 操作，超过 300,000 ms 回收阈值，仍保持待发提示、Worker 常驻及 generation，随后取消并还原状态。探针 8 读取实际后端状态及三个 Worker 语法，不等于持商业许可证的逆向分析。探针 9 只校验规格，不执行计费推理。探针 10 检查资源字节 / 哈希与诊断边界；探针 11 确认退出 `code: 0, signal: null` 及零残留跟踪 / 二进制进程。
+
+## §7.3 浏览器 GUI 验收
+
+入口为 `apps/renderer/runtime-migration-harness.html?surface=m3m4`、`?surface=m5`、`?surface=m6`，均只在开发模式使用真实 Studio 组件与隔离 typed client，不进入生产导航或 Vite 打包输入。受控真实数据路径用于验证读写参数、回执和状态；预览由各组件 fixture 提供。浏览器测试不能替代真实 Host 或外部服务端到端验收。
+
+每页分别覆盖默认受控真实、`&preview=1`、`&preview=1&marks=off`，在同一已挂载页执行 `zh → en → zh`，检查用户草稿、图片 ID / 字节、秘密锁芯片 ID 和原编辑器 DOM 身份，且界面标签随语言立即变化。英文窄窗为 760×900，检查文档横向宽度和主要操作可见范围；设置标签采用正式横向滚动 / 全标签选择控件。
+
+2026-12-06 最终 Chromium 矩阵共 **9/9 组合、261 项断言通过**，保存 24 张截图。下表每个数字均为该模式下通过的断言数；九页均为零 console error、零 uncaught page error，窄窗均测得 `scrollWidth = innerWidth = 760`，可用主要操作没有横向裁切。
+
+| 表面 | 受控真实 | Preview 有标记 | Preview `marks=off` | 功能检查 |
+| --- | ---: | ---: | ---: | --- |
+| `m3m4` | 32/32 | 32/32 | 32/32 | 首进 `files` 有 30 余项控件、11 个设置组全部加载、六类来源徽章、配置键搜索及语言往返后保留；`$$IMG1$$` 内联与已加载悬浮图；Bash / Eval 失败嵌套调用的已落盘文件卡与父身份 |
+| `m5` | 30/30 | 30/30 | 30/30 | 定时提示增查、采样应用 / 恢复继承、账户 Pin、Fast 保留、MCP 动态挂载 / 卸载及 Elicitation 接受 / 拒绝 / 取消、Learned Skills 来源、焦点子代理 `/usage` 与 Peers 展开 |
+| `m6` | 25/25 | 25/25 | 25/25 | Provider 图标 / 拦截规则草稿、WM / Size Bench 展开、`auth.encrypt` 诊断、26 个 Live 音色、诊断采集资源与 GitLab 内部阅读器 |
+
+全部九页均实际输入用户草稿、保留同一图片和秘密芯片并执行语言往返；编辑器及秘密芯片 DOM 节点保持连接。秘密粘贴原文没有出现在 DOM 文本 / 属性、`text/plain` 或富文本复制数据中，芯片不带秘密 `title`。M5 的定时 / 采样草稿和 M6 的 Provider / 规则草稿均经完整往返核对；设置搜索也经完整往返保留。Preview 有标记模式显示演示标记，三页 `marks=off` 均无演示徽章或演示 toast，受控真实页也无演示标记。
+
+完整矩阵、探针、截图及最终门禁日志统一保存在 `D:\Project\omp-studio\tmp\build-cache\temp\m7-evidence\gui-acceptance\`，不提交。`PREVIEW_MODE_SWITCH_ENABLED = false` 保持不变；开发入口通过已有 Provider 的测试注入能力覆盖 fixture，不引入第二个生产预览开关。
+
+验收结束后关闭独立 Playwright 会话及其 Chromium 后代，停止本轮 Vite；`gui-cleanup.json` 记录临时端口 `45797` 零监听、已跟踪浏览器 / Vite 后代零残留。
+
+## 平台与外部环境边界
+
+已验证本机 Windows x64 Runtime / native addon / 签名 Canary、隔离真实 Bridge，以及 Chromium 开发页面；本轮没有生成或安装正式桌面安装包。以下需在对应环境继续验收，不由本机测试替代：
+
+- macOS：`chromeDialogs` 的 Accessibility 实际操作、Apple Silicon 原生构建 / 签名 / 安装及系统权限。
+- Linux：seccomp 进程树跟踪、AppImage / deb 安装与权限、X11 / Wayland 实际窗口行为。
+- Windows ARM64：本机架构、原生 addon 与安装启动。
+- 外部服务：真实第三方 OAuth、认证 GitLab `glab`、生产 MCP 服务、Binary Ninja / Ghidra 所需商业或授权环境、真实麦克风和云语音 API、真实 SSH 远端端到端。
+
+全部显式 npm / node / bun 命令经指定 D 盘缓存包装器，临时配置、截图、日志、Canary 和预编辑快照只落指定 D 盘目录。最终按逐文件比对及反向 patch / 受管 Overlay 清理恢复 vendor 为上述上游 pin，保留 `node_modules` 与 `.node` 原生产物；主仓只提交 M7 源码和归档文档。

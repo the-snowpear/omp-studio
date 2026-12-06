@@ -207,6 +207,7 @@ export const SEAM_GROUPS = Object.freeze([
 			"packages/coding-agent/src/launch/services.ts",
 			"packages/coding-agent/src/daemon/protocol.ts",
 			"packages/coding-agent/src/daemon/daemon-types.ts",
+			"packages/coding-agent/src/daemon/server.ts",
 			"packages/coding-agent/src/daemon/units.ts",
 			"packages/coding-agent/src/tools/bash.ts",
 			"packages/coding-agent/test/bash-failure-result.test.ts",

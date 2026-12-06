@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
+import * as path from "node:path";
 import { daemonClient, isolateDaemonForSmokeTest, probeDaemon, smokeTestDaemon } from "../src/daemon/client";
-import { DAEMON_DIR_ENV, DAEMON_IDLE_EXIT_GRACE_ENV, DAEMON_TCP_ENV } from "../src/daemon/protocol";
+import { DAEMON_DIR_ENV, DAEMON_IDLE_EXIT_GRACE_ENV, DAEMON_TCP_ENV, DAEMON_WORKER_ARG } from "../src/daemon/protocol";
 import { installStudioRuntimePorts } from "../src/studio/runtime-ports";
-import { isAlive, waitFor } from "./fixtures/daemon-harness";
+import { daemonLockHeld, IsolatedDaemon, isAlive, waitFor } from "./fixtures/daemon-harness";
 
 installStudioRuntimePorts();
 
@@ -29,6 +30,35 @@ async function connectedPid(): Promise<number> {
 		probe.close();
 	}
 }
+
+test("a fresh daemon survives its normal idle window until the first client, then exits promptly", async () => {
+	const isolated = await IsolatedDaemon.create();
+	const daemon = Bun.spawn([process.execPath, path.join(import.meta.dir, "../src/cli.ts"), DAEMON_WORKER_ARG], {
+		env: {
+			...process.env,
+			[DAEMON_IDLE_EXIT_GRACE_ENV]: "50",
+			PI_CODING_AGENT_DIR: path.join(isolated.dir, "agent"),
+		},
+		stdin: "ignore",
+		stdout: "ignore",
+		stderr: "inherit",
+	});
+	isolated.track(daemon.pid);
+	try {
+		await waitFor(daemonLockHeld, "the fresh daemon to acquire its lock");
+		// No client has connected: even a caller delayed well past the 50 ms idle window can still dial.
+		await Bun.sleep(1_000);
+		expect(daemon.exitCode).toBeNull();
+		const client = await probeDaemon();
+		expect(client).toBeDefined();
+		expect(client!.welcome.daemon.pid).toBe(daemon.pid);
+		client!.close();
+		await waitFor(() => daemon.exitCode !== null, "normal idle exit after the first client disconnects", 3_000);
+		expect(await daemon.exited).toBe(0);
+	} finally {
+		await isolated.dispose();
+	}
+}, 60_000);
 
 test("smoke holds its daemon across idle gaps and waits for process exit before deleting its directory", async () => {
 	process.env[DAEMON_IDLE_EXIT_GRACE_ENV] = "50";

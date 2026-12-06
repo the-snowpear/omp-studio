@@ -1587,6 +1587,51 @@ index bdfbe96894..97aee07686 100644
  	/** Abort this connection's in-flight `wait`/follow-`logs` request. */
  	| { op: "cancel"; requestId: string }
  	/** Module RPC that needs no byte stream. */
+diff --git a/packages/coding-agent/src/daemon/server.ts b/packages/coding-agent/src/daemon/server.ts
+index af7ae559a9..5c5f829d3b 100644
+--- a/packages/coding-agent/src/daemon/server.ts
++++ b/packages/coding-agent/src/daemon/server.ts
+@@ -48,6 +48,8 @@ const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+ const LISTEN_OPTIONS = { framing: "lines", maxFrameBytes: MAX_FRAME_BYTES } as const;
+ /** How long a re-exec'd image (or one whose exec failed) retries for the lock a stepping-aside daemon briefly holds. */
+ const LOCK_HANDOVER_TIMEOUT_MS = 10_000;
++/** Windows may block the spawning client in CreateProcessW while the daemon is already listening. */
++const STARTUP_IDLE_GRACE_MS = 15_000;
+ 
+ /** Daemon side of one tunnelled connection. */
+ class ConnectionTunnel implements ModuleTunnel {
+@@ -179,6 +181,7 @@ class Daemon {
+ 	#server: IpcServer | undefined;
+ 	#touch: TouchBroker | undefined;
+ 	#idleTimer: NodeJS.Timeout | undefined;
++	#hasConnected = false;
+ 	/** `upgrade` or `shutdown` began: new requests are rejected. */
+ 	#closing = false;
+ 	#shutdown: Promise<void> | undefined;
+@@ -287,6 +290,7 @@ class Daemon {
+ 				if (hello.token !== this.#token) throw new Error("Daemon authentication failed");
+ 				if (this.#closing) throw new Error("Daemon is shutting down");
+ 				state.hello = hello;
++				this.#hasConnected = true;
+ 				state.client = {
+ 					connectionId: state.client.connectionId,
+ 					pid: hello.client.pid,
+@@ -497,11 +501,14 @@ class Daemon {
+ 			return;
+ 		}
+ 		if (this.#idleTimer) return;
++		const graceMs = this.#hasConnected
++			? this.#idleExitGraceMs
++			: Math.max(STARTUP_IDLE_GRACE_MS, this.#idleExitGraceMs);
+ 		this.#idleTimer = setTimeout(() => {
+ 			this.#idleTimer = undefined;
+ 			if (this.#closing || this.#keepsDaemonAlive() || (this.#touch && !this.#touch.stopIfIdle())) return;
+ 			void this.shutdown();
+-		}, this.#idleExitGraceMs);
++		}, graceMs);
+ 	}
+ }
+ 
 diff --git a/packages/coding-agent/src/daemon/units.ts b/packages/coding-agent/src/daemon/units.ts
 index 993b09fa54..187d97c9a5 100644
 --- a/packages/coding-agent/src/daemon/units.ts

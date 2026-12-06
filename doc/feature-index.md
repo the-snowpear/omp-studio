@@ -4,9 +4,32 @@
 
 这是 **功能 → 文件** 的地图，不是架构愿景。协议形状以类型为准，不在这里复述。搬家后改这一份，不要在 `AGENTS.md` 复制表格。
 
-## OMP 19.4.3 M6 验收入口
+## OMP 19.4.3 适配入口
 
-开发验收使用 `apps/renderer/runtime-migration-harness.html?surface=m6`，实现为 `src/test/M6MigrationHarness.tsx`：供应商引擎与图标、WM / Size Bench、进程诊断、Voice / TTS / STT、Copilot 额度、工具拦截和 GitLab / 内部资源。默认走隔离受控端口；`&preview=1&marks=on` 与 `&preview=1&marks=off` 覆盖预览，两种路径均支持页面内中英热切换，不进入生产导航。
+固定正式标签 `v19.4.3`（`95ebe3e61da61c2d6e1bfaee8e95f604db5312f0`），最终 Runtime、逐项接缝结算和验证边界见 [19.4.3 迁移报告](../docs/migrations/omp-19.4.3.md)。以下 Runtime 路径相对 overlay 的 `packages/coding-agent/src/studio/`，Renderer 路径相对 `apps/renderer/src/`。
+
+**暂不迁移（2026-11-27 用户确认）**：扩展 `ctx.ui.composer` 与 `ctx.ui.custom()`（含 `fullscreen` / `onHandle`）仍按 19.2.1 边界保留，不计为本轮已完成能力。
+
+| 功能 | Runtime / Host / 契约 | Renderer / 预览 |
+| --- | --- | --- |
+| M1 止血与 M3 统一设置 | `settings-registry-protocol.ts`、`services/settings-registry-service.ts`；原生 `config/all-settings.ts`；`contracts/settings-registry.ts` | `SettingsPage.tsx`、`settings/registry/{SettingsRegistryPane,customControls,domainMapping,localeOverrides,settingsRegistryPreview}`；首进 `files`、全分组搜索与六类来源 |
+| 协议镜像、领域注册与职责拆分 | `scripts/sync-studio-protocol.mjs` → `generated/`；`workbench-protocol.ts` 的领域表与 `services/workbench-service.ts`；`host/{bootstrap,worker-supervisor,session-recreate,eval-bridge}.ts`；Host `facade/{shared,runtime,history,models,workspace}.ts` | `settings/catalog.ts`；四代版本化设置文件已移除，统一入口为 `settings/registry/` |
+| RichText / Secrets 与 `$$IMG$$` | `services/{secrets-service,conversation-live-projector,session-transcript-service}.ts`；`contracts/{secrets,conversation}.ts` | `composer/{ChipComposer,richTextAdapter,SecretNamePopover}`、`settings/NamedSecretsPane.tsx`、`conversation/{UserMessageBody,markdown}.tsx`；`preview/secretsPreview.ts` |
+| Bash / Eval `ToolCommandDispatch` 变更 | 原生 `tools/bash.ts`、`eval/` 的结构化 changes；投影保留父工具身份 | `conversation/{ToolBody,toolMeta,sessionDiff,TurnDiffCard,ChangesPanel}`；嵌套失败后已落盘 diff |
+| 原生 ApprovalBroker 与并发工具 | `remote-extension-ui.ts`、`services/{interaction-port,pending-approvals}.ts`；原生 `tools/approval.ts`、`AgentTool.effect` / `earlierSettled` | `InteractionDeck.tsx`、`deck/{ApprovalCard,approvalContent}`、`conversation/BatchChain.tsx` |
+| Browser Relay v2 与三类弹窗 | `services/{browser-observation-service,managed-browser-service,browser-tab-control}.ts`；`contracts/{browser-observation,managed-browser}.ts`；Desktop `managed-browser-relay.ts` | `browser/{BrowserPane,ManagedBrowserPane}.tsx`、`preview/browserPreview.ts`；JavaScript / 文件选择 / 下载 |
+| Jinja2 模板 | `services/{runtime-catalog-service,model-system-templates-service}.ts`；原生 `config/prompt-templates.ts` | `capabilities/PromptTemplatesPane.tsx`、`models/ModelSystemTemplates.tsx` |
+| `/schedule`、`/sampling`、Pin、`:fast`、`--preset` | `services/{scheduled-prompts-service,sampling-service,agent-model-service}.ts`；`contracts/{scheduled-prompts,sampling,session-options}.ts` | `composer/{ScheduledPromptsBar,AdvancedSampling,ComposerSpeedControl}.tsx`、`ComposerModelPicker.tsx`、`models/{AccountStatusPane,ModelPresetsPane}.tsx`；对应 preview |
+| MCP Elicitation / 动态挂载与 Learned Skills | `services/{runtime-catalog-service,interaction-port,managed-skills-service}.ts`；`managed-skills-protocol.ts`；Host `omp-extensibility-adapter.ts` | `capabilities/{McpRuntimePane,McpMountForm}.tsx`、`deck/{QueuedDeck,FormSession}.tsx`、`SkillsDrawer.tsx`、`skills/runtimeSkills.ts` |
+| 焦点子代理命令与 Peers | `agent-subcommands-protocol.ts`、`services/{agent-hub-service,runtime-view-service,workbench-service}.ts`；`contracts/{agents-jobs,runtime-views}.ts` | `agents/{useAgentViewFocus,AgentPeersPane}`、`conversation/SubagentConversationPane.tsx`；`hubPreview.ts` |
+| Provider 引擎 / providerIcons / auth.encrypt | Host `omp-models-adapter.ts`、`provider-yaml-draft.ts`；`services/process-diagnostics-service.ts`；`contracts/process-diagnostics.ts` | `models/config/ProviderEngineFields.tsx`、`diagnostics/ProcessDiagnosticsPane.tsx`；`preview/diagnosticsPreview.ts` |
+| WM / Size Bench 与 debug capture | `services/{benchmark-service,evaluation-workspace-service,process-diagnostics-service}.ts`；`diagnostics.debug.capture` | `evaluation/{EvaluationConfig,EvaluationWorkspace,EvaluationResults}.tsx`、进程诊断面板；对应 preview |
+| GitLab Forge-Neutral 与 workspace.move | 原生 `utils/forge-cli.ts`、`internal-urls/forge-diff.ts`；`project-move-worker.ts`；Host `omp-workspace-adapter.ts` 与 `facade/workspace.ts` | `git/`、`conversation/ToolBody.tsx`、工作区移动入口；`client-contract/operations.ts` |
+| 26 Live Voices / speech.cloud / Copilot 积分 | `services/{live-audio-service,account-status-service,feature-settings-service}.ts`；`contracts/{live-audio,accounts}.ts` | `media/LiveAudioPane.tsx`、`models/AccountStatusPane.tsx`、统一设置的 `speech.cloud` |
+| 工具拦截规则与内部 URL | 原生 `toolInterceptor` / 资源服务；`services/resource-service.ts` | `settings/ToolInterceptorRulesEditor.tsx`、`conversation/{ToolBody,SpillLink,markdown}`；`git://`、`session://`、`mr://` |
+| Windows Daemon 启动宽限 | 接缝 `daemon/server.ts` 首个认证客户端前至少 15 秒；`test/studio-daemon-smoke.test.ts` 回归 | 无新设置；首次连接后恢复原有 idle grace |
+
+开发验收入口：`apps/renderer/runtime-migration-harness.html`（`?surface=m3m4`、`?surface=m5`、`?surface=m6`），实现在 `src/test/runtime-migration-harness.tsx` 与 `src/test/M6MigrationHarness.tsx`。默认走隔离受控 typed client，`&preview=1` / `&preview=1&marks=off` 覆盖两种 fixture 呈现；同页 `zh → en → zh`、草稿 / 图片 / 锁芯片身份和窄窗均可验收，不进入生产导航或打包入口。
 
 ## OMP 19.2.1 适配入口
 
@@ -16,7 +39,7 @@
 
 | 功能 | Runtime / Host / 契约 | Renderer / 预览 |
 | --- | --- | --- |
-| 新设置与 Todo 后端 | overlay `feature-settings-protocol.ts`、`services/{feature-settings,todo-backend}-service.ts`；`contracts/todo-backend.ts`；原生扩展 runner | `settings/runtime1921Settings.ts`、`settings/TodoBackendSettings.tsx`、`preview/{featureSettingsPreview,todoBackendPreview}.ts` |
+| 新设置与 Todo 后端 | overlay `feature-settings-protocol.ts`、`services/{feature-settings,todo-backend}-service.ts`；`contracts/todo-backend.ts`；原生扩展 runner | `settings/registry/localeOverrides.ts`、`settings/TodoBackendSettings.tsx`、`preview/{featureSettingsPreview,todoBackendPreview}.ts` |
 | Binary Ninja / MCP 共享与 OAuth | overlay `services/{disassembler,mcp-auth,runtime-catalog}-service.ts`；`contracts/{disassembler,mcp-auth,runtime-catalog}.ts` | `capabilities/{DisassemblerPane,McpRuntimePane,McpAuthActions}.tsx`；对应 preview |
 | Chrome 扩展 Native Host | overlay `chrome-relay-host-protocol.ts`、`services/chrome-relay-host-service.ts`；Desktop `managed-browser-{relay,ipc,shared}.ts`、`chrome-api.ts`；`contracts/managed-browser.ts` | `browser/ChromeRelayHostPane.tsx`、`ManagedBrowserPane.tsx`；`preview/chromeRelayPreview.ts` |
 | 后台进程、子代理热切与工作树钩子 | overlay `services/{workbench,agent-model,session-worktrees}-service.ts`；`contracts/{workbench,agent-model,session-worktrees}.ts` | `services/LeftoverProcesses.tsx`、`models/AgentModelDetails.tsx`、`workspaces/WorktreeHookProgress.tsx` |
@@ -50,7 +73,7 @@
 | 当前授权模型与刷新 | overlay `services/{model-roster-service,model-available-snapshots}.ts`；Host `runtime-model-snapshot.ts`、`omp-models-adapter.ts`、`facade.ts`；`contracts/model-services.ts` | `models/ModelAvailabilityStrip.tsx`（`ModelConfigPage` providers 页）；`ComposerModelPicker.tsx` 只列 chat；`models/config/ProviderControls.tsx` `pricingStatus`；预览 `preview/modelServicesPreview.ts` |
 | 托管 Antigravity / OAuth 暂停 | overlay `antigravity-mcp-{command,worker,smoke}.ts`、`services/{antigravity-readiness,model-auth-service}.ts`；native ACP host / binary | `models/NativeModelAccessPane.tsx`（登录倒计时、暂停恢复确认、`AntigravityReadiness`）、`models/useModelAuth.ts` `unpause`；预览同上 |
 | 选择性提交 | native `commit/selective/{draft,apply,prelude-definition}.ts` / VCS expectedHead+expectedTree；overlay `services/commit-service.ts`、`commit-protocol.ts`；`contracts/selective-commit.ts` | Dock 面板 `commit/{SelectiveCommitPane,selectiveCommitSource,SelectiveCommitLauncher}.tsx`；`/commit` 与 `builtin.commit` 在 `workbench/WorkbenchCanvas.tsx` 打开面板；入口按钮在 `git/GitStatusPanel.tsx`、`conversation/ChangesPanel.tsx`；预览 `preview/selectiveCommitPreview.ts` |
-| 辅助请求政策与高级设置 | overlay `services/feature-settings-service.ts`；`contracts/feature-settings.ts`；原生 setting handles | `settings/runtime18202Settings.ts`（组 `auxiliary` → 模型页，`shell` → 权限页）、`settings/BashRulesEditor.tsx`（只保存 `editableValues` 中的原始配置层，保留路径分组）；预览 `preview/featureSettingsPreview.ts` |
+| 辅助请求政策与高级设置 | overlay `services/feature-settings-service.ts`；`contracts/feature-settings.ts`；原生 setting handles | `settings/registry/{localeOverrides,domainMapping}.ts`（组 `auxiliary` → 模型页，`shell` → 权限页）、`settings/BashRulesEditor.tsx`（只保存 `editableValues` 中的原始配置层，保留路径分组）；预览 `preview/featureSettingsPreview.ts` |
 | 语音 / Computer / Benchmark 账户 | overlay `services/{dictation-configuration,live-audio-service,computer-workspace-service,benchmark-service,evaluation-workspace-service}.ts`；同名领域契约 | `composer/DictationDetails.tsx`（Provider 政策、provider-restricted）；`computer/{ComputerWorkspace,ComputerActivity}.tsx`（安全输入、锁屏/休眠分别已知、未确认送达、焦点交还），预览场景 `secure-input`；`models/BenchmarkAccountPicker.tsx` 供 `BenchmarkPane.tsx` 与 `evaluation/EvaluationConfig.tsx`，预览账户 `preview/benchmarksPreview.ts` |
 | 恢复、删除与流式分支 | Host `session-{delete-service,purge-maintenance}.ts`；Desktop `session-commands.ts`（`session.delete` 回执 `cleanup`）/ `runtime-session.ts` / `host-composition.ts`；overlay `session-purge-worker.ts`、`services/{session-worktrees,fork,tree,session-control}-service.ts`；`contracts/session-lifecycle.ts` | `history/ResumeScopePane.tsx` 选择执行工作区（预览 `preview/resumeScopePreview.ts` 的 stranded 行）；`workbench/sessionActions.ts` 先消费 Host 的恢复句柄再查历史、按当前语言格式化清理提示；`workbench/AppShell.tsx` 部分清理常驻提示；Fork 闸门 `workbench/{AppTopbar,menus}.tsx`、`sidebar/AppSidebar.tsx`、`conversationWorkspace/Header.tsx`；消息分支闸门 `WorkbenchCanvas.tsx` `userBranchDisabledReason` |
 | 输入历史、通用选择与富文本粘贴 | overlay `services/prompt-history-service.ts`、`prompt-history-protocol.ts`、`remote-extension-ui.ts` / `interaction-port.ts`；`contracts/{prompt-history,interactions}.ts`；Host `interaction-map.ts` | `composer/PromptHistory.tsx`（预览 `preview/promptHistoryPreview.ts`）；`deck/askContent.ts` `selectToAskView` / `selectInitialAnswer` 与 `deck/AskCard.tsx` 勾选列表；`composer/richPaste.ts` 经 `composer/ChipComposer.tsx` 粘贴 |
@@ -82,7 +105,7 @@
 | 排队压缩、历史重命名/置顶/占用 | `composer/RuntimeQueueBar.tsx`、`HistoryPage.tsx`、`preview/runtimeQueuePreview.ts` | overlay `services/queued-compaction-service.ts`、`compaction-yield.ts`、`upgrade-service.ts`；`contracts/runtime-queue.ts`；占用瞬时 query `session.lease.read` |
 | 中途回复、扩展、BTW 注入、预测 | `conversation/conversationStore.ts`、`ExtensionLinks.tsx`、`btw/BtwPanel.tsx`、`composer/useWordPrediction.ts`；`preview/conversationFixtures.ts`、`btwPreview.ts`、`nextMessagePreview.ts` | overlay `services/conversation-entry-identity.ts`、`conversation-live-projector.ts`、`session-transcript-service.ts`、`extension-links-service.ts`、`btw-injection.ts`、`message-prediction.ts` |
 | Shell 回放、缓存、Eval 与作业 | `conversation/ShellView.tsx`、`PromptCachePanel.tsx`、`ContextCard.tsx`、`ToolBody.tsx`、`JobInspector.tsx`；`preview/runtimeViewsPreview.ts`、`nativeToolGallery.ts`、`hubPreview.ts` | overlay `services/runtime-view-service.ts`、`job-inspect.ts`；`contracts/runtime-views.ts`、`shell-view.ts`、`runtime-features.ts`、`benchmarks.ts` |
-| 模型与新设置 | `ModelConfigPage.tsx`、`settings/runtime18180Settings.ts`；`preview/modelConfigFixtures.ts`、`featureSettingsPreview.ts` | `scripts/model-catalog.mjs`、Host `omp-models-adapter.ts` / `model-role-migration.ts`、`provider-yaml-draft.ts`；overlay `services/runtime-catalog-service.ts`、`feature-settings-service.ts` |
+| 模型与新设置 | `ModelConfigPage.tsx`、`settings/registry/localeOverrides.ts`；`preview/modelConfigFixtures.ts`、`featureSettingsPreview.ts` | `scripts/model-catalog.mjs`、Host `omp-models-adapter.ts` / `model-role-migration.ts`、`provider-yaml-draft.ts`；overlay `services/runtime-catalog-service.ts`、`feature-settings-service.ts` |
 | Live WebRTC 与语音准备 | `media/LiveAudioPane.tsx`、`webrtcCapture.ts`、`composer/DictationControl.tsx`；`preview/dictationPreview.ts` | overlay `services/live-audio-service.ts`、`dictation-capture.ts`；瞬时 `contracts/runtime-views.ts`，原生 Live controller |
 | WebMCP | `browser/WebMcpPane.tsx`、`ManagedBrowserPane.tsx`；`preview/webmcpPreview.ts` | overlay `services/managed-browser-service.ts`、原生 `tools/browser/` controller 与 tab bridge；Desktop `managed-browser-relay.ts`；`contracts/webmcp.ts` |
 
@@ -104,7 +127,7 @@ Renderer (apps/renderer)
 
 语义命令与 query 的权威名单：`packages/client-contract/src/operations.ts`。  
 Runtime `kind` 的权威名单：`packages/studio-protocol/src/contracts/commands.ts`。  
-Facade 分发：`packages/host-client-api/src/facade.ts`（`query` / `command` 的 `switch`）。
+Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为 `facade/{runtime,history,models,workspace}.ts`，共享状态为 `facade/shared.ts`。Runtime Workbench 分发在 overlay `workbench-protocol.ts` 的领域表与 `services/workbench-service.ts`，契约镜像由 `scripts/sync-studio-protocol.mjs` 生成。
 
 ## 包职责
 
@@ -113,7 +136,7 @@ Facade 分发：`packages/host-client-api/src/facade.ts`（`query` / `command` �
 | `@omp-studio/studio-protocol` | Bridge / Host 帧、命令 kind、校验 | `packages/studio-protocol/src/index.ts` |
 | `@omp-studio/client-contract` | Renderer 可见的 query/command/read model | `packages/client-contract/src/operations.ts` |
 | `@omp-studio/client` | 客户端状态机、对话 reducer、收据选择器 | `packages/client/src/studio-client.ts` |
-| `@omp-studio/host-client-api` | 产品 Facade：query/command → Host 或 Runtime | `packages/host-client-api/src/facade.ts` |
+| `@omp-studio/host-client-api` | 产品 Facade：query/command → Host 或 Runtime | `packages/host-client-api/src/facade.ts`、`facade/{shared,runtime,history,models,workspace}.ts` |
 | `@omp-studio/studio-host` | Runtime 进程、Bridge、ledger、catalog、telemetry | `packages/studio-host/src/host-backend.ts` |
 | `@omp-studio/transport-desktop` | 固定 IPC 通道名与信封解析 | `packages/transport-desktop/src/channels.ts`、`ipc-envelope.ts` |
 | `@omp-studio/runtime-installer` | 签名工件安装 / 回滚 | `packages/runtime-installer/src/index.ts` |
@@ -334,13 +357,13 @@ Git **不走 Runtime Bridge**。桌面主进程实现，Facade 转调。
 | 操作者头像文件 | 首页弹窗 | `chrome-profile.ts` → `%APPDATA%\omp-studio\profile\`；升级从安装目录 `userdata\profile` 迁入；卸载 `customUnInstall` 删除 |
 | 应用更新（GitHub Release） | AppUpdateDialog、settings/appUpdate、settings/updates、settings/UpdateAutomationSettings、settings/UpdateSettings、settings/DesktopUpdateRecovery（更新与维护页）；预览 PREVIEW_APP_UPDATE / PREVIEW_DESKTOP_RECOVERY / PREVIEW_UPDATE_PREFS | Main update-coordinator / unified-updates-ipc 管理后台准备、持久化事务、统一重启；update-discovery 验签按组件/通道/架构发现；differential-artifact + electron-update-adapter 分块下载/全量回退及静默 NSIS；共享 v2 清单和 ZIP 在 runtime-installer。旧 chrome-updates 保留本地导入与诊断维护；新打包应用禁用旧在线 startApp/startRuntime。 |
 | Plan 另存为对话框 | `workbench/WorkbenchCanvas.tsx` `pickPlanSaveTarget` / `savePlanAndQuit`；`deck/PlanCard.tsx` 按钮 | `workspace-shell-shared.ts`、`workspace-shell-ipc.ts`、`plan-save-path.ts`（原生另存为，默认 `<工作区>/PLAN.md`，回传工作区相对路径；越界拒绝）→ Bridge `mode.plan.review.saveAndQuit` |
-| 设置页 | `SettingsPage.tsx`、`settings/{catalog,LocalSettings,SettingsPanels,ModelServicesSettings,UpdateSettings,SettingsScope,Runtime1844Rows,MemoryCredentialPane,UnsupportedSettings,tabs}.tsx` | 按用途分类和中英文／配置键搜索；本机偏好与 Runtime 配置分开，Runtime 默认保存到用户配置，可切换会话覆盖；未接入功能集中展示；预览只改演示状态 |
+| 设置页 | `SettingsPage.tsx`、`settings/catalog.ts`、`settings/{LocalSettings,SettingsPanels,ModelServicesSettings,UpdateSettings,SettingsScope,MemoryCredentialPane,UnsupportedSettings,tabs}.tsx`、`settings/registry/` | 按用途分类和中英文／配置键搜索；本机偏好与 Runtime 配置分开，Runtime 默认保存到用户配置，可切换会话覆盖；未接入功能集中展示；预览只改演示状态 |
 | 界面语言与跨进程同步 | Renderer `i18n/I18nContext.tsx`、`composer/{commands,serialize,editorDom}.ts`、`conversation/{UserMessageBody,userMessageThumbs}`；Desktop `desktop-language{,-shared}.ts`、`runtime-session.ts`、`remote/{transport,server,wire}.ts`、`project-read-services.ts` | Main IPC 同步语言；Runtime 通过已认证且声明 `studio.locale` 的私有帧接收，SSH 通过 `desktop.language` 能力同步；旧实现不发送新消息。Host 显示缓存按语言区分并在切换时失效；图片显示标签与历史序列化格式分开 |
 | 背景（图片 / 视频 / 动图） | `background/BackgroundSettingsPane.tsx`、`AppBackgroundLayer.tsx`、`BackgroundProvider.tsx`、`backgroundLibrary.ts`；预览 `preview/backgroundPreview.ts` | 纯 Renderer 本地：偏好 `omp.background`、文件 IndexedDB `omp-studio-backgrounds`；`[data-backdrop]` 让结构壳、卡片和控件按层次透出（菜单 / 弹窗保留高不透明度与背景模糊）；`ompStudioChrome.setTheme` 仅额外带标题栏 tint。不进 Host / client-contract |
 | 字体与字号 | `settings/FontSettings.tsx`、`settings/typography.ts`、`styles/typography.css`；`terminalTheme.ts` | 外观与布局页三组独立字体与字号；本地设置、系统字体搜索／手填、预览示例隔离；xterm 原实例更新及虚拟行高重测；使用说明 `docs/fonts.md` |
 | 预测输入 | `composer/useWordPrediction.ts`、`settings/PredictionSettingsPane.tsx`；desktop `prediction.ts` | 原生 WordCompletionProvider；默认本地 n-gram，模型下载和外部历史显式选择；私有通道不进入 Bridge 事件 |
 | 标题图标与短码 | `history/useSessionTitles.ts`、`history/SessionTitleMark.tsx` | `session.titles.inspect`；原生当前/保存标题元数据；保留稳定会话身份与现有原生重新生成流程 |
-| 原生运行偏好 | `settings/NativePreferencesPane.tsx`、`settings/Runtime1844Rows.tsx` | `preferences.native.get/set/clearOverride` 与 `runtime.settings.get/set` 暴露原生白名单；按用途分组并显示范围与来源；Hindsight 服务检查和编辑模式生效值随 Runtime 返回；OTLP 下次启动生效 |
+| 原生运行偏好 | `settings/NativePreferencesPane.tsx`、`settings/registry/{SettingsRegistryPane,customControls}.tsx` | `preferences.native.get/set/clearOverride` 与统一 `settings.registry.read` / `settings.value.set` / `settings.override.clear`；按用途分组并显示范围与来源；Hindsight 服务检查和编辑模式生效值随 Runtime 返回；OTLP 下次启动生效 |
 | Hindsight 令牌 | `settings/MemoryCredentialPane.tsx`；Desktop `memory-credentials{,-ipc,-shared}.ts`、`remote/connected-services.ts`；Runtime `studio/hindsight-credential.ts` | 本机按目标及服务地址加密存储，私有 Worker 通道在初始化前注入低优先级凭据；SSH 经认证连接传入远端内存，断连清除；配置和环境变量优先 |
 | 原生维护 / 完整导出 | `diagnostics/NativeMaintenancePane.tsx`、`preview/maintenancePreview.ts` | `maintenance.gc.preview/apply/status`、`maintenance.session.export`、`maintenance.export.status`、`maintenance.connection.check`；native GC 与 dump-all ZIP/HTML；Desktop `session-commands.ts` + `runtime-media-files.ts` 私有文件提升入库 |
 | 诊断页 | `DiagnosticsPage.tsx`、`diagnosticsModel.ts`、`runtimeEnsure.ts`、`RuntimeLossBanner.tsx`、`ActionProgressBar.tsx`、`updateCheck.ts`；预览 `preview/fixtures.ts` `PREVIEW_DIAGNOSTICS`；桌面 `chrome-logs.ts` | `diagnostics.get` / `environment.get` / `capabilities.get`；`chrome-updates.ts` 提供网络下载、本地导入、回滚并重启、清理旧 Runtime，`settings/updates.ts` 按 jobId 等待终态；启动与进页静默检查更新（超时不报错）；手动检查更新超时才提示；本地制品对比 `runtime-install.ts` `probeManagedRuntimeInstall`；安装/更新/重装 `runtime.install`；断开或启动失败时「重新连接 Runtime」走 `runtime.ensure`；已连接时「重启 Runtime」走 `runtime.ensure` `{ force: true }`，收据未连上时自动再 `ensure` 并等到 `runtime.changed` connected；Host 日志打开/导出走 chrome IPC `chrome-logs.ts`（路径不回传 Renderer）。工作台 / Hub 复用 `RuntimeLossBanner`：工作台里悬浮在对话区顶部（`.convo-wrap > .banner.is-floating`），不占布局高度；空对话不再放重新连接 / 诊断入口。长操作显示分步进度条。 |
@@ -416,20 +439,20 @@ macOS host 日志：`~/Library/Application Support/omp-studio/logs/host-YYYY-MM-
 
 | 主题 | 文件 |
 |---|---|
-| 进程入口 / 服务组装 | `studio-host-mode.ts`，含回收后重建会话；Bridge 就绪前 `ensureOnDisk()` 固定空会话身份，首次发消息前也能重连恢复 |
-| 队列分组 / 待恢复输入 / Worker 回收 | `services/runtime-queue-service.ts`、`session-gui-service.ts`、`studio-host-mode.ts`；接缝 `session/agent-session.ts` 统一分组、身份和修改入口 |
-| 会话压缩阈值 / 标题元数据 | `services/session-compaction-policy.ts`、`session-titles-service.ts`；标题服务复用原生 session loader 和标题条目读取 |
+| 进程入口 / 服务组装 | 稳定出口 `studio-host-mode.ts`，实现拆为 `host/{bootstrap,worker-supervisor,session-recreate,eval-bridge}.ts`；Bridge 就绪前 `ensureOnDisk()` 固定空会话身份，首次发消息前也能重连恢复 |
+| 队列分组 / 待恢复输入 / Worker 回收 | `services/{runtime-queue-service,session-gui-service}.ts`、`host/worker-supervisor.ts`；接缝 `session/agent-session.ts` 统一分组、身份和修改入口 |
+| 会话压缩阈值 / 标题元数据 | `services/{session-compaction-policy,session-titles-service}.ts`；标题服务复用原生 session loader 和标题条目读取 |
 | Bridge 服务端 / 分发 | `bridge-server.ts`、`bridge-dispatcher.ts`、`bridge-protocol.ts` |
 | 暂停 | `services/pause-service.ts` |
-| Plan / Vibe / Loop / Goal | `mode-control-service.ts`、`loop-service.ts` |
-| 会话树 / fork / handoff | `tree-service.ts`、`fork-service.ts`、`handoff-service.ts` |
-| Fast / prewalk | `fast-prewalk-service.ts` |
-| 条件 Loop / Prewalk 重启 | `services/loop-service.ts`、`fast-prewalk-service.ts`；Renderer `ComposerModePicker.tsx` |
-| 实验上下文 / Plan 自动保存 / 配额等待 | `services/runtime-settings-service.ts`、`mode-control-service.ts`、`state-projector.ts`；Renderer `settings/{SettingsPanels,ModelServicesSettings,tabs}.tsx`、`conversation/ActivityLine.tsx` |
-| Live 实时语音 | `live-service.ts`、`services/live-audio-service.ts`；Renderer `media/LiveAudioPane.tsx`、`liveCapture.ts`、`live-capture.worklet.js`；Desktop `live-audio.ts` |
-| BTW / TAN / OMFG | overlay `btw-service.ts`、`tan-service.ts`、`omfg-service.ts`；Host `btw-events.ts`、facade `#bindBtw`、client `reducer.ts` `entities.btw`；Renderer `apps/renderer/src/btw/` |
+| Plan / Vibe / Loop / Goal | `services/{mode-control-service,loop-service}.ts` |
+| 会话树 / fork / handoff | `services/{tree-service,fork-service,handoff-service}.ts` |
+| Fast / prewalk | `services/fast-prewalk-service.ts` |
+| 条件 Loop / Prewalk 重启 | `services/{loop-service,fast-prewalk-service}.ts`；Renderer `ComposerModePicker.tsx` |
+| 实验上下文 / Plan 自动保存 / 配额等待 | `services/{runtime-settings-service,mode-control-service}.ts`、`state-projector.ts`；Renderer `settings/{SettingsPanels,ModelServicesSettings,tabs}.tsx`、`conversation/ActivityLine.tsx` |
+| Live 实时语音 | `services/{live-service,live-audio-service}.ts`；Renderer `media/LiveAudioPane.tsx`、`liveCapture.ts`、`live-capture.worklet.js`；Desktop `live-audio.ts` |
+| BTW / TAN / OMFG | overlay `services/{btw-service,tan-service,omfg-service}.ts`；Host `btw-events.ts`、`facade/runtime.ts` 的 `#bindBtw`、client `reducer.ts` `entities.btw`；Renderer `apps/renderer/src/btw/` |
 | 会话来源标记 | `session-origin.ts` |
-| 父进程看门狗 | `parent-watchdog.ts`；`studio-host-mode.ts` `abortForHostLoss`（`OMP_STUDIO_PARENT_PID`，目前只有 macOS 传；Host 消失后中止 turn 并退出，不走 drain） |
+| 父进程看门狗 | `parent-watchdog.ts`；`host/bootstrap.ts` 的 `abortForHostLoss`（`OMP_STUDIO_PARENT_PID`，目前只有 macOS 传；Host 消失后中止 turn 并退出，不走 drain） |
 
 接缝补丁（改上游已有文件）：`omp-patch/patches/0001` CLI 入口 → `0002` session → `0003` modes/pause → `0004` extensibility。分组名单：`scripts/omp-seam.mjs`。
 
@@ -508,7 +531,7 @@ macOS host 日志：`~/Library/Application Support/omp-studio/logs/host-YYYY-MM-
 
 - 新功能落地后：在对应表加一行（UI + Host/Desktop + 若有 Runtime）。
 - 文件重命名：改这一份，不要让 `AGENTS.md` 再列路径。
-- 新 query/command：先改 `client-contract` `operations.ts`，再改 facade `switch`，最后改 UI。
+- 新 query/command：先改 `client-contract` `operations.ts`，再改对应 facade 领域和实现，最后改 UI；Runtime 操作复用 Workbench 领域注册与唯一输入校验，协议镜像运行 `scripts/sync-studio-protocol.mjs`。
 - 预览面：同一功能在 `preview/` 有 fixture 的，索引行里提一句，避免只改真实路径。
 
 ## OMP 18.2.5 新能力
@@ -549,7 +572,7 @@ GUI 适配及本地验收记录：[实施记录](../docs/migrations/omp-18.4.4-g
 |---|---|---|
 | Runtime 消息组队列、取回、纠偏 | `composer/RuntimeQueue.tsx`；App 已移除自动 flush effect | `contracts/session-gui.ts`、overlay `services/session-gui-service.ts`；Desktop `session-commands.ts` 私有附件提升；失败保留 Runtime 恢复记录，Composer 恢复后 `session.queue.ack` 清除，原 ID 重试不自动发送 |
 | 会话服务档位 | `composer/ServiceTierPicker.tsx`；`preview/sessionGuiPreview.ts` | `session.tier.get/set`，原生模型支持矩阵与会话覆盖 |
-| 新设置及配置来源 | `settings/Runtime1844Rows.tsx` | `contracts/gui-settings.ts`；overlay `runtime-settings-service.ts`、`cfg-service.ts` |
+| 新设置及配置来源 | `settings/registry/SettingsRegistryPane.tsx`（原版本化页面已收口） | `contracts/settings-registry.ts`；overlay `services/{settings-registry-service,runtime-settings-service,cfg-service}.ts` |
 | Runtime 技能身份 | `skills/runtimeSkills.ts`、`composer/mentions.ts`、`SkillsDrawer.tsx`、`composer/serialize.ts` | `session.skills.list` 返回原生解析名称、来源及 scope |
 | 独立任务范围 | `AgentHub.tsx` 的 `solutionSpace` 输入 | `agent.spawn` → `agent-hub-service.ts` → 原生 task |
 | Benchmark 详细阶段 | `models/BenchmarkPane.tsx`、`preview/benchmarksPreview.ts` | `benchmarks-protocol.ts`、`services/benchmark-service.ts` → 原生 detailed benchmark |

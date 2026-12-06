@@ -22,13 +22,14 @@ import { DockStore } from "../dock/store";
 import { locatePanel } from "../dock/model";
 import { WORKBENCH_PANELS } from "../panels/registry";
 import { createRoot } from "react-dom/client";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ClientBootstrap, ClientEvent, StudioClient, SubscriptionScope } from "@omp-studio/client-contract";
 import type { StudioSpeed } from "@omp-studio/studio-protocol";
 import { contractFixtures } from "@omp-studio/testkit";
 import { ScheduledPromptsBar } from "../composer/ScheduledPromptsBar";
 import { ComposerModelPicker } from "../ComposerModelPicker";
 import { ComposerSpeedControl } from "../composer/ComposerSpeedControl";
+import { AdvancedSampling } from "../composer/AdvancedSampling";
 import { useI18n } from "../i18n";
 import { scheduledPromptsPreview } from "../preview/runtimeQueuePreview";
 import { PREVIEW_ACCOUNT_STATUS, PREVIEW_SESSION_OAUTH } from "../preview/accountsPreview";
@@ -57,15 +58,150 @@ import type { DeckAskAnswer } from "../deck/types";
 import { submitAskValue } from "../deck/askContent";
 import { ApprovalCard } from "../deck/ApprovalCard";
 import { approvalFromInteraction } from "../deck/approvalContent";
+import { SettingsPage } from "../SettingsPage";
+import { BackgroundProvider } from "../background/BackgroundProvider";
+import { setSettingsIntent } from "../pageIntents";
+import { SourceBadge } from "../settings/SettingRow";
+import { settingsRegistryGroup } from "../settings/registry/domainMapping";
+import { changeSettingsRegistryPreview, createSettingsRegistryPreview } from "../settings/registry/settingsRegistryPreview";
+import { PREVIEW_FEATURE_SETTINGS } from "../preview/featureSettingsPreview";
+import { getPreviewTodoBackends } from "../preview/todoBackendPreview";
+import { previewSecretAtoms } from "../preview/secretsPreview";
+import { previewFile, previewFileBlob, previewOfficeState } from "../preview/filesPreview";
+import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer";
+import { emptySnapshot, type ComposerSnapshot, type PromptImage } from "../composer/types";
+import { snapshotFromDoc } from "../composer/serialize";
+import { UserMessageBody } from "../conversation/UserMessageBody";
+import { MarkdownText } from "../conversation/markdown";
+import { ToolBody } from "../conversation/ToolBody";
+import type { ToolView } from "../conversation/conversationViewModel";
 import "../styles/tokens.css";
 import "../styles/base.css";
 import "../styles/components.css";
 import "../styles/workbench.css";
 import "../styles/pages.css";
+import "../styles/tabs.css";
 import "../App.css";
 import "../models/sessionOptions.css";
 
 const client = new StudioClientImpl(createContractFixtureApi() as never);
+const sources = ["default", "user", "project", "env", "overlay", "runtime"] as const;
+
+/** Shared draft exercises identity on every migration surface, including live locale changes. */
+function MigrationDraft() {
+  const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
+  const { preview, marks } = usePreviewMode();
+  const editor = useRef<ChipComposerHandle>(null);
+  const [draft, setDraft] = useState<ComposerSnapshot>(emptySnapshot);
+  const [image] = useState<PromptImage>(() => {
+    const canvas = document.createElement("canvas"); canvas.width = 480; canvas.height = 240;
+    const ctx = canvas.getContext("2d")!;
+    ctx.fillStyle = "#172c43"; ctx.fillRect(0, 0, 480, 240);
+    ctx.fillStyle = "#72cbb4"; ctx.beginPath(); ctx.arc(240, 110, 64, 0, Math.PI * 2); ctx.fill();
+    return { type: "image", mimeType: "image/png", data: canvas.toDataURL("image/png").split(",")[1]! };
+  });
+  const secrets = useMemo(() => ({ sessionId: "migration-draft", client: { query: async () => ({
+    detected: true, richText: [{ type: "secret", ...previewSecretAtoms[1] }], atoms: [previewSecretAtoms[1]],
+  }) } }) as unknown as NonNullable<Parameters<typeof ChipComposer>[0]["secrets"]>, []);
+  useEffect(() => {
+    editor.current!.setSnapshot(snapshotFromDoc({ nodes: [
+      { type: "text", value: "Keep M7 draft " },
+      { type: "chip", chip: { id: "migration-image", kind: "image", label: "图1", image } },
+    ] }));
+  }, [image]);
+  return <section data-acceptance-draft style={{ maxWidth: 1080, margin: "24px auto", padding: 24 }}>
+    <h2>{zh ? "富文本草稿与秘密" : "Rich text draft and secrets"}</h2>
+    {preview && marks ? <p className="small muted">{zh ? "演示数据" : "Demo data"}</p> : null}
+    <ChipComposer ref={editor} secrets={secrets} ariaLabel={zh ? "验收草稿" : "Acceptance draft"} onChange={setDraft} />
+    <details><summary>{zh ? "草稿身份" : "Draft identity"}</summary><pre data-draft-identity style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(draft)}</pre></details>
+  </section>;
+}
+
+function M3M4Harness() {
+  const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
+  const { preview, marks } = usePreviewMode();
+  const language = useRef(zh); language.current = zh;
+  const [filesReady, setFilesReady] = useState(false);
+  const harness = useMemo(() => {
+    setSettingsIntent("files");
+    let registry = createSettingsRegistryPreview();
+    let index = 0;
+    registry = registry.map(item => {
+      if (settingsRegistryGroup(item) !== "files") return item;
+      const source = sources[index++ % sources.length]!;
+      return { ...item, source: source === "user" ? "global" : source };
+    });
+    let base = structuredClone(registry);
+    const commands: Record<string, unknown> = {};
+    const api = {
+      query: async (name: keyof typeof contractFixtures.queryResponses) => {
+        const fixture = contractFixtures.queryResponses[name];
+        if (!fixture?.ok) throw new Error(`Unsupported acceptance query: ${name}`);
+        return fixture.result;
+      },
+      command: async (name: string, input: Record<string, any>) => {
+        let result: unknown;
+        if (name === "settings.registry.read") result = { items: registry };
+        else if (name === "settings.value.set" || name === "settings.override.clear") {
+          const next = changeSettingsRegistryPreview(registry, base, input.id, input.scope,
+            name === "settings.value.set" ? input.value : undefined);
+          registry = next.items; base = next.base;
+          result = registry.find(item => item.id === input.id);
+        } else if (name === "preferences.features.get") result = { settings: PREVIEW_FEATURE_SETTINGS };
+        else if (name === "todo.backends.get") result = getPreviewTodoBackends(language.current);
+        else throw new Error(`Unsupported acceptance operation: ${name}`);
+        const requestId = String(Object.keys(commands).length);
+        commands[requestId] = { status: "completed", result: { result } };
+        return { requestId };
+      },
+      getState: () => ({ commands }),
+      subscribe: () => () => {},
+    } as unknown as StudioClient;
+    return api;
+  }, []);
+  const capabilities = useMemo(() => ({ capabilities: ["settings.registry.read", "settings.value.set", "settings.override.clear", "preferences.features.get", "todo.backends.get"]
+    .map(id => ({ id, grade: "stable" })) }) as ClientBootstrap["capabilityManifest"], []);
+  useEffect(() => {
+    // Controlled file leases use the same local fixture bytes as preview; no disk or Host access.
+    const previous = window.ompStudioChrome;
+    const urls = new Map<string, string>();
+    window.ompStudioChrome = { files: {
+      open: async () => {
+        const blob = await previewFileBlob(previewFile("migration.png", "m3m4"));
+        const url = URL.createObjectURL(blob!); urls.set(url, url);
+        return { id: url, url };
+      },
+      release: async (id: string) => { URL.revokeObjectURL(id); urls.delete(id); },
+      officeState: async () => previewOfficeState(),
+      onOfficeState: () => () => {},
+    } } as unknown as typeof window.ompStudioChrome;
+    setFilesReady(true);
+    return () => { for (const url of urls.values()) URL.revokeObjectURL(url); window.ompStudioChrome = previous; };
+  }, []);
+  const tools = useMemo<ToolView[]>(() => ["bash", "eval"].map(toolName => ({
+    toolCallId: `m4-${toolName}`, parentToolCallId: "m4-parent", toolName, status: "failed", result: {
+      type: "toolResult", toolCallId: `m4-${toolName}`, isError: true, data: { changes: [
+        { tool: "write", mode: "execute", exitCode: 0, args: { path: `src/${toolName}.ts`, content: "landed content" }, inner: { resolvedPath: `src/${toolName}.ts` } },
+        { tool: "edit", mode: "execute", exitCode: 0, args: { path: "src/gone.ts", op: "delete" }, inner: { path: "src/gone.ts", op: "delete", diff: "", diffOmitted: true } },
+      ] },
+    },
+  })), []);
+  return <main style={{ maxWidth: 1200, margin: "24px auto", padding: 24, display: "grid", gap: 24 }}>
+    <header><h1>{zh ? "M3 / M4 设置与富文本验收" : "M3 / M4 settings and rich text checks"}</h1>
+      {preview && marks ? <p className="small muted">{zh ? "演示数据" : "Demo data"}</p> : null}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>{sources.map(source => <SourceBadge key={source} source={source} />)}</div>
+    </header>
+    <section className="page" style={{ height: 740, minWidth: 0 }}><div className="page-body">
+      <SettingsPage client={harness} nativeContext={{ sessionId: "m3m4-controlled", available: true, capabilities }} onSetApprovalMode={() => {}} />
+    </div></section>
+    <section data-acceptance-atoms><h2>{zh ? "对话图片引用" : "Conversation image references"}</h2>
+      {filesReady ? <MarkdownText text="Review $$IMG1$$ before continuing." sessionId="m3m4-controlled" atomReferences={{ "$$IMG1$$": { token: "$$IMG1$$", sessionId: "m3m4-controlled", atom: { type: "image", n: 1, ref: 1, link: "/migration.png", dims: { w: 960, h: 600 } } } }} /> : null}
+      <UserMessageBody text="User reference $$IMG1$$" richText={["User reference ", { type: "image", n: 1, ref: 1 }]} sessionId="m3m4-controlled" />
+    </section>
+    {tools.map(tool => <section key={tool.toolCallId}><h2>{tool.toolName} · ToolCommandDispatch</h2><ToolBody tool={tool} /></section>)}
+  </main>;
+}
+
 function AccountHarness() {
   const { preview } = usePreviewMode();
   const [selected, setSelected] = useState("kiro");
@@ -231,6 +367,7 @@ function M5Harness() {
         client={harness} snapshot={snapshot} can={() => true} busy={false} onRun={async (name, input) => { await harness.command(name, input); return true; }} />
       <ComposerSpeedControl client={harness} sessionId={snapshot.sessionId} modelSelector={snapshot.model.selector}
         previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} available />
+      <AdvancedSampling client={harness} sessionId={snapshot.sessionId} modelSelector={snapshot.model.selector} preview={preview} can={() => true} />
     </section>
     <AccountStatusPane client={harness} sessionId={snapshot.sessionId} capabilities={capabilities} standalone />
     <McpRuntimePane client={harness} sessionId={snapshot.sessionId} available dynamicAvailable />
@@ -267,6 +404,7 @@ function Surface() {
   const view = approvalFromInteraction({ kind: "approval", interactionId: "qa", sessionId: "qa", leaseGeneration: 1, title: "受限目录操作", approvalType: "read", detail: { source: "restriction", path: "private/credentials", reason: "每次都需批准" } } as never);
   if (new URLSearchParams(location.search).get("surface") === "m5") return <M5Harness />;
   if (new URLSearchParams(location.search).get("surface") === "m6") return <M6MigrationHarness />;
+  if (new URLSearchParams(location.search).get("surface") === "m3m4") return <M3M4Harness />;
   if (new URLSearchParams(location.search).get("surface") === "accounts") return <main><AccountHarness /><AccountStatusPane standalone client={client} available={false} /><LiveAudioPane client={client} available={false} /><TokenUsagePanel telemetry={null} view={undefined} onOpenCounter={() => {}} onClose={() => {}} /></main>;
   if (new URLSearchParams(location.search).get("surface") === "19") return <main style={{ padding: 24, display: "grid", gap: 24 }}>
     <DisassemblerPane client={client} available={false} /><PlanCard title="PLAN.md" body={"## Scope\n\nInspect the binary header."} onAction={() => {}} />
@@ -298,7 +436,10 @@ function Harness() {
       {language === "zh" ? "English" : "中文"}
     </button>
     <PreviewModeProvider switchEnabled={preview}>
-      <DockProvider definitions={WORKBENCH_PANELS} store={dock}><Surface /></DockProvider>
+      <BackgroundProvider preview={preview} theme={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}><DockProvider definitions={WORKBENCH_PANELS} store={dock}>
+        {["m3m4", "m5", "m6"].includes(new URLSearchParams(location.search).get("surface") ?? "") ? <MigrationDraft /> : null}
+        <Surface />
+      </DockProvider></BackgroundProvider>
     </PreviewModeProvider>
   </I18nProvider>;
 }
