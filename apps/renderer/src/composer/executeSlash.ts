@@ -8,6 +8,8 @@ type BoundSlashCommand = { readonly name: CommandName; readonly input: Record<st
 export type SlashExecution = {
   readonly client: StudioClient;
   readonly preview: boolean;
+  readonly sessionId?: string | undefined;
+  readonly zh?: boolean;
   readonly threadId?: ThreadId | undefined;
   readonly images?: readonly PromptImageInput[] | undefined;
   readonly onConfirmDestructive: (command: StudioSlashCommand, args: string) => boolean;
@@ -38,8 +40,9 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
   }
   const destructive = command.risk === "destructive" || isDestructiveMemoryClear(command, args);
   if (destructive && !context.preview && !context.onConfirmDestructive(command, args)) return false;
-  const execute = resolveSlashExecute(command, args);
+  const execute = resolveSlashExecute(command, args, context.zh);
   if (execute.kind === "none") return false;
+  if (execute.kind === "error") { context.onBindError(execute.error); return false; }
   if (execute.kind === "native-ui") {
     context.onNativeUi(execute.ui, execute.ui === "scheduled-prompts" ? args.trim() : undefined);
     return true;
@@ -52,7 +55,7 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     return context.onBtw(question, command, args, context.images);
   }
   if (execute.kind === "typed" && execute.name.startsWith("session.schedule.") && context.onSchedule) {
-    return context.onSchedule(execute);
+    return context.onSchedule({ ...execute, input: { ...execute.input, sessionId: context.sessionId } });
   }
   if (context.preview) {
     if (execute.kind === "invoke" && execute.commandId === "builtin.commit") {
@@ -65,10 +68,7 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     const bound = bindSlashTypedCommand(execute, context.threadId === undefined ? {} : { threadId: context.threadId });
     if (!bound.ok) { context.onBindError(bound.error); return false; }
     if (bound.name.startsWith("session.schedule.") || bound.name.startsWith("session.sampling.")) {
-      try {
-        const bootstrap = await context.client.bootstrap();
-        return await context.onTyped({ ...bound, input: { ...bound.input, sessionId: bootstrap.snapshot?.sessionId } });
-      } catch (error) { context.onInvokeError(command, error); return false; }
+      return context.onTyped({ ...bound, input: { ...bound.input, sessionId: context.sessionId } });
     }
     return context.onTyped(bound);
   }

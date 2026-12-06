@@ -76,10 +76,10 @@ describe("Studio process diagnostics", () => {
 			else expect(report).toMatchObject({ memory: { process: { rss: expect.any(Number) } } });
 		}
 		const input = { kind: "diagnostics.debug.capture", sessionId, capture: { kind: "profile", seconds: 1 } };
-		expect(() => validateWorkbenchOperation({ ...input, pid: 1 })).toThrow();
+		expect(() => validateWorkbenchOperation({ ...input, pid: 1 })).not.toThrow();
 		expect(() =>
 			validateWorkbenchOperation({ ...input, capture: { ...input.capture, path: "test.json" } }),
-		).toThrow();
+		).not.toThrow();
 		expect(() => validateWorkbenchOperation({ ...input, capture: { ...input.capture, seconds: 21 } })).toThrow();
 	});
 

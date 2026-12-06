@@ -40,6 +40,8 @@ import { EvaluationRatchetRunner } from "./evaluation-ratchet-runner";
 import { validateBenchmarkAccountSelection } from "../benchmarks-protocol";
 import { cfgModelRoles } from "../../config/model-settings";
 import { cfgTierOpenai, cfgTierAnthropic, cfgTierGoogle } from "../../session/settings";
+import { runtimeText } from "../locale";
+import { SessionControlError } from "./session-control-service";
 
 interface Task {
 	spec: EvaluationSpec;
@@ -344,7 +346,13 @@ export class StudioEvaluationWorkspaceService {
 				}
 				text = task.reportJson?.text;
 			}
-			if (text === undefined) throw new Error("No verified best-version patch is available");
+			if (text === undefined)
+				throw new SessionControlError(
+					"CAPABILITY_UNAVAILABLE",
+					op.kind === "evaluation.runtime.patch"
+						? runtimeText("没有可用的已验证最佳版本补丁。", "No verified best-version patch is available")
+						: runtimeText("没有可用的评估报告。", "No evaluation report is available"),
+				);
 			const offset = Math.min(requestedOffset, text.length);
 			const chunk = text.slice(offset, offset + 48000);
 			const nextOffset = offset + chunk.length;

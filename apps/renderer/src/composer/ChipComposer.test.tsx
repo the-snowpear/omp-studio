@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRef } from "react";
+import type { StudioClient } from "@omp-studio/client-contract";
+import { PreviewModeProvider } from "../preview/PreviewContext";
 
 import { ChipComposer, type ChipComposerHandle } from "./ChipComposer";
 import { CHIP_SCROLL_FADE_PX, CHIP_SCROLL_PX_PER_SEC, chipScrollMotion, insertPlainText } from "./editorDom";
@@ -18,6 +20,7 @@ import { PreviewFileTree } from "../preview/surfaces";
 afterEach(() => {
   cleanup();
   Reflect.deleteProperty(globalThis, "ompStudioChrome");
+  window.history.replaceState({}, "", "/");
 });
 
 it("switches draft image labels without changing text, image bytes, or sending", () => {
@@ -114,10 +117,12 @@ it("keeps rich paste at its original caret when clipboard image decoding finishe
     typeText(editor, "left right");
     selectText(editor.firstChild!, 5);
     const html = '<p><strong>PASTE</strong></p><img src="file:///clipboard.png" alt="picture"><p>TAIL</p>';
-    fireEvent.paste(editor, { clipboardData: {
-      files: [new File(["bytes"], "clipboard.png", { type: "image/png" })],
-      getData: (type: string) => type === "text/html" ? html : "PASTE TAIL",
-    } });
+    const values = new Map([["text/html", html], ["text/plain", "PASTE TAIL"]]);
+    const files = [new File(["bytes"], "clipboard.png", { type: "image/png" })];
+    fireEvent.paste(editor, { clipboardData: { files, getData: (type: string) => values.get(type) ?? "" } });
+    // Chromium releases clipboard contents as soon as the synchronous event exits.
+    values.clear();
+    files.splice(0);
     await waitFor(() => expect(readImage).toHaveBeenCalledOnce());
     selectText(editor.firstChild!, 10);
     await act(async () => { pending.resolve(image); });
@@ -187,6 +192,63 @@ function passthroughSecrets() {
     },
   };
 }
+
+it.each([
+  { label: "plain text", plain: "ordinary clipboard text", html: "", expected: "ordinary clipboard text" },
+  { label: "HTML", plain: "heading", html: "<h1>heading</h1>", expected: "# heading" },
+])("inserts $label after clipboard contents expire during secret detection", async ({ plain, html, expected }) => {
+  const ref = createRef<ChipComposerHandle>();
+  const pending = Promise.withResolvers<{ detected: boolean; richText: string[]; atoms: [] }>();
+  const detect = vi.fn(() => pending.promise);
+  const secrets = { sessionId: "session-test", client: { query: detect as unknown as StudioClient["query"] } };
+  render(<ChipComposer ref={ref} secrets={secrets} />);
+  const editor = editorOf();
+  editor.focus();
+  const values = new Map([["text/plain", plain], ["text/html", html]]);
+  const files: File[] = [];
+  fireEvent.paste(editor, { clipboardData: { files, getData: (type: string) => values.get(type) ?? "" } });
+  values.clear();
+  files.splice(0);
+  await waitFor(() => expect(detect).toHaveBeenCalled());
+  expect(ref.current!.getSnapshot().text).toBe("");
+  await act(async () => { pending.resolve({ detected: false, richText: [plain], atoms: [] }); });
+  await waitFor(() => expect(ref.current!.getSnapshot().text).toBe(expected));
+});
+
+it("captures plain-only once and leaves the next HTML paste rich while detection is pending", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const pending = Promise.withResolvers<{ detected: boolean; richText: string[]; atoms: [] }>();
+  const secrets = { sessionId: "session-test", client: { query: vi.fn(() => pending.promise) as unknown as StudioClient["query"] } };
+  render(<ChipComposer ref={ref} secrets={secrets} />);
+  const editor = editorOf();
+  editor.focus();
+  fireEvent.keyDown(editor, { key: "v", ctrlKey: true, shiftKey: true });
+  const first = new Map([["text/plain", "first"], ["text/html", "<h1>first</h1>"]]);
+  fireEvent.paste(editor, { clipboardData: { files: [], getData: (type: string) => first.get(type) ?? "" } });
+  first.clear();
+  const second = new Map([["text/plain", "second"], ["text/html", "<h1>second</h1>"]]);
+  fireEvent.paste(editor, { clipboardData: { files: [], getData: (type: string) => second.get(type) ?? "" } });
+  second.clear();
+  await act(async () => { pending.resolve({ detected: false, richText: [], atoms: [] }); });
+  await waitFor(() => expect(ref.current!.getSnapshot().text).toContain("# second"));
+  expect(ref.current!.getSnapshot().text).toContain("first");
+  expect(ref.current!.getSnapshot().text).not.toContain("# first");
+});
+
+it.each([false, true])("allows ordinary HTML paste in intentional no-secret/preview mode, preview=%s", async preview => {
+  if (preview) window.history.replaceState({}, "", "/?preview=1&marks=off");
+  const ref = createRef<ChipComposerHandle>();
+  const onError = vi.fn();
+  render(<PreviewModeProvider><ChipComposer ref={ref} {...(preview ? {} : { secrets: false as const })} onError={onError} /></PreviewModeProvider>);
+  const editor = editorOf();
+  editor.focus();
+  const values = new Map([["text/plain", "ordinary heading"], ["text/html", "<h1>ordinary heading</h1>"]]);
+  fireEvent.paste(editor, { clipboardData: { files: [], getData: (type: string) => values.get(type) ?? "" } });
+  values.clear();
+  await waitFor(() => expect(ref.current!.getSnapshot().text).toBe("# ordinary heading"));
+  expect(onError).not.toHaveBeenCalled();
+  expect(screen.queryByText(/paste not inserted|粘贴未插入/u)).toBeNull();
+});
 
 describe("ChipComposer dictation", () => {
   afterEach(() => {

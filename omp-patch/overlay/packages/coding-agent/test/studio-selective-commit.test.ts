@@ -14,7 +14,9 @@ import {
 	draftFor,
 } from "../src/studio/services/commit-drafts";
 import { Settings } from "../src/config/settings";
+import type { AgentSession } from "../src/session/agent-session";
 import { StudioBridgeDispatcher } from "../src/studio/bridge-dispatcher";
+import { StudioSecretsService } from "../src/studio/services/secrets-service";
 import type { StudioReceipt, StudioRequest } from "../src/studio/bridge-protocol";
 import type { StudioStateProjector } from "../src/studio/state-projector";
 import type { StudioHostRuntime } from "../src/studio/studio-host-mode";
@@ -493,6 +495,7 @@ describe("native selective commit confirmation", () => {
 				btw: { onChange: () => () => {} },
 				tree: { cancelReanswer: () => {} },
 				workbench: {
+					secrets: new StudioSecretsService(f.session as unknown as AgentSession),
 					views: { cancelClose: () => {} },
 					execute: async (operation: SelectiveCommitOperation) => {
 						executions++;

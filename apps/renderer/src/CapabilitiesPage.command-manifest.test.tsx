@@ -75,7 +75,7 @@ function createClient(commandManifest: OperatorCommandManifest) {
 
 function executor(client: StudioClient, onPinCompleted: () => Promise<void> = async () => undefined) {
   const context: SlashExecution = {
-    client, preview: false,
+    client, preview: false, sessionId: contractFixtures.bootstrap.snapshot?.sessionId, zh: true,
     onConfirmDestructive: () => true,
     onUnavailable: () => undefined,
     onNativeUi: () => undefined,

@@ -76,24 +76,11 @@ export function createStudioMainWorkerSupervisor(
 
 	const blocked = (): boolean => {
 		if (
-			runtime.services.workbench.liveAudio.running ||
+			runtime.services.workbench.hasActiveWork() ||
 			["connecting", "active", "stopping"].includes(runtime.services.live.state().status)
 		)
 			return true;
 		if (runtime.services.idleMaintenance.keepWorkerLive()) return true;
-		if (runtime.services.workbench.skillshare.running || runtime.services.workbench.modelAuth.isBusy()) return true;
-		if (
-			runtime.services.workbench.disassembler.running ||
-			runtime.services.workbench.agentBtw.running ||
-			runtime.services.workbench.benchmarks.running ||
-			runtime.services.workbench.evaluations.running ||
-			runtime.services.workbench.media.running ||
-			runtime.services.workbench.prediction.running ||
-			runtime.services.workbench.portability.running ||
-			runtime.services.workbench.compression.running ||
-			runtime.services.workbench.worktrees.running
-		)
-			return true;
 		if (
 			slot.isRunActive ||
 			slot.isStreaming ||

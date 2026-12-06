@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { register } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ import { createInterface } from "node:readline";
 import { WebSocketServer, type WebSocket as ServerWebSocket } from "ws";
 import type { RelayDownloadItem } from "../src/managed-browser-shared.js";
 import type { ManagedBrowserEvent } from "@omp-studio/studio-protocol";
+import { getDesktopLanguage, setDesktopLanguage } from "../src/desktop-language-shared.js";
 
 const ELECTRON_STUB = "data:text/javascript," + encodeURIComponent(`
   import { EventEmitter } from "node:events";
@@ -152,7 +153,13 @@ const ELECTRON_STUB = "data:text/javascript," + encodeURIComponent(`
   };
   export const nativeImage = { createFromBuffer() { return { isEmpty: () => true }; } };
   export const Menu = { buildFromTemplate() { return { popup() {} }; } };
-  export const Notification = class extends EventEmitter { static isSupported() { return false; } show() {} };
+  export const shownNotifications = [];
+  export const Notification = class extends EventEmitter {
+    static supported = false;
+    static isSupported() { return this.supported; }
+    constructor(options) { super(); this.options = options; }
+    show() { shownNotifications.push(this.options); }
+  };
   export const dialog = { showMessageBox: async () => ({ response: 0, checkboxChecked: false }) };
   export const shell = { openExternal: async () => {}, openPath: async () => "", showItemInFolder() {} };
 `);
@@ -177,6 +184,8 @@ const electronStub = (await import("electron")) as unknown as {
     };
   }>;
   windowFocusCalls: number[];
+  shownNotifications: Array<{ title: string; body: string }>;
+  Notification: { supported: boolean };
 };
 const { DesktopManagedBrowser } = await import("../src/managed-browser.js");
 const { ManagedBrowserRelay } = await import("../src/managed-browser-relay.js");
@@ -326,18 +335,20 @@ async function startMockRelayServer(context: TestContext, opts: { token?: string
   };
 }
 
-async function createHarness(context: TestContext) {
+async function createHarness(context: TestContext, language?: () => string) {
   const root = await mkdtemp(join(tmpdir(), "omp-managed-relay-"));
   const browserDir = join(root, "browser");
   const downloadsDir = join(root, "downloads");
   const mediaDir = join(root, "media");
   await mkdir(join(mediaDir, "managed-browser"), { recursive: true });
 
-  const manager = new DesktopManagedBrowser({
+  const options: ConstructorParameters<typeof DesktopManagedBrowser>[0] = {
     directory: browserDir,
     downloadsDirectory: downloadsDir,
     windowFor: () => undefined,
-  });
+  };
+  if (language) options.language = language;
+  const manager = new DesktopManagedBrowser(options);
   const events: ManagedBrowserEvent[] = [];
   const unsubscribe = manager.subscribe(event => events.push(event));
   const relay = new ManagedBrowserRelay({ manager, directory: () => mediaDir });
@@ -686,6 +697,87 @@ test("Relay download RPC and cancel report the original tab and item across redi
   }
 });
 
+test("download names preserve existing and in-flight files and notifications follow live language", async context => {
+  const previousLocale = getDesktopLanguage();
+  setDesktopLanguage("zh");
+  electronStub.Notification.supported = true;
+  context.after(() => {
+    setDesktopLanguage(previousLocale);
+    electronStub.Notification.supported = false;
+  });
+  let language = "zh";
+  const { root, mediaDir, manager } = await createHarness(context, () => language);
+  const server = await startMockRelayServer(context);
+  const sessionId = "chat-safe-download";
+  await writeFile(join(mediaDir, "managed-browser", "safe-download.json"), JSON.stringify({
+    version: 1, sessionId, generation: randomUUID(), endpoint: server.endpoint, pid: process.pid,
+  }));
+  await server.waitFor(message => message.t === "hello");
+  const created = await server.rpc("createTab", { url: "https://example.test/downloads" });
+  const { tab } = created.result as { tab: { tabId: number; studioPageId: string } };
+  const contents = manager.contents(tab.studioPageId) as unknown as DownloadContents;
+  const downloadsDir = join(root, "downloads");
+  await writeFile(join(downloadsDir, "report.txt"), "existing suggested file");
+  await writeFile(join(downloadsDir, "chosen.txt"), "existing named file");
+  const running = contents.startDownload("https://example.test/in-flight");
+  const inFlight = (await manager.read(sessionId)).downloads.find(row => row.url.endsWith("in-flight"))!;
+  assert.equal(inFlight.path, join(downloadsDir, "1-report.txt"));
+
+  for (const op of ["attach", "detach", "send"]) {
+    const reply = await server.rpc(op, { tabId: String(tab.tabId), method: "Runtime.evaluate" });
+    assert.equal(reply.ok, false);
+    assert.match(String(reply.error), /标签页编号/);
+  }
+
+  const notificationsBefore = electronStub.shownNotifications.length;
+  for (const [index, locale] of ["zh", "en", "zh"].entries()) {
+    language = locale;
+    await server.rpc("nameDownloads", { active: true });
+    const url = `https://example.test/named-${index}`;
+    const item = contents.startDownload(url);
+    const started = await server.waitFor(message => message.t === "download" && (message.download as RelayDownloadItem).url === url);
+    const downloadId = (started.download as RelayDownloadItem).id;
+    for (const filename of [42, "../outside.txt", "CON.txt", "LPT1.log", "report.", "report "]) {
+      const rejected = await server.rpc("nameDownload", { downloadId, filename });
+      assert.equal(rejected.ok, false);
+      assert.match(String(rejected.error), /plain file name|下载文件名/);
+    }
+    const filename = index === 1 ? "1-report.txt" : "chosen.txt";
+    assert.equal((await server.rpc("nameDownload", { downloadId, filename })).ok, true);
+    item.finish();
+    const completed = await server.waitFor(message => message.t === "download" && (message.download as RelayDownloadItem).id === downloadId && (message.download as RelayDownloadItem).state === "complete");
+    const savedPath = (completed.download as RelayDownloadItem).filename;
+    assert.notEqual(savedPath, join(downloadsDir, filename));
+    assert.equal(await readFile(savedPath, "utf8"), "hello");
+    assert.equal(await readFile(join(downloadsDir, "chosen.txt"), "utf8"), "existing named file");
+    assert.equal(await readFile(join(downloadsDir, "report.txt"), "utf8"), "existing suggested file");
+    assert.deepEqual(electronStub.shownNotifications.at(-1), {
+      title: locale === "zh" ? "下载完成" : "Download complete",
+      body: (await manager.read(sessionId)).downloads.find(row => row.url === url)!.name,
+    });
+  }
+  assert.equal(electronStub.shownNotifications.length, notificationsBefore + 3);
+  const warn = context.mock.method(console, "warn", () => {});
+  const failureUrl = "https://example.test/rename-failure";
+  const failure = contents.startDownload(failureUrl);
+  const failureStarted = await server.waitFor(message => message.t === "download" && (message.download as RelayDownloadItem).url === failureUrl);
+  const failureId = (failureStarted.download as RelayDownloadItem).id;
+  const originalPath = (await manager.read(sessionId)).downloads.find(row => row.url === failureUrl)!.path;
+  failure.finish();
+  // Simulate a user moving the completed file while the Agent is deciding its name.
+  const userPath = join(downloadsDir, "moved-by-user.txt");
+  await rename(originalPath, userPath);
+  assert.equal((await server.rpc("nameDownload", { downloadId: failureId, filename: "renamed-after-move.txt" })).ok, true);
+  await server.waitFor(message => message.t === "download" && (message.download as RelayDownloadItem).id === failureId && (message.download as RelayDownloadItem).state === "complete");
+  assert.ok(warn.mock.calls.some(call => call.arguments[0] === "[managed-browser] Could not rename completed download"));
+  assert.equal(await readFile(userPath, "utf8"), "hello");
+  assert.equal((await manager.read(sessionId)).downloads.find(row => row.url === failureUrl)!.path, originalPath);
+  await server.rpc("nameDownloads", { active: false });
+  running.finish();
+  await server.waitFor(message => message.t === "download" && (message.download as RelayDownloadItem).url.endsWith("in-flight") && (message.download as RelayDownloadItem).state === "complete");
+  assert.equal(await readFile(inFlight.path, "utf8"), "hello");
+});
+
 test("Node desktop adapter exchanges target navigation and attributed download events with the Bun relay", async context => {
   const { root, mediaDir, manager } = await createHarness(context);
   const upstream = fileURLToPath(new URL("../../../../omp-patch/vendor/oh-my-pi/", import.meta.url));
@@ -694,7 +786,7 @@ test("Node desktop adapter exchanges target navigation and attributed download e
     const server = startRelayServer({ port: 0, group: false, studio: { token: ${JSON.stringify(token)}, control: async () => {} } });
     process.stdout.write(JSON.stringify({ port: server.port }) + "\\n");
     process.stdin.resume(); process.stdin.on("end", () => { server.stop(); process.exit(0); });`;
-  const child = spawn(process.env.BUN_EXE ?? "bun", ["--eval", script], { cwd: upstream, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+  const child = spawn(process.env.BUN_EXE ?? "bun", ["--no-install", "--eval", script], { cwd: upstream, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
   let stderr = "";
   child.stderr.on("data", data => { stderr += String(data); });
   context.after(() => { child.stdin.end(); child.kill(); });
@@ -763,11 +855,12 @@ test("Node desktop adapter exchanges target navigation and attributed download e
   assert.equal(downloaded.download.state, "complete");
   assert.equal(downloaded.download.url, source);
   assert.equal(downloaded.download.finalUrl, "https://example.test/redirected-report");
-  assert.equal(downloaded.download.filename, destination);
+  assert.notEqual(downloaded.download.filename, destination);
   assert.equal(downloaded.download.suggestedFilename, "report.txt");
   assert.equal(downloaded.download.fileSize, 5);
-  assert.equal(await readFile(destination, "utf8"), "hello");
-  assert.equal((await manager.read(sessionId)).downloads[0]?.path, destination);
+  assert.equal(await readFile(destination, "utf8"), "previous version");
+  assert.equal(await readFile(downloaded.download.filename, "utf8"), "hello");
+  assert.equal((await manager.read(sessionId)).downloads[0]?.path, downloaded.download.filename);
   await send("Target.closeTarget", { targetId: second.targetId });
   assert.equal((await manager.read(sessionId)).pages.length, 1);
   await send("Target.closeTarget", { targetId: first.targetId });

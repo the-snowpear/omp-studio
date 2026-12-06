@@ -118,6 +118,9 @@ export class StudioMaintenanceService {
 			files ??
 			(process.env.OMP_STUDIO_MEDIA_ROOT ? new StudioMediaFiles(process.env.OMP_STUDIO_MEDIA_ROOT) : undefined);
 	}
+	get running(): boolean {
+		return this.#gc.phase === "previewing" || this.#gc.phase === "applying" || this.#export.phase === "exporting";
+	}
 	dispose(): void {
 		this.#disposed = true;
 		this.#plan = undefined;

@@ -29,6 +29,9 @@ export class StudioComputerObservationService {
 		readonly directory = process.env.OMP_STUDIO_MEDIA_ROOT,
 		readonly workspace?: StudioComputerWorkspaceService,
 	) {}
+	get running(): boolean {
+		return this.#capturing || this.#owners().some(owner => computerActivityForOwner(owner) > 0);
+	}
 	#owners(): string[] {
 		return ownedStudioSessions(this.session)
 			.map(session => session.studioEvalKernelOwnerId)

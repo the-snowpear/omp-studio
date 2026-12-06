@@ -5,77 +5,21 @@ import { Icon } from "../icons";
 import { AppSelect } from "../AppSelect";
 
 type RuleValue = Record<string, SettingsRegistryValue>;
-type Rule = { id: number; value: RuleValue };
-type Entry =
-  | { id: number; kind: "rule"; value: RuleValue }
-  | { id: number; kind: "group"; value: RuleValue; rulesKey: "rules" | "values" | "items"; rules: Rule[] }
-  | { id: number; kind: "preserved"; value: SettingsRegistryValue };
+type EditableRule = { id: number; kind: "rule"; value: RuleValue; tools: string; threshold: string };
+type Rule = EditableRule | { id: number; kind: "preserved"; value: SettingsRegistryValue };
+type PathKey = typeof PATH_KEYS[number];
+type PathGroup = {
+  id: number;
+  kind: "group";
+  value: RuleValue;
+  rulesKey: typeof RULE_KEYS[number];
+  rules: Rule[];
+  pathDrafts: Partial<Record<PathKey, string>>;
+};
+type Entry = Rule | PathGroup;
 
 const PATH_KEYS = ["path", "paths", "pathPrefix", "pathPrefixes"] as const;
 const RULE_KEYS = ["rules", "values", "items"] as const;
-function isRecord(value: SettingsRegistryValue): value is RuleValue {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function readEntries(value: SettingsRegistryValue, nextId: () => number): Entry[] {
-  if (!Array.isArray(value)) return [];
-  return value.map(item => {
-    if (isRecord(item)) {
-      const rulesKey = RULE_KEYS.find(key => Array.isArray(item[key]));
-      if (rulesKey && PATH_KEYS.some(key => item[key] !== undefined)) {
-        return {
-          id: nextId(), kind: "group", value: item, rulesKey,
-          rules: (item[rulesKey] as SettingsRegistryValue[]).map(rule =>
-            isRecord(rule) && typeof rule.message === "string"
-              ? { id: nextId(), value: rule }
-              : { id: nextId(), value: { message: JSON.stringify(rule) } },
-          ),
-        };
-      }
-      if (typeof item.message === "string") return { id: nextId(), kind: "rule", value: item };
-    }
-    return { id: nextId(), kind: "preserved", value: item };
-  });
-}
-
-function entriesValue(entries: Entry[]): SettingsRegistryValue[] {
-  return entries.map(entry => entry.kind === "group"
-    ? { ...entry.value, [entry.rulesKey]: entry.rules.map(rule => rule.value) }
-    : entry.value);
-}
-
-function validate(entries: Entry[], t: ReturnType<typeof useI18n>["t"]): string | undefined {
-  for (const [index, entry] of entries.entries()) {
-    if (entry.kind === "preserved") continue;
-    const rules = entry.kind === "group" ? entry.rules.map(rule => rule.value) : [entry.value];
-    if (entry.kind === "group") {
-      for (const key of PATH_KEYS) {
-        const scope = entry.value[key];
-        if (scope === undefined) continue;
-        if (key === "path" || key === "pathPrefix") {
-          if (typeof scope !== "string" || !scope.trim()) return t("toolInterceptor.validation.path");
-        } else if (!Array.isArray(scope) || scope.some(item => typeof item !== "string" || !item.trim())) {
-          return t("toolInterceptor.validation.paths");
-        }
-      }
-      if (!PATH_KEYS.some(key => entry.value[key] !== undefined)) return t("toolInterceptor.validation.path");
-    }
-    for (const [ruleIndex, rule] of rules.entries()) {
-      if (typeof rule.message !== "string" || !rule.message.trim()) return t("toolInterceptor.validation.message", { rule: index + 1, nested: ruleIndex + 1 });
-      if (rule.tools !== undefined && typeof rule.tools !== "string" && (!Array.isArray(rule.tools) || rule.tools.some(item => typeof item !== "string"))) return t("toolInterceptor.validation.tools");
-      if (rule.whenPolicy !== undefined && rule.whenPolicy !== "prompt" && rule.whenPolicy !== "allow") return t("toolInterceptor.validation.policy");
-      if (rule.threshold !== undefined && (typeof rule.threshold !== "number" || !Number.isFinite(rule.threshold) || rule.threshold < 0 || rule.threshold > 1)) return t("toolInterceptor.validation.threshold");
-      if (["suggestedTool", "pattern", "flags", "question"].some(key => rule[key] !== undefined && typeof rule[key] !== "string")) return t("toolInterceptor.validation.fields");
-      if (rule.pattern !== undefined) {
-        if (typeof rule.pattern !== "string" || (rule.flags !== undefined && typeof rule.flags !== "string")) return t("toolInterceptor.validation.pattern");
-        try { new RegExp(rule.pattern, typeof rule.flags === "string" ? rule.flags : ""); }
-        catch { return t("toolInterceptor.validation.pattern"); }
-      }
-      if (rule.flags !== undefined && typeof rule.flags !== "string") return t("toolInterceptor.validation.pattern");
-    }
-  }
-  return undefined;
-}
 
 function text(value: SettingsRegistryValue | undefined): string {
   if (typeof value === "string") return value;
@@ -83,119 +27,350 @@ function text(value: SettingsRegistryValue | undefined): string {
   return "";
 }
 
-function Field({ label, value, disabled, onChange, multiline = false, mono = false, type = "text" }: {
-  label: string; value: string; disabled: boolean; onChange(value: string): void; multiline?: boolean; mono?: boolean; type?: "text" | "number";
+function readRule(value: SettingsRegistryValue, nextId: () => number): Rule {
+  if (value === null || typeof value !== "object" || Array.isArray(value) || typeof value.message !== "string") {
+    return { id: nextId(), kind: "preserved", value };
+  }
+  return {
+    id: nextId(),
+    kind: "rule",
+    value,
+    tools: text(value.tools),
+    threshold: value.threshold === undefined ? "" : String(value.threshold),
+  };
+}
+
+function readEntries(value: SettingsRegistryValue, nextId: () => number): Entry[] {
+  if (!Array.isArray(value)) return [];
+  return value.map(item => {
+    if (item !== null && typeof item === "object" && !Array.isArray(item)) {
+      const rulesKey = RULE_KEYS.find(key => Array.isArray(item[key]));
+      if (rulesKey && PATH_KEYS.some(key => item[key] !== undefined)) {
+        const pathDrafts: PathGroup["pathDrafts"] = {};
+        for (const key of PATH_KEYS) {
+          if (item[key] !== undefined) pathDrafts[key] = text(item[key]);
+        }
+        return {
+          id: nextId(),
+          kind: "group",
+          value: item,
+          rulesKey,
+          rules: (item[rulesKey] as SettingsRegistryValue[]).map(rule => readRule(rule, nextId)),
+          pathDrafts,
+        };
+      }
+    }
+    return readRule(item, nextId);
+  });
+}
+
+function ruleValue(rule: Rule): SettingsRegistryValue {
+  if (rule.kind === "preserved") return rule.value;
+  const next = { ...rule.value };
+  if (rule.tools !== text(rule.value.tools)) {
+    const tools = rule.tools.split(/[\s,]+/u).filter(Boolean);
+    if (!tools.length) delete next.tools;
+    else next.tools = typeof rule.value.tools === "string" ? tools.join(", ") : tools;
+  }
+  if (rule.threshold !== (rule.value.threshold === undefined ? "" : String(rule.value.threshold))) {
+    if (!rule.threshold.trim()) delete next.threshold;
+    else {
+      const threshold = Number(rule.threshold);
+      // Keep invalid literals intact for Runtime validation, never serialize NaN as null.
+      next.threshold = Number.isFinite(threshold) ? threshold : rule.threshold;
+    }
+  }
+  return next;
+}
+
+function entriesValue(entries: Entry[]): SettingsRegistryValue[] {
+  return entries.map(entry => {
+    if (entry.kind !== "group") return ruleValue(entry);
+    const next = { ...entry.value, [entry.rulesKey]: entry.rules.map(ruleValue) };
+    for (const key of PATH_KEYS) {
+      const raw = entry.pathDrafts[key];
+      if (raw === undefined || raw === text(entry.value[key])) continue;
+      if (!raw.trim()) delete next[key];
+      else next[key] = key === "path" || key === "pathPrefix"
+        ? raw
+        : raw.split(/[\n,]+/u).map(item => item.trim()).filter(Boolean);
+    }
+    return next;
+  });
+}
+
+function moveItem<T>(items: readonly T[], index: number, delta: -1 | 1): T[] {
+  const next = items.slice();
+  next.splice(index + delta, 0, next.splice(index, 1)[0]!);
+  return next;
+}
+
+function Field({ label, value, disabled, onChange, multiline = false, mono = false, inputMode }: {
+  label: string;
+  value: string;
+  disabled: boolean;
+  onChange(value: string): void;
+  multiline?: boolean;
+  mono?: boolean;
+  inputMode?: "decimal";
 }) {
   const className = `input${mono ? " mono" : ""}`;
-  return <label className="ti-field"><span>{label}</span>{multiline
-    ? <textarea className={className} rows={2} value={value} disabled={disabled} onChange={event => onChange(event.target.value)} />
-    : <input className={className} type={type} min={type === "number" ? 0 : undefined} max={type === "number" ? 1 : undefined} step={type === "number" ? "any" : undefined} value={value} disabled={disabled} spellCheck={false} onChange={event => onChange(event.target.value)} />}</label>;
+  return (
+    <label className="ti-field">
+      <span>{label}</span>
+      {multiline ? (
+        <textarea
+          className={className} rows={2} value={value} disabled={disabled}
+          onChange={event => onChange(event.target.value)}
+        />
+      ) : (
+        <input
+          className={className} type="text" inputMode={inputMode} value={value}
+          disabled={disabled} spellCheck={false}
+          onChange={event => onChange(event.target.value)}
+        />
+      )}
+    </label>
+  );
 }
 
 export function ToolInterceptorRulesEditor({ value, disabled, label, save }: {
-  value: SettingsRegistryValue; disabled: boolean; label: string; save(value: SettingsRegistryValue): void;
+  value: SettingsRegistryValue;
+  disabled: boolean;
+  label: string;
+  save(value: SettingsRegistryValue): void;
 }) {
   const { t } = useI18n();
   const sequence = useRef(0);
   const nextId = () => ++sequence.current;
   const baseline = useMemo(() => JSON.stringify(value), [value]);
   const [entries, setEntries] = useState<Entry[]>(() => readEntries(value, nextId));
-  const [error, setError] = useState<string>();
-  useEffect(() => { setEntries(readEntries(value, nextId)); setError(undefined); }, [baseline]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setEntries(readEntries(value, nextId));
+  }, [baseline]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const serialized = JSON.stringify(entriesValue(entries));
-  const dirty = serialized !== baseline;
-  const updateEntry = (id: number, patch: (value: RuleValue) => RuleValue) => setEntries(items => items.map(item => item.id === id && item.kind !== "preserved" ? { ...item, value: patch(item.value) } : item));
-  const updateRule = (entryId: number, ruleId: number, patch: (value: RuleValue) => RuleValue) => setEntries(items => items.map(item => {
-    if (item.id !== entryId) return item;
-    if (item.kind === "rule") return { ...item, value: patch(item.value) };
-    if (item.kind !== "group") return item;
-    return { ...item, rules: item.rules.map(rule => rule.id === ruleId ? { ...rule, value: patch(rule.value) } : rule) };
-  }));
-  const updateField = (entryId: number, ruleId: number | undefined, key: string, raw: string) => {
-    const patch = (previous: RuleValue): RuleValue => {
-      const next = { ...previous };
-      if (key === "tools") {
-        const parsed = raw.split(/[\s,]+/u).filter(Boolean);
-        if (!parsed.length) delete next.tools;
-        else next.tools = typeof previous.tools === "string" ? parsed.join(", ") : parsed;
-      } else if (key === "threshold") {
-        if (!raw.trim()) delete next.threshold;
-        else next.threshold = Number(raw);
-      } else if (!raw) delete next[key];
-      else next[key] = raw;
-      return next;
-    };
-    if (ruleId === undefined) updateEntry(entryId, patch);
-    else updateRule(entryId, ruleId, patch);
-    setError(undefined);
+  const dirty = JSON.stringify(entriesValue(entries)) !== baseline;
+  const updateGroup = (id: number, patch: (group: PathGroup) => PathGroup) => {
+    setEntries(items => items.map(item => item.id === id && item.kind === "group" ? patch(item) : item));
   };
-  const removeRule = (entryId: number, ruleId: number) => setEntries(items => items.map(item => item.id === entryId && item.kind === "group" ? { ...item, rules: item.rules.filter(rule => rule.id !== ruleId) } : item));
-  const ruleEditor = (entryId: number, ruleId: number | undefined, rule: RuleValue, index: number, count: number) => <div className="ti-rule" key={ruleId ?? entryId}>
-    <div className="ti-rule-heading"><span>{t("toolInterceptor.rule", { index: index + 1 })}</span>
-      {ruleId !== undefined ? <span className="bash-rule-tools">
-        <button type="button" className="icon-btn" aria-label={t("toolInterceptor.moveRuleUp")} disabled={disabled || index === 0} onClick={() => setEntries(items => items.map(item => {
-          if (item.id !== entryId || item.kind !== "group") return item;
-          const rules = item.rules.slice(), [current] = rules.splice(index, 1); rules.splice(index - 1, 0, current!); return { ...item, rules };
-        }))}><Icon name="chevron-u" extra="sm" /></button>
-        <button type="button" className="icon-btn" aria-label={t("toolInterceptor.moveRuleDown")} disabled={disabled || index === count - 1} onClick={() => setEntries(items => items.map(item => {
-          if (item.id !== entryId || item.kind !== "group") return item;
-          const rules = item.rules.slice(), [current] = rules.splice(index, 1); rules.splice(index + 1, 0, current!); return { ...item, rules };
-        }))}><Icon name="chevron-d" extra="sm" /></button>
-        <button type="button" className="icon-btn" aria-label={t("toolInterceptor.removeRule")} disabled={disabled} onClick={() => removeRule(entryId, ruleId)}><Icon name="x" extra="sm" /></button>
-      </span> : null}
+  const updateRule = (entryId: number, ruleId: number | undefined, patch: (rule: EditableRule) => EditableRule) => {
+    setEntries(items => items.map(item => {
+      if (item.id !== entryId) return item;
+      if (item.kind === "rule") return patch(item);
+      if (item.kind !== "group") return item;
+      return {
+        ...item,
+        rules: item.rules.map(rule => rule.id === ruleId && rule.kind === "rule" ? patch(rule) : rule),
+      };
+    }));
+  };
+  const updateField = (entryId: number, ruleId: number | undefined, key: string, raw: string) => {
+    updateRule(entryId, ruleId, rule => {
+      if (key === "tools" || key === "threshold") return { ...rule, [key]: raw };
+      const next = { ...rule.value };
+      if (!raw) delete next[key];
+      else next[key] = raw;
+      return { ...rule, value: next };
+    });
+  };
+  const removeRule = (entryId: number, ruleId: number) => {
+    updateGroup(entryId, group => ({ ...group, rules: group.rules.filter(rule => rule.id !== ruleId) }));
+  };
+  const preservedEditor = (rule: Extract<Rule, { kind: "preserved" }>, index: number, remove: () => void, removeLabel: string) => (
+    <details className="ti-preserved" key={rule.id}>
+      <summary>{t("toolInterceptor.preserved", { index: index + 1 })}</summary>
+      <pre>{JSON.stringify(rule.value, null, 2)}</pre>
+      <button className="btn small ghost" type="button" disabled={disabled} onClick={remove}>
+        {removeLabel}
+      </button>
+    </details>
+  );
+  const ruleEditor = (entryId: number, ruleId: number | undefined, rule: EditableRule, index: number, count: number) => (
+    <div className="ti-rule" key={ruleId ?? entryId}>
+      <div className="ti-rule-heading">
+        <span>{t("toolInterceptor.rule", { index: index + 1 })}</span>
+        {ruleId !== undefined ? (
+          <span className="bash-rule-tools">
+            <button
+              type="button" className="icon-btn" aria-label={t("toolInterceptor.moveRuleUp")}
+              disabled={disabled || index === 0}
+              onClick={() => updateGroup(entryId, group => ({ ...group, rules: moveItem(group.rules, index, -1) }))}
+            >
+              <Icon name="chevron-u" extra="sm" />
+            </button>
+            <button
+              type="button" className="icon-btn" aria-label={t("toolInterceptor.moveRuleDown")}
+              disabled={disabled || index === count - 1}
+              onClick={() => updateGroup(entryId, group => ({ ...group, rules: moveItem(group.rules, index, 1) }))}
+            >
+              <Icon name="chevron-d" extra="sm" />
+            </button>
+            <button
+              type="button" className="icon-btn" aria-label={t("toolInterceptor.removeRule")}
+              disabled={disabled} onClick={() => removeRule(entryId, ruleId)}
+            >
+              <Icon name="x" extra="sm" />
+            </button>
+          </span>
+        ) : null}
+      </div>
+      <div className="ti-fields">
+        <Field
+          label={t("toolInterceptor.tools")} value={rule.tools} disabled={disabled} mono
+          onChange={value => updateField(entryId, ruleId, "tools", value)}
+        />
+        <Field
+          label={t("toolInterceptor.suggestedTool")} value={text(rule.value.suggestedTool)} disabled={disabled} mono
+          onChange={value => updateField(entryId, ruleId, "suggestedTool", value)}
+        />
+        <label className="ti-field">
+          <span>{t("toolInterceptor.whenPolicy")}</span>
+          <AppSelect
+            className="select" value={text(rule.value.whenPolicy)} disabled={disabled}
+            onChange={event => updateField(entryId, ruleId, "whenPolicy", event.target.value)}
+          >
+            <option value="">{t("toolInterceptor.anyPolicy")}</option>
+            <option value="prompt">prompt</option>
+            <option value="allow">allow</option>
+          </AppSelect>
+        </label>
+        <Field
+          label={t("toolInterceptor.pattern")} value={text(rule.value.pattern)} disabled={disabled} mono
+          onChange={value => updateField(entryId, ruleId, "pattern", value)}
+        />
+        <Field
+          label={t("toolInterceptor.flags")} value={text(rule.value.flags)} disabled={disabled} mono
+          onChange={value => updateField(entryId, ruleId, "flags", value)}
+        />
+        <Field
+          label={t("toolInterceptor.threshold")} inputMode="decimal" value={rule.threshold} disabled={disabled} mono
+          onChange={value => updateField(entryId, ruleId, "threshold", value)}
+        />
+        <Field
+          label={t("toolInterceptor.question")} value={text(rule.value.question)} disabled={disabled} multiline
+          onChange={value => updateField(entryId, ruleId, "question", value)}
+        />
+        <Field
+          label={t("toolInterceptor.message")} value={text(rule.value.message)} disabled={disabled} multiline
+          onChange={value => updateField(entryId, ruleId, "message", value)}
+        />
+      </div>
     </div>
-    <div className="ti-fields">
-      <Field label={t("toolInterceptor.tools")} value={text(rule.tools)} disabled={disabled} mono onChange={value => updateField(entryId, ruleId, "tools", value)} />
-      <Field label={t("toolInterceptor.suggestedTool")} value={text(rule.suggestedTool)} disabled={disabled} mono onChange={value => updateField(entryId, ruleId, "suggestedTool", value)} />
-      <label className="ti-field"><span>{t("toolInterceptor.whenPolicy")}</span><AppSelect className="select" value={text(rule.whenPolicy)} disabled={disabled} onChange={event => updateField(entryId, ruleId, "whenPolicy", event.target.value)}><option value="">{t("toolInterceptor.anyPolicy")}</option><option value="prompt">prompt</option><option value="allow">allow</option></AppSelect></label>
-      <Field label={t("toolInterceptor.pattern")} value={text(rule.pattern)} disabled={disabled} mono onChange={value => updateField(entryId, ruleId, "pattern", value)} />
-      <Field label={t("toolInterceptor.flags")} value={text(rule.flags)} disabled={disabled} mono onChange={value => updateField(entryId, ruleId, "flags", value)} />
-      <Field label={t("toolInterceptor.threshold")} type="number" value={rule.threshold === undefined ? "" : String(rule.threshold)} disabled={disabled} mono onChange={value => updateField(entryId, ruleId, "threshold", value)} />
-      <Field label={t("toolInterceptor.question")} value={text(rule.question)} disabled={disabled} multiline onChange={value => updateField(entryId, ruleId, "question", value)} />
-      <Field label={t("toolInterceptor.message")} value={text(rule.message)} disabled={disabled} multiline onChange={value => updateField(entryId, ruleId, "message", value)} />
-    </div>
-  </div>;
+  );
 
-  return <section className="ti-editor" role="group" aria-label={label}>
-    <div className="ti-guidance">
-      <p>{t("toolInterceptor.judgeNote")}</p>
-      <p>{t("toolInterceptor.failOpenNote")}</p>
-    </div>
-    {entries.map((entry, index) => entry.kind === "preserved" ? <details className="ti-preserved" key={entry.id}><summary>{t("toolInterceptor.preserved", { index: index + 1 })}</summary><pre>{JSON.stringify(entry.value, null, 2)}</pre><button className="btn small ghost" type="button" disabled={disabled} onClick={() => setEntries(items => items.filter(item => item.id !== entry.id))}>{t("toolInterceptor.removeEntry")}</button></details>
-      : <article className={`ti-entry${entry.kind === "group" ? " is-group" : ""}`} key={entry.id}>
-        <header className="ti-entry-head"><strong>{entry.kind === "group" ? t("toolInterceptor.pathGroup", { index: index + 1 }) : t("toolInterceptor.rule", { index: index + 1 })}</strong><span className="bash-rule-tools">
-          <button className="icon-btn" type="button" aria-label={t("toolInterceptor.moveEntryUp")} disabled={disabled || index === 0} onClick={() => setEntries(items => { const next = items.slice(), [current] = next.splice(index, 1); next.splice(index - 1, 0, current!); return next; })}><Icon name="chevron-u" extra="sm" /></button>
-          <button className="icon-btn" type="button" aria-label={t("toolInterceptor.moveEntryDown")} disabled={disabled || index === entries.length - 1} onClick={() => setEntries(items => { const next = items.slice(), [current] = next.splice(index, 1); next.splice(index + 1, 0, current!); return next; })}><Icon name="chevron-d" extra="sm" /></button>
-          <button className="icon-btn" type="button" aria-label={t("toolInterceptor.removeEntry")} disabled={disabled} onClick={() => setEntries(items => items.filter(item => item.id !== entry.id))}><Icon name="x" extra="sm" /></button>
-        </span></header>
-        {entry.kind === "group" ? <div className="ti-paths">{PATH_KEYS.map(key => entry.value[key] === undefined ? null : <Field key={key} label={key} value={text(entry.value[key])} disabled={disabled} mono onChange={raw => {
-          const nextValue: SettingsRegistryValue = key === "path" || key === "pathPrefix" ? raw : raw.split(/[\n,]+/u).map(item => item.trim()).filter(Boolean);
-          updateEntry(entry.id, current => {
-            const next = { ...current };
-            if (!raw.trim()) delete next[key]; else next[key] = nextValue;
-            return next;
-          });
-          setError(undefined);
-        }} />)}
-          <label className="ti-field"><span>{t("toolInterceptor.addPathKey")}</span><AppSelect className="select" aria-label={t("toolInterceptor.addPathKey")} value="" disabled={disabled} onChange={event => {
-            const key = event.target.value as typeof PATH_KEYS[number];
-            if (!key) return;
-            updateEntry(entry.id, current => ({ ...current, [key]: key === "path" || key === "pathPrefix" ? "" : [] }));
-          }}><option value="">{t("toolInterceptor.choosePathKey")}</option>{PATH_KEYS.filter(key => entry.value[key] === undefined).map(key => <option key={key} value={key}>{key}</option>)}</AppSelect></label>
-        </div> : null}
-        {entry.kind === "rule" ? ruleEditor(entry.id, undefined, entry.value, index, entries.length) : entry.rules.map((rule, ruleIndex) => ruleEditor(entry.id, rule.id, rule.value, ruleIndex, entry.rules.length))}
-        {entry.kind === "group" ? <button type="button" className="btn small ghost ti-add-rule" disabled={disabled} onClick={() => setEntries(items => items.map(item => item.id === entry.id && item.kind === "group" ? { ...item, rules: [...item.rules, { id: nextId(), value: { message: "" } }] } : item))}><Icon name="plus" extra="sm" />{t("toolInterceptor.addRule")}</button> : null}
-      </article>)}
-    {error ? <p className="feature-error" role="alert">{error}</p> : null}
-    <footer className="ti-actions">
-      <button type="button" className="btn small ghost" disabled={disabled} onClick={() => setEntries(items => [...items, { id: nextId(), kind: "rule", value: { message: "" } }])}><Icon name="plus" extra="sm" />{t("toolInterceptor.addRule")}</button>
-      <button type="button" className="btn small ghost" disabled={disabled} onClick={() => setEntries(items => [...items, { id: nextId(), kind: "group", value: { pathPrefix: "", rules: [] }, rulesKey: "rules", rules: [] }])}><Icon name="plus" extra="sm" />{t("toolInterceptor.addPathGroup")}</button>
-      <button type="button" className="btn small outline" disabled={disabled || !dirty} onClick={() => {
-        const validation = validate(entries, t);
-        if (validation) { setError(validation); return; }
-        save(entriesValue(entries)); setError(undefined);
-      }}>{t("toolInterceptor.save")}</button>
-    </footer>
-  </section>;
+  return (
+    <section className="ti-editor" role="group" aria-label={label}>
+      <div className="ti-guidance">
+        <p>{t("toolInterceptor.judgeNote")}</p>
+        <p>{t("toolInterceptor.failOpenNote")}</p>
+      </div>
+      {entries.map((entry, index) => {
+        if (entry.kind === "preserved") {
+          return preservedEditor(entry, index,
+            () => setEntries(items => items.filter(item => item.id !== entry.id)),
+            t("toolInterceptor.removeEntry"));
+        }
+        const remainingPathKeys = entry.kind === "group"
+          ? PATH_KEYS.filter(key => entry.pathDrafts[key] === undefined)
+          : [];
+        return (
+          <article className={`ti-entry${entry.kind === "group" ? " is-group" : ""}`} key={entry.id}>
+            <header className="ti-entry-head">
+              <strong>
+                {entry.kind === "group"
+                  ? t("toolInterceptor.pathGroup", { index: index + 1 })
+                  : t("toolInterceptor.rule", { index: index + 1 })}
+              </strong>
+              <span className="bash-rule-tools">
+                <button
+                  className="icon-btn" type="button" aria-label={t("toolInterceptor.moveEntryUp")}
+                  disabled={disabled || index === 0} onClick={() => setEntries(items => moveItem(items, index, -1))}
+                >
+                  <Icon name="chevron-u" extra="sm" />
+                </button>
+                <button
+                  className="icon-btn" type="button" aria-label={t("toolInterceptor.moveEntryDown")}
+                  disabled={disabled || index === entries.length - 1} onClick={() => setEntries(items => moveItem(items, index, 1))}
+                >
+                  <Icon name="chevron-d" extra="sm" />
+                </button>
+                <button
+                  className="icon-btn" type="button" aria-label={t("toolInterceptor.removeEntry")}
+                  disabled={disabled} onClick={() => setEntries(items => items.filter(item => item.id !== entry.id))}
+                >
+                  <Icon name="x" extra="sm" />
+                </button>
+              </span>
+            </header>
+            {entry.kind === "group" ? (
+              <div className="ti-paths">
+                {PATH_KEYS.map(key => entry.pathDrafts[key] === undefined ? null : (
+                  <Field
+                    key={key} label={key} value={entry.pathDrafts[key]} disabled={disabled} mono
+                    onChange={raw => updateGroup(entry.id, group => ({
+                      ...group, pathDrafts: { ...group.pathDrafts, [key]: raw },
+                    }))}
+                  />
+                ))}
+                {remainingPathKeys.length ? (
+                  <label className="ti-field">
+                    <span>{t("toolInterceptor.addPathKey")}</span>
+                    <AppSelect
+                      className="select" aria-label={t("toolInterceptor.addPathKey")} value="" disabled={disabled}
+                      onChange={event => {
+                        const key = event.target.value as PathKey;
+                        if (!key) return;
+                        updateGroup(entry.id, group => ({ ...group, pathDrafts: { ...group.pathDrafts, [key]: "" } }));
+                      }}
+                    >
+                      <option value="">{t("toolInterceptor.choosePathKey")}</option>
+                      {remainingPathKeys.map(key => <option key={key} value={key}>{key}</option>)}
+                    </AppSelect>
+                  </label>
+                ) : null}
+              </div>
+            ) : null}
+            {entry.kind === "rule"
+              ? ruleEditor(entry.id, undefined, entry, index, entries.length)
+              : entry.rules.map((rule, ruleIndex) => rule.kind === "preserved"
+                ? preservedEditor(rule, ruleIndex, () => removeRule(entry.id, rule.id), t("toolInterceptor.removeRule"))
+                : ruleEditor(entry.id, rule.id, rule, ruleIndex, entry.rules.length))}
+            {entry.kind === "group" ? (
+              <button
+                type="button" className="btn small ghost ti-add-rule" disabled={disabled}
+                onClick={() => updateGroup(entry.id, group => ({
+                  ...group, rules: [...group.rules, readRule({ message: "" }, nextId)],
+                }))}
+              >
+                <Icon name="plus" extra="sm" />{t("toolInterceptor.addRule")}
+              </button>
+            ) : null}
+          </article>
+        );
+      })}
+      <footer className="ti-actions">
+        <button
+          type="button" className="btn small ghost" disabled={disabled}
+          onClick={() => setEntries(items => [...items, readRule({ message: "" }, nextId)])}
+        >
+          <Icon name="plus" extra="sm" />{t("toolInterceptor.addRule")}
+        </button>
+        <button
+          type="button" className="btn small ghost" disabled={disabled}
+          onClick={() => setEntries(items => [...items, {
+            id: nextId(), kind: "group", value: { pathPrefix: "", rules: [] },
+            rulesKey: "rules", rules: [], pathDrafts: { pathPrefix: "" },
+          }])}
+        >
+          <Icon name="plus" extra="sm" />{t("toolInterceptor.addPathGroup")}
+        </button>
+        <button
+          type="button" className="btn small outline" disabled={disabled || !dirty}
+          onClick={() => save(entriesValue(entries))}
+        >
+          {t("toolInterceptor.save")}
+        </button>
+      </footer>
+    </section>
+  );
 }

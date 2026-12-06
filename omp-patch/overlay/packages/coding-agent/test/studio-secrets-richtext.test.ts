@@ -44,7 +44,7 @@ async function fixture(encrypted = true) {
 			return registry.atom(id);
 		},
 	} as unknown as AgentSession;
-	const service = new StudioSecretsService(session);
+	const service = new StudioSecretsService(session, new SessionControlService(session));
 	const invoke = async (operation: SecretsOperation) => {
 		const request = parseStudioRequest({
 			type: "studio.request",
@@ -140,6 +140,34 @@ test("unavailable keychain keeps naming session-only and never uses the native p
 		expect(f.store.listMeta()).toEqual([]);
 		expect(JSON.stringify(result)).not.toContain(value);
 	} finally {
+		await f.close();
+	}
+});
+
+test("duplicate secret names stay clear and unknown native errors never expose the value", async () => {
+	const f = await fixture();
+	const previous = process.env.OMP_STUDIO_LOCALE;
+	try {
+		await f.invoke({ kind: "secrets.listMeta", sessionId: "session-a", optIn: true });
+		await f.invoke({ kind: "secrets.register", sessionId: "session-a", value, name: "deploy" });
+		for (const [locale, message] of [["zh", "秘密名称已存在。"], ["en", "Secret name already exists"]]) {
+			process.env.OMP_STUDIO_LOCALE = locale;
+			await expect(
+				f.invoke({ kind: "secrets.register", sessionId: "session-a", value, name: "deploy" }),
+			).rejects.toMatchObject({ code: "INVALID_ARGUMENT", message });
+		}
+		f.session.registerNamedSecret = async () => {
+			throw new Error(`Native storage rejected ${value}`);
+		};
+		await expect(
+			f.invoke({ kind: "secrets.register", sessionId: "session-a", value, name: "another" }),
+		).rejects.toMatchObject({
+			code: "COMMAND_BLOCKED",
+			message: "Secret operation unavailable; input was not inserted as plaintext",
+		});
+	} finally {
+		if (previous === undefined) delete process.env.OMP_STUDIO_LOCALE;
+		else process.env.OMP_STUDIO_LOCALE = previous;
 		await f.close();
 	}
 });

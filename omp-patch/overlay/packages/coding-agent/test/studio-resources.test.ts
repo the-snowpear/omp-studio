@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { StudioResourceService } from "../src/studio/services/resource-service";
 import { Settings } from "../src/config/settings";
+import { runtimeText } from "../src/studio/locale";
 test("native local resources paginate, bind versions and reject traversal and foreign sessions", async () => {
 	const root = await mkdtemp(join(tmpdir(), "studio-resource-"));
 	await mkdir(join(root, "local"));
@@ -41,7 +42,7 @@ test("native local resources paginate, bind versions and reject traversal and fo
 			offset: 100,
 			version: first.version,
 		}),
-	).rejects.toThrow("changed");
+	).rejects.toThrow(runtimeText("资源已变更；请从第一页重新读取。", "Resource changed; restart from the first page"));
 	await expect(service.read({ kind: "resource.read", sessionId: "wrong", uri: "omp://" })).rejects.toThrow();
 	await expect(service.read({ kind: "resource.read", sessionId: "s", uri: "local://../outside" })).rejects.toThrow();
 });

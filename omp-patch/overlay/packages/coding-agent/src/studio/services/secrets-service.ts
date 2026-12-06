@@ -6,13 +6,20 @@ import type { UserSecretStore } from "../../secrets/store";
 import type { AgentSession } from "../../session/agent-session";
 import { takeSensitiveInput, type SecretAtom, type SecretsOperation } from "../secrets-protocol";
 import { runtimeText } from "../locale";
-import { captureStudioSessionInput, SessionControlError, SessionControlService } from "./session-control-service";
+import { captureStudioSessionInput, SessionControlError, type SessionControlService } from "./session-control-service";
 
 /** Value-bearing operations live only here and in the native session registry.
  * Vault metadata is opt-in per session; no automatic vault enumeration/import. */
 export class StudioSecretsService {
 	#vaultSession: string | undefined;
-	constructor(readonly session: AgentSession) {}
+	constructor(
+		readonly session: AgentSession,
+		private sessionControl?: SessionControlService,
+	) {}
+
+	bindControl(sessionControl: SessionControlService): void {
+		this.sessionControl = sessionControl;
+	}
 
 	async #vault(): Promise<UserSecretStore | undefined> {
 		if (this.#vaultSession !== this.session.sessionId) return undefined;
@@ -21,7 +28,8 @@ export class StudioSecretsService {
 			// Upstream permits owner-only plaintext DB storage without a keychain.
 			// Studio deliberately does not: named writes require AES-256-GCM.
 			return store.encrypted ? store : undefined;
-		} catch {
+		} catch (error) {
+			if (error instanceof SessionControlError) throw error;
 			return undefined;
 		}
 	}
@@ -87,13 +95,21 @@ export class StudioSecretsService {
 							.find(entry => entry.id === operation.atom!.id && entry.ephemeral);
 					// Never accept a foreign/unregistered ephemeral atom as a named grant.
 					const value = sensitive.value ?? entry?.value;
-					if (!value) throw new Error("Secret input unavailable");
+					if (!value)
+						throw new SessionControlError(
+							"INVALID_ARGUMENT",
+							runtimeText("秘密输入不可用。", "Secret input unavailable"),
+						);
 					const name = sensitive.name?.trim();
 					const id = name && !isUnsafeSecretName(name, value) ? normalizeSecretId(name) : undefined;
 					const store = id ? await this.#vault() : undefined;
 					checkOwner();
 					if (store && id) {
-						if (store.has(id)) throw new Error("Secret name already exists");
+						if (store.has(id))
+							throw new SessionControlError(
+								"INVALID_ARGUMENT",
+								runtimeText("秘密名称已存在。", "Secret name already exists"),
+							);
 						store.set(id, value);
 						await this.session.registerNamedSecret(id, value);
 						checkOwner();
@@ -118,21 +134,35 @@ export class StudioSecretsService {
 					for (const part of flattenRichText(operation.richText)) {
 						if (typeof part === "string" || part.type !== "secret") continue;
 						if (part.ephemeral) {
-							if (!this.#atom(part.id)?.ephemeral) throw new Error("Session-only secret unavailable");
+							if (!this.#atom(part.id)?.ephemeral)
+								throw new SessionControlError(
+									"COMMAND_BLOCKED",
+									runtimeText("会话临时秘密不可用。", "Session-only secret unavailable"),
+								);
 						} else {
-							if (!(await this.#vault())) throw new Error("Vault opt-in required");
+							if (!(await this.#vault()))
+								throw new SessionControlError(
+									"COMMAND_BLOCKED",
+									runtimeText("请先允许此会话使用秘密库。", "Vault opt-in required"),
+								);
 							await this.session.activateNamedSecret(part.id);
 						}
 					}
 					checkOwner();
-					const control = new SessionControlService(this.session);
+					const control = this.sessionControl;
+					if (!control)
+						throw new SessionControlError(
+							"CAPABILITY_UNAVAILABLE",
+							runtimeText("会话输入控制不可用。", "Session input control is unavailable"),
+						);
 					if (operation.mode === "prompt")
 						return await control.prompt(operation.text, operation.images, undefined, operation.richText);
 					await control[operation.mode](operation.text, operation.images, undefined, operation.richText);
 					return { started: false };
 				}
 			}
-		} catch {
+		} catch (error) {
+			if (error instanceof SessionControlError) throw error;
 			// Storage/native errors may include their inputs. Nothing from that
 			// error is serialized to the Bridge, generic logs, or diagnostics.
 			throw new SessionControlError(

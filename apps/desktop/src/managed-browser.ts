@@ -11,7 +11,7 @@ import type { RelayDownloadItem } from "./managed-browser-shared.js";
 import { ManagedBrowserStore } from "./managed-browser-store.js";
 import { BrowserPageActivity } from "./managed-browser-activity.js";
 import { ManagedBrowserInspection } from "./managed-browser-inspection.js";
-import { desktopText, isDesktopZh } from "./desktop-language-shared.js";
+import { isDesktopZh } from "./desktop-language-shared.js";
 
 interface LivePage {
   page: ManagedBrowserPage;
@@ -50,6 +50,13 @@ const shrinkFavicon = (bytes: Uint8Array): Uint8Array | undefined => {
   return new Uint8Array((size.width > 32 || size.height > 32 ? image.resize(size.width >= size.height ? { width: 32, quality: "best" } : { height: 32, quality: "best" }) : image).toPNG());
 };
 
+function downloadPath(directory: string, name: string, occupied: (path: string) => boolean): string {
+  let target = join(directory, name);
+  let suffix = 1;
+  while (existsSync(target) || occupied(target)) target = join(directory, `${suffix++}-${name}`);
+  return target;
+}
+
 export class DesktopManagedBrowser {
   readonly store: ManagedBrowserStore;
   readonly ready: Promise<void>;
@@ -57,6 +64,7 @@ export class DesktopManagedBrowser {
   readonly #listeners = new Set<(event: ManagedBrowserEvent) => void>();
   readonly #spaces = new Map<string, { space: Session; download(event: Electron.Event, item: DownloadItem, contents: WebContents): void }>();
   readonly #downloads = new Map<string, DownloadItem>();
+  readonly #downloadRenames = new Set<string>();
   #nextDownload = 1;
   readonly #downloadDirectories = new Map<string, string>();
   readonly #surfaces = new Map<string, ManagedBrowserPresentation>();
@@ -74,6 +82,9 @@ export class DesktopManagedBrowser {
   constructor(readonly options: { directory: string; downloadsDirectory: string; windowFor(key?: string): BrowserWindow | undefined; language?: () => string }) {
     this.store = new ManagedBrowserStore({ directory: options.directory, downloadsDirectory: options.downloadsDirectory, changed: sessionId => this.#changed(sessionId) });
     this.ready = this.store.load().then(() => mkdir(options.downloadsDirectory, { recursive: true })).then(() => undefined);
+  }
+  #text(zh: string, en: string): string {
+    return (this.options.language?.() ?? (isDesktopZh() ? "zh" : "en")) === "zh" ? zh : en;
   }
   setRuntime(runtime: ManagedBrowserRuntime): void { this.#runtime = runtime; }
   subscribe(listener: (event: ManagedBrowserEvent) => void): () => void { this.#listeners.add(listener); return () => this.#listeners.delete(listener); }
@@ -139,9 +150,25 @@ export class DesktopManagedBrowser {
       if (existing.some(entry => entry?.allowed === false)) { callback(false); return; }
       if (existing.every(entry => entry?.allowed === true)) { callback(true); return; }
       if (!["media", "notifications", "clipboard-read", "clipboard-readwrite", "geolocation", "fullscreen"].includes(permission)) { callback(false); return; }
-      const zh = (this.options.language?.() ?? (isDesktopZh() ? "zh" : "en")) === "zh";
-      const labels: Record<string, string> = { "media:audio": "麦克风", "media:video": "摄像头", notifications: "通知", "clipboard-read": "读取剪贴板", "clipboard-readwrite": "读取剪贴板", geolocation: "位置信息", fullscreen: "全屏" };
-      const prompt = { type: "question" as const, title: zh ? "网站权限" : "Website permission", message: `${origin}\n${zh ? "请求使用：" + names.map(name => labels[name] ?? name).join("、") : `requests ${names.join(", ")}`}`, buttons: zh ? ["拒绝", "允许"] : ["Deny", "Allow"], defaultId: 0, cancelId: 0, checkboxLabel: zh ? "在此浏览空间记住选择" : "Remember in this browser space", checkboxChecked: false };
+      const labels: Record<string, string> = {
+        "media:audio": this.#text("麦克风", "microphone"),
+        "media:video": this.#text("摄像头", "camera"),
+        notifications: this.#text("通知", "notifications"),
+        "clipboard-read": this.#text("读取剪贴板", "clipboard access"),
+        "clipboard-readwrite": this.#text("读取剪贴板", "clipboard access"),
+        geolocation: this.#text("位置信息", "location"),
+        fullscreen: this.#text("全屏", "fullscreen"),
+      };
+      const prompt = {
+        type: "question" as const,
+        title: this.#text("网站权限", "Website permission"),
+        message: `${origin}\n${this.#text("请求使用：", "requests ")}${names.map(name => labels[name] ?? name).join(this.#text("、", ", "))}`,
+        buttons: [this.#text("拒绝", "Deny"), this.#text("允许", "Allow")],
+        defaultId: 0,
+        cancelId: 0,
+        checkboxLabel: this.#text("在此浏览空间记住选择", "Remember in this browser space"),
+        checkboxChecked: false,
+      };
       void dialog.showMessageBox(live.parent === this.#parking ? this.options.windowFor() ?? live.parent : live.parent, prompt).then(result => {
         const allowed = result.response === 1;
         if (result.checkboxChecked) for (const name of names) this.store.permission({ spaceId, origin, permission: name, allowed });
@@ -307,10 +334,9 @@ export class DesktopManagedBrowser {
     });
     contents.on("context-menu", (_event, details) => {
       if (this.store.state(page.sessionId).control !== "human") return;
-      const zh = (this.options.language?.() ?? (isDesktopZh() ? "zh" : "en")) === "zh";
       const items: Electron.MenuItemConstructorOptions[] = [{ role: "copy", enabled: !!details.selectionText }, { role: "paste", enabled: details.isEditable }, { role: "selectAll" }];
-      if (details.linkURL) items.push({ type: "separator" }, { label: zh ? "在新标签打开" : "Open in new tab", click: () => { void this.create(page.sessionId, details.linkURL, "human", page.spaceId, { pageId: page.id }).catch(error => this.#error(page.sessionId, error)); } }, { label: zh ? "系统浏览器" : "System browser", click: () => { if (/^https?:/iu.test(details.linkURL)) void shell.openExternal(details.linkURL); } });
-      items.push({ type: "separator" }, { label: zh ? "检查元素" : "Inspect", click: () => { void this.execute({ sessionId: page.sessionId, action: "devtools", pageId: page.id }).then(() => contents.inspectElement(details.x, details.y)).catch(error => this.#error(page.sessionId, error)); } });
+      if (details.linkURL) items.push({ type: "separator" }, { label: this.#text("在新标签打开", "Open in new tab"), click: () => { void this.create(page.sessionId, details.linkURL, "human", page.spaceId, { pageId: page.id }).catch(error => this.#error(page.sessionId, error)); } }, { label: this.#text("系统浏览器", "System browser"), click: () => { if (/^https?:/iu.test(details.linkURL)) void shell.openExternal(details.linkURL); } });
+      items.push({ type: "separator" }, { label: this.#text("检查元素", "Inspect"), click: () => { void this.execute({ sessionId: page.sessionId, action: "devtools", pageId: page.id }).then(() => contents.inspectElement(details.x, details.y)).catch(error => this.#error(page.sessionId, error)); } });
       Menu.buildFromTemplate(items).popup({ window: live.parent });
     });
     this.#inputState(live);
@@ -581,9 +607,9 @@ export class DesktopManagedBrowser {
   }
   async setDownloadDirectory(pageId: string, directory: string): Promise<void> {
     const sessionId = this.store.page(pageId)?.sessionId;
-    if (!sessionId) throw new Error(desktopText("浏览器页面已关闭。", "Browser page no longer exists."));
+    if (!sessionId) throw new Error(this.#text("浏览器页面已关闭。", "Browser page no longer exists."));
     if (!isAbsolute(directory) || directory.includes("\0")) {
-      throw new Error(desktopText("下载目录必须是绝对路径。", "The download directory must be an absolute path."));
+      throw new Error(this.#text("下载目录必须是绝对路径。", "The download directory must be an absolute path."));
     }
     await mkdir(directory, { recursive: true });
     if (this.store.page(pageId) && this.store.initialControl(sessionId) === "agent") this.#downloadDirectories.set(pageId, directory);
@@ -621,13 +647,11 @@ export class DesktopManagedBrowser {
       state: "in_progress", danger: "", startTime: new Date(item.getStartTime() * 1000).toISOString(),
     };
     this.#downloads.set(download.id, item);
-    const occupied = (path: string) => [...this.#downloads.values()].some(other => other !== item && other.getSavePath() === path);
+    const occupied = (path: string) => this.#downloadRenames.has(path) || [...this.#downloads.values()].some(other => other !== item && other.getSavePath() === path);
     if (askLocation) {
       item.setSaveDialogOptions({ defaultPath: join(directory, download.name) });
     } else {
-      let target = join(directory, download.name), suffix = 1;
-      while (existsSync(target) || occupied(target)) target = join(directory, `${suffix++}-${download.name}`);
-      item.setSavePath(target);
+      item.setSavePath(downloadPath(directory, download.name, occupied));
     }
     const release = this.holdActivity(page.id);
     let progressTimer: NodeJS.Timeout | undefined;
@@ -668,10 +692,16 @@ export class DesktopManagedBrowser {
       try {
         if (state === "completed" && tracking?.chooseName && !askLocation && download.path) {
           const name = await tracking.chooseName();
-          if (name !== undefined && this.store.state(page.sessionId).control === "agent") {
-            const target = join(dirname(download.path), name);
-            if (target !== download.path && !occupied(target)) {
-              await rename(download.path, target).then(() => { download.path = target; }, () => {});
+          if (name !== undefined && name !== basename(download.path) && this.store.state(page.sessionId).control === "agent") {
+            const target = downloadPath(dirname(download.path), name, occupied);
+            this.#downloadRenames.add(target);
+            try {
+              await rename(download.path, target);
+              download.path = target;
+            } catch (error) {
+              console.warn("[managed-browser] Could not rename completed download", error);
+            } finally {
+              this.#downloadRenames.delete(target);
             }
           }
         }
@@ -687,8 +717,7 @@ export class DesktopManagedBrowser {
         release();
       }
       if (state === "completed" && Notification.isSupported()) {
-        const zh = (this.options.language?.() ?? (isDesktopZh() ? "zh" : "en")) === "zh";
-        const notification = new Notification({ title: zh ? "下载完成" : desktopText("下载完成", "Download complete"), body: download.name });
+        const notification = new Notification({ title: this.#text("下载完成", "Download complete"), body: download.name });
         this.#notifications.set(download.id, notification); notification.once("close", () => this.#notifications.delete(download.id)); notification.show();
       }
     });

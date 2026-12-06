@@ -2098,6 +2098,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const runSlashFromShell = (command: StudioSlashCommand, args: string): Promise<boolean> => executeSlashCommand(command, args, {
     client,
     preview: previewMode.preview,
+    sessionId: selectedProvisionalSessionId ?? viewedSessionId,
+    zh: zhRef.current,
     ...(selected?.threadId === undefined ? {} : { threadId: selected.threadId }),
     onConfirmDestructive: (row, value) => window.confirm(zhRef.current ? `确定执行 /${row.name}${value ? ` ${value}` : ""}？此操作会改会话状态。` : `Run /${row.name}${value ? ` ${value}` : ""}? This modifies session state.`),
     onUnavailable: row => setShellNotice({ text: row.disabledReason ?? (zhRef.current ? `/${row.name} 暂不可用` : `/${row.name} is unavailable`), icon: "alert" }),

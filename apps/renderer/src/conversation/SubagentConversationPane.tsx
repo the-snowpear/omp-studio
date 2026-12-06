@@ -237,6 +237,7 @@ function SubagentConversationSurface({
           <label className="sr-only" htmlFor={composerDomId}>{zh ? "发给子 Agent 的消息" : "Message to subagent"}</label>
           <ChipComposer
             ref={composer.composerRef}
+            secrets={false}
             id={composerDomId}
             placeholder={queuePlaceholder(composer.queueEdit !== undefined, running, zh)}
             describedBy={hintId}

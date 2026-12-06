@@ -116,7 +116,9 @@ export async function generateModelCatalog(check = false) {
   try {
     const parsedOverrides = JSON.parse(await readFile(resolve(root, "catalog/model-overrides.json"), "utf8"));
     if (Array.isArray(parsedOverrides?.entries)) overrides = parsedOverrides.entries;
-  } catch { /* Optional manual override layer. */ }
+  } catch (error) {
+    if (error?.code !== "ENOENT") throw error;
+  }
   const catalog = buildModelCatalog(native.models, commit, aliases, native.providers, native.roleDefaults, overrides);
   const outputs = [
     ["catalog/model-catalog-v1.json", `${JSON.stringify(catalog, null, 2)}\n`],

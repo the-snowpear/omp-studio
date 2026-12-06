@@ -75,6 +75,20 @@ it("queries only the selected repository and preserves a loaded list when select
   expect(client.command).not.toHaveBeenCalled();
 });
 
+it("shows the host's bounded diff search reason instead of claiming no patch exists", async () => {
+  const reason = "The diff file search reached its page limit before finding this file. Open it on GitHub.";
+  const query = vi.fn((name, input) => name === "github.pr.diff"
+    ? Promise.resolve({ path: input.path, headOid: input.headOid, patch: "", unavailableReason: reason })
+    : previewGithubSource.query(name, input));
+  const client = { query, command: vi.fn() } as unknown as StudioClient;
+  render(<I18nProvider forcedLanguage="en"><GitHubPanel client={client} workspaceId={"workspace" as WorkspaceId} kind="pr" onReference={vi.fn()} /></I18nProvider>);
+  fireEvent.click(await screen.findByText("修复 Mermaid 主题切换并补充回归验证"));
+  fireEvent.click(await screen.findByRole("tab", { name: "Files" }));
+  fireEvent.click(await screen.findByRole("button", { name: /components\/MermaidBlock.tsx/ }));
+  expect(await screen.findByText(reason)).toBeTruthy();
+  expect(screen.queryByLabelText("Include this file diff in the reference")).toBeNull();
+});
+
 it("refreshes a standalone non-origin action without a shared provider", async () => {
   const { client, command, state } = realGithubClient();
   const workspaceId = "github-standalone-action" as WorkspaceId;

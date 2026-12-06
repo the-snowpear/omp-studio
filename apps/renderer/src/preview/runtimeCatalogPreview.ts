@@ -165,14 +165,12 @@ export function getPreviewMcpRuntime(zh = isZh()): McpRuntimeStatus {
   };
 }
 
-export const PREVIEW_MCP_RUNTIME: McpRuntimeStatus = getPreviewMcpRuntime();
-
 export function applyPreviewMcpAction(status: McpRuntimeStatus, result: McpAuthResult, zh = isZh()): McpRuntimeStatus {
   if (!["authorized", "connected", "removed"].includes(result.status)) return status;
   const connectedTools = buildConnectedTools(zh);
   const servers = status.servers.map((server) => {
     if (server.name !== result.name) return server;
-    const tools = result.status === "removed" ? [] : connectedTools[server.name]!;
+    const tools = result.status === "removed" ? [] : connectedTools[server.name] ?? server.toolInfo ?? [];
     const updated = { ...server, state: result.status === "removed" ? "disconnected" as const : "ready" as const, tools: tools.length, toolInfo: tools };
     delete updated.error;
     if (result.status === "authorized" && updated.authChallenge) updated.authChallenge = { ...updated.authChallenge, status: "authorized" };

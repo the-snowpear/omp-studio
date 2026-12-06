@@ -295,6 +295,7 @@ export class StudioBridgeDispatcher {
 				await this.#permissions.applyPending();
 			},
 		});
+		runtime.services.workbench.secrets.bindControl(this.#sessionControl);
 		this.#transcript =
 			runtime.services.transcript ??
 			new StudioSessionTranscriptService(() => ({

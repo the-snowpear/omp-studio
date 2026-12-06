@@ -77,6 +77,7 @@ export type SlashExecute =
   | { readonly kind: "native-ui"; readonly ui: SlashNativeUi }
   | { readonly kind: "typed"; readonly name: CommandName; readonly input: Record<string, unknown> }
   | { readonly kind: "invoke"; readonly commandId: string; readonly arguments: string }
+  | { readonly kind: "error"; readonly error: string }
   | { readonly kind: "none" };
 
 export const SLASH_GROUP_KEY: Record<SlashGroup, string> = {
@@ -758,22 +759,36 @@ function resolveModeControl(command: StudioSlashCommand, args: string): SlashExe
   return { kind: "none" };
 }
 
-export function resolveSlashExecute(command: StudioSlashCommand, args: string): SlashExecute {
+export function resolveSlashExecute(command: StudioSlashCommand, args: string, zh = isZh()): SlashExecute {
   const trimmed = args.trim();
   if (command.availability === "hidden" || command.availability === "disabled") return { kind: "none" };
   if (command.name === "schedule" && command.typed?.name === "session.schedule.list") {
     const [verb = "", ...rest] = trimmed.split(/\s+/u);
     if (!verb || verb === "list") return { kind: "native-ui", ui: "scheduled-prompts" };
-    if (verb === "cancel") return rest[0] === "all"
-      ? { kind: "typed", name: "session.schedule.cancelAll", input: {} }
-      : { kind: "typed", name: "session.schedule.cancel", input: { id: Number(rest[0]?.replace(/^#/u, "")) } };
+    if (verb === "cancel") {
+      if (rest[0] === "all") return { kind: "typed", name: "session.schedule.cancelAll", input: {} };
+      const id = Number(rest[0]?.replace(/^#/u, ""));
+      if (!Number.isFinite(id)) return {
+        kind: "error",
+        error: zh ? "/schedule cancel 需要有限数值的定时 ID" : "/schedule cancel requires a finite numeric schedule ID",
+      };
+      return { kind: "typed", name: "session.schedule.cancel", input: { id } };
+    }
     return { kind: "typed", name: "session.schedule.add", input: { when: verb, text: trimmed.slice(verb.length).trimStart() } };
   }
   if (command.name === "sampling" && command.typed?.name === "session.sampling.get" && trimmed) {
     const [key, value] = trimmed.split(/\s+/u);
-    if (value === undefined) return { kind: "typed", name: "session.sampling.get", input: {} };
+    if (value === undefined) return {
+      kind: "error",
+      error: zh ? "/sampling 需要参数名和数值（或 default / reset）" : "/sampling requires a parameter and a number (or default / reset)",
+    };
     const parameter = key === "top_p" ? "topP" : key === "top_k" ? "topK" : key;
-    return { kind: "typed", name: "session.sampling.set", input: { parameter, value: value === "default" || value === "reset" ? null : Number(value) } };
+    const parsed = value === "default" || value === "reset" ? null : Number(value);
+    if (parsed !== null && !Number.isFinite(parsed)) return {
+      kind: "error",
+      error: zh ? "/sampling 需要有限数值，或 default / reset" : "/sampling requires a finite number, or default / reset",
+    };
+    return { kind: "typed", name: "session.sampling.set", input: { parameter, value: parsed } };
   }
   if (command.select === "chip" && isModeControlArgs(command, trimmed)) {
     return resolveModeControl(command, trimmed);

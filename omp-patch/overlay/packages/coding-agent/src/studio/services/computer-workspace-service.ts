@@ -111,6 +111,12 @@ export class StudioComputerWorkspaceService {
 			deliver: (id, toolCallId, result) => this.#deliver(id, toolCallId, result),
 		});
 	}
+	get running(): boolean {
+		if (this.#flight || this.#settlements.size > 0 || this.#frameWrites.size > 0) return true;
+		for (const action of this.#actions.values())
+			if (action.status === "running" || action.status === "waiting") return true;
+		return false;
+	}
 	#now(): number {
 		return this.#options.now?.() ?? Date.now();
 	}

@@ -55,7 +55,11 @@ export class StudioPredictionService {
 	readonly #engine: StudioPredictionEngine;
 	readonly directory: string | undefined;
 	get running(): boolean {
-		return this.#engine.running || [...this.#channels.values()].some(channel => channel.importing);
+		return (
+			this.#engine.running ||
+			this.#messagePrediction?.running === true ||
+			[...this.#channels.values()].some(channel => channel.importing)
+		);
 	}
 	query(input: StudioPredictionQuery) {
 		return this.#engine.query(input);

@@ -5,8 +5,8 @@ import type { WorkspaceMovePaths } from "@omp-studio/studio-host";
 import { desktopText } from "./desktop-language-shared.js";
 
 export function supportsProjectMove(manifest: RuntimeInstallationManifest): boolean {
-  const [major, minor, patch] = manifest.upstreamVersion.split(".").map(Number);
-  if (major === undefined || minor === undefined || patch === undefined) return false;
+  const [major = NaN, minor = NaN, patch = NaN] = manifest.upstreamVersion.split(".").map(Number);
+  if (!Number.isFinite(major) || !Number.isFinite(minor) || !Number.isFinite(patch)) return false;
   if (major > 19 || (major === 19 && (minor > 4 || (minor === 4 && patch > 3)))) return true;
   const revision = /^studio\.(\d+)$/u.exec(manifest.patchsetVersion);
   return major === 19 && minor === 4 && patch === 3 && Number(revision?.[1]) >= 23;
@@ -22,6 +22,7 @@ export function runProjectMoveRuntime(executable: string, workingDirectory: stri
       windowsHide: true,
       encoding: "utf8",
       maxBuffer: 128 * 1024,
+      timeout: 120_000,
     }, (error, stdout) => {
       if (error) {
         reject(new Error(desktopText("项目迁移进程意外退出", "The project move process exited unexpectedly")));

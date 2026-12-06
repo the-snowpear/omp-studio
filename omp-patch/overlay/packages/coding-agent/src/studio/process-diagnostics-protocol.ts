@@ -1,10 +1,16 @@
-import type { ProcessDiagnosticsOperation } from "./generated/contracts/process-diagnostics";
+import {
+	PROCESS_DIAGNOSTICS_KINDS,
+	type ProcessDiagnosticsOperation,
+} from "./generated/contracts/process-diagnostics";
 import { runtimeText } from "./locale";
 
 export const STUDIO_PROFILE_MAX_SECONDS = 20;
 
+export function isProcessDiagnosticsKind(value: unknown): value is ProcessDiagnosticsOperation["kind"] {
+	return typeof value === "string" && (PROCESS_DIAGNOSTICS_KINDS as readonly string[]).includes(value);
+}
+
 export function validateProcessDiagnosticsOperation(value: unknown): asserts value is ProcessDiagnosticsOperation {
-	const operation = value as Partial<ProcessDiagnosticsOperation>;
 	const invalid = () =>
 		new Error(
 			runtimeText(
@@ -12,20 +18,17 @@ export function validateProcessDiagnosticsOperation(value: unknown): asserts val
 				"Capture targets the current Runtime. CPU sampling must last 1 to 20 seconds.",
 			),
 		);
-	const keys =
-		operation.kind === "diagnostics.debug.capture" ? ["kind", "sessionId", "capture"] : ["kind", "sessionId"];
-	if (
-		!operation.sessionId ||
-		typeof operation.sessionId !== "string" ||
-		Object.keys(operation).some(key => !keys.includes(key))
-	)
+	if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
+	const operation = value as Partial<ProcessDiagnosticsOperation>;
+	if (!isProcessDiagnosticsKind(operation.kind) || !operation.sessionId || typeof operation.sessionId !== "string")
 		throw invalid();
 	if (operation.kind !== "diagnostics.debug.capture") return;
 	const capture = operation.capture;
 	if (
 		!capture ||
-		!["profile", "report", "memory"].includes(capture.kind) ||
-		Object.keys(capture).some(key => key !== "kind" && key !== "seconds")
+		typeof capture !== "object" ||
+		Array.isArray(capture) ||
+		!["profile", "report", "memory"].includes(capture.kind)
 	)
 		throw invalid();
 	if (

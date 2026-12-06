@@ -6,6 +6,7 @@ import {
 	type StudioServiceRow,
 	type WorkbenchOperation,
 } from "../workbench-protocol";
+import { runtimeText } from "../locale";
 import { StudioSecretsService } from "./secrets-service";
 import { StudioScheduledPromptsService } from "./scheduled-prompts-service";
 import { StudioSamplingService } from "./sampling-service";
@@ -74,7 +75,7 @@ import { killLeftoverProcesses, listLeftoverProcesses, type LeftoverProcess } fr
 import { cfgBashReapBackground } from "../../exec/settings";
 import { adoptService, listServices, modeService, requestService, startService } from "../../launch/services";
 import type { AgentSession } from "../../session/agent-session";
-import { SessionControlError } from "./session-control-service";
+import { SessionControlError, type SessionControlService } from "./session-control-service";
 export function projectService(daemon: UnitSnapshot, sessionId?: string): StudioServiceRow {
 	return {
 		name: daemon.key,
@@ -169,8 +170,9 @@ export class StudioWorkbenchService {
 		readonly liveAudio = new StudioLiveAudioService(session),
 		mcpManager?: MCPManager,
 		readonly runtimeEpoch: () => number = () => 0,
+		sessionControl?: SessionControlService,
 	) {
-		this.secrets = new StudioSecretsService(session);
+		this.secrets = new StudioSecretsService(session, sessionControl);
 		this.scheduledPrompts = new StudioScheduledPromptsService(session);
 		this.sampling = new StudioSamplingService(session);
 		this.managedSkills = new StudioManagedSkillsService(session);
@@ -225,6 +227,32 @@ export class StudioWorkbenchService {
 	}
 	get commit(): StudioCommitService {
 		return (this.#commit ??= new StudioCommitService(this.session, this.runtimeEpoch));
+	}
+	hasActiveWork(): boolean {
+		return (
+			this.processDiagnostics.running ||
+			this.liveAudio.running ||
+			this.skillshare.running ||
+			this.modelAuth.isBusy() ||
+			this.disassembler.running ||
+			this.agentBtw.running ||
+			this.benchmarks.running ||
+			this.evaluations.running ||
+			this.media.running ||
+			this.prediction.running ||
+			this.portability.running ||
+			this.compression.running ||
+			this.worktrees.running ||
+			this.queuedCompaction.running ||
+			this.ratchet.running ||
+			this.maintenance.running ||
+			this.runtimeFeatures.mcpAuth.running ||
+			this.judgments.running ||
+			this.managedBrowser.running ||
+			this.browserObservation.running ||
+			this.computerObservation.running ||
+			this.computerWorkspace.running
+		);
 	}
 	dispose(): void {
 		this.#commit?.dispose();
@@ -325,7 +353,11 @@ export class StudioWorkbenchService {
 		compression: operation => this.compression.execute(operation),
 		worktrees: operation => this.worktrees.execute(operation),
 		planReview: operation => {
-			if (!this.planControl) throw new Error("Plan review host unavailable");
+			if (!this.planControl)
+				throw new SessionControlError(
+					"CAPABILITY_UNAVAILABLE",
+					runtimeText("计划审查控制不可用。", "Plan review host unavailable"),
+				);
 			return this.planControl.executeReview(operation);
 		},
 		ratchet: operation => this.ratchet.execute(operation),

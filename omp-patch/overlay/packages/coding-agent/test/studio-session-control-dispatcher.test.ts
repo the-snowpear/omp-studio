@@ -1,4 +1,15 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, test, spyOn } from "bun:test";
+import { AgentBusyError } from "@oh-my-pi/pi-agent-core";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { Settings } from "../src/config/settings";
+import { StudioSecretsService } from "../src/studio/services/secrets-service";
+import { StudioResourceService } from "../src/studio/services/resource-service";
+import type { SecretsOperation } from "../src/studio/secrets-protocol";
+import type { WorkbenchOperation } from "../src/studio/workbench-protocol";
+import { encodeRawPng } from "../src/utils/png-encode";
+import * as imageResize from "../src/utils/image-resize";
 import { StudioBridgeDispatcher } from "@oh-my-pi/pi-coding-agent/studio/bridge-dispatcher";
 import type {
 	StudioEventEnvelope,
@@ -13,6 +24,7 @@ import { StudioStateProjector } from "@oh-my-pi/pi-coding-agent/studio/state-pro
 import type { StudioHostRuntime } from "@oh-my-pi/pi-coding-agent/studio/studio-host-mode";
 
 class FakeSession {
+	sessionId = "session-control-test";
 	isStreaming = false;
 	isCompacting = false;
 	queuedMessageCount = 0;
@@ -104,6 +116,8 @@ function fakeLoopService(): StudioLoopService {
 
 function fixture() {
 	const session = new FakeSession();
+	const secrets = new StudioSecretsService(session as never);
+	const resources = new StudioResourceService(session as never);
 	const serviceCalls: string[] = [];
 	let shutdownRequests = 0;
 	const modes = {
@@ -157,6 +171,11 @@ function fixture() {
 		},
 		services: {
 			workbench: {
+				secrets,
+				execute: (operation: WorkbenchOperation) =>
+					operation.kind === "resource.read"
+						? resources.read(operation)
+						: secrets.execute(operation as SecretsOperation),
 				modelAuth: { dispose: () => {} },
 				views: { cancelClose: () => {} },
 				agentBtw: { settle: async () => {} },
@@ -395,6 +414,83 @@ describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
 		await dispatcher.dispatch(request("steer-one", { kind: "core.steer", text: "use plan instead" }));
 		expect(serviceCalls).toEqual(["session.model.applyPending", "mode.applyPending", "permissions.applyPending"]);
 		expect(session.steerCalls).toBe(1);
+	});
+
+	test("richText.submit uses the shared pending-preference hooks and preserves busy codes", async () => {
+		const { session, serviceCalls, frames, dispatcher, request } = fixture();
+		try {
+			await dispatcher.dispatch(request("rich-follow-up", {
+				kind: "richText.submit",
+				sessionId: session.sessionId,
+				mode: "followUp",
+				text: "authored message",
+				richText: ["authored message"],
+			}));
+			expect(serviceCalls).toEqual(["session.model.applyPending", "mode.applyPending", "permissions.applyPending"]);
+			expect(session.followUpCalls).toBe(1);
+			expect(frames.at(-1)!.body).toMatchObject({ status: "completed", result: { started: false } });
+			serviceCalls.length = 0;
+			session.isStreaming = true;
+			session.steer = async () => {
+				throw new AgentBusyError();
+			};
+			await dispatcher.dispatch(request("rich-steer-busy", {
+				kind: "richText.submit",
+				sessionId: session.sessionId,
+				mode: "steer",
+				text: "next message",
+				richText: ["next message"],
+			}));
+			expect(serviceCalls).toEqual(["session.model.applyPending", "mode.applyPending", "permissions.applyPending"]);
+			expect(frames.at(-1)!.body).toMatchObject({ status: "failed", error: { code: "BUSY_STREAMING" } });
+		} finally {
+			dispatcher.dispose();
+		}
+	});
+
+	test("resource reads retain bilingual binary errors and uppercase PNG MIME through the dispatcher", async () => {
+		const { session, frames, dispatcher, request } = fixture();
+		const root = await mkdtemp(join(tmpdir(), "studio-dispatch-resources-"));
+		const previous = process.env.OMP_STUDIO_LOCALE;
+		const resize = spyOn(imageResize, "resizeImage");
+		try {
+			await mkdir(join(root, "local"));
+			await writeFile(join(root, "local", "program.bin"), Uint8Array.of(1, 0, 2));
+			await writeFile(join(root, "local", "image.PNG"), encodeRawPng(new Uint8Array(256 * 256 * 3), 256, 256, 3));
+			Object.assign(session, {
+				studioToolSession: {
+					cwd: root,
+					settings: Settings.isolated(),
+					getArtifactsDir: () => root,
+					getSessionId: () => session.sessionId,
+					getSessionFile: () => undefined,
+					skills: [],
+					activeRules: [],
+				},
+			});
+			for (const [locale, message] of [
+				["zh", "二进制资源，请使用反汇编器或其原生应用"],
+				["en", "Binary resource; use the Disassembler panel or its native application"],
+				["zh", "二进制资源，请使用反汇编器或其原生应用"],
+			]) {
+				process.env.OMP_STUDIO_LOCALE = locale;
+				await dispatcher.dispatch(request(crypto.randomUUID(), {
+					kind: "resource.read", sessionId: session.sessionId, uri: "local://program.bin",
+				}));
+				expect(frames.at(-1)!.body).toMatchObject({ status: "failed", error: { code: "CAPABILITY_UNAVAILABLE", message } });
+			}
+			await dispatcher.dispatch(request("png-resource", {
+				kind: "resource.read", sessionId: session.sessionId, uri: "local://image.PNG",
+			}));
+			expect(frames.at(-1)!.body).toMatchObject({ status: "completed", result: { image: { mimeType: "image/png" } } });
+			expect(resize).toHaveBeenCalledWith(expect.objectContaining({ mimeType: "image/png" }), expect.any(Object));
+		} finally {
+			resize.mockRestore();
+			dispatcher.dispose();
+			if (previous === undefined) delete process.env.OMP_STUDIO_LOCALE;
+			else process.env.OMP_STUDIO_LOCALE = previous;
+			await rm(root, { recursive: true, force: true });
+		}
 	});
 
 	test("turn.retry with nothing to retry completes with an explicit result and no state bump", async () => {

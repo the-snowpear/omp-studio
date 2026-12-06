@@ -39,7 +39,7 @@ it("edits every rule field inside an authored path group and retains all path ke
   expect(view.getByText(/judge 模型角色/u)).toBeTruthy();
 });
 
-it("validates regex input before saving and creates path-scoped rule entries", () => {
+it("creates path-scoped rules and leaves regex validation to Runtime", () => {
   const save = vi.fn();
   render(<I18nProvider forcedLanguage="en"><ToolInterceptorRulesEditor value={[]} label="Tool interception rules" disabled={false} save={save} /></I18nProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Add path group" }));
@@ -48,9 +48,96 @@ it("validates regex input before saving and creates path-scoped rule entries", (
   fireEvent.change(screen.getByLabelText("Guidance when matched"), { target: { value: "Use a direct tool." } });
   fireEvent.change(screen.getByLabelText("Regex prefilter"), { target: { value: "[" } });
   fireEvent.click(screen.getByRole("button", { name: "Save rules" }));
-  expect(screen.getByRole("alert").textContent).toBe("The regex pattern or flags are invalid.");
+  expect(save).toHaveBeenCalledWith([{ pathPrefix: "/repo", rules: [{ message: "Use a direct tool.", pattern: "[" }] }]);
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+function typeContinuously(input: HTMLInputElement, value: string) {
+  let expected = input.value;
+  for (const character of value) {
+    expected += character;
+    fireEvent.change(input, { target: { value: input.value + character } });
+    expect(input.value).toBe(expected);
+  }
+}
+
+it("keeps commas and spaces during continuous typing and parses lists only for saved values", () => {
+  const save = vi.fn();
+  const initial: SettingsRegistryValue[] = [{
+    paths: [], pathPrefixes: [], rules: [{ tools: [], message: "Use a direct tool." }],
+  }];
+  const view = render(
+    <I18nProvider forcedLanguage="en">
+      <ToolInterceptorRulesEditor value={initial} label="Tool interception rules" disabled={false} save={save} />
+    </I18nProvider>,
+  );
+  typeContinuously(screen.getByLabelText("Tool names or globs") as HTMLInputElement, "bash, edit");
+  typeContinuously(screen.getByLabelText("paths") as HTMLInputElement, "src/, docs/");
+  typeContinuously(screen.getByLabelText("pathPrefixes") as HTMLInputElement, "src/, docs/");
   expect(save).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByLabelText("Regex prefilter"), { target: { value: "read\\(" } });
+  view.rerender(
+    <I18nProvider forcedLanguage="zh">
+      <ToolInterceptorRulesEditor value={initial} label="Tool interception rules" disabled={false} save={save} />
+    </I18nProvider>,
+  );
+  expect((screen.getByLabelText("工具名或 glob") as HTMLInputElement).value).toBe("bash, edit");
+  expect((screen.getByLabelText("paths") as HTMLInputElement).value).toBe("src/, docs/");
+  fireEvent.click(screen.getByRole("button", { name: "保存规则" }));
+  expect(save).toHaveBeenCalledWith([{
+    paths: ["src/", "docs/"], pathPrefixes: ["src/", "docs/"],
+    rules: [{ tools: ["bash", "edit"], message: "Use a direct tool." }],
+  }]);
+});
+
+it.each(["rules", "values", "items"])("preserves unknown nested %s entries verbatim while editing recognized rules", rulesKey => {
+  const unknown = { paths: ["vendor/"], rules: [{ match: "future*", options: { enabled: false, count: 3 } }] };
+  const opaque: SettingsRegistryValue[] = [unknown, ["future", { mode: "custom" }], null, "future rule"];
+  const initial: SettingsRegistryValue[] = [{
+    pathPrefix: "src/", metadata: { version: 2 },
+    [rulesKey]: [{ tools: ["bash"], message: "Before", extra: { untouched: true } }, ...opaque],
+  }];
+  const save = vi.fn();
+  render(
+    <I18nProvider forcedLanguage="en">
+      <ToolInterceptorRulesEditor value={initial} label="Tool interception rules" disabled={false} save={save} />
+    </I18nProvider>,
+  );
+  expect(screen.getAllByLabelText("Guidance when matched")).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText("Guidance when matched"), { target: { value: "After" } });
   fireEvent.click(screen.getByRole("button", { name: "Save rules" }));
-  expect(save).toHaveBeenCalledWith([{ pathPrefix: "/repo", rules: [{ message: "Use a direct tool.", pattern: "read\\(" }] }]);
+  expect(save).toHaveBeenCalledWith([{
+    pathPrefix: "src/", metadata: { version: 2 },
+    [rulesKey]: [{ tools: ["bash"], message: "After", extra: { untouched: true } }, ...opaque],
+  }]);
+  expect(save.mock.calls[0]![0][0][rulesKey][1]).toBe(unknown);
+});
+
+it("retains unfinished threshold drafts and forwards nonfinite literals without serializing them as null", () => {
+  const save = vi.fn();
+  render(
+    <I18nProvider forcedLanguage="en">
+      <ToolInterceptorRulesEditor value={[{ message: "Use a direct tool." }]} label="Tool interception rules" disabled={false} save={save} />
+    </I18nProvider>,
+  );
+  const threshold = screen.getByLabelText("Minimum probability (0–1)") as HTMLInputElement;
+  typeContinuously(threshold, "0.");
+  typeContinuously(threshold, "9");
+  fireEvent.click(screen.getByRole("button", { name: "Save rules" }));
+  expect(save).toHaveBeenLastCalledWith([{ message: "Use a direct tool.", threshold: 0.9 }]);
+  fireEvent.change(threshold, { target: { value: "1e309" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save rules" }));
+  expect(save).toHaveBeenLastCalledWith([{ message: "Use a direct tool.", threshold: "1e309" }]);
+  expect(JSON.stringify(save.mock.calls.at(-1)![0])).toContain('"threshold":"1e309"');
+});
+
+it("hides the add-path-key selector once every path key is present", () => {
+  render(
+    <I18nProvider forcedLanguage="en">
+      <ToolInterceptorRulesEditor
+        value={[{ path: "src/a.ts", paths: ["src/"], pathPrefix: "src/", pathPrefixes: ["src/"], rules: [] }]}
+        label="Tool interception rules" disabled={false} save={vi.fn()}
+      />
+    </I18nProvider>,
+  );
+  expect(screen.queryByRole("combobox")).toBeNull();
 });

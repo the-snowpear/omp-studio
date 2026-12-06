@@ -2240,6 +2240,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     const ok = await executeSlashCommand(command, args, {
       client,
       preview,
+      sessionId: composerOwner,
+      zh: zhRef.current,
       ...(selectedThreadId === undefined ? {} : { threadId: selectedThreadId }),
       ...(images === undefined ? {} : { images }),
       onConfirmDestructive: (row, value) => window.confirm(zhRef.current ? `确定执行 /${row.name}${value ? ` ${value}` : ""}？此操作会改会话状态。` : `Run /${row.name}${value ? ` ${value}` : ""}? This modifies session state.`),

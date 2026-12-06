@@ -1,5 +1,5 @@
 import type {
-  ForgeCheck, ForgeItem, ForgePipeline, ForgeRepository, GitHubComment, GitHubItemInput, GitHubListInput,
+  ClientError, ForgeCheck, ForgeItem, ForgePipeline, ForgeRepository, GitHubComment, GitHubItemInput, GitHubListInput,
   GitHubTarget, GitLabQuery, GitRemoteRecord, QueryInput, QueryResult,
 } from "@omp-studio/client-contract";
 import type { HostGitLabService, HostGitService } from "@omp-studio/host-client-api";
@@ -25,14 +25,22 @@ type Repository = ForgeRepository & { cwd: string };
 type Search = Record<string, string | number | undefined>;
 
 const PAGE_SIZE = 50;
+const MAX_DIFF_PAGES = 20;
 const ENDPOINTS = { issue: "issues", pr: "merge_requests" } as const;
 
 function repositoryFromRemote(remote: GitRemoteRecord): ForgeRepository | undefined {
   if (!remote.host || !remote.repository || !/^[a-z0-9.-]+$/iu.test(remote.host)) return undefined;
   const segments = remote.repository.split("/");
   if (segments.length < 2 || segments.some(segment => !/^[a-z0-9_][a-z0-9_.-]*$/iu.test(segment))) return undefined;
-  const fetch = new URL(remote.fetchUrl);
-  const host = fetch.protocol === "https:" ? fetch.host : remote.host.toLowerCase();
+  let host = remote.host.toLowerCase();
+  if (remote.fetchUrl.includes("://")) {
+    try {
+      const fetch = new URL(remote.fetchUrl);
+      if (fetch.protocol === "https:") host = fetch.host;
+    } catch {
+      return undefined;
+    }
+  }
   return { remote: remote.name, host, ownerRepo: remote.repository, url: `https://${host}/${remote.repository}` };
 }
 
@@ -62,13 +70,19 @@ function check(row: GitLabJob): ForgeCheck {
   return { name: row.name, state: row.status, bucket, workflow: row.stage, ...(httpsUrl(row.web_url) ? { link: row.web_url } : {}) };
 }
 
+function clientError(code: ClientError["code"], message: string): ClientError { return { code, message }; }
+
+function normalizedGitLabHost(host = process.env.GITLAB_HOST): string | undefined {
+  return host?.trim().toLowerCase().replace(/^https?:\/\//u, "").replace(/\/$/u, "");
+}
+
 function positiveInteger(value: number): number {
-  if (!Number.isSafeInteger(value) || value < 1) throw new Error(desktopText("无效的 GitLab 项目编号或页码", "Invalid GitLab item number or page"));
+  if (!Number.isSafeInteger(value) || value < 1) throw clientError("INVALID_ARGUMENT", desktopText("无效的 GitLab 项目编号或页码", "Invalid GitLab item number or page"));
   return value;
 }
 
 function authEnvironment(host: string): NodeJS.ProcessEnv {
-  const trusted = host === "gitlab.com" || process.env.GITLAB_HOST?.toLowerCase().replace(/^https?:\/\//u, "").replace(/\/$/u, "") === host.toLowerCase();
+  const trusted = host === "gitlab.com" || normalizedGitLabHost() === normalizedGitLabHost(host);
   return {
     GLAB_NO_PROMPT: "1",
     NO_PROMPT: "1",
@@ -84,39 +98,45 @@ export class DesktopGitLabService implements HostGitLabService {
   ) {}
 
   async query<K extends GitLabQuery>(name: K, input: QueryInput<K>): Promise<QueryResult<K>> {
-    if (name === "gitlab.repositories.list") return await this.repositories(input) as QueryResult<K>;
-    const repository = await this.repository(input);
-    let result: QueryResult<GitLabQuery>;
-    switch (name) {
-      case "gitlab.auth.get": result = await this.auth(repository); break;
-      case "gitlab.items.list": result = await this.items(repository, input as GitHubListInput); break;
-      case "gitlab.items.get": result = await this.detail(repository, input as GitHubItemInput); break;
-      case "gitlab.discussion.list": result = await this.discussion(repository, input as QueryInput<"gitlab.discussion.list">); break;
-      case "gitlab.mr.files": result = await this.files(repository, input as QueryInput<"gitlab.mr.files">); break;
-      case "gitlab.mr.diff": result = await this.diff(repository, input as QueryInput<"gitlab.mr.diff">); break;
-      case "gitlab.pipelines.list":
-        result = { pipelines: (await this.api<GitLabPipeline[]>(repository, "pipelines", { per_page: PAGE_SIZE })).map(pipeline) };
-        break;
-      case "gitlab.pipeline.get": {
-        const endpoint = `pipelines/${positiveInteger((input as QueryInput<"gitlab.pipeline.get">).id)}`;
-        const [row, checks] = await Promise.all([this.api<GitLabPipeline>(repository, endpoint), this.checks(repository, endpoint)]);
-        result = { pipeline: pipeline(row), checks };
-        break;
+    try {
+      if (name === "gitlab.repositories.list") return await this.repositories(input) as QueryResult<K>;
+      const repository = await this.repository(input);
+      let result: QueryResult<GitLabQuery>;
+      switch (name) {
+        case "gitlab.auth.get": result = await this.auth(repository); break;
+        case "gitlab.items.list": result = await this.items(repository, input as GitHubListInput); break;
+        case "gitlab.items.get": result = await this.detail(repository, input as GitHubItemInput); break;
+        case "gitlab.discussion.list": result = await this.discussion(repository, input as QueryInput<"gitlab.discussion.list">); break;
+        case "gitlab.mr.files": result = await this.files(repository, input as QueryInput<"gitlab.mr.files">); break;
+        case "gitlab.mr.diff": result = await this.diff(repository, input as QueryInput<"gitlab.mr.diff">); break;
+        case "gitlab.pipelines.list":
+          result = { pipelines: (await this.api<GitLabPipeline[]>(repository, "pipelines", { per_page: PAGE_SIZE })).map(pipeline) };
+          break;
+        case "gitlab.pipeline.get": {
+          const pipelineInput = input as QueryInput<"gitlab.pipeline.get">;
+          const endpoint = `pipelines/${positiveInteger(pipelineInput.id)}`;
+          const [row, checks] = await Promise.all([this.api<GitLabPipeline>(repository, endpoint), this.checks(repository, endpoint)]);
+          result = { pipeline: pipeline(row), checks };
+          break;
+        }
+        default: throw clientError("INVALID_ARGUMENT", desktopText("未知的 GitLab 查询", "Unknown GitLab query"));
       }
-      default: throw new Error("Unknown GitLab query");
+      return result as QueryResult<K>;
+    } catch (error) {
+      // Domain services use plain ClientError values; do not expose native process errors or paths.
+      if (!(error instanceof Error) && error !== null && typeof error === "object" && "code" in error && "message" in error) throw error;
+      throw clientError("UNAVAILABLE", desktopText("无法读取 GitLab 项目数据", "Could not read GitLab project data"));
     }
-    return result as QueryResult<K>;
   }
 
-  private async repositories(input: GitHubTarget): Promise<QueryResult<"gitlab.repositories.list">> {
-    const cwd = this.workspaceCwd(input);
+  private async repositories(input: GitHubTarget, cwd = this.workspaceCwd(input)): Promise<QueryResult<"gitlab.repositories.list">> {
     const local = await this.git.repository(input);
     if (!local.isRepository) return { workspaceId: input.workspaceId, repositories: [] };
     const { remotes } = await this.git.remotes(input);
     const repositories = await Promise.all(remotes.map(async remote => {
       const repo = repositoryFromRemote(remote);
       if (!repo) return undefined;
-      if (/gitlab/iu.test(repo.host) || process.env.GITLAB_HOST?.toLowerCase().replace(/^https?:\/\//u, "").replace(/\/$/u, "") === repo.host) return repo;
+      if (/gitlab/iu.test(repo.host) || normalizedGitLabHost() === normalizedGitLabHost(repo.host)) return repo;
       if (/github|\.ghe\.com$|bitbucket/iu.test(repo.host)) return undefined;
       const configured = await this.runner.run({
         command: "git", args: ["config", "--get", `remote.${repo.remote}.forge`], cwd, readOnly: true, allowedExitCodes: [1],
@@ -130,16 +150,16 @@ export class DesktopGitLabService implements HostGitLabService {
 
   private workspaceCwd(input: GitHubTarget): string {
     const workspace = this.registry.get(input.workspaceId);
-    if (!workspace || workspace.unavailable) throw new Error(desktopText("项目文件夹不可用", "The project folder is unavailable"));
+    if (!workspace || workspace.unavailable) throw clientError("UNAVAILABLE", desktopText("项目文件夹不可用", "The project folder is unavailable"));
     return workspace.canonicalPath;
   }
 
   private async repository(input: GitHubTarget): Promise<Repository> {
     const cwd = this.workspaceCwd(input);
-    const { repositories } = await this.repositories(input);
+    const { repositories } = await this.repositories(input, cwd);
     const name = input.remote ?? (repositories.find(repo => repo.remote === "origin") ?? repositories[0])?.remote;
     const repo = repositories.find(row => row.remote === name);
-    if (!repo) throw new Error(desktopText("未找到 GitLab 远端", "No GitLab remote was found"));
+    if (!repo) throw clientError("CAPABILITY_UNAVAILABLE", desktopText("未找到 GitLab 远端", "No GitLab remote was found"));
     return { ...repo, cwd };
   }
 
@@ -168,20 +188,26 @@ export class DesktopGitLabService implements HostGitLabService {
         cwd: repo.cwd, readOnly: true, env: authEnvironment(repo.host), timeoutMs: 30_000 });
       return JSON.parse(response.stdout) as T;
     } catch (error) {
+      if ((error instanceof HostProcessError && error.kind === "unavailable") || (error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw clientError("CAPABILITY_UNAVAILABLE", desktopText("未安装 GitLab CLI（glab）", "GitLab CLI (glab) is unavailable"));
+      }
       const reason = error instanceof HostProcessError ? error.stderr : "";
       if (/401|403|authenticat|not logged/iu.test(reason)) {
-        throw new Error(desktopText("请使用 glab 登录并检查项目访问权限", "Sign in with glab and check your project access"));
+        throw clientError("CAPABILITY_UNAVAILABLE", desktopText("请使用 glab 登录并检查项目访问权限", "Sign in with glab and check your project access"));
       }
-      throw new Error(desktopText("无法读取 GitLab 项目数据", "Could not read GitLab project data"));
+      throw clientError("UNAVAILABLE", desktopText("无法读取 GitLab 项目数据", "Could not read GitLab project data"));
     }
   }
 
   private async items(repo: Repository, input: GitHubListInput): Promise<QueryResult<"gitlab.items.list">> {
     const endpoint = ENDPOINTS[input.kind];
-    if (!endpoint) throw new Error(desktopText("无效的协作条目类型", "Unknown collaboration item type"));
+    if (!endpoint) throw clientError("INVALID_ARGUMENT", desktopText("无效的协作条目类型", "Unknown collaboration item type"));
     const page = input.cursor === undefined ? 1 : positiveInteger(Number(input.cursor));
     const head = /^head:(\S+)$/u.exec(input.search ?? "")?.[1];
     const account = input.assignedToMe || input.reviewRequested ? (await this.auth(repo)).account : undefined;
+    if ((input.assignedToMe || input.reviewRequested) && !account) {
+      throw clientError("CAPABILITY_UNAVAILABLE", desktopText("请先使用 glab 登录，再查看分配给您或请求您审阅的条目", "Sign in with glab before viewing items assigned to you or requesting your review"));
+    }
     const rows = await this.api<GitLabRow[]>(repo, endpoint, {
       state: input.state === "open" || !input.state ? "opened" : input.state === "all" ? undefined : input.state,
       per_page: PAGE_SIZE, page, order_by: "updated_at", sort: "desc", labels: input.label, search: head ? undefined : input.search,
@@ -194,7 +220,7 @@ export class DesktopGitLabService implements HostGitLabService {
 
   private itemPath(input: GitHubItemInput): string {
     const endpoint = ENDPOINTS[input.kind];
-    if (!endpoint) throw new Error(desktopText("无效的协作条目类型", "Unknown collaboration item type"));
+    if (!endpoint) throw clientError("INVALID_ARGUMENT", desktopText("无效的协作条目类型", "Unknown collaboration item type"));
     return `${endpoint}/${positiveInteger(input.number)}`;
   }
 
@@ -202,12 +228,12 @@ export class DesktopGitLabService implements HostGitLabService {
     const endpoint = this.itemPath(input);
     const row = await this.api<GitLabRow>(repo, endpoint);
     const mapped = item(row, input.kind, repo);
-    const approvals = input.kind === "pr" ? await this.api<{ approved_by: { user: User }[] }>(repo, endpoint + "/approvals").catch(() => undefined) : undefined;
+    const approvals = input.kind === "pr" ? await this.api<{ approved_by?: { user: User }[] | null }>(repo, endpoint + "/approvals").catch(() => undefined) : undefined;
     // A fork pipeline may belong to a different project. Do not use the target project's pipeline ID for it.
     const checks: ForgeCheck[] = row.head_pipeline ? [{
       ...check({ name: `#${row.head_pipeline.id} · ${row.head_pipeline.ref}`, status: row.head_pipeline.status, stage: "CI", web_url: row.head_pipeline.web_url }),
     }] : [];
-    return { repository: publicRepository(repo), item: { ...mapped, ...(approvals?.approved_by.length ? { reviewDecision: "APPROVED" } : {}) }, checks };
+    return { repository: publicRepository(repo), item: { ...mapped, ...(approvals?.approved_by?.length ? { reviewDecision: "APPROVED" } : {}) }, checks };
   }
 
   private async discussion(repo: Repository, input: QueryInput<"gitlab.discussion.list">): Promise<QueryResult<"gitlab.discussion.list">> {
@@ -235,7 +261,7 @@ export class DesktopGitLabService implements HostGitLabService {
 
   private async ensureHead(repo: Repository, number: number, headOid: string): Promise<void> {
     const row = await this.api<GitLabRow>(repo, `merge_requests/${number}`);
-    if (row.sha !== headOid) throw new Error("PR_HEAD_CHANGED");
+    if (row.sha !== headOid) throw clientError("STATE_VERSION_CONFLICT", desktopText("合并请求的最新提交已变更，请刷新后重试", "The merge request head has changed. Refresh and try again"));
   }
 
   private async files(repo: Repository, input: QueryInput<"gitlab.mr.files">): Promise<QueryResult<"gitlab.mr.files">> {
@@ -251,12 +277,19 @@ export class DesktopGitLabService implements HostGitLabService {
 
   private async diff(repo: Repository, input: QueryInput<"gitlab.mr.diff">): Promise<QueryResult<"gitlab.mr.diff">> {
     let row: GitLabDiff | undefined;
-    for (let page = 1; ; page++) {
+    let truncated = false;
+    for (let page = 1; page <= MAX_DIFF_PAGES; page++) {
       const rows = await this.diffPage(repo, input.number, page);
       row = rows.find(candidate => candidate.new_path === input.path);
       if (row || rows.length < PAGE_SIZE) break;
+      truncated = page === MAX_DIFF_PAGES;
     }
     await this.ensureHead(repo, input.number, input.headOid);
-    return { path: input.path, headOid: input.headOid, patch: row?.diff ?? "" };
+    return {
+      path: input.path, headOid: input.headOid, patch: row?.diff ?? "",
+      ...(!row?.diff ? { unavailableReason: truncated
+        ? desktopText("差异文件搜索已达到分页上限，尚未找到此文件。请在 GitLab 上查看。", "The diff file search reached its page limit before finding this file. Open it on GitLab.")
+        : desktopText("GitLab 未提供此文件的文本补丁，请在 GitLab 上查看。", "GitLab did not provide a text patch for this file. Open it on GitLab.") } : {}),
+    };
   }
 }

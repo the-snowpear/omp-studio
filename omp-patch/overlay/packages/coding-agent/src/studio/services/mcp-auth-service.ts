@@ -80,6 +80,10 @@ export class StudioMcpAuthService {
 	#disposed = false;
 	readonly #deps: Required<McpAuthServiceDeps>;
 
+	get running(): boolean {
+		return this.#inFlight.size > 0;
+	}
+
 	constructor(
 		readonly session: AgentSession,
 		readonly manager?: MCPManager,

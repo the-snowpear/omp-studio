@@ -263,6 +263,7 @@ export class WorkspaceRegistry {
       if (!workspace || workspace.managed) throw conflict();
       const paths = await prepare(workspace, destination);
       const next = new Map(this.#workspaces);
+      const movedIds: string[] = [];
       for (const [id, entry] of this.#workspaces) {
         const relative = relativeWorkspacePath(workspace.canonicalPath, entry.canonicalPath);
         if (relative === undefined) {
@@ -272,6 +273,7 @@ export class WorkspaceRegistry {
         if (entry.managed) throw conflict();
         const canonicalPath = join(paths.destination, relative);
         next.set(id, { ...entry, canonicalPath, ...(entry.name === basename(entry.canonicalPath) ? { name: basename(canonicalPath) } : {}) });
+        movedIds.push(id);
       }
       const temporary = await this.#stage([...next.values()]);
       let nativeCommitted = false;
@@ -291,7 +293,7 @@ export class WorkspaceRegistry {
             throw error;
           }
           for (const [id, entry] of next) this.#workspaces.set(id, entry);
-          this.#unavailable.delete(workspaceId);
+          for (const id of movedIds) this.#unavailable.delete(id);
         });
       } finally {
         if (!nativeCommitted) await rm(temporary, { force: true }).catch(() => undefined);

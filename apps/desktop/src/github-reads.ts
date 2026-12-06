@@ -3,11 +3,13 @@ import type {
   GitHubItemPage, GitHubItemDetail, GitHubDiscussionPage, GitHubComment,
   GitHubFilesPage, GitHubFileDiff, GitHubCheckRecord,
 } from "@omp-studio/client-contract";
+import { desktopText } from "./desktop-language-shared.js";
 
 export type GithubReadRepository = GitHubRepository & { readonly cwd: string };
 type JsonRead = <T>(repo: GithubReadRepository, args: readonly string[]) => Promise<T>;
 const COMMON = "number title body url state author { login } updatedAt labels(first:100) { nodes { name } } comments { totalCount }";
 const PR = "isDraft headRefName baseRefName headRefOid reviewDecision additions deletions changedFiles commits(last:1) { nodes { commit { statusCheckRollup { state } } } }";
+const MAX_DIFF_PAGES = 20;
 interface WireItem {
   __typename?: string; number: number; title: string; body: string; url: string; state: string;
   author: { login: string } | null; updatedAt: string; labels: { nodes: { name: string }[] }; comments: { totalCount: number };
@@ -102,12 +104,19 @@ export class GithubReads {
   async fileDiff(input: GitHubTarget & { number: number; path: string; headOid: string }): Promise<GitHubFileDiff> {
     const repo = await this.repository(input);
     let found: WireFile | undefined;
-    for (let page = 1; ; page++) {
+    let truncated = false;
+    for (let page = 1; page <= MAX_DIFF_PAGES; page++) {
       const rows = await this.json<WireFile[]>(repo, [`repos/${repo.ownerRepo}/pulls/${input.number}/files?per_page=100&page=${page}`]);
       found = rows.find(row => row.filename === input.path);
       if (found || rows.length < 100) break;
+      truncated = page === MAX_DIFF_PAGES;
     }
     const headOid = await this.assertHead(repo, input.number, input.headOid);
-    return { path: input.path, headOid, patch: found?.patch ?? "", ...(!found?.patch ? { unavailableReason: "GitHub did not provide a text patch for this file. Open it on GitHub." } : {}) };
+    return {
+      path: input.path, headOid, patch: found?.patch ?? "",
+      ...(!found?.patch ? { unavailableReason: truncated
+        ? desktopText("差异文件搜索已达到分页上限，尚未找到此文件。请在 GitHub 上查看。", "The diff file search reached its page limit before finding this file. Open it on GitHub.")
+        : desktopText("GitHub 未提供此文件的文本补丁，请在 GitHub 上查看。", "GitHub did not provide a text patch for this file. Open it on GitHub.") } : {}),
+    };
   }
 }

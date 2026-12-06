@@ -32,7 +32,7 @@ it.each([false, true])("opens the schedule form and applies slash mutations in p
     const ref = useRef<ScheduledPromptsHandle>(null);
     const [openRequest, setOpenRequest] = useState<{ view: "add" | "list" }>();
     const dispatch = (args: string) => executeSlashCommand(schedule, args, {
-      client, preview,
+      client, preview, sessionId: "s", zh: false,
       onNativeUi: (_ui, value) => setOpenRequest({ view: value === "list" ? "list" : "add" }),
       onSchedule: bound => ref.current!.run({ ...bound.input, kind: bound.name } as ScheduledPromptAction),
     } as SlashExecution);

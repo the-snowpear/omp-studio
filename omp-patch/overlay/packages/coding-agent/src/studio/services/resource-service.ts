@@ -22,14 +22,31 @@ import {
 import type { AgentSession } from "../../session/agent-session";
 import { resizeImage } from "../../utils/image-resize";
 import { type ResourceOperation, type ResourcePage } from "../resources-protocol";
+import { SessionControlError } from "./session-control-service";
+
+const IMAGE_MIME_TYPES: Readonly<Record<string, string>> = {
+	png: "image/png",
+	jpg: "image/jpeg",
+	jpeg: "image/jpeg",
+	gif: "image/gif",
+	webp: "image/webp",
+};
+
 export class StudioResourceService {
 	constructor(readonly session: AgentSession) {}
 	async local(operation: LocalResourceOperation): Promise<unknown> {
 		if (operation.sessionId !== this.session.sessionId || !this.session.studioToolSession)
-			throw Error("Local resources require the active session");
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("本地资源需要当前活动会话。", "Local resources require the active session"),
+			);
 		const context = sessionResolveContext(this.session.studioToolSession);
 		const options = LocalProtocolHandler.resolveOptions(context);
-		if (!options) throw Error("Session local resource mapping is unavailable");
+		if (!options)
+			throw new SessionControlError(
+				"CAPABILITY_UNAVAILABLE",
+				runtimeText("会话本地资源映射不可用。", "Session local resource mapping is unavailable"),
+			);
 		const localRootPath = resolveLocalRoot(options);
 		if (operation.kind === "resource.local.ensureDir") {
 			await fs.mkdir(localRootPath, { recursive: true });
@@ -47,19 +64,38 @@ export class StudioResourceService {
 		}
 		const handler = new LocalProtocolHandler();
 		const located = await handler.locate(parseInternalUrl(operation.uri), context);
-		if (!located) throw Error("Local file no longer exists");
+		if (!located)
+			throw new SessionControlError(
+				"INVALID_ARGUMENT",
+				runtimeText("本地文件已不存在。", "Local file no longer exists"),
+			);
 		const lock = operation.kind === "resource.local.save" ? await acquireFileLock(located) : undefined;
 		try {
 			const stat = await fs.stat(located);
 			if (!stat.isFile() || stat.size > 512 * 1024)
-				throw Error("The text editor supports regular files up to 512 KiB");
+				throw new SessionControlError(
+					"CAPABILITY_UNAVAILABLE",
+					runtimeText("文本编辑器仅支持不超过 512 KiB 的常规文件。", "The text editor supports regular files up to 512 KiB"),
+				);
 			const bytes = await fs.readFile(located);
-			if (bytes.includes(0)) throw Error("This local resource is binary");
+			if (bytes.includes(0))
+				throw new SessionControlError(
+					"CAPABILITY_UNAVAILABLE",
+					runtimeText("此本地资源为二进制文件。", "This local resource is binary"),
+				);
 			const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 			const version = createHash("sha256").update(bytes).digest("hex");
-			if (operation.sessionId !== this.session.sessionId) throw Error("Session changed while opening local file");
+			if (operation.sessionId !== this.session.sessionId)
+				throw new SessionControlError(
+					"COMMAND_BLOCKED",
+					runtimeText("打开本地文件时会话已变更。", "Session changed while opening local file"),
+				);
 			if (operation.kind === "resource.local.open") return { uri: operation.uri, version, text };
-			if (version !== operation.version) throw Error("The local file changed; reopen it before saving");
+			if (version !== operation.version)
+				throw new SessionControlError(
+					"COMMAND_BLOCKED",
+					runtimeText("本地文件已变更；请重新打开后再保存。", "The local file changed; reopen it before saving"),
+				);
 			await writeFileAtomically(located, operation.text, stat.mode & 0o777);
 			return { saved: true, uri: operation.uri, version: createHash("sha256").update(operation.text).digest("hex") };
 		} finally {
@@ -69,7 +105,10 @@ export class StudioResourceService {
 
 	async read(operation: ResourceOperation): Promise<ResourcePage> {
 		if (operation.sessionId !== this.session.sessionId || !this.session.studioToolSession)
-			throw Error("Resource session is no longer active");
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("资源会话已不再活动。", "Resource session is no longer active"),
+			);
 		const handlers: Record<string, ProtocolHandler> = {
 			local: new LocalProtocolHandler(),
 			omp: new OmpProtocolHandler(),
@@ -116,31 +155,33 @@ export class StudioResourceService {
 			if (located) {
 				const stat = await fs.stat(located);
 				if (stat.isFile()) {
-					if (stat.size > 16 * 1024 * 1024) throw Error("Resource exceeds the 16 MiB viewer limit");
+					if (stat.size > 16 * 1024 * 1024)
+						throw new SessionControlError(
+							"CAPABILITY_UNAVAILABLE",
+							runtimeText("资源超过查看器的 16 MiB 上限。", "Resource exceeds the 16 MiB viewer limit"),
+						);
 					bytes = await fs.readFile(located);
-					const imageType = /\.(png|jpe?g|gif|webp)$/i.exec(located)?.[1];
+					const imageType = /\.(png|jpe?g|gif|webp)$/i.exec(located)?.[1]?.toLowerCase();
 					if (imageType || scheme === "attachment") {
 						const resized = await resizeImage(
 							{
 								type: "image",
 								data: Buffer.from(bytes).toString("base64"),
-								mimeType:
-									imageType === "png"
-										? "image/png"
-										: imageType === "gif"
-											? "image/gif"
-											: imageType === "webp"
-												? "image/webp"
-												: "image/jpeg",
+								mimeType: imageType ? IMAGE_MIME_TYPES[imageType]! : "image/jpeg",
 							},
 							{ maxBytes: 300000, maxWidth: 1280, maxHeight: 1280 },
 						);
-						if (resized.data.length > 600000) throw Error("Resource image exceeds preview budget");
+						if (resized.data.length > 600000)
+							throw new SessionControlError(
+								"CAPABILITY_UNAVAILABLE",
+								runtimeText("资源图片超过预览大小上限。", "Resource image exceeds preview budget"),
+							);
 						image = { mimeType: resized.mimeType, data: resized.data };
 						content = `${resized.originalWidth}×${resized.originalHeight} → ${resized.width}×${resized.height}`;
 					} else {
 						if (bytes.includes(0))
-							throw Error(
+							throw new SessionControlError(
+								"CAPABILITY_UNAVAILABLE",
 								runtimeText(
 									"二进制资源，请使用反汇编器或其原生应用",
 									"Binary resource; use the Disassembler panel or its native application",
@@ -155,15 +196,26 @@ export class StudioResourceService {
 			const resolved = await handler.resolve(url, context);
 			content = typeof resolved.content === "string" ? resolved.content : resolved.content.toString("utf8");
 		}
-		if (Buffer.byteLength(content) > 16 * 1024 * 1024) throw Error("Resource exceeds viewer budget");
+		if (Buffer.byteLength(content) > 16 * 1024 * 1024)
+			throw new SessionControlError(
+				"CAPABILITY_UNAVAILABLE",
+				runtimeText("资源超过查看器大小上限。", "Resource exceeds viewer budget"),
+			);
 		const version = createHash("sha256")
 			.update(bytes ?? content)
 			.digest("hex");
 		if (operation.version && operation.version !== version)
-			throw Error("Resource changed; restart from the first page");
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("资源已变更；请从第一页重新读取。", "Resource changed; restart from the first page"),
+			);
 		const lines = content.split("\n");
 		const offset = operation.offset ?? 0;
-		if (offset > lines.length) throw Error("Resource page is out of range");
+		if (offset > lines.length)
+			throw new SessionControlError(
+				"INVALID_ARGUMENT",
+				runtimeText("资源页超出范围。", "Resource page is out of range"),
+			);
 		const selected = lines.slice(offset, offset + 100);
 		const result: ResourcePage = {
 			uri: operation.uri,
@@ -175,7 +227,11 @@ export class StudioResourceService {
 			...(offset + selected.length < lines.length ? { nextOffset: offset + selected.length } : {}),
 			...(image ? { image } : {}),
 		};
-		if (operation.sessionId !== this.session.sessionId) throw Error("Resource session changed while reading");
+		if (operation.sessionId !== this.session.sessionId)
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("读取资源时会话已变更。", "Resource session changed while reading"),
+			);
 		return result;
 	}
 }

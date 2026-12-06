@@ -53,9 +53,13 @@ function retainedStatement(statement) {
     isPureKindPredicate(statement);
 }
 
-function formatImport(declaration, references) {
+function formatImport(declaration, references, valuesByModule) {
   const clause = declaration.importClause;
   if (!clause || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings)) return "";
+  const original = declaration.moduleSpecifier.text;
+  if (!original.startsWith("./")) throw new Error(`Contract import must stay local: ${original}`);
+  const specifier = original.replace(/\.js$/u, "");
+  const exportedValues = valuesByModule.get(specifier.slice(2));
   const valueImports = [];
   const typeImports = [];
   for (const item of clause.namedBindings.elements) {
@@ -63,16 +67,13 @@ function formatImport(declaration, references) {
     if (!references.has(local)) continue;
     const imported = item.propertyName?.text ?? local;
     const binding = imported === local ? local : `${imported} as ${local}`;
-    if (item.isTypeOnly || !(/(?:_KINDS|_READ_KINDS)$/u.test(imported) || /^is\w*Kind$/u.test(imported))) {
+    if (clause.isTypeOnly || item.isTypeOnly || !exportedValues?.has(imported)) {
       typeImports.push(binding);
     } else {
       valueImports.push(binding);
     }
   }
   if (valueImports.length === 0 && typeImports.length === 0) return "";
-  const original = declaration.moduleSpecifier.text;
-  if (!original.startsWith("./")) throw new Error(`Contract import must stay local: ${original}`);
-  const specifier = original.replace(/\.js$/u, "");
   const lines = [];
   if (valueImports.length) lines.push(`import { ${valueImports.join(", ")} } from ${JSON.stringify(specifier)};`);
   if (typeImports.length) lines.push(`import type { ${typeImports.join(", ")} } from ${JSON.stringify(specifier)};`);
@@ -112,11 +113,19 @@ export async function buildStudioProtocolMirrors(contractsDirectory = sourceDire
   const checker = program.getTypeChecker();
   const printer = ts.createPrinter({ newLine: ts.NewLineKind.LineFeed });
   const outputs = new Map();
-  for (const file of files) {
+  const modules = files.map(file => {
     const sourceFile = program.getSourceFile(join(contractsDirectory, file));
     const statements = sourceFile.statements.filter(retainedStatement);
+    const values = new Set(statements.flatMap(statement =>
+      ts.isVariableStatement(statement)
+        ? statement.declarationList.declarations.map(declaration => declaration.name.text)
+        : ts.isFunctionDeclaration(statement) ? [statement.name.text] : [],
+    ));
+    return { file, sourceFile, statements, values };
+  });
+  const valuesByModule = new Map(modules.map(({ file, values }) => [file.slice(0, -3), values]));
+  for (const { file, sourceFile, statements, values: retainedValues } of modules) {
     if (statements.length === 0) continue;
-    const retainedValues = new Set(statements.filter(ts.isVariableStatement).flatMap(statement => statement.declarationList.declarations.map(declaration => declaration.name.text)));
     const aliases = new Map();
     const transform = ts.transform(statements, [context => node => {
       function visit(current) {
@@ -136,13 +145,13 @@ export async function buildStudioProtocolMirrors(contractsDirectory = sourceDire
     const references = new Set(statements.flatMap(statement => [...identifierReferences(statement)]));
     const imports = sourceFile.statements
       .filter(ts.isImportDeclaration)
-      .map(declaration => formatImport(declaration, references))
+      .map(declaration => formatImport(declaration, references, valuesByModule))
       .filter(Boolean);
     const declarations = transform.transformed.map(statement => printer.printNode(ts.EmitHint.Unspecified, statement, sourceFile));
     const unformatted = `${header}\n${[...imports, ...aliases.values(), ...declarations].join("\n\n")}\n`;
     transform.dispose();
     const output = format ? await format(join(contractsDirectory, file), unformatted) : unformatted;
-    if (/\b(?:validate|assert|parse)\w*(?:Result|Event)\w*\b/u.test(output)) {
+    if (/\b(?:function|const)\s+(?:validate|assert|parse)\w*(?:Result|Event)\w*\b/u.test(output)) {
       throw new Error(`Output validator found in generated contract: ${file}`);
     }
     if (/from ["']\.\/[^"']+\.js["']/u.test(output)) throw new Error(`Unstripped .js import in generated contract: ${file}`);

@@ -43,6 +43,15 @@ export class StudioRatchetService {
 	#disposed = false;
 	#creating = false;
 	constructor(readonly session: AgentSession) {}
+	get running(): boolean {
+		return (
+			this.#creating ||
+			this.#active.size > 0 ||
+			this.#locks.size > 0 ||
+			this.#reviews.size > 0 ||
+			this.#saves.size > 0
+		);
+	}
 	#source(): ToolSession {
 		const value = this.session.studioToolSession;
 		if (!value) throw new SessionControlError("COMMAND_BLOCKED", "Ratchet needs an initialized tool session");

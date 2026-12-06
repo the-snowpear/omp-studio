@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rename, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import type {
@@ -17,7 +20,7 @@ import type { OperatorStateSnapshot, RuntimeEpoch, RuntimeId, SessionId, StateVe
 import { StudioHostClientFacade, createDefaultHostDiagnosticsFactory, type StudioHostClientFacadeOptions } from "../src/index.js";
 import { SharedProjectReads } from "../src/shared-reads.js";
 import type { HostSemanticCommandService } from "../src/services.js";
-import type { HostBackend } from "@omp-studio/studio-host";
+import { createWorkspaceMoveService, WorkspaceRegistry, type HostBackend } from "@omp-studio/studio-host";
 
 const snapshot: OperatorStateSnapshot = {
   runtimeId: "runtime-1" as RuntimeId,
@@ -280,6 +283,63 @@ test("session.delete rejects an empty threadId", async () => {
         typeof error === "object" && error !== null && (error as { code?: string }).code === "INVALID_ARGUMENT",
     );
   } finally {
+    await facade.close();
+  }
+});
+
+test("workspace move receipts retain actionable error codes and follow the current language", async t => {
+  const previous = process.env.OMP_STUDIO_LOCALE;
+  const root = await mkdtemp(join(tmpdir(), "studio-workspace-move-receipts-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = join(root, "before");
+  const destination = join(root, "occupied");
+  const parked = join(root, "parked");
+  await mkdir(source);
+  await mkdir(destination);
+  const registry = new WorkspaceRegistry(join(root, "profile", "workspaces.json"));
+  const project = await registry.upsertByPath(source);
+  const move = createWorkspaceMoveService({ registry, coordinate: async () => assert.fail("rejected move must not stop residents") });
+  const facade = makeFacade(service(), {
+    workspaces: {
+      list: () => ({ workspaces: [] }),
+      open: async () => assert.fail("move receipt must not open a workspace"),
+      pick: async () => assert.fail("move receipt must not pick a workspace"),
+      move: async (input: { workspaceId: WorkspaceId; destination: string }) => {
+        await move(input.workspaceId, input.destination);
+        return { workspaces: [] };
+      },
+    },
+  });
+  const events: ClientEvent[] = [];
+  facade.subscribe({ scope: "all" }, event => events.push(event));
+  try {
+    for (const [index, locale] of ["zh", "en", "zh"].entries()) {
+      process.env.OMP_STUDIO_LOCALE = locale;
+      for (const missing of [false, true]) {
+        if (missing) await rename(source, parked);
+        const requestId = `move-error-${index}-${missing}` as CommandRequestId;
+        await facade.command({
+          commandName: "workspace.move",
+          input: { workspaceId: project.workspaceId as WorkspaceId, destination },
+          requestId,
+          idempotencyKey: requestId as unknown as IdempotencyKey,
+        });
+        const { receipt } = await waitForReceipt(events, requestId);
+        assert.equal(receipt.status, "failed");
+        if (receipt.status === "failed") {
+          assert.deepEqual(receipt.error, {
+            code: missing ? "CAPABILITY_UNAVAILABLE" : "INVALID_ARGUMENT",
+            message: missing
+              ? locale === "zh" ? "项目文件夹不可用" : "The project folder is unavailable"
+              : locale === "zh" ? "目标位置已存在" : "The destination already exists",
+          });
+        }
+        if (missing) await rename(parked, source);
+      }
+    }
+  } finally {
+    if (previous === undefined) delete process.env.OMP_STUDIO_LOCALE;
+    else process.env.OMP_STUDIO_LOCALE = previous;
     await facade.close();
   }
 });

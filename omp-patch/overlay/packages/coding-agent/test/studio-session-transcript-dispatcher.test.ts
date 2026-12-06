@@ -16,6 +16,7 @@ import { StudioSessionTranscriptService } from "@oh-my-pi/pi-coding-agent/studio
 import { StudioStateProjector } from "@oh-my-pi/pi-coding-agent/studio/state-projector";
 import type { StudioHostRuntime } from "@oh-my-pi/pi-coding-agent/studio/studio-host-mode";
 import { TempDir } from "@oh-my-pi/pi-utils";
+import { StudioSecretsService } from "../src/studio/services/secrets-service";
 
 class FakeSession {
 	isStreaming = false;
@@ -50,7 +51,7 @@ function transcriptFixture(
 		session,
 		sessionManager: manager,
 		services: {
-			workbench: { views: { cancelClose: () => {} } },
+			workbench: { secrets: new StudioSecretsService(session as never), views: { cancelClose: () => {} } },
 			live: new StudioLiveService(),
 			pause: new StudioPauseService(),
 			loop: new StudioLoopService({

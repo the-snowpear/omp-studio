@@ -141,6 +141,24 @@ export class StudioBrowserObservationService {
 	) {
 		this.#activity = new StudioBrowserActivity(session);
 	}
+	get running(): boolean {
+		if (this.#nativeWebMcp?.running) return true;
+		for (const observation of this.#observations.values())
+			if (
+				observation.pendingCalls > 0 ||
+				observation.pendingInputs > 0 ||
+				observation.resuming ||
+				observation.returning
+			)
+				return true;
+		const owners = this.#owners();
+		for (const row of listTabs()) {
+			const tab = getTab(row.name);
+			if (tab?.state === "alive" && tab.ownerSessionId && owners.has(tab.ownerSessionId) && tab.pending.size > 0)
+				return true;
+		}
+		return false;
+	}
 	#owners(): Map<string, string> {
 		const owners = new Map<string, string>();
 		for (const session of ownedStudioSessions(this.session)) {

@@ -163,6 +163,7 @@ export class StudioManagedBrowserService {
 	#descriptor?: string;
 	#control: "agent" | "human" | "waiting" = "waiting";
 	#pending = 0;
+	#preparing = 0;
 	#initialized = false;
 	#drained = new Set<() => void>();
 	#disposed = false;
@@ -175,6 +176,9 @@ export class StudioManagedBrowserService {
 		},
 	) {
 		if (options.enabled && options.directory) services.set(session.sessionId, this);
+	}
+	get running(): boolean {
+		return this.#pending > 0 || this.#preparing > 0;
 	}
 	#ensureReady(): Promise<void> {
 		if (!this.options.enabled || !this.options.directory || this.#disposed)
@@ -210,36 +214,46 @@ export class StudioManagedBrowserService {
 		if (this.#disposed) this.dispose();
 	}
 	async begin(signal?: AbortSignal, readOnly = false): Promise<() => void> {
-		await this.#ensureReady();
-		const deadline = Date.now() + 15000;
-		while (!this.#disposed && (!this.#server?.bridge.ready || !this.#initialized) && Date.now() < deadline) {
-			if (signal?.aborted) throw signal.reason;
-			await Bun.sleep(50);
-		}
-		if (signal?.aborted) throw signal.reason;
-		if (this.#disposed || !this.#server?.bridge.ready)
-			throw new ToolError(
-				"The Studio browser is disconnected. Reconnect the local desktop browser before continuing.",
-			);
-		if (!readOnly && this.#control !== "agent")
-			throw new ToolError(
-				"The user controls this chat's browser. Wait for the user to return browser control; other work may continue.",
-			);
-		this.#pending++;
-		return () => {
-			this.#pending--;
-			if (!this.#pending) {
-				for (const resolve of this.#drained) resolve();
-				this.#drained.clear();
+		this.#preparing++;
+		try {
+			await this.#ensureReady();
+			const deadline = Date.now() + 15000;
+			while (!this.#disposed && (!this.#server?.bridge.ready || !this.#initialized) && Date.now() < deadline) {
+				if (signal?.aborted) throw signal.reason;
+				await Bun.sleep(50);
 			}
-		};
+			if (signal?.aborted) throw signal.reason;
+			if (this.#disposed || !this.#server?.bridge.ready)
+				throw new ToolError(
+					"The Studio browser is disconnected. Reconnect the local desktop browser before continuing.",
+				);
+			if (!readOnly && this.#control !== "agent")
+				throw new ToolError(
+					"The user controls this chat's browser. Wait for the user to return browser control; other work may continue.",
+				);
+			this.#pending++;
+			return () => {
+				this.#pending--;
+				if (!this.#pending) {
+					for (const resolve of this.#drained) resolve();
+					this.#drained.clear();
+				}
+			};
+		} finally {
+			this.#preparing--;
+		}
 	}
 	async prepare(sessionId: string): Promise<{ sessionId: string; descriptorId: string }> {
 		if (sessionId !== this.session.sessionId) throw new ToolError("Managed browser belongs to another chat.");
-		await this.#ensureReady();
-		if (!this.#descriptor || this.#disposed)
-			throw new ToolError("Managed browser requires the local Studio desktop.");
-		return { sessionId, descriptorId: path.basename(this.#descriptor) };
+		this.#preparing++;
+		try {
+			await this.#ensureReady();
+			if (!this.#descriptor || this.#disposed)
+				throw new ToolError("Managed browser requires the local Studio desktop.");
+			return { sessionId, descriptorId: path.basename(this.#descriptor) };
+		} finally {
+			this.#preparing--;
+		}
 	}
 	async setControl(mode: "agent" | "human"): Promise<void> {
 		this.#control = "waiting";

@@ -40,13 +40,15 @@ import type {
   StudioInteractionForward,
   StudioTelemetryForward,
 } from "@omp-studio/studio-host";
-import { isAllowListedConversationKind } from "@omp-studio/studio-host";
+import { isAllowListedConversationKind, StudioHostError } from "@omp-studio/studio-host";
 import type { HostEventContext } from "../events.js";
 import { buildDiagnosticsReadModel, neutralCapabilityManifest, neutralCommandManifest, redactText } from "../read-models.js";
 import { mapRemoteInteractionToClient } from "../interaction-map.js";
+import { hostText } from "../locale.js";
 import {
   formatRuntimeDisconnectMessage,
   formatRuntimeUnavailableMessage,
+  isClientError,
   toClientError,
   type HostManifestProvider,
   type HostRuntimeAccess,
@@ -228,19 +230,32 @@ export class RuntimeFacade {
 
   async query(request: ClientQueryRequest): Promise<ClientQueryResponse | undefined> {
     if (isSensitiveOperationKind(request.queryName)) {
-      const runtime = this.#context.options.runtime;
-      const session = runtime?.currentSession?.() ?? runtime?.session;
-      const snapshot = session?.publication()?.snapshot;
-      if (!session || !snapshot) throw unavailableError("Secret protection requires a connected Runtime");
+      const session = this.runtimeSession();
+      const snapshot = this.currentSnapshotRef();
+      if (!session || !snapshot) {
+        throw unavailableError(hostText("秘密保护需要连接 Runtime", "Secret protection requires a connected Runtime"));
+      }
       // A query response is private to its caller: no command registry, event bus,
       // diagnostics payload, or broadcast snapshot ever owns this input.
       try {
-        const receipt = await session.invoke({ type: "studio.request", requestId: randomUUID(), runtimeEpoch: snapshot.runtimeEpoch,
-          operation: { ...request.input, kind: request.queryName } as SecretsOperation } as StudioRequest);
-        if (receipt.status !== "completed") throw unavailableError("Secret operation unavailable");
+        const receipt = await session.invoke({
+          type: "studio.request",
+          requestId: randomUUID(),
+          runtimeEpoch: snapshot.runtimeEpoch,
+          operation: { ...request.input, kind: request.queryName } as SecretsOperation,
+        } as StudioRequest);
+        if (receipt.status !== "completed") {
+          if (receipt.error && receipt.error.code !== "INTERNAL_ERROR") {
+            throw new StudioHostError(receipt.error.code, receipt.error.message);
+          }
+          throw unavailableError(hostText("秘密操作不可用", "Secret operation unavailable"));
+        }
         return { ok: true, queryName: request.queryName, result: receipt.result } as ClientQueryResponse;
-      } catch {
-        throw unavailableError("Secret operation unavailable");
+      } catch (error) {
+        if (isClientError(error) || (error instanceof StudioHostError && error.code !== "INTERNAL_ERROR")) {
+          throw toClientError(error);
+        }
+        throw unavailableError(hostText("秘密操作不可用", "Secret operation unavailable"));
       }
     }
     switch (request.queryName) {

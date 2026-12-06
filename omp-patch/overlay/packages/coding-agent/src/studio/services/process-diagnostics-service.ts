@@ -40,6 +40,10 @@ export class StudioProcessDiagnosticsService {
 		this.#files = files ?? (root ? new StudioMediaFiles(root) : undefined);
 	}
 
+	get running(): boolean {
+		return this.#capturing;
+	}
+
 	async execute(operation: ProcessDiagnosticsOperation) {
 		if (this.session.sessionId !== operation.sessionId)
 			throw new SessionControlError(

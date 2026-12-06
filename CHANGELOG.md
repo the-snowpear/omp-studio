@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 修复 Skills 读取与同类长工具正文无限撑高的问题；保留 Markdown 排版，加入限高与卡内滚动，并恢复缺少类型信息的技能正文解析。
 - Cap Skills reads and other long tool bodies with in-card scrolling while preserving Markdown formatting, including skill content without MIME metadata.
+- 修复 Runtime 19.4.3 迁移后的秘密粘贴与保存、数字 slash 绑定、工具拦截规则草稿、资源领域错误和活跃 Worker 回收；断连时清除秘密描述，秘密值继续使用 Runtime 私有输入通道。
+- Fix secret paste/save, numbered slash bindings, tool-rule drafts, resource domain errors and active-worker recycling after the Runtime 19.4.3 migration; clear secret descriptors on disconnect and keep values on the private Runtime input channel.
+- 修复浏览器下载覆盖与通知语言、GitLab 审批和分页、工作区迁移部分成功状态，以及 MCP 预览重连和协议／模型目录同步错误处理。
+- Fix browser download overwrite and notification locale, GitLab approval and pagination, partially completed workspace moves, MCP preview reconnects, and protocol/model-catalog synchronization errors.
 
 ## [0.2.14] - 2026-12-04
 

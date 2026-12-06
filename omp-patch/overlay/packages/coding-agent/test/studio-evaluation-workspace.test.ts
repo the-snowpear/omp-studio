@@ -261,6 +261,33 @@ for (const [spec, requests] of [
 	});
 }
 
+it("missing evaluation reports and verified patches have distinct localized errors", async () => {
+	const id = "7d843df1-05ee-4456-8e18-a62e0049304c";
+	const runner = {
+		spec: { kind: "ratchet", flow: "missing-export" },
+		read: async () => ({ state: "completed", completed: 0, total: 0, failed: 0, cost: 0, metrics: [], detail: {}, rows: [], report: undefined }),
+		patch: async () => undefined,
+		stop: () => {},
+	} as unknown as EvaluationRatchetRunner;
+	vi.spyOn(EvaluationRatchetRunner, "restore").mockResolvedValue(runner);
+	const service = new StudioEvaluationWorkspaceService(makeSession());
+	const previous = process.env.OMP_STUDIO_LOCALE;
+	try {
+		for (const [locale, report, patch] of [
+			["zh", "没有可用的评估报告。", "没有可用的已验证最佳版本补丁。"],
+			["en", "No evaluation report is available", "No verified best-version patch is available"],
+		]) {
+			process.env.OMP_STUDIO_LOCALE = locale;
+			await expect(service.execute({ kind: "evaluation.runtime.report", id })).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE", message: report });
+			await expect(service.execute({ kind: "evaluation.runtime.patch", id })).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE", message: patch });
+		}
+	} finally {
+		service.dispose();
+		if (previous === undefined) delete process.env.OMP_STUDIO_LOCALE;
+		else process.env.OMP_STUDIO_LOCALE = previous;
+	}
+});
+
 it("exports one JSON snapshot across report chunks and refreshes the next export", async () => {
 	const id = "2ca83f12-a51e-4a29-9b28-9ec567045a92";
 	const spec: RatchetEvaluationSpec = {

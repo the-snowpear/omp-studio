@@ -1,4 +1,4 @@
-import { describe, expect, test, spyOn, afterEach } from "bun:test";
+import { describe, expect, test, spyOn, afterEach, vi } from "bun:test";
 import type { AgentSession } from "../src/session/agent-session";
 import type { SessionEntry } from "../src/session/session-entries";
 import { PromptScheduler, type ScheduledPromptsEntryData } from "../src/session/scheduled-prompts";
@@ -6,6 +6,43 @@ import { StudioScheduledPromptsService } from "../src/studio/services/scheduled-
 import { createSessionSlot } from "../src/studio/host/session-recreate";
 import { createStudioMainWorkerSupervisor } from "../src/studio/host/worker-supervisor";
 import type { StudioHostRuntime } from "../src/studio/host/bootstrap";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Settings } from "../src/config/settings";
+import { StudioWorkbenchService } from "../src/studio/services/workbench-service";
+import { StudioProcessDiagnosticsService } from "../src/studio/services/process-diagnostics-service";
+import { StudioMaintenanceService } from "../src/studio/services/maintenance-service";
+import { StudioMediaFiles } from "../src/studio/services/media-files";
+
+function idleWorkbench(): StudioWorkbenchService {
+	const idle = { running: false };
+	return {
+		hasActiveWork: StudioWorkbenchService.prototype.hasActiveWork,
+		processDiagnostics: idle,
+		liveAudio: idle,
+		skillshare: idle,
+		modelAuth: { isBusy: () => false },
+		disassembler: idle,
+		agentBtw: idle,
+		benchmarks: idle,
+		evaluations: idle,
+		media: idle,
+		prediction: idle,
+		portability: idle,
+		compression: idle,
+		worktrees: idle,
+		queuedCompaction: idle,
+		ratchet: idle,
+		maintenance: idle,
+		runtimeFeatures: { mcpAuth: idle },
+		judgments: idle,
+		managedBrowser: idle,
+		browserObservation: idle,
+		computerObservation: idle,
+		computerWorkspace: idle,
+	} as unknown as StudioWorkbenchService;
+}
 
 function fixture(now = Date.now()) {
 	let entries: SessionEntry[] = [];
@@ -104,39 +141,116 @@ describe("Studio scheduled prompts", () => {
 			},
 		});
 		scheduler.add("future", Date.now() + 3600_000);
-		const idle = { running: false };
 		const runtime = {
 			services: {
 				live: { state: () => ({ status: "off" }) },
 				idleMaintenance: { keepWorkerLive: () => false },
 				interaction: { pending: () => undefined },
 				jobs: { list: () => [] },
-				workbench: {
-					liveAudio: idle,
-					skillshare: idle,
-					modelAuth: { isBusy: () => false },
-					disassembler: idle,
-					agentBtw: idle,
-					benchmarks: idle,
-					evaluations: idle,
-					media: idle,
-					prediction: idle,
-					portability: idle,
-					compression: idle,
-					worktrees: idle,
-				},
+				workbench: idleWorkbench(),
 			},
 		} as unknown as StudioHostRuntime;
+		vi.useFakeTimers();
 		const supervisor = createStudioMainWorkerSupervisor(createSessionSlot(session), runtime, {
 			workerIdleSleepMs: 5,
 			workerIdleRecycleMs: 10,
 		});
 		try {
-			await Bun.sleep(35);
+			vi.advanceTimersByTime(35);
+			await Promise.resolve();
 			expect(supervisor.residency()).toBe("active");
 			expect(disposed).toBe(false);
 		} finally {
 			await supervisor.dispose();
+			vi.useRealTimers();
 		}
 	});
+
+	test.each(["diagnostics", "maintenance"] as const)(
+		"an idle worker retains active %s work and recycles after it completes",
+		async kind => {
+			const { session } = fixture();
+			const root = await mkdtemp(join(tmpdir(), "studio-idle-capture-"));
+			let disposed = false;
+			Object.assign(session, {
+				settings: Settings.isolated(),
+				isStreaming: false,
+				isCompacting: false,
+				subscribe: () => () => {},
+				sessionManager: { ensureOnDisk: async () => {}, flush: async () => {} },
+				dispose: async () => { disposed = true; },
+			});
+			const files = new StudioMediaFiles(root);
+			const workbench = idleWorkbench();
+			const entered = Promise.withResolvers<void>();
+			const release = Promise.withResolvers<void>();
+			const output = files.outputBytes.bind(files);
+			const delayedOutput = spyOn(files, "outputBytes").mockImplementation(async (...args) => {
+				entered.resolve();
+				await release.promise;
+				return output(...args);
+			});
+			let operation: Promise<unknown>;
+			if (kind === "diagnostics") {
+				const service = new StudioProcessDiagnosticsService(session, files);
+				Object.assign(workbench, { processDiagnostics: service });
+				operation = service.execute({
+					kind: "diagnostics.debug.capture", sessionId: session.sessionId, capture: { kind: "memory" },
+				});
+			} else {
+				const service = new StudioMaintenanceService(session, files);
+				Object.assign(workbench, { maintenance: service });
+				session.exportToHtml = async file => {
+					entered.resolve();
+					await release.promise;
+					await Bun.write(file!, "<!doctype html><title>Session export</title>");
+					return file!;
+				};
+				operation = service.execute({ kind: "maintenance.session.export", sessionId: session.sessionId, format: "html" });
+			}
+			const runtime = {
+				services: {
+					live: { state: () => ({ status: "off" }) },
+					idleMaintenance: { keepWorkerLive: () => false },
+					interaction: { pending: () => undefined },
+					jobs: { list: () => [] },
+					workbench,
+				},
+			} as unknown as StudioHostRuntime;
+			vi.useFakeTimers();
+			const supervisor = createStudioMainWorkerSupervisor(createSessionSlot(session), runtime, {
+				workerIdleSleepMs: 5, workerIdleRecycleMs: 10,
+			});
+			try {
+				await entered.promise;
+				expect(workbench.hasActiveWork()).toBe(true);
+				vi.advanceTimersByTime(35);
+				await Promise.resolve();
+				expect(supervisor.residency()).toBe("active");
+				expect(disposed).toBe(false);
+				release.resolve();
+				await operation;
+				expect(workbench.hasActiveWork()).toBe(false);
+				const sleeping = Promise.withResolvers<void>();
+				const dormant = Promise.withResolvers<void>();
+				supervisor.onChange(() => {
+					if (supervisor.residency() === "sleeping") sleeping.resolve();
+					if (supervisor.residency() === "dormant") dormant.resolve();
+				});
+				vi.advanceTimersByTime(5);
+				await sleeping.promise;
+				vi.advanceTimersByTime(5);
+				await dormant.promise;
+				expect(supervisor.residency()).toBe("dormant");
+				expect(disposed).toBe(true);
+			} finally {
+				release.resolve();
+				await operation;
+				delayedOutput.mockRestore();
+				await supervisor.dispose();
+				vi.useRealTimers();
+				await rm(root, { recursive: true, force: true });
+			}
+		},
+	);
 });

@@ -183,11 +183,6 @@ export function createInitialClientState(ui: ClientUiState = EMPTY_UI): ClientSt
  * listed explicitly as `false`.
  */
 const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
-  "secrets.detectPaste": true,
-  "secrets.register": true,
-  "secrets.listMeta": true,
-  "secrets.remove": true,
-  "secrets.activate": true,
   "richText.submit": true,
   "session.schedule.list": false,
   "session.schedule.add": true,

@@ -62,6 +62,8 @@ it("mounts and removes preview servers without Host commands or demo marks when 
   fireEvent.change(dialog.getByRole("textbox", { name: "Server name" }), { target: { value: "preview-only" } });
   fireEvent.change(dialog.getByRole("textbox", { name: "Executable command" }), { target: { value: "node" } });
   fireEvent.click(dialog.getByRole("button", { name: "Mount" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Reconnect preview-only" }));
+  await waitFor(() => expect(within(screen.getByRole("article", { name: "preview-only" })).getByText("Tools ready")).toBeTruthy());
   fireEvent.click(await screen.findByRole("button", { name: "Unmount preview-only" }));
   await waitFor(() => expect(screen.queryByText("preview-only")).toBeNull());
   expect(screen.queryByText(/^Demo/)).toBeNull();

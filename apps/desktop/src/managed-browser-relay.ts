@@ -242,11 +242,11 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
       switch (message.t) {
         case "studioControlResult": {
           const pending = link.controls.get(message.id);
-          if (pending) { clearTimeout(pending.timer); link.controls.delete(message.id); if (message.ok) pending.resolve(); else pending.reject(new Error(message.error ?? "Browser control handoff failed.")); }
+          if (pending) { clearTimeout(pending.timer); link.controls.delete(message.id); if (message.ok) pending.resolve(); else pending.reject(new Error(message.error ?? desktopText("浏览器控制权交接失败。", "Browser control handoff failed."))); }
           return;
         }
         case "rpc":
-          void this.#rpc(link, message).then(result => this.#send(link, { t: "rpcResult", id: message.id, ok: true, result }), error => this.#send(link, { t: "rpcResult", id: message.id, ok: false, error: error instanceof Error ? error.message : "Browser operation failed" }));
+          void this.#rpc(link, message).then(result => this.#send(link, { t: "rpcResult", id: message.id, ok: true, result }), error => this.#send(link, { t: "rpcResult", id: message.id, ok: false, error: error instanceof Error ? error.message : desktopText("浏览器操作失败", "Browser operation failed") }));
           return;
         case "reload":
         case "input":
@@ -260,7 +260,7 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
     socket.addEventListener("error", () => socket.close());
   }
   #disconnect(link: Link): void {
-    for (const pending of link.controls.values()) { clearTimeout(pending.timer); pending.reject(new Error("Runtime disconnected during browser control handoff.")); }
+    for (const pending of link.controls.values()) { clearTimeout(pending.timer); pending.reject(new Error(desktopText("浏览器控制权交接期间，Runtime 已断开连接。", "Runtime disconnected during browser control handoff."))); }
     link.controls.clear();
     for (const finish of link.pendingNames.values()) finish();
     for (const pending of link.pendingDownloads) pending.reject(new Error(desktopText("下载开始前，Runtime 已断开连接。", "Runtime disconnected before the download started.")));
@@ -273,10 +273,10 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
     }
   }
   #requestControl(link: Link, control: "human" | "agent"): Promise<void> {
-    if (link.socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error("Runtime browser connection is unavailable."));
+    if (link.socket.readyState !== WebSocket.OPEN) return Promise.reject(new Error(desktopText("Runtime 浏览器连接不可用。", "Runtime browser connection is unavailable.")));
     const id = this.#nextControl++;
     return new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => { link.controls.delete(id); reject(new Error("Browser handoff is still waiting for the current operation. Retry after it finishes.")); }, 60000);
+      const timer = setTimeout(() => { link.controls.delete(id); reject(new Error(desktopText("浏览器交接仍在等待当前操作，请在操作完成后重试。", "Browser handoff is still waiting for the current operation. Retry after it finishes."))); }, 60000);
       link.controls.set(id, { resolve, reject, timer });
       this.#send(link, { t: "studioControl", id, control });
     });
@@ -320,7 +320,7 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
   #page(link: Link, tabId: number | undefined): ManagedBrowserPage {
     const pageId = tabId === undefined ? undefined : this.#pagesByNumber.get(tabId);
     const page = pageId ? this.options.manager.store.page(pageId) : undefined;
-    if (!page || page.sessionId !== link.descriptor.sessionId) throw new Error("This browser page does not belong to the connected chat.");
+    if (!page || page.sessionId !== link.descriptor.sessionId) throw new Error(desktopText("此浏览器页面不属于已连接的对话。", "This browser page does not belong to the connected chat."));
     return page;
   }
   async #attach(link: Link, tabId: number): Promise<WebContents> {
@@ -335,7 +335,7 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
         contents.debugger.removeListener("detach", existing.detach);
         link.attached.delete(tabId);
       }
-      if (contents.isDevToolsOpened()) throw new Error("DevTools is open. Return browser control after closing DevTools.");
+      if (contents.isDevToolsOpened()) throw new Error(desktopText("开发者工具已打开，请关闭后再交还浏览器控制权。", "DevTools is open. Return browser control after closing DevTools."));
       if (!contents.debugger.isAttached()) contents.debugger.attach("1.3");
       const message = (_event: Electron.Event, method: string, params: Record<string, unknown>, sessionId?: string) => this.#send(link, { t: "cdpEvent", tabId, method, params, ...(sessionId ? { sessionId } : {}) });
       const detach = (_event: Electron.Event, reason: string) => {
@@ -460,8 +460,15 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
   }
   async #rpc(link: Link, request: RelayRequest): Promise<unknown> {
     const manager = this.options.manager, sessionId = link.descriptor.sessionId;
-    if (request.op === "detach") { this.#detach(link, request.tabId!); return {}; }
-    if (manager.store.initialControl(sessionId) === "human" && ["createTab", "removeTab", "activateTab", "navigateTab", "download"].includes(request.op)) throw new Error("This chat's browser is under human control.");
+    const operation = request.op;
+    if (["detach", "attach", "send", "removeTab", "activateTab", "navigateTab", "download", "overlay"].includes(request.op)) {
+      const tabId = "tabId" in request ? request.tabId : undefined;
+      if (typeof tabId !== "number" || !Number.isSafeInteger(tabId) || tabId < 1) {
+        throw new Error(desktopText("无效的浏览器标签页编号。", "Invalid browser tab ID."));
+      }
+    }
+    if (request.op === "detach") { this.#detach(link, request.tabId); return {}; }
+    if (manager.store.initialControl(sessionId) === "human" && ["createTab", "removeTab", "activateTab", "navigateTab", "download"].includes(request.op)) throw new Error(desktopText("此对话的浏览器正由用户控制。", "This chat's browser is under human control."));
     switch (request.op) {
       case "createTab":
         return {
@@ -480,7 +487,7 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
       case "activateTab": { const page = this.#page(link, request.tabId); manager.store.select(sessionId, page.id); return {}; }
       case "group": return { grouped: {} };
       case "ungroup": return {};
-      case "attach": await this.#attach(link, request.tabId!); return {};
+      case "attach": await this.#attach(link, request.tabId); return {};
       case "overlay": return {};
       case "navigateTab": return this.#navigate(this.#page(link, request.tabId), request);
       case "download": return this.#download(link, this.#page(link, request.tabId), request.url);
@@ -493,15 +500,20 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
         return {};
       case "nameDownload": {
         const { filename } = request;
-        if (filename !== undefined && (!filename || filename === "." || filename === ".." || /[/\\:<>"|?*\p{Cc}]/u.test(filename))) {
+        if (filename !== undefined && (
+          typeof filename !== "string" || !filename || filename === "." || filename === ".."
+          || /[/\\:<>"|?*\p{Cc}]/u.test(filename)
+          || /[. ]$/u.test(filename)
+          || /^(?:CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])(?: *\.| *$)/iu.test(filename)
+        )) {
           throw new Error(desktopText("下载文件名不能包含目录或特殊字符。", "The download name must be a plain file name."));
         }
         link.pendingNames.get(request.downloadId)?.(filename);
         return {};
       }
       case "send": {
-        await this.#attach(link, request.tabId!);
-        if (typeof request.method !== "string" || !request.method) throw new Error("Missing CDP method.");
+        await this.#attach(link, request.tabId);
+        if (typeof request.method !== "string" || !request.method) throw new Error(desktopText("缺少 CDP 方法。", "Missing CDP method."));
         if (request.method === "Page.bringToFront") return {};
         if (request.method === "Browser.setDownloadBehavior") {
           if (request.params?.behavior === "allow" && typeof request.params.downloadPath === "string") {
@@ -511,7 +523,7 @@ export class ManagedBrowserRelay implements ManagedBrowserRuntime {
         }
         return manager.agentCommand(this.#page(link, request.tabId).id, request.method, request.params, request.sessionId);
       }
-      default: throw new Error(`Unsupported Studio browser operation: ${String((request as { op?: unknown }).op)}`);
+      default: throw new Error(desktopText(`不支持的 Studio 浏览器操作：${String(operation)}`, `Unsupported Studio browser operation: ${String(operation)}`));
     }
   }
   async dispose(): Promise<void> {

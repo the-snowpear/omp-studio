@@ -9,7 +9,7 @@ import type { GitHubTarget, GitHubRepositories, GitHubListInput, GitHubItemPage,
 import type { GitLabQueryInputMap, GitLabQueryResultMap } from "./forge.js";
 import type { ContextViewOperation, ContextViewResultMap, ComputerWorkspaceQuery, ComputerWorkspaceResultMap } from "@omp-studio/studio-protocol";
 import type { ModelAdaptationInput, ModelAdaptationResult, ModelCatalogRefreshResult } from "./model-adaptation.js";
-import type { WorkbenchOperation, WorkbenchResultMap } from "@omp-studio/studio-protocol";
+import type { SecretsOperation, WorkbenchOperation, WorkbenchResultMap } from "@omp-studio/studio-protocol";
 import type { PredictionQuery, PredictionResult } from "@omp-studio/studio-protocol";
 import type { UpgradeOperation, UpgradeResultMap } from "@omp-studio/studio-protocol";
 import type { EvaluationOperation } from "@omp-studio/studio-protocol";
@@ -110,7 +110,8 @@ export type EmptyInput = Readonly<Record<string, never>>;
 
 type ContextViewQueryMap = { [K in ContextViewOperation["kind"]]: Omit<Extract<ContextViewOperation, { kind: K }>, "kind"> };
 type ComputerWorkspaceQueryMap = { [K in ComputerWorkspaceQuery["kind"]]: Omit<Extract<ComputerWorkspaceQuery, { kind: K }>, "kind"> };
-type SecretsQueryMap = { [K in Exclude<import("@omp-studio/studio-protocol").SecretsOperation["kind"], "richText.submit">]: Omit<Extract<import("@omp-studio/studio-protocol").SecretsOperation, { kind: K }>, "kind"> };
+type SecretsQueryKind = Exclude<SecretsOperation["kind"], "richText.submit">;
+type SecretsQueryMap = { [K in SecretsQueryKind]: Omit<Extract<SecretsOperation, { kind: K }>, "kind"> };
 export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, ContextViewQueryMap, ComputerWorkspaceQueryMap, GitLabQueryInputMap {
   "canvas.projects.list": EmptyInput;
   "canvas.project.read": { projectId: string };
@@ -475,7 +476,7 @@ export type PromptTextInput = {
 export type EvaluationCommandInputMap = { [K in EvaluationOperation["kind"]]: Omit<Extract<EvaluationOperation, {kind:K}>, "kind"> };
 type UpgradeInputMap = { [K in UpgradeOperation["kind"]]: Omit<Extract<UpgradeOperation, { kind: K }>, "kind" | "fallbackCwd"> };
 type WorkbenchInputMap = {
-  [K in Exclude<WorkbenchOperation["kind"], "agent.command.invoke" | "agent.view.focus">]:
+  [K in Exclude<WorkbenchOperation["kind"], "agent.command.invoke" | "agent.view.focus" | SecretsQueryKind>]:
     Omit<Extract<WorkbenchOperation, { kind: K }>, "kind" | "inputTransfers" | "targetCwd" | "executionCwd">;
 };
 export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, UpgradeInputMap, WorkbenchInputMap, ModelServicesCommandInputMap {
@@ -995,7 +996,7 @@ export type CommandResultMap = CoreCommandResultMap & ModelServicesCommandResult
 } & {
   [K in EvaluationOperation["kind"]]: EvaluationCommandOutcome;
 } & {
-  [K in WorkbenchOperation["kind"]]: { readonly snapshot: OperatorStateSnapshot; readonly result: WorkbenchResultMap[K] };
+  [K in Exclude<WorkbenchOperation["kind"], SecretsQueryKind>]: { readonly snapshot: OperatorStateSnapshot; readonly result: WorkbenchResultMap[K] };
 } & {
   [K in UpgradeOperation["kind"]]: { readonly snapshot: OperatorStateSnapshot; readonly result: UpgradeResultMap[K] };
 } & {

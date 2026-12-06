@@ -22,6 +22,10 @@ function row(status: JudgmentBatchStatus): JudgmentBatchRow {
 /** Every mutation is fenced to the active session, and paid work is initiated only by create/retry. */
 export class StudioJudgmentService {
 	constructor(readonly session: AgentSession) {}
+	get running(): boolean {
+		const native = this.session.studioToolSession;
+		return !!native && listJudgmentBatches(native).some(batch => batch.status().running);
+	}
 	async execute(operation: JudgmentOperation): Promise<unknown> {
 		const native = this.session.studioToolSession;
 		if (

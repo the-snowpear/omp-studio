@@ -1,7 +1,8 @@
 import { createRef } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { StudioClient } from "@omp-studio/client-contract";
+import type { SessionId, StudioClient } from "@omp-studio/client-contract";
+import { conversationPages } from "@omp-studio/testkit";
 import type { RichTextPart, SecretAtom } from "@omp-studio/studio-protocol";
 import { ChipComposer, type ChipComposerHandle } from "./ChipComposer";
 import { composerDocToRichText, promptInputFromSnapshot, RICH_TEXT_CLIPBOARD_TYPE, richTextToComposerDoc, secretChip, snapshotFromRichText } from "./richTextAdapter";
@@ -14,6 +15,8 @@ import { PreviewModeProvider } from "../preview/PreviewContext";
 import { previewNamedSecrets, previewSecretAtoms } from "../preview/secretsPreview";
 import { MarkdownText } from "../conversation/markdown";
 import { UserMessageBody } from "../conversation/UserMessageBody";
+import { SubagentConversationPane } from "../conversation/SubagentConversationPane";
+import { createSubagentViewState } from "../conversation/subagentViewState";
 
 const sensitive = "synthetic-sensitive-paste-body";
 const ephemeral: SecretAtom = { kind: "secret", id: "e-unit", n: 1, ephemeral: true };
@@ -86,6 +89,106 @@ it("unavailable detection fails closed instead of inserting a raw paste", async 
   fireEvent.paste(screen.getByRole("textbox"), { clipboardData: makeClipboard(sensitive) });
   expect(ref.current!.getSnapshot().text).toBe("");
   expect(screen.getByRole("status").textContent).toContain("paste not inserted");
+});
+
+it("keeps a failed vault save open and leaves the ephemeral chip unchanged", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const query = vi.fn(async (name: string) => {
+    if (name === "secrets.detectPaste") return { detected: true, richText: [{ type: "secret", id: ephemeral.id, n: 1, ephemeral: true }], atoms: [ephemeral] };
+    if (name === "secrets.register") return { atom: { kind: "secret", id: "deploy" }, saved: false };
+    return { optedIn: true, vaultAvailable: false, entries: [] };
+  });
+  const channel = { client: { query: query as unknown as StudioClient["query"] }, sessionId: "session-a" };
+  render(<I18nProvider forcedLanguage="en"><ChipComposer ref={ref} secrets={channel} /></I18nProvider>);
+  const editor = screen.getByRole("textbox");
+  editor.focus();
+  fireEvent.paste(editor, { clipboardData: makeClipboard(sensitive) });
+  await screen.findByRole("dialog", { name: "Name secret" });
+  const before = ref.current!.getSnapshot();
+  fireEvent.change(screen.getByRole("textbox", { name: "Secret name" }), { target: { value: "deploy" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save to vault" }));
+  await screen.findByText("Not saved; still a session-only chip");
+  expect(screen.getByRole("dialog", { name: "Name secret" })).toBeTruthy();
+  expect(ref.current!.getSnapshot()).toEqual(before);
+  expect(query).toHaveBeenCalledWith("secrets.register", { sessionId: "session-a", atom: ephemeral, name: "deploy" });
+});
+
+it("does not replace restored chips or close a new naming form when an old-session registration completes", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const pending = Promise.withResolvers<{ atom: SecretAtom; saved: boolean }>();
+  const query = vi.fn(async (name: string) => {
+    if (name === "secrets.detectPaste") return { detected: true, richText: [{ type: "secret", id: ephemeral.id, n: 1, ephemeral: true }], atoms: [ephemeral] };
+    if (name === "secrets.register") return pending.promise;
+    return { optedIn: true, vaultAvailable: true, entries: [] };
+  });
+  const client = { query: query as unknown as StudioClient["query"] };
+  const view = (sessionId: string) => <I18nProvider forcedLanguage="en"><ChipComposer ref={ref} secrets={{ client, sessionId }} /></I18nProvider>;
+  const { rerender } = render(view("session-a"));
+  const editor = screen.getByRole("textbox");
+  editor.focus();
+  fireEvent.paste(editor, { clipboardData: makeClipboard(sensitive) });
+  await screen.findByRole("dialog", { name: "Name secret" });
+  const oldDraft = ref.current!.getSnapshot();
+  fireEvent.change(screen.getByRole("textbox", { name: "Secret name" }), { target: { value: "deploy" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save to vault" }));
+  await waitFor(() => expect(query).toHaveBeenCalledWith("secrets.register", { sessionId: "session-a", atom: ephemeral, name: "deploy" }));
+  rerender(view("session-b"));
+  act(() => ref.current!.setSnapshot(oldDraft));
+  editor.focus();
+  fireEvent.paste(editor, { clipboardData: makeClipboard(sensitive) });
+  await screen.findByRole("dialog", { name: "Name secret" });
+  fireEvent.change(screen.getByRole("textbox", { name: "Secret name" }), { target: { value: "new-session-name" } });
+  const before = ref.current!.getSnapshot();
+  await act(async () => { pending.resolve({ atom: { kind: "secret", id: "deploy" }, saved: true }); });
+  expect(ref.current!.getSnapshot()).toEqual(before);
+  expect(screen.getByRole("dialog", { name: "Name secret" })).toBeTruthy();
+  expect((screen.getByRole("textbox", { name: "Secret name" }) as HTMLInputElement).value).toBe("new-session-name");
+});
+
+it("a connected main session still fails closed when its detection request rejects", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const query = vi.fn(async () => { throw new Error("vault unavailable"); });
+  render(<I18nProvider forcedLanguage="en"><ChipComposer ref={ref} secrets={{ sessionId: "session-a", client: { query: query as unknown as StudioClient["query"] } }} /></I18nProvider>);
+  fireEvent.paste(screen.getByRole("textbox"), { clipboardData: makeClipboard(sensitive) });
+  await screen.findByText("Secret detection unavailable; paste not inserted");
+  expect(ref.current!.getSnapshot().text).toBe("");
+});
+
+it("connected subagent composers accept ordinary paste without a parent secrets channel", async () => {
+  const parentSessionId = "parent" as SessionId;
+  const viewState = createSubagentViewState();
+  const query = vi.fn(async (name: string) => {
+    if (name !== "conversation.open") throw new Error(`Unexpected query: ${name}`);
+    return {
+      target: { kind: "agent", parentSessionId, agentId: "worker", conversationSessionId: conversationPages.userAssistant.sessionId },
+      page: { ...conversationPages.userAssistant, items: [] },
+      live: { status: "complete", watermark: 0, events: [] },
+    };
+  });
+  const command = vi.fn();
+  const client = {
+    query: query as unknown as StudioClient["query"],
+    command: command as unknown as StudioClient["command"],
+    subscribe: vi.fn(() => () => {}),
+  };
+  render(<I18nProvider forcedLanguage="en"><SubagentConversationPane
+    target={{ agentId: "worker" }} preview={false} client={client} sendClient={client}
+    agents={[{ agentId: "worker", kind: "task", status: "completed", generation: 1 }]}
+    canSend runtimeConnected parentSessionId={parentSessionId} liveSessionId={parentSessionId} viewState={viewState}
+  /></I18nProvider>);
+  await waitFor(() => expect(query).toHaveBeenCalledWith("conversation.open", {
+    target: { kind: "agent", parentSessionId, agentId: "worker" }, limit: 50,
+  }));
+  const editor = screen.getByRole("textbox");
+  editor.focus();
+  const values = new Map([["text/plain", "ordinary child paste"], ["text/html", "<h1>ordinary child paste</h1>"]]);
+  const files: File[] = [];
+  fireEvent.paste(editor, { clipboardData: { files, getData: (type: string) => values.get(type) ?? "" } });
+  values.clear();
+  files.splice(0);
+  await waitFor(() => expect(viewState.draft.text).toBe("# ordinary child paste"));
+  expect(screen.queryByText("Secret detection unavailable; paste not inserted")).toBeNull();
+  expect(command).not.toHaveBeenCalled();
 });
 
 it("named secret metadata is opt-in, creates through the private query, and hot-switches without resetting the name draft", async () => {

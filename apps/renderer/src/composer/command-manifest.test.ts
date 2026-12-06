@@ -68,15 +68,52 @@ describe("mergeSlashCatalogWithManifest", () => {
     expect(visibleSlashCatalog(false).find(row => row.name === "schedule")?.description).toBe("Schedule a plain-text prompt for later");
   });
 
-  it("binds typed schedules to the connected session without operator slash invocation", async () => {
-    const schedule = visibleSlashCatalog(false).find(row => row.name === "schedule")!;
-    const bootstrap = vi.fn(async () => ({ snapshot: { sessionId: "connected-session" } }));
+  it.each([
+    ["schedule", "09:00 preserve plain text", "session.schedule.add", { when: "09:00", text: "preserve plain text" }],
+    ["sampling", "temperature 0.4", "session.sampling.set", { parameter: "temperature", value: 0.4 }],
+  ] as const)("binds /%s to the caller's session without bootstrap or operator slash invocation", async (name, args, operation, input) => {
+    const row = visibleSlashCatalog(false).find(row => row.name === name)!;
+    const bootstrap = vi.fn(async () => ({ snapshot: { sessionId: "other-session" } }));
     const command = vi.fn();
     const onTyped = vi.fn(async () => true);
-    const context = { client: { bootstrap, command }, preview: false, onTyped } as unknown as SlashExecution;
-    expect(await executeSlashCommand(schedule, "09:00 preserve plain text", context)).toBe(true);
-    expect(onTyped).toHaveBeenCalledWith(expect.objectContaining({ name: "session.schedule.add", input: { sessionId: "connected-session", when: "09:00", text: "preserve plain text" } }));
+    const context = { client: { bootstrap, command }, preview: false, sessionId: "caller-session", zh: false, onTyped } as unknown as SlashExecution;
+    expect(await executeSlashCommand(row, args, context)).toBe(true);
+    expect(onTyped).toHaveBeenCalledWith(expect.objectContaining({ name: operation, input: { ...input, sessionId: "caller-session" } }));
+    expect(bootstrap).not.toHaveBeenCalled();
     expect(command).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["sampling", "abc"],
+    ["sampling", "temperature abc"],
+    ["sampling", "top_p Infinity"],
+    ["sampling", "temperature 1e309"],
+    ["schedule", "cancel foo"],
+    ["schedule", "cancel Infinity"],
+  ])("reports a binding error for /%s %s without sending a reset or cancellation", async (name, args) => {
+    const row = visibleSlashCatalog(false).find(row => row.name === name)!;
+    const onBindError = vi.fn();
+    const onTyped = vi.fn();
+    const onSchedule = vi.fn();
+    const bootstrap = vi.fn();
+    const context = { client: { bootstrap }, preview: false, sessionId: "caller-session", zh: false, onBindError, onTyped, onSchedule } as unknown as SlashExecution;
+    expect(await executeSlashCommand(row, args, context)).toBe(false);
+    expect(onBindError).toHaveBeenCalledWith(expect.stringContaining(`/${name}`));
+    expect(onTyped).not.toHaveBeenCalled();
+    expect(onSchedule).not.toHaveBeenCalled();
+    expect(bootstrap).not.toHaveBeenCalled();
+  });
+
+  it("keeps reset explicit and passes the caller session into the schedule consumer", async () => {
+    const sampling = visibleSlashCatalog(false).find(row => row.name === "sampling")!;
+    expect(resolveSlashExecute(sampling, "temperature reset", false)).toEqual({ kind: "typed", name: "session.sampling.set", input: { parameter: "temperature", value: null } });
+    const schedule = visibleSlashCatalog(false).find(row => row.name === "schedule")!;
+    const onSchedule = vi.fn(async () => true);
+    const bootstrap = vi.fn();
+    const context = { client: { bootstrap }, preview: false, sessionId: "caller-session", onSchedule } as unknown as SlashExecution;
+    expect(await executeSlashCommand(schedule, "cancel #7", context)).toBe(true);
+    expect(onSchedule).toHaveBeenCalledWith(expect.objectContaining({ name: "session.schedule.cancel", input: { id: 7, sessionId: "caller-session" } }));
+    expect(bootstrap).not.toHaveBeenCalled();
   });
 
   it("projects dynamic skill, extension, template, and file commands to operator.invoke", () => {
