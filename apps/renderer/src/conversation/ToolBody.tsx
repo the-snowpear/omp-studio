@@ -130,7 +130,8 @@ function capRows<T>(rows: readonly T[], max = TOOL_ROWS_MAX): { rows: readonly T
 }
 
 function OmittedRows({ count }: { count: number }) {
-  return <div className="tc-note">\u53e6\u6709 {count} \u884c\u672a\u663e\u793a</div>;
+  const { resolvedLanguage } = useI18n();
+  return <div className="tc-note">{resolvedLanguage === "zh" ? `另有 ${count} 行未显示` : `${count} more lines not shown`}</div>;
 }
 
 function parsePositiveLine(value: string | number | undefined): number | undefined {

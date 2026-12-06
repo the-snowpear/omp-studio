@@ -316,6 +316,40 @@ describe("Tool chain clickable files and context menu", () => {
     findView.unmount();
   });
 
+  it.each([1, 7])("keeps a %i-file diff inert only while collapsed and opens expanded file rows", async (count) => {
+    const { openFile } = setupHost();
+    const view = render(
+      <I18nProvider forcedLanguage="en">
+        <PreviewSurface preview={false}>
+          <TurnDiffCard files={Array.from({ length: count }, (_, index) => ({
+            path: `src/file-${index}.ts`, name: `file-${index}.ts`, dir: "src/", add: 1, del: 0,
+          }))} />
+        </PreviewSurface>
+      </I18nProvider>,
+    );
+    const panel = view.container.querySelector<HTMLElement>(".turn-diff-panel")!;
+    const toggle = view.container.querySelector<HTMLButtonElement>(".turn-diff-toggle")!;
+    expect(panel.hasAttribute("inert")).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    fireEvent.click(toggle);
+    expect(panel.hasAttribute("inert")).toBe(false);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const row = await view.findByRole("button", { name: /file-0\.ts/ });
+    await act(async () => { fireEvent.click(row); });
+    expect(openFile).toHaveBeenLastCalledWith({ path: "src/file-0.ts", workspaceId: "ws-1", targetId: null, region: "right" });
+
+    if (count > 6) {
+      fireEvent.click(toggle);
+      expect(panel.hasAttribute("inert")).toBe(false);
+      await act(async () => { fireEvent.keyDown(row, { key: "Enter" }); });
+      expect(openFile).toHaveBeenCalledTimes(2);
+    }
+    fireEvent.click(toggle);
+    expect(panel.hasAttribute("inert")).toBe(true);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("supports TurnDiffCard opening, Markdown FileLink context menu, and preview mode with honest disabled desktop items", async () => {
     const { openFile } = setupHost();
     const diffView = render(

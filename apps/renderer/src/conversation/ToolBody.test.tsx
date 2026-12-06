@@ -250,10 +250,19 @@ describe("ToolBody: 按行渲染的 DOM 上限", () => {
     };
   }
 
-  it("Read 预览超过上限时只铺 TOOL_ROWS_MAX 行，并说明省略了多少", () => {
-    const { container } = render(<ToolBody tool={readTool(TOOL_ROWS_MAX + 500)} />);
-    expect(container.querySelectorAll(".tc-code .cl").length).toBe(TOOL_ROWS_MAX);
-    expect(container.querySelector(".tc-code .tc-note")?.textContent).toContain("500");
+  it("caps Read output and hot-switches the omitted-line message without replacing the rows", () => {
+    const tool = readTool(TOOL_ROWS_MAX + 500);
+    const surface = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><ToolBody tool={tool} /></I18nProvider>;
+    const view = render(surface("zh"));
+    const firstLine = view.container.querySelector(".tc-code .cl");
+    expect(view.container.querySelectorAll(".tc-code .cl").length).toBe(TOOL_ROWS_MAX);
+    expect(view.container.querySelector(".tc-code .tc-note")?.textContent).toBe("另有 500 行未显示");
+    view.rerender(surface("en"));
+    expect(view.container.querySelector(".tc-code .tc-note")?.textContent).toBe("500 more lines not shown");
+    expect(view.container.querySelector(".tc-code .cl")).toBe(firstLine);
+    view.rerender(surface("zh"));
+    expect(view.container.querySelector(".tc-code .tc-note")?.textContent).toBe("另有 500 行未显示");
+    expect(view.container.querySelector(".tc-code .cl")).toBe(firstLine);
   });
 
   it("超过一块的行列表包进 cv 块，块数按 CHUNK_LINES 走", () => {

@@ -141,7 +141,7 @@ export function TurnDiffCard({
         className="turn-diff-panel"
         id={panelId}
         aria-hidden={stage === "collapsed"}
-        inert={stage === "collapsed" ? undefined : true}
+        inert={stage === "collapsed" ? true : undefined}
       >
         <div className="turn-diff-panel-inner">
           <ul className="turn-diff-files">
