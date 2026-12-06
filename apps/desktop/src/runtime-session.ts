@@ -492,6 +492,10 @@ export function createDesktopRuntimeSessionPort(
       await lease.release();
       return;
     }
+    if (residents.has(sessionId)) {
+      await lease.release();
+      throw new Error(desktopText("新会话已由另一个常驻 Worker 占用", "The new session identity already has a resident Worker"));
+    }
     const previousId = resident.sessionId;
     const previousLease = resident.lease;
     residents.delete(previousId);
@@ -523,7 +527,7 @@ export function createDesktopRuntimeSessionPort(
       for (const id of nextWaiting) waiting.add(id);
       resident.lastActivityAt = publication.publishedAt;
       if (publication.snapshot.sessionId !== resident.sessionId) {
-        void runScoped(`session:${resident.sessionId}`, async () => {
+        void runExclusive(async () => {
           try {
             await rebindResidentIdentity(resident);
             emitResidents(publication.terminalOutcomes);
@@ -1003,7 +1007,7 @@ export function createDesktopRuntimeSessionPort(
     synchronizeSessionIdentity(session) {
       const resident = [...residents.values()].find(row => row.session === session && !row.stopping);
       if (!resident) return Promise.reject(new Error(desktopText("会话 Worker 已不再常驻", "The session Worker is no longer resident")));
-      return runScoped(`session:${resident.sessionId}`, async () => {
+      return runExclusive(async () => {
         const resident = [...residents.values()].find(row => row.session === session && !row.stopping);
         if (!resident) throw new Error(desktopText("会话 Worker 已不再常驻", "The session Worker is no longer resident"));
         await rebindResidentIdentity(resident);
@@ -1015,7 +1019,7 @@ export function createDesktopRuntimeSessionPort(
         const id = intent.kind === "resume" ? intent.sessionId : undefined;
         const execution = intent.kind === "resume" ? intent.resumeWorkspace ?? target : target;
         const resident = id === undefined ? undefined : residents.get(id);
-        if (resident?.session.hello()) {
+        if (resident && !resident.stopping && resident.session.hello()) {
           if (resident.workspace.workspaceId !== execution.workspaceId) throw new Error("Session belongs to another workspace");
           return resident.session;
         }
@@ -1106,9 +1110,10 @@ export function createDesktopRuntimeSessionPort(
     stop(): Promise<void> {
       if (stoppingPool) return stoppingPool;
       cancelStartup();
-      stoppingPool = coordinator.runExclusive(stopAll).then(() => {
+      stoppingPool = coordinator.runExclusive(stopAll).finally(() => {
         lifetime = new AbortController();
-      }).finally(() => { stoppingPool = undefined; });
+        stoppingPool = undefined;
+      });
       return stoppingPool;
     },
     updateRestartBlocker,

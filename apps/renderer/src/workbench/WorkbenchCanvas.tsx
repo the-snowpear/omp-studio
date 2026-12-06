@@ -62,7 +62,7 @@ import { ComposerModePicker } from "../ComposerModePicker";
 import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer";
 import { dragComposerCapsule } from "../composer/capsuleDrag";
 import { useOpenFile } from "../files/fileLinks";
-import { composerSlashCatalog, composerSlashExecute, planComposerSend, resolveSlashExecute, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
+import { composerSlashCatalog, composerSlashExecute, planComposerSend, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
 import { executeSlashCommand } from "../composer/executeSlash";
 import { LuxOrbit } from "../lux/LuxOrbit";
 import { composerFollowUpEnabled, composerOwnerSessionId, composerOwnsLiveSnapshot, composerPromptEnabled, composerQueueEnabled, composerRunningForTarget, createComposerDispatchGate, promptTargetChanged, visibleQueuedMessages } from "../composer/dispatch";
@@ -1694,11 +1694,14 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (executionTarget.id) throw new Error(zhRef.current ? "远程工作区暂不支持本机听写 / Local dictation is unavailable for remote workspaces" : "Local dictation is unavailable for remote workspaces");
     let readySessionId: SessionId | undefined;
     if (expected.selectedSessionId === undefined) {
-      if (!snapshot) ensureNewSession?.();
+      if (!snapshot || draftPresetEditable) ensureNewSession?.(draftPreset);
       const ready = await waitForNewSession?.();
       signal.throwIfAborted();
       if (ready && !ready.ok) throw new Error(ready.error);
       readySessionId = ready?.sessionId;
+    } else if (retryDraftPreset) {
+      await retryDraftPreset(expected.selectedSessionId as SessionId);
+      signal.throwIfAborted();
     }
     if (worktreeWait.current) await worktreeWait.current.promise;
     signal.throwIfAborted();
@@ -1709,7 +1712,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       ...(expected.selectedThreadId ? { selectedThreadId: expected.selectedThreadId } : {}),
     });
     signal.throwIfAborted();
-    if (selectedTargetRef.current.selectedSessionId !== expected.selectedSessionId || selectedTargetRef.current.selectedThreadId !== expected.selectedThreadId) throw new Error(zhRef.current ? "听写准备期间已切换会话 / The dictation target changed" : "The dictation target changed while preparing dictation");
+    if (promptTargetChanged({ sent: expected, current: selectedTargetRef.current, createdSessionId: readySessionId })) throw new Error(zhRef.current ? "听写准备期间已切换会话 / The dictation target changed" : "The dictation target changed while preparing dictation");
     const id = expected.selectedSessionId ?? readySessionId ?? client.getState?.()?.entities.snapshot?.sessionId;
     if (!id) throw new Error(zhRef.current ? "没有可用于听写的会话 / No dictation session is ready" : "No dictation session is ready");
     return id;
@@ -1732,16 +1735,15 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           setComposerError(zhRef.current ? "当前回合进行中，斜杠指令请等结束后再发。" : "A turn is running; wait until it finishes before sending slash commands.");
           return false;
         }
-        if (startingDraft || retryDraftPreset) {
-          const action = resolveSlashExecute(plan.command, plan.args);
-          if (action.kind === "typed" || action.kind === "invoke") {
-            if (startingDraft) ensureNewSession?.(draftPreset);
-            const ready = await waitForNewSession?.();
-            if (ready?.ok === false) throw new Error(ready.error);
-            if (targetSessionId !== undefined && retryDraftPreset) await retryDraftPreset(targetSessionId);
-          }
-        }
-        return await runSlashCommand(plan.command, plan.args, payload.images);
+        const prepareSession = startingDraft || retryDraftPreset
+          ? async () => {
+              if (startingDraft) ensureNewSession?.(draftPreset);
+              const ready = await waitForNewSession?.();
+              if (ready?.ok === false) throw new Error(ready.error);
+              if (targetSessionId !== undefined && retryDraftPreset) await retryDraftPreset(targetSessionId);
+            }
+          : undefined;
+        return await runSlashCommand(plan.command, plan.args, payload.images, prepareSession);
       }
       const outboundPayload = plan.kind === "prompt" ? payload : plan.snapshot;
       const hasPrompt = outboundPayload.text.trim() !== "" || outboundPayload.images.length > 0;
@@ -1916,6 +1918,21 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (payload.text.startsWith("?")) {
       const question = payload.text.slice(1).trim();
       if (!question) return;
+      if (!preview && selectedSessionId === undefined && (snapshot === undefined || draftPresetEditable)) {
+        ensureNewSession?.(draftPreset);
+        const ready = await waitForNewSession?.();
+        if (ready?.ok === false) {
+          setComposerError(ready.error);
+          return;
+        }
+      } else if (!preview && selectedSessionId !== undefined && retryDraftPreset) {
+        try {
+          await retryDraftPreset(selectedSessionId as SessionId);
+        } catch (error) {
+          setComposerError(hostErrorMessage(error, zhRef.current ? "发送失败" : "Send failed"));
+          return;
+        }
+      }
       const anchorItemId = convoRef.current.state.items.at(-1)?.itemId ?? "";
       const scope = runWindowKey;
       const ok = await btwSession.ask(question, true, [...payload.images], undefined, topicId => {
@@ -2238,12 +2255,13 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     window.addEventListener("omp-studio-slash-ui", receive);
     return () => window.removeEventListener("omp-studio-slash-ui", receive);
   }, [mdi?.active, window]);
-  async function runSlashCommand(command: StudioSlashCommand, args: string, images?: readonly PromptImageInput[]): Promise<boolean> {
+  async function runSlashCommand(command: StudioSlashCommand, args: string, images?: readonly PromptImageInput[], prepareSession?: () => Promise<void>): Promise<boolean> {
     const ok = await executeSlashCommand(command, args, {
       client,
       preview,
       ...(selectedThreadId === undefined ? {} : { threadId: selectedThreadId }),
       ...(images === undefined ? {} : { images }),
+      ...(prepareSession === undefined ? {} : { prepareSession }),
       onConfirmDestructive: (row, value) => window.confirm(zhRef.current ? `确定执行 /${row.name}${value ? ` ${value}` : ""}？此操作会改会话状态。` : `Run /${row.name}${value ? ` ${value}` : ""}? This modifies session state.`),
       onUnavailable: row => setComposerError(row.disabledReason ?? (zhRef.current ? `/${row.name} 暂不可用` : `/${row.name} is unavailable`)),
       onNativeUi: openSlashUi,

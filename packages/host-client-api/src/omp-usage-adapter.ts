@@ -241,7 +241,9 @@ async function readUsageDb(dbPath: string, nowMs: number): Promise<TokenUsageRea
   const hourRows: HourRow[] = [];
   const dayModelAcc = new Map<string, number>();
 
-  for (const { date, hour, model: rawModel, tokens } of rows.byHour) {
+  for (const { date, hour, model: rawModel, tokens: rawTokens } of rows.byHour) {
+    const tokens = typeof rawTokens === "number" ? rawTokens : Number(rawTokens);
+    if (!date || !Number.isFinite(tokens) || tokens <= 0) continue;
     const model = labelModel(typeof rawModel === "string" ? rawModel : "");
     byDateTotal.set(date, (byDateTotal.get(date) ?? 0) + tokens);
     const key = `${date}\0${model}`;

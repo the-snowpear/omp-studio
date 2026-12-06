@@ -81,6 +81,34 @@ it("offers configured chat models in the cold draft without changing Host availa
   expect(models.availableModels).toEqual([]);
 });
 
+it("clears incompatible thinking when switching a cold draft from a reasoning role to a non-reasoning model", async () => {
+  const base = configuredModels();
+  const provider = base.providers[0]!;
+  const models: ModelConfigReadModel = {
+    ...base,
+    providers: [{
+      ...provider,
+      models: [
+        { ...provider.models[0]!, id: "plain", selector: `${provider.id}/plain`, name: "Plain chat", kind: "chat", reasoning: false },
+      ],
+    }],
+    roles: [{ ...base.roles[0]!, thinking: "high" }],
+  };
+  const client = { query: vi.fn(async () => models) } as unknown as StudioClient;
+  const stage = vi.fn();
+  render(<I18nProvider forcedLanguage="en"><PreviewModeProvider>
+    <ComposerModelPicker client={client} preview={false} draftEditable
+      draftPreset={{ model: { selector: "test/draft-default", roleId: "default" }, thinking: "high" }}
+      onDraftPresetChange={stage} can={() => false} busy={false} onRun={vi.fn()} />
+  </PreviewModeProvider></I18nProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Select Model" }));
+  fireEvent.click(await screen.findByRole("button", { name: "More Models" }));
+  fireEvent.click(await screen.findByRole("option", { name: /Plain chat/ }));
+  expect(stage).toHaveBeenCalledWith({
+    model: { selector: `${provider.id}/plain`, roleId: null },
+  });
+});
+
 it("switches unverified-model guidance zh → en → zh on the mounted menu", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   const models = configuredModels();

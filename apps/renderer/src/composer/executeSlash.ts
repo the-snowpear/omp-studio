@@ -25,6 +25,7 @@ export type SlashExecution = {
   readonly onInvokeOutcome: (command: StudioSlashCommand, outcome: OperatorInvokeOutcome) => Promise<boolean> | boolean;
   readonly onInvokeError: (command: StudioSlashCommand, error: unknown) => void;
   readonly onBindError: (message: string) => void;
+  readonly prepareSession?: () => Promise<void>;
 };
 
 /** One slash dispatch and domain-completion pipeline for Composer and the Capabilities catalog. */
@@ -44,10 +45,12 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     return true;
   }
   if (command.side && execute.kind === "invoke") {
+    if (!context.preview) await context.prepareSession?.();
     return context.onBtw(`/${command.name}${args ? ` ${args}` : ""}`, command, args, context.images);
   }
   if (execute.kind === "typed" && execute.name === "btw.ask") {
     const question = typeof execute.input.question === "string" ? execute.input.question : args.trim();
+    if (!context.preview && question.length > 0) await context.prepareSession?.();
     return context.onBtw(question, command, args, context.images);
   }
   if (context.preview) {
@@ -60,8 +63,10 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
   if (execute.kind === "typed") {
     const bound = bindSlashTypedCommand(execute, context.threadId === undefined ? {} : { threadId: context.threadId });
     if (!bound.ok) { context.onBindError(bound.error); return false; }
+    await context.prepareSession?.();
     return context.onTyped(bound);
   }
+  await context.prepareSession?.();
   const compacting = execute.commandId === "builtin.compact";
   const compactToken = compacting ? context.onCompactPending(true) : undefined;
   const token = typeof compactToken === "number" ? compactToken : undefined;

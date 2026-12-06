@@ -258,3 +258,19 @@ it("keeps the real editor and draft mounted through a preview round trip", async
   expect(editor.textContent).toContain("keep the original draft");
   expect(dispose).not.toHaveBeenCalled();
 });
+
+it("does not spawn a Runtime session when cancelling destructive slash commands or opening /btw on a cold draft", async () => {
+  vi.stubGlobal("confirm", vi.fn(() => false));
+  const h = host();
+  seedHistory(h);
+  await mount(h.client);
+  let editor = typeDraft("/clear");
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await act(async () => {});
+  expect(h.calls.filter(call => coldCommands.has(call.name))).toEqual([]);
+
+  editor = typeDraft("/btw");
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await act(async () => {});
+  expect(h.calls.filter(call => coldCommands.has(call.name))).toEqual([]);
+});

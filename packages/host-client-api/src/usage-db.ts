@@ -21,26 +21,39 @@ const workerSource = `
 import { parentPort, workerData } from "node:worker_threads";
 import { DatabaseSync } from "node:sqlite";
 const { dbPath, cutoff, todayStart, tomorrowStart } = workerData;
+function localDate(raw) {
+  const ts = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(ts)) return null;
+  const date = new Date(ts);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return \`\${year}-\${month}-\${day}\`;
+}
+function localHour(raw) {
+  const ts = typeof raw === "number" ? raw : Number(raw);
+  return Number.isFinite(ts) && ts >= todayStart && ts < tomorrowStart ? new Date(ts).getHours() : null;
+}
 const db = new DatabaseSync(dbPath, { readOnly: true });
 try {
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get()) {
     parentPort.postMessage(undefined);
   } else {
-    db.function("local_date", ${localDate.toString()});
-    db.function("local_hour", timestamp => new Date(Number(timestamp)).getHours());
+    db.function("local_date", localDate);
+    db.function("local_hour", localHour);
     const hasPurpose = db.prepare("PRAGMA table_info(messages)").all().some(column => column.name === "purpose");
     const byHour = db.prepare(
-      "SELECT local_date(timestamp) AS date, " +
-      "CASE WHEN timestamp >= ? AND timestamp < ? THEN local_hour(timestamp) END AS hour, " +
-      "model, SUM(total_tokens) AS tokens FROM messages WHERE timestamp >= ? AND total_tokens > 0" +
+      "SELECT local_date(timestamp) AS date, local_hour(timestamp) AS hour, " +
+      "model, SUM(CAST(total_tokens AS REAL)) AS tokens FROM messages " +
+      "WHERE timestamp >= ? AND CAST(timestamp AS REAL) >= ? AND CAST(total_tokens AS REAL) > 0" +
       (hasPurpose ? " AND (purpose IS NULL OR purpose = 'discarded-turn')" : "") +
       " GROUP BY date, hour, model"
-    ).all(todayStart, tomorrowStart, cutoff);
+    ).all(cutoff, cutoff);
     const sideChannels = hasPurpose ? db.prepare(
-      "SELECT purpose, api, provider, model, COUNT(*) AS requests, SUM(total_tokens) AS tokens " +
-      "FROM messages WHERE timestamp >= ? AND purpose IS NOT NULL AND purpose != 'discarded-turn' " +
+      "SELECT purpose, api, provider, model, COUNT(*) AS requests, SUM(CAST(total_tokens AS REAL)) AS tokens " +
+      "FROM messages WHERE timestamp >= ? AND CAST(timestamp AS REAL) >= ? AND purpose IS NOT NULL AND purpose != 'discarded-turn' " +
       "GROUP BY purpose, api, provider, model"
-    ).all(cutoff) : [];
+    ).all(cutoff, cutoff) : [];
     parentPort.postMessage({ byHour, sideChannels });
   }
 } finally {

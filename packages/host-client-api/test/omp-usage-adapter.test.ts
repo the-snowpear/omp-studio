@@ -248,6 +248,28 @@ describe("createOmpUsageService", () => {
     });
   });
 
+  test("ignores malformed text rows while parsing numeric string timestamps", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "omp-usage-affinity-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const dbPath = join(root, "stats.db");
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(`CREATE TABLE messages (timestamp, model, total_tokens);
+        INSERT INTO messages VALUES ('${NOW}', 'alpha', '420');
+        INSERT INTO messages VALUES ('100', 'stale-string', '999');
+        INSERT INTO messages VALUES ('corrupt', 'alpha', 'corrupt');`);
+    } finally {
+      db.close();
+    }
+    const service = createOmpUsageService({ statsDbPath: dbPath, locateOmp: async () => undefined, now: () => NOW });
+    const model = await service.get();
+    assert.equal(model.days.length, 1);
+    assert.equal(model.days[0]?.totalTokens, 420);
+    assert.equal(model.days[0]?.date.includes("NaN"), false);
+    assert.equal(model.hours[0]?.totalTokens, 420);
+  });
+
   test("openDashboard spawns hidden omp stats when the dashboard is not live", async () => {
     const spawned: Array<{ exe: string; options?: { readonly open?: boolean } }> = [];
     const opened: string[] = [];

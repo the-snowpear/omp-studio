@@ -426,7 +426,7 @@ export class ConversationWorkspaceStore {
   }
   discardDraft(documentId: string) {
     this.batch(() => {
-      for (const view of this.state.views.filter(view => view.documentId === documentId)) this.close(view.id);
+      for (const record of this.manager.getSnapshot().records.filter(record => record.content.documentId === documentId)) this.close(record.id);
       this.closedDocuments.add(documentId);
       this.pruneClosedDocuments();
       this.publish();

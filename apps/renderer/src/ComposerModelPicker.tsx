@@ -571,7 +571,11 @@ export function ComposerModelPicker({
     closeAll();
     if (!modelReady || draftBusy) return;
     if (draftEditable) {
-      const thinking = asThinkingSelector(role.thinking);
+      const model = bySelector.get(role.primary);
+      const raw = role.thinking === "auto"
+        ? (model?.reasoning === false ? undefined : "auto")
+        : clampRoleThinking(role.thinking, model);
+      const thinking = asThinkingSelector(raw);
       const preset: DraftSessionPreset = { ...draftPreset, model: { selector: role.primary, roleId: role.id } };
       delete preset.thinking;
       if (thinking !== undefined) preset.thinking = thinking;
@@ -592,11 +596,18 @@ export function ComposerModelPicker({
     closeAll();
     if (!modelReady || draftBusy) return;
     if (draftEditable) {
-      const desired = asThinkingSelector(effort ?? pick?.thinking);
-      onDraftPresetChange?.({
-        ...draftPreset, model: { selector, roleId: null },
-        ...(desired === undefined ? {} : { thinking: desired }),
-      });
+      const model = bySelector.get(selector);
+      const base = effort ?? (model ? pick?.thinking : undefined);
+      const clamped = base === "auto"
+        ? (model?.reasoning === false ? undefined : "auto")
+        : clampRoleThinking(base, model);
+      const desired = asThinkingSelector(clamped);
+      const preset: DraftSessionPreset = { ...draftPreset, model: { selector, roleId: null } };
+      delete preset.thinking;
+      if (desired !== undefined && (effort !== undefined || draftPreset?.thinking !== undefined || desired !== "off")) {
+        preset.thinking = desired;
+      }
+      onDraftPresetChange?.(preset);
       return;
     }
     if (preview) {
