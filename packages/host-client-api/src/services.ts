@@ -799,6 +799,7 @@ export function createDefaultHostDiagnosticsFactory(): HostDiagnosticsFactory {
 const CLIENT_ERROR_CODES: Record<ClientErrorCode, true> = {
   UNAVAILABLE: true,
   INVALID_ARGUMENT: true,
+  COMMAND_UNKNOWN: true,
   STALE_EPOCH: true,
   STATE_VERSION_CONFLICT: true,
   CAPABILITY_UNAVAILABLE: true,

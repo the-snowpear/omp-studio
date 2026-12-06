@@ -671,11 +671,19 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 	}
 	if (operation.kind === "session.owner.update") return input as unknown as StudioRequest;
 	if (isSelectiveCommitKind(operation.kind)) {
-		validateSelectiveCommitOperation(operation);
+		try {
+			validateSelectiveCommitOperation(operation);
+		} catch (error) {
+			throw new StudioFrameError(error instanceof Error ? error.message : "Invalid selective commit operation");
+		}
 		return input as unknown as StudioRequest;
 	}
 	if (isArchiveQueryKind(operation.kind)) {
-		validateArchiveQuery(operation);
+		try {
+			validateArchiveQuery(operation);
+		} catch (error) {
+			throw new StudioFrameError(error instanceof Error ? error.message : "Invalid Archive query");
+		}
 		return input as unknown as StudioRequest;
 	}
 	if (operation.kind === "browser.relayHost.status") {
@@ -689,7 +697,11 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 	if (isModelServicesKind(operation.kind)) return input as unknown as StudioRequest;
 	if (isContextViewKind(operation.kind)) return input as unknown as StudioRequest;
 	if (isEvaluationOperationKind(operation.kind)) {
-		validateEvaluationOperation(operation);
+		try {
+			validateEvaluationOperation(operation);
+		} catch (error) {
+			throw new StudioFrameError(error instanceof Error ? error.message : "Invalid evaluation operation");
+		}
 		return input as unknown as StudioRequest;
 	}
 	if (typeof operation.kind === "string" && isWorkbenchOperationKind(operation.kind)) {
@@ -711,7 +723,11 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 	switch (operation.kind) {
 		case "prediction.query": {
 			const { kind: _kind, ...query } = operation;
-			validatePredictionQuery(query);
+			try {
+				validatePredictionQuery(query);
+			} catch (error) {
+				throw new StudioFrameError(error instanceof Error ? error.message : "Invalid prediction query");
+			}
 			break;
 		}
 		case "runtime.snapshot":

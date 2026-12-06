@@ -6,6 +6,25 @@ import { ToolInterceptorRulesEditor } from "./ToolInterceptorRulesEditor";
 
 afterEach(cleanup);
 
+it("saves separate target patterns when expanding a string-valued tool rule", () => {
+  const save = vi.fn();
+  render(
+    <I18nProvider forcedLanguage="en">
+      <ToolInterceptorRulesEditor
+        value={[{ tools: "eval", message: "Use a direct tool." }]}
+        label="Tool interception rules" disabled={false} save={save}
+      />
+    </I18nProvider>,
+  );
+  const tools = screen.getByLabelText("Tool names or globs");
+  fireEvent.change(tools, { target: { value: "bash" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save rules" }));
+  expect(save).toHaveBeenLastCalledWith([{ tools: "bash", message: "Use a direct tool." }]);
+  fireEvent.change(tools, { target: { value: "eval, bash" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save rules" }));
+  expect(save).toHaveBeenLastCalledWith([{ tools: ["eval", "bash"], message: "Use a direct tool." }]);
+});
+
 it("edits every rule field inside an authored path group and retains all path keys and its nested key", () => {
   const initial: SettingsRegistryValue[] = [{
     path: "/repo", pathPrefixes: ["/repo/packages", "C:/repo/packages"],

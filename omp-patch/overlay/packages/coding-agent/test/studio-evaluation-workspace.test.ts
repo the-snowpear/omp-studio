@@ -89,6 +89,31 @@ const makeSession = () => {
 		},
 	} as unknown as AgentSession;
 };
+
+it("evaluation failures keep actionable domain codes and the current locale", async () => {
+	vi.spyOn(EvaluationRatchetRunner, "restore").mockResolvedValue(undefined);
+	const service = new StudioEvaluationWorkspaceService(makeSession());
+	const previous = process.env.OMP_STUDIO_LOCALE;
+	try {
+		for (const [locale, selection, expired] of [
+			["zh", "请至少选择一个模型。", "评测已不再驻留，请使用已保存的报告。"],
+			["en", "Select at least one model", "Evaluation is no longer resident; use its saved report"],
+		]) {
+			process.env.OMP_STUDIO_LOCALE = locale;
+			await expect(
+				service.execute({ kind: "evaluation.runtime.plan", spec: { kind: "instruction", models: [] } }),
+			).rejects.toMatchObject({ name: "SessionControlError", code: "INVALID_ARGUMENT", message: selection });
+			await expect(
+				service.execute({ kind: "evaluation.runtime.read", id: "7d843df1-05ee-4456-8e18-a62e0049304c" }),
+			).rejects.toMatchObject({ name: "SessionControlError", code: "CAPABILITY_UNAVAILABLE", message: expired });
+		}
+	} finally {
+		service.dispose();
+		if (previous === undefined) delete process.env.OMP_STUDIO_LOCALE;
+		else process.env.OMP_STUDIO_LOCALE = previous;
+	}
+});
+
 async function settle(service: StudioEvaluationWorkspaceService, id: string) {
 	for (let i = 0; i < 100; i++) {
 		const result = (await service.execute({ kind: "evaluation.runtime.read", id })) as EvaluationNativeSnapshot;

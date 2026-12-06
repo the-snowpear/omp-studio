@@ -70,7 +70,7 @@ function ruleValue(rule: Rule): SettingsRegistryValue {
   if (rule.tools !== text(rule.value.tools)) {
     const tools = rule.tools.split(/[\s,]+/u).filter(Boolean);
     if (!tools.length) delete next.tools;
-    else next.tools = typeof rule.value.tools === "string" ? tools.join(", ") : tools;
+    else next.tools = typeof rule.value.tools === "string" && tools.length === 1 ? tools[0]! : tools;
   }
   if (rule.threshold !== (rule.value.threshold === undefined ? "" : String(rule.value.threshold))) {
     if (!rule.threshold.trim()) delete next.threshold;

@@ -1019,6 +1019,7 @@ export type CommandResult<TName extends CommandName> = CommandResultMap[TName];
 export type ClientErrorCode =
   | "UNAVAILABLE"
   | "INVALID_ARGUMENT"
+  | "COMMAND_UNKNOWN"
   | "STALE_EPOCH"
   | "STATE_VERSION_CONFLICT"
   | "CAPABILITY_UNAVAILABLE"

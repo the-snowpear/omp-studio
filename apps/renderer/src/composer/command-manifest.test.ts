@@ -90,6 +90,11 @@ describe("mergeSlashCatalogWithManifest", () => {
     ["sampling", "temperature 1e309"],
     ["schedule", "cancel foo"],
     ["schedule", "cancel Infinity"],
+    ["schedule", "cancel #"],
+    ["schedule", "cancel 0"],
+    ["schedule", "cancel -1"],
+    ["schedule", "cancel 1.5"],
+    ["schedule", "cancel 9007199254740992"],
   ])("reports a binding error for /%s %s without sending a reset or cancellation", async (name, args) => {
     const row = visibleSlashCatalog(false).find(row => row.name === name)!;
     const onBindError = vi.fn();

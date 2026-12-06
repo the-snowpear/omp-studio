@@ -61,7 +61,8 @@ interface Task {
 }
 const positive = (value: number | undefined, fallback: number) => {
 	if (value === undefined) return fallback;
-	if (!Number.isSafeInteger(value) || value < 1) throw new Error("Expected a positive integer");
+	if (!Number.isSafeInteger(value) || value < 1)
+		throw new SessionControlError("INVALID_ARGUMENT", runtimeText("请输入正整数。", "Expected a positive integer"));
 	return value;
 };
 export function benchmarkCommand(spec: PerformanceEvaluationSpec): BenchCommandArgs {
@@ -93,7 +94,11 @@ export function benchmarkCommand(spec: PerformanceEvaluationSpec): BenchCommandA
 export function evaluationPlan(spec: EvaluationSpec): EvaluationPlan {
 	if (spec.kind === "benchmark") {
 		if (spec.account !== undefined) validateBenchmarkAccountSelection(spec.account);
-		if (!spec.models.length) throw new Error("Select at least one model");
+		if (!spec.models.length)
+			throw new SessionControlError(
+				"INVALID_ARGUMENT",
+				runtimeText("请至少选择一个模型。", "Select at least one model"),
+			);
 		const plan = resolveBenchPlan(benchmarkCommand(spec));
 		return {
 			spec,
@@ -120,7 +125,11 @@ export function evaluationPlan(spec: EvaluationSpec): EvaluationPlan {
 		};
 	}
 	if (spec.kind === "instruction") {
-		if (!spec.models.length) throw new Error("Select at least one model");
+		if (!spec.models.length)
+			throw new SessionControlError(
+				"INVALID_ARGUMENT",
+				runtimeText("请至少选择一个模型。", "Select at least one model"),
+			);
 		const length = positive(spec.length, 24);
 		initialArray(length);
 		const turns = positive(spec.turns, 24),
@@ -154,12 +163,17 @@ export function evaluationPlan(spec: EvaluationSpec): EvaluationPlan {
 	}
 	if (spec.kind === "judgment") {
 		if (!spec.attachId) {
-			if (!spec.items.length) throw new Error("Add at least one item");
+			if (!spec.items.length)
+				throw new SessionControlError("INVALID_ARGUMENT", runtimeText("请至少添加一项。", "Add at least one item"));
 			parseQuestions(spec.questions);
 			const keys = new Set<string>();
 			for (const item of spec.items) {
 				parseState(item.state);
-				if (keys.has(String(item.key))) throw new Error("Item keys must be unique");
+				if (keys.has(String(item.key)))
+					throw new SessionControlError(
+						"INVALID_ARGUMENT",
+						runtimeText("项目键不能重复。", "Item keys must be unique"),
+					);
 				keys.add(String(item.key));
 			}
 		}
@@ -178,12 +192,24 @@ export function evaluationPlan(spec: EvaluationSpec): EvaluationPlan {
 		};
 	}
 	if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(spec.flow))
-		throw new Error("Use a lowercase flow name with letters, digits, hyphens or underscores");
+		throw new SessionControlError(
+			"INVALID_ARGUMENT",
+			runtimeText(
+				"流程名称只能使用小写字母、数字、连字符或下划线。",
+				"Use a lowercase flow name with letters, digits, hyphens or underscores",
+			),
+		);
 	if (
 		!spec.assist &&
 		(!spec.command || !spec.metric || !spec.cases.length || !spec.harness.length || !spec.change.length)
 	)
-		throw new Error("Choose inputs, runner, change paths and a target metric");
+		throw new SessionControlError(
+			"INVALID_ARGUMENT",
+			runtimeText(
+				"请选择输入、运行器、改动路径与目标指标。",
+				"Choose inputs, runner, change paths and a target metric",
+			),
+		);
 	return {
 		spec,
 		requests: null,
@@ -262,7 +288,11 @@ export class StudioEvaluationWorkspaceService {
 			}
 			return plan;
 		}
-		if (!/^[a-f0-9-]{36}$/.test(op.id)) throw new Error("Invalid evaluation identity");
+		if (!/^[a-f0-9-]{36}$/.test(op.id))
+			throw new SessionControlError(
+				"INVALID_ARGUMENT",
+				runtimeText("评测标识无效。", "Invalid evaluation identity"),
+			);
 		if (op.kind === "evaluation.runtime.start") {
 			if (this.#tasks.has(op.id)) return this.#tasks.get(op.id)!.view;
 			evaluationPlan(op.spec);
@@ -290,7 +320,14 @@ export class StudioEvaluationWorkspaceService {
 		let task = this.#tasks.get(op.id);
 		if (!task) {
 			const runner = await EvaluationRatchetRunner.restore(this.session, op.id);
-			if (!runner) throw new Error("Evaluation is no longer resident; use its saved report");
+			if (!runner)
+				throw new SessionControlError(
+					"CAPABILITY_UNAVAILABLE",
+					runtimeText(
+						"评测已不再驻留，请使用已保存的报告。",
+						"Evaluation is no longer resident; use its saved report",
+					),
+				);
 			task = {
 				spec: runner.spec,
 				title: runner.spec.flow,
@@ -371,11 +408,19 @@ export class StudioEvaluationWorkspaceService {
 		} else if (task.ratchet) {
 			task.abort = new AbortController();
 			if (op.action === "configure") {
-				if (!op.spec) throw new Error("Configuration required");
+				if (!op.spec)
+					throw new SessionControlError(
+						"INVALID_ARGUMENT",
+						runtimeText("需要提供配置。", "Configuration required"),
+					);
 				await task.ratchet.configure(op.spec);
 				task.spec = op.spec;
 			} else if (op.action === "approve") {
-				if (!op.stage) throw new Error("Choose an approval stage");
+				if (!op.stage)
+					throw new SessionControlError(
+						"INVALID_ARGUMENT",
+						runtimeText("请选择审批阶段。", "Choose an approval stage"),
+					);
 				// Return immediately: the native InteractionPort owns the pending review.
 				task.done = task.ratchet
 					.approve(op.stage)
@@ -389,7 +434,14 @@ export class StudioEvaluationWorkspaceService {
 					.catch(error => this.#error(op.id, task!, error));
 			}
 			await this.#refreshRatchet(op.id, task);
-		} else throw new Error("This action requires a Ratchet flow; retry creates a new reviewed evaluation");
+		} else
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText(
+					"此操作需要 Ratchet 流程；重试会创建新的待审核评测。",
+					"This action requires a Ratchet flow; retry creates a new reviewed evaluation",
+				),
+			);
 		return task.view;
 	}
 	#error(id: string, task: Task, error: unknown): void {
@@ -471,7 +523,11 @@ export class StudioEvaluationWorkspaceService {
 			} else if (task.spec.kind === "judgment") {
 				const spec = task.spec,
 					source = this.session.studioToolSession;
-				if (!source) throw new Error("Judge Runtime is not initialized");
+				if (!source)
+					throw new SessionControlError(
+						"CAPABILITY_UNAVAILABLE",
+						runtimeText("Judge 运行时尚未初始化。", "Judge Runtime is not initialized"),
+					);
 				const native: ToolSession = spec.judgeModel
 					? { ...source, settings: source.settings.overlay({ "modelRoles.judge": spec.judgeModel }) }
 					: source;
@@ -490,7 +546,14 @@ export class StudioEvaluationWorkspaceService {
 							},
 							{ session: native },
 						)) as JudgmentBatchStatus);
-				if (!batch) throw new Error("The native batch does not belong to this evaluation session");
+				if (!batch)
+					throw new SessionControlError(
+						"COMMAND_BLOCKED",
+						runtimeText(
+							"原生批次不属于此评测会话。",
+							"The native batch does not belong to this evaluation session",
+						),
+					);
 				task.batchId = batch.id;
 				if (task.abort.signal.aborted) getJudgmentBatch(batch.id, native)?.cancel();
 				const finished = Promise.withResolvers<void>();
@@ -510,7 +573,11 @@ export class StudioEvaluationWorkspaceService {
 				const refresh = () => {
 					try {
 						const current = getJudgmentBatch(batch.id, native);
-						if (!current) throw new Error("Native batch was closed");
+						if (!current)
+							throw new SessionControlError(
+								"CAPABILITY_UNAVAILABLE",
+								runtimeText("原生批次已关闭。", "Native batch was closed"),
+							);
 						const status = current.status();
 						// The clock alone is not new evaluation data. Costs/errors/terminal state still publish.
 						const { elapsedS: _elapsedS, ...progress } = status;

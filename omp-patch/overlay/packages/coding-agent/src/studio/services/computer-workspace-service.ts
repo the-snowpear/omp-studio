@@ -510,8 +510,6 @@ export class StudioComputerWorkspaceService {
 			case "computer.control.continue":
 				return this.#continue(operation.revision);
 			case "computer.observe.open": {
-				if (!operation.consumerId || operation.consumerId.length > 512)
-					throw new SessionControlError("INVALID_ARGUMENT", "Observation consumer identity is required");
 				const existing = [...this.#leases.values()].find(
 					lease => lease.consumerId === operation.consumerId && lease.sessionId === operation.sessionId,
 				);

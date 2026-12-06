@@ -3,11 +3,6 @@ import type { StudioTaskStepState } from "./agents-jobs";
 
 import type { JobActionsView } from "./job-actions";
 
-/**
- * OMP 18.11–18.12 Runtime features surfaced to Studio: remembered approvals,
- * job inspection and widgets, and MCP re-authorization.
- * Validation stays at shape level; the overlay services enforce semantics.
- */
 /** Upstream `TspTone` (pi-wire): colour intent of a widget part. */
 export type JobWidgetTone =
 	| "neutral"
@@ -106,6 +101,7 @@ export interface JobOutputStream {
 	modified: number;
 }
 
+/** Upstream `AsyncJobInspection` for one job. */
 export interface JobInspection {
 	streams?: JobOutputStream[];
 	selectedStreamId?: string;

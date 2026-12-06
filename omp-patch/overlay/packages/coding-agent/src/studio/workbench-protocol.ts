@@ -248,8 +248,8 @@ export const WORKBENCH_DOMAINS = {
 	commit: registerDomain(SELECTIVE_COMMIT_COMMAND_KINDS, validateSelectiveCommitOperation),
 	promptHistory: registerDomain(PROMPT_HISTORY_COMMAND_KINDS),
 	searchCredentials: registerDomain(SEARCH_CREDENTIAL_KINDS),
-	extensionLinks: registerDomain(EXTENSION_LINK_KINDS),
-	webmcp: registerDomain(WEBMCP_KINDS),
+	extensionLinks: registerDomain(EXTENSION_LINK_KINDS, validateExtensionLinkOperation),
+	webmcp: registerDomain(WEBMCP_KINDS, validateWebMcpOperation),
 	evaluations: registerDomain(EVALUATION_WORKSPACE_KINDS),
 	advisorConfig: registerDomain(ADVISOR_CONFIG_KINDS),
 	resources: registerDomain(LOCAL_RESOURCE_KINDS, validateLocalResourceOperation),
@@ -270,7 +270,7 @@ export const WORKBENCH_DOMAINS = {
 	planReview: registerDomain(NATIVE_PLAN_REVIEW_KINDS, validateNativePlanReviewOperation),
 	ratchet: registerDomain(RATCHET_OPERATION_KINDS, validateRatchetOperation),
 	computerObservation: registerDomain(COMPUTER_OBSERVATION_KINDS, validateComputerObservationOperation),
-	computerWorkspace: registerDomain(COMPUTER_WORKSPACE_COMMAND_KINDS),
+	computerWorkspace: registerDomain(COMPUTER_WORKSPACE_COMMAND_KINDS, validateComputerWorkspaceCommand),
 	browserObservation: registerDomain(BROWSER_OBSERVATION_KINDS, validateBrowserObservationOperation),
 	disassembler: registerDomain(DISASSEMBLER_KINDS, validateDisassemblerOperation),
 	sessionOptions: registerDomain(SESSION_OPTIONS_KINDS, validateSessionOptionsOperation),
@@ -341,6 +341,46 @@ function text(value: unknown, max = 512, empty = false): void {
 function integer(value: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): void {
 	if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max)
 		throw new Error("Invalid workbench number");
+}
+function validateExtensionLinkOperation(value: unknown): void {
+	const operation = record(value);
+	text(operation.sessionId);
+	text(operation.url, 32768);
+	if (operation.sourceSessionId !== undefined) text(operation.sourceSessionId);
+	if (operation.agentId !== undefined) text(operation.agentId);
+}
+function validateWebMcpOperation(value: unknown): void {
+	const operation = record(value);
+	for (const key of ["sessionId", "pageId", "documentId", "name"]) text(operation[key]);
+	record(operation.params);
+	if (operation.options !== undefined) {
+		const options = record(operation.options);
+		if (options.frame !== undefined) text(options.frame);
+		if (options.timeout !== undefined) integer(options.timeout, 1, 0xffffffff);
+	}
+}
+function validateComputerWorkspaceCommand(value: unknown): void {
+	const operation = record(value);
+	text(operation.sessionId);
+	switch (operation.kind) {
+		case "computer.observe.open":
+			text(operation.consumerId);
+			break;
+		case "computer.observe.close":
+			text(operation.leaseId);
+			break;
+		case "computer.frame.capture":
+			text(operation.leaseId);
+			text(operation.targetId);
+			break;
+		case "computer.control.stop":
+			if (operation.reason !== undefined && !["stop", "handoff", "disable"].includes(operation.reason as string))
+				throw new Error("Invalid Computer stop reason");
+			break;
+		case "computer.control.continue":
+			integer(operation.revision);
+			break;
+	}
 }
 function mode(value: unknown): void {
 	if (!["session", "persist", "detached"].includes(value as string)) throw new Error("Invalid service mode");

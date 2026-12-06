@@ -765,10 +765,11 @@ export function resolveSlashExecute(command: StudioSlashCommand, args: string, z
     if (!verb || verb === "list") return { kind: "native-ui", ui: "scheduled-prompts" };
     if (verb === "cancel") {
       if (rest[0] === "all") return { kind: "typed", name: "session.schedule.cancelAll", input: {} };
-      const id = Number(rest[0]?.replace(/^#/u, ""));
-      if (!Number.isFinite(id)) return {
+      const raw = rest[0]?.replace(/^#/u, "");
+      const id = Number(raw);
+      if (!raw || !Number.isSafeInteger(id) || id < 1) return {
         kind: "error",
-        error: zh ? "/schedule cancel 需要有限数值的定时 ID" : "/schedule cancel requires a finite numeric schedule ID",
+        error: zh ? "/schedule cancel 需要有效的正整数定时 ID" : "/schedule cancel requires a valid positive integer schedule ID",
       };
       return { kind: "typed", name: "session.schedule.cancel", input: { id } };
     }

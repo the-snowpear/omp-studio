@@ -38,6 +38,7 @@ export function ProcessDiagnosticsPane({ client, context, active }: {
     const current = ++epoch.current;
     setStatus(undefined);
     setCapture(undefined);
+    captureLock.current = false;
     setBusy(false);
     setError(undefined);
     if (!active || preview || !available) return;
@@ -73,8 +74,10 @@ export function ProcessDiagnosticsPane({ client, context, active }: {
     } catch (cause) {
       if (epoch.current === current) setError({ operation: "capture", cause });
     } finally {
-      captureLock.current = false;
-      if (epoch.current === current) setBusy(false);
+      if (epoch.current === current) {
+        captureLock.current = false;
+        setBusy(false);
+      }
     }
   }
   async function save(artifactId: string) {

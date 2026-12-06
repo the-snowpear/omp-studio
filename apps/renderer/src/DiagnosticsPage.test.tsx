@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClientBootstrap, CommandReceipt, CommandRequestId, EnvironmentReadModel, RuntimeConnection, StudioClient } from "@omp-studio/client-contract";
 import { DiagnosticsPage, DIAGNOSTICS_INTENT_KEY, setDiagnosticsIntent } from "./DiagnosticsPage";
+import { ProcessDiagnosticsPane } from "./diagnostics/ProcessDiagnosticsPane";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
@@ -29,6 +30,54 @@ function fakeClient(): StudioClient & { readonly query: ReturnType<typeof vi.fn>
     readonly command: ReturnType<typeof vi.fn>;
   };
 }
+
+it.each(["session", "active"] as const)("starts a fresh capture after changing %s and ignores the previous capture's completion", async change => {
+  const capabilities = { capabilities: ["diagnostics.debug.status", "diagnostics.debug.capture"].map(id => ({ id, grade: "stable" })) } as ClientBootstrap["capabilityManifest"];
+  const pending = new Map<string, (event: unknown) => void>();
+  let sequence = 0;
+  const command = vi.fn(async (name: string) => ({ requestId: `${name}:${++sequence}` }));
+  const receipt = (requestId: string, result: unknown) => ({
+    kind: "command.receipt", receipt: { requestId, status: "completed", result: { result } },
+  });
+  const client = { ...fakeClient(), command, subscribe: (scope: { requestId: string }, receive: (event: unknown) => void) => {
+    if (scope.requestId.startsWith("diagnostics.debug.status:")) {
+      queueMicrotask(() => receive(receipt(scope.requestId, { platform: "linux", captures: ["memory"] })));
+    } else {
+      pending.set(scope.requestId, receive);
+    }
+    return () => { pending.delete(scope.requestId); };
+  } } as unknown as StudioClient;
+  const page = (sessionId: string, active = true) => <I18nProvider forcedLanguage="en">
+    <ProcessDiagnosticsPane client={client} context={{ sessionId, available: true, capabilities }} active={active} />
+  </I18nProvider>;
+  const { rerender } = render(page("first"));
+  const button = () => screen.getByRole("button", { name: "Memory counters" }) as HTMLButtonElement;
+  await waitFor(() => expect(button().disabled).toBe(false));
+  fireEvent.click(button());
+  await waitFor(() => expect(pending.size).toBe(1));
+  const oldRequestId = [...pending.keys()][0]!;
+
+  if (change === "active") rerender(page("first", false));
+  const sessionId = change === "session" ? "second" : "first";
+  rerender(page(sessionId));
+  await waitFor(() => expect(button().disabled).toBe(false));
+  fireEvent.click(button());
+  await waitFor(() => expect(pending.size).toBe(2));
+  const currentRequestId = [...pending.keys()][1]!;
+  expect(command).toHaveBeenLastCalledWith("diagnostics.debug.capture", { sessionId, capture: { kind: "memory" } });
+  const complete = async (requestId: string, name: string) => {
+    await act(async () => {
+      pending.get(requestId)!(receipt(requestId, { id: requestId, kind: "memory", asset: { artifactId: requestId, name } }));
+    });
+  };
+  await complete(oldRequestId, "old-memory.json");
+  expect(screen.queryByText("old-memory.json")).toBeNull();
+  expect(button().disabled).toBe(true);
+  expect(screen.getByText("Capturing diagnostics…")).toBeTruthy();
+  await complete(currentRequestId, "current-memory.json");
+  expect(screen.getByText("current-memory.json")).toBeTruthy();
+  expect(button().disabled).toBe(false);
+});
 
 it("shows native credential policy and only displays prediction acceptance from the native journal", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");

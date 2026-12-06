@@ -57,9 +57,21 @@ Desktop 的祖先产物发现测试曾受到 D 盘缓存祖先目录的真实旧
 
 第六轮保持同一份源码与官方门禁，完整通过；工作区迁移与 ACP 启动两处均在该轮通过。机器可读结果和完整日志为 D 盘构建缓存的 `omp-1943-b3-runtime-official-6.{json,log}`，真实退出码为同名前缀的 `-exit.json`，最终独立 vendor status 为空。7 项条件跳过来自未启用的 Python／浏览器／桌面集成测试，以及 Windows 不适用的 Bash／短 socket／watchdog 路径。
 
-最终 Runtime 身份为 `19.4.3-studio.33`，摘要 `sha256:0104835c67788df0b8f4012f82a0870538ca2d97dad0ccac2bc02dd65ebe13a0`，456 个 overlay 文件与四份接缝补丁已回收。已通过的根层生产门禁之后仅增加 ACP 测试夹具修复与派生 Runtime 版本更新；最终身份、协议和完整 Runtime 重放均覆盖这些变动。
+Batch 3 提交时的 Runtime 身份为 `19.4.3-studio.33`，摘要 `sha256:0104835c67788df0b8f4012f82a0870538ca2d97dad0ccac2bc02dd65ebe13a0`，456 个 overlay 文件与四份接缝补丁已回收。已通过的根层生产门禁之后仅增加 ACP 测试夹具修复与派生 Runtime 版本更新；该身份、协议和完整 Runtime 重放均覆盖这些变动。
 
 首轮生产检查的两个 Renderer 用例超时，首轮工具检查的 Bun 启动也达到 30 秒超时。最终生产与工具检查均将各自验证进程限制到两个逻辑核；既有生产检查入口随可用核数降低并行度，未调整测试超时或行为断言。根层日志保存在 D 盘构建缓存的 `omp-1943-b3-*.log`。本批未生成新安装包 Canary，也未追加真实账户、macOS/Linux 或 SSH 验收；B2 的 GUI 覆盖与上述 M7 历史证据不能扩大解释。
+
+### 合入前回归修复（2026-12-07）
+
+修复 YAML 父段缺失或为 null 时角色清空、删除、重新赋值及 Web Search 空字段保存失败；工具拦截规则从单工具编辑为多工具时保存数组，单工具字符串仍兼容。诊断采集锁随会话和 active 切换重置，旧请求不能释放当前请求的锁；安装写锁在终态回执同步派发前释放，成功和失败都允许订阅者立即发起后续命令。未知查询通过公开 facade 保留 `COMMAND_UNKNOWN`。
+
+评测服务的显式错误统一为本地化 `SessionControlError`；commit、archive、evaluation、prediction 的输入错误统一为 `StudioFrameError`。extensionLinks、WebMCP 和 computerWorkspace 命令补齐必要字段及超时检查，Computer consumerId 检查只保留在协议层。BTW 关闭不支持提交的秘密输入，`/schedule cancel` 仅接受正安全整数。删除桌面空壳 `armIdleTimer` 及调用，将居民协调器 `launchWorker` 的八个位置参数改为 options；整理类型导入与过期功能索引。
+
+本轮 Runtime 为 `19.4.3-studio.35`，摘要 `sha256:9f14a1581ccd20d06318982f2de74226ef8f65db0656fd35d44424608262433c`。按本轮要求只做受影响切片、类型和补丁验证，不重复完整生产构建、全量 Runtime 或 GUI 验收；先前 Batch 3 的完整结果只代表 `studio.33`。
+
+验证：Host 的 `omp-models-adapter`、`facade-tasks`、`runtime-mirror`，Renderer 的 `ToolInterceptorRulesEditor`、`DiagnosticsPage`、`command-manifest`、`BtwDraft`，Desktop 的 `runtime-session`、`runtime-multi-session`、`runtime-residents` 均经 `scripts/check.mjs` 定向执行并通过依赖编译。Runtime 的 `studio-m4-protocol`、`studio-evaluation-workspace`、`studio-computer-workspace` 共 36/36 通过，coding-agent 类型检查覆盖 6,460 文件无错误。首次临时重放在提示词生成的 30 秒进程超时处停止，放宽临时执行器的进程等待后生成通过；修正新增测试的字面量类型后通过上述类型与用例检查，测试断言及用例超时未改变。最终 regen 回收全部改动，456 个 overlay 文件逐字节一致、四份反向补丁检查通过，vendor 恢复干净。
+
+最终架构与协议镜像、源码 pin、overlay/协议工具测试通过。能力哈希检查首次因 vendor 已恢复而缺少模块，在重新施加最终补丁后 `runtime-artifact.test.mjs` 20/20 通过并恢复干净；四份最终补丁均可从干净 vendor 重新施加。证据位于 D 盘构建缓存 `omp-1943-review-{host,renderer,desktop,runtime-final,identity-final}.log`，备份为 `omp-1943-review-fixes-before.zip`。
 
 ## Runtime、架构与工作台
 

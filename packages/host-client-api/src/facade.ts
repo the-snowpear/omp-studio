@@ -379,13 +379,17 @@ export class StudioHostClientFacade implements ClientTransport {
     this.#bus.emit({ kind: "command.accepted", accepted });
     void (async () => {
       try {
-        const result = await execute();
+        let result: CommandResult<TName>;
+        try {
+          result = await execute();
+        } finally {
+          // Receipt listeners may immediately submit another command.
+          options.onSettled?.();
+        }
         this.#emitTerminal(request.requestId, { requestId: request.requestId, commandName: request.commandName, status: "completed", result, observedAt: this.#options.diagnostics.now() } as CommandReceipt);
         options.onCompleted?.(result);
       } catch (error) {
         this.#emitTerminal(request.requestId, { requestId: request.requestId, commandName: request.commandName, status: "failed", error: toClientError(error), observedAt: this.#options.diagnostics.now() } as CommandReceipt);
-      } finally {
-        options.onSettled?.();
       }
     })();
     return accepted;

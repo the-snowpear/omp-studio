@@ -154,7 +154,7 @@ export interface LocalTaskOptions<TName extends CommandName> {
   readonly onAccepted?: () => void;
   /** Notify dependent reads after the successful terminal receipt. */
   readonly onCompleted?: (result: CommandResult<TName>) => void;
-  /** Release command-specific state after either terminal receipt. */
+  /** Release command-specific state before either terminal receipt. */
   readonly onSettled?: () => void;
 }
 

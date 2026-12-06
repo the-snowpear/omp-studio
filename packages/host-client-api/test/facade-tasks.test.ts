@@ -83,6 +83,61 @@ test("Runtime installation locks writes before acceptance observers can submit a
 });
 
 for (const fail of [false, true]) {
+  test(`Runtime installation ${fail ? "failure" : "success"} unlocks writes before receipt observers run`, async () => {
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    let invokes = 0;
+    let observedWrite: ReturnType<StudioHostClientFacade["command"]> | undefined;
+    let lockedAtReceipt: boolean | undefined;
+    const facade = makeFacade({
+      runtime: { hello: () => ({ runtimeId: "runtime", runtimeEpoch: 3, classification: "managed" }), snapshot: () => snapshot },
+      install: async () => {
+        await gate;
+        if (fail) throw new Error("Installation failed");
+        return { status: "installed", signature: "verified" };
+      },
+      commands: {
+        resume: () => snapshot, drop: () => snapshot, respond: () => snapshot,
+        invoke: () => { invokes++; return snapshot; },
+      },
+    });
+    const events: ClientEvent[] = [];
+    facade.subscribe({ scope: "all" }, event => {
+      events.push(event);
+      if (event.kind === "command.receipt" && event.receipt.commandName === "runtime.install") {
+        lockedAtReceipt = facade.runtimeInstallInProgress;
+        observedWrite = facade.command({
+          commandName: "runtime.settings.get", input: {},
+          requestId: "receipt-write" as CommandRequestId, idempotencyKey: "receipt-write" as IdempotencyKey,
+        });
+        void observedWrite.catch(() => {});
+      }
+    });
+    try {
+      const requestId = "install" as CommandRequestId;
+      await facade.command({ commandName: "runtime.install", input: {}, requestId, idempotencyKey: "install" as IdempotencyKey });
+      finish();
+      assert.equal((await waitForReceipt(events, requestId)).status, fail ? "failed" : "completed");
+      assert.equal(lockedAtReceipt, false);
+      assert.ok(observedWrite);
+      assert.equal((await observedWrite).status, "accepted");
+      assert.equal(invokes, 1);
+      assert.equal((await waitForReceipt(events, "receipt-write" as CommandRequestId)).status, "completed");
+    } finally { finish(); await facade.close(); }
+  });
+}
+
+test("unknown queries return an explicit error response", async () => {
+  const facade = makeFacade({});
+  try {
+    const response = await facade.query({ queryName: "unknown.query" as never, input: {} as never });
+    assert.equal(response.ok, false);
+    assert.equal(response.queryName, "unknown.query");
+    if (!response.ok) assert.equal(response.error.code, "COMMAND_UNKNOWN");
+  } finally { await facade.close(); }
+});
+
+for (const fail of [false, true]) {
   test(`Runtime preparation ${fail ? "failure" : "success"} publishes connection changes before its receipt and replays without restart`, async () => {
     const events: ClientEvent[] = [];
     const calls: unknown[] = [];

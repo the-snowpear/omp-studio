@@ -129,7 +129,7 @@ export class RuntimeFacade {
     this.#events = new RuntimeEvents(context);
   }
 
-  async query(request: ClientQueryRequest): Promise<ClientQueryResponse | undefined> {
+  async query(request: ClientQueryRequest): Promise<ClientQueryResponse> {
     if (RUNTIME_VIEW_QUERIES.has(request.queryName)) return this.#readRuntimeView(request);
     if (isSensitiveOperationKind(request.queryName)) {
       const session = this.runtimeSession();
@@ -217,6 +217,8 @@ export class RuntimeFacade {
         const result = await this.#queryConversationOpen(openRequest.input);
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
+      default:
+        throw clientError("COMMAND_UNKNOWN", hostText(`未知查询：${request.queryName}`, `Unknown query: ${request.queryName}`));
     }
   }
 

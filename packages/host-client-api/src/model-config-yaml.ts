@@ -19,11 +19,17 @@ function editConfig(source: string, edit: (document: Document) => void): string 
 }
 
 export function upsertYamlRecordEntry(source: string, record: string, key: string, value: Scalar): string {
-  return editConfig(source, document => document.setIn([record, key], value));
+  return editConfig(source, document => {
+    if (!isMap(document.get(record, true))) document.set(record, document.createNode({}));
+    document.setIn([record, key], value);
+  });
 }
 
 export function upsertNestedRecordList(source: string, record: string, key: string, items: readonly string[]): string {
-  return editConfig(source, document => document.setIn([record, key], document.createNode([...items])));
+  return editConfig(source, document => {
+    if (!isMap(document.get(record, true))) document.set(record, document.createNode({}));
+    document.setIn([record, key], document.createNode([...items]));
+  });
 }
 
 export function upsertYamlStringList(source: string, key: string, items: readonly string[]): string {
@@ -31,7 +37,9 @@ export function upsertYamlStringList(source: string, key: string, items: readonl
 }
 
 export function deleteYamlRecordEntry(source: string, record: string, key: string): string {
-  return editConfig(source, document => { document.deleteIn([record, key]); });
+  return editConfig(source, document => {
+    if (isMap(document.get(record, true))) document.deleteIn([record, key]);
+  });
 }
 
 export function replaceYamlRecordStrings(source: string, record: string, entries: Readonly<Record<string, string>>): string {

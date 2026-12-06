@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- 修复空或缺失配置段上的模型角色与 Web Search 保存、多工具拦截规则序列化、诊断采集跨会话锁和安装回执后的写锁竞态；补齐未知查询、评测领域错误及 Runtime 输入边界，关闭 BTW 的秘密输入并拒绝无效定时 ID。
+- Fix model-role and Web Search saves with missing or null configuration sections, multi-tool rule serialization, diagnostic capture locks across sessions and the install receipt/write-lock race; preserve unknown-query and evaluation errors, complete Runtime input checks, disable secret input in BTW, and reject invalid schedule IDs.
 - 修复 Skills 读取与同类长工具正文无限撑高的问题；保留 Markdown 排版，加入限高与卡内滚动，并恢复缺少类型信息的技能正文解析。
 - Cap Skills reads and other long tool bodies with in-card scrolling while preserving Markdown formatting, including skill content without MIME metadata.
 - 修复 Runtime 19.4.3 迁移后的秘密粘贴与保存、数字 slash 绑定、工具拦截规则草稿、资源领域错误和活跃 Worker 回收；断连时清除秘密描述，秘密值继续使用 Runtime 私有输入通道。

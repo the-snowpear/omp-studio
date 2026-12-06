@@ -39,6 +39,17 @@ interface ResidentRuntime {
   heartbeatTimer: ReturnType<typeof setInterval> | undefined;
 }
 
+interface WorkerLaunchOptions {
+  resumeSessionId?: string | undefined;
+  launchWorkspace?: { workspaceId: string; cwd: string } | undefined;
+  model?: string | undefined;
+  noContextFiles?: boolean | undefined;
+  evaluation?: boolean;
+  background?: boolean;
+  allowRelocation?: boolean | undefined;
+  startup?: RuntimeSessionLaunchOptions;
+}
+
 /**
  * Production multi-session coordinator. Each resident Session owns an
  * independent single-Worker port; selecting a sibling only changes the
@@ -265,10 +276,6 @@ export function createDesktopRuntimeSessionPort(
           }
         }).catch(error => options.log?.write("error", "runtime.worker.rebind-failed", errorDetail(error)));
       } else emitResidents(publication.terminalOutcomes);
-      // A publication is Runtime activity even when its resulting snapshot is
-      // idle (for example a completed setting command). Start the idle window
-      // from this publication rather than an older selection timestamp.
-      armIdleTimer(resident);
     });
   };
 
@@ -438,16 +445,16 @@ export function createDesktopRuntimeSessionPort(
    * bound to (lease loss, evacuation) — a Runtime cwd is fixed at spawn, so
    * reusing the active pointer there would silently migrate a Session.
    */
-  const launchWorker = async (
-    resumeSessionId?: string,
-    launchWorkspace?: { workspaceId: string; cwd: string },
-    model?: string,
-    noContextFiles?: boolean,
+  const launchWorker = async ({
+    resumeSessionId,
+    launchWorkspace,
+    model,
+    noContextFiles,
     evaluation = false,
     background = false,
-    allowRelocation?: boolean,
-    startup: RuntimeSessionLaunchOptions = {},
-  ): Promise<DesktopRuntimeSession | undefined> => {
+    allowRelocation,
+    startup = {},
+  }: WorkerLaunchOptions = {}): Promise<DesktopRuntimeSession | undefined> => {
     checkRuntimeSessionLaunchOptions(startup);
     const requestedId = resumeSessionId ?? startup.sessionId;
     if (requestedId !== undefined && residents.has(requestedId)) throw new Error(desktopText("会话已有常驻 Worker，不能重复启动", "This session already has a resident Worker; a second launch is not allowed"));
@@ -534,7 +541,7 @@ export function createDesktopRuntimeSessionPort(
               }
               await stopResident(resident);
               if (!wasActive) return;
-              const next = await launchWorker(sessionId, resident.workspace);
+              const next = await launchWorker({ resumeSessionId: sessionId, launchWorkspace: resident.workspace });
               sessionSink?.(next);
             }).catch((error) => {
               options.log?.write("error", "runtime.worker.relaunch-failed", errorDetail(error));
@@ -598,14 +605,14 @@ export function createDesktopRuntimeSessionPort(
       // another usable directory. Neither choice becomes active on launch failure.
       const executionWorkspace = resumeWorkspace ?? existing.workspace;
       await stopResident(existing);
-      const session = await launchWorker(sessionId, executionWorkspace, model, undefined, false, true, allowRelocation);
+      const session = await launchWorker({ resumeSessionId: sessionId, launchWorkspace: executionWorkspace, model, background: true, allowRelocation });
       if (session) {
         adoptWorkspace(executionWorkspace);
         setActiveSession(session.controller.publication()!.snapshot.sessionId);
       }
       return session;
     }
-    const session = await launchWorker(sessionId, resumeWorkspace, model, undefined, false, resumeWorkspace !== undefined, allowRelocation);
+    const session = await launchWorker({ resumeSessionId: sessionId, launchWorkspace: resumeWorkspace, model, background: resumeWorkspace !== undefined, allowRelocation });
     if (session && resumeWorkspace) {
       // Commit the active workspace only after the replacement has authenticated.
       // A missing cwd or failed native restore leaves the previous Worker selected.
@@ -615,18 +622,12 @@ export function createDesktopRuntimeSessionPort(
     return session;
   };
 
-  function armIdleTimer(resident: ResidentRuntime): void {
-  }
-
   function setActiveSession(sessionId: string): void {
-    const previous = activeSessionId === undefined ? undefined : residents.get(activeSessionId);
     activeSessionId = sessionId;
-    if (previous !== undefined && previous.sessionId !== sessionId) armIdleTimer(previous);
     const current = residents.get(sessionId);
     if (current !== undefined) {
       current.lastSelected = ++selection;
       current.lastActivityAt = new Date().toISOString();
-      armIdleTimer(current);
     }
     emitResidents();
   }
@@ -769,15 +770,20 @@ export function createDesktopRuntimeSessionPort(
           return resident.session;
         }
         if (resident) await stopResident(resident);
-        return launchWorker(id, execution, intent.model,
-          intent.kind === "fresh" ? intent.noContextFiles : undefined, false, true,
-          intent.kind === "resume" ? intent.allowRelocation : undefined,
-          intent.kind === "fresh" ? { ...(intent.preset === undefined ? {} : { preset: intent.preset }), ...(intent.sessionId === undefined ? {} : { sessionId: intent.sessionId }) } : {});
+        return launchWorker({
+          resumeSessionId: id,
+          launchWorkspace: execution,
+          model: intent.model,
+          noContextFiles: intent.kind === "fresh" ? intent.noContextFiles : undefined,
+          background: true,
+          allowRelocation: intent.kind === "resume" ? intent.allowRelocation : undefined,
+          startup: intent.kind === "fresh" ? { ...(intent.preset === undefined ? {} : { preset: intent.preset }), ...(intent.sessionId === undefined ? {} : { sessionId: intent.sessionId }) } : {},
+        });
       });
     },
     evaluationSession(sessionId) { return residents.get(sessionId)?.session; },
     openEvaluation(target) {
-      return serialized(() => launchWorker(undefined, target, undefined, true, true));
+      return serialized(() => launchWorker({ launchWorkspace: target, noContextFiles: true, evaluation: true }));
     },
     releaseEvaluation(sessionId) {
       return serialized(async () => {
@@ -813,7 +819,7 @@ export function createDesktopRuntimeSessionPort(
           try {
             for (const resident of restore.residents) {
               try {
-                const restored = await launchWorker(resident.sessionId, resident.workspace);
+                const restored = await launchWorker({ resumeSessionId: resident.sessionId, launchWorkspace: resident.workspace });
                 if (!restored) throw new Error("Unable to resume session after update");
               } catch (error) {
                 failed.push(resident);
@@ -932,7 +938,7 @@ export function createDesktopRuntimeSessionPort(
                 const existing = target.sessionId === undefined ? undefined : residents.get(target.sessionId);
                 if (existing?.session.hello() !== undefined) continue;
                 if (existing !== undefined) await stopResident(existing);
-                const next = await launchWorker(target.sessionId, target.workspace);
+                const next = await launchWorker({ resumeSessionId: target.sessionId, launchWorkspace: target.workspace });
                 if (next === undefined) throw new Error("Runtime did not become ready after updating");
                 if (version !== undefined && next.hello()?.runtimeVersion !== version) {
                   const resident = residents.get(next.controller.publication()!.snapshot.sessionId);
@@ -1037,11 +1043,7 @@ export function createDesktopRuntimeSessionPort(
           await stopResident(stale);
         }
         if (input?.launchIfMissing === false) {
-          const previous = activeSessionId === undefined ? undefined : residents.get(activeSessionId);
           activeSessionId = undefined;
-          if (previous !== undefined) {
-            armIdleTimer(previous);
-          }
           rememberUnavailable(undefined);
           rememberDisconnect(undefined);
           emitResidents();
@@ -1063,8 +1065,11 @@ export function createDesktopRuntimeSessionPort(
     switchSession(intent): Promise<DesktopRuntimeSession | undefined> {
       return serialized(async () => {
         if (intent.kind === "resume") return await selectResident(intent.sessionId, intent.model, intent.resumeWorkspace, intent.allowRelocation);
-        return await launchWorker(undefined, undefined, intent.model, intent.noContextFiles, false, false, undefined,
-          { ...(intent.preset === undefined ? {} : { preset: intent.preset }), ...(intent.sessionId === undefined ? {} : { sessionId: intent.sessionId }) });
+        return await launchWorker({
+          model: intent.model,
+          noContextFiles: intent.noContextFiles,
+          startup: { ...(intent.preset === undefined ? {} : { preset: intent.preset }), ...(intent.sessionId === undefined ? {} : { sessionId: intent.sessionId }) },
+        });
       });
     },
     async applyApprovalMode(mode: ApprovalMode, source?: DesktopRuntimeSession): Promise<{
@@ -1119,7 +1124,7 @@ export function createDesktopRuntimeSessionPort(
           await stopResident(resident);
           if (evacuation?.replaceActive === false) return { found: true };
           adoptWorkspace(evacuatedWorkspace);
-          const active = await launchWorker(undefined, evacuatedWorkspace);
+          const active = await launchWorker({ launchWorkspace: evacuatedWorkspace });
           sessionSink?.(active);
           return active === undefined ? { found: true } : { found: true, active };
         } finally {
@@ -1146,7 +1151,7 @@ export function createDesktopRuntimeSessionPort(
         const resumeId = active?.sessionId;
         const activeWorkspace = active?.workspace;
         if (active !== undefined) await stopResident(active);
-        const next = await launchWorker(resumeId, activeWorkspace);
+        const next = await launchWorker({ resumeSessionId: resumeId, launchWorkspace: activeWorkspace });
         sessionSink?.(next);
         return next;
       });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1498,6 +1498,38 @@ describe("P1/P2 model-config adapter surfaces", () => {
     });
   });
 
+  test("roles can be cleared and assigned when modelRoles is missing or null", async () => {
+    await withAgentDir(async (dir, service) => {
+      for (const source of ["", "other: true\n", "modelRoles:\n"]) {
+        const path = join(dir, "config.yml");
+        await writeFile(path, source);
+        await service.setRole({ roleId: "default", selector: "" });
+        assert.equal(parseYaml(await readFile(path, "utf8"))?.modelRoles?.default, undefined);
+        await service.setRole({ roleId: "default", selector: "acme/fast" });
+        const saved = parseYaml(await readFile(path, "utf8"));
+        assert.equal(saved.modelRoles.default, "acme/fast");
+        if (source.includes("other:")) assert.equal(saved.other, true);
+      }
+    });
+  });
+
+  test("deleting a custom role tolerates missing or null project modelRoles", async () => {
+    await withAgentDir(async dir => {
+      const service = createOmpModelsService({ agentDir: dir, getCwd: () => dir });
+      const projectPath = join(dir, ".omp", "config.yml");
+      await mkdir(join(dir, ".omp"));
+      for (const source of ["", "other: true\n", "modelRoles:\n"]) {
+        await service.createRole({ id: "review", name: "Review" });
+        await writeFile(projectPath, source);
+        await service.deleteRole({ roleId: "review" });
+        assert.equal(parseYaml(await readFile(join(dir, "config.yml"), "utf8"))?.modelTags?.review, undefined);
+        const project = parseYaml(await readFile(projectPath, "utf8"));
+        assert.equal(project?.modelRoles?.review, undefined);
+        if (source.includes("other:")) assert.equal(project.other, true);
+      }
+    });
+  });
+
   test("project role storage writes cwd .omp/config.yml when a workspace exists", async () => {
     const dir = await mkdtemp(join(tmpdir(), "omp-models-project-"));
     const cwd = await mkdtemp(join(tmpdir(), "omp-models-cwd-"));
@@ -1577,6 +1609,13 @@ describe("provider presets", () => {
 });
 
 describe("upsertNestedRecordList", () => {
+  test("creates a mapping for an empty document or null parent", () => {
+    for (const source of ["", "providers:\n"]) {
+      const out = upsertNestedRecordList(source, "providers", "webSearchOrder", ["google"]);
+      assert.deepEqual(parseYaml(out).providers.webSearchOrder, ["google"]);
+    }
+  });
+
   test("inserts a block-form list into an existing block record", () => {
     const source = "providers:\n  tinyModel: online\n";
     const out = upsertNestedRecordList(source, "providers", "webSearchOrder", ["perplexity", "exa"]);
@@ -1662,6 +1701,22 @@ describe("web search config", () => {
       assert.match(raw, /# a comment/);
       assert.match(raw, /tinyModel: online/);
       assert.match(raw, /web: web\/google/);
+    });
+  });
+
+  test("blank SearXNG fields save when the parent is missing or null", async () => {
+    await withDir(async (dir, service) => {
+      for (const source of ["", "other: true\n", "searxng:\n"]) {
+        const path = join(dir, "config.yml");
+        await writeFile(path, source);
+        await service.setWebSearch({ searxng: {
+          endpoint: "", basicUsername: "", categories: "", engines: "", language: "", safesearch: null,
+        } });
+        const saved = parseYaml(await readFile(path, "utf8"));
+        assert.equal(saved?.searxng?.endpoint, undefined);
+        assert.equal((await service.get()).webSearch.advanced.searxng?.endpoint, "");
+        if (source.includes("other:")) assert.equal(saved.other, true);
+      }
     });
   });
 
