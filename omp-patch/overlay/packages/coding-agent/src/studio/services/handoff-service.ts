@@ -1,11 +1,12 @@
+import { StudioDomainError } from "../domain-error";
 import type { AgentSession } from "../../session/agent-session";
 
-export class StudioHandoffError extends Error {
+export class StudioHandoffError extends StudioDomainError {
 	constructor(
 		readonly code: "BUSY_STREAMING" | "BUSY_COMPACTING" | "MODE_CONFLICT" | "COMMAND_BLOCKED" | "INTERNAL_ERROR",
 		message: string,
 	) {
-		super(message);
+		super(code, message);
 		this.name = "StudioHandoffError";
 	}
 }

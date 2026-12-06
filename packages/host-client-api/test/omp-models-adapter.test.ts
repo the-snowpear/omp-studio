@@ -28,6 +28,8 @@ import {
   upsertYamlStringList,
   withRuntimeModels,
 } from "../src/omp-models-adapter.js";
+import { parse as parseYaml } from "yaml";
+import { deleteYamlRecordEntry } from "../src/model-config-yaml.js";
 import { restoreRedactedApiKeys } from "../src/models-yml.js";
 
 test("Google Decisions uses the Google key header and unsupported model lists make no guessed HTTP requests", async () => {
@@ -111,7 +113,7 @@ describe("upsertYamlRecordEntry", () => {
   test("quotes an inline value that contains a colon (thinking selector)", () => {
     const source = "modelRoles: { default: a/b }\n";
     const out = upsertYamlRecordEntry(source, "modelRoles", "slow", "x/y:high");
-    assert.equal(out, 'modelRoles: { default: a/b, slow: "x/y:high" }\n');
+    assert.equal(parseYaml(out).modelRoles.slow, "x/y:high");
   });
 
   test("appends block form when the record is absent", () => {
@@ -1114,6 +1116,34 @@ describe("P1/P2 model-config adapter surfaces", () => {
     });
   });
 
+  test("saving a lowercase env credential preserves it and switching to an empty API key clears the reference", async () => {
+    const key = "ompremediationtoken";
+    const previous = process.env[key];
+    try {
+      process.env[key] = "synthetic-env-credential";
+      await withAgentDir(async (dir, service) => {
+        const modelsPath = join(dir, "models.yml");
+        await writeFile(modelsPath, `providers:\n  acme:\n    api: openai-completions\n    apiKey: ${key}\n`, "utf8");
+        const snapshot = await service.get();
+        const acme = snapshot.providers.find((item) => item.id === "acme");
+        assert.equal(acme?.auth.type, "env");
+        assert.equal(acme?.auth.envName, key);
+        assert.equal(acme?.auth.hasSecret, true);
+
+        await service.upsertProvider({ id: "acme", name: "Renamed Acme", api: "openai-completions", auth: { type: "env", envName: key } });
+        const saved = parseYaml(await readFile(modelsPath, "utf8"));
+        assert.equal(saved.providers.acme.name, "Renamed Acme");
+        assert.equal(saved.providers.acme.apiKey, key);
+
+        await service.upsertProvider({ id: "acme", name: "Renamed Acme", api: "openai-completions", auth: { type: "api-key", apiKey: "" } });
+        assert.equal(parseYaml(await readFile(modelsPath, "utf8")).providers.acme.apiKey, undefined);
+      });
+    } finally {
+      if (previous === undefined) delete process.env[key];
+      else process.env[key] = previous;
+    }
+  });
+
   test("name round-trips and empty baseUrl is omitted from yaml", async () => {
     await withAgentDir(async (dir, service) => {
       await service.upsertProvider({
@@ -1574,7 +1604,8 @@ describe("upsertNestedRecordList", () => {
   test("updates an entry inside an inline record form", () => {
     const source = "providers: { tinyModel: online }\n";
     const out = upsertNestedRecordList(source, "providers", "webSearchOrder", ["perplexity", "exa"]);
-    assert.equal(out, "providers: { tinyModel: online, webSearchOrder: [perplexity, exa] }\n");
+    assert.deepEqual(parseYaml(out), { providers: { tinyModel: "online", webSearchOrder: ["perplexity", "exa"] } });
+    assert.match(out, /^providers: \{/);
   });
 
   test("appends block form when the record is absent", () => {
@@ -1843,4 +1874,39 @@ test("pi-native discovery takes precedence over preset and saved discovery route
     assert.deepEqual(calls, ["https://gateway.invalid/v1/pi/models"]);
     assert.deepEqual(local.models.map(row => row.id), ["local-model"]);
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("record edits retain quoted commas, nested siblings and comments", () => {
+  const source = 'modelRoles: { default: "gateway/a,b", smol: local/x } # roles\nother: { smol: untouched }\n';
+  const next = upsertYamlRecordEntry(source, "modelRoles", "smol", "gateway/new:high");
+  assert.deepEqual(parseYaml(next), {
+    modelRoles: { default: "gateway/a,b", smol: "gateway/new:high" },
+    other: { smol: "untouched" },
+  });
+  assert.match(next, /# roles/);
+  const removed = deleteYamlRecordEntry('modelRoles:\n  default: x/y\nother:\n  smol: keep\n', "modelRoles", "smol");
+  assert.equal(parseYaml(removed).other.smol, "keep");
+});
+
+test("provider saves preserve comments, unknown fields, CRLF and stored credentials", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "omp-provider-document-"));
+  const modelsPath = join(directory, "models.yml");
+  const original = '# user configuration\r\nproviders:\r\n  gateway: # keep provider note\r\n    api: openai-completions\r\n    apiKey: "sk-local-test"\r\n    extensionData: { nested: "a,b#c" }\r\n# custom root field\r\ncustom: keep\r\n';
+  try {
+    await writeFile(modelsPath, original, "utf8");
+    const service = createOmpModelsService({ agentDir: directory });
+    await service.upsertProvider({ id: "gateway", name: "Updated gateway", api: "openai-completions", auth: { type: "api-key" } });
+    const written = await readFile(modelsPath, "utf8");
+    assert.match(written, /# user configuration/);
+    assert.match(written, /# keep provider note/);
+    assert.match(written, /# custom root field/);
+    assert.equal(written.replace(/\r\n/g, "").includes("\n"), false);
+    const parsed = parseYaml(written);
+    assert.equal(parsed.providers.gateway.name, "Updated gateway");
+    assert.equal(parsed.providers.gateway.apiKey, parseYaml(original).providers.gateway.apiKey);
+    assert.deepEqual(parsed.providers.gateway.extensionData, { nested: "a,b#c" });
+    assert.equal(parsed.custom, "keep");
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

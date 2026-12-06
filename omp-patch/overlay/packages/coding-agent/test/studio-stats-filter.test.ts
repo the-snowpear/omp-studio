@@ -106,6 +106,18 @@ test("native stats filters agree across raw and rolled messages and project tool
 	);
 	expect(sessions.map(row => row.sessionFile)).toEqual(["/a.jsonl"]);
 	expect(sessions[0].requests).toBe(1);
+	expect(sessions[0].toolCalls).toBe(1);
+	insertToolCalls([
+		{ ...tool, toolCallId: "other-model", model: "two" },
+		{ ...tool, toolCallId: "older-call", timestamp: timestamp - 7200000 },
+	]);
+	const cutoff = timestamp - 1000;
+	const filteredSessions = withStudioStatsFilter({ folder: "/project/a", model: "one" }, () =>
+		getSessionRollups(cutoff),
+	);
+	expect(filteredSessions[0]).toMatchObject({ sessionFile: "/a.jsonl", requests: 1, toolCalls: 1 });
+	const allModels = withStudioStatsFilter({ folder: "/project/a" }, () => getSessionRollups(cutoff));
+	expect(allModels[0].toolCalls).toBe(2);
 	expect(withStudioStatsFilter({ folder: "/project/a" }, () => getSessionRollups(Date.now() - 3600000))).toHaveLength(
 		0,
 	);

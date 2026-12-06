@@ -13,7 +13,7 @@
 | 功能 | Runtime / Host / 契约 | Renderer / 预览 |
 | --- | --- | --- |
 | M1 止血与 M3 统一设置 | `settings-registry-protocol.ts`、`services/settings-registry-service.ts`；原生 `config/all-settings.ts`；`contracts/settings-registry.ts` | `SettingsPage.tsx`、`settings/registry/{SettingsRegistryPane,customControls,domainMapping,featureDefinitions,localeOverrides,optionLabels,settingsRegistryPreview}`；首进 `files`、全分组搜索与六类来源，预览快照按需载入 |
-| 协议镜像、领域注册与职责拆分 | `scripts/sync-studio-protocol.mjs` → `generated/`；`workbench-protocol.ts` 的领域表与 `services/workbench-service.ts`；`host/{bootstrap,worker-supervisor,session-recreate,eval-bridge}.ts`；Host `facade/{shared,runtime,history,models,workspace}.ts` | `settings/catalog.ts`；四代版本化设置文件已移除，统一入口为 `settings/registry/` |
+| 协议镜像、领域注册与职责拆分 | `scripts/sync-studio-protocol.mjs` → `generated/`；`workbench-protocol.ts` 的领域表与 `services/workbench-service.ts`；`host/{bootstrap,runtime-services,agent-adapters,task-adapters,approval-observer,worker-supervisor,session-recreate,eval-bridge}.ts`；Host `facade/{shared,runtime,runtime-events,runtime-diagnostics,history,models,workspace,evaluations}.ts` | `settings/catalog.ts`；四代版本化设置文件已移除，统一入口为 `settings/registry/` |
 | RichText / Secrets 与 `$$IMG$$` | `services/{secrets-service,conversation-live-projector,session-transcript-service}.ts`；`contracts/{secrets,conversation}.ts` | `composer/{ChipComposer,richTextAdapter,SecretNamePopover}`、`settings/NamedSecretsPane.tsx`、`conversation/{UserMessageBody,markdown}.tsx`；`preview/secretsPreview.ts` |
 | Bash / Eval `ToolCommandDispatch` 变更 | 原生 `tools/bash.ts`、`eval/` 的结构化 changes；投影保留父工具身份 | `conversation/{ToolBody,toolMeta,sessionDiff,TurnDiffCard,ChangesPanel}`；嵌套失败后已落盘 diff |
 | 原生 ApprovalBroker 与并发工具 | `remote-extension-ui.ts`、`services/{interaction-port,pending-approvals}.ts`；原生 `tools/approval.ts`、`AgentTool.effect` / `earlierSettled` | `InteractionDeck.tsx`、`deck/{ApprovalCard,approvalContent}`、`conversation/BatchChain.tsx` |
@@ -22,7 +22,7 @@
 | `/schedule`、`/sampling`、Pin、`:fast`、`--preset` | `services/{scheduled-prompts-service,sampling-service,agent-model-service}.ts`；`contracts/{scheduled-prompts,sampling,session-options}.ts` | `composer/{ScheduledPromptsBar,AdvancedSampling,ComposerSpeedControl}.tsx`、`ComposerModelPicker.tsx`、`models/{AccountStatusPane,ModelPresetsPane}.tsx`；对应 preview |
 | MCP Elicitation / 动态挂载与 Learned Skills | `services/{runtime-catalog-service,interaction-port,managed-skills-service}.ts`；`managed-skills-protocol.ts`；Host `omp-extensibility-adapter.ts` | `capabilities/{McpRuntimePane,McpMountForm}.tsx`、`deck/{QueuedDeck,FormSession}.tsx`、`SkillsDrawer.tsx`、`skills/runtimeSkills.ts` |
 | 焦点子代理命令与 Peers | `agent-subcommands-protocol.ts`、`services/{agent-hub-service,runtime-view-service,workbench-service}.ts`；`contracts/{agents-jobs,runtime-views}.ts` | `agents/{useAgentViewFocus,AgentPeersPane}`、`conversation/SubagentConversationPane.tsx`；`hubPreview.ts` |
-| Provider 引擎 / providerIcons / auth.encrypt | Host `omp-models-adapter.ts`、`provider-yaml-draft.ts`；`services/process-diagnostics-service.ts`；`contracts/process-diagnostics.ts` | `models/config/ProviderEngineFields.tsx`、`diagnostics/ProcessDiagnosticsPane.tsx`；`preview/diagnosticsPreview.ts` |
+| Provider 引擎 / providerIcons / auth.encrypt | Host `omp-models-adapter.ts`、`models-yml.ts`、`model-config-yaml.ts`、`yaml-document.ts`；共享映射 `client-contract/src/provider-yaml-draft.ts`；`services/process-diagnostics-service.ts`；`contracts/process-diagnostics.ts` | `models/config/ProviderEngineFields.tsx`、`diagnostics/ProcessDiagnosticsPane.tsx`；`preview/diagnosticsPreview.ts` |
 | WM / Size Bench 与 debug capture | `services/{benchmark-service,evaluation-workspace-service,process-diagnostics-service}.ts`；`diagnostics.debug.capture` | `evaluation/{EvaluationConfig,EvaluationWorkspace,EvaluationResults}.tsx`、进程诊断面板；对应 preview |
 | GitLab Forge-Neutral 与 workspace.move | 原生 `utils/forge-cli.ts`、`internal-urls/forge-diff.ts`；`project-move-worker.ts`；Host `omp-workspace-adapter.ts` 与 `facade/workspace.ts` | `git/`、`conversation/ToolBody.tsx`、工作区移动入口；`client-contract/operations.ts` |
 | 26 Live Voices / speech.cloud / Copilot 积分 | `services/{live-audio-service,account-status-service,feature-settings-service}.ts`；`contracts/{live-audio,accounts}.ts` | `media/LiveAudioPane.tsx`、`models/AccountStatusPane.tsx`、统一设置的 `speech.cloud` |
@@ -127,7 +127,7 @@ Renderer (apps/renderer)
 
 语义命令与 query 的权威名单：`packages/client-contract/src/operations.ts`。  
 Runtime `kind` 的权威名单：`packages/studio-protocol/src/contracts/commands.ts`。  
-Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为 `facade/{runtime,history,models,workspace}.ts`，共享状态为 `facade/shared.ts`。Runtime Workbench 分发在 overlay `workbench-protocol.ts` 的领域表与 `services/workbench-service.ts`，契约镜像由 `scripts/sync-studio-protocol.mjs` 生成。
+Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为 `facade/{runtime,history,models,workspace,evaluations}.ts`，共享状态为 `facade/shared.ts`，Runtime 订阅与诊断分别在 `facade/{runtime-events,runtime-diagnostics}.ts`。各领域只声明自身处理的精确操作集合。Runtime Workbench 分发在 overlay `workbench-protocol.ts` 的领域表与 `services/workbench-service.ts`，契约镜像由 `scripts/sync-studio-protocol.mjs` 生成。
 
 ## 包职责
 
@@ -136,7 +136,7 @@ Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为
 | `@omp-studio/studio-protocol` | Bridge / Host 帧、命令 kind、校验 | `packages/studio-protocol/src/index.ts` |
 | `@omp-studio/client-contract` | Renderer 可见的 query/command/read model | `packages/client-contract/src/operations.ts` |
 | `@omp-studio/client` | 客户端状态机、对话 reducer、收据选择器 | `packages/client/src/studio-client.ts` |
-| `@omp-studio/host-client-api` | 产品 Facade：query/command → Host 或 Runtime | `packages/host-client-api/src/facade.ts`、`facade/{shared,runtime,history,models,workspace}.ts` |
+| `@omp-studio/host-client-api` | 产品 Facade：query/command → Host 或 Runtime | `packages/host-client-api/src/facade.ts`、`facade/{shared,runtime,runtime-events,runtime-diagnostics,history,models,workspace,evaluations}.ts` |
 | `@omp-studio/studio-host` | Runtime 进程、Bridge、ledger、catalog、telemetry | `packages/studio-host/src/host-backend.ts` |
 | `@omp-studio/transport-desktop` | 固定 IPC 通道名与信封解析 | `packages/transport-desktop/src/channels.ts`、`ipc-envelope.ts` |
 | `@omp-studio/runtime-installer` | 签名工件安装 / 回滚 | `packages/runtime-installer/src/index.ts` |
@@ -297,7 +297,7 @@ Renderer 读当前查看会话：`apps/renderer/src/telemetry/useViewedSessionTe
 | 评测工作区（历史与导出） | evaluation/EvaluationWorkspace.tsx、EvaluationConfig.tsx、EvaluationResults.tsx、EvaluationActivity.tsx、evaluationPolling.ts；preview/evaluationPreview.ts | Host evaluation-coordinator.ts；Desktop evaluation-workspace.ts、runtime-session.ts；evaluations.*；读取单路串行、事件合并、隐藏窗口暂停，历史按事件刷新；使用说明 docs/evaluation.md | overlay services/evaluation-workspace-service.ts、evaluation-ratchet-runner.ts；原生 bench / if-bench / wm-bench / size-bench / judge_batch / ratchet |
 | 模型基准测试 | `models/BenchmarkPane.tsx`、`preview/benchmarksPreview.ts` | `benchmarks.list/start/read/cancel/close`；报告保存产物库 | `services/benchmark-service.ts` + `cli/bench-cli.ts` 结构化进度/中止；原生工作负载/指标 |
 | 能力中心 | `CapabilitiesPage.tsx` | Skills 开目录 `skills.reveal` / `skills.revealRoot`（Desktop `shell.openPath`）；Slash 页 `visibleSlashCatalog()` + `App.runSlashCommand`，不是 `commands.getManifest` | overlay `command-manifest-service.ts` 仍只服务协议 manifest |
-| 模型配置页 | `ModelConfigPage.tsx`、`models/fetchedModels.ts`、`models/config/FetchedModelsPanel.tsx`、`models/providerYaml.ts`（卡片 YAML 文本产出）；表单→models.yml 节点映射在 `packages/client-contract/src/provider-yaml-draft.ts`，与 Host 的 `toYamlProvider` 由 `packages/host-client-api/test/provider-yaml-draft-parity.test.ts` 钉齐、`models/WebSearchPanel.tsx`（网络搜索 tab）、`models/WebRoleChain.tsx` / `webSearchChain.ts`（统一搜索链）、`models/useSearchCredentials.ts`（Runtime 凭据）；列表拖拽共用 `models/useListReorder.ts` | `omp-models-adapter.ts`、`models-yml.ts`；「自动获取模型」走 `models.provider.probe`（不传 `discoveryType`，Host 按 api 类型选模型列表地址与认证头），候选清单只进表单草稿，保存才写 `models.yml`；编辑器下方的 `models.yml` / `config.yml` 结构化卡片由当前表单草稿派生（`deriveProviderSlice` / `deriveRoleSlice`），表单有未保存改动时即时刷新并转为只读，未接管字段与源文件一致；网络搜索 tab 为「可排序搜索链 + 供应商库」：点击「加入链条」追加末尾，模型型供应商先选具体模型；链条拖拽/箭头排序后第一项映射 `modelRoles.web`、其余映射 `retry.fallbackChains.web`，保存前只改草稿（含供应商描述与凭证状态、searxng 全量字段）；配置（`web_search.*` / `providers.webSearch*` / `searxng.*` / `exa.*`）走 `models.webSearch.set`，写 `config.yml`；凭据统一在供应商弹窗管理，经 `search.credentials.list/set/remove` 读取当前 Runtime、按 CLI 登录来源保存、按凭据 ID 删除；Exa/Firecrawl 支持可选密钥，无上方重复入口 | overlay `services/search-credentials-service.ts`（CLI AuthStorage / logoutCredential）、`model-control-service.ts`（会话内切模型） |
+| 模型配置页 | `ModelConfigPage.tsx`、`models/fetchedModels.ts`、`models/config/FetchedModelsPanel.tsx`、`models/providerYaml.ts`（卡片 YAML 文本产出）；表单和 Host 保存共用 `packages/client-contract/src/provider-yaml-draft.ts` 的 `providerUpsertYamlNode`，由 `packages/host-client-api/test/provider-yaml-draft-parity.test.ts` 覆盖草稿转换、`models/WebSearchPanel.tsx`（网络搜索 tab）、`models/WebRoleChain.tsx` / `webSearchChain.ts`（统一搜索链）、`models/useSearchCredentials.ts`（Runtime 凭据）；列表拖拽共用 `models/useListReorder.ts` | `omp-models-adapter.ts`、`models-yml.ts`、`model-config-yaml.ts`、`yaml-document.ts` 用文档节点写入并保留未修改字段；「自动获取模型」走 `models.provider.probe`（不传 `discoveryType`，Host 按 api 类型选模型列表地址与认证头），候选清单只进表单草稿，保存才写 `models.yml`；编辑器下方的 `models.yml` / `config.yml` 结构化卡片由当前表单草稿派生（`deriveProviderSlice` / `deriveRoleSlice`），表单有未保存改动时即时刷新并转为只读，未接管字段与源文件一致；网络搜索 tab 为「可排序搜索链 + 供应商库」：点击「加入链条」追加末尾，模型型供应商先选具体模型；链条拖拽/箭头排序后第一项映射 `modelRoles.web`、其余映射 `retry.fallbackChains.web`，保存前只改草稿（含供应商描述与凭证状态、searxng 全量字段）；配置（`web_search.*` / `providers.webSearch*` / `searxng.*` / `exa.*`）走 `models.webSearch.set`，写 `config.yml`；凭据统一在供应商弹窗管理，经 `search.credentials.list/set/remove` 读取当前 Runtime、按 CLI 登录来源保存、按凭据 ID 删除；Exa/Firecrawl 支持可选密钥，无上方重复入口 | overlay `services/search-credentials-service.ts`（CLI AuthStorage / logoutCredential）、`model-control-service.ts`（会话内切模型） |
 | 供应商引擎与图标 | `models/config/ProviderEngineFields.tsx`；预览 `preview/modelConfigFixtures.ts` | `models.yml` 的 `type`、`providerIcons`；`omp-models-adapter.ts` 保存与预览；Runtime roster 提供引擎来源与 `thinking.dialectUnverified` |
 | 发现 / 插件根 | — | `host-client-api/src/omp-discovery/**` | — |
 | Token 用量 | Home / `usage/tokenUsage.ts`；顶栏 `usage/TokenUsagePanel.tsx`、`tokenUsagePanel.css`、`TokenCounterPane.tsx`；预览 `preview/tokenUsagePreview.ts` | `omp-usage-adapter.ts`、`usage.get`；顶栏 `session.telemetry.read` | 首页聚合 `omp stats.db`；顶栏真实/预览共用紧凑详情面板，含总量、构成、本轮指标与折叠明细；上下文查看器入口位于 Context 构成弹窗，离线计数入口打开独立可停靠工具 |
@@ -421,12 +421,12 @@ macOS host 日志：`~/Library/Application Support/omp-studio/logs/host-YYYY-MM-
 | SSH 账密认证 / 终端 | `apps/desktop/src/remote/{authentication,terminal}.ts`；`apps/desktop/ssh-askpass/`；`scripts/build-ssh-askpass.mjs`；Renderer `terminalSessions.tsx`；验收交接见 `doc/ssh-workspace-test-prompt.md` |
 | 后台评测任务与报告 | `packages/studio-host/src/evaluation-coordinator.ts`、`evaluation-row-index.ts`、`apps/desktop/src/evaluation-workspace.ts`；Host 共享所有者由 `host-composition.ts` 的 `evaluationOwner` 传入各对话上下文；终态报告分页复用有界字节偏移索引 |
 | Backend 生命周期 | `packages/studio-host/src/host-backend.ts` |
-| 解析 / 启动 Runtime | `runtime-resolver.ts`、`runtime-session-controller.ts`、`runtime-process-port.ts`；Desktop `runtime-session.ts` 的 `runtime.launch.stage` 分别记录校验、Bridge 准备、握手、快照和命令清单耗时；共用 `packages/runtime-installer/src/file-digests.ts`，Electron 的 ≥32 MiB 文件在短生命周期 Worker 中按 1 MiB 读取校验，其他场景保留主线程异步流 |
+| 解析 / 启动 Runtime | `runtime-resolver.ts`、`runtime-session-controller.ts`、`runtime-process-port.ts`；Desktop `runtime-session.ts` 协调居民池，`single-runtime-worker.ts` 管理单 Worker，`runtime-session-{types,shared}.ts` 提供共用类型与工具；单 Worker 的 `runtime.launch.stage` 分别记录校验、Bridge 准备、握手、快照和命令清单耗时；共用 `packages/runtime-installer/src/file-digests.ts`，Electron 的 ≥32 MiB 文件在短生命周期 Worker 中按 1 MiB 读取校验，其他场景保留主线程异步流 |
 | 托管 Runtime 日常快速启动 | `packages/studio-host/src/managed-runtime-acceptance.ts`、`host-backend.ts`、`runtime-resolver.ts`；验收文件 `<profile>/runtime-acceptance.json`。首次／升级／契约变化完整探测；日常对新鲜内容指纹匹配的签名版本复用能力验收，连接仍需真实握手。系统／自定义 Runtime 不复用；修改验收规则时递增 `MANAGED_ACCEPTANCE_POLICY` |
 | Bridge 客户端 | `bridge-client.ts`、`bridge-auth.ts` |
 | 状态投影 | `state-projector.ts`、`runtime-projection.ts` |
 | 交互转发 | `interaction-adapter.ts`、`interaction-events.ts` |
-| BTW 旁路转发 | `packages/studio-host/src/btw-events.ts`；facade `#bindBtw`；client `entities.btw` |
+| BTW 旁路转发 | `packages/studio-host/src/btw-events.ts`；`packages/host-client-api/src/facade/runtime-events.ts` 的 `#bindBtw`；client `entities.btw` |
 | 破坏性确认 | `host-confirmation.ts` |
 | Windows Job Object | `windows-job-object.ts` |
 | POSIX 进程组 / 短 socket | `posix-process-group.ts`；`socket-paths.ts`（`sun_path` ≤ 103 字节，私有 0700 目录；Bridge、探针与 live audio 共用，Runtime 经 `OMP_STUDIO_SOCKET_DIR` 取得） |
@@ -439,10 +439,10 @@ macOS host 日志：`~/Library/Application Support/omp-studio/logs/host-YYYY-MM-
 
 | 主题 | 文件 |
 |---|---|
-| 进程入口 / 服务组装 | 稳定出口 `studio-host-mode.ts`，实现拆为 `host/{bootstrap,worker-supervisor,session-recreate,eval-bridge}.ts`；Bridge 就绪前 `ensureOnDisk()` 固定空会话身份，首次发消息前也能重连恢复 |
-| 队列分组 / 待恢复输入 / Worker 回收 | `services/{runtime-queue-service,session-gui-service}.ts`、`host/worker-supervisor.ts`；接缝 `session/agent-session.ts` 统一分组、身份和修改入口 |
+| 进程入口 / 服务组装 | 稳定出口 `studio-host-mode.ts`，`host/bootstrap.ts` 负责启动生命周期，`host/{runtime-services,agent-adapters,task-adapters}.ts` 负责服务组装，`host/{worker-supervisor,approval-observer,session-recreate,eval-bridge}.ts` 负责监督、审批重绑、重建及 Eval；Bridge 就绪前 `ensureOnDisk()` 固定空会话身份，首次发消息前也能重连恢复 |
+| 队列分组 / 待恢复输入 / Worker 回收 | `services/{runtime-queue-service,session-gui-service,queued-rich-text}.ts`、`runtime-ports.ts`、`host/worker-supervisor.ts`；接缝 `session/agent-session.ts` 统一分组、身份和修改入口，`session/queued-messages.ts` 仅注册富文本编辑钩子 |
 | 会话压缩阈值 / 标题元数据 | `services/{session-compaction-policy,session-titles-service}.ts`；标题服务复用原生 session loader 和标题条目读取 |
-| Bridge 服务端 / 分发 | `bridge-server.ts`、`bridge-dispatcher.ts`、`bridge-protocol.ts` |
+| Bridge 服务端 / 分发 | `bridge-server.ts`、`bridge-dispatcher.ts`、`bridge-protocol.ts`；`domain-error.ts` 统一领域失败回执，保留各服务错误码与详情 |
 | 暂停 | `services/pause-service.ts` |
 | Plan / Vibe / Loop / Goal | `services/{mode-control-service,loop-service}.ts` |
 | 会话树 / fork / handoff | `services/{tree-service,fork-service,handoff-service}.ts` |
@@ -450,7 +450,9 @@ macOS host 日志：`~/Library/Application Support/omp-studio/logs/host-YYYY-MM-
 | 条件 Loop / Prewalk 重启 | `services/{loop-service,fast-prewalk-service}.ts`；Renderer `ComposerModePicker.tsx` |
 | 实验上下文 / Plan 自动保存 / 配额等待 | `services/{runtime-settings-service,mode-control-service}.ts`、`state-projector.ts`；Renderer `settings/{SettingsPanels,ModelServicesSettings,tabs}.tsx`、`conversation/ActivityLine.tsx` |
 | Live 实时语音 | `services/{live-service,live-audio-service}.ts`；Renderer `media/LiveAudioPane.tsx`、`liveCapture.ts`、`live-capture.worklet.js`；Desktop `live-audio.ts` |
-| BTW / TAN / OMFG | overlay `services/{btw-service,tan-service,omfg-service}.ts`；Host `btw-events.ts`、`facade/runtime.ts` 的 `#bindBtw`、client `reducer.ts` `entities.btw`；Renderer `apps/renderer/src/btw/` |
+| BTW / TAN / OMFG | overlay `services/{btw-service,tan-service,omfg-service}.ts`；Host `btw-events.ts`、`facade/runtime-events.ts` 的 `#bindBtw`、client `reducer.ts` `entities.btw`；Renderer `apps/renderer/src/btw/` |
+| Stats 数据库与汇总 | overlay `packages/stats/src/database-context.ts` 提供连接与共用 SQL；原生 `packages/stats/src/{db,rollup}.ts` 单向依赖该模块，`sessionFacts` 显式接收工具数据源 |
+| 反汇编 Worker 共用逻辑 | overlay `packages/coding-agent/src/disasm/studio-worker-helpers.py`；原生 `disasm/backend.ts` 将分页与 checkpoint helper 组合到各引擎 workerScript，Binja 直接传输与统一监督入口共用 |
 | 会话来源标记 | `session-origin.ts` |
 | 父进程看门狗 | `parent-watchdog.ts`；`host/bootstrap.ts` 的 `abortForHostLoss`（`OMP_STUDIO_PARENT_PID`，目前只有 macOS 传；Host 消失后中止 turn 并退出，不走 drain） |
 

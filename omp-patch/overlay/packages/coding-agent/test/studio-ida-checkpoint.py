@@ -21,6 +21,8 @@ def main():
             pathlib.Path(path).write_bytes(b"current-in-memory")
             return True
         scope = {"os": os, "shutil": shutil, "_db": lambda: None, "_idb_path": lambda: str(source), "ida_loader": types.SimpleNamespace(save_database=save_database), "_DIRTY": True}
+        helpers = worker.parent.parent / "disasm" / "studio-worker-helpers.py"
+        exec(compile(helpers.read_text(encoding="utf-8"), str(helpers), "exec"), scope)
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(worker), "exec"), scope)
         scope["_rpc_save"]({"studioBackup": str(backup)})
         assert backup.read_bytes() == b"current-in-memory"

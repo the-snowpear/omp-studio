@@ -1,3 +1,7 @@
+import { StudioAgentHubError } from "../src/studio/services/agent-hub-service";
+import { StudioJobError } from "../src/studio/services/job-service";
+import { StudioOmfgError } from "../src/studio/services/omfg-service";
+import { SessionControlError } from "../src/studio/services/session-control-service";
 import { describe, expect, test, spyOn } from "bun:test";
 import { AgentBusyError } from "@oh-my-pi/pi-agent-core";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
@@ -324,6 +328,7 @@ function fixture() {
 	});
 	return {
 		session,
+		runtime,
 		loop: runtime.services.loop,
 		projector,
 		frames,
@@ -802,6 +807,64 @@ describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
 			status: "starting",
 		});
 		expect((completed[8]!.body as StudioReceipt).result).toEqual({ cancelled: true, jobId: "job-1" });
+	});
+
+	test("failed receipts retain corrective context, partial writes and retryability", async () => {
+		const { runtime, dispatcher, frames, request } = fixture();
+		const snapshot = { ...runtime.services.agents.get("Child-1"), generation: 2 };
+		const action = { kind: "release", agentId: "Child-1", generation: 2, risk: "destructive" } as const;
+		const getAgent = spyOn(runtime.services.agents, "get").mockImplementation(() => {
+			throw new StudioAgentHubError("CONFIRMATION_REQUIRED", "Confirm release", snapshot, action);
+		});
+		const getJob = spyOn(runtime.services.jobs, "get").mockImplementation(() => {
+			throw new StudioJobError("JOB_GENERATION_CONFLICT", "Refresh job");
+		});
+		const commit = spyOn(runtime.services.omfg, "commit").mockImplementation(async () => {
+			throw new StudioOmfgError("INTERNAL_ERROR", "Rule registration failed", true);
+		});
+		const execute = spyOn(runtime.services.workbench, "execute").mockImplementation(async () => {
+			throw new SessionControlError("COMMAND_BLOCKED", "Retry after reconnect", true, { reason: "connection" });
+		});
+		try {
+			await dispatcher.dispatch(request("agent-error", { kind: "agent.get", agentId: "Child-1" }));
+			expect((frames.at(-1)!.body as StudioReceipt).error).toEqual({
+				code: "COMMAND_BLOCKED",
+				message: "Confirm release",
+				retryable: false,
+				details: { reason: "CONFIRMATION_REQUIRED", snapshot, action },
+			});
+			await dispatcher.dispatch(request("job-error", { kind: "job.get", jobId: "job-1" }));
+			expect((frames.at(-1)!.body as StudioReceipt).error).toEqual({
+				code: "JOB_GENERATION_CONFLICT",
+				message: "Refresh job",
+				retryable: false,
+				details: { reason: "JOB_GENERATION_CONFLICT" },
+			});
+			await dispatcher.dispatch(
+				request("rule-error", { kind: "omfg.commit", candidateId: "rule-1", scope: "project", overwrite: false }),
+			);
+			expect((frames.at(-1)!.body as StudioReceipt).error).toEqual({
+				code: "INTERNAL_ERROR",
+				message: "Rule registration failed",
+				retryable: false,
+				details: { partial: true },
+			});
+			await dispatcher.dispatch(
+				request("resource-error", { kind: "resource.read", sessionId: runtime.sessionId, uri: "local://test.txt" }),
+			);
+			expect((frames.at(-1)!.body as StudioReceipt).error).toEqual({
+				code: "COMMAND_BLOCKED",
+				message: "Retry after reconnect",
+				retryable: true,
+				details: { reason: "connection" },
+			});
+		} finally {
+			getAgent.mockRestore();
+			getJob.mockRestore();
+			commit.mockRestore();
+			execute.mockRestore();
+			dispatcher.dispose();
+		}
 	});
 
 	test("Live control fails start closed without media and keeps stop idempotent", async () => {

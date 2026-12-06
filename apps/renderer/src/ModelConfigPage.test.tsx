@@ -410,9 +410,12 @@ it("searches and replaces an unavailable preview model with the keyboard without
   const client = fakeClient();
   const { container } = render(<PreviewModeProvider switchEnabled><ModelConfigPage client={client} /></PreviewModeProvider>);
   fireEvent.click(document.getElementById("mcTabRoles")!);
-  const row = (await screen.findByRole("button", { name: "编辑 Designer" })).closest(".role-row") as HTMLElement;
+  const rolePanel = document.getElementById("mcPanelRoles") as HTMLElement;
+  await waitFor(() => expect(rolePanel.hidden).toBe(false), { container: rolePanel });
+  const roleControls = within(rolePanel);
+  const row = roleControls.getByRole("button", { name: "编辑 Designer" }).closest(".role-row") as HTMLElement;
   fireEvent.click(within(row).getByRole("button", { name: "主模型" }));
-  const defaultRow = screen.getByRole("button", { name: "编辑 Default" }).closest(".role-row") as HTMLElement;
+  const defaultRow = roleControls.getByRole("button", { name: "编辑 Default" }).closest(".role-row") as HTMLElement;
   const defaultPicker = within(defaultRow).getByRole("button", { name: "主模型" });
   fireEvent.mouseDown(defaultPicker);
   fireEvent.click(defaultPicker);
@@ -427,7 +430,7 @@ it("searches and replaces an unavailable preview model with the keyboard without
   await waitFor(() => expect(within(row).queryByText("不可用")).toBeNull());
   expect(within(row).getByRole("button", { name: "主模型" }).textContent).toContain("GPT-5.2");
   expect(client.command).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "编辑 Designer" }));
+  fireEvent.click(roleControls.getByRole("button", { name: "编辑 Designer" }));
   await waitFor(async () => expect(plainText(await yamlCardText(container, "designer"))).toContain("openai/gpt-5.2"));
 });
 

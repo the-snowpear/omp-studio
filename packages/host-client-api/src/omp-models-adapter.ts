@@ -1,7 +1,7 @@
 import { createModelCatalogService, createModelOriginStore, type CatalogSourceDescriptor } from "./model-adaptation.js";
 import { isOpenRouterPlaceholderMaxTokens, parseOpenRouterPricing, parseOpenRouterReasoning } from "./model-catalog-sources.js";
 import { hostText } from "./locale.js";
-import { modelParameterValues, modelThinkingYamlNode, parseModelThinkingConfig, providerIconYamlMap, providerModelYamlNode, providerOverrideYamlNode } from "@omp-studio/client-contract";
+import { modelParameterValues, modelThinkingYamlNode, parseModelThinkingConfig, providerIconYamlMap, providerUpsertYamlNode } from "@omp-studio/client-contract";
 import type { ModelCatalogDocument, ModelParameterValues, ModelParameterSources } from "@omp-studio/client-contract";
 import { migrateModelRoleConfig } from "./model-role-migration.js";
 import { readWebRouting, writeWebRouting } from "./web-routing.js";
@@ -33,7 +33,6 @@ import type {
   ModelDiscoveryModel,
   ModelDiscoveryResult,
   ModelFallbackRevertPolicy,
-  ModelOverridePatch,
   ModelPresetGroup,
   ModelProviderProbeInput,
   ModelProviderRecord,
@@ -52,13 +51,16 @@ import type {
 } from "@omp-studio/client-contract";
 import { BUILTIN_MODEL_ROLES, parseModelKind, isModelEnvConfigName, parseCacheThinkingEfforts, parseModelThinkingEfforts, parseModelPricing } from "@omp-studio/client-contract";
 
-import { parse as parseYaml, stringify as stringifyYaml, parseDocument } from "yaml";
+import { parse as parseYaml, parseDocument } from "yaml";
 import { parseModelsYml, redactModelsYmlText, restoreRedactedApiKeys, serializeModelsYml, type YamlValue } from "./models-yml.js";
 import { getAgentDir, getProjectConfigDir } from "./omp-discovery/paths.js";
 import type { HostModelsService } from "./services.js";
 import type { ModelAvailablePage } from "@omp-studio/studio-protocol";
+import { deleteYamlRecordEntry, patchYamlRoot, replaceYamlRecordStrings, upsertYamlRecordEntry, upsertYamlScalar, upsertYamlStringList } from "./model-config-yaml.js";
 import { readProviderIconPreview } from "./provider-icon-preview.js";
 import { toClientError } from "./services.js";
+
+export { deleteYamlRecordEntry, replaceYamlRecordStrings, upsertNestedRecordList, upsertYamlRecordEntry, upsertYamlScalar, upsertYamlStringList } from "./model-config-yaml.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -959,11 +961,6 @@ function extrasFromYaml(entry: Record<string, YamlValue>): {
   };
 }
 
-function writeOverrideRow(override: ModelOverridePatch, previous?: Record<string, YamlValue>): Record<string, YamlValue> | undefined {
-  const row = providerOverrideYamlNode(override, previous) as Record<string, YamlValue>;
-  return Object.keys(row).length ? row : undefined;
-}
-
 function parametersFromYaml(row: Record<string, YamlValue>): ModelParameterValues {
   const thinkingConfig = parseModelThinkingConfig(row.thinking);
   const shape = asRecord(row.snapcompactShape);
@@ -1305,122 +1302,7 @@ export function withRuntimeModels(config: ModelConfigReadModel, snapshot?: Pick<
 }
 
 export function toYamlProvider(input: ModelProviderUpsertInput, previous: Record<string, YamlValue> | undefined): Record<string, YamlValue> {
-  const next: Record<string, YamlValue> = { ...(previous ?? {}) };
-  if (input.name) next.name = input.name;
-  if (input.website !== undefined) {
-    if (input.website) next.website = input.website;
-    else delete next.website;
-  }
-  if (input.note !== undefined) {
-    if (input.note) next.note = input.note;
-    else delete next.note;
-  }
-  if (input.endpointUrl !== undefined) {
-    if (input.endpointUrl) next.baseUrl = input.endpointUrl;
-    else delete next.baseUrl;
-  }
-  // OMP's provider-level `api` is chat-only; image, speech and other runner
-  // APIs live on each model. An empty value writes no provider protocol.
-  if (input.api) next.api = mapApi(input.api);
-  else delete next.api;
-  if (input.type !== undefined) {
-    const type = input.type?.trim();
-    if (type) next.type = type;
-    else delete next.type;
-  }
-  delete next.enabled;
-  if (typeof input.local === "boolean") {
-    if (input.local) next.local = true;
-    else delete next.local;
-  }
-  if (input.discovery) {
-    next.discovery = {
-      ...(asRecord(next.discovery) ?? {}),
-      type: input.discovery.type,
-      ...(input.discovery.advertisedReasoning === undefined ? {} : { advertisedReasoning: input.discovery.advertisedReasoning }),
-      ...(input.discovery.timeoutMs === undefined ? {} : { timeoutMs: input.discovery.timeoutMs }),
-    };
-  } else if (input.discovery === null) {
-    delete next.discovery;
-  }
-  // A `!command` credential is only valid while the provider's auth type is
-  // `command`. When the type switches away without carrying a new credential,
-  // drop the stale command so authFromYaml doesn't re-read it as a `command`
-  // credential under another auth mode.
-  const prevApiKey = typeof next.apiKey === "string" ? next.apiKey : undefined;
-  const prevWasCommand = prevApiKey !== undefined && prevApiKey.startsWith("!");
-  const prevWasEnv = prevApiKey !== undefined && !prevWasCommand && isEnvConfigName(prevApiKey);
-  if (input.auth.type === "none") {
-    next.auth = "none";
-    delete next.apiKey;
-  } else if (input.auth.type === "oauth") {
-    next.auth = "oauth";
-    // A leftover bearer/env-name would win over OAuth in OMP resolution.
-    delete next.apiKey;
-  } else if (input.auth.type === "command") {
-    if (input.auth.command) {
-      next.apiKey = input.auth.command.startsWith("!") ? input.auth.command : `!${input.auth.command}`;
-    } else if (!prevWasCommand) {
-      delete next.apiKey;
-    }
-    delete next.auth;
-  } else if (input.auth.type === "api-key") {
-    if (input.auth.clearSecret) delete next.apiKey;
-    else if (input.auth.apiKey) next.apiKey = input.auth.apiKey;
-    else if (prevWasCommand || prevWasEnv) delete next.apiKey;
-    delete next.auth;
-  } else if (input.auth.type === "env") {
-    const name = input.auth.envName?.trim();
-    next.apiKey = name && isEnvConfigName(name) ? name : envNameForProvider(input.id);
-    delete next.auth;
-  }
-  if (input.headers !== undefined) {
-    if (Object.keys(input.headers).length > 0) next.headers = { ...input.headers };
-    else delete next.headers;
-  }
-  if (input.disableStrictTools !== undefined) {
-    if (input.disableStrictTools) next.disableStrictTools = true;
-    else delete next.disableStrictTools;
-  }
-  if (input.transport !== undefined) {
-    if (input.transport === "pi-native") next.transport = "pi-native";
-    else delete next.transport;
-  }
-  if (input.remoteCompaction !== undefined) {
-    if (input.remoteCompaction === null) {
-      delete next.remoteCompaction;
-    } else {
-      const rc: Record<string, YamlValue> = {};
-      if (input.remoteCompaction.enabled !== undefined) rc.enabled = input.remoteCompaction.enabled;
-      if (input.remoteCompaction.endpoint) rc.endpoint = input.remoteCompaction.endpoint;
-      if (input.remoteCompaction.model) rc.model = input.remoteCompaction.model;
-      if (Object.keys(rc).length > 0) next.remoteCompaction = rc;
-      else delete next.remoteCompaction;
-    }
-  }
-  if (input.models) {
-    const prevModelsList = Array.isArray(previous?.models) ? previous.models : undefined;
-    next.models = input.models.map((model) => {
-      const prevModel = prevModelsList?.find((item): item is Record<string, YamlValue> => Boolean(item) && typeof item === "object" && !Array.isArray(item) && (item as Record<string, YamlValue>).id === model.id);
-      return providerModelYamlNode(model, prevModel) as Record<string, YamlValue>;
-    });
-  }
-  if (input.modelOverrides !== undefined) {
-    if (input.modelOverrides === null || Object.keys(input.modelOverrides).length === 0) {
-      delete next.modelOverrides;
-    } else {
-      const mapped: Record<string, YamlValue> = {};
-      const prevOverrides = asRecord(previous?.modelOverrides);
-      for (const [modelId, override] of Object.entries(input.modelOverrides)) {
-        const prevOverride = asRecord(prevOverrides?.[modelId]);
-        const row = writeOverrideRow(override, prevOverride);
-        if (row) mapped[modelId] = row;
-      }
-      if (Object.keys(mapped).length > 0) next.modelOverrides = mapped;
-      else delete next.modelOverrides;
-    }
-  }
-  return next;
+  return providerUpsertYamlNode(input, previous, { isEnvConfigName }) as Record<string, YamlValue>;
 }
 
 async function fileExists(path: string): Promise<boolean> {
@@ -1458,298 +1340,6 @@ async function defaultLocateOmp(): Promise<string | undefined> {
     // PATH walk already failed
   }
   return undefined;
-}
-
-function quoteInline(value: string): string {
-  if (value.length === 0 || /[:{},#]|^\s|\s$/.test(value)) return JSON.stringify(value);
-  return value;
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-}
-
-/**
- * Upsert `recordKey.entryKey = entryValue` into a YAML mapping without
- * rewriting the whole file (config.yml carries unrelated keys and comments).
- * Handles both the block form (`recordKey:` on its own line) and the inline
- * map form (`recordKey: { ... }`). Missing records are appended as block form.
- */
-export function upsertYamlRecordEntry(source: string, recordKey: string, entryKey: string, entryValue: string): string {
-  const newline = source.includes("\r\n") ? "\r\n" : "\n";
-  const lines = source.split(/\r?\n/);
-  const escapedRecord = escapeRegExp(recordKey);
-  const escapedEntry = escapeRegExp(entryKey);
-
-  // Block form: `recordKey:` on its own line followed by indented entries.
-  const headerAt = lines.findIndex((line) => new RegExp(`^${escapedRecord}:\\s*$`).test(line));
-  if (headerAt >= 0) {
-    let cursor = headerAt + 1;
-    let found: number | undefined;
-    // First blank line (or first non-indented line) is the insertion boundary;
-    // a blank line never terminates a block mapping, so keep searching past
-    // blanks for an existing entry but remember the earliest splice point.
-    let insertAt: number | undefined;
-    while (cursor < lines.length) {
-      const line = lines[cursor] ?? "";
-      if (line.trim().length === 0) {
-        if (insertAt === undefined) insertAt = cursor;
-        cursor += 1;
-        continue;
-      }
-      if (!/^[ \t]/.test(line)) {
-        if (insertAt === undefined) insertAt = cursor;
-        break;
-      }
-      if (new RegExp(`^[ \\t]+${escapedEntry}:\\s*`).test(line)) {
-        found = cursor;
-        break;
-      }
-      cursor += 1;
-    }
-    const nextLine = `  ${entryKey}: ${entryValue}`;
-    if (found !== undefined) lines[found] = nextLine;
-    else lines.splice(insertAt ?? cursor, 0, nextLine);
-    return lines.join(newline);
-  }
-
-  // Inline map form: `recordKey: { key: value, ... }` on a single line.
-  const inlineAt = lines.findIndex((line) => new RegExp(`^${escapedRecord}:\\s*\\{.*\\}\\s*$`).test(line));
-  if (inlineAt >= 0) {
-    const line = lines[inlineAt] ?? "";
-    const open = line.indexOf("{");
-    const close = line.lastIndexOf("}");
-    const body = line.slice(open + 1, close).trim();
-    const entryRe = new RegExp(`(^|,\\s*)${escapedEntry}\\s*:\\s*[^,]*`);
-    let nextBody: string;
-    if (entryRe.test(body)) {
-      nextBody = body.replace(entryRe, (_match, prefix: string) => `${prefix}${entryKey}: ${quoteInline(entryValue)}`);
-    } else {
-      nextBody = body.length > 0 ? `${body}, ${entryKey}: ${quoteInline(entryValue)}` : `${entryKey}: ${quoteInline(entryValue)}`;
-    }
-    lines[inlineAt] = `${recordKey}: { ${nextBody.trim()} }`;
-    return lines.join(newline);
-  }
-
-  // Missing: append block form.
-  const suffix = source.endsWith("\n") ? "" : newline;
-  return `${source}${suffix}${recordKey}:${newline}  ${entryKey}: ${entryValue}${newline}`;
-}
-
-/**
- * Replace a string-list at `recordKey.entryKey` (e.g. `providers.webSearchOrder`)
- * with a targeted splice, so unrelated keys and comments in config.yml stay.
- * Handles the block record form (`providers:`), the inline record form
- * (`providers: { ... }`), and both block and inline list entries. A missing
- * record is appended as block form. Unlike `upsertYamlRecordEntry`, a
- * block-form list entry (`  entryKey:` + indented `- items`) is consumed
- * entirely so no stray items are left behind.
- */
-export function upsertNestedRecordList(
-  source: string,
-  recordKey: string,
-  entryKey: string,
-  items: ReadonlyArray<string>,
-): string {
-  const newline = source.includes("\r\n") ? "\r\n" : "\n";
-  const lines = source.split(/\r?\n/);
-  const escapedRecord = escapeRegExp(recordKey);
-  const escapedEntry = escapeRegExp(entryKey);
-  const entryHeader = items.length === 0 ? `  ${entryKey}: []` : `  ${entryKey}:`;
-  const itemLines = items.map((item) => `    - ${item}`);
-
-  // Block record form: `recordKey:` on its own line followed by indented entries.
-  const headerAt = lines.findIndex((line) => new RegExp(`^${escapedRecord}:\\s*$`).test(line));
-  if (headerAt >= 0) {
-    let cursor = headerAt + 1;
-    let found: number | undefined;
-    let insertAt: number | undefined;
-    while (cursor < lines.length) {
-      const line = lines[cursor] ?? "";
-      if (line.trim().length === 0) {
-        if (insertAt === undefined) insertAt = cursor;
-        cursor += 1;
-        continue;
-      }
-      if (!/^[ \t]/.test(line)) {
-        if (insertAt === undefined) insertAt = cursor;
-        break;
-      }
-      if (new RegExp(`^[ \\t]+${escapedEntry}:\\s*`).test(line)) {
-        found = cursor;
-        break;
-      }
-      cursor += 1;
-    }
-    if (found !== undefined) {
-      let end = found + 1;
-      // Consume the trailing indented `- item` lines owned by a block list entry.
-      if (new RegExp(`^[ \\t]+${escapedEntry}:\\s*$`).test(lines[found] ?? "")) {
-        while (end < lines.length) {
-          const line = lines[end] ?? "";
-          if (line.trim().length === 0) break;
-          if (!/^[ \t]+-/.test(line)) break;
-          end += 1;
-        }
-      }
-      lines.splice(found, end - found, entryHeader, ...itemLines);
-      return lines.join(newline);
-    }
-    lines.splice(insertAt ?? cursor, 0, entryHeader, ...itemLines);
-    return lines.join(newline);
-  }
-
-  // Inline record form: `recordKey: { key: value, ... }` on a single line.
-  const inlineAt = lines.findIndex((line) => new RegExp(`^${escapedRecord}:\\s*\\{.*\\}\\s*$`).test(line));
-  if (inlineAt >= 0) {
-    const line = lines[inlineAt] ?? "";
-    const open = line.indexOf("{");
-    const close = line.lastIndexOf("}");
-    const body = line.slice(open + 1, close).trim();
-    const encoded = `[${items.join(", ")}]`;
-    const entryRe = new RegExp(`(^|,\\s*)${escapedEntry}\\s*:\\s*[^,]*`);
-    let nextBody: string;
-    if (entryRe.test(body)) {
-      nextBody = body.replace(entryRe, (_match, prefix: string) => `${prefix}${entryKey}: ${encoded}`);
-    } else {
-      nextBody = body.length > 0 ? `${body}, ${entryKey}: ${encoded}` : `${entryKey}: ${encoded}`;
-    }
-    lines[inlineAt] = `${recordKey}: { ${nextBody.trim()} }`;
-    return lines.join(newline);
-  }
-
-  // Missing record: append block form.
-  const suffix = source.endsWith("\n") ? "" : newline;
-  return `${source}${suffix}${recordKey}:${newline}${entryHeader}${itemLines.length > 0 ? newline + itemLines.join(newline) : ""}${newline}`;
-}
-
-/**
- * Replace a top-level YAML string-list (`recordKey:`) with the given items
- * using a targeted splice, so unrelated keys and comments in config.yml are
- * left untouched. Handles the block form (`  - item`), the inline form
- * (`recordKey: [ ... ]`) and a missing key (appends block form).
- */
-export function upsertYamlStringList(source: string, recordKey: string, items: ReadonlyArray<string>): string {
-  const newline = source.includes("\r\n") ? "\r\n" : "\n";
-  const lines = source.split(/\r?\n/);
-  const escapedRecord = escapeRegExp(recordKey);
-
-  const headerAt = lines.findIndex((line) => new RegExp(`^${escapedRecord}:\\s*$`).test(line));
-  if (headerAt >= 0) {
-    let end = headerAt + 1;
-    // A blank line (or a non-indented line) ends the block; trailing blanks
-    // and following keys are preserved as-is.
-    while (end < lines.length) {
-      const line = lines[end] ?? "";
-      if (line.trim().length === 0) break;
-      if (!/^[ \t]/.test(line)) break;
-      end += 1;
-    }
-    if (items.length === 0) {
-      lines.splice(headerAt, end - headerAt, `${recordKey}: []`);
-    } else {
-      lines.splice(headerAt + 1, end - (headerAt + 1), ...items.map((item) => `  - ${item}`));
-    }
-    return lines.join(newline);
-  }
-
-  const inlineAt = lines.findIndex((line) => new RegExp(`^${escapedRecord}:\\s*\\[.*\\]\\s*$`).test(line));
-  if (inlineAt >= 0) {
-    lines.splice(inlineAt, 1, `${recordKey}:`, ...items.map((item) => `  - ${item}`));
-    return lines.join(newline);
-  }
-
-  const suffix = source.endsWith("\n") ? "" : newline;
-  if (items.length === 0) return `${source}${suffix}${recordKey}: []${newline}`;
-  return `${source}${suffix}${recordKey}:${newline}${items.map((item) => `  - ${item}`).join(newline)}${newline}`;
-}
-
-export function deleteYamlRecordEntry(source: string, recordKey: string, entryKey: string): string {
-  const newline = source.includes("\r\n") ? "\r\n" : "\n";
-  const lines = source.split(/\r?\n/);
-  const escapedRecord = escapeRegExp(recordKey);
-  const escapedEntry = escapeRegExp(entryKey);
-  const headerAt = lines.findIndex((line) => new RegExp(`^${escapedRecord}:\\s*$`).test(line));
-  if (headerAt >= 0) {
-    const found = lines.findIndex((line, index) => index > headerAt && new RegExp(`^[ \\t]+${escapedEntry}:\\s*`).test(line));
-    if (found > headerAt) {
-      lines.splice(found, 1);
-      return lines.join(newline);
-    }
-  }
-  const inlineAt = lines.findIndex((line) => new RegExp(`^${escapedRecord}:\\s*\\{.*\\}\\s*$`).test(line));
-  if (inlineAt >= 0) {
-    const line = lines[inlineAt] ?? "";
-    const open = line.indexOf("{");
-    const close = line.lastIndexOf("}");
-    const parts = line.slice(open + 1, close).split(",").map((part) => part.trim()).filter((part) => part.length > 0 && !new RegExp(`^${escapedEntry}\\s*:`).test(part));
-    lines[inlineAt] = `${recordKey}: { ${parts.join(", ")} }`;
-    return lines.join(newline);
-  }
-  return source;
-}
-
-export function replaceYamlRecordStrings(source: string, recordKey: string, entries: Readonly<Record<string, string>>): string {
-  const newline = source.includes("\r\n") ? "\r\n" : "\n";
-  const escapedRecord = escapeRegExp(recordKey);
-  const keys = Object.keys(entries);
-  const block = keys.length === 0
-    ? `${recordKey}: {}`
-    : [`${recordKey}:`, ...keys.map((key) => `  ${key}: ${quoteInline(entries[key] ?? "")}`)].join(newline);
-  const lines = source.split(/\r?\n/);
-  const headerAt = lines.findIndex((line) => new RegExp(`^${escapedRecord}:\\s*$`).test(line) || new RegExp(`^${escapedRecord}:\\s*\\{.*\\}\\s*$`).test(line) || new RegExp(`^${escapedRecord}:\\s*\\{\\}\\s*$`).test(line));
-  if (headerAt >= 0) {
-    let end = headerAt + 1;
-    if (!/\{/.test(lines[headerAt] ?? "")) {
-      while (end < lines.length) {
-        const line = lines[end] ?? "";
-        if (line.trim().length === 0) break;
-        if (!/^[ \t]/.test(line)) break;
-        end += 1;
-      }
-    }
-    lines.splice(headerAt, end - headerAt, ...block.split(newline));
-    return lines.join(newline);
-  }
-  const suffix = source.endsWith("\n") ? "" : newline;
-  return `${source}${suffix}${block}${newline}`;
-}
-
-export function upsertYamlScalar(source: string, key: string, value: string): string {
-  const newline = source.includes("\r\n") ? "\r\n" : "\n";
-  const lines = source.split(/\r?\n/);
-  const escapedKey = escapeRegExp(key);
-  const at = lines.findIndex((line) => new RegExp(`^${escapedKey}:\\s*`).test(line));
-  const nextLine = `${key}: ${value}`;
-  if (at >= 0) {
-    lines[at] = nextLine;
-    return lines.join(newline);
-  }
-  const suffix = source.endsWith("\n") ? "" : newline;
-  return `${source}${suffix}${nextLine}${newline}`;
-}
-
-function patchYamlRoot(source: string, mutator: (root: Record<string, unknown>) => void): string {
-  const doc: import("yaml").Document = parseDocument(source || "{}");
-  if (doc.errors.length) throw new Error("Invalid config.yml");
-  const original = doc.toJS() as unknown;
-  if (original !== null && (typeof original !== "object" || Array.isArray(original))) throw new Error("config.yml must be a mapping");
-  const before = (original ?? {}) as Record<string, unknown>;
-  const root = structuredClone(before);
-  mutator(root);
-  const isMap = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-  const sync = (previous: Record<string, unknown>, next: Record<string, unknown>, path: string[]) => {
-    for (const key of Object.keys(previous)) if (!Object.hasOwn(next, key)) doc.deleteIn([...path, key]);
-    for (const [key, value] of Object.entries(next)) {
-      const old = previous[key]; const target = [...path, key];
-      if (isMap(old) && isMap(value)) sync(old, value, target);
-      else if (JSON.stringify(old) !== JSON.stringify(value)) doc.setIn(target, value);
-    }
-  };
-  if (!doc.contents) doc.contents = doc.createNode({});
-  sync(before, root, []);
-  const out = doc.toString();
-  return source.includes("\r\n") ? out.replace(/\n/g, "\r\n") : out;
 }
 
 export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): HostModelsService {
@@ -1865,7 +1455,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
     else delete root.providerIcons;
   }
 
-  async function writeModelsFile(modelsPath: string, root: Record<string, YamlValue>, expectedHash?: string): Promise<string> {
+  async function writeModelsFile(modelsPath: string, root: Record<string, YamlValue>, expectedHash?: string, source?: string): Promise<string> {
     if (root.providerIcons != null && !Object.entries(asRecord(root.providerIcons) ?? { invalid: null }).every(([, icon]) =>
       typeof icon === "string" && !/[\u0000-\u001f\u007f]/u.test(icon) && icon.length <= 1024)) {
       throw { code: "INVALID_ARGUMENT", message: hostText("providerIcons 必须是从供应商 ID 到图标名称或文件路径的映射。", "providerIcons must map provider IDs to icon names or file paths.") };
@@ -1888,7 +1478,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       const error = { code: "STATE_VERSION_CONFLICT", message: "models.yml changed since it was last read" };
       throw error;
     }
-    const next = serializeModelsYml(root);
+    const next = serializeModelsYml(root, source ?? previous);
     await mkdir(join(modelsPath, ".."), { recursive: true });
     await writeFile(modelsPath, next, "utf8");
     return hashText(next);
@@ -2072,52 +1662,6 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
         : new DatabaseSync(dbPath);
     } catch {
       return undefined;
-    }
-  }
-
-  async function readAuthenticatedProviders(agentDir: string): Promise<Set<string>> {
-    const db = await openAuthDb(agentDir, true);
-    if (!db) return new Set();
-    try {
-      const rows = db
-        .prepare("SELECT DISTINCT provider FROM auth_credentials WHERE disabled_cause IS NULL")
-        .all() as unknown as Array<{ provider: string }>;
-      return new Set(rows.map((row) => row.provider).filter((id) => typeof id === "string" && id.length > 0));
-    } catch {
-      return new Set();
-    } finally {
-      try {
-        db.close();
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-
-  /** provider → enabled credential types ({"api_key","oauth"}) in agent.db. */
-  async function readAuthCredentialKinds(agentDir: string): Promise<Map<string, Set<string>>> {
-    const db = await openAuthDb(agentDir, true);
-    if (!db) return new Map();
-    try {
-      const rows = db
-        .prepare("SELECT DISTINCT provider, credential_type FROM auth_credentials WHERE disabled_cause IS NULL")
-        .all() as unknown as Array<{ provider: string; credential_type: string }>;
-      const kinds = new Map<string, Set<string>>();
-      for (const row of rows) {
-        if (typeof row.provider !== "string" || row.provider.length === 0) continue;
-        const set = kinds.get(row.provider) ?? new Set<string>();
-        set.add(row.credential_type);
-        kinds.set(row.provider, set);
-      }
-      return kinds;
-    } catch {
-      return new Map();
-    } finally {
-      try {
-        db.close();
-      } catch {
-        /* ignore */
-      }
     }
   }
 
@@ -2566,7 +2110,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
         root.providers = providers;
         applyProviderIcon(root, input.overlay);
       }
-      const contentHash = await writeModelsFile(paths.modelsPath, root, input.expectedHash);
+      const contentHash = await writeModelsFile(paths.modelsPath, root, input.expectedHash, input.text);
       const sourcesSaved = !input.overlay || await saveProviderOrigins(input.overlay, asRecord(asRecord(root.providers)?.[input.overlay.id])!);
       return { ...writeOk(), contentHash, message: sourcesSaved ? hostText("已写入 models.yml", "Saved models.yml") : hostText("配置已保存，但来源记录未保存；重新打开时将显示为手工配置", "Configuration saved, but origin metadata was not saved; it will appear as manual on reopen") };
     },
@@ -3169,7 +2713,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       let next = await readConfigText(paths.configPath);
       // Global tool switch.
       if (input.enabled !== undefined) {
-        next = upsertYamlRecordEntry(next, "web_search", "enabled", input.enabled ? "true" : "false");
+        next = upsertYamlRecordEntry(next, "web_search", "enabled", input.enabled);
       }
       if (input.routing) next = patchYamlRoot(next, root => writeWebRouting(root, input.routing!));
       else if (input.order !== undefined || input.exclude !== undefined || input.geminiModel !== undefined) {
@@ -3187,7 +2731,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
         const clamped = Number.isFinite(input.timeoutSeconds)
           ? Math.min(300, Math.max(1, Math.round(input.timeoutSeconds)))
           : 60;
-        next = upsertYamlRecordEntry(next, "providers", "webSearchTimeoutSeconds", String(clamped));
+        next = upsertYamlRecordEntry(next, "providers", "webSearchTimeoutSeconds", clamped);
       }
       // SearXNG advanced: plain-text fields are clearable with an empty string;
       // token and basic password only ever set (blank keeps the existing
@@ -3195,41 +2739,41 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       if (input.searxng !== undefined) {
         if (input.searxng.endpoint !== undefined) {
           next = input.searxng.endpoint.length > 0
-            ? upsertYamlRecordEntry(next, "searxng", "endpoint", quoteInline(input.searxng.endpoint.trim()))
+            ? upsertYamlRecordEntry(next, "searxng", "endpoint", input.searxng.endpoint.trim())
             : deleteYamlRecordEntry(next, "searxng", "endpoint");
         }
         if (input.searxng.token !== undefined && input.searxng.token.length > 0) {
-          next = upsertYamlRecordEntry(next, "searxng", "token", quoteInline(input.searxng.token.trim()));
+          next = upsertYamlRecordEntry(next, "searxng", "token", input.searxng.token.trim());
         }
         if (input.searxng.basicUsername !== undefined) {
           next = input.searxng.basicUsername.length > 0
-            ? upsertYamlRecordEntry(next, "searxng", "basicUsername", quoteInline(input.searxng.basicUsername.trim()))
+            ? upsertYamlRecordEntry(next, "searxng", "basicUsername", input.searxng.basicUsername.trim())
             : deleteYamlRecordEntry(next, "searxng", "basicUsername");
         }
         if (input.searxng.basicPassword !== undefined && input.searxng.basicPassword.length > 0) {
-          next = upsertYamlRecordEntry(next, "searxng", "basicPassword", quoteInline(input.searxng.basicPassword.trim()));
+          next = upsertYamlRecordEntry(next, "searxng", "basicPassword", input.searxng.basicPassword.trim());
         }
         for (const key of ["categories", "engines", "language"] as const) {
           const value = input.searxng[key];
           if (value === undefined) continue;
           next = value.length > 0
-            ? upsertYamlRecordEntry(next, "searxng", key, quoteInline(value.trim()))
+            ? upsertYamlRecordEntry(next, "searxng", key, value.trim())
             : deleteYamlRecordEntry(next, "searxng", key);
         }
         if (input.searxng.safesearch !== undefined) {
           next = input.searxng.safesearch === null
             ? deleteYamlRecordEntry(next, "searxng", "safesearch")
-            : upsertYamlRecordEntry(next, "searxng", "safesearch", String(Math.min(2, Math.max(0, Math.round(input.searxng.safesearch)))));
+            : upsertYamlRecordEntry(next, "searxng", "safesearch", Math.min(2, Math.max(0, Math.round(input.searxng.safesearch))));
         }
       }
       // Exa advanced.
       if (input.exa !== undefined) {
         if (input.exa.enabled !== undefined) {
-          next = upsertYamlRecordEntry(next, "exa", "enabled", input.exa.enabled ? "true" : "false");
+          next = upsertYamlRecordEntry(next, "exa", "enabled", input.exa.enabled);
         }
         if (input.exa.searchDelayMs !== undefined && Number.isFinite(input.exa.searchDelayMs)) {
           const clamped = Math.min(60000, Math.max(0, Math.round(input.exa.searchDelayMs)));
-          next = upsertYamlRecordEntry(next, "exa", "searchDelayMs", String(clamped));
+          next = upsertYamlRecordEntry(next, "exa", "searchDelayMs", clamped);
         }
       }
       await writeConfigText(paths.configPath, next);

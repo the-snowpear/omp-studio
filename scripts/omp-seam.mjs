@@ -192,6 +192,7 @@ export const SEAM_GROUPS = Object.freeze([
 			"packages/coding-agent/src/ida/worker.py",
 			"packages/coding-agent/src/ghidra/worker.py",
 			"packages/coding-agent/src/binja/worker.py",
+			"packages/coding-agent/src/disasm/backend.ts",
 			"packages/coding-agent/src/disasm/supervisor.ts",
 			"packages/coding-agent/src/disasm/protocol.ts",
 			"packages/stats/test/helpers/temp-agent.ts",

@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 import { cfgPlanEnabled } from "../../plan-mode/settings";
 import { cfgGoalEnabled } from "../../goals/settings";
 import { constants as fsConstants } from "node:fs";
@@ -29,12 +30,12 @@ import { PROPOSE_COMMAND_NAME } from "../../tools/details/resolve";
 import { toolCommandDispatches } from "../../tools/tool-commands";
 import { type VibeOwnerScope, type VibeParentSession, VibeSessionRegistry } from "../../vibe/runtime";
 
-export class StudioModeError extends Error {
+export class StudioModeError extends StudioDomainError {
 	constructor(
 		readonly code: "INVALID_ARGUMENT" | "COMMAND_BLOCKED" | "MODE_CONFLICT" | "INTERACTION_REQUIRED",
 		message: string,
 	) {
-		super(message);
+		super(code, message);
 		this.name = "StudioModeError";
 	}
 }

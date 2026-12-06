@@ -131,6 +131,10 @@ test("Host local commands replay pending acceptance and terminal receipts withou
   const reads = new SharedProjectReads();
   const facade = makeFacade({
     ...service(),
+    create: input => run("session.create", input, snapshot),
+    resume: input => run("session.resume", input, snapshot),
+    drop: input => run("session.drop", input, snapshot),
+    respond: input => run("interaction.respond", input, snapshot),
     archive: input => run("session.archive", input, write),
     unarchive: input => run("session.unarchive", input, write),
     delete: input => run("session.delete", input, write),
@@ -156,6 +160,10 @@ test("Host local commands replay pending acceptance and terminal receipts withou
   });
   facade.subscribe({ scope: "all" }, event => events.push(event));
   const scenarios: Array<{ commandName: ClientCommandRequest["commandName"]; input: ClientCommandRequest["input"]; result: unknown }> = [
+    { commandName: "session.create", input: { model: "provider/model" }, result: snapshot },
+    { commandName: "session.resume", input: { threadId: "thread-a" as ThreadId, model: "provider/model" }, result: snapshot },
+    { commandName: "session.drop", input: { threadId: "thread-a" as ThreadId }, result: snapshot },
+    { commandName: "interaction.respond", input: { interactionId: "interaction-a" as import("@omp-studio/client-contract").InteractionId, leaseGeneration: 1, decision: "submit", value: "operator answer" }, result: snapshot },
     { commandName: "usage.openDashboard", input: {}, result: write },
     { commandName: "plugins.setEnabled", input: { name: "plugin", enabled: false }, result: write },
     { commandName: "skills.setEnabled", input: { name: "skill", enabled: false }, result: write },
@@ -182,11 +190,16 @@ test("Host local commands replay pending acceptance and terminal receipts withou
       assert.deepEqual(await facade.command({ ...request, requestId: pendingId }), { ...accepted, requestId: pendingId });
       assert.deepEqual(events.map(event => event.kind), ["command.accepted"]);
       assert.equal(calls.length, index + 1);
+      const inputFields = scenario.input as Record<string, unknown>;
+      let expectedInput: unknown = scenario.input;
+      if (scenario.commandName === "runtime.settings.set") {
+        expectedInput = { operation: { ...inputFields, kind: scenario.commandName }, requestId: request.requestId };
+      } else if (scenario.commandName === "session.drop") {
+        expectedInput = { ...inputFields, requestId: request.requestId };
+      }
       assert.deepEqual(calls.at(-1), {
         name: scenario.commandName,
-        input: scenario.commandName === "runtime.settings.set"
-          ? { operation: { ...scenario.input, kind: scenario.commandName }, requestId: request.requestId }
-          : scenario.input,
+        input: expectedInput,
       });
       finish();
       const { receipt } = await waitForReceipt(events, request.requestId);

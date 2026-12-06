@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 export interface StudioLiveState {
 	status: "off" | "connecting" | "active" | "stopping" | "failed";
 	deviceId?: string;
@@ -12,12 +13,17 @@ export interface StudioLiveSessionFactory {
 	create(options: { deviceId?: string; onActive(): void; onTerminal(error?: Error): void }): StudioLiveSessionPort;
 }
 
-export class StudioLiveError extends Error {
+export class StudioLiveError extends StudioDomainError {
 	constructor(
 		readonly code: "CAPABILITY_UNAVAILABLE" | "COMMAND_BLOCKED" | "INVALID_ARGUMENT",
 		message: string,
 	) {
-		super(message);
+		super(
+			code,
+			message,
+			false,
+			code === "CAPABILITY_UNAVAILABLE" ? { reason: "MEDIA_SIDEBAND_UNAVAILABLE" } : undefined,
+		);
 		this.name = "StudioLiveError";
 	}
 }

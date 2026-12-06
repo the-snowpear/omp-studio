@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 import type { BtwInjection } from "../btw-protocol";
 import { randomUUID } from "node:crypto";
 import { BtwHistoryStore, type BtwHistoryRecord, type BtwHistoryTurn, getBtwTurns } from "../../session/btw-history";
@@ -43,12 +44,12 @@ export interface StudioBtwSessionPort {
 	): Promise<{ cancelled: boolean }>;
 }
 
-export class StudioBtwError extends Error {
+export class StudioBtwError extends StudioDomainError {
 	constructor(
 		readonly code: "INVALID_ARGUMENT" | "COMMAND_BLOCKED" | "INTERACTION_STALE" | "BUSY_STREAMING",
 		message: string,
 	) {
-		super(message);
+		super(code, message);
 		this.name = "StudioBtwError";
 	}
 }

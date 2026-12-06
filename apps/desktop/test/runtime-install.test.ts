@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
-import { RuntimeInstaller } from "@omp-studio/runtime-installer";
+import { isInside, RuntimeInstaller } from "@omp-studio/runtime-installer";
 import type { RuntimeInstallationManifest } from "@omp-studio/studio-protocol";
 
 import {
@@ -147,7 +147,8 @@ test("locateManagedRuntimeArtifact walks ancestors of a nested seed", async () =
     const found = await locateManagedRuntimeArtifact({
       platform: "win32-x64",
       channel: "stable",
-      roots,
+      // The temporary directory may itself live below a checkout with built artifacts.
+      roots: roots.filter(candidate => isInside(root, candidate)),
     });
     assert.equal(found, join(platformRoot, "3.0.0-studio.1"));
   } finally {

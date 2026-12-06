@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 import type { Model } from "@oh-my-pi/pi-ai";
 import {
 	DEFAULT_PREWALK_TARGET,
@@ -8,12 +9,12 @@ import {
 import type { AgentSession } from "../../session/agent-session";
 import type { ConfiguredThinkingLevel } from "../../utils/render-utils";
 
-export class StudioFastPrewalkError extends Error {
+export class StudioFastPrewalkError extends StudioDomainError {
 	constructor(
 		readonly code: "INVALID_ARGUMENT" | "COMMAND_BLOCKED",
 		message: string,
 	) {
-		super(message);
+		super(code, message);
 		this.name = "StudioFastPrewalkError";
 	}
 }

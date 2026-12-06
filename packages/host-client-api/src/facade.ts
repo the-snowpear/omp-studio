@@ -65,6 +65,7 @@ import { HistoryFacade } from "./facade/history.js";
 import { ModelsFacade } from "./facade/models.js";
 import { WorkspaceFacade } from "./facade/workspace.js";
 import { RuntimeFacade } from "./facade/runtime.js";
+import { EvaluationsFacade } from "./facade/evaluations.js";
 import {
   CommandRegistry,
   clientError,
@@ -73,6 +74,7 @@ import {
   type RegistryEntry,
   type FacadeContext,
   type FacadeSubscriptions,
+  type LocalTaskOptions,
 } from "./facade/shared.js";
 
 /** Facade constructor inputs; every seam is explicit and injectable. */
@@ -220,6 +222,7 @@ export class StudioHostClientFacade implements ClientTransport {
   readonly #history: HistoryFacade;
   readonly #models: ModelsFacade;
   readonly #workspace: WorkspaceFacade;
+  readonly #evaluations: EvaluationsFacade;
 
   get runtimeInstallInProgress(): boolean {
     return this.#runtime.installInProgress;
@@ -238,7 +241,6 @@ export class StudioHostClientFacade implements ClientTransport {
     const context: FacadeContext = {
       options,
       bus: this.#bus,
-      registry: this.#registry,
       readLifetime: this.#readLifetime,
       subscriptions: this.#subscriptions,
       setLastResidents: residents => { this.#lastResidents = residents; },
@@ -246,13 +248,12 @@ export class StudioHostClientFacade implements ClientTransport {
       get runtime() { return facade.#runtime; },
       commandLocalTask: (request, execute, taskOptions) => this.#commandLocalTask(request, execute, taskOptions),
       emitLedgerReceipt: entry => this.#emitLedgerReceipt(entry),
-      emitTerminal: (requestId, receipt) => this.#emitTerminal(requestId, receipt),
-      replayTerminal: (entry, requestId) => this.#replayTerminal(entry, requestId),
     };
     this.#runtime = new RuntimeFacade(context);
     this.#history = new HistoryFacade(context);
     this.#models = new ModelsFacade(context);
     this.#workspace = new WorkspaceFacade(context);
+    this.#evaluations = new EvaluationsFacade(context);
     this.#runtime.start();
     const onResidentsChanged = options.residents?.onChanged;
     if (onResidentsChanged !== undefined) {
@@ -264,7 +265,7 @@ export class StudioHostClientFacade implements ClientTransport {
         for (const entry of outcomes) this.#emitLedgerReceipt(entry);
       });
     }
-    this.#subscriptions.evaluations = options.evaluations?.subscribe(() => this.#bus.emit({ kind: "evaluations.changed", runtimeEpoch: null, stateVersion: null }));
+    this.#evaluations.bindEvents();
     this.#runtime.bindStreams();
     this.#workspace.bindEvents();
   }
@@ -325,7 +326,7 @@ export class StudioHostClientFacade implements ClientTransport {
   }
 
   async #dispatchQuery(request: ClientQueryRequest): Promise<ClientQueryResponse> {
-    const domain = [this.#history, this.#models, this.#workspace].find(handler => handler.handlesQuery(request.queryName));
+    const domain = [this.#history, this.#models, this.#workspace, this.#evaluations].find(handler => handler.handlesQuery(request.queryName));
     return (domain ?? this.#runtime).query(request) as Promise<ClientQueryResponse>;
   }
 
@@ -357,15 +358,15 @@ export class StudioHostClientFacade implements ClientTransport {
     if (this.#options.timeTravel?.isRestoring() && request.commandName !== "timeTravel.settings.set" && request.commandName !== "timeTravel.cleanup" && request.commandName !== "core.abort") {
       throw unavailableError("Time Travel restore is in progress; wait for it to finish");
     }
-    const domain = [this.#models, this.#history, this.#workspace].find(handler => handler.handlesCommand(request.commandName));
-    return (domain ?? this.#runtime).command(request);
+    const domain = [this.#history, this.#models, this.#workspace, this.#evaluations].find(handler => handler.handlesCommand(request.commandName));
+    return (domain ?? this.#runtime).command(request) as Promise<ClientCommandAccepted>;
   }
 
   /** Host-owned tasks share the normal idempotency registry and terminal receipts. */
   async #commandLocalTask<TName extends CommandName>(
     request: ClientCommandRequest<TName>,
     execute: () => CommandResult<TName> | Promise<CommandResult<TName>>,
-    options: { readonly onAccepted?: () => void } = {},
+    options: LocalTaskOptions<TName> = {},
   ): Promise<ClientCommandAccepted<TName>> {
     const acceptedAt = this.#options.diagnostics.now();
     const replay = this.#registry.accept(request, acceptedAt);
@@ -374,14 +375,17 @@ export class StudioHostClientFacade implements ClientTransport {
       return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt };
     }
     const accepted = { commandName: request.commandName, requestId: request.requestId, status: "accepted" as const, acceptedAt };
-    this.#bus.emit({ kind: "command.accepted", accepted });
     options.onAccepted?.();
+    this.#bus.emit({ kind: "command.accepted", accepted });
     void (async () => {
       try {
         const result = await execute();
         this.#emitTerminal(request.requestId, { requestId: request.requestId, commandName: request.commandName, status: "completed", result, observedAt: this.#options.diagnostics.now() } as CommandReceipt);
+        options.onCompleted?.(result);
       } catch (error) {
         this.#emitTerminal(request.requestId, { requestId: request.requestId, commandName: request.commandName, status: "failed", error: toClientError(error), observedAt: this.#options.diagnostics.now() } as CommandReceipt);
+      } finally {
+        options.onSettled?.();
       }
     })();
     return accepted;

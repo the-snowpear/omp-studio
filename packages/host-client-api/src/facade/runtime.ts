@@ -11,18 +11,16 @@ import type {
   ClientQueryResponse,
   CommandName,
   CommandInput,
-  CommandRequestId,
   DiagnosticEntry,
   DiagnosticReadModel,
   EnvironmentReadModel,
   InteractionId,
-  RuntimeChannel,
+  QueryName,
   RuntimeConnection,
   RuntimeEpoch,
   RuntimeId,
   RuntimeInstallState,
   SessionId,
-  StateVersion,
 } from "@omp-studio/client-contract";
 import type {
   CapabilityManifest,
@@ -32,35 +30,37 @@ import type {
   RuntimeInstallationManifest,
 } from "@omp-studio/studio-protocol";
 import type { StudioOperation } from "@omp-studio/studio-protocol";
-import type {
-  RuntimePublication,
-  StudioBtwForward,
-  StudioComputerForward,
-  StudioConversationForward,
-  StudioInteractionForward,
-  StudioTelemetryForward,
-} from "@omp-studio/studio-host";
-import { isAllowListedConversationKind, StudioHostError } from "@omp-studio/studio-host";
+import { StudioHostError } from "@omp-studio/studio-host";
 import type { HostEventContext } from "../events.js";
-import { buildDiagnosticsReadModel, neutralCapabilityManifest, neutralCommandManifest, redactText } from "../read-models.js";
+import { buildDiagnosticsReadModel, neutralCapabilityManifest, neutralCommandManifest } from "../read-models.js";
 import { mapRemoteInteractionToClient } from "../interaction-map.js";
 import { hostText } from "../locale.js";
 import {
-  formatRuntimeDisconnectMessage,
-  formatRuntimeUnavailableMessage,
   isClientError,
   toClientError,
   type HostManifestProvider,
-  type HostRuntimeAccess,
-  type HostRuntimeDisconnect,
   type HostRuntimeHelloView,
-  type HostRuntimeUnavailable,
 } from "../services.js";
 import { clientError, unavailableError, isThreadCommandInput, type FacadeContext } from "./shared.js";
+import { disconnectDiagnostic, readDisconnect, readUnavailable, unavailableDiagnostic } from "./runtime-diagnostics.js";
+import { RuntimeEvents } from "./runtime-events.js";
 
-function guiInteractionKey(interactionId: string, leaseGeneration: number): string {
-  return `${interactionId}:${leaseGeneration}`;
-}
+const RUNTIME_VIEW_QUERIES: ReadonlySet<QueryName> = new Set([
+  "archive.search", "archive.transcript.read", "archive.calls.list",
+  "archive.messages.grep", "archive.stats.read", "history.prompts.list",
+  "history.prompts.read", "session.lease.read", "session.cache.get",
+  "models.available.read", "models.available.release", "models.antigravity.readiness",
+  "models.systemTemplates.list", "models.systemTemplates.inspect", "models.systemTemplates.file.read",
+  "models.auth.providers.read", "commit.draft.prepare", "commit.draft.read",
+  "commit.draft.preview", "commit.draft.release", "agent.spawn.options.read",
+  "agent.messages.list", "agent.peers.list", "extensions.links.list",
+  "browser.relayHost.status", "runtime.close.confirm", "interaction.form.read",
+  "browser.webmcp.list", "shell.view.read", "shell.view.release",
+  "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute",
+  "live.webrtc.release",
+]);
+
+type SemanticCommandName = "session.create" | "session.resume" | "session.drop" | "interaction.respond";
 
 /**
  * Runtime validates operation shapes; the Host only keeps fields that the
@@ -113,120 +113,24 @@ function isInteractionCommandInput(
   return decision === "submit" || decision === "cancel";
 }
 
-function unavailableDiagnostic(facts: HostRuntimeUnavailable | undefined): {
-  readonly message: string;
-  readonly detail?: Readonly<Record<string, unknown>>;
-} {
-  if (facts === undefined) {
-    return { message: "Runtime is not available" };
-  }
-  const reason = redactText(facts.reason);
-  return {
-    message: formatRuntimeUnavailableMessage(facts),
-    detail: { code: facts.code, reason, ...(facts.rejectionCode === undefined ? {} : { rejectionCode: facts.rejectionCode }) },
-  };
-}
-
-function disconnectDiagnostic(facts: HostRuntimeDisconnect | undefined): {
-  readonly message: string;
-  readonly detail?: Readonly<Record<string, unknown>>;
-} {
-  if (facts === undefined) {
-    return { message: "Runtime connection was lost" };
-  }
-  const reason = redactText(facts.reason);
-  return {
-    message: formatRuntimeDisconnectMessage(facts),
-    detail: {
-      code: facts.code,
-      reason,
-      ...(facts.occurredAt === undefined ? {} : { occurredAt: facts.occurredAt }),
-      ...(facts.exitCode === undefined ? {} : { exitCode: facts.exitCode }),
-      ...(facts.exitSignal === undefined ? {} : { exitSignal: facts.exitSignal }),
-      ...(facts.autoRespawn === undefined ? {} : { autoRespawn: facts.autoRespawn }),
-    },
-  };
-}
-
-function readUnavailable(runtime: HostRuntimeAccess | undefined): HostRuntimeUnavailable | undefined {
-  try {
-    const facts = runtime?.unavailable?.();
-    if (facts === undefined) return undefined;
-    const reason = redactText(facts.reason).trim();
-    return { code: facts.code, reason, ...(facts.rejectionCode === undefined ? {} : { rejectionCode: facts.rejectionCode }) };
-  } catch {
-    return undefined;
-  }
-}
-
-function readDisconnect(runtime: HostRuntimeAccess | undefined): HostRuntimeDisconnect | undefined {
-  try {
-    const facts = runtime?.disconnect?.();
-    if (facts === undefined) return undefined;
-    const reason = redactText(facts.reason).trim();
-    return {
-      code: facts.code,
-      reason,
-      ...(facts.occurredAt === undefined ? {} : { occurredAt: facts.occurredAt }),
-      ...(facts.exitCode === undefined ? {} : { exitCode: facts.exitCode }),
-      ...(facts.exitSignal === undefined ? {} : { exitSignal: facts.exitSignal }),
-      ...(facts.autoRespawn === undefined ? {} : { autoRespawn: facts.autoRespawn }),
-    };
-  } catch {
-    return undefined;
-  }
-}
-
-function connectionEquals(left: RuntimeConnection, right: RuntimeConnection): boolean {
-  return (
-    left.status === right.status &&
-    left.classification === right.classification &&
-    left.runtimeId === right.runtimeId &&
-    left.runtimeEpoch === right.runtimeEpoch &&
-    left.unavailableCode === right.unavailableCode &&
-    left.unavailableReason === right.unavailableReason &&
-    left.rejectionCode === right.rejectionCode &&
-    left.disconnectCode === right.disconnectCode &&
-    left.disconnectReason === right.disconnectReason &&
-    left.exitCode === right.exitCode &&
-    left.exitSignal === right.exitSignal &&
-    left.disconnectedAt === right.disconnectedAt &&
-    left.autoRespawn === right.autoRespawn
-  );
-}
-
-/** Runtime bridge dispatch, connection fencing and event forwarding. */
+/** Runtime queries and commands share the authenticated connection and snapshot fence. */
 export class RuntimeFacade {
 
   #lastHello: HostRuntimeHelloView | undefined;
 
-  #lastEmittedConnection: RuntimeConnection | undefined;
-
-  #lastPublishedVersion: StateVersion | undefined;
-
-  #lastPublishedRuntimeId: RuntimeId | undefined;
-
-  #lastPublishedEpoch: RuntimeEpoch | undefined;
-
-  /** A connection fence requires replay even when the Runtime version did not advance. */
-  #snapshotReplayRequired = false;
-
-  /** Last GUI `interaction.required` published as `id:generation`. Snapshot recovery must not re-emit the same card. */
-  #lastGuiInteractionKey: string | undefined;
-
   #installInFlight = false;
 
-  readonly #conversationDiagnostics: DiagnosticEntry[] = [];
-
-  readonly #runtimeLossDiagnostics: DiagnosticEntry[] = [];
+  readonly #events: RuntimeEvents;
 
   readonly #context: FacadeContext;
 
   constructor(context: FacadeContext) {
     this.#context = context;
+    this.#events = new RuntimeEvents(context);
   }
 
   async query(request: ClientQueryRequest): Promise<ClientQueryResponse | undefined> {
+    if (RUNTIME_VIEW_QUERIES.has(request.queryName)) return this.#readRuntimeView(request);
     if (isSensitiveOperationKind(request.queryName)) {
       const session = this.runtimeSession();
       const snapshot = this.currentSnapshotRef();
@@ -277,18 +181,6 @@ export class RuntimeFacade {
         }
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
-      case "browser.relayHost.status":
-      case "runtime.close.confirm":
-      case "interaction.form.read":
-      case "browser.webmcp.list":
-      case "shell.view.read":
-      case "shell.view.release":
-      case "live.webrtc.connect":
-      case "live.webrtc.status":
-      case "live.webrtc.mute":
-      case "live.webrtc.release": {
-        return this.readRuntimeView(request);
-      }
       case "context.view.open":
       case "context.view.list":
       case "context.view.entry":
@@ -320,30 +212,6 @@ export class RuntimeFacade {
         const result = await this.#queryDiagnostics();
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
-      case "evaluations.exportChunk":
-      case "evaluations.patch":
-      case "evaluations.retrySpec":
-      case "evaluations.context":
-      case "evaluations.list":
-      case "evaluations.read":
-      case "evaluations.rows": {
-        const service = this.#context.options.evaluations;
-        if (!service) throw clientError("CAPABILITY_UNAVAILABLE", "Evaluation workspace is unavailable on this Host");
-        let result: unknown;
-        if (request.queryName === "evaluations.exportChunk") result = await service.exportChunk(request.input as { artifactId: string; offset?: number });
-        else if (request.queryName === "evaluations.patch") result = await service.patch(request.input as { id: string; offset?: number });
-        else if (request.queryName === "evaluations.retrySpec") result = await service.retrySpec((request.input as { id: string }).id);
-        else if (request.queryName === "evaluations.context") result = await service.context((request.input as { workspaceId: string }).workspaceId);
-        else if (request.queryName === "evaluations.list") result = await service.list(request.input as import("@omp-studio/studio-protocol").EvaluationListInput);
-        else if (request.queryName === "evaluations.rows") result = await service.rows(request.input as { id: string });
-        else {
-          const record = await service.read((request.input as { id: string }).id);
-          const pending = record.interaction;
-          const clientInteraction = pending && record.sessionId ? mapRemoteInteractionToClient(pending.request, record.sessionId as SessionId, pending.leaseGeneration) : undefined;
-          result = { ...record, ...(clientInteraction ? { clientInteraction } : {}) };
-        }
-        return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
-      }
       case "conversation.open": {
         const openRequest = request as ClientQueryRequest<"conversation.open">;
         const result = await this.#queryConversationOpen(openRequest.input);
@@ -363,33 +231,14 @@ export class RuntimeFacade {
         const ensureRequest = request as ClientCommandRequest<"runtime.ensure">;
         return this.#commandEnsure(ensureRequest);
       }
-      case "interaction.respond": {
-        const respondRequest = request as ClientCommandRequest<"interaction.respond">;
-        return this.#commandRespond(respondRequest);
-      }
+      case "session.create":
+      case "session.resume":
+      case "session.drop":
+      case "interaction.respond":
+        return this.#commandSemantic(request as ClientCommandRequest<SemanticCommandName>);
       case "permissions.mode.set": {
         const modeRequest = request as ClientCommandRequest<"permissions.mode.set">;
         return this.#commandSetApprovalMode(modeRequest);
-      }
-      case "evaluations.openWorkspace":
-      case "evaluations.prepare":
-      case "evaluations.start":
-      case "evaluations.control":
-      case "evaluations.export":
-      case "evaluations.respond": {
-        const service = this.#context.options.evaluations;
-        if (!service) throw clientError("CAPABILITY_UNAVAILABLE", "Evaluation workspace is unavailable on this Host");
-        const commandName = request.commandName;
-        return this.#context.commandLocalTask(request, async () => {
-          switch (commandName) {
-            case "evaluations.openWorkspace": await service.openWorkspace((request.input as {id: string}).id); return { opened: true };
-            case "evaluations.prepare": return service.prepare(request.input as CommandInput<"evaluations.prepare">);
-            case "evaluations.start": return service.start(request.input as CommandInput<"evaluations.start">);
-            case "evaluations.control": return service.control(request.input as CommandInput<"evaluations.control">);
-            case "evaluations.export": return service.export(request.input as CommandInput<"evaluations.export">);
-            case "evaluations.respond": await service.respond(request.input as CommandInput<"evaluations.respond">); return { responded: true };
-          }
-        });
       }
       default:
         return this.#dispatchRuntimeCommand(request);
@@ -401,38 +250,22 @@ export class RuntimeFacade {
   }
 
   connectionForBootstrap(): RuntimeConnection {
-    const connection = this.currentConnection();
-    this.#lastEmittedConnection = connection;
-    return connection;
+    return this.#events.connectionForBootstrap();
   }
 
   start(): void {
-    const options = this.#context.options;
-    this.#lastEmittedConnection = this.currentConnection();
-    this.#context.subscriptions.connection = options.runtime?.onConnectionChanged?.(() => this.syncRuntimeEvents());
-    const onPublication = options.runtime?.onPublication;
-    if (onPublication !== undefined) {
-      this.#context.subscriptions.publication = onPublication((publication) => this.#onPublication(publication));
-    }
+    this.#events.start();
   }
 
   bindStreams(): void {
-    this.#bindConversation();
-    this.#bindTelemetry();
-    this.#bindBtw();
-    this.#bindComputer();
-    this.#bindInteraction();
+    this.#events.bindStreams();
   }
 
-  async readRuntimeView(request: ClientQueryRequest): Promise<ClientQueryResponse> {
-        const session = this.runtimeSession();
-        if (!session) throw unavailableError("Runtime view requires a connected Runtime");
-        const result = await session.readRuntimeView({ ...request.input, kind: request.queryName } as RuntimeViewOperation);
-        return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
-      }
-
-  dispatchRuntimeCommand(request: ClientCommandRequest): Promise<ClientCommandAccepted> {
-    return this.#dispatchRuntimeCommand(request);
+  async #readRuntimeView(request: ClientQueryRequest): Promise<ClientQueryResponse> {
+    const session = this.runtimeSession();
+    if (!session) throw unavailableError("Runtime view requires a connected Runtime");
+    const result = await session.readRuntimeView({ ...request.input, kind: request.queryName } as RuntimeViewOperation);
+    return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
   }
 
   /**
@@ -515,11 +348,6 @@ export class RuntimeFacade {
   /** Narrow existence check: no snapshot copy, no field reads. */
   hasSnapshot(): boolean {
     return this.currentSnapshotRef() !== undefined;
-  }
-
-  /** Narrow epoch read for the epoch fence on forwarded Runtime events. */
-  #currentRuntimeEpoch(): RuntimeEpoch | undefined {
-    return this.currentSnapshotRef()?.runtimeEpoch;
   }
 
   /**
@@ -623,194 +451,8 @@ export class RuntimeFacade {
     };
   }
 
-  /**
-   * Detect Runtime connection transitions and mirror them as
-   * `runtime.changed` events so the client reducer can mark pending
-   * commands outcome_unknown on loss/epoch change (§8.3.5).
-   */
   syncRuntimeEvents(): void {
-    const next = this.currentConnection();
-    const prev = this.#lastEmittedConnection;
-    this.#lastEmittedConnection = next;
-    if (prev === undefined || connectionEquals(prev, next)) {
-      return;
-    }
-    if (prev.status !== "connected" || next.status !== "connected") {
-      this.#snapshotReplayRequired = true;
-      this.#lastGuiInteractionKey = undefined;
-    }
-    this.#context.bus.emit({
-      kind: "runtime.changed",
-      connection: next,
-      ...(next.runtimeEpoch === undefined ? {} : { runtimeEpoch: next.runtimeEpoch }),
-    });
-    if (
-      next.status === "disconnected" ||
-      next.status === "unavailable"
-    ) {
-      const lossChanged =
-        prev.status !== next.status ||
-        prev.disconnectCode !== next.disconnectCode ||
-        prev.exitCode !== next.exitCode ||
-        prev.exitSignal !== next.exitSignal ||
-        prev.rejectionCode !== next.rejectionCode ||
-        prev.autoRespawn !== next.autoRespawn ||
-        prev.unavailableCode !== next.unavailableCode;
-      if (lossChanged) this.#recordRuntimeLossDiagnostic(next);
-    }
-  }
-
-  #recordRuntimeLossDiagnostic(connection: RuntimeConnection): void {
-    const now = this.#context.options.diagnostics.now();
-    const diagnostic =
-      connection.status === "disconnected"
-        ? disconnectDiagnostic(
-            connection.disconnectCode === undefined
-              ? undefined
-              : {
-                  code: connection.disconnectCode,
-                  reason: connection.disconnectReason ?? "",
-                  ...(connection.disconnectedAt === undefined ? {} : { occurredAt: connection.disconnectedAt }),
-                  ...(connection.exitCode === undefined ? {} : { exitCode: connection.exitCode }),
-                  ...(connection.exitSignal === undefined ? {} : { exitSignal: connection.exitSignal }),
-                  ...(connection.autoRespawn === undefined ? {} : { autoRespawn: connection.autoRespawn }),
-                },
-          )
-        : unavailableDiagnostic(
-            connection.unavailableCode === undefined
-              ? undefined
-              : { code: connection.unavailableCode, reason: connection.unavailableReason ?? "", ...(connection.rejectionCode === undefined ? {} : { rejectionCode: connection.rejectionCode }) },
-          );
-    const occurredAt = connection.disconnectedAt ?? now;
-    const last = this.#runtimeLossDiagnostics[this.#runtimeLossDiagnostics.length - 1];
-    const nextEntry: DiagnosticEntry = {
-      entryId: this.#context.options.diagnostics.newEntryId(),
-      scope: "host",
-      level: connection.status === "unavailable" ? "warning" : "error",
-      message: diagnostic.message,
-      ...(diagnostic.detail === undefined ? {} : { detail: diagnostic.detail }),
-      occurredAt,
-    };
-    if (last !== undefined && last.detail?.code === nextEntry.detail?.code && last.occurredAt === occurredAt) {
-      this.#runtimeLossDiagnostics[this.#runtimeLossDiagnostics.length - 1] = nextEntry;
-    } else {
-      this.#runtimeLossDiagnostics.push(nextEntry);
-      if (this.#runtimeLossDiagnostics.length > 8) this.#runtimeLossDiagnostics.shift();
-    }
-    this.#context.bus.emit({ kind: "diagnostics.changed" });
-  }
-
-  #onPublication(publication: RuntimePublication): void {
-    const snapshot = publication.snapshot;
-    // A resident Worker may be re-selected with an older per-Worker epoch.
-    // Publish the connection change first so the Client resets its active
-    // Runtime fence before receiving that Worker's snapshot.
-    this.syncRuntimeEvents();
-    const version = snapshot.stateVersion;
-    const currentConnection = this.#lastEmittedConnection;
-    const ready = currentConnection?.status === "connected"
-      && currentConnection.runtimeId === snapshot.runtimeId
-      && currentConnection.runtimeEpoch === snapshot.runtimeEpoch;
-    const identityChanged =
-      this.#lastPublishedRuntimeId !== snapshot.runtimeId ||
-      this.#lastPublishedEpoch !== snapshot.runtimeEpoch;
-    if (ready && identityChanged) {
-      const hadIdentity = this.#lastPublishedRuntimeId !== undefined;
-      this.#lastPublishedRuntimeId = snapshot.runtimeId;
-      this.#lastPublishedEpoch = snapshot.runtimeEpoch;
-      this.#lastPublishedVersion = undefined;
-      // First publication is not a Runtime switch; keep a live-event key so
-      // the follow-up snapshot of the same lease does not toast again.
-      if (hadIdentity) {
-        this.#lastGuiInteractionKey = undefined;
-      }
-    }
-    let publishedSnapshot = false;
-    if (ready && (this.#lastPublishedVersion === undefined
-      || Number(version) > Number(this.#lastPublishedVersion)
-      || (this.#snapshotReplayRequired && version === this.#lastPublishedVersion))) {
-      this.#lastPublishedVersion = version;
-      this.#snapshotReplayRequired = false;
-      publishedSnapshot = true;
-      this.#context.bus.emit({
-        kind: "snapshot",
-        snapshot,
-        runtimeEpoch: snapshot.runtimeEpoch,
-        stateVersion: version,
-      });
-    }
-    if (publishedSnapshot) {
-      const pending = snapshot.pendingInteraction;
-      if (pending?.owner === "gui") {
-        const requestId = this.runtimeSession()?.requestIdForCommandId?.(pending.request.commandId) as CommandRequestId | undefined;
-        const mapped = mapRemoteInteractionToClient(
-          pending.request,
-          snapshot.sessionId as SessionId,
-          pending.leaseGeneration,
-          requestId,
-        );
-        if (mapped !== undefined) {
-          this.#emitGuiRequiredOnce(mapped, snapshot.runtimeEpoch, version);
-        }
-      } else {
-        this.#lastGuiInteractionKey = undefined;
-      }
-    }
-    for (const entry of publication.terminalOutcomes) {
-      this.#context.emitLedgerReceipt(entry);
-    }
-  }
-
-  #bindConversation(): void {
-    const runtime = this.#context.options.runtime;
-    if (runtime === undefined) {
-      return;
-    }
-    if (runtime.onConversationEvent !== undefined) {
-      this.#context.subscriptions.conversation = runtime.onConversationEvent((event) => this.#onConversationForward(event));
-      if (runtime.onConversationResync !== undefined) {
-        this.#context.subscriptions.conversationResync = runtime.onConversationResync((reason) => this.#onConversationResync(reason));
-      }
-      return;
-    }
-    const session = this.runtimeSession();
-    if (session === undefined) {
-      return;
-    }
-    this.#context.subscriptions.conversation = session.onConversationEvent((event) => this.#onConversationForward(event));
-    this.#context.subscriptions.conversationResync = session.onConversationResync((reason) => this.#onConversationResync(reason));
-  }
-
-  #bindTelemetry(): void {
-    const runtime = this.#context.options.runtime;
-    if (runtime === undefined) return;
-    if (runtime.onTelemetryEvent !== undefined) {
-      this.#context.subscriptions.telemetry = runtime.onTelemetryEvent((event) => this.#onTelemetryForward(event));
-      return;
-    }
-    const session = this.runtimeSession();
-    if (session?.onTelemetryEvent !== undefined) {
-      this.#context.subscriptions.telemetry = session.onTelemetryEvent((event) => this.#onTelemetryForward(event));
-    }
-  }
-
-  #onTelemetryForward(forward: StudioTelemetryForward): void {
-    this.syncRuntimeEvents();
-    const snapshot = this.currentSnapshotRef();
-    if (snapshot === undefined) return;
-    const envelope = forward.envelope;
-    if (envelope.runtimeEpoch !== snapshot.runtimeEpoch) return;
-    const event = envelope.event;
-    if (event.sessionId !== snapshot.sessionId || event.telemetry.sessionId !== snapshot.sessionId) return;
-    this.#context.bus.emit({
-      kind: "telemetry.changed",
-      runtimeEpoch: envelope.runtimeEpoch,
-      stateVersion: envelope.stateVersion,
-      occurredAt: envelope.occurredAt,
-      sessionId: event.sessionId as SessionId,
-      telemetry: event.telemetry,
-    });
-    this.#context.options.telemetryStore?.record(event.sessionId, event.telemetry);
+    this.#events.syncRuntimeEvents();
   }
 
   async requireComputerCapability(kind: string): Promise<void> {
@@ -820,194 +462,8 @@ export class RuntimeFacade {
     }
   }
 
-  #bindComputer(): void {
-    const runtime = this.#context.options.runtime;
-    if (runtime?.onComputerEvent) {
-      this.#context.subscriptions.computer = runtime.onComputerEvent(event => this.#onComputerForward(event));
-    } else {
-      this.#context.subscriptions.computer = this.runtimeSession()?.onComputerEvent?.(event => this.#onComputerForward(event));
-    }
-  }
-
-  #onComputerForward({ envelope }: StudioComputerForward): void {
-    this.syncRuntimeEvents();
-    const snapshot = this.currentSnapshotRef();
-    if (!snapshot || envelope.runtimeEpoch !== snapshot.runtimeEpoch || envelope.event.sessionId !== snapshot.sessionId) return;
-    this.#context.bus.emit({
-      kind: "computer.changed",
-      runtimeEpoch: envelope.runtimeEpoch,
-      stateVersion: envelope.stateVersion,
-      occurredAt: envelope.occurredAt,
-      change: envelope.event,
-    });
-  }
-
-  #bindBtw(): void {
-    const runtime = this.#context.options.runtime;
-    if (runtime === undefined) return;
-    if (runtime.onBtwEvent !== undefined) {
-      this.#context.subscriptions.btw = runtime.onBtwEvent((event) => this.#onBtwForward(event));
-      return;
-    }
-    const session = this.runtimeSession();
-    if (session?.onBtwEvent !== undefined) {
-      this.#context.subscriptions.btw = session.onBtwEvent((event) => this.#onBtwForward(event));
-    }
-  }
-
-  /**
-   * Attach the current session identity to a BTW delta. The Runtime scopes the
-   * side-channel to the live session implicitly, so unlike telemetry there is
-   * no sessionId on the wire to cross-check; a snapshot-less or epoch-mismatched
-   * forward is dropped rather than attributed to whatever session is current.
-   */
-  #onBtwForward(forward: StudioBtwForward): void {
-    this.syncRuntimeEvents();
-    const snapshot = this.currentSnapshotRef();
-    if (snapshot === undefined) return;
-    const envelope = forward.envelope;
-    if (envelope.runtimeEpoch !== snapshot.runtimeEpoch) return;
-    this.#context.bus.emit({
-      kind: "btw.changed",
-      runtimeEpoch: envelope.runtimeEpoch,
-      stateVersion: envelope.stateVersion,
-      occurredAt: envelope.occurredAt,
-      sessionId: snapshot.sessionId as SessionId,
-      eventSeq: Number(envelope.eventSeq),
-      snapshot: envelope.event.snapshot,
-    });
-  }
-
-  #bindInteraction(): void {
-    const runtime = this.#context.options.runtime;
-    if (runtime?.onInteractionEvent === undefined) {
-      return;
-    }
-    this.#context.subscriptions.interaction = runtime.onInteractionEvent((event) => this.#onInteractionForward(event));
-  }
-
-  #onInteractionForward(forward: StudioInteractionForward): void {
-    this.syncRuntimeEvents();
-    const snapshot = this.currentSnapshotRef();
-    if (snapshot === undefined) {
-      return;
-    }
-    const envelope = forward.envelope;
-    if (envelope.runtimeEpoch !== snapshot.runtimeEpoch) {
-      return;
-    }
-    const event = envelope.event;
-    if (event.kind === "interaction.resolved") {
-      if (this.#lastGuiInteractionKey === guiInteractionKey(event.interactionId, event.leaseGeneration)) {
-        this.#lastGuiInteractionKey = undefined;
-      }
-      this.#context.bus.emit({
-        kind: "interaction.resolved",
-        runtimeEpoch: envelope.runtimeEpoch,
-        stateVersion: envelope.stateVersion,
-        occurredAt: envelope.occurredAt,
-        interactionId: event.interactionId,
-        leaseGeneration: event.leaseGeneration,
-        outcome: event.outcome,
-        ...(event.resolutionSource === undefined ? {} : { resolutionSource: event.resolutionSource }),
-        ...(event.toolCallId === undefined ? {} : { toolCallId: event.toolCallId }),
-        ...(event.parentToolCallId === undefined ? {} : { parentToolCallId: event.parentToolCallId }),
-        ...(event.toolName === undefined ? {} : { toolName: event.toolName }),
-        ...(event.approved === undefined ? {} : { approved: event.approved }),
-      });
-      return;
-    }
-    if (event.owner === "tui") {
-      this.#recordConversationDiagnostic("A terminal-owned interaction is pending; handle it in the TUI");
-      return;
-    }
-    const requestId = forward.clientRequestId as CommandRequestId | undefined;
-    const mapped = mapRemoteInteractionToClient(
-      event.request,
-      snapshot.sessionId as SessionId,
-      event.leaseGeneration,
-      requestId,
-    );
-    if (mapped === undefined) {
-      this.#recordConversationDiagnostic("Dropped an interaction with an unsupported kind");
-      return;
-    }
-    this.#emitGuiRequiredOnce(mapped, envelope.runtimeEpoch, envelope.stateVersion, envelope.occurredAt);
-  }
-
-  #emitGuiRequiredOnce(
-    interaction: ClientInteraction,
-    runtimeEpoch: RuntimeEpoch,
-    stateVersion: StateVersion,
-    occurredAt?: string,
-  ): void {
-    const key = guiInteractionKey(interaction.interactionId, interaction.leaseGeneration);
-    if (this.#lastGuiInteractionKey === key) {
-      return;
-    }
-    this.#lastGuiInteractionKey = key;
-    this.#context.bus.emit({
-      kind: "interaction.required",
-      runtimeEpoch,
-      stateVersion,
-      ...(occurredAt === undefined ? {} : { occurredAt }),
-      interaction,
-    });
-  }
-
   runtimeSession() {
     return this.#context.options.runtime?.currentSession?.() ?? this.#context.options.runtime?.session;
-  }
-
-  #onConversationResync(reason: string): void {
-    this.syncRuntimeEvents();
-    this.#context.bus.emit({ kind: "resync.required", reason });
-  }
-
-  #onConversationForward(forward: StudioConversationForward): void {
-    this.syncRuntimeEvents();
-    // Hottest Host path: one epoch read per streamed event, no snapshot copy.
-    const runtimeEpoch = this.#currentRuntimeEpoch();
-    if (runtimeEpoch === undefined) {
-      return;
-    }
-    const envelope = forward.envelope;
-    if (envelope.runtimeEpoch !== runtimeEpoch) {
-      return;
-    }
-    const update = envelope.event;
-    if (!isAllowListedConversationKind(update.kind) || typeof update.sessionId !== "string" || update.sessionId.length === 0) {
-      this.#recordConversationDiagnostic("Dropped a malformed conversation event; transcript resync is required");
-      this.#context.bus.emit({
-        kind: "resync.required",
-        reason: "conversation mapping failed; re-read open transcripts",
-      });
-      return;
-    }
-    this.#context.bus.emit({
-      kind: "conversation.changed",
-      runtimeEpoch: envelope.runtimeEpoch,
-      stateVersion: envelope.stateVersion,
-      occurredAt: envelope.occurredAt,
-      sessionId: update.sessionId as SessionId,
-      streamSeq: forward.streamSeq,
-      eventSeq: Number(envelope.eventSeq),
-      update,
-    });
-  }
-
-  #recordConversationDiagnostic(message: string): void {
-    this.#conversationDiagnostics.push({
-      entryId: this.#context.options.diagnostics.newEntryId(),
-      scope: "runtime",
-      level: "warning",
-      message,
-      occurredAt: this.#context.options.diagnostics.now(),
-    });
-    if (this.#conversationDiagnostics.length > 8) {
-      this.#conversationDiagnostics.shift();
-    }
-    this.#context.bus.emit({ kind: "diagnostics.changed" });
   }
 
   // ------------------------------------------------------------------
@@ -1134,7 +590,7 @@ export class RuntimeFacade {
     }
     const currentCode = connection.disconnectCode ?? connection.unavailableCode;
     const currentAt = connection.disconnectedAt;
-    for (const past of this.#runtimeLossDiagnostics) {
+    for (const past of this.#events.runtimeLossDiagnostics) {
       const sameCurrentLoss =
         (connection.status === "disconnected" || connection.status === "unavailable") &&
         past.detail?.code === currentCode &&
@@ -1142,7 +598,7 @@ export class RuntimeFacade {
       if (sameCurrentLoss) continue;
       entries.push(past);
     }
-    entries.push(...this.#conversationDiagnostics);
+    entries.push(...this.#events.conversationDiagnostics);
     return buildDiagnosticsReadModel(now, { ...this.#context.options.authority }, entries);
   }
 
@@ -1191,22 +647,16 @@ export class RuntimeFacade {
     if (channel !== undefined && channel !== "stable" && channel !== "canary") {
       throw clientError("INVALID_ARGUMENT", "runtime.install channel must be 'stable' or 'canary'");
     }
-    const acceptedAt = this.#context.options.diagnostics.now();
-    const replay = this.#context.registry.accept(request, acceptedAt);
-    if (replay !== undefined) {
-      this.#context.replayTerminal(replay, request.requestId);
-      return { commandName: "runtime.install", requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt };
-    }
-    const accepted: ClientCommandAccepted<"runtime.install"> = {
-      commandName: "runtime.install",
-      requestId: request.requestId,
-      status: "accepted",
-      acceptedAt,
-    };
-    this.#installInFlight = true;
-    this.#context.bus.emit({ kind: "command.accepted", accepted });
-    void this.#runInstall(channel, request.requestId);
-    return accepted;
+    return this.#context.commandLocalTask(request, async () => {
+      const state = await this.#context.options.install(channel);
+      if (state.status === "failed") {
+        throw clientError("INTERNAL_ERROR", state.message ?? "Runtime installation failed");
+      }
+      return state;
+    }, {
+      onAccepted: () => { this.#installInFlight = true; },
+      onSettled: () => { this.#installInFlight = false; },
+    });
   }
 
   async #commandEnsure(request: ClientCommandRequest<"runtime.ensure">): Promise<ClientCommandAccepted<"runtime.ensure">> {
@@ -1220,53 +670,14 @@ export class RuntimeFacade {
     if (ensure === undefined) {
       throw clientError("CAPABILITY_UNAVAILABLE", "runtime.ensure is not available: no Runtime session port is wired");
     }
-    const acceptedAt = this.#context.options.diagnostics.now();
-    const replay = this.#context.registry.accept(request, acceptedAt);
-    if (replay !== undefined) {
-      this.#context.replayTerminal(replay, request.requestId);
-      return { commandName: "runtime.ensure", requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt };
-    }
-    const accepted: ClientCommandAccepted<"runtime.ensure"> = {
-      commandName: "runtime.ensure",
-      requestId: request.requestId,
-      status: "accepted",
-      acceptedAt,
-    };
-    this.#context.bus.emit({ kind: "command.accepted", accepted });
-    const force = request.input.force === true;
-    void this.#runEnsure(ensure, request.requestId, force);
-    return accepted;
-  }
-
-  async #runEnsure(
-    ensure: (input?: { readonly force?: boolean }) => Promise<void>,
-    requestId: CommandRequestId,
-    force: boolean,
-  ): Promise<void> {
-    try {
-      await ensure(force ? { force: true } : {});
-      this.syncRuntimeEvents();
-      this.#context.emitTerminal(requestId, {
-        requestId,
-        commandName: "runtime.ensure",
-        status: "completed",
-        result: this.currentConnection(),
-        observedAt: this.#context.options.diagnostics.now(),
-      });
-    } catch (error) {
-      this.syncRuntimeEvents();
-      this.#context.emitTerminal(requestId, {
-        requestId,
-        commandName: "runtime.ensure",
-        status: "failed",
-        error: toClientError(error),
-        observedAt: this.#context.options.diagnostics.now(),
-      });
-    }
-  }
-
-  async #commandRespond(request: ClientCommandRequest<"interaction.respond">): Promise<ClientCommandAccepted<"interaction.respond">> {
-    return this.commandSemantic(request, "interaction.respond");
+    return this.#context.commandLocalTask(request, async () => {
+      try {
+        await ensure(request.input.force === true ? { force: true } : {});
+      } finally {
+        this.syncRuntimeEvents();
+      }
+      return this.currentConnection();
+    });
   }
 
   /**
@@ -1305,11 +716,9 @@ export class RuntimeFacade {
    * Missing pieces fail closed with CAPABILITY_UNAVAILABLE / UNAVAILABLE
    * and no fake completion is ever published.
    */
-  async commandSemantic<TName extends "session.create" | "session.resume" | "session.drop" | "interaction.respond">(
-    request: ClientCommandRequest<TName>,
-    commandName: TName,
-  ): Promise<ClientCommandAccepted<TName>> {
+  async #commandSemantic(request: ClientCommandRequest<SemanticCommandName>): Promise<ClientCommandAccepted<SemanticCommandName>> {
     const service = this.#context.options.commands;
+    const commandName = request.commandName;
     if (service === undefined) {
       throw clientError("CAPABILITY_UNAVAILABLE", `${commandName} is not available: no semantic command service is wired`);
     }
@@ -1320,63 +729,28 @@ export class RuntimeFacade {
       throw unavailableError(`${commandName} requires a Runtime snapshot`);
     }
     this.#validateSemanticInput(commandName, request.input);
-    const acceptedAt = this.#context.options.diagnostics.now();
-    const replay = this.#context.registry.accept(request, acceptedAt);
-    if (replay !== undefined) {
-      this.#context.replayTerminal(replay, request.requestId);
-      return { commandName, requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt };
-    }
-    const accepted: ClientCommandAccepted<TName> = {
-      commandName,
-      requestId: request.requestId,
-      status: "accepted",
-      acceptedAt,
-    };
-    this.#context.bus.emit({ kind: "command.accepted", accepted });
-    const input = request.input;
-    switch (commandName) {
-      case "session.create":
-        void this.#runSemanticCommand(() => service.create!(input as CommandInput<"session.create">), request.requestId, commandName);
-        break;
-      case "session.resume":
-      case "session.drop": {
-        const input = request.input as CommandInput<"session.resume">;
-        const threadId = input.threadId;
-        if (commandName === "session.resume") {
-          void this.#runSemanticCommand(() => service.resume({ threadId, ...(input.model === undefined ? {} : { model: input.model }) }), request.requestId, commandName);
-        } else {
-          void this.#runSemanticCommand(
-            () => service.drop({ threadId, requestId: request.requestId }),
-            request.requestId,
-            commandName,
-          );
+    return this.#context.commandLocalTask(request, () => {
+      switch (commandName) {
+        case "session.create":
+          return service.create!(request.input as CommandInput<"session.create">);
+        case "session.resume": {
+          const { threadId, model } = request.input as CommandInput<"session.resume">;
+          return service.resume({ threadId, ...(model === undefined ? {} : { model }) });
         }
-        break;
+        case "session.drop": {
+          const { threadId } = request.input as CommandInput<"session.drop">;
+          return service.drop({ threadId, requestId: request.requestId });
+        }
+        case "interaction.respond": {
+          const { interactionId, leaseGeneration, decision, value } = request.input as CommandInput<"interaction.respond">;
+          return service.respond({ interactionId, leaseGeneration, decision, ...(value === undefined ? {} : { value }) });
+        }
       }
-      case "interaction.respond": {
-        const input = request.input as CommandInput<"interaction.respond">;
-        const interactionId = input.interactionId;
-        const leaseGeneration = input.leaseGeneration;
-        const decision = input.decision;
-        void this.#runSemanticCommand(
-          () =>
-            service.respond({
-              interactionId,
-              leaseGeneration,
-              decision,
-              ...(input.value === undefined ? {} : { value: input.value }),
-            }),
-          request.requestId,
-          commandName,
-        );
-        break;
-      }
-    }
-    return accepted;
+    });
   }
 
   #validateSemanticInput(
-    commandName: "session.create" | "session.resume" | "session.drop" | "interaction.respond",
+    commandName: SemanticCommandName,
     input: unknown,
   ): void {
     if (commandName === "session.create") return;
@@ -1390,66 +764,6 @@ export class RuntimeFacade {
       throw clientError("INVALID_ARGUMENT", "interaction.respond interactionId/decision are invalid");
     }
     validateInteractionValue(input.value);
-  }
-
-  async #runInstall(channel: RuntimeChannel | undefined, requestId: CommandRequestId): Promise<void> {
-    this.#installInFlight = true;
-    try {
-      const state = await this.#context.options.install(channel);
-      if (state.status === "failed") {
-        this.#context.emitTerminal(requestId, {
-          requestId,
-          commandName: "runtime.install",
-          status: "failed",
-          error: clientError("INTERNAL_ERROR", state.message ?? "Runtime installation failed"),
-          observedAt: this.#context.options.diagnostics.now(),
-        });
-        return;
-      }
-      this.#context.emitTerminal(requestId, {
-        requestId,
-        commandName: "runtime.install",
-        status: "completed",
-        result: state,
-        observedAt: this.#context.options.diagnostics.now(),
-      });
-    } catch (error) {
-      const err = toClientError(error);
-      this.#context.emitTerminal(requestId, {
-        requestId,
-        commandName: "runtime.install",
-        status: "failed",
-        error: err,
-        observedAt: this.#context.options.diagnostics.now(),
-      });
-    } finally {
-      this.#installInFlight = false;
-    }
-  }
-
-  async #runSemanticCommand(
-    run: () => OperatorStateSnapshot | Promise<OperatorStateSnapshot>,
-    requestId: CommandRequestId,
-    commandName: "session.create" | "session.resume" | "session.drop" | "interaction.respond",
-  ): Promise<void> {
-    try {
-      const result = await run();
-      this.#context.emitTerminal(requestId, {
-        requestId,
-        commandName,
-        status: "completed",
-        result,
-        observedAt: this.#context.options.diagnostics.now(),
-      });
-    } catch (error) {
-      this.#context.emitTerminal(requestId, {
-        requestId,
-        commandName,
-        status: "failed",
-        error: toClientError(error),
-        observedAt: this.#context.options.diagnostics.now(),
-      });
-    }
   }
 
   async #dispatchRuntimeCommand(request: ClientCommandRequest): Promise<ClientCommandAccepted> {

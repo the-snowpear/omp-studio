@@ -79,6 +79,26 @@ test("unmounted runtimes omit host services without disabling native compaction 
 	});
 }, 20_000);
 
+test("unmounted queue editing keeps attachments and unchanged rich documents", async () => {
+	const state = await isolatedRuntime(`
+		import { editQueuedRichText } from "./src/session/queued-messages";
+		const image = { type: "image", n: 1, ref: 7 };
+		const secret = { type: "secret", id: "token" };
+		const original = ["hello ", secret, image];
+		const pasted = [{ type: "paste", n: 1, wrapped: true, content: ["old text", image] }];
+		console.log(JSON.stringify({
+			plain: editQueuedRichText(["before"], "after"),
+			unchanged: editQueuedRichText(original, "hello @s:token") === original,
+			changed: editQueuedRichText(pasted, "new text"),
+		}));
+	`);
+	expect(state).toEqual({
+		plain: ["after"],
+		unchanged: true,
+		changed: ["new text", { type: "image", n: 1, ref: 7 }],
+	});
+}, 20_000);
+
 test("mounting the computer port restores scoped permits, revocation and delivery boundaries", async () => {
 	const previous = getComputerObservationPort();
 	const controller = new AbortController();

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import "../src/studio/runtime-ports";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";

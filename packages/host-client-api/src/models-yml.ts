@@ -1,4 +1,6 @@
-import { isAlias, isMap, isScalar, parseDocument, stringify } from "yaml";
+import { isAlias, isMap, isScalar, parseDocument, type Document } from "yaml";
+
+import { syncYamlDocument } from "./yaml-document.js";
 
 export type YamlScalar = string | number | boolean | null;
 export type YamlValue = YamlScalar | YamlValue[] | { [key: string]: YamlValue };
@@ -48,8 +50,13 @@ export function parseModelsYml(source: string): { [key: string]: YamlValue } {
   return (readDocument(source).toJS({ maxAliasCount: 0 }) ?? {}) as { [key: string]: YamlValue };
 }
 
-export function serializeModelsYml(root: { [key: string]: YamlValue }): string {
-  return stringify(root, { ...YAML_FORMAT, aliasDuplicateObjects: false });
+export function serializeModelsYml(root: { [key: string]: YamlValue }, source = ""): string {
+  const document: Document = readDocument(source);
+  const previous = (document.toJS({ maxAliasCount: 0 }) ?? {}) as Record<string, unknown>;
+  if (!document.contents) document.contents = document.createNode({});
+  syncYamlDocument(document, previous, root);
+  const output = document.toString(YAML_FORMAT);
+  return source.includes("\r\n") ? output.replace(/\n/g, "\r\n") : output;
 }
 
 export function redactModelsYmlText(source: string): string {

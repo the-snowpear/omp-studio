@@ -35,10 +35,7 @@ const HOME_RECENT_THREADS = 5;
 
 const HOME_RECENT_WORKSPACES = 8;
 
-const QUERY_NAMES = new Set<QueryName>([
-  "archive.search", "archive.transcript.read", "archive.calls.list",
-  "archive.messages.grep", "archive.stats.read", "history.prompts.list",
-  "history.prompts.read", "session.lease.read", "session.cache.get",
+const QUERY_NAMES: ReadonlySet<QueryName> = new Set([
   "history.locate", "history.list", "residents.list",
   "session.state", "home.get", "usage.get",
   "stats.dashboard", "session.transcript.read", "agent.transcript.read",
@@ -46,14 +43,10 @@ const QUERY_NAMES = new Set<QueryName>([
   "session.agents.list", "session.telemetry.read", "session.compaction.read",
 ]);
 
-const RUNTIME_SESSION_PREFIXES = [
-  "session.queue.", "session.speed.", "session.fast.", "session.prewalk.",
-  "session.model", "session.thinking.", "session.taskModel.",
-];
-
-const COMMAND_PREFIXES = [
-  "archive.", "history.", "worktrees.session.", "maintenance.compression.", "maintenance.session.export",
-];
+const COMMAND_NAMES: ReadonlySet<CommandName> = new Set([
+  "session.archive", "session.unarchive", "session.delete",
+  "session.deleteArchived", "usage.openDashboard",
+]);
 
 /** Session catalog, archives, lifecycle and telemetry reads. */
 export class HistoryFacade {
@@ -69,23 +62,11 @@ export class HistoryFacade {
   }
 
   handlesCommand(name: CommandName): boolean {
-    if (name.startsWith("session.")) return !RUNTIME_SESSION_PREFIXES.some(prefix => name.startsWith(prefix));
-    return name === "usage.openDashboard" || COMMAND_PREFIXES.some(prefix => name.startsWith(prefix));
+    return COMMAND_NAMES.has(name);
   }
 
   async query(request: ClientQueryRequest): Promise<ClientQueryResponse | undefined> {
     switch (request.queryName) {
-      case "archive.search":
-      case "archive.transcript.read":
-      case "archive.calls.list":
-      case "archive.messages.grep":
-      case "archive.stats.read":
-      case "history.prompts.list":
-      case "history.prompts.read":
-      case "session.lease.read":
-      case "session.cache.get": {
-        return this.#context.runtime.readRuntimeView(request);
-      }
       case "history.locate": {
         const { sessionId } = request.input as ClientQueryRequest<"history.locate">["input"];
         if (typeof sessionId !== "string" || sessionId.length === 0) {
@@ -173,20 +154,8 @@ export class HistoryFacade {
     }
   }
 
-  async command(request: ClientCommandRequest): Promise<ClientCommandAccepted> {
+  async command(request: ClientCommandRequest): Promise<ClientCommandAccepted | undefined> {
     switch (request.commandName) {
-      case "session.create": {
-        const createRequest = request as ClientCommandRequest<"session.create">;
-        return this.#commandCreate(createRequest);
-      }
-      case "session.resume": {
-        const resumeRequest = request as ClientCommandRequest<"session.resume">;
-        return this.#commandResume(resumeRequest);
-      }
-      case "session.drop": {
-        const dropRequest = request as ClientCommandRequest<"session.drop">;
-        return this.#commandDrop(dropRequest);
-      }
       case "session.archive":
       case "session.unarchive": {
         return this.#commandArchiveToggle(request as ClientCommandRequest<"session.archive" | "session.unarchive">);
@@ -203,8 +172,6 @@ export class HistoryFacade {
       case "usage.openDashboard": {
         return this.#commandUsage(request as ClientCommandRequest<"usage.openDashboard">);
       }
-      default:
-        return this.#context.runtime.dispatchRuntimeCommand(request);
     }
   }
 
@@ -561,18 +528,6 @@ export class HistoryFacade {
       throw unavailableError("session telemetry identity mismatch");
     }
     return { sessionId, source, semantics, telemetry };
-  }
-
-  async #commandResume(request: ClientCommandRequest<"session.resume">): Promise<ClientCommandAccepted<"session.resume">> {
-    return this.#context.runtime.commandSemantic(request, "session.resume");
-  }
-
-  async #commandCreate(request: ClientCommandRequest<"session.create">): Promise<ClientCommandAccepted<"session.create">> {
-    return this.#context.runtime.commandSemantic(request, "session.create");
-  }
-
-  async #commandDrop(request: ClientCommandRequest<"session.drop">): Promise<ClientCommandAccepted<"session.drop">> {
-    return this.#context.runtime.commandSemantic(request, "session.drop");
   }
 
   /**

@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 import { isAgentViewSession } from "../../session/agent-session-handle";
 import type { AgentRegistryApi } from "../../registry/agent-registry";
 import { randomBytes } from "node:crypto";
@@ -11,12 +12,14 @@ import {
 	StudioSessionTranscriptError,
 } from "./session-transcript-service";
 
-export class StudioAgentConversationError extends Error {
+export class StudioAgentConversationError extends StudioDomainError {
 	constructor(
 		readonly code: "AGENT_NOT_FOUND" | "TRANSCRIPT_UNAVAILABLE" | "CURSOR_STALE" | "INVALID_ARGUMENT",
 		message: string,
 	) {
-		super(message);
+		super(code === "CURSOR_STALE" || code === "INVALID_ARGUMENT" ? code : "COMMAND_BLOCKED", message, false, {
+			reason: code,
+		});
 		this.name = "StudioAgentConversationError";
 	}
 }

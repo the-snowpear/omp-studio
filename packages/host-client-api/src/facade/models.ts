@@ -37,10 +37,18 @@ type ModelsCommandName =
   | "models.webSearch.credential.set"
   | "models.webSearch.credential.remove";
 
-const QUERY_NAMES = new Set<QueryName>([
-  "models.available.read", "models.available.release", "models.antigravity.readiness",
-  "models.systemTemplates.list", "models.systemTemplates.inspect", "models.systemTemplates.file.read",
-  "models.auth.providers.read", "models.adaptation.resolve", "models.get", "models.provider.iconPreview",
+const QUERY_NAMES: ReadonlySet<QueryName> = new Set([
+  "models.adaptation.resolve", "models.get", "models.provider.iconPreview",
+]);
+
+const COMMAND_NAMES: ReadonlySet<CommandName> = new Set([
+  "models.provider.upsert", "models.provider.delete", "models.provider.setEnabled",
+  "models.roles.set", "models.roles.write", "models.roles.create",
+  "models.roles.delete", "models.roleStorage.set", "models.fallback.set",
+  "models.providerOrder.set", "models.yml.write", "models.login.start",
+  "models.login.logout", "models.provider.test", "models.provider.probe",
+  "models.catalog.refresh", "models.discovery.refresh", "models.cycleOrder.set",
+  "models.webSearch.set", "models.webSearch.credential.set", "models.webSearch.credential.remove",
 ]);
 
 /** Model configuration, availability, authentication and provider policy. */
@@ -61,21 +69,11 @@ export class ModelsFacade {
   }
 
   handlesCommand(name: CommandName): boolean {
-    return name.startsWith("models.") || name.startsWith("accounts.") ||
-      ["session.model.set", "session.thinking.set", "session.taskModel.set", "session.models.mentions", "agent.model.inspect"].includes(name);
+    return COMMAND_NAMES.has(name);
   }
 
   async query(request: ClientQueryRequest): Promise<ClientQueryResponse | undefined> {
     switch (request.queryName) {
-      case "models.available.read":
-      case "models.available.release":
-      case "models.antigravity.readiness":
-      case "models.systemTemplates.list":
-      case "models.systemTemplates.inspect":
-      case "models.systemTemplates.file.read":
-      case "models.auth.providers.read": {
-        return this.#context.runtime.readRuntimeView(request);
-      }
       case "models.adaptation.resolve": {
         const service = this.#context.options.models;
         if (!service?.resolveAdaptation) throw clientError("CAPABILITY_UNAVAILABLE", "Model adaptation is unavailable");
@@ -95,7 +93,7 @@ export class ModelsFacade {
     }
   }
 
-  async command(request: ClientCommandRequest): Promise<ClientCommandAccepted> {
+  async command(request: ClientCommandRequest): Promise<ClientCommandAccepted | undefined> {
     switch (request.commandName) {
       case "models.provider.upsert":
       case "models.provider.delete":
@@ -120,8 +118,6 @@ export class ModelsFacade {
       case "models.webSearch.credential.remove": {
         return this.#commandModels(request as ClientCommandRequest<ModelsCommandName>);
       }
-      default:
-        return this.#context.runtime.dispatchRuntimeCommand(request);
     }
   }
 

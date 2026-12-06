@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- 拆分 Runtime 服务组装、领域错误、Host 事件和评测路由，以及桌面会话协调与单 Worker 生命周期；模型配置统一使用 YAML 文档节点写入，Provider 草稿与保存共用映射，保留配置注释、未知字段和既有凭据。
+- Separate Runtime service assembly, domain errors, Host events and evaluation routing, and desktop session coordination from single-worker lifecycle; use YAML document edits and one provider mapping for previews and saves, preserving comments, unknown fields and stored credentials.
+- 将队列富文本对账移至 Runtime overlay，通过小型接缝注册；统计数据库解除循环依赖，反汇编 Worker 共用分页与备份逻辑并校验分页整数范围。
+- Move queued rich-text reconciliation into the Runtime overlay behind a small registration hook; remove the stats database cycle and share disassembler paging/backup helpers with integer bounds checks.
 - 图片窗口的缩放控件移到标题行，编辑工具改为不占用图片空间的浮窗；支持旋转、翻转、比例裁剪、画笔 / 矩形 / 箭头 / 文字标注、撤销，以及复制和另存为编辑后的副本。JPEG 保持 JPEG，其余导出 PNG，不覆盖原文件。
 - Move image zoom controls into the title row and editing tools into an overlay; add rotation, flips, aspect-locked cropping, pen / rectangle / arrow / text annotations, undo, and copy/save of edited images. Keep JPEG output for JPEG sources and use PNG otherwise, without overwriting the source.
 

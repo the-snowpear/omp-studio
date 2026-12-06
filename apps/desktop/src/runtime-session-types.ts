@@ -1,0 +1,71 @@
+/** Shared options for resident coordination and single Runtime workers. */
+import type { spawn } from "node:child_process";
+import type { Socket } from "node:net";
+import type { RuntimeContainmentPort, SessionLeaseStore, WindowsBridgeAclPort } from "@omp-studio/studio-host";
+import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
+import type { DesktopRuntimeSessionPort } from "./host-composition.js";
+import type { HostLog } from "./host-log.js";
+import type { MemoryCredentialProvider } from "./memory-credentials.js";
+
+export interface RuntimeSessionLaunchOptions {
+  readonly preset?: string;
+  readonly sessionId?: string;
+}
+
+/** Process lifecycle only; workspace/session coordination belongs to the resident pool. */
+export type SingleRuntimeWorkerPort = Pick<
+  DesktopRuntimeSessionPort,
+  "attachSessionSink" | "start" | "stop" | "confirmClose" | "lastUnavailable" | "lastDisconnect"
+>;
+
+export interface DesktopRuntimeSessionPortOptions {
+  readonly onPtyInputWait?: (wait: NonNullable<OperatorStateSnapshot["ptyInputWaits"]>[number]) => void;
+  readonly managedBrowser?: boolean;
+  readonly memoryCredentials?: MemoryCredentialProvider;
+  /** Bridge token state lives under `<profile>/<bridgeDirectoryName>`; defaults to `bridge`. */
+  readonly bridgeDirectoryName?: string;
+  /** Injectable current-user ACL provider for the bridge directory/token. */
+  readonly windowsAcl?: WindowsBridgeAclPort;
+  /**
+   * POSIX: short private directory for Bridge sockets (macOS caps socket paths
+   * at 104 bytes, which `<profile>/bridge` exceeds). Defaults to a
+   * profile-scoped directory under the stable per-user temp root.
+   */
+  readonly socketDirectory?: (profileDirectory: string) => Promise<string>;
+  /** Injectable socket connector (tests); defaults to `node:net` createConnection. */
+  readonly connectSocket?: (endpoint: string) => Socket;
+  /** Injectable process spawner (tests); defaults to `node:child_process` spawn. */
+  readonly spawnProcess?: typeof spawn;
+  /** Host-owned diagnostic log; omitted in tests that do not care about files. */
+  readonly log?: HostLog;
+  /** Process containment; defaults to a plain kill-based fallback (no Job Object in P1). */
+  readonly containment?: RuntimeContainmentPort;
+  /** Studio protocol versions the Host supports; defaults to the protocol default. */
+  readonly supportedProtocolVersions?: readonly number[];
+  readonly handshakeTimeoutMs?: number;
+  readonly requestTimeoutMs?: number;
+  /** Consecutive automatic reconnect/relaunch attempts; default 1, zero disables.
+   * Reset after 30 seconds connected or an explicit manual activation. */
+  readonly autoRespawnLimit?: number;
+  /** Delay before an automatic relaunch; default 500ms. */
+  readonly autoRespawnDelayMs?: number;
+  /** Maximum concurrently resident Runtime Workers. Omitted means no application-level cap. */
+  readonly maxResidentSessions?: number;
+  /** @deprecated Worker parking is owned by the Runtime; this option is retained for test/API compatibility. */
+  readonly idleWorkerTtlMs?: number;
+  /** Cross-process Session writer lease store; production defaults under the profile directory. */
+  readonly sessionLeaseStore?: SessionLeaseStore;
+  /** Session writer lease heartbeat interval; injectable for lifecycle tests. */
+  readonly leaseHeartbeatIntervalMs?: number;
+  /** Opaque Broker owner identity; production creates one per Host process. */
+  readonly ownerId?: string;
+  /** Injectable Worker port factory used by desktop multi-session tests. */
+  readonly workerPortFactory?: (input: {
+    readonly resumeSessionId?: string;
+    readonly model?: string;
+    readonly preset?: string;
+    readonly sessionId?: string;
+    readonly allowRelocation?: boolean;
+    readonly nextRuntimeEpoch: () => number;
+  }) => SingleRuntimeWorkerPort;
+}

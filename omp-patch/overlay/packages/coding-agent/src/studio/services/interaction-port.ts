@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 import type {
 	StudioInteractionRequiredEvent,
 	StudioInteractionResolvedEvent,
@@ -292,13 +293,13 @@ interface WaitingInteraction {
 	deferred: PromiseWithResolvers<unknown>;
 }
 
-export class StudioInteractionError extends Error {
+export class StudioInteractionError extends StudioDomainError {
 	constructor(
 		readonly code: "INTERACTION_STALE" | "NOT_OWNER" | "INVALID_ARGUMENT",
 		message: string,
 		readonly resolutionSource?: "extension",
 	) {
-		super(message);
+		super(code, message);
 		this.name = "StudioInteractionError";
 	}
 }

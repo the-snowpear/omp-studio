@@ -1,13 +1,14 @@
+import { StudioDomainError } from "../domain-error";
 import { cfgToolsApprovalMode } from "../../tools/settings";
 import type { Settings } from "../../config/settings";
 export type StudioApprovalMode = "always-ask" | "always-ask-cached" | "write" | "yolo";
 
-export class StudioPermissionControlError extends Error {
+export class StudioPermissionControlError extends StudioDomainError {
 	constructor(
 		readonly code: "INVALID_ARGUMENT" | "COMMAND_BLOCKED",
 		message: string,
 	) {
-		super(message);
+		super(code, message);
 		this.name = "StudioPermissionControlError";
 	}
 }

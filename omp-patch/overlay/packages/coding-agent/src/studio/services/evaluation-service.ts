@@ -1,7 +1,8 @@
+import { StudioDomainError } from "../domain-error";
 import type { EvaluationOperation } from "../evaluation-protocol";
 import type { StudioJobService } from "./job-service";
 
-export class StudioEvaluationError extends Error {
+export class StudioEvaluationError extends StudioDomainError {
 	constructor(
 		readonly code:
 			| "INVALID_ARGUMENT"
@@ -11,7 +12,7 @@ export class StudioEvaluationError extends Error {
 			| "NOT_OWNER",
 		message: string,
 	) {
-		super(message);
+		super(code, message);
 	}
 }
 

@@ -148,11 +148,20 @@ export function isThreadCommandInput(value: unknown): value is { readonly thread
   return typeof value.threadId === "string" && value.threadId.length > 0;
 }
 
+/** Hooks run only for a newly accepted task; replay never repeats side effects. */
+export interface LocalTaskOptions<TName extends CommandName> {
+  /** Establish command-specific state before acceptance observers run. */
+  readonly onAccepted?: () => void;
+  /** Notify dependent reads after the successful terminal receipt. */
+  readonly onCompleted?: (result: CommandResult<TName>) => void;
+  /** Release command-specific state after either terminal receipt. */
+  readonly onSettled?: () => void;
+}
+
 /** Internal seams shared by the domain handlers; never exposed through the client transport. */
 export interface FacadeContext {
   readonly options: StudioHostClientFacadeOptions;
   readonly bus: HostEventBus;
-  readonly registry: CommandRegistry;
   readonly readLifetime: AbortController;
   readonly closed: boolean;
   readonly runtime: RuntimeFacade;
@@ -161,11 +170,9 @@ export interface FacadeContext {
   readonly commandLocalTask: <TName extends CommandName>(
     request: ClientCommandRequest<TName>,
     execute: () => CommandResult<TName> | Promise<CommandResult<TName>>,
-    options?: { readonly onAccepted?: () => void },
+    options?: LocalTaskOptions<TName>,
   ) => Promise<ClientCommandAccepted<TName>>;
   readonly emitLedgerReceipt: (entry: CommandLedgerEntry) => void;
-  readonly emitTerminal: (requestId: CommandRequestId, receipt: CommandReceipt) => void;
-  readonly replayTerminal: (entry: RegistryEntry, requestId: CommandRequestId) => void;
 }
 
 export type FacadeSubscriptions = {

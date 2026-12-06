@@ -1,3 +1,4 @@
+import { StudioDomainError } from "./domain-error";
 import * as crypto from "node:crypto";
 import { WORKBENCH_OPERATION_KINDS } from "./workbench-protocol";
 import { MODEL_SERVICES_COMMAND_KINDS } from "./model-services-protocol";
@@ -121,7 +122,7 @@ const DEFERRED_SESSION_PREFERENCE_KINDS = new Set<string>([
  *  DEFERRED check above, so membership here would be unreachable. */
 const COMPACTION_CANCEL_KINDS = new Set<string>(["core.abort"]);
 
-export class StudioRuntimeCommandError extends Error {
+export class StudioRuntimeCommandError extends StudioDomainError {
 	constructor(
 		readonly code:
 			| "RUNTIME_EPOCH_STALE"
@@ -133,7 +134,7 @@ export class StudioRuntimeCommandError extends Error {
 			| "BUSY_STREAMING",
 		message: string,
 	) {
-		super(message);
+		super(code, message);
 		this.name = "StudioRuntimeCommandError";
 	}
 }

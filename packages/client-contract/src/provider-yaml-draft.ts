@@ -1,14 +1,11 @@
 import { modelParameterValues } from "./model-adaptation.js";
-import type { ModelProviderModelInput } from "./operations.js";
+import type { ModelProviderModelInput, ModelProviderUpsertInput } from "./operations.js";
 /**
  * Provider editor draft → `models.yml` node mapping.
  *
  * This is the single source of truth for "what node does this form produce".
- * The renderer derives its live YAML card from it, and the Host writer
- * (`toYamlProvider` in `@omp-studio/host-client-api`) is pinned to it by the
- * parity test `provider-yaml-draft-parity.test.ts` — a change here fails that
- * test until the Host writer matches, so the card can never silently promise
- * something a save would drop.
+ * The renderer and Host both call `providerUpsertYamlNode`; the parity test
+ * `provider-yaml-draft-parity.test.ts` checks the editor-to-save translation.
  *
  * Two deliberate properties:
  * - Unknown keys already present on the node survive. The mapping only takes
@@ -106,11 +103,6 @@ export function envNameForProviderId(id: string): string {
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-/** Shallow copy so callers can hand in a parsed document node without mutation. */
-function copyNode(value: Record<string, unknown> | undefined): YamlNode {
-  return { ...(value ?? {}) };
 }
 
 function nestedNode(value: unknown): Record<string, unknown> | undefined {
@@ -247,165 +239,170 @@ export function providerOverrideYamlNode(override: ModelOverridePatch, previous:
   return row;
 }
 
-function discoveryNode(draft: ProviderYamlDraft): Record<string, unknown> | undefined {
-  const type = draft.discoveryType.trim();
-  if (!type) return undefined;
-  return {
-    type,
-    ...(draft.discoveryTimeoutMs === undefined ? {} : { timeoutMs: draft.discoveryTimeoutMs }),
-    ...(draft.advertisedReasoning === undefined ? {} : { advertisedReasoning: draft.advertisedReasoning }),
-  };
-}
-
-function remoteCompactionFromDraft(draft: ProviderYamlDraft): Record<string, unknown> | undefined {
-  const endpoint = draft.remoteCompactionEndpoint.trim();
-  const model = draft.remoteCompactionModel.trim();
-  if (!draft.remoteCompactionEnabled && !endpoint && !model) return undefined;
-  return {
-    ...(draft.remoteCompactionEnabled ? { enabled: true } : {}),
-    ...(endpoint ? { endpoint } : {}),
-    ...(model ? { model } : {}),
-  };
-}
-
-/** True for the `"********"` redaction placeholder the generated document carries. */
-function isRedactedApiKey(value: string): boolean {
-  return /^\*{6,}$/.test(value);
-}
-
-/**
- * The provider's own credential, as the save path would write it. `previous` is
- * the node already in the file: a stored secret the form does not carry (the
- * editor shows an empty field for it) is left as is rather than blanked or
- * invented.
- *
- * `storedAuth` is the auth type the provider was loaded with. The generated
- * document redacts a stored key to `"********"`. The placeholder alone cannot
- * identify a command or environment variable. `storedAuth` lets the form
- * clear a stale credential when the auth type changes, matching the Host.
- */
-function apiKeyFromDraft(
-  draft: ProviderYamlDraft,
-  previous: string | undefined,
-  storedAuth: ModelAuthType | string | undefined,
-): { value?: string; remove?: boolean } {
-  const secret = draft.apiKey.trim();
-  const prior = previous?.trim() ? previous : undefined;
-  const redacted = prior !== undefined && isRedactedApiKey(prior);
-  const priorIsCommand = prior !== undefined && (prior.startsWith("!") || (redacted && storedAuth === "command"));
-  const priorIsEnv =
-    prior !== undefined &&
-    !prior.startsWith("!") &&
-    (isModelEnvConfigName(prior) || (redacted && storedAuth === "env"));
-  switch (draft.authType) {
-    case "none":
-    case "oauth":
-      return { remove: true };
-    case "command": {
-      const command = draft.command.trim();
-      // A stored `!command` stays until a new one is typed; a credential
-      // belonging to another auth mode is dropped so it is not re-read as a
-      // command under this mode.
-      if (!command) return priorIsCommand ? { remove: false } : { remove: true };
-      return { value: command.startsWith("!") ? command : `!${command}` };
+/** Shared provider mutation used by the editor preview and the Host save path. */
+export function providerUpsertYamlNode(
+  input: ModelProviderUpsertInput,
+  previous: Record<string, unknown> | undefined,
+  options: { storedAuth?: ModelAuthType | string | undefined; isEnvConfigName?: (value: string) => boolean } = {},
+): YamlNode {
+  const { storedAuth, isEnvConfigName = isModelEnvConfigName } = options;
+  const next: Record<string, unknown> = { ...(previous ?? {}) };
+  if (input.name) next.name = input.name;
+  if (input.website !== undefined) {
+    if (input.website) next.website = input.website;
+    else delete next.website;
+  }
+  if (input.note !== undefined) {
+    if (input.note) next.note = input.note;
+    else delete next.note;
+  }
+  if (input.endpointUrl !== undefined) {
+    if (input.endpointUrl) next.baseUrl = input.endpointUrl;
+    else delete next.baseUrl;
+  }
+  // OMP's provider-level `api` is chat-only; image, speech and other runner
+  // APIs live on each model. An empty value writes no provider protocol.
+  if (input.api) next.api = mapApiAlias(input.api);
+  else delete next.api;
+  if (input.type !== undefined) {
+    const type = input.type?.trim();
+    if (type) next.type = type;
+    else delete next.type;
+  }
+  delete next.enabled;
+  if (typeof input.local === "boolean") {
+    if (input.local) next.local = true;
+    else delete next.local;
+  }
+  if (input.discovery) {
+    next.discovery = {
+      ...(nestedNode(next.discovery) ?? {}),
+      type: input.discovery.type,
+      ...(input.discovery.advertisedReasoning === undefined ? {} : { advertisedReasoning: input.discovery.advertisedReasoning }),
+      ...(input.discovery.timeoutMs === undefined ? {} : { timeoutMs: input.discovery.timeoutMs }),
+    };
+  } else if (input.discovery === null) {
+    delete next.discovery;
+  }
+  // A `!command` credential is only valid while the provider's auth type is
+  // `command`. When the type switches away without carrying a new credential,
+  // drop the stale command so authFromYaml doesn't re-read it as a `command`
+  // credential under another auth mode.
+  const prevApiKey = typeof next.apiKey === "string" ? next.apiKey : undefined;
+  const redacted = prevApiKey !== undefined && /^\*{6,}$/.test(prevApiKey);
+  const prevWasCommand = prevApiKey !== undefined && (prevApiKey.startsWith("!") || (redacted && storedAuth === "command"));
+  const prevWasEnv = prevApiKey !== undefined && !prevWasCommand && (isEnvConfigName(prevApiKey) || (redacted && storedAuth === "env"));
+  if (input.auth.type === "none") {
+    next.auth = "none";
+    delete next.apiKey;
+  } else if (input.auth.type === "oauth") {
+    next.auth = "oauth";
+    // A leftover bearer/env-name would win over OAuth in OMP resolution.
+    delete next.apiKey;
+  } else if (input.auth.type === "command") {
+    if (input.auth.command) {
+      next.apiKey = input.auth.command.startsWith("!") ? input.auth.command : `!${input.auth.command}`;
+    } else if (!prevWasCommand) {
+      delete next.apiKey;
     }
-    case "env": {
-      const name = draft.envName.trim();
-      return { value: name && isModelEnvConfigName(name) ? name : envNameForProviderId(draft.id.trim()) };
-    }
-    default: {
-      if (secret) return { value: secret };
-      // A leftover `!command` or env name would shadow a typed key later, so a
-      // blank re-save drops it; a plain stored key (or its placeholder) stays.
-      return priorIsCommand || priorIsEnv ? { remove: true } : { remove: false };
+    delete next.auth;
+  } else if (input.auth.type === "api-key") {
+    if (input.auth.clearSecret) delete next.apiKey;
+    else if (input.auth.apiKey) next.apiKey = input.auth.apiKey;
+    else if (prevWasCommand || prevWasEnv) delete next.apiKey;
+    delete next.auth;
+  } else if (input.auth.type === "env") {
+    const name = input.auth.envName?.trim();
+    next.apiKey = name && isEnvConfigName(name) ? name : envNameForProviderId(input.id);
+    delete next.auth;
+  }
+  if (input.headers !== undefined) {
+    if (Object.keys(input.headers).length > 0) next.headers = { ...input.headers };
+    else delete next.headers;
+  }
+  if (input.disableStrictTools !== undefined) {
+    if (input.disableStrictTools) next.disableStrictTools = true;
+    else delete next.disableStrictTools;
+  }
+  if (input.transport !== undefined) {
+    if (input.transport === "pi-native") next.transport = "pi-native";
+    else delete next.transport;
+  }
+  if (input.remoteCompaction !== undefined) {
+    if (input.remoteCompaction === null) {
+      delete next.remoteCompaction;
+    } else {
+      const rc: Record<string, unknown> = {};
+      if (input.remoteCompaction.enabled !== undefined) rc.enabled = input.remoteCompaction.enabled;
+      if (input.remoteCompaction.endpoint) rc.endpoint = input.remoteCompaction.endpoint;
+      if (input.remoteCompaction.model) rc.model = input.remoteCompaction.model;
+      if (Object.keys(rc).length > 0) next.remoteCompaction = rc;
+      else delete next.remoteCompaction;
     }
   }
+  if (input.models) {
+    const prevModelsList = Array.isArray(previous?.models) ? previous.models : undefined;
+    next.models = input.models.map((model) => {
+      const prevModel = prevModelsList?.find((item): item is Record<string, unknown> => nestedNode(item)?.id === model.id);
+      return providerModelYamlNode(model, prevModel);
+    });
+  }
+  if (input.modelOverrides !== undefined) {
+    if (input.modelOverrides === null || Object.keys(input.modelOverrides).length === 0) {
+      delete next.modelOverrides;
+    } else {
+      const mapped: Record<string, unknown> = {};
+      const prevOverrides = nestedNode(previous?.modelOverrides);
+      for (const [modelId, override] of Object.entries(input.modelOverrides)) {
+        const prevOverride = nestedNode(prevOverrides?.[modelId]);
+        const row = providerOverrideYamlNode(override, prevOverride);
+        if (Object.keys(row).length) mapped[modelId] = row;
+      }
+      if (Object.keys(mapped).length > 0) next.modelOverrides = mapped;
+      else delete next.modelOverrides;
+    }
+  }
+  return next;
 }
 
-/**
- * Derive the `providers.<id>` node the save would write.
- *
- * `previous` is the node currently in `models.yml` (or `undefined` for a new
- * provider) and is treated as immutable — it is only read and shallow-copied.
- * Fields the form does not own are carried over untouched. `storedAuth` is the
- * provider's loaded auth type; see `apiKeyFromDraft`.
- */
+
+/** Complete editor draft, including explicit clears, translated into the shared save shape. */
 export function draftProviderYamlNode(
   draft: ProviderYamlDraft,
   previous: Record<string, unknown> | undefined,
   storedAuth?: ModelAuthType | string,
 ): YamlNode {
-  const next = copyNode(previous);
-
-  if (draft.name) next.name = draft.name;
-  if (draft.website) next.website = draft.website;
-  else delete next.website;
-  if (draft.note) next.note = draft.note;
-  else delete next.note;
-  if (draft.endpointUrl) next.baseUrl = draft.endpointUrl;
-  else delete next.baseUrl;
-  // Provider-level `api` is chat-only in OMP; empty means each model names its own.
-  if (draft.api) next.api = mapApiAlias(draft.api);
-  else delete next.api;
-  if (draft.type !== undefined) {
-    if (draft.type.trim()) next.type = draft.type.trim();
-    else delete next.type;
-  }
-  delete next.enabled;
-  if (draft.local) next.local = true;
-  else delete next.local;
-
-  const discovery = discoveryNode(draft);
-  if (discovery) next.discovery = { ...nestedNode(previous?.discovery), ...discovery };
-  else delete next.discovery;
-
-  // `auth: none|oauth` is written explicitly and removed under the credential
-  // modes, so a stale `auth` never survives a mode switch.
-  if (draft.authType === "none" || draft.authType === "oauth") next.auth = draft.authType;
-  else delete next.auth;
-
-  const previousKey = typeof next.apiKey === "string" ? next.apiKey : undefined;
-  // Keep the credential the file already has when the form has nothing new to
-  // say. After a successful save the provider list is re-read and the field
-  // shows `"********"`, so blanking it here would misreport the written file.
-  const key = apiKeyFromDraft(draft, previousKey, storedAuth);
-  if (key.remove) delete next.apiKey;
-  else if (key.value !== undefined) next.apiKey = key.value;
-
-  const headers = parseHeaderLines(draft.headersText);
-  if (Object.keys(headers).length > 0) next.headers = headers;
-  else delete next.headers;
-
-  if (draft.disableStrictTools) next.disableStrictTools = true;
-  else delete next.disableStrictTools;
-
-  if (draft.transport === "pi-native") next.transport = "pi-native";
-  else delete next.transport;
-
-  const rc = remoteCompactionFromDraft(draft);
-  if (rc) next.remoteCompaction = rc;
-  else delete next.remoteCompaction;
-
-  const previousModels = Array.isArray(previous?.models) ? previous.models : [];
-  next.models = draft.models
-    .filter((model) => model.source === "custom")
-    .map((model) => providerModelYamlNode(model, previousModels.find((item): item is Record<string, unknown> => (
-      isPlainRecord(item) && item.id === model.id
-    ))));
-
-  const overrides = draft.modelOverrides;
-  if (!overrides || Object.keys(overrides).length === 0) {
-    delete next.modelOverrides;
-  } else {
-    const previousOverrides = nestedNode(previous?.modelOverrides);
-    const mapped: Record<string, unknown> = {};
-    for (const [modelId, override] of Object.entries(overrides)) {
-      const row = providerOverrideYamlNode(override, nestedNode(previousOverrides?.[modelId]));
-      if (row) mapped[modelId] = row;
-    }
-    if (Object.keys(mapped).length > 0) next.modelOverrides = mapped;
-    else delete next.modelOverrides;
-  }
-
-  return next;
+  return providerUpsertYamlNode({
+    id: draft.id.trim(),
+    name: draft.name.trim(),
+    website: draft.website,
+    note: draft.note,
+    api: draft.api,
+    ...(draft.type === undefined ? {} : { type: draft.type }),
+    endpointUrl: draft.endpointUrl,
+    local: draft.local,
+    auth: {
+      type: draft.authType as ModelAuthType,
+      apiKey: draft.apiKey.trim(),
+      envName: draft.envName.trim(),
+      command: draft.command.trim(),
+    },
+    discovery: draft.discoveryType.trim() ? {
+      type: draft.discoveryType.trim(),
+      ...(draft.discoveryTimeoutMs === undefined ? {} : { timeoutMs: draft.discoveryTimeoutMs }),
+      ...(draft.advertisedReasoning === undefined ? {} : { advertisedReasoning: draft.advertisedReasoning }),
+    } : null,
+    headers: parseHeaderLines(draft.headersText),
+    disableStrictTools: draft.disableStrictTools,
+    transport: draft.transport || null,
+    remoteCompaction: draft.remoteCompactionEnabled || draft.remoteCompactionEndpoint.trim() || draft.remoteCompactionModel.trim()
+      ? {
+          ...(draft.remoteCompactionEnabled ? { enabled: true } : {}),
+          ...(draft.remoteCompactionEndpoint.trim() ? { endpoint: draft.remoteCompactionEndpoint.trim() } : {}),
+          ...(draft.remoteCompactionModel.trim() ? { model: draft.remoteCompactionModel.trim() } : {}),
+        }
+      : null,
+    models: draft.models.filter(model => model.source === "custom"),
+    modelOverrides: draft.modelOverrides,
+  }, previous, { storedAuth });
 }

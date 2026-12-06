@@ -1,3 +1,4 @@
+import type { ToolApprovalResolvedEvent } from "../src/extensibility/extensions/types";
 import { beforeEach } from "bun:test";
 import { resetSettingsForTest } from "../src/config/settings";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
@@ -101,6 +102,81 @@ async function waitForListedAgent(runtime: StudioHostRuntime, agentId: string, i
 describe("studio-host runtime", () => {
 	afterEach(() => {
 		AgentRegistry.resetGlobalForTests();
+	});
+
+	test("disposes configuration subscriptions once when TUI startup fails", async () => {
+		let cfgDisposals = 0;
+		await expect(
+			runStudioHostMode(
+				fakeSession(),
+				{ runtimeEpoch: 1 },
+				async () => {
+					throw new Error("TUI startup failed");
+				},
+				{
+					createBridge: () => ({
+						async start(runtime) {
+							const cfg = runtime.services.cfg!;
+							const dispose = cfg.dispose.bind(cfg);
+							cfg.dispose = () => {
+								cfgDisposals += 1;
+								dispose();
+							};
+						},
+						async stop() {},
+					}),
+				},
+			),
+		).rejects.toThrow("TUI startup failed");
+		expect(cfgDisposals).toBe(1);
+	});
+
+	test("rebinds extension approval notices after session changes and clears the observer on disposal", () => {
+		const sessionChangeListeners: Array<() => void> = [];
+		const session = fakeSession("approval-session", { sessionChangeListeners });
+		let observer: ((event: ToolApprovalResolvedEvent) => void) | undefined;
+		const resolveApproval = (event: ToolApprovalResolvedEvent) => observer?.(event);
+		Object.defineProperty(session, "extensionRunner", {
+			value: {
+				setApprovalResolutionObserver(next: typeof observer) {
+					observer = next;
+				},
+				bindSessionModes: () => () => {},
+				bindPlanReviewActions: () => () => {},
+				emit: async () => {},
+			},
+		});
+		const runtime = createStudioHostRuntime(session, { runtimeEpoch: 3 });
+		const notices: unknown[] = [];
+		runtime.services.interaction.notifyExternalApprovalResolution = notice => {
+			notices.push(notice);
+			return undefined;
+		};
+		const event: ToolApprovalResolvedEvent = {
+			type: "tool_approval_resolved",
+			sessionId: "approval-session",
+			approvalId: "approval-1",
+			toolCallId: "tool-1",
+			toolName: "bash",
+			approved: true,
+			by: "extension",
+			reason: "policy",
+		};
+		try {
+			resolveApproval(event);
+			observer = undefined;
+			for (const listener of sessionChangeListeners) listener();
+			expect(typeof observer).toBe("function");
+			resolveApproval({ ...event, toolCallId: "tool-2" });
+			resolveApproval({ ...event, by: "local" });
+			expect(notices).toEqual([
+				{ by: "extension", toolCallId: "tool-1", toolName: "bash", approved: true, reason: "policy" },
+				{ by: "extension", toolCallId: "tool-2", toolName: "bash", approved: true, reason: "policy" },
+			]);
+		} finally {
+			runtime.dispose();
+		}
+		expect(observer).toBeUndefined();
 	});
 
 	test("an empty session is resumable before the Bridge reports it ready", async () => {

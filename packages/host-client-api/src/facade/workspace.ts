@@ -7,7 +7,6 @@ import type {
   ClientQueryResponse,
   CommandName,
   CommandInput,
-  CommandReceipt,
   ExtensibilityReadModel,
   McpLogsReadModel,
   McpReadModel,
@@ -18,7 +17,6 @@ import type {
   GitExecuteInput,
   GitHubExecuteInput,
   GitOperationResult,
-  GitHubOperationResult,
 } from "@omp-studio/client-contract";
 import { isSystemFilePath } from "@omp-studio/client-contract";
 import {
@@ -38,34 +36,42 @@ type AgentDefinitionsCommandName =
   | "agents.definition.delete"
   | "agents.definition.configure";
 
-const QUERY_NAMES = new Set<QueryName>([
+const QUERY_NAMES: ReadonlySet<QueryName> = new Set([
   "canvas.projects.list", "canvas.project.read", "canvas.project.runs",
   "timeTravel.settings.get", "timeTravel.storage.get", "timeTravel.timeline.read",
-  "timeTravel.restore.preview", "commit.draft.prepare", "commit.draft.read",
-  "commit.draft.preview", "commit.draft.release", "agent.spawn.options.read",
-  "agent.messages.list", "agent.peers.list", "extensions.links.list", "artifacts.text.read",
-  "artifacts.list", "artifacts.storage.get", "skills.get",
-  "mcp.get", "mcp.logs.get", "agents.definitions.get",
-  "projects.list", "fs.places", "fs.list",
-  "fs.file.inspect", "fs.file.readText", "fs.file.readChunk",
-  "workspace.file.inspect", "workspace.file.readText", "workspace.file.readChunk",
-  "workspace.paths.resolve", "workspace.fileTree", "git.toolchain.get",
-  "git.repository.get", "git.repository.summary", "git.diff.get",
-  "git.branches.list", "git.worktrees.list", "git.remotes.list",
-  "git.log.list", "git.commit.changes", "git.commit.diff",
-  "github.repositories.list", "github.items.list", "github.items.get",
-  "github.discussion.list", "github.pr.files", "github.pr.diff",
-  "github.auth.get", "github.pr.list", "github.pr.get",
-  "github.pr.checks",
-  "gitlab.repositories.list", "gitlab.auth.get", "gitlab.items.list", "gitlab.items.get", "gitlab.discussion.list",
-  "gitlab.mr.files", "gitlab.mr.diff", "gitlab.pipelines.list", "gitlab.pipeline.get",
+  "timeTravel.restore.preview", "artifacts.text.read", "artifacts.list",
+  "artifacts.storage.get", "skills.get", "mcp.get",
+  "mcp.logs.get", "agents.definitions.get", "projects.list",
+  "fs.places", "fs.list", "fs.file.inspect",
+  "fs.file.readText", "fs.file.readChunk", "workspace.file.inspect",
+  "workspace.file.readText", "workspace.file.readChunk", "workspace.paths.resolve",
+  "workspace.fileTree", "git.toolchain.get", "git.repository.get",
+  "git.repository.summary", "git.diff.get", "git.branches.list",
+  "git.worktrees.list", "git.remotes.list", "git.log.list",
+  "git.commit.changes", "git.commit.diff", "gitlab.repositories.list",
+  "gitlab.auth.get", "gitlab.items.list", "gitlab.items.get",
+  "gitlab.discussion.list", "gitlab.mr.files", "gitlab.mr.diff",
+  "gitlab.pipelines.list", "gitlab.pipeline.get", "github.repositories.list",
+  "github.items.list", "github.items.get", "github.discussion.list",
+  "github.pr.files", "github.pr.diff", "github.auth.get",
+  "github.pr.list", "github.pr.get", "github.pr.checks",
 ]);
 
-const COMMAND_PREFIXES = [
-  "canvas.", "timeTravel.", "workspace.", "fs.", "git.", "github.", "gitlab.", "forge.",
-  "commit.", "artifacts.", "annotations.", "resource.", "services.", "extensions.",
-  "skills.", "plugins.", "mcp.", "todo.", "agents.", "agent.", "templates.",
-];
+const COMMAND_NAMES: ReadonlySet<CommandName> = new Set([
+  "canvas.project.create", "canvas.project.rename", "canvas.project.save",
+  "canvas.project.ensureSession", "canvas.project.delete", "canvas.project.start",
+  "canvas.project.releaseRun", "timeTravel.settings.set", "timeTravel.restore",
+  "timeTravel.cleanup", "workspace.open", "workspace.openPath",
+  "workspace.forgetUnavailable", "workspace.remove", "workspace.move",
+  "workspace.pick", "workspace.file.writeText", "fs.file.writeText",
+  "fs.directory.create", "fs.rename", "fs.trash",
+  "workspace.file.create", "workspace.directory.create", "artifacts.saveText",
+  "artifacts.delete", "plugins.setEnabled", "skills.setEnabled",
+  "skills.reveal", "skills.revealRoot", "mcp.setInstructions",
+  "mcp.setEnabled", "mcp.refresh", "mcp.test",
+  "agents.definition.upsert", "agents.definition.delete", "agents.definition.configure",
+  "git.execute", "github.execute",
+]);
 
 /** Host workspace resources, files, source control and extensibility. */
 export class WorkspaceFacade {
@@ -84,7 +90,7 @@ export class WorkspaceFacade {
   }
 
   handlesCommand(name: CommandName): boolean {
-    return COMMAND_PREFIXES.some(prefix => name.startsWith(prefix));
+    return COMMAND_NAMES.has(name);
   }
 
   async query(request: ClientQueryRequest): Promise<ClientQueryResponse | undefined> {
@@ -118,16 +124,6 @@ export class WorkspaceFacade {
         const service = this.#context.options.timeTravel;
         if (!service) throw unavailableError("Time Travel is unavailable");
         return { ok: true, queryName: request.queryName, result: await service.preview(request.input as import("@omp-studio/client-contract").QueryInput<"timeTravel.restore.preview">) } as ClientQueryResponse;
-      }
-      case "commit.draft.prepare":
-      case "commit.draft.read":
-      case "commit.draft.preview":
-      case "commit.draft.release":
-      case "agent.spawn.options.read":
-      case "agent.messages.list":
-      case "agent.peers.list":
-      case "extensions.links.list": {
-        return this.#context.runtime.readRuntimeView(request);
       }
       case "artifacts.text.read": {
         const service = this.#context.options.artifacts;
@@ -290,7 +286,7 @@ export class WorkspaceFacade {
     }
   }
 
-  async command(request: ClientCommandRequest): Promise<ClientCommandAccepted> {
+  async command(request: ClientCommandRequest): Promise<ClientCommandAccepted | undefined> {
     switch (request.commandName) {
       case "canvas.project.create": {
         const service = this.#context.options.canvas;
@@ -395,8 +391,6 @@ export class WorkspaceFacade {
       }
       case "git.execute": return this.#commandGit(request as ClientCommandRequest<"git.execute">);
       case "github.execute": return this.#commandGithub(request as ClientCommandRequest<"github.execute">);
-      default:
-        return this.#context.runtime.dispatchRuntimeCommand(request);
     }
   }
 
@@ -449,38 +443,24 @@ export class WorkspaceFacade {
     service: HostGitService | HostGitHubService,
     domain: "git" | "github",
   ): Promise<ClientCommandAccepted> {
-    const acceptedAt = this.#context.options.diagnostics.now();
-    const replay = this.#context.registry.accept(request as ClientCommandRequest, acceptedAt);
-    if (replay !== undefined) {
-      this.#context.replayTerminal(replay, request.requestId);
-      return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: replay.acceptedAt } as ClientCommandAccepted;
-    }
-    const accepted = { commandName: request.commandName, requestId: request.requestId, status: "accepted" as const, acceptedAt };
-    this.#context.bus.emit({ kind: "command.accepted", accepted });
-    void (async () => {
-      try {
-        const result: GitOperationResult | GitHubOperationResult = domain === "git"
-          ? await (service as HostGitService).execute(request.input as GitExecuteInput, request.requestId)
-          : await (service as HostGitHubService).execute(request.input as GitHubExecuteInput, request.requestId);
-        this.#context.emitTerminal(request.requestId, { requestId: request.requestId, commandName: request.commandName, status: "completed", result, observedAt: this.#context.options.diagnostics.now() } as CommandReceipt);
-        const changesLocalRepository = domain === "git" || (domain === "github" && request.input.operation.kind === "pr.checkout");
-        if (changesLocalRepository && request.input.workspaceId !== undefined) {
-          const repository = domain === "git" ? (result as GitOperationResult).repository : undefined;
-          this.#context.bus.emit({
-            kind: "git.repository.changed",
-            repository: {
-              workspaceId: request.input.workspaceId,
-              ...(repository?.repositoryId === undefined ? {} : { repositoryId: repository.repositoryId }),
-              ...(repository?.revision === undefined ? {} : { revision: repository.revision }),
-              reason: "command",
-            },
-          });
-        }
-      } catch (error) {
-        this.#context.emitTerminal(request.requestId, { requestId: request.requestId, commandName: request.commandName, status: "failed", error: toClientError(error), observedAt: this.#context.options.diagnostics.now() } as CommandReceipt);
-      }
-    })();
-    return accepted as ClientCommandAccepted;
+    return this.#context.commandLocalTask(request, () => domain === "git"
+      ? (service as HostGitService).execute(request.input as GitExecuteInput, request.requestId)
+      : (service as HostGitHubService).execute(request.input as GitHubExecuteInput, request.requestId), {
+      onCompleted: result => {
+        const changesLocalRepository = domain === "git" || request.input.operation.kind === "pr.checkout";
+        if (!changesLocalRepository || request.input.workspaceId === undefined) return;
+        const repository = domain === "git" ? (result as GitOperationResult).repository : undefined;
+        this.#context.bus.emit({
+          kind: "git.repository.changed",
+          repository: {
+            workspaceId: request.input.workspaceId,
+            ...(repository?.repositoryId === undefined ? {} : { repositoryId: repository.repositoryId }),
+            ...(repository?.revision === undefined ? {} : { revision: repository.revision }),
+            reason: "command",
+          },
+        });
+      },
+    });
   }
 
   async #queryProjects(): Promise<WorkspaceListReadModel> {

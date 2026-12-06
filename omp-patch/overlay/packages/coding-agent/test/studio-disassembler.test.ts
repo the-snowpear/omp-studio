@@ -22,7 +22,8 @@ const pythonTest = test.skipIf(!python);
 
 async function runWorkerFixture(backend: "ida" | "ghidra" | "binja", script: string, ...args: string[]) {
 	const workerPath = fileURLToPath(new URL(`../src/${backend}/worker.py`, import.meta.url));
-	const child = Bun.spawn([python, "-I", "-B", "-c", script, workerPath, ...args], {
+	const helpers = await fs.readFile(new URL("../src/disasm/studio-worker-helpers.py", import.meta.url), "utf8");
+	const child = Bun.spawn([python, "-I", "-B", "-c", `${helpers}\n${script}`, workerPath, ...args], {
 		stdout: "pipe",
 		stderr: "pipe",
 	});
@@ -40,6 +41,7 @@ checkpoints=[]
 def rename(p): calls.append('rename');return {}
 def fail(p): calls.append('comment');raise ValueError('partial failure')
 scope={'_STUDIO_VERSION':0,'_STUDIO_IDENTITY':'native','_arm_sigint':lambda:None,'_send':sent.append,'json':json,'_error':lambda e:str(e),'_DIRTY':False,'_METHODS':{'rename':rename,'comment':fail,'view':lambda p:{'text':'one\\ntwo\\nthree'}},'DB':None,'sys':sys,'os':os,'uuid':uuid,'time':time,'_running_lock':threading.Lock(),'_running_id':None,'_interrupt_pending':False,'_INTERRUPT_ABSORB_S':0.02,'_idb_path':lambda:os.path.abspath('fixture.i64'),'_rpc_save':checkpoints.append}
+scope.update({name: value for name, value in globals().items() if name.startswith("_studio_")})
 exec(compile(ast.Module(body=nodes,type_ignores=[]),'<ida-fence>','exec'),scope)
 def call(method,params): scope['_handle'](json.dumps({'id':1,'method':method,'params':params}));return sent[-1]
 assert call('rename',{})['ok']
@@ -85,6 +87,7 @@ for node in source.body:
         nodes.append(node)
         for handler in node.value.values:
             scope[handler.id] = lambda: "first\\nsecond\\nthird"
+scope.update({name: value for name, value in globals().items() if name.startswith("_studio_")})
 exec(compile(ast.Module(body=nodes, type_ignores=[]), str(worker), "exec"), scope)
 view = {"method": "view", "identity": "ghidra", "version": 1, "offset": 1, "limit": 1}
 call = scope["_studio_call"]
@@ -97,6 +100,16 @@ except ValueError as error:
     assert str(error) == "unknown view: functions"
 else:
     raise AssertionError("Ghidra does not offer a standalone functions view")
+for offset, limit in [(-1, 1), (1.5, 1), (True, 1), (0, 0), (0, 101), (0, 1.5), (0, False), (4, 1)]:
+    try:
+        call({**view, "offset": offset, "limit": limit})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(f"Invalid Ghidra page accepted: {offset}, {limit}")
+assert call({**view, "offset": 3})["result"] == {
+    "text": "", "total": 3, "offset": 3, "truncated": False,
+}
 `;
 	await runWorkerFixture("ghidra", script);
 });
@@ -149,6 +162,7 @@ scope={
     'set_type':lambda t,d:{},
     'make_function':lambda t:{},
 }
+scope.update({name: value for name, value in globals().items() if name.startswith("_studio_")})
 exec(compile(ast.Module(body=nodes,type_ignores=[]),'<binja-fence>','exec'),scope)
 def mutation(fn): return lambda params: fn(params)
 scope['_STUDIO_METHODS']={

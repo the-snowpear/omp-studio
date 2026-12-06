@@ -1,13 +1,14 @@
+import { StudioDomainError } from "../domain-error";
 import type { AgentSession } from "../../session/agent-session";
 import { runtimeText } from "../locale";
 import { withStudioSessionTransition } from "./session-control-service";
 
-export class StudioForkError extends Error {
+export class StudioForkError extends StudioDomainError {
 	constructor(
 		readonly code: "BUSY_STREAMING" | "BUSY_COMPACTING" | "MODE_CONFLICT" | "COMMAND_BLOCKED",
 		message: string,
 	) {
-		super(message);
+		super(code, message);
 		this.name = "StudioForkError";
 	}
 }

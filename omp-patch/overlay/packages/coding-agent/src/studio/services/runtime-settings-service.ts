@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 import {
 	GUI_SETTING_KEYS,
 	isGuiSettingKey,
@@ -329,12 +330,12 @@ export interface StudioRuntimeSettingsActivation {
 
 export type StudioRuntimeSettingValue = StudioRuntimeSettingsSnapshot[StudioRuntimeSettingKey];
 
-export class StudioRuntimeSettingsError extends Error {
+export class StudioRuntimeSettingsError extends StudioDomainError {
 	constructor(
 		readonly code: "INVALID_ARGUMENT" | "COMMAND_BLOCKED",
 		message: string,
 	) {
-		super(message);
+		super(code, message);
 		this.name = "StudioRuntimeSettingsError";
 	}
 }

@@ -912,17 +912,10 @@ index 185973b726..b7cd5e7c8a 100644
  		vi.spyOn(logger, "warn").mockImplementation(() => {});
  		const store = await SqliteAuthCredentialStore.open(dbPath);
 diff --git a/packages/coding-agent/src/binja/worker.py b/packages/coding-agent/src/binja/worker.py
-index 06533bc9ee..2434460c4b 100644
+index 06533bc9ee..4a971af5b1 100644
 --- a/packages/coding-agent/src/binja/worker.py
 +++ b/packages/coding-agent/src/binja/worker.py
-@@ -31,12 +31,14 @@ import io
- import json
- import os
- import re
-+import shutil
- import signal
- import socket
- import sys
+@@ -37,6 +37,7 @@ import sys
  import threading
  import time
  import traceback
@@ -930,7 +923,7 @@ index 06533bc9ee..2434460c4b 100644
  
  
  # ---------------------------------------------------------------------------
-@@ -367,6 +369,8 @@ _INPUT_PATH = None
+@@ -367,6 +368,8 @@ _INPUT_PATH = None
  _INPUT_DIGESTS = None
  # An `exec` ran since the last save: its edits may be ones the dirty flags miss (metadata).
  _EXEC_SINCE_SAVE = False
@@ -939,7 +932,7 @@ index 06533bc9ee..2434460c4b 100644
  
  
  # ---------------------------------------------------------------------------
-@@ -1036,6 +1040,62 @@ _PLAIN_VIEWS = {
+@@ -1036,6 +1039,44 @@ _PLAIN_VIEWS = {
  }
  
  
@@ -978,31 +971,13 @@ index 06533bc9ee..2434460c4b 100644
 +
 +
 +def _view_page(params, offset, limit, delegate):
-+    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
-+        raise ValueError("Invalid Binary Ninja page")
-+    if params.get("kind") in ("functions", "imports", "exports", "strings"):
-+        page, total = _view_list(params["kind"], offset, limit)
-+    else:
-+        lines = delegate(params)["text"].splitlines()
-+        total = len(lines)
-+        page = lines[offset : offset + limit]
-+    if offset > total:
-+        raise ValueError("Binary Ninja page is out of range")
-+    result = {
-+        "text": "\n".join(line[:2048] for line in page),
-+        "total": total,
-+        "offset": offset,
-+        "truncated": any(len(line) > 2048 for line in page),
-+    }
-+    if offset + len(page) < total:
-+        result["nextOffset"] = offset + len(page)
-+    return result
++    return _studio_view_page(params, offset, limit, delegate, "Binary Ninja", _view_list)
 +
 +
  # ---------------------------------------------------------------------------
  # RPC methods
  # ---------------------------------------------------------------------------
-@@ -1226,9 +1286,25 @@ def _mutation(apply):
+@@ -1226,9 +1267,14 @@ def _mutation(apply):
  
  def _rpc_save(params):
      global _EXEC_SINCE_SAVE
@@ -1010,26 +985,15 @@ index 06533bc9ee..2434460c4b 100644
 +    bv = _bv()
 +    p = _DATABASE_PATH
 +    backup = params.get("studioBackup") if isinstance(params, dict) else None
-+    if backup:
-+        if not isinstance(backup, str) or not os.path.isabs(backup):
-+            raise ValueError("Studio checkpoint must be an absolute file path")
-+        if p and os.path.realpath(backup) == os.path.realpath(p):
-+            raise ValueError("Studio checkpoint cannot replace the database")
-+        if p and os.path.isfile(p):
-+            with open(p, "rb") as source, open(backup + ".before-flush", "xb") as target:
-+                shutil.copyfileobj(source, target)
++    _studio_before_save(p, backup)
 +    if not bv.save_auto_snapshot():
          raise RuntimeError(f"cannot save {_DATABASE_PATH}")
      _EXEC_SINCE_SAVE = False
-+    if backup:
-+        if not p or not os.path.isfile(p):
-+            raise RuntimeError(f"cannot read saved database {_DATABASE_PATH}")
-+        with open(p, "rb") as source, open(backup, "xb") as target:
-+            shutil.copyfileobj(source, target)
++    _studio_after_save(p, backup)
      return {"idb": _DATABASE_PATH}
  
  
-@@ -1253,9 +1329,7 @@ def _dirty():
+@@ -1253,9 +1299,7 @@ def _dirty():
      return BV is not None and bool(BV.file.modified or BV.file.analysis_changed)
  
  
@@ -1040,7 +1004,7 @@ index 06533bc9ee..2434460c4b 100644
      "view": _rpc_view,
      "exec": _rpc_exec,
      "rename": _mutation(lambda params: rename(params["target"], params["name"])),
-@@ -1266,5 +1340,59 @@ _METHODS = {
+@@ -1266,5 +1310,59 @@ _METHODS = {
  }
  
  
@@ -1078,7 +1042,7 @@ index 06533bc9ee..2434460c4b 100644
 +    else:
 +        _STUDIO_VERSION += 1
 +        _bv()
-+        checkpoint = os.path.abspath(_DATABASE_PATH) + ".studio-" + uuid.uuid4().hex + ".backup"
++        checkpoint = _studio_checkpoint_path(_DATABASE_PATH)
 +        _rpc_save({"studioBackup": checkpoint})
 +        result = {"result": delegate(params), "backup": checkpoint}
 +    return {"identity": _STUDIO_IDENTITY, "version": _STUDIO_VERSION, "result": result}
@@ -1697,6 +1661,50 @@ index 993b09fa54..187d97c9a5 100644
  				cwd: init.proc?.cwd,
  				supervised: init.supervised,
  			},
+diff --git a/packages/coding-agent/src/disasm/backend.ts b/packages/coding-agent/src/disasm/backend.ts
+index 046c13fdb2..13a0eafe03 100644
+--- a/packages/coding-agent/src/disasm/backend.ts
++++ b/packages/coding-agent/src/disasm/backend.ts
+@@ -3,6 +3,12 @@ import { ToolError } from "../tools/tool-errors";
+ import binjaWorker from "../binja/worker.py" with { type: "text" };
+ import ghidraWorker from "../ghidra/worker.py" with { type: "text" };
+ import idaWorker from "../ida/worker.py" with { type: "text" };
++import studioWorkerHelpers from "./studio-worker-helpers.py" with { type: "text" };
++
++/** A complete script for staging or launching without adjacent Python modules. */
++function workerScript(source: string): string {
++	return `${studioWorkerHelpers}\n${source}`;
++}
+ 
+ /** Every backend id; handle hosts, unit params and eval arguments validate against this list. */
+ export const DISASM_BACKEND_IDS = ["ida", "ghidra", "binja"] as const;
+@@ -53,7 +59,7 @@ export const DISASM_BACKENDS: Record<DisasmBackendId, DisasmBackend> = {
+ 			const ext = path.extname(p).toLowerCase();
+ 			return ext === ".i64" || ext === ".idb";
+ 		},
+-		workerScript: idaWorker,
++		workerScript: workerScript(idaWorker),
+ 		workerStageDir: "omp-ida-worker",
+ 		interrupt: "signal",
+ 		projectAlias: false,
+@@ -66,7 +72,7 @@ export const DISASM_BACKENDS: Record<DisasmBackendId, DisasmBackend> = {
+ 		databaseExt: ".gpr",
+ 		databaseName: () => "omp.gpr",
+ 		isDatabasePath: () => false,
+-		workerScript: ghidraWorker,
++		workerScript: workerScript(ghidraWorker),
+ 		workerStageDir: "omp-ghidra-worker",
+ 		interrupt: "frame",
+ 		projectAlias: true,
+@@ -78,7 +84,7 @@ export const DISASM_BACKENDS: Record<DisasmBackendId, DisasmBackend> = {
+ 		databaseExt: ".bndb",
+ 		databaseName: name => `${name}.bndb`,
+ 		isDatabasePath: p => path.extname(p).toLowerCase() === ".bndb",
+-		workerScript: binjaWorker,
++		workerScript: workerScript(binjaWorker),
+ 		workerStageDir: "omp-binja-worker",
+ 		interrupt: "signal",
+ 		projectAlias: false,
 diff --git a/packages/coding-agent/src/disasm/protocol.ts b/packages/coding-agent/src/disasm/protocol.ts
 index 5dceea4f20..6e5c6aaadd 100644
 --- a/packages/coding-agent/src/disasm/protocol.ts
@@ -2747,7 +2755,7 @@ index 5da0af5d6e..418b019f38 100644
  		let unlock: (() => void) | undefined;
  		try {
 diff --git a/packages/coding-agent/src/ghidra/worker.py b/packages/coding-agent/src/ghidra/worker.py
-index 09573c932c..1dc8f600f1 100644
+index 09573c932c..80f149796b 100644
 --- a/packages/coding-agent/src/ghidra/worker.py
 +++ b/packages/coding-agent/src/ghidra/worker.py
 @@ -24,6 +24,7 @@ import sys
@@ -2767,7 +2775,7 @@ index 09573c932c..1dc8f600f1 100644
  
  
  def _init_java():
-@@ -906,7 +909,36 @@ def _close_and_exit(save):
+@@ -906,7 +909,31 @@ def _close_and_exit(save):
      sys.exit(code)
  
  
@@ -2780,18 +2788,13 @@ index 09573c932c..1dc8f600f1 100644
 +        raise ValueError("Ghidra database changed; review the current identity and version")
 +    params = envelope.get("params") or {}
 +    if method == "view":
-+        lines = _rpc_view(params)["text"].splitlines()
-+        offset = envelope.get("offset", 0)
-+        limit = envelope.get("limit", 100)
-+        page = lines[offset:offset + limit]
-+        result = {"text": "\n".join(line[:2048] for line in page), "total": len(lines), "offset": offset,
-+                  "truncated": any(len(line) > 2048 for line in page)}
-+        if offset + len(page) < len(lines):
-+            result["nextOffset"] = offset + len(page)
++        result = _studio_view_page(
++            params, envelope.get("offset", 0), envelope.get("limit", 100), _rpc_view, "Ghidra"
++        )
 +    elif method in ("exec", "rename", "comment", "set_type", "make_function", "save"):
 +        _STUDIO_VERSION += 1
 +        from java.io import File
-+        checkpoint = os.path.abspath(_DATABASE_PATH) + ".studio-" + uuid.uuid4().hex + ".gzf"
++        checkpoint = _studio_checkpoint_path(_DATABASE_PATH, ".gzf")
 +        _program().saveToPackedFile(File(checkpoint), MONITOR)
 +        result = {"result": _METHODS[method](params), "backup": checkpoint}
 +    else:
@@ -2804,7 +2807,7 @@ index 09573c932c..1dc8f600f1 100644
      req_id = None
      try:
          req = json.loads(line)
-@@ -927,7 +959,12 @@ def _handle(line):
+@@ -927,7 +954,12 @@ def _handle(line):
                  sys.exit(1)
              _send({"id": req_id, "ok": True, "result": {"closed": True, "saved": save}, "dirty": False})
              sys.exit(0)
@@ -2819,15 +2822,10 @@ index 09573c932c..1dc8f600f1 100644
              raise ValueError(f"unknown method: {method}")
      except SystemExit:
 diff --git a/packages/coding-agent/src/ida/worker.py b/packages/coding-agent/src/ida/worker.py
-index 5eb75b2e1e..db85269cb3 100644
+index 5eb75b2e1e..a0d16d9326 100644
 --- a/packages/coding-agent/src/ida/worker.py
 +++ b/packages/coding-agent/src/ida/worker.py
-@@ -20,10 +20,12 @@ import queue
- import re
- import signal
- import socket
-+import shutil
- import sys
+@@ -24,6 +24,7 @@ import sys
  import threading
  import time
  import traceback
@@ -2835,7 +2833,7 @@ index 5eb75b2e1e..db85269cb3 100644
  from contextlib import redirect_stderr, redirect_stdout
  
  
-@@ -61,6 +63,9 @@ def _on_sigterm(signum, frame):
+@@ -61,6 +62,9 @@ def _on_sigterm(signum, frame):
      global _terminate
      _terminate = True
  
@@ -2845,7 +2843,7 @@ index 5eb75b2e1e..db85269cb3 100644
  import idapro  # noqa: E402,F401  (loads libidalib before any ida_* module)
  
  
-@@ -517,21 +522,63 @@ def _view_overview():
+@@ -517,21 +521,50 @@ def _view_overview():
  
  
  def _view_imports():
@@ -2901,24 +2899,11 @@ index 5eb75b2e1e..db85269cb3 100644
 +
 +
 +def _view_page(params, offset, limit, delegate):
-+    if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 100:
-+        raise ValueError("Invalid IDA page")
-+    if params.get("kind") in ("functions", "imports", "exports", "strings"):
-+        page, total = _view_list(params["kind"], offset, limit)
-+    else:
-+        lines = delegate(params)["text"].splitlines()
-+        total = len(lines)
-+        page = lines[offset:offset + limit]
-+    if offset > total:
-+        raise ValueError("IDA page is out of range")
-+    result = {"text": "\n".join(line[:2048] for line in page), "total": total, "offset": offset, "truncated": any(len(line) > 2048 for line in page)}
-+    if offset + len(page) < total:
-+        result["nextOffset"] = offset + len(page)
-+    return result
++    return _studio_view_page(params, offset, limit, delegate, "IDA", _view_list)
  
  
  def _view_xrefs(target):
-@@ -668,6 +715,8 @@ def _rpc_status(params):
+@@ -668,6 +701,8 @@ def _rpc_status(params):
  
  def _rpc_view(params):
      kind = params.get("kind") or "overview"
@@ -2927,7 +2912,7 @@ index 5eb75b2e1e..db85269cb3 100644
      if kind in _PLAIN_VIEWS:
          return {"text": _PLAIN_VIEWS[kind]()}
      if kind in _TARGET_VIEWS:
-@@ -679,6 +728,10 @@ def _rpc_view(params):
+@@ -679,6 +714,10 @@ def _rpc_view(params):
  
  
  def _rpc_exec(params):
@@ -2938,31 +2923,20 @@ index 5eb75b2e1e..db85269cb3 100644
      code = params.get("code") or ""
      buf = io.StringIO()
      value = None
-@@ -723,9 +776,23 @@ def _rpc_save(params):
+@@ -723,9 +762,12 @@ def _rpc_save(params):
      global _DIRTY
      _db()
      p = _idb_path()
 +    backup = params.get("studioBackup")
-+    if backup:
-+        if not isinstance(backup, str) or not os.path.isabs(backup):
-+            raise ValueError("Studio checkpoint must be an absolute file path")
-+        if os.path.realpath(backup) == os.path.realpath(p):
-+            raise ValueError("Studio checkpoint cannot replace the database")
-+        # Exclusive creation preserves existing recovery copies. Keep the
-+        # original disk version before saving the current in-memory database.
-+        if os.path.isfile(p):
-+            with open(p, "rb") as source, open(backup + ".before-flush", "xb") as target:
-+                shutil.copyfileobj(source, target)
++    _studio_before_save(p, backup)
      if not ida_loader.save_database(p, 0):
          raise RuntimeError("save failed")
      _DIRTY = False
-+    if backup:
-+        with open(p, "rb") as source, open(backup, "xb") as target:
-+            shutil.copyfileobj(source, target)
++    _studio_after_save(p, backup)
      return {"idb": p}
  
  
-@@ -896,6 +963,7 @@ def _close_and_exit(save):
+@@ -896,6 +938,7 @@ def _close_and_exit(save):
  
  
  def _handle(line):
@@ -2970,7 +2944,7 @@ index 5eb75b2e1e..db85269cb3 100644
      _arm_sigint()
      req_id = None
      try:
-@@ -905,8 +973,27 @@ def _handle(line):
+@@ -905,8 +948,27 @@ def _handle(line):
          req_id = req.get("id")
          method = req.get("method")
          params = req.get("params") or {}
@@ -2993,12 +2967,12 @@ index 5eb75b2e1e..db85269cb3 100644
              save = bool(params.get("save"))
 +            checkpoint = None
 +            if studio and save and DB is not None:
-+                checkpoint = os.path.abspath(_idb_path()) + ".studio-" + uuid.uuid4().hex + ".backup"
++                checkpoint = _studio_checkpoint_path(_idb_path())
 +                _rpc_save({"studioBackup": checkpoint})
              try:
                  if DB is not None:
                      DB.close(save=save)
-@@ -914,7 +1001,10 @@ def _handle(line):
+@@ -914,7 +976,10 @@ def _handle(line):
                  _send({"id": req_id, "ok": False, "error": _error(e)})
                  traceback.print_exc()
                  sys.exit(1)
@@ -3010,7 +2984,7 @@ index 5eb75b2e1e..db85269cb3 100644
              sys.exit(0)
          handler = _METHODS.get(method)
          if handler is None:
-@@ -924,6 +1014,21 @@ def _handle(line):
+@@ -924,6 +989,21 @@ def _handle(line):
      except BaseException as e:
          _send({"id": req_id, "ok": False, "error": _error(e)})
          return
@@ -3019,7 +2993,7 @@ index 5eb75b2e1e..db85269cb3 100644
 +        def guarded(params):
 +            checkpoint = None
 +            if method in ("exec", "rename", "comment", "set_type", "make_function", "save"):
-+                checkpoint = os.path.abspath(_idb_path()) + ".studio-" + uuid.uuid4().hex + ".backup"
++                checkpoint = _studio_checkpoint_path(_idb_path())
 +                _rpc_save({"studioBackup": checkpoint})
 +            if method == "view":
 +                result = _view_page(params, envelope.get("offset", 0), envelope.get("limit", 100), delegate)
@@ -8414,10 +8388,82 @@ index afce5c8faa..dc1e34d583 100644
  			resolveRuntimeCandidates({ candidates, versionedDir, hasEmbedded, embedded, staged: null });
  
 diff --git a/packages/stats/src/db.ts b/packages/stats/src/db.ts
-index 6b1abb96b4..8dc20fab61 100644
+index 6b1abb96b4..77ea6081ca 100644
 --- a/packages/stats/src/db.ts
 +++ b/packages/stats/src/db.ts
-@@ -1983,6 +1983,21 @@ const FRUSTRATION_COUNTS_SQL = `
+@@ -12,8 +12,9 @@ import {
+ import type { ModelCost } from "@oh-my-pi/pi-catalog/types";
+ import { $envpos, getConfigRootDir, getStatsDbPath, VERSION } from "@oh-my-pi/pi-utils";
+ import { ChunkedInsert } from "./chunked-insert";
++import { db, setCurrentDb } from "./database-context";
+ import { classifyAgentType, type ParseSessionResult, readResetFork, type SessionParserState } from "./parser";
+-import { ensureRollupSchema, getDailyActivityFromRollup } from "./rollup";
++import { currentStudioStatsFilter, ensureRollupSchema, getDailyActivityFromRollup } from "./rollup";
+ import {
+ 	mergeRanges,
+ 	type SpotlightCallResultLink,
+@@ -48,28 +49,6 @@ const ZERO_USAGE_COST: UsageCost = {
+ 	total: 0,
+ };
+ 
+-/**
+- * Predicate counting one stored request as "unpriced" — the public rate card
+- * has no charge for it, so its zero is unknown spend rather than free usage.
+- * Two shapes store that zero:
+- *   - `xai-oauth` bills through the SuperGrok subscription, so ingestion
+- *     deliberately records no per-request price;
+- *   - `cost_unpriced = 1`, set by `insertMessageStats` when `resolveStoredCost`
+- *     refuses to price a scheduled (time-based) card whose entry carried no
+- *     recoverable request timestamp — the epoch would silently become the
+- *     tariff. Such a row keeps its real tokens and its zero until a re-parse
+- *     recovers the time.
+- *
+- * Nothing else sets the marker: an explicit recorded zero, a free flat card,
+- * and a model with no catalog card at all keep `cost_unpriced = 0` even at the
+- * parser's timestamp sentinel, because their zero is a real price.
+- * `prefix` qualifies the columns for queries that alias `messages`.
+- */
+-export function unpricedRequestSql(prefix = ""): string {
+-	return `CASE WHEN ${prefix}total_tokens > 0 AND ${prefix}cost_total = 0
+-		AND (${prefix}provider = 'xai-oauth' OR ${prefix}cost_unpriced = 1) THEN 1 ELSE 0 END`;
+-}
+-
+ interface CostBackfillRow {
+ 	id: number;
+ 	provider: string;
+@@ -91,12 +70,7 @@ interface NoCacheInputCostBackfillRow {
+ 	cache_write_tokens: number;
+ }
+ 
+-let db: Database | null = null;
+-
+-/** The open stats database, or null before {@link initDb}. Used by the rollup query layer. */
+-export function currentDb(): Database | null {
+-	return db;
+-}
++export { currentDb, unpricedRequestSql } from "./database-context";
+ 
+ const BACKFILL_COMPLETE = "complete";
+ const BACKFILL_PENDING = "pending";
+@@ -207,7 +181,7 @@ export async function initDb(): Promise<Database> {
+ 	const database = new Database(getStatsDbPath());
+ 	try {
+ 		initializeStatsDatabase(database);
+-		db = database;
++		setCurrentDb(database);
+ 		return database;
+ 	} catch (error) {
+ 		database.close();
+@@ -1441,7 +1415,7 @@ export function getMessageCount(): number {
+ export function closeDb(): void {
+ 	if (db) {
+ 		db.close();
+-		db = null;
++		setCurrentDb(null);
+ 	}
+ }
+ 
+@@ -1983,6 +1957,21 @@ const FRUSTRATION_COUNTS_SQL = `
  function hasRangeCutoff(cutoff: number | null | undefined): cutoff is number {
  	return cutoff !== null && cutoff !== undefined && cutoff > 0;
  }
@@ -8439,7 +8485,7 @@ index 6b1abb96b4..8dc20fab61 100644
  
  function toFrustrationCounts(row: FrustrationCountsRow | undefined): FrustrationCounts {
  	return {
-@@ -2002,9 +2017,11 @@ export function getFrustrationOverall(cutoff?: number | null): FrustrationCounts
+@@ -2002,9 +1991,11 @@ export function getFrustrationOverall(cutoff?: number | null): FrustrationCounts
  		SELECT ${FRUSTRATION_COUNTS_SQL}
  		FROM user_messages u
  		LEFT JOIN frustration_verdicts v ON v.prose_hash = u.prose_hash
@@ -8453,7 +8499,7 @@ index 6b1abb96b4..8dc20fab61 100644
  	return toFrustrationCounts(row);
  }
  
-@@ -2019,10 +2036,13 @@ export function getFrustrationByModel(cutoff?: number | null): FrustrationModelR
+@@ -2019,10 +2010,13 @@ export function getFrustrationByModel(cutoff?: number | null): FrustrationModelR
  		SELECT u.model AS model, u.provider AS provider, MIN(u.timestamp) AS first_seen, ${FRUSTRATION_COUNTS_SQL}
  		FROM user_messages u
  		LEFT JOIN frustration_verdicts v ON v.prose_hash = u.prose_hash
@@ -8469,7 +8515,7 @@ index 6b1abb96b4..8dc20fab61 100644
  	return rows.map(row => ({
  		model: row.model,
  		provider: row.provider,
-@@ -2036,7 +2056,7 @@ function pendingProseSql(hasCutoff: boolean): string {
+@@ -2036,7 +2030,7 @@ function pendingProseSql(hasCutoff: boolean): string {
  	return `
  		SELECT u.prose_hash AS hash, MIN(u.prose) AS prose
  		FROM user_messages u
@@ -8478,7 +8524,7 @@ index 6b1abb96b4..8dc20fab61 100644
  		  AND NOT EXISTS (SELECT 1 FROM frustration_verdicts v WHERE v.prose_hash = u.prose_hash)
  		GROUP BY u.prose_hash
  	`;
-@@ -2047,7 +2067,7 @@ export function getPendingFrustrationProse(cutoff?: number | null): PendingProse
+@@ -2047,7 +2041,7 @@ export function getPendingFrustrationProse(cutoff?: number | null): PendingProse
  	if (!db) return [];
  	const hasCutoff = hasRangeCutoff(cutoff);
  	const stmt = db.query(pendingProseSql(hasCutoff));
@@ -8487,7 +8533,7 @@ index 6b1abb96b4..8dc20fab61 100644
  }
  
  /** Count and total characters of {@link getPendingFrustrationProse} without loading the text. */
-@@ -2057,7 +2077,9 @@ export function getPendingFrustrationTotals(cutoff?: number | null): { messages:
+@@ -2057,7 +2051,9 @@ export function getPendingFrustrationTotals(cutoff?: number | null): { messages:
  	const stmt = db.query(
  		`SELECT COUNT(*) AS messages, COALESCE(SUM(LENGTH(prose)), 0) AS chars FROM (${pendingProseSql(hasCutoff)})`,
  	);
@@ -8498,11 +8544,6 @@ index 6b1abb96b4..8dc20fab61 100644
  	return { messages: row?.messages ?? 0, chars: row?.chars ?? 0 };
  }
  
-@@ -2518,3 +2540,4 @@ export function insertSpotlightRequests(rows: Iterable<SpotlightRequestRow>): nu
- 		return writer.finish();
- 	});
- }
-+import { currentStudioStatsFilter } from "./rollup";
 diff --git a/packages/stats/src/frustration.ts b/packages/stats/src/frustration.ts
 index 2f3a992378..99e46eaeef 100644
 --- a/packages/stats/src/frustration.ts
@@ -8549,17 +8590,19 @@ index 2f3a992378..99e46eaeef 100644
  			tripped = true;
  			logger.error("frustration judge run stopped: no text succeeded", { failed: job.failed, error: lastError });
 diff --git a/packages/stats/src/rollup.ts b/packages/stats/src/rollup.ts
-index a5e97bcd78..d669dc068f 100644
+index a5e97bcd78..22dfd92249 100644
 --- a/packages/stats/src/rollup.ts
 +++ b/packages/stats/src/rollup.ts
-@@ -26,6 +26,7 @@
+@@ -26,7 +26,8 @@
   */
  
  import type { Database } from "bun:sqlite";
+-import { currentDb, unpricedRequestSql } from "./db";
 +import { AsyncLocalStorage } from "node:async_hooks";
- import { currentDb, unpricedRequestSql } from "./db";
++import { currentDb, unpricedRequestSql } from "./database-context";
  import { isDecisionModelApi, sideChannelCategory } from "./side-channels";
  import type {
+ 	AgentType,
 @@ -53,6 +54,54 @@ import type {
  const HOUR_MS = 60 * 60 * 1000;
  const DAY_MS = 24 * HOUR_MS;
@@ -8615,6 +8658,24 @@ index a5e97bcd78..d669dc068f 100644
  /**
   * Bump when the rollup schema or fact definitions change: the tables are then
   * dropped and every hour is rebuilt from the raw tables.
+@@ -187,7 +236,7 @@ function toolAgentFacts(bucketExpr: string): string {
+ }
+ 
+ /** Per-transcript facts over `messages` (qualified by `p`); tool calls counted by subquery. */
+-function sessionFacts(p: string): string {
++function sessionFacts(p: string, toolSource = "tool_calls"): string {
+ 	return `
+ 		${p}session_file AS session_file,
+ 		COUNT(*) AS requests,
+@@ -197,7 +246,7 @@ function sessionFacts(p: string): string {
+ 		TOTAL(${p}cost_total) AS cost_total,
+ 		SUM(${unpricedRequestSql(p)}) AS unpriced,
+ 		GROUP_CONCAT(DISTINCT ${p}model) AS models,
+-		(SELECT COUNT(*) FROM tool_calls tc WHERE tc.session_file = ${p}session_file) AS tool_calls`;
++		(SELECT COUNT(*) FROM ${toolSource} tc WHERE tc.session_file = ${p}session_file) AS tool_calls`;
+ }
+ 
+ const SESSION_ROLLUP_COLUMNS =
 @@ -502,7 +551,7 @@ export interface RangeWindow {
  
  interface Source {
@@ -8677,7 +8738,7 @@ index a5e97bcd78..d669dc068f 100644
 +		return database
 +			.prepare(`WITH filtered_messages AS (SELECT * FROM messages WHERE ${where}), filtered_tools AS (SELECT * FROM tool_calls WHERE ${where})
 +		SELECT session_file AS sessionFile,requests,started_at AS startedAt,ended_at AS endedAt,total_tokens AS totalTokens,cost_total AS costTotal,unpriced AS unpricedRequests,models,tool_calls AS toolCalls
-+		FROM (SELECT ${sessionFacts("m.").replace("FROM tool_calls tc", "FROM filtered_tools tc")} FROM filtered_messages m GROUP BY m.session_file)`)
++		FROM (SELECT ${sessionFacts("m.", "filtered_tools")} FROM filtered_messages m GROUP BY m.session_file)`)
 +			.all(...params, ...params) as SessionRollupRow[];
 +	}
  	const { n } = database

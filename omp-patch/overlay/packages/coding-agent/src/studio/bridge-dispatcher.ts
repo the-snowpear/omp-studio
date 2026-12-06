@@ -9,38 +9,18 @@ import { isWorkbenchOperationKind, WORKBENCH_OPERATION_KINDS, type WorkbenchOper
 import { isUpgradeOperationKind, UPGRADE_OPERATION_KINDS, type UpgradeOperation } from "./runtime-upgrade-protocol";
 import { isEvaluationOperationKind } from "./evaluation-validation";
 import type { EvaluationOperation } from "./evaluation-protocol";
-import { StudioEvaluationError } from "./services/evaluation-service";
 import * as crypto from "node:crypto";
 import type { StudioEventEnvelope, StudioProtocolError, StudioReceipt, StudioRequest } from "./bridge-protocol";
 import { StudioRuntimeCommandArbiter, StudioRuntimeCommandError } from "./command-arbiter";
-import { StudioAgentConversationError } from "./services/agent-conversation-service";
-import { StudioAgentHubError } from "./services/agent-hub-service";
-import { StudioBtwError } from "./services/btw-service";
-import { StudioCommandManifestError } from "./services/command-manifest-service";
-import { StudioFastPrewalkError } from "./services/fast-prewalk-service";
-import { StudioForkError } from "./services/fork-service";
-import { StudioHandoffError } from "./services/handoff-service";
-import { StudioInteractionError, StudioRemoteInteractionPort } from "./services/interaction-port";
-import { StudioJobError } from "./services/job-service";
-import { StudioLiveError } from "./services/live-service";
-import { StudioLoopError } from "./services/loop-service";
-import { StudioModeError } from "./services/mode-control-service";
-import { StudioModelControlError } from "./services/model-control-service";
-import { StudioOmfgError } from "./services/omfg-service";
+import { StudioRemoteInteractionPort } from "./services/interaction-port";
 import { StudioPauseError } from "./services/pause-service";
-import { StudioPermissionControlError, StudioPermissionControlService } from "./services/permission-control-service";
-import { StudioRuntimeSettingsError } from "./services/runtime-settings-service";
-import {
-	captureStudioSessionInput,
-	SessionControlError,
-	SessionControlService,
-} from "./services/session-control-service";
-import { StudioSessionTranscriptError, StudioSessionTranscriptService } from "./services/session-transcript-service";
+import { StudioPermissionControlService } from "./services/permission-control-service";
+import { captureStudioSessionInput, SessionControlService } from "./services/session-control-service";
+import { StudioSessionTranscriptService } from "./services/session-transcript-service";
 import { expandSkillPrompts } from "./services/skill-prompt-expansion";
-import { StudioTanError } from "./services/tan-service";
-import { StudioTreeError } from "./services/tree-service";
 import type { StudioStateProjector } from "./state-projector";
 import type { StudioHostRuntime } from "./studio-host-mode";
+import { StudioDomainError } from "./domain-error";
 
 export type StudioBridgeSend = (
 	frameId: string,
@@ -130,115 +110,7 @@ function operationSignature(request: StudioRequest): string {
 }
 
 function protocolError(error: unknown): StudioProtocolError {
-	if (error instanceof StudioEvaluationError) return { code: error.code, message: error.message, retryable: false };
-	if (error instanceof StudioRuntimeCommandError) {
-		return { code: error.code, message: error.message, retryable: false };
-	}
-	if (error instanceof StudioPauseError) {
-		return {
-			code: error.code === "STALE_PAUSE_EPOCH" ? "STATE_VERSION_CONFLICT" : "COMMAND_BLOCKED",
-			message: error.message,
-			retryable: false,
-			details: { reason: error.code },
-		};
-	}
-	if (error instanceof SessionControlError) {
-		return { code: error.code, message: error.message, retryable: error.retryable, details: error.details };
-	}
-	if (error instanceof StudioLoopError) {
-		return { code: error.code, message: error.message, retryable: false };
-	}
-	if (error instanceof StudioLiveError) {
-		return {
-			code: error.code,
-			message: error.message,
-			retryable: false,
-			...(error.code === "CAPABILITY_UNAVAILABLE" ? { details: { reason: "MEDIA_SIDEBAND_UNAVAILABLE" } } : {}),
-		};
-	}
-	if (
-		error instanceof StudioModeError ||
-		error instanceof StudioRuntimeSettingsError ||
-		error instanceof StudioForkError ||
-		error instanceof StudioHandoffError ||
-		error instanceof StudioModelControlError ||
-		error instanceof StudioPermissionControlError ||
-		error instanceof StudioFastPrewalkError
-	) {
-		return { code: error.code, message: error.message, retryable: false };
-	}
-	if (error instanceof StudioTreeError) {
-		return { code: error.code, message: error.message, retryable: false, details: error.details };
-	}
-	if (error instanceof StudioCommandManifestError) {
-		return { code: error.code, message: error.message, retryable: false, details: error.details };
-	}
-	if (error instanceof StudioInteractionError) {
-		return { code: error.code, message: error.message, retryable: false };
-	}
-	if (error instanceof StudioBtwError) {
-		return { code: error.code, message: error.message, retryable: false };
-	}
-	if (error instanceof StudioOmfgError) {
-		return {
-			code: error.code,
-			message: error.message,
-			retryable: false,
-			...(error.partial ? { details: { partial: true } } : {}),
-		};
-	}
-	if (error instanceof StudioTanError) {
-		return { code: error.code, message: error.message, retryable: false };
-	}
-	if (error instanceof StudioAgentHubError) {
-		const code =
-			error.code === "AGENT_GENERATION_CONFLICT"
-				? "AGENT_GENERATION_CONFLICT"
-				: error.code === "NOT_OWNER"
-					? "NOT_OWNER"
-					: error.code === "INVALID_ARGUMENT" || error.code === "INVALID_CURSOR"
-						? "INVALID_ARGUMENT"
-						: error.code === "STALE_CURSOR"
-							? "STATE_VERSION_CONFLICT"
-							: "COMMAND_BLOCKED";
-		return {
-			code,
-			message: error.message,
-			retryable: false,
-			details: {
-				reason: error.code,
-				...(error.snapshot === undefined ? {} : { snapshot: error.snapshot }),
-				...(error.action === undefined ? {} : { action: error.action }),
-			},
-		};
-	}
-	if (error instanceof StudioSessionTranscriptError) {
-		return { code: error.code, message: error.message, retryable: false };
-	}
-	if (error instanceof StudioAgentConversationError) {
-		const code = error.code === "CURSOR_STALE" || error.code === "INVALID_ARGUMENT" ? error.code : "COMMAND_BLOCKED";
-		return { code, message: error.message, retryable: false, details: { reason: error.code } };
-	}
-	if (error instanceof StudioJobError) {
-		const code =
-			error.code === "JOB_GENERATION_CONFLICT"
-				? "JOB_GENERATION_CONFLICT"
-				: error.code === "NOT_OWNER"
-					? "NOT_OWNER"
-					: error.code === "INVALID_ARGUMENT"
-						? "INVALID_ARGUMENT"
-						: "COMMAND_BLOCKED";
-		return {
-			code,
-			message: error.message,
-			retryable: false,
-			details: {
-				reason: error.code,
-				...(error.snapshot === undefined ? {} : { snapshot: error.snapshot }),
-				...(error.action === undefined ? {} : { action: error.action }),
-			},
-		};
-	}
+	if (error instanceof StudioDomainError) return error.toProtocolError();
 	return { code: "INTERNAL_ERROR", message: "Runtime command failed", retryable: false };
 }
 
@@ -505,18 +377,7 @@ export class StudioBridgeDispatcher {
 		try {
 			await this.#arbiter.run(request, commandId, "gui", async () => {
 				const isPauseOperation = operation.kind === "runtime.pause" || operation.kind === "runtime.resume";
-				const isLoopOperation = operation.kind.startsWith("loop.");
-				const isModeOperation = operation.kind.startsWith("mode.") || operation.kind.startsWith("goal.");
-				const isTreeOperation = operation.kind.startsWith("session.tree.");
-				const isOperatorOperation = operation.kind.startsWith("operator.");
-				const isBtwOperation = operation.kind.startsWith("btw.");
-				const isOmfgOperation = operation.kind.startsWith("omfg.");
-				const isTanOperation = operation.kind.startsWith("tan.");
-				const isAgentOperation = operation.kind.startsWith("agent.");
-				const isJobOperation = operation.kind.startsWith("job.");
-				const isPermissionOperation = operation.kind === "permissions.mode.set";
 				const isShutdownOperation = operation.kind === "runtime.shutdown";
-				const isLiveOperation = operation.kind === "live.start" || operation.kind === "live.stop";
 				if (isPauseOperation) this.#assertPausePreconditions(operation);
 				accepted = true;
 				send(`receipt-accepted:${commandId}`, {
@@ -532,50 +393,7 @@ export class StudioBridgeDispatcher {
 						this.runtime.services.btw.settle(),
 						this.runtime.services.workbench.agentBtw.settle(),
 					]);
-				const result = isModelServicesKind(operation.kind)
-					? await this.runtime.services.workbench.executeModelServices(operation as ModelServicesOperation)
-					: isWorkbenchOperationKind(operation.kind)
-						? await this.runtime.services.workbench.execute(operation as WorkbenchOperation)
-						: isUpgradeOperationKind(operation.kind)
-							? await this.runtime.services.upgrade.execute(operation as UpgradeOperation)
-							: isEvaluationOperationKind(operation.kind)
-								? await this.runtime.services.evaluation.execute(operation as EvaluationOperation)
-								: isShutdownOperation
-									? await this.#executeShutdownOperation(operation)
-									: isLiveOperation
-										? await this.#executeLiveOperation(operation)
-										: isPauseOperation
-											? await this.#executePauseOperation(operation)
-											: isLoopOperation
-												? await this.#executeLoopOperation(operation)
-												: isModeOperation
-													? await this.#executeModeOperation(operation)
-													: isTreeOperation
-														? await this.#executeTreeOperation(operation, commandId)
-														: operation.kind === "session.fork"
-															? await this.runtime.services.fork.fork(() => this.#settleBtw())
-															: operation.kind === "session.handoff"
-																? await this.runtime.services.handoff.handoff(
-																		operation.customInstructions,
-																	)
-																: isOperatorOperation
-																	? await this.#executeOperatorOperation(operation)
-																	: isBtwOperation
-																		? await this.#executeBtwOperation(operation)
-																		: isOmfgOperation
-																			? await this.#executeOmfgOperation(operation, commandId)
-																			: isTanOperation
-																				? await this.#executeTanOperation(operation)
-																				: isAgentOperation
-																					? await this.#executeAgentOperation(operation)
-																					: isJobOperation
-																						? await this.#executeJobOperation(operation)
-																						: isPermissionOperation
-																							? await this.#executePermissionOperation(operation)
-																							: await this.#executeSessionOperation(
-																									operation,
-																									commandId,
-																								);
+				const result = await this.#executeOperation(operation, commandId);
 				if (
 					!isPauseOperation &&
 					![
@@ -626,6 +444,44 @@ export class StudioBridgeDispatcher {
 			this.projector.recordTerminalReceipt(receipt);
 			send(`receipt-${receipt.status}:${commandId}`, receipt);
 		}
+	}
+
+	async #executeOperation(operation: StudioRequest["operation"], commandId: string): Promise<unknown> {
+		if (isModelServicesKind(operation.kind))
+			return this.runtime.services.workbench.executeModelServices(operation as ModelServicesOperation);
+		if (isWorkbenchOperationKind(operation.kind))
+			return this.runtime.services.workbench.execute(operation as WorkbenchOperation);
+		if (isUpgradeOperationKind(operation.kind))
+			return this.runtime.services.upgrade.execute(operation as UpgradeOperation);
+		if (isEvaluationOperationKind(operation.kind))
+			return this.runtime.services.evaluation.execute(operation as EvaluationOperation);
+		switch (operation.kind) {
+			case "runtime.shutdown":
+				return this.#executeShutdownOperation(operation);
+			case "live.start":
+			case "live.stop":
+				return this.#executeLiveOperation(operation);
+			case "runtime.pause":
+			case "runtime.resume":
+				return this.#executePauseOperation(operation);
+			case "session.fork":
+				return this.runtime.services.fork.fork(() => this.#settleBtw());
+			case "session.handoff":
+				return this.runtime.services.handoff.handoff(operation.customInstructions);
+			case "permissions.mode.set":
+				return this.#executePermissionOperation(operation);
+		}
+		if (operation.kind.startsWith("loop.")) return this.#executeLoopOperation(operation);
+		if (operation.kind.startsWith("mode.") || operation.kind.startsWith("goal."))
+			return this.#executeModeOperation(operation);
+		if (operation.kind.startsWith("session.tree.")) return this.#executeTreeOperation(operation, commandId);
+		if (operation.kind.startsWith("operator.")) return this.#executeOperatorOperation(operation);
+		if (operation.kind.startsWith("btw.")) return this.#executeBtwOperation(operation);
+		if (operation.kind.startsWith("omfg.")) return this.#executeOmfgOperation(operation, commandId);
+		if (operation.kind.startsWith("tan.")) return this.#executeTanOperation(operation);
+		if (operation.kind.startsWith("agent.")) return this.#executeAgentOperation(operation);
+		if (operation.kind.startsWith("job.")) return this.#executeJobOperation(operation);
+		return this.#executeSessionOperation(operation, commandId);
 	}
 
 	#dispatchTranscriptRead(request: StudioRequest, send: StudioBridgeSend): void {

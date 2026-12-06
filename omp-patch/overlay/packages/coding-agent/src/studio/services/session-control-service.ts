@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import { AgentBusyError } from "@oh-my-pi/pi-agent-core";
 import type { ImageContent } from "@oh-my-pi/pi-ai";
@@ -75,7 +76,7 @@ export interface ContinueTurnOutcome {
 	readonly mode: "restored" | "continue" | "none";
 }
 
-export class SessionControlError extends Error {
+export class SessionControlError extends StudioDomainError {
 	constructor(
 		readonly code:
 			| "BUSY_STREAMING"
@@ -85,10 +86,10 @@ export class SessionControlError extends Error {
 			| "INTERACTION_REQUIRED"
 			| "INVALID_ARGUMENT",
 		message: string,
-		readonly retryable = false,
-		readonly details?: Record<string, unknown>,
+		retryable = false,
+		details?: Record<string, unknown>,
 	) {
-		super(message);
+		super(code, message, retryable, details);
 		this.name = "SessionControlError";
 	}
 }

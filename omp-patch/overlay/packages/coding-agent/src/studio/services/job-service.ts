@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 /**
  * StudioJobService - presentation-neutral AsyncJob observation and control
  * service for the Studio Jobs panel (05_AGENT_HUB_AND_JOBS.md, WP-054).
@@ -144,14 +145,22 @@ export type StudioJobErrorCode =
 	| "CANCEL_FAILED"
 	| "INVALID_ARGUMENT";
 
-export class StudioJobError extends Error {
+export class StudioJobError extends StudioDomainError {
 	constructor(
 		readonly code: StudioJobErrorCode,
 		message: string,
 		readonly snapshot?: StudioJobSnapshot,
 		readonly action?: StudioJobCancelAction,
 	) {
-		super(message);
+		const protocolCode =
+			code === "JOB_GENERATION_CONFLICT" || code === "NOT_OWNER" || code === "INVALID_ARGUMENT"
+				? code
+				: "COMMAND_BLOCKED";
+		super(protocolCode, message, false, {
+			reason: code,
+			...(snapshot === undefined ? {} : { snapshot }),
+			...(action === undefined ? {} : { action }),
+		});
 		this.name = "StudioJobError";
 	}
 }

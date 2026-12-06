@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 /**
  * Presentation-neutral Studio TAN backend service (WP-042).
  *
@@ -61,12 +62,12 @@ function extractAssistantText(message: AssistantMessage | undefined): string {
 
 export type StudioTanErrorCode = "INVALID_ARGUMENT" | "COMMAND_BLOCKED" | "BUSY_STREAMING" | "INTERNAL_ERROR";
 
-export class StudioTanError extends Error {
+export class StudioTanError extends StudioDomainError {
 	constructor(
 		readonly code: StudioTanErrorCode,
 		message: string,
 	) {
-		super(message);
+		super(code, message);
 		this.name = "StudioTanError";
 	}
 }

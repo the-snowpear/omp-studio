@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 import type { LoopConditionConfig, LoopLimitRuntime } from "../../modes/view-model/status-line/loop";
 import type { LoopConditionVerdict } from "../../modes/loop-condition";
 import {
@@ -36,12 +37,12 @@ export interface StudioLoopPort {
 	onError?(error: unknown): void;
 }
 
-export class StudioLoopError extends Error {
+export class StudioLoopError extends StudioDomainError {
 	constructor(
 		readonly code: "INVALID_ARGUMENT" | "COMMAND_BLOCKED",
 		message: string,
 	) {
-		super(message);
+		super(code, message);
 		this.name = "StudioLoopError";
 	}
 }

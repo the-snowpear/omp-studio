@@ -1,3 +1,4 @@
+import { attachApprovalObserver } from "./approval-observer";
 import { logger } from "@oh-my-pi/pi-utils";
 import { MAIN_AGENT_ID } from "../../registry/agent-registry";
 import type { AgentSession } from "../../session/agent-session";
@@ -25,16 +26,7 @@ export async function initializeStudioExtensions(session: AgentSession, runtime:
 		reportSendError: (action, error) => logger.warn("Studio extension send failed", { action, error: error.message }),
 		reportRuntimeError: error => logger.warn("Studio extension runtime failed", { error }),
 	});
-	session.extensionRunner?.setApprovalResolutionObserver?.(event => {
-		if (event.by !== "extension") return;
-		runtime.services.interaction.notifyExternalApprovalResolution({
-			by: "extension",
-			toolCallId: event.toolCallId,
-			toolName: event.toolName,
-			approved: event.approved,
-			...(event.reason === undefined ? {} : { reason: event.reason }),
-		});
-	});
+	attachApprovalObserver(session, runtime.services.interaction);
 }
 
 export function createStudioMainWorkerSupervisor(

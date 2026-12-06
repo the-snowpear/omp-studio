@@ -4,11 +4,11 @@
 
 里程碑提交链：`c6e2e027`（M1）→ `23203e54`（M2）→ `5de7aa91`（M3）→ `ada0df21`（M4）→ `783df8f7`（M5）→ `52e60677`（M6）→ 本报告所在的 M7 提交。M7 同时收录最终 Windows daemon 启动修复、跨阶段 GUI 验收入口及迁移归档；最终完整提交身份可由 `git log --format='%H %s' 52e60677..HEAD` 查询，不在提交自身嵌入不可自洽的哈希。
 
-## 迁移后整改（2026-12-06）
+## 迁移后整改（2026-12-06 至 2026-12-07）
 
 Batch 1 已提交为 `04134586`，修复秘密粘贴与私有通道、工具规则草稿、资源错误、进程诊断、下载命名、GitLab、slash 数值和工作区移动等缺陷。B2-07 单独提交为 `b8d0050`：修正展开 diff 的 `inert` 方向，工具截断说明按当前语言显示；回归覆盖鼠标、键盘操作与同页语言切换。
 
-Batch 2 将设置元数据、只读策略、选项标签和来源值收口，生产设置目录不再初始化大型预览快照；清除跨层重复校验和失效字段，保留执行服务的安全边界。补齐 Runtime 诊断、预测错误码、Forge 中性类型、注册表区域兼容，以及账户、MCP、Skills、资源、表单、语音和无标记预览的语言行为。消息预测的旧 FeatureSettings 与新 Registry 两份预览源均保持默认关闭。
+Batch 2 已提交为 `f8917c48`，将设置元数据、只读策略、选项标签和来源值收口，生产设置目录不再初始化大型预览快照；清除跨层重复校验和失效字段，保留执行服务的安全边界。补齐 Runtime 诊断、预测错误码、Forge 中性类型、注册表区域兼容，以及账户、MCP、Skills、资源、表单、语音和无标记预览的语言行为。消息预测的旧 FeatureSettings 与新 Registry 两份预览源均保持默认关闭。
 
 | Batch 2 验证 | 结果与范围 |
 | --- | --- |
@@ -26,6 +26,41 @@ Batch 2 最终 Runtime 身份为 `19.4.3-studio.30`，摘要 `sha256:808449bb591
 
 GUI 每个组合均在同一挂载页面执行 `zh → en → zh`，检查草稿文字、图片字节与身份、设置搜索、定时/采样草稿、Provider/工具规则草稿及 760×900 英文布局；无标记模式检查演示提示，M5 检查 MCP 挂载/卸载和表单，M6 检查诊断、音色和 GitLab 资源入口。这里的“受控真实分支”使用隔离 typed client；不是新版本安装包、真实账号、付费模型、macOS/Linux 或 SSH 验收，M7 旧 Canary 不能替代当前源码的真机证据。
 
+### Batch 3 模块化整改
+
+本批已完成授权的五项结构调整和对应门禁，独立于 Batch 1/2 提交：
+
+- Runtime 启动生命周期留在 `host/bootstrap.ts`，服务图与 Agent / TAN / OMFG 适配分别进入 `runtime-services.ts`、`agent-adapters.ts`、`task-adapters.ts`；审批观察者共用 `approval-observer.ts`，按 SessionSlot 重绑，配置服务仅释放一次。Runtime ports 保留单一模块安装入口。
+- Host Facade 将评测、Runtime 事件和诊断分别拆到 `evaluations.ts`、`runtime-events.ts`、`runtime-diagnostics.ts`。各领域声明精确操作集合，统一本地命令受理与幂等路径，保留安装写锁、连接同步、终态回执和 Git 刷新顺序；重放不重复执行操作。
+- Dispatcher 使用早返回和清晰分支，领域错误继承 `StudioDomainError`，继续携带原有错误码、重试标志和详细信息。
+- 模型 `models.yml` / `config.yml` 统一通过 YAML 文档节点编辑，Provider 预览与 Host 保存共用映射，保留未知字段、未修改节点的注释和 CRLF；共用对象写成独立节点，避免生成读取端禁用的 YAML alias。Host 显式传入环境变量识别逻辑，保存时继续保留已设置的小写变量引用，切换为空 API Key 时清除旧引用。桌面 `runtime-session.ts` 只协调居民池，单 Worker 的启动、恢复与关闭移到 `single-runtime-worker.ts`，共用类型和工具独立，移除失效的 idle 字段并改用 options 参数。
+- Stats 使用 `database-context.ts` 解除数据库与 rollup 循环依赖，工具来源显式传入 SQL 构造；三个反汇编引擎复用 Python 分页和 checkpoint helper，包括 Binja 直接传输路径；队列富文本对账迁入 overlay，原生接缝只保留注册钩子。
+
+| Batch 3 验证 | 结果与范围 |
+| --- | --- |
+| Host-client-api | 全量测试文件通过；补充环境变量凭据修复后，模型适配、模型参数及 Provider 草稿映射三个切片复查通过 |
+| Desktop 生命周期与安装 | 145/145 通过，覆盖单 Worker、居民池、composition 与安装产物发现；生产门禁再次覆盖核心生命周期 |
+| Renderer 模型页与 YAML | 2 文件、51/51 通过，覆盖预览角色键盘操作、Host 不写入及 YAML 文本结果；表单命令与搜索配置切片亦通过 |
+| `check -- --production` | exit 0，674.6 秒；全部静态规则、编译、核心包、38 个 Renderer 文件及 Renderer/远端 Host/Web Host/沙箱 preload 产物通过 |
+| `test:tooling` | exit 0，165 项，164 通过、1 Windows 条件跳过、0 失败；283.0 秒。ACP 测试夹具修复后，补丁/overlay/协议工具 30/30 通过，最终 `studio.33` 身份与能力哈希 20/20 通过 |
+| `models:catalog:check` | 6,421 模型，目录版本 `e71dcf7da4f4f7de` |
+| Runtime 定向回归 | 启动、服务与分发 14 文件、218 项通过；Stats/Python/队列 7 文件、26 通过、1 Windows 条件跳过，IDA checkpoint 脚本通过 |
+| `omp:verify:patches` 完整干净重放 | 第六轮 exit 0，853.5 秒；175 个测试进程，1,483 通过、7 条件跳过、0 失败；3 个 Python AST、7,888 文件格式、23 项 workspace 类型检查及 CLI smoke 通过，vendor 自动恢复干净 |
+
+Desktop 的祖先产物发现测试曾受到 D 盘缓存祖先目录的真实旧工件影响；测试保留祖先发现断言，并将 locator 候选限制到本测试的临时根内，不更改生产选择规则或夹具版本。模型页测试改为等待角色面板显示后，在该面板内查询按钮，避免对隐藏面板执行全页可访问性查询；键盘选择、无 Host 写入和 YAML 结果断言保持。
+
+首次 Runtime 完整重放在 `acp-lazy-startup.test.ts` 停止：同一测试进程连续启动 RPC / RPC-UI，测试桩在 Runtime 消费 stdin 前抛出 STOP，Windows 的 NUL stdin 偶发尚未释放单例 reader，下一次启动报 `ReadableStream is locked`。原样定向复现三次出现一次失败，显式 EOF 的三次均通过。现仅在设置检查 helper 中为每次启动提供独立、已关闭的输入流，并在 `finally` 恢复 spy；生产 stdin、原 STOP / 设置断言和超时均保持。修复后按正式 runner 默认 stdin 再跑三次，均为 11/11，coding-agent 类型检查通过。
+
+第二轮在 Windows 工作区迁移测试中遇到会话归档目录重命名 `EPERM`。原测试定向三次均通过，额外诊断样本在重命名前捕获到的读取流均已关闭，未确认该失败的根因；没有为此增加产品重试、延时或改动断言。该轮外层 PowerShell 曾异常退出，但验证子进程继续运行；保留真实 node 进程句柄取得退出码 1，官方清理后 vendor 干净。第三轮在系统重启时中断，无最终退出记录；恢复后核对 674 个源文件与 `studio.33` 备份逐字节一致、反向补丁检查通过，再恢复干净 vendor。第四轮沿用相同源码，由 D 盘启动器直接调用官方验证脚本并记录其真实退出码。
+
+第四轮 pi-ai 类型检查报告 `memory allocation of 131072 bytes failed`（Bun exit 9），清理期间 Git 也因进程初始化失败退出。已保存剩余 diff，确认 218 个接缝文件与既有 `studio.33` 备份逐字节一致且反向补丁检查通过，再安全恢复干净 vendor。退出证据为 `omp-1943-b3-runtime-official-4-exit.json`，恢复证据为 `omp-1943-b3-runtime-recovery-4.json`。第五轮在生成 transcript viewer 时报告 Bun `unknown error`，官方清理完成；该生成步骤原样单独复查通过。
+
+第六轮保持同一份源码与官方门禁，完整通过；工作区迁移与 ACP 启动两处均在该轮通过。机器可读结果和完整日志为 D 盘构建缓存的 `omp-1943-b3-runtime-official-6.{json,log}`，真实退出码为同名前缀的 `-exit.json`，最终独立 vendor status 为空。7 项条件跳过来自未启用的 Python／浏览器／桌面集成测试，以及 Windows 不适用的 Bash／短 socket／watchdog 路径。
+
+最终 Runtime 身份为 `19.4.3-studio.33`，摘要 `sha256:0104835c67788df0b8f4012f82a0870538ca2d97dad0ccac2bc02dd65ebe13a0`，456 个 overlay 文件与四份接缝补丁已回收。已通过的根层生产门禁之后仅增加 ACP 测试夹具修复与派生 Runtime 版本更新；最终身份、协议和完整 Runtime 重放均覆盖这些变动。
+
+首轮生产检查的两个 Renderer 用例超时，首轮工具检查的 Bun 启动也达到 30 秒超时。最终生产与工具检查均将各自验证进程限制到两个逻辑核；既有生产检查入口随可用核数降低并行度，未调整测试超时或行为断言。根层日志保存在 D 盘构建缓存的 `omp-1943-b3-*.log`。本批未生成新安装包 Canary，也未追加真实账户、macOS/Linux 或 SSH 验收；B2 的 GUI 覆盖与上述 M7 历史证据不能扩大解释。
+
 ## Runtime、架构与工作台
 
 - M1 修复 Ghidra Worker 的 Python 字符串语法、设置首进 `files` 加载及来源徽章，并隔离 Renderer 的 vendor 图形源码编译边界；M2 对齐新上游目录、Bun / Rust 工具链、原生线程和并发工具模型。IDA、Ghidra、Binary Ninja Worker 增加 `ast.parse` 门禁。
@@ -39,7 +74,7 @@ GUI 每个组合均在同一挂载页面执行 `zh → en → zh`，检查草稿
 
 ## Seam 瘦身与架构结算
 
-以下从 Git 基线 `2dffd7ba`（`v19.2.1` / `studio.22`）与最终工作树逐项计算。接缝文件数为四份 patch 的唯一 `diff --git` 路径；patch 行数包含文件头、上下文和增删行。Overlay 总数包含生产源码、测试及生成镜像，因此与只数 `src/` 的口径不同。最终 patch 已包含 M7 daemon 修改，不能用 M6 HEAD 的旧值代替。
+以下从 Git 基线 `2dffd7ba`（`v19.2.1` / `studio.22`）与 M7 验收工作树（`studio.25`）逐项计算，保留该阶段的历史结算，不包含后续 Batch 1/2/3 整改。接缝文件数为四份 patch 的唯一 `diff --git` 路径；patch 行数包含文件头、上下文和增删行。Overlay 总数包含生产源码、测试及生成镜像，因此与只数 `src/` 的口径不同。M7 patch 已包含 daemon 修改，不能用 M6 HEAD 的旧值代替。
 
 | 指标 | 基线 | 最终 `19.4.3-studio.25` | 变化 |
 | --- | ---: | ---: | ---: |

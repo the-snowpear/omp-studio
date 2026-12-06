@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 import { expandModelMentionTags, type ModelMention } from "../../session/model-mention-syntax";
 import { parseHtmlForm } from "../../tools/html-form/parse";
 import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
@@ -49,7 +50,7 @@ export interface StudioTreeNode {
 	children: StudioTreeNode[];
 }
 
-export class StudioTreeError extends Error {
+export class StudioTreeError extends StudioDomainError {
 	constructor(
 		readonly code:
 			| "INTERACTION_REQUIRED"
@@ -58,9 +59,9 @@ export class StudioTreeError extends Error {
 			| "BUSY_STREAMING"
 			| "BUSY_COMPACTING",
 		message: string,
-		readonly details?: Record<string, unknown>,
+		details?: Record<string, unknown>,
 	) {
-		super(message);
+		super(code, message, false, details);
 		this.name = "StudioTreeError";
 	}
 }

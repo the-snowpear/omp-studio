@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 import { cfgTaskAgentModelOverrides } from "../../task/settings";
 import { splitCliModelSpeed } from "../../config/model-resolver";
 import { MAX_THINKING_SUFFIX_OPTIONS, splitThinkingSuffix } from "../../config/model-selector";
@@ -10,12 +11,12 @@ import { errorMessage } from "@oh-my-pi/pi-utils/type-guards";
 import { AUTO_THINKING, parseConfiguredThinkingLevel } from "../../thinking/levels";
 import type { ConfiguredThinkingLevel } from "../../utils/render-utils";
 
-export class StudioModelControlError extends Error {
+export class StudioModelControlError extends StudioDomainError {
 	constructor(
 		readonly code: "INVALID_ARGUMENT" | "BUSY_STREAMING" | "BUSY_COMPACTING" | "COMMAND_BLOCKED",
 		message: string,
 	) {
-		super(message);
+		super(code, message);
 		this.name = "StudioModelControlError";
 	}
 }

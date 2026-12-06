@@ -1,14 +1,13 @@
 diff --git a/packages/coding-agent/src/cli.ts b/packages/coding-agent/src/cli.ts
-index 79bda08695..f3bfb35374 100755
+index 79bda08695..779e4c0690 100755
 --- a/packages/coding-agent/src/cli.ts
 +++ b/packages/coding-agent/src/cli.ts
-@@ -52,12 +52,17 @@ import {
+@@ -52,12 +52,16 @@ import {
  	TRANSCRIPT_INDEX_WORKER_ARG,
  } from "./cli/worker-selectors";
  import type * as JsProcessEntry from "./eval/js/process-entry";
 +import type * as StudioProjectMoveEntry from "./studio/project-move-worker";
 +import type * as StudioSessionPurgeEntry from "./studio/session-purge-worker";
-+import type * as StudioRuntimePorts from "./studio/runtime-ports";
  import type { WorkerInbound as JsWorkerInbound, WorkerOutbound as JsWorkerOutbound } from "./eval/js/worker-protocol";
  import { DAEMON_WORKER_ARG } from "./daemon/protocol";
  import { MNEMOPI_EMBED_WORKER_ARG } from "./mnemopi/embed-protocol";
@@ -20,16 +19,15 @@ index 79bda08695..f3bfb35374 100755
  import type * as WorkerClient from "./subprocess/worker-client";
  import { captureProgramResumeToken, getProgramResumeToken } from "./utils/program-resume-token";
  
-@@ -160,6 +165,8 @@ async function showHelp(config: CliConfig<CommandMetadata>): Promise<void> {
+@@ -160,6 +164,7 @@ async function showHelp(config: CliConfig<CommandMetadata>): Promise<void> {
   * tarball installs all exercise it on every CI run.
   */
  async function runSmokeTest(): Promise<void> {
-+	const { installStudioRuntimePorts }: typeof StudioRuntimePorts = require("./studio/runtime-ports");
-+	installStudioRuntimePorts();
++	require("./studio/runtime-ports");
  	const { smokeTestSpotlightWorker, smokeTestSyncWorker, startServer } = await import("@oh-my-pi/omp-stats");
  	const { smokeTestTinyTitleWorker } = await import("./tiny/title-client");
  	const { smokeTestSttWorker } = await import("./stt/asr-client");
-@@ -198,8 +205,12 @@ async function runSmokeTest(): Promise<void> {
+@@ -198,8 +203,12 @@ async function runSmokeTest(): Promise<void> {
  		await smokeTestComputerWorker();
  		await smokeTestTtsWorker();
  		await smokeTestMnemopiEmbedWorker();
@@ -43,7 +41,7 @@ index 79bda08695..f3bfb35374 100755
  	} finally {
  		await cleanupDaemon();
  	}
-@@ -215,7 +226,20 @@ const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
+@@ -215,7 +224,20 @@ const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
  const STT_WORKER_ARG = "__omp_worker_stt";
  const TTS_WORKER_ARG = "__omp_worker_tts";
  
@@ -65,25 +63,23 @@ index 79bda08695..f3bfb35374 100755
  	if (arg === TINY_WORKER_ARG) {
  		await runTinyWorker();
  		return true;
-@@ -257,6 +281,8 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
+@@ -257,6 +279,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
  	if (arg === COMPUTER_WORKER_ARG) {
  		const parentPort = getWorkerParentPort();
  		if (parentPort) installWorkerInbox(parentPort);
-+		const { installStudioRuntimePorts }: typeof StudioRuntimePorts = require("./studio/runtime-ports");
-+		installStudioRuntimePorts();
++		require("./studio/runtime-ports");
  		const { startComputerWorker } = await import("./tools/computer/worker-entry");
  		startComputerWorker();
  		return true;
-@@ -270,6 +296,8 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
+@@ -270,6 +293,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
  	if (arg === SUBAGENT_WORKER_ARG) {
  		const parentPort = getWorkerParentPort();
  		if (parentPort) installWorkerInbox(parentPort);
-+		const { installStudioRuntimePorts }: typeof StudioRuntimePorts = require("./studio/runtime-ports");
-+		installStudioRuntimePorts();
++		require("./studio/runtime-ports");
  		await import("./thread/subagent-worker-entry");
  		return true;
  	}
-@@ -336,6 +364,11 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
+@@ -336,6 +360,11 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
  		await runAutoUpdateWorker();
  		return true;
  	}
@@ -95,7 +91,7 @@ index 79bda08695..f3bfb35374 100755
  	return false;
  }
  
-@@ -545,7 +578,10 @@ export async function runCli(argv: string[]): Promise<void> {
+@@ -545,7 +574,10 @@ export async function runCli(argv: string[]): Promise<void> {
  	if (isWorker) {
  		// Invoke dispatch first so its inbox is installed before asynchronous
  		// process-name setup yields; neither dependency belongs in prepaint.
@@ -107,7 +103,7 @@ index 79bda08695..f3bfb35374 100755
  		if (!dispatched) {
  			process.stderr.write(`Error: unknown worker selector: ${workerSelector}\n`);
  			process.exitCode = 1;
-@@ -597,6 +633,14 @@ export async function runCli(argv: string[]): Promise<void> {
+@@ -597,6 +629,14 @@ export async function runCli(argv: string[]): Promise<void> {
  	// A failed install is reported once the launch has a warning sink (`main.ts`,
  	// `ensureSqliteLockShim`); this module stays free of pi-utils' env snapshot.
  	if (isProcessEntry && !helpOrVersion) installSqliteLockShim();

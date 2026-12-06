@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 import { randomUUID } from "node:crypto";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { AssistantMessage, Judge } from "@oh-my-pi/pi-ai";
@@ -69,13 +70,13 @@ export type StudioOmfgCommitResult =
 	| { committed: true; scope: StudioOmfgScope; ruleName: string }
 	| { committed: false; reason: "cancelled"; scope: StudioOmfgScope; ruleName: string };
 
-export class StudioOmfgError extends Error {
+export class StudioOmfgError extends StudioDomainError {
 	constructor(
 		readonly code: "INVALID_ARGUMENT" | "INTERACTION_STALE" | "COMMAND_BLOCKED" | "INTERNAL_ERROR",
 		message: string,
 		readonly partial = false,
 	) {
-		super(message);
+		super(code, message, false, partial ? { partial: true } : undefined);
 		this.name = "StudioOmfgError";
 	}
 }

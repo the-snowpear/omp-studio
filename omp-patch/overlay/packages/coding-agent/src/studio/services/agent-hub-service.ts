@@ -1,3 +1,5 @@
+import { StudioDomainError } from "../domain-error";
+import type { StudioProtocolError } from "../bridge-protocol";
 /**
  * StudioAgentHubService - presentation-neutral agent roster and control
  * service for the Studio Agent Hub (05_AGENT_HUB_AND_JOBS.md, WP-050..WP-053).
@@ -267,14 +269,22 @@ export type StudioAgentHubErrorCode =
 	| "STALE_CURSOR"
 	| "INVALID_ARGUMENT";
 
-export class StudioAgentHubError extends Error {
+export class StudioAgentHubError extends StudioDomainError {
 	constructor(
 		readonly code: StudioAgentHubErrorCode,
 		message: string,
 		readonly snapshot?: StudioAgentSnapshot,
 		readonly action?: StudioDestructiveAction,
 	) {
-		super(message);
+		let protocolCode: StudioProtocolError["code"] = "COMMAND_BLOCKED";
+		if (code === "AGENT_GENERATION_CONFLICT" || code === "NOT_OWNER") protocolCode = code;
+		else if (code === "INVALID_ARGUMENT" || code === "INVALID_CURSOR") protocolCode = "INVALID_ARGUMENT";
+		else if (code === "STALE_CURSOR") protocolCode = "STATE_VERSION_CONFLICT";
+		super(protocolCode, message, false, {
+			reason: code,
+			...(snapshot === undefined ? {} : { snapshot }),
+			...(action === undefined ? {} : { action }),
+		});
 		this.name = "StudioAgentHubError";
 	}
 }

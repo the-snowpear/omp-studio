@@ -1,3 +1,4 @@
+import { StudioDomainError } from "../domain-error";
 import { flattenRichText, type RichText, type RichTextPart, type RichTextAtom } from "@oh-my-pi/pi-wire";
 import { richTextFromProviderText, type ProviderWireResolver } from "../../atoms/format";
 import { buildWireReferenceResolver } from "../../atoms/session-refs";
@@ -117,12 +118,12 @@ export type StudioSessionTranscriptContext = {
 	sessionManager?: StudioSessionTranscriptSessionManager | null;
 };
 
-export class StudioSessionTranscriptError extends Error {
+export class StudioSessionTranscriptError extends StudioDomainError {
 	constructor(
 		readonly code: "INVALID_ARGUMENT" | "CURSOR_STALE" | "COMMAND_BLOCKED",
 		message: string,
 	) {
-		super(message);
+		super(code, message);
 		this.name = "StudioSessionTranscriptError";
 	}
 }
