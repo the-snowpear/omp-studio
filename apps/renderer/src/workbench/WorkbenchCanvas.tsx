@@ -1193,12 +1193,13 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   // Idempotent: a no-op as soon as the store has nothing open.
   useEffect(() => {
     if (!executionMatches || snapshot?.isStreaming !== false) return;
+    if (snapshot.isCompacting) return;
     // OMP 18.12: the run ended only to wait for background jobs; their result resumes it.
     if (snapshot?.awaitingAsyncWork === true) return;
     if (!runStreaming.settled && abortGeneration === 0) return;
     if (hasLiveActivityProgress(convoRef.current.state)) return;
     convoRef.current.settleOpenTurns();
-  }, [abortGeneration, executionMatches, runStreaming.settled, snapshot?.isStreaming, snapshot?.awaitingAsyncWork]);
+  }, [abortGeneration, executionMatches, runStreaming.settled, snapshot?.isStreaming, snapshot?.isCompacting, snapshot?.awaitingAsyncWork]);
   // Composer / abort / queue flush are write surfaces: follow the live Runtime,
   // including the send → isStreaming snapshot gap. Preview must not replace this
   // with the t1 demo story or the stop button appears while core.abort stays gated.
@@ -3050,8 +3051,13 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                       disabled={!abortAllowed}
                       onClick={() => {
                         if (preview) return;
+                        const assistant = convo.engine.getSnapshot().rows.findLast((row) => row.type === "assistant");
+                        const stoppedTurnId = assistant?.turnOpen === true ? assistant.turnId : undefined;
                         void run("core.abort", {}).then((ok) => {
-                          if (ok) setAbortGeneration((generation) => generation + 1);
+                          if (ok) {
+                            if (stoppedTurnId !== undefined) convo.engine.settleOpenTurns(stoppedTurnId);
+                            setAbortGeneration((generation) => generation + 1);
+                          }
                         });
                       }}
                       data-tip={t("composer.stop")}

@@ -1293,10 +1293,11 @@ export function hasAssistantText(segments: readonly AssistantSegment[]): boolean
 
 /* ---------- 会话级变更（右侧 Changes 页签） ---------- */
 
-/** 连续 assistant 行的闭区间；非 assistant 行切开一轮。 */
-export type AssistantRunRange = {
+/** 本轮首尾两条 assistant 行之间的闭区间。 */
+type SessionChangeTurnRange = {
   readonly start: number;
   readonly end: number;
+  readonly turnId: string | undefined;
 };
 
 export const SESSION_CHANGE_LAST_ID = "last";
@@ -1319,26 +1320,39 @@ export type SessionChangeScope = {
   readonly segments: readonly AssistantSegment[];
 };
 
-/** 非 assistant 行切开的连续 assistant 段。与对话 TurnDiffCard 的 turn 口径一致。 */
-export function assistantRunRanges(rows: readonly TimelineRow[]): readonly AssistantRunRange[] {
-  const ranges: AssistantRunRange[] = [];
+function isChangeTurnBoundary(row: TimelineRow, turnId: string | undefined): boolean {
+  return row.type === "resetBoundary" || (
+    row.type === "user" && row.pending === undefined && (turnId === undefined || row.turnId !== turnId)
+  );
+}
+
+/** 压缩提示可以出现在同一轮中。旧记录没有 turnId 时，沿用用户消息和重置边界。 */
+export function sessionChangeTurnRanges(rows: readonly TimelineRow[]): readonly SessionChangeTurnRange[] {
+  const ranges: SessionChangeTurnRange[] = [];
   let start = -1;
-  const flush = (endExclusive: number) => {
-    if (start >= 0 && endExclusive > start) ranges.push({ start, end: endExclusive - 1 });
+  let end = -1;
+  let turnId: string | undefined;
+  const flush = () => {
+    if (start >= 0) ranges.push({ start, end, turnId });
     start = -1;
+    turnId = undefined;
   };
   for (let index = 0; index < rows.length; index += 1) {
-    if (rows[index]?.type === "assistant") {
-      if (start < 0) start = index;
+    const row = rows[index]!;
+    if (row.type !== "assistant") {
+      if (isChangeTurnBoundary(row, turnId)) flush();
       continue;
     }
-    flush(index);
+    if (row.turnId !== undefined && turnId !== undefined && row.turnId !== turnId) flush();
+    if (start < 0) start = index;
+    end = index;
+    turnId ??= row.turnId;
   }
-  flush(rows.length);
+  flush();
   return ranges;
 }
 
-function rangeTurnId(rows: readonly TimelineRow[], range: AssistantRunRange): string {
+function rangeTurnId(rows: readonly TimelineRow[], range: SessionChangeTurnRange): string {
   const row = rows[range.end];
   return row?.type === "assistant" ? row.itemId : `turn:${range.start}-${range.end}`;
 }
@@ -1346,8 +1360,8 @@ function rangeTurnId(rows: readonly TimelineRow[], range: AssistantRunRange): st
 /** 与 `listSessionChangeTurns` 同一套 id：最后一段为 last，其余为该段末行 itemId。 */
 export function sessionChangeTurnIdForRange(
   rows: readonly TimelineRow[],
-  range: AssistantRunRange,
-  ranges: readonly AssistantRunRange[] = assistantRunRanges(rows),
+  range: SessionChangeTurnRange,
+  ranges: readonly SessionChangeTurnRange[] = sessionChangeTurnRanges(rows),
 ): string {
   const last = ranges[ranges.length - 1];
   if (last !== undefined && last.start === range.start && last.end === range.end) {
@@ -1356,16 +1370,11 @@ export function sessionChangeTurnIdForRange(
   return rangeTurnId(rows, range);
 }
 
-function filesInRange(rows: readonly TimelineRow[], range: AssistantRunRange): TurnFileChange[] {
-  const segments: AssistantSegment[] = [];
-  for (let i = range.start; i <= range.end; i += 1) {
-    const row = rows[i];
-    if (row?.type === "assistant") segments.push(...row.segments);
-  }
-  return collectTurnFileChanges(segments);
+function filesInRange(rows: readonly TimelineRow[], range: SessionChangeTurnRange): TurnFileChange[] {
+  return collectTurnFileChanges(segmentsInRange(rows, range));
 }
 
-function segmentsInRange(rows: readonly TimelineRow[], range: AssistantRunRange): readonly AssistantSegment[] {
+function segmentsInRange(rows: readonly TimelineRow[], range: SessionChangeTurnRange): readonly AssistantSegment[] {
   const segments: AssistantSegment[] = [];
   for (let i = range.start; i <= range.end; i += 1) {
     const row = rows[i];
@@ -1390,7 +1399,7 @@ function changePathMatches(path: string, focus: string): boolean {
 
 /** 轮次菜单：最近一轮（跟随最新段）+ 有改动的历史轮 + 本会话。 */
 export function listSessionChangeTurns(rows: readonly TimelineRow[], zh = isZh()): SessionChangeTurn[] {
-  const ranges = assistantRunRanges(rows);
+  const ranges = sessionChangeTurnRanges(rows);
   const last = ranges[ranges.length - 1];
   const items: SessionChangeTurn[] = [{
     id: SESSION_CHANGE_LAST_ID,
@@ -1432,7 +1441,7 @@ export function sessionChangeScope(rows: readonly TimelineRow[], turnId: string,
       segments,
     };
   }
-  const ranges = assistantRunRanges(rows);
+  const ranges = sessionChangeTurnRanges(rows);
   if (turnId !== SESSION_CHANGE_LAST_ID) {
     let historyIndex = 0;
     for (let index = 0; index < ranges.length - 1; index += 1) {
@@ -1462,7 +1471,7 @@ export function sessionChangeScope(rows: readonly TimelineRow[], turnId: string,
 
 /** 从后往前找改过该路径的一轮；最后一段用 last id，便于跟随新 turn。 */
 export function sessionChangeTurnIdForPath(rows: readonly TimelineRow[], path: string): string | undefined {
-  const ranges = assistantRunRanges(rows);
+  const ranges = sessionChangeTurnRanges(rows);
   for (let index = ranges.length - 1; index >= 0; index -= 1) {
     const range = ranges[index]!;
     if (!filesInRange(rows, range).some((file) => changePathMatches(file.path, path))) continue;
@@ -1754,19 +1763,6 @@ export function saPill(agent: SubagentView | string): { cls: string; label: stri
    TaskProgressDock（todolist / 本轮 diff 胶囊）空转。
    ============================================================ */
 
-function assistantSegmentsOf(rows: readonly TimelineRow[]): AssistantSegment[] {
-  const segments: AssistantSegment[] = [];
-  for (const row of rows) {
-    if (row.type === "assistant") segments.push(...row.segments);
-  }
-  return segments;
-}
-
-function lastAssistantRunRange(rows: readonly TimelineRow[]): AssistantRunRange | undefined {
-  const ranges = assistantRunRanges(rows);
-  return ranges[ranges.length - 1];
-}
-
 /** `blocked` is read-only legacy transcript compatibility, not a status offered by native Todo. */
 export type TodoStatus = "pending" | "in_progress" | "completed" | "abandoned" | "blocked";
 
@@ -1913,25 +1909,17 @@ export function todoHudVisible(todos: readonly TodoTask[]): boolean {
   return todos.some((task) => task.status === "pending" || task.status === "in_progress" || task.status === "blocked");
 }
 
-function lastUserRowIndex(rows: readonly TimelineRow[]): number {
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
-    if (rows[index]?.type === "user") return index;
-  }
-  return -1;
-}
-
 /**
  * Session HUD: latest session todo snapshot (OMP live HUD) plus files from the
  * current turn. A new user message starts a turn — previous-turn files drop;
  * completed-only todos stay hidden, matching OMP after auto-clear / `/new`.
  */
 export function sessionTaskProgress(rows: readonly TimelineRow[]): TaskProgress {
-  const latest = collectLatestTodos(assistantSegmentsOf(rows));
+  const latest = collectLatestTodos(allAssistantSegments(rows));
   const todos = todoHudVisible(latest) ? latest : [];
-  const run = lastAssistantRunRange(rows);
-  const user = lastUserRowIndex(rows);
-  if (run === undefined || (user >= 0 && run.end < user)) {
+  const turn = sessionChangeTurnRanges(rows).at(-1);
+  if (turn === undefined || rows.slice(turn.end + 1).some((row) => isChangeTurnBoundary(row, turn.turnId))) {
     return { todos, files: [] };
   }
-  return { todos, files: collectTurnFileChanges(assistantSegmentsOf(rows.slice(run.start, run.end + 1))) };
+  return { todos, files: filesInRange(rows, turn) };
 }
