@@ -1368,6 +1368,7 @@
   display: flex;
   flex-direction: column;
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 /* 直接子选择器：面板根的直接子按钮才是悬浮位；排队栏头行里的同名按钮
@@ -1579,11 +1580,34 @@
   white-space: nowrap;
 }
 .tl-detail.is-path {
+  position: relative;
+  text-overflow: clip;
   font-family: var(--font-mono);
   font-size: calc(12px * var(--text-font-scale));
   text-decoration: underline;
   text-underline-offset: 2px;
   text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+/* Keep short paths at their natural width while the overlaid size container
+   supplies the visible width for the sidebar's hover-scroll calculation. */
+.tl-path-sizer { visibility: hidden; }
+.tl-path-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  container-type: inline-size;
+  text-decoration: inherit;
+}
+.tl-path-scroll { text-decoration: inherit; }
+.tl-row:is(:hover, :focus-visible) .tl-path-clip,
+.tl-file-link:focus-visible .tl-path-clip { text-overflow: clip; }
+.tl-row:is(:hover, :focus-visible) .tl-path-scroll,
+.tl-file-link:focus-visible .tl-path-scroll {
+  display: inline-block;
+  white-space: nowrap;
+  transform: translateX(min(100cqw - 100%, 0px));
+  transition: transform var(--dur-marquee) linear calc(var(--tip-delay) + var(--dur-slower));
 }
 .tl-diff {
   display: inline-flex;
@@ -1887,6 +1911,12 @@
 .tt-hit.add .m-mark { color: var(--git-added); }
 .tt-hit .m-line { color: var(--text-faint); min-width: 24px; text-align: right; font-variant-numeric: tabular-nums; }
 .tt-hit .m-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tc-body .grep-match {
+  color: inherit;
+  background: color-mix(in srgb, var(--amber) 24%, transparent);
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--amber) 55%, transparent);
+  border-radius: 2px;
+}
 .tc-edit-multi .tc-diff { border-left: none; border-right: none; border-bottom: none; border-radius: 0; }
 .tc-edit-file + .tc-edit-file { border-top: 1px solid var(--border); }
 .tc-find-hit {

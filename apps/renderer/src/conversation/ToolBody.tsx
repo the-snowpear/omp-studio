@@ -8,6 +8,8 @@ import type { JsonValue } from "@omp-studio/client-contract";
 import { Icon } from "../icons";
 import { bashDisplay } from "./bashDisplay";
 import { ChunkedRows, ChunkedText } from "./textChunks";
+import { renderGrepMatches, useGrepMatches, type GrepSearch } from "./grepHighlight";
+import type { GrepMatchRange } from "./grepMatches";
 import { jsonRecord, jsonString, type ToolView } from "./conversationViewModel";
 import { useToolFileLink } from "../files/fileLinks";
 import { useBrowserReveal } from "../browser/browserRevealContext";
@@ -198,12 +200,14 @@ function MatchHitRow({
   line,
   text,
   tokens,
+  matchRanges,
   probe,
 }: {
   filePath: string;
   line: string;
   text: string;
   tokens: ReturnType<typeof useHighlightedBatch>[number];
+  matchRanges: readonly GrepMatchRange[] | undefined;
   probe: boolean;
 }) {
   const lineNumber = parsePositiveLine(line);
@@ -226,7 +230,7 @@ function MatchHitRow({
         } : undefined}
       >
         <span className="m-line">{line}</span>
-        <span className="m-text">{tokens && tokens.length > 0 ? renderHighlightTokens(tokens) : text}</span>
+        <span className="m-text">{renderGrepMatches(text, matchRanges, tokens)}</span>
       </div>
       {fileLink.menu}
     </>
@@ -360,7 +364,7 @@ function DefaultBody({ tool }: { tool: ToolView }) {
   );
 }
 
-function MatchTree({ matches, count, lang }: { matches: JsonValue | undefined; count?: string; lang?: string | undefined }) {
+function MatchTree({ matches, count, lang, search }: { matches: JsonValue | undefined; count?: string; lang?: string | undefined; search?: GrepSearch | undefined }) {
   const files: Array<{ file: string; count?: number; rows: Array<{ line: string; text: string }> }> = [];
   if (Array.isArray(matches)) {
     const grouped = new Map<string, { count?: number; rows: Array<{ line: string; text: string }> }>();
@@ -412,6 +416,7 @@ function MatchTree({ matches, count, lang }: { matches: JsonValue | undefined; c
   const live = useContext(ToolCardLive);
   const rootRef = useRef<HTMLDivElement>(null);
   const highlighted = useHighlightedBatch(batchEntries, { disabled: live, rootRef });
+  const matchRanges = useGrepMatches(batchEntries.map((entry) => entry.text), search);
   return (
     <>
       {count ? <div className="tc-summary">{count}</div> : null}
@@ -434,6 +439,7 @@ function MatchTree({ matches, count, lang }: { matches: JsonValue | undefined; c
                       line={row.line}
                       text={row.text}
                       tokens={tokens}
+                      matchRanges={matchRanges[baseOffset + index]}
                       probe={probe}
                     />
                   );
@@ -815,8 +821,16 @@ function TaskBody({ tool }: { tool: ToolView }) {
   );
 }
 
+function GrepOutput({ text, search, codeFrame = false }: { text: string; search: GrepSearch | undefined; codeFrame?: boolean }) {
+  const ranges = useGrepMatches([text], search, codeFrame);
+  return <ScrollPane className="codeblock">{renderGrepMatches(text, ranges[0])}</ScrollPane>;
+}
+
 function GrepBody({ tool }: { tool: ToolView }) {
   const fields = toolFields(tool);
+  const pattern = jsonString(fields.pattern);
+  // AST patterns contain metavariables, not regular expressions.
+  const search = toolKind(tool) === "grep" && pattern ? { pattern, caseSensitive: fields.case !== false } : undefined;
   const matchCount = jsonNumber(fields.matchCount);
   const fileCount = jsonNumber(fields.fileCount);
   const count = jsonString(fields.count) ?? (matchCount === undefined
@@ -836,12 +850,14 @@ function GrepBody({ tool }: { tool: ToolView }) {
         <>
           <MatchTree
             matches={matches}
+            search={search}
             lang={jsonString(fields.lang)}
             {...(count === undefined ? {} : { count })}
           />
-          {display ? <ScrollPane className="codeblock">{display}</ScrollPane> : null}
+          {display ? <GrepOutput text={display} search={search} codeFrame /> : null}
         </>
-      ) : tool.output ? <ScrollPane className="codeblock">{tool.output}</ScrollPane> : null}
+      ) : display ? <GrepOutput text={display} search={search} codeFrame />
+        : tool.output ? <GrepOutput text={tool.output} search={search} /> : null}
     </>
   );
 }

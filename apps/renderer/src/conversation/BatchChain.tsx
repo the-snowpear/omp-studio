@@ -333,6 +333,13 @@ const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail
   // 行上有缩略图按钮时，行本身不能再是 <button>（按钮不能嵌按钮），与可打开文件的标题行走同一个 div 分支。
   const rowAsDiv = fileLink.openable || imageEntries.length > 0;
   const rowClassName = `tl-row${failed ? " is-error" : ""}${running ? " is-running" : ""}`;
+  const isPath = fileMeta !== undefined || kind === "glob";
+  const detailText = <span className={`tl-detail${isPath ? " is-path" : ""}`}>
+    {isPath ? <>
+      <span className="tl-path-sizer" aria-hidden="true">{detail}</span>
+      <span className="tl-path-clip"><span className="tl-path-scroll">{detail}</span></span>
+    </> : detail}
+  </span>;
   const detailNode = detail ? (
     <>
       <span className="tl-sep">·</span>
@@ -355,7 +362,7 @@ const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail
               <Icon name={fileMeta.icon} extra="sm" />
             </span>
           ) : null}
-          <span className={`tl-detail${fileMeta !== undefined || kind === "glob" ? " is-path" : ""}`}>{detail}</span>
+          {detailText}
         </button>
       ) : (
         <>
@@ -364,7 +371,7 @@ const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail
               <Icon name={fileMeta.icon} extra="sm" />
             </span>
           ) : null}
-          <span className={`tl-detail${fileMeta !== undefined || kind === "glob" ? " is-path" : ""}`}>{detail}</span>
+          {detailText}
         </>
       )}
     </>
