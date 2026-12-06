@@ -3174,6 +3174,36 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .task-dock-note { margin: 0 0 var(--sp-6); color: var(--text-3); font-size: var(--fs-11); line-height: 1.5; overflow-wrap: anywhere; }
 .task-dock-note.is-warning { display: flex; align-items: flex-start; gap: var(--sp-4); color: var(--amber); }
 .task-dock-partial { display: inline-flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-11); color: var(--amber); }
+.task-dock-scope {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 22px;
+  margin-bottom: var(--sp-4);
+  padding: 0 var(--sp-4) var(--sp-4);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.task-dock-scope .icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.task-dock-scope-kind,
+.task-dock-scope-sep { flex: none; }
+.task-dock-scope-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.task-dock-scope-path.is-tail,
+.task-dock-file-dir {
+  direction: rtl;
+  text-align: left;
+}
 .task-dock-file {
   gap: var(--sp-6);
   padding: 0 var(--sp-4);
@@ -3201,14 +3231,26 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 }
 .task-dock-file-open:focus-visible { outline: 1.5px solid var(--accent-border); outline-offset: 1px; }
 .task-dock-file-name {
+  display: inline-flex;
+  align-items: baseline;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 72%;
   font-size: var(--fs-12);
   font-weight: var(--fw-medium);
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+.task-dock-file-name:only-child { max-width: 100%; }
+.task-dock-file-stem {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.task-dock-file-ext { flex: none; }
 .task-dock-file-dir {
+  flex: 0 9999 auto;
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: calc(10.5px * var(--text-font-scale));
   color: var(--text-faint);

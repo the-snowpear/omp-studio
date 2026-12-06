@@ -2437,6 +2437,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               <TaskProgressDock
                 todos={taskProgress.todos}
                 files={taskProgress.files}
+                workspaceRoot={preview ? undefined : activeWorkspace?.root}
                 {...(preview ? { demo: true } : {})}
                 onReview={() => openChanges({ turnId: SESSION_CHANGE_LAST_ID })}
                 onOpen={(path) => openChanges({ path })}
