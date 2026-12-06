@@ -1204,6 +1204,7 @@ const zhRaw = {
     "noAvailableModels": "没有可用模型",
     "noMatchingModels": "没有匹配的模型",
     "previewModelNote": "演示数据，不写入本机配置",
+    "modelUnverifiedNote": "模型可用性尚未验证；所选模型会在发送首条消息时应用并初始化会话。",
     "model": "模型",
     "thinkingNotSupported": "不支持",
     "thinkingApplying": "正在应用",

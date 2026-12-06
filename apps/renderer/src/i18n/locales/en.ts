@@ -1204,6 +1204,7 @@ export const en: LocaleDictionary = {
     "noAvailableModels": "No available models",
     "noMatchingModels": "No matching models",
     "previewModelNote": "Demo data, does not write to local config",
+    "modelUnverifiedNote": "Model availability is not verified yet. The selected model will be applied when you send your first message and initialize the conversation.",
     "model": "Model",
     "thinkingNotSupported": "Not supported",
     "thinkingApplying": "Applying",

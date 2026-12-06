@@ -11,6 +11,7 @@ import { FileDockInstances } from "../files/FileDockInstances";
 import { DiagramDockInstances } from "../diagrams/DiagramDockInstances";
 import { useTerminalStore } from "../terminalSessions";
 import { SharedSurface, useConversationWorkspace, useConversationView, useConversationDom } from "../conversationWorkspace/Context";
+import { isDraftInteractiveReady, type DraftSessionPreset } from "../conversationWorkspace/model";
 import { browserReferenceSnapshot } from "../composer/browserReference";
 import type { BrowserElementReference } from "@omp-studio/studio-protocol";
 import { EnvironmentDockCard } from "../environment/EnvironmentCard";
@@ -226,7 +227,7 @@ const PROMPT_SEND_PHASE_LABEL: Record<PromptSendPhase, string> = {
   initiating: "Initiating",
 };
 
-export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, onComposerDraftChange, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
+export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, onComposerDraftChange, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
   workbenchVisible: boolean;
   railMode: "hidden" | "expanded" | "compact";
   state: ViewState;
@@ -242,7 +243,11 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   sessionCreating?: boolean;
   waitForNewSession?: () => Promise<NewSessionWaitResult>;
   /** Start session.create when sending from an empty workbench with no live session. */
-  ensureNewSession?: (model?: string) => void;
+  ensureNewSession?: (preset?: DraftSessionPreset) => void;
+  draftPresetEditable?: boolean;
+  draftPreset?: DraftSessionPreset;
+  onDraftPresetChange?: (preset: DraftSessionPreset) => void;
+  retryDraftPreset?: (sessionId: SessionId) => Promise<void>;
   previewProjectId?: string;
   previewThreadId?: string;
   onPreviewDeckWait?: (kind: ThreadWaitKind | undefined) => void;
@@ -396,6 +401,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const promptDispatchGate = useMemo(createComposerDispatchGate, []);
   useEffect(() => () => promptUnsub.current?.(), []);
   const { preview, marks } = usePreviewMode();
+  const draftInteractiveReady = isDraftInteractiveReady(mdi?.document, preview, state.model.workspaces !== undefined);
+  const contentLoading = state.loading && !draftInteractiveReady;
   const treeConfirm = useUserMessageTreeConfirm(preview);
   const agentViewBook = sharedSubagentViewBook;
   const contextInspectorOpened = usePanelOpened("context-viewer");
@@ -1010,7 +1017,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   // the only fallback drafts/queue rows/active-row marks may use.
   // Preview is a display-layer story (its t1 run has no real session.create) and
   // keeps the old verdict; its queue is a local fixture, never a Host write.
-  const composerTarget = { selectedSessionId, sessionCreating, liveSessionId: snapshot?.sessionId };
+  const composerTarget = { selectedSessionId, sessionCreating: sessionCreating || draftPresetEditable, liveSessionId: snapshot?.sessionId };
   const composerOwner = composerOwnerSessionId(composerTarget) as SessionId | undefined;
   useEffect(() => {
     if (submittedPrompt === undefined || submittedPrompt.sessionId !== undefined || composerOwner === undefined) return;
@@ -1217,6 +1224,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     : composerRunning ? "running" : "idle";
   // Title freezes on the first accepted prompt; later drafts never override it.
   const provisionalTitle = submittedPromptTitle ?? provisionalThreadTitle(draft.text);
+  const provisionalOwner = composerOwner ?? (!preview ? mdi?.document.id as SessionId | undefined : undefined);
   const lastComposerOwnerRef = useRef<SessionId | undefined>(undefined);
   useEffect(() => {
     // The surface stopped owning the previous session (session switch or new
@@ -1225,20 +1233,20 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     // and no row menu, so only a restart could remove it. Sent conversations
     // keep their row; the reconciler decides that.
     const previousOwner = lastComposerOwnerRef.current;
-    lastComposerOwnerRef.current = composerOwner;
-    if (!preview && previousOwner !== undefined && previousOwner !== composerOwner) {
+    lastComposerOwnerRef.current = provisionalOwner;
+    if (!preview && previousOwner !== undefined && previousOwner !== provisionalOwner) {
       onProvisionalSessionChange?.({ sessionId: previousOwner, visible: false, running: false, submitted: false, final: true });
     }
     const visible = textReady || provisionalTitle !== undefined || running;
     onProvisionalSessionChange?.({
-      ...(composerOwner === undefined ? {} : { sessionId: composerOwner }),
+      ...(provisionalOwner === undefined ? {} : { sessionId: provisionalOwner }),
       ...(workspaceId === undefined ? {} : { workspaceId: workspaceId as WorkspaceId }),
       visible,
       ...(provisionalTitle === undefined ? {} : { title: provisionalTitle }),
       running,
       submitted: submittedPromptTitle !== undefined || running,
     });
-  }, [onProvisionalSessionChange, provisionalTitle, running, composerOwner, submittedPromptTitle, textReady, workspaceId, preview]);
+  }, [onProvisionalSessionChange, provisionalTitle, running, provisionalOwner, submittedPromptTitle, textReady, workspaceId, preview]);
   useEffect(() => {
     if (preview || !snapshot || !composerOwner || executionTarget.id) return;
     conversationViewLeases.setOwnerKnown();
@@ -1332,10 +1340,11 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   // A live turn stays clickable; Runtime applies the write on the next prompt.
   const approvalMode: ApprovalMode = preview
     ? previewApprovalMode
-    : executionMatches
-      ? (snapshot?.approvalMode ?? "yolo")
-      : "yolo";
-  const approvalIndeterminate = !preview && !executionMatches;
+    : (draftPresetEditable ? draftPreset?.approvalMode : undefined)
+      ?? (executionMatches ? snapshot?.approvalMode : undefined)
+      ?? "yolo";
+  const approvalIndeterminate = !preview && (!executionMatches || snapshot === undefined)
+    && (!draftPresetEditable || draftPreset?.approvalMode === undefined);
   const approvalNextTurnOnly =
     !preview &&
     executionMatches &&
@@ -1367,7 +1376,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       if (!runtimeConnected || !executionMatches) {
         const model = name === "session.model.set" ? (input as CommandInput<"session.model.set">).selector : undefined;
         if (expected.selectedSessionId === undefined) {
-          ensureNewSession?.(model);
+          ensureNewSession?.(model === undefined ? undefined : { model: { selector: model, roleId: null } });
           const ready = await waitForNewSession?.();
           if (ready && !ready.ok) throw new Error(ready.error);
           createdSessionId = ready?.sessionId;
@@ -1686,11 +1695,14 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (executionTarget.id) throw new Error(zhRef.current ? "远程工作区暂不支持本机听写 / Local dictation is unavailable for remote workspaces" : "Local dictation is unavailable for remote workspaces");
     let readySessionId: SessionId | undefined;
     if (expected.selectedSessionId === undefined) {
-      if (!snapshot) ensureNewSession?.();
+      if (!snapshot || draftPresetEditable) ensureNewSession?.(draftPreset);
       const ready = await waitForNewSession?.();
       signal.throwIfAborted();
       if (ready && !ready.ok) throw new Error(ready.error);
       readySessionId = ready?.sessionId;
+    } else if (retryDraftPreset) {
+      await retryDraftPreset(expected.selectedSessionId as SessionId);
+      signal.throwIfAborted();
     }
     if (worktreeWait.current) await worktreeWait.current.promise;
     signal.throwIfAborted();
@@ -1701,7 +1713,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       ...(expected.selectedThreadId ? { selectedThreadId: expected.selectedThreadId } : {}),
     });
     signal.throwIfAborted();
-    if (selectedTargetRef.current.selectedSessionId !== expected.selectedSessionId || selectedTargetRef.current.selectedThreadId !== expected.selectedThreadId) throw new Error(zhRef.current ? "听写准备期间已切换会话 / The dictation target changed" : "The dictation target changed while preparing dictation");
+    if (promptTargetChanged({ sent: expected, current: selectedTargetRef.current, createdSessionId: readySessionId })) throw new Error(zhRef.current ? "听写准备期间已切换会话 / The dictation target changed" : "The dictation target changed while preparing dictation");
     const id = expected.selectedSessionId ?? readySessionId ?? client.getState?.()?.entities.snapshot?.sessionId;
     if (!id) throw new Error(zhRef.current ? "没有可用于听写的会话 / No dictation session is ready" : "No dictation session is ready");
     return id;
@@ -1711,11 +1723,12 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const dispatchPrompt = async (payload: ComposerSnapshot, options?: { readonly asFollowUp?: boolean; readonly waitForReady?: boolean }): Promise<boolean> => {
     if (!promptDispatchGate.tryEnter()) return false;
     const plan = planComposerSend(payload, slashCatalog);
-    let outboundPayload = payload;
     let optimisticRequestId: string | undefined;
     let readySessionId: SessionId | undefined;
     const targetSessionId = selectedSessionId as SessionId | undefined;
     const targetThreadId = selectedThreadId;
+    const startingDraft = options?.waitForReady && !preview && targetSessionId === undefined &&
+      (snapshot === undefined || draftPresetEditable);
     setComposerSubmitted(true);
     try {
       if (plan.kind === "execute") {
@@ -1725,19 +1738,12 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         }
         return await runSlashCommand(plan.command, plan.args, payload.images);
       }
-      if (plan.kind === "apply-then-prompt") {
-        for (const step of plan.apply) {
-          const ok = await runSlashCommand(step.command, step.args);
-          if (!ok) return false;
-        }
-        if (snapshotIsEmpty(plan.snapshot) && plan.snapshot.images.length === 0) return true;
-        outboundPayload = plan.snapshot;
+      const outboundPayload = plan.kind === "prompt" ? payload : plan.snapshot;
+      const hasPrompt = outboundPayload.text.trim() !== "" || outboundPayload.images.length > 0;
+      if (!hasPrompt && plan.kind !== "apply-then-prompt") return false;
+      if (startingDraft) {
+        ensureNewSession?.(draftPreset);
       }
-      if (plan.kind === "follow-up") {
-        outboundPayload = plan.snapshot;
-      }
-      const trimmed = outboundPayload.text.trim();
-      if (!trimmed && outboundPayload.images.length === 0) return false;
       const acceptedPromptTitle = provisionalThreadTitle(outboundPayload.text);
       const rememberSubmittedPrompt = (sessionId: SessionId | undefined) => {
         if (acceptedPromptTitle === undefined) return;
@@ -1758,7 +1764,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       const resumed = targetSessionId !== undefined && snapshot?.sessionId !== targetSessionId;
       const outbound = promptInputOf(outboundPayload);
       const commandName = options?.asFollowUp === true || plan.kind === "follow-up" ? "core.followUp" : "core.prompt";
-      if (commandName === "core.prompt") {
+      if (hasPrompt && commandName === "core.prompt") {
         optimisticRequestId = `optimistic:${Date.now()}:${nextOptimisticPromptId++}`;
         const pending: PendingUser = {
           requestId: optimisticRequestId,
@@ -1768,7 +1774,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           knownItemIds: convoRef.current.state.items.map((item) => item.itemId),
           doc: outboundPayload.doc,
         };
-        const initialPhase: PromptSendPhase = sessionCreating === true || (targetSessionId === undefined && snapshot === undefined) || resumed
+        const initialPhase: PromptSendPhase = sessionCreating === true || startingDraft || resumed
           ? "starting"
           : "sending";
         convoRef.current.trackPending(pending);
@@ -1779,8 +1785,10 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         const ready = await waitForNewSession();
         if (!ready.ok) throw { code: "SESSION_CREATE_FAILED", message: ready.error };
         readySessionId = ready.sessionId;
-        rememberSubmittedPrompt(readySessionId);
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        if (readySessionId !== undefined) {
+          rememberSubmittedPrompt(readySessionId);
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        }
       }
       if (worktreeWait.current) {
         await worktreeWait.current.promise;
@@ -1796,12 +1804,22 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         ...(targetSessionId === undefined ? {} : { selectedSessionId: targetSessionId }),
         ...(targetThreadId === undefined ? {} : { selectedThreadId: targetThreadId }),
       });
+      if (targetSessionId !== undefined && retryDraftPreset) await retryDraftPreset(targetSessionId);
       if (promptTargetChanged({
         sent: { selectedSessionId: targetSessionId, selectedThreadId: targetThreadId },
         current: selectedTargetRef.current,
         createdSessionId: readySessionId ?? (targetSessionId === undefined ? snapshot?.sessionId : undefined),
       })) {
         throw { code: "STATE_VERSION_CONFLICT", message: zhRef.current ? "发送期间已切换会话，本次发送已取消，草稿已恢复。" : "Session switched while sending; send cancelled and draft restored." };
+      }
+      if (plan.kind === "apply-then-prompt") {
+        for (const step of plan.apply) {
+          if (await runSlashCommand(step.command, step.args)) continue;
+          if (optimisticRequestId !== undefined) convoRef.current.dropPending(optimisticRequestId);
+          setOptimisticPrompt(undefined);
+          return false;
+        }
+        if (!hasPrompt) return true;
       }
       if (resumed) {
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -1893,6 +1911,21 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (payload.text.startsWith("?")) {
       const question = payload.text.slice(1).trim();
       if (!question) return;
+      if (!preview && selectedSessionId === undefined && (snapshot === undefined || draftPresetEditable)) {
+        ensureNewSession?.(draftPreset);
+        const ready = await waitForNewSession?.();
+        if (ready?.ok === false) {
+          setComposerError(ready.error);
+          return;
+        }
+      } else if (!preview && selectedSessionId !== undefined && retryDraftPreset) {
+        try {
+          await retryDraftPreset(selectedSessionId as SessionId);
+        } catch (error) {
+          setComposerError(hostErrorMessage(error, zhRef.current ? "发送失败" : "Send failed"));
+          return;
+        }
+      }
       const anchorItemId = convoRef.current.state.items.at(-1)?.itemId ?? "";
       const scope = runWindowKey;
       const ok = await btwSession.ask(question, true, [...payload.images], undefined, topicId => {
@@ -1934,9 +1967,6 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (!ready && slash === undefined) return;
     setComposerError(undefined);
     replaceDraft(emptySnapshot());
-    if (!preview && selectedSessionId === undefined && snapshot === undefined) {
-      ensureNewSession?.();
-    }
     if (!(await dispatchPrompt(payload, { waitForReady: waitForNewSession !== undefined }))) {
       replaceDraft(payload);
     }
@@ -2219,47 +2249,64 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     return () => window.removeEventListener("omp-studio-slash-ui", receive);
   }, [mdi?.active, window]);
   async function runSlashCommand(command: StudioSlashCommand, args: string, images?: readonly PromptImageInput[]): Promise<boolean> {
-    const ok = await executeSlashCommand(command, args, {
-      client,
-      preview,
-      ...(selectedThreadId === undefined ? {} : { threadId: selectedThreadId }),
-      ...(images === undefined ? {} : { images }),
-      onConfirmDestructive: (row, value) => window.confirm(zhRef.current ? `确定执行 /${row.name}${value ? ` ${value}` : ""}？此操作会改会话状态。` : `Run /${row.name}${value ? ` ${value}` : ""}? This modifies session state.`),
-      onUnavailable: row => setComposerError(row.disabledReason ?? (zhRef.current ? `/${row.name} 暂不可用` : `/${row.name} is unavailable`)),
-      onNativeUi: openSlashUi,
-      onBtw: async (question, row, value, attachedImages) => {
-        dock.store.dispatch({ type: "open", panel: "btw" });
-        if (preview) {
-          onBtwPreviewAsk();
-          if (row.side || question.length === 0) return true;
+    const targetSessionId = selectedSessionId as SessionId | undefined;
+    const coldDraft = waitForNewSession !== undefined && !preview && targetSessionId === undefined && (snapshot === undefined || draftPresetEditable);
+    const prepareSession = coldDraft || retryDraftPreset
+      ? async () => {
+          if (coldDraft) ensureNewSession?.(draftPreset);
+          const ready = await waitForNewSession?.();
+          if (ready?.ok === false) throw new Error(ready.error);
+          if (targetSessionId !== undefined && retryDraftPreset) await retryDraftPreset(targetSessionId);
         }
-        if (!row.side && question.length === 0) { await btwSession.refreshHistory?.(); return true; }
-        return btwSession.ask(question, true, attachedImages ? [...attachedImages] : undefined,
-          row.side ? { name: row.name, arguments: value } : undefined);
-      },
-      onPreview: (row, value) => {
-        if (marks) setStatusToast(zhRef.current ? `演示：/${row.name}${value ? ` ${value}` : ""}` : `Demo: /${row.name}${value ? ` ${value}` : ""}`);
-        return true;
-      },
-      onTyped: bound => run(bound.name, bound.input as CommandInput<CommandName>),
-      onCommit: openSelectiveCommit,
-      onPinCompleted: () => onPinCompleted?.(),
-      onCompactPending: (pending, token) => onCompactPending?.(pending, token),
-      isCompactCancelled: token => isCompactCancelled?.(token) ?? false,
-      onCompactCancelled: () => setStatusToast(zhRef.current ? "已取消压缩" : "Compaction cancelled"),
-      onCompactComplete: output => {
-        const notice = compactNoticeFromOutput(output, { successText: zhRef.current ? "已压缩上下文" : "Context compacted" });
-        setStatusToast(notice.text);
-        if (notice.ok) onViewedTelemetryRefresh?.();
-      },
-      onInvokeOutcome: (row, outcome) => {
-        const line = outcome.output.find(item => item.trim().length > 0);
-        setStatusToast(line ?? (zhRef.current ? `已执行 /${row.name}` : `Executed /${row.name}`));
-        return true;
-      },
-      onInvokeError: (row, error) => setComposerError(hostErrorMessage(error, zhRef.current ? `/${row.name} 失败` : `/${row.name} failed`)),
-      onBindError: setComposerError,
-    });
+      : undefined;
+    let ok = false;
+    try {
+      ok = await executeSlashCommand(command, args, {
+        client,
+        preview,
+        ...(selectedThreadId === undefined ? {} : { threadId: selectedThreadId }),
+        ...(images === undefined ? {} : { images }),
+        ...(prepareSession === undefined ? {} : { prepareSession }),
+        onConfirmDestructive: (row, value) => window.confirm(zhRef.current ? `确定执行 /${row.name}${value ? ` ${value}` : ""}？此操作会改会话状态。` : `Run /${row.name}${value ? ` ${value}` : ""}? This modifies session state.`),
+        onUnavailable: row => setComposerError(row.disabledReason ?? (zhRef.current ? `/${row.name} 暂不可用` : `/${row.name} is unavailable`)),
+        onNativeUi: openSlashUi,
+        onBtw: async (question, row, value, attachedImages) => {
+          dock.store.dispatch({ type: "open", panel: "btw" });
+          if (preview) {
+            onBtwPreviewAsk();
+            if (row.side || question.length === 0) return true;
+          }
+          if (!row.side && question.length === 0) { await btwSession.refreshHistory?.(); return true; }
+          return btwSession.ask(question, true, attachedImages ? [...attachedImages] : undefined,
+            row.side ? { name: row.name, arguments: value } : undefined);
+        },
+        onPreview: (row, value) => {
+          if (marks) setStatusToast(zhRef.current ? `演示：/${row.name}${value ? ` ${value}` : ""}` : `Demo: /${row.name}${value ? ` ${value}` : ""}`);
+          return true;
+        },
+        onTyped: bound => run(bound.name, bound.input as CommandInput<CommandName>),
+        onCommit: openSelectiveCommit,
+        onPinCompleted: () => onPinCompleted?.(),
+        onCompactPending: (pending, token) => onCompactPending?.(pending, token),
+        isCompactCancelled: token => isCompactCancelled?.(token) ?? false,
+        onCompactCancelled: () => setStatusToast(zhRef.current ? "已取消压缩" : "Compaction cancelled"),
+        onCompactComplete: output => {
+          const notice = compactNoticeFromOutput(output, { successText: zhRef.current ? "已压缩上下文" : "Context compacted" });
+          setStatusToast(notice.text);
+          if (notice.ok) onViewedTelemetryRefresh?.();
+        },
+        onInvokeOutcome: (row, outcome) => {
+          const line = outcome.output.find(item => item.trim().length > 0);
+          setStatusToast(line ?? (zhRef.current ? `已执行 /${row.name}` : `Executed /${row.name}`));
+          return true;
+        },
+        onInvokeError: (row, error) => setComposerError(hostErrorMessage(error, zhRef.current ? `/${row.name} 失败` : `/${row.name} failed`)),
+        onBindError: setComposerError,
+      });
+    } catch (error) {
+      setComposerError(hostErrorMessage(error, zhRef.current ? `/${command.name} 失败` : `/${command.name} failed`));
+      return false;
+    }
     if (ok) setComposerError(undefined);
     return ok;
   }
@@ -2327,8 +2374,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       </div> : null}
       <WorktreeLaunchGate client={client} context={{ sessionId: snapshot?.sessionId, available: hostWritable && runtimeConnected && executionMatches && !connection?.resyncRequired, capabilities }} visible={state.route === "workbench" && hostWritable} onGateChange={changeWorktreeGate} onOpenWorkspace={onOpenWorktree} />
       <div className={`workbench${!mdi && sideOpen ? " split-right" : ""}`} id="workbench">
-        <div ref={readingColumnRef} className={`convo-wrap${surfaceWelcome ? " is-empty" : ""}`} inert={state.loading}>
-          {state.loading && <div className="cw-content-loading" role="status"><span className="spinner" />{zh ? "正在打开对话…" : "Opening conversation…"}</div>}
+        <div ref={readingColumnRef} className={`convo-wrap${surfaceWelcome ? " is-empty" : ""}`} inert={contentLoading}>
+          {contentLoading && <div className="cw-content-loading" role="status"><span className="spinner" />{zh ? "正在打开对话…" : "Opening conversation…"}</div>}
           {!state.loading && <RuntimeLossBanner
             {...(runtime === undefined ? {} : { runtime })}
             client={client}
@@ -2369,6 +2416,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               welcome: (
                 <ConversationEmpty
                   client={client}
+                  {...(workspaceId === undefined ? {} : { workspaceId: workspaceId as WorkspaceId })}
                   {...(state.model.history === undefined ? {} : { history: state.model.history })}
                   projectName={contextProjectName}
                   {...(snapshot?.isStreaming === true && snapshot.sessionId !== undefined ? { runningSessionId: snapshot.sessionId } : {})}
@@ -2879,7 +2927,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   // Draft ownership follows the same truth as the queue: on a
                   // fresh-draft surface whose session is still being created the
                   // snapshot's session must not receive this draft.
-                  const owner = composerOwner;
+                  const owner = composerOwner ?? mdi?.document.id;
                   if (owner !== undefined) onComposerDraftChange?.(owner, next);
                   // Keystrokes land in the live ref first; the render-visible
                   // `draft` follows only at a status boundary or a typing pause.
@@ -2968,12 +3016,16 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   preview={preview}
                   mode={approvalMode}
                   {...(approvalIndeterminate ? { indeterminate: true } : {})}
-                  disabled={approvalDisabled}
+                  disabled={draftPresetEditable ? sending : approvalDisabled}
                   nextTurnOnly={approvalNextTurnOnly}
                   onInteract={() => setComposerExpanded(true)}
                   onChange={(mode) => {
                     if (preview) {
                       setPreviewApprovalMode(mode);
+                      return;
+                    }
+                    if (draftPresetEditable) {
+                      onDraftPresetChange?.({ ...draftPreset, approvalMode: mode });
                       return;
                     }
                     void (async () => {
@@ -3030,10 +3082,13 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   preview={preview}
                   client={client}
                   refreshKey={`${selectedSessionId ?? ""}·${(preview ? previewThreadId : selectedThreadId) ?? ""}`}
-                  {...(!executionMatches || snapshot === undefined ? {} : { snapshot })}
+                  {...(executionMatches && snapshot !== undefined && (!draftPresetEditable || selectedSessionId !== undefined) ? { snapshot } : {})}
                   can={can}
                   canStartSession={canPrepareModel}
-                  busy={busy}
+                  draftEditable={draftPresetEditable}
+                  {...(draftPreset === undefined ? {} : { draftPreset })}
+                  {...(onDraftPresetChange === undefined ? {} : { onDraftPresetChange })}
+                  busy={busy || sending}
                   onRun={runModelPreference}
                   openNonce={modelMenuNonce}
                 />

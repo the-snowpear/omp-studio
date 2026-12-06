@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -104,6 +104,170 @@ describe("createOmpUsageService", () => {
         assert.equal(execCalls, 1, "second get within the throttle window must not respawn omp");
       },
     );
+  });
+
+  test("reuses SQLite aggregates until the database changes or the local day rolls over", async (t) => {
+    await withDb(insert => insert(NOW, "alpha", 500), async dbPath => {
+      const { DatabaseSync } = await import("node:sqlite");
+      const statements = t.mock.method(DatabaseSync.prototype, "prepare");
+      let clock = NOW;
+      const service = createOmpUsageService({ statsDbPath: dbPath, locateOmp: async () => undefined, now: () => clock });
+      const first = await service.get();
+      assert.equal(statements.mock.callCount(), 0, "usage SQL never runs on the Host thread");
+      clock += 1_000;
+      assert.equal(await service.get(), first);
+      assert.equal(statements.mock.callCount(), 0);
+
+      const db = new DatabaseSync(dbPath);
+      try {
+        db.exec("UPDATE messages SET total_tokens = 750");
+      } finally {
+        db.close();
+      }
+      await utimes(dbPath, new Date(clock), new Date(clock));
+      const changed = await service.get();
+      assert.equal(changed.days[0]?.totalTokens, 750);
+      assert.equal(statements.mock.callCount(), 0);
+
+      clock = new Date(2026, 7, 15, 0, 0, 1).getTime();
+      const nextDay = await service.get();
+      assert.deepEqual(nextDay.hours, [], "yesterday's hourly series must not survive midnight");
+      assert.equal(nextDay.days[0]?.totalTokens, 750);
+      assert.equal(statements.mock.callCount(), 0);
+    });
+  });
+
+  test("invalidates aggregates for WAL commits before stats.db is checkpointed", async () => {
+    await withDb(insert => insert(NOW, "alpha", 500), async dbPath => {
+      const { DatabaseSync } = await import("node:sqlite");
+      const writer = new DatabaseSync(dbPath);
+      try {
+        writer.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+        const service = createOmpUsageService({ statsDbPath: dbPath, locateOmp: async () => undefined, now: () => NOW });
+        const first = await service.get();
+        const original = await stat(dbPath);
+        writer.exec("UPDATE messages SET total_tokens = 900");
+        const updated = await stat(dbPath);
+        assert.deepEqual([updated.mtimeMs, updated.size], [original.mtimeMs, original.size]);
+        assert.ok((await stat(`${dbPath}-wal`)).size > 0);
+        const refreshed = await service.get();
+        assert.equal(first.days[0]?.totalTokens, 500);
+        assert.equal(refreshed.days[0]?.totalTokens, 900);
+      } finally {
+        writer.close();
+      }
+    });
+  });
+
+  test("returns existing usage during a slow background sync and throttles subsequent syncs", { timeout: 5_000 }, async () => {
+    await withDb(insert => insert(NOW, "alpha", 500), async dbPath => {
+      let clock = NOW;
+      let execs = 0;
+      let locates = 0;
+      let release = () => {};
+      let finished = () => {};
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const completed = new Promise<void>(resolve => { finished = resolve; });
+      const service = createOmpUsageService({
+        statsDbPath: dbPath,
+        now: () => clock,
+        syncThrottleMs: 30_000,
+        locateOmp: async () => { locates += 1; return "omp"; },
+        exec: async () => {
+          execs += 1;
+          await gate;
+          finished();
+          return { stdout: "", stderr: "", code: 0 };
+        },
+      });
+      try {
+        const model = await service.get();
+        assert.equal(model.days[0]?.totalTokens, 500, "read completes before exec is released");
+        assert.deepEqual({ execs, locates }, { execs: 1, locates: 1 });
+        clock += 30_001;
+        assert.equal(await service.get(), model);
+        assert.equal(execs, 1, "even an expired throttle must share the running sync");
+        release();
+        await completed;
+        await service.get();
+        assert.equal(execs, 1, "the throttle starts when background sync completes");
+        clock += 30_001;
+        await service.get();
+        assert.deepEqual({ execs, locates }, { execs: 2, locates: 2 });
+      } finally {
+        release();
+      }
+    });
+  });
+
+  test("the first read waits for a cold sync to create stats.db", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "omp-usage-cold-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const dbPath = join(root, "stats.db");
+    let release = () => {};
+    let started = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const syncing = new Promise<void>(resolve => { started = resolve; });
+    const service = createOmpUsageService({
+      statsDbPath: dbPath,
+      locateOmp: async () => "omp",
+      now: () => NOW,
+      exec: async () => {
+        started();
+        await gate;
+        const { DatabaseSync } = await import("node:sqlite");
+        const db = new DatabaseSync(dbPath);
+        try {
+          db.exec(`CREATE TABLE messages (timestamp INTEGER, model TEXT, total_tokens INTEGER);
+            INSERT INTO messages VALUES (${NOW}, 'alpha', 500);`);
+        } finally {
+          db.close();
+        }
+        return { stdout: "", stderr: "", code: 0 };
+      },
+    });
+    let returned = false;
+    const reading = Promise.resolve(service.get()).then(model => { returned = true; return model; });
+    try {
+      await syncing;
+      assert.equal(returned, false);
+    } finally {
+      release();
+    }
+    assert.equal((await reading).days[0]?.totalTokens, 500);
+  });
+
+  test("an existing empty database still explains a missing omp installation", async () => {
+    await withDb(() => {}, async dbPath => {
+      const service = createOmpUsageService({ statsDbPath: dbPath, locateOmp: async () => undefined, now: () => NOW });
+      for (let read = 0; read < 2; read += 1) {
+        const model = await service.get();
+        assert.deepEqual(model.days, []);
+        assert.match(model.unavailableReason ?? "", /Install OMP or add it to PATH/);
+      }
+    });
+  });
+
+  test("ignores malformed text rows while parsing numeric string timestamps", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "omp-usage-affinity-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const dbPath = join(root, "stats.db");
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec(`CREATE TABLE messages (timestamp, model, total_tokens);
+        INSERT INTO messages VALUES ('${NOW}', 'alpha', '420');
+        INSERT INTO messages VALUES ('100', 'stale-string', '999');
+        INSERT INTO messages VALUES ('corrupt', 'alpha', 'corrupt');`);
+    } finally {
+      db.close();
+    }
+    const service = createOmpUsageService({ statsDbPath: dbPath, locateOmp: async () => undefined, now: () => NOW });
+    const model = await service.get();
+    assert.equal(model.days.length, 1);
+    assert.equal(model.days[0]?.totalTokens, 420);
+    assert.equal(model.days[0]?.date.includes("NaN"), false);
+    assert.equal(model.hours[0]?.tokens, 420);
   });
 
   test("openDashboard spawns hidden omp stats when the dashboard is not live", async () => {

@@ -1,15 +1,16 @@
 /**
  * Homepage token-usage adapter.
  *
- * Syncs via the official `omp stats --summary` CLI (throttled), then reads
- * aggregates from ~/.omp/stats.db. Paths, session files and folders never
- * leave this module. Opening the native dashboard spawns a hidden
+ * Reads cached aggregates from ~/.omp/stats.db and refreshes it via the
+ * official `omp stats --summary` CLI in the background (throttled). Paths,
+ * session files and folders never leave this module. Opening the native
+ * dashboard spawns a hidden
  * `omp stats` (not used as the `usage.get` sync mechanism). On Windows the
  * child is not detached — Node's `detached: true` would create a console.
  */
 
 import { execFile, spawn } from "node:child_process";
-import { access } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
@@ -20,6 +21,7 @@ import { hostText } from "./locale.js";
 import { getStatsDbPath } from "./omp-discovery/paths.js";
 import { sanitizeDisplayText } from "./read-models.js";
 import type { HostUsageService } from "./services.js";
+import { localDate, readUsageDbRows } from "./usage-db.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -32,7 +34,6 @@ const DECISION_APIS = new Set([
 const MODEL_ID_MAX = 64;
 const SYNC_THROTTLE_MS = 30_000;
 const SYNC_TIMEOUT_MS = 60_000;
-const YEAR_LOOKBACK_DAYS = 400;
 
 const DASHBOARD_URL = "http://127.0.0.1:3847/";
 const DASHBOARD_PROBE_MS = 800;
@@ -101,19 +102,6 @@ function isoNow(nowMs: number): string {
   return new Date(nowMs).toISOString();
 }
 
-function localDate(ts: number): string {
-  const date = new Date(ts);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-function startOfLocalDay(ts: number): number {
-  const date = new Date(ts);
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-}
-
 function labelModel(raw: string): string {
   return sanitizeDisplayText(raw, MODEL_ID_MAX) ?? "unknown";
 }
@@ -125,6 +113,17 @@ async function fileExists(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+async function usageDbKey(dbPath: string, nowMs: number): Promise<string | undefined> {
+  const [db, wal] = await Promise.all([
+    stat(dbPath).catch(() => undefined),
+    stat(`${dbPath}-wal`).catch(() => undefined),
+  ]);
+  if (db === undefined) return undefined;
+  // WAL commits need not change stats.db until a checkpoint. The local date
+  // also matters: the hourly series rolls over even when neither file changes.
+  return [db.ino, db.mtimeMs, db.size, wal?.ino, wal?.mtimeMs, wal?.size, localDate(nowMs)].join("\0");
 }
 
 export async function defaultLocateOmp(): Promise<string | undefined> {
@@ -233,105 +232,65 @@ function collapseHours(rows: ReadonlyArray<HourRow>, kept: ReadonlySet<string>, 
 }
 
 async function readUsageDb(dbPath: string, nowMs: number): Promise<TokenUsageReadModel | undefined> {
-  let DatabaseSync: typeof import("node:sqlite").DatabaseSync | undefined;
-  try {
-    ({ DatabaseSync } = await import("node:sqlite"));
-  } catch {
-    return undefined;
+  const rows = await readUsageDbRows(dbPath, nowMs).catch(() => undefined);
+  if (!rows) return undefined;
+  const yearStartDate = `${new Date(nowMs).getFullYear()}-01-01`;
+
+  const byDateTotal = new Map<string, number>();
+  const modelDays: ModelDayRow[] = [];
+  const hourRows: HourRow[] = [];
+  const dayModelAcc = new Map<string, number>();
+
+  for (const { date, hour, model: rawModel, tokens: rawTokens } of rows.byHour) {
+    const tokens = typeof rawTokens === "number" ? rawTokens : Number(rawTokens);
+    if (!date || !Number.isFinite(tokens) || tokens <= 0) continue;
+    const model = labelModel(typeof rawModel === "string" ? rawModel : "");
+    byDateTotal.set(date, (byDateTotal.get(date) ?? 0) + tokens);
+    const key = `${date}\0${model}`;
+    dayModelAcc.set(key, (dayModelAcc.get(key) ?? 0) + tokens);
+    if (hour !== null) hourRows.push({ hour, model, tokens });
   }
-  if (DatabaseSync === undefined) return undefined;
-  if (!(await fileExists(dbPath))) return undefined;
 
-  let db: InstanceType<typeof import("node:sqlite").DatabaseSync> | undefined;
-  try {
-    db = new DatabaseSync(`file:${dbPath.replaceAll("\\", "/")}?mode=ro`, { readOnly: true });
-    const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get();
-    if (table === undefined) return undefined;
+  for (const [key, tokens] of dayModelAcc) {
+    const split = key.indexOf("\0");
+    modelDays.push({ date: key.slice(0, split), model: key.slice(split + 1), tokens });
+  }
 
-    const cutoff = nowMs - YEAR_LOOKBACK_DAYS * 86_400_000;
-    const todayStart = startOfLocalDay(nowMs);
-    const yearStartDate = `${new Date(nowMs).getFullYear()}-01-01`;
+  const collapsed = collapseModels(modelDays, yearStartDate);
+  const kept = new Set(collapsed.models.filter((id) => id !== OTHER_MODEL_ID));
+  const hours = collapseHours(hourRows, kept, collapsed.models.includes(OTHER_MODEL_ID));
 
-    const hasPurpose = db.prepare("PRAGMA table_info(messages)").all().some(column => column.name === "purpose");
-    const dayRows = db
-      .prepare(
-        `SELECT timestamp AS timestamp, model AS model, total_tokens AS tokens
-         FROM messages
-         WHERE timestamp >= ?${hasPurpose ? " AND (purpose IS NULL OR purpose = 'discarded-turn')" : ""}`,
-      )
-      .all(cutoff) as Array<{ timestamp: number; model: string; tokens: number }>;
+  const days = [...byDateTotal.entries()]
+    .sort((left, right) => left[0].localeCompare(right[0]))
+    .map(([date, totalTokens]) => ({ date, totalTokens }));
 
-    const byDateTotal = new Map<string, number>();
-    const modelDays: ModelDayRow[] = [];
-    const hourRows: HourRow[] = [];
-    const dayModelAcc = new Map<string, number>();
-
-    for (const row of dayRows) {
-      const ts = typeof row.timestamp === "number" ? row.timestamp : Number(row.timestamp);
-      const tokens = typeof row.tokens === "number" ? row.tokens : Number(row.tokens);
-      if (!Number.isFinite(ts) || !Number.isFinite(tokens) || tokens <= 0) continue;
-      const model = labelModel(typeof row.model === "string" ? row.model : "");
-      const date = localDate(ts);
-      byDateTotal.set(date, (byDateTotal.get(date) ?? 0) + tokens);
-      const key = `${date}\0${model}`;
-      dayModelAcc.set(key, (dayModelAcc.get(key) ?? 0) + tokens);
-      if (ts >= todayStart && ts < todayStart + 86_400_000) {
-        hourRows.push({ hour: new Date(ts).getHours(), model, tokens });
-      }
+  const totals = new Map<string, NonNullable<TokenUsageReadModel["offTranscript"]>[number]>();
+  const decisions: NonNullable<TokenUsageReadModel["decisionModels"]>[number][] = [];
+  for (const row of rows.sideChannels) {
+    const purpose = String(row.purpose);
+    const base = purpose.split(":")[0]!;
+    const kind = ["title", "title-fork", "title-drift"].includes(base) ? "title"
+      : ["job-caption", "job-widget", "task-completion-probe"].includes(base) ? "jobCaption"
+      : ["judge", "judge_batch"].includes(base) ? "judge"
+      : base === "cache-warm" ? "cacheWarming" : undefined;
+    const requests = Number(row.requests), tokens = Number(row.tokens);
+    if (kind) {
+      const previous = totals.get(kind);
+      totals.set(kind, { kind, requests: requests + (previous?.requests ?? 0), tokens: tokens + (previous?.tokens ?? 0) });
     }
-
-    for (const [key, tokens] of dayModelAcc) {
-      const split = key.indexOf("\0");
-      modelDays.push({ date: key.slice(0, split), model: key.slice(split + 1), tokens });
-    }
-
-    const collapsed = collapseModels(modelDays, yearStartDate);
-    const kept = new Set(collapsed.models.filter((id) => id !== OTHER_MODEL_ID));
-    const hours = collapseHours(hourRows, kept, collapsed.models.includes(OTHER_MODEL_ID));
-
-    const days = [...byDateTotal.entries()]
-      .sort((left, right) => left[0].localeCompare(right[0]))
-      .map(([date, totalTokens]) => ({ date, totalTokens }));
-
-    const sideChannels = hasPurpose ? db.prepare(
-      "SELECT purpose, api, provider, model, COUNT(*) AS requests, SUM(total_tokens) AS tokens FROM messages WHERE timestamp >= ? AND purpose IS NOT NULL AND purpose != 'discarded-turn' GROUP BY purpose, api, provider, model",
-    ).all(cutoff) : [];
-    const totals = new Map<string, NonNullable<TokenUsageReadModel["offTranscript"]>[number]>();
-    const decisions: NonNullable<TokenUsageReadModel["decisionModels"]>[number][] = [];
-    for (const row of sideChannels) {
-      const purpose = String(row.purpose);
-      const base = purpose.split(":")[0]!;
-      const kind = ["title", "title-fork", "title-drift"].includes(base) ? "title"
-        : ["job-caption", "job-widget", "task-completion-probe"].includes(base) ? "jobCaption"
-        : ["judge", "judge_batch"].includes(base) ? "judge"
-        : base === "cache-warm" ? "cacheWarming" : undefined;
-      const requests = Number(row.requests), tokens = Number(row.tokens);
-      if (kind) {
-        const previous = totals.get(kind);
-        totals.set(kind, { kind, requests: requests + (previous?.requests ?? 0), tokens: tokens + (previous?.tokens ?? 0) });
-      }
-      if (typeof row.api === "string" && DECISION_APIS.has(row.api)) {
-        decisions.push({ purpose: labelModel(purpose), provider: labelModel(String(row.provider)), model: labelModel(String(row.model)), requests, tokens });
-      }
-    }
-    return {
-      generatedAt: isoNow(nowMs),
-      offTranscript: [...totals.values()],
-      decisionModels: decisions.sort((a, b) => b.tokens - a.tokens).slice(0, 32),
-      days,
-      models: collapsed.models.map((id) => ({ id })),
-      byModel: collapsed.byModel,
-      hours,
-    };
-  } catch {
-    return undefined;
-  } finally {
-    try {
-      db?.close();
-    } catch {
-      /* ignore */
+    if (typeof row.api === "string" && DECISION_APIS.has(row.api)) {
+      decisions.push({ purpose: labelModel(purpose), provider: labelModel(String(row.provider)), model: labelModel(String(row.model)), requests, tokens });
     }
   }
+  return {
+    generatedAt: isoNow(nowMs),
+    offTranscript: [...totals.values()],
+    decisionModels: decisions.sort((a, b) => b.tokens - a.tokens).slice(0, 32),
+    days,
+    models: collapsed.models.map((id) => ({ id })),
+    byModel: collapsed.byModel,
+    hours,
+  };
 }
 
 export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): HostUsageService {
@@ -398,67 +357,90 @@ export function createOmpUsageService(options: OmpUsageAdapterOptions = {}): Hos
     return result;
   }
 
-  let lastSyncAt = 0;
+  let lastSyncAt: number | undefined;
   let inflight: Promise<void> | undefined;
+  let locating: Promise<string | undefined> | undefined;
+  let ompMissing = false;
+  let cached: { readonly key: string; readonly model: TokenUsageReadModel } | undefined;
+  let reading: { readonly key: string; readonly result: Promise<TokenUsageReadModel | undefined> } | undefined;
 
-  async function syncOnce(): Promise<{ readonly ompPath?: string; readonly syncError?: string }> {
-    // Cheap answers first: the throttle window and an in-flight sync need no
-    // Runtime lookup at all. `locateOmp()` is cheap now that runtime evidence is
-    // cached, but it is still a file probe on the 30 s poll — order it after the
-    // decisions that can answer without it.
-    const started = now();
-    if (inflight) {
-      await inflight;
-      return {};
-    }
-    if (lastSyncAt > 0 && started - lastSyncAt < throttleMs) {
-      return {};
-    }
-    const exe = await locateOmp();
-    if (exe === undefined) {
-      // Same `exe`-classified message as before the reorder: not finding the
-      // Runtime still surfaces as a sync error, never as a generic read failure.
-      return { syncError: hostText("未找到 omp。安装 OMP 或将其加入 PATH 后即可同步用量。", "omp was not found. Install OMP or add it to PATH to sync usage.") };
-    }
-    // Re-check after the await: a concurrent caller may have started or finished
-    // the sync while the locator was resolving. Keeping this check after the
-    // await is what makes `syncOnce` single-flight.
-    if (inflight) {
-      await inflight;
-      return { ompPath: exe };
-    }
-    if (lastSyncAt > 0 && started - lastSyncAt < throttleMs) {
-      return { ompPath: exe };
-    }
+  async function syncOnce(): Promise<void> {
+    if (inflight !== undefined) return inflight;
+    if (lastSyncAt !== undefined && now() - lastSyncAt < throttleMs) return;
+    // Cover the locator as well as exec with the same flight. Empty models
+    // may await only the locator to explain a missing installation.
     inflight = (async () => {
+      let exe: string | undefined;
       try {
-        await exec(exe, ["stats", "--summary"]);
+        const probe = Promise.resolve(locateOmp());
+        locating = probe.then(
+          (value) => { ompMissing = value === undefined; return value; },
+          () => { ompMissing = true; return undefined; },
+        );
+        exe = await probe;
       } catch {
-        /* keep going; an existing stats.db may still be readable */
-      } finally {
-        lastSyncAt = now();
-        inflight = undefined;
+        exe = undefined;
       }
-    })();
-    await inflight;
-    return { ompPath: exe };
+      ompMissing = exe === undefined;
+      if (exe !== undefined) {
+        try {
+          await exec(exe, ["stats", "--summary"]);
+        } catch {
+          /* keep going; an existing stats.db may still be readable */
+        }
+      }
+    })().finally(() => {
+      lastSyncAt = now();
+      inflight = undefined;
+    });
+    return inflight;
+  }
+
+  async function readCachedUsage(key: string | undefined, nowMs: number): Promise<TokenUsageReadModel | undefined> {
+    if (key === undefined || cached?.key === key) return cached?.model;
+    if (reading?.key === key) return reading.result;
+    const previous = reading?.result;
+    const pending = { key, result: previous
+      ? previous.then(() => readUsageDb(statsDbPath, nowMs))
+      : readUsageDb(statsDbPath, nowMs) };
+    reading = pending;
+    try {
+      const model = await pending.result;
+      if (model !== undefined && reading === pending) cached = { key, model };
+      return model;
+    } finally {
+      if (reading === pending) reading = undefined;
+    }
   }
 
   return {
     async get(): Promise<TokenUsageReadModel> {
-      const generatedAt = isoNow(now());
-      const sync = await syncOnce();
-      const model = await readUsageDb(statsDbPath, now());
+      let nowMs = now();
+      let key = await usageDbKey(statsDbPath, nowMs);
+      if (cached === undefined && key === undefined) {
+        // A cold profile needs the first sync to create stats.db.
+        await syncOnce();
+        nowMs = now();
+        key = await usageDbKey(statsDbPath, nowMs);
+      } else {
+        void syncOnce().catch(() => {});
+      }
+      const model = await readCachedUsage(key, nowMs);
+      if (model !== undefined && model.days.length > 0) return model;
+      // Preserve the installation hint for an empty/unreadable database, but
+      // never wait for the stats child when a database already exists.
+      await locating;
+      const syncError = ompMissing
+        ? hostText("未找到 omp。安装 OMP 或将其加入 PATH 后即可同步用量。", "omp was not found. Install OMP or add it to PATH to sync usage.")
+        : undefined;
       if (model !== undefined) {
-        if (sync.syncError !== undefined && model.days.length === 0) {
-          return { ...model, unavailableReason: sync.syncError };
-        }
-        return model;
+        return syncError === undefined ? model : { ...model, unavailableReason: syncError };
       }
-      if (sync.syncError !== undefined) {
-        return emptyModel(generatedAt, sync.syncError);
+      const generatedAt = isoNow(nowMs);
+      if (syncError !== undefined) {
+        return emptyModel(generatedAt, syncError);
       }
-      if (await fileExists(statsDbPath)) {
+      if (key !== undefined) {
         return emptyModel(generatedAt, hostText("无法读取用量库。", "Unable to read the usage database."));
       }
       return emptyModel(generatedAt, hostText("尚未同步到用量数据。可点击「打开 OMP Stats」生成统计库。", "No usage data synced yet. Click Open OMP Stats to build the stats database."));

@@ -20,10 +20,16 @@ function assertTarget(target: RuntimeModelReadTarget, signal: AbortSignal): void
 export class RuntimeModelSnapshotReads {
   readonly #pending = new WeakMap<object, Map<string, Promise<ModelConfigReadModel>>>();
 
-  async read(target: RuntimeModelReadTarget, loadConfig: () => ModelConfigReadModel | Promise<ModelConfigReadModel>, signal: AbortSignal): Promise<ModelConfigReadModel> {
+  async read(
+    target: RuntimeModelReadTarget,
+    loadConfig: () => ModelConfigReadModel | Promise<ModelConfigReadModel>,
+    signal: AbortSignal,
+  ): Promise<ModelConfigReadModel> {
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.#attempt(target, loadConfig, signal);
+        const model = await this.#attempt(target, loadConfig, signal);
+        assertTarget(target, signal);
+        return model;
       } catch (error) {
         // A mid-page auth/config refresh expires the entire lease. Never stitch old and new pages.
         const failure = error as { code?: string; retryable?: boolean };
@@ -32,7 +38,11 @@ export class RuntimeModelSnapshotReads {
     }
   }
 
-  async #attempt(target: RuntimeModelReadTarget, loadConfig: () => ModelConfigReadModel | Promise<ModelConfigReadModel>, signal: AbortSignal): Promise<ModelConfigReadModel> {
+  async #attempt(
+    target: RuntimeModelReadTarget,
+    loadConfig: () => ModelConfigReadModel | Promise<ModelConfigReadModel>,
+    signal: AbortSignal,
+  ): Promise<ModelConfigReadModel> {
     assertTarget(target, signal);
     const first = await target.read({ kind: "models.available.read", sessionId: target.sessionId, limit: 200 }) as ModelAvailablePage;
     const release = () => target.read({ kind: "models.available.release", sessionId: target.sessionId, snapshotId: first.snapshotId }).catch(() => {});
@@ -59,7 +69,12 @@ export class RuntimeModelSnapshotReads {
     }
   }
 
-  async #consume(target: RuntimeModelReadTarget, first: ModelAvailablePage, loadConfig: () => ModelConfigReadModel | Promise<ModelConfigReadModel>, signal: AbortSignal): Promise<ModelConfigReadModel> {
+  async #consume(
+    target: RuntimeModelReadTarget,
+    first: ModelAvailablePage,
+    loadConfig: () => ModelConfigReadModel | Promise<ModelConfigReadModel>,
+    signal: AbortSignal,
+  ): Promise<ModelConfigReadModel> {
     const config = await loadConfig();
     assertTarget(target, signal);
     const models = [...first.models];

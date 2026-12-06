@@ -2,6 +2,7 @@ import { FileCloseDialog } from "./files/FileCloseDialog";
 import { revealWorkbenchAfterPaint } from "./bootSplash";
 import { ConversationWorkspace } from "./conversationWorkspace/Workspace";
 import { initializeConversationClient, resyncConversationClient } from "./conversationWorkspace/client";
+import { isDraftInteractiveReady } from "./conversationWorkspace/model";
 import { ShellReadinessContext, useConversationView } from "./conversationWorkspace/Context";
 import { DockStore } from "./dock/store";
 import { DockProvider } from "./dock/DockContext";
@@ -93,9 +94,11 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   const [committedModelScope, setCommittedModelScope] = useState<string | null>(null);
   const [projectsSettled, setProjectsSettled] = useState(false);
   const [state, dispatch] = useReducer(reduce, undefined, () => {
-    const cached = mdi?.store.catalog(executionTarget.id), workspaceId = mdi?.document.ref.workspaceId;
+    const cached = mdi?.store.catalog(executionTarget.id);
+    const workspaceId = mdi?.document.ref.workspaceId ?? cached?.activeWorkspaceId;
     const workspaces = cached && workspaceId ? { ...cached, activeWorkspaceId: workspaceId as WorkspaceId, workspaces: cached.workspaces.map(workspace => ({ ...workspace, active: workspace.workspaceId === workspaceId })) } : cached;
-    return { loading: true, model: workspaces ? { workspaces } : {}, events: [], route: "workbench" as const };
+    const history = mdi && workspaceId ? mdi.store.history(executionTarget.id).getSnapshot()[workspaceId]?.model : undefined;
+    return { loading: true, model: { ...(workspaces ? { workspaces } : {}), ...(history ? { history } : {}) }, events: [], route: "workbench" as const };
   });
   useEffect(() => { if (state.model.workspaces && mdi) mdi.store.rememberCatalog(executionTarget.id, state.model.workspaces); }, [state.model.workspaces, mdi?.store, executionTarget.id]);
   const [targetRoute, setTargetRoute] = useTargetMemory<Route>("route", initialRouteFromSettings);
@@ -194,7 +197,8 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   }, [client]);
 
   const preview = usePreviewMode().preview;
-  const startupReady = (!mdi || mdi.active) && (preview || !state.loading);
+  const draftInteractiveReady = isDraftInteractiveReady(mdi?.document, preview, state.model.workspaces !== undefined);
+  const startupReady = (!mdi || mdi.active) && (preview || !state.loading || draftInteractiveReady);
   useEffect(() => { if (startupReady) return revealWorkbenchAfterPaint(); }, [startupReady]);
   const runtimeEpoch = state.clientState?.connection.runtimeEpoch;
   useEffect(() => { conversationViewLeases.setEpoch(runtimeEpoch ?? undefined); }, [runtimeEpoch]);
@@ -292,7 +296,7 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   return (
     <>
         <RemoteScopeNotice />
-        <ShellReadinessContext.Provider value={!state.loading}>{body}</ShellReadinessContext.Provider>
+        <ShellReadinessContext.Provider value={!state.loading || draftInteractiveReady}>{body}</ShellReadinessContext.Provider>
         {(!mdi || mdi.active) ? <OnboardingHost /> : null}
     </>
   );

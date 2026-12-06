@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import fsPromises from "node:fs/promises";
 import { appendFile, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -430,4 +433,64 @@ test("session catalog prefers live title slots and title_change entries over sta
   const byId = new Map(finalScan.sessions.map((entry) => [entry.sessionId, entry.title]));
   assert.equal(byId.get("override-session"), "Renamed title");
   assert.equal(byId.get("change-session"), "Mid-turn appended title");
+});
+
+test("catalog caches old untitled sessions and empty shells while refreshing active title slots immediately", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "omp-studio-catalog-cache-"));
+  let clock = Date.now();
+  const activeTime = new Date(clock);
+  const oldTime = new Date(clock - 60_000);
+  const header = (id: string) => JSON.stringify({ type: "session", id, studioOrigin: "studio-host" }) + "\n";
+  const slot = (title: string) => JSON.stringify({ type: "title", title, pad: " ".repeat(220 - title.length) }) + "\n";
+  const message = JSON.stringify({ type: "message", message: { role: "user", content: "hello" } }) + "\n";
+  const active = join(root, "active.jsonl");
+  const empty = join(root, "fresh-empty.jsonl");
+  try {
+    for (let index = 0; index < 3; index += 1) {
+      for (const withMessage of [false, true]) {
+        const id = `old-${index}-${withMessage}`;
+        const file = join(root, `${id}.jsonl`);
+        await writeFile(file, header(id) + (withMessage ? message : ""));
+        await fsPromises.utimes(file, oldTime, oldTime);
+      }
+    }
+    await writeFile(active, slot("") + header("active") + message);
+    await writeFile(empty, header("fresh-empty"));
+    await fsPromises.utimes(active, activeTime, activeTime);
+    await fsPromises.utimes(empty, activeTime, activeTime);
+
+    const opened: string[] = [];
+    const open = fsPromises.open;
+    t.mock.method(fsPromises, "open", (...args: Parameters<typeof open>) => {
+      opened.push(String(args[0]));
+      return open(...args);
+    });
+    const streams = t.mock.method(fs, "createReadStream");
+    t.mock.method(Date, "now", () => clock);
+    syncBuiltinESMExports();
+    const options = { sessionsRoot: root };
+    assert.equal((await scanSessionCatalog(options)).sessions.length, 4);
+    const initialOpens = opened.length;
+    const initialStreams = streams.mock.callCount();
+    await scanSessionCatalog(options);
+    assert.deepEqual(opened.slice(initialOpens), [active], "only the active untitled conversation rereads its header");
+    assert.equal(streams.mock.callCount(), initialStreams, "unchanged history does not replay transcript bodies");
+
+    await writeFile(active, slot("Immediate title") + header("active") + message);
+    await fsPromises.utimes(active, activeTime, activeTime);
+    assert.equal((await scanSessionCatalog(options)).sessions.find(entry => entry.sessionId === "active")?.title, "Immediate title");
+
+    const beforeRecheck = opened.length;
+    clock += 2_000;
+    await scanSessionCatalog(options);
+    assert.deepEqual(opened.slice(beforeRecheck), [empty], "fresh empty shells recheck after the debounce window");
+    clock += 14_000;
+    const beforeOldScan = opened.length;
+    await scanSessionCatalog(options);
+    assert.equal(opened.length, beforeOldScan, "empty shells stop rereading once outside the active window");
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await fsPromises.rm(root, { recursive: true, force: true });
+  }
 });

@@ -1,28 +1,39 @@
-/** Host-owned display data only. Never cache commands, capabilities or Runtime state. */
+/** Bounded Host-owned display data. The calling service owns freshness and scope. */
 export class SharedProjectReads {
   #values = new Map<string, { value: unknown; bytes: number; expires: number }>();
   #pending = new Map<string, Promise<unknown>>();
   #epoch = 0;
   #bytes = 0;
-  async read<T>(key: string, run: () => T | Promise<T>, ttl = 30_000): Promise<T> {
+  get<T>(key: string): T | undefined {
     const cached = this.#values.get(key);
     if (cached && cached.expires > Date.now()) {
       this.#values.delete(key); this.#values.set(key, cached); return cached.value as T;
     }
+    return undefined;
+  }
+  set<T>(key: string, value: T, ttl = 30_000): void {
+    const bytes = JSON.stringify(value).length * 2;
+    this.#bytes -= this.#values.get(key)?.bytes ?? 0;
+    this.#values.delete(key);
+    if (bytes <= 16 * 1024 * 1024) {
+      this.#values.set(key, { value, bytes, expires: Date.now() + ttl });
+      this.#bytes += bytes;
+    }
+    while (this.#bytes > 16 * 1024 * 1024 || this.#values.size > 128) {
+      const [oldest, entry] = this.#values.entries().next().value!;
+      this.#values.delete(oldest);
+      this.#bytes -= entry.bytes;
+    }
+  }
+  async read<T>(key: string, run: () => T | Promise<T>, ttl = 30_000): Promise<T> {
+    const cached = this.get<T>(key);
+    if (cached !== undefined) return cached;
     const pending = this.#pending.get(key);
     if (pending) return pending as Promise<T>;
     const epoch = this.#epoch;
     const task = Promise.resolve().then(run).then(value => {
       if (epoch !== this.#epoch) return value;
-      const bytes = JSON.stringify(value).length * 2;
-      this.#bytes -= this.#values.get(key)?.bytes ?? 0; this.#values.delete(key);
-      if (bytes <= 16 * 1024 * 1024) {
-        this.#values.set(key, { value, bytes, expires: Date.now() + ttl }); this.#bytes += bytes;
-      }
-      while (this.#bytes > 16 * 1024 * 1024 || this.#values.size > 128) {
-        const [oldest, entry] = this.#values.entries().next().value!;
-        this.#values.delete(oldest); this.#bytes -= entry.bytes;
-      }
+      this.set(key, value, ttl);
       return value;
     }).finally(() => { if (this.#pending.get(key) === task) this.#pending.delete(key); });
     this.#pending.set(key, task);

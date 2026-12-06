@@ -173,4 +173,46 @@ describe("CapabilitiesPage command manifest", () => {
     expect(harness.query).not.toHaveBeenCalled();
     expect(harness.calls).toHaveLength(0);
   });
+
+  it("prepares a cold session only when a Runtime-backed slash command actually runs", async () => {
+    const { visibleSlashCatalog } = await import("./composer/commands");
+    const catalog = visibleSlashCatalog(false);
+    const byName = (name: string) => catalog.find(item => item.name === name)!;
+    const harness = createClient(manifest([]));
+    const prepareSession = vi.fn(async () => undefined);
+    let confirmed = false;
+    const context: SlashExecution = {
+      client: harness.client,
+      preview: false,
+      prepareSession,
+      onConfirmDestructive: () => confirmed,
+      onUnavailable: () => undefined,
+      onNativeUi: () => undefined,
+      onBtw: async () => true,
+      onPreview: () => false,
+      onTyped: async () => true,
+      onCommit: () => undefined,
+      onPinCompleted: async () => undefined,
+      onCompactPending: () => undefined,
+      isCompactCancelled: () => false,
+      onCompactCancelled: () => undefined,
+      onCompactComplete: () => undefined,
+      onInvokeOutcome: () => true,
+      onInvokeError: () => undefined,
+      onBindError: () => undefined,
+    };
+
+    expect(await executeSlashCommand(byName("clear"), "", context)).toBe(false);
+    expect(await executeSlashCommand(byName("delete"), "", context)).toBe(false);
+    expect(await executeSlashCommand(byName("new"), "", context)).toBe(true);
+    expect(await executeSlashCommand(byName("btw"), "", context)).toBe(true);
+    expect(prepareSession).not.toHaveBeenCalled();
+
+    expect(await executeSlashCommand(byName("btw"), "what changed?", context)).toBe(true);
+    expect(prepareSession).toHaveBeenCalledTimes(1);
+
+    confirmed = true;
+    expect(await executeSlashCommand(byName("clear"), "", context)).toBe(true);
+    expect(prepareSession).toHaveBeenCalledTimes(2);
+  });
 });

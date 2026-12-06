@@ -1,4 +1,5 @@
-import type { ClientEvent, ConversationTranscriptReadPage, QueryInput, QueryName, QueryResult, SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { ClientEvent, ConversationTranscriptReadPage, QueryInput, QueryName, QueryResult, SessionId, StudioClient, TokenUsageReadModel, WorkspaceId } from "@omp-studio/client-contract";
+import type { Locale } from "../i18n/types";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 
 type ReadClient = Pick<StudioClient, "query" | "subscribe">;
@@ -10,6 +11,7 @@ export const TRANSCRIPT_PAGE_CACHE_MAX_ENTRY_BYTES = 2 * MiB;
 export const TRANSCRIPT_PAGE_TTL_MS = 300_000;
 export const WARM_HISTORY_SCAN_LIMIT = 8;
 export const WARM_SESSION_BUDGET = 5;
+const USAGE_TTL_MS = 30_000;
 
 function estimateValueBytes(value: unknown, depth = 0): number {
   if (typeof value === "string") return (value.length + 2) * 2;
@@ -90,6 +92,22 @@ const bodySignals = new WeakMap<ReadClient, () => void>();
 export function bindProjectReads(client: ReadClient, reads: ProjectReads): void { bindings.set(client, reads); }
 export function projectReadsFor(client: ReadClient): ProjectReads | undefined { return bindings.get(client); }
 export function cachedProjectReads(target: StudioClient, workspaceId: WorkspaceId): ProjectReads | undefined { return targets.get(target)?.projects.get(workspaceId); }
+function connectionReads(target: StudioClient): ConnectionReads {
+  let owner = targets.get(target);
+  if (!owner) { owner = new ConnectionReads(target); targets.set(target, owner); }
+  return owner;
+}
+/** Connection reads also belong to drafts with no selected project or open context. */
+export function bindConnectionReads(client: StudioClient, target: StudioClient): void {
+  targets.set(client, connectionReads(target));
+}
+export function getCachedUsage(client: StudioClient, locale: Locale): TokenUsageReadModel | undefined {
+  return (bindings.get(client)?.owner ?? targets.get(client))?.usage.get(locale)?.model;
+}
+/** Keep showing cached usage while one connection-wide refresh completes. */
+export function readCachedUsage(client: StudioClient, locale: Locale): Promise<TokenUsageReadModel> {
+  return (bindings.get(client)?.owner ?? connectionReads(client)).readUsage(locale);
+}
 export function invalidateProjectHistoryReads(client: ReadClient, workspaceId?: WorkspaceId): void {
   const bound = bindings.get(client);
   if (bound) {
@@ -123,6 +141,9 @@ class ConnectionReads {
   readonly metadata = new DisplayCache<unknown>(128, 16 * MiB);
   readonly pages = new DisplayCache<ConversationTranscriptReadPage>(TRANSCRIPT_PAGE_CACHE_MAX_ENTRIES, TRANSCRIPT_PAGE_CACHE_MAX_BYTES, TRANSCRIPT_PAGE_CACHE_MAX_ENTRY_BYTES);
   readonly pending = new Map<string, Promise<unknown>>();
+  readonly usage = new Map<Locale, { model: TokenUsageReadModel; expires: number }>();
+  readonly usagePending = new Map<Locale, Promise<TokenUsageReadModel>>();
+  #usageEpoch = 0;
   foreground = 0;
   background: Promise<unknown> = Promise.resolve();
   prefetchSupported = true;
@@ -135,7 +156,10 @@ class ConnectionReads {
   constructor(readonly target: StudioClient) {}
   retainRoot() {
     clearTimeout(this.#rootTimer);
-    this.#offRoot ??= this.target.subscribe({ scope: "all" }, event => { for (const project of this.projects.values()) project.observe(event); });
+    this.#offRoot ??= this.target.subscribe({ scope: "all" }, event => {
+      if (!this.projects.size) this.observeAuthority(event);
+      for (const project of this.projects.values()) project.observe(event);
+    });
     this.#unregister ??= sessionSwitchPerformance.register(() => ({
       projectReadConsumers: [...this.projects.values()].reduce((sum, project) => sum + project.users, 0),
       projectMetadataBytes: this.metadata.bytes, transcriptCacheBytes: this.pages.bytes,
@@ -143,14 +167,41 @@ class ConnectionReads {
     }));
   }
   releaseRoot() {
-    if ([...this.projects.values()].some(project => project.users > 0)) return;
+    if (this.usagePending.size || [...this.projects.values()].some(project => project.users > 0)) return;
+    clearTimeout(this.#rootTimer);
     this.#rootTimer = setTimeout(() => {
       this.#offRoot?.(); this.#offRoot = undefined;
       this.#unregister?.(); this.#unregister = undefined;
     }, 30_000);
   }
   invalidateMetadata() { this.epoch++; this.metadata.clear(); this.pending.clear(); this.sessionTitles.clear(); }
-  invalidate() { this.invalidateMetadata(); this.pages.clear(); }
+  invalidate() {
+    this.invalidateMetadata(); this.pages.clear();
+    this.#usageEpoch++; this.usage.clear(); this.usagePending.clear();
+  }
+  observeAuthority(event: ClientEvent) {
+    const authority = String(event.authorityEpoch);
+    if (this.authorityEpoch !== undefined && this.authorityEpoch !== authority) this.invalidate();
+    this.authorityEpoch = authority;
+    if (event.kind === "resync.required") this.invalidate();
+  }
+  readUsage(locale: Locale): Promise<TokenUsageReadModel> {
+    const cached = this.usage.get(locale);
+    if (cached && cached.expires > Date.now()) return Promise.resolve(cached.model);
+    const pending = this.usagePending.get(locale);
+    if (pending) return pending;
+    const epoch = this.#usageEpoch;
+    this.retainRoot();
+    const task = this.target.query("usage.get", {}).then(model => {
+      if (epoch === this.#usageEpoch) this.usage.set(locale, { model, expires: Date.now() + USAGE_TTL_MS });
+      return model;
+    }).finally(() => {
+      if (this.usagePending.get(locale) === task) this.usagePending.delete(locale);
+      this.releaseRoot();
+    });
+    this.usagePending.set(locale, task);
+    return task;
+  }
   trim() {
     this.metadata.prune(); this.pages.prune();
     const inactive = [...this.projects.values()].filter(project => project.users === 0).sort((a, b) => a.used - b.used);
@@ -161,8 +212,7 @@ class ConnectionReads {
 }
 
 export function acquireProjectReads(target: StudioClient, workspaceId: WorkspaceId): { reads: ProjectReads; release: () => void } {
-  let owner = targets.get(target);
-  if (!owner) { owner = new ConnectionReads(target); targets.set(target, owner); }
+  const owner = connectionReads(target);
   let reads = owner.projects.get(workspaceId);
   if (!reads) { reads = new ProjectReads(owner, workspaceId); owner.projects.set(workspaceId, reads); }
   reads.retain(); owner.trim();
@@ -216,10 +266,7 @@ export class ProjectReads {
     return opening;
   }
   observe(event: ClientEvent): void {
-    const authority = String(event.authorityEpoch);
-    if (this.owner.authorityEpoch !== undefined && this.owner.authorityEpoch !== authority) this.owner.invalidate();
-    this.owner.authorityEpoch = authority;
-    if (event.kind === "resync.required") this.owner.invalidate();
+    this.owner.observeAuthority(event);
     if (event.kind === "git.repository.changed") this.invalidate("git.");
     if (event.kind === "snapshot") {
       const sessionId = String(event.snapshot.sessionId);
