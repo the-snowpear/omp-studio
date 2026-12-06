@@ -400,6 +400,9 @@ export function createDesktopSemanticCommands(options: {
       return created;
     },
     resume: async ({ threadId, model }) => {
+      if (model !== undefined && (typeof model !== "string" || model.length > 512 || !/^[^\s\u0000-\u001f-][^\u0000-\u001f]*\/[^\u0000-\u001f]+$/u.test(model))) {
+        throw new StudioHostError("INVALID_ARGUMENT", "Recovery requires a provider/model selector");
+      }
       const candidate = resumePreparations.get(threadId);
       const prepared = candidate && candidate.expiresAt > Date.now() ? candidate : undefined;
       if (prepared && !prepared.workspace) {
@@ -722,21 +725,12 @@ export function createDesktopSemanticCommands(options: {
         };
       }
       if (operation.kind === "runtime.settings.get") {
-        if (receipt.result === undefined || receipt.result === null || typeof receipt.result !== "object" || Array.isArray(receipt.result)) {
-          throw new StudioHostError("INTERNAL_ERROR", "Runtime did not return runtime settings");
-        }
         return receipt.result as StudioRuntimeSettingsGetResult;
       }
       if (operation.kind === "runtime.settings.set") {
-        if (receipt.result === undefined || receipt.result === null || typeof receipt.result !== "object" || Array.isArray(receipt.result)) {
-          throw new StudioHostError("INTERNAL_ERROR", "Runtime did not return the updated runtime setting");
-        }
         return receipt.result as StudioRuntimeSettingsSetResult;
       }
       if (operation.kind === "mode.plan.review.saveAndQuit") {
-        if (receipt.result === undefined || receipt.result === null || typeof receipt.result !== "object" || Array.isArray(receipt.result)) {
-          throw new StudioHostError("INTERNAL_ERROR", "Runtime did not return the plan save result");
-        }
         return receipt.result as StudioPlanSaveAndQuitResult;
       }
       return latest;

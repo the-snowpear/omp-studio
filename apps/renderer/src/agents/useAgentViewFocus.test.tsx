@@ -52,6 +52,20 @@ describe("focused agent view", () => {
     expect(second.command).toHaveBeenLastCalledWith("agent.view.focus", { agentId: null });
   });
 
+  it("stops reporting when the focused pane becomes disabled and reports again when reenabled", () => {
+    const { client, command } = host();
+    const pane = (enabled: boolean) => <Pane client={client} agentId="first" enabled={enabled} />;
+    const view = render(pane(true));
+    act(() => screen.getByRole("button").focus());
+    expect(command).toHaveBeenCalledExactlyOnceWith("agent.view.focus", { agentId: "first" });
+    view.rerender(pane(false));
+    fireEvent.pointerDown(document.body);
+    expect(command).toHaveBeenCalledTimes(1);
+    view.rerender(pane(true));
+    expect(command).toHaveBeenCalledTimes(2);
+    expect(command).toHaveBeenLastCalledWith("agent.view.focus", { agentId: "first" });
+  });
+
   it("does not signal disabled/preview panes or unavailable capability entries", () => {
     const { client, command } = host();
     render(<Pane client={client} agentId="preview" enabled={false} />);

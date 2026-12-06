@@ -132,7 +132,7 @@ export function useSubagentComposer(input: {
 
   const invokeCommand = useCallback(async (name: string, args: string): Promise<boolean> => {
     if (!input.enabled || sendingRef.current) return false;
-    const command = lookupSlashCommand(name, subagentSlashCatalog(resolvedLanguage === "zh", input.agent))?.name ?? name;
+    const command = lookupSlashCommand(name, subagentSlashCatalog(resolvedLanguage === "zh", input.agent), resolvedLanguage === "zh")?.name ?? name;
     const commands = subagentSlashCommands(input.agent);
     if (!commands.includes(command)) {
       setError({ kind: "slashUnavailable", commands });

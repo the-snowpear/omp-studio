@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { GitHubItem, GitHubRepository, GitLogListReadModel, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { ForgeItem, ForgeRepository, GitLogListReadModel, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { hostErrorMessage } from "../hostError";
 import { PREVIEW_GIT_LOG } from "../preview/fixtures";
 import { previewGithubSource } from "../preview/githubPreview";
@@ -9,8 +9,8 @@ import { useGitWorkspace } from "./GitWorkspaceContext";
 export type GitQuickView = "changes" | "history" | "issue" | "pr";
 type QuickRead = {
   loading: boolean;
-  repository?: GitHubRepository;
-  items?: readonly GitHubItem[];
+  repository?: ForgeRepository;
+  items?: readonly ForgeItem[];
   log?: GitLogListReadModel;
   branchCount?: number;
   error?: string;
@@ -23,7 +23,7 @@ export function useGitQuickReads(client: StudioClient, workspaceId: WorkspaceId 
   zhRef.current = zh;
   const source = useMemo(() => preview ? previewGithubSource : githubSource(client), [preview, client]);
   const target = preview ? "preview-git" as WorkspaceId : workspaceId;
-  const [directoryState, setDirectoryState] = useState<{ target: WorkspaceId; repositories?: readonly GitHubRepository[]; error?: string }>();
+  const [directoryState, setDirectoryState] = useState<{ target: WorkspaceId; repositories?: readonly ForgeRepository[]; error?: string }>();
   const directory = target !== undefined && directoryState !== undefined && directoryState.target === target ? directoryState : undefined;
   const [readState, setReadState] = useState<{ target?: WorkspaceId | undefined; view: GitQuickView; remote: string; value: QuickRead }>({ target, view, remote, value: { loading: true } });
   const read = readState.target === target && readState.view === view && (view === "history" || readState.remote === remote) ? readState.value : { loading: true };
@@ -85,6 +85,6 @@ export function useGitQuickReads(client: StudioClient, workspaceId: WorkspaceId 
   return { read, source, target };
 }
 
-function newest(items: readonly GitHubItem[]) {
+function newest(items: readonly ForgeItem[]) {
   return [...items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }

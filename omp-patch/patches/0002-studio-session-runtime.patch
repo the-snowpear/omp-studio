@@ -2368,7 +2368,7 @@ index 910e0dbcec..fdd9f491e6 100644
  
  	/** Arms a prewalk immediately for an explicit slash-command request; it takes over a matching auto arm. */
 diff --git a/packages/coding-agent/src/session/project-move.ts b/packages/coding-agent/src/session/project-move.ts
-index 6b4623114e..381a176352 100644
+index 6b4623114e..5a276b3d92 100644
 --- a/packages/coding-agent/src/session/project-move.ts
 +++ b/packages/coding-agent/src/session/project-move.ts
 @@ -1,9 +1,12 @@
@@ -2439,7 +2439,7 @@ index 6b4623114e..381a176352 100644
  	const edit = await stage(file, file, scratch, async (staged, mode) => {
 +		if (file.endsWith(".jsonl.gz")) {
 +			const replacement = delta === 0 ? Buffer.alloc(end - start, 0x20) : updated;
-+			updated.copy(replacement);
++			if (delta === 0) updated.copy(replacement);
 +			await pipeline(
 +				compose(fs.createReadStream(file), createGunzip()),
 +				async function* (chunks) {

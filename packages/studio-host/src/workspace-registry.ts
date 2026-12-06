@@ -79,7 +79,7 @@ export class WorkspaceRegistry {
     this.#activeWorkspaceId = undefined;
     for (const entry of file.workspaces) {
       assertStoredWorkspace(entry);
-      this.#workspaces.set(entry.workspaceId, structuredClone(entry));
+      this.#workspaces.set(entry.workspaceId, { ...entry });
     }
     if (file.activeWorkspaceId !== undefined) {
       if (typeof file.activeWorkspaceId !== "string" || !this.#workspaces.has(file.activeWorkspaceId)) {
@@ -100,7 +100,7 @@ export class WorkspaceRegistry {
   get(workspaceId: string): StoredWorkspace | undefined {
     const entry = this.#workspaces.get(workspaceId);
     return entry === undefined ? undefined : {
-      ...structuredClone(entry),
+      ...entry,
       ...(this.#unavailable.has(workspaceId) ? { unavailable: true as const } : {}),
     };
   }
@@ -204,7 +204,7 @@ export class WorkspaceRegistry {
         this.#unavailable.delete(refreshed.workspaceId);
         if (activate && !existing.managed) this.#activeWorkspaceId = refreshed.workspaceId;
         await this.#flush();
-        return structuredClone(refreshed);
+        return { ...refreshed };
       }
       const created: StoredWorkspace = {
         workspaceId: randomBytes(16).toString("base64url"),
@@ -216,7 +216,7 @@ export class WorkspaceRegistry {
       this.#workspaces.set(created.workspaceId, created);
       if (activate && !managed) this.#activeWorkspaceId = created.workspaceId;
       await this.#flush();
-      return structuredClone(created);
+      return { ...created };
     });
   }
 
@@ -246,7 +246,7 @@ export class WorkspaceRegistry {
       this.#unavailable.delete(refreshed.workspaceId);
       this.#activeWorkspaceId = refreshed.workspaceId;
       await this.#flush();
-      return structuredClone(refreshed);
+      return { ...refreshed };
     });
   }
 

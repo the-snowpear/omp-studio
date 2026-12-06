@@ -81,7 +81,7 @@ it("preserves field DOM and edits through fieldset navigation, collapse, expansi
   expect(screen.getByRole("textbox", { name: "惯性衰减系数" })).toBe(input);
   fireEvent.click(screen.getByRole("button", { name: "收起表单" }));
   expect(input.isConnected).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "展开 / Show" }));
+  fireEvent.click(screen.getByRole("button", { name: "展开" }));
   expect(screen.getByRole("textbox", { name: "惯性衰减系数" })).toBe(input);
   fireEvent.click(screen.getByRole("button", { name: "放大表单" }));
   rerender(<InteractionDeck interaction={{ ...interaction, title: "更新的表单标题", summary: "更新的摘要" }} readForm={read} onRespond={respond} disabled={false} />);
@@ -260,7 +260,7 @@ it("hides preview marks in both compact and open forms and keeps demo submission
   expect(screen.queryByText("演示")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "收起表单" }));
   expect(screen.queryByText("演示")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "展开 / Show" }));
+  fireEvent.click(screen.getByRole("button", { name: "展开" }));
   fireEvent.click(screen.getByRole("button", { name: "下一页" }));
   rerender(preview("en"));
   expect(screen.getByRole("button", { name: "Review answers" })).toBeTruthy();

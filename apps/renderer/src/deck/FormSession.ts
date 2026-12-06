@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ClientInteraction } from "@omp-studio/client-contract";
 import type {
   AskImage, FormAnswerData, FormAnswerValue, FormChoiceField, FormOptionNote, FormSubmitValue,
@@ -6,7 +6,6 @@ import type {
 } from "@omp-studio/studio-protocol";
 import { choiceValue, fieldError, textValue } from "@oh-my-pi/pi-tui/html-form/data";
 import { spansText } from "@oh-my-pi/pi-tui/html-form/model";
-import { isZh, pickLocale, useI18n } from "../i18n";
 import { formPages } from "./formPages";
 
 export type FormInteraction = Extract<ClientInteraction, { kind: "form" }>;
@@ -39,7 +38,7 @@ export interface FormMetaState {
   readonly total: number;
   readonly remaining?: number | undefined;
   readonly timedOut?: boolean | undefined;
-  readonly error?: string | undefined;
+  readonly error?: string | { readonly code: "formSession.loadFailed" | "formSession.readUnavailable" | "formSession.submitRejected" | "formSession.submitFailed" } | undefined;
 }
 
 type Listener = () => void;
@@ -87,11 +86,15 @@ export class FormSession {
   }
 
   /** An identical metadata refresh or a Deck remount does not read or initialize the form again. */
-  load(readForm: ReadInteractionForm): Promise<void> {
+  load(readForm: ReadInteractionForm | undefined): Promise<void> {
     if (this.#meta.phase === "closed") return Promise.resolve();
     this.#reader = readForm;
     if (this.form) return Promise.resolve();
     if (this.#loading) return this.#loading;
+    if (!readForm) {
+      this.#setMeta({ error: { code: "formSession.readUnavailable" } });
+      return Promise.resolve();
+    }
     this.#setMeta({ phase: "loading", error: undefined });
     this.#loading = Promise.resolve().then(() => this.#meta.phase === "closed" ? undefined : readForm(this.interaction, this.#readAbort.signal)).then(form => {
       if (this.#meta.phase === "closed" || !form) return;
@@ -114,7 +117,7 @@ export class FormSession {
     }).catch(error => {
       if (this.#meta.phase !== "closed") {
         this.#loading = undefined;
-        this.#setMeta({ error: error instanceof Error ? error.message : pickLocale("表单读取失败，请重试。", "Failed to load form. Please try again.") });
+        this.#setMeta({ error: error instanceof Error ? error.message : { code: "formSession.loadFailed" } });
       }
     });
     return this.#loading;
@@ -296,10 +299,13 @@ export class FormSession {
     this.#stopCountdown(); this.#setMeta({ phase: "submitting", error: undefined, remaining: undefined });
     try {
       const ok = await surface.respond(decision, value);
-      if (ok === false) throw new Error(pickLocale("提交失败，表单与已填写内容已保留。请重试。", "Submission failed; the form and your entries were preserved. Please try again."));
+      if (ok === false) {
+        if (this.#meta.phase !== "closed") this.#setMeta({ phase: "open", error: { code: "formSession.submitRejected" } });
+        return false;
+      }
       this.close(); return true;
     } catch (error) {
-      if (this.#meta.phase !== "closed") this.#setMeta({ phase: "open", error: error instanceof Error ? error.message : pickLocale("提交失败，请重试。", "Submission failed. Please try again.") });
+      if (this.#meta.phase !== "closed") this.#setMeta({ phase: "open", error: error instanceof Error ? error.message : { code: "formSession.submitFailed" } });
       return false;
     }
   }
@@ -354,27 +360,29 @@ export function useFormInteractionLifecycle(interaction: ClientInteraction | nul
 }
 
 export function useFormSession(interaction: FormInteraction, readForm: ReadInteractionForm | undefined): FormSession {
-  const { resolvedLanguage } = useI18n();
-  const zhRef = useRef(resolvedLanguage === "zh");
-  zhRef.current = resolvedLanguage === "zh";
   const key = interactionKey(interaction);
-  const session = useMemo(() => {
+  const candidate = useMemo(() => liveSessions.get(key) ?? new FormSession(interaction), [key]);
+  const [registered, setRegistered] = useState<FormSession>();
+  const session = registered && interactionKey(registered.interaction) === key ? registered : candidate;
+  useEffect(() => {
     const existing = liveSessions.get(key);
-    if (existing) return existing;
-    for (const [previousKey, previous] of liveSessions) {
-      if (previous.interaction.sessionId === interaction.sessionId) { previous.close(); liveSessions.delete(previousKey); }
+    if (existing && existing !== session) {
+      setRegistered(existing);
+      return;
     }
-    const created = new FormSession(interaction);
-    liveSessions.set(key, created);
+    for (const [previousKey, previous] of liveSessions) {
+      if (previousKey !== key && previous.interaction.sessionId === session.interaction.sessionId) {
+        previous.close();
+        liveSessions.delete(previousKey);
+      }
+    }
+    liveSessions.set(key, session);
     // Only terminal, already scrubbed identities are expendable; active drafts are never evicted.
     if (liveSessions.size > 64) for (const [oldKey, old] of liveSessions) {
       if (old.getMeta().phase === "closed" && !old.form) liveSessions.delete(oldKey);
       if (liveSessions.size <= 64) break;
     }
-    return created;
-  }, [key]);
-  useEffect(() => {
-    void session.load(readForm ?? (() => Promise.reject(new Error(zhRef.current ? "当前连接没有表单正文读取能力；请恢复连接或取消提问。" : "Current connection cannot read form contents; reconnect or cancel."))));
-  }, [session, readForm]);
+    void session.load(readForm);
+  }, [key, session, readForm]);
   return session;
 }

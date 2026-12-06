@@ -279,7 +279,7 @@ export function ChangesPanel({
                 </span>
                 <span className="ch-file-meta">
                   <span className="ch-file-name">{display.name}</span>
-                  <FileStat status={file.hunks.at(-1)?.operation === "delete" ? "deleted" : file.hunks.at(-1)?.operation === "create" ? "added" : undefined} />
+                  <FileStat status={observedFileStatus(file)} />
                   {file.partial ? <PartialEditBadge /> : null}
                   {display.dir ? <span className="ch-file-dir">{display.dir}</span> : null}
                 </span>
@@ -349,6 +349,7 @@ function ChangesBrowser({ files, expanded, split }: { files: readonly ChangesDif
               <span className="ch-row-icon" aria-hidden="true"><Icon name={iconNameFor(rowType, row.name)} extra="sm" /></span>
               <span className="ch-browser-copy">
                 <span className="ch-browser-name">{row.name}</span>
+                <FileStat status={observedFileStatus(file)} />
                 {file.partial ? <PartialEditBadge /> : null}
                 {row.dir ? <span className="ch-browser-dir">{row.dir}</span> : null}
               </span>
@@ -362,6 +363,7 @@ function ChangesBrowser({ files, expanded, split }: { files: readonly ChangesDif
           <span className="ch-row-icon" aria-hidden="true"><Icon name={iconNameFor(ftype, display.name)} /></span>
           <span className="ch-detail-title">
             <span className="ch-detail-name">{display.name}</span>
+            <FileStat status={observedFileStatus(selected)} />
             {display.dir ? <span className="ch-detail-dir">{display.dir}</span> : null}
           </span>
           <ChangeDelta add={selected.add} del={selected.del} />

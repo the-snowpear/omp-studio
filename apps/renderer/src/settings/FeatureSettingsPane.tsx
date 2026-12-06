@@ -1,5 +1,4 @@
-import { FEATURE_SETTINGS_DEFINITIONS, type Definition, type FeatureGroup as Group } from "./registry/localeOverrides";
-export { FEATURE_SETTINGS_DEFINITIONS, type Definition } from "./registry/localeOverrides";
+import { FEATURE_SETTINGS_DEFINITIONS, type Definition, type FeatureGroup as Group } from "./registry/featureDefinitions";
 import { BashRulesEditor } from "./BashRulesEditor";
 import { AppSelect } from "../AppSelect";
 import { useEffect, useState } from "react";
@@ -42,14 +41,45 @@ function FeatureRow({ definition: d, scope, row, disabled, zh, save, clear }: { 
   const label = zh ? d.zh : d.en;
   return <SettingRow wide={d.rules === true} label={label} desc={zh ? d.hint : d.hintEn} source={settingSourceBadge(row?.source)}>
     <div className={d.rules ? "feature-control is-wide" : "feature-control"}>
-      {d.key === "task.agentPrewalkAuto" ? <><textarea className="input mono" aria-label={label} rows={4} disabled={disabled || !row} value={draft} onChange={event => { setDraft(event.target.value); setJsonError(false); }} />
-        <button className="btn small outline" disabled={disabled || !row} onClick={() => { try { save(JSON.parse(draft)); } catch { setJsonError(true); } }}>{zh ? "保存规则" : "Save rules"}</button>{jsonError && <p role="alert">{zh ? "请检查 JSON 语法。" : "Check the JSON syntax."}</p>}</> : d.rules ? <>
+      {d.key === "task.agentPrewalkAuto" ? <>
+        <textarea className="input mono" aria-label={label} rows={4} disabled={disabled || !row} value={draft}
+          onChange={event => { setDraft(event.target.value); setJsonError(false); }} />
+        <button className="btn small outline" disabled={disabled || !row} onClick={() => {
+          try { save(JSON.parse(draft)); }
+          catch { setJsonError(true); }
+        }}>{zh ? "保存规则" : "Save rules"}</button>
+        {jsonError && <p role="alert">{zh ? "请检查 JSON 语法。" : "Check the JSON syntax."}</p>}
+      </> : d.rules ? <>
         <p className="feature-status">{scope === "global"
           ? zh ? "只编辑用户配置中原始的规则；项目规则不会被复制进来，路径分组保留原结构。" : "Edit only rules authored in user settings. Project rules are not copied in; path groups keep their structure."
           : zh ? "只编辑当前会话的规则覆盖；保存会替代继承规则，清除会话覆盖可恢复继承。" : "Edit this session's rule override. Saving replaces inherited rules; clear the session override to inherit again."}</p>
-        {!row?.editableValues ? <p className="feature-status">{zh ? "此 Runtime 未提供分层规则，暂时只读。请升级 Runtime 后编辑。" : "This Runtime does not expose authored rule layers. Read-only until the Runtime is upgraded."}</p> : null}
-        <BashRulesEditor key={scope} value={row?.editableValues ? row.editableValues[scope] : row?.value} disabled={disabled || !row?.editableValues} zh={zh} label={label} save={save} />
-      </> : d.key === "contextFiles.extra" || d.list ? <><textarea className="input" rows={3} aria-label={label} value={draft} disabled={disabled || !row} placeholder="AGENTS.local.md" onChange={event => setDraft(event.target.value)} /><button className="btn small outline" disabled={disabled || !row} onClick={() => save(draft.split(/\r?\n/u).map(line => line.trim()).filter(Boolean))}>{zh ? d.list ? "保存列表" : "保存文件名" : d.list ? "Save list" : "Save filenames"}</button></> : d.text ? <div className="feature-number"><input className="input" aria-label={label} disabled={disabled || !row} value={draft} onChange={event => setDraft(event.target.value)} /><button className="btn small outline" disabled={disabled || !row || draft.trim() === (row.value ?? "")} onClick={() => save(draft.trim())}>{zh ? "应用" : "Apply"}</button></div> : d.options ? <AppSelect className="select" aria-label={label} disabled={disabled || !row} value={String(row?.value ?? "")} onChange={event => save(event.target.value)}>{!row ? <option value="">—</option> : null}{d.options.map(([value, cn, en]) => <option key={value} value={value}>{zh ? cn : en}</option>)}</AppSelect> : d.min !== undefined ? <div className="feature-number"><input className="input" type="number" aria-label={label} min={d.min} max={d.max} step={d.step} disabled={disabled || !row} value={draft} onChange={event => setDraft(event.target.value)} /><button className="btn small outline" disabled={disabled || !row || !draft || !Number.isFinite(Number(draft)) || Number(draft) < d.min || Number(draft) > d.max!} onClick={() => save(Number(draft))}>{zh ? "应用" : "Apply"}</button></div> : <Switch label={label} disabled={disabled || !row} checked={row?.value === true} onChange={save} />}
+        {!row?.editableValues ? <p className="feature-status">
+          {zh ? "此 Runtime 未提供分层规则，暂时只读。请升级 Runtime 后编辑。" : "This Runtime does not expose authored rule layers. Read-only until the Runtime is upgraded."}
+        </p> : null}
+        <BashRulesEditor key={scope} value={row?.editableValues ? row.editableValues[scope] : row?.value}
+          disabled={disabled || !row?.editableValues} zh={zh} label={label} save={save} />
+      </> : d.key === "contextFiles.extra" || d.list ? <>
+        <textarea className="input" rows={3} aria-label={label} value={draft} disabled={disabled || !row}
+          placeholder="AGENTS.local.md" onChange={event => setDraft(event.target.value)} />
+        <button className="btn small outline" disabled={disabled || !row}
+          onClick={() => save(draft.split(/\r?\n/u).map(line => line.trim()).filter(Boolean))}>
+          {zh ? d.list ? "保存列表" : "保存文件名" : d.list ? "Save list" : "Save filenames"}
+        </button>
+      </> : d.text ? <div className="feature-number">
+        <input className="input" aria-label={label} disabled={disabled || !row} value={draft}
+          onChange={event => setDraft(event.target.value)} />
+        <button className="btn small outline" disabled={disabled || !row || draft.trim() === (row.value ?? "")}
+          onClick={() => save(draft.trim())}>{zh ? "应用" : "Apply"}</button>
+      </div> : d.options ? <AppSelect className="select" aria-label={label} disabled={disabled || !row}
+        value={String(row?.value ?? "")} onChange={event => save(event.target.value)}>
+        {!row ? <option value="">—</option> : null}
+        {d.options.map(([value, cn, en]) => <option key={value} value={value}>{zh ? cn : en}</option>)}
+      </AppSelect> : d.min !== undefined ? <div className="feature-number">
+        <input className="input" type="number" aria-label={label} min={d.min} max={d.max} step={d.step}
+          disabled={disabled || !row} value={draft} onChange={event => setDraft(event.target.value)} />
+        <button className="btn small outline" disabled={disabled || !row || !draft}
+          onClick={() => save(Number(draft))}>{zh ? "应用" : "Apply"}</button>
+      </div> : <Switch label={label} disabled={disabled || !row} checked={row?.value === true} onChange={save} />}
       {row?.source === "runtime" ? <button className="btn small ghost" disabled={disabled} onClick={clear}>{zh ? "清除会话覆盖" : "Clear session override"}</button> : null}
     </div>
   </SettingRow>;

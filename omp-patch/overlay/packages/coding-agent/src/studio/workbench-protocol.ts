@@ -328,10 +328,10 @@ const domainByKind = new Map<string, { validate?: ((input: unknown) => void) | u
 	Object.values(WORKBENCH_DOMAINS).flatMap(domain => domain.kinds.map(kind => [kind, domain] as const)),
 );
 
-function record(value: unknown, keys: readonly string[]): Record<string, unknown> {
+function record(value: unknown, keys?: readonly string[]): Record<string, unknown> {
 	if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a workbench object");
 	const row = value as Record<string, unknown>;
-	if (Object.keys(row).some(key => !keys.includes(key))) throw new Error("Unknown workbench field");
+	if (keys && Object.keys(row).some(key => !keys.includes(key))) throw new Error("Unknown workbench field");
 	return row;
 }
 function text(value: unknown, max = 512, empty = false): void {
@@ -381,8 +381,8 @@ export function validateServiceSpec(value: unknown): asserts value is StudioServ
 	if (spec.mode !== undefined) mode(spec.mode);
 }
 export function validateWorkbenchOperation(value: unknown): asserts value is WorkbenchOperation {
-	if (!value || typeof value !== "object") throw new Error("Invalid workbench operation");
-	const kind = (value as Record<string, unknown>).kind;
+	const operation = record(value);
+	const kind = operation.kind;
 	if (typeof kind !== "string" || !isWorkbenchOperationKind(kind)) throw new Error("Unknown workbench operation");
 	const domain = domainByKind.get(kind);
 	if (domain) {
@@ -416,7 +416,7 @@ export function validateWorkbenchOperation(value: unknown): asserts value is Wor
 		"runtime.models.list": ["modelKind", "cursor", "limit"],
 	};
 	const coreKind = kind as CoreWorkbenchOperation["kind"];
-	const input = record(value, ["kind", ...fields[coreKind]]);
+	const input = WORKBENCH_READ_KINDS.includes(coreKind) ? operation : record(value, ["kind", ...fields[coreKind]]);
 	if (
 		(kind === "accounts.status" || kind === "accounts.status.details") &&
 		input.refresh !== undefined &&
@@ -444,10 +444,12 @@ export function validateWorkbenchOperation(value: unknown): asserts value is Wor
 	if (kind === "tokens.count") text(input.text, 262144, true);
 	if (kind === "runtime.models.describe") text(input.selector);
 	if (kind === "runtime.models.list" && input.modelKind !== undefined) text(input.modelKind, 32);
-	if (input.cursor !== undefined) {
-		if (kind === "runtime.models.list") text(input.cursor);
-		else integer(input.cursor);
+	if (kind === "runtime.models.list") {
+		if (input.cursor !== undefined) text(input.cursor);
+		if (input.limit !== undefined) integer(input.limit, 1, 200);
 	}
-	if (input.limit !== undefined) integer(input.limit, 1, 200);
-	if (input.lines !== undefined) integer(input.lines, 1, 1000);
+	if (kind === "services.logs") {
+		if (input.cursor !== undefined) integer(input.cursor);
+		if (input.lines !== undefined) integer(input.lines, 1, 1000);
+	}
 }

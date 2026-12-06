@@ -1,7 +1,7 @@
 import { useId } from "react";
 import type { FeatureSettingKey, FeatureSettingRow, FeatureSettingValue } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../AppSelect";
-import type { Definition } from "./FeatureSettingsPane";
+import type { Definition } from "./registry/featureDefinitions";
 import { SettingRow, Switch, settingSourceBadge } from "./SettingRow";
 import "./taskDelegationSettings.css";
 

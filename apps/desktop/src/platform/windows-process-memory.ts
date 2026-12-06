@@ -18,7 +18,11 @@ try {
 } catch {}`;
   return new Promise<WorkingSets>(resolve => {
     execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", probe],
-      { windowsHide: true, timeout: 3000, maxBuffer: 32 * 1024, encoding: "utf8" }, (_error, stdout) => {
+      { windowsHide: true, timeout: 3000, maxBuffer: 32 * 1024, encoding: "utf8" }, (error, stdout) => {
+        if (error && !stdout) {
+          resolve(new Map());
+          return;
+        }
         const values = new Map<number, number>();
         // A killed probe may still have reported some processes. Ignore its unfinished line.
         const lines = stdout.split(/\r?\n/u);
@@ -31,7 +35,7 @@ try {
         }
         resolve(values);
       });
-  }).catch(() => new Map());
+  });
 }
 
 /** Best-effort private resident working sets in KiB; unavailable PIDs are absent. */

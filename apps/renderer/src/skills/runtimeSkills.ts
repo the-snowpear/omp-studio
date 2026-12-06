@@ -38,7 +38,11 @@ export function loadRuntimeSkills(client: StudioClient, sessionId: string): Prom
     const { result } = await waitReceipt<{ result: { skills: RuntimeSkillIdentity[] } }>(client, handle.requestId);
     return result.skills;
   })();
-  if (entries.size > 20) entries.clear();
+  entries.delete(sessionId);
+  if (entries.size >= 20) {
+    const oldest = entries.keys().next().value;
+    if (oldest !== undefined) entries.delete(oldest);
+  }
   entries.set(sessionId, { at: Date.now(), value });
   void value.catch(() => {
     if (entries.get(sessionId)?.value === value) entries.delete(sessionId);
@@ -46,7 +50,7 @@ export function loadRuntimeSkills(client: StudioClient, sessionId: string): Prom
   return value;
 }
 
-export function runtimeSkillToPreview(skill: RuntimeSkillIdentity, model: ExtensibilityReadModel, zh: boolean): SkillPreview {
+export function runtimeSkillToPreview(skill: RuntimeSkillIdentity, model: ExtensibilityReadModel): SkillPreview {
   const matches = model.skills.filter(row => row.name === skill.name && (!skill.scope || row.scope === skill.scope));
   const source = skill.learned
     ? (model.managedSkills ?? model.skills).find(row => row.name === skill.name && row.sourceKind === "managed")
@@ -54,9 +58,10 @@ export function runtimeSkillToPreview(skill: RuntimeSkillIdentity, model: Extens
   const managedScope = source?.scope === "workspace" ? "project" : source?.scope === "global" ? "user" : undefined;
   return {
     kind: "skill", name: skill.name,
-    desc: skill.description + (skill.conflict ? (zh ? " · 名称冲突" : " · Name conflict") : ""),
+    desc: skill.description,
+    ...(skill.conflict ? { conflict: true } : {}),
     src: [skill.namespace, skill.source].filter(Boolean).join(" · "),
-    scope: skill.scope ?? "runtime", path: skill.path ?? "", enabled: source?.enabled ?? true,
+    scope: skill.learned || source?.sourceKind === "managed" ? "learned" : skill.scope ?? "runtime", path: skill.path ?? "", enabled: source?.enabled ?? true,
     ...(managedScope && { managedScope }),
     ...((skill.learned || source?.sourceKind === "managed") && { learned: true }),
     ...(source?.provenance && { provenance: source.provenance }),
@@ -77,7 +82,7 @@ export async function loadLearnedSkills(client: StudioClient, model: Extensibili
     return {
       kind: "skill", name: skill.name, desc: skill.description, learned: true,
       ...(provenance ? { provenance } : {}),
-      scope: "builtin", src: "", path: "", enabled: host?.enabled ?? true, loaded: false, session: false,
+      scope: "learned", src: "", path: "", enabled: host?.enabled ?? true, loaded: false, session: false,
     };
   });
 }

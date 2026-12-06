@@ -127,8 +127,8 @@ function ServerRow({ server, paneId, zh, props, preview, authAvailable, onComple
   );
 }
 
-export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: boolean; dynamicAvailable?: boolean }) {
-  const { client, sessionId, available, visible = true, authAvailable = false, dynamicAvailable = false } = props;
+export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: boolean; dynamicAvailable?: boolean; restartAvailable?: boolean }) {
+  const { client, sessionId, available, visible = true, authAvailable = false, dynamicAvailable = false, restartAvailable = false } = props;
   const { preview, marks } = usePreviewMode();
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -141,7 +141,7 @@ export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: bo
   const [search, setSearch] = useState("");
   const [mountOpen, setMountOpen] = useState(false);
   const [mounting, setMounting] = useState(false);
-  const [mountError, setMountError] = useState("");
+  const [mountError, setMountError] = useState<string | { key: string; params?: { name: string } }>("");
   const generation = useRef(0);
   useEffect(() => { generation.current++; setMountOpen(false); setMounting(false); setMountError(""); return () => { generation.current++; }; }, [client, sessionId, preview]);
   const invoke = useRuntimeCatalog(client, sessionId);
@@ -220,7 +220,7 @@ export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: bo
       clearTimer();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [invoke, preview, sessionId, available, visible, refreshRevision, zh]);
+  }, [invoke, preview, sessionId, available, visible, refreshRevision]);
 
   const onComplete = (result: McpAuthResult) => {
     if (preview) setStatus((current) => current ? applyPreviewMcpAction(current, result, zh) : current);
@@ -230,10 +230,12 @@ export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: bo
     const epoch = generation.current;
     setMounting(true); setMountError("");
     try {
-      if (preview) setStatus(current => {
-        if (!current || current.servers.some(row => row.name === name)) return current;
-        return { ...current, total: current.total + 1, servers: [...current.servers, { name, scope: "dynamic", availability: "connected", state: "ready", transport: config.type, tools: 0 }] };
-      });
+      if (preview) {
+        const mountName = name.trim();
+        if (!mountName) { setMountError({ key: "mcpRuntime.nameRequired" }); return; }
+        if (status?.servers.some(row => row.name === mountName)) { setMountError({ key: "mcpRuntime.nameDuplicate", params: { name: mountName } }); return; }
+        setStatus(current => current && ({ ...current, total: current.total + 1, servers: [...current.servers, { name: mountName, scope: "dynamic", availability: "connected", state: "ready", transport: config.type, tools: 0 }] }));
+      }
       else await invoke("mcp.runtime.mount", { sessionId: sessionId!, name, config });
       if (epoch === generation.current) { setMountOpen(false); if (!preview) setRefreshRevision(value => value + 1); }
     } catch (cause) { if (epoch === generation.current) setMountError(hostErrorMessage(cause, t("mcpRuntime.mountFailed"))); }
@@ -278,8 +280,8 @@ export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: bo
       <CatalogHeading title={zh ? "会话连接" : "Session connections"} scope={zh ? "MCP · 当前 Runtime" : "MCP · Current Runtime"}
         demo={preview && marks ? (zh ? "演示" : "Demo") : undefined}
         description={zh ? "查看当前会话的实际连接、工具就绪状态与授权。" : "Live connections, tool readiness, and authorization in this session."}
-        actions={<><button type="button" className="btn small primary" disabled={!canMount} onClick={() => setMountOpen(true)}>{t("mcpRuntime.openMount")}</button><button type="button" className="btn small outline" disabled={!canRead || refreshing} onClick={() => preview ? setStatus((current) => current ?? getPreviewMcpRuntime(zh)) : setRefreshRevision((value) => value + 1)}><Icon name="refresh" extra="xs" />{refreshing ? (zh ? "刷新中…" : "Refreshing…") : (zh ? "刷新连接状态" : "Refresh connections")}</button></>} />
-      {mountOpen ? <McpMountForm busy={mounting} error={mountError} demo={preview && marks} onMount={mount} onCancel={() => setMountOpen(false)} /> : null}
+        actions={<><button type="button" className="btn small primary" disabled={!canMount} onClick={() => { setMountError(""); setMountOpen(true); }}>{t("mcpRuntime.openMount")}</button><button type="button" className="btn small outline" disabled={!canRead || refreshing} onClick={() => preview ? setStatus((current) => current ?? getPreviewMcpRuntime(zh)) : setRefreshRevision((value) => value + 1)}><Icon name="refresh" extra="xs" />{refreshing ? (zh ? "刷新中…" : "Refreshing…") : (zh ? "刷新连接状态" : "Refresh connections")}</button></>} />
+      {mountOpen ? <McpMountForm busy={mounting} error={typeof mountError === "string" ? mountError : t(mountError.key, mountError.params)} demo={preview && marks} onMount={mount} onCancel={() => setMountOpen(false)} /> : null}
       {error ? <p className="runtime-catalog-notice error" role="alert"><Icon name="alert-c" extra="xs" /><span>{error}{status ? (zh ? " · 下方保留上次读取的状态。" : " · The last observed status is shown below.") : ""}</span></p> : null}
       {status?.available ? <>
         <div className="runtime-mcp-overview">
@@ -299,7 +301,7 @@ export function McpRuntimePane(props: RuntimeCatalogProps & { authAvailable?: bo
         </div>
         {filtered.length ? <div className="runtime-mcp-rows">
           <div className="runtime-mcp-columns" aria-hidden="true"><span>{zh ? "服务器 / 连接方式" : "Server / transport"}</span><span>{zh ? "会话状态" : "Session status"}</span><span>{zh ? "工具" : "Tools"}</span><span>{zh ? "连接操作" : "Connection actions"}</span></div>
-          {filtered.map((server, index) => <ServerRow key={`${preview ? "preview" : sessionId}-${server.name}`} server={server} paneId={`${paneId}-${index}`} zh={zh} props={props} preview={preview} authAvailable={authAvailable} onComplete={onComplete} onRestart={dynamicAvailable || (preview && server.scope === "dynamic") ? () => serverAction(server, "restart") : undefined} onUnmount={() => serverAction(server, "unmount")} enableOriginal={async () => {
+          {filtered.map((server, index) => <ServerRow key={`${preview ? "preview" : sessionId}-${server.name}`} server={server} paneId={`${paneId}-${index}`} zh={zh} props={props} preview={preview} authAvailable={authAvailable} onComplete={onComplete} onRestart={restartAvailable || preview ? () => serverAction(server, "restart") : undefined} onUnmount={() => serverAction(server, "unmount")} enableOriginal={async () => {
             if (preview) {
               setStatus(old => old && ({ ...old, servers: old.servers.map(row => { if (row.name !== server.name) return row; const { replacedByBuiltin, ...original } = row; return { ...original, state: "ready" }; }) }));
               return;

@@ -178,7 +178,9 @@ describe("Studio scheduled prompts", () => {
 				isCompacting: false,
 				subscribe: () => () => {},
 				sessionManager: { ensureOnDisk: async () => {}, flush: async () => {} },
-				dispose: async () => { disposed = true; },
+				dispose: async () => {
+					disposed = true;
+				},
 			});
 			const files = new StudioMediaFiles(root);
 			const workbench = idleWorkbench();
@@ -195,7 +197,9 @@ describe("Studio scheduled prompts", () => {
 				const service = new StudioProcessDiagnosticsService(session, files);
 				Object.assign(workbench, { processDiagnostics: service });
 				operation = service.execute({
-					kind: "diagnostics.debug.capture", sessionId: session.sessionId, capture: { kind: "memory" },
+					kind: "diagnostics.debug.capture",
+					sessionId: session.sessionId,
+					capture: { kind: "memory" },
 				});
 			} else {
 				const service = new StudioMaintenanceService(session, files);
@@ -206,7 +210,11 @@ describe("Studio scheduled prompts", () => {
 					await Bun.write(file!, "<!doctype html><title>Session export</title>");
 					return file!;
 				};
-				operation = service.execute({ kind: "maintenance.session.export", sessionId: session.sessionId, format: "html" });
+				operation = service.execute({
+					kind: "maintenance.session.export",
+					sessionId: session.sessionId,
+					format: "html",
+				});
 			}
 			const runtime = {
 				services: {
@@ -219,7 +227,8 @@ describe("Studio scheduled prompts", () => {
 			} as unknown as StudioHostRuntime;
 			vi.useFakeTimers();
 			const supervisor = createStudioMainWorkerSupervisor(createSessionSlot(session), runtime, {
-				workerIdleSleepMs: 5, workerIdleRecycleMs: 10,
+				workerIdleSleepMs: 5,
+				workerIdleRecycleMs: 10,
 			});
 			try {
 				await entered.promise;

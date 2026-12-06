@@ -156,14 +156,14 @@ describe("CapabilitiesPage", () => {
     const client=fakeClient({servers:[mcpServer({instructions:true,instructionsWritable:true}),mcpServer({name:"legacy"})]});
     renderPage({preview:false,client});await waitFor(()=>expect(client.query).toHaveBeenCalledWith("mcp.get",{}));
     fireEvent.click(screen.getByRole("tab",{name:/^MCP/}));
-    fireEvent.click(screen.getByRole("switch",{name:"Instructions: filesystem"}));
+    fireEvent.click(screen.getByRole("switch",{name:"启用 MCP 服务器指令：filesystem"}));
     await waitFor(()=>expect(client.command).toHaveBeenCalledWith("mcp.setInstructions",{name:"filesystem",scope:"user",enabled:false}));
-    expect((screen.getByRole("switch",{name:"Instructions: legacy"}) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("switch",{name:"启用 MCP 服务器指令：legacy"}) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("keeps preview MCP instructions local", async () => {
     const client=renderPage({preview:true});fireEvent.click(screen.getByRole("tab",{name:/^MCP/}));
-    const toggle=screen.getAllByRole("switch",{name:/^Instructions:/})[0]!;fireEvent.click(toggle);
+    const toggle=screen.getAllByRole("switch",{name:/^启用 MCP 服务器指令：/})[0]!;fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-checked")).toBe("false");expect(client.command).not.toHaveBeenCalled();expect(client.query).not.toHaveBeenCalled();
   });
   it("opens a skill directory in preview without calling Host", async () => {

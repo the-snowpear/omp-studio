@@ -158,7 +158,7 @@ it("retains failed timeout data without automatic retry storms", async () => {
   session.setText("name", "kept draft");
   await vi.advanceTimersByTimeAsync(1000);
   expect(session.getMeta()).toMatchObject({ phase: "open", timedOut: true });
-  expect(session.getMeta().error).toContain("已保留");
+  expect(session.getMeta().error).toEqual({ code: "formSession.submitRejected" });
   expect(session.getDraft("name").text).toBe("kept draft");
   await vi.advanceTimersByTimeAsync(60000);
   expect(failed).toHaveBeenCalledTimes(1);

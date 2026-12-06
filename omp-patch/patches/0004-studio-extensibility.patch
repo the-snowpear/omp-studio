@@ -1743,6 +1743,44 @@ index 8c71d7178f..a656ab2b7e 100644
  			// The worker answers with the JSON shape documented for `method`.
  			return value as T;
  		} finally {
+diff --git a/packages/coding-agent/src/downloads/activity.ts b/packages/coding-agent/src/downloads/activity.ts
+index 68cd81c365..52510b85c8 100644
+--- a/packages/coding-agent/src/downloads/activity.ts
++++ b/packages/coding-agent/src/downloads/activity.ts
+@@ -25,6 +25,8 @@ export interface DownloadActivity {
+ 	id: number;
+ 	/** What is being fetched, e.g. `SmolLM2-135M` or `Chromium`. */
+ 	label: string;
++	/** Structural workload kind, independent of the label's display language. */
++	category?: "skills" | "mcp";
+ 	/** Current step or file, e.g. `model.safetensors` or `installing mlx-lm`. */
+ 	detail?: string;
+ 	/** Amount finished so far in {@link unit}s, when known. */
+@@ -45,6 +47,8 @@ export interface DownloadProgressUpdate {
+ 	detail?: string;
+ 	/** Set with the first report. */
+ 	unit?: DownloadUnit;
++	/** Set with the first report for routing-hint optimization work. */
++	category?: DownloadActivity["category"];
+ }
+ 
+ /** Handle for one tracked download; `done`/`fail` end it and later calls are ignored. */
+@@ -144,13 +148,13 @@ const stepRows = new Map<string, StepRow>();
+  *
+  * @returns Settles the step; call it once, with the reason when the step failed.
+  */
+-export function trackStep(label: string): (failure?: string) => void {
++export function trackStep(label: string, category?: DownloadActivity["category"]): (failure?: string) => void {
+ 	let open = stepRows.get(label);
+ 	if (open) {
+ 		open.total++;
+ 		open.tracker.update({ loaded: open.settled, total: open.total });
+ 	} else {
+-		open = { tracker: trackDownload(label, { unit: "steps" }), total: 1, settled: 0, failed: 0 };
++		open = { tracker: trackDownload(label, { unit: "steps", category }), total: 1, settled: 0, failed: 0 };
+ 		stepRows.set(label, open);
+ 	}
+ 	const row = open;
 diff --git a/packages/coding-agent/src/edit/index.ts b/packages/coding-agent/src/edit/index.ts
 index dfadb97534..0ce7fe0b81 100644
 --- a/packages/coding-agent/src/edit/index.ts
@@ -2675,6 +2713,39 @@ index fb616b57ff..21fc63812c 100644
  
  		try {
  			// Name the owning session for process-wide file-mutation fallbacks and
+diff --git a/packages/coding-agent/src/extensibility/skill-descriptions.ts b/packages/coding-agent/src/extensibility/skill-descriptions.ts
+index 5da0af5d6e..418b019f38 100644
+--- a/packages/coding-agent/src/extensibility/skill-descriptions.ts
++++ b/packages/coding-agent/src/extensibility/skill-descriptions.ts
+@@ -23,7 +23,7 @@ import {
+ 	resolveRoleSelection,
+ } from "../config/model-resolver";
+ import type { Settings } from "../config/settings";
+-import { trackStep } from "../downloads/activity";
++import { type DownloadActivity, trackStep } from "../downloads/activity";
+ import { CostCapError, type CostGateApi } from "../session/cost-gate";
+ import { journalCompletion, type ModelUsageLedger } from "../session/model-usage-journal";
+ import { Semaphore } from "../task/parallel";
+@@ -410,8 +410,8 @@ export interface RoutingHintRequest {
+ 	readonly description: string;
+ 	/** Hint shown until the model answer is cached, and remembered for a model whose answer is unusable. */
+ 	readonly placeholder: string;
+-	/** Download-HUD row that counts this hint while the model condenses it (MCP namespaces show `Optimizing MCP: …`); none when omitted. */
+-	readonly activity?: string;
++	/** Download-HUD row and structural workload kind; omitted when the hint has no activity row. */
++	readonly activity?: Pick<DownloadActivity, "label" | "category">;
+ 	/** The model request; rendered only when compression runs. */
+ 	render(): string;
+ }
+@@ -573,7 +573,7 @@ async function compressHint(
+ 	try {
+ 		const candidate = await batchModel;
+ 		if (candidate === undefined || store.isClosing || store.get(unusableKey(key, candidate)) !== undefined) return;
+-		if (request.activity !== undefined) settle = trackStep(request.activity);
++		if (request.activity !== undefined) settle = trackStep(request.activity.label, request.activity.category);
+ 		await compressionSlots.acquire();
+ 		let unlock: (() => void) | undefined;
+ 		try {
 diff --git a/packages/coding-agent/src/ghidra/worker.py b/packages/coding-agent/src/ghidra/worker.py
 index 09573c932c..1dc8f600f1 100644
 --- a/packages/coding-agent/src/ghidra/worker.py
@@ -3246,9 +3317,18 @@ index fc96f4bac9..e0db3bb387 100644
  					this.#reportFailure(error);
  					return;
 diff --git a/packages/coding-agent/src/mcp/eval-namespaces.ts b/packages/coding-agent/src/mcp/eval-namespaces.ts
-index eb846bcb33..7d83463a3b 100644
+index eb846bcb33..fd25c7331a 100644
 --- a/packages/coding-agent/src/mcp/eval-namespaces.ts
 +++ b/packages/coding-agent/src/mcp/eval-namespaces.ts
+@@ -204,7 +204,7 @@ function hintRequest(namespace: MCPNamespace): RoutingHintRequest {
+ 		name: namespace.name,
+ 		description: request,
+ 		placeholder: "",
+-		activity: `Optimizing MCP: ${namespace.servers.join(", ")}`,
++		activity: { label: `Optimizing MCP: ${namespace.servers.join(", ")}`, category: "mcp" },
+ 		render: () => request,
+ 	};
+ }
 @@ -314,6 +314,10 @@ export class MCPEvalNamespaceCatalog {
  		return [...next.values()].map(entry => entry.prelude);
  	}
@@ -7486,6 +7566,25 @@ index 15b759b798..842805603b 100644
  		hasUI: false,
  		skills: [],
  		getSessionFile: () => null,
+diff --git a/packages/coding-agent/test/downloads/activity.test.ts b/packages/coding-agent/test/downloads/activity.test.ts
+index 0ad0cd43d8..ea4b29fdc9 100644
+--- a/packages/coding-agent/test/downloads/activity.test.ts
++++ b/packages/coding-agent/test/downloads/activity.test.ts
+@@ -40,6 +40,14 @@ describe("trackStep", () => {
+ 		settle();
+ 	});
+ 
++	it.each(["skills", "mcp"] as const)("keeps %s metadata on localized activity updates and completion", category => {
++		const seen = record();
++		const settle = [trackStep("正在优化路由提示", category), trackStep("正在优化路由提示", category)];
++		for (const finish of settle) finish();
++		expect(seen.every(activity => activity.category === category)).toBe(true);
++		expect(seen.at(-1)).toMatchObject({ label: "正在优化路由提示", category, state: "done" });
++	});
++
+ 	it.each([
+ 		["every step", ["connection reset", "timed out"], "connection reset"],
+ 		["some steps", [undefined, "connection reset", "timed out"], "2 of 3: connection reset"],
 diff --git a/packages/coding-agent/test/edit-tool-details.test.ts b/packages/coding-agent/test/edit-tool-details.test.ts
 index aa13ada811..8cd7ec536b 100644
 --- a/packages/coding-agent/test/edit-tool-details.test.ts
@@ -7682,6 +7781,44 @@ index 6ed0b577b0..9a7107d8bc 100644
  
  	it("stops a startup-timeout retry when that server is disconnected", async () => {
  		vi.useFakeTimers();
+diff --git a/packages/coding-agent/test/skill-descriptions-xdg.test.ts b/packages/coding-agent/test/skill-descriptions-xdg.test.ts
+index 24bd3b5127..03ddc2e1a4 100644
+--- a/packages/coding-agent/test/skill-descriptions-xdg.test.ts
++++ b/packages/coding-agent/test/skill-descriptions-xdg.test.ts
+@@ -109,7 +109,7 @@ describe("routing hint failure caching and shutdown", () => {
+ 			name,
+ 			description: text,
+ 			placeholder: previewSkillDescription(text),
+-			activity,
++			activity: activity === undefined ? undefined : { label: activity, category: "mcp" },
+ 			render: () => `Condense ${name}: ${text}`,
+ 		};
+ 	}
+@@ -321,6 +321,7 @@ describe("routing hint failure caching and shutdown", () => {
+ 			await asked.promise;
+ 			expect(seen.at(-1)).toMatchObject({
+ 				label: ACTIVITY,
++				category: "mcp",
+ 				unit: "steps",
+ 				loaded: 0,
+ 				total: 2,
+@@ -329,7 +330,7 @@ describe("routing hint failure caching and shutdown", () => {
+ 
+ 			reply.resolve(compressed);
+ 			await catalog.waitForPending();
+-			expect(seen.at(-1)).toMatchObject({ label: ACTIVITY, state: "done" });
++			expect(seen.at(-1)).toMatchObject({ label: ACTIVITY, category: "mcp", state: "done" });
+ 		} finally {
+ 			stop();
+ 		}
+@@ -379,6 +380,7 @@ describe("routing hint failure caching and shutdown", () => {
+ 			expect(release).toHaveBeenCalledTimes(1);
+ 			expect(seen.at(-1)).toMatchObject({
+ 				label: ACTIVITY,
++				category: "mcp",
+ 				state: "failed",
+ 				error: "connection reset",
+ 			});
 diff --git a/packages/coding-agent/test/stt-cloud.test.ts b/packages/coding-agent/test/stt-cloud.test.ts
 index 4238fb4e03..1881b03a24 100644
 --- a/packages/coding-agent/test/stt-cloud.test.ts

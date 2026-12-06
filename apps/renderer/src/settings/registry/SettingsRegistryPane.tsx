@@ -10,9 +10,10 @@ import type { NativePreferencesContext } from "../NativePreferencesPane";
 import { SettingRow, Switch, settingSourceBadge } from "../SettingRow";
 import { useHasSettingsScope, useSettingsScope } from "../SettingsScope";
 import { settingsRegistryGroup } from "./domainMapping";
-import { localizeRegistryItem, registryOptionLabel } from "./localeOverrides";
+import { localizeRegistryItem } from "./localeOverrides";
+import { registryOptionLabel } from "./optionLabels";
 import { RegistryRuleControl, registryCustomSettingIds } from "./customControls";
-import { changeSettingsRegistryPreview, createSettingsRegistryPreview, SETTINGS_REGISTRY_PREVIEW_BASE } from "./settingsRegistryPreview";
+import type * as RegistryPreview from "./settingsRegistryPreview";
 import "../featureSettings.css";
 
 interface RegistryState {
@@ -35,9 +36,11 @@ export function SettingsRegistryProvider({ client, context, children }: { client
   const sessionId = context?.sessionId;
   const supports = (kind: string) => preview || !!(client && context?.available && sessionId && context.capabilities?.capabilities.some(row => row.id === kind && row.grade !== "unavailable"));
   const modern = supports("settings.registry.read");
-  const [items, setItems] = useState<SettingsRegistryItem[]>(() => preview ? createSettingsRegistryPreview() : []);
-  const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState(false);
-  const base = useRef<readonly SettingsRegistryItem[]>(structuredClone(SETTINGS_REGISTRY_PREVIEW_BASE));
+  const [items, setItems] = useState<SettingsRegistryItem[]>([]);
+  const [loading, setLoading] = useState(preview || modern), [busy, setBusy] = useState(false), [notice, setNotice] = useState(false);
+  const [failure, setFailure] = useState<{ cause: unknown; kind: "read" | "write" } | null>(null);
+  const error = failure ? hostErrorMessage(failure.cause, t(failure.kind === "read" ? "settings.registry.readError" : "settings.registry.writeError")) : "";
+  const base = useRef<readonly SettingsRegistryItem[]>([]), previewModule = useRef<typeof RegistryPreview | null>(null);
   const epoch = useRef(0), locked = useRef(false);
   const invoke = useCallback(async <K extends keyof SettingsRegistryResultMap>(kind: K, input: CommandInput<K>): Promise<SettingsRegistryResultMap[K]> => {
     const handle = await client!.command(kind, input);
@@ -45,13 +48,20 @@ export function SettingsRegistryProvider({ client, context, children }: { client
   }, [client]);
   useEffect(() => {
     const stamp = ++epoch.current;
-    locked.current = false; setBusy(false); setNotice(false); setError("");
-    base.current = structuredClone(SETTINGS_REGISTRY_PREVIEW_BASE);
-    setItems(preview ? createSettingsRegistryPreview() : []);
-    setLoading(!preview && modern);
-    if (!preview && modern && sessionId) {
+    locked.current = false; setBusy(false); setNotice(false); setFailure(null);
+    base.current = []; previewModule.current = null; setItems([]);
+    setLoading(preview || modern);
+    if (preview) {
+      void import("./settingsRegistryPreview").then(module => {
+        if (stamp !== epoch.current) return;
+        previewModule.current = module;
+        base.current = structuredClone(module.SETTINGS_REGISTRY_PREVIEW_BASE);
+        setItems(module.createSettingsRegistryPreview());
+      }).catch(cause => { if (stamp === epoch.current) setFailure({ cause, kind: "read" }); })
+        .finally(() => { if (stamp === epoch.current) setLoading(false); });
+    } else if (modern && sessionId) {
       void invoke("settings.registry.read", { sessionId }).then(result => { if (stamp === epoch.current) setItems(result.items); })
-        .catch(cause => { if (stamp === epoch.current) setError(hostErrorMessage(cause, "")); })
+        .catch(cause => { if (stamp === epoch.current) setFailure({ cause, kind: "read" }); })
         .finally(() => { if (stamp === epoch.current) setLoading(false); });
     }
     return () => { epoch.current++; };
@@ -64,12 +74,13 @@ export function SettingsRegistryProvider({ client, context, children }: { client
   };
   const mutate = async (id: string, scope: SettingsRegistryScope, value?: SettingsRegistryValue): Promise<boolean> => {
     const kind = value === undefined ? "settings.override.clear" : "settings.value.set";
-    if (locked.current || !supports(kind)) return false;
+    if (locked.current || loading || !supports(kind)) return false;
     const stamp = epoch.current;
-    locked.current = true; setBusy(true); setError(""); setNotice(false);
+    locked.current = true; setBusy(true); setFailure(null); setNotice(false);
     try {
       if (preview) {
-        const changed = changeSettingsRegistryPreview(items, base.current, id, scope, value);
+        if (!previewModule.current) return false;
+        const changed = previewModule.current.changeSettingsRegistryPreview(items, base.current, id, scope, value);
         base.current = changed.base; setItems(changed.items);
       } else {
         const result = value === undefined
@@ -81,14 +92,16 @@ export function SettingsRegistryProvider({ client, context, children }: { client
       if (stamp === epoch.current) setNotice(true);
       return true;
     } catch (cause) {
-      if (stamp === epoch.current) setError(hostErrorMessage(cause, t("settings.registry.writeError")));
+      if (stamp === epoch.current) setFailure({ cause, kind: "write" });
       return false;
     } finally { if (stamp === epoch.current) { locked.current = false; setBusy(false); } }
   };
   return <RegistryContext.Provider value={{ items, modern, loading, busy, error, notice, supports, save: (id, value, scope) => mutate(id, scope, value), clear: (id, scope) => mutate(id, scope), refresh }}>{children}</RegistryContext.Provider>;
 }
 export function useSettingsRegistry(): RegistryState {
-  return useContext(RegistryContext)!;
+  const state = useContext(RegistryContext);
+  if (!state) throw new Error("SettingsRegistryProvider is required.");
+  return state;
 }
 
 /** A missing capability keeps existing older-Runtime entrypoints rather than probing unknown operations. */
@@ -112,12 +125,12 @@ function RegistryRow({ item, scope, state }: { item: SettingsRegistryItem; scope
   const { t, resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const copy = localizeRegistryItem(item, resolvedLanguage);
   const layered = item.id === "bash.patterns" || item.id === "toolInterceptor.rules" || item.id === "bashInterceptor.patterns";
-  const value = layered ? item.editableLayers?.[scope] ?? (scope === "global" ? [] : null) : item.configuredValue;
+  const value = item.editableLayers?.[scope] ?? (layered ? scope === "global" ? [] : null : item.configuredValue);
   const format = (next: SettingsRegistryValue) => next === null ? "" : typeof next === "object" ? JSON.stringify(next, null, 2) : String(next);
   const serialized = format(value);
   const [draft, setDraft] = useState(item.secret ? "" : serialized), [jsonError, setJsonError] = useState(false);
   useEffect(() => { setDraft(item.secret ? "" : serialized); setJsonError(false); }, [item.secret, serialized, scope]);
-  const readOnly = item.scopePolicy === "read_only" || item.id === "compaction.modelThresholds" || item.id === "hindsight.apiToken";
+  const readOnly = item.scopePolicy === "read_only";
   const wrongScope = item.scopePolicy === "global_only" && scope === "session";
   const disabled = readOnly || wrongScope || state.busy || state.loading || !state.supports("settings.value.set");
   const save = async (next: SettingsRegistryValue) => { if (await state.save(item.id, next, scope) && item.secret) setDraft(""); };
@@ -139,7 +152,7 @@ function RegistryRow({ item, scope, state }: { item: SettingsRegistryItem; scope
       {item.secret ? <><span className="small muted">{t(item.configured ? "settings.registry.configured" : "settings.registry.notConfigured")}</span><input className="input" type="password" autoComplete="new-password" aria-label={copy.label} value={draft} disabled={disabled} onChange={event => setDraft(event.target.value)} /><button className="btn small outline" disabled={disabled || !draft} onClick={apply}>{t("settings.registry.apply")}</button></>
         : layered ? <RegistryRuleControl item={item} scope={scope} disabled={disabled || !item.editableLayers} zh={zh} label={copy.label} save={next => void save(next)} />
         : item.type === "boolean" ? <Switch label={copy.label} checked={value === true} disabled={disabled} onChange={next => void save(next)} />
-        : item.type === "enum" ? <AppSelect className="select" aria-label={copy.label} disabled={disabled} value={String(value ?? "")} onChange={event => void save(event.target.value)}>{choices.map(option => <option key={option} value={option}>{copy.options?.[option]?.[zh ? 0 : 1] ?? registryOptionLabel(option, resolvedLanguage)}</option>)}</AppSelect>
+        : item.type === "enum" ? <AppSelect className="select" aria-label={copy.label} disabled={disabled} value={String(value ?? "")} onChange={event => void save(event.target.value)}>{choices.map(option => <option key={option} value={option}>{copy.options?.[option]?.[zh ? 0 : 1] ?? registryOptionLabel(option, resolvedLanguage, option, item.id)}</option>)}</AppSelect>
         : <>{["array", "record", "json"].includes(item.type) ? <textarea className="input mono" rows={4} aria-label={copy.label} value={draft} disabled={disabled} onChange={event => { setDraft(event.target.value); setJsonError(false); }} /> : <input className="input" type={item.type === "number" ? "number" : "text"} aria-label={copy.label} disabled={disabled} value={draft} onChange={event => setDraft(event.target.value)} />}<button className="btn small outline" disabled={disabled} onClick={apply}>{t("settings.registry.apply")}</button></>}
       {sessionOverride && item.scopePolicy === "session_or_global" ? <button className="btn small ghost" disabled={!canClear} onClick={() => void state.clear(item.id, "session")}>{t("settings.registry.clearSession")}</button> : null}
       {scope === "global" && globalOverride ? <button className="btn small ghost" disabled={!canClear} onClick={() => void state.clear(item.id, "global")}>{t("settings.registry.clearGlobal")}</button> : null}

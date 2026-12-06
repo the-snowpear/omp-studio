@@ -7,7 +7,6 @@
 import type { CommandName, ThreadId } from "@omp-studio/client-contract";
 import type { CommandSource, OperatorCommandManifest, OperatorCommandManifestEntry } from "@omp-studio/studio-protocol";
 
-import { isZh, pickLocale } from "../i18n";
 import { snapshotFromDoc, snapshotIsEmpty } from "./serialize";
 import type { ComposerDoc, ComposerSnapshot } from "./types";
 
@@ -184,7 +183,7 @@ function manifestDisabledReason(entry: OperatorCommandManifestEntry, metadata: S
  * the complete Runtime set: static entries may only enrich a matching row
  * (native UI, typed mapping, group, and argument hints), never add a command.
  */
-export function mergeSlashCatalogWithManifest(manifest?: OperatorCommandManifest, zh = isZh()): StudioSlashCommand[] {
+export function mergeSlashCatalogWithManifest(manifest: OperatorCommandManifest | undefined, zh: boolean): StudioSlashCommand[] {
   if (manifest === undefined) return visibleSlashCatalog(zh);
 
   return manifest.commands.map((entry) => {
@@ -677,9 +676,8 @@ export function parseSlashDraft(text: string): SlashDraft | null {
   };
 }
 
-export function lookupSlashCommand(name: string, catalog?: readonly StudioSlashCommand[]): StudioSlashCommand | undefined {
+export function lookupSlashCommand(name: string, catalog: readonly StudioSlashCommand[] | undefined, zh: boolean): StudioSlashCommand | undefined {
   const key = normalizedSlashName(name);
-  const zh = isZh();
   if (catalog === undefined) {
     const found = CATALOG_BY_NAME.get(key);
     return found ? localizeSlashCommand(found, zh) : undefined;
@@ -688,12 +686,12 @@ export function lookupSlashCommand(name: string, catalog?: readonly StudioSlashC
   return found ? localizeSlashCommand(found, zh) : undefined;
 }
 
-export function visibleSlashCatalog(zh = isZh()): StudioSlashCommand[] {
+export function visibleSlashCatalog(zh: boolean): StudioSlashCommand[] {
   return BUILTIN_SLASH_CATALOG.filter((command) => command.availability !== "hidden").map((command) => localizeSlashCommand(command, zh));
 }
 
 /** /local belongs to the workbench and is available before the Runtime catalog arrives. */
-export function composerSlashCatalog(manifest?: OperatorCommandManifest, zh = isZh()): StudioSlashCommand[] {
+export function composerSlashCatalog(manifest: OperatorCommandManifest | undefined, zh: boolean): StudioSlashCommand[] {
   if (manifest === undefined) return visibleSlashCatalog(zh);
   const projected = mergeSlashCatalogWithManifest(manifest, zh);
   return [localizeSlashCommand(LOCAL_FILES_COMMAND, zh), ...projected.filter(command => normalizedSlashName(command.name) !== LOCAL_FILES_COMMAND.name)];
@@ -709,9 +707,9 @@ function scoreCommand(command: StudioSlashCommand, needle: string): number {
   return 9;
 }
 
-export function filterSlashCommands(query: string, catalog: readonly StudioSlashCommand[] = visibleSlashCatalog()): StudioSlashCommand[] {
+export function filterSlashCommands(query: string, catalog: readonly StudioSlashCommand[] | undefined, zh: boolean): StudioSlashCommand[] {
   const needle = query.trim().toLowerCase();
-  const pool = catalog.filter((command) => command.availability !== "hidden");
+  const pool = (catalog ?? visibleSlashCatalog(zh)).filter((command) => command.availability !== "hidden");
   if (!needle) {
     return [...pool].sort((left, right) => {
       const group = GROUP_ORDER.indexOf(left.group) - GROUP_ORDER.indexOf(right.group);
@@ -759,7 +757,7 @@ function resolveModeControl(command: StudioSlashCommand, args: string): SlashExe
   return { kind: "none" };
 }
 
-export function resolveSlashExecute(command: StudioSlashCommand, args: string, zh = isZh()): SlashExecute {
+export function resolveSlashExecute(command: StudioSlashCommand, args: string, zh: boolean): SlashExecute {
   const trimmed = args.trim();
   if (command.availability === "hidden" || command.availability === "disabled") return { kind: "none" };
   if (command.name === "schedule" && command.typed?.name === "session.schedule.list") {
@@ -828,13 +826,14 @@ export function resolveSlashExecute(command: StudioSlashCommand, args: string, z
 export function bindSlashTypedCommand(
   execute: Extract<SlashExecute, { kind: "typed" }>,
   context: { readonly threadId?: ThreadId },
+  zh: boolean,
 ): { readonly ok: true; readonly name: CommandName; readonly input: Record<string, unknown> } | { readonly ok: false; readonly error: string } {
   if (execute.name === "session.drop") {
     const threadId = context.threadId;
     if (threadId === undefined || threadId.length === 0) {
       return {
         ok: false,
-        error: pickLocale("没有当前会话，无法执行 /delete", "No active session; cannot run /delete"),
+        error: zh ? "没有当前会话，无法执行 /delete" : "No active session; cannot run /delete",
       };
     }
     return { ok: true, name: "session.drop", input: { threadId } };
@@ -909,8 +908,8 @@ function resolveModeApplies(names: readonly string[]): string[] {
   return mutex === undefined ? solos : [...solos, mutex];
 }
 
-function lookupAvailable(name: string, catalog?: readonly StudioSlashCommand[]): StudioSlashCommand | undefined {
-  const command = lookupSlashCommand(name, catalog);
+function lookupAvailable(name: string, catalog: readonly StudioSlashCommand[] | undefined, zh: boolean): StudioSlashCommand | undefined {
+  const command = lookupSlashCommand(name, catalog, zh);
   if (command === undefined || command.availability !== "available") return undefined;
   return command;
 }
@@ -938,22 +937,22 @@ export function stripLeadingSlashCommand(snapshot: ComposerSnapshot, commandToke
   return snapshotFromDoc({ nodes });
 }
 
-function appliesOf(names: readonly string[], catalog?: readonly StudioSlashCommand[]): SlashApply[] {
+function appliesOf(names: readonly string[], catalog: readonly StudioSlashCommand[] | undefined, zh: boolean): SlashApply[] {
   const apply: SlashApply[] = [];
   for (const name of resolveModeApplies(names)) {
-    const command = lookupAvailable(name, catalog);
+    const command = lookupAvailable(name, catalog, zh);
     if (command) apply.push({ command, args: "" });
   }
   return apply;
 }
 
 /** Decide whether sending a composer snapshot runs a builtin, applies a mode then prompts, or goes to the LLM. */
-export function planComposerSend(snapshot: ComposerSnapshot, catalog?: readonly StudioSlashCommand[]): SlashSendPlan {
+export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly StudioSlashCommand[] | undefined, zh: boolean): SlashSendPlan {
   const peeled = splitModeChips(snapshot);
   const trimmed = peeled.snapshot.text.trim();
   const draft = parseSlashDraft(trimmed);
-  const command = draft && draft.name.length > 0 ? lookupAvailable(draft.name, catalog) : undefined;
-  const chipApplies = appliesOf(peeled.names, catalog);
+  const command = draft && draft.name.length > 0 ? lookupAvailable(draft.name, catalog, zh) : undefined;
+  const chipApplies = appliesOf(peeled.names, catalog, zh);
 
   if (command !== undefined && draft !== null) {
     if (command.name === "btw" || command.ui === "local-files") return { kind: "execute", command, args: draft.args };
@@ -1000,8 +999,9 @@ export function planComposerSend(snapshot: ComposerSnapshot, catalog?: readonly 
  */
 export function composerSlashExecute(
   snapshot: ComposerSnapshot,
-  catalog?: readonly StudioSlashCommand[],
+  catalog: readonly StudioSlashCommand[] | undefined,
+  zh: boolean,
 ): Extract<SlashSendPlan, { kind: "execute" }> | undefined {
-  const plan = planComposerSend(snapshot, catalog);
+  const plan = planComposerSend(snapshot, catalog, zh);
   return plan.kind === "execute" ? plan : undefined;
 }

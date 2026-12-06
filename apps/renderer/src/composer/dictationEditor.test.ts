@@ -59,7 +59,7 @@ describe("dictation editor transaction", () => {
   });
 
   it("replaces only the captured selection, preserving surrounding capsules", () => {
-    const chip = createChipElement({ id: "file", kind: "file", label: "App.tsx", path: "App.tsx" });
+    const chip = createChipElement({ id: "file", kind: "file", label: "App.tsx", path: "App.tsx" }, document, false);
     editor.append(chip, document.createTextNode("keep replace tail"));
     select(editor.lastChild!, 5, 12);
     expect(transaction.begin("a")).toBe(true);

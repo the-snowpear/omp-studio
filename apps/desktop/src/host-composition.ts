@@ -1107,37 +1107,6 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
   return { facade: new StudioHostClientFacade(options), commands: runtimeCommandService };
 }
 
-function assertCompositionOptions(options: DesktopCompositionOptions): void {
-  if (options.platform === null || typeof options.platform !== "object" || typeof options.platform.appDataDirectory !== "function") {
-    throw new TypeError("desktop composition platform port is required");
-  }
-  if (options.authorityLock === null || typeof options.authorityLock !== "object" || typeof options.authorityLock.acquire !== "function") {
-    throw new TypeError("desktop composition authority lock is required");
-  }
-  if (
-    options.privateEndpoint === null ||
-    typeof options.privateEndpoint !== "object" ||
-    typeof options.privateEndpoint.createCurrentUserOnly !== "function"
-  ) {
-    throw new TypeError("desktop composition private endpoint is required");
-  }
-  const session = options.runtimeSession;
-  if (session !== undefined && (typeof session.start !== "function" || typeof session.stop !== "function")) {
-    throw new TypeError("desktop composition runtime session port must provide start and stop");
-  }
-  const arch = options.arch;
-  if (arch !== undefined && arch !== "x64" && arch !== "arm64") {
-    throw new TypeError("desktop composition arch must be 'x64' or 'arm64'");
-  }
-  const preference = options.preference;
-  if (
-    preference !== undefined &&
-    (preference === null || typeof preference !== "object" || !("kind" in preference) || typeof preference.kind !== "string")
-  ) {
-    throw new TypeError("desktop composition runtime preference is invalid");
-  }
-}
-
 /** A view owns a projection and workspace, never the shared worker pool. */
 async function openSessionContext(root: FacadeContext, scope?: import("@omp-studio/client-contract").ClientContextScope): Promise<ClientTransport & { readonly hasPendingCommands: boolean }> {
   await root.startup.ready();
@@ -1782,7 +1751,6 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
  * ready.
  */
 export async function createDesktopHostComposition(options: DesktopCompositionOptions): Promise<DesktopHostComposition> {
-  assertCompositionOptions(options);
   const startedAt = performance.now();
   const seams = options.facade ?? {};
   const arch = options.arch ?? (process.arch === "arm64" ? "arm64" : "x64");

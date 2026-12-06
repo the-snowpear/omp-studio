@@ -1,11 +1,11 @@
 import type {
-  GitHubTarget, GitHubRepository, GitHubListInput, GitHubItemInput, GitHubItem,
-  GitHubItemPage, GitHubItemDetail, GitHubDiscussionPage, GitHubComment,
-  GitHubFilesPage, GitHubFileDiff, GitHubCheckRecord,
+  ForgeTarget, ForgeRepository, ForgeListInput, ForgeItemInput, ForgeItem,
+  ForgeItemPage, ForgeItemDetail, ForgeDiscussion, ForgeComment,
+  ForgeFilesPage, ForgeFileDiff, ForgeCheck,
 } from "@omp-studio/client-contract";
 import { desktopText } from "./desktop-language-shared.js";
 
-export type GithubReadRepository = GitHubRepository & { readonly cwd: string };
+export type GithubReadRepository = ForgeRepository & { readonly cwd: string };
 type JsonRead = <T>(repo: GithubReadRepository, args: readonly string[]) => Promise<T>;
 const COMMON = "number title body url state author { login } updatedAt labels(first:100) { nodes { name } } comments { totalCount }";
 const PR = "isDraft headRefName baseRefName headRefOid reviewDecision additions deletions changedFiles commits(last:1) { nodes { commit { statusCheckRollup { state } } } }";
@@ -17,17 +17,17 @@ interface WireItem {
   additions?: number; deletions?: number; changedFiles?: number;
   commits?: { nodes: { commit: { statusCheckRollup: { state: string } | null } }[] };
 }
-function item(row: WireItem, kind: "issue" | "pr"): GitHubItem {
+function item(row: WireItem, kind: "issue" | "pr"): ForgeItem {
   return {
     kind, number: row.number, title: row.title, body: row.body, url: row.url,
-    state: row.state.toLowerCase() as GitHubItem["state"], author: row.author?.login ?? "",
+    state: row.state.toLowerCase() as ForgeItem["state"], author: row.author?.login ?? "",
     updatedAt: row.updatedAt, labels: row.labels.nodes.map(label => label.name), commentCount: row.comments.totalCount,
     ...(kind === "pr" ? { draft: row.isDraft ?? false, headBranch: row.headRefName ?? "", baseBranch: row.baseRefName ?? "", headOid: row.headRefOid ?? "",
       reviewDecision: row.reviewDecision ?? "", checkState: row.commits?.nodes[0]?.commit.statusCheckRollup?.state ?? "",
       additions: row.additions ?? 0, deletions: row.deletions ?? 0, changedFiles: row.changedFiles ?? 0 } : {}),
   };
 }
-function identity(repo: GithubReadRepository): GitHubRepository {
+function identity(repo: GithubReadRepository): ForgeRepository {
   return { remote: repo.remote, host: repo.host, ownerRepo: repo.ownerRepo, url: repo.url };
 }
 interface WireComment { id: number; user: { login: string } | null; body: string; created_at?: string; submitted_at?: string; html_url: string; state?: string; path?: string; line?: number; original_line?: number }
@@ -36,12 +36,12 @@ interface WireFile { filename: string; previous_filename?: string; status: strin
 /** GitHub-owned JSON is mapped once here. Desktop transport only checks envelopes. */
 export class GithubReads {
   constructor(
-    private readonly repository: (input: GitHubTarget) => Promise<GithubReadRepository>,
+    private readonly repository: (input: ForgeTarget) => Promise<GithubReadRepository>,
     private readonly json: JsonRead,
-    private readonly checks: (input: GitHubTarget & { number: number }) => Promise<readonly GitHubCheckRecord[]>,
+    private readonly checks: (input: ForgeTarget & { number: number }) => Promise<readonly ForgeCheck[]>,
   ) {}
 
-  async items(input: GitHubListInput): Promise<GitHubItemPage> {
+  async items(input: ForgeListInput): Promise<ForgeItemPage> {
     const repo = await this.repository(input);
     // Keep user search in its own term; repository/type are always fixed by the selected remote.
     const search = (input.search ?? "").replace(/\b(?:repo|org|user|is|type|sort):\S+/giu, "").trim();
@@ -59,7 +59,7 @@ export class GithubReads {
       ...(page.pageInfo.hasNextPage ? { nextCursor: page.pageInfo.endCursor } : {}) };
   }
 
-  async item(input: GitHubItemInput): Promise<GitHubItemDetail> {
+  async item(input: ForgeItemInput): Promise<ForgeItemDetail> {
     const repo = await this.repository(input);
     const [owner, name] = repo.ownerRepo.split("/");
     const query = `query($owner:String!,$name:String!,$number:Int!) { repository(owner:$owner,name:$name) { item:${input.kind === "pr" ? "pullRequest" : "issue"}(number:$number) { ${COMMON} ${input.kind === "pr" ? PR : ""} } } }`;
@@ -69,10 +69,10 @@ export class GithubReads {
     return { repository: identity(repo), item: item(result.data.repository.item, input.kind), checks: input.kind === "pr" ? await this.checks(input) : [] };
   }
 
-  async discussion(input: GitHubItemInput & { page?: number }): Promise<GitHubDiscussionPage> {
+  async discussion(input: ForgeItemInput & { page?: number }): Promise<ForgeDiscussion> {
     const repo = await this.repository(input);
     const page = input.page ?? 1;
-    const endpoints: [GitHubComment["kind"], string][] = [["comment", `issues/${input.number}/comments`]];
+    const endpoints: [ForgeComment["kind"], string][] = [["comment", `issues/${input.number}/comments`]];
     if (input.kind === "pr") endpoints.push(["review", `pulls/${input.number}/reviews`], ["inline", `pulls/${input.number}/comments`]);
     const groups = await Promise.all(endpoints.map(async ([kind, endpoint]) => {
       const rows = await this.json<WireComment[]>(repo, [`repos/${repo.ownerRepo}/${endpoint}?per_page=50&page=${page}`]);
@@ -92,7 +92,7 @@ export class GithubReads {
     return current.head.sha;
   }
 
-  async files(input: GitHubTarget & { number: number; page?: number; headOid: string }): Promise<GitHubFilesPage> {
+  async files(input: ForgeTarget & { number: number; page?: number; headOid: string }): Promise<ForgeFilesPage> {
     const repo = await this.repository(input);
     const page = input.page ?? 1;
     const rows = await this.json<WireFile[]>(repo, [`repos/${repo.ownerRepo}/pulls/${input.number}/files?per_page=50&page=${page}`]);
@@ -101,7 +101,7 @@ export class GithubReads {
       ...(row.previous_filename ? { previousPath: row.previous_filename } : {}) })), ...(rows.length === 50 ? { nextPage: page + 1 } : {}) };
   }
 
-  async fileDiff(input: GitHubTarget & { number: number; path: string; headOid: string }): Promise<GitHubFileDiff> {
+  async fileDiff(input: ForgeTarget & { number: number; path: string; headOid: string }): Promise<ForgeFileDiff> {
     const repo = await this.repository(input);
     let found: WireFile | undefined;
     let truncated = false;

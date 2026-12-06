@@ -97,12 +97,12 @@ for path in map(pathlib.Path, sys.argv[1:]):
   delete env.ANTHROPIC_BASE_URL;
   delete env.ANTHROPIC_FOUNDRY_BASE_URL;
   delete env.ANTHROPIC_FOUNDRY_RESOURCE;
-  const npmCli = process.env.npm_execpath;
-  if (!npmCli) throw new Error("Run patch verification through npm run omp:verify:patches");
 
   run("git", ["-C", ompSourceDirectory, "diff", "--check"]);
   // Workspace checks belong to `npm run check`; opt in only for standalone use.
   if (process.argv.includes("--with-workspace-check")) {
+    const npmCli = process.env.npm_execpath;
+    if (!npmCli) throw new Error("Run workspace verification through npm run omp:verify:patches -- --with-workspace-check");
     run(process.execPath, [npmCli, "run", "check"], { cwd: repositoryRoot, env });
   }
   // A clean checkout has no generated transcript export assets, which the Runtime imports.

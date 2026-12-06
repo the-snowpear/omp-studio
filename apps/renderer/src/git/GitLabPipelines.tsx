@@ -28,7 +28,7 @@ export function GitLabPipelines({ client, workspaceId, repositories }: { client:
 
   useEffect(() => { setSelected(undefined); }, [remote]);
   useEffect(() => {
-    if (preview) { setList(PREVIEW_GITLAB_PIPELINES); return; }
+    if (preview) { setError(undefined); setList(PREVIEW_GITLAB_PIPELINES); return; }
     if (!workspaceId || !remote) return;
     let live = true;
     const input = { workspaceId, remote };

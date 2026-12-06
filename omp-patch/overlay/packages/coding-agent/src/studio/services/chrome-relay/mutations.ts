@@ -69,15 +69,16 @@ export class ChromeRelayMutations {
 			return { manifestPaths, registryUpdated: false };
 		}
 		const runRegistry = this.probe.environment.runRegistry ?? defaultRunRegistry;
-		const key = WIN_NATIVE_HOST_KEYS[0]!.key;
-		const result = await runRegistry(["add", key, "/ve", "/t", "REG_SZ", "/d", manifestPaths[0]!, "/f"]);
-		if (result.exitCode !== 0) {
-			throw new Error(
-				runtimeText(
-					`无法注册 Native Host：${result.stderr.trim()}`,
-					`Could not register the omp native messaging host: ${result.stderr.trim()}`,
-				),
-			);
+		for (const { key } of WIN_NATIVE_HOST_KEYS) {
+			const result = await runRegistry(["add", key, "/ve", "/t", "REG_SZ", "/d", manifestPaths[0]!, "/f"]);
+			if (result.exitCode !== 0) {
+				throw new Error(
+					runtimeText(
+						`无法注册 Native Host：${result.stderr.trim()}`,
+						`Could not register the omp native messaging host: ${result.stderr.trim()}`,
+					),
+				);
+			}
 		}
 		return { manifestPaths, registryUpdated: true };
 	}
@@ -185,15 +186,23 @@ export class ChromeRelayMutations {
 			mode: "explicit",
 			...locations,
 		});
-		const extensionIds = await registeredRelayExtensionIds(locations).catch(() => []);
-		if (extensionIds.length > 0) await this.#refreshNativeHost(extensionIds).catch(() => {});
+		const warnings = rawResults.filter(r => r.status === "failed").map(r => `${r.dir}: ${r.error}`);
+		try {
+			const extensionIds = await registeredRelayExtensionIds(locations);
+			if (extensionIds.length > 0) await this.#refreshNativeHost(extensionIds);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			warnings.push(
+				runtimeText(
+					`无法刷新 Native Host：${message}`,
+					`Could not refresh the omp native messaging host: ${message}`,
+				),
+			);
+		}
 
 		const restartedEndpoints = options.restartOutdatedRelay ? await this.#restartOutdatedRelays() : [];
 		const status = await this.probe.getStatus();
-		const warnings = [
-			...rawResults.filter(r => r.status === "failed").map(r => `${r.dir}: ${r.error}`),
-			...status.policy.denials.map(d => d.reason),
-		];
+		warnings.push(...status.policy.denials.map(d => d.reason));
 		return {
 			action: "sync",
 			results: rawResults as ChromeRelayHostSyncItem[],

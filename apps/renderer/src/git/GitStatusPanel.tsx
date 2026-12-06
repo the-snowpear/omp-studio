@@ -5,7 +5,7 @@ import type {
   GitCommitDiffReadModel,
   GitDiffReadModel,
   GitDiffTarget,
-  GitHubAuthReadModel,
+  ForgeAuthReadModel,
   GitLogListReadModel,
   GitRemoteListReadModel,
   GitWorktreeListReadModel,
@@ -96,7 +96,7 @@ export function GitStatusPanel({ client, workspaceId, focusPath, focusTarget, fo
   const [branches, setBranches] = useState<GitBranchListReadModel>();
   const [worktrees, setWorktrees] = useState<GitWorktreeListReadModel>();
   const [remotes, setRemotes] = useState<GitRemoteListReadModel>();
-  const [githubAuth, setGithubAuth] = useState<GitHubAuthReadModel>();
+  const [githubAuth, setGithubAuth] = useState<ForgeAuthReadModel>();
   const [selected, setSelected] = useState<{ path: string; target: GitDiffTarget }>();
   const [diff, setDiff] = useState<GitDiffReadModel>();
   const { draft: commitMessage, setDraft: setCommitMessage, busy, notice, setNotice, activeRequest, execute, executeGithub, cancel: cancelActive } = repositoryHook;

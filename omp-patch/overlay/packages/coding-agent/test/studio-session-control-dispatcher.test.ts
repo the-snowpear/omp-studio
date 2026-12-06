@@ -419,13 +419,15 @@ describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
 	test("richText.submit uses the shared pending-preference hooks and preserves busy codes", async () => {
 		const { session, serviceCalls, frames, dispatcher, request } = fixture();
 		try {
-			await dispatcher.dispatch(request("rich-follow-up", {
-				kind: "richText.submit",
-				sessionId: session.sessionId,
-				mode: "followUp",
-				text: "authored message",
-				richText: ["authored message"],
-			}));
+			await dispatcher.dispatch(
+				request("rich-follow-up", {
+					kind: "richText.submit",
+					sessionId: session.sessionId,
+					mode: "followUp",
+					text: "authored message",
+					richText: ["authored message"],
+				}),
+			);
 			expect(serviceCalls).toEqual(["session.model.applyPending", "mode.applyPending", "permissions.applyPending"]);
 			expect(session.followUpCalls).toBe(1);
 			expect(frames.at(-1)!.body).toMatchObject({ status: "completed", result: { started: false } });
@@ -434,13 +436,15 @@ describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
 			session.steer = async () => {
 				throw new AgentBusyError();
 			};
-			await dispatcher.dispatch(request("rich-steer-busy", {
-				kind: "richText.submit",
-				sessionId: session.sessionId,
-				mode: "steer",
-				text: "next message",
-				richText: ["next message"],
-			}));
+			await dispatcher.dispatch(
+				request("rich-steer-busy", {
+					kind: "richText.submit",
+					sessionId: session.sessionId,
+					mode: "steer",
+					text: "next message",
+					richText: ["next message"],
+				}),
+			);
 			expect(serviceCalls).toEqual(["session.model.applyPending", "mode.applyPending", "permissions.applyPending"]);
 			expect(frames.at(-1)!.body).toMatchObject({ status: "failed", error: { code: "BUSY_STREAMING" } });
 		} finally {
@@ -474,15 +478,29 @@ describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
 				["zh", "二进制资源，请使用反汇编器或其原生应用"],
 			]) {
 				process.env.OMP_STUDIO_LOCALE = locale;
-				await dispatcher.dispatch(request(crypto.randomUUID(), {
-					kind: "resource.read", sessionId: session.sessionId, uri: "local://program.bin",
-				}));
-				expect(frames.at(-1)!.body).toMatchObject({ status: "failed", error: { code: "CAPABILITY_UNAVAILABLE", message } });
+				await dispatcher.dispatch(
+					request(crypto.randomUUID(), {
+						kind: "resource.read",
+						sessionId: session.sessionId,
+						uri: "local://program.bin",
+					}),
+				);
+				expect(frames.at(-1)!.body).toMatchObject({
+					status: "failed",
+					error: { code: "CAPABILITY_UNAVAILABLE", message },
+				});
 			}
-			await dispatcher.dispatch(request("png-resource", {
-				kind: "resource.read", sessionId: session.sessionId, uri: "local://image.PNG",
-			}));
-			expect(frames.at(-1)!.body).toMatchObject({ status: "completed", result: { image: { mimeType: "image/png" } } });
+			await dispatcher.dispatch(
+				request("png-resource", {
+					kind: "resource.read",
+					sessionId: session.sessionId,
+					uri: "local://image.PNG",
+				}),
+			);
+			expect(frames.at(-1)!.body).toMatchObject({
+				status: "completed",
+				result: { image: { mimeType: "image/png" } },
+			});
 			expect(resize).toHaveBeenCalledWith(expect.objectContaining({ mimeType: "image/png" }), expect.any(Object));
 		} finally {
 			resize.mockRestore();

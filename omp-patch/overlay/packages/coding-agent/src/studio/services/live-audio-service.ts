@@ -21,7 +21,7 @@ import { type LiveAudioOperation, type LiveAudioState } from "../live-audio-prot
 import { StudioLiveError, type StudioLiveService, type StudioLiveSessionFactory } from "./live-service";
 import { StudioDictationCapture } from "./dictation-capture";
 import { KeybindingsManager } from "../../config/keybindings/keybindings";
-import { inspectDictationConfiguration } from "./dictation-configuration";
+import { inspectDictationConfiguration, type DictationConfigurationInspection } from "./dictation-configuration";
 
 interface Controller {
 	readonly sdpAnswer?: string;
@@ -304,8 +304,9 @@ export class StudioLiveAudioService {
 		capture.ownerTimer.unref();
 	}
 
-	async #inspect(): Promise<DictationConfiguration> {
-		const { configuration, model } = inspectDictationConfiguration(this.session, this.#available);
+	async #inspect(): Promise<DictationConfigurationInspection> {
+		const inspection = inspectDictationConfiguration(this.session, this.#available);
+		const { configuration, model } = inspection;
 		this.#dictationKeybindings ??= KeybindingsManager.create();
 		this.#dictationKeybindings.reload();
 		configuration.hotkeys = {
@@ -316,7 +317,7 @@ export class StudioLiveAudioService {
 			configuration.downloadRequired = !(await isSttModelCached(resolveSttModelSpec(model?.id).key));
 		if (this.running && !configuration.blockedReason)
 			configuration.blockedReason = this.#capture?.kind === "dictation" ? "capture-active" : "live-active";
-		return configuration;
+		return inspection;
 	}
 
 	dictation(operation: DictationOperation): Promise<DictationState | DictationConfiguration | DictationChannel> {
@@ -325,7 +326,8 @@ export class StudioLiveAudioService {
 		const work = this.#operations.then(async () => {
 			if (this.#disposed || operation.sessionId !== this.session.sessionId)
 				throw new StudioLiveError("COMMAND_BLOCKED", "Dictation requires the active session");
-			const configuration = await this.#inspect();
+			const inspection = await this.#inspect();
+			const { configuration } = inspection;
 			if (this.#disposed || operation.sessionId !== this.session.sessionId)
 				throw new StudioLiveError("COMMAND_BLOCKED", "Session changed while inspecting dictation");
 			if (operation.kind === "dictation.inspect") return configuration;
@@ -385,18 +387,14 @@ export class StudioLiveAudioService {
 					"CAPABILITY_UNAVAILABLE",
 					"Legacy dictation control is unavailable; use dictation.inspect/open and the version 2 private audio channel",
 				);
-			if (
-				operation.configurationId !== configuration.configurationId ||
-				operation.configurationId !==
-					inspectDictationConfiguration(this.session, this.#available).configuration.configurationId
-			)
+			if (operation.configurationId !== configuration.configurationId)
 				throw new StudioLiveError(
 					"COMMAND_BLOCKED",
 					"Voice configuration changed; inspect dictation before opening a channel",
 				);
 			if (configuration.blockedReason)
 				throw new StudioLiveError("COMMAND_BLOCKED", `Dictation is not ready: ${configuration.blockedReason}`);
-			const capture = await this.#prepare(operation.sessionId, "dictation", configuration);
+			const capture = await this.#prepare(operation.sessionId, "dictation", inspection);
 			return {
 				protocolVersion: 2 as const,
 				audioId: capture.id,
@@ -464,7 +462,8 @@ export class StudioLiveAudioService {
 			throw new StudioLiveError("CAPABILITY_UNAVAILABLE", "The desktop audio socket directory is unavailable");
 		return endpoint;
 	}
-	async #prepare(sessionId: string, voice: string, configuration?: DictationConfiguration): Promise<Capture> {
+	async #prepare(sessionId: string, voice: string, dictation?: DictationConfigurationInspection): Promise<Capture> {
+		const configuration = dictation?.configuration;
 		if (!this.#root || !this.#available)
 			throw new StudioLiveError("CAPABILITY_UNAVAILABLE", "The desktop audio boundary is unavailable");
 		if (this.running)
@@ -499,7 +498,6 @@ export class StudioLiveAudioService {
 		this.#capture = capture;
 		this.#state = { ...blank(true), audioId: id, voice, phase: "prepared" };
 		if (configuration) {
-			const { model } = inspectDictationConfiguration(this.session, this.#available);
 			capture.dictation = new StudioDictationCapture(
 				id,
 				configuration,
@@ -508,7 +506,11 @@ export class StudioLiveAudioService {
 					registry: this.session.modelRegistry,
 					getSessionId: () => sessionId,
 					getSessionProvider: () => this.session.model?.provider,
-					configuration: { model, language: configuration.language, submitTrigger: configuration.submitTrigger },
+					configuration: {
+						model: dictation?.model,
+						language: configuration.language,
+						submitTrigger: configuration.submitTrigger,
+					},
 				},
 				{
 					flushTimeoutMs: this.options.dictationFlushTimeoutMs,

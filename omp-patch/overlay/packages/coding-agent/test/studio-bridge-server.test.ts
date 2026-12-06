@@ -24,6 +24,7 @@ import { StudioInteractionGateway } from "@oh-my-pi/pi-coding-agent/studio/servi
 import { StudioLiveService } from "@oh-my-pi/pi-coding-agent/studio/services/live-service";
 import { StudioLoopService } from "@oh-my-pi/pi-coding-agent/studio/services/loop-service";
 import { StudioPauseService } from "@oh-my-pi/pi-coding-agent/studio/services/pause-service";
+import { StudioSecretsService } from "@oh-my-pi/pi-coding-agent/studio/services/secrets-service";
 import type { StudioHostRuntime } from "@oh-my-pi/pi-coding-agent/studio/studio-host-mode";
 import { VERSION } from "@oh-my-pi/pi-utils";
 import { runtimeText, setRuntimeLocale } from "../src/studio/locale";
@@ -47,7 +48,10 @@ function fakeLoopService(): StudioLoopService {
 
 function fakeExtendedServices(session: Record<string, unknown>) {
 	return {
-		workbench: { views: { cancelClose: () => {} } },
+		workbench: {
+			views: { cancelClose: () => {} },
+			secrets: new StudioSecretsService(session as never),
+		},
 		modes: {
 			state: () => ({
 				...((session.getPlanModeState as () => unknown)() === undefined
@@ -343,7 +347,7 @@ describe("WP-011 Studio Bridge runtime server", () => {
 		let listener: ((event: ComputerWorkspaceChange) => void) | undefined;
 		Object.assign(runtime.services, {
 			workbench: {
-				views: { cancelClose: () => {} },
+				...runtime.services.workbench,
 				computerWorkspace: {
 					subscribe(callback: (event: ComputerWorkspaceChange) => void) {
 						listener = callback;

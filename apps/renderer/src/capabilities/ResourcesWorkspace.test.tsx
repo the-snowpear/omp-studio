@@ -48,7 +48,7 @@ const button = (name: string) => screen.getByRole("button", { name }) as HTMLBut
 const editor = () => screen.getByRole("textbox", { name: "本地文件正文" }) as HTMLTextAreaElement;
 async function ready() { await screen.findByRole("textbox", { name: "本地文件正文" }); await waitFor(() => expect(editor().readOnly).toBe(false)); }
 async function reader() { fireEvent.click(screen.getByRole("tab", { name: "按 URI 读取" })); address("local://notes.md"); await waitFor(() => expect(button("读取").disabled).toBe(false)); }
-function address(value: string) { fireEvent.change(screen.getByRole("textbox", { name: "Resource URI" }), { target: { value } }); }
+function address(value: string) { fireEvent.change(screen.getByRole("textbox", { name: "资源 URI" }), { target: { value } }); }
 
 beforeEach(() => { receipts.values.clear(); localStorage.clear(); window.history.replaceState({}, "", "/"); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState({}, "", "/"); });
@@ -182,7 +182,7 @@ describe("URI resources", () => {
     expect(client.command).toHaveBeenLastCalledWith("resource.read", { sessionId: "s", uri: "omp://docs", version: VERSION, offset: 0 });
     fireEvent.click(button("重新读取"));
     await waitFor(() => expect(client.command).toHaveBeenLastCalledWith("resource.read", { sessionId: "s", uri: "omp://docs" }));
-    expect((screen.getByRole("textbox", { name: "Resource URI" }) as HTMLInputElement).value).toBe("attachment://1");
+    expect((screen.getByRole("textbox", { name: "资源 URI" }) as HTMLInputElement).value).toBe("attachment://1");
     expect(within(screen.getByRole("navigation", { name: "最近访问的资源" })).getAllByRole("button")).toHaveLength(1);
   });
 

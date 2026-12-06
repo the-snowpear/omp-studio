@@ -1,10 +1,10 @@
-import type { GitHubTarget, GitHubRepositories, QueryInput } from "@omp-studio/client-contract";
+import type { ForgeTarget, ForgeRepositories, QueryInput } from "@omp-studio/client-contract";
 import { GithubReads } from "./github-reads.js";
 import type {
   ClientError,
   CommandRequestId,
-  GitHubAuthReadModel,
-  GitHubCheckRecord,
+  ForgeAuthReadModel,
+  ForgeCheck,
   GitHubChecksReadModel,
   GitHubExecuteInput,
   GitHubOperationResult,
@@ -127,7 +127,7 @@ function pullRequest(value: unknown): GitHubPullRequestRecord {
   };
 }
 
-function checkRecord(value: unknown): GitHubCheckRecord {
+function checkRecord(value: unknown): ForgeCheck {
   const row = value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
   const bucket = row.bucket === "pass" || row.bucket === "fail" || row.bucket === "pending" || row.bucket === "skipping" || row.bucket === "cancel" ? row.bucket : "pending";
   return {
@@ -157,7 +157,7 @@ export class DesktopGithubService implements HostGitHubService {
   discussion(input: QueryInput<"github.discussion.list">) { assertPrNumber(input.number); return this.#reads.discussion(input); }
   files(input: QueryInput<"github.pr.files">) { assertPrNumber(input.number); return this.#reads.files(input); }
   fileDiff(input: QueryInput<"github.pr.diff">) { assertPrNumber(input.number); return this.#reads.fileDiff(input); }
-  async repositories(input: GitHubTarget): Promise<GitHubRepositories> {
+  async repositories(input: ForgeTarget): Promise<ForgeRepositories> {
     const workspace = this.options.registry.get(input.workspaceId);
     if (!workspace) throw clientError("INVALID_ARGUMENT", "Unknown workspace id");
     const names = await this.#runner.run({ command: "git", args: ["remote"], cwd: workspace.canonicalPath, readOnly: true, timeoutMs: 15_000 });
@@ -206,7 +206,7 @@ export class DesktopGithubService implements HostGitHubService {
     return { cwd: workspace.canonicalPath, host: parsed.host, ownerRepo: parsed.ownerRepo, commonDir, remote: remoteName, url: `https://${parsed.host}/${parsed.ownerRepo}` };
   }
 
-  async auth(input: QueryInput<"github.auth.get">): Promise<GitHubAuthReadModel> {
+  async auth(input: QueryInput<"github.auth.get">): Promise<ForgeAuthReadModel> {
     let host = "github.com";
     if (input.workspaceId !== undefined) {
       try { host = (await this.#repository(input.workspaceId, input.remote)).host; } catch { /* use github.com */ }

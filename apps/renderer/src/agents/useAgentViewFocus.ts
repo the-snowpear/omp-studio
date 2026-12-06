@@ -28,6 +28,8 @@ function activate(entry: FocusEntry | null) {
 /** Only actual pointer/keyboard focus owns the signal; merely mounting a visible pane does not. */
 export function useAgentViewFocus(ref: RefObject<HTMLElement | null>, client: StudioClient | undefined, enabled: boolean, agentId: string | null) {
   const entryRef = useRef<FocusEntry | null>(null);
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
   useEffect(() => {
     const root = ref.current;
     if (!enabled || !client || !root) return;
@@ -60,7 +62,10 @@ export function useAgentViewFocus(ref: RefObject<HTMLElement | null>, client: St
     return () => {
       state.entries.delete(entry);
       entryRef.current = null;
-      if (active === entry) activate(null);
+      if (active === entry) {
+        if (enabledRef.current) activate(null);
+        else { active = null; reported.delete(entry.client); }
+      }
       if (state.entries.size === 0) { state.dispose(); documents.delete(doc); }
     };
   }, [ref, client, enabled]);

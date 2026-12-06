@@ -8,15 +8,17 @@ import { StudioFeatureSettingsService } from "../src/studio/services/feature-set
 import { StudioComputerWorkspaceService } from "../src/studio/services/computer-workspace-service";
 import { validateWorkbenchOperation } from "../src/studio/workbench-protocol";
 import type { SettingsRegistryOperation, SettingsRegistryItem } from "../src/studio/settings-registry-protocol";
+import { StudioAccountStatusService } from "../src/studio/services/account-status-service";
 
 function fixture(settings = Settings.isolated()) {
 	const session = { sessionId: "registry", settings, refreshIdleMaintenance() {} } as AgentSession;
-	const service = new StudioSettingsRegistryService(session);
+	const accounts = new StudioAccountStatusService(session);
+	const service = new StudioSettingsRegistryService(session, accounts);
 	const execute = async (operation: SettingsRegistryOperation) => {
 		validateWorkbenchOperation(operation);
 		return service.execute(operation);
 	};
-	return { settings, session, service, execute };
+	return { settings, session, accounts, service, execute };
 }
 const write = (
 	id: string,
@@ -154,7 +156,7 @@ test("restart-required settings keep their launch-time effective value and rejec
 });
 
 test("Computer session disable stops native work before applying the preference", async () => {
-	const { session, settings } = fixture();
+	const { session, settings, accounts } = fixture();
 	const computer = new StudioComputerWorkspaceService(session);
 	const stop = spyOn(computer, "stop").mockResolvedValue({
 		status: "stopped",
@@ -163,7 +165,7 @@ test("Computer session disable stops native work before applying the preference"
 		foreground: "none",
 	});
 	const features = new StudioFeatureSettingsService(session, computer);
-	const service = new StudioSettingsRegistryService(session, features);
+	const service = new StudioSettingsRegistryService(session, accounts, features);
 	try {
 		lookup("computer.enabled")!.override(settings, true);
 		const operation = write("computer.enabled", false);

@@ -69,4 +69,17 @@ test("check --all follows source tests, ignoring deleted compiled suites while d
   assert.equal(existsSync(join(directory, unit, "dist/test/fresh.ran")), false);
 
   assert.throws(() => check("--suite", "does-not-exist"), /No test suite matches/u);
+  for (const args of [["--only"], ["--only", "--fast"], ["--only=--fast"]]) {
+    assert.throws(() => execFileSync(process.execPath, [join(directory, "scripts/check.mjs"), ...args], {
+      cwd: directory, env, encoding: "utf8", stdio: "pipe",
+    }), /--only needs a group or unit name/u);
+  }
+  await put(directory, "apps/renderer/package.json", '{"name":"@omp-studio/renderer"}');
+  await put(directory, "node_modules/vitest/vitest.mjs", marked("renderer.ran"));
+  await rm(join(directory, unit, "test/core.ran"), { force: true });
+  execFileSync(process.execPath, [join(directory, "scripts/check.mjs"), "--only", "packages"], {
+    cwd: directory, env, encoding: "utf8", stdio: "pipe",
+  });
+  assert.ok(existsSync(join(directory, unit, "test/core.ran")));
+  assert.equal(existsSync(join(directory, "node_modules/vitest/renderer.ran")), false);
 });

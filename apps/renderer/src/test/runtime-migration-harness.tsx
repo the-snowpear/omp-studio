@@ -32,7 +32,7 @@ import { ComposerSpeedControl } from "../composer/ComposerSpeedControl";
 import { AdvancedSampling } from "../composer/AdvancedSampling";
 import { useI18n } from "../i18n";
 import { scheduledPromptsPreview } from "../preview/runtimeQueuePreview";
-import { PREVIEW_ACCOUNT_STATUS, PREVIEW_SESSION_OAUTH } from "../preview/accountsPreview";
+import { getPreviewAccountStatus, PREVIEW_SESSION_OAUTH } from "../preview/accountsPreview";
 import { PREVIEW_SAMPLING, PREVIEW_SPEED } from "../preview/sessionOptionsPreview";
 import { createPreviewModelConfig } from "../preview/modelConfigFixtures";
 import { resolveModelSelector } from "../models/modelSelector";
@@ -232,6 +232,7 @@ function M5Harness() {
   const { preview, marks } = usePreviewMode();
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
+  const language = useRef(zh); language.current = zh;
   const [snapshot, setSnapshot] = useState({ ...contractFixtures.bootstrap.snapshot!, sessionId: "m5-controlled" as never, model: { selector: PREVIEW_SPEED.model!, provider: "anthropic", id: "claude-opus-4.1", speed: "normal" as typeof PREVIEW_SPEED.selected } });
   const runtimeSnapshot = useRef(snapshot);
   const [previewSpeed, setPreviewSpeed] = useState<StudioSpeed>("normal");
@@ -332,7 +333,7 @@ function M5Harness() {
           setLastChildCommand(`${input.agentId} · /${input.command} ${input.args ?? ""}`);
           result = { ok: true, command: input.command, snapshot: child };
         } else if (name === "agent.view.focus") setFocusedAgent(input.agentId);
-        else result = PREVIEW_ACCOUNT_STATUS;
+        else result = getPreviewAccountStatus(language.current);
         const requestId = String(Object.keys(receipts).length);
         receipts[requestId] = { status: "completed", result: { result } };
         return { requestId };
@@ -364,7 +365,7 @@ function M5Harness() {
     <ScheduledPromptsBar client={harness} sessionId={snapshot.sessionId} capabilities={capabilities} available pending={0} running={false} />
     <section className="card" style={{ position: "relative", padding: 16, minHeight: 80 }}>
       <ComposerModelPicker preview={preview} previewSpeed={previewSpeed} onPreviewSpeedChange={setPreviewSpeed}
-        client={harness} snapshot={snapshot} can={() => true} busy={false} onRun={async (name, input) => { await harness.command(name, input); return true; }} />
+        client={harness} snapshot={snapshot} can={() => true} onRun={async (name, input) => { await harness.command(name, input); return true; }} />
       <ComposerSpeedControl client={harness} sessionId={snapshot.sessionId} modelSelector={snapshot.model.selector}
         previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} available />
       <AdvancedSampling client={harness} sessionId={snapshot.sessionId} modelSelector={snapshot.model.selector} preview={preview} can={() => true} />

@@ -96,7 +96,7 @@ test("payload validation detects changed files and IDs cannot escape the library
     await writeFile(path, "changed size");
     await assert.rejects(library.resolve(record.artifactId), /changed/u);
     await assert.rejects(library.resolve("../../other"), /Invalid artifact ID/u);
-    await assert.rejects(library.remove("../../other"), /Invalid artifact ID/u);
+    await assert.rejects(library.remove("../../other"), { code: "INVALID_ARGUMENT", message: "Invalid artifact ID" });
     await assert.rejects(library.list({ limit: 0 }), /page size/u);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

@@ -47,3 +47,11 @@ test("patched native output survives TS-only commits and invalidates on Rust, ne
     assert.deepEqual(nativeTargets(platform), [platform]);
   }
 });
+
+test("native build reports usage before resolving a missing platform or output directory", () => {
+  for (const args of [["build"], ["build", "win32-x64"]]) {
+    assert.throws(() => execFileSync(process.execPath, [join(import.meta.dirname, "native-artifact.mjs"), ...args], {
+      encoding: "utf8", stdio: "pipe",
+    }), /Usage: node scripts\/native-artifact\.mjs/u);
+  }
+});

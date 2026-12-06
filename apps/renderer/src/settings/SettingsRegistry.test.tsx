@@ -47,6 +47,17 @@ it("uses native metadata for an enum and writes the selected global/session scop
   await waitFor(() => expect(command).toHaveBeenCalledWith("settings.value.set", { sessionId: "settings", id: "secrets.enabled", value: "off", scope: "session" }));
 });
 
+it("shows the selected authored layer for ordinary settings without rereading the registry", async () => {
+  const { client, command } = clientFor([item("providers.fetch", { type: "enum", values: ["auto", "local", "jina"], defaultValue: "auto", effectiveValue: "jina", configuredValue: "jina", editableLayers: { global: "local", session: "jina" } })]);
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+  render(surface(client, "files"));
+  const control = await screen.findByRole("combobox", { name: "Web page reader" });
+  expect(control.textContent).toContain("Local reader");
+  selectOption(screen.getByRole("combobox", { name: "Runtime setting scope" }), "Current session");
+  expect(control.textContent).toContain("Jina");
+  expect(command.mock.calls).toEqual([["settings.registry.read", { sessionId: "settings" }]]);
+});
+
 it("hot-switches zh → en → zh without losing a JSON draft or rereading settings", async () => {
   const { client, command } = clientFor([item("eval.envPassthrough.names", { type: "array", defaultValue: [], effectiveValue: ["CI"], configuredValue: ["CI"], editableLayers: { global: ["CI"], session: null } })]);
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
@@ -92,17 +103,18 @@ it("preview clear restores the inherited base, preserves global edits, and never
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
   render(surface(client, "interaction"));
   selectOption(screen.getByRole("combobox", { name: "Runtime setting scope" }), "Current session");
-  const recap = screen.getByRole("switch", { name: "Idle recap" });
+  const recap = await screen.findByRole("switch", { name: "Idle recap" });
   expect(recap.getAttribute("aria-checked")).toBe("false");
   fireEvent.click(within(recap.closest(".set-row")!).getByRole("button", { name: "Clear session override" }));
   await waitFor(() => expect(recap.getAttribute("aria-checked")).toBe("true"));
   expect(command).not.toHaveBeenCalled();
 });
 
-it("hides every demo label with marks=off and preserves older-Runtime fallback without probing it", () => {
+it("hides every demo label with marks=off and preserves older-Runtime fallback without probing it", async () => {
   const { client, command } = clientFor([]);
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1"); window.history.replaceState(null, "", "/?marks=off");
   const mounted = render(surface(client, "files"));
+  await screen.findByRole("combobox", { name: "Web page reader" });
   expect(screen.queryByText(/demo/i)).toBeNull();
   mounted.unmount(); localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   render(surface(client, "files", "en", { ...context, capabilities: { ...manifest, capabilities: [] } }));

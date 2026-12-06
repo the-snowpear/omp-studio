@@ -9,7 +9,7 @@ export type SlashExecution = {
   readonly client: StudioClient;
   readonly preview: boolean;
   readonly sessionId?: string | undefined;
-  readonly zh?: boolean;
+  readonly zh: boolean;
   readonly threadId?: ThreadId | undefined;
   readonly images?: readonly PromptImageInput[] | undefined;
   readonly onConfirmDestructive: (command: StudioSlashCommand, args: string) => boolean;
@@ -65,7 +65,11 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     return context.onPreview(command, args);
   }
   if (execute.kind === "typed") {
-    const bound = bindSlashTypedCommand(execute, context.threadId === undefined ? {} : { threadId: context.threadId });
+    const bound = bindSlashTypedCommand(
+      execute,
+      context.threadId === undefined ? {} : { threadId: context.threadId },
+      context.zh,
+    );
     if (!bound.ok) { context.onBindError(bound.error); return false; }
     if (bound.name.startsWith("session.schedule.") || bound.name.startsWith("session.sampling.")) {
       return context.onTyped({ ...bound, input: { ...bound.input, sessionId: context.sessionId } });

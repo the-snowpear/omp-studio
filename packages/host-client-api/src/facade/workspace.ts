@@ -369,7 +369,6 @@ export class WorkspaceFacade {
         const service = this.#context.options.artifacts;
         if (!service) throw clientError("CAPABILITY_UNAVAILABLE", "The artifact library is not available on this Host");
         const { artifactId } = request.input as { artifactId: string };
-        if (typeof artifactId !== "string" || !/^[a-f0-9-]{36}$/u.test(artifactId)) throw clientError("INVALID_ARGUMENT", "Invalid artifact ID");
         return this.#context.commandLocalTask(request, async () => {
           await service.remove(artifactId);
           return { deleted: true, artifactId };

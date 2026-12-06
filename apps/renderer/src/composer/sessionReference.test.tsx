@@ -63,7 +63,7 @@ it("copies the row ID with feedback and pastes an inline reference without sendi
   const submit = vi.fn();
   render(wrap(client, <>
     <CopySessionMenuItem identity={{ sessionId: sourceId, source: { targetId: null, workspaceId: sourceWorkspace, title: "Other chat" } }} onClose={() => {}} />
-    <ChipComposer ref={ref} sessionReferences onSubmit={submit} />
+    <ChipComposer ref={ref} secrets={false} sessionReferences onSubmit={submit} />
   </>));
   const copy = screen.getByRole("menuitem", { name: "Copy session ID" });
   fireEvent.click(copy);
@@ -102,7 +102,7 @@ it("preserves unknown UUIDs and ignores lookup results after switching drafts", 
   const locate = vi.spyOn(client, "query")
     .mockResolvedValueOnce([] as never)
     .mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }) as never);
-  render(wrap(client, <ChipComposer ref={ref} sessionReferences />));
+  render(wrap(client, <ChipComposer ref={ref} secrets={false} sessionReferences />));
   const editor = screen.getByRole("textbox");
   const unknown = "a1c086bd-6c5f-477f-a5ac-dfab346b7c52";
   paste(editor, unknown);
@@ -155,7 +155,7 @@ it("reads excerpts in the remote project's context and preserves the selection a
     }),
   } as unknown as RemoteApi;
   globalThis.ompStudioRemote = remote;
-  render(wrap(client, <ChipComposer ref={ref} sessionReferences />));
+  render(wrap(client, <ChipComposer ref={ref} secrets={false} sessionReferences />));
   paste(await screen.findByRole("textbox"), remoteId);
   fireEvent.click(await screen.findByRole("button", { name: "Session 019344b4" }));
   const dialog = await screen.findByRole("dialog");
@@ -176,7 +176,7 @@ it("reads excerpts in the remote project's context and preserves the selection a
     sessionId: remoteId, messages: [{ role: "assistant", text: reply }],
   });
   const queued = snapshotOfQueued({ id: 1, text: snapshot.text });
-  expect(planComposerSend(queued)).toMatchObject({ kind: "prompt", snapshot: { text: snapshot.text } });
+  expect(planComposerSend(queued, undefined, true)).toMatchObject({ kind: "prompt", snapshot: { text: snapshot.text } });
   await act(async () => { inventory = { ...inventory, statuses: [{ id: "ssh", state: "disconnected" }] }; changed(); });
   fireEvent.click(screen.getByRole("button", { name: /Review changes.*1 attached/u }));
   const excerpt = within(await screen.findByRole("dialog"));
@@ -197,7 +197,7 @@ it("keeps selected preview messages through language switching and shows saved m
   const sessionId = previewSessionId("t1");
   const renderView = (language: "zh" | "en") => wrap(client, <>
     <CopySessionMenuItem identity={{ sessionId, source: { targetId: null, workspaceId: "p1" as WorkspaceId, previewThreadId: "t1" } }} onClose={() => {}} />
-    <ChipComposer ref={ref} sessionReferences />
+    <ChipComposer ref={ref} secrets={false} sessionReferences />
   </>, language);
   const { rerender } = render(renderView("zh"));
   fireEvent.click(screen.getByRole("menuitem", { name: "复制会话 ID" }));

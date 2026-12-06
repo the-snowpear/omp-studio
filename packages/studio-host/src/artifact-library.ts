@@ -3,6 +3,7 @@ import { createReadStream } from "node:fs";
 import { mkdir, open, readFile, rename, unlink, realpath, lstat } from "node:fs/promises";
 import { basename, extname, isAbsolute, join } from "node:path";
 import { ARTIFACT_KINDS, ARTIFACT_TEXT_MAX_BYTES, validateArtifactTextInput, type ArtifactTextInput, type ArtifactTextResult, type ArtifactKind, type ArtifactRecord, type ArtifactListInput, type ArtifactPage, type ArtifactStorageState } from "@omp-studio/studio-protocol";
+import { StudioHostError } from "./command-arbiter.js";
 
 interface StoredArtifact { record: ArtifactRecord; rootId: string; filename: string }
 interface PendingRegistration {
@@ -283,7 +284,7 @@ export class ArtifactLibrary {
 
   remove(artifactId: string): Promise<void> {
     return this.#serial(async () => {
-      if (!ID.test(artifactId)) throw new Error("Invalid artifact ID");
+      if (typeof artifactId !== "string" || !ID.test(artifactId)) throw new StudioHostError("INVALID_ARGUMENT", "Invalid artifact ID");
       const catalog = await this.#load();
       const item = catalog.artifacts.find(row => row.record.artifactId === artifactId);
       if (!item) return;

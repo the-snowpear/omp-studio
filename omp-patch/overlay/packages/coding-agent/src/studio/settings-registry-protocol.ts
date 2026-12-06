@@ -135,7 +135,12 @@ export function settingsRegistryScopePolicy(setting: {
 	readonly id: string;
 	readonly isCredential?: boolean;
 }): SettingsRegistryScopePolicy {
-	if (setting.id === "auth.encrypt") return "read_only";
+	if (
+		setting.id === "auth.encrypt" ||
+		setting.id === "hindsight.apiToken" ||
+		setting.id === "compaction.modelThresholds"
+	)
+		return "read_only";
 	if (
 		setting.isCredential ||
 		setting.id === "plan.defaultOnStartup" ||

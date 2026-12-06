@@ -75,7 +75,10 @@ export class StudioResourceService {
 			if (!stat.isFile() || stat.size > 512 * 1024)
 				throw new SessionControlError(
 					"CAPABILITY_UNAVAILABLE",
-					runtimeText("文本编辑器仅支持不超过 512 KiB 的常规文件。", "The text editor supports regular files up to 512 KiB"),
+					runtimeText(
+						"文本编辑器仅支持不超过 512 KiB 的常规文件。",
+						"The text editor supports regular files up to 512 KiB",
+					),
 				);
 			const bytes = await fs.readFile(located);
 			if (bytes.includes(0))

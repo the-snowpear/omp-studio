@@ -12,7 +12,8 @@ import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import { act } from "@testing-library/react";
 
 it.each(["credits", "requests"] as const)("displays Copilot %s with the native unit through zh/en/zh", async unit => {
-  const status = { ...PREVIEW_ACCOUNT_STATUS, accounts: [{ ...PREVIEW_ACCOUNT_STATUS.accounts[0]!, provider: "github-copilot",
+  const previewStatus = getPreviewAccountStatus(false);
+  const status = { ...previewStatus, accounts: [{ ...previewStatus.accounts[0]!, provider: "github-copilot",
     limits: [{ id: "copilot:premium", label: "Native quota", status: "ok", amount: { unit, used: 500, limit: 1500, remaining: 1000 } }] }], unassigned: [] };
   const commands: Record<string, unknown> = {};
   const client = { command: vi.fn(async () => {
@@ -29,7 +30,7 @@ it.each(["credits", "requests"] as const)("displays Copilot %s with the native u
   view.rerender(page("zh"));
   expect(screen.getByText(unit === "credits" ? "AI 积分" : "高级请求")).toBeTruthy();
 });
-import { PREVIEW_ACCOUNT_STATUS, PREVIEW_SESSION_OAUTH } from "../preview/accountsPreview";
+import { getPreviewAccountStatus, PREVIEW_SESSION_OAUTH } from "../preview/accountsPreview";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
@@ -99,13 +100,19 @@ it("preview account Pin is distinct from cache affinity and survives zh to en to
   const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled><AccountStatusPane client={client} standalone /></PreviewModeProvider></I18nProvider>;
   const view = render(page("zh"));
   const card = await screen.findByRole("region", { name: "anthropic · review@studio.dev" });
+  expect(screen.getByText(/已保存的会话重置券/)).toBeTruthy();
+  expect(screen.getByRole("region", { name: "litellm · Studio 网关" })).toBeTruthy();
   fireEvent.click(within(card).getByRole("button", { name: "固定账户 Pin" }));
   await waitFor(() => expect(within(card).getByText("已固定（显式 Pin）")).toBeTruthy());
   view.rerender(page("en"));
   expect(within(card).getByText("Pinned (explicit)")).toBeTruthy();
+  expect(screen.getByText(/Saved session reset/)).toBeTruthy();
+  expect(screen.getByRole("region", { name: "litellm · Studio gateway" })).toBeTruthy();
   expect(screen.getByText("Auto cache affinity", { selector: ".chip" })).toBeTruthy();
   expect(screen.queryByText(/ · Demo/)).toBeNull();
   view.rerender(page("zh"));
+  expect(screen.getByText(/已保存的会话重置券/)).toBeTruthy();
+  expect(screen.getByRole("region", { name: "litellm · Studio 网关" })).toBeTruthy();
   fireEvent.click(within(card).getByRole("button", { name: "取消账户 Pin" }));
   await waitFor(() => expect(within(card).queryByText("已固定（显式 Pin）")).toBeNull());
   expect(client.command).not.toHaveBeenCalled();
@@ -121,7 +128,7 @@ it("real OAuth Pin uses credential identity, disables writes while streaming, an
       if (name === "session.accounts.pin") oauth = { ...oauth, accounts: oauth.accounts.map(row => ({ ...row, selection: row.credentialId === input.credentialId ? "pinned" : "available" })) };
       if (name === "session.accounts.unpin") oauth = { ...oauth, accounts: oauth.accounts.map(row => ({ ...row, selection: "available" })) };
       const requestId = String(Object.keys(commands).length);
-      commands[requestId] = { status: "completed", result: { result: name.startsWith("session.accounts.") ? oauth : PREVIEW_ACCOUNT_STATUS } };
+      commands[requestId] = { status: "completed", result: { result: name.startsWith("session.accounts.") ? oauth : getPreviewAccountStatus(false) } };
       return { requestId };
     }), getState: () => ({ commands }),
     subscribe: (_scope: unknown, listener: (event: ClientEvent) => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -159,4 +166,33 @@ it("old runtimes are not sent account commands", async () => {
   );
   expect(await screen.findByRole("alert")).toBeTruthy();
   expect(client.command).not.toHaveBeenCalled();
+});
+
+it("localizes the native routing policy and timestamps without another account read", async () => {
+  const time = Date.parse("2026-08-20T15:04:05Z");
+  const previewStatus = getPreviewAccountStatus(false);
+  const status = { ...previewStatus, refreshedAt: time, accounts: [{ ...previewStatus.accounts[0]!,
+    policy: { priority: 1250, reservePct: 3.5, reserveSource: "override", state: "inside-reserve", remainingPct: 12.5 },
+    limits: [{ id: "5h", label: "Native window", status: "ok", resetsAt: time }],
+    resets: { ...previewStatus.accounts[0]!.resets, credits: [{ ...previewStatus.accounts[0]!.resets.credits[0]!, expiresAt: new Date(time).toISOString() }] },
+  }], unassigned: [] };
+  const commands: Record<string, unknown> = {};
+  const command = vi.fn(async () => {
+    commands.status = { status: "completed", result: { result: status } };
+    return { requestId: "status" };
+  });
+  const client = { command, getState: () => ({ commands }), subscribe: () => () => {} } as unknown as StudioClient;
+  const capabilities = { capabilities: [{ id: "accounts.status", grade: "stable" }] } as ClientBootstrap["capabilityManifest"];
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><AccountStatusPane client={client} capabilities={capabilities} standalone /></I18nProvider>;
+  const view = render(page("zh"));
+  expect(await screen.findByText(/优先级 1,250.*保留 3.5%.*账户覆盖.*处于保留额度内.*剩余 12.5%/)).toBeTruthy();
+  expect(view.container.querySelector(".account-status-time")!.textContent).toContain(new Date(time).toLocaleString("zh-CN"));
+  view.rerender(page("en"));
+  expect(screen.getByText(/Priority 1,250.*Reserve 3.5%.*override.*Inside reserve.*12.5% left/)).toBeTruthy();
+  for (const selector of [".account-status-time", ".account-quota-status", ".account-credits .tiny"]) {
+    expect(view.container.querySelector(selector)!.textContent).toContain(new Date(time).toLocaleString("en-US"));
+  }
+  view.rerender(page("zh"));
+  expect(screen.getByText(/优先级 1,250.*剩余 12.5%/)).toBeTruthy();
+  expect(command).toHaveBeenCalledOnce();
 });

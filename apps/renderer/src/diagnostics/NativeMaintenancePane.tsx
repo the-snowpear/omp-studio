@@ -338,7 +338,7 @@ export function NativeMaintenancePane({
   const gcWord = gcTone === "fail" ? (zh ? "失败" : "Failed") : scanning ? (gc.phase === "applying" ? (zh ? "清理中" : "Applying") : (zh ? "扫描中" : "Scanning")) : gcTone === "ok" ? (zh ? "已完成" : "Done") : plan ? (zh ? "待确认" : "Review") : (zh ? "未扫描" : "Not scanned");
   const worst = connection?.checks.some((check) => check.status === "error") ? "fail" : connection?.checks.some((check) => check.status === "warning") ? "warn" : connection ? "ok" : "idle";
   const connWord = worst === "fail" ? (zh ? "失败" : "Failed") : worst === "warn" ? (zh ? "需检查" : "Needs attention") : worst === "ok" ? (zh ? "正常" : "OK") : (zh ? "未检查" : "Not checked");
-  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ block: "nearest" });
+  const jump = (id: string) => doc.getElementById(id)?.scrollIntoView({ block: "nearest" });
   const lit = (event: ReactPointerEvent<HTMLElement>) => {
     const target = (event.target as HTMLElement).closest<HTMLElement>("[data-lit]");
     if (!target) return;
@@ -671,7 +671,7 @@ export function NativeMaintenancePane({
                 <>
                   <span className="tiny muted">
                     {zh ? "预览有效至" : "Preview expires"}{" "}
-                    {new Date(plan.expiresAt).toLocaleTimeString()}
+                    {new Date(plan.expiresAt).toLocaleTimeString(zh ? "zh-CN" : "en-US")}
                   </span>
                   <button
                     className="btn danger outline"
@@ -816,7 +816,36 @@ export function NativeMaintenancePane({
           </section>
         </div>
       ) : null}
-      {exportConfirm?<div className="modal-backdrop" onClick={()=>setExportConfirm(false)}><section className="modal" role="dialog" aria-modal="true" aria-label={zh?"确认完整导出":"Confirm full export"} onClick={event=>event.stopPropagation()}><header className="modal-head">{zh?"导出当前会话？":"Export the current session?"}</header><div className="modal-body"><p>{zh?"文件包含原始上下文与工具内容，ZIP 还会包含模型请求载荷。分享前请检查敏感信息。":"The file contains raw context and tool content. ZIP also includes the model request payload. Review sensitive content before sharing."}</p><p>{exportFormat==="archive"?"ZIP · dump all":"HTML"} · {zh?"仅生成本地文件":"Create a local file"}</p></div><footer className="modal-foot"><button className="btn outline" onClick={()=>setExportConfirm(false)}>{zh?"取消":"Cancel"}</button><button className="btn primary" disabled={working} onClick={()=>{setExportConfirm(false);void run("export");}}>{zh?"生成导出文件":"Create export"}</button></footer></section></div>:null}
+      {exportConfirm ? (
+        <div className="modal-backdrop" onClick={() => setExportConfirm(false)}>
+          <section className="modal" role="dialog" aria-modal="true"
+            aria-label={zh ? "确认完整导出" : "Confirm full export"}
+            onClick={event => event.stopPropagation()}>
+            <header className="modal-head">
+              {zh ? "导出当前会话？" : "Export the current session?"}
+            </header>
+            <div className="modal-body">
+              <p>{zh
+                ? "文件包含原始上下文与工具内容，ZIP 还会包含模型请求载荷。分享前请检查敏感信息。"
+                : "The file contains raw context and tool content. ZIP also includes the model request payload. Review sensitive content before sharing."}</p>
+              <p>
+                {exportFormat === "archive" ? "ZIP · dump all" : "HTML"} · {zh ? "仅生成本地文件" : "Create a local file"}
+              </p>
+            </div>
+            <footer className="modal-foot">
+              <button className="btn outline" onClick={() => setExportConfirm(false)}>
+                {zh ? "取消" : "Cancel"}
+              </button>
+              <button className="btn primary" disabled={working} onClick={() => {
+                setExportConfirm(false);
+                void run("export");
+              }}>
+                {zh ? "生成导出文件" : "Create export"}
+              </button>
+            </footer>
+          </section>
+        </div>
+      ) : null}
     </section>
   );
 }

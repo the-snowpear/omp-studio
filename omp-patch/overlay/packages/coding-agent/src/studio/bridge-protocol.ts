@@ -1,3 +1,6 @@
+import type { EvaluationOperation } from "./evaluation-protocol";
+import { isEvaluationOperationKind, validateEvaluationOperation } from "./evaluation-validation";
+import { type PredictionOperation, validatePredictionQuery } from "./prediction-protocol";
 import { validateChromeRelayHostOperation } from "./chrome-relay-host-protocol";
 import { isArchiveQueryKind, validateArchiveQuery } from "./archive-protocol";
 import { isRuntimeViewKind, type RuntimeViewOperation } from "./runtime-views-protocol";
@@ -74,9 +77,6 @@ export interface StudioHelloResponse {
 	stateVersion: number;
 	challengeProof: string;
 }
-
-import type { EvaluationOperation } from "./evaluation-protocol";
-import { isEvaluationOperationKind, validateEvaluationOperation } from "./evaluation-validation";
 
 export type StudioOperation =
 	| SessionOwnerOperation
@@ -602,6 +602,10 @@ function nonEmptyString(value: unknown): value is string {
 	return typeof value === "string" && value.length > 0;
 }
 
+function validAgentId(value: unknown): value is string {
+	return nonEmptyString(value) && value.length <= 512;
+}
+
 function assertJsonValue(value: unknown, seen = new Set<object>()): void {
 	if (value === null || typeof value === "string" || typeof value === "boolean") return;
 	if (typeof value === "number") {
@@ -674,7 +678,13 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 		validateArchiveQuery(operation);
 		return input as unknown as StudioRequest;
 	}
-	if (operation.kind === "browser.relayHost.status") validateChromeRelayHostOperation(operation);
+	if (operation.kind === "browser.relayHost.status") {
+		try {
+			validateChromeRelayHostOperation(operation);
+		} catch (error) {
+			throw new StudioFrameError(error instanceof Error ? error.message : "Invalid Chrome relay host operation");
+		}
+	}
 	if (isRuntimeViewKind(operation.kind)) return input as unknown as StudioRequest;
 	if (isModelServicesKind(operation.kind)) return input as unknown as StudioRequest;
 	if (isContextViewKind(operation.kind)) return input as unknown as StudioRequest;
@@ -700,7 +710,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 	}
 	switch (operation.kind) {
 		case "prediction.query": {
-			const { kind, ...query } = operation;
+			const { kind: _kind, ...query } = operation;
 			validatePredictionQuery(query);
 			break;
 		}
@@ -713,7 +723,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 		case "runtime.settings.get":
 			exactKeys(operation, ["kind", "keys", "checkHindsight"]);
 			if (operation.checkHindsight !== undefined && typeof operation.checkHindsight !== "boolean")
-				throw new Error("Invalid Hindsight check flag");
+				throw new StudioFrameError("Invalid Hindsight check flag");
 			if (operation.keys !== undefined) {
 				if (
 					!Array.isArray(operation.keys) ||
@@ -947,7 +957,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			break;
 		case "agent.get":
 			exactKeys(operation, ["kind", "agentId"]);
-			if (!nonEmptyString(operation.agentId)) throw new StudioFrameError("Invalid agent id");
+			if (!validAgentId(operation.agentId)) throw new StudioFrameError("Invalid agent id");
 			break;
 		case "agent.spawn":
 			exactKeys(operation, [
@@ -965,8 +975,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			if (
 				operation.model !== undefined &&
 				(!Array.isArray(operation.model) ||
-					operation.model.length === 0 ||
-					operation.model.length > 8 ||
+					operation.model.length !== 1 ||
 					operation.model.some(
 						value =>
 							typeof value !== "string" ||
@@ -978,16 +987,38 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 				throw new StudioFrameError("Invalid per-spawn model chain");
 			if (
 				operation.solutionSpace !== undefined &&
-				(!nonEmptyString(operation.solutionSpace) || operation.solutionSpace.length > 65536)
+				(!nonEmptyString(operation.solutionSpace) ||
+					!operation.solutionSpace.trim() ||
+					operation.solutionSpace.length > 65536)
 			)
 				throw new StudioFrameError("Invalid solution space");
 			if (
 				!nonEmptyString(operation.definition) ||
-				(operation.assignment !== undefined && !nonEmptyString(operation.assignment))
+				!operation.definition.trim() ||
+				operation.definition.trim().length > 256 ||
+				(operation.assignment !== undefined &&
+					(!nonEmptyString(operation.assignment) || operation.assignment.length > 65536))
 			) {
 				throw new StudioFrameError("Invalid agent spawn request");
 			}
-			if (operation.context !== undefined && !nonEmptyString(operation.context)) {
+			if (
+				!!(typeof operation.assignment === "string" && operation.assignment.trim()) ===
+				(operation.steps !== undefined)
+			)
+				throw new StudioFrameError("Provide inline instructions or ordered steps");
+			if (
+				operation.steps !== undefined &&
+				(!Array.isArray(operation.steps) ||
+					operation.steps.length === 0 ||
+					operation.steps.some(step => typeof step !== "string" || !step.trim()) ||
+					operation.steps.reduce((size, step) => size + step.length, 0) > 65536)
+			) {
+				throw new StudioFrameError("Task steps must contain non-empty instructions within 64 KiB");
+			}
+			if (
+				operation.context !== undefined &&
+				(!nonEmptyString(operation.context) || !operation.context.trim() || operation.context.length > 65536)
+			) {
 				throw new StudioFrameError("Invalid agent context");
 			}
 			if (operation.async !== undefined && typeof operation.async !== "boolean") {
@@ -1009,10 +1040,12 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			exactKeys(operation, ["kind", "agentId", "expectedGeneration", "text", "mode", "richText", "images"]);
 			const hasRichText = Array.isArray(operation.richText) && operation.richText.length > 0;
 			if (
-				!nonEmptyString(operation.agentId) ||
+				!validAgentId(operation.agentId) ||
 				!Number.isSafeInteger(operation.expectedGeneration) ||
 				(operation.expectedGeneration as number) < 1 ||
-				(hasRichText ? typeof operation.text !== "string" : !nonEmptyString(operation.text)) ||
+				typeof operation.text !== "string" ||
+				(!hasRichText && !operation.text.trim()) ||
+				operation.text.trim().length > 65536 ||
 				!new Set(["prompt", "steer", "followUp"]).has(operation.mode as string)
 			) {
 				throw new StudioFrameError("Invalid agent message");
@@ -1040,7 +1073,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 		case "agent.release":
 			exactKeys(operation, ["kind", "agentId", "expectedGeneration"]);
 			if (
-				!nonEmptyString(operation.agentId) ||
+				!validAgentId(operation.agentId) ||
 				!Number.isSafeInteger(operation.expectedGeneration) ||
 				(operation.expectedGeneration as number) < 1
 			) {
@@ -1049,7 +1082,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			break;
 		case "agent.transcript.read":
 			exactKeys(operation, ["kind", "agentId", "cursor", "limit"]);
-			if (!nonEmptyString(operation.agentId)) throw new StudioFrameError("Invalid agent id");
+			if (!validAgentId(operation.agentId)) throw new StudioFrameError("Invalid agent id");
 			if (operation.cursor !== undefined && !nonEmptyString(operation.cursor)) {
 				throw new StudioFrameError("Invalid transcript cursor");
 			}
@@ -1062,7 +1095,7 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			break;
 		case "agent.conversation.read":
 			exactKeys(operation, ["kind", "agentId", "cursor", "limit"]);
-			if (!nonEmptyString(operation.agentId)) throw new StudioFrameError("Invalid agent id");
+			if (!validAgentId(operation.agentId)) throw new StudioFrameError("Invalid agent id");
 			if (
 				operation.cursor !== undefined &&
 				(!nonEmptyString(operation.cursor) ||
@@ -1372,4 +1405,3 @@ export class StudioFrameDecoder {
 		throw new StudioFrameError(message);
 	}
 }
-import { type PredictionOperation, validatePredictionQuery } from "./prediction-protocol";

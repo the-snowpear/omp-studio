@@ -1,13 +1,13 @@
-import type { ForgePipeline, ForgeRepository, GitHubComment, GitHubItem, GitHubRepository, QueryInput, QueryResult } from "@omp-studio/client-contract";
+import type { ForgeComment, ForgeItem, ForgePipeline, ForgeRepository, QueryInput, QueryResult } from "@omp-studio/client-contract";
 import { isZh } from "../i18n";
 import type { GitHubQuery, GitHubSource } from "../git/githubSource";
 
-const repositories: readonly GitHubRepository[] = [
+const repositories: readonly ForgeRepository[] = [
   { remote: "origin", host: "github.com", ownerRepo: "studio/omp-studio", url: "https://github.com/studio/omp-studio" },
   { remote: "upstream", host: "github.com", ownerRepo: "upstream/omp-studio", url: "https://github.com/upstream/omp-studio" },
 ];
 const updatedAt = "2026-11-01T10:30:00Z";
-function getItems(zh: boolean): readonly GitHubItem[] {
+function getItems(zh: boolean): readonly ForgeItem[] {
   return [
     { kind: "issue", number: 42, title: zh ? "切换主题后 Mermaid 图表没有更新" : "Mermaid diagrams do not update after switching theme", body: zh ? "## 复现步骤\n1. 打开包含 Mermaid 图表的会话。\n2. 切换深色主题。\n\n图表应使用新的主题颜色，无需重新打开会话。" : "## Steps to reproduce\n1. Open a session containing a Mermaid diagram.\n2. Switch to dark theme.\n\nThe diagram should pick up the new theme colors without reopening the session.", state: "open", author: "chen", labels: ["bug", "renderer"], commentCount: 2, updatedAt, url: "" },
     { kind: "issue", number: 38, title: zh ? "为 MCP 连接状态增加重试入口" : "Add retry entry for MCP connection status", body: zh ? "连接暂时中断后，希望可以直接在面板里重试，并保留当前设置。" : "After a temporary connection drop, allow retrying directly from the panel while keeping current settings.", state: "open", author: "lin", labels: ["enhancement"], commentCount: 0, updatedAt, url: "" },
@@ -29,7 +29,7 @@ export function createPreviewGithubSource(isChinese: () => boolean): GitHubSourc
     const repository = repositories.find(repo => repo.remote === args.remote) ?? repositories[0]!;
     const rows = getItems(zh).map(row => ({ ...row, url: `${repository.url}/${row.kind === "pr" ? "pull" : "issues"}/${row.number}` }));
     const row = rows.find(row => row.number === args.number) ?? rows[0]!;
-    const comments: GitHubComment[] = row.commentCount ? [
+    const comments: ForgeComment[] = row.commentCount ? [
       { id: "comment:1", kind: "comment", author: "chen", body: zh ? "可以在深色和浅色主题间切换，确认图表颜色跟随更新。" : "Try switching between dark and light themes to confirm diagram colors update accordingly.", createdAt: updatedAt, url: `${row.url}#issuecomment-1` },
       { id: "inline:2", kind: row.kind === "pr" ? "inline" : "comment", author: "lin", body: zh ? "这里保留了类型检查，重新打开会话后也使用当前主题。" : "Type checking is preserved here, and reopening the session also uses the active theme.", createdAt: updatedAt, url: `${row.url}#discussion-2`, ...(row.kind === "pr" ? { path: "components/MermaidBlock.tsx", line: 146 } : {}) },
     ] : [];
@@ -68,7 +68,7 @@ export function createPreviewGitLabSource(isChinese: () => boolean): GitHubSourc
     if (name === "github.repositories.list") return { workspaceId: input.workspaceId, repositories: PREVIEW_GITLAB_REPOSITORIES } as QueryResult<K>;
     if (name === "github.auth.get") return { available: true, authenticated: true, account: "chen", host: repository.host } as QueryResult<K>;
     const result = await github.query(name, input);
-    const link = (item: GitHubItem): GitHubItem => ({ ...item, url: repository.url + "/-/" + (item.kind === "pr" ? "merge_requests/" : "issues/") + item.number });
+    const link = (item: ForgeItem): ForgeItem => ({ ...item, url: repository.url + "/-/" + (item.kind === "pr" ? "merge_requests/" : "issues/") + item.number });
     if (name === "github.items.get") {
       const detail = result as QueryResult<"github.items.get">;
       return { ...detail, repository, item: link(detail.item) } as QueryResult<K>;

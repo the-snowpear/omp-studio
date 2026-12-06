@@ -221,6 +221,35 @@ async function listenForHello(
   };
 }
 
+test("prediction preserves Runtime failure and rejection codes", async () => {
+  const token = "bridge-token-prediction-errors";
+  const failures = [
+    { status: "failed", code: "INVALID_ARGUMENT" },
+    { status: "rejected", code: "CAPABILITY_UNAVAILABLE" },
+  ] as const;
+  let index = 0;
+  const bridge = await listenForHello(hello => helloResponse(hello, token), {
+    onRequest(request, socket, hello) {
+      const failure = failures[index++]!;
+      socket.write(encodeFrame(`receipt:${request.requestId}`, hello.runtimeEpoch, {
+        type: "studio.receipt", requestId: request.requestId, runtimeEpoch: hello.runtimeEpoch,
+        stateVersion: 0, status: failure.status, error: { code: failure.code, message: "Prediction rejected", retryable: false },
+      }));
+    },
+  });
+  const client = new StudioBridgeClient({ endpoint: bridge.endpoint, token });
+  try {
+    await client.connect();
+    await client.requestSnapshot();
+    for (const failure of failures) {
+      await assert.rejects(client.predict({ sessionId: "session", version: 1, before: "", prefix: "hello" }), { code: failure.code });
+    }
+  } finally {
+    client.close();
+    await bridge.close();
+  }
+});
+
 test("Time Travel waits for Host capture and reports its failure over the same Bridge", async () => {
   const token = "time-travel-test";
   let finish!: () => void;

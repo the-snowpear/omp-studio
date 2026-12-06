@@ -87,7 +87,7 @@ export function NamedSecretsPane({ channel: explicit }: { channel?: SecretsChann
       </div>
       <form className="named-secrets-create" onSubmit={event => { event.preventDefault(); void create(); }}>
         <input ref={name} className="input" aria-label={zh ? "秘密名称" : "Secret name"} placeholder={zh ? "名称" : "Name"} autoComplete="off" spellCheck={false} maxLength={64} disabled={busy || !vault} />
-        <input ref={value} className="input" type="password" aria-label={zh ? "秘密值" : "Secret value"} placeholder={preview ? (zh ? "演示不接收秘密值" : "No secret values in demo") : (zh ? "秘密值（不会回显）" : "Secret value (never returned)")}
+        <input ref={value} className="input" type="password" aria-label={zh ? "秘密值" : "Secret value"} placeholder={preview && marks ? (zh ? "演示不接收秘密值" : "No secret values in demo") : (zh ? "秘密值（不会回显）" : "Secret value (never returned)")}
           autoComplete="new-password" spellCheck={false} disabled={preview || busy || !vault} onCopy={event => event.preventDefault()} onCut={event => event.preventDefault()} />
         <button type="submit" className="btn small" disabled={busy || !vault}>{zh ? "新建" : "Create"}</button>
       </form>

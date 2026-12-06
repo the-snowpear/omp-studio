@@ -6,12 +6,13 @@
 import type { IconName } from "./icons";
 import type { ManagedSkillProvenanceView } from "@omp-studio/studio-protocol";
 
-export type SkillScope = "workspace" | "global" | "builtin" | "runtime";
+export type SkillScope = "workspace" | "global" | "builtin" | "runtime" | "learned";
 export type DrawerKind = "skill" | "plugin";
 export type DrawerCat = "all" | "skill" | "plugin" | "learned";
 
 export type SkillPreview = {
   kind: "skill";
+  conflict?: boolean;
   learned?: boolean;
   provenance?: ManagedSkillProvenanceView;
   managedScope?: "user" | "project";

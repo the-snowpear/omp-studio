@@ -1,3 +1,5 @@
+import { logger } from "@oh-my-pi/pi-utils";
+import * as AIError from "@oh-my-pi/pi-ai/error";
 import { readStudioPtyInputWaits } from "./services/job-inspect";
 import { sessionWaitingForApproval } from "./services/pending-approvals";
 import { onAgentMeshRosterChanged } from "../irc/mesh";
@@ -6,8 +8,6 @@ import { StudioHandoffService } from "./services/handoff-service";
 import { pauseWorkStatus } from "../slash-commands/builtin-control";
 import { cfgToolsApprovalMode } from "../tools/settings";
 import { cfgHindsightApiToken } from "../hindsight/settings";
-import { logger } from "@oh-my-pi/pi-utils";
-import * as AIError from "@oh-my-pi/pi-ai/error";
 import {
 	currentRuntimeIdentity,
 	type RuntimeIdentity,
@@ -170,12 +170,7 @@ export class StudioStateProjector {
 			this.commitStateChange();
 		});
 		this.#unsubscribeHints = onDownloadActivity(activity => {
-			const kind =
-				activity.label === "Optimizing skills"
-					? "skills"
-					: activity.label.startsWith("Optimizing MCP: ")
-						? "mcp"
-						: undefined;
+			const kind = activity.category;
 			if (!kind) return;
 			if (activity.state === "running") {
 				if (this.#hintJobs.has(activity.id)) return;

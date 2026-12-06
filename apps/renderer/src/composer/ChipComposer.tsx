@@ -25,7 +25,7 @@ import {
   type PointerEvent,
 } from "react";
 
-import { isZh, pickLocale, useI18n } from "../i18n";
+import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import type { ComposerChip, ComposerNode, ComposerSnapshot, MentionCandidate, PromptImage } from "./types";
 import type { PredictionResult } from "@omp-studio/studio-protocol";
@@ -467,7 +467,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         name,
         label: draft.label.replace(/^\//u, "") || name,
       };
-      editor.insertBefore(createChipElement(chip, document), editor.firstChild);
+      editor.insertBefore(createChipElement(chip, document, zh), editor.firstChild);
       placeCaretAtEnd(editor);
       emit();
       return;
@@ -478,7 +478,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       for (const element of editor.querySelectorAll<HTMLElement>(".cm-chip")) {
         const prior = parseChipPayload(element.dataset.chip ?? "");
         if (prior?.reference?.key !== chip.reference.key) continue;
-        element.replaceWith(createChipElement({ ...chip, id: prior.id }));
+        element.replaceWith(createChipElement({ ...chip, id: prior.id }, document, zh));
         editor.focus(); emit(); return;
       }
       const caret = savedCaret.current;
@@ -487,7 +487,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       }
     }
     if (chip.image) imagesRef.current.set(chip.id, chip.image);
-    insertNodesAtCaret(editor, [createChipElement(chip, document), document.createTextNode(" ")]);
+    insertNodesAtCaret(editor, [createChipElement(chip, document, zh), document.createTextNode(" ")]);
     emit();
   };
 
@@ -567,7 +567,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     dictationEditorRef.current?.beforeEdit();
     const chip: ComposerChip = { ...draft, id: draft.id ?? newChipId() };
     if (chip.image) imagesRef.current.set(chip.id, chip.image);
-    const element = createChipElement(chip, document);
+    const element = createChipElement(chip, document, zh);
     insertNodesAtRange(editor, dropRangeAt(editor, point), [element]);
     typeAfter(editor, element);
     emit();
@@ -685,19 +685,16 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     }
     if (skipped > 0) {
       onError?.(executionTarget.id !== null
-        ? pickLocale(
-            "SSH 工作区可以直接附加图片；普通文件请通过 @ 选择远端文件，本机文件尚不支持上传。",
-            "SSH workspaces can attach images directly; use @ to select remote files, as uploading local files is not supported yet.",
-          )
+        ? (zh
+            ? "SSH 工作区可以直接附加图片；普通文件请通过 @ 选择远端文件，本机文件尚不支持上传。"
+            : "SSH workspaces can attach images directly; use @ to select remote files, as uploading local files is not supported yet.")
         : workspaceId
-          ? pickLocale(
-              "有些文件读不到，未添加为胶囊：可能已被移动或是快捷方式。",
-              "Some files could not be read and were not attached: they may have been moved or are shortcuts.",
-            )
-          : pickLocale(
-              "当前环境无法解析磁盘路径，只有图片可以附件。",
-              "Disk paths cannot be resolved here; only images can be attached.",
-            ));
+          ? (zh
+              ? "有些文件读不到，未添加为胶囊：可能已被移动或是快捷方式。"
+              : "Some files could not be read and were not attached: they may have been moved or are shortcuts.")
+          : (zh
+              ? "当前环境无法解析磁盘路径，只有图片可以附件。"
+              : "Disk paths cannot be resolved here; only images can be attached."));
     }
     return skipped === 0;
   };
@@ -815,7 +812,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       dictationEditorRef.current?.invalidate();
       setDictationSpanActive(false);
       imagesRef.current.clear();
-      writeDoc(editor, snapshot.doc, imagesRef.current);
+      writeDoc(editor, snapshot.doc, imagesRef.current, zh);
       refreshSessionChips(editor);
       emit();
       if (!options?.preserveFocus || editor.ownerDocument.activeElement === editor) placeCaretAtEnd(editor);
@@ -931,7 +928,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       ...(item.path === undefined ? {} : { path: item.path }),
       ...(item.name === undefined ? {} : { name: item.name }),
     };
-    const el = createChipElement(chip, document);
+    const el = createChipElement(chip, document, zh);
     if (at) replaceMention(at, el);
     else insertNodesAtCaret(editor, [el, document.createTextNode(" ")]);
     setMention(null);
@@ -993,7 +990,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         nextNodes.unshift({ type: "text", value: replacement });
       }
     }
-    writeDoc(editor, { nodes: nextNodes }, imagesRef.current);
+    writeDoc(editor, { nodes: nextNodes }, imagesRef.current, zh);
     emit();
     if (replacement.length > 0) {
       for (const child of Array.from(editor.childNodes)) {
@@ -1019,9 +1016,9 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const slashDraft = parseSlashDraft(slashSource);
   const slashCompletion = /^\/[^\s:]*$/u.test(slashSource) ? slashDraft : null;
   const commandItems = detachedCommand
-    ? filterSlashCommands("", slashCatalog)
+    ? filterSlashCommands("", slashCatalog, zh)
     : slashCompletion
-      ? filterSlashCommands(slashCompletion.name, slashCatalog)
+      ? filterSlashCommands(slashCompletion.name, slashCatalog, zh)
       : [];
   const commandOpen = (detachedCommand || slashCompletion !== null) && mention === null && !commandDismissed;
   keyboardBlockedRef.current = !!disabled || !!mention || commandOpen || !!legacyPrediction;
@@ -1149,7 +1146,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         const caretWasInPaste = selection?.isCollapsed && (
           selection.anchorNode === pasted || selection.anchorNode?.childNodes[selection.anchorOffset - 1] === pasted
         );
-        const chip = createChipElement(sessionReferenceChip(reference, zh), document);
+        const chip = createChipElement(sessionReferenceChip(reference, zh), document, zh);
         const space = document.createTextNode(" ");
         pasted.replaceWith(chip, space);
         if (caretWasInPaste) placeCaretAfter(space);
@@ -1188,25 +1185,25 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         const chip = node.chip;
         if (chip.sessionReference) {
           if (existingSessionChip(editor, chip.sessionReference)) return;
-          nodes.push(createChipElement(chip, document));
+          nodes.push(createChipElement(chip, document, zh));
           return;
         }
         if ((chip.kind === "github" || chip.kind === "git-commit" || chip.kind === "browser") && chip.reference) {
           const existing = seenReferences.get(chip.reference.key);
           if (existing) {
             const prior = parseChipPayload(existing.dataset.chip ?? "");
-            const replacement = createChipElement({ ...chip, id: prior?.id ?? chip.id }, document);
+            const replacement = createChipElement({ ...chip, id: prior?.id ?? chip.id }, document, zh);
             existing.replaceWith(replacement);
             seenReferences.set(chip.reference.key, replacement);
             return;
           }
-          const created = createChipElement(chip, document);
+          const created = createChipElement(chip, document, zh);
           seenReferences.set(chip.reference.key, created);
           nodes.push(created);
           return;
         }
         if (chip.image) imagesRef.current.set(chip.id, chip.image);
-        nodes.push(createChipElement(chip, document));
+        nodes.push(createChipElement(chip, document, zh));
         const nextNode = doc.nodes[index + 1];
         if (chip.kind !== "mode" && !(nextNode?.type === "text" && /^\s/u.test(nextNode.value))) {
           nodes.push(document.createTextNode(" "));
@@ -1223,7 +1220,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     for (const part of rich.parts) {
       if (part.kind === "text") { insertPlainText(editor, part.text); continue; }
       const image = part.image ?? (part.slot === undefined ? null : fills[part.slot] ?? null);
-      if (image) insertChip({ kind: "image", label: defaultImageChipLabel(), image });
+      if (image) insertChip({ kind: "image", label: defaultImageChipLabel(undefined, zh), image });
       else if (part.alt) insertPlainText(editor, `[${part.alt}]`);
     }
     emit();
@@ -1294,7 +1291,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         try { images = await resolveImagePaste(text); }
         catch (cause) { if (current()) { insertPlainText(editor, text); emit(); } throw cause; }
         if (!current()) return false;
-        if (images?.length) for (const image of images) insertChip({ kind: "image", label: defaultImageChipLabel(), image });
+        if (images?.length) for (const image of images) insertChip({ kind: "image", label: defaultImageChipLabel(undefined, zh), image });
         else { insertPlainText(editor, text); emit(); }
         return true;
       });
@@ -1365,7 +1362,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         for (const node of doc.nodes) {
           if (node.type === "text") elements.push(document.createTextNode(node.value));
           else {
-            elements.push(createChipElement(node.chip, document));
+            elements.push(createChipElement(node.chip, document, zh));
             if (!naming && node.chip.secretAtom?.ephemeral) naming = { chipId: node.chip.id, atom: node.chip.secretAtom };
           }
         }
@@ -1447,7 +1444,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
           event.preventDefault();
           return;
         }
-        const exact = slashDraft ? lookupSlashCommand(slashDraft.name, slashCatalog) : undefined;
+        const exact = slashDraft ? lookupSlashCommand(slashDraft.name, slashCatalog, zh) : undefined;
         if (detachedCommand || exact === undefined) {
           const item = commandItems[commandIndex];
           if (item) {
@@ -1527,7 +1524,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       return;
     }
     const editor = editorRef.current;
-    const slash = editor === null ? undefined : composerSlashExecute(snapshotOf(editor, imagesRef.current), slashCatalog);
+    const slash = editor === null ? undefined : composerSlashExecute(snapshotOf(editor, imagesRef.current), slashCatalog, zh);
     if (slash !== undefined) {
       onSubmit?.();
       return;
@@ -1557,7 +1554,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
           }
           const editor = editorRef.current;
           const element = editor && Array.from(editor.querySelectorAll<HTMLElement>(".cm-chip-secret")).find(element => parseChipPayload(element.dataset.chip ?? "")?.id === secretNaming.chipId);
-          if (element) { element.replaceWith(createChipElement({ ...secretChip(result.atom, secretChannel.sessionId, zh), id: secretNaming.chipId }, document)); emit(); }
+          if (element) { element.replaceWith(createChipElement({ ...secretChip(result.atom, secretChannel.sessionId, zh), id: secretNaming.chipId }, document, zh)); emit(); }
         }} /> : null}
       {secretPasteFailed ? <small className="cm-prediction-error" role="status">{zh ? "秘密检测不可用；粘贴未插入" : "Secret detection unavailable; paste not inserted"}</small> : null}
       {thumbs.length > 0 ? (

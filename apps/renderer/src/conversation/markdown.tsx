@@ -1,3 +1,18 @@
+import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
+import rehypeHighlight from "rehype-highlight";
+import { commandLanguages } from "../highlight/commandLanguages";
+import remarkGfm from "remark-gfm";
+import { scanStreamingMarkdown, type StreamingCodeFence, type StreamingMarkdownScan } from "./markdownBlocks";
+import { withMagicKeywordChildren } from "./magicKeywordMarkdown";
+import { LazyMermaid } from "./LazyMermaid";
+import { MermaidFigure } from "../diagrams/MermaidFigure";
+import { performanceOptions } from "../performanceOptions";
+import { HighlightedCode } from "../highlight/HighlightedCode";
+import { ExtensionAwareLink } from "./ExtensionLinks";
+import { CommandBlock, commandShell } from "./CommandBlock";
+import { Icon } from "../icons";
+import { useI18n } from "../i18n";
+import { withMarkdownSource } from "./markdownSource";
 import { SpillLink, hasStudioInternalScheme, isSpillUri, isStudioInternalUri, linkSpillText } from "./SpillLink";
 import { FileLink, LocalFileImage } from "../files/fileLinks";
 import { parseFileReference } from "../files/fileTypes";
@@ -50,21 +65,6 @@ function ResolvedAtomText({ children }: { children: ReactNode }) {
   return <>{render(children)}</>;
 }
 
-import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
-import { commandLanguages } from "../highlight/commandLanguages";
-import remarkGfm from "remark-gfm";
-import { scanStreamingMarkdown, type StreamingCodeFence, type StreamingMarkdownScan } from "./markdownBlocks";
-import { withMagicKeywordChildren } from "./magicKeywordMarkdown";
-import { LazyMermaid } from "./LazyMermaid";
-import { MermaidFigure } from "../diagrams/MermaidFigure";
-import { performanceOptions } from "../performanceOptions";
-import { HighlightedCode } from "../highlight/HighlightedCode";
-import { ExtensionAwareLink } from "./ExtensionLinks";
-import { CommandBlock, commandShell } from "./CommandBlock";
-import { Icon } from "../icons";
-import { useI18n } from "../i18n";
-import { withMarkdownSource } from "./markdownSource";
 
 const REMARK: Options["remarkPlugins"] = [remarkGfm];
 const HIGHLIGHT: Options["rehypePlugins"] = [[rehypeHighlight, { detect: false, plainText: ["mermaid"], languages: commandLanguages, aliases: { powershell: ["pwsh", "ps1"] } }]];

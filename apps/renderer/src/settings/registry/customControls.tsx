@@ -18,6 +18,7 @@ import { MemoryCredentialPane } from "../MemoryCredentialPane";
 import { TodoBackendSettings } from "../TodoBackendSettings";
 import { DictationSettingsPane } from "../DictationSettingsPane";
 import { ToolInterceptorRulesEditor } from "../ToolInterceptorRulesEditor";
+import { registryOptionLabel } from "./optionLabels";
 
 export function LegacyRuntimeRows({ runtime, names = GUI_SETTING_KEYS, title, inspectBackend }: {
   runtime?: RuntimeSettingsCtl | undefined;
@@ -77,25 +78,13 @@ function RuntimeSetting({ name, runtime, persist }: { name: GuiSettingKey; runti
   const higher = (persist && (source === "project" || source === "overlay" || source === "env" || source === "runtime")) || (!persist && canOverride);
   const restart = runtime?.activation?.restartRequired.includes(name);
   const effectiveNumber = typeof value !== "number" ? undefined : name === "read.defaultLimit" ? Math.max(1, Math.min(3000, value)) : name === "async.maxJobs" ? Math.max(1, Math.floor(Math.min(100, value))) : name === "mnemopi.recallLimit" ? Math.max(1, Math.floor(value)) : name === "mnemopi.injectionTokenLimit" ? Math.max(256, Math.floor(value)) : name === "tools.maxTimeout" && value <= 0 ? 0 : undefined;
-  const optionLabel = (option: string) => {
-    const translations: Record<string, [string, string]> = {
-      "all": ["一次处理全部", "All at once"], "one-at-a-time": ["一次处理一条", "One at a time"],
-      "immediate": ["立即", "Immediately"], "wait": ["当前工具完成后", "After the current tool"],
-      "default": ["默认", "Default"], "friendly": ["友好", "Friendly"], "pragmatic": ["务实", "Pragmatic"],
-      "none": ["不指定", "None"], "low": ["简洁", "Concise"], "medium": ["适中", "Balanced"], "high": ["详细", "Detailed"],
-      "auto": ["自动", "Auto"], "off": ["关闭", "Off"],
-      "local": ["本地摘要", "Local summaries"], "global": ["全局", "Global"], "per-project": ["按项目", "Per project"], "per-project-tagged": ["按项目并共享召回", "Per project with shared recall"],
-      "prompt": ["重复提示", "Repeat prompt"], "compact": ["压缩后重复", "Compact and repeat"], "reset": ["新会话", "New session"], "branch": ["分支合并", "Branch merge"], "patch": ["补丁", "Patch"],
-    };
-    return translations[option]?.[zh ? 0 : 1] ?? option;
-  };
   return <SettingRow label={label} desc={hint} source={!enabled ? "unavailable" : source === "global" ? "user" : source ?? "runtime"}
     reason={zh ? "连接支持此设置的 Runtime 后可配置。" : "Connect a Runtime that supports this setting."}>
     <div className="runtime-setting-control">
       {definition.type === "boolean" ? <Switch label={label} disabled={disabled} checked={value === true} onChange={save} /> :
         definition.type === "enum" ? <AppSelect className="select" aria-label={label} disabled={disabled} value={String(value ?? "")} onChange={e => save(e.target.value)}>
           {!enabled ? <option value="">—</option> : null}
-          {definition.values.map(option => <option key={option} value={option} disabled={name === "spelling.autocomplete" && option === "apple" && !/Mac/i.test(navigator.platform)}>{optionLabel(option)}</option>)}
+          {definition.values.map(option => <option key={option} value={option} disabled={name === "spelling.autocomplete" && option === "apple" && !/Mac/i.test(navigator.platform)}>{registryOptionLabel(option, resolvedLanguage, option, name)}</option>)}
         </AppSelect> : <>
           {definition.type === "thresholds" || definition.type === "strings" ? <textarea className="input" aria-label={label} disabled={disabled} rows={3} value={draft} onChange={e => setDraft(e.target.value)} /> :
             <input className="input" aria-label={label} disabled={disabled} type={definition.type === "number" ? "number" : "text"} min={definition.type === "number" ? ("min" in definition ? definition.min : 0) : undefined} max={definition.type === "number" && "max" in definition ? definition.max : undefined} step={definition.type === "number" && "step" in definition ? definition.step : undefined} value={draft} onChange={e => setDraft(e.target.value)} />}
@@ -119,8 +108,8 @@ export const registryCustomSettingIds: ReadonlySet<string> = new Set([
 ]);
 
 /** Keep specialized lifecycle/credential flows, not parallel generic writes to the same setting. */
-export function RegistryCustomControls({ group, items, client, context, visible, runtime, memoryTargetId, onSaved, save, clear, onDictationModels }: {
-  group: ActiveSettingsGroup; items: readonly SettingsRegistryItem[]; client?: StudioClient | undefined; context?: NativePreferencesContext | undefined;
+export function RegistryCustomControls({ group, items, client, context, visible, disabled, runtime, memoryTargetId, onSaved, save, clear, onDictationModels }: {
+  group: ActiveSettingsGroup; items: readonly SettingsRegistryItem[]; client?: StudioClient | undefined; context?: NativePreferencesContext | undefined; disabled: boolean;
   visible: boolean; runtime: RuntimeSettingsCtl; memoryTargetId: string | null; onSaved(): void;
   save(id: string, value: SettingsRegistryValue, scope: SettingsRegistryScope): Promise<boolean>;
   clear(id: string, scope: SettingsRegistryScope): Promise<boolean>;
@@ -129,9 +118,9 @@ export function RegistryCustomControls({ group, items, client, context, visible,
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const [scope] = useSettingsScope();
   const props = { client, context, visible };
-  const rows: FeatureSettingRow[] = items.filter(item => item.id === "task.steps" || item.id === "task.autoParallel").map(item => ({ key: item.id as FeatureSettingKey, value: item.effectiveValue as FeatureSettingValue, source: item.source }));
+  const rows: FeatureSettingRow[] = items.filter(item => item.id === "task.steps" || item.id === "task.autoParallel").map(item => ({ key: item.id as FeatureSettingKey, value: (item.editableLayers?.[scope] ?? item.configuredValue) as FeatureSettingValue, source: item.source }));
   switch (group) {
-    case "tasks": return <><TaskDelegationSettings rows={rows} disabled={false} zh={zh} save={(id, value) => void save(id, value as SettingsRegistryValue, scope)} clear={id => void clear(id, "session")} /><ComputerSettings {...props} onSaved={onSaved} /></>;
+    case "tasks": return <><TaskDelegationSettings rows={rows} disabled={disabled} zh={zh} save={(id, value) => void save(id, value as SettingsRegistryValue, scope)} clear={id => void clear(id, "session")} /><ComputerSettings {...props} onSaved={onSaved} /></>;
     case "voice": return <DictationSettingsPane {...props} {...(onDictationModels ? { onModels: onDictationModels } : {})} />;
     case "files": return <TodoBackendSettings {...props} />;
     case "context": return <MemoryCredentialPane runtime={runtime} targetId={memoryTargetId} client={client} inspect />;

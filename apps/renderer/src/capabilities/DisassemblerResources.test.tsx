@@ -36,7 +36,7 @@ it("resource preview reads local fixtures without Host calls", async () => {
   render(<I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled><ResourcesPane client={client} sessionId="s" available /></PreviewModeProvider></I18nProvider>);
   const uriTab = screen.queryByRole("tab", { name: /URI/ });
   if (uriTab) fireEvent.click(uriTab);
-  fireEvent.change(screen.getByLabelText("Resource URI"), { target: { value: "local://notes.md" } });
+  fireEvent.change(screen.getByLabelText("资源 URI"), { target: { value: "local://notes.md" } });
   fireEvent.click(screen.getByRole("button", { name: "读取" }));
   await waitFor(() => expect(screen.getByDisplayValue(/This is a local preview/)).toBeTruthy());
   expect(client.command).not.toHaveBeenCalled(); expect(client.query).not.toHaveBeenCalled();
@@ -51,14 +51,14 @@ it.each(["resources", "disassembler"])("%s releases busy state after a late resp
   const surface = (sessionId: string) => <I18nProvider forcedLanguage="zh"><PreviewModeProvider switchEnabled>{kind === "disassembler" ? <DisassemblerDatabaseTools client={client} sessionId={sessionId} available /> : <ResourcesPane client={client} sessionId={sessionId} available />}</PreviewModeProvider></I18nProvider>;
   const { rerender } = render(surface("first"));
   if (kind === "disassembler") await selectDatabase();
-  else { const tab = screen.queryByRole("tab", { name: /URI/ }); if (tab) fireEvent.click(tab); fireEvent.change(screen.getByLabelText("Resource URI"), { target: { value: "local://notes.md" } }); }
+  else { const tab = screen.queryByRole("tab", { name: /URI/ }); if (tab) fireEvent.click(tab); fireEvent.change(screen.getByLabelText("资源 URI"), { target: { value: "local://notes.md" } }); }
   await waitFor(() => expect(screen.getByRole("button", { name: "读取" })).toHaveProperty("disabled", false));
   fireEvent.click(screen.getByRole("button", { name: "读取" }));
   await waitFor(() => expect(screen.getByRole("button", { name: /读取/ })).toHaveProperty("disabled", true));
   rerender(surface("second"));
   await act(async () => { complete({ result: { text: "stale first session", offset: 0, total: 1, truncated: false } }); await pending; });
   if (kind === "disassembler") await selectDatabase();
-  else { const tab = screen.queryByRole("tab", { name: /URI/ }); if (tab) fireEvent.click(tab); fireEvent.change(screen.getByLabelText("Resource URI"), { target: { value: "local://notes.md" } }); }
+  else { const tab = screen.queryByRole("tab", { name: /URI/ }); if (tab) fireEvent.click(tab); fireEvent.change(screen.getByLabelText("资源 URI"), { target: { value: "local://notes.md" } }); }
   await waitFor(() => expect(screen.getByRole("button", { name: "读取" })).toHaveProperty("disabled", false));
   expect(screen.queryByDisplayValue("stale first session")).toBeNull();
 });

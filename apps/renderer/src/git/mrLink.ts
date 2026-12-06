@@ -5,7 +5,7 @@ export type MergeRequestLink =
 
 /** Keep the full pathname. WHATWG URL parsing can coerce a numeric authority or normalize away path segments. */
 export function parseMergeRequestLink(uri: string): MergeRequestLink | undefined {
-  if (!/^mr:\/\//iu.test(uri) || /[\u0000-\u0020\\]/u.test(uri)) return undefined;
+  if (!/^mr:\/\//iu.test(uri) || /[\u0000-\u0020\\<>"']/u.test(uri)) return undefined;
   const path = uri.slice(5).split(/[?#]/u, 1)[0]!;
   if (!path) return { kind: "list" };
   const segments = path.split("/");

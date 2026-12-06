@@ -1,9 +1,9 @@
 import { GUI_SETTING_DEFINITIONS, type GuiSettingKey } from "@omp-studio/studio-protocol";
 import { translate } from "../i18n";
 import type { SettingsGroupId } from "../pageIntents";
-import { FEATURE_SETTINGS_DEFINITIONS, localizeRegistryItem } from "./registry/localeOverrides";
+import { SETTINGS_REGISTRY_LOCALES, localizeRegistryItem } from "./registry/localeOverrides";
+import { FEATURE_SETTINGS_DEFINITIONS } from "./registry/featureDefinitions";
 import { settingsRegistryGroup } from "./registry/domainMapping";
-import { SETTINGS_REGISTRY_PREVIEW_BASE } from "./registry/settingsRegistryPreview";
 import type { SettingsRegistryItem } from "@omp-studio/studio-protocol";
 import { nativePreferenceDescriptions, nativePreferenceEnglishDescriptions } from "./NativePreferencesPane";
 import { UNSUPPORTED_SETTINGS } from "./UnsupportedSettings";
@@ -124,6 +124,10 @@ const LOCAL_AND_LEGACY_CATALOG: readonly SettingSearchItem[] = [
     id:row.key, group:"unsupported" as const, zh:translate("zh", row.label), en:translate("en", row.label),
     targetZh:translate("zh", row.label), targetEn:translate("en", row.label), keywords:row.key,
   })),
+  ...Object.entries(SETTINGS_REGISTRY_LOCALES).map(([id, copy]) => ({
+    id, group: settingsRegistryGroup({ id, tab: "" }), zh: copy.zh, en: copy.en,
+    targetZh: copy.zh, targetEn: copy.en, keywords: `${id} ${copy.descriptionZh} ${copy.descriptionEn}`,
+  })),
   ...extras,
 ];
 
@@ -138,4 +142,4 @@ export function buildSettingsCatalog(items: readonly SettingsRegistryItem[]): re
   return [...catalog.values()];
 }
 // Static descriptors make search useful before a worker connects; values are never read from this catalog.
-export const SETTINGS_CATALOG = buildSettingsCatalog(SETTINGS_REGISTRY_PREVIEW_BASE);
+export const SETTINGS_CATALOG = buildSettingsCatalog([]);

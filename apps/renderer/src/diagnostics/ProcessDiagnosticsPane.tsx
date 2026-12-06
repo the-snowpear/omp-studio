@@ -3,7 +3,7 @@ import type { StudioClient } from "@omp-studio/client-contract";
 import type { ProcessCaptureKind, ProcessCaptureResult, ProcessDiagnosticsStatus } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
-import { waitReceipt } from "../hostError";
+import { hostErrorMessage, waitReceipt } from "../hostError";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { PREVIEW_PROCESS_DIAGNOSTICS, previewDebugCapture } from "../preview/diagnosticsPreview";
 import type { NativePreferencesContext } from "../settings/NativePreferencesPane";
@@ -24,8 +24,9 @@ export function ProcessDiagnosticsPane({ client, context, active }: {
   const [status, setStatus] = useState<ProcessDiagnosticsStatus>();
   const [capture, setCapture] = useState<ProcessCaptureResult>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<"status" | "capture" | "save">();
+  const [error, setError] = useState<{ operation: "status" | "capture" | "save"; cause: unknown }>();
   const epoch = useRef(0);
+  const captureLock = useRef(false);
   const sessionId = context?.sessionId;
   const available = !!(sessionId && context?.available && context.capabilities?.capabilities.some(
     capability => capability.id === "diagnostics.debug.status" && capability.grade !== "unavailable",
@@ -43,7 +44,7 @@ export function ProcessDiagnosticsPane({ client, context, active }: {
     void client.command("diagnostics.debug.status", { sessionId: sessionId! })
       .then(handle => waitReceipt<{ result: ProcessDiagnosticsStatus }>(client, handle.requestId))
       .then(value => { if (epoch.current === current) setStatus(value.result); })
-      .catch(() => { if (epoch.current === current) setError("status"); });
+      .catch(cause => { if (epoch.current === current) setError({ operation: "status", cause }); });
     return () => { epoch.current++; };
   }, [active, available, client, preview, sessionId]);
   const view = preview ? PREVIEW_PROCESS_DIAGNOSTICS : status;
@@ -60,7 +61,8 @@ export function ProcessDiagnosticsPane({ client, context, active }: {
       setCapture(previewDebugCapture(kind));
       return;
     }
-    if (busy) return;
+    if (captureLock.current) return;
+    captureLock.current = true;
     const current = epoch.current;
     setBusy(true);
     setError(undefined);
@@ -68,9 +70,10 @@ export function ProcessDiagnosticsPane({ client, context, active }: {
       const handle = await client.command("diagnostics.debug.capture", { sessionId: sessionId!, capture: { kind } });
       const result = await waitReceipt<{ result: ProcessCaptureResult }>(client, handle.requestId, 60_000);
       if (epoch.current === current) setCapture(result.result);
-    } catch {
-      if (epoch.current === current) setError("capture");
+    } catch (cause) {
+      if (epoch.current === current) setError({ operation: "capture", cause });
     } finally {
+      captureLock.current = false;
       if (epoch.current === current) setBusy(false);
     }
   }
@@ -78,9 +81,9 @@ export function ProcessDiagnosticsPane({ client, context, active }: {
     const current = epoch.current;
     try {
       const result = await globalThis.ompStudioChrome?.exportArtifact?.({ artifactId });
-      if (result?.ok === false && epoch.current === current) setError("save");
-    } catch {
-      if (epoch.current === current) setError("save");
+      if (result?.ok === false && epoch.current === current) setError({ operation: "save", cause: result });
+    } catch (cause) {
+      if (epoch.current === current) setError({ operation: "save", cause });
     }
   }
   return (
@@ -141,9 +144,10 @@ export function ProcessDiagnosticsPane({ client, context, active }: {
         ) : null}
       </div> : null}
       {error ? <p role="alert" className="muted">
-        {error === "capture" ? (zh ? "采集失败，请重试。" : "Capture failed. Try again.")
-          : error === "save" ? (zh ? "另存失败。" : "Save failed.")
-          : (zh ? "读取 Runtime 状态失败。" : "Could not read Runtime status.")}
+        {hostErrorMessage(error.cause, error.operation === "capture"
+          ? (zh ? "采集失败，请重试。" : "Capture failed. Try again.")
+          : error.operation === "save" ? (zh ? "另存失败。" : "Save failed.")
+          : (zh ? "读取 Runtime 状态失败。" : "Could not read Runtime status."))}
       </p> : null}
     </section>
   );

@@ -22,7 +22,7 @@ import type {
   SessionTelemetrySnapshot,
   StudioAgentSnapshot,
 } from "@omp-studio/studio-protocol";
-import { parseConversationTranscriptPage, parseSessionTelemetrySnapshot } from "@omp-studio/studio-protocol";
+import { parseSessionTelemetrySnapshot } from "@omp-studio/studio-protocol";
 import { environmentIdFor, historyIdFor, sanitizeDisplayText, threadIdFor } from "../read-models.js";
 import { toClientError, type HostCatalogEntry } from "../services.js";
 import { clientError, unavailableError, isThreadCommandInput, type FacadeContext } from "./shared.js";
@@ -350,16 +350,7 @@ export class HistoryFacade {
     if (reader === undefined && session === undefined) {
       throw unavailableError("session.transcript.read requires a connected Runtime");
     }
-    const raw = reader === undefined ? await session!.readTranscript(input) : await reader(input);
-    let page: ConversationTranscriptPage;
-    try {
-      page = parseConversationTranscriptPage(raw);
-    } catch (error) {
-      throw clientError(
-        "INTERNAL_ERROR",
-        error instanceof Error ? error.message : "malformed transcript page",
-      );
-    }
+    const page = reader === undefined ? await session!.readTranscript(input) : await reader(input);
     const current = this.#context.runtime.currentSnapshotRef();
     if (current === undefined) {
       throw unavailableError("session.transcript.read requires a connected Runtime");

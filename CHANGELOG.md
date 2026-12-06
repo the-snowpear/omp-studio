@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix secret paste/save, numbered slash bindings, tool-rule drafts, resource domain errors and active-worker recycling after the Runtime 19.4.3 migration; clear secret descriptors on disconnect and keep values on the private Runtime input channel.
 - 修复浏览器下载覆盖与通知语言、GitLab 审批和分页、工作区迁移部分成功状态，以及 MCP 预览重连和协议／模型目录同步错误处理。
 - Fix browser download overwrite and notification locale, GitLab approval and pagination, partially completed workspace moves, MCP preview reconnects, and protocol/model-catalog synchronization errors.
+- 修复统一设置的作用域值、只读策略与忙态控制，按需加载设置预览数据；统一选项翻译，保持中英文切换时的账户、MCP、表单及 Composer 状态，隐藏无标记预览中的演示提示。
+- Fix settings scope values, read-only policy and busy controls; load settings fixtures on demand, unify option translations, preserve account/MCP/form/Composer state across language changes, and hide demo hints in unmarked previews.
+- 保留预测失败的原始错误码，补齐诊断和 Runtime 错误反馈；移除跨层重复校验，统一 Forge 类型与写操作刷新，修复浏览器注册表探测和图形缓存的重复释放。
+- Preserve prediction failure codes, expose diagnostic and Runtime errors, remove duplicate cross-layer validation, unify Forge types and mutation refreshes, and fix browser registry probing and repeated graphic-cache releases.
 
 ## [0.2.14] - 2026-12-04
 

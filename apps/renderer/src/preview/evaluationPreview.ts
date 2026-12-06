@@ -89,7 +89,7 @@ export function previewEvaluationPlan(spec: EvaluationSpec): EvaluationPlan {
 }
 export const EVALUATION_PREVIEW_CONTEXT: EvaluationContext = {
   available: true,
-  runtimeVersion: "18.13.2",
+  runtimeVersion: "19.4.3",
   models: PREVIEW_BENCHMARK.run.spec.models.map((selector) => ({
     selector,
     name: selector.split("/").at(-1)!,
@@ -111,7 +111,7 @@ export function previewEvaluation(
     plan: previewEvaluationPlan(spec),
     createdAt: "2026-11-01T02:30:00Z",
     updatedAt: "2026-11-01T02:31:22Z",
-    runtimeVersion: "18.13.2",
+    runtimeVersion: "19.4.3",
     revision: 1,
     cost: 0.024,
     failed: 0,
@@ -304,13 +304,13 @@ export function previewEvaluationRecords(zh = isZh()): EvaluationRecord[] {
       ...record,
       state: "failed",
       failed: record.total,
-      error: "Provider request failed. Review the configuration before retrying.",
+      error: zh ? "服务商请求失败。重试前请检查配置。" : "Provider request failed. Review the configuration before retrying.",
     }));
   if (scenario === "interrupted")
     return records.map((record) => ({
       ...record,
       state: "interrupted",
-      error: "Runtime disconnected. Recorded results are retained.",
+      error: zh ? "Runtime 已断开连接。已记录的结果予以保留。" : "Runtime disconnected. Recorded results are retained.",
     }));
   return records;
 }

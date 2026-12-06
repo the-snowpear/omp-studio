@@ -175,7 +175,7 @@ function parseRegDword(stdout: string, valueName: string): number | undefined {
 
 export function parseRegDefaultSz(stdout: string): string | undefined {
 	for (const line of stdout.split(/\r?\n/u)) {
-		const match = /^\s*(?:\(Default\)|\(默认\))\s+REG_(?:SZ|EXPAND_SZ)\s+(.+?)\s*$/iu.exec(line);
+		const match = /^\s*\([^)]+\)\s+REG_(?:SZ|EXPAND_SZ)\s+(.+?)\s*$/u.exec(line);
 		if (match) return match[1]!.trim();
 	}
 	return undefined;

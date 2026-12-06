@@ -31,6 +31,8 @@ import {
   type StudioSnapshotResponse,
   type OperatorCommandManifest,
   type SessionTranscriptRead,
+  type PredictionQuery,
+  type PredictionResult,
 } from "@omp-studio/studio-protocol";
 import { verifyChallengeProof } from "./bridge-auth.js";
 import { StudioHostError } from "./command-arbiter.js";
@@ -463,9 +465,19 @@ export class StudioBridgeClient {
   }
 
   async predict(input: PredictionQuery): Promise<PredictionResult> {
-    if(this.#state !== "ready" || this.#runtimeEpoch === undefined) throw new StudioHostError("OUTCOME_UNKNOWN", "Prediction unavailable");
-    const receipt = await this.invoke({type:"studio.request",requestId:(this.options.createRequestId ?? randomUUID)() as RequestId,runtimeEpoch:this.#runtimeEpoch,operation:{kind:"prediction.query",...input}});
-    if(receipt.status !== "completed") throw new StudioHostError("OUTCOME_UNKNOWN", "Prediction unavailable"); return receipt.result as PredictionResult;
+    if (this.#state !== "ready" || this.#runtimeEpoch === undefined) {
+      throw new StudioHostError("OUTCOME_UNKNOWN", "Prediction unavailable");
+    }
+    const receipt = await this.invoke({
+      type: "studio.request",
+      requestId: (this.options.createRequestId ?? randomUUID)() as RequestId,
+      runtimeEpoch: this.#runtimeEpoch,
+      operation: { kind: "prediction.query", ...input },
+    });
+    if (receipt.status !== "completed") {
+      throw new StudioHostError(receipt.error?.code ?? "OUTCOME_UNKNOWN", "Prediction unavailable");
+    }
+    return receipt.result as PredictionResult;
   }
 
   async readTranscript(
@@ -1034,4 +1046,3 @@ export class StudioBridgeClient {
     }
   }
 }
-import { type PredictionQuery, type PredictionResult } from "@omp-studio/studio-protocol";

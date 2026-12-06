@@ -19,7 +19,7 @@ const openSampling = async () => {
 it("offers preview sampling in the model picker with per-key reset and unchanged drafts on hot-switch", async () => {
   history.replaceState(null, "", "/?preview=1&marks=off");
   const client = { query: vi.fn(), command: vi.fn() } as unknown as StudioClient;
-  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled><ComposerModelPicker preview client={client} can={() => true} busy={false} onRun={vi.fn()} /></PreviewModeProvider></I18nProvider>;
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled><ComposerModelPicker preview client={client} can={() => true} onRun={vi.fn()} /></PreviewModeProvider></I18nProvider>;
   const view = render(page("zh"));
   await act(async () => {});
   fireEvent.click(screen.getByRole("button", { name: "选择模型" }));

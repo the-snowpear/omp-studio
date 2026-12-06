@@ -1,6 +1,5 @@
 import { iconSvg } from "../icons";
 import { chipPayload, chipIconName, parseChipPayload } from "./ingest";
-import { isZh } from "../i18n";
 import { defaultImageChipLabel, normalizeDoc } from "./serialize";
 import { splitChipLabel, type ComposerChip, type ComposerDoc, type ComposerNode, type PromptImage } from "./types";
 import { modeChipConflictsWith } from "./commands";
@@ -15,7 +14,7 @@ function escapeHtml(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
-function removeChipLabel(label: string, zh = isZh()): string {
+function removeChipLabel(label: string, zh: boolean): string {
   return zh ? `移除胶囊 ${label}` : `Remove chip ${label}`;
 }
 
@@ -23,7 +22,7 @@ function removeChipLabel(label: string, zh = isZh()): string {
  * `tabindex="-1"` on purpose: the capsule lives inside a textbox, where Tab
  * belongs to the surrounding form and Backspace is the keyboard way to delete.
  */
-function removeButtonHtml(label: string, zh = isZh()): string {
+function removeButtonHtml(label: string, zh: boolean): string {
   return `<button type="button" class="cm-chip-x" tabindex="-1" aria-label="${escapeHtml(removeChipLabel(label, zh))}">${iconSvg("x", "sm")}</button>`;
 }
 
@@ -87,7 +86,7 @@ export function syncChipTruncation(root: ParentNode): void {
   }
 }
 
-export function createChipElement(chip: ComposerChip, document: Document = globalThis.document): HTMLSpanElement {
+export function createChipElement(chip: ComposerChip, document: Document, zh: boolean): HTMLSpanElement {
   const span = document.createElement("span");
   span.className = `cm-chip cm-chip-${chip.kind}`;
   span.contentEditable = "false";
@@ -99,7 +98,7 @@ export function createChipElement(chip: ComposerChip, document: Document = globa
   span.dataset.chip = chipPayload(chip);
   if (chip.kind !== "secret") span.title = chip.path ?? chip.name ?? chip.label;
   const icon = chip.kind === "mode" ? "" : iconSvg(chipIconName(chip.kind), "sm");
-  span.innerHTML = `${icon}<span class="cm-chip-label">${chipLabelHtml(chip.label)}</span>${removeButtonHtml(chip.label)}`;
+  span.innerHTML = `${icon}<span class="cm-chip-label">${chipLabelHtml(chip.label)}</span>${removeButtonHtml(chip.label, zh)}`;
   return span;
 }
 
@@ -164,7 +163,7 @@ export function readDoc(editor: HTMLElement, images: Map<string, PromptImage>): 
   return normalizeDoc({ nodes });
 }
 
-export function writeDoc(editor: HTMLElement, doc: ComposerDoc, images: Map<string, PromptImage>): void {
+export function writeDoc(editor: HTMLElement, doc: ComposerDoc, images: Map<string, PromptImage>, zh: boolean): void {
   const document = editor.ownerDocument!;
   editor.replaceChildren();
   for (const [index, node] of doc.nodes.entries()) {
@@ -177,7 +176,7 @@ export function writeDoc(editor: HTMLElement, doc: ComposerDoc, images: Map<stri
       continue;
     }
     if (node.chip.image) images.set(node.chip.id, node.chip.image);
-    editor.append(createChipElement(node.chip, document));
+    editor.append(createChipElement(node.chip, document, zh));
     // Existing text already carries its intended spacing. Add the editing
     // spacer only between/end capsules, never before the next text node.
     const next = doc.nodes[index + 1];
@@ -190,7 +189,7 @@ export function writeDoc(editor: HTMLElement, doc: ComposerDoc, images: Map<stri
  * would otherwise leave a label that disagrees with the `[图N]` marker that
  * `serializeDoc` emits from the attachment order.
  */
-export function renumberImageChips(editor: HTMLElement, zh = isZh()): void {
+export function renumberImageChips(editor: HTMLElement, zh: boolean): void {
   const chips = editor.querySelectorAll<HTMLElement>(".cm-chip-image");
   let index = 0;
   for (const chip of chips) {
@@ -250,7 +249,6 @@ export function placeCaretAfter(node: Node): void {
  */
 export function removeChipById(editor: HTMLElement, id: string): boolean {
   const document = editor.ownerDocument!;
-  const window = document.defaultView!;
   for (const chip of editor.querySelectorAll<HTMLElement>(".cm-chip")) {
     if (parseChipPayload(chip.dataset.chip ?? "")?.id !== id) continue;
     const spacer = chip.nextSibling;
@@ -341,7 +339,6 @@ export function insertNodesAtCaret(editor: HTMLElement, nodes: Node[]): void {
  */
 export function insertPlainText(editor: HTMLElement, text: string): void {
   const document = editor.ownerDocument!;
-  const window = document.defaultView!;
   const nodes: Node[] = [];
   const lines = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
   lines.forEach((line, index) => {
@@ -418,7 +415,6 @@ export function mentionAtCaret(editor: HTMLElement): MentionQuery | null {
  */
 export function findMentionToken(editor: HTMLElement, query: string, trigger: "@" | "^" = "@"): MentionQuery | null {
   const document = editor.ownerDocument!;
-  const window = document.defaultView!;
   const needle = `${trigger}${query}`;
   const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
   let found: MentionQuery | null = null;
@@ -453,7 +449,7 @@ export function replaceMention(mention: MentionQuery, chipEl: HTMLSpanElement): 
   const selection = window.getSelection();
   if (!selection) return;
   const range = document.createRange();
-  range.setStart(spacer, after.length > 0 ? 1 : 1);
+  range.setStart(spacer, 1);
   range.collapse(true);
   selection.removeAllRanges();
   selection.addRange(range);

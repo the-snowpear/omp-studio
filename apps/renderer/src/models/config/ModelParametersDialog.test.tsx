@@ -5,8 +5,10 @@ import type { ModelAdaptationResult, ModelCatalogEntry, StudioClient } from "@om
 import { I18nProvider, useI18n } from "../../i18n";
 import { selectOption } from "../../test/selectOption";
 import { ModelParametersDialog } from "./ModelParametersDialog";
-import { applyOverrideToDraft, blankCustomForm, blankDraft, blankOverrideForm, draftsEqual, entryFromCustomForm } from "./drafts";
+import { applyOverrideToDraft, blankCustomForm, blankDraft, blankOverrideForm, draftFromProvider, draftsEqual, entryFromCustomForm, previewProviderFromDraft, providerUpsertFromDraft, withPreviewLogin } from "./drafts";
 import type { Draft, ModelEditState } from "./types";
+import { formatProviderStatusDetail } from "./presentation";
+import { createPreviewModelConfig } from "../../preview/modelConfigFixtures";
 
 beforeAll(() => { Element.prototype.scrollIntoView = () => undefined; });
 afterEach(cleanup);
@@ -136,4 +138,53 @@ it("keeps dynamic prices read-only until fixed costs are entered and detects edi
   const baseOverride = { ...host, modelOverrides: { example: { bedrockMessagesApi: false } } };
   expect(draftsEqual(baseOverride, { ...baseOverride, modelOverrides: { example: { bedrockMessagesApi: false, headers: {} } } })).toBe(true);
   expect(draftsEqual(baseOverride, { ...baseOverride, modelOverrides: { example: {} } })).toBe(false);
+});
+
+it("omits an empty or non-finite optional Snapcompact frame without serializing NaN", () => {
+  for (const snapcompactFrame of ["", " ", "not-a-number", "Infinity"]) {
+    const override = applyOverrideToDraft(host, "example", { ...blankOverrideForm(), snapcompactVariant: "compact", snapcompactFrame }).parsed!;
+    const custom = entryFromCustomForm("gateway", { ...blankCustomForm(), id: "example", snapcompactVariant: "compact", snapcompactFrame })!;
+    expect(override.snapcompactShape).toEqual({ variant: "compact" });
+    expect(custom.snapcompactShape).toEqual({ variant: "compact" });
+  }
+  const custom = entryFromCustomForm("gateway", { ...blankCustomForm(), id: "example", snapcompactVariant: "compact", snapcompactFrame: " 128 " })!;
+  expect(custom.snapcompactShape).toEqual({ variant: "compact", frameSize: 128 });
+});
+
+it("preserves advertised reasoning and discovery timeout when saving and reopening a preview provider", () => {
+  for (const advertisedReasoning of [false, true, undefined]) {
+    const draft: Draft = { ...blankDraft(), id: "gateway", name: "Gateway", discoveryType: "openai", discoveryTimeoutMs: 3500,
+      ...(advertisedReasoning === undefined ? {} : { advertisedReasoning }),
+    };
+    const preview = previewProviderFromDraft(draft);
+    const real = providerUpsertFromDraft(draft);
+    expect(preview.discovery?.timeoutMs).toBe(3500);
+    expect(preview.discovery?.advertisedReasoning).toBe(advertisedReasoning);
+    expect(real.discovery).toEqual(preview.discovery);
+    const reopened = draftFromProvider(preview);
+    expect(reopened.discoveryTimeoutMs).toBe(3500);
+    expect(reopened.advertisedReasoning).toBe(advertisedReasoning);
+  }
+});
+
+it.each([true, false])("translates edited demo provider statuses on the mounted view (marks=%s)", marks => {
+  const config = createPreviewModelConfig(false);
+  const details = [withPreviewLogin(config.providers.find(provider => provider.id === "anthropic")!, config).statusDetail,
+    previewProviderFromDraft({ ...blankDraft(), id: "gateway" }).statusDetail, "Demo · Disabled", "演示 · 已禁用"];
+  function StatusDetails() {
+    const { t, resolvedLanguage } = useI18n();
+    return <>{details.map((detail, index) => <output key={index} data-testid={`provider-status-${index}`}>{formatProviderStatusDetail(detail, t, marks, resolvedLanguage === "zh")}</output>)}</>;
+  }
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><StatusDetails /></I18nProvider>;
+  const view = render(page("zh"));
+  expect(screen.getByTestId("provider-status-0").textContent).toBe(marks ? "已登录 · 演示账号" : "已登录");
+  expect(screen.getByTestId("provider-status-1").textContent).toBe(marks ? "演示 · 未写入 Host" : "");
+  expect(screen.getByTestId("provider-status-2").textContent).toBe(marks ? "演示 · 已禁用" : "已禁用");
+  view.rerender(page("en"));
+  expect(screen.getByTestId("provider-status-0").textContent).toBe(marks ? "Logged in · Demo Account" : "Logged in");
+  expect(screen.getByTestId("provider-status-1").textContent).toBe(marks ? "Demo · Not written to Host" : "");
+  expect(screen.getByTestId("provider-status-3").textContent).toBe(marks ? "Demo · Disabled" : "Disabled");
+  view.rerender(page("zh"));
+  expect(screen.getByTestId("provider-status-0").textContent).toBe(marks ? "已登录 · 演示账号" : "已登录");
+  expect(screen.getByTestId("provider-status-3").textContent).toBe(marks ? "演示 · 已禁用" : "已禁用");
 });

@@ -265,7 +265,17 @@ it("missing evaluation reports and verified patches have distinct localized erro
 	const id = "7d843df1-05ee-4456-8e18-a62e0049304c";
 	const runner = {
 		spec: { kind: "ratchet", flow: "missing-export" },
-		read: async () => ({ state: "completed", completed: 0, total: 0, failed: 0, cost: 0, metrics: [], detail: {}, rows: [], report: undefined }),
+		read: async () => ({
+			state: "completed",
+			completed: 0,
+			total: 0,
+			failed: 0,
+			cost: 0,
+			metrics: [],
+			detail: {},
+			rows: [],
+			report: undefined,
+		}),
 		patch: async () => undefined,
 		stop: () => {},
 	} as unknown as EvaluationRatchetRunner;
@@ -278,8 +288,14 @@ it("missing evaluation reports and verified patches have distinct localized erro
 			["en", "No evaluation report is available", "No verified best-version patch is available"],
 		]) {
 			process.env.OMP_STUDIO_LOCALE = locale;
-			await expect(service.execute({ kind: "evaluation.runtime.report", id })).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE", message: report });
-			await expect(service.execute({ kind: "evaluation.runtime.patch", id })).rejects.toMatchObject({ code: "CAPABILITY_UNAVAILABLE", message: patch });
+			await expect(service.execute({ kind: "evaluation.runtime.report", id })).rejects.toMatchObject({
+				code: "CAPABILITY_UNAVAILABLE",
+				message: report,
+			});
+			await expect(service.execute({ kind: "evaluation.runtime.patch", id })).rejects.toMatchObject({
+				code: "CAPABILITY_UNAVAILABLE",
+				message: patch,
+			});
 		}
 	} finally {
 		service.dispose();

@@ -1,7 +1,4 @@
-import {
-	PROCESS_DIAGNOSTICS_KINDS,
-	type ProcessDiagnosticsOperation,
-} from "./generated/contracts/process-diagnostics";
+import { PROCESS_DIAGNOSTICS_KINDS, type ProcessDiagnosticsOperation } from "./generated/contracts/process-diagnostics";
 import { runtimeText } from "./locale";
 
 export const STUDIO_PROFILE_MAX_SECONDS = 20;

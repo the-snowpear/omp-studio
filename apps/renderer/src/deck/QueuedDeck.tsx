@@ -163,7 +163,9 @@ export function QueuedDeck({
   const total = remaining.length;
   const index = total === 0 ? 0 : Math.min(pos, total - 1);
   const current = remaining[index];
-  if (current?.kind === "form") presentedForms.current.add(current.id);
+  useEffect(() => {
+    if (current?.kind === "form") presentedForms.current.add(current.id);
+  }, [current?.kind, current?.id]);
   useEffect(() => {
     const prevItems = prevItemsRef.current;
     if (prevItems === items) return;
@@ -456,7 +458,7 @@ export function QueuedDeck({
       aria-label={regionLabel}
       aria-live="polite"
     >
-      {collapsed && current.kind === "ask" ? <div className="ask-collapsed-bar"><span>{zh ? "待回答 / Pending" : "Pending"}</span><strong>{current.question.question}</strong><button className="btn small outline" type="button" autoFocus onClick={() => setCollapsed(false)}>{zh ? "展开 / Show" : "Show"}</button></div> : null}
+      {collapsed && current.kind === "ask" ? <div className="ask-collapsed-bar"><span>{zh ? "待回答" : "Pending"}</span><strong>{current.question.question}</strong><button className="btn small outline" type="button" autoFocus onClick={() => setCollapsed(false)}>{zh ? "展开" : "Show"}</button></div> : null}
       <div className="deck-card" hidden={collapsed && current.kind === "ask"}>
         <div ref={stageRef} className={`dk-stage${lockSmooth("stage")}`} style={lockStyle("stage")}>
           {current.kind === "plan" ? (
@@ -510,7 +512,7 @@ export function QueuedDeck({
               />
             </div>
           )}
-          {remaining.filter((item): item is QueuedFormItem => item.kind === "form" && presentedForms.current.has(item.id)).map(item => <div key={item.id} className="dk-form-cell" hidden={current.id !== item.id}>
+          {remaining.filter((item): item is QueuedFormItem => item.kind === "form" && (current.id === item.id || presentedForms.current.has(item.id))).map(item => <div key={item.id} className="dk-form-cell" hidden={current.id !== item.id}>
             <FormCard
               session={item.session}
               title={item.title}

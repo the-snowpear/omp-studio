@@ -11,6 +11,7 @@ import type {
 	ManagedSkillProvenanceView,
 	ManagedSkillsOperation,
 } from "../managed-skills-protocol";
+import { runtimeText } from "../locale";
 import { SessionControlError } from "./session-control-service";
 
 /** No native project/session registry is an authorization authority for Studio navigation. */
@@ -54,7 +55,10 @@ export class StudioManagedSkillsService {
 	}
 	async execute(operation: ManagedSkillsOperation): Promise<unknown> {
 		if (operation.sessionId !== this.session.sessionId)
-			throw new SessionControlError("COMMAND_BLOCKED", "The active session changed; reload learned skills");
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("当前会话已更换，请重新加载已学习技能", "The active session changed; reload learned skills"),
+			);
 		if (operation.kind === "skills.managed.delete") {
 			await this.#delete(operation.name);
 			await this.session.refreshSkillsAndCommands();
@@ -63,7 +67,8 @@ export class StudioManagedSkillsService {
 		const result = await this.list();
 		if (operation.kind === "skills.managed.list") return result;
 		const skill = result.skills.find(row => row.name === operation.name);
-		if (!skill) throw new SessionControlError("INVALID_ARGUMENT", "Managed skill not found");
+		if (!skill)
+			throw new SessionControlError("INVALID_ARGUMENT", runtimeText("未找到托管技能", "Managed skill not found"));
 		return { name: skill.name, ...(skill.provenance ? { provenance: skill.provenance } : {}) };
 	}
 }

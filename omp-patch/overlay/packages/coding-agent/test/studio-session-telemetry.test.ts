@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { trackDownload } from "@oh-my-pi/pi-coding-agent/downloads/activity";
 import type { StudioEventEnvelope } from "@oh-my-pi/pi-coding-agent/studio/bridge-protocol";
 import type { ConversationRuntimeEvent } from "@oh-my-pi/pi-coding-agent/studio/conversation-protocol";
 import {
@@ -103,6 +104,25 @@ function runtimeFixture(
 }
 
 describe("studio session telemetry", () => {
+	test("hint compression follows structural activity categories, not localized labels", () => {
+		const projector = new StudioStateProjector(runtimeFixture().runtime);
+		const unrelated = trackDownload("Optimizing skills", { unit: "steps" });
+		const skills = trackDownload("正在优化技能", { unit: "steps", category: "skills" });
+		const mcp = trackDownload("MCP-Hinweise optimieren", { unit: "steps", category: "mcp" });
+		try {
+			expect(projector.snapshot().hintCompression).toEqual({ skills: 1, mcp: 1 });
+			skills.done();
+			expect(projector.snapshot().hintCompression).toEqual({ skills: 0, mcp: 1 });
+			mcp.fail(new Error("connection reset"));
+			expect(projector.snapshot().hintCompression).toBeUndefined();
+		} finally {
+			unrelated.done();
+			skills.done();
+			mcp.done();
+			projector.dispose();
+		}
+	});
+
 	test("snapshot clamps usage and marks an unknown context window", () => {
 		const fixture = runtimeFixture({ negativeUsage: true });
 		const projector = new StudioStateProjector(fixture.runtime);

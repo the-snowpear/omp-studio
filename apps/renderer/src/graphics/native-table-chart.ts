@@ -11,11 +11,11 @@ export function nativeTableFigure(
   if (data.rows.length > 2000 || JSON.stringify(data).length > 256000)
     throw new Error("Table exceeds the 2,000 row / 256 kB chart limit");
   if (
-    data.header.some((cell) => typeof cell !== "string" || cell.length > 256) ||
+    data.header.some((cell) => cell.length > 256) ||
     data.rows.some(
       (row) =>
         row.length !== data.header.length ||
-        row.some((cell) => typeof cell !== "string" || cell.length > 256),
+        row.some((cell) => cell.length > 256),
     )
   )
     throw new Error("Table cells exceed the chart limit");

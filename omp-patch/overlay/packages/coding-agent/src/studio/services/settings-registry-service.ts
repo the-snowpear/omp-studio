@@ -13,9 +13,16 @@ import type { FeatureSettingKey, FeatureSettingValue } from "../feature-settings
 import type { AccountResetPolicyKey, AccountResetPolicy } from "../generated/contracts/accounts";
 import { StudioFeatureSettingsService } from "./feature-settings-service";
 import { StudioNativePreferencesService } from "./native-preferences-service";
-import { StudioAccountStatusService } from "./account-status-service";
+import type { StudioAccountStatusService } from "./account-status-service";
 import { SessionControlError } from "./session-control-service";
 
+const COMPUTER_SETTING_KEYS: Readonly<Record<string, true>> = {
+	"computer.enabled": true,
+	"computer.display": true,
+	"computer.maxWidth": true,
+	"computer.maxHeight": true,
+	"computer.takeover": true,
+};
 function valueAt(layer: unknown, segments: readonly string[]): SettingsRegistryValue {
 	let value = layer;
 	for (const segment of segments) {
@@ -43,12 +50,13 @@ export class StudioSettingsRegistryService {
 	readonly #accounts: StudioAccountStatusService;
 	constructor(
 		readonly session: AgentSession,
+		accounts: StudioAccountStatusService,
 		features?: StudioFeatureSettingsService,
 		native?: StudioNativePreferencesService,
 	) {
 		this.#features = features ?? new StudioFeatureSettingsService(session);
 		this.#native = native ?? new StudioNativePreferencesService(session);
-		this.#accounts = new StudioAccountStatusService(session);
+		this.#accounts = accounts;
 		for (const id of ["telemetry.otlpExportEnabled", "compaction.experimentalContextManagement"]) {
 			const setting = orderedSettings().find(item => item.id === id);
 			if (setting) this.#atLaunch.set(id, setting.get(session.settings) as SettingsRegistryValue);
@@ -157,30 +165,7 @@ export class StudioSettingsRegistryService {
 				throw new SessionControlError("INVALID_ARGUMENT", error instanceof Error ? error.message : String(error));
 			}
 		}
-		// These keys require a purpose-built consent/credential/model-window flow.
-		if (
-			setting.id === "auth.encrypt" ||
-			setting.id === "hindsight.apiToken" ||
-			setting.id === "compaction.modelThresholds"
-		) {
-			throw new SessionControlError(
-				"COMMAND_BLOCKED",
-				runtimeText(
-					"请使用专用的凭据或模型策略编辑器；此项不能直接修改。",
-					"Use the dedicated credential or model-policy editor; direct changes are disabled.",
-				),
-			);
-		}
-		if (
-			operation.kind === "settings.value.set" &&
-			[
-				"computer.enabled",
-				"computer.display",
-				"computer.maxWidth",
-				"computer.maxHeight",
-				"computer.takeover",
-			].includes(setting.id)
-		) {
+		if (operation.kind === "settings.value.set" && COMPUTER_SETTING_KEYS[setting.id]) {
 			await this.#features.execute({
 				kind: "preferences.features.set",
 				sessionId: operation.sessionId,
@@ -219,15 +204,7 @@ export class StudioSettingsRegistryService {
 			if (scope === "global") {
 				setting.unset(this.session.settings);
 				await this.session.settings.flush();
-			} else if (
-				[
-					"computer.enabled",
-					"computer.display",
-					"computer.maxWidth",
-					"computer.maxHeight",
-					"computer.takeover",
-				].includes(setting.id)
-			)
+			} else if (COMPUTER_SETTING_KEYS[setting.id])
 				await this.#features.execute({
 					kind: "preferences.features.clearOverride",
 					sessionId: operation.sessionId,

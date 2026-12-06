@@ -73,10 +73,12 @@ export function installNativeArtifact(platform, directory) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const [mode, platform, directory] = process.argv.slice(2);
+  const usage = "Usage: node scripts/native-artifact.mjs key <platform> | build <platform> <directory>";
+  if (mode === "build" && (!platform || !directory)) throw new Error(usage);
   if (mode === "key") {
     const key = nativeArtifactKey(platform);
     console.log(key);
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `key=${key}\n`);
   } else if (mode === "build") buildNativeArtifact(platform, resolve(directory));
-  else throw new Error("Usage: node scripts/native-artifact.mjs key <platform> | build <platform> <directory>");
+  else throw new Error(usage);
 }

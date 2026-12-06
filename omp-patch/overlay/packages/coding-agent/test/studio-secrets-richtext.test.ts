@@ -150,7 +150,10 @@ test("duplicate secret names stay clear and unknown native errors never expose t
 	try {
 		await f.invoke({ kind: "secrets.listMeta", sessionId: "session-a", optIn: true });
 		await f.invoke({ kind: "secrets.register", sessionId: "session-a", value, name: "deploy" });
-		for (const [locale, message] of [["zh", "秘密名称已存在。"], ["en", "Secret name already exists"]]) {
+		for (const [locale, message] of [
+			["zh", "秘密名称已存在。"],
+			["en", "Secret name already exists"],
+		]) {
 			process.env.OMP_STUDIO_LOCALE = locale;
 			await expect(
 				f.invoke({ kind: "secrets.register", sessionId: "session-a", value, name: "deploy" }),

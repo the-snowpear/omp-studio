@@ -5,8 +5,7 @@ type RuntimeViewQueryMap = {
 };
 import type { EvaluationRecord, EvaluationSpec, EvaluationPlan, EvaluationContext, EvaluationListInput, EvaluationResultPage, EvaluationStartInput, EvaluationControlInput, EvaluationExportInput, EvaluationExportResult } from "@omp-studio/studio-protocol";
 import type { ClientInteraction } from "./lifecycle.js";
-import type { GitHubTarget, GitHubRepositories, GitHubListInput, GitHubItemPage, GitHubItemInput, GitHubItemDetail, GitHubDiscussionPage, GitHubFilesPage, GitHubFileDiff } from "./github.js";
-import type { GitLabQueryInputMap, GitLabQueryResultMap } from "./forge.js";
+import type { ForgeAuthReadModel, ForgeTarget, ForgeRepositories, ForgeListInput, ForgeItemPage, ForgeItemInput, ForgeItemDetail, ForgeDiscussion, ForgeFilesPage, ForgeFileDiff, GitLabQueryInputMap, GitLabQueryResultMap } from "./forge.js";
 import type { ContextViewOperation, ContextViewResultMap, ComputerWorkspaceQuery, ComputerWorkspaceResultMap } from "@omp-studio/studio-protocol";
 import type { ModelAdaptationInput, ModelAdaptationResult, ModelCatalogRefreshResult } from "./model-adaptation.js";
 import type { SecretsOperation, WorkbenchOperation, WorkbenchResultMap } from "@omp-studio/studio-protocol";
@@ -59,7 +58,6 @@ import type {
   GitDiffTarget,
   GitExecuteInput,
   GitLogListReadModel,
-  GitHubAuthReadModel,
   GitHubChecksReadModel,
   GitHubExecuteInput,
   GitHubOperationResult,
@@ -204,16 +202,16 @@ export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, Con
   "git.commit.changes": { readonly workspaceId: WorkspaceId; readonly oid: string };
   "git.commit.diff": { readonly workspaceId: WorkspaceId; readonly oid: string; readonly path: string };
   "github.auth.get": { readonly workspaceId?: WorkspaceId; readonly remote?: string };
-  "github.repositories.list": GitHubTarget;
-  "github.items.list": GitHubListInput;
-  "github.items.get": GitHubItemInput;
-  "github.discussion.list": GitHubItemInput & { readonly page?: number };
-  "github.pr.files": GitHubTarget & { readonly number: number; readonly page?: number; readonly headOid: string };
-  "github.pr.diff": GitHubTarget & { readonly number: number; readonly path: string; readonly headOid: string };
+  "github.repositories.list": ForgeTarget;
+  "github.items.list": ForgeListInput;
+  "github.items.get": ForgeItemInput;
+  "github.discussion.list": ForgeItemInput & { readonly page?: number };
+  "github.pr.files": ForgeTarget & { readonly number: number; readonly page?: number; readonly headOid: string };
+  "github.pr.diff": ForgeTarget & { readonly number: number; readonly path: string; readonly headOid: string };
 
-  "github.pr.list": Omit<GitHubListInput, "kind">;
-  "github.pr.get": GitHubTarget & { readonly number: number };
-  "github.pr.checks": GitHubTarget & { readonly number: number };
+  "github.pr.list": Omit<ForgeListInput, "kind">;
+  "github.pr.get": ForgeTarget & { readonly number: number };
+  "github.pr.checks": ForgeTarget & { readonly number: number };
 }
 
 export interface QueryResultMap extends Omit<import("@omp-studio/studio-protocol").SecretsResultMap, "richText.submit">, RuntimeViewResultMap, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]>, GitLabQueryResultMap {
@@ -298,13 +296,13 @@ export interface QueryResultMap extends Omit<import("@omp-studio/studio-protocol
   "git.log.list": GitLogListReadModel;
   "git.commit.changes": GitCommitChangesReadModel;
   "git.commit.diff": GitCommitDiffReadModel;
-  "github.auth.get": GitHubAuthReadModel;
-  "github.repositories.list": GitHubRepositories;
-  "github.items.list": GitHubItemPage;
-  "github.items.get": GitHubItemDetail;
-  "github.discussion.list": GitHubDiscussionPage;
-  "github.pr.files": GitHubFilesPage;
-  "github.pr.diff": GitHubFileDiff;
+  "github.auth.get": ForgeAuthReadModel;
+  "github.repositories.list": ForgeRepositories;
+  "github.items.list": ForgeItemPage;
+  "github.items.get": ForgeItemDetail;
+  "github.discussion.list": ForgeDiscussion;
+  "github.pr.files": ForgeFilesPage;
+  "github.pr.diff": ForgeFileDiff;
 
   "github.pr.list": GitHubPullRequestListReadModel;
   "github.pr.get": GitHubPullRequestDetailReadModel;

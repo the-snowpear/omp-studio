@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { join, relative } from "node:path";
 import { mkdtempSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { getAgentDir, setAgentDir, getStatsDbPath } from "@oh-my-pi/pi-utils";
 import { closeDb, initDb, insertUserMessageStats, getPendingFrustrationTotals } from "@oh-my-pi/omp-stats/db";
 import { withStudioStatsFilter } from "@oh-my-pi/omp-stats/rollup";
@@ -11,14 +11,16 @@ import { tokenUsage, type JudgmentResult, type JudgmentRequest, type Questions }
 import type { UserMessageStats } from "@oh-my-pi/omp-stats/types";
 import { StudioStatsService } from "../src/studio/stats-worker";
 const originalAgentDir = getAgentDir();
-const keys = ["PI_CONFIG_DIR", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const;
+const keys = ["HOME", "USERPROFILE", "PI_CONFIG_DIR", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const;
 const prior = Object.fromEntries(keys.map(key => [key, process.env[key]]));
 let root = "";
 beforeEach(() => {
 	root = mkdtempSync(join(tmpdir(), "studio-stats-worker-"));
 	for (const key of keys) delete process.env[key];
-	process.env.PI_CONFIG_DIR = relative(homedir(), root);
-	setAgentDir(join(root, "agent"));
+	process.env.HOME = root;
+	process.env.USERPROFILE = root;
+	process.env.PI_CONFIG_DIR = ".omp";
+	setAgentDir(join(root, ".omp", "agent"));
 });
 afterEach(() => {
 	closeDb();

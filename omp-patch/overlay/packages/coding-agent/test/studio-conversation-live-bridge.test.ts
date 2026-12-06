@@ -28,6 +28,7 @@ import { StudioInteractionGateway } from "@oh-my-pi/pi-coding-agent/studio/servi
 import { StudioLiveService } from "@oh-my-pi/pi-coding-agent/studio/services/live-service";
 import { StudioLoopService } from "@oh-my-pi/pi-coding-agent/studio/services/loop-service";
 import { StudioPauseService } from "@oh-my-pi/pi-coding-agent/studio/services/pause-service";
+import { StudioSecretsService } from "@oh-my-pi/pi-coding-agent/studio/services/secrets-service";
 import { StudioSessionTranscriptService } from "@oh-my-pi/pi-coding-agent/studio/services/session-transcript-service";
 import { StudioStateProjector } from "@oh-my-pi/pi-coding-agent/studio/state-projector";
 import { createStudioHostRuntime, type StudioHostRuntime } from "@oh-my-pi/pi-coding-agent/studio/studio-host-mode";
@@ -606,7 +607,10 @@ describe("conversation events enter Studio Bridge", () => {
 			sessionManager: manager,
 			session,
 			services: {
-				workbench: { views: { cancelClose: () => {} } },
+				workbench: {
+					views: { cancelClose: () => {} },
+					secrets: new StudioSecretsService(session as never),
+				},
 				conversation,
 				transcript,
 				pause: new StudioPauseService(new AgentPauseGate()),

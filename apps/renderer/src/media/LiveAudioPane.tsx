@@ -12,6 +12,21 @@ import { hostErrorMessage, waitReceipt } from "../hostError";
 import { openLiveCapture } from "./liveCapture";
 import { MicrophoneDeniedError, MicrophoneSettingsButton, ensureMicrophoneAccess } from "./microphoneAccess";
 
+const LIVE_AUDIO_ERRORS = {
+  disconnected: ["实时语音连接已断开", "Live disconnected"],
+  input: ["Runtime 未准备好音频输入", "Runtime did not prepare an audio input"],
+  changed: ["实时语音会话已变更", "Live session changed"],
+  attach: ["无法连接麦克风", "Microphone could not attach"],
+  start: ["无法启动 Live", "Unable to start Live"],
+  devices: ["无法读取音频设备", "Devices unavailable"],
+  mute: ["静音操作失败", "Mute failed"],
+  save: ["无法保存设置", "Could not save settings"],
+} satisfies Readonly<Record<string, readonly [string, string]>>;
+type LiveAudioErrorKind = keyof typeof LIVE_AUDIO_ERRORS;
+class LocalLiveAudioError extends Error {
+  constructor(readonly kind: LiveAudioErrorKind) { super(kind); }
+}
+
 export function LiveAudioPane({ client, sessionId, available, visible = true, remote = false, webrtcAvailable = false }: { remote?: boolean; webrtcAvailable?: boolean; client: StudioClient; sessionId?: string | undefined; available: boolean; visible?: boolean }) {
   const { preview, marks } = usePreviewMode(); const { resolvedLanguage } = useI18n(); const zh = resolvedLanguage === "zh";
   const t = (cn: string, en: string) => zh ? cn : en;
@@ -22,9 +37,11 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
   const voice = voiceDraft ?? state?.voice ?? "sol"; const [device, setDevice] = useState(""); const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const voiceOptions = state?.voices ?? [];
   const changeVoice = (id: string) => { setVoice(id); setSettingsSaved(false); };
-  const [review, setReview] = useState(false); const [busy, setBusy] = useState(false); const [error, setError] = useState(""); const [micDenied, setMicDenied] = useState(false);
+  const [review, setReview] = useState(false); const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | { cause: unknown; kind: LiveAudioErrorKind }>(""); const [micDenied, setMicDenied] = useState(false);
   const generation = useRef(0); const lock = useRef(false); const capture = useRef<{ stop(): void; setMuted?(muted: boolean): void } | undefined>(undefined); const abort = useRef<AbortController | undefined>(undefined); const audioId = useRef<string | undefined>(undefined); const confirm = useRef<HTMLButtonElement>(null);
   const zhRef = useRef(zh); zhRef.current = zh;
+  const errorMessage = typeof error === "string" ? error : hostErrorMessage(error.cause, t(...LIVE_AUDIO_ERRORS[error.kind]));
   const desktop = !remote && !!globalThis.ompStudioChrome?.attachLiveAudio && !!navigator.mediaDevices?.getUserMedia;
   const useWebRtc = !desktop;
   const enabled = visible && (preview || ((desktop || webrtcAvailable && typeof RTCPeerConnection === "function" && !!navigator.mediaDevices?.getUserMedia) && available && !!sessionId));
@@ -62,7 +79,7 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
           }
         })
         .catch(cause => {
-          if (alive) { release(); setError(hostErrorMessage(cause, "Live disconnected")); }
+          if (alive) { release(); setError({ cause, kind: "disconnected" }); }
         });
     }
     return () => { alive = false; generation.current++; document.removeEventListener("visibilitychange", hide); release(); };
@@ -85,7 +102,7 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
           }
         }
       } catch (cause) {
-        if (alive) { release(); setError(hostErrorMessage(cause, "Live disconnected")); }
+        if (alive) { release(); setError({ cause, kind: "disconnected" }); }
         return;
       }
       if (alive && !document.hidden) timer = setTimeout(() => void poll(), 1000);
@@ -117,17 +134,23 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
         onFault: message => { if (epoch === generation.current) { release(); setError(message); } },
         attach: async () => {
           const next = await invoke("live.audio.prepare", { sessionId: sessionId!, voice });
-          if (!next.audioId) throw new Error("Runtime did not prepare an audio input");
-          if (controller.signal.aborted || epoch !== generation.current) { void invoke("live.audio.release", { sessionId: sessionId!, audioId: next.audioId }).catch(() => {}); controller.signal.throwIfAborted(); throw new Error("Live session changed"); }
+          if (!next.audioId) throw new LocalLiveAudioError("input");
+          if (controller.signal.aborted || epoch !== generation.current) { void invoke("live.audio.release", { sessionId: sessionId!, audioId: next.audioId }).catch(() => {}); controller.signal.throwIfAborted(); throw new LocalLiveAudioError("changed"); }
           audioId.current = next.audioId;
           const result = await globalThis.ompStudioChrome!.attachLiveAudio!({ audioId: next.audioId, sessionId: sessionId! });
-          if (!result.ok) throw new Error(result.message ?? "Microphone could not attach"); return next.audioId;
+          if (!result.ok) throw result.message ? new Error(result.message) : new LocalLiveAudioError("attach"); return next.audioId;
         },
       });
       capture.current = input; controller.signal.throwIfAborted();
       const next = await invoke("live.audio.start", { sessionId: sessionId!, audioId: input.audioId });
       if (epoch === generation.current && !controller.signal.aborted) { setState(next); setReview(false); }
-    } catch (cause) { const cancelled = controller.signal.aborted; if (epoch === generation.current) { release(); if (!cancelled) setError(hostErrorMessage(cause, "Unable to start Live")); } }
+    } catch (cause) {
+      const cancelled = controller.signal.aborted;
+      if (epoch === generation.current) {
+        release();
+        if (!cancelled) setError({ cause: cause instanceof LocalLiveAudioError ? undefined : cause, kind: cause instanceof LocalLiveAudioError ? cause.kind : "start" });
+      }
+    }
     finally { if (epoch === generation.current) { setBusy(false); lock.current = false; } }
   };
   const stop = () => { generation.current++; lock.current = false; setBusy(false); release(); setReview(false); setState(previous => previous ? { ...previous, phase: "off", attached: false, muted: false, inputLevel: 0, outputLevel: 0 } : previous); };
@@ -146,6 +169,8 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
     </div>
     <form className="live-connection" aria-label={t("服务端连接", "Server connection")} onSubmit={async event => {
       event.preventDefault();
+      if (lock.current) return;
+      lock.current = true;
       const endpoint = endpointDraft ?? state?.endpoint ?? "";
       const epoch = generation.current; setBusy(true); setError("");
       try {
@@ -161,8 +186,8 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
           setState(old => old ? { ...old, endpoint, voice, apiKeyConfigured: !!keyDraft || !!old.apiKeyConfigured } : old);
           setKeyDraft(""); setSettingsSaved(true);
         }
-      } catch (cause) { if (epoch === generation.current) setError(hostErrorMessage(cause, t("无法保存设置", "Could not save settings"))); }
-      finally { if (epoch === generation.current) setBusy(false); }
+      } catch (cause) { if (epoch === generation.current) setError({ cause, kind: "save" }); }
+      finally { if (epoch === generation.current) { setBusy(false); lock.current = false; } }
     }}>
       <div className="live-connection-head">
         <Icon name="server" extra="sm" />
@@ -177,13 +202,24 @@ export function LiveAudioPane({ client, sessionId, available, visible = true, re
       {(endpointDraft ?? state?.endpoint) ? <label>{t("服务端音色 ID", "Endpoint voice ID")}<input className="input mono" value={voice} disabled={active || busy} onChange={event => changeVoice(event.target.value)} /></label> : null}
       <div className="live-connection-foot"><button className="btn small outline" disabled={!enabled || busy || active}><Icon name="save" extra="sm" />{t("保存连接与音色", "Save connection and voice")}</button></div>
     </form>
-    <div className="media-toolbar"><button className="btn small outline" disabled={!enabled || busy || active} onClick={() => { if (preview) return; void navigator.mediaDevices.enumerateDevices().then(rows => setDevices(rows.filter(row => row.kind === "audioinput"))).catch(cause => setError(hostErrorMessage(cause, "Devices unavailable"))); }}>{t("刷新设备", "Refresh devices")}</button><button className="btn small primary" disabled={!enabled || busy || active} onClick={() => setReview(true)}>{t("准备开始 Live", "Review Live call")}</button><button className="btn small outline" disabled={!active && !busy} onClick={stop}>{t("停止 Live", "Stop Live")}</button><button className="btn small outline" disabled={!active || busy || state?.phase === "prepared" || state?.phase === "connecting"} onClick={() => {
+    <div className="media-toolbar"><button className="btn small outline" disabled={!enabled || busy || active} onClick={() => { if (preview) return; void navigator.mediaDevices.enumerateDevices().then(rows => setDevices(rows.filter(row => row.kind === "audioinput"))).catch(cause => setError({ cause, kind: "devices" })); }}>{t("刷新设备", "Refresh devices")}</button><button className="btn small primary" disabled={!enabled || busy || active} onClick={() => setReview(true)}>{t("准备开始 Live", "Review Live call")}</button><button className="btn small outline" disabled={!active && !busy} onClick={stop}>{t("停止 Live", "Stop Live")}</button><button className="btn small outline" disabled={!active || busy || state?.phase === "prepared" || state?.phase === "connecting"} onClick={() => {
       if (!state) return; if (preview) { setState({ ...state, muted: !state.muted, phase: state.muted ? "listening" : "muted" }); return; }
-      const id = audioId.current; const epoch = generation.current; capture.current?.setMuted?.(!state.muted); if (id && sessionId) void invoke("live.audio.mute", { sessionId, audioId: id, muted: !state.muted }).then(next => {if(epoch===generation.current)setState(next);}).catch(cause => {if(epoch===generation.current)setError(hostErrorMessage(cause, "Mute failed"));});
+      const id = audioId.current; const epoch = generation.current; capture.current?.setMuted?.(!state.muted); if (id && sessionId) void invoke("live.audio.mute", { sessionId, audioId: id, muted: !state.muted }).then(next => {if(epoch===generation.current)setState(next);}).catch(cause => {if(epoch===generation.current)setError({ cause, kind: "mute" });});
     }}>{state?.muted ? t("取消静音", "Unmute") : t("静音", "Mute")}</button></div>
     {state ? <><div className="live-audio-levels" hidden={useWebRtc}><label>{t("麦克风电平", "Microphone level")}<meter min={0} max={1} value={state.inputLevel} /></label><label>{t("播放电平", "Output level")}<meter min={0} max={1} value={state.outputLevel} /></label></div><div className="live-audio-transcripts" aria-label={t("实时转写", "Live transcripts")}>{state.transcripts.map(item => <p key={item.role + ":" + item.turn}><strong>{item.role === "user" ? t("你", "You") : t("语音助手", "Voice assistant")}</strong><span>{item.text}{item.final ? "" : " …"}</span></p>)}{!state.transcripts.length ? <p className="muted">{t("开始后显示最近 40 段转写；长段落保留末尾。音频不会写入对话记录。", "After starting, the latest 40 transcript segments appear here; long segments keep their ending. Audio is not stored in the conversation.")}</p> : null}</div></> : null}
-    {state?.error || error ? <p role="alert" className="media-error">{error || state?.error}</p> : null}
+    {state?.error || error ? <p role="alert" className="media-error">{errorMessage || state?.error}</p> : null}
     {micDenied ? <MicrophoneSettingsButton zh={zh} /> : null}
-    {review ? <section className="media-review" aria-label={t("确认 Live 调用", "Confirm Live call")}><h4>{t("开始实时语音", "Start realtime audio")} · {voice}</h4><p>{t("确认后会打开所选麦克风，并通过你的 Codex OAuth 账户连接实时服务，可能产生费用。语音提出的任务可在当前会话中执行，继续受现有权限和审批设置约束。", "Confirmation opens the selected microphone and connects through your Codex OAuth account; charges may apply. Voice tasks can execute in this session under its existing permissions and approvals.")}</p><button ref={confirm} className="btn small primary" disabled={busy || !enabled} onClick={() => void start()}>{t("确认打开麦克风并连接", "Open microphone and connect")}</button><button className="btn small" disabled={busy} onClick={() => setReview(false)}>{t("返回", "Back")}</button></section> : null}
+    {review ? (
+      <section className="media-review" aria-label={t("确认 Live 调用", "Confirm Live call")}>
+        <h4>{t("开始实时语音", "Start realtime audio")} · {voice}</h4>
+        <p>{state?.endpoint
+          ? t("确认后会打开所选麦克风，并连接已配置的自定义服务端，可能产生费用。语音提出的任务可在当前会话中执行，继续受现有权限和审批设置约束。", "Confirmation opens the selected microphone and connects to the configured custom endpoint; charges may apply. Voice tasks can execute in this session under its existing permissions and approvals.")
+          : t("确认后会打开所选麦克风，并通过你的 Codex OAuth 账户连接实时服务，可能产生费用。语音提出的任务可在当前会话中执行，继续受现有权限和审批设置约束。", "Confirmation opens the selected microphone and connects through your Codex OAuth account; charges may apply. Voice tasks can execute in this session under its existing permissions and approvals.")}</p>
+        <button ref={confirm} className="btn small primary" disabled={busy || !enabled} onClick={() => void start()}>
+          {t("确认打开麦克风并连接", "Open microphone and connect")}
+        </button>
+        <button className="btn small" disabled={busy} onClick={() => setReview(false)}>{t("返回", "Back")}</button>
+      </section>
+    ) : null}
   </section>;
 }

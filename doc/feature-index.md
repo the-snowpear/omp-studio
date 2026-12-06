@@ -12,7 +12,7 @@
 
 | 功能 | Runtime / Host / 契约 | Renderer / 预览 |
 | --- | --- | --- |
-| M1 止血与 M3 统一设置 | `settings-registry-protocol.ts`、`services/settings-registry-service.ts`；原生 `config/all-settings.ts`；`contracts/settings-registry.ts` | `SettingsPage.tsx`、`settings/registry/{SettingsRegistryPane,customControls,domainMapping,localeOverrides,settingsRegistryPreview}`；首进 `files`、全分组搜索与六类来源 |
+| M1 止血与 M3 统一设置 | `settings-registry-protocol.ts`、`services/settings-registry-service.ts`；原生 `config/all-settings.ts`；`contracts/settings-registry.ts` | `SettingsPage.tsx`、`settings/registry/{SettingsRegistryPane,customControls,domainMapping,featureDefinitions,localeOverrides,optionLabels,settingsRegistryPreview}`；首进 `files`、全分组搜索与六类来源，预览快照按需载入 |
 | 协议镜像、领域注册与职责拆分 | `scripts/sync-studio-protocol.mjs` → `generated/`；`workbench-protocol.ts` 的领域表与 `services/workbench-service.ts`；`host/{bootstrap,worker-supervisor,session-recreate,eval-bridge}.ts`；Host `facade/{shared,runtime,history,models,workspace}.ts` | `settings/catalog.ts`；四代版本化设置文件已移除，统一入口为 `settings/registry/` |
 | RichText / Secrets 与 `$$IMG$$` | `services/{secrets-service,conversation-live-projector,session-transcript-service}.ts`；`contracts/{secrets,conversation}.ts` | `composer/{ChipComposer,richTextAdapter,SecretNamePopover}`、`settings/NamedSecretsPane.tsx`、`conversation/{UserMessageBody,markdown}.tsx`；`preview/secretsPreview.ts` |
 | Bash / Eval `ToolCommandDispatch` 变更 | 原生 `tools/bash.ts`、`eval/` 的结构化 changes；投影保留父工具身份 | `conversation/{ToolBody,toolMeta,sessionDiff,TurnDiffCard,ChangesPanel}`；嵌套失败后已落盘 diff |

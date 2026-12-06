@@ -26,7 +26,7 @@ import { MarkdownText } from "../conversation/markdown";
 import { ResourceReader } from "../capabilities/ResourcesPane";
 import { readPreviewResource } from "../preview/resourcesPreview";
 import { AccountStatusPane } from "../models/AccountStatusPane";
-import { PREVIEW_ACCOUNT_STATUS } from "../preview/accountsPreview";
+import { getPreviewAccountStatus } from "../preview/accountsPreview";
 import "../evaluation/evaluation.css";
 import "../styles/diagnostics.css";
 import "../styles/models-roles.css";
@@ -71,7 +71,7 @@ function createControlledClient(language: { current: boolean }): StudioClient {
       } else if (name === "dictation.inspect") result = getPreviewDictationConfiguration(language.current);
       else if (name === "diagnostics.debug.status") result = PREVIEW_PROCESS_DIAGNOSTICS;
       else if (name === "diagnostics.debug.capture") result = previewDebugCapture(input.capture.kind);
-      else if (name === "accounts.status") result = PREVIEW_ACCOUNT_STATUS;
+      else if (name === "accounts.status") result = getPreviewAccountStatus(language.current);
       else if (name === "benchmarks.accounts.read") result = previewBenchmarkAccounts(input.providerId);
       else if (name === "resource.read") result = readPreviewResource(input.uri, 0, undefined, language.current);
       else if (name === "live.audio.status") result = getPreviewLiveAudio(language.current);

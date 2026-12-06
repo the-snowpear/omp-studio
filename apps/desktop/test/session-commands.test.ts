@@ -55,6 +55,19 @@ const baseOptions = {
   interaction: {} as DesktopInteractionHost,
 };
 
+test("startup and recovery reject invalid model selectors before switching Runtime sessions", async () => {
+  let switches = 0;
+  const commands = createDesktopSemanticCommands({
+    ...baseOptions,
+    switchSession: async () => { switches++; return undefined; },
+  });
+  for (const model of ["-provider/model", "provider", "provider/model\u0000", "provider/" + "m".repeat(512)]) {
+    await assert.rejects(async () => commands.create!({ model }), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(async () => commands.resume({ threadId: threadIdFor("session-a") as ThreadId, model }), { code: "INVALID_ARGUMENT" });
+  }
+  assert.equal(switches, 0);
+});
+
 test("diagnostic capture promotes the connected Runtime's private output into Artifact library", async () => {
   const profile = await mkdtemp(join(tmpdir(), "omp-debug-artifact-"));
   try {

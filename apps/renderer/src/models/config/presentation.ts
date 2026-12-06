@@ -94,25 +94,39 @@ export function formatRoleDesc(role: { id: string; desc: string; builtin?: boole
 
 const PROVIDER_STATUS_DETAIL_KEYS: Record<string, string> = {
   "OMP 已解析到可用模型": "modelConfig.statusOmpResolved",
+  "Available models resolved by OMP": "modelConfig.statusOmpResolved",
   "已从 models.yml 读取": "modelConfig.statusReadFromModelsYml",
+  "Read from models.yml": "modelConfig.statusReadFromModelsYml",
   "已在 disabledProviders 中禁用": "modelConfig.statusDisabledInConfig",
+  "Disabled in disabledProviders": "modelConfig.statusDisabledInConfig",
   "已禁用": "modelConfig.statusDisabled",
+  "Disabled": "modelConfig.statusDisabled",
   "尚未登录": "modelConfig.statusNotLoggedIn",
+  "Not logged in": "modelConfig.statusNotLoggedIn",
   "尚未配置凭据": "modelConfig.statusNoCredentials",
+  "Credentials not configured": "modelConfig.statusNoCredentials",
   "已登录 · 演示账号": "modelConfig.statusDemoAccount",
+  "Logged in · Demo Account": "modelConfig.statusDemoAccount",
+  "已登录": "modelConfig.statusLoggedIn",
+  "Logged in": "modelConfig.statusLoggedIn",
+  "演示 · 未写入 Host": "modelConfig.statusDemoNoHost",
+  "Demo · Not written to Host": "modelConfig.statusDemoNoHost",
   "API Key 已保存": "modelConfig.statusApiKeySaved",
+  "API Key saved": "modelConfig.statusApiKeySaved",
   "本地服务未运行": "modelConfig.statusLocalServiceNotRunning",
+  "Local service offline": "modelConfig.statusLocalServiceNotRunning",
 };
 
 export function formatProviderStatusDetail(detail: string | undefined, t: (k: string) => string, marks = true, zh = false): string {
   if (!detail) return "";
+  const normalized = detail.replace(/^(?:Demo|演示)\s*·\s*/u, "");
   if (!marks) {
-    if (detail === "已登录 · 演示账号" || detail === "Logged in · Demo Account") return zh ? "已登录" : "Logged in";
-    if (detail === "Demo · Not written to Host") return "";
-    return detail;
+    if (detail === "已登录 · 演示账号" || detail === "Logged in · Demo Account") return t("modelConfig.statusLoggedIn");
+    if (normalized === "Not written to Host" || normalized === "未写入 Host") return "";
   }
-  if (PROVIDER_STATUS_DETAIL_KEYS[detail]) {
-    return t(PROVIDER_STATUS_DETAIL_KEYS[detail]);
-  }
-  return detail;
+  const key = PROVIDER_STATUS_DETAIL_KEYS[marks ? detail : normalized];
+  if (key) return t(key);
+  const normalizedKey = PROVIDER_STATUS_DETAIL_KEYS[normalized];
+  const text = normalizedKey ? t(normalizedKey) : normalized;
+  return marks && normalized !== detail ? `${zh ? "演示" : "Demo"} · ${text}` : text;
 }

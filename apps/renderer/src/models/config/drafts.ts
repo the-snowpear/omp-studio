@@ -130,7 +130,11 @@ function sharedAdvancedFieldsFromForm(form: SharedModelForm): DraftOverride {
   if (imageBudget !== undefined) next.imageCountBudget = imageBudget;
   const headers = parseHeaders(form.headersText);
   if (Object.keys(headers).length > 0) next.headers = headers;
-  if (form.snapcompactVariant.trim()) next.snapcompactShape = { variant: form.snapcompactVariant.trim(), ...(form.snapcompactFrame.trim() ? { frameSize: Number(form.snapcompactFrame) } : {}) };
+  const variant = form.snapcompactVariant.trim();
+  if (variant) {
+    const frameSize = parseOptionalNumber(form.snapcompactFrame);
+    next.snapcompactShape = { variant, ...(frameSize === undefined ? {} : { frameSize }) };
+  }
   if (form.contextPromotionTarget.trim()) next.contextPromotionTarget = form.contextPromotionTarget.trim();
   if (form.compactionModel.trim()) next.compactionModel = form.compactionModel.trim();
   return next;
@@ -560,7 +564,11 @@ export function previewProviderFromDraft(editor: Draft): ModelProviderRecord {
         : {}),
       ...(editor.authType === "env" && editor.envName.trim() ? { envName: editor.envName.trim() } : {}),
     },
-    ...(editor.discoveryType ? { discovery: { type: editor.discoveryType } } : {}),
+    ...(editor.discoveryType ? { discovery: {
+      type: editor.discoveryType,
+      ...(editor.advertisedReasoning === undefined ? {} : { advertisedReasoning: editor.advertisedReasoning }),
+      ...(editor.discoveryTimeoutMs === undefined ? {} : { timeoutMs: editor.discoveryTimeoutMs }),
+    } } : {}),
     ...(Object.keys(parseHeaders(editor.headersText)).length > 0 ? { headers: parseHeaders(editor.headersText) } : {}),
     ...(editor.disableStrictTools ? { disableStrictTools: true } : {}),
     ...(editor.transport ? { transport: editor.transport } : {}),

@@ -236,18 +236,7 @@ export interface GitExecuteInput {
   readonly operation: GitOperation;
 }
 
-export interface GitHubAuthReadModel {
-  readonly available: boolean;
-  readonly authenticated: boolean;
-  readonly host?: string;
-  readonly account?: string;
-  readonly gitProtocol?: "https" | "ssh";
-  readonly unavailableReason?: string;
-}
-
 export type GitHubPullRequestState = "open" | "closed" | "merged";
-
-export type GitHubCheckRecord = ForgeCheck;
 
 export interface GitHubPullRequestRecord {
   readonly number: number;
@@ -278,13 +267,13 @@ export interface GitHubPullRequestListReadModel {
 export interface GitHubPullRequestDetailReadModel {
   readonly workspaceId: WorkspaceId;
   readonly pullRequest: GitHubPullRequestRecord;
-  readonly checks: ReadonlyArray<GitHubCheckRecord>;
+  readonly checks: ReadonlyArray<ForgeCheck>;
 }
 
 export interface GitHubChecksReadModel {
   readonly workspaceId: WorkspaceId;
   readonly pullRequestNumber: number;
-  readonly checks: ReadonlyArray<GitHubCheckRecord>;
+  readonly checks: ReadonlyArray<ForgeCheck>;
   readonly overall: "pass" | "fail" | "pending" | "neutral";
 }
 

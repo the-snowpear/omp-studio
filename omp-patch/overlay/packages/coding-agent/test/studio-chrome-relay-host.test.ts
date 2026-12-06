@@ -7,6 +7,7 @@ import { Settings } from "../src/config/settings";
 import { startRelayServer } from "../src/tools/browser/relay/server";
 import { StudioChromeRelayHostService } from "../src/studio/services/chrome-relay-host-service";
 import type { ChromeRelayHostEnvironment } from "../src/studio/services/chrome-relay-host-service";
+import { parseRegDefaultSz } from "../src/studio/services/chrome-relay/platform-probe";
 import { extensionIdForPath } from "../src/tools/browser/relay/extension-files";
 import { unregisterUnpackedExtensions } from "../src/tools/browser/relay/chrome/secure-store";
 import type { ChromiumBrowser } from "../src/tools/browser/relay/chromium-profiles";
@@ -50,7 +51,7 @@ async function harness(extra: ChromeRelayHostEnvironment = {}) {
 				return { exitCode: 0, stdout: "", stderr: "" };
 			}
 			return values.has(key)
-				? { exitCode: 0, stdout: `    (Default)    REG_SZ    ${values.get(key)}`, stderr: "" }
+				? { exitCode: 0, stdout: `    (par défaut)    REG_SZ    ${values.get(key)}`, stderr: "" }
 				: { exitCode: 1, stdout: "", stderr: "" };
 		},
 		probeRelay: async () => null,
@@ -60,10 +61,34 @@ async function harness(extra: ChromeRelayHostEnvironment = {}) {
 	return { root, defaultDir, registryFile, env, service, values };
 }
 
+test.each([
+	["(Default)", "REG_SZ"],
+	["(默认)", "REG_SZ"],
+	["(par défaut)", "REG_EXPAND_SZ"],
+	["(Standard)", "REG_EXPAND_SZ"],
+])("reads the Windows default registry value by type, not display language: %s %s", (label, type) => {
+	const manifestPath = "C:\\Users\\Operator\\Native Host\\manifest.json";
+	expect(
+		parseRegDefaultSz(
+			`HKEY_CURRENT_USER\\Software\\NativeMessagingHosts\r\n    ${label}    ${type}    ${manifestPath}\r\n`,
+		),
+	).toBe(manifestPath);
+	expect(parseRegDefaultSz(`    ${label}    REG_DWORD    0x1`)).toBeUndefined();
+});
+
 test("install, stale-build sync and repair create usable native manifests; uninstall preserves unrelated files", async () => {
 	const h = await harness();
 	const installed = await h.service.install({ registerChrome: false });
 	expect(installed.status.nativeHost.registered).toBe(true);
+	expect(installed.status.nativeHost.windowsRegistry.map(entry => entry.browser)).toEqual([
+		"Google Chrome",
+		"Microsoft Edge",
+		"Chromium",
+		"Brave",
+	]);
+	expect(installed.status.nativeHost.windowsRegistry.every(entry => entry.registered && entry.matchesManifest)).toBe(
+		true,
+	);
 	expect(installed.status.installs[0]?.upToDate).toBe(true);
 	const manifest = await Bun.file(installed.manifestPaths[0]!).json();
 	expect(manifest.allowed_origins).toContain(`chrome-extension://${installed.extensionId}/`);
@@ -91,6 +116,17 @@ test("install, stale-build sync and repair create usable native manifests; unins
 	expect(await Bun.file(extensionManifest).exists()).toBe(false);
 	expect(await Bun.file(path.join(h.defaultDir, "personal-notes.txt")).text()).toBe("keep me");
 	expect(h.values.size).toBe(0);
+});
+
+test("sync reports a native-host refresh failure in warnings", async () => {
+	const h = await harness();
+	const installed = await h.service.install({ registerChrome: false });
+	const manifestPath = installed.manifestPaths[0]!;
+	await fs.rm(manifestPath);
+	await fs.mkdir(manifestPath);
+	const synced = await h.service.sync();
+	expect(synced.warnings).toHaveLength(1);
+	expect(synced.status.nativeHost.registered).toBe(false);
 });
 
 test("a specifically selected profile installs even when another profile already loads the extension", async () => {

@@ -2,9 +2,6 @@ import type { RuntimeViewOperation, RuntimeViewResultMap } from "@omp-studio/stu
 import type { SessionOwnerState } from "@omp-studio/studio-protocol";
 import type { ContextViewOperation, ContextViewResultMap, ComputerWorkspaceQuery, ComputerWorkspaceResultMap, StudioComputerEventEnvelope } from "@omp-studio/studio-protocol";
 
-export interface StudioComputerForward {
-  readonly envelope: StudioComputerEventEnvelope;
-}
 import type {
   AgentTranscriptPage,
   CommandId,
@@ -13,6 +10,8 @@ import type {
   ConversationTarget,
   ConversationTranscriptPage,
   OpaqueCursor,
+  PredictionQuery,
+  PredictionResult,
   RuntimeEpoch,
   RuntimeId,
   SessionId,
@@ -35,6 +34,10 @@ import {
 } from "./interaction-events.js";
 import { TelemetryEventFanout, type StudioTelemetryForward } from "./telemetry-events.js";
 import { RuntimePublicationStore, type RuntimePublication } from "./runtime-publication.js";
+
+export interface StudioComputerForward {
+  readonly envelope: StudioComputerEventEnvelope;
+}
 
 const TERMINAL = new Set<CommandLedgerEntry["status"]>(["completed", "failed", "rejected", "outcome_unknown"]);
 
@@ -459,4 +462,3 @@ export class StudioRuntimeSessionController {
     this.#btw.dispose();
   }
 }
-import type { PredictionQuery, PredictionResult } from "@omp-studio/studio-protocol";

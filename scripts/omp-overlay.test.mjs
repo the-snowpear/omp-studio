@@ -103,3 +103,14 @@ test("missing vendor sources are reported without deleting the stored overlay", 
     assert.equal(await readFile(join(overlay, file), "utf8"), "keep the source");
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
+
+test("capture rejects unreadable vendor source instead of treating it as a deleted overlay", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "omp-overlay-read-error-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const overlay = join(directory, "overlay"), vendor = join(directory, "vendor");
+  const file = "packages/coding-agent/src/studio/kept.ts";
+  await put(overlay, file, "keep the source");
+  await mkdir(join(vendor, file), { recursive: true });
+  await assert.rejects(() => captureOverlay(vendor, overlay), { code: "EISDIR" });
+  assert.equal(await readFile(join(overlay, file), "utf8"), "keep the source");
+});

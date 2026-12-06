@@ -119,7 +119,7 @@ function toPoint(sample: ProcessMemorySample, metric: MemoryMetric): Point | und
   const total = totalMemory(sample, metric);
   if (total === undefined) return undefined;
   const parts: Point["parts"] = { main: 0, renderer: 0, gpu: 0, other: 0 };
-  for (const row of sample.rows) parts[seriesOf(row.kind)] += rowMemory(row, metric)!;
+  for (const row of sample.rows) parts[seriesOf(row.kind)] += rowMemory(row, metric) ?? 0;
   return { at: Date.parse(sample.capturedAt), total, parts };
 }
 function niceCeiling(kb: number): number {
@@ -146,6 +146,7 @@ export function ProcessMemoryPanel({ enabled, preview = false, demo = false }: {
   const zh = resolvedLanguage === "zh";
   const gradientId = useId();
   const metricId = useId();
+  const titleId = useId();
   const [selectedMetric, setMetric] = useState<MemoryMetric | null>(null);
   const windows = (latest?.platform ?? PLATFORM) === "win32";
   const metric = windows ? selectedMetric ?? "privateWorkingSet" : "workingSet";
@@ -209,10 +210,10 @@ export function ProcessMemoryPanel({ enabled, preview = false, demo = false }: {
   const rows = [...(latest?.rows ?? [])].sort((a, b) => (rowMemory(b, metric) ?? -1) - (rowMemory(a, metric) ?? -1));
 
   return (
-    <section className="dx-panel dx-mem" aria-labelledby="diagMemoryTitle" data-focus={focus ?? undefined}>
+    <section className="dx-panel dx-mem" aria-labelledby={titleId} data-focus={focus ?? undefined}>
       <header className="dx-panel-head">
         <span className="dx-panel-icon" aria-hidden="true"><Icon name="chart" extra="sm" /></span>
-        <h3 id="diagMemoryTitle">
+        <h3 id={titleId}>
           {zh ? "Electron 进程内存" : "Electron process memory"}
           {demo ? <span className="chip gray xs">{zh ? "演示" : "Demo"}</span> : null}
         </h3>

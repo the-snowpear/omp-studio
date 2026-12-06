@@ -85,7 +85,7 @@ export function FormCard({ session, title, summary, meta, demo, queue, disabled,
       <FormSummary session={session} compact />
       <strong>{summary || title}</strong>
       <QueueNav {...(queue ? { queue } : {})} />
-      <button type="button" className="btn small outline" onClick={() => jump(current)}>{zh ? "展开 / Show" : "Show"}</button>
+      <button type="button" className="btn small outline" onClick={() => jump(current)}>{zh ? "展开" : "Show"}</button>
     </div>
     <div className="form-head" hidden={view.collapsed}>
       <PromptHead icon="message" title={title || (zh ? "Agent 提问" : "Agent question")} {...(demo === true ? { demo: true } : {})} {...(meta ? { meta } : {})} {...(queue ? { queue } : {})} chips={<FormSummary session={session} />} end={<span className="form-head-actions">
@@ -141,10 +141,10 @@ function FormSummary({ session, compact }: { session: FormSession; compact?: boo
   </span>;
 }
 function FormError({ session }: { session: FormSession }) {
-  const { resolvedLanguage } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const state = useSyncExternalStore(session.subscribeMeta, session.getMeta, session.getMeta);
-  return state.error ? <div className="ask-error"><p role="alert">{state.error}</p>{state.phase === "loading" ? <button type="button" className="btn small outline" onClick={() => session.retryRead()}>{zh ? "重试读取" : "Retry loading"}</button> : null}</div> : null;
+  return state.error ? <div className="ask-error"><p role="alert">{typeof state.error === "string" ? state.error : t(state.error.code)}</p>{state.phase === "loading" ? <button type="button" className="btn small outline" onClick={() => session.retryRead()}>{zh ? "重试读取" : "Retry loading"}</button> : null}</div> : null;
 }
 function FormFooter({ session, disabled, hidden, onNext, canSubmit }: {
   session: FormSession; disabled?: boolean | undefined; hidden: boolean; onNext?: (() => void) | undefined; canSubmit: boolean;

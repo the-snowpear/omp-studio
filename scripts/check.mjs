@@ -211,8 +211,14 @@ const suiteFilters = [];
 const flags = new Set();
 for (let index = 0; index < argv.length; index += 1) {
   const arg = argv[index];
-  if (arg === "--only") only = argv[(index += 1)];
-  else if (arg.startsWith("--only=")) only = arg.slice("--only=".length);
+  if (arg === "--only" || arg.startsWith("--only=")) {
+    only = arg === "--only" ? argv[(index += 1)] : arg.slice("--only=".length);
+    if (!only || only.startsWith("-")) {
+      console.error("--only needs a group or unit name");
+      usage();
+      process.exit(2);
+    }
+  }
   else if (arg === "--suite" || arg.startsWith("--suite=")) {
     const value = arg === "--suite" ? argv[(index += 1)] : arg.slice("--suite=".length);
     if (!value || value.startsWith("-")) { console.error("--suite needs a test filename fragment"); process.exit(2); }
@@ -227,11 +233,6 @@ if (flags.has("--help") || flags.has("-h")) {
 if (flags.has("--list")) {
   list();
   process.exit(0);
-}
-if (argv.some(arg => arg === "--only" || arg.startsWith("--only=")) && !only) {
-  console.error("--only needs a group or unit name");
-  usage();
-  process.exit(2);
 }
 
 if (suiteFilters.length && (!only || !byKey.has(only))) {
@@ -259,8 +260,11 @@ if (only) {
   else if (only === "motion") plan.motion = true;
   else if (only === "types") for (const key of allUnits()) plan.build.add(key);
   else if (only === "packages") {
-    for (const key of allUnits()) plan.build.add(key);
-    for (const key of allUnits()) plan.test.add(key);
+    for (const { key } of units) {
+      if (key === "renderer") continue;
+      plan.build.add(key);
+      plan.test.add(key);
+    }
   } else if (only === "production") {
     for (const key of allUnits()) plan.build.add(key);
     plan.production = true;

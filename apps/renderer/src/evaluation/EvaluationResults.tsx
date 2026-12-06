@@ -365,7 +365,7 @@ export function EvaluationResults({
                   <span>
                     <strong>
                       {kind === "instruction"
-                        ? `${t("第", "Turn")} ${data.turn} ${t("轮", "")}`
+                        ? t(`第 ${data.turn} 轮`, `Turn ${data.turn}`)
                         : kind === "wm-bench"
                           ? t(`${data.size} 个名字`, `${data.size} names`)
                         : kind === "size-bench"

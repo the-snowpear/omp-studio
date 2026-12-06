@@ -1,8 +1,30 @@
 # OMP 19.4.3 迁移报告
 
-目标上游固定为正式标签 `v19.4.3`，提交 `95ebe3e61da61c2d6e1bfaee8e95f604db5312f0`。最终 Runtime 为 `19.4.3-studio.25`，`patchsetDigest` 为 `sha256:a1483f33407321efebae8d13a4d2fc203efd1e3fbf2014f4edef34b1dd308866`。工具链使用 Bun `1.4.4`、Rust `nightly-2026-11-08`；Studio workspace 仍为 `0.2.14`。本轮在本地分支 `codex/omp-1943-integration` 完成，不发布安装包、不创建 Tag、不推送远端，也不安装到用户配置目录。
+目标上游固定为正式标签 `v19.4.3`，提交 `95ebe3e61da61c2d6e1bfaee8e95f604db5312f0`。M7 验收基线为 `19.4.3-studio.25`，`patchsetDigest` 为 `sha256:a1483f33407321efebae8d13a4d2fc203efd1e3fbf2014f4edef34b1dd308866`；后续整改的版本与验证单列于下节，当前源码身份以 `omp-patch/patches/series.json` 为准。工具链使用 Bun `1.4.4`、Rust `nightly-2026-11-08`；Studio workspace 仍为 `0.2.14`。本轮在本地分支 `codex/omp-1943-integration` 完成，不发布安装包、不创建 Tag、不推送远端，也不安装到用户配置目录。
 
 里程碑提交链：`c6e2e027`（M1）→ `23203e54`（M2）→ `5de7aa91`（M3）→ `ada0df21`（M4）→ `783df8f7`（M5）→ `52e60677`（M6）→ 本报告所在的 M7 提交。M7 同时收录最终 Windows daemon 启动修复、跨阶段 GUI 验收入口及迁移归档；最终完整提交身份可由 `git log --format='%H %s' 52e60677..HEAD` 查询，不在提交自身嵌入不可自洽的哈希。
+
+## 迁移后整改（2026-12-06）
+
+Batch 1 已提交为 `04134586`，修复秘密粘贴与私有通道、工具规则草稿、资源错误、进程诊断、下载命名、GitLab、slash 数值和工作区移动等缺陷。B2-07 单独提交为 `b8d0050`：修正展开 diff 的 `inert` 方向，工具截断说明按当前语言显示；回归覆盖鼠标、键盘操作与同页语言切换。
+
+Batch 2 将设置元数据、只读策略、选项标签和来源值收口，生产设置目录不再初始化大型预览快照；清除跨层重复校验和失效字段，保留执行服务的安全边界。补齐 Runtime 诊断、预测错误码、Forge 中性类型、注册表区域兼容，以及账户、MCP、Skills、资源、表单、语音和无标记预览的语言行为。消息预测的旧 FeatureSettings 与新 Registry 两份预览源均保持默认关闭。
+
+| Batch 2 验证 | 结果与范围 |
+| --- | --- |
+| Studio-host 独立切片 | 99/99 通过；prediction 错误码、Artifact 与工作区 |
+| Desktop 独立切片 | 73/73 通过；session commands、Forge、GitHub/GitLab、Windows 内存、composition |
+| Renderer 扩展切片 | 41 文件、392/392 通过，含字典与 B2-07；依赖闭包及 Renderer 编译通过 |
+| `check -- --production` | exit 0，248.9 秒；架构、选择器、动效、编译、核心测试、Renderer/远端 Host/Web Host/沙箱 preload |
+| `test:tooling` | 165 项，164 通过、1 跳过、0 失败 |
+| `models:catalog:check` | 6,421 模型，目录版本 `e71dcf7da4f4f7de` |
+| Runtime 定向回归 | 14 文件、169 通过、1 Windows 跳过；coding-agent 类型检查通过 |
+| `omp:verify:patches` 完整干净重放 | exit 0；175 个测试进程，1,479 通过、7 条件跳过、0 失败；3 个 Python AST、格式、完整 workspace 类型和 CLI smoke 通过，vendor 恢复干净 |
+| GUI 隔离验收 | M3/M4、M5、M6 × 受控真实分支、预览、`marks=off`，9/9 组合通过 |
+
+Batch 2 最终 Runtime 身份为 `19.4.3-studio.30`，摘要 `sha256:808449bb59109883c7094d2a18d5881c55c6c662b0914de518ef24754fffea96`。Stats 测试在 D 盘临时 Home 中隔离配置，未修改生产路径解析。正式第三轮因 Windows 进程初始化错误 `0xC0000142` 中止，保存 vendor diff 并核对反向补丁后恢复；第四轮无额外产品修改，完整通过。日志与机器可读汇总保存在 D 盘构建缓存的 `omp-1943-b2-runtime-official-4.{log,json}`。
+
+GUI 每个组合均在同一挂载页面执行 `zh → en → zh`，检查草稿文字、图片字节与身份、设置搜索、定时/采样草稿、Provider/工具规则草稿及 760×900 英文布局；无标记模式检查演示提示，M5 检查 MCP 挂载/卸载和表单，M6 检查诊断、音色和 GitLab 资源入口。这里的“受控真实分支”使用隔离 typed client；不是新版本安装包、真实账号、付费模型、macOS/Linux 或 SSH 验收，M7 旧 Canary 不能替代当前源码的真机证据。
 
 ## Runtime、架构与工作台
 

@@ -20,7 +20,7 @@ export function McpMountForm({ busy, error, demo, onMount, onCancel }: {
   const [url, setUrl] = useState("");
   return <form className="runtime-mcp-mount" role="dialog" aria-labelledby={`${id}-title`} onKeyDown={event => { if (event.key === "Escape" && !busy) { event.stopPropagation(); onCancel(); } }} onSubmit={event => {
     event.preventDefault();
-    if (!busy) void onMount(name, transport === "stdio" ? { type: "stdio", command, args: args ? args.split("\n") : [] } : { type: "http", url });
+    if (!busy) void onMount(name, transport === "stdio" ? { type: "stdio", command, args: args.split(/\r?\n/u).filter(Boolean) } : { type: "http", url });
   }}>
     <h4 id={`${id}-title`}>{t("mcpRuntime.dynamicMount")}</h4>
     <p className="muted small">{t("mcpRuntime.mountDescription")}</p>

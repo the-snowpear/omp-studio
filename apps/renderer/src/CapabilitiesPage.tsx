@@ -50,6 +50,14 @@ export { CAP_INTENT_KEY, setCapIntent, type CapTab } from "./pageIntents";
 
 /** Translation function signature shared by module-scope display builders. */
 type TFunc = (key: string, params?: TranslationParams) => string;
+type LocalizedMessage = string | { key: string; params?: TranslationParams };
+
+const MCP_STATUS_KEYS: Record<PreviewMcp["status"], string> = {
+  connected: "capabilities.statusConnected",
+  reconnecting: "capabilities.statusReconnecting",
+  disabled: "capabilities.statusDisabled",
+  error: "capabilities.statusFailed",
+};
 
 const TABS: ReadonlyArray<readonly [CapTab, IconName]> = [
   ["skills", "book"],
@@ -100,6 +108,8 @@ function previewPlugins(zh: boolean): PluginPreview[] {
 function scopeOf(t: TFunc, skill: SkillPreview): { cls: "global" | "builtin" | "project"; label: string } {
   if (skill.scope === "global") return { cls: "global", label: t("capabilities.scopeGlobal") };
   if (skill.scope === "builtin") return { cls: "builtin", label: t("capabilities.scopeBuiltin") };
+  if (skill.scope === "runtime") return { cls: "builtin", label: t("skills.scopeRuntime") };
+  if (skill.scope === "learned") return { cls: "global", label: t("skills.scopeLearned") };
   return { cls: "project", label: t("capabilities.scopeProject") };
 }
 
@@ -229,13 +239,20 @@ export function CapabilitiesPage({
   }) : [], [preview, previewSkillOverrides, zh]);
   const skills = preview ? demoSkills : realSkills;
   const learnedSkills = preview ? demoSkills.filter(skill => skill.learned) : realLearnedSkills;
-  const [plugins, setPlugins] = useState<PluginPreview[]>(() => preview ? previewPlugins(zh) : []);
-  const [mcp, setMcp] = useState<PreviewMcp[]>(() => preview ? createPreviewMcp(zh) : []);
+  const [realPlugins, setRealPlugins] = useState<PluginPreview[]>([]);
+  const [previewPluginOverrides, setPreviewPluginOverrides] = useState<Record<string, boolean>>({});
+  const plugins = useMemo(() => preview ? previewPlugins(zh).map(plugin => {
+    const override = previewPluginOverrides[plugin.name];
+    return override === undefined ? plugin : { ...plugin, enabled: override };
+  }) : realPlugins, [preview, previewPluginOverrides, realPlugins, zh]);
+  const [previewMcpOverrides, setPreviewMcpOverrides] = useState<Record<string, Partial<Pick<PreviewMcp, "status" | "instructions">>>>({});
+  const mcp = useMemo(() => preview ? createPreviewMcp(zh).map(server => ({ ...server, ...previewMcpOverrides[server.name] })) : [], [preview, previewMcpOverrides, zh]);
   const [mcpServers, setMcpServers] = useState<McpServerRecord[]>([]);
   const [commandManifest, setCommandManifest] = useState<OperatorCommandManifest | undefined>();
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<LocalizedMessage | null>(null);
+  const loadErrorText = loadError && (typeof loadError === "string" ? loadError : t(loadError.key, loadError.params));
   const [highlight, setHighlight] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
+  const [flash, setFlash] = useState<LocalizedMessage | null>(null);
   const [pluginBusy, setPluginBusy] = useState<ReadonlySet<string>>(new Set());
   const [skillBusy, setSkillBusy] = useState<ReadonlySet<string>>(new Set());
   const [mcpBusy, setMcpBusy] = useState<ReadonlySet<string>>(new Set());
@@ -269,8 +286,7 @@ export function CapabilitiesPage({
   const refresh = useCallback(async () => {
     const epoch = ++refreshEpoch.current;
     if (preview) {
-      setPlugins(previewPlugins(zh));
-      setMcp(createPreviewMcp(zh));
+      setRealPlugins([]);
       setMcpServers([]);
       setCommandManifest(undefined);
       setLoadError(null);
@@ -282,7 +298,7 @@ export function CapabilitiesPage({
       client.query("commands.getManifest", {}),
     ]);
     if (epoch !== refreshEpoch.current) return;
-    let identityError: string | null = null;
+    let identityError: LocalizedMessage | null = null;
     let nextSkills: SkillPreview[] = [];
     let nextLearned: SkillPreview[] = [];
     let nextPlugins: PluginPreview[] = [];
@@ -291,17 +307,17 @@ export function CapabilitiesPage({
       try {
         nextLearned = await loadLearnedSkills(client, inventory, canReadLearned && skillsView === "learned" ? sessionId : undefined);
       } catch (error) {
-        identityError = hostErrorMessage(error, zh ? "无法读取已学习技能" : "Could not read learned skills");
+        identityError = hostErrorMessage(error, "") || { key: "skills.learnedReadFailed" };
       }
       if (sessionId) {
         try {
           const identities = await loadRuntimeSkills(client, sessionId);
           if (epoch !== refreshEpoch.current) return;
-          nextSkills = identities.map(skill => runtimeSkillToPreview(skill, inventory, zh));
+          nextSkills = identities.map(skill => runtimeSkillToPreview(skill, inventory));
         } catch (error) {
           if (epoch !== refreshEpoch.current) return;
           nextSkills = [];
-          identityError = hostErrorMessage(error, zh ? "Runtime 技能身份不可用" : "Runtime skill identities unavailable");
+          identityError = hostErrorMessage(error, "") || { key: "skills.runtimeUnavailable" };
         }
       } else nextSkills = skillsResult.value.skills.map(skillToPreview);
       nextPlugins = skillsResult.value.plugins.map(pluginToPreview);
@@ -309,22 +325,20 @@ export function CapabilitiesPage({
     if (epoch !== refreshEpoch.current) return;
     setRealSkills(nextSkills);
     setRealLearnedSkills(nextLearned);
-    setPlugins(nextPlugins);
+    setRealPlugins(nextPlugins);
     if (mcpResult.status === "fulfilled") {
-      setMcp([]);
       setMcpServers([...mcpResult.value.servers]);
     } else {
-      setMcp([]);
       setMcpServers([]);
     }
     setCommandManifest(manifestResult.status === "fulfilled" ? manifestResult.value : undefined);
     const loadError = skillsResult.status === "rejected"
-      ? (skillsResult.reason instanceof Error ? skillsResult.reason.message : "skills.get failed")
+      ? hostErrorMessage(skillsResult.reason, "") || { key: "skills.readFailed" }
       : mcpResult.status === "rejected"
-        ? (mcpResult.reason instanceof Error ? mcpResult.reason.message : "mcp.get failed")
+        ? hostErrorMessage(mcpResult.reason, "") || { key: "capabilities.mcpReadFailed" }
         : skillsResult.value.unavailableReason ?? mcpResult.value.unavailableReason ?? null;
     setLoadError(identityError ?? loadError);
-  }, [canReadLearned, client, preview, sessionId, skillsView, zh]);
+  }, [canReadLearned, client, preview, sessionId, skillsView]);
   useRuntimeSkillsRefresh(client, refresh);
 
   useEffect(() => {
@@ -361,7 +375,7 @@ export function CapabilitiesPage({
     else itemRefs.current.delete(name);
   };
 
-  const toast = (text: string) => {
+  const toast = (text: LocalizedMessage) => {
     setFlash(text);
   };
 
@@ -456,7 +470,7 @@ export function CapabilitiesPage({
 
   const openMcpLogs = async (item: McpServerRecord | PreviewMcp) => {
     if (preview) {
-      setMcpLogs({ name: item.name, lines: [], emptyReason: t("capabilities.noLogsYet") });
+      setMcpLogs({ name: item.name, lines: [] });
       return;
     }
     try {
@@ -476,7 +490,7 @@ export function CapabilitiesPage({
       if (marks) toast(t("capabilities.demoRanSlash", { name: row.name }));
       return;
     }
-    const command = lookupSlashCommand(slashBareName(row.name), slashCatalog);
+    const command = lookupSlashCommand(slashBareName(row.name), slashCatalog, zh);
     if (command === undefined || onRunSlash === undefined) return;
     if (slashNeedsArgs(command, "")) return;
     try {
@@ -522,7 +536,7 @@ export function CapabilitiesPage({
    */
   const togglePlugin = async (plugin: PluginPreview) => {
     if (preview) {
-      setPlugins((current) => current.map((item) => item.name === plugin.name ? { ...item, enabled: !item.enabled } : item));
+      setPreviewPluginOverrides(current => ({ ...current, [plugin.name]: !(plugin.enabled ?? plugin.status === "loaded") }));
       return;
     }
     const next = !(plugin.enabled ?? plugin.status === "loaded");
@@ -573,9 +587,9 @@ export function CapabilitiesPage({
       try {
         const handle = await client.command("mcp.setInstructions", {name:server.name,scope:server.scope,enabled:server.instructions === false});
         const receipt = await waitReceipt<ConfigWriteResult>(client, handle.requestId);
-        toast(receipt.message ?? "MCP instructions updated");
+        toast(receipt.message ?? { key: "capabilities.mcpInstructionsUpdated" });
         await refresh();
-      } catch (error) { toast(error instanceof Error ? error.message : String(error)); }
+      } catch (error) { toast(hostErrorMessage(error, "") || { key: "capabilities.mcpInstructionsFailed" }); }
     });
   };
 
@@ -662,7 +676,7 @@ export function CapabilitiesPage({
                 </div>
               </div>
               <div className="cap-item-body">
-                <p className="cap-item-desc">{skill.desc}</p>
+                <p className="cap-item-desc">{skill.desc}{skill.conflict ? ` · ${t("skills.nameConflict")}` : ""}</p>
                 {sourcePath ? <span className="cap-source" data-tip={sourcePath}>{sourcePath}</span> : null}
                 {learnedOnly && skill.provenance ? <ManagedSkillProvenance provenance={skill.provenance} /> : null}
               </div>
@@ -732,7 +746,7 @@ export function CapabilitiesPage({
               <div className="cap-item-provides">
                 <Provide icon="terminal" label={t("capabilities.toolsProvided")} count={plugin.tools} items={plugin.toolItems ?? []} />
                 <Provide icon="slash" label={t("capabilities.commandsProvided")} count={plugin.commands} items={plugin.commandItems ?? []} />
-                <Provide icon="zap" label="Hook" count={plugin.hooks} items={plugin.hookItems ?? []} />
+                <Provide icon="zap" label={t("capabilities.hooksProvided")} count={plugin.hooks} items={plugin.hookItems ?? []} />
                 <Provide
                   icon="monitor"
                   label={t("capabilities.uiProvided")}
@@ -785,7 +799,7 @@ export function CapabilitiesPage({
                   <div className="cap-item-main">
                     <div className="cap-item-name-row">
                       <span className="cap-item-name">{item.name}</span>
-                      <span className={`chip ${tone} xs`}>{item.status}</span>
+                      <span className={`chip ${tone} xs`}>{t(MCP_STATUS_KEYS[item.status])}</span>
                       <span className="chip outline xs">{item.transport}</span>
                     </div>
                   </div>
@@ -808,16 +822,16 @@ export function CapabilitiesPage({
                     <Switch
                       on={isOn}
                       label={t("capabilities.toggleMcpAria", { name: item.name })}
-                      onToggle={() => setMcp((current) => current.map((entry) => entry.name === item.name ? togglePreviewMcp(entry) : entry))}
+                      onToggle={() => setPreviewMcpOverrides(current => ({ ...current, [item.name]: { ...current[item.name], status: togglePreviewMcp(item).status } }))}
                     />
                   </div>
                 </div>
                 <div className="cap-item-body">
                   <div className="cap-item-meta">
-                    <span>Tools {item.tools}</span>
-                    <span>Resources {item.resources}</span>
-                    <span>Prompts {item.prompts}</span>
-                    <label>Instructions <Switch on={item.instructions !== false} label={`Instructions: ${item.name}`} onToggle={() => setMcp(current => current.map(entry => entry.name === item.name ? {...entry,instructions:entry.instructions === false} : entry))}/></label>
+                    <span>{t("capabilities.toolsProvided")} {item.tools}</span>
+                    <span>{t("capabilities.resourcesProvided")} {item.resources}</span>
+                    <span>{t("capabilities.promptsProvided")} {item.prompts}</span>
+                    <label>{t("capabilities.instructions")} <Switch on={item.instructions !== false} label={t("capabilities.toggleInstructionsAria", { name: item.name })} onToggle={() => setPreviewMcpOverrides(current => ({ ...current, [item.name]: { ...current[item.name], instructions: item.instructions === false } }))} /></label>
                     <span className="mono">{t("capabilities.recentCall", { time: item.last })}</span>
                   </div>
                 </div>
@@ -846,7 +860,7 @@ export function CapabilitiesPage({
         ) : null}
         {mcpServers.map((item) => {
           const tone = item.status === "enabled" ? "green" : item.status === "shadowed" ? "amber" : "gray";
-          const chipLabel = item.status === "enabled" ? "enabled" : item.status === "shadowed" ? "shadowed" : "disabled";
+          const chipLabel = t(item.status === "enabled" ? "capabilities.statusEnabled" : item.status === "shadowed" ? "capabilities.statusShadowed" : "capabilities.statusDisabled");
           return (
             <div
               key={`${item.scope}:${item.name}`}
@@ -911,10 +925,10 @@ export function CapabilitiesPage({
               </div>
               <div className="cap-item-body">
                 <div className="cap-item-meta">
-                  <span>Tools {item.lastProbe?.toolCount ?? "—"}</span>
-                  <span>Resources —</span>
-                  <span>Prompts —</span>
-                  <label>Instructions <Switch on={item.instructions === true} label={`Instructions: ${item.name}`} disabled={!item.instructionsWritable || mcpBusy.has(item.name)} onToggle={() => void toggleMcpInstructions(item)}/></label>
+                  <span>{t("capabilities.toolsProvided")} {item.lastProbe?.toolCount ?? "—"}</span>
+                  <span>{t("capabilities.resourcesProvided")} —</span>
+                  <span>{t("capabilities.promptsProvided")} —</span>
+                  <label>{t("capabilities.instructions")} <Switch on={item.instructions === true} label={t("capabilities.toggleInstructionsAria", { name: item.name })} disabled={!item.instructionsWritable || mcpBusy.has(item.name)} onToggle={() => void toggleMcpInstructions(item)} /></label>
                   <span className="muted">{t("capabilities.instructionsPolicyNote")}</span>
                   <span className="mono">
                     {item.lastProbe
@@ -943,7 +957,7 @@ export function CapabilitiesPage({
         />
         <div className="cap-slash-list">
           {slash.map((command) => {
-            const catalog = preview ? undefined : lookupSlashCommand(slashBareName(command.name), slashCatalog);
+            const catalog = preview ? undefined : lookupSlashCommand(slashBareName(command.name), slashCatalog, zh);
             const needsArgs = catalog !== undefined && slashNeedsArgs(catalog, "");
             const canRun = preview
               ? command.ok
@@ -1011,7 +1025,18 @@ export function CapabilitiesPage({
       </WorkspacePanel>
     </>;
     if (id === "plugins") return renderPlugins();
-    if (id === "mcp") return <><WorkspaceTabs<"config"|"runtime"> id="cap-mcp-view" label="MCP" value={mcpView} onChange={setMcpView} items={[{id:"config",icon:"settings",label:zh?"服务器配置":"Server configuration"},{id:"runtime",icon:"pulse",label:zh?"会话连接":"Session connections"}]}/><WorkspacePanel id="cap-mcp-view" name="config" active={mcpView==="config"}>{renderMcp()}</WorkspacePanel><WorkspacePanel id="cap-mcp-view" name="runtime" active={mcpView==="runtime"}><McpRuntimePane client={client} sessionId={sessionId} available={runtimeAvailable&&supports("mcp.runtime.status")} authAvailable={runtimeAvailable&&supports("mcp.auth.reauth")} dynamicAvailable={runtimeAvailable&&supports("mcp.runtime.mount")} visible={tab==="mcp"&&mcpView==="runtime"}/></WorkspacePanel></>;
+    if (id === "mcp") return <>
+      <WorkspaceTabs<"config" | "runtime"> id="cap-mcp-view" label="MCP" value={mcpView} onChange={setMcpView} items={[
+        { id: "config", icon: "settings", label: t("capabilities.mcpConfigView") },
+        { id: "runtime", icon: "pulse", label: t("capabilities.mcpRuntimeView") },
+      ]} />
+      <WorkspacePanel id="cap-mcp-view" name="config" active={mcpView === "config"}>{renderMcp()}</WorkspacePanel>
+      <WorkspacePanel id="cap-mcp-view" name="runtime" active={mcpView === "runtime"}>
+        <McpRuntimePane client={client} sessionId={sessionId} available={runtimeAvailable && supports("mcp.runtime.status")}
+          authAvailable={runtimeAvailable && supports("mcp.auth.reauth")} dynamicAvailable={runtimeAvailable && supports("mcp.runtime.mount")}
+          restartAvailable={runtimeAvailable && supports("mcp.runtime.restart")} visible={tab === "mcp" && mcpView === "runtime"} />
+      </WorkspacePanel>
+    </>;
     return <><WorkspaceTabs<"commands"|"templates"> id="cap-command-view" label={zh?"指令与模板":"Commands and templates"} value={commandsView} onChange={setCommandsView} items={[{id:"commands",icon:"slash",label:zh?"指令":"Commands"},{id:"templates",icon:"file",label:zh?"提示词模板":"Prompt templates"}]}/><WorkspacePanel id="cap-command-view" name="commands" active={commandsView==="commands"}>{renderSlash()}</WorkspacePanel><WorkspacePanel id="cap-command-view" name="templates" active={commandsView==="templates"}><PromptTemplatesPane client={client} sessionId={sessionId} available={runtimeAvailable&&supports("templates.list")} visible={tab==="slash"&&commandsView==="templates"} onInsert={onInsertPrompt}/></WorkspacePanel></>;
   };
 
@@ -1028,7 +1053,7 @@ export function CapabilitiesPage({
           <h1>{t("capabilities.pageTitle")}</h1>
           <p className="muted small">{tab === "disassembler" || tab === "resources" ? (zh ? "管理技能、工具、数据库与会话资源。" : "Manage skills, tools, databases and session resources.") : t("capabilities.pageSubtitle")}</p>
           {(preview && marks) || loadError ? (
-            <p className="tiny muted">{preview && marks ? t("capabilities.previewSubtitle") : loadError}</p>
+            <p className="tiny muted">{preview && marks ? t("capabilities.previewSubtitle") : loadErrorText}</p>
           ) : null}
         </div>
         <span className="spacer" />
@@ -1038,7 +1063,7 @@ export function CapabilitiesPage({
         <Disabled className="btn primary" tip={CONTRACT.create}><Icon name="plus" extra="sm" />{t("capabilities.createSkill")}</Disabled></div> : null}
       </div>
       <ToastHost
-        message={mcpTesting.size === 0 ? flash : t("capabilities.mcpTesting", { name: [...mcpTesting].join(", ") })}
+        message={mcpTesting.size > 0 ? t("capabilities.mcpTesting", { name: [...mcpTesting].join(", ") }) : typeof flash === "string" ? flash : flash ? t(flash.key, flash.params) : null}
         sticky={mcpTesting.size > 0}
         onDismiss={() => setFlash(null)}
       />

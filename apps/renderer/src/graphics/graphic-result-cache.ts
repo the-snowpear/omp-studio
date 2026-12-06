@@ -42,7 +42,16 @@ class GraphicResultCache {
     entry.readers++;
     this.entries.delete(entry); this.entries.add(entry);
     this.trim();
-    return { result: entry.result, release: () => { entry.readers--; this.trim(); } };
+    let released = false;
+    return {
+      result: entry.result,
+      release: () => {
+        if (released) return;
+        released = true;
+        entry.readers--;
+        this.trim();
+      },
+    };
   }
   private trim() {
     let bytes = [...this.entries].reduce((total, entry) => total + entry.bytes, 0);

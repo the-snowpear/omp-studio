@@ -68,6 +68,7 @@ export function ScheduledPromptsBar({ client, sessionId, capabilities, available
   const promptInput = useRef<HTMLTextAreaElement>(null);
   const can = (id: string) => preview || !!(available && sessionId && capabilities?.capabilities.some(row => row.id === id && row.grade !== "unavailable"));
   const supported = can("session.schedule.list");
+  const hasPrompts = model.prompts.length > 0;
 
   async function invoke<K extends keyof ScheduledPromptsResultMap>(operation: K, input: CommandInput<K>) {
     const handle = await client.command(operation, input);
@@ -111,23 +112,23 @@ export function ScheduledPromptsBar({ client, sessionId, capabilities, available
       finally { reading = false; }
     };
     void refresh();
-    const timer = open || model.prompts.length > 0 || pending > 0 || running ? setInterval(() => void refresh(), 2000) : undefined;
+    const timer = open || hasPrompts || pending > 0 || running ? setInterval(() => void refresh(), 2000) : undefined;
     const visible = () => { if (!document.hidden) void refresh(); };
     document.addEventListener("visibilitychange", visible);
     return () => { active = false; clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
-  }, [client, sessionId, preview, supported, open, model.prompts.length, pending, running]);
+  }, [client, sessionId, preview, supported, open, hasPrompts, pending, running]);
   useEffect(() => {
-    if (!model.prompts.length) return;
+    if (!hasPrompts) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [model.prompts.length]);
+  }, [hasPrompts]);
 
   useEffect(() => {
-    if (!openRequest || requested.current === openRequest) return;
+    if (!(supported || preview) || !openRequest || requested.current === openRequest) return;
     requested.current = openRequest;
     if (openRequest.view === "add" && can("session.schedule.add")) setAdding(true);
     else setOpen(true);
-  }, [openRequest, supported]);
+  }, [openRequest, supported, preview]);
   useEffect(() => { if (adding) promptInput.current?.focus(); }, [adding]);
 
   async function act(action: ScheduledPromptAction): Promise<boolean> {

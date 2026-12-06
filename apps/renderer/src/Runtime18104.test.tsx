@@ -68,7 +68,7 @@ it("folds a pending Ask without submitting and preserves its draft on reopening"
   setAskText(screen.getByRole("textbox", { name: "自定义回答" }), "Keep this draft");
   fireEvent.click(screen.getByRole("button", { name: "收起 / Hide" }));
   expect(screen.queryByRole("textbox", { name: "自定义回答" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "展开 / Show" }));
+  fireEvent.click(screen.getByRole("button", { name: "展开" }));
   expect(screen.getByRole("textbox", { name: "自定义回答" }).textContent).toBe("Keep this draft");
   expect(submit).not.toHaveBeenCalled(); expect(cancel).not.toHaveBeenCalled();
 });
@@ -79,11 +79,11 @@ it("recognizes macOS Option+H by physical key and ignores composition and key re
   setAskText(screen.getByRole("textbox", { name: "自定义回答" }), "Unsaved answer");
   const optionH = { key: "˙", code: "KeyH", altKey: true };
   fireEvent.keyDown(window, { ...optionH, isComposing: true });
-  expect(screen.queryByRole("button", { name: "展开 / Show" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "展开" })).toBeNull();
   fireEvent.keyDown(window, optionH);
-  expect(screen.getByRole("button", { name: "展开 / Show" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "展开" })).toBeTruthy();
   fireEvent.keyDown(window, { ...optionH, repeat: true });
-  expect(screen.getByRole("button", { name: "展开 / Show" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "展开" })).toBeTruthy();
   fireEvent.keyDown(window, optionH);
   expect(screen.getByRole("textbox", { name: "自定义回答" }).textContent).toBe("Unsaved answer");
   expect(submit).not.toHaveBeenCalled();

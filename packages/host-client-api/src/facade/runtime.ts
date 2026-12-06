@@ -216,8 +216,6 @@ export class RuntimeFacade {
 
   #installInFlight = false;
 
-  #lastInstallResult: RuntimeInstallState | undefined;
-
   readonly #conversationDiagnostics: DiagnosticEntry[] = [];
 
   readonly #runtimeLossDiagnostics: DiagnosticEntry[] = [];
@@ -1215,10 +1213,6 @@ export class RuntimeFacade {
     if (request.input === null || typeof request.input !== "object" || Array.isArray(request.input)) {
       throw clientError("INVALID_ARGUMENT", "runtime.ensure input must be an object");
     }
-    const keys = Object.keys(request.input);
-    if (keys.some((key) => key !== "force")) {
-      throw clientError("INVALID_ARGUMENT", "runtime.ensure input only accepts force");
-    }
     if (request.input.force !== undefined && typeof request.input.force !== "boolean") {
       throw clientError("INVALID_ARGUMENT", "runtime.ensure force must be boolean");
     }
@@ -1346,11 +1340,7 @@ export class RuntimeFacade {
         break;
       case "session.resume":
       case "session.drop": {
-        // Re-narrow with the same guard used for validation so the typed
-        // fields become readable (TS cannot narrow CommandInput<TName>).
-        if (!isThreadCommandInput(input)) {
-          throw clientError("INVALID_ARGUMENT", `${commandName} threadId must not be empty`);
-        }
+        const input = request.input as CommandInput<"session.resume">;
         const threadId = input.threadId;
         if (commandName === "session.resume") {
           void this.#runSemanticCommand(() => service.resume({ threadId, ...(input.model === undefined ? {} : { model: input.model }) }), request.requestId, commandName);
@@ -1364,9 +1354,7 @@ export class RuntimeFacade {
         break;
       }
       case "interaction.respond": {
-        if (!isInteractionCommandInput(input)) {
-          throw clientError("INVALID_ARGUMENT", "interaction.respond interactionId/decision are invalid");
-        }
+        const input = request.input as CommandInput<"interaction.respond">;
         const interactionId = input.interactionId;
         const leaseGeneration = input.leaseGeneration;
         const decision = input.decision;
@@ -1396,7 +1384,6 @@ export class RuntimeFacade {
       if (!isThreadCommandInput(input)) {
         throw clientError("INVALID_ARGUMENT", `${commandName} threadId must not be empty`);
       }
-      if (commandName === "session.resume" && input.model !== undefined && (typeof input.model !== "string" || input.model.length > 512 || !/^[^\s\u0000-\u001f-][^\u0000-\u001f]*\/[^\u0000-\u001f]+$/u.test(input.model))) throw clientError("INVALID_ARGUMENT", "Recovery requires a provider/model selector");
       return;
     }
     if (!isInteractionCommandInput(input)) {
@@ -1409,8 +1396,6 @@ export class RuntimeFacade {
     this.#installInFlight = true;
     try {
       const state = await this.#context.options.install(channel);
-      const result = { ...state };
-      this.#lastInstallResult = result;
       if (state.status === "failed") {
         this.#context.emitTerminal(requestId, {
           requestId,
@@ -1425,12 +1410,11 @@ export class RuntimeFacade {
         requestId,
         commandName: "runtime.install",
         status: "completed",
-        result,
+        result: state,
         observedAt: this.#context.options.diagnostics.now(),
       });
     } catch (error) {
       const err = toClientError(error);
-      this.#lastInstallResult = { status: "failed", signature: "unknown", message: err.message };
       this.#context.emitTerminal(requestId, {
         requestId,
         commandName: "runtime.install",

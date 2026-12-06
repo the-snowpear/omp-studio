@@ -83,7 +83,6 @@ import type {
   GitCommitDiffReadModel,
   GitExecuteInput,
   GitOperationResult,
-  GitHubAuthReadModel,
   GitHubPullRequestListReadModel,
   GitHubPullRequestDetailReadModel,
   GitHubChecksReadModel,

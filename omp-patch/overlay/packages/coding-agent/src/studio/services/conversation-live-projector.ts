@@ -683,7 +683,6 @@ export class ConversationLiveProjector {
 					: [...this.#openMessages.values()].find(item => item.role === role && !item.completed);
 		}
 		if (open === undefined) return;
-		if (role !== "advisor") this.#hydrateFromMessage(open, message);
 		open.rawReplyArgs.clear();
 		this.#completeMessage(open, message, messageErrorOf(message));
 		if (isAssistant(message) && message.stopReason === "aborted") this.#turnAborted = true;
@@ -872,9 +871,7 @@ export class ConversationLiveProjector {
 	): void {
 		this.#flushPending();
 		const aborted = event.aborted === true;
-		const hasPersistedAuthority =
-			!aborted && !event.skipped && event.result !== undefined && event.result.summary.length > 0;
-		if (!hasPersistedAuthority) {
+		if (aborted || event.skipped || event.result === undefined || event.result.summary.length === 0) {
 			this.#releaseOpenCompaction();
 			this.#emit({
 				kind: "conversation.compaction.completed",
@@ -884,11 +881,6 @@ export class ConversationLiveProjector {
 			return;
 		}
 		const result = event.result;
-		if (result === undefined) {
-			// Not persisted (safety net); the compiler cannot narrow through
-			// the compound hasPersistedAuthority expression above.
-			return;
-		}
 		const summary = sanitizePublicText(result.summary, CONVERSATION_LIMITS.COMPACTION_SUMMARY_MAX_BYTES);
 		const itemId =
 			this.#openCompactionId ??
@@ -980,50 +972,6 @@ export class ConversationLiveProjector {
 		const buffered = this.#pending.get(pendingKey);
 		if (buffered !== undefined && buffered.delta.length >= threshold) this.#flushPendingKey(pendingKey);
 		else this.#scheduleCoalesce();
-	}
-
-	#hydrateFromMessage(open: OpenMessage, message: AgentMessage): void {
-		if (message.role === "user" || message.role === "custom" || message.role === "hookMessage") {
-			const raw = userText(message);
-			const text = this.#options.restoreModelMentions?.(raw) ?? raw;
-			if (text.length > 0) {
-				const blockId = this.#blockId(open.messageId, 0, "text");
-				const sanitized = sanitizePublicText(text, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-				open.blocks.set(blockId, {
-					blockType: "text",
-					text: sanitized.text,
-					bytes: utf8ByteLength(sanitized.text),
-					truncated: sanitized.truncated,
-				});
-			}
-			return;
-		}
-		if (!isAssistant(message) || !Array.isArray(message.content)) return;
-		message.content.forEach((block, index) => {
-			if (block.type === "text") {
-				const blockId = this.#blockId(open.messageId, index, "text");
-				const sanitized = sanitizePublicText(block.text, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-				open.blocks.set(blockId, {
-					blockType: "text",
-					text: sanitized.text,
-					bytes: utf8ByteLength(sanitized.text),
-					truncated: sanitized.truncated,
-				});
-				return;
-			}
-			if (block.type === "thinking") {
-				const blockId = this.#blockId(open.messageId, index, "thinking");
-				const sanitized = sanitizePublicText(block.thinking, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-				open.blocks.set(blockId, {
-					blockType: "thinking",
-					text: sanitized.text,
-					bytes: utf8ByteLength(sanitized.text),
-					truncated: sanitized.truncated,
-				});
-				return;
-			}
-			if (block.type === "toolCall") this.#recordToolCall(open, block);
-		});
 	}
 
 	#contentFromLiveBuffers(open: OpenMessage): ConversationContentBlock[] {
@@ -1356,10 +1304,6 @@ export class ConversationLiveProjector {
 
 	#emit(event: ConversationRuntimeEvent): void {
 		if (this.#disposed) return;
-		if ("runtimeEpoch" in event || "eventSeq" in event || "stateVersion" in event || "occurredAt" in event) {
-			this.#diagnostic("refusing inner live event that repeats envelope fields");
-			return;
-		}
 		this.#deliver(event);
 	}
 

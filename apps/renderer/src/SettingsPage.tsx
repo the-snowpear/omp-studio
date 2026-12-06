@@ -11,6 +11,9 @@ import { PredictionSettingsPane } from "./settings/PredictionSettingsPane";
 import "./composer/prediction.css";
 import { NativePreferencesPane, type NativePreferencesContext } from "./settings/NativePreferencesPane";
 import { ArtifactStorageSettings } from "./media/ArtifactLibraryPane";
+import { PredictionSettings } from "./settings/PredictionSettings";
+import { AdvisorConfigPane } from "./settings/AdvisorConfigPane";
+import { SessionBudgetPane } from "./models/SessionBudgetPane";
 /**
  * 设置页：按用途分类、搜索和定位具体设置。
  *
@@ -378,7 +381,7 @@ function SettingsPageContent({
     if (!registry.modern || id === "unsupported") return legacyGroupContent(id);
     const visible = group === id;
     const settings = <SettingsRegistryPane group={id} />;
-    const custom = <RegistryCustomControls group={id} items={registry.items} client={client} context={nativeContext} visible={visible} runtime={registryRuntime} memoryTargetId={memoryTargetId} onSaved={() => { void registry.refresh(); }} save={registry.save} clear={registry.clear} onDictationModels={onDictationModels} />;
+    const custom = <RegistryCustomControls group={id} items={registry.items} client={client} context={nativeContext} visible={visible} disabled={registry.busy || registry.loading || !registry.supports("settings.value.set")} runtime={registryRuntime} memoryTargetId={memoryTargetId} onSaved={() => { void registry.refresh(); }} save={registry.save} clear={registry.clear} onDictationModels={onDictationModels} />;
     switch (id) {
       case "general": return <><LocalSettings ctl={ctl} section="general" /><TimeTravelSettings client={client} visible={visible} />{settings}</>;
       case "appearance": return <><LocalSettings ctl={ctl} section="appearance" /><BackgroundSettingsPane ctl={ctl} visible={visible} onDemoAction={flashDemo} />{settings}</>;
@@ -428,6 +431,3 @@ function SettingsPageContent({
     </FeatureSettingsProvider>
   );
 }
-import { PredictionSettings } from "./settings/PredictionSettings";
-import { AdvisorConfigPane } from "./settings/AdvisorConfigPane";
-import { SessionBudgetPane } from "./models/SessionBudgetPane";

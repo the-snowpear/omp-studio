@@ -1,75 +1,10 @@
+import * as crypto from "node:crypto";
 import { WORKBENCH_OPERATION_KINDS } from "./workbench-protocol";
 import { MODEL_SERVICES_COMMAND_KINDS } from "./model-services-protocol";
 import { UPGRADE_OPERATION_KINDS } from "./runtime-upgrade-protocol";
-import * as crypto from "node:crypto";
 import type { StudioRequest } from "./bridge-protocol";
 
 export type StudioCommandSurface = "gui" | "tui" | "system";
-
-/** Abort/steer/pause run against a live turn. Conversation events bump
- *  `stateVersion` continuously, so a snapshot fence races the stream. */
-const LIVE_TURN_OPERATION_KINDS = new Set<string>([
-	...WORKBENCH_OPERATION_KINDS,
-	...UPGRADE_OPERATION_KINDS,
-	...MODEL_SERVICES_COMMAND_KINDS,
-	"runtime.shutdown",
-	"btw.ask",
-	"btw.abort",
-	"core.abort",
-	"session.fork",
-	"session.handoff",
-	"session.tree.branch",
-	"core.steer",
-	"core.followUp",
-	"queue.enqueue",
-	"runtime.pause",
-	"runtime.resume",
-	"session.model.set",
-	"session.thinking.set",
-	"session.taskModel.set",
-	"mode.plan.enter",
-	"mode.plan.exit",
-	"mode.vibe.enter",
-	"mode.vibe.exit",
-	"goal.create",
-	"goal.drop",
-	"loop.enable",
-	"loop.disable",
-	"session.fast.set",
-	"session.prewalk.arm",
-	"session.prewalk.disarm",
-	"session.prewalk.restart",
-	"permissions.mode.set",
-	"operator.invoke",
-	"agent.list",
-	"agent.get",
-	"agent.spawn",
-	"agent.send",
-	"agent.kill",
-	"agent.revive",
-	"agent.release",
-	"agent.transcript.read",
-	"agent.subscribe",
-	"job.list",
-	"job.get",
-	"job.cancel",
-	"job.subscribe",
-	"browser.evaluate",
-	"computer.evaluate",
-	"image.read",
-	"terminal.image",
-	"video.metadata",
-	"video.frame",
-	"eval.agent.start",
-	"eval.agent.status",
-	"eval.agent.wait",
-	"eval.agent.cancel",
-	"eval.completion.start",
-	"eval.completion.status",
-	"eval.completion.wait",
-	"eval.completion.cancel",
-	"eval.workpool.status",
-]);
 
 /** Queue-compatible interrupts that must run while `core.prompt` still holds
  *  the exclusive lease (streaming, 503 backoff, auto-retry). Pause/resume stay
@@ -137,6 +72,14 @@ const CONCURRENT_WITH_LEASE_OPERATION_KINDS = new Set<string>([
 	"eval.completion.wait",
 	"eval.completion.cancel",
 	"eval.workpool.status",
+]);
+
+/** Abort/steer/pause run against a live turn. Conversation events bump
+ *  `stateVersion` continuously, so a snapshot fence races the stream. */
+const LIVE_TURN_OPERATION_KINDS = new Set<string>([
+	...CONCURRENT_WITH_LEASE_OPERATION_KINDS,
+	"runtime.pause",
+	"runtime.resume",
 ]);
 
 /** The wire dispatcher and command lease must agree on mid-turn operations. */

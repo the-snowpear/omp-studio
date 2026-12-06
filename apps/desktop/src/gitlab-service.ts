@@ -1,6 +1,6 @@
 import type {
-  ClientError, ForgeCheck, ForgeItem, ForgePipeline, ForgeRepository, GitHubComment, GitHubItemInput, GitHubListInput,
-  GitHubTarget, GitLabQuery, GitRemoteRecord, QueryInput, QueryResult,
+  ClientError, ForgeCheck, ForgeItem, ForgePipeline, ForgeRepository, ForgeComment, ForgeItemInput, ForgeListInput,
+  ForgeTarget, GitLabQuery, GitRemoteRecord, QueryInput, QueryResult,
 } from "@omp-studio/client-contract";
 import type { HostGitLabService, HostGitService } from "@omp-studio/host-client-api";
 import type { WorkspaceRegistry } from "@omp-studio/studio-host";
@@ -104,8 +104,8 @@ export class DesktopGitLabService implements HostGitLabService {
       let result: QueryResult<GitLabQuery>;
       switch (name) {
         case "gitlab.auth.get": result = await this.auth(repository); break;
-        case "gitlab.items.list": result = await this.items(repository, input as GitHubListInput); break;
-        case "gitlab.items.get": result = await this.detail(repository, input as GitHubItemInput); break;
+        case "gitlab.items.list": result = await this.items(repository, input as ForgeListInput); break;
+        case "gitlab.items.get": result = await this.detail(repository, input as ForgeItemInput); break;
         case "gitlab.discussion.list": result = await this.discussion(repository, input as QueryInput<"gitlab.discussion.list">); break;
         case "gitlab.mr.files": result = await this.files(repository, input as QueryInput<"gitlab.mr.files">); break;
         case "gitlab.mr.diff": result = await this.diff(repository, input as QueryInput<"gitlab.mr.diff">); break;
@@ -129,7 +129,7 @@ export class DesktopGitLabService implements HostGitLabService {
     }
   }
 
-  private async repositories(input: GitHubTarget, cwd = this.workspaceCwd(input)): Promise<QueryResult<"gitlab.repositories.list">> {
+  private async repositories(input: ForgeTarget, cwd = this.workspaceCwd(input)): Promise<QueryResult<"gitlab.repositories.list">> {
     const local = await this.git.repository(input);
     if (!local.isRepository) return { workspaceId: input.workspaceId, repositories: [] };
     const { remotes } = await this.git.remotes(input);
@@ -148,13 +148,13 @@ export class DesktopGitLabService implements HostGitLabService {
     return { workspaceId: input.workspaceId, repositories: repositories.filter(repo => repo !== undefined) };
   }
 
-  private workspaceCwd(input: GitHubTarget): string {
+  private workspaceCwd(input: ForgeTarget): string {
     const workspace = this.registry.get(input.workspaceId);
     if (!workspace || workspace.unavailable) throw clientError("UNAVAILABLE", desktopText("项目文件夹不可用", "The project folder is unavailable"));
     return workspace.canonicalPath;
   }
 
-  private async repository(input: GitHubTarget): Promise<Repository> {
+  private async repository(input: ForgeTarget): Promise<Repository> {
     const cwd = this.workspaceCwd(input);
     const { repositories } = await this.repositories(input, cwd);
     const name = input.remote ?? (repositories.find(repo => repo.remote === "origin") ?? repositories[0])?.remote;
@@ -199,7 +199,7 @@ export class DesktopGitLabService implements HostGitLabService {
     }
   }
 
-  private async items(repo: Repository, input: GitHubListInput): Promise<QueryResult<"gitlab.items.list">> {
+  private async items(repo: Repository, input: ForgeListInput): Promise<QueryResult<"gitlab.items.list">> {
     const endpoint = ENDPOINTS[input.kind];
     if (!endpoint) throw clientError("INVALID_ARGUMENT", desktopText("无效的协作条目类型", "Unknown collaboration item type"));
     const page = input.cursor === undefined ? 1 : positiveInteger(Number(input.cursor));
@@ -218,13 +218,13 @@ export class DesktopGitLabService implements HostGitLabService {
       totalCount: (page - 1) * PAGE_SIZE + rows.length, ...(rows.length === PAGE_SIZE ? { nextCursor: String(page + 1) } : {}) };
   }
 
-  private itemPath(input: GitHubItemInput): string {
+  private itemPath(input: ForgeItemInput): string {
     const endpoint = ENDPOINTS[input.kind];
     if (!endpoint) throw clientError("INVALID_ARGUMENT", desktopText("无效的协作条目类型", "Unknown collaboration item type"));
     return `${endpoint}/${positiveInteger(input.number)}`;
   }
 
-  private async detail(repo: Repository, input: GitHubItemInput): Promise<QueryResult<"gitlab.items.get">> {
+  private async detail(repo: Repository, input: ForgeItemInput): Promise<QueryResult<"gitlab.items.get">> {
     const endpoint = this.itemPath(input);
     const row = await this.api<GitLabRow>(repo, endpoint);
     const mapped = item(row, input.kind, repo);
@@ -240,7 +240,7 @@ export class DesktopGitLabService implements HostGitLabService {
     const endpoint = this.itemPath(input);
     const page = positiveInteger(input.page ?? 1);
     const discussions = await this.api<{ notes: GitLabNote[] }[]>(repo, endpoint + "/discussions", { per_page: PAGE_SIZE, page });
-    const comments: GitHubComment[] = discussions.flatMap(group => group.notes.filter(note => !note.system).map(note => {
+    const comments: ForgeComment[] = discussions.flatMap(group => group.notes.filter(note => !note.system).map(note => {
       const path = note.position?.new_path ?? note.position?.old_path;
       const line = note.position?.new_line ?? note.position?.old_line;
       return { id: String(note.id), kind: path ? "inline" : "comment", author: note.author?.username ?? "", body: note.body,

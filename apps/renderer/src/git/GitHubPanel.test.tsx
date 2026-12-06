@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { GitHubItem, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { ForgeItem, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { previewGithubSource } from "../preview/githubPreview";
@@ -14,7 +14,7 @@ afterEach(() => { cleanup(); window.history.replaceState({}, "", "/"); localStor
 function realGithubClient() {
   const state = { authenticated: true, ready: false, revision: 0, receiptError: "", headOid: "preview-head-44" };
   const command = vi.fn(async (_name: string, _input: unknown) => ({ requestId: "github-action" }));
-  const updateItem = (item: GitHubItem) => item.number === 44 ? { ...item, title: `${state.ready ? "Ready" : "Draft"} model hub v${state.revision}`, draft: !state.ready, headOid: state.headOid } : item;
+  const updateItem = (item: ForgeItem) => item.number === 44 ? { ...item, title: `${state.ready ? "Ready" : "Draft"} model hub v${state.revision}`, draft: !state.ready, headOid: state.headOid } : item;
   const query = vi.fn(async (name, input) => {
     if (name === "git.repository.get") return { workspaceId: input.workspaceId, isRepository: true, branch: "feat/model-hub", headOid: "local-head", changes: [], ahead: 0, behind: 0 };
     if (name === "github.auth.get") return { available: true, authenticated: state.authenticated, host: "github.com" };

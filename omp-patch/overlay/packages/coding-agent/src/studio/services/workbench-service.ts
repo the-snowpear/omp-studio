@@ -191,7 +191,13 @@ export class StudioWorkbenchService {
 		this.nativePreferences = new StudioNativePreferencesService(session);
 		this.computerWorkspace = new StudioComputerWorkspaceService(session);
 		this.featureSettings = new StudioFeatureSettingsService(session, this.computerWorkspace);
-		this.settingsRegistry = new StudioSettingsRegistryService(session, this.featureSettings, this.nativePreferences);
+		this.accounts = new StudioAccountStatusService(session);
+		this.settingsRegistry = new StudioSettingsRegistryService(
+			session,
+			this.accounts,
+			this.featureSettings,
+			this.nativePreferences,
+		);
 		this.portability = new StudioSessionPortabilityService(session);
 		this.compression = new StudioSessionCompressionService(session);
 		this.worktrees = new StudioSessionWorktreesService(session);
@@ -201,7 +207,6 @@ export class StudioWorkbenchService {
 		this.sessionGui = new StudioSessionGuiService(session);
 		this.agentBtw = new StudioAgentBtwService(session);
 		this.resources = new StudioResourceService(session);
-		this.accounts = new StudioAccountStatusService(session);
 		this.judgments = new StudioJudgmentService(session);
 		this.runtimeFeatures = new StudioRuntimeFeatureService(session, mcpManager);
 		this.catalog = new StudioRuntimeCatalogService(session, mcpManager, this.runtimeFeatures.mcpAuth);

@@ -41,11 +41,11 @@ function manifest(commands: OperatorCommandManifestEntry[]): OperatorCommandMani
 
 describe("mergeSlashCatalogWithManifest", () => {
   it("uses the static catalog only when the manifest is unavailable", () => {
-    const fallback = mergeSlashCatalogWithManifest();
+    const fallback = mergeSlashCatalogWithManifest(undefined, true);
     expect(fallback.some((command) => command.name === "compact")).toBe(true);
-    expect(fallback.length).toBe(visibleSlashCatalog().length);
+    expect(fallback.length).toBe(visibleSlashCatalog(true).length);
 
-    const runtime = mergeSlashCatalogWithManifest(manifest([entry({ id: "skill.only", name: "only", source: "skill" })]));
+    const runtime = mergeSlashCatalogWithManifest(manifest([entry({ id: "skill.only", name: "only", source: "skill" })]), true);
     expect(runtime.map((command) => command.name)).toEqual(["only"]);
     expect(runtime.some((command) => command.name === "compact")).toBe(false);
   });
@@ -54,16 +54,16 @@ describe("mergeSlashCatalogWithManifest", () => {
     const [schedule, sampling] = mergeSlashCatalogWithManifest(manifest([
       entry({ id: "builtin.schedule", name: "schedule", presentation: "terminal" }),
       entry({ id: "builtin.sampling", name: "sampling", presentation: "terminal" }),
-    ]));
+    ]), true);
     expect(schedule?.availability).toBe("available");
-    expect(resolveSlashExecute(schedule!, "10m /a plain-text prompt")).toEqual({ kind: "typed", name: "session.schedule.add", input: { when: "10m", text: "/a plain-text prompt" } });
-    expect(resolveSlashExecute(schedule!, "")).toEqual({ kind: "native-ui", ui: "scheduled-prompts" });
-    expect(resolveSlashExecute(schedule!, "list")).toEqual({ kind: "native-ui", ui: "scheduled-prompts" });
-    expect(resolveSlashExecute(schedule!, "cancel #7")).toEqual({ kind: "typed", name: "session.schedule.cancel", input: { id: 7 } });
-    expect(resolveSlashExecute(schedule!, "cancel all")).toEqual({ kind: "typed", name: "session.schedule.cancelAll", input: {} });
-    expect(resolveSlashExecute(sampling!, "top_p default")).toEqual({ kind: "typed", name: "session.sampling.set", input: { parameter: "topP", value: null } });
-    expect(resolveSlashExecute(sampling!, "temperature 0.4")).toEqual({ kind: "typed", name: "session.sampling.set", input: { parameter: "temperature", value: 0.4 } });
-    expect(resolveSlashExecute(sampling!, "")).toEqual({ kind: "native-ui", ui: "model-picker" });
+    expect(resolveSlashExecute(schedule!, "10m /a plain-text prompt", true)).toEqual({ kind: "typed", name: "session.schedule.add", input: { when: "10m", text: "/a plain-text prompt" } });
+    expect(resolveSlashExecute(schedule!, "", true)).toEqual({ kind: "native-ui", ui: "scheduled-prompts" });
+    expect(resolveSlashExecute(schedule!, "list", true)).toEqual({ kind: "native-ui", ui: "scheduled-prompts" });
+    expect(resolveSlashExecute(schedule!, "cancel #7", true)).toEqual({ kind: "typed", name: "session.schedule.cancel", input: { id: 7 } });
+    expect(resolveSlashExecute(schedule!, "cancel all", true)).toEqual({ kind: "typed", name: "session.schedule.cancelAll", input: {} });
+    expect(resolveSlashExecute(sampling!, "top_p default", true)).toEqual({ kind: "typed", name: "session.sampling.set", input: { parameter: "topP", value: null } });
+    expect(resolveSlashExecute(sampling!, "temperature 0.4", true)).toEqual({ kind: "typed", name: "session.sampling.set", input: { parameter: "temperature", value: 0.4 } });
+    expect(resolveSlashExecute(sampling!, "", true)).toEqual({ kind: "native-ui", ui: "model-picker" });
     expect(visibleSlashCatalog(true).find(row => row.name === "schedule")?.description).toBe("定时发送纯文本提示词");
     expect(visibleSlashCatalog(false).find(row => row.name === "schedule")?.description).toBe("Schedule a plain-text prompt for later");
   });
@@ -110,7 +110,7 @@ describe("mergeSlashCatalogWithManifest", () => {
     const schedule = visibleSlashCatalog(false).find(row => row.name === "schedule")!;
     const onSchedule = vi.fn(async () => true);
     const bootstrap = vi.fn();
-    const context = { client: { bootstrap }, preview: false, sessionId: "caller-session", onSchedule } as unknown as SlashExecution;
+    const context = { client: { bootstrap }, preview: false, sessionId: "caller-session", zh: false, onSchedule } as unknown as SlashExecution;
     expect(await executeSlashCommand(schedule, "cancel #7", context)).toBe(true);
     expect(onSchedule).toHaveBeenCalledWith(expect.objectContaining({ name: "session.schedule.cancel", input: { id: 7, sessionId: "caller-session" } }));
     expect(bootstrap).not.toHaveBeenCalled();
@@ -122,21 +122,21 @@ describe("mergeSlashCatalogWithManifest", () => {
       entry({ id: "extension.review", name: "review", source: "extension", argumentSchema: { type: "string" } }),
       entry({ id: "prompt-template.release", name: "release", source: "prompt-template" }),
       entry({ id: "file-command.deploy", name: "deploy", source: "file-command" }),
-    ]));
+    ]), true);
 
     expect(commands.map((command) => command.name)).toEqual(["audit", "review", "release", "deploy"]);
     expect(commands.map((command) => command.source)).toEqual(["skill", "extension", "prompt-template", "file-command"]);
-    expect(resolveSlashExecute(commands[0]!, "--strict")).toEqual({
+    expect(resolveSlashExecute(commands[0]!, "--strict", true)).toEqual({
       kind: "invoke",
       commandId: "skill.audit",
       arguments: "--strict",
     });
-    expect(resolveSlashExecute(commands[1]!, "--owner luna")).toEqual({
+    expect(resolveSlashExecute(commands[1]!, "--owner luna", true)).toEqual({
       kind: "invoke",
       commandId: "extension.review",
       arguments: "--owner luna",
     });
-    expect(resolveSlashExecute(commands[3]!, "--dry-run")).toEqual({
+    expect(resolveSlashExecute(commands[3]!, "--dry-run", true)).toEqual({
       kind: "invoke",
       commandId: "file-command.deploy",
       arguments: "--dry-run",
@@ -148,7 +148,7 @@ describe("mergeSlashCatalogWithManifest", () => {
       entry({ id: "builtin.model", name: "model", description: "Runtime model", source: "builtin" }),
       entry({ id: "runtime.pause", name: "pause", description: "Runtime pause", source: "builtin" }),
       entry({ id: "builtin.missing", name: "missing", availability: "blocked" }),
-    ]));
+    ]), true);
 
     expect(commands[0]).toMatchObject({ name: "model", description: "Runtime model", select: "native-ui", ui: "model-picker", invokeId: "builtin.model" });
     expect(commands[1]).toMatchObject({ name: "pause", select: "run-now", typed: { name: "runtime.pause" }, invokeId: "runtime.pause" });
@@ -159,57 +159,57 @@ describe("mergeSlashCatalogWithManifest", () => {
     const commands = mergeSlashCatalogWithManifest(manifest([
       entry({ id: "skill.model", name: "model", source: "skill" }),
       entry({ id: "extension.plan", name: "plan", source: "extension" }),
-    ]));
+    ]), true);
 
     expect(commands[0]).toMatchObject({ name: "model", select: "run-now", invokeId: "skill.model" });
     expect(commands[1]).toMatchObject({ name: "plan", select: "run-now", invokeId: "extension.plan" });
-    expect(resolveSlashExecute(commands[0]!, "")).toEqual({ kind: "invoke", commandId: "skill.model", arguments: "" });
-    expect(resolveSlashExecute(commands[1]!, "")).toEqual({ kind: "invoke", commandId: "extension.plan", arguments: "" });
+    expect(resolveSlashExecute(commands[0]!, "", true)).toEqual({ kind: "invoke", commandId: "skill.model", arguments: "" });
+    expect(resolveSlashExecute(commands[1]!, "", true)).toEqual({ kind: "invoke", commandId: "extension.plan", arguments: "" });
   });
 
   it("fails closed for terminal-only commands without a local mapping", () => {
     const [terminal] = mergeSlashCatalogWithManifest(manifest([
       entry({ id: "builtin.shell", name: "shell", presentation: "terminal" }),
-    ]));
+    ]), true);
     expect(terminal).toMatchObject({ availability: "disabled" });
-    expect(resolveSlashExecute(terminal!, "")).toEqual({ kind: "none" });
+    expect(resolveSlashExecute(terminal!, "", true)).toEqual({ kind: "none" });
   });
 
   it("keeps a chip mapping executable instead of turning it into a no-op", () => {
     const [fast] = mergeSlashCatalogWithManifest(manifest([
       entry({ id: "builtin.fast", name: "fast", source: "builtin" }),
-    ]));
+    ]), true);
     expect(fast).toMatchObject({ select: "chip", typed: { name: "session.fast.set" } });
-    expect(resolveSlashExecute(fast!, "")).toEqual({ kind: "typed", name: "session.fast.set", input: { enabled: true } });
+    expect(resolveSlashExecute(fast!, "", true)).toEqual({ kind: "typed", name: "session.fast.set", input: { enabled: true } });
   });
 
   it("uses the explicit catalog through planning and slash readiness", () => {
     const runtime = mergeSlashCatalogWithManifest(manifest([
       entry({ id: "skill.dynamic", name: "dynamic", source: "skill" }),
-    ]));
+    ]), true);
     const dynamic = snapshotFromText("/dynamic");
-    expect(planComposerSend(dynamic, runtime)).toMatchObject({ kind: "execute", command: { invokeId: "skill.dynamic" }, args: "" });
-    expect(composerSlashExecute(dynamic, runtime)).toMatchObject({ kind: "execute", command: { invokeId: "skill.dynamic" } });
+    expect(planComposerSend(dynamic, runtime, true)).toMatchObject({ kind: "execute", command: { invokeId: "skill.dynamic" }, args: "" });
+    expect(composerSlashExecute(dynamic, runtime, true)).toMatchObject({ kind: "execute", command: { invokeId: "skill.dynamic" } });
 
     const removedBuiltin = snapshotFromText("/compact");
-    expect(planComposerSend(removedBuiltin, runtime).kind).toBe("prompt");
-    expect(composerSlashExecute(removedBuiltin, runtime)).toBeUndefined();
+    expect(planComposerSend(removedBuiltin, runtime, true).kind).toBe("prompt");
+    expect(composerSlashExecute(removedBuiltin, runtime, true)).toBeUndefined();
 
-    const previewCatalog = mergeSlashCatalogWithManifest();
-    expect(composerSlashExecute(removedBuiltin, previewCatalog)?.command.name).toBe("compact");
+    const previewCatalog = mergeSlashCatalogWithManifest(undefined, true);
+    expect(composerSlashExecute(removedBuiltin, previewCatalog, true)?.command.name).toBe("compact");
   });
 });
 
 it("bare /btw is executable so it opens history without a model prompt", () => {
-  const command = visibleSlashCatalog().find(item => item.name === "btw")!;
+  const command = visibleSlashCatalog(true).find(item => item.name === "btw")!;
   expect(command.select).toBe("run-now");
-  expect(resolveSlashExecute(command, "")).toEqual({ kind: "typed", name: "btw.ask", input: { question: "" } });
+  expect(resolveSlashExecute(command, "", true)).toEqual({ kind: "typed", name: "btw.ask", input: { question: "" } });
 });
 
 it("opens session files even when the Runtime advertises no local command", () => {
-  const catalog = composerSlashCatalog(manifest([entry()]));
+  const catalog = composerSlashCatalog(manifest([entry()]), true);
   expect(catalog.map(command => command.name)).toEqual(["local", "test"]);
-  expect(composerSlashExecute(snapshotFromText("/local"), catalog)?.command.ui).toBe("local-files");
-  expect(composerSlashExecute(snapshotFromText("/local review notes.md"), catalog))
+  expect(composerSlashExecute(snapshotFromText("/local"), catalog, true)?.command.ui).toBe("local-files");
+  expect(composerSlashExecute(snapshotFromText("/local review notes.md"), catalog, true))
     .toMatchObject({ kind: "execute", command: { name: "local", ui: "local-files" }, args: "review notes.md" });
 });

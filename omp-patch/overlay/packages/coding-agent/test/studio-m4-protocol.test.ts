@@ -4,6 +4,36 @@ import { parseStudioRequest, StudioFrameError } from "@oh-my-pi/pi-coding-agent/
 const base = { type: "studio.request" as const, requestId: "request-m4", runtimeEpoch: 1 };
 
 describe("M4 Runtime protocol mirror", () => {
+	test("workbench domain entry rejects array payloads", () => {
+		const operation = Object.assign([], { kind: "skills.managed.list", sessionId: "session-1" });
+		expect(() => parseStudioRequest({ ...base, operation })).toThrow(StudioFrameError);
+	});
+
+	test("ordinary workbench reads ignore extra fields while validating their own inputs", () => {
+		for (const operation of [
+			{ kind: "accounts.status", refresh: true, cursor: "ignored", futureOption: true },
+			{ kind: "services.list", limit: "ignored", futureOption: true },
+			{ kind: "services.logs", name: "server", instanceId: "instance-1", cursor: 0, lines: 10, futureOption: true },
+			{ kind: "services.leftovers.list", futureOption: true },
+			{ kind: "tokens.count", text: "hello", futureOption: true },
+			{ kind: "runtime.models.list", modelKind: "chat", limit: 10, lines: "ignored", futureOption: true },
+			{ kind: "runtime.models.describe", selector: "openai/gpt-5", futureOption: true },
+		] as const) {
+			expect(parseStudioRequest({ ...base, operation }).operation).toEqual(operation);
+		}
+		for (const operation of [
+			{ kind: "accounts.status", refresh: "yes" },
+			{ kind: "services.logs", name: "server", instanceId: "instance-1", cursor: "bad" },
+			{ kind: "runtime.models.list", limit: 0 },
+			{ kind: "tokens.count", text: 123 },
+			{ kind: "services.stop", name: "server", instanceId: "instance-1", futureOption: true },
+			{ kind: "runtime.settings.get", checkHindsight: "yes" },
+			{ kind: "browser.relayHost.status", sessionId: "session-1", probeHealth: "yes" },
+		]) {
+			expect(() => parseStudioRequest({ ...base, operation })).toThrow(StudioFrameError);
+		}
+	});
+
 	test("parses interaction responses and explicit TUI transfer", () => {
 		expect(
 			parseStudioRequest({
@@ -130,6 +160,7 @@ describe("M4 Runtime protocol mirror", () => {
 		for (const operation of [
 			{ kind: "agent.list", includeTerminal: true },
 			{ kind: "agent.spawn", definition: "researcher", assignment: "audit", isolation: "patch", effort: "hi" },
+			{ kind: "agent.spawn", definition: "researcher", steps: ["inspect", "report"], model: ["openai/gpt-5"] },
 			{ kind: "agent.send", agentId: "Child-1", expectedGeneration: 1, text: "continue", mode: "steer" },
 			{
 				kind: "agent.send",
@@ -151,6 +182,16 @@ describe("M4 Runtime protocol mirror", () => {
 		for (const operation of [
 			{ kind: "agent.spawn", definition: "researcher", assignment: "audit", isolation: "none" },
 			{ kind: "agent.spawn", definition: "researcher", assignment: "audit", effort: "high" },
+			{ kind: "agent.spawn", definition: "researcher" },
+			{ kind: "agent.spawn", definition: "researcher", assignment: "audit", steps: ["inspect"] },
+			{ kind: "agent.spawn", definition: "researcher", steps: [] },
+			{ kind: "agent.spawn", definition: "researcher", steps: ["inspect", " "] },
+			{ kind: "agent.spawn", definition: "researcher", steps: ["x".repeat(65537)] },
+			{ kind: "agent.spawn", definition: "researcher", assignment: "audit", model: ["a/b", "c/d"] },
+			{ kind: "agent.get", agentId: "x".repeat(513) },
+			{ kind: "agent.get", agentId: "" },
+			{ kind: "agent.send", agentId: "Child-1", expectedGeneration: 1, text: " ", mode: "prompt" },
+			{ kind: "agent.send", agentId: "Child-1", expectedGeneration: 1, text: "x".repeat(65537), mode: "prompt" },
 			{ kind: "agent.send", agentId: "Child-1", expectedGeneration: 0, text: "continue", mode: "prompt" },
 			{
 				kind: "agent.send",

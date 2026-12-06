@@ -1,6 +1,6 @@
 import type { SettingsRegistryItem } from "@omp-studio/studio-protocol";
 import type { ActiveSettingsGroup } from "../catalog";
-import { FEATURE_SETTINGS_DEFINITIONS } from "./localeOverrides";
+import { FEATURE_SETTINGS_BY_KEY } from "./featureDefinitions";
 
 const TAB_GROUPS: Readonly<Record<string, ActiveSettingsGroup>> = {
   appearance: "appearance", interaction: "interaction", context: "context", memory: "context",
@@ -34,7 +34,7 @@ const NATIVE_GROUPS: Readonly<Record<string, ActiveSettingsGroup>> = { Approvals
 export function settingsRegistryGroup(item: Pick<SettingsRegistryItem, "id" | "tab" | "group">): ActiveSettingsGroup {
   const explicit = KEY_GROUPS[item.id];
   if (explicit) return explicit;
-  const legacy = FEATURE_SETTINGS_DEFINITIONS.find(row => row.key === item.id);
+  const legacy = FEATURE_SETTINGS_BY_KEY[item.id];
   if (legacy) return legacy.key === "retry.fallbackOn" ? "models" : legacy.key === "bash.gitGuard" ? "permissions" : LEGACY_GROUPS[legacy.group] ?? TAB_GROUPS[legacy.group] ?? "maintenance";
   const prefix = PREFIX_GROUPS.find(([name]) => item.id.startsWith(name));
   return prefix?.[1] ?? NATIVE_GROUPS[item.group ?? ""] ?? TAB_GROUPS[item.tab] ?? "maintenance";

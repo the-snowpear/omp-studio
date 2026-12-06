@@ -46,8 +46,7 @@ import type { AgentSession } from "../../session/agent-session";
 import { BACKGROUND_TAN_DISPATCH_MESSAGE_TYPE } from "../../session/messages";
 import type { SessionEntry } from "../../session/session-entries";
 import { loadEntriesFromFile } from "../../session/session-loader";
-import type { SessionManager } from "../../session/session-manager";
-import { SessionManager as NativeSessionManager } from "../../session/session-manager";
+import { SessionManager } from "../../session/session-manager";
 import { TaskTool } from "../../task";
 import type { TaskEffort } from "../../thinking/levels";
 import type { ToolSession } from "../../tools";
@@ -58,6 +57,7 @@ import { setStudioThreadInteraction } from "../services/studio-thread-service";
 import { reconstructSessionBranch, StudioAgentConversationService } from "../services/agent-conversation-service";
 import {
 	StudioAgentHubService,
+	type StudioAgentSnapshot,
 	type StudioAgentTelemetryPort,
 	type StudioAgentUsage,
 } from "../services/agent-hub-service";
@@ -97,7 +97,6 @@ import {
 	type StudioMainWorkerSupervisor,
 } from "./worker-supervisor";
 import { createStudioEvalBridge } from "./eval-bridge";
-import type { StudioAgentSnapshot } from "../services/agent-hub-service";
 import { generateTanName } from "../../modes/controllers/tan-command-controller";
 import { generateTaskName } from "../../task/name-generator";
 installStudioRuntimePorts();
@@ -677,7 +676,7 @@ export function createStudioHostRuntime(
 		fork: async input => {
 			await session.sessionManager.ensureOnDisk();
 			await session.sessionManager.flush();
-			return await NativeSessionManager.forkFrom(input.parentFile, input.cwd, input.sessionDir, undefined, {
+			return await SessionManager.forkFrom(input.parentFile, input.cwd, input.sessionDir, undefined, {
 				suppressBreadcrumb: true,
 				sessionFile: input.cloneFile,
 			});

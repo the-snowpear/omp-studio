@@ -16,6 +16,12 @@ import { cfgSttEnabled, cfgSttLanguage, cfgSttSubmitTrigger } from "../../stt/se
 import { resolveSttRoleModel, sttProviderAllowed } from "../../stt/stt-controller";
 import type { DictationConfiguration } from "../dictation-protocol";
 
+/** Effective STT route and the public consent configuration inspected together. */
+export interface DictationConfigurationInspection {
+	model: Model<Api> | undefined;
+	configuration: DictationConfiguration;
+}
+
 function localMode(spec: SttModelSpec): "streaming" | "segmented" {
 	return spec.engine === "sherpa" && spec.mode === "online" ? "streaming" : "segmented";
 }
@@ -24,10 +30,7 @@ function localMode(spec: SttModelSpec): "streaming" | "segmented" {
 export function inspectDictationConfiguration(
 	session: AgentSession,
 	available: boolean,
-): {
-	model: Model<Api> | undefined;
-	configuration: DictationConfiguration;
-} {
+): DictationConfigurationInspection {
 	const settings = session.settings;
 	// Include unauthed models so a missing credential cannot silently switch the
 	// configured voice provider to a local fallback during first-use inspection.

@@ -171,11 +171,8 @@ export function ComposerModelMenu({
   ], [zh]);
   const parsedSelector = resolveModelSelector(search, data?.availableModels ?? []);
   const query = (parsedSelector?.model.selector ?? search.trim()).toLowerCase();
-  const slash = query.indexOf("/");
-  const groupQuery = slash < 0 ? scope : query.slice(0, slash);
-  const modelQuery = slash < 0 ? query : query.slice(slash + 1);
-  const filtered = groups.filter(group => !groupQuery || group.providerId.toLowerCase() === groupQuery)
-    .map(group => ({ ...group, models: group.models.filter(model => (model.name + " " + model.id).toLowerCase().includes(modelQuery)) })).filter(group => group.models.length);
+  const filtered = groups.filter(group => !scope || group.providerId.toLowerCase() === scope)
+    .map(group => ({ ...group, models: group.models.filter(model => `${model.name} ${model.id} ${model.selector}`.toLowerCase().includes(query)) })).filter(group => group.models.length);
   const effortId = effortItems[effortIndex]?.id;
   const effort = effortId === undefined || effortId === "keep" ? undefined : effortId as SessionThinkingSelector;
   const effortShown = effortItems[effortScrub ?? effortIndex];
@@ -319,7 +316,7 @@ export function ComposerModelMenu({
             {filtered.length === 0 ? (
               /* A filter that matches nothing is not an empty catalog: say so
                  separately, otherwise the list looks like the models are gone. */
-              <div className="rms-empty">{groups.length > 0 && (groupQuery || modelQuery) ? t("composer.noMatchingModels") : t("composer.noAvailableModels")}</div>
+              <div className="rms-empty">{groups.length > 0 && (scope || query) ? t("composer.noMatchingModels") : t("composer.noAvailableModels")}</div>
             ) : (
               filtered.map((group) => (
                 <div className="rms-group" key={group.providerId} role="group" aria-label={group.providerName}>
@@ -391,14 +388,13 @@ export function ComposerModelPicker({
   can: (id: string) => boolean;
   /** Explicit selection may start or resume the viewed session. */
   canStartSession?: boolean;
-  busy: boolean;
   onRun: <T extends CommandName>(name: T, input: CommandInput<T>) => Promise<boolean>;
   /** Increment to open the model menu from `/model`. */
   openNonce?: number;
 }) {
   const [menu, setMenu] = useState<MenuKind>("none");
-  const [data, setData] = useState<ModelConfigReadModel | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [realData, setRealData] = useState<ModelConfigReadModel | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
   const [previewPick, setPreviewPick] = useState<ComposerPick | null>(null);
   // Task 子代理模式：菜单内切换，激活后列表选择的是会话级 Task 模型而非会话模型。
@@ -407,6 +403,8 @@ export function ComposerModelPicker({
   const [selecting, setSelecting] = useState(false);
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
+  const previewData = useMemo(() => preview ? createPreviewModelConfig(zh) : null, [preview, zh]);
+  const data = preview ? previewData : realData;
 
   useEffect(() => {
     if (openNonce > 0) setMenu("model");
@@ -418,7 +416,7 @@ export function ComposerModelPicker({
   useEffect(() => {
     let cancelled = false;
     if (preview) {
-      setData(createPreviewModelConfig(zh));
+      setRealData(null);
       setLoadError(null);
       setLoading(false);
       return () => {
@@ -430,12 +428,12 @@ export function ComposerModelPicker({
       .query("models.get", {})
       .then((next) => {
         if (cancelled) return;
-        setData(next);
+        setRealData(next);
         setLoadError(next.unavailableReason ?? null);
       })
       .catch((error: unknown) => {
         if (cancelled) return;
-        setLoadError(hostErrorMessage(error, "models.get failed"));
+        setLoadError(error);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -443,7 +441,7 @@ export function ComposerModelPicker({
     return () => {
       cancelled = true;
     };
-  }, [menuOpen, preview, client, refreshKey, zh]);
+  }, [menuOpen, preview, client, refreshKey]);
 
   // 预览：无显式选择时默认跟随 default 角色（退而求其次第一个有模型的角色）。
   useEffect(() => {
@@ -634,7 +632,7 @@ export function ComposerModelPicker({
           <ComposerModelMenu
             data={data}
             loading={loading}
-            loadError={loadError}
+            loadError={typeof loadError === "string" ? loadError : loadError == null ? null : hostErrorMessage(loadError, zh ? "模型目录读取失败" : "Could not load model catalog")}
             preview={preview}
             disabled={selecting || (taskPicking ? !taskReady : !modelReady)}
             footer={!taskPicking ? <AdvancedSampling client={client} sessionId={snapshot?.sessionId} modelSelector={pick?.selector} preview={preview} can={can} /> : null}

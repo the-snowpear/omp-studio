@@ -193,6 +193,7 @@ function OperatorCommandForm({ manifest, busy, enabled, onInvoke }: { manifest: 
   const { t } = useI18n();
   const [selected, setSelected] = useState("");
   const [args, setArgs] = useState("{}");
+  const [invalidJson, setInvalidJson] = useState(false);
   const command = manifest.commands.find((entry) => entry.id === selected);
   return (
     <section>
@@ -200,12 +201,22 @@ function OperatorCommandForm({ manifest, busy, enabled, onInvoke }: { manifest: 
       <p className="dock-group-hint">{t("shell.operatorCommandFormHint")}</p>
       <div className="dock-form-row">
         <AppSelect className="select" value={selected} onChange={(event) => setSelected(event.target.value)}>
-          <option value="">Select command</option>
+          <option value="">{t("shell.operatorCommandSelect")}</option>
           {manifest.commands.filter((entry) => entry.presentation === "generic-form" && entry.availability === "available").map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </AppSelect>
-        <input className="input" value={args} onChange={(event) => setArgs(event.target.value)} aria-label="Command arguments JSON" placeholder="{}" />
-        <button className="btn primary" disabled={!command || !enabled || busy} onClick={() => { try { onInvoke(command!.id, JSON.parse(args)); } catch { /* malformed JSON stays local */ } }}>Invoke</button>
+        <input className="input" value={args} onChange={event => {
+          setArgs(event.target.value);
+          setInvalidJson(false);
+        }} aria-label={t("shell.operatorCommandArgsJson")} aria-invalid={invalidJson || undefined} placeholder="{}" />
+        <button className="btn primary" disabled={!command || !enabled || busy} onClick={() => {
+          let parsed: unknown;
+          try { parsed = JSON.parse(args); }
+          catch { setInvalidJson(true); return; }
+          setInvalidJson(false);
+          onInvoke(command!.id, parsed);
+        }}>{t("shell.operatorCommandInvoke")}</button>
       </div>
+      {invalidJson ? <p role="alert" className="muted small">{t("shell.operatorCommandInvalidJson")}</p> : null}
     </section>
   );
 }
@@ -1420,7 +1431,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     sessionCreating,
     newConversation: !preview && isNewConversation,
   });
-  const slashExecuteReady = composerSlashExecute(draft, slashCatalog) !== undefined;
+  const slashExecuteReady = composerSlashExecute(draft, slashCatalog, zh) !== undefined;
   const testRerunDisabled = !promptChannelReady || running || pendingInteraction !== null;
   const testRerunTitle = running
     ? (zh ? "进行中" : "In progress")
@@ -1721,7 +1732,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   // 草稿恢复方式由调用方决定（输入框草稿回填 vs 排队条目回队）。
   const dispatchPrompt = async (payload: ComposerSnapshot, options?: { readonly asFollowUp?: boolean; readonly waitForReady?: boolean }): Promise<boolean> => {
     if (!promptDispatchGate.tryEnter()) return false;
-    const plan = planComposerSend(payload, slashCatalog);
+    const plan = planComposerSend(payload, slashCatalog, zh);
     let outboundPayload = payload;
     let optimisticRequestId: string | undefined;
     let readySessionId: SessionId | undefined;
@@ -1895,7 +1906,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (promptDispatchGate.busy && !composerRunning) return;
     if (await composerInputRef.current?.waitForAttachments?.() === false) return;
     const payload = composerInputRef.current?.getSnapshot() ?? draftLive.current;
-    const slash = composerSlashExecute(payload, slashCatalog);
+    const slash = composerSlashExecute(payload, slashCatalog, zh);
     // Opening the file window is local UI, including while the Runtime is awaiting an answer.
     if (slash?.command.ui === "local-files") {
       replaceDraft(emptySnapshot());
@@ -2098,7 +2109,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (!steerNowEnabled) return;
     setSending(true);
     try {
-      const planned = planComposerSend(snapshotOfEntry(target), slashCatalog);
+      const planned = planComposerSend(snapshotOfEntry(target), slashCatalog, zh);
       if (planned.kind === "execute") {
         setComposerError(zhRef.current ? "当前回合进行中，斜杠指令请等结束后再发。" : "A turn is running; wait until it finishes before sending slash commands.");
         return;
@@ -3075,7 +3086,6 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   {...(!executionMatches || snapshot === undefined ? {} : { snapshot })}
                   can={can}
                   canStartSession={canPrepareModel}
-                  busy={busy}
                   onRun={runModelPreference}
                   openNonce={modelMenuNonce}
                 />
@@ -3124,7 +3134,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                           return;
                         }
                         const payload = composerInputRef.current?.getSnapshot() ?? draftLive.current;
-                        if (composerSlashExecute(payload, slashCatalog) !== undefined) {
+                        if (composerSlashExecute(payload, slashCatalog, zh) !== undefined) {
                           void sendPrompt();
                           return;
                         }

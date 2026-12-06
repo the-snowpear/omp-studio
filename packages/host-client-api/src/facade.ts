@@ -70,7 +70,6 @@ import {
   clientError,
   unavailableError,
   validateEnvelope,
-  validateOptions,
   type RegistryEntry,
   type FacadeContext,
   type FacadeSubscriptions,
@@ -232,7 +231,6 @@ export class StudioHostClientFacade implements ClientTransport {
   }
 
   constructor(options: StudioHostClientFacadeOptions) {
-    validateOptions(options);
     this.#options = options;
     this.#registry = new CommandRegistry(options.registryCapacity ?? DEFAULT_REGISTRY_CAPACITY);
     this.#bus = new HostEventBus(options.authority.authorityEpoch, () => options.diagnostics.now(), () => this.#runtime.eventContext());

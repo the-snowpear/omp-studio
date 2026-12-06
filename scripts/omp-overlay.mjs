@@ -142,7 +142,8 @@ export async function captureOverlay(targetDirectory = ompSourceDirectory, root 
     let current;
     try {
       current = await readFile(source);
-    } catch {
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
       missing.push(file);
       continue;
     }
@@ -184,8 +185,9 @@ export async function overlayHash(root = overlayRoot) {
 export async function assertOverlayPresent(root = overlayRoot) {
   try {
     const info = await stat(root);
-    if (!info.isDirectory()) throw new Error("not a directory");
-  } catch {
+    if (!info.isDirectory()) throw new Error(`Overlay path is not a directory: ${root}`);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
     throw new Error(`Overlay directory is missing: ${root}`);
   }
   const files = await overlayFiles(root);

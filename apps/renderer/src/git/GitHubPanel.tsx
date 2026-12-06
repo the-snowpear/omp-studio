@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { GitHubAuthReadModel, GitHubComment, GitHubFile, GitHubFileDiff, GitHubItem, GitHubItemDetail, GitHubItemKind, GitHubItemPage, GitHubListInput, GitHubOperation, GitHubReference, GitHubRepository, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import type { ForgeAuthReadModel, ForgeComment, ForgeFile, ForgeFileDiff, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemPage, ForgeListInput, ForgeRepository, GitHubOperation, GitHubReference, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { AppSelect } from "../AppSelect";
 import { Icon } from "../icons";
 import { MarkdownText } from "../conversation/markdown";
@@ -14,7 +14,7 @@ import { useOptionalGitWorkspace } from "./GitWorkspaceContext";
 import type { GitOpenIntent } from "./GitWorkbench";
 
 export function GitHubPanel({ client, workspaceId, kind, onReference, visible = true, intent, provider = "github" }: {
-  client: StudioClient; workspaceId?: WorkspaceId; kind: GitHubItemKind; visible?: boolean; intent?: GitOpenIntent; provider?: ForgeProvider; onReference: (reference: GitHubReference) => void;
+  client: StudioClient; workspaceId?: WorkspaceId; kind: ForgeItemKind; visible?: boolean; intent?: GitOpenIntent; provider?: ForgeProvider; onReference: (reference: GitHubReference) => void;
 }) {
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -25,7 +25,7 @@ export function GitHubPanel({ client, workspaceId, kind, onReference, visible = 
   const source = useMemo(() => gitlab ? (preview ? createPreviewGitLabSource(() => language.current) : gitlabSource(client))
     : (preview ? createPreviewGithubSource(() => language.current) : githubSource(client)), [preview, client, gitlab]);
   const target = preview ? "preview-git" as WorkspaceId : workspaceId;
-  const [repositoriesState, setRepositoriesState] = useState<{ source: GitHubSource; target: WorkspaceId; repositories: readonly GitHubRepository[] }>();
+  const [repositoriesState, setRepositoriesState] = useState<{ source: GitHubSource; target: WorkspaceId; repositories: readonly ForgeRepository[] }>();
   const repositories = target !== undefined && repositoriesState?.source === source && repositoriesState.target === target ? repositoriesState.repositories : undefined;
   const shared = useOptionalGitWorkspace();
   const githubRevision = preview ? 0 : shared?.githubRevision ?? 0;
@@ -37,7 +37,7 @@ export function GitHubPanel({ client, workspaceId, kind, onReference, visible = 
   if (authOwner.current.source !== source || authOwner.current.target !== target || authOwner.current.remote !== remote) { authOwner.current = { source, target, remote }; authGeneration.current++; }
   const [pendingRemote, setPendingRemote] = useState(intent?.remote);
   const [detailIntent, setDetailIntent] = useState(intent);
-  const [authState, setAuthState] = useState<{ source: GitHubSource; target: WorkspaceId; remote: string; auth: GitHubAuthReadModel }>();
+  const [authState, setAuthState] = useState<{ source: GitHubSource; target: WorkspaceId; remote: string; auth: ForgeAuthReadModel }>();
   const auth = target !== undefined && authState?.source === source && authState.target === target && authState.remote === remote ? authState.auth : undefined;
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -53,7 +53,7 @@ export function GitHubPanel({ client, workspaceId, kind, onReference, visible = 
       if (!current) return;
       setRepositoriesState({ source, target: requestedTarget, repositories: result.repositories });
       setRemote(prior => result.repositories.some(repo => repo.remote === prior) ? prior : (result.repositories.find(repo => repo.remote === "origin") ?? result.repositories[0])?.remote ?? "");
-    }, cause => { if (current) setError(hostErrorMessage(cause, t("github.failed"))); });
+    }, cause => { if (current) setError(hostErrorMessage(cause, t("forge.failed"))); });
     return () => { current = false; };
   }, [source, target, refresh, githubRevision, visible, setRemote]);
   useEffect(() => { setPendingRemote(intent?.remote); setDetailIntent(intent); }, [intent?.key]);
@@ -71,9 +71,9 @@ export function GitHubPanel({ client, workspaceId, kind, onReference, visible = 
     setError("");
     void source.query("github.auth.get", { workspaceId: requestedTarget, remote: requestedRemote }).then(value => {
       if (current) setAuthState({ source, target: requestedTarget, remote: requestedRemote, auth: value });
-    }, cause => { if (current) setError(hostErrorMessage(cause, t("github.failed"))); });
+    }, cause => { if (current) setError(hostErrorMessage(cause, t("forge.failed"))); });
     return () => { current = false; };
-  }, [source, target, remote, refresh, githubRevision, visible, gitlab ? resolvedLanguage : ""]);
+  }, [source, target, remote, refresh, githubRevision, visible, preview && gitlab ? resolvedLanguage : ""]);
   const login = async () => {
     const generation = authGeneration.current;
     const currentRemote = remote;
@@ -83,7 +83,7 @@ export function GitHubPanel({ client, workspaceId, kind, onReference, visible = 
       const operation: GitHubOperation = { kind: "auth.login", host: repository?.host ?? "github.com" };
       if (!preview && shared) {
         const result = await shared.executeGithub(operation, currentRemote);
-        if (!result.completed && "error" in result && authGeneration.current === generation) setError(hostErrorMessage(result.error, t("github.failed")));
+        if (!result.completed && "error" in result && authGeneration.current === generation) setError(hostErrorMessage(result.error, t("forge.failed")));
       } else {
         if (!preview) {
           const handle = await client.command("github.execute", {
@@ -95,7 +95,7 @@ export function GitHubPanel({ client, workspaceId, kind, onReference, visible = 
         }
         if (authGeneration.current === generation) setRefresh(value => value + 1);
       }
-    } catch (cause) { if (authGeneration.current === generation) setError(hostErrorMessage(cause, t("github.failed"))); }
+    } catch (cause) { if (authGeneration.current === generation) setError(hostErrorMessage(cause, t("forge.failed"))); }
     finally { if (authGeneration.current === generation) setLoginBusy(false); }
   };
   if (!target) return <div className="gh-empty">{t("github.chooseProject")}</div>;
@@ -119,7 +119,7 @@ export function GitHubPanel({ client, workspaceId, kind, onReference, visible = 
 }
 
 function GitHubCollection({ source, client, workspaceId, repository, kind, provider, preview, refresh, onReference, intent }: {
-  source: GitHubSource; client: StudioClient; workspaceId: WorkspaceId; repository: GitHubRepository; kind: GitHubItemKind; provider: ForgeProvider; preview: boolean; refresh: number; intent?: GitOpenIntent; onReference: (reference: GitHubReference) => void;
+  source: GitHubSource; client: StudioClient; workspaceId: WorkspaceId; repository: ForgeRepository; kind: ForgeItemKind; provider: ForgeProvider; preview: boolean; refresh: number; intent?: GitOpenIntent; onReference: (reference: GitHubReference) => void;
 }) {
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -128,22 +128,22 @@ function GitHubCollection({ source, client, workspaceId, repository, kind, provi
   const { marks } = usePreviewMode();
   const shared = useOptionalGitWorkspace();
   const githubRevision = preview ? 0 : shared?.githubRevision ?? 0;
-  const [filter, setFilter] = useState<Pick<GitHubListInput, "search" | "label" | "state" | "assignedToMe" | "reviewRequested">>({ state: "open", ...(intent?.search ? { search: intent.search } : {}) });
+  const [filter, setFilter] = useState<Pick<ForgeListInput, "search" | "label" | "state" | "assignedToMe" | "reviewRequested">>({ state: "open", ...(intent?.search ? { search: intent.search } : {}) });
   const [search, setSearch] = useState(intent?.search ?? "");
   const [label, setLabel] = useState("");
-  const [page, setPage] = useState<GitHubItemPage>();
+  const [page, setPage] = useState<ForgeItemPage>();
   const [listBusy, setListBusy] = useState(false);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<number | undefined>(intent?.number);
-  const [detail, setDetail] = useState<GitHubItemDetail>();
-  const [comments, setComments] = useState<readonly GitHubComment[]>([]);
+  const [detail, setDetail] = useState<ForgeItemDetail>();
+  const [comments, setComments] = useState<readonly ForgeComment[]>([]);
   const [commentPage, setCommentPage] = useState<number>();
   const [detailBusy, setDetailBusy] = useState(false);
   const [detailError, setDetailError] = useState("");
-  const [files, setFiles] = useState<readonly GitHubFile[]>();
+  const [files, setFiles] = useState<readonly ForgeFile[]>();
   const [filePage, setFilePage] = useState<number>();
-  const [diffs, setDiffs] = useState<Record<string, GitHubFileDiff>>({});
+  const [diffs, setDiffs] = useState<Record<string, ForgeFileDiff>>({});
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [included, setIncluded] = useState<ReadonlySet<string>>(new Set());
   const [detailTab, setDetailTab] = useState("description");
@@ -169,7 +169,7 @@ function GitHubCollection({ source, client, workspaceId, repository, kind, provi
     setSearch(intent.search ?? "");
     setFilter({ state: "open", ...(intent.search ? { search: intent.search } : {}) });
   }, [intent?.key]);
-  const errorText = (cause: unknown) => hostErrorMessage(cause, t("github.failed")).includes("PR_HEAD_CHANGED") ? t("github.headChanged") : hostErrorMessage(cause, t("github.failed"));
+  const errorText = (cause: unknown) => hostErrorMessage(cause, t("forge.failed")).includes("PR_HEAD_CHANGED") ? t("github.headChanged") : hostErrorMessage(cause, t("forge.failed"));
 
   useEffect(() => {
     const version = ++listVersion.current;
@@ -207,7 +207,7 @@ function GitHubCollection({ source, client, workspaceId, repository, kind, provi
     return () => { detailVersion.current++; };
   }, [source, workspaceId, repository.remote, kind, selected, revision, refresh, githubRevision, preview ? resolvedLanguage : ""]);
 
-  const add = async (row: GitHubItem) => {
+  const add = async (row: ForgeItem) => {
     if (addingNumbers.has(row.number)) return;
     const version = scopeVersion.current;
     const current = detail?.item.number === row.number;
@@ -304,13 +304,13 @@ function GitHubCollection({ source, client, workspaceId, repository, kind, provi
   };
   const actionBusy = operationBusy || (!preview && shared?.busy === true);
   const date = (value: string) => value ? new Date(value).toLocaleDateString(resolvedLanguage === "zh" ? "zh-CN" : "en-US") : "";
-  const rowState = (row: GitHubItem) => row.draft ? t("github.draft") : t(`github.${row.state}`);
+  const rowState = (row: ForgeItem) => row.draft ? t("github.draft") : t(`github.${row.state}`);
   const status = useForgeStatus();
   const numberPrefix = gitlab && kind === "pr" ? "!" : "#";
   return <>
     <form className={`gh-filters${selected === undefined ? "" : " has-selection"}`} onSubmit={event => { event.preventDefault(); setFilter(prior => ({ ...prior, search, label })); }}>
       <div className="gh-search"><input aria-label={t("github.search")} placeholder={t("github.search")} value={search} onChange={event => setSearch(event.target.value)} /><button className="icon-btn small" aria-label={t("github.search")} type="submit"><Icon name="search" extra="sm" /></button></div>
-      <div className="gh-filter-row"><AppSelect aria-label={t("github.state")} value={filter.state} onChange={event => setFilter(prior => ({ ...prior, state: event.target.value as NonNullable<GitHubListInput["state"]> }))}>
+      <div className="gh-filter-row"><AppSelect aria-label={t("github.state")} value={filter.state} onChange={event => setFilter(prior => ({ ...prior, state: event.target.value as NonNullable<ForgeListInput["state"]> }))}>
         {["open", "closed", ...(kind === "pr" ? ["merged"] : []), "all"].map(state => <option key={state} value={state}>{t(`github.${state}`)}</option>)}
       </AppSelect><input aria-label={t("github.label")} placeholder={t("github.label")} value={label} onChange={event => setLabel(event.target.value)} onBlur={() => setFilter(prior => ({ ...prior, label }))} />
       <label><input type="checkbox" checked={filter.assignedToMe ?? false} onChange={event => setFilter(prior => ({ ...prior, assignedToMe: event.target.checked }))} />{t("github.assigned")}</label>
@@ -354,11 +354,11 @@ function GitHubCollection({ source, client, workspaceId, repository, kind, provi
             </div>
             <div className="gh-detail-body" role="tabpanel">
               {detailTab === "description" ? <MarkdownText text={detail.item.body || t("github.noDescription")} /> : null}
-              {detailTab === "discussion" ? <><p className="muted">{t("github.loadedComments", { count: comments.length })}</p>{comments.map(comment => <article className="gh-comment" key={comment.id}><div><strong>{comment.author}</strong><span className="muted">{date(comment.createdAt)} {comment.state ? status(comment.state) : ""}</span><a href={comment.url} target="_blank" rel="noreferrer" aria-label={t("github.openGithub")}><Icon name="link" extra="sm" /></a></div>{comment.path ? <p className="gh-comment-path">{comment.path}{comment.line ? `:${comment.line}` : ""}</p> : null}<MarkdownText text={comment.body} /></article>)}{commentPage ? <button className="btn small outline" disabled={commentsLoading} onClick={() => void moreComments()}>{t("github.more")}</button> : null}</> : null}
+              {detailTab === "discussion" ? <><p className="muted">{t(gitlab ? "forge.loadedComments" : "github.loadedComments", { count: comments.length })}</p>{comments.map(comment => <article className="gh-comment" key={comment.id}><div><strong>{comment.author}</strong><span className="muted">{date(comment.createdAt)} {comment.state ? status(comment.state) : ""}</span><a href={comment.url} target="_blank" rel="noreferrer" aria-label={openOnForge}><Icon name="link" extra="sm" /></a></div>{comment.path ? <p className="gh-comment-path">{comment.path}{comment.line ? `:${comment.line}` : ""}</p> : null}<MarkdownText text={comment.body} /></article>)}{commentPage ? <button className="btn small outline" disabled={commentsLoading} onClick={() => void moreComments()}>{t("github.more")}<Icon name="chevron-d" extra="xs" /></button> : null}</> : null}
               {detailTab === "checks" ? <ForgeChecks checks={detail.checks} /> : null}
-              {detailTab === "files" ? <><p className="muted">{t("github.diffHint")}</p>{files === undefined && filesLoading ? <p role="status">{t("github.loading")}</p> : null}{files?.map(file => <article className="gh-file" key={file.path}>
+              {detailTab === "files" ? <><p className="muted">{t(gitlab ? "forge.diffHint" : "github.diffHint")}</p>{files === undefined && filesLoading ? <p role="status">{t("github.loading")}</p> : null}{files?.map(file => <article className="gh-file" key={file.path}>
                 <button className="gh-file-head" disabled={loadingDiffPaths.has(file.path)} aria-expanded={opened.has(file.path)} onClick={() => void toggleFile(file.path)}><Icon name={opened.has(file.path) ? "chevron-d" : "chevron-r"} extra="sm" /><span>{file.path}</span><span>+{file.additions} −{file.deletions}</span></button>
-                {opened.has(file.path) ? diffs[file.path] ? <>{diffs[file.path]!.patch ? <><label className="gh-include"><input type="checkbox" checked={included.has(file.path)} onChange={event => setIncluded(prior => { const next = new Set(prior); event.target.checked ? next.add(file.path) : next.delete(file.path); return next; })} />{t("github.includeDiff")}</label><pre className="gh-patch">{diffs[file.path]!.patch.split("\n").map((line, index) => <div key={index} className={line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : ""}>{line || " "}</div>)}</pre></> : <p className="muted">{diffs[file.path]!.unavailableReason ?? t("github.noPatch")}</p>}</> : <p role="status">{loadingDiffPaths.has(file.path) ? t("github.loading") : t("github.retryDiff")}</p> : null}
+                {opened.has(file.path) ? diffs[file.path] ? <>{diffs[file.path]!.patch ? <>{!gitlab ? <label className="gh-include"><input type="checkbox" checked={included.has(file.path)} onChange={event => setIncluded(prior => { const next = new Set(prior); event.target.checked ? next.add(file.path) : next.delete(file.path); return next; })} />{t("github.includeDiff")}</label> : null}<pre className="gh-patch">{diffs[file.path]!.patch.split("\n").map((line, index) => <div key={index} className={line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : ""}>{line || " "}</div>)}</pre></> : <p className="muted">{diffs[file.path]!.unavailableReason ?? t("forge.noPatch")}</p>}</> : <p role="status">{loadingDiffPaths.has(file.path) ? t("github.loading") : t("github.retryDiff")}</p> : null}
               </article>)}{filePage ? <button className="btn small outline" disabled={filesLoading} onClick={() => void loadFiles(filePage)}>{t("github.more")}</button> : null}</> : null}
             </div>
           </> : null}

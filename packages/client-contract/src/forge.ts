@@ -1,11 +1,22 @@
-import type { GitHubAuthReadModel } from "./git.js";
-import type { GitHubFileDiff, GitHubFilesPage, GitHubItemDetail, GitHubItemInput, GitHubItemPage, GitHubListInput, GitHubRepositories, GitHubTarget } from "./github.js";
+import type { WorkspaceId } from "./ids.js";
 
 export interface ForgeRepository {
   readonly remote: string;
   readonly host: string;
   readonly ownerRepo: string;
   readonly url: string;
+}
+
+export interface ForgeTarget { readonly workspaceId: WorkspaceId; readonly remote?: string }
+export interface ForgeRepositories { readonly workspaceId: WorkspaceId; readonly repositories: readonly ForgeRepository[] }
+
+export interface ForgeAuthReadModel {
+  readonly available: boolean;
+  readonly authenticated: boolean;
+  readonly host?: string;
+  readonly account?: string;
+  readonly gitProtocol?: "https" | "ssh";
+  readonly unavailableReason?: string;
 }
 
 export type ForgeItemKind = "issue" | "pr";
@@ -30,6 +41,27 @@ export interface ForgeItem {
   readonly deletions?: number;
   readonly changedFiles?: number;
 }
+
+export interface ForgeListInput extends ForgeTarget {
+  readonly kind: ForgeItemKind;
+  readonly state?: "open" | "closed" | "merged" | "all";
+  readonly search?: string;
+  readonly label?: string;
+  readonly assignedToMe?: boolean;
+  readonly reviewRequested?: boolean;
+  readonly cursor?: string;
+}
+export interface ForgeItemInput extends ForgeTarget { readonly kind: ForgeItemKind; readonly number: number }
+export interface ForgeItemPage {
+  readonly repository: ForgeRepository;
+  readonly items: readonly ForgeItem[];
+  readonly totalCount: number;
+  readonly nextCursor?: string;
+}
+export interface ForgeItemDetail { readonly repository: ForgeRepository; readonly item: ForgeItem; readonly checks: readonly ForgeCheck[] }
+export interface ForgeFile { readonly path: string; readonly previousPath?: string; readonly status: string; readonly additions: number; readonly deletions: number }
+export interface ForgeFilesPage { readonly files: readonly ForgeFile[]; readonly nextPage?: number; readonly headOid: string }
+export interface ForgeFileDiff { readonly path: string; readonly patch: string; readonly headOid: string; readonly unavailableReason?: string }
 
 export interface ForgeComment {
   readonly id: string;
@@ -61,25 +93,25 @@ export interface ForgePipeline {
 }
 
 export interface GitLabQueryInputMap {
-  "gitlab.repositories.list": GitHubTarget;
-  "gitlab.auth.get": GitHubTarget;
-  "gitlab.items.list": GitHubListInput;
-  "gitlab.items.get": GitHubItemInput;
-  "gitlab.discussion.list": GitHubItemInput & { readonly page?: number };
-  "gitlab.mr.files": GitHubTarget & { readonly number: number; readonly headOid: string; readonly page?: number };
-  "gitlab.mr.diff": GitHubTarget & { readonly number: number; readonly headOid: string; readonly path: string };
-  "gitlab.pipelines.list": GitHubTarget;
-  "gitlab.pipeline.get": GitHubTarget & { readonly id: number };
+  "gitlab.repositories.list": ForgeTarget;
+  "gitlab.auth.get": ForgeTarget;
+  "gitlab.items.list": ForgeListInput;
+  "gitlab.items.get": ForgeItemInput;
+  "gitlab.discussion.list": ForgeItemInput & { readonly page?: number };
+  "gitlab.mr.files": ForgeTarget & { readonly number: number; readonly headOid: string; readonly page?: number };
+  "gitlab.mr.diff": ForgeTarget & { readonly number: number; readonly headOid: string; readonly path: string };
+  "gitlab.pipelines.list": ForgeTarget;
+  "gitlab.pipeline.get": ForgeTarget & { readonly id: number };
 }
 
 export interface GitLabQueryResultMap {
-  "gitlab.repositories.list": GitHubRepositories;
-  "gitlab.auth.get": GitHubAuthReadModel;
-  "gitlab.items.list": GitHubItemPage;
-  "gitlab.items.get": GitHubItemDetail;
+  "gitlab.repositories.list": ForgeRepositories;
+  "gitlab.auth.get": ForgeAuthReadModel;
+  "gitlab.items.list": ForgeItemPage;
+  "gitlab.items.get": ForgeItemDetail;
   "gitlab.discussion.list": ForgeDiscussion;
-  "gitlab.mr.files": GitHubFilesPage;
-  "gitlab.mr.diff": GitHubFileDiff;
+  "gitlab.mr.files": ForgeFilesPage;
+  "gitlab.mr.diff": ForgeFileDiff;
   "gitlab.pipelines.list": { readonly pipelines: readonly ForgePipeline[] };
   "gitlab.pipeline.get": { readonly pipeline: ForgePipeline; readonly checks: readonly ForgeCheck[] };
 }
