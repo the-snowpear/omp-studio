@@ -1702,10 +1702,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     const text = injectMagicKeyword(payload.text.trim(), magicKeyword);
     return promptInputFromSnapshot(payload, text);
   };
-  const prepareDictationSession = async (signal: AbortSignal): Promise<string> => {
+  const prepareComposerSession = async (signal: AbortSignal): Promise<string> => {
     const expected = selectedTargetRef.current;
     signal.throwIfAborted();
-    if (executionTarget.id) throw new Error(zhRef.current ? "远程工作区暂不支持本机听写 / Local dictation is unavailable for remote workspaces" : "Local dictation is unavailable for remote workspaces");
     let readySessionId: SessionId | undefined;
     if (expected.selectedSessionId === undefined) {
       if (!snapshot) ensureNewSession?.();
@@ -1723,10 +1722,14 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       ...(expected.selectedThreadId ? { selectedThreadId: expected.selectedThreadId } : {}),
     });
     signal.throwIfAborted();
-    if (selectedTargetRef.current.selectedSessionId !== expected.selectedSessionId || selectedTargetRef.current.selectedThreadId !== expected.selectedThreadId) throw new Error(zhRef.current ? "听写准备期间已切换会话 / The dictation target changed" : "The dictation target changed while preparing dictation");
+    if (promptTargetChanged({ sent: expected, current: selectedTargetRef.current, createdSessionId: readySessionId })) throw new Error(zhRef.current ? "输入准备期间已切换会话" : "The session changed while preparing input");
     const id = expected.selectedSessionId ?? readySessionId ?? client.getState?.()?.entities.snapshot?.sessionId;
-    if (!id) throw new Error(zhRef.current ? "没有可用于听写的会话 / No dictation session is ready" : "No dictation session is ready");
+    if (!id) throw new Error(zhRef.current ? "没有可用于输入的会话" : "No session is ready for input");
     return id;
+  };
+  const prepareDictationSession = (signal: AbortSignal): Promise<string> => {
+    if (executionTarget.id) return Promise.reject(new Error(zhRef.current ? "远程工作区暂不支持本机听写" : "Local dictation is unavailable for remote workspaces"));
+    return prepareComposerSession(signal);
   };
   // sendPrompt 与排队 flush 共用的发送路径。失败时置 composerError 并返回 false，
   // 草稿恢复方式由调用方决定（输入框草稿回填 vs 排队条目回队）。
@@ -2907,7 +2910,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               <div className="composer-ctx" aria-label={zh ? "已引用的上下文" : "Referenced context"} role="group" />
               <label className="sr-only" htmlFor="composerInput">{zh ? "消息输入框。发送给 Runtime 的文本。" : "Message input box. Text to send to the Runtime."}</label>
               <ChipComposer
-                {...(!preview && runtimeConnected && executionMatches && snapshot?.sessionId ? { secrets: { client, sessionId: snapshot.sessionId } } : {})}
+                secrets={!preview && runtimeConnected && executionMatches && snapshot?.sessionId ? { client, sessionId: snapshot.sessionId } : null}
+                prepareSecrets={async () => ({ client, sessionId: await prepareComposerSession(new AbortController().signal) })}
                 prediction={{client,sessionId:snapshot?.sessionId,available:runtimeConnected&&executionMatches&&can("prediction.prepare"),nextMessageAvailable:can("composer.predictions")}}
                 ref={composerInputRef}
                 id="composerInput"

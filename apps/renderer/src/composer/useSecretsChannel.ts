@@ -20,7 +20,7 @@ const noopSubscribe = () => () => {};
  * explicit callers pass their already-scoped client directly, and ambient
  * callers (such as Settings) read the already-bootstrapped local session state.
  */
-export function useSecretsChannel(explicit?: SecretsChannel | false, sessionId?: string, _workspaceId?: string): SecretsChannel | undefined {
+export function useSecretsChannel(explicit?: SecretsChannel | false | null, sessionId?: string, _workspaceId?: string): SecretsChannel | undefined {
   const { preview } = usePreviewMode();
   const target = useExecutionTarget();
   const view = useConversationView();
@@ -40,7 +40,7 @@ export function useSecretsChannel(explicit?: SecretsChannel | false, sessionId?:
     () => undefined,
   );
   return useMemo(() => {
-    if (explicit === false) return undefined;
+    if (explicit === false || explicit === null) return undefined;
     if (explicit) return explicit;
     if (preview || !source || !activeSessionId) return undefined;
     if (owner && owner !== activeSessionId) return undefined;

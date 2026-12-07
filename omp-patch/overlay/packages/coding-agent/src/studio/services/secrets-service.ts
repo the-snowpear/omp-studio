@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { flattenRichText, type RichTextPart } from "@oh-my-pi/pi-wire";
 import { detectPastedSecrets, isUnsafeSecretName } from "../../secrets/detect";
 import { normalizeSecretId } from "../../secrets/id";
+import { cfgSecretsEnabled, isSecretsPasteEnabled } from "../../secrets/settings";
 import type { UserSecretStore } from "../../secrets/store";
 import type { AgentSession } from "../../session/agent-session";
 import { takeSensitiveInput, type SecretAtom, type SecretsOperation } from "../secrets-protocol";
@@ -59,6 +60,9 @@ export class StudioSecretsService {
 			switch (operation.kind) {
 				case "secrets.detectPaste": {
 					const text = sensitive.text ?? "";
+					if (!isSecretsPasteEnabled(cfgSecretsEnabled.get(this.session.settings))) {
+						return { detected: false, richText: [text], atoms: [] };
+					}
 					const spans = detectPastedSecrets(text);
 					const richText: RichTextPart[] = [];
 					const atoms: SecretAtom[] = [];

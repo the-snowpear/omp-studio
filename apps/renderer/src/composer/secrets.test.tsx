@@ -17,14 +17,16 @@ import { MarkdownText } from "../conversation/markdown";
 import { UserMessageBody } from "../conversation/UserMessageBody";
 import { SubagentConversationPane } from "../conversation/SubagentConversationPane";
 import { createSubagentViewState } from "../conversation/subagentViewState";
+import { sessionReferenceChip } from "./sessionReference";
+import * as ingest from "./ingest";
 
-const sensitive = "synthetic-sensitive-paste-body";
+const sensitive = `ghp_${"aB3x9kQ7".repeat(5)}`;
 const ephemeral: SecretAtom = { kind: "secret", id: "e-unit", n: 1, ephemeral: true };
 const makeClipboard = (plain = "") => {
   const values = new Map([["text/plain", plain]]);
   return { getData: (type: string) => values.get(type) ?? "", setData: (type: string, value: string) => { values.set(type, value); }, files: [], values };
 };
-afterEach(() => { cleanup(); window.history.replaceState({}, "", "/"); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState({}, "", "/"); });
 
 it("round-trips Runtime atoms and image identities through draft, queue/send adapters", () => {
   const rich: RichTextPart[] = ["before ", { type: "image", n: 1, ref: 3 }, " ", { type: "video", n: 1, ref: 4, link: "/clip.mp4" },
@@ -88,7 +90,119 @@ it("unavailable detection fails closed instead of inserting a raw paste", async 
   render(<I18nProvider forcedLanguage="en"><ChipComposer ref={ref} /></I18nProvider>);
   fireEvent.paste(screen.getByRole("textbox"), { clipboardData: makeClipboard(sensitive) });
   expect(ref.current!.getSnapshot().text).toBe("");
-  expect(screen.getByRole("status").textContent).toContain("paste not inserted");
+  await screen.findByText("Secret detection unavailable; paste not inserted");
+});
+
+it("pastes ordinary text into a cold draft without preparing a Runtime", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const prepare = vi.fn();
+  render(<ChipComposer ref={ref} secrets={null} prepareSecrets={prepare} />);
+  fireEvent.paste(screen.getByRole("textbox"), { clipboardData: makeClipboard("Review this project") });
+  await act(async () => { await ref.current!.waitForAttachments?.(); });
+  expect(ref.current!.getSnapshot().text).toBe("Review this project");
+  expect(prepare).not.toHaveBeenCalled();
+});
+
+it("prepares only the target session for a cold draft's detected secret", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const query = vi.fn(async () => ({ detected: true, richText: [{ type: "secret", id: ephemeral.id, n: 1, ephemeral: true }], atoms: [ephemeral] }));
+  const channel = { sessionId: "new-session", client: { query: query as unknown as StudioClient["query"] } };
+  const prepare = vi.fn(async () => channel);
+  const view = (ready: boolean) => <ChipComposer ref={ref} secrets={ready ? channel : null} prepareSecrets={prepare} />;
+  const { rerender } = render(view(false));
+  fireEvent.paste(screen.getByRole("textbox"), { clipboardData: makeClipboard(sensitive) });
+  await act(async () => { await ref.current!.waitForAttachments?.(); });
+  rerender(view(true));
+  expect(prepare).toHaveBeenCalledOnce();
+  expect(query).toHaveBeenCalledWith("secrets.detectPaste", { sessionId: "new-session", text: sensitive });
+  expect(ref.current!.getSnapshot().doc.nodes).toEqual([expect.objectContaining({ type: "chip", chip: expect.objectContaining({ kind: "secret" }) })]);
+  expect(document.body.textContent).not.toContain(sensitive);
+  expect(JSON.stringify(ref.current!.getSnapshot())).not.toContain(sensitive);
+});
+
+it("discards a sensitive paste when its draft is cleared during session preparation", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const query = vi.fn();
+  const pending = Promise.withResolvers<{ sessionId: string; client: Pick<StudioClient, "query"> }>();
+  const prepare = vi.fn(() => pending.promise);
+  render(<ChipComposer ref={ref} secrets={null} prepareSecrets={prepare} />);
+  fireEvent.paste(screen.getByRole("textbox"), { clipboardData: makeClipboard(sensitive) });
+  await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+  act(() => ref.current!.clear());
+  await act(async () => {
+    pending.resolve({ sessionId: "new-session", client: { query } });
+    await ref.current!.waitForAttachments?.();
+  });
+  expect(query).not.toHaveBeenCalled();
+  expect(ref.current!.getSnapshot().doc.nodes).toEqual([]);
+});
+
+it("keeps subsequent ordinary paste while a cold draft adopts its prepared session", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const query = vi.fn(async () => ({ detected: true, richText: [{ type: "secret", id: ephemeral.id, ephemeral: true }], atoms: [ephemeral] }));
+  const channel = { sessionId: "new-session", client: { query: query as unknown as StudioClient["query"] } };
+  const pending = Promise.withResolvers<typeof channel>();
+  const prepare = vi.fn(() => pending.promise);
+  const view = (ready: boolean) => <ChipComposer ref={ref} secrets={ready ? channel : null} prepareSecrets={prepare} />;
+  const { rerender } = render(view(false));
+  const editor = screen.getByRole("textbox");
+  fireEvent.paste(editor, { clipboardData: makeClipboard(sensitive) });
+  fireEvent.paste(editor, { clipboardData: makeClipboard("follow-on text") });
+  await waitFor(() => expect(prepare).toHaveBeenCalledOnce());
+  rerender(view(true));
+  await act(async () => {
+    pending.resolve(channel);
+    await ref.current!.waitForAttachments?.();
+  });
+  expect(ref.current!.getSnapshot().text).toContain("follow-on text");
+  expect(ref.current!.getSnapshot().doc.nodes.some(node => node.type === "chip" && node.chip.kind === "secret")).toBe(true);
+  expect(prepare).toHaveBeenCalledOnce();
+});
+
+it("preserves image order and bytes while protecting secret text in an HTML paste", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const image = { type: "image" as const, mimeType: "image/png" as const, data: "aW1hZ2U=" };
+  vi.spyOn(ingest, "fileToPromptImage").mockResolvedValue(image);
+  const query = vi.fn(async (_name: string, input: { text: string }) => ({
+    detected: input.text.includes(sensitive),
+    richText: input.text.includes(sensitive) ? ["before ", { type: "secret", id: ephemeral.id, ephemeral: true }] : [input.text],
+    atoms: [],
+  })) as unknown as StudioClient["query"];
+  const view = (language: "en" | "zh") => <I18nProvider forcedLanguage={language}><ChipComposer ref={ref} secrets={{ sessionId: "session-a", client: { query } }} /></I18nProvider>;
+  const { rerender } = render(view("zh"));
+  const data = makeClipboard(`before ${sensitive} after`);
+  data.setData("text/html", `<p>before ${sensitive}</p><img src="file:///clipboard.png"><p>after</p>`);
+  fireEvent.paste(screen.getByRole("textbox"), { clipboardData: { ...data, files: [new File(["bytes"], "clipboard.png", { type: "image/png" })] } });
+  await act(async () => { await ref.current!.waitForAttachments?.(); });
+  const before = ref.current!.getSnapshot();
+  expect(before.images).toEqual([image]);
+  expect(before.doc.nodes.filter(node => node.type === "chip").map(node => node.chip.kind)).toEqual(["secret", "image"]);
+  expect(before.text).toContain("after");
+  expect(JSON.stringify(before)).not.toContain(sensitive);
+  rerender(view("en"));
+  expect(ref.current!.getSnapshot().images).toEqual(before.images);
+  expect(ref.current!.getSnapshot().text).toBe(before.text);
+  rerender(view("zh"));
+  expect(ref.current!.getSnapshot().images).toEqual(before.images);
+});
+
+it("restores a copied session capsule through the rich clipboard detection path", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const query = vi.fn(async (_name: string, input: { text: string }) => ({ detected: false, richText: [input.text], atoms: [] })) as unknown as StudioClient["query"];
+  render(<ChipComposer ref={ref} secrets={{ sessionId: "session-a", client: { query } }} />);
+  const reference = { sessionId: "019344b4-5c01-7450-a3c4-fc7a91c3d6fb", messages: [] };
+  act(() => ref.current!.setSnapshot(snapshotFromDoc({ nodes: [{ type: "chip", chip: sessionReferenceChip(reference, false) }] })));
+  const editor = screen.getByRole("textbox");
+  const range = document.createRange();
+  range.selectNodeContents(editor);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  const copied = makeClipboard();
+  fireEvent.copy(editor, { clipboardData: copied });
+  act(() => ref.current!.clear());
+  fireEvent.paste(editor, { clipboardData: copied });
+  await act(async () => { await ref.current!.waitForAttachments?.(); });
+  expect(ref.current!.getSnapshot().doc.nodes).toContainEqual(expect.objectContaining({ type: "chip", chip: expect.objectContaining({ kind: "session", sessionReference: reference }) }));
 });
 
 it("keeps a failed vault save open and leaves the ephemeral chip unchanged", async () => {

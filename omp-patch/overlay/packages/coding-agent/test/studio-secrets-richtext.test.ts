@@ -8,6 +8,7 @@ import { CredentialCipher } from "@oh-my-pi/pi-ai/auth/credential-cipher";
 import { buildWireReferenceResolver } from "../src/atoms/session-refs";
 import { Settings } from "../src/config/settings";
 import { SessionSecrets } from "../src/secrets/session-secrets";
+import { cfgSecretsEnabled } from "../src/secrets/settings";
 import { UserSecretStore } from "../src/secrets/store";
 import type { AgentSession } from "../src/session/agent-session";
 import { parseStudioRequest } from "../src/studio/bridge-protocol";
@@ -23,9 +24,11 @@ const value = `ghp_${"aB3x9kQ7".repeat(5)}`;
 async function fixture(encrypted = true) {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "studio-lock-chips-"));
 	const store = await UserSecretStore.open(root, { cipher: new CredentialCipher(Buffer.alloc(32, 29)) });
-	const registry = new SessionSecrets(Settings.isolated(), root, () => root, root);
+	const settings = Settings.isolated();
+	const registry = new SessionSecrets(settings, root, () => root, root);
 	let reads = 0;
 	const session = {
+		settings,
 		sessionId: "session-a",
 		isStreaming: false,
 		isCompacting: false,
@@ -88,6 +91,19 @@ test("paste is registered inside Runtime and returns value-free atoms without op
 		expect(f.registry.obfuscator?.getNamedSecrets()[0]?.value).toBe(value);
 		const meta = await f.invoke({ kind: "secrets.listMeta", sessionId: "session-a" });
 		expect(meta).toEqual({ optedIn: false, vaultAvailable: false, entries: [] });
+		expect(f.reads()).toBe(0);
+	} finally {
+		await f.close();
+	}
+});
+
+test("disabling secret protection preserves pasted text without registering or opening the vault", async () => {
+	const f = await fixture();
+	try {
+		cfgSecretsEnabled.override(f.session.settings, "off");
+		const result = await f.invoke({ kind: "secrets.detectPaste", sessionId: "session-a", text: value });
+		expect(result).toEqual({ detected: false, richText: [value], atoms: [] });
+		expect(f.registry.obfuscator).toBeUndefined();
 		expect(f.reads()).toBe(0);
 	} finally {
 		await f.close();

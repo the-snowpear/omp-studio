@@ -4,6 +4,7 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     "paths": {
+      "@omp-vendor/secrets-detect": ["./src/composer/vendor-secrets-detect.d.ts"],
       "@omp-vendor/auto-graph": ["./src/graphics/vendor-primitives.d.ts"],
       "@omp-vendor/svg-source": ["./src/graphics/vendor-svg-source.d.ts"],
       "@oh-my-pi/pi-tui/html-form/data": ["../../omp-patch/vendor/oh-my-pi/packages/coding-agent/src/tools/html-form/data.ts"],

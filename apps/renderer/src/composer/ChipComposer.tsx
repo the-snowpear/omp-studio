@@ -34,8 +34,9 @@ import { defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc, snapsho
 import { fileToPromptImage, imagePreviewUrl, isImageFile } from "./ingest";
 import { richPasteFromHtml, richPasteHasText, readRichClipboard, writeRichClipboard, type RichPaste } from "./richPaste";
 import { useSecretsChannel, type SecretsChannel } from "./useSecretsChannel";
+import { pasteNeedsSecrets, protectPasteText, richPasteContent } from "./secretPaste";
 import { SecretNamePopover } from "./SecretNamePopover";
-import { clipboardRichText, composerDocToRichText, richTextToComposerDoc, secretChip, localizedAtomChipLabel } from "./richTextAdapter";
+import { composerDocToRichText, richTextToComposerDoc, secretChip, localizedAtomChipLabel } from "./richTextAdapter";
 import type { RichTextPart, SecretAtom } from "@omp-studio/studio-protocol";
 import {
   chipRemoveTarget,
@@ -95,8 +96,10 @@ export type ChipComposerHandle = ComposerDictationHandle & {
 };
 
 type Props = {
-  /** false explicitly opts an ordinary-text composer out of the main-session secrets channel. */
-  secrets?: SecretsChannel | false;
+  /** false disables detection; null protects a cold draft without borrowing an ambient session. */
+  secrets?: SecretsChannel | false | null;
+  /** Connect this draft only when a paste needs session-owned secret registration. */
+  prepareSecrets?: () => Promise<SecretsChannel>;
   dictation?: ComposerDictationBinding;
  prediction?:ComposerPrediction;
   predict?: (before:string,prefix:string,version:number)=>Promise<PredictionResult>;
@@ -228,6 +231,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     resolveImagePaste,
     sessionReferences,
     secrets,
+    prepareSecrets,
     placeholder,
     disabled,
     submitDisabled = false,
@@ -1325,49 +1329,69 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     const rich = !plainOnly ? richPasteFromHtml(html, plain) : null;
     const htmlText = rich?.parts.map(part => part.kind === "text" ? part.text : part.alt).join("") ?? "";
     const range = window.getSelection()?.rangeCount ? window.getSelection()!.getRangeAt(0).cloneRange() : undefined;
+    const restorePasteCaret = () => {
+      if (!range || !editor.contains(range.commonAncestorContainer)) return;
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    };
     if (!plain && !htmlText && !custom) { pasteChecked(snapshot, rich); return; }
-    if (!secretChannel) {
-      setSecretPasteFailed(true);
-      onError?.(zh ? "秘密检测不可用，粘贴未插入。请先连接会话。" : "Secret detection unavailable; paste not inserted. Connect a session first.");
-      return;
-    }
     setSecretPasteFailed(false);
     const scopeVersion = secretScopeRef.current.version;
     void enqueueAttachment(async current => {
       try {
-        const detect = (text: string) => secretChannel.client.query("secrets.detectPaste", { sessionId: secretChannel.sessionId, text });
+        let channel = secretChannel;
         let safe: readonly RichTextPart[] | undefined;
-        if (custom) {
-          const scan = async (parts: readonly RichTextPart[]): Promise<RichTextPart[]> => {
-            const result: RichTextPart[] = [];
-            for (const part of parts) {
-              if (typeof part === "string" || part.type === "md") result.push(...(await detect(typeof part === "string" ? part : part.data)).richText);
-              else if (part.type === "paste") result.push({ ...part, content: await scan(clipboardRichText(part.content)) });
-              else result.push(part);
-            }
-            return result;
-          };
-          safe = await scan(custom);
-        } else {
-          const result = await detect(plain);
-          const converted = htmlText && htmlText !== plain ? await detect(htmlText) : undefined;
-          safe = result.detected ? result.richText : converted?.detected ? converted.richText : undefined;
+        let images: readonly PromptImage[] = [];
+        if (!channel) {
+          const needsSecrets = await pasteNeedsSecrets(plain, rich, custom);
+          if (!current() || editorRef.current !== editor) return false;
+          if (!needsSecrets) {
+            if (!custom) { restorePasteCaret(); pasteChecked(snapshot, rich); return true; }
+            safe = custom;
+          } else {
+            channel = secretScopeRef.current.channel ?? await prepareSecrets?.();
+            if (!channel) { setSecretPasteFailed(true); return false; }
+          }
         }
-        if (!current() || editorRef.current !== editor || secretScopeRef.current.version !== scopeVersion) return false;
-        if (range && editor.contains(range.commonAncestorContainer)) { const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range); }
+        const ownsChannel = () => {
+          const owner = secretScopeRef.current;
+          if (secretChannel) return owner.version === scopeVersion;
+          return !owner.channel || (owner.channel.sessionId === channel?.sessionId && owner.channel.client === channel?.client);
+        };
+        if (!current() || !ownsChannel()) return false;
+        if (channel && !safe) {
+          const { client, sessionId } = channel;
+          const detect = (text: string) => client.query("secrets.detectPaste", { sessionId, text });
+          if (custom) {
+            safe = await protectPasteText(custom, detect);
+          } else if (rich && snapshot.files.every(isImageFile)) {
+            const content = await richPasteContent(rich, snapshot.files, current);
+            if (!content) return false;
+            images = content.images;
+            safe = await protectPasteText(content.parts, detect);
+          } else {
+            const result = await detect(plain);
+            const converted = htmlText && htmlText !== plain ? await detect(htmlText) : undefined;
+            safe = result.detected ? result.richText : converted?.detected ? converted.richText : undefined;
+          }
+        }
+        if (!current() || editorRef.current !== editor || !ownsChannel()) return false;
+        restorePasteCaret();
         if (!safe) { pasteChecked(snapshot, rich); return true; }
-        const doc = richTextToComposerDoc(safe, { sessionId: secretChannel.sessionId, zh });
-        const elements: Node[] = [];
+        const doc = richTextToComposerDoc(safe, { ...(channel ? { sessionId: channel.sessionId } : {}), images, zh });
         let naming: { chipId: string; atom: SecretAtom } | undefined;
+        dictationEditorRef.current?.beforeEdit();
         for (const node of doc.nodes) {
-          if (node.type === "text") elements.push(document.createTextNode(node.value));
-          else {
-            elements.push(createChipElement(node.chip, document, zh));
+          if (node.type === "text") {
+            if (plainOnly) insertPlainText(editor, node.value);
+            else insertSerializedText(editor, node.value);
+          } else {
+            if (node.chip.image) imagesRef.current.set(node.chip.id, node.chip.image);
+            insertNodesAtCaret(editor, [createChipElement(node.chip, document, zh)]);
             if (!naming && node.chip.secretAtom?.ephemeral) naming = { chipId: node.chip.id, atom: node.chip.secretAtom };
           }
         }
-        dictationEditorRef.current?.beforeEdit();
-        insertNodesAtCaret(editor, elements);
         emit(); refreshMention();
         if (naming) setSecretNaming(naming);
         return true;

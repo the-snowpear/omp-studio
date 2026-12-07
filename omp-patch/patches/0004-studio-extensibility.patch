@@ -805,6 +805,34 @@ index e033d0683b..804f9d05ce 100644
  		} catch (error) {
  			close();
  			throw error;
+diff --git a/packages/ai/src/providers/transform-messages.ts b/packages/ai/src/providers/transform-messages.ts
+index 9a661d9c4c..2ce33fa45f 100644
+--- a/packages/ai/src/providers/transform-messages.ts
++++ b/packages/ai/src/providers/transform-messages.ts
+@@ -1,4 +1,6 @@
+ import { AsyncLocalStorage } from "node:async_hooks";
++import { SENSITIVE_TOKEN_RE } from "../utils/credential-pattern";
++export * from "../utils/credential-pattern";
+ import { resolveCatalogPolicy } from "@oh-my-pi/pi-catalog/compat/catalog-policy";
+ import { carriesReasoning } from "@oh-my-pi/pi-catalog/compat/reasoning-carry";
+ import { classifyModel } from "@oh-my-pi/pi-catalog/compat/taxonomy";
+@@ -815,16 +817,6 @@ function normalizeAnthropicTargetToolCallId<TApi extends Api>(
+  * - Preserves tool call structure (unlike converting to text summaries)
+  * - Injects synthetic "aborted" tool results
+  */
+-/**
+- * Credential-shaped token patterns scrubbed from outbound provider traffic when
+- * credential redaction is enabled. Exported so hosts can route the same shapes
+- * through reversible obfuscation (keyed placeholders restored before local tool
+- * execution) instead of the irreversible `[*_token_redacted]` rewrite below —
+- * an irreversible placeholder echoed back in edit-tool `old_string` can never
+- * match the real bytes on disk.
+- */
+-export const SENSITIVE_TOKEN_RE =
+-	/(?<![a-zA-Z0-9_*-])(gh[opusr]_[a-zA-Z0-9_*]{36,}|github_pat_[a-zA-Z0-9_*]{36,}|glpat-[a-zA-Z0-9_*-]{20,}|sk-proj-[a-zA-Z0-9_*-]{36,}|sk-ant-[a-zA-Z0-9_*-]{36,}|sk-[a-zA-Z0-9_*-]{48,})(?![a-zA-Z0-9_*-])/gi;
+ 
+ function hasPlausibleCredentialEntropy(token: string): boolean {
+ 	const lower = token.toLowerCase();
 diff --git a/packages/ai/test/auth-storage-quarantine-salvage.test.ts b/packages/ai/test/auth-storage-quarantine-salvage.test.ts
 index 185973b726..b7cd5e7c8a 100644
 --- a/packages/ai/test/auth-storage-quarantine-salvage.test.ts
@@ -3593,6 +3621,52 @@ index 065e8e454c..76271b348b 100644
  			getToolCommandEntries: () => (toolSession.toolCommands ? toolCommandEntries(toolSession.toolCommands) : []),
  			toolCommands: toolSession.toolCommands,
  			presentationPinnedToolNames,
+diff --git a/packages/coding-agent/src/secrets/detect.ts b/packages/coding-agent/src/secrets/detect.ts
+index 4d839301f7..24bcb2923f 100644
+--- a/packages/coding-agent/src/secrets/detect.ts
++++ b/packages/coding-agent/src/secrets/detect.ts
+@@ -1,4 +1,4 @@
+-import { normalizeSecretId } from "./id";
++import { normalizeSecretId } from "./id-format";
+ import { CONNECTION_URL_PASSWORD_RE, CREDENTIAL_PATTERNS, SECRET_ENV_PATTERNS } from "./patterns";
+ 
+ export interface DetectedSecretSpan {
+diff --git a/packages/coding-agent/src/secrets/id.ts b/packages/coding-agent/src/secrets/id.ts
+index 5895757d93..da0f5bcdde 100644
+--- a/packages/coding-agent/src/secrets/id.ts
++++ b/packages/coding-agent/src/secrets/id.ts
+@@ -1,20 +1,6 @@
+ import { randomBytes } from "node:crypto";
+ 
+-export const SECRET_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+-
+-/** Normalize a user-provided name into a canonical secret ID. */
+-export function normalizeSecretId(raw: string): string | undefined {
+-	const normalized = raw
+-		.trim()
+-		.toLowerCase()
+-		.replace(/[^a-z0-9._-]+/g, "-")
+-		.replace(/-{2,}/g, "-")
+-		.replace(/^[-._]+|[-._]+$/g, "");
+-	// A slice can expose punctuation at the right edge. Keep normalization
+-	// idempotent when callers normalize a label before saving or looking it up.
+-	const id = normalized.length <= 64 ? normalized : normalized.slice(0, 64).replace(/[-._]+$/, "");
+-	return SECRET_ID_RE.test(id) ? id : undefined;
+-}
++export * from "./id-format";
+ 
+ /** Allocate an opaque ID so session-only values need not have user-visible names. */
+ export function generateEphemeralSecretId(existing?: ReadonlySet<string>): string {
+diff --git a/packages/coding-agent/src/secrets/patterns.ts b/packages/coding-agent/src/secrets/patterns.ts
+index c92e0f810e..9c4b99cb4c 100644
+--- a/packages/coding-agent/src/secrets/patterns.ts
++++ b/packages/coding-agent/src/secrets/patterns.ts
+@@ -1,4 +1,4 @@
+-import { SENSITIVE_TOKEN_RE } from "@oh-my-pi/pi-ai/providers/transform-messages";
++import { SENSITIVE_TOKEN_RE } from "@oh-my-pi/pi-ai/utils/credential-pattern";
+ 
+ /** Environment variable name fragments that indicate secret values. */
+ export const SECRET_ENV_PATTERNS = /(?:KEY|SECRET|TOKEN|PASSWORD|PASS|AUTH|CREDENTIAL|PRIVATE|OAUTH)(?:_|$)/i;
 diff --git a/packages/coding-agent/src/session/session-tools.ts b/packages/coding-agent/src/session/session-tools.ts
 index 71a39c46a5..0e9e971817 100644
 --- a/packages/coding-agent/src/session/session-tools.ts
