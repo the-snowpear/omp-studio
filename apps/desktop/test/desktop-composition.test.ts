@@ -19,11 +19,13 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { mock, test } from "node:test";
 
-import type { ClientBootstrap, ClientError, CommandRequestId, EventCursor, IdempotencyKey, ResidentsReadModel, WorkspaceId } from "@omp-studio/client-contract";
+import type { ClientBootstrap, ClientError, CommandRequestId, EventCursor, IdempotencyKey, ModelConfigReadModel, ResidentsReadModel, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { privateEndpoint, type PlatformPort } from "@omp-studio/platform";
 import { AuthorityAlreadyOwnedError } from "@omp-studio/platform-win32";
 import {
   FULL_PARITY_REQUIRED_CAPABILITIES,
+  type ModelAvailableOperation,
+  type ModelAvailablePage,
   type OperatorCommandManifest,
   type OperatorStateSnapshot,
   type RequestId,
@@ -35,7 +37,7 @@ import {
   type StudioEventEnvelope,
   type StudioHelloResponse,
 } from "@omp-studio/studio-protocol";
-import type { HostRuntimeHelloView } from "@omp-studio/host-client-api";
+import type { HostModelsService, HostRuntimeHelloView } from "@omp-studio/host-client-api";
 import type { RuntimeProbePort, StudioBtwForward, StudioComputerForward, StudioConversationForward, StudioRuntimeSessionController, StudioTelemetryForward } from "@omp-studio/studio-host";
 
 import {
@@ -531,6 +533,93 @@ test("separate conversation contexts keep their selected sessions and closing on
     } finally { await composition.shutdown(); }
     assert.equal(releasedEvaluations, 1, "Host shutdown releases the shared prepared evaluation Worker");
   }));
+});
+
+for (const connected of [false, true]) test(`draft model reads ${connected ? "borrow a resident" : "stay unverified without residents"} without opening a session`, async () => {
+  await withTempProfile(async profileDirectory => withTempExecutable(async executablePath => {
+    const root = fakeSessionPort();
+    const residentPort = fakeSessionPort({ ready: true });
+    const resident = (await residentPort.port.start({ profileDirectory } as DesktopRuntimeSessionContext))!;
+    const reads: string[] = [];
+    Object.assign(resident.controller, { readRuntimeView: async (operation: ModelAvailableOperation) => {
+      reads.push(operation.kind);
+      if (operation.kind === "models.available.release") return { released: true };
+      return {
+        sessionId: SNAPSHOT.sessionId, snapshotId: "resident-models", version: "resident-generation",
+        expiresAt: Date.now() + 60_000, cursor: "resident-models:0", total: 1, truncated: false,
+        models: [{ id: "resident", selector: "gateway/resident", name: "Resident model", provider: "gateway", api: "openai-responses", kind: "chat", source: "registry", reasoning: false, image: false, tools: true, contextWindow: 32000 }],
+      } satisfies ModelAvailablePage;
+    } });
+    const configuration: ModelConfigReadModel = {
+      providers: [], presets: [], roles: [], cycleOrder: [], availableModels: [], loginProviders: [],
+      generatedModelsYml: "providers: {}\n", generatedConfigYml: "modelRoles: {}\n", runtimeEffectHint: "",
+      loginAvailable: false, ompAvailable: true, modelRoleStorage: "global", projectScopeAvailable: false,
+      modelProviderOrder: [], fallbackChains: {}, fallbackRevertPolicy: "cooldown-expiry",
+      webSearch: { enabled: true, order: [], exclude: [], timeoutSeconds: 60, geminiModel: "", providers: [], advanced: { searxng: { endpoint: "", tokenSet: false, basicUsername: "", passwordSet: false }, exa: { enabled: true, searchDelayMs: 1000 } } },
+    };
+    let launches = 0;
+    const composition = await createDesktopHostComposition({
+      platform: fakePlatform(profileDirectory).port, authorityLock: fakeAuthorityLock().port,
+      privateEndpoint: fakePrivateEndpoint().port,
+      resolver: { probe: fullParityProbe() }, preference: { kind: "system", executable: executablePath, allowLimited: false },
+      runtimeSession: { ...root.port, sessionFor: () => undefined,
+        connectedSessionForWorkspace: workspaceId => { assert.equal(workspaceId, "workspace-draft"); return connected ? resident : undefined; },
+        openContextSession: async () => { launches++; return undefined; } },
+      facade: { resolveImportWorkspace: async () => profileDirectory, models: { get: () => configuration } as HostModelsService },
+    });
+    try {
+      const starts = root.calls.filter(call => call === "session.start").length;
+      const context = await composition.transport.openContext!({ workspaceId: "workspace-draft" as WorkspaceId });
+      const before = await context.bootstrap();
+      assertWithoutSnapshot(before);
+      const pending = context.query({ queryName: "models.get", input: {} });
+      const result = await Promise.race([pending, new Promise<undefined>(resolve => setImmediate(() => resolve(undefined)))]);
+      assert.ok(result?.ok, "draft models must not wait for a new Runtime");
+      assert.equal(result.result.availability?.status, connected ? "verified" : "unverified");
+      assert.deepEqual(result.result.availableModels.map(model => model.id), connected ? ["resident"] : []);
+      assert.equal(launches, 0);
+      assert.equal(root.calls.filter(call => call === "session.start").length, starts);
+      assert.deepEqual(reads, connected ? ["models.available.read", "models.available.read", "models.available.release"] : []);
+      const after = await context.bootstrap();
+      assertWithoutSnapshot(after);
+      assert.equal(after.selected.workspaceId, "workspace-draft");
+      assert.equal(after.selected.sessionId, undefined);
+      await context.close();
+    } finally { await composition.shutdown(); }
+  }));
+});
+
+for (const selected of [false, true]) test(`context bootstrap ${selected ? "returns its known workspace without listing projects" : "waits for projects only when its workspace is unknown"}`, async () => {
+  await withTempProfile(async profileDirectory => {
+    const root = fakeSessionPort(), projects = deferred<WorkspaceListReadModel>();
+    const model: WorkspaceListReadModel = { workspaces: [], activeWorkspaceId: "workspace-from-list" as WorkspaceId };
+    let lists = 0;
+    const composition = await createDesktopHostComposition({
+      platform: fakePlatform(profileDirectory).port, authorityLock: fakeAuthorityLock().port,
+      privateEndpoint: fakePrivateEndpoint().port,
+      runtimeSession: { ...root.port, sessionFor: () => undefined, openContextSession: async () => undefined },
+      facade: { resolveImportWorkspace: async () => profileDirectory, workspaces: {
+        list: () => { lists++; return projects.promise; },
+        open: async () => model, pick: async () => model,
+      } },
+    });
+    try {
+      const context = selected
+        ? await composition.transport.openContext!({ workspaceId: "workspace-draft" as WorkspaceId })
+        : await composition.openView!();
+      const pending = context.bootstrap();
+      let settled = false;
+      void pending.then(() => { settled = true; });
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.equal(lists, selected ? 0 : 1);
+      assert.equal(settled, selected);
+      projects.resolve(model);
+      const bootstrap = await pending;
+      assertWithoutSnapshot(bootstrap);
+      assert.equal(bootstrap.selected.workspaceId, selected ? "workspace-draft" : "workspace-from-list");
+      await context.close();
+    } finally { projects.resolve(model); await composition.shutdown(); }
+  });
 });
 
 for (const scoped of [false, true]) test(`${scoped ? "scoped" : "root"} view forwards all session streams and detaches the old Worker on recovery`, async () => {

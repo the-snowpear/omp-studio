@@ -1,14 +1,101 @@
 import { describe, expect, it, vi } from "vitest";
 import { contractFixtures } from "@omp-studio/testkit";
-import type { StudioClient } from "@omp-studio/client-contract";
+import type { StudioClient, TokenUsageReadModel } from "@omp-studio/client-contract";
 import { createConversationClient, initializeConversationClient, resyncConversationClient } from "./client";
-import { acquireProjectReads, conversationBodyReady } from "./projectReads";
+import { acquireProjectReads, bindConnectionReads, bindProjectReads, conversationBodyReady, getCachedUsage, isProjectRead, readCachedUsage } from "./projectReads";
 import { createConversationEngine } from "../conversation/conversationEngine";
 
 function target() {
   return { bootstrap: vi.fn(async () => structuredClone(contractFixtures.bootstrap)), subscribe: vi.fn(() => () => {}), query: vi.fn(), command: vi.fn(), close: vi.fn(), transportLost: vi.fn() } as unknown as StudioClient & { bootstrap: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> };
 }
 describe("conversation resource lifetime", () => {
+  it("shares connection usage before a project is selected or a draft context opens", async () => {
+    vi.useFakeTimers();
+    const root = target();
+    const open = vi.fn(async () => ({ client: target(), owned: true }));
+    const first = createConversationClient(open), second = createConversationClient(open);
+    bindConnectionReads(first, root); bindConnectionReads(second, root);
+    const usage: TokenUsageReadModel = { generatedAt: "cached", days: [], models: [], byModel: [], hours: [] };
+    vi.mocked(root.query).mockResolvedValue(usage as never);
+    try {
+      await readCachedUsage(first, "en");
+      expect(getCachedUsage(second, "en")).toBe(usage);
+      expect(await readCachedUsage(second, "en")).toBe(usage);
+      expect(root.query).toHaveBeenCalledTimes(1);
+      expect(open).not.toHaveBeenCalled();
+    } finally {
+      await first.close(); await second.close(); await vi.runAllTimersAsync(); vi.useRealTimers();
+    }
+  });
+
+  it("shares usage across projects on one connection, keeps stale data during refresh, and separates locales and targets", async () => {
+    vi.useFakeTimers();
+    const root = target(), first = target(), second = target(), other = target();
+    const a = acquireProjectReads(root, "first" as never), b = acquireProjectReads(root, "second" as never);
+    bindProjectReads(first, a.reads); bindProjectReads(second, b.reads);
+    const usage: TokenUsageReadModel = { generatedAt: "initial", days: [], models: [], byModel: [], hours: [] };
+    let finish!: (model: TokenUsageReadModel) => void;
+    vi.mocked(root.query).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }) as never);
+    try {
+      expect(isProjectRead("usage.get")).toBe(false);
+      const initial = readCachedUsage(first, "en");
+      expect(readCachedUsage(second, "en")).toBe(initial);
+      expect(root.query).toHaveBeenCalledTimes(1);
+      finish(usage);
+      expect(await initial).toBe(usage);
+      expect(getCachedUsage(second, "en")).toBe(usage);
+      expect(await readCachedUsage(second, "en")).toBe(usage);
+      expect(root.query).toHaveBeenCalledTimes(1);
+      expect(getCachedUsage(other, "en")).toBeUndefined();
+      expect(getCachedUsage(first, "zh")).toBeUndefined();
+      vi.mocked(root.query).mockResolvedValueOnce({ ...usage, unavailableReason: "中文用量提示" } as never);
+      await readCachedUsage(first, "zh");
+      expect(getCachedUsage(second, "en")).toBe(usage);
+      expect(getCachedUsage(second, "zh")?.unavailableReason).toBe("中文用量提示");
+
+      await vi.advanceTimersByTimeAsync(30_001);
+      vi.mocked(root.query).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }) as never);
+      const refresh = readCachedUsage(first, "en");
+      expect(getCachedUsage(second, "en")).toBe(usage);
+      expect(readCachedUsage(second, "en")).toBe(refresh);
+      const next = { ...usage, generatedAt: "refreshed" };
+      finish(next);
+      await refresh;
+      expect(getCachedUsage(first, "en")).toBe(next);
+      expect(root.query).toHaveBeenCalledTimes(3);
+    } finally {
+      a.release(); b.release(); await vi.runAllTimersAsync(); vi.useRealTimers();
+    }
+  });
+
+  it.each(["authority", "resync"] as const)("invalidates connection usage on %s and discards a late refresh", async reason => {
+    vi.useFakeTimers();
+    const root = target();
+    let emit!: Parameters<StudioClient["subscribe"]>[1];
+    vi.mocked(root.subscribe).mockImplementation((_scope, listener) => { emit = listener; return () => {}; });
+    const shared = acquireProjectReads(root, "workspace" as never);
+    const usage: TokenUsageReadModel = { generatedAt: "old", days: [], models: [], byModel: [], hours: [] };
+    let finishOld!: (model: TokenUsageReadModel) => void;
+    let finishCurrent!: (model: TokenUsageReadModel) => void;
+    vi.mocked(root.query)
+      .mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; }) as never)
+      .mockReturnValueOnce(new Promise(resolve => { finishCurrent = resolve; }) as never);
+    try {
+      emit({ kind: "runtime.changed", authorityEpoch: "first" } as never);
+      const old = readCachedUsage(root, "en");
+      emit({ kind: reason === "authority" ? "runtime.changed" : "resync.required", authorityEpoch: reason === "authority" ? "second" : "first" } as never);
+      const current = readCachedUsage(root, "en");
+      expect(root.query).toHaveBeenCalledTimes(2);
+      finishOld(usage); await old;
+      expect(getCachedUsage(root, "en")).toBeUndefined();
+      const next = { ...usage, generatedAt: "current" };
+      finishCurrent(next); await current;
+      expect(getCachedUsage(root, "en")).toBe(next);
+    } finally {
+      shared.release(); await vi.runAllTimersAsync(); vi.useRealTimers();
+    }
+  });
+
   it("reads authorized models from each conversation while keeping skills shared by project", async () => {
     vi.useFakeTimers();
     const root = target(), project = target(), first = target(), second = target();

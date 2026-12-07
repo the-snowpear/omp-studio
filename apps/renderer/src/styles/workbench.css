@@ -1368,6 +1368,7 @@
   display: flex;
   flex-direction: column;
   flex: 1;
+  min-width: 0;
   min-height: 0;
 }
 /* 直接子选择器：面板根的直接子按钮才是悬浮位；排队栏头行里的同名按钮
@@ -1440,7 +1441,52 @@
     transform var(--dur) var(--ease-out),
     visibility 0s linear var(--dur-slow);
 }
-.batch-chain-inner { min-height: 0; overflow: hidden; }
+/* 链内左侧竖线：整条链连续不断，按模型响应（一轮）奇偶在浅灰 / 主色之间交替，只提示
+   分轮，不计数。两色拉开明度差（浅灰压低、主色接近满色），换色处再落一个端点；端点
+   绝对定位在竖线槽里，不占高度、不移动工具行。卡片整体右移让出竖线槽；竖线在
+   .batch-chain 内，链折叠时随之消失。 */
+.batch-chain-inner {
+  --tl-rail-gutter: 12px;
+  --tl-rail-x: 3px;
+  --tl-rail-w: 2px;
+  --tl-node-d: 6px;
+  --tl-rail-0: color-mix(in srgb, var(--text-faint) 28%, transparent);
+  --tl-rail-1: color-mix(in srgb, var(--accent) 85%, transparent);
+  --tl-node-0: color-mix(in srgb, var(--text-faint) 80%, transparent);
+  --tl-node-1: var(--accent);
+  min-height: 0;
+  overflow: hidden;
+  padding-left: var(--tl-rail-gutter);
+}
+.batch-chain-inner > .tl-item { position: relative; }
+.batch-chain-inner > .tl-item::before {
+  content: "";
+  position: absolute;
+  /* 向上多盖 1px：相邻 .tl-item 之间折叠后剩 1px 外边距，竖线据此首尾相接。 */
+  top: -1px;
+  bottom: 0;
+  left: calc(var(--tl-rail-x) - var(--tl-rail-gutter));
+  width: var(--tl-rail-w);
+  background: var(--tl-rail-0);
+  pointer-events: none;
+}
+.batch-chain-inner > .tl-item:first-child::before { top: 0; }
+.batch-chain-inner > .tl-item[data-band="1"]::before { background: var(--tl-rail-1); }
+/* 换色端点：相邻两轮色带必然不同，所以「前一张卡与本卡色带不同」即本卡开启新一轮。
+   圆点圆心落在两卡之间那 1px 缝上，颜色取新一轮。 */
+.batch-chain-inner > .tl-item[data-band="0"] + .tl-item[data-band="1"]::after,
+.batch-chain-inner > .tl-item[data-band="1"] + .tl-item[data-band="0"]::after {
+  content: "";
+  position: absolute;
+  top: calc(-0.5px - var(--tl-node-d) / 2);
+  left: calc(var(--tl-rail-x) + var(--tl-rail-w) / 2 - var(--tl-node-d) / 2 - var(--tl-rail-gutter));
+  width: var(--tl-node-d);
+  height: var(--tl-node-d);
+  border-radius: 50%;
+  background: var(--tl-node-0);
+  pointer-events: none;
+}
+.batch-chain-inner > .tl-item[data-band="0"] + .tl-item[data-band="1"]::after { background: var(--tl-node-1); }
 .ev-batch.open .batch-chain {
   grid-template-rows: 1fr;
   margin-top: var(--sp-4);
@@ -1534,11 +1580,34 @@
   white-space: nowrap;
 }
 .tl-detail.is-path {
+  position: relative;
+  text-overflow: clip;
   font-family: var(--font-mono);
   font-size: calc(12px * var(--text-font-scale));
   text-decoration: underline;
   text-underline-offset: 2px;
   text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+/* Keep short paths at their natural width while the overlaid size container
+   supplies the visible width for the sidebar's hover-scroll calculation. */
+.tl-path-sizer { visibility: hidden; }
+.tl-path-clip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  container-type: inline-size;
+  text-decoration: inherit;
+}
+.tl-path-scroll { text-decoration: inherit; }
+.tl-row:is(:hover, :focus-visible) .tl-path-clip,
+.tl-file-link:focus-visible .tl-path-clip { text-overflow: clip; }
+.tl-row:is(:hover, :focus-visible) .tl-path-scroll,
+.tl-file-link:focus-visible .tl-path-scroll {
+  display: inline-block;
+  white-space: nowrap;
+  transform: translateX(min(100cqw - 100%, 0px));
+  transition: transform var(--dur-marquee) linear calc(var(--tip-delay) + var(--dur-slower));
 }
 .tl-diff {
   display: inline-flex;
@@ -1847,6 +1916,12 @@
 .tt-hit.add .m-mark { color: var(--git-added); }
 .tt-hit .m-line { color: var(--text-faint); min-width: 24px; text-align: right; font-variant-numeric: tabular-nums; }
 .tt-hit .m-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tc-body .grep-match {
+  color: inherit;
+  background: color-mix(in srgb, var(--amber) 24%, transparent);
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--amber) 55%, transparent);
+  border-radius: 2px;
+}
 .tc-edit-multi .tc-diff { border-left: none; border-right: none; border-bottom: none; border-radius: 0; }
 .tc-edit-file + .tc-edit-file { border-top: 1px solid var(--border); }
 .tc-find-hit {
@@ -3104,6 +3179,36 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .task-dock-note { margin: 0 0 var(--sp-6); color: var(--text-3); font-size: var(--fs-11); line-height: 1.5; overflow-wrap: anywhere; }
 .task-dock-note.is-warning { display: flex; align-items: flex-start; gap: var(--sp-4); color: var(--amber); }
 .task-dock-partial { display: inline-flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-11); color: var(--amber); }
+.task-dock-scope {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-height: 22px;
+  margin-bottom: var(--sp-4);
+  padding: 0 var(--sp-4) var(--sp-4);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.task-dock-scope .icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+.task-dock-scope-kind,
+.task-dock-scope-sep { flex: none; }
+.task-dock-scope-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+}
+.task-dock-scope-path.is-tail,
+.task-dock-file-dir {
+  direction: rtl;
+  text-align: left;
+}
 .task-dock-file {
   gap: var(--sp-6);
   padding: 0 var(--sp-4);
@@ -3131,14 +3236,26 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 }
 .task-dock-file-open:focus-visible { outline: 1.5px solid var(--accent-border); outline-offset: 1px; }
 .task-dock-file-name {
+  display: inline-flex;
+  align-items: baseline;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 72%;
   font-size: var(--fs-12);
   font-weight: var(--fw-medium);
   color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
+.task-dock-file-name:only-child { max-width: 100%; }
+.task-dock-file-stem {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.task-dock-file-ext { flex: none; }
 .task-dock-file-dir {
+  flex: 0 9999 auto;
+  min-width: 0;
   font-family: var(--font-mono);
   font-size: calc(10.5px * var(--text-font-scale));
   color: var(--text-faint);

@@ -19,6 +19,7 @@ import type { MemorySample } from "@omp-studio/studio-protocol";
 import { CONVERSATION_VIEW_CHANNEL, type ConversationViewState } from "./conversation-views.js";
 import { CHROME_NOTIFY_CHANNEL } from "./chrome-notify-shared.js";
 import { CHROME_OPEN_URL_CHANNEL } from "./chrome-open-url-shared.js";
+import { PROVIDER_ICON_CHANNEL, type ProviderIconResult } from "./provider-icon-shared.js";
 import {
   CHROME_LOGS_CHANNELS,
   type ChromeLogsResult,
@@ -204,6 +205,10 @@ export function createOmpStudioChromeApi(ipcRenderer: IpcRendererLike, webUtils?
     },
     openUrl(payload: { url: string }): Promise<void> {
       return ipcRenderer.invoke(CHROME_OPEN_URL_CHANNEL, payload) as Promise<void>;
+    },
+    /** A provider site's icon as a small `data:` URL; local and bare-IP hosts are skipped. */
+    fetchProviderIcon(payload: { url: string }): Promise<ProviderIconResult> {
+      return ipcRenderer.invoke(PROVIDER_ICON_CHANNEL, payload) as Promise<ProviderIconResult>;
     },
     openLogDir(): Promise<ChromeLogsResult> {
       return ipcRenderer.invoke(CHROME_LOGS_CHANNELS.openDir, {}) as Promise<ChromeLogsResult>;

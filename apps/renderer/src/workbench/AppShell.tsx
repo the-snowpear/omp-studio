@@ -3,11 +3,12 @@ import { pickProject as chooseHostProject } from "../web/chooseProject";
 import { useWorkspaceFileActions } from "../files/useWorkspaceFileActions";
 import { ConversationTitleSurface, SharedSurface, useConversationView, useConversationDom } from "../conversationWorkspace/Context";
 import { invalidateProjectHistoryReads } from "../conversationWorkspace/projectReads";
-import { conversationDockScope, type ConversationRef } from "../conversationWorkspace/model";
+import { conversationDockScope, isUnboundDraftRef, type ConversationRef, type DraftSessionPreset } from "../conversationWorkspace/model";
 import { useTerminalStore } from "../terminalSessions";
 import { EvaluationActivity } from "../evaluation/EvaluationActivity";
 import { agentSwarmScope } from "../agents/deck/swarmScope";
-import { useDock } from "../dock/DockContext";
+import { useDock, useDockEngine } from "../dock/DockContext";
+import { useDockMeters } from "../dock/panelMeters";
 import { DockViewMenu } from "../dock/DockMenus";
 import { locatePanel } from "../dock/model";
 import { type DockScope, type PanelId } from "../dock/types";
@@ -21,7 +22,7 @@ import { BrowserRevealProvider, useLiveBrowserReopen } from "../browser/browserR
 import { setCanvasIntent, setCapIntent, setModelConfigIntent, setSettingsIntent, setDiagnosticsIntent } from "../pageIntents";
 import { modelConfigHasUnsavedChanges } from "../models/modelConfigState";
 import { WorkbenchHealth } from "../WorkbenchHealth";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { RemoveProjectDialog } from "./RemoveProjectDialog";
 import { MoveProjectDialog } from "./MoveProjectDialog";
 import { applyTypography } from "../settings/typography";
@@ -39,6 +40,7 @@ import { SecondaryPage, type WorkbenchMode } from "../SecondaryPage";
 import { type ChipComposerHandle } from "../composer/ChipComposer";
 import { type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
 import { executeSlashCommand } from "../composer/executeSlash";
+import { snapshotIsEmpty } from "../composer/serialize";
 import { composerOwnerSessionId } from "../composer/dispatch";
 import { createWorkspaceFileIndex, followWorkspaceFileIndex, loadMentions, previewMentions, workspaceDirectoryLister } from "../composer/mentions";
 import { createComposerDraftBook } from "../composer/draftStore";
@@ -67,6 +69,7 @@ import { applyLightLevel } from "../lux/lightLevel";
 import { LuxAmbient } from "../lux/LuxAmbient";
 import { LuxSpotlight } from "../lux/LuxSpotlight";
 import { applyTheme } from "../themeTransition";
+import { motionReduced } from "../motion";
 import { isEmbedMode, notifyInternalThemeIfChanged } from "../embed/websiteEmbed";
 import { desktopNotice } from "../settings/desktopNotice";
 import { openOnboardingTour } from "../onboarding/onboardingState";
@@ -88,6 +91,7 @@ import { type ThreadWaitKind } from "../sidebar/threadWait";
 import { streamingProjectHistoryRefreshKey, useProjectHistories, withoutDeletedSessions } from "../sidebar/useProjectHistories";
 import { createResumeGenerationGate, ensureSelectedSessionActive, type NewSessionWaitResult } from "../sessionLifecycle";
 import { createSerialTaskQueue } from "../workspaceActionQueue";
+import { applyDraftPreset, draftSessionInput, DRAFT_PRESET_MEMORY_KEY } from "./draftSession";
 import { type ArchivePending, type ClientStateSource, type ProjectShellActionResult, type Route, type SecondaryRoute, type ShellChrome, type ShellDialog, type ThreadRowActionKind, type ViewState } from "./types";
 import { CURRENT_PROJECT, PROJECT_THREADS_INITIAL, PROJECT_THREADS_PAGE, PROJECT_THREADS_QUERY_MAX, type SelectedProject } from "./sessionSelection";
 import { SECONDARY_META, isSecondary, snapshotFrom } from "./shellState";
@@ -95,7 +99,7 @@ import { archiveConfirmIsStreaming, partialSessionDeletionNotice, resumePrepared
 import { TitleMenu, execEditCommand, type EditCommand } from "./menus";
 import { setSlashUiIntent } from "./slashUiIntent";
 import { Titlebar } from "./Titlebar";
-import { AppSidebar } from "../sidebar/AppSidebar";
+import { AppSidebar, SidebarFilesPanels } from "../sidebar/AppSidebar";
 import { AppTopbar } from "./AppTopbar";
 import { WorkbenchCanvas } from "./WorkbenchCanvas";
 import { clampBottomHeight } from "./BottomPanelChrome";
@@ -165,6 +169,8 @@ function isSnapshotStarted(
   );
 }
 
+const COMPOSER_DRAFTS_MEMORY_KEY = "composer-drafts";
+
 export function AppShell({ state, client, healthReady, onRoute, selectedHistoryId, onSelectThread, onNewThread, projectsLoading, onWorkspacesChange, onHistoryChange }: {
   state: ViewState;
   healthReady: boolean;
@@ -210,6 +216,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   }, [previewMode.preview, appUpdate.check]);
   const previewOn = () => previewMode.preview;
   const dock = useDock();
+  const dockEngine = useDockEngine();
+  const dockMeters = useDockMeters();
   const collapsed = mdi ? !mdi.store.getSnapshot().sidebarVisible : !dock.layout.left.visible;
   const setCollapsed = (value: boolean) => { if (mdi) mdi.store.shared({ sidebarVisible: !value }); dock.store.dispatch({ type: "region", region: "left", visible: !value }); };
   const [skillsOpen, setSkillsOpen] = useState(false);
@@ -231,6 +239,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const [projectListExpanded, setProjectListExpanded] = useState(true);
   const [selectedProject, setSelectedProject] = useState<SelectedProject | null>(() => previewOn() ? CURRENT_PROJECT : null);
   const composerRef = useRef<ChipComposerHandle | null>(null);
+  const composerFocusPending = useRef(false);
+  const [draftPreset, setDraftPreset] = useTargetMemory<DraftSessionPreset | undefined>(DRAFT_PRESET_MEMORY_KEY, () => undefined);
   const [composerInsertion, setComposerInsertion] = useState<{ owner: string | undefined; text: string }>();
   const clearComposerInsertion = useCallback(() => setComposerInsertion(undefined), []);
   const [selectedProvisionalSessionId, setSelectedProvisionalSessionId] = useTargetMemory<string | undefined>("provisional-session", () => undefined);
@@ -298,6 +308,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
             workspaceId: workspaceId ?? undefined,
             sessionId,
             draftId: undefined,
+            noContextFiles: undefined,
             ...(clearThreadRef ? { threadId: undefined, historyId: undefined } : {}),
             ...(threadId !== undefined ? { threadId } : {}),
             ...(historyId !== undefined ? { historyId } : {}),
@@ -324,9 +335,9 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   /* 每个会话的草稿快照不进 React state：击键时写 state 会把整个 AppShell
      （58 处 state）按字符重渲一次。草稿只在「挂载/切会话恢复」边界被读，
      用 ref 簿记即可（`composer/draftStore.ts`）。 */
-  const [composerDraftBook] = useTargetMemory("composer-drafts", () => {
+  const [composerDraftBook] = useTargetMemory(COMPOSER_DRAFTS_MEMORY_KEY, () => {
     const book = createComposerDraftBook();
-    executionTarget.memory.set("composer-drafts", book);
+    executionTarget.memory.set(COMPOSER_DRAFTS_MEMORY_KEY, book);
     return book;
   });
   const [draftSkills, setDraftSkills] = useState<ReadonlySet<string>>(() => new Set());
@@ -344,8 +355,9 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     setUsedSkills((prev) => mergeUsedSkills(prev, names));
   }, []);
   const onComposerDraftChange = useCallback((sessionId: string, draft: ComposerSnapshot) => {
+    if (mdi && sessionId !== mdi.document.id) composerDraftBook.set(mdi.document.id, emptySnapshot());
     composerDraftBook.set(sessionId, draft);
-  }, [composerDraftBook]);
+  }, [composerDraftBook, mdi?.document.id]);
   useEffect(() => {
     if (selectedHistoryId !== null) setSelectedProvisionalSessionId(undefined);
   }, [selectedHistoryId]);
@@ -485,7 +497,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const railAvatarRef = useRef<HTMLElement | null>(null);
   const footerAvatarRef = useRef<HTMLElement | null>(null);
   const footerBoxRef = useRef<HTMLElement | null>(null);
-  const identityFlight = useIdentityFlight({ collapsed: railCollapsed, profile, railAvatarRef, footerAvatarRef, footerRef: footerBoxRef });
+  const identityFlight = useIdentityFlight({ collapsed: railCollapsed, profile, railAvatarRef, footerAvatarRef, footerRef: footerBoxRef, enabled: !mdi });
   const setRailCollapsedWithFlight = (next: boolean) => {
     /* 先量源头像，再改状态：改完它就被 56px 的裁切带走了。 */
     identityFlight.begin(next);
@@ -515,8 +527,14 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const lastWorkbenchMode = useRef<WorkbenchMode>(state.route === "canvas" ? "canvas" : "workbench");
   if (state.route === "workbench" || state.route === "canvas") lastWorkbenchMode.current = state.route;
   const wantPage = isSecondary(state.route) && (!mdi || mdi.active);
-  const { shown: showPage, phase: shellPhase } = useDeferredKey(wantPage);
+  const { shown: deferredPage, phase: shellPhase } = useDeferredKey(wantPage);
+  const showPage = motionReduced() ? wantPage : deferredPage;
   const workbenchHidden = showPage && (!mdi || mdi.view?.placement === "main");
+  useLayoutEffect(() => {
+    if (!composerFocusPending.current || workbenchHidden || (mdi && (!mdi.active || !mdi.visible))) return;
+    composerFocusPending.current = false;
+    composerRef.current?.focus();
+  }, [workbenchHidden, mdi?.active, mdi?.visible, state.route]);
   useLayoutEffect(() => { if (mdi) mdi.store.updateDocument(mdi.document.id, { page: showPage, pagePhase: shellPhase }); }, [mdi?.store, mdi?.document.id, showPage, shellPhase]);
   const pageRoute = isSecondary(state.route) ? state.route : lastPageRoute.current;
   const pageMeta = SECONDARY_META[pageRoute];
@@ -853,13 +871,15 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   // a new conversation's `session.create` is in flight the live snapshot still
   // describes the session just left, so its title, stored drafts, and sidebar
   // row must not be presented as this surface's own.
+  const localDraft = !previewMode.preview && mdi && selectedProvisionalSessionId === undefined && selected?.sessionId === undefined
+    && isUnboundDraftRef(mdi.document.ref) ? mdi.document : undefined;
   const activeComposerOwner = composerOwnerSessionId({
     selectedSessionId: selectedProvisionalSessionId ?? selected?.sessionId,
-    sessionCreating: creatingSession,
+    sessionCreating: creatingSession || localDraft !== undefined,
     liveSessionId: snapshot?.sessionId,
-  });
+  }) ?? localDraft?.id;
   /** Restore boundary only: read, never subscribe (see `composer/draftStore.ts`). */
-  const activeComposerDraft = composerDraftBook.get(activeComposerOwner);
+  const activeComposerDraft = composerDraftBook.get(activeComposerOwner ?? mdi?.document.id);
   useEffect(() => {
     if (composerInsertion && composerInsertion.owner !== activeComposerOwner) setComposerInsertion(undefined);
   }, [composerInsertion, activeComposerOwner]);
@@ -1797,6 +1817,21 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     setSidebarDeleteError(undefined);
     setSidebarDelete(target);
   };
+  const discardLocalDraft = (thread: ProvisionalProjectThread) => {
+    if (!mdi || thread.documentId !== thread.sessionId) return false;
+    const memory = fileTargets.scope(executionTarget.id, thread.documentId).memory;
+    const draftBook = memory.get(COMPOSER_DRAFTS_MEMORY_KEY) as ReturnType<typeof createComposerDraftBook> | undefined;
+    draftBook?.set(thread.documentId, emptySnapshot());
+    memory.delete(DRAFT_PRESET_MEMORY_KEY);
+    provisionalStore.exclude(thread.sessionId);
+    setProvisionalThreadsBySession(current => {
+      const remaining = { ...current };
+      delete remaining[thread.sessionId];
+      return remaining;
+    });
+    mdi.store.discardDraft(thread.documentId);
+    return true;
+  };
   const sidebarPreviewThread = sidebarDelete?.kind === "preview" ? findPreviewThread(sidebarDelete.threadId, zh)?.thread : undefined;
   const sidebarDeleteTarget = sidebarDelete === null ? undefined
     : sidebarDelete.kind === "preview"
@@ -1807,6 +1842,10 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
 
   const confirmSidebarDelete = async (deleteManagedArtifacts: boolean) => {
     if (sidebarDelete === null || sidebarDeleteBusy.current) return;
+    if (sidebarDelete.kind === "provisional" && discardLocalDraft(sidebarDelete.thread)) {
+      setSidebarDelete(null);
+      return;
+    }
     if (sidebarDelete.kind === "preview") {
       const title = sidebarDeleteTarget?.title ?? t("conversation.untitledSession");
       if (previewMode.marks) {
@@ -2017,14 +2056,25 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     if (sessionCreateWaitRef.current) return;
     setCreatingSession(true);
     const creatingScope = dockSelectionRef.current;
+    const previousSessionId = client.getState?.()?.entities.snapshot?.sessionId;
+    const adoptCreated = (sessionId: string) => {
+      adoptDraftSession({ sessionId, workspaceId: creatingScope.project, fromScope: creatingScope });
+    };
     const pending = work()
       .then((created): NewSessionWaitResult => {
         if (created?.sessionId) {
-          adoptDraftSession({ sessionId: created.sessionId, workspaceId: creatingScope.project, fromScope: creatingScope });
+          adoptCreated(created.sessionId);
+          setDraftPreset(undefined);
         }
         return { ok: true, ...(created?.sessionId === undefined ? {} : { sessionId: created.sessionId as SessionId }) };
       })
       .catch((error): NewSessionWaitResult => {
+        const createdSessionId = (error as { createdSessionId?: string } | null)?.createdSessionId
+          ?? (() => {
+            const currentSessionId = client.getState?.()?.entities.snapshot?.sessionId;
+            return currentSessionId !== undefined && currentSessionId !== previousSessionId ? currentSessionId : undefined;
+          })();
+        if (createdSessionId !== undefined) adoptCreated(createdSessionId);
         const message = hostErrorMessage(error, zhRef.current ? "新建对话失败" : "Failed to create conversation");
         setShellNotice({ text: message, icon: "alert" });
         return { ok: false, error: message };
@@ -2034,23 +2084,64 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         if (sessionCreateWaitRef.current === pending) sessionCreateWaitRef.current = null;
       });
     sessionCreateWaitRef.current = pending;
-  }, [adoptDraftSession]);
-  const ensureNewSession = useCallback((model?: string) => {
+  }, [adoptDraftSession, client, setDraftPreset]);
+  const ensureNewSession = useCallback((preset = draftPreset) => {
     if (previewMode.preview || sessionCreateWaitRef.current) return;
     runSessionCreate(() => workspaceActionQueue.enqueue(async () => {
-      const handle = await client.command("session.create", model === undefined ? {} : { model });
+      const handle = await client.command("session.create", draftSessionInput(preset, mdi?.document.ref.noContextFiles));
       const created = await waitReceipt<OperatorStateSnapshot>(client, handle.requestId);
+      try {
+        await applyDraftPreset(client, created, preset, zhRef.current);
+      } catch (error) {
+        const message = hostErrorMessage(error, zhRef.current ? "应用会话预设失败" : "Failed to apply session preferences");
+        throw Object.assign(new Error(message), { createdSessionId: created.sessionId });
+      }
       refreshSessionTitles();
       return created;
     }));
-  }, [client, previewMode.preview, runSessionCreate, refreshSessionTitles, workspaceActionQueue]);
+  }, [client, draftPreset, mdi?.document.ref.noContextFiles, previewMode.preview, runSessionCreate, refreshSessionTitles, workspaceActionQueue]);
+
+  const retryDraftPreset = useCallback(async (sessionId: string) => {
+    if (previewMode.preview || !draftPreset || mdi?.document.ref.sessionId !== sessionId) return;
+    await workspaceActionQueue.enqueue(async () => {
+      const current = client.getState?.()?.entities.snapshot;
+      if (!current || current.sessionId !== sessionId) {
+        throw new Error(zhRef.current ? "会话已切换，请重新发送。" : "The session changed. Please send again.");
+      }
+      await applyDraftPreset(client, current, draftPreset, zhRef.current, true);
+      setDraftPreset(undefined);
+    });
+  }, [client, draftPreset, mdi?.document.ref.sessionId, previewMode.preview, setDraftPreset, workspaceActionQueue]);
+
+  const reuseEmptyDraft = useCallback((targetId: string | null, workspaceId: string | undefined, noContextFiles = false) => {
+    if (!mdi?.active || !mdi.view || sessionCreateWaitRef.current || creatingSession || selectedProvisionalSessionId !== undefined) return false;
+    const { document } = mdi;
+    if (mdi.store.demo && document.ref.previewThreadId !== "t0") return false;
+    if (!isUnboundDraftRef(document.ref)) return false;
+    if (document.ref.targetId !== targetId || (document.ref.workspaceId ?? null) !== (workspaceId ?? null)) return false;
+    if (!!document.ref.noContextFiles !== noContextFiles) return false;
+    const draft = composerRef.current?.getSnapshot() ?? emptySnapshot();
+    if (!snapshotIsEmpty(draft) || draft.doc.nodes.some(node => node.type === "chip") || draftSkills.size > 0) return false;
+    if (draftPreset?.model !== undefined || draftPreset?.thinking !== undefined || draftPreset?.approvalMode !== undefined) return false;
+    if (!go("workbench")) return false;
+    mdi.store.focus(mdi.view.id);
+    composerFocusPending.current = true;
+    queueMicrotask(() => {
+      if (workbenchHidden) return;
+      composerFocusPending.current = false;
+      composerRef.current?.focus();
+    });
+    return true;
+  }, [mdi?.active, mdi?.document, mdi?.view?.id, creatingSession, selectedProvisionalSessionId, draftSkills, draftPreset, go, workbenchHidden]);
 
   const startNewChat = useCallback((noContextFiles?: boolean) => {
-    if (mdi && !noContextFiles) {
+    if (mdi) {
+      if (reuseEmptyDraft(executionTarget.id, mdi.document.ref.workspaceId, noContextFiles)) return;
+      const options = noContextFiles ? { noContextFiles: true } : undefined;
       if (mdi.view) {
         const pinnedTerminal = dock.store.getSnapshot().layout.floats.some(group => group.pin && group.panels.includes("terminal"));
-        mdi.store.startDraftInView(mdi.view.id, pinnedTerminal ? undefined : (from, to) => terminalStore.transferConversation(from, to), t("menu.newThread"));
-      } else mdi.store.openNewWindow(mdi.document);
+        mdi.store.startDraftInView(mdi.view.id, pinnedTerminal ? undefined : (from, to) => terminalStore.transferConversation(from, to), t("menu.newThread"), options);
+      } else mdi.store.openNewWindow(mdi.document, options);
       return;
     }
     if (previewMode.preview) {
@@ -2069,7 +2160,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       refreshSessionTitles();
       return created;
     }));
-  }, [client, go, navigationGate, onNewThread, previewMode.preview, runSessionCreate, refreshSessionTitles, workspaceActionQueue, beginDockDraft, selectedProject?.id, state.model.workspaces?.activeWorkspaceId, mdi?.store, mdi?.view?.id, mdi?.document.id, dock.store, terminalStore, t]);
+  }, [client, go, navigationGate, onNewThread, previewMode.preview, runSessionCreate, refreshSessionTitles, workspaceActionQueue, beginDockDraft, selectedProject?.id, state.model.workspaces?.activeWorkspaceId, mdi?.store, mdi?.view?.id, mdi?.document.id, dock.store, terminalStore, t, reuseEmptyDraft, executionTarget.id]);
 
   const applySlashUi = (ui: SlashNativeUi, args?: string): void => {
     if (ui === "settings") { go("settings"); return; }
@@ -2150,7 +2241,10 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
    * 并等待回执（Host 在回执前完成 Runtime 重绑），再 session.create，
    * 否则会话会建到旧项目的 cwd 里。 */
   const startNewChatInProject = useCallback((project: SelectedProject) => {
-    if (mdi) { mdi.store.openFromDirectory({ targetId: executionTarget.id, workspaceId: project.id, draftId: crypto.randomUUID() }); return; }
+    if (mdi) {
+      if (!reuseEmptyDraft(executionTarget.id, project.id)) mdi.store.openFromDirectory({ targetId: executionTarget.id, workspaceId: project.id, draftId: crypto.randomUUID() });
+      return;
+    }
     if (previewMode.preview) {
       // 预览模式：只切换本地演示状态，不调 Host。
       setPreviewProjectId(project.id);
@@ -2184,7 +2278,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       refreshSessionTitles(project.id as WorkspaceId);
       return created;
     }));
-  }, [client, expandProject, loadProjectHistory, navigationGate, previewMode.preview, go, onNewThread, onWorkspacesChange, runSessionCreate, refreshSessionTitles, workspaceActionQueue]);
+  }, [client, expandProject, loadProjectHistory, navigationGate, previewMode.preview, go, onNewThread, onWorkspacesChange, runSessionCreate, refreshSessionTitles, workspaceActionQueue, mdi?.store, executionTarget.id, reuseEmptyDraft]);
 
   const openManagedWorktree = useCallback(async (workspaceId: string) => {
     await waitForNewSession();
@@ -2351,6 +2445,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   };
 
   const requestArchiveProvisionalThread = (thread: ProvisionalProjectThread) => {
+    if (discardLocalDraft(thread)) return;
     if (archiveBusyRef.current) {
       notifyArchiveBusy();
       return;
@@ -3006,6 +3101,13 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     mdi.store.updateDocument(mdi.document.id, { ref, title: threadTitle, projectName: previewMode.preview ? findPreviewProject(previewProjectId, zh)?.name : selectedProject?.name });
   }, [mdi?.document.id, threadTitle, dockSelection.project, selected?.sessionId, selected?.threadId, selected?.historyId, previewProjectId, previewThreadId, previewMode.preview, previewMode.preview ? zh : false, executionTarget.id, selectedProject?.name, state.loading]);
   const canvasSessionId = selectedProvisionalSessionId ?? selected?.sessionId ?? mdi?.document.ref.sessionId;
+  const canvasThreadId = selected?.threadId ?? mdi?.document.ref.threadId ?? (mdi ? undefined : state.bootstrap?.selected?.threadId);
+  const draftPresetEditable = !previewMode.preview
+    && mdi !== null
+    && !creatingSession
+    && (canvasSessionId === undefined
+      ? isUnboundDraftRef(mdi.document.ref)
+      : draftPreset !== undefined && mdi.document.ref.sessionId === canvasSessionId);
   const railPresented = !dock.railHiddenByDefault && dock.layout.rail.mode !== "hidden";
   const flushDockHosts = useCallback(() => {
     if (!mdi) {
@@ -3033,49 +3135,39 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     capabilities,
     agentBusy: snapshot?.isStreaming === true,
   });
-  return (
-    <AnnotationsProvider client={client} workspaceId={hubWorkspaceId} sessionId={viewedSessionId} runtimeSessionId={snapshot?.sessionId} onInsert={insertPreparedPrompt}>
-    <BrowserRevealProvider value={browserReveal}>
-    <SessionReferencesProvider workspaceId={copyWorkspaceId as WorkspaceId | undefined}
-      onOpenLegacy={(entry, workspaceId) => { void openHistoryEntry(entry, workspaceId); }}>
-    <BackgroundProvider key={previewMode.preview ? "background-preview" : "background-real"} preview={previewMode.preview} theme={theme}>
-    <div className="app" id="appRoot" aria-busy={state.loading}>
-      <SharedSurface region="background"><AppBackgroundLayer route={state.route} theme={theme} /></SharedSurface>
-      <a className="skip-link" href="#convoScroll">{zh ? "跳到对话内容" : "Skip to conversation"}</a>
-      <SharedSurface region="title">
-      <Titlebar
-        canBack={trailAt > 0}
-        canForward={trailAt < trail.length - 1}
-        onBack={() => {
-          if (trailAt <= 0) return;
-          const next = trailAt - 1;
-          const route = trail[next] ?? "workbench";
-          if (!onRoute(route)) return;
-          setTrailAt(next);
-          if (route === "home") {
-            setSelectedProject(null);
-            setExplorerOpen(false);
-          } else if (route === "workbench") {
-            enterWorkbench();
-          }
-        }}
-        onForward={() => {
-          if (trailAt >= trail.length - 1) return;
-          const next = trailAt + 1;
-          const route = trail[next] ?? "workbench";
-          if (!onRoute(route)) return;
-          setTrailAt(next);
-          if (route === "home") {
-            setSelectedProject(null);
-            setExplorerOpen(false);
-          } else if (route === "workbench") {
-            enterWorkbench();
-          }
-        }}
-        onToggleSidebar={toggleSidebar}
-        sidebarCollapsed={mdi ? collapsed : !layout.sidebarShown}
-        menus={
-          <>
+
+  const titlebarProps: ComponentProps<typeof Titlebar> = {
+    canBack: trailAt > 0,
+    canForward: trailAt < trail.length - 1,
+    onBack: () => {
+      if (trailAt <= 0) return;
+      const next = trailAt - 1;
+      const route = trail[next] ?? "workbench";
+      if (!onRoute(route)) return;
+      setTrailAt(next);
+      if (route === "home") {
+        setSelectedProject(null);
+        setExplorerOpen(false);
+      } else if (route === "workbench") {
+        enterWorkbench();
+      }
+    },
+    onForward: () => {
+      if (trailAt >= trail.length - 1) return;
+      const next = trailAt + 1;
+      const route = trail[next] ?? "workbench";
+      if (!onRoute(route)) return;
+      setTrailAt(next);
+      if (route === "home") {
+        setSelectedProject(null);
+        setExplorerOpen(false);
+      } else if (route === "workbench") {
+        enterWorkbench();
+      }
+    },
+    onToggleSidebar: toggleSidebar,
+    sidebarCollapsed: mdi ? collapsed : !layout.sidebarShown,
+    menus: (<>
             <TitleMenu id="file" label={t("menu.file")} openId={openMenu} onToggle={setOpenMenu}>
               <button className="menu-item" role="menuitem" onClick={() => { setCanvasIntent({newProject:true}); go("canvas"); }}>{t("canvas.create")}</button>
               <button className="menu-item" role="menuitem" onClick={() => startNewChat()}>{t("menu.newThread")}<span className="kbd">{formatShortcut(SHORTCUTS.newChat)}</span></button>
@@ -3126,10 +3218,62 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
               <button className="menu-item" role="menuitem" onClick={() => openDialog("about")}>{t("menu.about")}</button>
               <button className="menu-item" role="menuitem" disabled data-tip={t("menu.documentation")}>{t("menu.documentation")}</button>
             </TitleMenu>
-          </>
-        }
-      />
-      </SharedSurface>
+          </>),
+  };
+  const navProps: ComponentProps<typeof AppNavRail> = {
+    activeRoute: state.route,
+    profile,
+    update: effectiveUpdate === null ? null : { ...(effectiveUpdate.version === undefined ? {} : { version: effectiveUpdate.version }) },
+    demo: previewMode.preview,
+    collapsed: railCollapsed,
+    onToggleCollapsed: () => mdi ? setRailCollapsed(!railCollapsed) : setRailCollapsedWithFlight(!railCollapsed),
+    onNavigate: navigateFromRail,
+    onOpenUpdate: () => setShowAppUpdateDialog(true),
+    menuOpen: chrome.ompMenuOpen,
+    onToggleMenu: (anchor) => {
+      ompMenuAnchorRef.current = anchor;
+      chrome.onToggleOmpMenu();
+    },
+    onLayoutShift: flushDockHosts,
+    avatarRef: railAvatarRef,
+  };
+  const sidebarProps: ComponentProps<typeof AppSidebar> = {
+    state,
+    chrome,
+    client,
+    onRoute: go,
+    onOpenAppUpdateDialog: () => setShowAppUpdateDialog(true),
+    ompMenuAnchorRef,
+    railCollapsed,
+    avatarRef: footerAvatarRef,
+    footerBoxRef,
+  };
+  const sessionReferences: Omit<ComponentProps<typeof SessionReferencesProvider>, "children"> = {
+    workspaceId: copyWorkspaceId as WorkspaceId | undefined,
+    onOpenLegacy: (entry, workspaceId) => { void openHistoryEntry(entry, workspaceId); },
+  };
+  useLayoutEffect(() => {
+    if (!mdi?.active) return;
+    mdi.store.shellBridge.publish({
+      documentId: mdi.document.id, viewContext: mdi, dockEngine, dockMeters,
+      executionTargetId: executionTarget.id, onSelectTarget: executionTarget.select,
+      theme, route: state.route,
+      titlebar: titlebarProps, nav: navProps, sidebar: sidebarProps, sessionReferences,
+    });
+  });
+  useLayoutEffect(() => {
+    if (!mdi) return;
+    return () => mdi.store.shellBridge.release(mdi.document.id);
+  }, [mdi?.store, mdi?.document.id]);
+  return (
+    <AnnotationsProvider client={client} workspaceId={hubWorkspaceId} sessionId={viewedSessionId} runtimeSessionId={snapshot?.sessionId} onInsert={insertPreparedPrompt}>
+    <BrowserRevealProvider value={browserReveal}>
+    <SessionReferencesProvider {...sessionReferences}>
+    <StandaloneBackground mdi={mdi !== null} preview={previewMode.preview} theme={theme}>
+    <div className="app" id="appRoot" aria-busy={state.loading}>
+      {!mdi ? <AppBackgroundLayer route={state.route} theme={theme} /> : null}
+      <a className="skip-link" href="#convoScroll">{zh ? "跳到对话内容" : "Skip to conversation"}</a>
+      {!mdi ? <Titlebar {...titlebarProps} /> : null}
       {sessionActionError ? (
         <div className="empty" role="alert" style={{ padding: "8px 16px" }}>
           <p className="muted small">{sessionActionError}</p>
@@ -3138,31 +3282,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       {/* The rail lives outside .app-body: sidebar overlays and the workbench
           width observer must never cover or measure it. */}
       <div className="app-shell">
-        {(!mdi || mdi.active) ? identityFlight.ghost : null}
-        <SharedSurface region="navigation">
-        <AppNavRail
-          activeRoute={state.route}
-          profile={profile}
-          update={effectiveUpdate === null ? null : { ...(effectiveUpdate.version === undefined ? {} : { version: effectiveUpdate.version }) }}
-          demo={previewMode.preview}
-          collapsed={railCollapsed}
-          onToggleCollapsed={() => setRailCollapsedWithFlight(!railCollapsed)}
-          onNavigate={navigateFromRail}
-          onOpenUpdate={() => setShowAppUpdateDialog(true)}
-          menuOpen={chrome.ompMenuOpen}
-          /* The same control lives in the rail (expanded) and in the sidebar
-             footer (collapsed); the menu anchors to whichever one was clicked. */
-          onToggleMenu={(anchor) => {
-            ompMenuAnchorRef.current = anchor;
-            chrome.onToggleOmpMenu();
-          }}
-          /* Dock panels are fixed-position bodies positioned from their slot's
-             rect; a rail width change moves slots without resizing them, so the
-             dock has to be re-measured on every frame of the slide. */
-          onLayoutShift={flushDockHosts}
-          avatarRef={railAvatarRef}
-        />
-        </SharedSurface>
+        {!mdi ? identityFlight.ghost : null}
+        {!mdi ? <AppNavRail {...navProps} /> : null}
       {showPage ? (
         <SharedSurface region="page">
         <SecondaryPage
@@ -3331,11 +3452,11 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         </SecondaryPage>
         </SharedSurface>
       ) : null}
-      <EvaluationActivity client={client} visible={pageRoute !== "evaluation"} onOpen={(id, kind) => { setEvaluationIntent({ id, kind }); go("evaluation"); }} />
+      {!mdi || mdi.active ? <EvaluationActivity client={client} visible={pageRoute !== "evaluation"} onOpen={(id, kind) => { setEvaluationIntent({ id, kind }); go("evaluation"); }} /> : null}
       {!mdi || mdi.active ? <><LuxAmbient /><LuxSpotlight enabled={appSettings.light === "vivid"} /></> : null}
       <div hidden={workbenchHidden} inert={workbenchHidden} ref={layout.rootRef} className={`app-body adaptive-workbench ${mdi ? "" : shellClass}`} data-layout-overlay={layout.overlay ?? undefined}>
         {layout.overlay ? <button type="button" className="layout-overlay-backdrop" aria-label={t("common.close")} onClick={layout.dismissOverlay} /> : null}
-        <SharedSurface region="sidebar"><AppSidebar state={state} chrome={chrome} client={client} onRoute={go} onOpenAppUpdateDialog={() => setShowAppUpdateDialog(true)} ompMenuAnchorRef={ompMenuAnchorRef} railCollapsed={railCollapsed} avatarRef={footerAvatarRef} footerBoxRef={footerBoxRef} /></SharedSurface>
+        {mdi ? <SidebarFilesPanels chrome={chrome} client={client} /> : <AppSidebar {...sidebarProps} />}
         <div className="main-col">
           <ConversationTitleSurface>
           <AppTopbar
@@ -3378,9 +3499,13 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
               : `draft:${selectedProvisionalSessionId}`}
             {...(canvasSessionId === undefined ? {} : { selectedSessionId: canvasSessionId as string })}
             viewedAgents={viewedAgents}
-            {...((selected?.threadId ?? mdi?.document.ref.threadId ?? state.bootstrap?.selected?.threadId) === undefined ? {} : { selectedThreadId: (selected?.threadId ?? mdi?.document.ref.threadId ?? state.bootstrap?.selected?.threadId) as ThreadId })}
+            {...(canvasThreadId === undefined ? {} : { selectedThreadId: canvasThreadId as ThreadId })}
             waitForNewSession={waitForNewSession}
             ensureNewSession={ensureNewSession}
+            draftPresetEditable={draftPresetEditable}
+            {...(draftPreset === undefined ? {} : { draftPreset })}
+            onDraftPresetChange={setDraftPreset}
+            {...(draftPresetEditable && canvasSessionId !== undefined ? { retryDraftPreset } : {})}
             {...(creatingSession ? { sessionCreating: true } : {})}
             {...(previewMode.preview ? { previewProjectId: chrome.previewProjectId, previewThreadId: chrome.previewThreadId, onPreviewDeckWait: setPreviewDeckWait } : {})}
             onSelectProject={chrome.onSelectProject}
@@ -3577,7 +3702,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       {moveProjectFor && !previewMode.preview ? <MoveProjectDialog root={moveProjectFor.root} busy={moveProjectBusy} error={moveProjectError}
         onConfirm={confirmMoveProject} onCancel={() => setMoveProjectFor(null)} /> : null}
       <ToastHost message={shellNotice?.partialDeletion ? partialSessionDeletionNotice(shellNotice.partialDeletion.title, shellNotice.partialDeletion.details, resolvedLanguage === "zh") : shellNotice?.text ?? null} icon={shellNotice?.icon ?? "info"} sticky={shellNotice?.sticky === true} onDismiss={() => setShellNotice(null)} />
-      <CommandPalette
+      {!mdi || mdi.active ? <CommandPalette
         ref={paletteRef}
         open={paletteOpen && (!mdi || mdi.active)}
         query={paletteQuery}
@@ -3585,7 +3710,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         onQueryChange={setPaletteQuery}
         onClose={closePalette}
         onRun={runPaletteAction}
-      />
+      /> : null}
       {(!mdi || mdi.active) && showAppUpdateDialog && effectiveUpdate ? (
         <AppUpdateDialog
           update={effectiveUpdate}
@@ -3610,9 +3735,13 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       ) : null}
     </div>
     {!showPage && healthReady ? <WorkbenchHealth /> : null}
-    </BackgroundProvider>
+    </StandaloneBackground>
     </SessionReferencesProvider>
     </BrowserRevealProvider>
     </AnnotationsProvider>
   );
+}
+
+function StandaloneBackground({ mdi, children, ...props }: { mdi: boolean; children: ReactNode } & Omit<ComponentProps<typeof BackgroundProvider>, "children">) {
+  return mdi ? children : <BackgroundProvider {...props}>{children}</BackgroundProvider>;
 }

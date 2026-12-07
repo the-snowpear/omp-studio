@@ -1,6 +1,6 @@
 import type { AvailableModelRecord, ModelCatalogEntry, ModelProviderRecord } from "@omp-studio/client-contract";
-import { Brand, hasBrand } from "../brands";
 import { Icon, type IconName } from "../icons";
+import { ProviderIcon } from "./providerIcon/ProviderIcon";
 import { useI18n } from "../i18n";
 
 export const ROLE_ICONS: Record<string, IconName> = {
@@ -35,7 +35,9 @@ export type ModelPickGroup = {
   readonly models: ReadonlyArray<ModelPickItem>;
 };
 
-function toPickItem(model: AvailableModelRecord, entry?: ModelCatalogEntry): ModelPickItem {
+export type ModelPickerCandidate = AvailableModelRecord | (ModelCatalogEntry & { readonly provider: string });
+
+function toPickItem(model: ModelPickerCandidate, entry?: ModelCatalogEntry): ModelPickItem {
   const contextWindow = entry?.contextWindow ?? model.contextWindow;
   return {
     execution: { ...model, ...entry },
@@ -52,10 +54,10 @@ function toPickItem(model: AvailableModelRecord, entry?: ModelCatalogEntry): Mod
 }
 
 export function groupModelsByProvider(
-  models: ReadonlyArray<AvailableModelRecord>,
+  models: readonly ModelPickerCandidate[],
   providers: ReadonlyArray<ModelProviderRecord>,
 ): ModelPickGroup[] {
-  const buckets = new Map<string, AvailableModelRecord[]>();
+  const buckets = new Map<string, ModelPickerCandidate[]>();
   for (const model of models) {
     const list = buckets.get(model.provider);
     if (list) list.push(model);
@@ -140,9 +142,10 @@ export function ModelPickCaps({ model }: { model: ModelPickItem }) {
   );
 }
 
-export function ProviderGlyph({ id, local = false }: { id: string; local?: boolean }) {
-  if (id && hasBrand(id)) return <Brand id={id} extra="sm" />;
-  return <Icon name={local ? "monitor" : "server"} extra="sm" />;
+/** Inline provider icon for pickers and lists; names and URLs come from the local provider directory. */
+export function ProviderGlyph({ id, name }: { id: string; local?: boolean; name?: string }) {
+  if (!id) return <Icon name="server" extra="sm" />;
+  return <ProviderIcon id={id} {...(name ? { name } : {})} />;
 }
 
 export function fmtK(n?: number): string {

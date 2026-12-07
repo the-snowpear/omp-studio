@@ -3,8 +3,8 @@ import test from "node:test";
 import type { ClientCommandRequest, CommandReceipt, CommandRequestId, IdempotencyKey, ModelConfigReadModel, PublicAuthorityIdentity } from "@omp-studio/client-contract";
 import type { ModelAvailableOperation, ModelAvailablePage, RuntimeAvailableModel, OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import type { HostBackend, StudioRuntimeSessionController } from "@omp-studio/studio-host";
-import { StudioHostClientFacade, createDefaultHostDiagnosticsFactory } from "../src/index.js";
-import type { HostModelsService, HostSemanticCommandService } from "../src/services.js";
+import { SharedRuntimeReadCache, StudioHostClientFacade, createDefaultHostDiagnosticsFactory } from "../src/index.js";
+import type { HostModelsService, HostRuntimeAccess, HostSemanticCommandService } from "../src/services.js";
 import { RuntimeModelSnapshotReads, type RuntimeModelReadTarget } from "../src/runtime-model-snapshot.js";
 import { SharedProjectReads } from "../src/shared-reads.js";
 
@@ -122,22 +122,150 @@ test("closing the consumer releases its lease even while the config read is stil
   gate.resolve(config()); await rejected;
 });
 
-function facade(models: HostModelsService, runtime?: {
-  hello: () => { runtimeId: string; runtimeEpoch: number; classification: "managed" } | undefined;
-  snapshot: () => OperatorStateSnapshot | undefined;
-  currentSession: () => StudioRuntimeSessionController | undefined;
-  ensure?: () => Promise<void>;
-}, invoke?: HostSemanticCommandService["invoke"]) {
+function facade(models: HostModelsService, runtime?: HostRuntimeAccess, invoke?: HostSemanticCommandService["invoke"], sharedRuntimeReads?: SharedRuntimeReadCache) {
   return new StudioHostClientFacade({
     authority: { authorityId: "authority" as PublicAuthorityIdentity["authorityId"], authorityEpoch: 1 as PublicAuthorityIdentity["authorityEpoch"] },
     platform: "win32", arch: "x64", backend: {} as HostBackend,
     capabilityManifest: () => undefined, commandManifest: () => undefined, catalog: { list: () => [] },
     diagnostics: createDefaultHostDiagnosticsFactory(), install: async () => ({ status: "installed", signature: "unknown" }),
     models, projectReads: new SharedProjectReads(), workspaceCwd: () => "workspace",
+    ...(sharedRuntimeReads ? { sharedRuntimeReads } : {}),
     ...(invoke ? { commands: { invoke } as HostSemanticCommandService } : {}),
     ...(runtime ? { runtime: { ...runtime, onConversationEvent: () => () => {}, onConversationResync: () => () => {}, onTelemetryEvent: () => () => {}, onBtwEvent: () => () => {}, onComputerEvent: () => () => {} } } : {}),
   });
 }
+
+test("draft models.get hits verified workspace cache before reading config or borrowing a Runtime", async () => {
+  const runtime = new ModelRuntime();
+  let fingerprint = "models-a";
+  const cache = new SharedRuntimeReadCache({ fingerprint: async () => fingerprint });
+  let configReads = 0;
+  const models = { get: () => { configReads++; return config(); }, setRole: async () => ({ applied: true, runtimeEffect: "immediate" as const }) } as unknown as HostModelsService;
+  const live = liveModels(runtime);
+  const owner = facade(models, live, undefined, cache);
+  let borrowed = 0;
+  let ensured = 0;
+  const draftRuntime: HostRuntimeAccess = {
+    hello: () => undefined,
+    snapshot: () => undefined,
+    deferRuntimeForModelRead: () => true,
+    readModelSession: () => { borrowed++; return undefined; },
+    ensure: async () => { ensured++; },
+  };
+  const draft = facade(models, draftRuntime, undefined, cache);
+  try {
+    const verified = await owner.query({ queryName: "models.get", input: {} });
+    assert.ok(verified.ok);
+    assert.equal(verified.result.availability?.status, "verified");
+    const reads = runtime.opened;
+
+    const cached = await draft.query({ queryName: "models.get", input: {} });
+    assert.ok(cached.ok);
+    assert.equal(cached.result.availability?.status, "verified");
+    assert.deepEqual(cached.result.availableModels.map(model => model.id), ["a", "b"]);
+    assert.equal(runtime.opened, reads);
+    assert.equal(configReads, 1);
+    assert.equal(borrowed, 0);
+    assert.equal(ensured, 0);
+
+    fingerprint = "models-b";
+    const changedFiles = await draft.query({ queryName: "models.get", input: {} });
+    assert.ok(changedFiles.ok);
+    assert.equal(changedFiles.result.availability?.status, "unverified");
+    assert.equal(borrowed, 1);
+    assert.equal(runtime.opened, reads);
+
+    fingerprint = "models-a";
+    const writer = facade(models, undefined, undefined, cache);
+    try {
+      const write = submit(writer, {
+        commandName: "models.roles.set", input: { roleId: "default", selector: "gateway/a" },
+        requestId: "cache-invalidate" as CommandRequestId, idempotencyKey: "cache-invalidate" as IdempotencyKey,
+      });
+      await write.accepted;
+      const invalidated = await draft.query({ queryName: "models.get", input: {} });
+      assert.ok(invalidated.ok);
+      assert.equal(invalidated.result.availability?.status, "unverified");
+      assert.equal(borrowed, 2);
+      assert.equal(runtime.opened, reads);
+      assert.equal((await write.receipt).status, "completed");
+    } finally { await writer.close(); }
+  } finally { await owner.close(); await draft.close(); }
+});
+
+test("shared manifests expose commands and only environment-readonly capabilities to an unbound draft", async () => {
+  const cache = new SharedRuntimeReadCache({ fingerprint: async () => "same" });
+  const scope = { cwd: "workspace", locale: "en" as const };
+  cache.setCommandManifest(scope, { generatedAt: "now", upstreamCommit: "commit", hash: "verified", commands: [], unclassifiedBuiltins: [] });
+  cache.setCapabilityManifest(scope, {
+    profile: "full-parity-v1", generatedAt: "now", hash: "runtime-hash",
+    capabilities: [
+      { id: "operator.manifest", grade: "stable", version: 1, evidence: "runtime" },
+      { id: "session.model.set", grade: "stable", version: 1, evidence: "runtime" },
+    ],
+  });
+  const draft = facade({ get: () => config() } as unknown as HostModelsService, {
+    hello: () => undefined, snapshot: () => undefined, deferRuntimeForModelRead: () => true,
+  }, undefined, cache);
+  try {
+    const commands = await draft.query({ queryName: "commands.getManifest", input: {} });
+    assert.ok(commands.ok);
+    assert.equal(commands.result.hash, "verified");
+    const bootstrap = await draft.bootstrap();
+    assert.deepEqual(bootstrap.capabilityManifest.capabilities.map(capability => capability.id), ["operator.manifest"]);
+    assert.equal(cache.getCommandManifest({ ...scope, cwd: "other" }), undefined);
+    assert.equal(cache.getCommandManifest({ ...scope, locale: "zh" }), undefined);
+  } finally { await draft.close(); }
+});
+
+test("an in-flight cached read is invalidated by a model write from another facade", async () => {
+  const fingerprintStarted = deferred<void>();
+  const fingerprintReady = deferred<string>();
+  let delayFingerprint = false;
+  const cache = new SharedRuntimeReadCache({ fingerprint: async () => {
+    if (!delayFingerprint) return "same";
+    fingerprintStarted.resolve();
+    return fingerprintReady.promise;
+  } });
+  const models = { get: () => config() } as unknown as HostModelsService;
+  const owner = facade(models, liveModels(new ModelRuntime()), undefined, cache);
+  const draft = facade(models, { hello: () => undefined, snapshot: () => undefined, deferRuntimeForModelRead: () => true }, undefined, cache);
+  try {
+    await owner.query({ queryName: "models.get", input: {} });
+    const warm = await draft.query({ queryName: "models.get", input: {} });
+    assert.ok(warm.ok && warm.result.availability?.status === "verified");
+    delayFingerprint = true;
+    const read = draft.query({ queryName: "models.get", input: {} });
+    await fingerprintStarted.promise;
+    cache.invalidateModels();
+    fingerprintReady.resolve("same");
+    const result = await read;
+    assert.ok(result.ok && result.result.availability?.status === "unverified");
+  } finally {
+    fingerprintReady.resolve("same");
+    await owner.close();
+    await draft.close();
+  }
+});
+
+test("shared verified models never cross authority cache instances", async () => {
+  const runtime = new ModelRuntime();
+  const first = new SharedRuntimeReadCache({ fingerprint: async () => "same" });
+  const second = new SharedRuntimeReadCache({ fingerprint: async () => "same" });
+  const owner = facade({ get: () => config() } as unknown as HostModelsService, liveModels(runtime), undefined, first);
+  const draft = facade({ get: () => config() } as unknown as HostModelsService, {
+    hello: () => undefined, snapshot: () => undefined, deferRuntimeForModelRead: () => true,
+  }, undefined, second);
+  try {
+    const verified = await owner.query({ queryName: "models.get", input: {} });
+    assert.ok(verified.ok);
+    assert.equal(verified.result.availability?.status, "verified");
+    const isolated = await draft.query({ queryName: "models.get", input: {} });
+    assert.ok(isolated.ok);
+    assert.equal(isolated.result.availability?.status, "unverified");
+    assert.deepEqual(isolated.result.availableModels, []);
+  } finally { await owner.close(); await draft.close(); }
+});
 
 function liveModels(runtime: ModelRuntime) {
   const controller = { readRuntimeView: runtime.read } as unknown as StudioRuntimeSessionController;
@@ -334,6 +462,126 @@ function detachedModels() {
     ensureCount: () => ensures,
   };
 }
+
+test("a draft borrows verified resident models without connecting or acquiring its session identity", async () => {
+  const runtime = new ModelRuntime(), resident = liveModels(runtime);
+  let ensures = 0;
+  const api = facade({ get: () => config() } as HostModelsService, {
+    hello: () => undefined, snapshot: () => undefined, currentSession: () => undefined,
+    readModelSession: () => ({ controller: resident.currentSession(), snapshot: resident.snapshot()! }),
+    deferRuntimeForModelRead: () => true,
+    ensure: async () => { ensures++; },
+  });
+  try {
+    const result = await api.query({ queryName: "models.get", input: {} });
+    assert.ok(result.ok);
+    assert.equal(result.result.availability?.status, "verified");
+    assert.deepEqual(result.result.availableModels.map(model => model.id), ["a", "b"]);
+    assert.equal(ensures, 0);
+    assert.equal(runtime.leases.size, 0);
+    const bootstrap = await api.bootstrap();
+    assert.equal(bootstrap.runtime.status, "unavailable");
+    assert.equal(bootstrap.selected.sessionId, undefined);
+    assert.equal("snapshot" in bootstrap, false);
+  } finally { await api.close(); }
+});
+
+test("an empty draft returns unverified configuration immediately and connects only after deferral ends", async () => {
+  const runtime = detachedModels();
+  let draft = true;
+  const api = facade({ get: () => ({ ...config(), availableModels: [row("stale-cache")] }) } as unknown as HostModelsService, {
+    ...runtime, readModelSession: () => undefined, deferRuntimeForModelRead: () => draft,
+  });
+  try {
+    const pending = api.query({ queryName: "models.get", input: {} });
+    const result = await Promise.race([pending, tick().then(() => undefined)]);
+    assert.ok(result?.ok, "a draft read must settle without waiting for Runtime startup");
+    assert.equal(result.result.availability?.status, "unverified");
+    assert.deepEqual(result.result.availableModels, []);
+    assert.equal(result.result.roles[0]?.primary, "gateway/deleted");
+    assert.equal(runtime.ensureCount(), 0);
+    draft = false;
+    const connected = await api.query({ queryName: "models.get", input: {} });
+    assert.ok(connected.ok);
+    assert.equal(connected.result.availability?.status, "verified");
+    assert.equal(runtime.ensureCount(), 1);
+  } finally { await api.close(); }
+});
+
+for (const change of ["resident-replaced", "resident-disconnected", "context-bound"] as const) {
+  test(`a borrowed model read retries when ${change} and releases the previous lease`, async () => {
+    const old = new ModelRuntime(), next = new ModelRuntime(), gate = deferred<ModelConfigReadModel>();
+    next.rows = [row("new-owner", 42)];
+    const oldResident = liveModels(old), nextResident = liveModels(next);
+    let resident: ReturnType<typeof liveModels> | undefined = oldResident;
+    let own: ReturnType<typeof liveModels> | undefined, loads = 0, ensures = 0;
+    const api = facade({ get: () => ++loads === 1 ? gate.promise : config("current") } as unknown as HostModelsService, {
+      hello: () => own?.hello(), snapshot: () => own?.snapshot(), currentSession: () => own?.currentSession(),
+      readModelSession: () => {
+        const candidate = resident;
+        return candidate ? { controller: candidate.currentSession(), snapshot: candidate.snapshot()!, isCurrent: () => resident === candidate } : undefined;
+      },
+      deferRuntimeForModelRead: () => own === undefined,
+      ensure: async () => { ensures++; },
+    });
+    try {
+      const pending = api.query({ queryName: "models.get", input: {} });
+      await tick();
+      assert.equal(old.leases.size, 1);
+      if (change === "context-bound") own = nextResident;
+      else resident = change === "resident-replaced" ? nextResident : undefined;
+      gate.resolve(config("stale"));
+      const result = await pending;
+      assert.ok(result.ok);
+      assert.equal(result.result.generatedConfigYml, "current");
+      assert.equal(result.result.availability?.status, change === "resident-disconnected" ? "unverified" : "verified");
+      assert.deepEqual(result.result.availableModels.map(model => model.id), change === "resident-disconnected" ? [] : ["new-owner"]);
+      assert.equal(ensures, 0);
+      assert.equal(old.leases.size, 0); assert.equal(next.leases.size, 0);
+    } finally { gate.resolve(config()); await api.close(); }
+  });
+}
+
+test("an attached context uses its own Runtime before consulting resident models", async () => {
+  const own = new ModelRuntime();
+  let probes = 0;
+  const api = facade({ get: () => config() } as HostModelsService, {
+    ...liveModels(own),
+    readModelSession: () => { probes++; return undefined; },
+  });
+  try {
+    const result = await api.query({ queryName: "models.get", input: {} });
+    assert.ok(result.ok);
+    assert.equal(result.result.availability?.status, "verified");
+    assert.equal(probes, 0);
+  } finally { await api.close(); }
+});
+
+test("explicit discovery refresh still connects a lazy draft after borrowing resident models", async () => {
+  const runtime = detachedModels(), resident = liveModels(new ModelRuntime());
+  let nativeRefreshes = 0, cliRefreshes = 0;
+  const api = facade({ get: () => config(), refreshDiscovery: async () => { cliRefreshes++; } } as unknown as HostModelsService, {
+    ...runtime,
+    readModelSession: () => ({ controller: resident.currentSession(), snapshot: resident.snapshot()! }),
+    deferRuntimeForModelRead: () => true,
+  }, operation => {
+    assert.deepEqual(operation, { kind: "models.available.refresh", sessionId: "session" });
+    nativeRefreshes++;
+    return { sessionId: "session", refreshed: true };
+  });
+  try {
+    const result = await api.query({ queryName: "models.get", input: {} });
+    assert.ok(result.ok);
+    assert.equal(result.result.availability?.status, "verified");
+    assert.equal(runtime.ensureCount(), 0);
+    const pending = submit(api, discoveryRequest());
+    await pending.accepted;
+    assert.equal((await pending.receipt).status, "completed");
+    assert.equal(runtime.ensureCount(), 1);
+    assert.equal(nativeRefreshes, 1);
+    assert.equal(cliRefreshes, 0);
+  } finally { await api.close(); }
+});
 
 test("a detached workspace connects before reading verified models and reuses that Runtime", async () => {
   const runtime = detachedModels();

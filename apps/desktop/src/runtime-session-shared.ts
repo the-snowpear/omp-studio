@@ -91,3 +91,18 @@ export function classifyLaunchFailure(error: unknown): HostRuntimeUnavailable {
   }
   return unavailableFacts("launch-failed", message);
 }
+
+/** Cancellation of an awaited read or handshake. The owning launch still joins process cleanup. */
+export async function waitForStartup<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let abort: (() => void) | undefined;
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    abort = () => reject(signal.reason);
+    if (signal.aborted) abort();
+    else signal.addEventListener("abort", abort, { once: true });
+  });
+  try {
+    return await Promise.race([work, cancelled]);
+  } finally {
+    if (abort) signal.removeEventListener("abort", abort);
+  }
+}

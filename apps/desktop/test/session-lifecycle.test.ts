@@ -200,6 +200,16 @@ function liveSession(initial: OperatorStateSnapshot = SNAPSHOT): LiveHandle {
         if (operation !== undefined && operation.kind === "runtime.settings.set") {
           receipt.result = { key: operation.key, value: operation.value, persisted: operation.persist };
         }
+        if (operation?.kind === "session.thinking.set") {
+          handle.setSnapshot({ ...handle.snapshot, model: {
+            selector: "test/chosen", provider: "test", id: "chosen",
+            thinking: operation.level === "auto" ? "high" : operation.level,
+            configuredThinking: operation.level,
+          } });
+        }
+        if (operation?.kind === "permissions.mode.set") {
+          handle.setSnapshot({ ...handle.snapshot, approvalMode: operation.mode });
+        }
         if (operation !== undefined && operation.kind === "mode.plan.review.saveAndQuit") {
           receipt.result = {
             saved: true,
@@ -698,6 +708,67 @@ test("session.create starts a fresh sibling Runtime session", async () => {
     await waitUntil(() => receipts.includes("completed"));
     assert.deepEqual(switches, [{ kind: "fresh" }]);
     assert.equal(live.snapshot.sessionId, "session-fresh");
+  });
+});
+
+test("session.create applies staged model, thinking and approval before returning its snapshot", async () => {
+  await withReady(async ({ composition, live, switches }) => {
+    const requestId = "req-create-staged" as CommandRequestId;
+    const receiptPromise = new Promise<Extract<ClientEvent, { kind: "command.receipt" }>>((resolve) => {
+      const unsubscribe = composition.facade.subscribe({ scope: "all" }, event => {
+        if (event.kind === "command.receipt" && event.receipt.requestId === requestId) {
+          unsubscribe(); resolve(event);
+        }
+      });
+    });
+    const accepted = await composition.facade.command({
+      commandName: "session.create",
+      input: { model: "test/chosen", thinking: "high", approvalMode: "write" },
+      idempotencyKey: "idem-create-staged" as IdempotencyKey,
+      requestId,
+    });
+    assert.equal(accepted.status, "accepted");
+    const event = await receiptPromise;
+    assert.equal(event.receipt.status, "completed");
+    if (event.receipt.status !== "completed") return;
+    const result = event.receipt.result as OperatorStateSnapshot;
+    assert.deepEqual(switches, [{ kind: "fresh" }]);
+    assert.equal(result.model?.selector, "test/chosen");
+    assert.equal(result.model?.thinking, "high");
+    assert.equal(result.approvalMode, "write");
+    assert.deepEqual(live.invokes.map(request => "operation" in request ? request.operation.kind : ""), [
+      "session.thinking.set", "permissions.mode.set",
+    ]);
+  });
+});
+
+test("session.create accepts max and auto thinking selectors and respects configuredThinking", async () => {
+  await withReady(async ({ composition, live }) => {
+    for (const level of ["max", "auto"] as const) {
+      const requestId = `req-create-${level}` as CommandRequestId;
+      const receiptPromise = new Promise<Extract<ClientEvent, { kind: "command.receipt" }>>((resolve) => {
+        const unsubscribe = composition.facade.subscribe({ scope: "all" }, event => {
+          if (event.kind === "command.receipt" && event.receipt.requestId === requestId) {
+            unsubscribe(); resolve(event);
+          }
+        });
+      });
+      await composition.facade.command({
+        commandName: "session.create",
+        input: { model: "test/chosen", thinking: level },
+        idempotencyKey: `idem-create-${level}` as IdempotencyKey,
+        requestId,
+      });
+      const event = await receiptPromise;
+      assert.equal(event.receipt.status, "completed");
+      if (event.receipt.status !== "completed") return;
+      const result = event.receipt.result as OperatorStateSnapshot;
+      assert.equal(result.model?.configuredThinking, level);
+    }
+    assert.deepEqual(
+      live.invokes.map(request => "operation" in request && request.operation.kind === "session.thinking.set" ? request.operation.level : undefined),
+      ["max", "auto"],
+    );
   });
 });
 

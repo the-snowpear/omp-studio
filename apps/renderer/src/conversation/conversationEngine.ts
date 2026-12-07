@@ -34,7 +34,7 @@ export type ConversationEngine = {
   getMetadataSnapshot(): ConversationSnapshot; subscribeMetadata(listener: () => void): () => void;
   start(): void; dispose(): void; loadOlder(): Promise<void>; reload(): Promise<void>;
   restoreFromUser(itemId: string): boolean; trackPending(pending: PendingUser): void; failPending(requestId: string, error: string): void; dropPending(requestId: string): void;
-  settleOpenTurns(): boolean;
+  settleOpenTurns(stoppedTurnId?: string): boolean;
   getDiagnostics(): ConversationEngineDiagnostics;
 };
 
@@ -210,7 +210,7 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
     trackPending: (pending) => store.trackPending(pending),
     failPending: (requestId, error) => store.failPending(requestId, error),
     dropPending: (requestId) => store.dropPending(requestId),
-    settleOpenTurns: () => store.settleOpenTurns(),
+    settleOpenTurns: (stoppedTurnId) => store.settleOpenTurns(stoppedTurnId),
   };
 }
 

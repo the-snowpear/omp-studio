@@ -109,6 +109,8 @@ export class ConversationStore {
   private liveToolsCache: { readonly [toolCallId: string]: LiveTool } | undefined;
   private liveOrder: string[] = [];
   private openTurnItems = new Map<string, string>();
+  // Keep turn membership for the bounded transcript even after the turn closes.
+  private readonly messageTurnIds = new Map<string, string>();
   private messageErrors = new Map<string, ConversationMessageError>();
   private notices: ConversationNotice[] = [];
   private pendingUsers: PendingUser[] = [];
@@ -121,6 +123,7 @@ export class ConversationStore {
   private unavailableReason: string | undefined;
   private error: ConversationState["error"] | undefined;
   private compacting: { readonly action: string } | undefined;
+  private waitingForCompactionTurnEnd = false;
   private lastStreamSeq: number | undefined;
   private resyncRequired = false;
   private lastTurnInterrupted = false;
@@ -186,6 +189,7 @@ export class ConversationStore {
 
   resolveTarget(sessionId: string, runtimeEpoch?: ConversationIdentity["runtimeEpoch"]): void {
     if (this.target.sessionId === sessionId && (runtimeEpoch === undefined || this.identity?.runtimeEpoch === runtimeEpoch)) return;
+    this.messageTurnIds.clear();
     this.target = { ...this.target, sessionId };
     this.identity = { ...(this.identity ?? {}), sessionId: sessionId as ConversationIdentity["sessionId"], ...(runtimeEpoch === undefined ? {} : { runtimeEpoch }) };
   }
@@ -205,6 +209,7 @@ export class ConversationStore {
     const bounded = pageItems(page.items, this.maxRows, this.maxBytes);
     this.items = bounded.items; this.olderCursor = page.olderCursor; this.headCursor = page.headCursor; this.hasMoreBefore = page.hasMoreBefore || bounded.trimmed;
     this.liveMessages.clear(); this.clearLiveTools(); this.liveOrder = []; this.openTurnItems.clear(); this.messageErrors.clear(); this.compacting = undefined;
+    this.waitingForCompactionTurnEnd = false;
     this.lastStreamSeq = undefined; this.status = "ready"; this.error = undefined; this.resyncRequired = false;
     this.setLastTurnInterrupted(false);
     this.markStructureChanged();
@@ -352,6 +357,9 @@ export class ConversationStore {
             }
           }
         }
+        if (update.item.role === "user" || update.item.role === "assistant") {
+          this.messageTurnIds.set(update.item.itemId, update.turnId);
+        }
         if (!hydratedIds?.has(update.item.itemId)) this.upsertItem(update.item);
         this.liveMessages.delete(update.messageId);
         this.liveOrder = this.liveOrder.filter((id) => id !== update.messageId);
@@ -396,13 +404,21 @@ export class ConversationStore {
         }
         break;
       }
-      case "conversation.turn.completed": this.setLastTurnInterrupted(false); this.closeTurn(update.turnId, false); this.finishResync(); break;
-      case "conversation.turn.aborted": this.setLastTurnInterrupted(true); this.closeTurn(update.turnId, true); this.finishResync(); break;
+      case "conversation.turn.completed":
+      case "conversation.turn.aborted": {
+        const aborted = update.kind === "conversation.turn.aborted";
+        this.waitingForCompactionTurnEnd = false;
+        this.setLastTurnInterrupted(aborted);
+        this.closeTurn(update.turnId, aborted);
+        this.finishResync();
+        break;
+      }
       case "conversation.compaction.started": {
         // Manual compaction starts after aborting the old turn, whose end may
         // have been emitted while the Runtime's agent subscription was detached.
         // Auto compaction still belongs to the running turn and must keep it open.
         if (update.action === "compact") this.closeOpenTurns();
+        this.waitingForCompactionTurnEnd = update.action !== "compact";
         this.compacting = { action: update.action }; this.markStructureChanged(false); break;
       }
       case "conversation.compaction.completed": if (update.item !== undefined && !hydratedIds?.has(update.item.itemId)) this.upsertItem(update.item); this.compacting = undefined; this.markStructureChanged(); break;
@@ -521,8 +537,18 @@ export class ConversationStore {
    * Manual compaction has the same missing-terminal window while its AgentSession
    * listener is detached; both paths use `closeOpenTurns` to keep run state honest.
    */
-  settleOpenTurns(): boolean {
-    if (!this.closeOpenTurns()) return false;
+  settleOpenTurns(stoppedTurnId?: string): boolean {
+    if (stoppedTurnId !== undefined) {
+      // A stop receipt can race with the next turn. Settle only the turn it targeted.
+      const stillOpen = [...this.openTurnItems.values()].includes(stoppedTurnId)
+        || [...this.liveMessages.values()].some((message) => message.turnId === stoppedTurnId && !message.aborted);
+      if (!stillOpen) return false;
+      this.closeTurn(stoppedTurnId, true);
+    } else {
+      // The Runtime can report idle between compaction and its continuation.
+      if (this.waitingForCompactionTurnEnd || !this.closeOpenTurns()) return false;
+    }
+    this.waitingForCompactionTurnEnd = false;
     this.setLastTurnInterrupted(true);
     this.publishNow();
     return true;
@@ -584,6 +610,9 @@ export class ConversationStore {
     // 跟着可见窗口一起裁。
     for (const itemId of this.openTurnItems.keys()) {
       if (!visible.has(itemId) && !this.liveMessages.has(itemId)) this.openTurnItems.delete(itemId);
+    }
+    for (const itemId of this.messageTurnIds.keys()) {
+      if (!visible.has(itemId)) this.messageTurnIds.delete(itemId);
     }
   }
   private markStructureChanged(persisted = true): void {
@@ -696,14 +725,14 @@ export class ConversationStore {
     if (this.persistedRowsDirty) {
       this.persistedIds = new Set(state.items.map((item) => item.itemId));
       this.persistedIndexes = new Map(state.items.map((item, index) => [item.itemId, index]));
-      this.persistedRows = buildPersistedTimeline(state, this.rowCache);
+      this.persistedRows = buildPersistedTimeline(state, this.rowCache, this.messageTurnIds);
       this.persistedRowsDirty = false;
       this.dirtyPersistedRows.clear();
     } else if (this.dirtyPersistedRows.size > 0) {
       const next = this.persistedRows.slice();
       for (const itemId of this.dirtyPersistedRows) {
         const index = this.persistedIndexes.get(itemId); const item = index === undefined ? undefined : state.items[index];
-        if (index !== undefined && item !== undefined) next[index] = buildPersistedTimelineRow(state, item, this.rowCache);
+        if (index !== undefined && item !== undefined) next[index] = buildPersistedTimelineRow(state, item, this.rowCache, this.messageTurnIds.get(itemId));
       }
       this.persistedRows = next;
       this.dirtyPersistedRows.clear();
@@ -741,10 +770,12 @@ export class ConversationStore {
     this.listeners.clear(); this.metadataListeners.clear();
     this.liveMessages.clear(); this.clearLiveTools(); this.rowCache.clear();
     this.liveOrder = []; this.openTurnItems.clear(); this.messageErrors.clear();
+    this.messageTurnIds.clear();
     this.items = []; this.persistedRows = []; this.notices = []; this.pendingUsers = []; this.userDisplays = {}; this.userThumbs = {};
     this.persistedIds = new Set(); this.persistedIndexes.clear(); this.dirtyPersistedRows.clear();
     this.itemIdCache = undefined;
     this.compacting = undefined;
+    this.waitingForCompactionTurnEnd = false;
     this.queuedStreaming = false; this.queuedImmediate = false; this.lastPublishedAt = undefined;
     this.setLastTurnInterrupted(false);
     const empty: ConversationStoreSnapshot = { state: { ...emptyConversationState(this.generation), identity: this.identity }, rows: [] };

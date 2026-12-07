@@ -11,6 +11,7 @@ import { isZh } from "../i18n";
 import { getNativeToolGallery } from "./nativeToolGallery";
 import { getPreviewThreadItems } from "./conversationScenarios";
 import { getPreviewContentGalleryItems } from "./contentGallery";
+import { previewToolImageBlocks } from "./toolImagePreview";
 
 const epoch = 1 as RuntimeEpoch;
 const session = "preview-session" as SessionId;
@@ -244,6 +245,10 @@ function buildStoryCards(zh: boolean): readonly { readonly [key: string]: JsonVa
  * contract — not a parallel PreviewEvent story. Real mode must never import this.
  */
 export function getPreviewConvoItems(zh = isZh()): readonly ConversationItem[] {
+  // 真实 Runtime 每次模型响应落成一条 assistant item：先并行读取，再并行写入，随后
+  // 更新 Todo、派生子 Agent。按轮拆开，工具链左侧竖线才会出现分轮交替。
+  const story = buildStoryCards(zh);
+  const round = (from: number, to: number, tag: string) => blocksFromCards(story.slice(from, to), `preview-story-${tag}`);
   return [
     RESET,
     {
@@ -296,14 +301,41 @@ export function getPreviewConvoItems(zh = isZh()): readonly ConversationItem[] {
     },
     {
       kind: "message",
-      itemId: "preview-assistant-1",
+      itemId: "preview-assistant-round-1",
       parentId: "preview-advisor-batch",
       createdAt: at(4),
       role: "assistant",
       content: [
         { type: "toolCall", toolCallId: "preview-mid-reply", toolName: "write", presentation: "reply", arguments: { path: "out://", content: zh ? "上游差异已核对，接着运行类型检查。[查看扩展说明](studio-demo:details)" : "Upstream diffs reviewed; running typecheck next. [View extension details](studio-demo:details)" } },
         { type: "toolResult", toolCallId: "preview-mid-reply", toolName: "write", isError: false },
-        ...blocksFromCards(buildStoryCards(zh), "preview-story"),
+        ...round(0, 3, "read"),
+        ...previewToolImageBlocks(zh),
+      ],
+    },
+    {
+      kind: "message",
+      itemId: "preview-assistant-round-2",
+      parentId: "preview-assistant-round-1",
+      createdAt: at(4),
+      role: "assistant",
+      content: round(3, 5, "write"),
+    },
+    {
+      kind: "message",
+      itemId: "preview-assistant-round-3",
+      parentId: "preview-assistant-round-2",
+      createdAt: at(4),
+      role: "assistant",
+      content: round(5, 6, "todo"),
+    },
+    {
+      kind: "message",
+      itemId: "preview-assistant-1",
+      parentId: "preview-assistant-round-3",
+      createdAt: at(4),
+      role: "assistant",
+      content: [
+        ...round(6, 7, "task"),
         {
           type: "text",
           text: (zh ? [

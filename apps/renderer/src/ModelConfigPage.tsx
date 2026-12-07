@@ -21,6 +21,10 @@ import type { FormEvent, CSSProperties, KeyboardEvent as ReactKeyboardEvent, Rea
 import type { ClientBootstrap, AvailableModelRecord, ModelCatalogEntry, ConfigWriteResult, ModelConfigReadModel, ModelDiscoveryResult, ModelFallbackRevertPolicy, ModelProviderRecord, ModelRoleRecord, ModelRoleStorage, StudioClient } from "@omp-studio/client-contract";
 import { modelAcceptsRole, isModelEnvConfigName, providerDraftApi } from "@omp-studio/client-contract";
 import { Brand, hasBrand } from "./brands";
+import { ProviderIcon } from "./models/providerIcon/ProviderIcon";
+import { ProviderIconEditor } from "./models/providerIcon/ProviderIconEditor";
+import { providerIconStore, useProviderIcons } from "./models/providerIcon/providerIconStore";
+import type { ProviderIconPref } from "./models/providerIcon/providerIconModel";
 import { Icon } from "./icons";
 import { useI18n } from "./i18n";
 import { ToastHost } from "./ToastHost";
@@ -44,12 +48,12 @@ import { mergeProviderOrder, permuteVisible, readProviderOrder, sameOrder, sortP
 import { applyRoleSelector, assignedRoleIds, blankCustomForm, blankDraft, blankOverrideForm, draftFromPreset, draftFromProvider, draftsEqual, editorTestSecret, previewProviderFromDraft, providerUpsertFromDraft, readModelRoles, roleAssignDiff, roleAssignModCount, rolePrimaryUpdates, roleSelector, roleThinkingUi, rolesEqual, sameStringList, withPreviewLogin, withRoleModel, withRolePrimaryUpdates } from "./models/config/drafts";
 import { SOURCE_GROUP, STATUS_META, formatPresetDesc, formatPresetGroup, formatPresetName, formatProviderStatusDetail, formatRoleDesc } from "./models/config/presentation";
 import { runProbe, runTest, runWrite } from "./models/config/commands";
-import { AuthTypeSelect, BrandMark, DiscoveryResultBlock, ModelCaps, ProviderTestRow, useDiscardConfirm } from "./models/config/ProviderControls";
+import { AuthTypeSelect, DiscoveryResultBlock, ModelCaps, ProviderTestRow, useDiscardConfirm } from "./models/config/ProviderControls";
 import { FetchedModelsPanel } from "./models/config/FetchedModelsPanel";
 import { RoleAssignControl, RoleModelPicker, RoleThinkingSeg } from "./models/config/RoleControls";
 import { ModelParametersDialog } from "./models/config/ModelParametersDialog";
 import { FeatureSettingsPane } from "./settings/FeatureSettingsPane";
-import { ProviderEngineFields, ProviderEngineStatus, ProviderIcon } from "./models/config/ProviderEngineFields";
+import { ProviderEngineFields, ProviderEngineStatus, RuntimeProviderIcon } from "./models/config/ProviderEngineFields";
 
 export { MC_INTENT_KEY, setModelConfigIntent, type McTab } from "./pageIntents";
 
@@ -121,6 +125,9 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   const [providerBaseline, setProviderBaseline] = useState<Draft | null>(null);
   const [roleBaseline, setRoleBaseline] = useState<ModelRoleRecord | null>(null);
   const [editExisting, setEditExisting] = useState(false);
+  /** A new provider's icon choice waits for the first save, since its id can still change. */
+  const [pendingIcon, setPendingIcon] = useState<ProviderIconPref | null>(null);
+  const { store: iconStore, state: iconState } = useProviderIcons();
   const [presetOpen, setPresetOpen] = useState(false);
   const [presetQuery, setPresetQuery] = useState("");
   const [presetSel, setPresetSel] = useState<string | null>(null);
@@ -191,7 +198,9 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   const refresh = useCallback(async () => {
     const generation = ++refreshEpoch.current;
     if (preview) {
-      setData(createPreviewModelConfig(zhRef.current));
+      const fixture = createPreviewModelConfig(zhRef.current);
+      providerIconStore(true).remember(fixture.providers);
+      setData(fixture);
       setAgentCount(createPreviewAgentDefinitions(undefined, zhRef.current).agents.length);
       setLoadError(null);
       return;
@@ -202,6 +211,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
         client.query("agents.definitions.get", {}).catch(() => null),
       ]);
       if (generation !== refreshEpoch.current) return;
+      providerIconStore(false).remember(next.providers);
       setData(next);
       setLoadError(next.unavailableReason ?? null);
       setAgentCount(defs?.agents.length ?? 0);
@@ -224,6 +234,11 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
       refreshEpoch.current += 1;
     };
   }, [refresh, sessionId, runtimeAvailable]);
+
+  useEffect(() => {
+    if (!editorState) setPendingIcon(null);
+  }, [editorState]);
+
   useEffect(() => () => {
     testEpochRef.current += 1;
   }, []);
@@ -585,6 +600,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
         return next;
       });
       if (overlayForm && draft) setProviderBaseline(draft);
+      if (!editExisting && overlayForm && draft && pendingIcon) iconStore.setPref(draft.id.trim(), pendingIcon);
       setModelsYmlDraft(null);
       if (close) setEditor(null);
       if (marks) toast(t("modelConfig.demoYamlUpdated"));
@@ -599,6 +615,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
         ...(overlay ? { overlay } : {}),
       });
       toast(result.message ?? t("modelConfig.modelsYmlWritten"));
+      if (!editExisting && overlayForm && draft && pendingIcon) iconStore.setPref(draft.id.trim(), pendingIcon);
       setModelsYmlDraft(null);
       if (overlayForm && draft) setProviderBaseline(draft);
       mergeContentHash(result.contentHash);
@@ -721,6 +738,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
     }
     if (preview) {
       const record = previewProviderFromDraft(editorState);
+      if (!editExisting && pendingIcon) iconStore.setPref(record.id, pendingIcon);
       mutateLocal((current) => {
         const saved = withPreviewLogin(record, current);
         let next: ModelConfigReadModel = {
@@ -743,6 +761,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
         "models.provider.upsert",
         providerUpsertFromDraft(editorState, data?.contentHash),
       );
+      if (!editExisting && pendingIcon) iconStore.setPref(editorState.id.trim(), pendingIcon);
 
       await applyRolePrimaryUpdates(roleUpdates, { announce: false, refreshAfter: false });
       setRoleAssignDraft({});
@@ -1591,7 +1610,10 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
             <form className="mp-editor" onSubmit={(event) => void saveProvider(event)}>
               <div className="mp-hero" data-purpose={addPurpose}>
                 <button type="button" className="icon-btn" aria-label={t("common.back")} onClick={closeProviderEditor}><Icon name="arrow-l" /></button>
-                <span className="mp-hero-mark" aria-hidden="true">{hasBrand(editor.id) ? <Brand id={editor.id} extra="lg" /> : <Icon name={PURPOSE_ICON[addPurpose]} extra="lg" />}</span>
+                {editor.id.trim() || editor.name.trim()
+                  ? <ProviderIcon variant="hero" id={editor.id.trim()} name={editor.name} website={editor.website} endpointUrl={editor.endpointUrl} pref={editExisting ? undefined : pendingIcon}
+                      fallback={editor.icon.trim() ? <RuntimeProviderIcon id={editor.id.trim()} icon={editor.icon} client={client} preview={preview} variant="hero" /> : undefined} />
+                  : <span className="mp-hero-mark" aria-hidden="true"><Icon name={PURPOSE_ICON[addPurpose]} extra="lg" /></span>}
                 <div className="mp-hero-title">
                   <b>{editExisting ? t("modelConfig.editProviderNamed", { name: editor.name }) : t("modelConfig.newProvider")}</b>
                   <span className="mp-hero-chips">
@@ -1700,6 +1722,15 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                   </div>
                   <div className="field"><label htmlFor="f-site">{t("modelConfig.websiteLabel")}</label><input className="input mono" id="f-site" value={editor.website} onChange={(event) => setEditor({ ...editor, website: event.target.value })} /></div>
                   <div className="field"><label htmlFor="f-note">{t("modelConfig.notesLabel")}</label><input className="input" id="f-note" value={editor.note} onChange={(event) => setEditor({ ...editor, note: event.target.value })} /></div>
+                  <div className="field prov-icon-field">
+                    <label>{t("modelConfig.providerIcon.label")}</label>
+                    <ProviderIconEditor
+                      subject={{ id: editor.id.trim(), name: editor.name, website: editor.website, endpointUrl: editor.endpointUrl }}
+                      value={editExisting ? iconState.prefs[editor.id] : pendingIcon ?? undefined}
+                      onChange={(next) => editExisting ? iconStore.setPref(editor.id, next) : setPendingIcon(next)}
+                      fallback={editor.icon.trim() ? <RuntimeProviderIcon id={editor.id.trim()} icon={editor.icon} client={client} preview={preview} variant="hero" /> : undefined}
+                    />
+                  </div>
                   {editExisting && <ProviderLimitField ref={limitEdit} key={`${workspaceId}/${sessionId}/${editor.id}/${preview}`} providerId={editor.id} limits={providerLimits} onDirtyChange={setProviderLimitDirty} />}
                 </div>
 
@@ -2181,7 +2212,8 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                         data-tip={t("modelConfig.drag")}
                         onPointerDown={(event) => onProviderDragPointerDown(event, provider.id)}
                       />
-                      <ProviderIcon id={provider.id} icon={provider.icon} local={provider.local} status={provider.status} client={client} preview={preview} />
+                      <ProviderIcon variant="tile" id={provider.id} name={provider.name} website={provider.website} endpointUrl={provider.endpointUrl}
+                        fallback={provider.icon?.trim() ? <RuntimeProviderIcon id={provider.id} icon={provider.icon} client={client} preview={preview} /> : undefined} />
                       <div className="pv-title">
                         <div className="pv-name">
                           <span className="pv-name-text">{provider.name}</span>

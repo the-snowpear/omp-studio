@@ -4,13 +4,12 @@ import type { ProviderEngineDetection } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../../AppSelect";
 import { Icon, isIconName } from "../../icons";
 import { useI18n } from "../../i18n";
-import { BrandMark } from "./ProviderControls";
+import { ProviderIcon, ProviderIconView, type ProviderIconVariant } from "../providerIcon/ProviderIcon";
 
-export function ProviderIcon({ id, icon, local, status, client, preview }: {
+export function RuntimeProviderIcon({ id, icon, client, preview, variant = "tile" }: {
   id: string;
   icon?: string | undefined;
-  local?: boolean | undefined;
-  status?: string | undefined;
+  variant?: ProviderIconVariant;
   client: StudioClient;
   preview: boolean;
 }) {
@@ -28,13 +27,13 @@ export function ProviderIcon({ id, icon, local, status, client, preview }: {
     return () => { active = false; window.clearTimeout(timer); };
   }, [client, preview, value]);
   if (!preview && image?.value === value) {
-    return <span className="pv-brand"><img className="pv-custom-icon" src={image.src} alt="" /></span>;
+    return <ProviderIconView icon={{ kind: "image", src: image.src }} variant={variant} />;
   }
   const brand = /^provider:([a-z0-9][\w.-]*)$/i.exec(value)?.[1];
   if (isIconName(value)) {
     return <span className="pv-brand"><Icon name={value} extra="lg" /></span>;
   }
-  return <BrandMark id={brand ?? id} {...(local === undefined ? {} : { local })} {...(status === undefined ? {} : { status })} />;
+  return <ProviderIcon id={brand ?? id} variant={variant} pref={null} />;
 }
 
 export function ProviderEngineStatus({ engine }: { engine?: ProviderEngineDetection | undefined }) {
@@ -78,15 +77,15 @@ export function ProviderEngineFields({ client, preview, id, type, icon, engine, 
           : "Engine auto-probing reads endpoint metadata with free GET requests. A thinking dialect probe makes a small inference request with a 45-second budget."}</span>
       </div>
       <div className="field mp-proto-field">
-        <label htmlFor="f-provider-icon">{zh ? "供应商图标" : "Provider icon"}</label>
+        <label htmlFor="f-provider-icon">{zh ? "Runtime 供应商图标" : "Runtime provider icon"}</label>
         <div className="pv-icon-input">
-          <ProviderIcon id={id} icon={icon} client={client} preview={preview} />
+          <RuntimeProviderIcon id={id} icon={icon} client={client} preview={preview} />
           <input id="f-provider-icon" className="input mono" value={icon} placeholder="cpu · provider:openai · provider-icons/acme.png"
             onChange={event => onIcon(event.target.value)} />
         </div>
         <span className="desc">{zh
-          ? "写入 providerIcons。可预览图标名称和配置目录内的 PNG、JPEG、GIF 或 WebP 文件。"
-          : "Saved under providerIcons. Preview icon names and PNG, JPEG, GIF or WebP files in the configuration directory."}</span>
+          ? "写入 providerIcons，本机自定义图标优先。可预览图标名称和配置目录内的 PNG、JPEG、GIF 或 WebP 文件。"
+          : "Saved under providerIcons. Local custom icons take priority. Preview icon names and PNG, JPEG, GIF or WebP files in the configuration directory."}</span>
       </div>
     </>
   );

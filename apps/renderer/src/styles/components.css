@@ -600,7 +600,8 @@
   padding: 3px 8px;
   border-radius: var(--r-4);
   width: max-content;
-  max-width: 220px;
+  max-width: min(320px, calc(100vw - 16px));
+  overflow-wrap: anywhere;
   text-align: center;
   pointer-events: none;
   animation: var(--motion-fade);

@@ -67,6 +67,7 @@ interface ProviderState {
 }
 
 type ProviderAction =
+  | { readonly type: "reset"; readonly state: ProviderState }
   | { readonly type: "settings"; readonly settings: BackgroundSettings }
   | { readonly type: "uploads"; readonly uploads: readonly BackgroundAssetMeta[] }
   | { readonly type: "add-upload"; readonly upload: BackgroundAssetMeta }
@@ -83,6 +84,8 @@ type ProviderAction =
 
 function reducer(state: ProviderState, action: ProviderAction): ProviderState {
   switch (action.type) {
+    case "reset":
+      return action.state;
     case "settings":
       return state.settings === action.settings ? state : { ...state, settings: action.settings };
     case "uploads":
@@ -269,15 +272,18 @@ function initialState(props: BackgroundProviderProps): ProviderState {
 
 export function BackgroundProvider(props: BackgroundProviderProps) {
   const [state, dispatch] = useReducer(reducer, props, initialState);
-  const prevPreviewRef = useRef(props.preview);
-  const libraryRef = useRef<BackgroundLibrary | undefined>(undefined);
-  if (prevPreviewRef.current !== props.preview) {
-    prevPreviewRef.current = props.preview;
-    libraryRef.current = props.library
-      ?? (props.preview ? createPreviewBackgroundLibrary() : getDefaultBackgroundLibrary());
+  const scope = useMemo(() => ({
+    preview: props.preview,
+    library: props.library ?? (props.preview ? createPreviewBackgroundLibrary() : getDefaultBackgroundLibrary()),
+  }), [props.preview, props.library, props.initialSettings, props.initialUploads]);
+  const { library } = scope;
+  const [previousScope, setPreviousScope] = useState(scope);
+  if (previousScope !== scope) {
+    setPreviousScope(scope);
+    dispatch({ type: "reset", state: initialState(props) });
   }
-  const library = libraryRef.current ?? (libraryRef.current = props.library
-    ?? (props.preview ? createPreviewBackgroundLibrary() : getDefaultBackgroundLibrary()));
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
 
   const settingsRef = useRef(state.settings);
   settingsRef.current = state.settings;
@@ -300,25 +306,6 @@ export function BackgroundProvider(props: BackgroundProviderProps) {
     if (mountedRef.current) dispatch({ type: "url", url: next });
   }, []);
 
-  const firstPreviewRenderRef = useRef(true);
-  useEffect(() => {
-    if (firstPreviewRenderRef.current) {
-      firstPreviewRenderRef.current = false;
-      return;
-    }
-    const nextSettings = props.initialSettings
-      ?? (props.preview ? readPreviewBackgroundSettings() : readBackgroundSettings());
-    settingsRef.current = nextSettings;
-    setActiveUrl(null);
-    dispatch({ type: "settings", settings: nextSettings });
-    dispatch({ type: "dismiss-notice" });
-    if (!props.library) {
-      uploadsRef.current = props.initialUploads ?? [];
-      dispatch({ type: "uploads", uploads: uploadsRef.current });
-      dispatch({ type: "loading", loading: true });
-    }
-  }, [props.preview, props.initialSettings, props.initialUploads, props.library, setActiveUrl]);
-
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -332,7 +319,7 @@ export function BackgroundProvider(props: BackgroundProviderProps) {
       }
       urlRef.current = null;
     };
-  }, []);
+  }, [scope]);
 
   const { reducedMotion, suppressedByTier } = usePerfTierFlags();
   const reducedTransparency = useMediaPreference("(prefers-reduced-transparency: reduce)");
@@ -362,11 +349,13 @@ export function BackgroundProvider(props: BackgroundProviderProps) {
     })
     : state.settings.scrim;
 
+  const isCurrent = useCallback(() => mountedRef.current && scopeRef.current === scope, [scope]);
   const applySettings = useCallback((next: BackgroundSettings) => {
+    if (!isCurrent()) return;
     settingsRef.current = next;
-    if (mountedRef.current) dispatch({ type: "settings", settings: next });
-    if (!props.preview) writeBackgroundSettings(next);
-  }, [props.preview]);
+    dispatch({ type: "settings", settings: next });
+    if (!scope.preview) writeBackgroundSettings(next);
+  }, [isCurrent, scope]);
 
   const set = useCallback((patch: Partial<BackgroundSettings>) => {
     applySettings(mergeBackgroundSettings(settingsRef.current, patch));
@@ -400,6 +389,7 @@ export function BackgroundProvider(props: BackgroundProviderProps) {
   const importFiles = useCallback(async (files: readonly File[]) => {
     let firstImported: string | undefined;
     for (const file of files) {
+      if (!isCurrent()) return;
       const key = `${file.name}:${file.size}:${file.lastModified}:${Math.random().toString(36).slice(2, 8)}`;
       dispatch({ type: "importing", entry: { key, name: file.name } });
       try {
@@ -407,6 +397,7 @@ export function BackgroundProvider(props: BackgroundProviderProps) {
           library,
           uploads: uploadsRef.current,
         });
+        if (!isCurrent()) return;
         if (result.ok) {
           if (!result.deduped) {
             uploadsRef.current = [...uploadsRef.current, result.meta];
@@ -417,7 +408,7 @@ export function BackgroundProvider(props: BackgroundProviderProps) {
           dispatch({ type: "error", entry: { key, name: file.name, code: result.code } });
         }
       } finally {
-        dispatch({ type: "imported", key });
+        if (isCurrent()) dispatch({ type: "imported", key });
       }
     }
     if (firstImported !== undefined) {
@@ -426,15 +417,16 @@ export function BackgroundProvider(props: BackgroundProviderProps) {
         enabled: true,
       }));
     }
-  }, [applySettings, library]);
+  }, [applySettings, isCurrent, library]);
 
   const remove = useCallback(async (id: string) => {
     try {
       await library.remove(id);
     } catch {
-      dispatch({ type: "error", entry: { key: `remove:${id}`, name: "", code: "storage-unavailable" } });
+      if (isCurrent()) dispatch({ type: "error", entry: { key: `remove:${id}`, name: "", code: "storage-unavailable" } });
       return;
     }
+    if (!isCurrent()) return;
     uploadsRef.current = uploadsRef.current.filter((upload) => upload.id !== id);
     dispatch({ type: "remove-upload", id });
     if (settingsRef.current.activeId === id) {
@@ -444,19 +436,21 @@ export function BackgroundProvider(props: BackgroundProviderProps) {
       }));
       dispatch({ type: "notice", notice: "removed-active" });
     }
-  }, [applySettings, library]);
+  }, [applySettings, isCurrent, library]);
 
   const clearUploads = useCallback(async () => {
     const current = uploadsRef.current;
     const removed = new Set<string>();
     for (const upload of current) {
+      if (!isCurrent()) return;
       try {
         await library.remove(upload.id);
         removed.add(upload.id);
       } catch {
-        dispatch({ type: "error", entry: { key: `clear:${upload.id}`, name: upload.name, code: "storage-unavailable" } });
+        if (isCurrent()) dispatch({ type: "error", entry: { key: `clear:${upload.id}`, name: upload.name, code: "storage-unavailable" } });
       }
     }
+    if (!isCurrent()) return;
     uploadsRef.current = current.filter((upload) => !removed.has(upload.id));
     dispatch({ type: "uploads", uploads: uploadsRef.current });
     if (removed.has(settingsRef.current.activeId)) {
@@ -466,7 +460,7 @@ export function BackgroundProvider(props: BackgroundProviderProps) {
       }));
       dispatch({ type: "notice", notice: "removed-active" });
     }
-  }, [applySettings, library]);
+  }, [applySettings, isCurrent, library]);
 
   const actions = useMemo<BackgroundActions>(() => ({
     set,
@@ -483,20 +477,20 @@ export function BackgroundProvider(props: BackgroundProviderProps) {
   useEffect(() => {
     let cancelled = false;
     void library.list().then((rows) => {
-      if (cancelled) return;
+      if (cancelled || !isCurrent()) return;
       uploadsRef.current = rows;
       dispatch({ type: "uploads", uploads: rows });
       dispatch({ type: "storage", available: true });
       dispatch({ type: "loading", loading: false });
     }).catch(() => {
-      if (cancelled) return;
+      if (cancelled || !isCurrent()) return;
       dispatch({ type: "storage", available: false });
       dispatch({ type: "loading", loading: false });
     });
     return () => {
       cancelled = true;
     };
-  }, [library]);
+  }, [library, isCurrent]);
 
   useEffect(() => {
     if (!state.settings.enabled || suppressedByTier || activeAsset === undefined || activeAsset.source === "preset") {
@@ -505,7 +499,7 @@ export function BackgroundProvider(props: BackgroundProviderProps) {
     }
     let cancelled = false;
     void library.readBlob(activeAsset.id).then((blob) => {
-      if (cancelled || !mountedRef.current) return;
+      if (cancelled || !isCurrent()) return;
       if (blob === null) {
         uploadsRef.current = uploadsRef.current.filter((upload) => upload.id !== activeAsset.id);
         dispatch({ type: "remove-upload", id: activeAsset.id });
@@ -520,7 +514,7 @@ export function BackgroundProvider(props: BackgroundProviderProps) {
       }
       setActiveUrl(URL.createObjectURL(blob));
     }).catch(() => {
-      if (cancelled || !mountedRef.current) return;
+      if (cancelled || !isCurrent()) return;
       dispatch({ type: "notice", notice: "missing-active" });
       applySettings(mergeBackgroundSettings(settingsRef.current, { enabled: false }));
       setActiveUrl(null);
@@ -528,7 +522,7 @@ export function BackgroundProvider(props: BackgroundProviderProps) {
     return () => {
       cancelled = true;
     };
-  }, [activeAsset, applySettings, library, setActiveUrl, state.settings.enabled, suppressedByTier]);
+  }, [activeAsset, applySettings, isCurrent, library, setActiveUrl, state.settings.enabled, suppressedByTier]);
 
   useEffect(() => {
     if (state.loading) return;

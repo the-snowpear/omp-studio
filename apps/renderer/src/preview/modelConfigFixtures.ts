@@ -374,3 +374,15 @@ export function previewSearchCredentials(providers: readonly import("@omp-studio
 }
 
 export const PREVIEW_PROVIDER_LIMITS: Record<string, number> = { anthropic: 2, openai: 4 };
+
+const PREVIEW_SITE_ICON = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#0f766e"/><circle cx="12" cy="13" r="4" fill="#99f6e4"/><path d="M6 25l7-8 5 5 3-3 5 6z" fill="#ccfbf1"/></svg>')}`;
+
+/**
+ * Provider icon demo: the custom media gateway shows a fetched site icon,
+ * Liquid AI falls back to its monogram, the rest use built-in brands.
+ */
+export function previewProviderIconSeed() {
+  return {
+    sites: { "https://images.example.test": { status: "found" as const, icon: PREVIEW_SITE_ICON, at: 0 } },
+  };
+}

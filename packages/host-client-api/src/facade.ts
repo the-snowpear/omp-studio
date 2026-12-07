@@ -1,3 +1,4 @@
+import type { SharedRuntimeReadCache } from "./shared-environment-reads.js";
 import type { EvaluationCoordinator } from "@omp-studio/studio-host";
 import type {
   ArchId,
@@ -33,7 +34,7 @@ import type {
 } from "@omp-studio/studio-protocol";
 import type { HostBackend } from "@omp-studio/studio-host";
 import { HostEventBus, receiptFromLedgerEntry } from "./events.js";
-import { environmentIdFor, neutralCapabilityManifest, neutralCommandManifest } from "./read-models.js";
+import { environmentIdFor } from "./read-models.js";
 import {
   toClientError,
   type HostDiagnosticsFactory,
@@ -101,6 +102,8 @@ export interface StudioHostClientFacadeOptions {
   /** Optional scratch-directory factory for probe transcript copies. */
   readonly telemetryProbeWorkspace?: HostTelemetryProbeWorkspacePort;
   readonly projectReads?: SharedProjectReads;
+  /** Authority-local verified Runtime read projections shared by draft facades. */
+  readonly sharedRuntimeReads?: SharedRuntimeReadCache;
   readonly archiveTelemetry?: SharedArchiveTelemetry<SessionTelemetryReadResult | undefined>;
   /** Resolves the active workspace cwd used to scope probe requests. */
   readonly workspaceCwd?: () => string | undefined;
@@ -240,6 +243,7 @@ export class StudioHostClientFacade implements ClientTransport {
     const facade = this;
     const context: FacadeContext = {
       options,
+      invalidateModelReads: () => this.#models.invalidateReads(),
       bus: this.#bus,
       readLifetime: this.#readLifetime,
       subscriptions: this.#subscriptions,
@@ -277,9 +281,8 @@ export class StudioHostClientFacade implements ClientTransport {
     // replayed from StudioClient's bootstrap buffer instead of being
     // mistaken for duplicates of the snapshot.
     const bootstrapCursor = this.#bus.currentCursor();
-    const now = this.#options.diagnostics.now();
-    const capabilityManifest = await this.#runtime.resolveManifest(this.#options.capabilityManifest, () => neutralCapabilityManifest(now));
-    const commandManifest = await this.#runtime.resolveManifest(this.#options.commandManifest, () => neutralCommandManifest(now));
+    const capabilityManifest = await this.#runtime.queryCapabilities();
+    const commandManifest = await this.#runtime.queryCommandManifest();
     const residents = await this.#readResidentsForBootstrap();
     // Read-only view: `selection` and the pending interaction are derived
     // fields; only the `snapshot` handed to the Client is copied below.

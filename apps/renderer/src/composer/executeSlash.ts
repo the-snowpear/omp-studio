@@ -28,6 +28,7 @@ export type SlashExecution = {
   readonly onInvokeOutcome: (command: StudioSlashCommand, outcome: OperatorInvokeOutcome) => Promise<boolean> | boolean;
   readonly onInvokeError: (command: StudioSlashCommand, error: unknown) => void;
   readonly onBindError: (message: string) => void;
+  readonly prepareSession?: () => Promise<string | void>;
 };
 
 /** One slash dispatch and domain-completion pipeline for Composer and the Capabilities catalog. */
@@ -48,14 +49,17 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     return true;
   }
   if (command.side && execute.kind === "invoke") {
+    if (!context.preview) await context.prepareSession?.();
     return context.onBtw(`/${command.name}${args ? ` ${args}` : ""}`, command, args, context.images);
   }
   if (execute.kind === "typed" && execute.name === "btw.ask") {
     const question = typeof execute.input.question === "string" ? execute.input.question : args.trim();
+    if (!context.preview && question.length > 0) await context.prepareSession?.();
     return context.onBtw(question, command, args, context.images);
   }
   if (execute.kind === "typed" && execute.name.startsWith("session.schedule.") && context.onSchedule) {
-    return context.onSchedule({ ...execute, input: { ...execute.input, sessionId: context.sessionId } });
+    const sessionId = context.preview ? context.sessionId : await context.prepareSession?.() ?? context.sessionId;
+    return context.onSchedule({ ...execute, input: { ...execute.input, sessionId } });
   }
   if (context.preview) {
     if (execute.kind === "invoke" && execute.commandId === "builtin.commit") {
@@ -71,11 +75,13 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
       context.zh,
     );
     if (!bound.ok) { context.onBindError(bound.error); return false; }
+    const sessionId = await context.prepareSession?.() ?? context.sessionId;
     if (bound.name.startsWith("session.schedule.") || bound.name.startsWith("session.sampling.")) {
-      return context.onTyped({ ...bound, input: { ...bound.input, sessionId: context.sessionId } });
+      return context.onTyped({ ...bound, input: { ...bound.input, sessionId } });
     }
     return context.onTyped(bound);
   }
+  await context.prepareSession?.();
   const compacting = execute.commandId === "builtin.compact";
   const compactToken = compacting ? context.onCompactPending(true) : undefined;
   const token = typeof compactToken === "number" ? compactToken : undefined;

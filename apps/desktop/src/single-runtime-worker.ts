@@ -5,7 +5,7 @@
  * profile, and stopping retires the controller, process and connection together.
  */
 import type { ChildProcess } from "node:child_process";
-import { mkdir } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import type { RuntimeInstaller } from "@omp-studio/runtime-installer";
 import { join, resolve } from "node:path";
@@ -33,7 +33,7 @@ import type { HostLog } from "./host-log.js";
 import { startMemoryCredentialBroker } from "./memory-credentials.js";
 import { getDesktopLanguage, onDesktopLanguageChange } from "./desktop-language-shared.js";
 import type { RuntimeSessionLaunchOptions, SingleRuntimeWorkerPort, DesktopRuntimeSessionPortOptions } from "./runtime-session-types.js";
-import { helloView, isUsableWorkspaceDirectory, selectVerifiedCommandManifest, runtimeSocketDirectory, errorDetail, unavailableFacts, classifyLaunchFailure } from "./runtime-session-shared.js";
+import { helloView, isUsableWorkspaceDirectory, selectVerifiedCommandManifest, runtimeSocketDirectory, waitForStartup, errorDetail, unavailableFacts, classifyLaunchFailure } from "./runtime-session-shared.js";
 
 /** P1 fallback containment: tree-aware force-kill fallback. */
 const KILL_BASED_CONTAINMENT: RuntimeContainmentPort = {
@@ -79,6 +79,7 @@ export function createSingleDesktopRuntimeSessionPort({
   /** Start context (profile directory) retained for automatic recovery. */
   let context: DesktopRuntimeSessionContext | undefined;
   let processPort: NodeRuntimeProcessPort | undefined;
+  let bridgeTokenFile: string | undefined;
   let memoryBroker: Awaited<ReturnType<typeof startMemoryCredentialBroker>> | undefined;
   let bridge: StudioBridgeClient | undefined;
   let bundle: DesktopRuntimeSession | undefined;
@@ -92,6 +93,7 @@ export function createSingleDesktopRuntimeSessionPort({
   let allowResumeRelocation = initialAllowRelocation === true;
   /** Bumped on every launch so a late socket close cannot kill the next session. */
   let generation = 0;
+  const workerLifetime = new AbortController();
   /** Start/stop and automatic recovery must not overlap; overlapping kills the live Runtime. */
   let queue: Promise<unknown> = Promise.resolve();
   let lastUnavailable: HostRuntimeUnavailable | undefined;
@@ -173,9 +175,9 @@ export function createSingleDesktopRuntimeSessionPort({
         const currentBundle = bundle;
         if (currentBridge !== undefined && currentBundle !== undefined && currentBridge.state === "disconnected" && lastExit === undefined) {
           try {
-            await currentBridge.reconnect();
+            await waitForStartup(currentBridge.reconnect(), workerLifetime.signal);
             alive = true;
-            await currentBundle.controller.refresh();
+            await waitForStartup(currentBundle.controller.refresh(), workerLifetime.signal);
             if (bridge?.state !== "ready" || lastExit !== undefined) {
               throw new Error("Studio Bridge disconnected or Runtime exited during reconnect");
             }
@@ -195,6 +197,7 @@ export function createSingleDesktopRuntimeSessionPort({
         }
 
         await stopCurrent("replace");
+        workerLifetime.signal.throwIfAborted();
         const next = await launch();
         if (next === undefined && lastDisconnect !== undefined) {
           rememberDisconnect({ ...lastDisconnect, autoRespawn: autoRespawns >= limit ? "exhausted" : "failed" });
@@ -281,18 +284,23 @@ export function createSingleDesktopRuntimeSessionPort({
     unregisterPerformance?.(); unregisterPerformance = undefined;
     controller?.dispose();
     const port = processPort;
-    processPort = undefined;
     if (port !== undefined) {
       await port.stop();
+      processPort = undefined;
     }
     await memoryBroker?.close();
     memoryBroker = undefined;
     bridge?.close();
     bridge = undefined;
+    if (bridgeTokenFile !== undefined) {
+      await rm(bridgeTokenFile, { force: true });
+      bridgeTokenFile = undefined;
+    }
     draining = false;
   }
 
-  async function launch(): Promise<DesktopRuntimeSession | undefined> {
+  async function launch(signal = workerLifetime.signal): Promise<DesktopRuntimeSession | undefined> {
+    signal.throwIfAborted();
     const selected = workspace;
     const launchContext = context;
     if (selected === undefined || launchContext === undefined) {
@@ -313,12 +321,13 @@ export function createSingleDesktopRuntimeSessionPort({
     }
     const launchStarted = performance.now();
     let stageStarted = launchStarted;
-    if (!(await isUsableWorkspaceDirectory(selected.cwd))) {
+    if (!(await waitForStartup(isUsableWorkspaceDirectory(selected.cwd), signal))) {
       log?.write("warn", "runtime.launch.skip", "workspace-unusable");
       rememberUnavailable(unavailableFacts("workspace-unusable", "workspace directory is unusable"));
       return undefined;
     }
-    const installed = await installerFor(launchContext).currentManifest();
+    const installed = await waitForStartup(installerFor(launchContext).currentManifest(), signal);
+    signal.throwIfAborted();
     if (installed === undefined) {
       log?.write("warn", "runtime.launch.skip", "no-managed-install");
       rememberUnavailable(unavailableFacts("not-installed", "managed runtime is not installed"));
@@ -358,6 +367,7 @@ export function createSingleDesktopRuntimeSessionPort({
             createWindowsBridgeAclPort(),
           );
     stage("bootstrap");
+    bridgeTokenFile = bridgeBootstrap.tokenFile;
 
     /** Filled by the readiness hook with the authenticated handshake hello. */
     let hello: StudioHelloResponse | undefined;
@@ -422,6 +432,7 @@ export function createSingleDesktopRuntimeSessionPort({
     unsubscribeLanguage = onDesktopLanguageChange(locale => client.setLocale(locale));
 
     try {
+      signal.throwIfAborted();
       if (options.memoryCredentials) memoryBroker = await startMemoryCredentialBroker(options.memoryCredentials, bridgeBootstrap.token);
       const extra = ["--cwd", selected.cwd];
       if (initialNoContextFiles) extra.push("--no-context-files");
@@ -436,6 +447,7 @@ export function createSingleDesktopRuntimeSessionPort({
       // The bridge parent has current-user-only ACLs. Children inherit them.
       const mediaDirectory = join(launchContext.profileDirectory, options.bridgeDirectoryName ?? "bridge", "media-v1");
       await mkdir(mediaDirectory, { recursive: true, mode: 0o700 });
+      signal.throwIfAborted();
 
       const binding: SessionBinding = {
         threadId: "thread-gui-main" as ThreadId,
@@ -493,10 +505,10 @@ export function createSingleDesktopRuntimeSessionPort({
               fenceControllerLoss(launchGeneration, controller, emitPublication);
             }
           });
-          hello = await client.connectUntilReady({
+          hello = await waitForStartup(client.connectUntilReady({
             deadline: Date.now() + (options.handshakeTimeoutMs ?? 40_000),
             hasExited: () => child.exitCode !== null || child.signalCode !== null,
-          });
+          }), signal);
           log?.write(
             "info",
             "runtime.handshake.ok",
@@ -517,6 +529,7 @@ export function createSingleDesktopRuntimeSessionPort({
       });
       processPort = port;
       await port.start(binding);
+      signal.throwIfAborted();
       stage("handshake");
 
       controller = new StudioRuntimeSessionController(client, new CommandLedger(), undefined, {
@@ -525,7 +538,7 @@ export function createSingleDesktopRuntimeSessionPort({
       });
       unregisterPerformance = registerPerformanceController(controller);
       sessionController = controller;
-      await controller.refresh();
+      await waitForStartup(controller.refresh(), signal);
       stage("snapshot");
       if (hello === undefined) {
         throw new Error("Runtime Bridge handshake completed without a hello response");
@@ -533,12 +546,13 @@ export function createSingleDesktopRuntimeSessionPort({
       const capability = hello.capabilityManifest;
       let command: OperatorCommandManifest | undefined;
       try {
-        command = selectVerifiedCommandManifest(hello, await client.requestCommandManifest());
+        command = selectVerifiedCommandManifest(hello, await waitForStartup(client.requestCommandManifest(), signal));
       } catch (error) {
         log?.write("warn", "runtime.command-manifest.unavailable", errorDetail(error));
         command = undefined;
       }
       stage("manifest");
+      signal.throwIfAborted();
       // The manifest is optional, but losing its transport is a startup failure.
       // Do not overwrite the disconnect with alive=true and publish a dead Worker.
       if (client.state === "disconnected" || lastExit !== undefined) {
@@ -582,8 +596,10 @@ export function createSingleDesktopRuntimeSessionPort({
   }
 
   return {
-    start(launchContext: DesktopRuntimeSessionContext): Promise<DesktopRuntimeSession | undefined> {
+    start(launchContext, parentSignal): Promise<DesktopRuntimeSession | undefined> {
+      const signal = AbortSignal.any([parentSignal, workerLifetime.signal]);
       return serialized(async () => {
+        signal.throwIfAborted();
         stopping = false;
         autoRespawns = 0;
         cancelAutoRespawn();
@@ -596,7 +612,7 @@ export function createSingleDesktopRuntimeSessionPort({
           rememberUnavailable(unavailableFacts("no-workspace", "no workspace is selected"));
           return undefined;
         }
-        return await launch();
+        return await launch(signal);
       });
     },
 
@@ -615,6 +631,7 @@ export function createSingleDesktopRuntimeSessionPort({
     stop(): Promise<void> {
       stopping = true;
       cancelAutoRespawn();
+      workerLifetime.abort(new Error("Runtime startup cancelled by stop"));
       return serialized(() => stopCurrent("host-stop"));
     },
 

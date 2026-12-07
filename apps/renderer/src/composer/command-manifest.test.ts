@@ -81,6 +81,10 @@ describe("mergeSlashCatalogWithManifest", () => {
     expect(onTyped).toHaveBeenCalledWith(expect.objectContaining({ name: operation, input: { ...input, sessionId: "caller-session" } }));
     expect(bootstrap).not.toHaveBeenCalled();
     expect(command).not.toHaveBeenCalled();
+    const prepareSession = vi.fn(async () => "created-session");
+    expect(await executeSlashCommand(row, args, { ...context, sessionId: undefined, prepareSession })).toBe(true);
+    expect(onTyped).toHaveBeenLastCalledWith(expect.objectContaining({ name: operation, input: { ...input, sessionId: "created-session" } }));
+    expect(prepareSession).toHaveBeenCalledTimes(1);
   });
 
   it.each([

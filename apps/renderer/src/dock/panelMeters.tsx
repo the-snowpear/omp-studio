@@ -11,7 +11,7 @@ export type PanelMeter = (MeterLabels & { kind?: "usage"; percent: number | null
 type Entry = { value: PanelMeter | null; listeners: Set<() => void> };
 
 /** Transient presentation only. Bodies and dock chrome share one source, even before a body opens. */
-class PanelMeters {
+export class PanelMeters {
   private entries = new Map<PanelId, Entry>();
   get(id: PanelId): Entry {
     let entry = this.entries.get(id);
@@ -26,6 +26,12 @@ class PanelMeters {
   }
 }
 const Context = createContext<PanelMeters | null>(null);
+export const DockMetersBridge = Context.Provider;
+export function useDockMeters(): PanelMeters {
+  const value = useContext(Context);
+  if (!value) throw new Error("DockMetersProvider is required");
+  return value;
+}
 export function DockMetersProvider({ children }: { children: ReactNode }) {
   const [meters] = useState(() => new PanelMeters());
   return <Context.Provider value={meters}>{children}</Context.Provider>;

@@ -364,6 +364,8 @@ function renderAssistantSegments(
   let bodyCount = 0;
   let chainCount = 0;
   let planCount = 0;
+  // 每个 batch 段是一次模型响应（一轮）的工具调用；链内按轮次奇偶交替左侧竖线颜色。
+  let roundCount = 0;
   while (index < segments.length) {
     const segment = segments[index]!;
     if (segment.type === "text") {
@@ -421,6 +423,7 @@ function renderAssistantSegments(
       const process = segments[index]!;
       if (process.type === "thinking") {
         const text = process.text.trim();
+        if (text.length > 0 && items.some((item) => item.kind === "tool")) flushChain(false);
         if (showThinking && text.length > 0) {
           pendingThink =
             pendingThink === undefined
@@ -432,6 +435,8 @@ function renderAssistantSegments(
                 };
         }
       } else if (process.type === "batch" && process.tools.length > 0) {
+        const round = roundCount;
+        roundCount += 1;
         for (const tool of process.tools) {
           const inlinePlan = options.inlinePlans?.[tool.toolCallId];
           if (inlinePlan !== undefined) {
@@ -450,7 +455,7 @@ function renderAssistantSegments(
           }
           if (toolActivity !== "hidden") {
             flushThink();
-            items.push({ kind: "tool", tool });
+            items.push({ kind: "tool", tool, round });
           }
         }
       }

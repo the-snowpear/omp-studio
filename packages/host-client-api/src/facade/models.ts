@@ -123,6 +123,7 @@ export class ModelsFacade {
 
   invalidateReads(): void {
     this.#modelReadEpoch++;
+    this.#context.options.sharedRuntimeReads?.invalidateModels();
   }
 
   async #ensureModelRuntime(): Promise<void> {
@@ -178,32 +179,64 @@ export class ModelsFacade {
         },
       };
     }
-    try {
-      await this.#ensureModelRuntime();
-    } catch (error) {
-      this.#context.readLifetime.signal.throwIfAborted();
-      return withRuntimeModels(await service.get(), undefined, toClientError(error).message);
+    const ownSession = this.#context.runtime.runtimeSession();
+    const ownSnapshot = this.#context.runtime.currentSnapshotRef();
+    const scope = this.#context.runtime.runtimeReadScope();
+    const { cwd, locale } = scope;
+    const deferredDraft = (!ownSession || !ownSnapshot) && this.#context.options.runtime?.deferRuntimeForModelRead?.() === true;
+    const shared = this.#context.options.sharedRuntimeReads;
+    if (deferredDraft && shared) {
+      const epoch = shared.modelWriteEpoch;
+      try {
+        const cached = await shared.getModels(scope);
+        this.#context.readLifetime.signal.throwIfAborted();
+        if (cached && shared.modelWriteEpoch === epoch && this.#context.options.workspaceCwd?.() === cwd &&
+            isHostLocaleZh() === (locale === "zh") && !this.#context.runtime.runtimeSession()) return cached;
+      } catch {
+        // A failed disk fingerprint is a cache miss; the live path remains authoritative.
+        this.#context.readLifetime.signal.throwIfAborted();
+      }
     }
-    const session = this.#context.runtime.runtimeSession();
-    const snapshot = this.#context.runtime.currentSnapshotRef();
+    const borrowed = !ownSession || !ownSnapshot ? this.#context.options.runtime?.readModelSession?.() : undefined;
+    if ((!ownSession || !ownSnapshot) && !borrowed) {
+      if (deferredDraft) return withRuntimeModels(await service.get());
+      try {
+        await this.#ensureModelRuntime();
+      } catch (error) {
+        this.#context.readLifetime.signal.throwIfAborted();
+        return withRuntimeModels(await service.get(), undefined, toClientError(error).message);
+      }
+    }
+    const session = borrowed?.controller ?? this.#context.runtime.runtimeSession();
+    const snapshot = borrowed?.snapshot ?? this.#context.runtime.currentSnapshotRef();
     if (!session || !snapshot) return withRuntimeModels(await service.get());
-    const cwd = this.#context.options.workspaceCwd?.();
-    const locale = isHostLocaleZh();
     const epoch = this.#modelReadEpoch;
+    const hello = borrowed
+      ? { runtimeVersion: borrowed.runtimeVersion, upstreamCommit: borrowed.upstreamCommit }
+      : this.#context.options.runtime?.hello();
+    if (hello) shared?.setRuntimeIdentity(hello.runtimeVersion, hello.upstreamCommit);
+    const sharedEpoch = shared?.modelWriteEpoch;
     const isCurrent = () => {
+      if (this.#context.closed || this.#context.options.workspaceCwd?.() !== cwd || isHostLocaleZh() !== (locale === "zh") ||
+          this.#modelReadEpoch !== epoch || shared?.modelWriteEpoch !== sharedEpoch) return false;
       const current = this.#context.runtime.currentSnapshotRef();
-      return !this.#context.closed && this.#context.runtime.runtimeSession() === session && current?.runtimeId === snapshot.runtimeId &&
-        current.runtimeEpoch === snapshot.runtimeEpoch && current.sessionId === snapshot.sessionId &&
-        this.#context.options.workspaceCwd?.() === cwd && isHostLocaleZh() === locale && this.#modelReadEpoch === epoch;
+      if (borrowed) return this.#context.runtime.runtimeSession() === ownSession && current === ownSnapshot && (borrowed.isCurrent?.() ?? true);
+      return this.#context.runtime.runtimeSession() === session && current?.runtimeId === snapshot.runtimeId &&
+        current.runtimeEpoch === snapshot.runtimeEpoch && current.sessionId === snapshot.sessionId;
     };
+    const fingerprintPromise = shared ? shared.fingerprint(cwd).catch(() => undefined) : undefined;
     try {
-      return await this.#modelReads.read({
+      const model = await this.#modelReads.read({
         owner: session,
-        key: JSON.stringify([snapshot.runtimeId, snapshot.runtimeEpoch, snapshot.sessionId, cwd, locale, epoch]),
+        key: JSON.stringify([snapshot.runtimeId, snapshot.runtimeEpoch, snapshot.sessionId, cwd, locale, epoch, sharedEpoch]),
         sessionId: snapshot.sessionId,
         isCurrent,
         read: operation => session.readRuntimeView(operation),
       }, service.get.bind(service), this.#context.readLifetime.signal);
+      if (shared && sharedEpoch !== undefined && fingerprintPromise && hello) {
+        shared.rememberModels(scope, model, sharedEpoch, fingerprintPromise);
+      }
+      return model;
     } catch {
       this.#context.readLifetime.signal.throwIfAborted();
       if (!isCurrent() && attempt === 0) return this.#queryModels(1);
@@ -283,6 +316,6 @@ export class ModelsFacade {
         case "models.webSearch.credential.remove":
           return service.removeWebSearchApiKey(request.input as never);
       }
-    }, { onAccepted: () => { this.#modelReadEpoch++; } });
+    }, { onAccepted: () => this.invalidateReads(), onSettled: () => this.invalidateReads() });
   }
 }

@@ -631,8 +631,15 @@ interface CoreCommandInputMap {
    * `force: true` stops the live process and launches a new one.
    */
   "runtime.ensure": { readonly force?: boolean };
-  /** Start a fresh Runtime session in the active workspace. */
-  "session.create": { readonly noContextFiles?: boolean; readonly model?: string };
+  /** Start a fresh Runtime session in the active workspace, optionally applying staged draft preferences atomically. */
+  "session.create": {
+    readonly noContextFiles?: boolean;
+    readonly model?: string;
+    readonly preset?: string;
+    readonly sessionId?: string;
+    readonly thinking?: SessionThinkingSelector;
+    readonly approvalMode?: ApprovalMode;
+  };
   /** Resume a thread from history or the home page. */
   "session.resume": { readonly threadId: ThreadId; readonly model?: string };
   /** Drop a thread. Destructive: the Host issues a one-time confirmation. */

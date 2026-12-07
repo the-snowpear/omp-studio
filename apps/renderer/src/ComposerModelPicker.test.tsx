@@ -86,7 +86,7 @@ it("shares the preview speed between model suffixes and the speed control", () =
   function PreviewSession() {
     const [speed, setSpeed] = useState<StudioSpeed>("normal");
     return <>
-      <ComposerModelPicker preview previewSpeed={speed} onPreviewSpeedChange={setSpeed}
+      <ComposerModelPicker busy={false} preview previewSpeed={speed} onPreviewSpeedChange={setSpeed}
         client={client} can={() => true} onRun={onRun} />
       <ComposerSpeedControl client={client} previewSelected={speed} onPreviewChange={setSpeed} available={false} />
     </>;
@@ -124,7 +124,7 @@ it.each(["switch", "close"])("keeps queued thinking changes bound to their conve
   let finish!: (ok: boolean) => void;
   const run = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve; }));
   const picker = (session: string) => <I18nProvider forcedLanguage="en"><PreviewModeProvider>
-    <ComposerModelPicker preview={false} client={client} refreshKey={session}
+    <ComposerModelPicker busy={false} preview={false} client={client} refreshKey={session}
       snapshot={{ ...contractFixtures.bootstrap.snapshot!, model: {
         selector: "test/reasoner", provider: "test", id: "reasoner", thinking: "low",
       } }} can={() => true} onRun={run} />
@@ -158,7 +158,7 @@ it("keeps a real model selection and search draft across zh → en → zh withou
     selector: "openrouter/anthropic/claude-opus", provider: "openrouter", id: "anthropic/claude-opus",
   } };
   const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><PreviewModeProvider>
-    <ComposerModelPicker preview={false} client={client} snapshot={snapshot} can={() => true} onRun={onRun} />
+    <ComposerModelPicker busy={false} preview={false} client={client} snapshot={snapshot} can={() => true} onRun={onRun} />
   </PreviewModeProvider></I18nProvider>;
   const view = render(page("zh"));
   await act(async () => {});

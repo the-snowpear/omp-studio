@@ -71,6 +71,7 @@ import { windowChromeOptions } from "./platform/window-chrome.js";
 import { registerChromeImageIpc } from "./chrome-image.js";
 import { registerChromeNotifyIpc, notifyPtyInputWait } from "./chrome-notify.js";
 import { registerChromeOpenUrlIpc } from "./chrome-open-url.js";
+import { registerProviderIconIpc } from "./provider-icon.js";
 import { registerChromeLogsIpc } from "./chrome-logs.js";
 import { registerChromeMetricsIpc } from "./chrome-metrics.js";
 import { windowsPrivateWorkingSets } from "./platform/windows-process-memory.js";
@@ -851,6 +852,25 @@ export async function main(): Promise<void> {
       isTrustedSender,
       openExternal: (url) => shell.openExternal(url),
     });
+    const disposeProviderIcon = registerProviderIconIpc({
+      ipcMain: {
+        handle(channel, listener) {
+          ipcMain.handle(channel, (event, payload: unknown) => listener({ sender: event.sender }, payload));
+        },
+        removeHandler(channel) {
+          ipcMain.removeHandler(channel);
+        },
+      },
+      isTrustedSender,
+      // Electron's net honours the system proxy; no cookies are needed for a public site icon.
+      fetch: (url, init) => net.fetch(url, { signal: init.signal, credentials: "omit", redirect: "error" }),
+      shrink: (bytes) => {
+        const image = nativeImage.createFromBuffer(Buffer.from(bytes));
+        if (image.isEmpty()) return undefined;
+        const size = image.getSize();
+        return new Uint8Array((size.width > 64 || size.height > 64 ? image.resize(size.width >= size.height ? { width: 64, quality: "best" } : { height: 64, quality: "best" }) : image).toPNG());
+      },
+    });
     const disposeMetrics = registerChromeMetricsIpc({
       ipcMain: {
         handle(channel, listener) {
@@ -1247,6 +1267,7 @@ export async function main(): Promise<void> {
         window.webContents.removeListener("destroyed", cancelRemotePreparation);
         disposeProfile();
         disposeOpenUrl.dispose();
+        disposeProviderIcon.dispose();
         disposeNotify();
         disposeLanguage();
         disposeChrome();

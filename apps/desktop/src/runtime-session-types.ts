@@ -3,7 +3,7 @@ import type { spawn } from "node:child_process";
 import type { Socket } from "node:net";
 import type { RuntimeContainmentPort, SessionLeaseStore, WindowsBridgeAclPort } from "@omp-studio/studio-host";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
-import type { DesktopRuntimeSessionPort } from "./host-composition.js";
+import type { DesktopRuntimeSession, DesktopRuntimeSessionContext, DesktopRuntimeSessionPort } from "./host-composition.js";
 import type { HostLog } from "./host-log.js";
 import type { MemoryCredentialProvider } from "./memory-credentials.js";
 
@@ -15,8 +15,10 @@ export interface RuntimeSessionLaunchOptions {
 /** Process lifecycle only; workspace/session coordination belongs to the resident pool. */
 export type SingleRuntimeWorkerPort = Pick<
   DesktopRuntimeSessionPort,
-  "attachSessionSink" | "start" | "stop" | "confirmClose" | "lastUnavailable" | "lastDisconnect"
->;
+  "attachSessionSink" | "stop" | "confirmClose" | "lastUnavailable" | "lastDisconnect"
+> & {
+  start(context: DesktopRuntimeSessionContext, signal: AbortSignal): Promise<DesktopRuntimeSession | undefined>;
+};
 
 export interface DesktopRuntimeSessionPortOptions {
   readonly onPtyInputWait?: (wait: NonNullable<OperatorStateSnapshot["ptyInputWaits"]>[number]) => void;

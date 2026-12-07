@@ -21,6 +21,12 @@ import { UpdateRestartBlockedError } from "../src/update-restart.js";
 
 const T0 = "2026-08-15T21:30:00.000Z";
 
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 function snapshot(sessionId: string, runtimeEpoch: number, streaming = false): OperatorStateSnapshot {
   return {
     runtimeId: `runtime-${sessionId}` as never,
@@ -54,7 +60,7 @@ function fakeWorkerFactory(state: {
   readonly failStop?: Set<string>;
   readonly invokes: Array<{ sessionId: string; operation: StudioOperation }>;
   readonly launchedIn: Array<{ sessionId: string; workspaceId: string; cwd: string }>;
-}): NonNullable<DesktopRuntimeSessionPortOptions["workerPortFactory"]> {
+}, beforeStart?: (sessionId: string, signal: AbortSignal) => Promise<void>): NonNullable<DesktopRuntimeSessionPortOptions["workerPortFactory"]> {
   let fresh = 0;
   return ({ resumeSessionId, sessionId: requestedId, nextRuntimeEpoch }) => {
     const sessionId = resumeSessionId ?? requestedId ?? `fresh-${++fresh}`;
@@ -91,7 +97,9 @@ function fakeWorkerFactory(state: {
       onPublication: () => () => undefined,
     } as unknown as DesktopRuntimeSession;
     return {
-      async start(launchContext) {
+      async start(launchContext, signal) {
+        await beforeStart?.(sessionId, signal);
+        signal.throwIfAborted();
         if (state.failStartEpoch?.has(epoch)) {
           throw new Error(`start failed for ${sessionId} epoch ${epoch}`);
         }
@@ -112,13 +120,14 @@ function fakeWorkerFactory(state: {
         alive = false;
         state.stopped.push(sessionId);
       },
-    } satisfies DesktopRuntimeSessionPort;
+    };
   };
 }
 
 function createHarness(
   maxResidentSessions?: number,
   idleWorkerTtlMs = 10 * 60_000,
+  beforeStart?: (sessionId: string, signal: AbortSignal) => Promise<void>,
 ) {
   const state = {
     runtimeVersion: "1.0.0",
@@ -139,13 +148,130 @@ function createHarness(
     idleWorkerTtlMs,
     ownerId: "broker-test",
     sessionLeaseStore: new InMemorySessionLeaseStore(),
-    workerPortFactory: fakeWorkerFactory(state),
+    workerPortFactory: fakeWorkerFactory(state, beforeStart),
   });
   port.attachWorkspaceSink?.((workspace) => {
     state.adopted.push({ ...workspace });
   });
   return { port, state };
 }
+
+test("scoped context launches overlap and read-only resident lookups stay unblocked", async () => {
+  const started = deferred<void>(), release = deferred<void>();
+  const h = createHarness(3, 10 * 60_000, async sessionId => {
+    if (sessionId === "fresh-2") { started.resolve(); await release.promise; }
+  });
+  try {
+    await h.port.start(context);
+    const launchA = h.port.openContextSession!(WORKSPACE_A, { kind: "fresh" });
+    await started.promise;
+    const connected = h.port.connectedSessionForWorkspace!(WORKSPACE_A.workspaceId);
+    assert.ok(connected);
+    const launchB = h.port.openContextSession!(WORKSPACE_B, { kind: "resume", sessionId: "saved-b" });
+    const result = await Promise.race([
+      launchB,
+      new Promise<"blocked">(resolve => setTimeout(() => resolve("blocked"), 250)),
+    ]);
+    assert.notEqual(result, "blocked");
+    if (result === "blocked") throw new Error("Worker B startup was blocked by Worker A");
+    assert.equal(result?.controller.publication()?.snapshot.sessionId, "saved-b");
+    release.resolve();
+    assert.equal((await launchA)?.controller.publication()?.snapshot.sessionId, "fresh-2");
+  } finally { release.resolve(); await h.port.stop(); }
+});
+
+test("pending Worker launches reserve resident capacity before their startup completes", async () => {
+  const started = deferred<void>(), release = deferred<void>();
+  const h = createHarness(2, 10 * 60_000, async sessionId => {
+    if (sessionId === "fresh-2") { started.resolve(); await release.promise; }
+  });
+  try {
+    await h.port.start(context);
+    const launchA = h.port.openContextSession!(WORKSPACE_A, { kind: "fresh" });
+    await started.promise;
+    await assert.rejects(
+      h.port.openContextSession!(WORKSPACE_B, { kind: "fresh" }),
+      /capacity is exhausted/,
+    );
+    assert.equal(h.state.created.length, 2);
+    release.resolve();
+    await launchA;
+  } finally { release.resolve(); await h.port.stop(); }
+});
+
+test("stop cancels a pending context startup without waiting for its Worker start promise", async () => {
+  const started = deferred<void>();
+  const h = createHarness(3, 10 * 60_000, async (sessionId, signal) => {
+    if (sessionId === "fresh-2") {
+      started.resolve();
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    }
+  });
+  try {
+    await h.port.start(context);
+    const launch = h.port.openContextSession!(WORKSPACE_A, { kind: "fresh" });
+    await started.promise;
+    const cancelled = assert.rejects(launch, /cancelled by stop/);
+    const stopped = await Promise.race([
+      h.port.stop().then(() => true),
+      new Promise<false>(resolve => setTimeout(() => resolve(false), 250)),
+    ]);
+    assert.equal(stopped, true);
+    await cancelled;
+    assert.equal(h.port.listResidents!().residents.length, 0);
+  } finally { await h.port.stop(); }
+});
+
+test("stop cancels an already queued launch before admission", async () => {
+  const { port, state } = createHarness();
+  try {
+    await port.start(context);
+    const launch = port.openContextSession!(WORKSPACE_A, { kind: "fresh" });
+    const cancelled = assert.rejects(launch, /cancelled by stop/);
+    await port.stop();
+    await cancelled;
+    assert.equal(state.created.length, 1);
+    assert.deepEqual(port.listResidents!().residents, []);
+  } finally { await port.stop(); }
+});
+
+test("concurrent stop calls cancel and stop a pending worker launch only once", async () => {
+  const started = deferred<void>();
+  let pendingStops = 0;
+  let workerCount = 0;
+  const h = createHarness();
+  const baseFactory = fakeWorkerFactory(h.state, async (sessionId, signal) => {
+    if (sessionId === "fresh-2") {
+      started.resolve();
+      await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    }
+  });
+  const port = createDesktopRuntimeSessionPort({
+    ownerId: "stop-idempotent-test",
+    sessionLeaseStore: new InMemorySessionLeaseStore(),
+    workerPortFactory: input => {
+      const id = ++workerCount;
+      const worker = baseFactory(input);
+      const originalStop = worker.stop.bind(worker);
+      return {
+        ...worker,
+        stop: async () => {
+          if (id === 2) pendingStops++;
+          return originalStop();
+        },
+      };
+    },
+  });
+  try {
+    await port.start(context);
+    const launch = port.openContextSession!(WORKSPACE_A, { kind: "fresh" });
+    await started.promise;
+    const cancelled = assert.rejects(launch, /cancelled by stop/);
+    await Promise.all([port.stop(), port.stop()]);
+    await cancelled;
+    assert.equal(pendingStops, 1);
+  } finally { await port.stop(); }
+});
 
 async function waitFor(predicate: () => boolean, timeoutMs = 500): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -260,6 +386,63 @@ test("opening background conversation contexts preserves foreground and each wor
     assert.equal(state.launchedIn.find(row => row.sessionId === "context-b")?.cwd, WORKSPACE_B.cwd);
     assert.equal(state.stopped.length, 0);
   } finally { await port.stop(); }
+});
+
+test("model reads select only a healthy resident in the requested workspace", async () => {
+  const { port, state } = createHarness();
+  try {
+    const first = await port.start(context);
+    const recent = await port.openContextSession!(WORKSPACE_A, { kind: "resume", sessionId: "recent-a" });
+    const other = await port.openContextSession!(WORKSPACE_B, { kind: "resume", sessionId: "recent-b" });
+    await port.switchSession!({ kind: "resume", sessionId: "recent-a" });
+    await port.switchSession!({ kind: "resume", sessionId: "recent-b" });
+    const before = port.listResidents!();
+    assert.equal(port.connectedSessionForWorkspace!(WORKSPACE_A.workspaceId), recent);
+    assert.equal(port.connectedSessionForWorkspace!(WORKSPACE_B.workspaceId), other);
+    assert.equal(port.connectedSessionForWorkspace!("missing-workspace"), undefined);
+    assert.deepEqual(port.listResidents!().residents.map(row => row.sessionId), before.residents.map(row => row.sessionId));
+    state.dead.add("recent-b");
+    assert.equal(port.connectedSessionForWorkspace!(WORKSPACE_B.workspaceId), undefined);
+    recent!.controller.publication = () => undefined;
+    assert.equal(port.connectedSessionForWorkspace!(WORKSPACE_A.workspaceId), first);
+    state.dead.add(first!.controller.publication()!.snapshot.sessionId);
+    assert.equal(port.connectedSessionForWorkspace!(WORKSPACE_A.workspaceId), undefined);
+    assert.equal(port.listResidents!().activeSessionId, before.activeSessionId);
+    assert.equal(state.created.length, 3);
+    assert.equal(state.stopped.length, 0);
+  } finally { await port.stop(); }
+});
+
+test("model reads skip a stopping resident immediately while the lifecycle queue is occupied", async () => {
+  const { state } = createHarness();
+  const factory = fakeWorkerFactory(state);
+  let releaseStop!: () => void, stopping!: () => void;
+  const stopGate = new Promise<void>(resolve => { releaseStop = resolve; });
+  const stopStarted = new Promise<void>(resolve => { stopping = resolve; });
+  const port = createDesktopRuntimeSessionPort({
+    sessionLeaseStore: new InMemorySessionLeaseStore(),
+    workerPortFactory: input => {
+      const worker = factory(input);
+      return { ...worker, stop: async () => {
+        if (input.resumeSessionId === "stopping-b") { stopping(); await stopGate; }
+        await worker.stop();
+      } };
+    },
+  });
+  try {
+    const active = await port.start(context);
+    const background = await port.openContextSession!(WORKSPACE_B, { kind: "resume", sessionId: "stopping-b" });
+    const before = port.listResidents!();
+    const removal = port.evacuateResident!("stopping-b");
+    await stopStarted;
+    assert.ok(background!.hello(), "the stopping Worker has not disconnected yet");
+    assert.equal(port.connectedSessionForWorkspace!(WORKSPACE_B.workspaceId), undefined);
+    assert.equal(port.connectedSessionForWorkspace!(WORKSPACE_A.workspaceId), active);
+    assert.equal(port.listResidents!().activeSessionId, before.activeSessionId);
+    assert.equal(state.created.length, 2);
+    releaseStop();
+    await removal;
+  } finally { releaseStop(); await port.stop(); }
 });
 
 function callbackHarness() {

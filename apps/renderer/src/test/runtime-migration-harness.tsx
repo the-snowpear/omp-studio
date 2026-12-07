@@ -364,7 +364,7 @@ function M5Harness() {
     {preview && marks ? <p className="small muted">{zh ? "演示数据" : "Demo data"}</p> : null}
     <ScheduledPromptsBar client={harness} sessionId={snapshot.sessionId} capabilities={capabilities} available pending={0} running={false} />
     <section className="card" style={{ position: "relative", padding: 16, minHeight: 80 }}>
-      <ComposerModelPicker preview={preview} previewSpeed={previewSpeed} onPreviewSpeedChange={setPreviewSpeed}
+      <ComposerModelPicker busy={false} preview={preview} previewSpeed={previewSpeed} onPreviewSpeedChange={setPreviewSpeed}
         client={harness} snapshot={snapshot} can={() => true} onRun={async (name, input) => { await harness.command(name, input); return true; }} />
       <ComposerSpeedControl client={harness} sessionId={snapshot.sessionId} modelSelector={snapshot.model.selector}
         previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} available />

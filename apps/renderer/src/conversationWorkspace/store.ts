@@ -6,6 +6,7 @@ import { ProvisionalThreadStore } from "../sidebar/provisionalThread";
 import { WorkbenchWindows, type WindowLayout, type WorkbenchWindow } from "../dock/windows";
 import { clampFloat } from "../dock/model";
 import { DocumentHosts } from "./hosts";
+import { WorkbenchShellBridge } from "./shellBridge";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { isZh } from "../i18n";
 import { snapTree, WINDOW_MINIMUM, type SnapRatios, type SnapNode, type SnapTemplate, type WindowSnapLayout } from "../dock/snap";
@@ -22,6 +23,7 @@ const conversationRefEqual = (first: ConversationRef, second: ConversationRef): 
   && first.draftId === second.draftId
   && first.threadId === second.threadId
   && first.historyId === second.historyId
+  && first.noContextFiles === second.noContextFiles
   && first.previewThreadId === second.previewThreadId
   && first.previewProjectId === second.previewProjectId;
 const documentPatchChanged = (current: ConversationDocument, patch: Partial<Pick<ConversationDocument, "ref" | "title" | "projectName" | "route" | "page" | "pagePhase" | "toolsTransferred">>): boolean =>
@@ -44,6 +46,7 @@ export class ConversationWorkspaceStore {
   readonly manager = new WorkbenchWindows();
   readonly windows = this.manager.focus;
   readonly hosts = new DocumentHosts();
+  readonly shellBridge = new WorkbenchShellBridge();
   private catalogs = new Map<string | null, WorkspaceListReadModel>();
   private histories = new Map<string | null, ProjectHistoryStore>();
   private provisionals = new Map<string | null, ProvisionalThreadStore>();
@@ -194,7 +197,11 @@ export class ConversationWorkspaceStore {
     if (this.demo || !this.persistenceEnabled) return;
     const windowLayout = this.manager.getSnapshot();
     const open = new Set(windowLayout.records.map(record => record.content.documentId));
-    const documents = this.metadata.documents.filter(doc => open.has(doc.id)).map(({ page, pagePhase, route, ...doc }) => doc.ref.sessionId || doc.ref.historyId ? doc : { ...doc, title: isZh() ? "新对话" : "New conversation" });
+    const documents = this.metadata.documents.filter(doc => open.has(doc.id)).map(({ page, pagePhase, route, ...doc }) => {
+      const ref = { ...doc.ref };
+      delete ref.noContextFiles;
+      return { ...doc, ref, ...(ref.sessionId || ref.historyId ? {} : { title: isZh() ? "新对话" : "New conversation" }) };
+    });
     const docById = new Map(documents.map(doc => [doc.id, doc]));
     const records = windowLayout.records.flatMap((record): WorkbenchWindow[] => {
       const doc = docById.get(record.content.documentId);
@@ -324,16 +331,16 @@ export class ConversationWorkspaceStore {
     return [...this.state.views].sort((first, second) => rank(first) - rank(second));
   }
   /** A new draft window that keeps the owner's project and connection (the active conversation by default). */
-  openNewWindow(owner = this.state.documents.find(doc => doc.id === this.state.activeDocumentId)) {
-    return this.open({ targetId: owner?.ref.targetId ?? null, workspaceId: owner?.ref.workspaceId, previewProjectId: owner?.ref.previewProjectId, draftId: crypto.randomUUID() }, "float", this.nextWindowRect());
+  openNewWindow(owner = this.state.documents.find(doc => doc.id === this.state.activeDocumentId), options?: { noContextFiles?: boolean }) {
+    return this.open({ targetId: owner?.ref.targetId ?? null, workspaceId: owner?.ref.workspaceId, previewProjectId: owner?.ref.previewProjectId, draftId: crypto.randomUUID(), ...(options?.noContextFiles ? { noContextFiles: true } : {}) }, "float", this.nextWindowRect());
   }
   /** /new changes this view's conversation, retaining its window and workspace tools. */
-  startDraftInView(viewId: string, transfer?: (previousDocumentId: string, documentId: string) => void, title?: string): string {
+  startDraftInView(viewId: string, transfer?: (previousDocumentId: string, documentId: string) => void, title?: string, options?: { noContextFiles?: boolean }): string {
     return this.batch(() => {
       const owner = this.documentFor(viewId)!;
       const tools = this.hosts.existing(owner.id)?.tools?.store;
       const ref: ConversationRef = { targetId: owner.ref.targetId, workspaceId: owner.ref.workspaceId ?? tools?.getSnapshot().scope.project ?? undefined,
-        draftId: crypto.randomUUID(), ...(this.demo ? { previewProjectId: owner.ref.previewProjectId } : {}) };
+        draftId: crypto.randomUUID(), ...(options?.noContextFiles ? { noContextFiles: true } : {}), ...(this.demo ? { previewProjectId: owner.ref.previewProjectId } : {}) };
       tools?.prepareDraft(conversationDockScope(ref, ref.draftId!, this.demo), tools.newDraftLayout());
       this.updateDocument(owner.id, { toolsTransferred: true });
       this.activate(viewId);
@@ -416,6 +423,14 @@ export class ConversationWorkspaceStore {
       this.hosts.existing(record.content.documentId)?.tools?.store.removeConversationPanel(id);
     }
     this.manager.remove(id); this.pruneClosedDocuments(); this.settleActive();
+  }
+  discardDraft(documentId: string) {
+    this.batch(() => {
+      for (const record of this.manager.getSnapshot().records.filter(record => record.content.documentId === documentId)) this.close(record.id);
+      this.closedDocuments.add(documentId);
+      this.pruneClosedDocuments();
+      this.publish();
+    });
   }
   /** Nothing visible is left: minimized conversations stay (and keep the shared chrome); only an empty workspace starts a new conversation. */
   private settleActive() {

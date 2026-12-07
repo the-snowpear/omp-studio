@@ -165,6 +165,7 @@ export interface FacadeContext {
   readonly readLifetime: AbortController;
   readonly closed: boolean;
   readonly runtime: RuntimeFacade;
+  readonly invalidateModelReads: () => void;
   readonly subscriptions: FacadeSubscriptions;
   readonly setLastResidents: (residents: ResidentsReadModel) => void;
   readonly commandLocalTask: <TName extends CommandName>(

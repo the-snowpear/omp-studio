@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import type { SessionHistoryEntry, SessionHistoryReadModel, StudioClient, TokenUsageReadModel } from "@omp-studio/client-contract";
+import type { SessionHistoryEntry, SessionHistoryReadModel, StudioClient, TokenUsageReadModel, WorkspaceId } from "@omp-studio/client-contract";
+import { getCachedUsage, readCachedUsage } from "../conversationWorkspace/projectReads";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
@@ -26,6 +27,7 @@ export function greetingPart(now = new Date(), lang: "zh" | "en" = "zh"): string
 export function ConversationEmpty({
   client,
   history,
+  workspaceId,
   projectName,
   runningSessionId,
   waitingSessionId,
@@ -37,6 +39,7 @@ export function ConversationEmpty({
 }: {
   client?: StudioClient;
   history?: SessionHistoryReadModel;
+  workspaceId?: WorkspaceId;
   projectName?: string;
   runningSessionId?: string;
   waitingSessionId?: string;
@@ -52,7 +55,8 @@ export function ConversationEmpty({
   const { preview, marks } = usePreviewMode();
   const { profile } = useOperatorProfile();
   const previewUsage = useMemo(() => buildPreviewUsage(), []);
-  const [liveUsage, setLiveUsage] = useState<TokenUsageReadModel | null>(null);
+  const [liveUsage, setLiveUsage] = useState<TokenUsageReadModel | null>(() =>
+    !preview && client ? getCachedUsage(client, resolvedLanguage) ?? null : null);
   const [fetchedHistory, setFetchedHistory] = useState<SessionHistoryReadModel | undefined>(undefined);
 
   useEffect(() => {
@@ -60,13 +64,14 @@ export function ConversationEmpty({
       setLiveUsage(null);
       return;
     }
+    setLiveUsage(getCachedUsage(client, resolvedLanguage) ?? null);
     let cancelled = false;
     const load = async () => {
       try {
-        const next = await client.query("usage.get", {});
+        const next = await readCachedUsage(client, resolvedLanguage);
         if (!cancelled) setLiveUsage(next);
       } catch {
-        if (!cancelled) {
+        if (!cancelled && !getCachedUsage(client, resolvedLanguage)) {
           setLiveUsage({
             ...EMPTY_USAGE,
             generatedAt: new Date().toISOString(),
@@ -75,12 +80,16 @@ export function ConversationEmpty({
         }
       }
     };
-    // Same visibility gate as the home card (P0-2): no `usage.get` while the
-    // window is hidden, an immediate refresh when it comes back.
-    const stopPolling = startUsagePolling({ load });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopPolling: (() => void) | undefined;
+    const frame = requestAnimationFrame(() => {
+      timer = setTimeout(() => { stopPolling = startUsagePolling({ load }); }, 0);
+    });
     return () => {
       cancelled = true;
-      stopPolling();
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      stopPolling?.();
     };
   }, [preview, client, resolvedLanguage]);
 
@@ -90,12 +99,12 @@ export function ConversationEmpty({
       return;
     }
     let cancelled = false;
-    void client.query("history.list", { limit: 20, status: "active" }).then(
+    void client.query("history.list", { limit: 20, status: "active", ...(workspaceId === undefined ? {} : { workspaceId }) }).then(
       (next) => { if (!cancelled) setFetchedHistory(next); },
       () => { if (!cancelled) setFetchedHistory({ entries: [], total: 0 }); },
     );
     return () => { cancelled = true; };
-  }, [preview, client, history]);
+  }, [preview, client, history, workspaceId]);
 
   const usage = preview ? previewUsage : (liveUsage ?? EMPTY_USAGE);
   const heatmap = useMemo(

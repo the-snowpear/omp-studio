@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { tailUtf8, type ConversationMessageItem, type ConversationRuntimeEvent, type SessionId } from "@omp-studio/client-contract";
 import { ConversationStore } from "./conversationStore";
+import { turnChangeBinds } from "./ConvoTranscript";
 import { subagentTurnRunning } from "./subagentComposerGate";
 import { timelineStructureToken, tailInterrupted } from "./conversationViewModel";
+import { sessionChangeScope, sessionTaskProgress } from "./toolMeta";
 
 function item(id: string, role: "user" | "assistant", text: string): ConversationMessageItem {
   return { kind: "message", itemId: id, parentId: null, createdAt: id, role, content: [{ type: "text", text }] };
@@ -299,6 +301,94 @@ describe("ConversationStore", () => {
     frames.flush();
     expect(subagentTurnRunning(store.getSnapshot().state)).toBe(true);
     expect(store.getSnapshot().state.liveMessages.live?.aborted).toBe(false);
+    store.dispose();
+  });
+
+  it.each(["completed", "aborted", "stop receipt"] as const)("keeps file changes across compaction until the turn settles (%s)", (ending) => {
+    const { store, sessionId, frames } = create();
+    const user = item("prompt", "user", "Edit two files");
+    const turnId = "turn";
+    store.hydrate({ items: [user], headCursor: "head" as never, hasMoreBefore: false });
+    const edit = (id: string, paths: readonly string[], owner = turnId) => {
+      const edited: ConversationMessageItem = {
+        ...item(id, "assistant", ""),
+        content: paths.flatMap((path, index) => {
+          const toolCallId = `${id}-${index}`;
+          return [
+            { type: "toolCall", toolCallId, toolName: "edit", arguments: { path } },
+            { type: "toolResult", toolCallId, isError: false, data: { path, diff: "-1|before\n+1|after" } },
+          ] as const;
+        }),
+      };
+      store.applyEvent({ kind: "conversation.message.completed", sessionId, turnId: owner, messageId: id, item: edited });
+      frames.flush();
+    };
+    const rows = () => store.getSnapshot().rows;
+    const hud = () => sessionTaskProgress(rows()).files.map(({ path, add, del }) => [path, add, del]);
+    const cards = () => turnChangeBinds(rows()).filter((bind) => bind !== undefined);
+
+    edit("before", ["a.ts"]);
+    store.applyEvent({ kind: "conversation.compaction.started", sessionId, action: "context-full" });
+    frames.flush();
+    expect(hud()).toEqual([["a.ts", 1, 1]]);
+    expect(cards()).toEqual([]);
+    store.applyEvent({
+      kind: "conversation.compaction.completed", sessionId, aborted: false,
+      item: { kind: "compaction", itemId: "compact", parentId: "before", createdAt: "later", summary: "Compacted" },
+    });
+    frames.flush();
+    expect(store.settleOpenTurns()).toBe(false);
+    expect(cards()).toEqual([]);
+
+    edit("after", ["a.ts", "b.ts"]);
+    expect(hud()).toEqual([["a.ts", 2, 2], ["b.ts", 1, 1]]);
+    expect(cards()).toEqual([]);
+
+    if (ending === "stop receipt") {
+      expect(store.settleOpenTurns(turnId)).toBe(true);
+    } else {
+      store.applyEvent({ kind: ending === "completed" ? "conversation.turn.completed" : "conversation.turn.aborted", sessionId, turnId });
+      frames.flush();
+    }
+    expect(cards()).toHaveLength(1);
+    const card = cards()[0]!;
+    expect(card.files).toEqual(sessionChangeScope(rows(), card.turnId).files);
+    expect(card.files.map(({ path, add, del }) => [path, add, del])).toEqual(hud());
+
+    edit("new-turn", ["c.ts"], "turn-2");
+    expect(store.settleOpenTurns(turnId)).toBe(false);
+    expect(hud()).toEqual([["c.ts", 1, 1]]);
+    const earlier = cards()[0]!;
+    expect(earlier.files).toEqual(card.files);
+    expect(sessionChangeScope(rows(), earlier.turnId).files).toEqual(card.files);
+    store.dispose();
+  });
+
+  it("reconstructs changes across compaction in history without live turn IDs", () => {
+    const { store } = create();
+    const edit = (id: string, path: string): ConversationMessageItem => ({
+      ...item(id, "assistant", ""),
+      content: [
+        { type: "toolCall", toolCallId: id, toolName: "write", arguments: { path, content: "first line" } },
+        { type: "toolResult", toolCallId: id, isError: false },
+      ],
+    });
+    store.hydrate({
+      headCursor: "head" as never,
+      hasMoreBefore: false,
+      items: [
+        item("initial", "user", "Edit two files"),
+        edit("before", "a.ts"),
+        { kind: "compaction", itemId: "compact", parentId: "before", createdAt: "later", summary: "Compacted" },
+        edit("after", "b.ts"),
+        item("next", "user", "Edit another file"),
+        edit("new-turn", "c.ts"),
+      ],
+    });
+    const { rows } = store.getSnapshot();
+    const cards = turnChangeBinds(rows).filter((bind) => bind !== undefined);
+    expect(cards.map((card) => card.files.map((file) => file.path))).toEqual([["a.ts", "b.ts"], ["c.ts"]]);
+    expect(sessionTaskProgress(rows).files.map((file) => file.path)).toEqual(["c.ts"]);
     store.dispose();
   });
 

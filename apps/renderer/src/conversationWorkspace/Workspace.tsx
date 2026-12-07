@@ -30,10 +30,11 @@ import { snapCells } from "./snap";
 import { WindowSnapButton, SnapAssist, SnapDividers } from "../dock/SnapLayout";
 import { dragConversation } from "./drag";
 import { createConversationClient, initializeConversationClient } from "./client";
-import { acquireProjectReads, cachedProjectReads } from "./projectReads";
+import { acquireProjectReads, bindConnectionReads, cachedProjectReads } from "./projectReads";
 import { WorkspaceEmpty } from "./WorkspaceEmpty";
 import { ToolWindowTabs, WindowTabAdd, WindowTabs } from "./Tabs";
 import { ConversationLayoutPreview } from "./LayoutPreview";
+import { WorkspaceShellProvider, WorkbenchShellRegion } from "./PersistentWorkbenchShell";
 import { ToastHost } from "../ToastHost";
 import { partialSessionDeletionNotice } from "../workbench/sessionActions";
 import { useWorkbenchPageMotion } from "./pageMotion";
@@ -91,14 +92,14 @@ export function ConversationWorkspace({ client, renderDocument }: { client: Stud
   const snapSize = store.manager.size();
   const context = useMemo(() => ({ store, slots, snapLayer, titleRow }), [store, slots, snapLayer, titleRow]);
   const rootStyle = { "--sidebar-w": `${state.sidebarVisible ? state.sidebarWidth : 0}px`, "--panel-w": `${state.panelWidth}px`, "--cw-bottom-height": `${state.bottomHeight}px` } as CSSProperties;
-  return <WindowFocusContext.Provider value={store.windows}><WorkspaceContext.Provider value={context}>
+  return <WorkspaceShellProvider store={store} preview={preview}><WindowFocusContext.Provider value={store.windows}><WorkspaceContext.Provider value={context}>
     <ToastHost message={removalMessage} icon={removed?.cleanupWarning !== undefined ? "alert" : "trash"} onDismiss={() => store.setDeletionNotice(null)} />
     <div className={`conversation-workspace${state.views.some(view => view.placement !== "main") ? " has-conversation-windows" : ""}`} style={rootStyle}>
-      <div ref={slotRefs.background} />
-      <div className="cw-title-slot" ref={slotRefs.title} />
+      <div ref={slotRefs.background}><WorkbenchShellRegion region="background" /></div>
+      <div className="cw-title-slot" ref={slotRefs.title}><WorkbenchShellRegion region="title" /></div>
       <div className="cw-shell" data-dock-workbench>
-        <div className="cw-navigation-slot" ref={slotRefs.navigation} />
-        <div className="cw-sidebar-slot" ref={slotRefs.sidebar} hidden={pageVisible} inert={pageVisible} />
+        <div className="cw-navigation-slot" ref={slotRefs.navigation}><WorkbenchShellRegion region="navigation" /></div>
+        <div className="cw-sidebar-slot" ref={slotRefs.sidebar} hidden={pageVisible} inert={pageVisible}><WorkbenchShellRegion region="sidebar" /></div>
         <div className="cw-shell-main">
           <div className={`cw-conversation-title-row${windowed ? " is-windowed" : ""}`} ref={setTitleRow} hidden={pageVisible} inert={pageVisible}>
             {windowed ? <WindowTabs store={store} addSlot={setTabAdd} /> : null}
@@ -126,7 +127,7 @@ export function ConversationWorkspace({ client, renderDocument }: { client: Stud
     {!pageVisible && !windowed && state.views.some(view => view.minimized && view.placement !== "native") ? <div className="dock-pinned-capsules" role="group" aria-label={zh ? "最小化的对话" : "Minimized conversations"}>{state.views.filter(view => view.minimized && view.placement !== "native").map(view => <MinimizedCapsule key={view.id} owner={store} capsuleId={view.id} locked={layoutLocked} onClick={() => store.focus(view.id)}><Icon name="message" extra="sm" /><span className="dock-capsule-title">{store.documentFor(view.id)?.title}</span><Icon name="restore" extra="sm" /></MinimizedCapsule>)}</div> : null}
     {visited.current.real && real.mountedDocuments().map(record => <PreviewSurface key={`real:${record.id}`} preview={false}><ConversationDocumentHost enabled={!preview} record={record} client={client} store={real} hosts={real.hosts} dock={dock} tabAdd={windowed ? tabAdd : null} renderDocument={renderDocument} /></PreviewSurface>)}
     {visited.current.demo && demo.mountedDocuments().map(record => <PreviewSurface key={`demo:${record.id}`} preview><ConversationDocumentHost enabled={preview} record={record} client={client} store={demo} hosts={demo.hosts} dock={dock} tabAdd={windowed ? tabAdd : null} renderDocument={renderDocument} /></PreviewSurface>)}
-  </WorkspaceContext.Provider></WindowFocusContext.Provider>;
+  </WorkspaceContext.Provider></WindowFocusContext.Provider></WorkspaceShellProvider>;
 }
 
 function ConversationDocumentHost({ enabled, record, client: initialClient, store, hosts, dock, tabAdd, renderDocument }: { enabled: boolean; record: ConversationDocument; client: StudioClient; store: ConversationWorkspaceStore; hosts: DocumentHosts; dock: DockStore; tabAdd: HTMLElement | null; renderDocument: (client: StudioClient) => ReactNode }) {
@@ -137,16 +138,21 @@ function ConversationDocumentHost({ enabled, record, client: initialClient, stor
   zhRef.current = resolvedLanguage === "zh";
   const registry = useExecutionTargets();
   const registryRef = useRef(registry); registryRef.current = registry;
-  const [client] = useState(() => createConversationClient(async () => {
-    const target = store.demo || record.ref.targetId === null ? initialClient : await registryRef.current.readyClient(record.ref.targetId);
-    const workspaceId = record.ref.workspaceId ?? (!store.demo && record.ref.draftId !== "initial" ? (await initializeConversationClient(target)).selected?.workspaceId : undefined);
-    if (!workspaceId || store.demo) return { client: target, owned: false };
-    if (!target.openContext) throw new Error(zhRef.current ? "此 Host 需要升级后才能打开多个对话窗口。" : "Upgrade this Host to open multiple conversation windows.");
-    const opened = await target.openContext({ workspaceId: workspaceId as WorkspaceId, ...(record.ref.sessionId ? { sessionId: record.ref.sessionId as SessionId } : {}) });
-    const shared = acquireProjectReads(target, workspaceId as WorkspaceId);
-    return { client: opened, owned: true, project: shared.reads, releaseProject: shared.release };
-  }, !!record.ref.sessionId && !store.demo,
-  !store.demo && record.ref.workspaceId ? cachedProjectReads(record.ref.targetId === null ? initialClient : registryRef.current.client(record.ref.targetId), record.ref.workspaceId as WorkspaceId) : undefined, !store.demo));
+  const [client] = useState(() => {
+    const rawTarget = record.ref.targetId === null ? initialClient : registryRef.current.client(record.ref.targetId);
+    const created = createConversationClient(async () => {
+      const target = store.demo || record.ref.targetId === null ? initialClient : await registryRef.current.readyClient(record.ref.targetId);
+      const workspaceId = record.ref.workspaceId ?? (!store.demo && record.ref.draftId !== "initial" ? (await initializeConversationClient(target)).selected?.workspaceId : undefined);
+      if (!workspaceId || store.demo) return { client: target, owned: false };
+      if (!target.openContext) throw new Error(zhRef.current ? "此 Host 需要升级后才能打开多个对话窗口。" : "Upgrade this Host to open multiple conversation windows.");
+      const opened = await target.openContext({ workspaceId: workspaceId as WorkspaceId, ...(record.ref.sessionId ? { sessionId: record.ref.sessionId as SessionId } : {}) });
+      const shared = acquireProjectReads(target, workspaceId as WorkspaceId);
+      return { client: opened, owned: true, project: shared.reads, releaseProject: shared.release };
+    }, !!record.ref.sessionId && !store.demo,
+    !store.demo && record.ref.workspaceId ? cachedProjectReads(rawTarget, record.ref.workspaceId as WorkspaceId) : undefined, !store.demo);
+    if (!store.demo) bindConnectionReads(created, rawTarget);
+    return created;
+  });
   const host = hosts.get(record.id);
   const surface = useSyncExternalStore(useCallback(listener => { host.listeners.add(listener); return () => { host.listeners.delete(listener); }; }, [host]), () => host.surface);
   const view = state.views.find(view => view.documentId === record.id);

@@ -1,3 +1,6 @@
+import { isHostLocaleZh } from "../locale.js";
+import type { RuntimeReadScope } from "../shared-environment-reads.js";
+import { MODEL_SERVICES_COMMAND_KINDS } from "@omp-studio/studio-protocol";
 import { randomUUID } from "node:crypto";
 import { isSensitiveOperationKind } from "@omp-studio/studio-protocol";
 import type { RuntimeViewOperation, SecretsOperation, StudioRequest } from "@omp-studio/studio-protocol";
@@ -205,7 +208,7 @@ export class RuntimeFacade {
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "commands.getManifest": {
-        const result = await this.#queryCommandManifest();
+        const result = await this.queryCommandManifest();
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "diagnostics.get": {
@@ -484,15 +487,21 @@ export class RuntimeFacade {
     };
   }
 
+  runtimeReadScope(): RuntimeReadScope {
+    return { cwd: this.#context.options.workspaceCwd?.(), locale: isHostLocaleZh() ? "zh" : "en" };
+  }
+
   async queryCapabilities(): Promise<CapabilityManifest> {
     return this.resolveManifest(this.#context.options.capabilityManifest, () =>
-      neutralCapabilityManifest(this.#context.options.diagnostics.now()),
+      (!this.currentSnapshotRef() ? this.#context.options.sharedRuntimeReads?.getReadonlyCapabilities(this.runtimeReadScope()) : undefined)
+      ?? neutralCapabilityManifest(this.#context.options.diagnostics.now()),
     );
   }
 
-  async #queryCommandManifest(): Promise<OperatorCommandManifest> {
+  async queryCommandManifest(): Promise<OperatorCommandManifest> {
     return this.resolveManifest(this.#context.options.commandManifest, () =>
-      neutralCommandManifest(this.#context.options.diagnostics.now()),
+      (!this.currentSnapshotRef() ? this.#context.options.sharedRuntimeReads?.getCommandManifest(this.runtimeReadScope()) : undefined)
+      ?? neutralCommandManifest(this.#context.options.diagnostics.now()),
     );
   }
 
@@ -787,6 +796,11 @@ export class RuntimeFacade {
     } else {
       operation = { ...request.input, kind: request.commandName } as unknown as StudioOperation;
     }
-    return this.#context.commandLocalTask(request, () => service.invoke!(operation, request.requestId));
+    const invalidateModels = (MODEL_SERVICES_COMMAND_KINDS as readonly string[]).includes(request.commandName)
+      || request.commandName === "runtime.settings.set";
+    return this.#context.commandLocalTask(request, () => service.invoke!(operation, request.requestId), invalidateModels ? {
+      onAccepted: () => this.#context.invalidateModelReads(),
+      onSettled: () => this.#context.invalidateModelReads(),
+    } : undefined);
   }
 }

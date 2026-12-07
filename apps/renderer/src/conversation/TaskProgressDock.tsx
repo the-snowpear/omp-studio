@@ -7,6 +7,7 @@ import { useI18n } from "../i18n";
 import {
   groupTodosByPhase,
   isTodoPhaseComplete,
+  splitDisplayPath,
   todoPhaseHeadersVisible,
   todoPhaseOpenByDefault,
   todoStepProgress,
@@ -16,6 +17,78 @@ import {
   type TurnFileChange,
 } from "./toolMeta";
 
+const WINDOWS_DRIVE = /^[A-Za-z]:\//u;
+
+type TaskDockFileScope = { kind: "worktree" | "folder"; label: string; rootPath: string };
+
+function normalizeDockPath(path: string): string {
+  return path.replaceAll("\\", "/").replace(/\/+$/u, "");
+}
+
+function dockPathKey(path: string): string {
+  return path.replace(WINDOWS_DRIVE, (drive) => drive.toLowerCase());
+}
+
+function externalWorktree(path: string): { label: string; rootPath: string } | undefined {
+  const segments = path.split("/");
+  const index = segments.slice(0, -2).lastIndexOf("worktrees");
+  if (index < 0) return undefined;
+  return { label: segments[index + 1]!, rootPath: segments.slice(0, index + 2).join("/") };
+}
+
+function commonExternalFolder(paths: readonly string[]): string | undefined {
+  const [first, ...rest] = paths;
+  if (first === undefined || rest.length === 0) return undefined;
+
+  const common = dockPathKey(first).split("/").slice(0, -1);
+  for (const path of rest) {
+    const parent = dockPathKey(path).split("/").slice(0, -1);
+    const mismatch = common.findIndex((segment, index) => segment !== parent[index]);
+    if (mismatch >= 0) common.length = mismatch;
+  }
+
+  // Keep at least two directory segments after the drive or leading slash(es).
+  const minSegments = first.startsWith("//") ? 4 : 3;
+  return common.length >= minSegments ? first.split("/").slice(0, common.length).join("/") : undefined;
+}
+
+export function projectTaskDockFiles(files: readonly TurnFileChange[], workspaceRoot?: string) {
+  const workspacePrefix = workspaceRoot ? dockPathKey(`${normalizeDockPath(workspaceRoot)}/`) : undefined;
+  const paths = files.map((file) => {
+    const path = normalizeDockPath(file.path);
+    if (!path.startsWith("/") && !WINDOWS_DRIVE.test(path)) return { file, path, external: false };
+    if (workspacePrefix !== undefined && dockPathKey(path).startsWith(workspacePrefix)) {
+      return { file, path: path.slice(workspacePrefix.length), external: false };
+    }
+    return { file, path, external: true, worktree: externalWorktree(path) };
+  });
+
+  let scope: TaskDockFileScope | undefined;
+  const worktree = paths[0]?.worktree;
+  if (worktree !== undefined && paths.every((row) => row.worktree && dockPathKey(row.worktree.rootPath) === dockPathKey(worktree.rootPath))) {
+    scope = { kind: "worktree", ...worktree };
+  } else if (paths.every((row) => row.external)) {
+    const rootPath = commonExternalFolder(paths.map((row) => row.path));
+    if (rootPath !== undefined) scope = { kind: "folder", label: rootPath, rootPath };
+  }
+
+  const rows = paths.map(({ file, path, worktree }) => {
+    const tipPath = scope ? path.slice(scope.rootPath.length + 1) : path;
+    const displayPath = !scope && worktree
+      ? `${worktree.label}/${path.slice(worktree.rootPath.length + 1)}`
+      : tipPath;
+    const dir = splitDisplayPath(displayPath).dir.replace(/\/$/u, "");
+    return { file, dir, tipPath };
+  });
+  return { scope, rows };
+}
+
+export function splitTaskDockFileName(name: string): { stem: string; ext: string } {
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && dot < name.length - 1
+    ? { stem: name.slice(0, dot), ext: name.slice(dot) }
+    : { stem: name, ext: "" };
+}
 
 /** Identity of the todo snapshot; a new array of the same tasks must not retrigger scroll. */
 export function todoListEpoch(todos: readonly TodoTask[]): string {
@@ -182,12 +255,14 @@ function TodoPhaseBlock({
 export function TaskProgressDock({
   todos,
   files,
+  workspaceRoot,
   demo,
   onReview,
   onOpen,
 }: {
   todos: readonly TodoTask[];
   files: readonly TurnFileChange[];
+  workspaceRoot?: string | undefined;
   demo?: boolean;
   onReview?: () => void;
   onOpen?: (path: string) => void;
@@ -271,6 +346,7 @@ export function TaskProgressDock({
   const groups = groupTodosByPhase(todos);
   const showPhases = todoPhaseHeadersVisible(groups);
   const phaseDefaults = todoPhaseOpenByDefault(groups);
+  const { scope, rows } = projectTaskDockFiles(files, workspaceRoot);
 
   return (
     <div className={`task-dock${open ? " open" : ""}${both ? " both" : " single"}`}>
@@ -329,9 +405,22 @@ export function TaskProgressDock({
                 {partialEdit ? <p className="task-dock-note is-warning" role="note"><Icon name="alert-c" extra="sm" />{zh
                   ? "部分编辑未应用；仅显示已确认落盘的文件。"
                   : "Partial edit; only confirmed-applied files are shown."}</p> : null}
+                {scope ? (
+                  <div className="task-dock-scope" data-tip={scope.rootPath}>
+                    <Icon name={scope.kind === "worktree" ? "branch" : "folder"} extra="sm" />
+                    {scope.kind === "worktree" ? (
+                      <>
+                        <span className="task-dock-scope-kind">{zh ? "工作树" : "Worktree"}</span>
+                        <span className="task-dock-scope-sep" aria-hidden="true">·</span>
+                      </>
+                    ) : null}
+                    <span className={`task-dock-scope-path${scope.kind === "folder" ? " is-tail" : ""}`}><bdi>{scope.label}</bdi></span>
+                  </div>
+                ) : null}
                 <ul className="task-dock-file-list">
-                  {files.map((file) => {
+                  {rows.map(({ file, dir, tipPath }) => {
                     const ftype = fileTypeOf(file.name);
+                    const { stem, ext } = splitTaskDockFileName(file.name);
                     return (
                     <li
                       key={file.path}
@@ -349,12 +438,15 @@ export function TaskProgressDock({
                           ? (zh ? `打开 ${file.path}（演示）` : `Open ${file.path} (Demo)`)
                           : (zh ? `打开 ${file.path}` : `Open ${file.path}`)}
                         data-tip={demo === true && marks
-                          ? (zh ? "打开（演示）" : "Open (Demo)")
-                          : (zh ? "打开" : "Open")}
+                          ? (zh ? `${tipPath}（演示）` : `${tipPath} (Demo)`)
+                          : tipPath}
                         onClick={() => onOpen?.(file.path)}
                       >
-                        <span className="task-dock-file-name">{file.name}</span>
-                        {file.dir ? <span className="task-dock-file-dir">{file.dir}</span> : null}
+                        <span className="task-dock-file-name">
+                          <span className="task-dock-file-stem">{stem}</span>
+                          {ext ? <span className="task-dock-file-ext">{ext}</span> : null}
+                        </span>
+                        {dir ? <span className="task-dock-file-dir"><bdi>{dir}</bdi></span> : null}
                       </button>
                       {file.add || file.del ? (
                         <span className="task-dock-file-stats" aria-hidden="true">

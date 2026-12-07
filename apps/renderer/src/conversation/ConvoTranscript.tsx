@@ -4,12 +4,12 @@ import { useI18n } from "../i18n";
 import { AssistantRunView, ConversationItemView, type AssistantRunEntry, type RowPlanBind } from "./ConversationItemView";
 import { jsonString, timelineRowKey, timelineShapeToken, timelineStructureToken, type AssistantSegment, type TimelineRow } from "./conversationViewModel";
 import {
-  assistantRunRanges,
   collectTurnFileChanges,
   isPlanProposeTool,
   planArtifactWriteContent,
   planProposalRawTitle,
   sessionChangeTurnIdForRange,
+  sessionChangeTurnRanges,
   toolFields,
   type SubagentHubTarget,
   type TurnFileChange,
@@ -99,7 +99,7 @@ export function turnChangeBinds(
   cache?: Map<string, TurnChangeCacheEntry>,
 ): ReadonlyArray<TurnChangeBind | undefined> {
   const binds: Array<TurnChangeBind | undefined> = rows.map(() => undefined);
-  const ranges = assistantRunRanges(rows);
+  const ranges = sessionChangeTurnRanges(rows);
   const latest = lastAssistantIndex(rows);
   const seenKeys = cache ? new Set<string>() : undefined;
 

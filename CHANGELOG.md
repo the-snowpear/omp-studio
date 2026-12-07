@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 模型供应商支持品牌标识、网站图标、本地上传和自定义字母图标，选择保存在本机。
+- Model providers support brand marks, site icons, local uploads and custom monograms, with preferences stored locally.
+- 工具调用行与折叠摘要展示模型查看过的图片，支持大图预览和截图跳转；连续工具链按响应轮次交替显示色带。
+- Show viewed images in tool rows and collapsed summaries, with full-size previews and frame links, and alternate rail colors by response round.
+
 ### Changed
 
 - 拆分 Runtime 服务组装、领域错误、Host 事件和评测路由，以及桌面会话协调与单 Worker 生命周期；模型配置统一使用 YAML 文档节点写入，Provider 草稿与保存共用映射，保留配置注释、未知字段和既有凭据。
@@ -30,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix settings scope values, read-only policy and busy controls; load settings fixtures on demand, unify option translations, preserve account/MCP/form/Composer state across language changes, and hide demo hints in unmarked previews.
 - 保留预测失败的原始错误码，补齐诊断和 Runtime 错误反馈；移除跨层重复校验，统一 Forge 类型与写操作刷新，修复浏览器注册表探测和图形缓存的重复释放。
 - Preserve prediction failure codes, expose diagnostic and Runtime errors, remove duplicate cross-layer validation, unify Forge types and mutation refreshes, and fix browser registry probing and repeated graphic-cache releases.
+- 对空 assistant 消息、空白文本和协议占位符合并相邻工具调用；实际文字与思考内容仍分段显示。
+- Merge adjacent tool calls across empty assistant messages, blank text and protocol placeholders; preserve boundaries for meaningful text and thinking.
 
 ## [0.2.14] - 2026-12-04
 

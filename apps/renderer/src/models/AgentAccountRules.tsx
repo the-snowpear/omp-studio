@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import type { ModelConfigReadModel } from "@omp-studio/client-contract";
 import type { ProviderAccountPools } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
-import { Brand, hasBrand } from "../brands";
+import { ProviderIcon } from "./providerIcon/ProviderIcon";
 import { AppSelect } from "../AppSelect";
 import { useI18n } from "../i18n";
 import { sameAccountPools, type AccountPolicy, type AgentAccountPoolsController } from "./useAgentAccountPools";
@@ -68,7 +68,7 @@ export function AgentAccountRules({ agent, state, models, disabled = false, onMa
                 : (zh ? "由 OMP 按默认或继承的账号规则选择，也可使用已配置的 API Key。" : "OMP follows its default or inherited account rules, including configured API keys.");
             return <div className={`sa-account-provider${isOpen ? " is-open" : ""}`} key={provider}>
               <button type="button" className="sa-account-provider-head" aria-expanded={isOpen} aria-controls={regionId} onClick={() => setExpanded(isOpen ? "" : provider)}>
-                <span className="sa-provider-symbol">{hasBrand(provider) ? <Brand id={provider} /> : <Icon name="server" />}</span>
+                <span className="sa-provider-symbol"><ProviderIcon id={provider} name={name} /></span>
                 <span className="sa-provider-name"><strong>{name}</strong><small>{zh ? `${available.length} 个已登录账号` : `${available.length} connected account${available.length === 1 ? "" : "s"}`}</small></span>
                 <span className={`sa-provider-policy${keys !== undefined ? " is-custom" : ""}`}>{mode === "selected" && !keys?.length ? (zh ? "待选择账号" : "Choose accounts") : policyLabel(keys, zh)}</span>
                 <Icon name="chevron-d" extra="sm" />

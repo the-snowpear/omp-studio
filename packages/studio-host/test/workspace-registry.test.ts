@@ -9,7 +9,9 @@
 
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import fsPromises from "node:fs/promises";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -248,5 +250,109 @@ test("startup with only stale workspaces leaves the project picker available wit
     await reloaded.load();
     assert.equal(reloaded.activeWorkspaceId, undefined);
     assert.equal(reloaded.list().length, 1);
+  });
+});
+
+test("availability refreshes share one scan, cache briefly, and allow forced refreshes", async (t) => {
+  await withRegistry(async (_registry, profile) => {
+    let clock = 0;
+    const registry = new WorkspaceRegistry(join(profile, "cached-workspaces.json"), { now: () => clock });
+    const dir = join(profile, "project");
+    await mkdir(dir);
+    const stored = await registry.upsertByPath(dir, T0);
+    const probes = t.mock.method(fsPromises, "lstat");
+    syncBuiltinESMExports();
+    try {
+      const first = registry.refreshAvailability();
+      assert.equal(registry.refreshAvailability(), first);
+      await first;
+      assert.equal(probes.mock.callCount(), 1);
+      await rm(dir, { recursive: true });
+      clock = 4_999;
+      await registry.refreshAvailability();
+      assert.equal(probes.mock.callCount(), 1);
+      assert.equal(registry.get(stored.workspaceId)?.unavailable, undefined, "inside the TTL reads reuse memory");
+
+      const forced = registry.refreshAvailability({ force: true });
+      assert.equal(registry.refreshAvailability({ force: true }), forced);
+      await forced;
+      assert.equal(probes.mock.callCount(), 2);
+      assert.equal(registry.get(stored.workspaceId)?.unavailable, true);
+      await mkdir(dir);
+      clock += 5_000;
+      await registry.refreshAvailability();
+      assert.equal(probes.mock.callCount(), 3);
+      assert.equal(registry.get(stored.workspaceId)?.unavailable, undefined);
+    } finally {
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
+});
+
+test("a forced refresh arriving during a regular scan checks disk again after that scan", async (t) => {
+  await withRegistry(async (registry, profile) => {
+    const dir = join(profile, "project");
+    await mkdir(dir);
+    const stored = await registry.upsertByPath(dir, T0);
+    const lstat = fsPromises.lstat;
+    let release = () => {};
+    let started = () => {};
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const checking = new Promise<void>(resolve => { started = resolve; });
+    let checks = 0;
+    t.mock.method(fsPromises, "lstat", async (...args: Parameters<typeof lstat>) => {
+      checks += 1;
+      const metadata = await lstat(...args);
+      if (checks === 1) {
+        started();
+        await gate;
+      }
+      return metadata;
+    });
+    syncBuiltinESMExports();
+    try {
+      const first = registry.refreshAvailability();
+      await checking;
+      await rm(dir, { recursive: true });
+      const forced = registry.refreshAvailability({ force: true });
+      assert.equal(registry.refreshAvailability({ force: true }), forced);
+      release();
+      await Promise.all([first, forced]);
+      assert.equal(checks, 2);
+      assert.equal(registry.get(stored.workspaceId)?.unavailable, true);
+    } finally {
+      release();
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+  });
+});
+
+test("load forces a new availability check within the previous refresh TTL", async () => {
+  await withRegistry(async (registry, profile) => {
+    const dir = join(profile, "project");
+    await mkdir(dir);
+    const stored = await registry.upsertByPath(dir, T0);
+    await registry.refreshAvailability();
+    await rm(dir, { recursive: true });
+    await registry.load();
+    assert.equal(registry.get(stored.workspaceId)?.unavailable, true);
+    assert.equal(registry.activeWorkspaceId, undefined);
+  });
+});
+
+test("removing the active workspace refreshes surviving paths before selecting a fallback", async () => {
+  await withRegistry(async (registry, profile) => {
+    const live = join(profile, "live"), stale = join(profile, "stale"), active = join(profile, "active");
+    await Promise.all([live, stale, active].map(dir => mkdir(dir)));
+    const kept = await registry.upsertByPath(live, T0);
+    const removed = await registry.upsertByPath(stale, "2026-08-14T01:00:00.000Z");
+    const current = await registry.upsertByPath(active, "2026-08-14T02:00:00.000Z");
+    await registry.refreshAvailability();
+    await rm(stale, { recursive: true });
+    await registry.remove(current.workspaceId);
+    assert.equal(registry.get(removed.workspaceId)?.unavailable, true);
+    assert.equal(registry.activeWorkspaceId, kept.workspaceId);
   });
 });
