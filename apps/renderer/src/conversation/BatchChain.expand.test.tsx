@@ -2,6 +2,9 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BatchChain, type ChainItem } from "./BatchChain";
 import type { ToolView } from "./conversationViewModel";
+import { I18nProvider } from "../i18n";
+import { PreviewSurface } from "../preview/PreviewContext";
+import { getNativeToolGallery } from "../preview/nativeToolGallery";
 
 afterEach(cleanup);
 
@@ -213,14 +216,102 @@ describe("BatchChain expand", () => {
     expect(container.querySelector(".batch-chain-inner")?.childElementCount).toBe(0);
   });
 
-  it("renders reasoning as one pre-wrap text node instead of a node per line", () => {
-    const text = "line one\nline two\nline three";
+  it("renders native reasoning as Markdown while preserving the truncation notice", () => {
+    const text = "# Reasoning\n\nCheck **types** and `foo_bar_baz`.\n\n- First\n- Second\n\n```ts\nconst answer = 42;\n```\n\n| Step | State |\n| --- | --- |\n| Read | Ready |";
     const { container } = render(
-      <BatchChain items={[{ kind: "think", think: { key: "t1", text } }]} batchKey="chain" expandAll />,
+      <BatchChain items={[{ kind: "think", think: { key: "t1", text, truncated: true } }]} batchKey="chain" expandAll />,
     );
     const scroll = container.querySelector<HTMLElement>(".think-scroll")!;
-    expect(scroll.textContent).toBe(text);
-    expect(scroll.querySelectorAll("br")).toHaveLength(0);
-    expect(scroll.querySelectorAll("span")).toHaveLength(0);
+    expect(scroll.classList.contains("convo-plain")).toBe(false);
+    expect(scroll.querySelector("h1")?.textContent).toBe("Reasoning");
+    expect(scroll.querySelector("strong")?.textContent).toBe("types");
+    expect(scroll.querySelector("code.chip-code")?.textContent).toBe("foo_bar_baz");
+    expect(scroll.querySelectorAll("li")).toHaveLength(2);
+    expect(scroll.querySelector("pre code")?.textContent).toContain("const answer = 42;");
+    expect(scroll.querySelector("table")?.textContent).toContain("Ready");
+    expect(scroll.querySelector('[role="note"]')).not.toBeNull();
+    expect(scroll.textContent).not.toMatch(/\*\*|`/);
+  });
+
+  it("uses injected ThinkTool thoughts before its placeholder output and streams by tool status", () => {
+    const tool: ToolView = { toolCallId: "injected", toolName: "think", status: "running", arguments: { thoughts: "## Check\n\n**types**" }, output: "------" };
+    const { container, rerender } = render(<BatchChain items={[{ kind: "tool", tool }]} batchKey="chain" expandAll />);
+    expect(container.querySelector(".think-scroll h2")?.textContent).toBe("Check");
+    expect(container.querySelector(".think-scroll strong")?.textContent).toBe("types");
+    expect(container.querySelector(".think-scroll")?.textContent).not.toContain("------");
+    expect(container.querySelector(".think-scroll .is-streaming")).not.toBeNull();
+    expect(container.querySelector(".think-scroll")?.getAttribute("data-live")).toBe("tail");
+    rerender(<BatchChain items={[{ kind: "tool", tool: { ...tool, status: "succeeded" } }]} batchKey="chain" expandAll />);
+    expect(container.querySelector(".think-scroll .is-streaming")).toBeNull();
+    expect(container.querySelector(".think-scroll")?.hasAttribute("data-live")).toBe(false);
+  });
+
+  it("cleans collapsed card and batch summaries without changing snake_case identifiers", () => {
+    const text = "<!-- -->\n# **Plan**\n> - `foo_bar_baz`\n1. [docs](https://example.com) ![diagram](diagram.png)\n~~~ts\nconst a_b = 1;\n~~~\n__ready__ ~~old~~ *next* _last_";
+    const { container } = render(<BatchChain items={[
+      { kind: "think", think: { key: "t1", text } },
+      { kind: "think", think: { key: "t2", text: "Next" } },
+    ]} batchKey="chain" />);
+    const expected = "Plan foo_bar_baz docs diagram const a_b = 1; ready old next last";
+    expect(container.querySelector(".tl-detail")?.textContent).toBe(expected);
+    expect(container.querySelector(".batch-text")?.textContent).toContain(expected.slice(0, 36));
+    expect(container.querySelector(".think-scroll .ev-body")).toBeNull();
+  });
+
+  it("keeps an explicit preview unchanged", () => {
+    const tool: ToolView = { toolCallId: "preview", toolName: "think", status: "succeeded", arguments: { preview: "Explicit **preview**", full: "# Body" } };
+    const { container } = render(<BatchChain items={[{ kind: "tool", tool }]} batchKey="chain" />);
+    expect(container.querySelector(".tl-detail")?.textContent).toBe("Explicit **preview**");
+  });
+
+  it("appends an open fence, settles to Markdown, and unloads after collapse", async () => {
+    vi.useFakeTimers();
+    try {
+      const reasoning = (text: string, liveTail = true) => <BatchChain items={[{ kind: "think", think: { key: "t1", text } }]} batchKey="chain" liveTail={liveTail} />;
+      const prefix = "## Plan\n\n**Check**\n\n```ts\nconst foo_bar =";
+      const { container, rerender } = render(reasoning(prefix));
+      const scroll = container.querySelector(".think-scroll")!;
+      expect(scroll.querySelector(".is-streaming")).not.toBeNull();
+      expect(scroll.querySelector("pre code")?.textContent).toBe("const foo_bar =");
+      rerender(reasoning(`${prefix} 42;\n`));
+      expect(scroll.querySelector("pre code")?.textContent).toBe("const foo_bar = 42;\n");
+      rerender(reasoning(prefix + " 42;\n```\n\n**Done**", false));
+      expect(scroll.querySelector(".is-streaming")).toBeNull();
+      expect(scroll.hasAttribute("data-live")).toBe(false);
+      expect(scroll.textContent).toContain("Done");
+      // Completing the turn collapses the automatic tail card; its transition retains the body.
+      expect(scroll.querySelector(".ev-body")).not.toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(scroll.querySelector(".ev-body")).toBeNull();
+      fireEvent.click(container.querySelector(".tl-row")!);
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      expect(scroll.querySelector("pre code")?.textContent).toContain("const foo_bar = 42;");
+      fireEvent.click(container.querySelector(".tl-row")!);
+      await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+      expect(scroll.querySelector(".ev-body")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([false, true])("updates locale on a mounted thinking card while preserving expansion (preview=%s)", async (preview) => {
+    const card = (language: "zh" | "en") => {
+      const data = getNativeToolGallery(language === "zh")[0]!;
+      const items: ChainItem[] = preview
+        ? [{ kind: "tool", tool: { toolCallId: "gallery-think", toolName: "think", status: "succeeded", arguments: data } }]
+        : [{ kind: "think", think: { key: "real-think", text: "### User reasoning\n\n**Keep** `foo_bar`." } }];
+      return <PreviewSurface preview={preview}><I18nProvider forcedLanguage={language}><BatchChain items={items} batchKey="locale" /></I18nProvider></PreviewSurface>;
+    };
+    const view = render(card("zh"));
+    const toggle = view.container.querySelector(".tl-row")!;
+    fireEvent.click(toggle);
+    await nextFrame();
+    for (const language of ["en", "zh"] as const) {
+      view.rerender(card(language));
+      expect(view.container.querySelector(".tl-row")).toBe(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(toggle.getAttribute("aria-label")).toContain(language === "zh" ? "收起" : "collapse");
+      expect(view.container.querySelector(".think-scroll h3")?.textContent).toBe(preview ? (language === "zh" ? "展示结构" : "Display structure") : "User reasoning");
+    }
   });
 });

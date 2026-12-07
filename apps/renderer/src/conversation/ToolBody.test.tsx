@@ -5,6 +5,7 @@ import { ToolBody, TOOL_ROWS_MAX } from "./ToolBody";
 import { SpillViewer } from "./SpillLink";
 import { CHUNK_LINES } from "./textChunks";
 import { I18nProvider } from "../i18n";
+import { PreviewSurface } from "../preview/PreviewContext";
 import type { ToolView } from "./conversationViewModel";
 import { ChangesPanel } from "./ChangesPanel";
 import { TurnDiffCard } from "./TurnDiffCard";
@@ -84,6 +85,71 @@ it("keeps user refusal styling distinct and sends internal citations to the Runt
   expect(open).toHaveBeenCalledWith("git://commit/abcdef123456");
   expect(openUrl).not.toHaveBeenCalled();
   delete (globalThis as unknown as { ompStudioChrome?: unknown }).ompStudioChrome;
+});
+
+describe("ToolBody: natural-language Markdown", () => {
+  const markdown = "## Findings\n\n**Ready** with `foo_bar`.\n\n- Inspect\n- Verify\n\n```ts\nconst ok = true;\n```\n\n| Step | Result |\n| --- | --- |\n| Test | Pass |";
+  const answerTool = (toolName: string, field = "answer", text = markdown): ToolView => ({
+    toolCallId: "prose", toolName, status: "succeeded",
+    result: { type: "toolResult", toolCallId: "prose", isError: false, data: { [field]: text } },
+  });
+
+  it.each([
+    ["web_search", "answer"], ["web", "answer"], ["inspect_image", "answer"],
+    ["reflect", "answer"], ["goal", "objective"], ["goal", "report"],
+  ])("renders %s %s as structured Markdown inside tc-answer", (name, field) => {
+    const { container } = render(<ToolBody tool={answerTool(name, field)} />);
+    const answer = container.querySelector(".tc-answer")!;
+    expect(answer.querySelector("h2")?.textContent).toBe("Findings");
+    expect(answer.querySelector("strong")?.textContent).toBe("Ready");
+    expect(answer.querySelector("code.chip-code")?.textContent).toBe("foo_bar");
+    expect(answer.querySelectorAll("li")).toHaveLength(2);
+    expect(answer.querySelector("pre code")?.textContent).toContain("const ok = true;");
+    expect(answer.querySelector("table")?.textContent).toContain("Pass");
+    expect(answer.textContent).not.toMatch(/\*\*|`/);
+  });
+
+  it.each(["output", "preview", "tool.output"])("renders omp:// documentation from %s with its path", (source) => {
+    const tool: ToolView = {
+      toolCallId: "doc", toolName: "read", status: "succeeded", arguments: { path: "omp://tools" },
+      ...(source === "tool.output" ? { output: markdown } : {}),
+      result: { type: "toolResult", toolCallId: "doc", isError: false,
+        data: source === "output" ? { output: markdown, preview: "stale preview" } : source === "preview" ? { preview: markdown.split("\n") } : {} },
+    };
+    const { container } = render(<ToolBody tool={tool} />);
+    expect(container.querySelector(".tc-kv")?.textContent).toContain("omp://tools");
+    expect(container.querySelector(".tc-markdown h2")?.textContent).toBe("Findings");
+    expect(container.querySelector(".tc-markdown table")?.textContent).toContain("Pass");
+    expect(container.querySelector(".tc-code")).toBeNull();
+  });
+
+  it("keeps live Markdown past the row cap and applies the cap only when finished", () => {
+    const text = "line\n".repeat(TOOL_ROWS_MAX) + "\n## Latest\n\n```ts\nconst newest = 1;";
+    const tool = { ...answerTool("web_search", "answer", text), status: "running" as const };
+    const view = render(<ToolBody tool={tool} />);
+    expect(view.container.querySelector(".tc-answer")?.getAttribute("data-live")).toBe("tail");
+    expect(view.container.querySelector(".is-streaming")).not.toBeNull();
+    expect(view.container.querySelector("h2")?.textContent).toBe("Latest");
+    expect(view.container.querySelector("pre code")?.textContent).toBe("const newest = 1;");
+    expect(view.container.querySelector(".tc-note")).toBeNull();
+    view.rerender(<ToolBody tool={{ ...tool, status: "succeeded" }} />);
+    expect(view.container.querySelector(".is-streaming")).toBeNull();
+    expect(view.container.querySelector("h2")).toBeNull();
+    expect(view.container.querySelector(".tc-note")?.textContent).toContain("5");
+  });
+
+  it.each([false, true])("switches omission copy zh → en → zh without changing model text (preview=%s)", (preview) => {
+    const tool = answerTool("reflect", "answer", `**模型原文**\n${"line\n".repeat(TOOL_ROWS_MAX)}`);
+    const body = (language: "zh" | "en") => <PreviewSurface preview={preview}><I18nProvider forcedLanguage={language}><ToolBody tool={tool} /></I18nProvider></PreviewSurface>;
+    const view = render(body("zh"));
+    const answer = view.container.querySelector(".tc-answer");
+    for (const language of ["zh", "en", "zh"] as const) {
+      view.rerender(body(language));
+      expect(view.container.querySelector(".tc-answer")).toBe(answer);
+      expect(view.container.querySelector("strong")?.textContent).toBe("模型原文");
+      expect(view.container.querySelector(".tc-note")?.textContent).toBe(language === "zh" ? "另有 2 行未展示" : "2 more lines omitted");
+    }
+  });
 });
 
 it("shows native Eval restart status and structured fallback attempts", async () => {
@@ -256,12 +322,12 @@ describe("ToolBody: 按行渲染的 DOM 上限", () => {
     const view = render(surface("zh"));
     const firstLine = view.container.querySelector(".tc-code .cl");
     expect(view.container.querySelectorAll(".tc-code .cl").length).toBe(TOOL_ROWS_MAX);
-    expect(view.container.querySelector(".tc-code .tc-note")?.textContent).toBe("另有 500 行未显示");
+    expect(view.container.querySelector(".tc-code .tc-note")?.textContent).toBe("另有 500 行未展示");
     view.rerender(surface("en"));
-    expect(view.container.querySelector(".tc-code .tc-note")?.textContent).toBe("500 more lines not shown");
+    expect(view.container.querySelector(".tc-code .tc-note")?.textContent).toBe("500 more lines omitted");
     expect(view.container.querySelector(".tc-code .cl")).toBe(firstLine);
     view.rerender(surface("zh"));
-    expect(view.container.querySelector(".tc-code .tc-note")?.textContent).toBe("另有 500 行未显示");
+    expect(view.container.querySelector(".tc-code .tc-note")?.textContent).toBe("另有 500 行未展示");
     expect(view.container.querySelector(".tc-code .cl")).toBe(firstLine);
   });
 

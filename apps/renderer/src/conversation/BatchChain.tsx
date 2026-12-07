@@ -4,7 +4,7 @@ import { Icon } from "../icons";
 import { AgentAvatar, avatarTone } from "../agents/AgentAvatar";
 import { ToolBody, TruncationMark } from "./ToolBody";
 import { ToolCardScroll } from "./useToolCardFollowScroll";
-import { ChunkedText } from "./textChunks";
+import { MarkdownText } from "./markdown";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { previewAgentDisplay } from "../preview/agentDockPreview";
 import { useI18n } from "../i18n";
@@ -24,6 +24,7 @@ import {
   toolHeaderFileTarget,
   saPill,
   statusLabel,
+  stripMarkdownForSummary,
   toolDiffStats,
   toolFields,
   toolIcon,
@@ -227,11 +228,12 @@ function useLazyExpand(open: boolean, instant = false): { readonly mounted: bool
  * 一张思考卡。`memo` 是必需的而不是优化：流式期间链尾那条 assistant 行每帧换对
  * 象，整条链会跟着重渲染，而卡片自己的 `think` 在绝大多数帧里没变。
  */
-const ThinkCard = memo(function ThinkCard({ preview, full, truncated, open, follow = false, instant = false, onToggle, slot, itemKey, band = 0 }: {
+const ThinkCard = memo(function ThinkCard({ preview, full, truncated, open, streaming = false, follow = false, instant = false, onToggle, slot, itemKey, band = 0 }: {
   preview?: string;
   full: string;
   truncated?: boolean;
   open: boolean;
+  streaming?: boolean;
   follow?: boolean;
   instant?: boolean;
   onToggle: (slot: string) => void;
@@ -242,17 +244,12 @@ const ThinkCard = memo(function ThinkCard({ preview, full, truncated, open, foll
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const { mounted, expanded } = useLazyExpand(open, instant);
-  // 摘要行是整段思考压成的一行。`trim().replace(/\s+/g, " ")` 要扫一遍全文，放在父
-  // 组件里算意味着每次链重渲染都对每张卡重扫一次。
-  const summary = useMemo(() => preview ?? full.trim().replace(/\s+/g, " "), [full, preview]);
+  // 只在正文变化时清理 Markdown 摘要，避免链内其他卡流式更新时重扫全文。
+  const summary = useMemo(() => preview ?? stripMarkdownForSummary(full), [full, preview]);
   const aria = zh
     ? `Think${summary ? ` · ${summary.slice(0, 48)}` : ""}，${open ? "收起" : "展开"}详情`
     : `Think${summary ? ` · ${summary.slice(0, 48)}` : ""}, ${open ? "collapse" : "expand"} details`;
-  // `.think-scroll.convo-plain` 是 `white-space: pre-wrap`：短正文仍是单个文本节点
-  // （此前那套 `split("\n")` + `<span><br/>` 只是同样换行铺成几千个 DOM 节点）；长正文
-  // 经 `ChunkedText` 按 64 行分块、块上 `content-visibility: auto`，流式期间每帧只为
-  // 尾部一两个块付布局，而不是整段思考。
-  const body = mounted ? <ChunkedText text={full} /> : null;
+  const body = mounted ? <MarkdownText text={full} streaming={streaming} /> : null;
   return (
     <div className={`tl-item${expanded ? " open" : ""}`} data-kind="think" data-item-key={itemKey} data-band={band}>
       <button type="button" className="tl-row" aria-expanded={open} aria-label={aria} onClick={() => onToggle(slot)}>
@@ -268,7 +265,7 @@ const ThinkCard = memo(function ThinkCard({ preview, full, truncated, open, foll
       </button>
       <div className="tl-card think-card">
         <div className="tl-card-motion-inner">
-          <ToolCardScroll follow={follow} className="think-scroll convo-plain">
+          <ToolCardScroll follow={follow} className="think-scroll">
             {truncated === true ? <TruncationMark /> : null}
             {body}
           </ToolCardScroll>
@@ -292,7 +289,7 @@ const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail
   const kind = toolKind(tool);
   if (kind === "think") {
     const fields = toolFields(tool);
-    const full = jsonString(fields.full) ?? tool.output ?? "";
+    const full = jsonString(fields.full) ?? jsonString(fields.thoughts) ?? tool.output ?? "";
     const preview = jsonString(fields.preview);
     return (
       <ThinkCard
@@ -302,6 +299,7 @@ const ToolItem = memo(function ToolItem({ tool, open, onToggle, slot, showDetail
         full={full}
         {...(tool.truncated === true ? { truncated: true } : {})}
         open={open}
+        streaming={tool.status === "running"}
         follow={open && tool.status === "running"}
         instant={instant}
         onToggle={onToggle}
@@ -582,6 +580,7 @@ export function BatchChain({
         full={item.think.text}
         {...(item.think.truncated === true ? { truncated: true } : {})}
         open={itemOpen(slot)}
+        streaming={liveTail && slot === activeKey}
         follow={itemOpen(slot) && liveTail && slot === activeKey}
         onToggle={toggleItem}
       />

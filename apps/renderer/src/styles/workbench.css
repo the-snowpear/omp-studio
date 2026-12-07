@@ -1671,7 +1671,7 @@
   overflow: hidden;
   padding: 0 0 var(--sp-8);
 }
-.tl-card .codeblock,
+.tl-card .codeblock:not(.md-code-pre),
 .tl-card .tc-diff,
 .tl-card .tc-json,
 .tl-card .tc-code,
@@ -1689,7 +1689,7 @@
 }
 /* 长流式文本的布局分块（textChunks.tsx）：视口外的块跳过内容布局与绘制，用
    行数 × 1.65em（这些面板的 line-height）占位。渲染过的块经 `auto` 记住实际
-   宽度，横向滚动条不随可见块漂移；think-scroll 与 codeblock 同为 1.65 行高。 */
+   宽度，横向滚动条不随可见块漂移。思考正文复用 Markdown 增量分块。 */
 .cv-chunk,
 .cv-chunk-rows {
   content-visibility: auto;
@@ -1700,10 +1700,10 @@
    min-width: 100%，包一层普通块会把 100% 的参照系从滚动容器换成包裹层，横向滚动宽度
    随之塌掉。块自己也取 max-content 就还原了原来的几何。 */
 .cv-chunk-rows { width: max-content; min-width: 100%; }
-.tl-card .codeblock,
+.tl-card .codeblock:not(.md-code-pre),
 .tl-card .tc-code,
 .tl-card .tc-tree { max-height: 220px; }
-.tl-card .codeblock.is-live,
+.tl-card .codeblock.is-live:not(.md-code-pre),
 .tl-card .tc-code.is-live,
 .tl-card .tc-tree.is-live { max-height: 320px; }
 .tl-card .tc-diff { max-height: 240px; }
@@ -1728,6 +1728,51 @@
   font-size: var(--fs-12);
   line-height: 1.65;
   color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+/* Markdown 根节点同样叫 ev-body，必须覆盖 assistant 正文的字号与颜色。 */
+.ev-assistant .tl-card :is(.tc-markdown, .tc-answer) .ev-body,
+.tl-card :is(.tc-markdown, .tc-answer) .ev-body {
+  min-width: 0;
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.ev-assistant .think-scroll .ev-body,
+.think-scroll .ev-body {
+  min-width: 0;
+  font-size: var(--fs-12);
+  line-height: 1.65;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+:is(.think-scroll, .tl-card .tc-markdown, .tl-card .tc-answer) .ev-body :is(h1, h2, h3, h4, h5, h6) {
+  margin: var(--sp-8) 0 var(--sp-4);
+  font-size: var(--fs-12);
+  line-height: 1.6;
+  color: var(--text-2);
+}
+:is(.think-scroll, .tl-card .tc-markdown, .tl-card .tc-answer) .ev-body :is(h1, h2) { font-size: var(--fs-13); }
+:is(.think-scroll, .tl-card .tc-markdown, .tl-card .tc-answer) .ev-body :is(p, ul, ol, blockquote) { margin: var(--sp-4) 0; }
+:is(.think-scroll, .tl-card .tc-markdown, .tl-card .tc-answer) .ev-body li { margin: var(--sp-2) 0; }
+:is(.think-scroll, .tl-card .tc-markdown, .tl-card .tc-answer) .ev-body .convo-md > :first-child { margin-top: 0; }
+:is(.think-scroll, .tl-card .tc-markdown, .tl-card .tc-answer) .ev-body .convo-md > :last-child { margin-bottom: 0; }
+.think-scroll .ev-body strong { color: var(--text-2); }
+.think-scroll .ev-body blockquote {
+  padding: var(--sp-2) var(--sp-8);
+  border-left: 2px solid var(--border-strong);
+  background: var(--surface-2);
+  color: inherit;
+}
+.think-scroll .ev-body :is(th, td) { padding: var(--sp-4) var(--sp-6); }
+.think-scroll .ev-body .chip-code { font-size: var(--fs-11); color: var(--text-2); }
+.tl-card .md-code-pre {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  max-height: 200px;
+  color: var(--text-2);
 }
 .tc-st {
   width: 18px; height: 18px; border-radius: 5px; flex: none;
@@ -1784,8 +1829,8 @@
 }
 .tc-kv .k { color: var(--text-faint); margin-right: 4px; }
 .tc-kv .v { font-family: var(--font-mono); color: var(--text-2); }
-.tl-card .codeblock,
-.tc-body .codeblock {
+.tl-card .codeblock:not(.md-code-pre),
+.tc-body .codeblock:not(.md-code-pre) {
   background: var(--code-bg);
   border: 1px solid var(--border);
   border-radius: var(--r-6);

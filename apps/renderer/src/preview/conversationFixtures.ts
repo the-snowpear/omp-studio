@@ -102,8 +102,8 @@ function buildStoryCards(zh: boolean): readonly { readonly [key: string]: JsonVa
         ? "先核对 package.json 钉住的上游版本，再扫 docs 里现有同步说明。本地 Studio Bridge 和会话目录不要写回 pi-web。"
         : "Check the pinned upstream version in package.json first, then scan docs for existing sync notes. Keep Studio Bridge and the session directory out of pi-web.",
       full: zh
-        ? "目标：把 pi-web v0.8.1 合进 omp-web。\n保留 packages/studio-bridge 与 ~/.omp/agent/sessions。\n文档落到 docs/UPSTREAM-SYNC.md，README 加入口。"
-        : "Goal: merge pi-web v0.8.1 into omp-web.\nPreserve packages/studio-bridge and ~/.omp/agent/sessions.\nWrite docs to docs/UPSTREAM-SYNC.md and add a link in README.",
+        ? "### 同步计划\n\n**目标**：把 pi-web v0.8.1 合进 omp-web。\n\n- 保留 `packages/studio-bridge` 与 `~/.omp/agent/sessions`。\n- 文档落到 `docs/UPSTREAM-SYNC.md`，README 加入口。\n\n> 先核对版本，再检查本地接缝。"
+        : "### Sync plan\n\n**Goal**: merge pi-web v0.8.1 into omp-web.\n\n- Preserve `packages/studio-bridge` and `~/.omp/agent/sessions`.\n- Write docs to `docs/UPSTREAM-SYNC.md` and add a link in README.\n\n> Check the pinned version before reviewing local seams.",
     },
     {
       kind: "read",

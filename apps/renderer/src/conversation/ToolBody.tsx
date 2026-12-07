@@ -132,8 +132,22 @@ function capRows<T>(rows: readonly T[], max = TOOL_ROWS_MAX): { rows: readonly T
 }
 
 function OmittedRows({ count }: { count: number }) {
-  const { resolvedLanguage } = useI18n();
-  return <div className="tc-note">{resolvedLanguage === "zh" ? `另有 ${count} 行未显示` : `${count} more lines not shown`}</div>;
+  const zh = useI18n().resolvedLanguage === "zh";
+  return <div className="tc-note">{zh ? `另有 ${count} 行未展示` : `${count} more ${count === 1 ? "line" : "lines"} omitted`}</div>;
+}
+
+function ToolMarkdown({ text }: { text: string }) {
+  const live = useContext(ToolCardLive);
+  const capped = useMemo(() => {
+    // 流式时不截尾，也不逐帧 split 全文；结束后再应用工具卡的行数上限。
+    if (live) return { text, omitted: 0 };
+    const { rows, omitted } = capRows(text.split("\n"));
+    return { text: omitted ? rows.join("\n") : text, omitted };
+  }, [live, text]);
+  return <>
+    <MarkdownText text={capped.text} streaming={live} />
+    {capped.omitted > 0 ? <OmittedRows count={capped.omitted} /> : null}
+  </>;
 }
 
 function parsePositiveLine(value: string | number | undefined): number | undefined {
@@ -505,6 +519,18 @@ function ReadBody({ tool }: { tool: ToolView }) {
       <MediaList value={fields.media ?? fields.image ?? fields.images} alt={zh ? "读取结果" : "Read output"} />
     </>
   );
+}
+
+function DocumentationBody({ tool }: { tool: ToolView }) {
+  const zh = useI18n().resolvedLanguage === "zh";
+  const fields = toolFields(tool);
+  const text = jsonString(fields.output) ?? stringLines(fields.preview)?.join("\n") ?? tool.output ?? "";
+  return <>
+    <Kv pairs={[[zh ? "路径" : "Path", fields.path ?? fields.target]]} />
+    <ScrollPane className="tc-markdown tool-card-scroll" data-tool-scroll="both">
+      <ToolMarkdown text={text} />
+    </ScrollPane>
+  </>;
 }
 
 function WriteBody({ tool }: { tool: ToolView }) {
@@ -1379,7 +1405,7 @@ function InspectBody({ tool }: { tool: ToolView }) {
     <>
       <Kv pairs={[["mime", fields.mime], ["model", fields.model]]} />
       {jsonString(fields.question) ? <div className="tc-summary">{jsonString(fields.question)}</div> : null}
-      {answer ? <div className="tc-answer">{answer}</div> : null}
+      {answer ? <ScrollPane className="tc-answer tc-markdown tool-card-scroll" data-tool-scroll="both"><ToolMarkdown text={answer} /></ScrollPane> : null}
       <MediaList value={fields.media ?? fields.image ?? fields.images} alt={zh ? "图片问题结果" : "Image inspection result"} />
     </>
   );
@@ -1731,7 +1757,7 @@ function WebSearchBody({ tool }: { tool: ToolView }) {
     <>
       <Kv pairs={[["provider", provider], ["sources", cites.length]]} />
       {failures.length ? <details className="tc-note"><summary>{zh ? "搜索回退" : "Search fallbacks"} · {failures.length}</summary>{failures.map((item, index) => { const failure = jsonRecord(item); return <p key={index}><strong>{jsonString(failure?.label) ?? jsonString(failure?.provider)}</strong> · {jsonNumber(failure?.status)} {jsonString(failure?.reason)}</p>; })}</details> : null}
-      {answer ? <div className="tc-answer">{answer}</div> : null}
+      {answer ? <ScrollPane className="tc-answer tc-markdown tool-card-scroll" data-tool-scroll="both"><ToolMarkdown text={answer} /></ScrollPane> : null}
       {cites.length > 0 ? <div className="tc-cites">
         {cites.map((entry, index) => {
           const cite = jsonRecord(entry) ?? {};
@@ -1781,11 +1807,13 @@ function RecallBody({ tool }: { tool: ToolView }) {
 
 function GoalBody({ tool }: { tool: ToolView }) {
   const fields = toolFields(tool);
+  const objective = jsonString(fields.objective);
+  const report = jsonString(fields.report);
   return (
     <>
       <Kv pairs={[["op", fields.op], ["status", fields.statusLabel], ["budget", fields.budget]]} />
-      {jsonString(fields.objective) ? <div className="tc-answer">{jsonString(fields.objective)}</div> : null}
-      {jsonString(fields.report) ? <div className="tc-summary">{jsonString(fields.report)}</div> : null}
+      {objective ? <ScrollPane className="tc-answer tc-markdown tool-card-scroll" data-tool-scroll="both"><ToolMarkdown text={objective} /></ScrollPane> : null}
+      {report ? <ScrollPane className="tc-summary tc-answer tc-markdown tool-card-scroll" data-tool-scroll="both"><ToolMarkdown text={report} /></ScrollPane> : null}
     </>
   );
 }
@@ -1887,6 +1915,7 @@ export const ToolBody = memo(function ToolBody({ tool, follow }: { tool: ToolVie
     kind === "find" ? <FindBody tool={tool} /> :
     kind === "wait" || kind === "process" || kind === "agent_message" ? <CoordinationBody tool={tool} /> :
     kind === "read" ? <ReadBody tool={tool} /> :
+    kind === "documentation" ? <DocumentationBody tool={tool} /> :
     kind === "write" ? <WriteBody tool={tool} /> :
     kind === "edit" ? <EditBody tool={tool} /> :
     kind === "bash" ? <BashBody tool={tool} /> :
@@ -1911,7 +1940,7 @@ export const ToolBody = memo(function ToolBody({ tool, follow }: { tool: ToolVie
     kind === "reflect" ? (
       <>
         <Kv pairs={[["query", fields.query]]} />
-        <div className="tc-answer">{jsonString(fields.answer) ?? ""}</div>
+        <ScrollPane className="tc-answer tc-markdown tool-card-scroll" data-tool-scroll="both"><ToolMarkdown text={jsonString(fields.answer) ?? ""} /></ScrollPane>
       </>
     ) :
     kind === "mcp" ? <McpBody tool={tool} /> :

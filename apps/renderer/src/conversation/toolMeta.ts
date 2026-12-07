@@ -1560,6 +1560,22 @@ export function sessionChangeTurnIdForPath(rows: readonly TimelineRow[], path: s
 
 // --- Deleted: WeakMap segment caches, session patch tree builder, todo state machine, progress aggregation ---
 
+/** 卡片摘要只保留可读文字；下划线仅在词边界成对剥离，保留 snake_case 标识符。 */
+export function stripMarkdownForSummary(text: string): string {
+  return text
+    .replace(/<!--\s*-->/g, "")
+    .replace(/^(?:[ \t]*>[ \t]?)+/gm, "")
+    .replace(/^[ \t]*(?:`{3,}|~{3,})[^\n]*/gm, "")
+    .replace(/^[ \t]*#{1,6}[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/gm, "$1")
+    .replace(/^[ \t]*(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/gm, "")
+    .replace(/!?\[([^\]]*)\]\([^\n)]*\)/g, "$1")
+    .replace(/`+/g, "")
+    .replace(/(\*{1,3}|~~)(?=\S)(.+?)\1/g, "$2")
+    .replace(/(^|[^\p{L}\p{N}_])(_{1,3})(?=\S)(.+?)\2(?![\p{L}\p{N}_])/gu, "$1$3")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function batchSummary(thinking: readonly ThinkView[], tools: readonly ToolView[], zh = isZh()): BatchSummary {
   const files = new Set<string>();
   let searches = 0;
@@ -1644,7 +1660,7 @@ export function batchSummary(thinking: readonly ThinkView[], tools: readonly Too
     parts.push(zh ? `思考了 ${thinkDur}` : `Thought for ${thinkDur}`);
   }
   if (parts.length === 0 && thinking.length > 0) {
-    const preview = thinking[0]?.text.trim().replace(/\s+/g, " ") ?? "";
+    const preview = stripMarkdownForSummary(thinking[0]?.text ?? "");
     parts.push(
       preview
         ? (zh ? `思考 · ${preview.slice(0, 36)}${preview.length > 36 ? "…" : ""}` : `Thinking · ${preview.slice(0, 36)}${preview.length > 36 ? "…" : ""}`)

@@ -217,7 +217,7 @@ function buildRecovery(zh: boolean): readonly ConversationItem[] {
     {
       user: "检查 MermaidBlock 的类型错误，展示定位、失败输出和修复后的复查结果。",
       answer: [
-        { type: "thinking", text: "先读主题配置，再检索 Mermaid 初始化入口；保留第一次失败的输出，才能对照修复是否覆盖了原问题。" },
+        { type: "thinking", text: "### 排查顺序\n\n- 先读**主题配置**，再检索 `Mermaid` 初始化入口。\n- 保留第一次失败的输出，对照修复是否覆盖了原问题。" },
         ...tool("read", "read", { path: "components/MermaidBlock.tsx", offset: 142, limit: 8 }, {
           offset: 142, lines: 5, encoding: "UTF-8", size: "6.2 KB",
           preview: ['const codeTheme: string = getCodeTheme();', 'mermaid.initialize({', '  theme: codeTheme,', '  securityLevel: "strict",', '});'],
@@ -262,7 +262,7 @@ function buildRecovery(zh: boolean): readonly ConversationItem[] {
     {
       user: "Inspect the MermaidBlock type error and show the location, failing output, and post-fix verification.",
       answer: [
-        { type: "thinking", text: "Read the theme helper first, then grep for Mermaid initialization; keep the initial failing output so the fix can be verified against the original error." },
+        { type: "thinking", text: "### Investigation order\n\n- Read the **theme helper** first, then grep for `Mermaid` initialization.\n- Keep the initial failing output to verify the fix against the original error." },
         ...tool("read", "read", { path: "components/MermaidBlock.tsx", offset: 142, limit: 8 }, {
           offset: 142, lines: 5, encoding: "UTF-8", size: "6.2 KB",
           preview: ['const codeTheme: string = getCodeTheme();', 'mermaid.initialize({', '  theme: codeTheme,', '  securityLevel: "strict",', '});'],
