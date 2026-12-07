@@ -10,6 +10,8 @@
 .managed-skill-confirm h2 { margin: 0 0 12px; font-size: 17px; }
 .managed-skill-confirm p { line-height: 1.6; overflow-wrap: anywhere; }
 .managed-skill-confirm .dk-actions { margin-top: 20px; justify-content: flex-end; }
-.sk-card:has(.managed-skill-drawer-meta) { flex-wrap: wrap; }
+.sk-slot:has(.managed-skill-drawer-meta) { --sk-h: 1fr; }
+.sk-card:has(.managed-skill-drawer-meta) { height: auto; min-height: 54px; padding-block: 10px; flex-wrap: wrap; }
+.sk-card:has(.managed-skill-drawer-meta) .sk-action-zone { height: 54px; }
 .managed-skill-drawer-meta { flex-basis: 100%; min-width: 0; padding: 0 8px 4px; cursor: default; }
 .managed-skill-drawer-meta .managed-skill-forget { margin-top: 6px; font-size: 11px; }
