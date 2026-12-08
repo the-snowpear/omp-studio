@@ -5,6 +5,26 @@ import { createDefaultHostDiagnosticsFactory, StudioHostClientFacade, type HostE
 import type { HostBackend } from "@omp-studio/studio-host";
 import { hostText } from "../src/locale.js";
 
+test("bootstrap starts manifests and resident reads before any one finishes", async () => {
+  const started: string[] = [];
+  let finishCapabilities!: (value: undefined) => void;
+  const capabilities = new Promise<undefined>(resolve => { finishCapabilities = resolve; });
+  const facade = new StudioHostClientFacade({
+    authority: { authorityId: "authority" as never, authorityEpoch: 1 as never }, platform: "win32", arch: "x64", backend: {} as HostBackend,
+    capabilityManifest: () => { started.push("capabilities"); return capabilities; },
+    commandManifest: () => { started.push("commands"); return undefined; },
+    residents: { list: async () => { started.push("residents"); return { residents: [], generatedAt: "2026-12-08T00:00:00Z" }; } },
+    catalog: { list: () => [] }, diagnostics: createDefaultHostDiagnosticsFactory(),
+    install: async () => ({ status: "installed", signature: "unknown" }),
+  });
+  try {
+    const pending = facade.bootstrap();
+    assert.deepEqual(started, ["capabilities", "commands", "residents"]);
+    finishCapabilities(undefined);
+    await pending;
+  } finally { finishCapabilities(undefined); await facade.close(); }
+});
+
 test("switching language refreshes localized Skills reads without a configuration write", async () => {
   const previous = process.env.OMP_STUDIO_LOCALE;
   let reads = 0;

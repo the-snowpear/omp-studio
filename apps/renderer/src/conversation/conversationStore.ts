@@ -16,6 +16,7 @@ import { capByImageBytes, docImageBytes, thumbsImageBytes } from "./userMessageT
 import { getAppSettings, type StreamingCadenceHz } from "../settings/appSettings";
 import { registerRendererResource } from "../rendererResources";
 import { performanceOptions } from "../performanceOptions";
+import { estimateValueBytes } from "../valueBytes";
 
 const DEFAULT_MAX_ROWS = 2_000;
 const DEFAULT_MAX_BYTES = 24 * 1024 * 1024;
@@ -56,7 +57,7 @@ const itemByteCache = new WeakMap<ConversationItem, number>();
 function itemBytes(item: ConversationItem): number {
   const cached = itemByteCache.get(item);
   if (cached !== undefined) return cached;
-  const bytes = utf8ByteLength(JSON.stringify(item));
+  const bytes = estimateValueBytes(item);
   itemByteCache.set(item, bytes);
   return bytes;
 }

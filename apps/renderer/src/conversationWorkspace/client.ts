@@ -2,7 +2,7 @@ import { createInitialClientState, eventMatchesScope, type ClientState } from "@
 import type { ClientBootstrap, ClientEvent, StudioClient, SubscriptionScope, Unsubscribe } from "@omp-studio/client-contract";
 import { CONVERSATION_LIMITS } from "@omp-studio/client-contract";
 
-import { measureSessionOperation } from "../sessionSwitchPerformance";
+import { measureSessionOperation, sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { acquireProjectReads, bindBodyReady, bindProjectReads, isAuxiliaryRead, isProjectRead, type ProjectReads } from "./projectReads";
 
 type StatefulClient = StudioClient & { getState?(): ClientState; onState?(listener: (state: ClientState) => void): Unsubscribe; transportLost?(reason: string): void; resync?(): Promise<ClientBootstrap> };
@@ -33,6 +33,9 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
   if (presented) releaseBody();
   let capabilities: ClientBootstrap["capabilityManifest"] | undefined;
   let selectedSession: import("@omp-studio/client-contract").SessionId | undefined;
+  let selectedThread: string | undefined;
+  const commandSessions = new Map<string, import("@omp-studio/client-contract").SessionId>();
+  let unregisterCommands: (() => void) | undefined;
   let capabilitiesRead: Promise<ClientBootstrap["capabilityManifest"]> | undefined;
   // The bootstrap manifest describes the Runtime as it was when this context
   // opened: a fresh draft gets the empty neutral manifest until its own
@@ -58,9 +61,14 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
     project = result.project; releaseProject = result.releaseProject;
     if (project) bindProjectReads(client, project);
     if (closed) { releaseProject?.(); if (owned) await value.close(); throw new Error("Conversation client is closed"); }
+    unregisterCommands ??= sessionSwitchPerformance.register(() => ({ commandTargetAssociations: commandSessions.size }));
     offEvents = value.subscribe({ scope: "all" }, event => {
+      if (event.kind === "snapshot") selectedSession = event.snapshot.sessionId;
       if (event.kind === "runtime.changed" || event.kind === "resync.required") invalidateCapabilities();
-      project?.observe(event);
+      if (event.kind === "resync.required") commandSessions.clear();
+      const requestId = event.kind === "command.receipt" ? event.receipt.requestId : undefined;
+      project?.observe(event, requestId ? commandSessions.get(requestId) : undefined);
+      if (requestId) commandSessions.delete(requestId);
       for (const subscription of subscriptions) if (eventMatchesScope(event, subscription.scope)) subscription.listener(event);
     });
     offState = value.onState?.(state => { for (const listener of stateListeners) listener(state); });
@@ -72,6 +80,7 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
       // A cached initialization predates any runtime.changed seen since.
       if (!bootstrapManifestStale) capabilities = result.capabilityManifest;
       selectedSession = result.selected?.sessionId;
+      selectedThread = result.selected?.threadId;
       const projectChanged = selectRootProject(result.selected?.workspaceId);
       if (!result.selected?.sessionId) releaseBody();
       if (!projectChanged && !waitForBody && project) requestAnimationFrame(() => { if (!closed) project?.warm(selectedSession); });
@@ -113,7 +122,22 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
       }
       return result;
     }),
-    command: async (name, input, options) => (await ready()).command(name, input, options),
+    command: async (name, input, options) => {
+      const target = await ready();
+      const scope = input as { sessionId?: import("@omp-studio/client-contract").SessionId; threadId?: string; historyId?: string };
+      const sessionId = scope.sessionId ?? (!scope.historyId && (!scope.threadId || scope.threadId === selectedThread) ? selectedSession : undefined);
+      const handle = await target.command(name, input, options);
+      if (!closed && sessionId && name !== "session.titles.inspect" && /^(session\.|timeTravel\.|core\.prompt)/.test(name)) {
+        // A fast Host may publish the receipt before the transport acknowledges the command.
+        const state = target.getState?.().commands[handle.requestId];
+        if (state?.status === "completed") project?.invalidatePage(sessionId);
+        else if (!state || state.status === "local_pending" || state.status === "accepted" || state.status === "interaction_required") {
+          commandSessions.set(handle.requestId, sessionId);
+          if (commandSessions.size > 256) commandSessions.delete(commandSessions.keys().next().value!);
+        }
+      }
+      return handle;
+    },
     subscribe: (scope, listener) => { const subscription = { scope, listener }; subscriptions.add(subscription); return () => { subscriptions.delete(subscription); }; },
     getState: () => value?.getState?.() ?? initial,
     onState: listener => { stateListeners.add(listener); return () => { stateListeners.delete(listener); }; },
@@ -125,7 +149,7 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
       return result;
     },
     transportLost: reason => { invalidateCapabilities(); project?.owner.invalidate(); if (value) { initializations.delete(value); value.transportLost?.(reason); } },
-    close: async () => { if (closed) return; closed = true; releaseBody(); releaseProject?.(); offEvents?.(); offState?.(); subscriptions.clear(); stateListeners.clear(); if (owned) await value?.close(); },
+    close: async () => { if (closed) return; closed = true; releaseBody(); releaseProject?.(); offEvents?.(); offState?.(); unregisterCommands?.(); subscriptions.clear(); stateListeners.clear(); commandSessions.clear(); if (owned) await value?.close(); },
   };
   bindBodyReady(client, () => {
     if (presented || closed) return;

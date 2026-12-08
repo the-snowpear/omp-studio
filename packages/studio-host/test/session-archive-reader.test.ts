@@ -108,6 +108,23 @@ test("reads a copied session ID from the explicitly selected workspace", async (
   assert.equal(textOf(first.items[0]!), "First workspace");
 });
 
+test("a warm indexed session whose header changes workspace is never served from the old cache", async () => {
+  const { reader, sessionFile, workspace } = await fixture();
+  await reader.readPage({ sessionId: HEADER.id });
+  await writeFile(sessionFile, `${JSON.stringify({ ...HEADER, cwd: `${workspace}-different` })}\n${userLine("changed", "other project", null)}`);
+  await assert.rejects(reader.readPage({ sessionId: HEADER.id }), (error: unknown) =>
+    error instanceof SessionArchiveError && error.code === "WORKSPACE_MISMATCH");
+});
+
+test("page byte fitting accounts for escaped and multibyte text at the transport boundary", async () => {
+  const payload = "中文🙂\\\"\t".repeat(12_000);
+  const lines = Array.from({ length: 50 }, (_, index) => userLine(`m-${index}`, payload, index ? `m-${index - 1}` : null));
+  const { reader } = await fixture(lines);
+  const page = await reader.readPage({ sessionId: HEADER.id, limit: 50 });
+  assert.ok(page.items.length > 0);
+  assert.ok(Buffer.byteLength(JSON.stringify(page), "utf8") <= CONVERSATION_LIMITS.PAGE_MAX_BYTES);
+});
+
 test("reopened history places public advisor notes before the assistant's correction", async () => {
   const { reader } = await fixture([
     userLine("question", "Check the run order.", null),

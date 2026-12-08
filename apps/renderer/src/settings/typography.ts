@@ -34,7 +34,9 @@ export function applyTypography(settings: AppSettings): void {
   if (changed) window.dispatchEvent(new Event(TYPOGRAPHY_BEFORE_CHANGE));
   if (changed) resetRowHeightCache();
   const root = document.documentElement;
-  for (const [name, value] of Object.entries(typographyStyles(settings))) root.style.setProperty(name, value);
+  for (const [name, value] of Object.entries(typographyStyles(settings))) {
+    if (root.style.getPropertyValue(name) !== value) root.style.setProperty(name, value);
+  }
   appliedLayoutKey = layoutKey;
   if (changed) window.dispatchEvent(new Event(TYPOGRAPHY_CHANGE));
 }

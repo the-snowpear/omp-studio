@@ -794,10 +794,10 @@ export function ConversationMinimap({
     [],
   );
 
-  /* 行变化：同步测一次（`requestMeasure` 自带「未变则跳过」与限频两道闸门）。 */
-  useLayoutEffect(() => {
-    syncAll();
-  }, [rows, syncAll]);
+  /* Defer subtree measurement until the transcript has committed its first frame. */
+  useEffect(() => {
+    scheduleSync();
+  }, [rows, scheduleSync]);
 
   /* 内容高度变化（流式增长、工具展开、窗口缩放）：RO 只建一次，回调按帧合并。 */
   useLayoutEffect(() => {

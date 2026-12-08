@@ -8,9 +8,10 @@ import type { PanelHosts } from "./hosts";
 
 /** `capsule`: the pointer is over an input box; the window folds into the pill there and keeps following the pointer. */
 export type WindowDragProjection = { rect: DockRect; label: string; key: string; workspace?: DragPreview["workspace"]; target?: DockTarget; layout?: DockLayout; panels?: PanelId[]; cards?: DragPreview["cards"]; capsule?: DragPreview["capsule"] };
+type WindowDragGeometry = { rect: DockRect; bounds: DockRect; sourceRect: DockRect };
 
-export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>, options: {
-  rect: DockRect; bounds: DockRect; sourceRect: DockRect; hosts: PanelHosts; layout: DockLayout;
+export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>, options: (WindowDragGeometry | { geometry: () => WindowDragGeometry | null }) & {
+  hosts: PanelHosts; layout: DockLayout;
   conversation?: NonNullable<DragPreview["conversation"]>;
   file?: NonNullable<DragPreview["file"]>;
   /** The drag starts on a capsule inside the input box, which the editable guard would refuse. */
@@ -24,16 +25,22 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>, options: 
   if (event.button !== 0 || (!options.fromCapsule && (event.target as Element).closest("button:not([data-window-drag]):not([data-dock-drag]), input, select, textarea, a, [contenteditable], [role=menu], [data-no-dock-drag]"))) return;
   if (dragPreview.snapshot()?.settling) flushSync(() => dragPreview.show(null));
   const start = { x: event.clientX, y: event.clientY };
-  const source: DragSource = { hosts: options.hosts, panels: options.panel ? [options.panel] : [], rect: options.sourceRect, snapped: !!options.conversation?.sourceElement?.closest(".cw-main-conversation, .cw-snap-surface, [data-dock-card], [data-dock-region=right], [data-dock-region=bottom]"), cards: {} };
-  let rect = options.rect, projection: WindowDragProjection | null = null;
+  let source: DragSource, geometry: WindowDragGeometry;
+  let rect: DockRect, projection: WindowDragProjection | null = null;
   let synchronous = true, unsubscribe = () => {}, detach = () => {};
   const gesture = beginPointerDrag(event, {
-    onStart: options.onStart,
+    onStart: () => {
+      const measured = "geometry" in options ? options.geometry() : options;
+      if (!measured) { gesture.cancel(); return; }
+      geometry = measured; rect = geometry.rect;
+      source = { hosts: options.hosts, panels: options.panel ? [options.panel] : [], rect: geometry.sourceRect, snapped: !!options.conversation?.sourceElement?.closest(".cw-main-conversation, .cw-snap-surface, [data-dock-card], [data-dock-region=right], [data-dock-region=bottom]"), cards: {} };
+      options.onStart();
+    },
     onMove: (point, suspended) => {
       if (!options.valid()) { gesture.cancel(); return; }
-      rect = clampFloat({ ...options.rect, width: Math.max(360, options.rect.width), x: options.rect.x + point.x - start.x, y: options.rect.y + point.y - start.y }, { width: options.bounds.width, height: options.bounds.height }, 280);
+      rect = clampFloat({ ...geometry.rect, width: Math.max(360, geometry.rect.width), x: geometry.rect.x + point.x - start.x, y: geometry.rect.y + point.y - start.y }, { width: geometry.bounds.width, height: geometry.bounds.height }, 280);
       projection = options.project(point, suspended);
-      const free = { ...rect, x: options.bounds.x + rect.x, y: options.bounds.y + rect.y };
+      const free = { ...rect, x: geometry.bounds.x + rect.x, y: geometry.bounds.y + rect.y };
       const capsule = projection?.capsule;
       const snapped = !!projection && !capsule;
       const visibleRect = capsule ? free : projection?.rect ?? free;

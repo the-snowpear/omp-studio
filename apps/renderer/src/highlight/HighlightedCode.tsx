@@ -7,7 +7,10 @@ import { useHighlightVisibility } from "./visibility";
 /** Only this code element changes when colors arrive; CodeFrame stays mounted. */
 export const HighlightedCode = memo(function HighlightedCode({ language, code }: { language: string; code: string }) {
   const element = useRef<HTMLElement>(null);
-  const [result, setResult] = useState<{ code: string; language: string; value: HighlightResult }>();
+  const [result, setResult] = useState<{ code: string; language: string; value: HighlightResult } | undefined>(() => {
+    const value = highlightPool.peek(language, code);
+    return value === undefined ? undefined : { code, language, value };
+  });
   const current = result?.code === code && result.language === language ? result.value : undefined;
   const { active, visibleRef } = useHighlightVisibility(element, current === undefined);
 

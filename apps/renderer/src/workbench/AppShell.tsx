@@ -3,6 +3,7 @@ import { pickProject as chooseHostProject } from "../web/chooseProject";
 import { useWorkspaceFileActions } from "../files/useWorkspaceFileActions";
 import { ConversationTitleSurface, SharedSurface, useConversationView, useConversationDom } from "../conversationWorkspace/Context";
 import { invalidateProjectHistoryReads } from "../conversationWorkspace/projectReads";
+import { useShellProps } from "../conversationWorkspace/shellBridge";
 import { conversationDockScope, isUnboundDraftRef, type ConversationRef, type DraftSessionPreset } from "../conversationWorkspace/model";
 import { useTerminalStore } from "../terminalSessions";
 import { EvaluationActivity } from "../evaluation/EvaluationActivity";
@@ -2876,8 +2877,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const copySessionId = selected?.sessionId ?? mdi?.document.ref.sessionId
     ?? (viewedTitleSessionId && (provisionalThreadsBySession[String(viewedTitleSessionId)]?.submitted
       || archiveTargetBase?.sessionId === viewedTitleSessionId) ? viewedTitleSessionId : undefined);
-  const chrome: ShellChrome = {
-    sessionCopyIdentity: previewMode.preview
+  const sessionCopyIdentity = useMemo(() => previewMode.preview
       ? previewThread && previewThread.thread.msgs > 0 ? {
           sessionId: previewSessionId(previewThread.thread.id),
           source: {
@@ -2891,7 +2891,10 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
             targetId: executionTarget.id, workspaceId: copyWorkspaceId as WorkspaceId, workspaceName: selectedProject?.name,
             title: currentThreadTitle, historyId: selected?.historyId, threadId: selected?.threadId,
           } } : {}),
-        } : undefined,
+        } : undefined, [previewMode.preview, previewThread?.thread.id, previewThread?.thread.msgs, previewThread?.thread.title, previewThread?.project.id, previewThread?.project.name, copySessionId, creatingSession, copyWorkspaceId, executionTarget.id, selectedProject?.name, currentThreadTitle, selected?.historyId, selected?.threadId]);
+  const provisionalThreads = useMemo(() => Object.values(provisionalThreadsBySession), [provisionalThreadsBySession]);
+  const chrome = useShellProps<ShellChrome>({
+    sessionCopyIdentity,
     collapsed: mdi ? collapsed : !layout.sidebarShown,
     skillsOpen,
     explorerOpen,
@@ -2899,7 +2902,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     expandedProjects,
     projectHistories: projectHistoryCache,
     projectsLoading,
-    provisionalThreads: Object.values(provisionalThreadsBySession),
+    provisionalThreads,
     ...(selectedHistoryId === null && activeComposerOwner !== undefined
       ? { activeProvisionalSessionId: activeComposerOwner as SessionId }
       : {}),
@@ -3070,7 +3073,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     },
     draftSkills,
     usedSkills,
-  };
+  });
 
   const insertPreparedPrompt = (text: string) => {
     if (!go("workbench")) return;
@@ -3136,7 +3139,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     agentBusy: snapshot?.isStreaming === true,
   });
 
-  const titlebarProps: ComponentProps<typeof Titlebar> = {
+  const titlebarProps = useShellProps<ComponentProps<typeof Titlebar>>({
     canBack: trailAt > 0,
     canForward: trailAt < trail.length - 1,
     onBack: () => {
@@ -3219,11 +3222,12 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
               <button className="menu-item" role="menuitem" disabled data-tip={t("menu.documentation")}>{t("menu.documentation")}</button>
             </TitleMenu>
           </>),
-  };
-  const navProps: ComponentProps<typeof AppNavRail> = {
+  });
+  const navUpdate = useMemo(() => effectiveUpdate === null ? null : { ...(effectiveUpdate.version === undefined ? {} : { version: effectiveUpdate.version }) }, [effectiveUpdate?.version, effectiveUpdate === null]);
+  const navProps = useShellProps<ComponentProps<typeof AppNavRail>>({
     activeRoute: state.route,
     profile,
-    update: effectiveUpdate === null ? null : { ...(effectiveUpdate.version === undefined ? {} : { version: effectiveUpdate.version }) },
+    update: navUpdate,
     demo: previewMode.preview,
     collapsed: railCollapsed,
     onToggleCollapsed: () => mdi ? setRailCollapsed(!railCollapsed) : setRailCollapsedWithFlight(!railCollapsed),
@@ -3236,8 +3240,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     },
     onLayoutShift: flushDockHosts,
     avatarRef: railAvatarRef,
-  };
-  const sidebarProps: ComponentProps<typeof AppSidebar> = {
+  });
+  const sidebarProps = useShellProps<ComponentProps<typeof AppSidebar>>({
     state,
     chrome,
     client,
@@ -3247,20 +3251,21 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     railCollapsed,
     avatarRef: footerAvatarRef,
     footerBoxRef,
-  };
-  const sessionReferences: Omit<ComponentProps<typeof SessionReferencesProvider>, "children"> = {
+  });
+  const sessionReferences = useShellProps<Omit<ComponentProps<typeof SessionReferencesProvider>, "children">>({
     workspaceId: copyWorkspaceId as WorkspaceId | undefined,
     onOpenLegacy: (entry, workspaceId) => { void openHistoryEntry(entry, workspaceId); },
-  };
+  });
+  const targetBinding = useShellProps({ onSelectTarget: executionTarget.select });
   useLayoutEffect(() => {
     if (!mdi?.active) return;
     mdi.store.shellBridge.publish({
       documentId: mdi.document.id, viewContext: mdi, dockEngine, dockMeters,
-      executionTargetId: executionTarget.id, onSelectTarget: executionTarget.select,
+      executionTargetId: executionTarget.id, onSelectTarget: targetBinding.onSelectTarget,
       theme, route: state.route,
       titlebar: titlebarProps, nav: navProps, sidebar: sidebarProps, sessionReferences,
     });
-  });
+  }, [mdi, dockEngine, dockMeters, executionTarget.id, targetBinding, theme, state.route, titlebarProps, navProps, sidebarProps, sessionReferences]);
   useLayoutEffect(() => {
     if (!mdi) return;
     return () => mdi.store.shellBridge.release(mdi.document.id);

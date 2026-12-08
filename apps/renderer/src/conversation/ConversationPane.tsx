@@ -374,6 +374,8 @@ export function ConversationPane({
           scrollerRef={scrollerRef}
           rows={displayRows}
           stateScopeKey={previewThreadId ?? state.identity?.sessionId ?? ""}
+          rowHeightPanelKey={JSON.stringify([execution.id, conversation?.document.ref.workspaceId, demo ? previewThreadId : identityKey,
+            conversation?.view?.placement === "main" ? "main" : conversation?.view?.id ?? "standalone"])}
           {...(state.identity?.sessionId === undefined ? {} : { sessionId: state.identity.sessionId })}
           demo={demo}
           {...(onRestore === undefined ? {} : { onRestore })}

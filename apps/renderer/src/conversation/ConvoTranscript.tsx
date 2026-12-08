@@ -261,6 +261,7 @@ export function ConvoTranscript({
   scrollerRef,
   rows,
   stateScopeKey = "",
+  rowHeightPanelKey,
   sessionId,
   demo,
   onRestore,
@@ -279,6 +280,7 @@ export function ConvoTranscript({
   rows: readonly TimelineRow[];
   /** UI disclosure state belongs to one conversation, independently of virtual row mounts. */
   stateScopeKey?: string;
+  rowHeightPanelKey?: string;
   sessionId?: string;
   demo?: boolean;
   onRestore?: (requestId: string) => void;
@@ -531,6 +533,8 @@ export function ConvoTranscript({
         </div>
       ) : null}
       <ConversationVirtualList
+        key={rowHeightPanelKey}
+        {...(rowHeightPanelKey === undefined ? {} : { rowHeightPanelKey })}
         revealRef={revealRef}
         {...(scrollerRef === undefined || demo ? {} : { scrollerRef })}
         itemKeys={itemKeys}

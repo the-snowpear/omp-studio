@@ -72,7 +72,7 @@ export function WorkbenchShellRegion({ region }: { region: "background" | "title
   const shell = useContext(Context);
   if (!shell) throw new Error("WorkspaceShellProvider is required");
   const { store, railAvatarRef, footerAvatarRef, footerRef, toggleRail } = shell;
-  const binding = useSyncExternalStore(store.shellBridge.subscribe, store.shellBridge.getSnapshot);
+  const binding = useSyncExternalStore(store.shellBridge.subscribe, () => store.shellBridge.getRegionSnapshot(region));
   return <div className={`cw-shared-content cw-shared-${region}`} data-conversation-owner={binding?.documentId}>
     {binding && region === "background" ? <AppBackgroundLayer route={binding.route} theme={binding.theme} /> : null}
     {binding && region !== "background" ? <ActiveShellContext binding={binding}>

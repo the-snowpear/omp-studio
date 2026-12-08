@@ -9,6 +9,42 @@ function target() {
   return { bootstrap: vi.fn(async () => structuredClone(contractFixtures.bootstrap)), subscribe: vi.fn(() => () => {}), query: vi.fn(), command: vi.fn(), close: vi.fn(), transportLost: vi.fn() } as unknown as StudioClient & { bootstrap: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> };
 }
 describe("conversation resource lifetime", () => {
+  it.each([false, true])("invalidates only the command target when a receipt precedes acknowledgement: %s", async early => {
+    vi.useFakeTimers();
+    const root = target(), owned = target();
+    const shared = acquireProjectReads(root, "workspace" as never);
+    const fixture = contractFixtures.queryResponses["session.transcript.readPage"];
+    if (!fixture.ok) throw new Error("fixture");
+    const sessionId = fixture.result.sessionId;
+    const requestId = "archive-request";
+    let emit!: Parameters<StudioClient["subscribe"]>[1];
+    let commands = {};
+    Object.assign(owned, { getState: () => ({ commands }) });
+    vi.mocked(owned.subscribe).mockImplementation((_scope, listener) => { emit = listener; return () => {}; });
+    owned.bootstrap.mockResolvedValue({ ...contractFixtures.bootstrap, selected: { sessionId, threadId: "thread" } });
+    const receipt = { requestId, status: "completed", commandName: "session.archive", result: {} };
+    const finish = () => {
+      commands = { [requestId]: receipt };
+      emit({ kind: "command.receipt", authorityEpoch: 1, receipt } as never);
+    };
+    vi.mocked(owned.command).mockImplementation(async () => {
+      if (early) finish();
+      return { requestId } as never;
+    });
+    const client = createConversationClient(async () => ({ client: owned, owned: true, project: shared.reads }), true);
+    try {
+      await client.bootstrap();
+      shared.reads.savePage(fixture.result);
+      const unrelated = shared.reads.savePage({ ...fixture.result, sessionId: "other" as never });
+      await client.command("session.archive", { threadId: "thread" as never });
+      if (!early) finish();
+      expect(shared.reads.page(sessionId)).toBeUndefined();
+      expect(shared.reads.page("other" as never)).toBe(unrelated);
+    } finally {
+      await client.close(); shared.release(); await vi.runAllTimersAsync(); vi.useRealTimers();
+    }
+  });
+
   it("shares connection usage before a project is selected or a draft context opens", async () => {
     vi.useFakeTimers();
     const root = target();

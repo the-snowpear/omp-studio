@@ -1,6 +1,7 @@
 import type { ClientEvent, ConversationTranscriptReadPage, QueryInput, QueryName, QueryResult, SessionId, StudioClient, TokenUsageReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import type { Locale } from "../i18n/types";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
+import { estimateValueBytes } from "../valueBytes";
 
 type ReadClient = Pick<StudioClient, "query" | "subscribe">;
 type Entry<T> = { value: T; bytes: number; used: number; expires: number };
@@ -12,26 +13,6 @@ export const TRANSCRIPT_PAGE_TTL_MS = 300_000;
 export const WARM_HISTORY_SCAN_LIMIT = 8;
 export const WARM_SESSION_BUDGET = 5;
 const USAGE_TTL_MS = 30_000;
-
-function estimateValueBytes(value: unknown, depth = 0): number {
-  if (typeof value === "string") return (value.length + 2) * 2;
-  if (value === null || value === undefined || typeof value === "number" || typeof value === "boolean") return 8;
-  if (depth > 8) return JSON.stringify(value).length * 2;
-  if (Array.isArray(value)) {
-    let total = 4;
-    for (let index = 0; index < value.length; index++) total += estimateValueBytes(value[index], depth + 1) + 2;
-    return total;
-  }
-  if (typeof value === "object") {
-    let total = 4;
-    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
-      if (entry === undefined) continue;
-      total += (key.length + 3) * 2 + estimateValueBytes(entry, depth + 1);
-    }
-    return total;
-  }
-  return 8;
-}
 
 function deepValueEqual(first: unknown, second: unknown): boolean {
   if (Object.is(first, second)) return true;
@@ -133,7 +114,7 @@ const metadataTtl: Partial<Record<QueryName, number>> = {
 };
 export function isProjectRead(name: QueryName): boolean { return name in metadataTtl; }
 export function isAuxiliaryRead(name: QueryName): boolean {
-  return isProjectRead(name) || name === "models.get" || name === "session.telemetry.read" || name === "session.agents.list" || name.startsWith("evaluations.");
+  return isProjectRead(name) || name === "models.get" || name === "commands.getManifest" || name === "environment.get" || name === "session.telemetry.read" || name === "session.agents.list" || name.startsWith("evaluations.");
 }
 
 class ConnectionReads {
@@ -265,7 +246,7 @@ export class ProjectReads {
     this.#client = opening;
     return opening;
   }
-  observe(event: ClientEvent): void {
+  observe(event: ClientEvent, targetSessionId?: SessionId): void {
     this.owner.observeAuthority(event);
     if (event.kind === "git.repository.changed") this.invalidate("git.");
     if (event.kind === "snapshot") {
@@ -288,10 +269,16 @@ export class ProjectReads {
     if (event.kind === "command.receipt" && event.receipt.status === "completed") {
       const name = event.receipt.commandName;
       if (/^(models\.|skills\.|plugins\.|config\.|runtime\.install)/.test(name)) this.owner.invalidateMetadata();
-      if (name !== "session.titles.inspect" && /^(session\.|timeTravel\.|core\.prompt)/.test(name)) { this.invalidate("history.list"); this.owner.pages.clear(); }
+      if (name !== "session.titles.inspect" && /^(session\.|timeTravel\.|core\.prompt)/.test(name)) {
+        this.invalidate("history.list");
+        const result = event.receipt.result as { sessionId?: SessionId } | undefined;
+        if (targetSessionId) this.invalidatePage(targetSessionId);
+        if (result?.sessionId) this.invalidatePage(result.sessionId);
+      }
       if (/^(git\.|github\.|workspace\.)/.test(name)) { this.invalidate("git."); this.invalidate("workspace.fileTree"); this.invalidate("projects.list"); }
     }
   }
+  invalidatePage(sessionId: SessionId): void { this.owner.pages.delete(`${this.workspaceId}\0${sessionId}`); }
   invalidate(prefix: string): void {
     this.owner.epoch++;
     for (const key of this.owner.metadata.entries.keys()) if (key.startsWith(`${this.workspaceId}\0${prefix}`)) this.owner.metadata.delete(key);

@@ -33,6 +33,12 @@ export class HighlightPool {
     this.#size = cores !== undefined && Number.isFinite(cores) && cores > 0 ? Math.max(1, Math.min(2, Math.floor(cores / 2))) : 1;
   }
   onSlot(callback: () => void): () => void { this.#slotListeners.add(callback); return () => { this.#slotListeners.delete(callback); }; }
+  /** Completed tokens can paint on the first render without scheduling a worker. */
+  peek(language: string, code: string, batch = false): HighlightResult | undefined {
+    if (this.#disposed) return undefined;
+    const tokens = this.#cache.get((batch ? "batch:" : "") + language + "\u0000" + code);
+    return tokens === undefined ? undefined : { ok: true, tokens };
+  }
   request(language: string, code: string, subscriber: Subscriber, batch = false): { status: "accepted" | "full" | "rejected"; cancel: () => void } {
     const empty = () => {};
     const probe: HighlightRequest = batch ? { version: 1, jobId: 1, language, code, batch: true } : { version: 1, jobId: 1, language, code };

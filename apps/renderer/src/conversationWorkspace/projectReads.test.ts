@@ -86,6 +86,38 @@ it("display cache evicts by bytes and age without retaining a mounted owner", ()
   vi.advanceTimersByTime(1001); expect(cache.bytes).toBe(0);
 });
 
+it("a prompt receipt evicts only the written session and preserves other warm pages", () => {
+  vi.useFakeTimers();
+  const target = { subscribe: () => () => {} } as unknown as StudioClient;
+  const current = acquireProjectReads(target, "one" as WorkspaceId);
+  const otherProject = acquireProjectReads(target, "two" as WorkspaceId);
+  const fixture = contractFixtures.queryResponses["session.transcript.readPage"];
+  if (!fixture.ok) throw new Error("fixture");
+  const a = "session-a" as SessionId, b = "session-b" as SessionId;
+  const written = current.reads.savePage({ ...fixture.result, sessionId: a });
+  const warm = current.reads.savePage({ ...fixture.result, sessionId: b });
+  const separate = otherProject.reads.savePage({ ...fixture.result, sessionId: b });
+
+  current.reads.observe({ kind: "command.receipt", authorityEpoch: 1, receipt: {
+    status: "completed", commandName: "core.prompt", result: { sessionId: a },
+  } } as ClientEvent);
+  expect(current.reads.page(a)).toBeUndefined();
+  expect(current.reads.page(b)).toBe(warm);
+  expect(otherProject.reads.page(b)).toBe(separate);
+
+  current.reads.savePage(written);
+  current.reads.observe({ kind: "command.receipt", authorityEpoch: 1, receipt: {
+    status: "completed", commandName: "session.archive", result: {},
+  } } as ClientEvent, a);
+  expect(current.reads.page(a)).toBeUndefined();
+  expect(current.reads.page(b)).toBe(warm);
+
+  current.reads.observe({ kind: "resync.required", authorityEpoch: 1 } as ClientEvent);
+  expect(current.reads.page(b)).toBeUndefined();
+  expect(otherProject.reads.page(b)).toBeUndefined();
+  current.release(); otherProject.release(); vi.runAllTimers();
+});
+
 it("idle warming reads up to WARM_SESSION_BUDGET recent pages and is cancelled on project release", async () => {
   vi.useFakeTimers();
   const archive = contractFixtures.queryResponses["session.transcript.readPage"];

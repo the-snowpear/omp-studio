@@ -281,9 +281,11 @@ export class StudioHostClientFacade implements ClientTransport {
     // replayed from StudioClient's bootstrap buffer instead of being
     // mistaken for duplicates of the snapshot.
     const bootstrapCursor = this.#bus.currentCursor();
-    const capabilityManifest = await this.#runtime.queryCapabilities();
-    const commandManifest = await this.#runtime.queryCommandManifest();
-    const residents = await this.#readResidentsForBootstrap();
+    const [capabilityManifest, commandManifest, residents] = await Promise.all([
+      this.#runtime.queryCapabilities(),
+      this.#runtime.queryCommandManifest(),
+      this.#readResidentsForBootstrap(),
+    ]);
     // Read-only view: `selection` and the pending interaction are derived
     // fields; only the `snapshot` handed to the Client is copied below.
     const snapshot = this.#runtime.currentSnapshotRef();
