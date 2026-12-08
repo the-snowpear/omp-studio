@@ -3018,7 +3018,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               <div className="composer-ctx" aria-label={zh ? "已引用的上下文" : "Referenced context"} role="group" />
               <label className="sr-only" htmlFor="composerInput">{zh ? "消息输入框。发送给 Runtime 的文本。" : "Message input box. Text to send to the Runtime."}</label>
               <ChipComposer
-                nativeMentionsAvailable={can("composer.mentions.read")}
+                nativeMentionsAvailable={preview || can("composer.mentions.read")}
                 {...(!preview && composerOwner && can("composer.attachment.import") ? {
                   importAttachment: (name: string, data: string, options?: { onProgress?: (percent: number) => void; signal?: AbortSignal }) =>
                     importComposerAttachment(client, composerOwner, name, data, options),

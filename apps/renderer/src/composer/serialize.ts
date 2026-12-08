@@ -2,7 +2,7 @@ import { composerDocToRichText, localizedAtomChipLabel, richTextToPlainCopy } fr
 import { nextGithubReference, serializeGithubReference } from "./githubReference";
 import { nextBrowserReference, serializeBrowserReference } from "./browserReference";
 import { gitCommitReferenceLabel, nextGitCommitReference, serializeGitCommitReference } from "./gitCommitReference";
-import type { ComposerChip, ComposerDoc, ComposerSnapshot, PromptImage } from "./types";
+import type { ComposerChip, ComposerDoc, ComposerNode, ComposerSnapshot, PromptImage } from "./types";
 import { isZh } from "../i18n";
 import { nextSessionReference, nextSessionUri, sessionChipWire, sessionReferenceChip, sessionReferenceLabel, SESSION_REFERENCE_START } from "./sessionReference";
 import { emptyDoc, emptySnapshot, fileLabel, newChipId } from "./types";
@@ -104,7 +104,7 @@ export function snapshotFromText(text: string): ComposerSnapshot {
   if (text.length === 0) return emptySnapshot();
   if (hasSerializedReference(text)) return snapshotFromDoc(displayDocFromSerializedText(text));
   if (/(^|\s)\^[^\s^]+\/[^\s^]+/u.test(text)) return snapshotFromDoc(displayDocFromSerializedText(text));
-  if (nextSessionUri(text, 0, index => isMentionBoundary(text, index)) !== null) return snapshotFromDoc(displayDocFromSerializedText(text));
+  if (nextSessionUri(text, 0, index => isSkillBoundary(text, index)) !== null) return snapshotFromDoc(displayDocFromSerializedText(text));
   return { text, images: [], doc: { nodes: [{ type: "text", value: text }] } };
 }
 
@@ -184,7 +184,7 @@ function mentionChipFromPath(raw: string): ComposerChip {
   return { id: newChipId(), kind: "agent", label: normalized, name: normalized };
 }
 
-function nextSerializedToken(
+function nextFramedReferenceToken(
   text: string,
   from: number,
   zh: boolean,
@@ -202,7 +202,37 @@ function nextSerializedToken(
   if (commit) consider(commit.start, commit.end, { id: newChipId(), kind: "git-commit", reference: commit.reference, label: gitCommitReferenceLabel(commit.reference) });
   const session = text.includes(SESSION_REFERENCE_START) ? nextSessionReference(text, from) : null;
   if (session) consider(session.start, session.end, sessionReferenceChip(session.reference, zh));
-  const sessionUri = nextSessionUri(text, from, index => isMentionBoundary(text, index));
+  return best;
+}
+
+/** Parse only framed Studio reference tags, leaving surrounding prose verbatim. */
+export function parseFramedReferences(text: string, zh = isZh()): ComposerNode[] {
+  if (!hasSerializedReference(text)) return text.length > 0 ? [{ type: "text", value: text }] : [];
+  const nodes: ComposerNode[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const token = nextFramedReferenceToken(text, cursor, zh);
+    if (token === null) {
+      nodes.push({ type: "text", value: text.slice(cursor) });
+      break;
+    }
+    if (token.start > cursor) nodes.push({ type: "text", value: text.slice(cursor, token.start) });
+    nodes.push({ type: "chip", chip: token.chip });
+    cursor = token.end;
+  }
+  return nodes;
+}
+
+function nextSerializedToken(
+  text: string,
+  from: number,
+  zh: boolean,
+): { readonly start: number; readonly end: number; readonly chip: ComposerChip } | null {
+  let best = nextFramedReferenceToken(text, from, zh);
+  const consider = (start: number, end: number, chip: ComposerChip): void => {
+    if (best === null || start < best.start) best = { start, end, chip };
+  };
+  const sessionUri = nextSessionUri(text, from, index => isSkillBoundary(text, index));
   if (sessionUri) {
     consider(sessionUri.start, sessionUri.end, sessionReferenceChip({ sessionId: sessionUri.sessionId, messages: [] }, zh, { native: true, url: sessionUri.url }));
   }

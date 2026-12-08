@@ -204,7 +204,12 @@ export function SessionReferenceDialog({ reference, initialSources, nativeAvaila
       </span> : null}
       <button type="button" className="btn outline" onClick={onClose}>{t(editable ? "common.cancel" : "common.close")}</button>
       {onSave ? <button type="button" className="btn primary" onClick={() => {
-        onSave({ ...reference, source, messages: rows.filter(message => selected.includes(message)) });
+        onSave({
+          ...reference,
+          source,
+          ...(matches !== undefined ? { matches } : {}),
+          messages: rows.filter(message => selected.includes(message)),
+        });
         onClose();
       }}>{t("sessionReference.apply")}</button> : null}
     </footer>

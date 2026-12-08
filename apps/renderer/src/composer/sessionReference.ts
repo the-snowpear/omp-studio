@@ -38,8 +38,15 @@ export function isSessionIdCandidate(text: string): boolean {
 
 export type SessionMentionAtom = Extract<RichTextAtom, { type: "mention" }>;
 
-const SESSION_URI_RE = /session:\/\/[^\s<>)\]}"'`，。；：！？]+/gu;
+const SESSION_URI_RE = /session:\/\/[^\s<>)\]}"'`，。；：！？、）】」』》”’…]+/gu;
 const TRAILING_URI_PUNCTUATION = /[.,;:!?]+$/u;
+
+function isSessionUriAutoId(sessionId: string): boolean {
+  return isSessionIdCandidate(sessionId)
+    || /^preview-session-[a-z0-9_-]+$/iu.test(sessionId)
+    || /^[0-9a-f]{8,}$/iu.test(sessionId)
+    || /^[0-9][0-9a-z]{25}$/iu.test(sessionId);
+}
 
 export function parseSessionUri(url: string): string | undefined {
   if (!url.startsWith("session://")) return undefined;
@@ -64,7 +71,9 @@ export function nextSessionUri(
     if (!isBoundary(match.index)) continue;
     const url = match[0].replace(TRAILING_URI_PUNCTUATION, "");
     const sessionId = parseSessionUri(url);
-    if (sessionId) return { start: match.index, end: match.index + url.length, url, sessionId };
+    if (sessionId && isSessionUriAutoId(sessionId)) {
+      return { start: match.index, end: match.index + url.length, url, sessionId };
+    }
   }
   return null;
 }
@@ -132,6 +141,7 @@ export function mergeLocatedSessionReference(
   options: {
     readonly workspaceId?: string | undefined;
     readonly isCrossEnvironment?: ((source: SessionReferenceSource) => boolean) | undefined;
+    readonly allowCrossEnvironmentFallback?: boolean | undefined;
   } = {},
 ): SessionReference | null {
   if (reference.source) return null;
@@ -139,7 +149,7 @@ export function mergeLocatedSessionReference(
   const picked = sameEnv.length === 1
     ? sameEnv[0]
     : sameEnv.find(match => match.workspaceId === options.workspaceId)
-      ?? (matches.length === 1 ? matches[0] : undefined);
+      ?? (options.allowCrossEnvironmentFallback !== false && matches.length === 1 ? matches[0] : undefined);
   if (picked) return { ...reference, source: picked, ...(matches.length > 1 ? { matches } : {}) };
   if (matches.length > 1) return { ...reference, matches };
   return null;

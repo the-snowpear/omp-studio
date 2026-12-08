@@ -353,11 +353,171 @@ it("keeps pasted prose containing session:// plain and falls back to ID-only whe
   expect(editor.querySelectorAll(".cm-chip")).toHaveLength(0);
   expect(ref.current!.getSnapshot().text).toBe(prose);
 
-  // A session capsule whose locate() returns no matches must not claim native on-demand reading.
+  // A session capsule whose locate() returns no matches must not claim native on-demand reading,
+  // and applying from the dialog persists the empty lookup so serialization becomes ID-only.
   act(() => ref.current!.setSnapshot(snapshotFromText(`session://${sourceId}`)));
   fireEvent.click(screen.getByRole("button", { name: "Session 019344b4" }));
   const dialog = await screen.findByRole("dialog");
   await within(dialog).findByText("Source session not found");
   expect(within(dialog).getByText("Session ID only")).toBeTruthy();
   expect(within(dialog).queryByText("Runtime reads the session on demand")).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+  const applied = ref.current!.getSnapshot();
+  expect(applied.text).toContain("<session-reference ");
+  expect(applied.richText?.some(part => typeof part !== "string")).toBe(false);
+});
+
+it("downgrades session:// capsules for legacy Runtimes, renders mixed native+inline richText, and round-trips clipboard/standalone URIs", async () => {
+  mockDialog();
+  const secondId = "019344b4-5c01-7450-a3c4-fc7a91c3d6fc";
+  const client = localClient();
+  const originalQuery = client.query.bind(client);
+  vi.spyOn(client, "query").mockImplementation((async (name: string, input: unknown) => {
+    if (name === "history.locate") {
+      const id = (input as { sessionId?: string })?.sessionId;
+      if (id === sourceId) {
+        return [{ workspaceId: localWorkspace, workspaceName: "Local project", entry: { sessionId: sourceId, title: "Design review" } }] as never;
+      }
+      if (id === secondId) {
+        return [
+          { workspaceId: localWorkspace, workspaceName: "Local project", entry: { sessionId: secondId, title: "Local copy" } },
+          { workspaceId: sourceWorkspace, workspaceName: "Other project", entry: { sessionId: secondId, title: "Other copy" } },
+        ] as never;
+      }
+      return [] as never;
+    }
+    if (name === "session.transcript.readPage") {
+      return {
+        items: [{ kind: "message", role: "user", content: [{ type: "text", text: "Excerpt line" }] }],
+      } as never;
+    }
+    return originalQuery(name as never, input as never);
+  }) as typeof client.query);
+
+  // 1. Legacy Runtime (nativeMentionsAvailable={false}) strips native atoms on setSnapshot so richText.submit is never triggered.
+  const ref = createRef<ChipComposerHandle>();
+  const { rerender } = render(wrap(client, <ChipComposer ref={ref} secrets={false} sessionReferences nativeMentionsAvailable={false} />));
+  act(() => ref.current!.setSnapshot(snapshotFromText(`Check session://${sourceId}`)));
+  const legacySnap = ref.current!.getSnapshot();
+  expect(legacySnap.text).toContain("<session-reference ");
+  expect(legacySnap.richText?.some(part => typeof part !== "string")).toBe(false);
+
+  // 2. Copy/paste of a native session capsule with secrets={false} preserves the capsule and deduplicates; standalone session:// paste resolves.
+  rerender(wrap(client, <ChipComposer ref={ref} secrets={false} sessionReferences nativeMentionsAvailable />));
+  const editor = screen.getByRole("textbox");
+  act(() => ref.current!.clear());
+  paste(editor, `session://${sourceId}`);
+  await waitFor(() => expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1));
+  expect(ref.current!.getSnapshot().text.trim()).toBe(`session://${sourceId}`);
+
+  const clipValues = new Map<string, string>();
+  const clipboardData = {
+    files: [] as File[],
+    getData: (type: string) => clipValues.get(type) ?? "",
+    setData: (type: string, value: string) => { clipValues.set(type, value); },
+  };
+  const range = document.createRange();
+  range.selectNodeContents(editor);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(range);
+  fireEvent.copy(editor, { clipboardData });
+  // Pasting over the selected session replaces it without dropping the capsule.
+  fireEvent.paste(editor, { clipboardData });
+  await waitFor(() => expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1));
+  // Pasting at a collapsed caret when the session is already present deduplicates instead of doubling it.
+  const endRange = document.createRange();
+  endRange.selectNodeContents(editor);
+  endRange.collapse(false);
+  window.getSelection()!.removeAllRanges();
+  window.getSelection()!.addRange(endRange);
+  fireEvent.paste(editor, { clipboardData });
+  expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1);
+  // Pasting into a cleared editor restores the session capsule.
+  act(() => ref.current!.clear());
+  fireEvent.paste(editor, { clipboardData });
+  await waitFor(() => expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1));
+  expect(ref.current!.getSnapshot().text.trim()).toBe(`session://${sourceId}`);
+
+  // 3. Selecting a source from multiple matches in the dialog persists matches so reopening keeps the source switcher.
+  act(() => ref.current!.setSnapshot(snapshotFromText(`session://${secondId}`)));
+  fireEvent.click(screen.getByRole("button", { name: "Session 019344b4" }));
+  const multiDialog = await screen.findByRole("dialog");
+  selectOption(within(multiDialog).getByRole("combobox", { name: "Choose a session source" }), "This computer · Local project · Local copy");
+  fireEvent.click(within(multiDialog).getByRole("button", { name: "Apply" }));
+  fireEvent.click(screen.getByRole("button", { name: "Local copy" }));
+  expect(within(await screen.findByRole("dialog")).getByRole("combobox", { name: "Choose a session source" })).toBeTruthy();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+
+  // 4. Without explicit nativeMentionsAvailable, toggling excerpts on and back off remembers the original session:// URI query.
+  cleanup();
+  const subRef = createRef<ChipComposerHandle>();
+  const loadMentions = vi.fn(async () => [
+    nativeMentionCandidate({
+      id: `session:${sourceId}`,
+      label: "Design review",
+      category: "chat",
+      insertText: `session://${sourceId}?turns=-5`,
+    }),
+  ]);
+  render(wrap(client, <ChipComposer ref={subRef} secrets={false} sessionReferences loadMentions={loadMentions} />));
+  act(() => subRef.current!.openMention("@"));
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /Design review/ }));
+  await waitFor(() => expect(subRef.current!.getSnapshot().text.trim()).toBe(`session://${sourceId}?turns=-5`));
+  fireEvent.click(screen.getByRole("button", { name: "Design review" }));
+  const excerptDialog = await screen.findByRole("dialog");
+  fireEvent.click((await within(excerptDialog).findAllByRole("checkbox"))[0]!);
+  fireEvent.click(within(excerptDialog).getByRole("button", { name: "Apply" }));
+  expect(subRef.current!.getSnapshot().text).toContain("<session-reference ");
+  fireEvent.click(screen.getByRole("button", { name: /Design review.*1 attached/u }));
+  const clearDialog = await screen.findByRole("dialog");
+  fireEvent.click(within(clearDialog).getByRole("button", { name: "Clear selection" }));
+  fireEvent.click(within(clearDialog).getByRole("button", { name: "Apply" }));
+  expect(subRef.current!.getSnapshot().text.trim()).toBe(`session://${sourceId}?turns=-5`);
+
+  // 5. Mixed native session:// + excerpted <session-reference> renders both as capsules in UserMessageBody and round-trips queueEdit with richText.
+  const excerptText = serializeSessionReference({ sessionId: secondId, messages: [{ role: "user", text: "Excerpt line" }] });
+  const mixedRichText = [
+    { type: "mention" as const, url: `session://${sourceId}`, category: "chat" as const, label: "Design review" },
+    " ",
+    excerptText,
+  ];
+  const queued = snapshotOfQueued({ id: 1, text: `session://${sourceId} ${excerptText}`, richText: mixedRichText });
+  expect(queued.doc.nodes.filter(node => node.type === "chip" && node.chip.kind === "session")).toHaveLength(2);
+  cleanup();
+  render(wrap(client, <UserMessageBody text={`session://${sourceId} ${excerptText}`} richText={mixedRichText} />));
+  expect(screen.getByRole("button", { name: "Design review" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /1 attached/u })).toBeTruthy();
+  expect(screen.queryByText(/<session-reference/u)).toBeNull();
+});
+
+it("uses the latest language when async @chat: session locate completes after a zh -> en switch", async () => {
+  const client = localClient();
+  let resolveLocate!: (matches: unknown[]) => void;
+  vi.spyOn(client, "query").mockImplementation((async (name: string) => {
+    if (name === "history.locate") return await new Promise<unknown[]>(resolve => { resolveLocate = resolve; }) as never;
+    return [] as never;
+  }) as typeof client.query);
+  const ref = createRef<ChipComposerHandle>();
+  const loadMentions = vi.fn(async () => [
+    nativeMentionCandidate({
+      id: `session:${sourceId}`,
+      label: `session://${sourceId}`,
+      category: "chat",
+      insertText: `session://${sourceId}`,
+    }),
+  ]);
+  const renderView = (language: "zh" | "en") => wrap(
+    client,
+    <ChipComposer ref={ref} secrets={false} sessionReferences nativeMentionsAvailable loadMentions={loadMentions} />,
+    language,
+  );
+  const { rerender } = render(renderView("zh"));
+  act(() => ref.current!.openMention("@"));
+  fireEvent.mouseDown(await screen.findByRole("option"));
+  await waitFor(() => expect(resolveLocate).toBeTypeOf("function"));
+  rerender(renderView("en"));
+  await act(async () => {
+    resolveLocate([{ workspaceId: localWorkspace, workspaceName: "Local project", entry: { sessionId: sourceId } }]);
+  });
+  expect(screen.getByRole("button", { name: "Session 019344b4" })).toBeTruthy();
 });

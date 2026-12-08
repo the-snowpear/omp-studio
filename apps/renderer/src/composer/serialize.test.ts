@@ -12,7 +12,8 @@ import {
   snapshotFromText,
   snapshotFromTextAndImages,
 } from "./serialize";
-import { canUseNativeSessionReference } from "./sessionReference";
+import { canUseNativeSessionReference, mergeLocatedSessionReference } from "./sessionReference";
+import { richTextToComposerDoc } from "./richTextAdapter";
 import { attachUserThumbs } from "../conversation/userMessageThumbs";
 
 it("localizes stored image labels while preserving IDs, image order, and legacy serialization", () => {
@@ -372,5 +373,64 @@ describe("displayDocFromSerializedText", () => {
 
     expect(canUseNativeSessionReference({ sessionId: id, matches: [], messages: [] }, { nativeAvailable: true })).toBe(false);
     expect(canUseNativeSessionReference({ sessionId: id, messages: [] }, { nativeAvailable: true })).toBe(true);
+  });
+
+  it("round-trips mixed native and excerpted session capsules through RichText and preserves Markdown/code/Chinese boundaries", () => {
+    const firstId = "019344b4-5c01-7450-a3c4-fc7a91c3d6fb";
+    const secondId = "019344b4-5c01-7450-a3c4-fc7a91c3d6fc";
+    const mixed = snapshotFromDoc({
+      nodes: [
+        {
+          type: "chip",
+          chip: chip({
+            kind: "session",
+            label: "Session A",
+            sessionReference: { sessionId: firstId, title: "Session A", messages: [] },
+            atom: { type: "mention", url: `session://${firstId}`, category: "chat", label: "Session A" },
+          }),
+        },
+        { type: "text", value: " " },
+        {
+          type: "chip",
+          chip: chip({
+            kind: "session",
+            label: "Session B",
+            sessionReference: {
+              sessionId: secondId,
+              title: "Session B",
+              messages: [{ role: "user", text: "Keep this excerpt" }],
+            },
+          }),
+        },
+      ],
+    });
+    const rebuilt = richTextToComposerDoc(mixed.richText!, { zh: false });
+    expect(rebuilt.nodes).toMatchObject([
+      { type: "chip", chip: { kind: "session", sessionReference: { sessionId: firstId, messages: [] }, atom: { type: "mention", url: `session://${firstId}` } } },
+      { type: "text", value: " " },
+      { type: "chip", chip: { kind: "session", sessionReference: { sessionId: secondId, messages: [{ role: "user", text: "Keep this excerpt" }] } } },
+    ]);
+
+    const chinesePause = displayDocFromSerializedText(`参考 session://${firstId}、继续`, undefined, true);
+    expect(chinesePause.nodes).toEqual([
+      { type: "text", value: "参考 " },
+      { type: "chip", chip: expect.objectContaining({ kind: "session", sessionReference: { sessionId: firstId, messages: [] } }) },
+      { type: "text", value: "、继续" },
+    ]);
+
+    for (const literal of [
+      `See [past chat](session://${firstId})`,
+      `Run \`session://${firstId}\` in terminal`,
+      "Check session://recent and @src/App.tsx",
+    ]) {
+      expect(displayDocFromSerializedText(literal, undefined, false).nodes.some(node => node.type === "chip" && node.chip.kind === "session")).toBe(false);
+    }
+
+    const remoteMatch = { targetId: "ssh", workspaceId: "ws-remote" as never, title: "Remote copy" };
+    expect(mergeLocatedSessionReference(
+      { sessionId: firstId, messages: [] },
+      [remoteMatch],
+      { isCrossEnvironment: () => true, allowCrossEnvironmentFallback: false },
+    )).toBeNull();
   });
 });
