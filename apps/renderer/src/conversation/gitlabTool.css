@@ -1,31 +1,163 @@
+/* GitLab tool card (ToolBody GitLabBody): a titled result whose jobs and
+   checkouts carry the same pass / fail / pending tones as the Git workbench. */
 .tc-gitlab,
 .tc-forge-group {
   display: grid;
   min-width: 0;
-  gap: 8px;
+  gap: var(--sp-8);
 }
+.tc-gitlab [data-tone] { --tone: var(--text-3); }
+.tc-gitlab [data-tone="pass"] { --tone: var(--green); }
+.tc-gitlab [data-tone="fail"] { --tone: var(--red); }
+.tc-gitlab [data-tone="pending"] { --tone: var(--amber); }
+
+.tc-gl-head { display: flex; align-items: center; gap: var(--sp-8); min-width: 0; }
+.tc-gl-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--r-6);
+  background: color-mix(in srgb, var(--tint-orange) 14%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tint-orange) 26%, transparent);
+  color: var(--tint-orange);
+}
+.tc-gl-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tc-gl-pill {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: 20px;
+  padding: 0 var(--sp-8);
+  border: 1px solid color-mix(in srgb, var(--tone) 28%, transparent);
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--tone) 10%, var(--surface));
+  color: var(--tone);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+.tc-gl-head > .tc-gl-pill { margin-left: auto; }
+
+.tc-gl-facts { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
+.tc-gl-fact {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 var(--sp-8);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.tc-gl-fact > .icon { flex: none; }
+.tc-gl-fact .v { min-width: 0; overflow: hidden; color: var(--text); font-family: var(--font-mono); text-overflow: ellipsis; white-space: nowrap; }
+
 .tc-forge-group {
-  padding: 9px 10px;
-  border-left: 2px solid var(--border);
+  gap: var(--sp-2);
+  padding: var(--sp-6);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  background: var(--surface);
 }
-.tc-forge-row {
+.tc-forge-group.is-failed { border-color: color-mix(in srgb, var(--red) 24%, var(--border)); }
+.tc-gl-group-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  gap: var(--sp-6);
+  padding: var(--sp-2) var(--sp-4) var(--sp-4);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-semibold);
+}
+.tc-gl-count {
+  min-width: 18px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font: var(--fw-medium) var(--fs-11)/16px var(--font-mono);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.tc-forge-row,
+.tc-forge-log > summary {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: var(--sp-4) var(--sp-8);
+  min-width: 0;
+  padding: var(--sp-6) var(--sp-4);
+  border-radius: var(--r-6);
+  transition: background var(--dur-fast) var(--ease);
 }
-.tc-forge-row small {
-  flex-basis: 100%;
+.tc-forge-row:hover,
+.tc-forge-log > summary:hover { background: var(--surface-hover); }
+.tc-forge-row strong,
+.tc-forge-log > summary strong { min-width: 0; color: var(--text); font-size: var(--fs-12); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.tc-forge-row > .tc-gl-pill { margin-left: auto; }
+.tc-forge-row small { flex-basis: 100%; padding-left: 26px; color: var(--red); font-size: var(--fs-11); }
+.tc-gl-dot {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--tone) 14%, transparent);
+  color: var(--tone);
 }
+.tc-gl-stage {
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font: var(--fs-11)/1.6 var(--font-mono);
+}
+.tc-forge-log > summary { cursor: pointer; list-style: none; }
+.tc-forge-log > summary::-webkit-details-marker { display: none; }
+.tc-forge-log > summary > .icon:first-child { flex: none; color: var(--text-3); transition: rotate var(--dur) var(--ease); }
+.tc-forge-log[open] > summary > .icon:first-child { rotate: 90deg; }
+.tc-forge-log > summary:focus-visible { outline: 1.5px solid var(--accent-border); outline-offset: -1.5px; }
+.tc-forge-log > :not(summary) { margin: var(--sp-2) var(--sp-4) var(--sp-6) 44px; }
+
 .tc-forge-checkout {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--sp-8);
+  padding: var(--sp-6) var(--sp-4);
   overflow-wrap: anywhere;
 }
-.tc-forge-log summary {
-  cursor: pointer;
+.tc-forge-checkout + .tc-forge-checkout { border-top: 1px solid var(--border); }
+.tc-forge-checkout > .tc-gl-dot { margin-top: 1px; }
+.tc-gl-checkout-main { display: grid; gap: var(--sp-2); flex: 1; min-width: 0; }
+.tc-gl-checkout-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); }
+.tc-gl-checkout-title strong { color: var(--text); font-size: var(--fs-12); font-weight: var(--fw-semibold); }
+.tc-gl-checkout-title code { color: var(--accent); font: var(--fw-medium) var(--fs-11)/1.6 var(--font-mono); }
+.tc-gl-checkout-main .tc-kv { margin: 0; }
+.tc-gl-reused {
+  padding: 0 var(--sp-6);
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  line-height: 1.6;
 }
+
 .tc-forge-output {
   min-width: 0;
   overflow: auto;

@@ -3,7 +3,7 @@ import { isEvaluationOperationKind, validateEvaluationOperation } from "./evalua
 import { type PredictionOperation, validatePredictionQuery } from "./prediction-protocol";
 import { validateChromeRelayHostOperation } from "./chrome-relay-host-protocol";
 import { isArchiveQueryKind, validateArchiveQuery } from "./archive-protocol";
-import { isRuntimeViewKind, type RuntimeViewOperation } from "./runtime-views-protocol";
+import { isRuntimeViewKind, validateRuntimeViewOperation, type RuntimeViewOperation } from "./runtime-views-protocol";
 import { isSelectiveCommitKind, validateSelectiveCommitOperation } from "./commit-protocol";
 import { isModelServicesKind, type ModelServicesOperation } from "./model-services-protocol";
 import type { SessionOwnerOperation } from "./session-owner-protocol";
@@ -693,7 +693,14 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			throw new StudioFrameError(error instanceof Error ? error.message : "Invalid Chrome relay host operation");
 		}
 	}
-	if (isRuntimeViewKind(operation.kind)) return input as unknown as StudioRequest;
+	if (isRuntimeViewKind(operation.kind)) {
+		try {
+			validateRuntimeViewOperation(operation);
+		} catch (error) {
+			throw new StudioFrameError(error instanceof Error ? error.message : "Invalid Runtime view operation");
+		}
+		return input as unknown as StudioRequest;
+	}
 	if (isModelServicesKind(operation.kind)) return input as unknown as StudioRequest;
 	if (isContextViewKind(operation.kind)) return input as unknown as StudioRequest;
 	if (isEvaluationOperationKind(operation.kind)) {

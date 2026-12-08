@@ -205,6 +205,7 @@ export { eventMatchesScope } from "./scope.js";
 export * from "./model-thinking.js";
 export * from "./model-pricing.js";
 export * from "./provider-yaml-draft.js";
+export * from "./model-request-options.js";
 export * from "./conversation.js";
 export * from "./git.js";
 

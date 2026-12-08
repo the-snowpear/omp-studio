@@ -73,6 +73,30 @@ Batch 3 提交时的 Runtime 身份为 `19.4.3-studio.33`，摘要 `sha256:01048
 
 最终架构与协议镜像、源码 pin、overlay/协议工具测试通过。能力哈希检查首次因 vendor 已恢复而缺少模块，在重新施加最终补丁后 `runtime-artifact.test.mjs` 20/20 通过并恢复干净；四份最终补丁均可从干净 vendor 重新施加。证据位于 D 盘构建缓存 `omp-1943-review-{host,renderer,desktop,runtime-final,identity-final}.log`，备份为 `omp-1943-review-fixes-before.zip`。
 
+### 输入、引用与模型配置补齐（2026-12-08）
+
+本次接续 AskImages 审查，确认纯文本回答框保留 `secrets={false}`，完成以下七项适配：
+
+- 严格审批使用平台快捷键，忽略普通 Enter、IME 组合输入和额外修饰键；提及与命令菜单优先处理自身按键。
+- 清空草稿、中断及退出接入原生偏好，冷读覆盖全局与项目配置；确认框管理焦点并支持即时语言切换，忙碌退出不重复确认。
+- OAuth 本地注销后保留服务商撤销错误，自动刷新不清除警告；预览只模拟本地 UI。
+- 自定义模型和目录覆盖均支持新增请求兼容字段、thinking 格式、音色和语音格式；显式 false、恢复继承和未知 YAML 字段保留经往返测试验证。
+- 引用菜单按分类展示并维持键盘顺序；原生目录连续补全、命名空间、URI 和显式秘密元数据读取保持各自语义。
+- 主 Composer 只将可用的本地 Agent 开头地址作为收件人，排除 main/advisor/peer、只读和不可恢复实例；预览私发仅更新本地状态。发送回执后按完整文档比对，避免清掉等待期间编辑的附件。
+- 长文本先检测秘密，再提供包裹块、折叠芯片、展开编辑、会话文件四种方式；秘密内容禁止保存普通文件。媒体导入显示进度并可取消，附件按不超过约 512 KiB 的二进制块传输，Runtime 限制总量 64 MiB 并清理中止或关闭时的暂存文件。
+
+输入校验收口在 `validateRuntimeViewOperation`；Runtime 仍使用原生 UnifiedMentionEngine 和会话 local 资源目录。引用引擎从 `sessionManager.getCwd()` 读取当前目录，输出普通文本标签。新增 query 经协议镜像同步，补丁由 regen 生成。当前 Runtime 身份为 `19.4.3-studio.1`，四份接缝补丁没有新增差异。
+
+2026-12-08 按项目负责人要求，将本轮开发版本 `19.4.3-studio.40` 重编号为 `19.4.3-studio.1`。仅同步 series 与 Runtime 握手中的版本号，功能源码和补丁摘要保持不变；下列测试记录保留执行时的 `studio.40`，既有二进制和签名产物未改写。
+
+开发验收入口为 `runtime-migration-harness.html?surface=composer`，使用正式组件和隔离 typed client；另覆盖 `&preview=1&marks=off`。同一页面执行 `zh → en → zh`，检查草稿、图片与粘贴芯片身份、收件人状态，打开的确认框和粘贴预览也能即时切换。截图保存在本地 `output/playwright/{real,preview}-*.png`；受控客户端不等于真实 Host、服务商撤销或 SSH 验收。
+
+本轮通过 Renderer 专项（严格审批、焦点、四种长粘贴、秘密保护、视频取消、账户警告、模型配置及 i18n）、Host 偏好与 YAML 往返、Desktop 退出行为，以及最终 `studio.40` 的 `check -- --production`（187.5 秒）。UI 共有 36 张截图，含 760×900 英文窄窗与键盘选中项可见性。生产检查通过时，测试进程设置 `GIT_CEILING_DIRECTORIES=D:/Project/omp-studio/tmp/build-cache/temp`，防止项目盘临时目录中的非 Git 夹具继承父仓库忽略规则；没有修改 Time Travel 产品代码或放宽断言。
+
+Runtime 检查前按冻结锁文件同步本机依赖（原本装有 oxfmt 0.65.0，锁文件要求 0.80.0），并从当前施加补丁的源码构建 Windows x64 native addon；旧 addon 缺少 `ShellVisualization.restore`。这些依赖和产物不入库。本轮未验证 macOS/Linux 真机、真实 SSH、真实供应商撤销授权，也未生成签名安装包。
+
+最终 `studio.40` 的 `omp:verify:patches` 从干净 vendor 完整通过：463 个 overlay、4 份接缝补丁；格式检查、全 Runtime 包类型检查、3 个 Python Worker 语法、176 套 / 1,498 项测试（1,491 通过、7 跳过、0 失败）及 CLI 冒烟通过，脚本结束后 vendor 恢复干净。最终 `test:tooling` 为 164 通过、1 跳过、0 失败。原始日志、失败诊断和机器可读摘要位于本地 `tmp/askimages-handoff/`。
+
 ## Runtime、架构与工作台
 
 - M1 修复 Ghidra Worker 的 Python 字符串语法、设置首进 `files` 加载及来源徽章，并隔离 Renderer 的 vendor 图形源码编译边界；M2 对齐新上游目录、Bun / Rust 工具链、原生线程和并发工具模型。IDA、Ghidra、Binary Ninja Worker 增加 `ast.parse` 门禁。

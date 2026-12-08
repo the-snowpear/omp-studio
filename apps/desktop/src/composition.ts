@@ -60,6 +60,7 @@ export function createDesktopApplication(deps: DesktopApplicationDeps): DesktopA
   let quitting = false;
   let quitConfirmInFlight = false;
   let closeCheck: Promise<boolean> | undefined;
+  let exitTapAt: number | undefined;
   let started = false;
   let acquiredLock = false;
   let systemShutdown = false;
@@ -142,10 +143,26 @@ export function createDesktopApplication(deps: DesktopApplicationDeps): DesktopA
     }
   }
 
-  async function quit(options: { readonly deadlineMs?: number; readonly schedulesConfirmed?: boolean } = {}): Promise<void> {
+  async function quit(options: { readonly deadlineMs?: number; readonly schedulesConfirmed?: boolean; readonly exitConfirmed?: boolean } = {}): Promise<void> {
     const scheduledPromptsCount = host?.scheduledPromptsCount?.() ?? 0;
-    if (!quitting && options.deadlineMs === undefined && (deps.confirmBeforeQuit || host?.confirmClose || scheduledPromptsCount > 0)) {
+    if (!quitting && options.deadlineMs === undefined && (deps.confirmBeforeQuit || host?.confirmClose || host?.inputPreferences || scheduledPromptsCount > 0)) {
       const check = closeCheck ??= (async () => {
+        if (!options.exitConfirmed && host?.inputPreferences) {
+          let mode: "off" | "double" | "confirm" = "off";
+          try { mode = (await host.inputPreferences())?.["input.confirmExit"] ?? "off"; }
+          catch (error) { log(`input preferences read failed on quit: ${String(error)}`); }
+          if (mode === "double") {
+            const now = Date.now();
+            if (exitTapAt === undefined || now - exitTapAt >= 500) {
+              exitTapAt = now;
+              deps.showRepeatExitHint?.();
+              return false;
+            }
+            exitTapAt = undefined;
+          }
+          const busyPromptPending = !options.schedulesConfirmed && scheduledPromptsCount > 0 && Boolean(deps.confirmQuitWhileBusy);
+          if (mode === "confirm" && !busyPromptPending && deps.confirmInputExit && !(await deps.confirmInputExit())) return false;
+        }
         if (!options.schedulesConfirmed && scheduledPromptsCount > 0 && deps.confirmQuitWhileBusy &&
           !(await deps.confirmQuitWhileBusy({ busy: host?.isBusy() === true, scheduledPromptsCount }))) return false;
         if (deps.confirmBeforeQuit && !(await deps.confirmBeforeQuit())) return false;
@@ -210,7 +227,7 @@ export function createDesktopApplication(deps: DesktopApplicationDeps): DesktopA
     quitConfirmInFlight = true;
     void Promise.resolve(deps.confirmQuitWhileBusy ? deps.confirmQuitWhileBusy({ busy, scheduledPromptsCount }) : true)
       .then((confirmed) => {
-        if (confirmed) void quit({ schedulesConfirmed: true });
+        if (confirmed) void quit({ schedulesConfirmed: true, exitConfirmed: true });
       })
       .finally(() => {
         quitConfirmInFlight = false;

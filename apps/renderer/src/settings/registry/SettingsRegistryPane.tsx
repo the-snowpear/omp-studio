@@ -89,7 +89,10 @@ export function SettingsRegistryProvider({ client, context, children }: { client
         if (stamp !== epoch.current) return false;
         setItems(current => current.map(item => item.id === id ? result : item));
       }
-      if (stamp === epoch.current) setNotice(true);
+      if (stamp === epoch.current) {
+        setNotice(true);
+        if (!preview) window.dispatchEvent(new Event("omp-input-preferences-changed"));
+      }
       return true;
     } catch (cause) {
       if (stamp === epoch.current) setFailure({ cause, kind: "write" });

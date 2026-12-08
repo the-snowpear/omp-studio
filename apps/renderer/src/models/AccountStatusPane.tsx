@@ -13,6 +13,7 @@ import type {
   AccountResetPolicy,
   AccountStatusResult,
   SessionOAuthAccountsReadModel,
+  WorkbenchResultMap,
 } from "@omp-studio/studio-protocol";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { getPreviewAccountStatus, PREVIEW_SESSION_OAUTH } from "../preview/accountsPreview";
@@ -43,6 +44,7 @@ export function AccountStatusPane({
   const supports = (id: string) => preview || available && capabilities?.capabilities.some(row => row.id === id && row.grade !== "unavailable") === true;
   const [open, setOpen] = useState(standalone);
   const [status, setStatus] = useState<AccountStatusResult>();
+  const [signOutWarning, setSignOutWarning] = useState<{ account: string; detail?: string; demo?: boolean }>();
   const [logoutTarget, setLogoutTarget] = useState<{
     id: string;
     label: string;
@@ -104,6 +106,7 @@ export function AccountStatusPane({
   }
   useEffect(() => {
     setStatus(undefined);
+    setSignOutWarning(undefined);
     setBusy(false);
     setError(undefined);
     setLogoutTarget(undefined);
@@ -152,9 +155,11 @@ export function AccountStatusPane({
     logoutLock.current = true;
     setBusy(true);
     setError(undefined);
+    setSignOutWarning(undefined);
     const epoch = generation.current;
     try {
-      if (preview)
+      if (preview) {
+        setSignOutWarning({ account: logoutTarget.label, demo: true });
         setStatus((current) =>
           current
             ? {
@@ -165,12 +170,16 @@ export function AccountStatusPane({
               }
             : current,
         );
+      }
       else {
         const handle = await client.command("accounts.logout", {
           sessionId: sessionId!,
           accountId: logoutTarget.id,
         });
-        await waitReceipt(client, handle.requestId);
+        const result = await waitReceipt<WorkbenchResultMap["accounts.logout"]>(client, handle.requestId);
+        if (epoch === generation.current && result.signOutError) {
+          setSignOutWarning({ account: logoutTarget.label, detail: result.signOutError });
+        }
       }
       if (epoch === generation.current) {
         setLogoutTarget(undefined);
@@ -320,6 +329,12 @@ export function AccountStatusPane({
           {!oauthSupported ? <p className="small muted">{t("sessionAccountPin.unavailable")}</p> : null}
           {pinError !== undefined ? <p className="account-status-alert" role="alert">{hostErrorMessage(pinError, t("sessionAccountPin.failed"))}</p> : null}
           {error ? <p className="account-status-alert" role="alert">{hostErrorMessage(error.cause, errorFallback)}</p> : null}
+          {signOutWarning ? <div className="account-status-alert" role="alert">
+            <strong>{zh ? "本机凭据已移除，供应商未确认撤销授权" : "Local credentials removed. Provider revocation was not confirmed."}</strong>
+            <p>{signOutWarning.account}</p>
+            <p>{signOutWarning.demo ? (zh ? "服务商暂时无法撤销授权，请前往账户安全设置检查。" : "The provider could not revoke access. Review the account security settings.") : signOutWarning.detail}</p>
+            <button type="button" className="btn small" onClick={() => setSignOutWarning(undefined)}>{zh ? "知道了" : "Dismiss"}</button>
+          </div> : null}
           {status?.usageUnavailable ? (
             <p className="account-status-alert is-warn" role="status">
               {zh

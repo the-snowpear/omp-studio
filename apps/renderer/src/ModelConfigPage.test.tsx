@@ -126,15 +126,15 @@ it("keeps the engine and icon drafts on a mounted provider editor across zh → 
   const { rerender } = render(page("zh"));
   expect(await screen.findByText(/GET 自动探测缓存/)).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", { name: "编辑供应商" }));
-  const icon = await screen.findByLabelText<HTMLInputElement>("供应商图标");
+  const icon = await screen.findByLabelText<HTMLInputElement>("Runtime 供应商图标");
   fireEvent.change(icon, { target: { value: "cpu" } });
   await selectOption(screen.getByLabelText("服务引擎／网关"), "sglang");
   rerender(page("en"));
-  expect(screen.getByLabelText<HTMLInputElement>("Provider icon").value).toBe("cpu");
+  expect(screen.getByLabelText<HTMLInputElement>("Runtime provider icon").value).toBe("cpu");
   expect(screen.getByText(/45-second budget/)).toBeTruthy();
   expect(screen.getByText(/Explicit configuration/).textContent).toContain("sglang");
   rerender(page("zh"));
-  expect(screen.getByLabelText<HTMLInputElement>("供应商图标").value).toBe("cpu");
+  expect(screen.getByLabelText<HTMLInputElement>("Runtime 供应商图标").value).toBe("cpu");
   expect(screen.getAllByText(/显式配置/).some(item => item.textContent?.includes("sglang"))).toBe(true);
 });
 

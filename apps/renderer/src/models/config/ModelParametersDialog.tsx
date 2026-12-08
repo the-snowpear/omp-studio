@@ -11,6 +11,7 @@ import { Icon } from "../../icons";
 import { type Draft, type DraftOverrideForm, type ModelEditState, type ModelsTab, type SharedModelForm } from "./types";
 import { applyOverrideToDraft, entryFromCustomForm, updateModelParameterDraft } from "./drafts";
 import { BedrockMessagesControl, ModelCompatControl, NativeTransportFacts } from "./ProviderControls";
+import { ModelRequestFields } from "./ModelRequestFields";
 import { PurposeField, PurposeSeg } from "./PurposeControls";
 import { MODEL_API_TYPES, PURPOSE_ICON, PURPOSE_KIND, PURPOSE_ROLE, apiPurpose, apiServesPurpose, apiTypesFor, defaultApiFor, kindFor, kindPurpose, modelPurpose, providerPurpose, requestUrlPreview, type ModelPurpose } from "./modelPurpose";
 
@@ -49,6 +50,7 @@ function SharedRequestFields({ draft, inherited, onChange, facts }: SharedModelF
     <ModelCompatControl label={zh ? "有状态 Responses（Responses API）" : "Stateful Responses (Responses API)"} value={draft.statefulResponses} onChange={statefulResponses => onChange({ statefulResponses })} />
     <ModelCompatControl label={zh ? "优先使用 WebSockets" : "Prefer WebSockets"} value={draft.preferWebsockets} onChange={preferWebsockets => onChange({ preferWebsockets })} />
     <BedrockMessagesControl value={draft.bedrockMessagesApi} onChange={bedrockMessagesApi => onChange({ bedrockMessagesApi })} />
+    <ModelRequestFields draft={draft} onChange={onChange} />
     <div className="field"><label htmlFor={`${id}-premium`}>{zh ? "费用倍率" : "Premium Multiplier"}</label>
       <input id={`${id}-premium`} className="input mono" placeholder={placeholder} value={draft.premiumMultiplier} onChange={event => onChange({ premiumMultiplier: event.target.value })} />
     </div>

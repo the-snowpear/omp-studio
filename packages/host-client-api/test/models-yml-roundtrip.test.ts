@@ -6,6 +6,45 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { createOmpModelsService } from "../src/omp-models-adapter.js";
 
+test("request options round-trip for custom and catalog models, clear to inheritance, and retain unknown YAML", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "studio-request-options-"));
+  const file = join(directory, "models.yml");
+  const service = createOmpModelsService({ agentDir: directory });
+  const options = {
+    supportsNoneToolChoice: false, supportsPromptCacheBreakpoints: true, neutralizeDeepseekSpecialTokens: false,
+    thinkingFormat: "qwen-chat-template", promptCacheSessionHeader: "x-cache-session", sessionHeader: "x-session",
+    voice: "alloy", speechFormats: ["mp3", "pcm"],
+  };
+  const base = { id: "gateway", name: "Gateway", api: "openai-completions", auth: { type: "none" as const } };
+  try {
+    await writeFile(file, "providers:\n  gateway:\n    extra: keep\n    models:\n      - id: custom\n        futureField: keep\n        compat:\n          futureCompat: keep\n    modelOverrides:\n      catalog:\n        futureField: keep\n        compat:\n          futureCompat: keep\n");
+    await service.upsertProvider({ ...base, models: [{ id: "custom", ...options }], modelOverrides: { catalog: options } });
+    const saved = parseYaml(await readFile(file, "utf8")).providers.gateway;
+    for (const row of [saved.models[0], saved.modelOverrides.catalog]) {
+      assert.equal(row.compat.supportsNoneToolChoice, false);
+      assert.equal(row.compat.neutralizeDeepseekSpecialTokens, false);
+      assert.equal(row.compat.thinkingFormat, options.thinkingFormat);
+      assert.equal(row.compat.promptCacheSessionHeader, "x-cache-session");
+      assert.equal(row.compat.sessionHeader, "x-session");
+      assert.equal(row.compat.supportsPromptCacheBreakpoints, true);
+      assert.equal(row.voice, "alloy");
+      assert.deepEqual(row.speechFormats, ["mp3", "pcm"]);
+    }
+    const config = await service.get();
+    const custom = config.providers.find(provider => provider.id === "gateway")!.models.find(model => model.id === "custom")!;
+    for (const key of Object.keys(options)) assert.deepEqual((custom as unknown as Record<string, unknown>)[key], options[key as keyof typeof options]);
+    await service.upsertProvider({ ...base, models: [{ id: "custom" }], modelOverrides: { catalog: {} } });
+    const cleared = parseYaml(await readFile(file, "utf8")).providers.gateway;
+    for (const row of [cleared.models[0], cleared.modelOverrides.catalog]) {
+      assert.equal(row.futureField, "keep");
+      assert.deepEqual(row.compat, { futureCompat: "keep" });
+      assert.equal(row.voice, undefined);
+      assert.equal(row.speechFormats, undefined);
+    }
+    assert.equal(cleared.extra, "keep");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("preserves top-level provider icons and previews bounded raster data from the config folder", async () => {
   const directory = await mkdtemp(join(tmpdir(), "studio-provider-icons-"));
   try {

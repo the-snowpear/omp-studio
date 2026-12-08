@@ -105,7 +105,23 @@ function moveItem<T>(items: readonly T[], index: number, delta: -1 | 1): T[] {
   return next;
 }
 
-function Field({ label, value, disabled, onChange, multiline = false, mono = false, inputMode }: {
+/** The rule read as a sentence fragment: which tools, then the tool it points to instead. */
+function RuleFlow({ rule }: { rule: EditableRule }) {
+  const tools = rule.tools.split(/[\s,]+/u).filter(Boolean);
+  const suggested = text(rule.value.suggestedTool).trim();
+  const policy = text(rule.value.whenPolicy);
+  if (!tools.length && !suggested && !policy) return null;
+  return (
+    <span className="ti-flow" aria-hidden="true">
+      {tools.slice(0, 3).map(tool => <code key={tool}>{tool}</code>)}
+      {tools.length > 3 ? <span className="ti-flow-more">+{tools.length - 3}</span> : null}
+      {suggested ? <><Icon name="arrow-r" extra="xs" /><code className="is-to">{suggested}</code></> : null}
+      {policy ? <span className="ti-flow-policy">{policy}</span> : null}
+    </span>
+  );
+}
+
+function Field({ label, value, disabled, onChange, multiline = false, mono = false, inputMode, wide = false }: {
   label: string;
   value: string;
   disabled: boolean;
@@ -113,10 +129,11 @@ function Field({ label, value, disabled, onChange, multiline = false, mono = fal
   multiline?: boolean;
   mono?: boolean;
   inputMode?: "decimal";
+  wide?: boolean;
 }) {
   const className = `input${mono ? " mono" : ""}`;
   return (
-    <label className="ti-field">
+    <label className={`ti-field${wide ? " is-wide" : ""}`}>
       <span>{label}</span>
       {multiline ? (
         <textarea
@@ -186,9 +203,11 @@ export function ToolInterceptorRulesEditor({ value, disabled, label, save }: {
     </details>
   );
   const ruleEditor = (entryId: number, ruleId: number | undefined, rule: EditableRule, index: number, count: number) => (
-    <div className="ti-rule" key={ruleId ?? entryId}>
-      <div className="ti-rule-heading">
-        <span>{t("toolInterceptor.rule", { index: index + 1 })}</span>
+    <div className={`ti-rule${ruleId === undefined ? " is-standalone" : ""}`} key={ruleId ?? entryId}>
+      {/* A standalone rule is already titled by its entry; only nested rules carry their own heading. */}
+      {ruleId !== undefined ? <div className="ti-rule-heading">
+        <span className="ti-rule-title">{t("toolInterceptor.rule", { index: index + 1 })}</span>
+        <RuleFlow rule={rule} />
         {ruleId !== undefined ? (
           <span className="bash-rule-tools">
             <button
@@ -213,47 +232,62 @@ export function ToolInterceptorRulesEditor({ value, disabled, label, save }: {
             </button>
           </span>
         ) : null}
-      </div>
-      <div className="ti-fields">
-        <Field
-          label={t("toolInterceptor.tools")} value={rule.tools} disabled={disabled} mono
-          onChange={value => updateField(entryId, ruleId, "tools", value)}
-        />
-        <Field
-          label={t("toolInterceptor.suggestedTool")} value={text(rule.value.suggestedTool)} disabled={disabled} mono
-          onChange={value => updateField(entryId, ruleId, "suggestedTool", value)}
-        />
-        <label className="ti-field">
-          <span>{t("toolInterceptor.whenPolicy")}</span>
-          <AppSelect
-            className="select" value={text(rule.value.whenPolicy)} disabled={disabled}
-            onChange={event => updateField(entryId, ruleId, "whenPolicy", event.target.value)}
-          >
-            <option value="">{t("toolInterceptor.anyPolicy")}</option>
-            <option value="prompt">prompt</option>
-            <option value="allow">allow</option>
-          </AppSelect>
-        </label>
-        <Field
-          label={t("toolInterceptor.pattern")} value={text(rule.value.pattern)} disabled={disabled} mono
-          onChange={value => updateField(entryId, ruleId, "pattern", value)}
-        />
-        <Field
-          label={t("toolInterceptor.flags")} value={text(rule.value.flags)} disabled={disabled} mono
-          onChange={value => updateField(entryId, ruleId, "flags", value)}
-        />
-        <Field
-          label={t("toolInterceptor.threshold")} inputMode="decimal" value={rule.threshold} disabled={disabled} mono
-          onChange={value => updateField(entryId, ruleId, "threshold", value)}
-        />
-        <Field
-          label={t("toolInterceptor.question")} value={text(rule.value.question)} disabled={disabled} multiline
-          onChange={value => updateField(entryId, ruleId, "question", value)}
-        />
-        <Field
-          label={t("toolInterceptor.message")} value={text(rule.value.message)} disabled={disabled} multiline
-          onChange={value => updateField(entryId, ruleId, "message", value)}
-        />
+      </div> : null}
+      <div className="ti-sections">
+        <fieldset className="ti-section is-match">
+          <legend><Icon name="filter" extra="xs" />{t("toolInterceptor.matchSection")}</legend>
+          <div className="ti-fields">
+            <Field
+              label={t("toolInterceptor.tools")} value={rule.tools} disabled={disabled} mono
+              onChange={value => updateField(entryId, ruleId, "tools", value)}
+            />
+            <label className="ti-field">
+              <span>{t("toolInterceptor.whenPolicy")}</span>
+              <AppSelect
+                className="select" value={text(rule.value.whenPolicy)} disabled={disabled}
+                onChange={event => updateField(entryId, ruleId, "whenPolicy", event.target.value)}
+              >
+                <option value="">{t("toolInterceptor.anyPolicy")}</option>
+                <option value="prompt">prompt</option>
+                <option value="allow">allow</option>
+              </AppSelect>
+            </label>
+            <Field
+              label={t("toolInterceptor.pattern")} value={text(rule.value.pattern)} disabled={disabled} mono
+              onChange={value => updateField(entryId, ruleId, "pattern", value)}
+            />
+            <Field
+              label={t("toolInterceptor.flags")} value={text(rule.value.flags)} disabled={disabled} mono
+              onChange={value => updateField(entryId, ruleId, "flags", value)}
+            />
+          </div>
+        </fieldset>
+        <fieldset className="ti-section is-judge">
+          <legend><Icon name="brain" extra="xs" />{t("toolInterceptor.judgeSection")}</legend>
+          <div className="ti-fields">
+            <Field
+              label={t("toolInterceptor.question")} value={text(rule.value.question)} disabled={disabled} multiline
+              onChange={value => updateField(entryId, ruleId, "question", value)}
+            />
+            <Field
+              label={t("toolInterceptor.threshold")} inputMode="decimal" value={rule.threshold} disabled={disabled} mono
+              onChange={value => updateField(entryId, ruleId, "threshold", value)}
+            />
+          </div>
+        </fieldset>
+        <fieldset className="ti-section is-outcome">
+          <legend><Icon name="steering" extra="xs" />{t("toolInterceptor.outcomeSection")}</legend>
+          <div className="ti-fields">
+            <Field
+              label={t("toolInterceptor.suggestedTool")} value={text(rule.value.suggestedTool)} disabled={disabled} mono
+              onChange={value => updateField(entryId, ruleId, "suggestedTool", value)}
+            />
+            <Field
+              label={t("toolInterceptor.message")} value={text(rule.value.message)} disabled={disabled} multiline wide
+              onChange={value => updateField(entryId, ruleId, "message", value)}
+            />
+          </div>
+        </fieldset>
       </div>
     </div>
   );
@@ -261,8 +295,11 @@ export function ToolInterceptorRulesEditor({ value, disabled, label, save }: {
   return (
     <section className="ti-editor" role="group" aria-label={label}>
       <div className="ti-guidance">
-        <p>{t("toolInterceptor.judgeNote")}</p>
-        <p>{t("toolInterceptor.failOpenNote")}</p>
+        <span className="ti-guidance-icon" aria-hidden="true"><Icon name="info" extra="sm" /></span>
+        <div>
+          <p>{t("toolInterceptor.judgeNote")}</p>
+          <p>{t("toolInterceptor.failOpenNote")}</p>
+        </div>
       </div>
       {entries.map((entry, index) => {
         if (entry.kind === "preserved") {
@@ -276,11 +313,13 @@ export function ToolInterceptorRulesEditor({ value, disabled, label, save }: {
         return (
           <article className={`ti-entry${entry.kind === "group" ? " is-group" : ""}`} key={entry.id}>
             <header className="ti-entry-head">
+              <span className="ti-entry-icon" aria-hidden="true"><Icon name={entry.kind === "group" ? "folder" : "filter"} extra="sm" /></span>
               <strong>
                 {entry.kind === "group"
                   ? t("toolInterceptor.pathGroup", { index: index + 1 })
                   : t("toolInterceptor.rule", { index: index + 1 })}
               </strong>
+              {entry.kind === "rule" ? <RuleFlow rule={entry} /> : null}
               <span className="bash-rule-tools">
                 <button
                   className="icon-btn" type="button" aria-label={t("toolInterceptor.moveEntryUp")}
@@ -303,7 +342,9 @@ export function ToolInterceptorRulesEditor({ value, disabled, label, save }: {
               </span>
             </header>
             {entry.kind === "group" ? (
-              <div className="ti-paths">
+              <fieldset className="ti-section is-paths">
+                <legend><Icon name="folder-open" extra="xs" />{t("toolInterceptor.pathSection")}</legend>
+                <div className="ti-paths">
                 {PATH_KEYS.map(key => entry.pathDrafts[key] === undefined ? null : (
                   <Field
                     key={key} label={key} value={entry.pathDrafts[key]} disabled={disabled} mono
@@ -328,7 +369,8 @@ export function ToolInterceptorRulesEditor({ value, disabled, label, save }: {
                     </AppSelect>
                   </label>
                 ) : null}
-              </div>
+                </div>
+              </fieldset>
             ) : null}
             {entry.kind === "rule"
               ? ruleEditor(entry.id, undefined, entry, index, entries.length)
@@ -365,7 +407,7 @@ export function ToolInterceptorRulesEditor({ value, disabled, label, save }: {
           <Icon name="plus" extra="sm" />{t("toolInterceptor.addPathGroup")}
         </button>
         <button
-          type="button" className="btn small outline" disabled={disabled || !dirty}
+          type="button" className={`btn small ${dirty ? "primary" : "outline"}`} disabled={disabled || !dirty}
           onClick={() => save(entriesValue(entries))}
         >
           {t("toolInterceptor.save")}

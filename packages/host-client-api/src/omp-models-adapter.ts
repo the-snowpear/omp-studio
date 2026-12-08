@@ -1,3 +1,4 @@
+import { MODEL_COMPAT_BOOLEAN_KEYS, MODEL_COMPAT_TEXT_KEYS, modelRequestOptions, type ModelRequestOptions } from "@omp-studio/client-contract";
 import { createModelCatalogService, createModelOriginStore, type CatalogSourceDescriptor } from "./model-adaptation.js";
 import { isOpenRouterPlaceholderMaxTokens, parseOpenRouterPricing, parseOpenRouterReasoning } from "./model-catalog-sources.js";
 import { hostText } from "./locale.js";
@@ -919,7 +920,7 @@ function costOf(value: YamlValue | undefined): ModelCostMeta | undefined {
   };
 }
 
-function extrasFromYaml(entry: Record<string, YamlValue>): {
+function extrasFromYaml(entry: Record<string, YamlValue>): ModelRequestOptions & {
   bedrockMessagesApi?: boolean;
   requiresThinkingPresence?: boolean;
   extendedCacheTtlBeta?: boolean;
@@ -943,13 +944,17 @@ function extrasFromYaml(entry: Record<string, YamlValue>): {
   const remoteCompaction = remoteCompactionOf(entry.remoteCompaction);
   const api = stringOf(entry.api);
   const baseUrl = stringOf(entry.baseUrl);
+  const compat = asRecord(entry.compat) ?? {};
+  const requestOptions: ModelRequestOptions = {
+    ...Object.fromEntries(MODEL_COMPAT_BOOLEAN_KEYS.filter(key => typeof compat[key] === "boolean").map(key => [key, compat[key]])),
+    ...Object.fromEntries(MODEL_COMPAT_TEXT_KEYS.filter(key => typeof compat[key] === "string").map(key => [key, compat[key]])),
+    ...(typeof entry.voice === "string" ? { voice: entry.voice } : {}),
+    ...(Array.isArray(entry.speechFormats) ? { speechFormats: entry.speechFormats as string[] } : {}),
+  };
   return {
-    ...(typeof asRecord(entry.compat)?.requiresThinkingPresence === "boolean" ? { requiresThinkingPresence: asRecord(entry.compat)!.requiresThinkingPresence as boolean } : {}),
+    ...requestOptions,
     ...(typeof entry.preferWebsockets === "boolean" ? { preferWebsockets: entry.preferWebsockets } : {}),
-    ...(typeof asRecord(entry.compat)?.statefulResponses === "boolean" ? { statefulResponses: asRecord(entry.compat)!.statefulResponses as boolean } : {}),
-    ...(typeof asRecord(entry.compat)?.extendedCacheTtlBeta === "boolean" ? { extendedCacheTtlBeta: asRecord(entry.compat)!.extendedCacheTtlBeta as boolean } : {}),
     ...(typeof entry.omitMaxOutputTokens === "boolean" ? { omitMaxOutputTokens: entry.omitMaxOutputTokens } : {}),
-    ...(typeof asRecord(entry.compat)?.bedrockMessagesApi === "boolean" ? {bedrockMessagesApi: asRecord(entry.compat)!.bedrockMessagesApi as boolean} : {}),
     ...(premiumMultiplier === undefined ? {} : { premiumMultiplier }),
     ...(imageCountBudget === undefined ? {} : { imageCountBudget }),
     ...(headers ? { headers } : {}),
@@ -1015,10 +1020,7 @@ function yamlModels(id: string, models: Array<Record<string, YamlValue>> | undef
       ...(extras.api === undefined ? {} : { api: extras.api }),
       ...(extras.baseUrl === undefined ? {} : { baseUrl: extras.baseUrl }),
       ...(extras.omitMaxOutputTokens === undefined ? {} : { omitMaxOutputTokens: extras.omitMaxOutputTokens }),
-      ...(extras.bedrockMessagesApi === undefined ? {} : { bedrockMessagesApi: extras.bedrockMessagesApi }),
-      ...(extras.requiresThinkingPresence === undefined ? {} : { requiresThinkingPresence: extras.requiresThinkingPresence }),
-      ...(extras.extendedCacheTtlBeta === undefined ? {} : { extendedCacheTtlBeta: extras.extendedCacheTtlBeta }),
-      ...(extras.statefulResponses === undefined ? {} : { statefulResponses: extras.statefulResponses }),
+      ...modelRequestOptions(extras),
       ...(extras.preferWebsockets === undefined ? {} : { preferWebsockets: extras.preferWebsockets }),
       ...(extras.premiumMultiplier === undefined ? {} : { premiumMultiplier: extras.premiumMultiplier }),
       ...(extras.imageCountBudget === undefined ? {} : { imageCountBudget: extras.imageCountBudget }),
@@ -1062,10 +1064,7 @@ function yamlModelOverrides(raw: YamlValue | undefined): ModelProviderRecord["mo
       ...(image === undefined ? {} : { image }),
       ...(cost ? { cost } : {}),
       ...(extras.omitMaxOutputTokens === undefined ? {} : { omitMaxOutputTokens: extras.omitMaxOutputTokens }),
-      ...(extras.bedrockMessagesApi === undefined ? {} : { bedrockMessagesApi: extras.bedrockMessagesApi }),
-      ...(extras.requiresThinkingPresence === undefined ? {} : { requiresThinkingPresence: extras.requiresThinkingPresence }),
-      ...(extras.extendedCacheTtlBeta === undefined ? {} : { extendedCacheTtlBeta: extras.extendedCacheTtlBeta }),
-      ...(extras.statefulResponses === undefined ? {} : { statefulResponses: extras.statefulResponses }),
+      ...modelRequestOptions(extras),
       ...(extras.preferWebsockets === undefined ? {} : { preferWebsockets: extras.preferWebsockets }),
       ...(extras.premiumMultiplier === undefined ? {} : { premiumMultiplier: extras.premiumMultiplier }),
       ...(extras.imageCountBudget === undefined ? {} : { imageCountBudget: extras.imageCountBudget }),
@@ -1101,7 +1100,7 @@ function applyOverrideToCatalog(
     ...(override.image === undefined ? {} : { image: override.image }),
     ...(override.cost === undefined ? {} : { cost: override.cost }),
     ...(override.omitMaxOutputTokens === undefined ? {} : { omitMaxOutputTokens: override.omitMaxOutputTokens }),
-    ...(override.bedrockMessagesApi === undefined ? {} : { bedrockMessagesApi: override.bedrockMessagesApi }),
+    ...modelRequestOptions(override),
     ...(override.premiumMultiplier === undefined ? {} : { premiumMultiplier: override.premiumMultiplier }),
     ...(override.imageCountBudget === undefined ? {} : { imageCountBudget: override.imageCountBudget }),
     ...(override.headers ? { headers: override.headers } : {}),

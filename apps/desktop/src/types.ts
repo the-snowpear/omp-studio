@@ -54,6 +54,7 @@ export interface DesktopHostComposition {
   ): Promise<void>;
   /** Main-only reversible native extension gate; never used by forced teardown. */
   confirmClose?(): Promise<boolean>;
+  inputPreferences?(): Promise<import("@omp-studio/studio-protocol").InputPreferences | undefined>;
   /** Graceful close: client-session close, Host shutdown, authority release. */
   shutdown(): Promise<void>;
   /**
@@ -200,6 +201,8 @@ export interface DesktopApplicationDeps {
   }) => DesktopTray | undefined;
   /** Native confirmation before a tray-initiated quit while sessions are busy. */
   readonly confirmBeforeQuit?: () => Promise<boolean>;
+  readonly confirmInputExit?: () => Promise<boolean>;
+  readonly showRepeatExitHint?: () => void;
   readonly confirmQuitWhileBusy?: (context?: { readonly busy: boolean; readonly scheduledPromptsCount: number }) => Promise<boolean>;
   /** Actually quit the app (Electron `app.quit()` in production). */
   readonly quit: () => void;

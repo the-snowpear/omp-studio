@@ -1,3 +1,4 @@
+import { modelRequestOptions } from "@omp-studio/client-contract";
 import { createModelParameterDraft, effectiveModelParameters, effectiveParameterSources, type ModelParameterDraft } from "../modelParameterDraft";
 import { thinkingForRoleModel, sameModelParameter, modelParameterValues } from "@omp-studio/client-contract";
 import type { AvailableModelRecord, ModelCatalogEntry, ModelConfigReadModel, ModelCostMeta, ModelPresetItem, ModelProviderRecord, ModelProviderRemoteCompaction, ModelProviderUpsertInput, ModelRoleRecord } from "@omp-studio/client-contract";
@@ -63,6 +64,14 @@ function sharedModelForm(from: DraftOverride | ModelCatalogEntry | undefined, co
     extendedCacheTtlBeta: from?.extendedCacheTtlBeta === undefined ? "" : from.extendedCacheTtlBeta ? "true" : "false",
     statefulResponses: from?.statefulResponses === undefined ? "" : from.statefulResponses ? "true" : "false",
     preferWebsockets: from?.preferWebsockets === undefined ? "" : from.preferWebsockets ? "true" : "false",
+    supportsNoneToolChoice: from?.supportsNoneToolChoice === undefined ? "" : from.supportsNoneToolChoice ? "true" : "false",
+    supportsPromptCacheBreakpoints: from?.supportsPromptCacheBreakpoints === undefined ? "" : from.supportsPromptCacheBreakpoints ? "true" : "false",
+    neutralizeDeepseekSpecialTokens: from?.neutralizeDeepseekSpecialTokens === undefined ? "" : from.neutralizeDeepseekSpecialTokens ? "true" : "false",
+    thinkingFormat: from?.thinkingFormat ?? "",
+    promptCacheSessionHeader: from?.promptCacheSessionHeader ?? "",
+    sessionHeader: from?.sessionHeader ?? "",
+    voice: from?.voice ?? "",
+    speechFormats: [...(from?.speechFormats ?? [])],
     name: from?.name ?? "",
     costIn: cost?.input !== undefined ? String(cost.input) : "",
     costOut: cost?.output !== undefined ? String(cost.output) : "",
@@ -114,6 +123,15 @@ function parseOptionalNumber(text: string): number | undefined {
 
 function sharedAdvancedFieldsFromForm(form: SharedModelForm): DraftOverride {
   const next: DraftOverride = {};
+  for (const key of ["supportsNoneToolChoice", "supportsPromptCacheBreakpoints", "neutralizeDeepseekSpecialTokens"] as const) {
+    const value = triState(form[key]);
+    if (value !== undefined) next[key] = value;
+  }
+  for (const key of ["thinkingFormat", "promptCacheSessionHeader", "sessionHeader", "voice"] as const) {
+    const value = form[key].trim();
+    if (value) next[key] = value;
+  }
+  if (form.speechFormats.length > 0) next.speechFormats = [...form.speechFormats];
   const bedrock = triState(form.bedrockMessagesApi);
   if (bedrock !== undefined) next.bedrockMessagesApi = bedrock;
   const requiresThinkingPresence = triState(form.requiresThinkingPresence);
@@ -335,10 +353,7 @@ function sameSharedModelFields(left: DraftOverride, right: DraftOverride): boole
     && left.reasoning === right.reasoning
     && left.tools === right.tools
     && left.image === right.image
-    && left.bedrockMessagesApi === right.bedrockMessagesApi
-    && left.requiresThinkingPresence === right.requiresThinkingPresence
-    && left.extendedCacheTtlBeta === right.extendedCacheTtlBeta
-    && left.statefulResponses === right.statefulResponses
+    && sameModelParameter(modelRequestOptions(left), modelRequestOptions(right))
     && left.preferWebsockets === right.preferWebsockets
     && left.premiumMultiplier === right.premiumMultiplier
     && left.imageCountBudget === right.imageCountBudget
@@ -493,10 +508,7 @@ export function providerUpsertFromDraft(editor: Draft, contentHash?: string): Mo
       ...(model.api ? { api: model.api } : {}),
       ...(model.baseUrl ? { baseUrl: model.baseUrl } : {}),
       ...(model.omitMaxOutputTokens ? { omitMaxOutputTokens: true } : {}),
-      ...(model.bedrockMessagesApi === undefined ? {} : { bedrockMessagesApi: model.bedrockMessagesApi }),
-      ...(model.requiresThinkingPresence === undefined ? {} : { requiresThinkingPresence: model.requiresThinkingPresence }),
-      ...(model.extendedCacheTtlBeta === undefined ? {} : { extendedCacheTtlBeta: model.extendedCacheTtlBeta }),
-      ...(model.statefulResponses === undefined ? {} : { statefulResponses: model.statefulResponses }),
+      ...modelRequestOptions(model),
       ...(model.preferWebsockets === undefined ? {} : { preferWebsockets: model.preferWebsockets }),
       ...(model.premiumMultiplier === undefined ? {} : { premiumMultiplier: model.premiumMultiplier }),
       ...(model.imageCountBudget === undefined ? {} : { imageCountBudget: model.imageCountBudget }),

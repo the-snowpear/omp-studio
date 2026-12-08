@@ -37,6 +37,7 @@ export function quoteMentionPath(path: string): string {
 }
 
 export function serializeChip(chip: ComposerChip, imageIndex?: number): string {
+  if (chip.atom?.type === "mention") return chip.atom.url;
   switch (chip.kind) {
     case "secret": return chip.secretAtom?.ephemeral ? "" : `@s:${chip.secretAtom?.id ?? chip.name ?? ""}`;
     case "video": return chip.atom?.type === "video" ? `$$VID${chip.atom.ref ?? chip.atom.n}$$` : chip.path ? `@${quoteMentionPath(chip.path)}` : chip.label;

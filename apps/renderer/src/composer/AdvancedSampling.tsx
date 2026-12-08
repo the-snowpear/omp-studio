@@ -3,6 +3,7 @@ import type { StudioClient } from "@omp-studio/client-contract";
 import type { SamplingParameter, SamplingReadModel } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
+import { Icon } from "../icons";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { PREVIEW_SAMPLING } from "../preview/sessionOptionsPreview";
 import "./advancedSampling.css";
@@ -66,24 +67,30 @@ export function AdvancedSampling({ client, sessionId, modelSelector, preview, ca
   }
   const display = (value: number | null) => value === null ? (t("sampling.providerDefault")) : String(value);
   return <details className="advanced-sampling" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{t("sampling.title")}{preview && marks ? <span className="chip gray xs">{t("sampling.demo")}</span> : null}</summary>
+    <summary><Icon name="sliders" extra="sm" />{t("sampling.title")}{preview && marks ? <span className="chip gray xs">{t("sampling.demo")}</span> : null}</summary>
     {open ? <div className="sampling-body">
-      <p className="small muted">{t("sampling.description")}</p>
-      {!readable ? <p className="small muted">{t("sampling.unavailable")}</p> : !model && !error ? <p role="status">{t("sampling.loading")}</p> : null}
-      {error !== undefined ? <p role="alert">{hostErrorMessage(error, t("sampling.failed"))}</p> : null}
-      {model ? PARAMETERS.map(parameter => {
+      <p className="sampling-hint">{t("sampling.description")}</p>
+      {!readable ? <p className="sampling-note">{t("sampling.unavailable")}</p> : !model && !error ? <p className="sampling-note" role="status"><span className="spinner" aria-hidden="true" />{t("sampling.loading")}</p> : null}
+      {error !== undefined ? <p className="sampling-error" role="alert">{hostErrorMessage(error, t("sampling.failed"))}</p> : null}
+      {model ? <div className="sampling-rows">{PARAMETERS.map(parameter => {
         const row = model[parameter];
         const draft = drafts[parameter];
-        return <form className="sampling-row" key={parameter} onSubmit={event => { event.preventDefault(); if (draft !== undefined) void save(parameter, draft === "" ? null : Number(draft)); }}>
-          <label className="sampling-label">{parameter}<input className="input" type="number" step={parameter === "topK" ? "1" : "any"} aria-label={parameter} value={draft ?? (row.authored === null ? "" : String(row.authored))} placeholder={display(row.inherited)} onChange={event => setDrafts(before => ({ ...before, [parameter]: event.target.value }))} disabled={busy || !writable} /></label>
-          <div className="sampling-values">
-            <span className="chip gray xs">{t("sampling.authored")}: {row.authored === null ? (t("sampling.unset")) : display(row.authored)}</span>
-            <span className="chip blue xs">{t("sampling.effective")}: {display(row.effective)}</span>
-            <span className="chip gray xs">{t("sampling.inherited")}: {display(row.inherited)}</span>
-          </div>
-          <div className="sampling-actions"><button className="btn small primary" disabled={busy || !writable || draft === undefined}>{t("sampling.apply")}</button><button className="btn small ghost" type="button" aria-label={t("sampling.resetParameter", { parameter })} disabled={busy || !writable || row.authored === null} onClick={() => void save(parameter, null)}>{t("sampling.reset")}</button></div>
+        const authored = row.authored !== null;
+        return <form className="sampling-row" key={parameter} data-authored={authored} data-dirty={draft !== undefined} onSubmit={event => { event.preventDefault(); if (draft !== undefined) void save(parameter, draft === "" ? null : Number(draft)); }}>
+          <span className="sampling-name"><code>{parameter}</code>{authored ? <span className="sampling-flag">{t("sampling.authored")}</span> : null}</span>
+          {/* Input, Apply and Reset read as one control; the value trail below says where the effective number comes from. */}
+          <span className="sampling-field">
+            <input type="number" step={parameter === "topK" ? "1" : "any"} aria-label={parameter} value={draft ?? (authored ? String(row.authored) : "")} placeholder={display(row.inherited)} onChange={event => setDrafts(before => ({ ...before, [parameter]: event.target.value }))} disabled={busy || !writable} />
+            <button className="sampling-action is-apply" aria-label={t("sampling.apply")} data-tip={t("sampling.apply")} disabled={busy || !writable || draft === undefined}><Icon name="check" extra="sm" /></button>
+            <button className="sampling-action" type="button" aria-label={t("sampling.resetParameter", { parameter })} data-tip={t("sampling.reset")} disabled={busy || !writable || !authored} onClick={() => void save(parameter, null)}><Icon name="undo" extra="sm" /></button>
+          </span>
+          <span className="sampling-trail">
+            <span className="sampling-inherited">{t("sampling.inherited")}: {display(row.inherited)}</span>
+            <Icon name="arrow-r" extra="xs" />
+            <span className="sampling-effective">{t("sampling.effective")}: {display(row.effective)}</span>
+          </span>
         </form>;
-      }) : null}
+      })}</div> : null}
     </div> : null}
   </details>;
 }

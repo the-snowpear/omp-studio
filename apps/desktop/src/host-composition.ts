@@ -1518,6 +1518,11 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     return await (this.#runtimeSession?.confirmClose?.() ?? true);
   }
 
+  async inputPreferences(): Promise<import("@omp-studio/studio-protocol").InputPreferences | undefined> {
+    const response = await this.#facade.query({ queryName: "composer.preferences.get", input: {} });
+    return response.ok ? response.result : undefined;
+  }
+
   /**
    * Residents read model is authoritative when available (same convention
    * as the renderer thread badges); fall back to the current session

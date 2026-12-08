@@ -14,7 +14,7 @@ it.each(["real", "preview-on", "preview-off"])("renders M6 %s and preserves prov
   expect(await screen.findByRole("switch", { name: "云端朗读（TTS）" })).toBeTruthy();
   expect(screen.getByRole("status", { name: "规则建议改用" })).toBeTruthy();
   expect(screen.getByText("已由用户拒绝")).toBeTruthy();
-  const icon = screen.getByLabelText("供应商图标");
+  const icon = screen.getByLabelText("Runtime 供应商图标");
   fireEvent.change(icon, { target: { value: "cpu" } });
   fireEvent.change(screen.getByLabelText("触发时显示的指引"), { target: { value: "Keep this draft" } });
   view.rerender(page("en"));

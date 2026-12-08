@@ -5,7 +5,7 @@ import { RasterPreview, TerminalGraphicView } from "../TerminalGraphicView";
 import { TerminalGraphicsDecoder } from "../terminalGraphics";
 import { createContext, memo, useContext, useMemo, useRef, type ComponentProps, type MouseEvent } from "react";
 import type { JsonValue } from "@omp-studio/client-contract";
-import { Icon } from "../icons";
+import { Icon, type IconName } from "../icons";
 import { bashDisplay } from "./bashDisplay";
 import { ChunkedRows, ChunkedText } from "./textChunks";
 import { renderGrepMatches, useGrepMatches, type GrepSearch } from "./grepHighlight";
@@ -41,7 +41,7 @@ import { CompletionRing, JobTile, type JobTileData } from "./JobWidget";
 import { MarkdownText } from "./markdown";
 import { SpillLink, hasStudioInternalScheme, isStudioInternalUri } from "./SpillLink";
 import { parseMergeRequestLink } from "../git/mrLink";
-import { useForgeStatus } from "../git/ForgeCollection";
+import { forgeTone, forgeToneIcon, useForgeStatus } from "../git/ForgeCollection";
 import "./gitlabTool.css";
 import type { JobWidgetView } from "@omp-studio/studio-protocol";
 import { ComputerToolMedia } from "../computer/ComputerToolMedia";
@@ -1221,51 +1221,83 @@ function GitLabBody({ tool }: { tool: ToolView }) {
   const checkouts = rows(data.checkouts);
   const failedNames = jsonStringArray(data.failedJobs) ?? [];
   const output = tool.result?.output ?? tool.output ?? jsonString(data.output) ?? "";
-  const headline = op === "job_log" ? (zh ? "任务日志" : "Job log")
-    : op === "mr_checkout" ? (zh ? "检出合并请求" : "Merge request checkouts")
-      : op.startsWith("pipeline") ? (zh ? "持续集成流水线" : "CI pipelines")
-        : op === "search_mrs" || mr?.kind === "list" ? (zh ? "合并请求列表" : "Merge requests")
-          : mr?.kind === "diff" ? (zh ? "合并请求差异" : "Merge request diff")
-            : op === "mr_discussions" ? (zh ? "合并请求讨论" : "Merge request discussions")
-              : op.startsWith("mr_") || mr ? (zh ? "合并请求" : "Merge request") : "GitLab";
+  const [headline, headIcon]: [string, IconName] = op === "job_log" ? [zh ? "任务日志" : "Job log", "console"]
+    : op === "mr_checkout" ? [zh ? "检出合并请求" : "Merge request checkouts", "worktree"]
+      : op.startsWith("pipeline") ? [zh ? "持续集成流水线" : "CI pipelines", "pulse"]
+        : op === "search_mrs" || mr?.kind === "list" ? [zh ? "合并请求列表" : "Merge requests", "pull-request"]
+          : mr?.kind === "diff" ? [zh ? "合并请求差异" : "Merge request diff", "diff"]
+            : op === "mr_discussions" ? [zh ? "合并请求讨论" : "Merge request discussions", "message"]
+              : op.startsWith("mr_") || mr ? [zh ? "合并请求" : "Merge request", "pull-request"] : ["GitLab", "branch"];
   const pipelineId = watch?.pipelineId ?? data.pipelineId ?? fields.pipeline;
   const jobId = data.jobId ?? fields.job;
   const state = jsonString(watch?.status ?? data.status);
+  const stateTone = forgeTone(state);
+  const facts: Array<readonly [string, IconName, string]> = [];
+  const fact = (label: string, icon: IconName, value: JsonValue | undefined, id = false) => {
+    const text = displayValue(value);
+    if (text === undefined || text === "") return;
+    facts.push([label, icon, id && /^\d+$/.test(String(text)) ? `#${text}` : String(text)]);
+  };
+  fact(zh ? "项目" : "Project", "folder", data.repo ?? fields.repo);
+  fact(zh ? "流水线" : "Pipeline", "pulse", pipelineId, true);
+  fact(zh ? "任务" : "Job", "console", jobId, true);
+  fact(zh ? "分支" : "Branch", "branch", watch?.ref ?? data.branch ?? fields.ref);
+  const groupHead = (label: string, count: number) => <div className="tc-gl-group-head">{label}<span className="tc-gl-count">{count}</span></div>;
   return <div className="tc-gitlab">
-    <div className="tc-label"><Icon name="branch" extra="sm" /> {headline}</div>
-    <Kv pairs={[
-      [zh ? "项目" : "Project", data.repo ?? fields.repo],
-      [zh ? "流水线" : "Pipeline", pipelineId],
-      [zh ? "任务" : "Job", jobId],
-      [zh ? "分支" : "Branch", watch?.ref ?? data.branch ?? fields.ref],
-      [zh ? "状态" : "Status", state ? status(state) : undefined],
-    ]} />
+    <div className="tc-gl-head">
+      <span className="tc-gl-icon" aria-hidden="true"><Icon name={headIcon} extra="sm" /></span>
+      <span className="tc-gl-title">{headline}</span>
+      {state ? <span className="tc-gl-pill" data-tone={stateTone}><Icon name={forgeToneIcon(stateTone)} extra="xs" />{status(state)}</span> : null}
+    </div>
+    {facts.length ? <div className="tc-gl-facts">{facts.map(([label, icon, value]) => <span className="tc-gl-fact" key={label}>
+      <Icon name={icon} extra="xs" /><span className="k">{label}</span><span className="v">{value}</span>
+    </span>)}</div> : null}
     {path && mr ? <SpillLink uri={path}>{path}</SpillLink> : null}
     {jobs.length ? <section className="tc-forge-group" aria-label={zh ? "流水线任务" : "Pipeline jobs"}>
-      {jobs.map((job, index) => <div className="tc-forge-row" key={jsonNumber(job.id) ?? index}>
-        <strong>{jsonString(job.name)}</strong><span>{jsonString(job.stage)}</span>
-        <span className="chip xs gray">{status(jsonString(job.status))}</span>
-        {jsonString(job.failureReason) ? <small>{jsonString(job.failureReason)}</small> : null}
-      </div>)}
+      {groupHead(zh ? "流水线任务" : "Pipeline jobs", jobs.length)}
+      {jobs.map((job, index) => {
+        const jobStatus = jsonString(job.status);
+        const tone = forgeTone(jobStatus);
+        return <div className="tc-forge-row" key={jsonNumber(job.id) ?? index}>
+          <span className="tc-gl-dot" data-tone={tone} aria-hidden="true"><Icon name={forgeToneIcon(tone)} extra="xs" /></span>
+          <strong>{jsonString(job.name)}</strong>
+          {jsonString(job.stage) ? <span className="tc-gl-stage">{jsonString(job.stage)}</span> : null}
+          <span className="tc-gl-pill" data-tone={tone}>{status(jobStatus)}</span>
+          {jsonString(job.failureReason) ? <small>{jsonString(job.failureReason)}</small> : null}
+        </div>;
+      })}
     </section> : null}
-    {failed.length || failedNames.length ? <section className="tc-forge-group" aria-label={zh ? "失败任务" : "Failed jobs"}>
-      <div className="tc-label">{zh ? "失败任务" : "Failed jobs"}</div>
+    {failed.length || failedNames.length ? <section className="tc-forge-group is-failed" aria-label={zh ? "失败任务" : "Failed jobs"}>
+      {groupHead(zh ? "失败任务" : "Failed jobs", failed.length || failedNames.length)}
       {failed.length ? failed.map((job, index) => <details key={jsonNumber(job.jobId) ?? index} className="tc-forge-log">
-        <summary>{jsonString(job.jobName)}{job.stage ? " · " + jsonString(job.stage) : ""}</summary>
+        <summary>
+          <Icon name="chevron-r" extra="xs" />
+          <span className="tc-gl-dot" data-tone="fail" aria-hidden="true"><Icon name="x" extra="xs" /></span>
+          <strong>{jsonString(job.jobName)}</strong>
+          {jsonString(job.stage) ? <span className="tc-gl-stage">{jsonString(job.stage)}</span> : null}
+        </summary>
         {job.available === true && typeof job.tail === "string"
           ? <ScrollPane className="tc-scroll"><ChunkedText text={job.tail} /></ScrollPane>
           : <p className="tc-note">{jsonString(job.unavailableReason) ?? (zh ? "日志暂不可用" : "Log unavailable")}</p>}
-      </details>) : failedNames.map((name, index) => <div className="tc-forge-row" key={index}>{name}</div>)}
+      </details>) : failedNames.map((name, index) => <div className="tc-forge-row" key={index}>
+        <span className="tc-gl-dot" data-tone="fail" aria-hidden="true"><Icon name="x" extra="xs" /></span><strong>{name}</strong>
+      </div>)}
     </section> : null}
     {checkouts.length ? <section className="tc-forge-group" aria-label={zh ? "检出结果" : "Checkout results"}>
+      {groupHead(zh ? "检出结果" : "Checkout results", checkouts.length)}
       {checkouts.map((checkout, index) => <div className="tc-forge-checkout" key={index}>
-        <Kv pairs={[
-          [zh ? "合并请求" : "Merge request", checkout.mrIid ? "!" + String(checkout.mrIid) : undefined],
-          [zh ? "分支" : "Branch", checkout.branch],
-          [zh ? "远端" : "Remote", checkout.remote],
-          [zh ? "工作树" : "Worktree", checkout.worktreePath],
-        ]} />
-        {checkout.reused === true ? <span className="chip gray xs">{zh ? "已复用" : "Reused"}</span> : null}
+        <span className="tc-gl-dot" data-tone={checkout.reused === true ? "muted" : "pass"} aria-hidden="true"><Icon name="worktree" extra="xs" /></span>
+        <div className="tc-gl-checkout-main">
+          <div className="tc-gl-checkout-title">
+            {checkout.mrIid ? <strong>!{String(checkout.mrIid)}</strong> : null}
+            {jsonString(checkout.branch) ? <code>{jsonString(checkout.branch)}</code> : null}
+            {checkout.reused === true ? <span className="tc-gl-reused">{zh ? "已复用" : "Reused"}</span> : null}
+          </div>
+          <Kv pairs={[
+            [zh ? "远端" : "Remote", checkout.remote],
+            [zh ? "工作树" : "Worktree", checkout.worktreePath],
+          ]} />
+        </div>
       </div>)}
     </section> : null}
     {output ? <div className="tc-forge-output">
@@ -1956,10 +1988,20 @@ export const ToolBody = memo(function ToolBody({ tool, follow }: { tool: ToolVie
     <ToolCardLive.Provider value={live}>
       {tool.truncated === true ? <TruncationMark /> : null}
       {declineNotice?.kind === "redirect" ? <aside className="tc-policy-notice" role="status" aria-label={t("toolInterceptor.redirect")}>
-        <strong>{t("toolInterceptor.redirect")} <code>{declineNotice.suggestedTool ?? declineNotice.toolName}</code></strong>
-        {declineNotice.suggestedTool ? <span className="tc-policy-origin">{t("toolInterceptor.originalTool", { tool: declineNotice.toolName })}</span> : null}
-        {declineNotice.reason ? <p>{declineNotice.reason}</p> : null}
-      </aside> : declineNotice?.kind === "user-refusal" ? <p className="tc-user-refusal" role="status">{t("toolInterceptor.denied")}</p> : null}
+        <span className="tc-policy-icon" aria-hidden="true"><Icon name="steering" extra="sm" /></span>
+        <div className="tc-policy-copy">
+          <strong>{t("toolInterceptor.redirect")}</strong>
+          <span className="tc-policy-swap">
+            {declineNotice.suggestedTool ? <>
+              <code className="is-from" aria-hidden="true" data-tip={t("toolInterceptor.originalTool", { tool: declineNotice.toolName })}>{declineNotice.toolName}</code>
+              <Icon name="arrow-r" extra="xs" />
+              <span className="sr-only">{t("toolInterceptor.originalTool", { tool: declineNotice.toolName })}</span>
+            </> : null}
+            <code className="is-to">{declineNotice.suggestedTool ?? declineNotice.toolName}</code>
+          </span>
+          {declineNotice.reason ? <p>{declineNotice.reason}</p> : null}
+        </div>
+      </aside> : declineNotice?.kind === "user-refusal" ? <p className="tc-user-refusal" role="status"><Icon name="slash" extra="xs" />{t("toolInterceptor.denied")}</p> : null}
       {refusal ? <p role="status" className="tc-label">Edit refusal · {refusal}</p> : null}
       {inner}
       <ToolMedia tool={tool} />

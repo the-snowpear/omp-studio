@@ -39,6 +39,8 @@ import { readStudioPtyInputWaits } from "./job-inspect";
 import type { JobInspection } from "../runtime-features-protocol";
 import { readStudioTaskOptions } from "./task-options-service";
 import { readStudioAgentMessages } from "./agent-messages-service";
+import { StudioComposerMentions } from "./composer-mentions-service";
+import { StudioComposerAttachments } from "./composer-attachment-service";
 
 type ShellRead = Extract<RuntimeViewOperation, { kind: "shell.view.read" }>;
 function shellKey(operation: Pick<ShellRead, "sessionId" | "sourceSessionId" | "agentId" | "toolCallId">): string {
@@ -60,6 +62,8 @@ export class StudioRuntimeViews {
 		operation: Extract<ModelServicesOperation, { kind: keyof ModelServicesQueryInputMap }>,
 	) => Promise<unknown>;
 	#closeAttempt: AbortController | undefined;
+	#mentions: StudioComposerMentions | undefined;
+	#attachments: StudioComposerAttachments | undefined;
 	// One open recorded command shares its journal load and native visualization across replay steps.
 	#recordedShell: { key: string; trace: Promise<ShellTrace | undefined> } | undefined;
 	constructor(
@@ -67,6 +71,8 @@ export class StudioRuntimeViews {
 		readonly audio: StudioLiveAudioService,
 	) {}
 	dispose(): void {
+		this.#mentions?.dispose();
+		this.#attachments?.dispose();
 		this.cancelClose();
 		this.#recordedShell = undefined;
 	}
@@ -114,6 +120,10 @@ export class StudioRuntimeViews {
 			);
 		}
 		switch (operation.kind) {
+			case "composer.attachment.import":
+				return (this.#attachments ??= new StudioComposerAttachments(this.session)).import(operation);
+			case "composer.mentions.read":
+				return (this.#mentions ??= new StudioComposerMentions(this.session)).read(operation.query, operation.scope);
 			case "browser.relayHost.status":
 				return this.relayHostReader!(operation);
 			case "runtime.close.confirm":

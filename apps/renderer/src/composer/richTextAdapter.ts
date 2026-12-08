@@ -40,7 +40,15 @@ export function composerDocToRichText(doc: ComposerDoc): readonly RichTextPart[]
       const atom = chip.atom?.type === "image" ? chip.atom : undefined;
       return [{ type: "image", n: image, ...(atom?.ref === undefined ? {} : { ref: atom.ref }), ...(atom?.dims ? { dims: atom.dims } : {}) }];
     }
-    if (chip.atom) return [chip.atom];
+    if (chip.atom) {
+      if (chip.atom.type === "video") {
+        return [{ ...chip.atom, n: ++video, ...(chip.path && !chip.atom.link ? { link: chip.path } : {}) }];
+      }
+      if (chip.atom.type === "paste") {
+        return [{ ...chip.atom, n: ++paste }];
+      }
+      return [chip.atom];
+    }
     if (chip.kind === "video") return [{ type: "video", n: ++video, ...(chip.path ? { link: chip.path } : {}) }];
     if (chip.kind === "paste") return [{ type: "paste", n: ++paste, content: [], wrapped: true }];
     if (chip.kind === "model") return [{ type: "model", selector: chip.name ?? chip.label, name: chip.label }];
@@ -66,7 +74,7 @@ export function richTextToComposerDoc(rich: RichText, options: { sessionId?: str
       case "paste": chip = { id: newChipId(), kind: "paste", label: `${zh ? "粘贴" : "Paste"}${part.n}`, atom: part, ...(sessionRef ? { sessionRef } : {}) }; break;
       case "model": chip = { id: newChipId(), kind: "model", label: part.name, name: part.selector, atom: part, ...(sessionRef ? { sessionRef } : {}) }; break;
       case "skill": chip = { id: newChipId(), kind: "skill", label: part.name, name: part.name, ...(part.path ? { path: part.path } : {}), atom: part }; break;
-      case "mention": chip = { id: newChipId(), kind: part.category === "folder" ? "dir" : part.category === "agent" ? "agent" : "file", label: part.label || fileLabel(part.url), path: part.url, atom: part }; break;
+      case "mention": chip = { id: newChipId(), kind: part.category === "folder" ? "dir" : part.category === "agent" || part.url.startsWith("agent://") ? "agent" : part.url.startsWith("session://") ? "session" : "file", label: part.label || fileLabel(part.url), path: part.url, atom: part }; break;
     }
     return { type: "chip" as const, chip };
   }) });
@@ -89,11 +97,29 @@ function plainAtom(atom: RichTextAtom): string {
     case "paste": return richTextToPlainCopy(atom.content);
     case "model": return `^${atom.selector}`;
     case "skill": return `/skill:${atom.name}`;
-    case "mention": return `@${atom.url}`;
+    case "mention": return atom.url;
   }
 }
 export function richTextToPlainCopy(rich: RichText): string {
   return flattenRichText(rich).map(part => typeof part === "string" ? part : part.type === "md" ? part.data : plainAtom(part)).join("");
+}
+
+/** Human-readable preview for collapsed paste chips; ephemeral secrets never expose values. */
+export function pastePreviewText(rich: RichText, zh: boolean): string {
+  return flattenRichText(rich).map(part => {
+    if (typeof part === "string") return part;
+    if (part.type === "md") return part.data;
+    if (part.type === "secret") return part.ephemeral ? (zh ? "[受保护的秘密]" : "[Protected secret]") : `@s:${part.id}`;
+    return plainAtom(part);
+  }).join("");
+}
+
+export function richTextHasSecret(rich: RichText): boolean {
+  return flattenRichText(rich).some(part => {
+    if (typeof part === "string" || part.type === "md") return false;
+    if (part.type === "secret") return true;
+    return part.type === "paste" && richTextHasSecret(part.content);
+  });
 }
 
 /** Project clipboard atoms field-by-field, never stringify arbitrary chip objects. */

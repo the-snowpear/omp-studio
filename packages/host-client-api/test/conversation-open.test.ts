@@ -7,7 +7,7 @@ import type { ConversationOpenResult, RuntimeEpoch, RuntimeViewOperation } from 
 
 import { createDefaultHostDiagnosticsFactory, StudioHostClientFacade } from "../src/index.js";
 
-test("facade exposes conversation.open as a typed query", async () => {
+test("facade exposes conversation, peer and Composer Runtime queries", async () => {
   const sessionId = "session-open" as SessionId;
   const result: ConversationOpenResult = {
     target: { kind: "session", sessionId, conversationSessionId: sessionId },
@@ -21,10 +21,15 @@ test("facade exposes conversation.open as a typed query", async () => {
     },
     live: { status: "complete", watermark: 0, events: [] },
   };
+  const mentionResult = { items: [{ id: "git-main", label: "main", category: "vcs", insertText: "git://main" }] };
+  const attachmentResult = { uri: "local://attachment-review.md", path: "/session/local/attachment-review.md" };
+  const reads: RuntimeViewOperation[] = [];
   const runtimeSession = {
     openConversation: async () => result,
     readRuntimeView: async (operation: RuntimeViewOperation) => {
-      assert.deepEqual(operation, { kind: "agent.peers.list", sessionId });
+      reads.push(operation);
+      if (operation.kind === "composer.mentions.read") return mentionResult;
+      if (operation.kind === "composer.attachment.import") return attachmentResult;
       return { peers: [], peerMessagingEnabled: false };
     },
     onConversationEvent: () => () => undefined,
@@ -59,6 +64,19 @@ test("facade exposes conversation.open as a typed query", async () => {
     assert.deepEqual(await facade.query({ queryName: "agent.peers.list", input: { sessionId } }), {
       ok: true, queryName: "agent.peers.list", result: { peers: [], peerMessagingEnabled: false },
     });
+    const mentions = { sessionId, query: "git:", scope: "vcs" as const };
+    assert.deepEqual(await facade.query({ queryName: "composer.mentions.read", input: mentions }), {
+      ok: true, queryName: "composer.mentions.read", result: mentionResult,
+    });
+    const attachment = { sessionId, name: "paste.md", data: "cmV2aWV3", uploadId: "upload-review", final: true };
+    assert.deepEqual(await facade.query({ queryName: "composer.attachment.import", input: attachment }), {
+      ok: true, queryName: "composer.attachment.import", result: attachmentResult,
+    });
+    assert.deepEqual(reads, [
+      { kind: "agent.peers.list", sessionId },
+      { kind: "composer.mentions.read", ...mentions },
+      { kind: "composer.attachment.import", ...attachment },
+    ]);
   } finally {
     await facade.close();
   }

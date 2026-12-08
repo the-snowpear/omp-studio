@@ -1,3 +1,4 @@
+import type { ModelRequestOptions } from "./model-request-options.js";
 import type { ModelThinkingConfig } from "./model-thinking.js";
 import type { ManagedSkillProvenanceView } from "@omp-studio/studio-protocol";
 import type { ProviderEngineDetection, RuntimeModelDiscovery, RuntimeModelThinking } from "@omp-studio/studio-protocol";
@@ -504,16 +505,11 @@ export interface ModelProviderRemoteCompaction {
 }
 
 /** Partial `models.yml` modelOverrides / extra custom-model fields. */
-export interface ModelOverridePatch {
+export interface ModelOverridePatch extends ModelRequestOptions {
   readonly snapcompactShape?: import("./model-adaptation.js").SnapcompactShape;
   readonly maxContextWindow?: number;
   readonly thinkingConfig?: ModelThinkingConfig | null;
   readonly parameterSources?: ModelParameterSources;
-  /** Native compat.bedrockMessagesApi; fits anthropic-messages payloads to Bedrock constraints. */
-  readonly bedrockMessagesApi?: boolean;
-  readonly requiresThinkingPresence?: boolean;
-  readonly extendedCacheTtlBeta?: boolean;
-  readonly statefulResponses?: boolean;
   readonly preferWebsockets?: boolean;
   readonly kind?: import("./model-kinds.js").ModelKind;
   /** Per-model wire API; a runner API (`openai-images`, …) implies its kind. */
@@ -545,14 +541,10 @@ export interface ModelExecutionMetadata {
   readonly promptCacheConfig?: { readonly short?: number; readonly long?: number };
   readonly compatibility?: { readonly supportsMessageThreads?: boolean; readonly toolNamePrefix?: string; readonly statefulResponses?: boolean; readonly preferWebsockets?: boolean; readonly useResponsesLite?: boolean; readonly toolMode?: "code_mode_only" };
 }
-export interface ModelCatalogEntry extends ModelExecutionMetadata {
+export interface ModelCatalogEntry extends ModelExecutionMetadata, ModelRequestOptions {
   readonly thinkingConfig?: ModelThinkingConfig | null;
   readonly parameters?: ModelParameterValues;
   readonly parameterSources?: ModelParameterSources;
-  readonly bedrockMessagesApi?: boolean;
-  readonly requiresThinkingPresence?: boolean;
-  readonly extendedCacheTtlBeta?: boolean;
-  readonly statefulResponses?: boolean;
   readonly preferWebsockets?: boolean;
   readonly kind?: import("./model-kinds.js").ModelKind;
   readonly webSearch?: string;

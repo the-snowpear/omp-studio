@@ -4,6 +4,7 @@ import type { StudioClient } from "@omp-studio/client-contract";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { useI18n } from "../i18n";
+import { Icon } from "../icons";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { invalidateRuntimeSkills } from "./runtimeSkills";
 import "./managedSkills.css";
@@ -61,14 +62,19 @@ export function ForgetSkillDialog({ name, client, sessionId, onForgot, onCancel 
             else if (!event.shiftKey && doc.activeElement === last) { event.preventDefault(); first.focus(); }
           }
         }}>
-        <h2 id={titleId}>{t("skills.forgetTitle")}</h2>
-        <p id={descriptionId}>{t("skills.forgetDescription", { name })}</p>
-        {preview && marks ? <p className="muted">{t("skills.forgetDemo")}</p> : null}
-        {!preview && !sessionId ? <p className="muted">{t("skills.forgetUnavailable")}</p> : null}
-        {error !== undefined ? <p role="alert">{hostErrorMessage(error, t("skills.forgetFailed"))}</p> : null}
+        <div className="msc-head">
+          <span className="msc-icon" aria-hidden="true"><Icon name="trash" /></span>
+          <div className="msc-copy">
+            <h2 id={titleId}>{t("skills.forgetTitle")}</h2>
+            <p id={descriptionId}>{t("skills.forgetDescription", { name })}</p>
+          </div>
+        </div>
+        {preview && marks ? <p className="msc-note">{t("skills.forgetDemo")}</p> : null}
+        {!preview && !sessionId ? <p className="msc-note">{t("skills.forgetUnavailable")}</p> : null}
+        {error !== undefined ? <p className="msc-error" role="alert">{hostErrorMessage(error, t("skills.forgetFailed"))}</p> : null}
         <div className="dk-actions">
           <button ref={cancel} className="btn outline" type="button" disabled={busy} onClick={onCancel}>{t("common.cancel")}</button>
-          <button className="btn danger solid" type="button" disabled={busy || (!preview && !sessionId)} onClick={() => void forget()}>{t(busy ? "skills.forgetting" : "skills.forget")}</button>
+          <button className="btn danger solid" type="button" disabled={busy || (!preview && !sessionId)} onClick={() => void forget()}><Icon name="trash" extra="xs" />{t(busy ? "skills.forgetting" : "skills.forget")}</button>
         </div>
       </section>
     </div>, doc.body,

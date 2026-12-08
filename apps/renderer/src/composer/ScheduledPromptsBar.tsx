@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type CSSProperties, type Ref } from "react";
 import type { CommandInput } from "@omp-studio/client-contract";
 import type { ScheduledPromptsOperation, ScheduledPromptsReadModel, ScheduledPromptsResultMap, ScheduledPromptWhen } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../AppSelect";
@@ -167,36 +167,65 @@ export function ScheduledPromptsBar({ client, sessionId, capabilities, available
   }
   useImperativeHandle(ref, () => ({ run: act }));
 
-  return <section className="scheduled-prompts" aria-label={t("schedule.title")}>
+  // Runtime keeps its own order; the bar always reads soonest first.
+  const rows = [...model.prompts].sort((a, b) => a.dueAt - b.dueAt);
+  const next = rows[0];
+  const timeLabel = kind === "clock" ? t("schedule.localTime") : t("schedule.duration");
+  return <section className="scheduled-prompts" aria-label={t("schedule.title")} data-active={open || adding}>
     <div className="scheduled-head">
       <button type="button" className="scheduled-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon name="clock" extra="sm" /><b>{t("schedule.title")}</b><span className="chip gray xs">{model.prompts.length}</span>
+        <Icon name="chevron-r" extra="sm" />
+        <span className="scheduled-glyph" aria-hidden="true"><Icon name="clock" extra="sm" /></span>
+        <b>{t("schedule.title")}</b><span className="scheduled-count" data-some={model.prompts.length > 0}>{model.prompts.length}</span>
         {preview && marks ? <span className="chip gray xs">{t("schedule.demo")}</span> : null}
-        <Icon name={open ? "chevron-d" : "chevron-r"} extra="sm" />
       </button>
-      <button type="button" className="btn small ghost" aria-expanded={adding} disabled={!can("session.schedule.add")} onClick={() => setAdding(!adding)}>{t("schedule.openForm")}</button>
+      {/* Collapsed, the head still says what goes out next and when. */}
+      {!open && next ? <span className="scheduled-next">
+        <span className="scheduled-next-label">{t("schedule.next")}</span>
+        <span className="scheduled-next-text">{next.text}</span>
+        <time dateTime={new Date(next.dueAt).toISOString()}>{countdown(next.dueAt, now, t)}</time>
+      </span> : null}
+      <button type="button" className="btn small ghost scheduled-add" aria-expanded={adding} disabled={!can("session.schedule.add")} onClick={() => setAdding(!adding)}><Icon name="plus" extra="sm" />{t("schedule.openForm")}</button>
     </div>
-    {!supported ? <p className="small muted">{t("schedule.unavailable")}</p> : null}
-    {error !== undefined ? <p role="alert">{hostErrorMessage(error, t("schedule.failed"))}</p> : null}
-    {open || adding ? <p className="small muted scheduled-note">{t("schedule.description")}</p> : null}
-    {adding ? <form className="scheduled-popover" aria-label={t("schedule.formTitle")} onSubmit={event => {
+    {!supported ? <p className="scheduled-note">{t("schedule.unavailable")}</p> : null}
+    {error !== undefined ? <p className="scheduled-error" role="alert">{hostErrorMessage(error, t("schedule.failed"))}</p> : null}
+    {open || adding ? <p className="scheduled-note"><Icon name="info" extra="sm" /><span>{t("schedule.description")}</span></p> : null}
+    {adding ? <form className="scheduled-form" aria-label={t("schedule.formTitle")} onSubmit={event => {
       event.preventDefault();
       const when: ScheduledPromptWhen = kind === "reset" ? { kind } : { kind, value: kind === "clock" ? clock : duration };
       void act({ kind: "session.schedule.add", when, text });
     }}>
-      <label>{t("schedule.when")}<AppSelect className="select" aria-label={t("schedule.when")} value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
-        <option value="duration">{t("schedule.delay")}</option><option value="clock">{t("schedule.clock")}</option><option value="reset">{t("schedule.reset")}</option>
-      </AppSelect></label>
-      {kind === "reset" ? <p className="small muted">{t("schedule.resetDelay")}</p> : <label>{kind === "clock" ? (t("schedule.localTime")) : (t("schedule.duration"))}<input className="input" aria-label={kind === "clock" ? (t("schedule.localTime")) : (t("schedule.duration"))} type={kind === "clock" ? "time" : "text"} value={kind === "clock" ? clock : duration} placeholder="10m / 1h30m" onChange={event => kind === "clock" ? setClock(event.target.value) : setDuration(event.target.value)} /></label>}
-      <label>{t("schedule.prompt")}<textarea ref={promptInput} className="input" aria-label={t("schedule.prompt")} value={text} onChange={event => setText(event.target.value)} /></label>
-      <div className="scheduled-actions"><button className="btn small primary" disabled={busy || !text.trim() || (kind !== "reset" && !(kind === "clock" ? clock : duration).trim())}>{t("schedule.add")}</button><button type="button" className="btn small ghost" onClick={() => setAdding(false)}>{t("schedule.hide")}</button></div>
+      <div className="scheduled-when">
+        <label className="scheduled-field"><span>{t("schedule.when")}</span><AppSelect className="select" aria-label={t("schedule.when")} value={kind} onChange={event => setKind(event.target.value as typeof kind)}>
+          <option value="duration">{t("schedule.delay")}</option><option value="clock">{t("schedule.clock")}</option><option value="reset">{t("schedule.reset")}</option>
+        </AppSelect></label>
+        {kind === "reset" ? <p className="scheduled-reset-note"><Icon name="info" extra="sm" /><span>{t("schedule.resetDelay")}</span></p>
+          : <label className="scheduled-field"><span>{timeLabel}</span><input className="input" aria-label={timeLabel} type={kind === "clock" ? "time" : "text"} value={kind === "clock" ? clock : duration} placeholder="10m / 1h30m" onChange={event => kind === "clock" ? setClock(event.target.value) : setDuration(event.target.value)} /></label>}
+        {kind === "duration" ? <div className="scheduled-presets" role="group" aria-label={t("schedule.presets")}>
+          {DURATION_PRESETS.map(value => <button type="button" key={value} aria-pressed={duration === value} onClick={() => setDuration(value)}>{value}</button>)}
+        </div> : null}
+      </div>
+      <label className="scheduled-field"><span>{t("schedule.prompt")}</span><textarea ref={promptInput} className="input" aria-label={t("schedule.prompt")} value={text} onChange={event => setText(event.target.value)} /></label>
+      <div className="scheduled-actions">
+        <button type="button" className="btn small ghost" onClick={() => setAdding(false)}>{t("schedule.hide")}</button>
+        <button className="btn small primary" disabled={busy || !text.trim() || (kind !== "reset" && !(kind === "clock" ? clock : duration).trim())}><Icon name="plus" extra="sm" />{t("schedule.add")}</button>
+      </div>
     </form> : null}
     {open ? <div className="scheduled-list">
-      {model.prompts.map(row => <div className="scheduled-row" key={row.id}>
-        <span className="scheduled-text">{row.text}</span><time dateTime={new Date(row.dueAt).toISOString()} data-tip={new Date(row.dueAt).toLocaleString(resolvedLanguage)}>{countdown(row.dueAt, now, t)}</time>
-        <button type="button" className="icon-btn small" disabled={busy || !can("session.schedule.cancel")} aria-label={t("schedule.cancelOne", { id: row.id })} onClick={() => void act({ kind: "session.schedule.cancel", id: row.id })}><Icon name="x" extra="sm" /></button>
-      </div>)}
-      {!model.prompts.length ? <p className="small muted">{t("schedule.empty")}</p> : <button type="button" className="btn small ghost" disabled={busy || !can("session.schedule.cancelAll")} onClick={() => void act({ kind: "session.schedule.cancelAll" })}>{t("schedule.cancelAll")}</button>}
+      {rows.length ? <ol className="scheduled-rows">{rows.map(row => {
+        // How much of the wait has passed since the prompt was scheduled; drawn inside its countdown pill.
+        const progress = Math.min(1, Math.max(0, (now - row.createdAt) / Math.max(1, row.dueAt - row.createdAt)));
+        return <li className="scheduled-row" key={row.id} data-next={row === next} data-due={row.dueAt <= now}>
+          <span className="scheduled-dot" aria-hidden="true" />
+          <span className="scheduled-text">{row.text}</span>
+          <time className="scheduled-eta" style={{ "--progress": progress } as CSSProperties} dateTime={new Date(row.dueAt).toISOString()} data-tip={new Date(row.dueAt).toLocaleString(resolvedLanguage)}>{countdown(row.dueAt, now, t)}</time>
+          <button type="button" className="icon-btn small scheduled-cancel" disabled={busy || !can("session.schedule.cancel")} aria-label={t("schedule.cancelOne", { id: row.id })} onClick={() => void act({ kind: "session.schedule.cancel", id: row.id })}><Icon name="x" extra="sm" /></button>
+        </li>;
+      })}</ol> : <p className="scheduled-empty"><Icon name="clock" extra="sm" />{t("schedule.empty")}</p>}
+      {rows.length ? <div className="scheduled-foot"><button type="button" className="btn small ghost scheduled-cancel-all" disabled={busy || !can("session.schedule.cancelAll")} onClick={() => void act({ kind: "session.schedule.cancelAll" })}>{t("schedule.cancelAll")}</button></div> : null}
     </div> : null}
   </section>;
 }
+
+/** Shortcuts for the duration field; Runtime still parses whatever is typed. */
+const DURATION_PRESETS = ["5m", "10m", "30m", "1h"] as const;

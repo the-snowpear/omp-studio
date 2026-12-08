@@ -13,15 +13,6 @@
 
 .dx-page { --dx-tone: var(--accent); --dx-glow: var(--accent); }
 .dx-spin { animation: omp-spin var(--loop-spin) linear infinite; }
-.dx-process-capture { padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
-.dx-process-heading, .dx-process-actions, .dx-process-result { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.dx-process-heading h3 { margin: 0; font-size: 14px; }
-.dx-process-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr)); gap: 12px; margin: 14px 0; }
-.dx-process-facts > div { min-width: 0; border-inline-start: 2px solid var(--border); padding-inline-start: 10px; }
-.dx-process-facts dt { color: var(--muted); font-size: 11px; margin-bottom: 4px; }
-.dx-process-facts dd { margin: 0; overflow-wrap: anywhere; }
-.dx-process-facts dd.muted { font-size: 11px; margin-top: 3px; }
-.dx-process-result { border-top: 1px solid var(--border); padding-top: 10px; margin-top: 12px; overflow-wrap: anywhere; }
 
 /* ---------- Head ---------- */
 .dx-head {
@@ -1082,6 +1073,302 @@
 .dx-page .diag-card { margin-bottom: var(--sp-16); border-radius: 16px; background: var(--surface); }
 .dx-page .diag-section { margin-bottom: var(--sp-16); }
 .dx-page .diag-section > .set-section { border-radius: 16px; }
+
+/* ---------- Runtime process diagnostics (ProcessDiagnosticsPane.tsx) ----------
+   Three facts about the Runtime process, then the captures as cards. A card
+   carries its own work while it runs (a light sweeping its lower edge); the
+   saved file lands underneath as a receipt. Tones: green = protected or
+   available, amber = needs attention, accent = a measurement. */
+.dx-proc { container: dx-proc / inline-size; }
+.dx-proc .dx-panel-head h3 { display: flex; align-items: center; gap: var(--sp-8); }
+.dx-proc-platform {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  height: 24px;
+  padding: 0 var(--sp-10);
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+.dx-proc-platform .icon { color: var(--text-3); }
+
+.dx-proc-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-10);
+  margin: 0 0 var(--sp-16);
+}
+.dx-proc-fact {
+  --c: var(--text-3);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--sp-4) var(--sp-12);
+  min-width: 0;
+  padding: var(--sp-12) var(--sp-14) var(--sp-14);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--c) 6%, var(--surface)), var(--surface) 65%);
+  transition: border-color var(--dur-fast) var(--ease);
+  animation: omp-rise-in var(--dur-slow) var(--ease-out) backwards;
+  animation-delay: calc(var(--stagger) * var(--i, 0));
+}
+.dx-proc-fact:has(> .dx-proc-gauge) { grid-template-columns: minmax(0, 1fr) auto; }
+.dx-proc-fact > :not(.dx-proc-gauge) { grid-column: 1; }
+.dx-proc-fact[data-tone="ok"] { --c: var(--green); }
+.dx-proc-fact[data-tone="warn"] { --c: var(--amber); }
+.dx-proc-fact[data-tone="accent"] { --c: var(--accent); }
+.dx-proc-fact:hover { border-color: color-mix(in srgb, var(--c) 32%, var(--border)); }
+.dx-proc-fact dt {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+  margin-bottom: var(--sp-6);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.dx-proc-fact dt code { color: var(--text-2); font-size: var(--fs-11); }
+.dx-proc-fact-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--c) 13%, var(--surface));
+  color: var(--c);
+}
+.dx-proc-fact dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.dx-proc-fact-value {
+  color: var(--text);
+  font-size: calc(15px * var(--text-font-scale));
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+.dx-proc-fact-meta { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
+.dx-proc-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 0 var(--sp-8);
+  border-radius: var(--r-4);
+  background: var(--code-chip-bg);
+  color: var(--code-chip-text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+.dx-proc-fact-note {
+  position: relative;
+  padding-inline-start: 14px;
+  color: var(--text-2);
+  font-size: var(--fs-11);
+  line-height: 1.5;
+}
+.dx-proc-fact-note::before {
+  --dot: var(--green);
+  content: "";
+  position: absolute;
+  inset-inline-start: 1px;
+  top: 0.45em;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--dot);
+  box-shadow: 0 0 calc(6px * var(--lux-k)) var(--dot);
+}
+.dx-proc-fact-note[data-tone="warn"]::before { --dot: var(--amber); }
+.dx-proc-fact-hint { color: var(--text-3); font-size: var(--fs-11); line-height: 1.5; }
+.dx-proc-fact-hint code { color: var(--text-2); }
+.dx-proc-gauge {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  align-self: center;
+  width: 44px;
+  height: 44px;
+}
+.dx-proc-gauge svg { width: 100%; height: 100%; rotate: -90deg; overflow: visible; }
+.dx-proc-gauge circle { fill: none; stroke-width: 4; }
+.dx-proc-gauge-track { stroke: color-mix(in srgb, var(--text) 9%, transparent); }
+.dx-proc-gauge-arc {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-dasharray: var(--p, 0) 100;
+  filter: drop-shadow(0 0 calc(3px * var(--lux-k)) color-mix(in srgb, var(--accent) calc(70% * var(--lux-k)), transparent));
+  animation: dx-arc-draw var(--dur-hero) var(--ease-emphasis) var(--dur-fast) backwards;
+}
+
+.dx-proc .dx-group-label::after { order: 1; }
+.dx-proc-count {
+  order: 2;
+  font-weight: var(--fw-regular);
+  letter-spacing: 0;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.dx-proc-captures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-10);
+}
+.dx-proc-capture {
+  --c: var(--accent);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--sp-12);
+  min-width: 0;
+  padding: var(--sp-14);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg-inset) 45%, var(--surface));
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: translate var(--dur) var(--ease-out), border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
+  animation: omp-rise-in var(--dur-slow) var(--ease-out) backwards;
+  animation-delay: calc(var(--stagger) * (var(--i, 0) + 3));
+}
+.dx-proc-capture[data-kind="profile"] { --c: var(--tint-orange); }
+.dx-proc-capture[data-kind="report"] { --c: var(--tint-blue); }
+.dx-proc-capture[data-kind="memory"] { --c: var(--tint-teal); }
+.dx-proc-capture:hover:not(:disabled) {
+  translate: 0 -2px;
+  border-color: color-mix(in srgb, var(--c) 40%, var(--border));
+  box-shadow: 0 calc(12px * var(--lux-k)) calc(26px * var(--lux-k)) calc(-18px * var(--lux-k)) color-mix(in srgb, var(--c) calc(70% * var(--lux-k)), transparent);
+}
+.dx-proc-capture:active:not(:disabled) { translate: 0; transition-duration: var(--dur-tactile); }
+.dx-proc-capture:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dx-proc-capture:disabled { cursor: default; }
+.dx-proc-capture:disabled:not([data-running]) { opacity: 0.55; }
+.dx-proc-capture-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--c) 12%, var(--surface));
+  color: var(--c);
+  transition: rotate var(--dur) var(--ease-spring), scale var(--dur) var(--ease-spring);
+}
+.dx-proc-capture:hover:not(:disabled) .dx-proc-capture-icon { rotate: -8deg; scale: 1.08; }
+.dx-proc-capture-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dx-proc-capture-label { color: var(--text); font-size: var(--fs-12); font-weight: var(--fw-semibold); }
+.dx-proc-capture-desc { color: var(--text-3); font-size: var(--fs-11); line-height: 1.5; }
+.dx-proc-capture-go {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--text-faint);
+  transition: translate var(--dur) var(--ease-out), color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease);
+}
+.dx-proc-capture:hover:not(:disabled) .dx-proc-capture-go {
+  translate: 2px 0;
+  color: var(--c);
+  background: color-mix(in srgb, var(--c) 12%, transparent);
+}
+.dx-proc-capture[data-running] {
+  border-color: color-mix(in srgb, var(--c) 45%, var(--border));
+  background: color-mix(in srgb, var(--c) 6%, var(--surface));
+}
+.dx-proc-capture[data-running]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--c), transparent);
+  animation: omp-sweep var(--loop-drift) var(--ease-loop) infinite;
+}
+
+.dx-proc-progress,
+.dx-proc-empty,
+.dx-proc-error {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  margin: var(--sp-12) 0 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.dx-proc-progress::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 calc(6px * var(--lux-k)) var(--accent);
+  animation: omp-pulse var(--loop-pulse) var(--ease-loop) infinite;
+}
+.dx-proc-empty > .icon, .dx-proc-error > .icon { flex: none; }
+.dx-proc-error {
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: 10px;
+  background: var(--red-soft);
+  color: var(--red);
+  animation: var(--motion-reveal);
+}
+.dx-proc-result {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-12);
+  margin-top: var(--sp-12);
+  padding: var(--sp-10) var(--sp-12) var(--sp-10) var(--sp-10);
+  border: 1px solid color-mix(in srgb, var(--green) 28%, var(--border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--green) 5%, var(--surface));
+  animation: var(--motion-reveal);
+}
+.dx-proc-result-icon {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface);
+  color: var(--text-2);
+}
+.dx-proc-result-icon > i {
+  position: absolute;
+  inset-inline-end: -5px;
+  bottom: -5px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--green);
+  color: var(--text-on-accent);
+  animation: var(--motion-pop);
+}
+.dx-proc-result-icon > i .icon { width: 10px; height: 10px; }
+.dx-proc-result-copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.dx-proc-result-title { color: var(--green); font-size: var(--fs-11); font-weight: var(--fw-semibold); }
+.dx-proc-result-copy code { color: var(--text); font-size: var(--fs-12); overflow-wrap: anywhere; }
+.dx-proc-result-meta { display: flex; flex-wrap: wrap; gap: var(--sp-8); color: var(--text-3); font-size: var(--fs-11); font-variant-numeric: tabular-nums; }
+.dx-proc-result-meta > * + *::before { content: "·"; margin-inline-end: var(--sp-8); }
+.dx-proc-result .btn { flex: none; }
+@container dx-proc (max-width: 680px) {
+  .dx-proc-facts, .dx-proc-captures { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ---------- Narrow ---------- */
 @media (max-width: 880px) {

@@ -6,14 +6,15 @@ import type { RuntimeInstallationManifest } from "@omp-studio/studio-protocol";
 import { runProjectMoveRuntime, supportsProjectMove } from "../src/project-move-runtime.js";
 
 const manifest: RuntimeInstallationManifest = {
-  runtimeVersion: "19.4.3-studio.23", upstreamVersion: "19.4.3", upstreamCommit: "commit", patchsetVersion: "studio.23",
+  runtimeVersion: "19.4.3-studio.1", upstreamVersion: "19.4.3", upstreamCommit: "commit", patchsetVersion: "studio.1",
   studioProtocol: { min: 1, max: 1 }, profile: "limited", capabilityHash: "capabilities", commandManifestHash: "commands",
   platform: "win32-x64", entrypoint: "omp.exe", channel: "stable",
 };
 
-test("project migration support does not accept non-finite or incomplete versions", () => {
+test("project migration supports the first public 19.4.3 build and rejects older runtimes", () => {
   assert.equal(supportsProjectMove(manifest), true);
-  assert.equal(supportsProjectMove({ ...manifest, patchsetVersion: "studio.22" }), false);
+  assert.equal(supportsProjectMove({ ...manifest, patchsetVersion: "studio.0" }), false);
+  assert.equal(supportsProjectMove({ ...manifest, upstreamVersion: "19.2.1", patchsetVersion: "studio.17" }), false);
   assert.equal(supportsProjectMove({ ...manifest, upstreamVersion: "19.4.4" }), true);
   for (const upstreamVersion of ["19.4", "19.4.4-rc1", "20.0.NaN", "Infinity.0.0", "20.Infinity.0"]) {
     assert.equal(supportsProjectMove({ ...manifest, upstreamVersion }), false, upstreamVersion);

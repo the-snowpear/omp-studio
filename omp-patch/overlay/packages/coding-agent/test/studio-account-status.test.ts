@@ -156,45 +156,51 @@ describe("Studio read-only account status", () => {
 	});
 });
 
-it("signs out the exact native credential when account labels are duplicated, rejecting stale or cross-session targets", async () => {
-	let accounts = [
-		{ credentialId: 31, position: 0, email: "same@example.test", orgId: "one", active: true },
-		{ credentialId: 47, position: 1, email: "same@example.test", orgId: "two", active: false },
-	];
-	const signOut = mock(async (provider: string, id: number) => {
-		expect(provider).toBe("anthropic");
-		const found = accounts.some(account => account.credentialId === id);
-		accounts = accounts.filter(account => account.credentialId !== id);
-		return { removed: found };
-	});
-	const refreshProvider = mock(async () => {}),
-		refreshScopedModels = mock(async () => {});
-	const auth = {
-		credentials: {
-			list: () => [{ provider: "anthropic", credential: { type: "oauth" } }],
-			reload: async () => {},
-		},
-		oauth: { accounts: () => accounts, policy: () => undefined, signOut },
-		keys: { source: () => undefined, describe: () => undefined },
-	};
-	const service = new StudioAccountStatusService({
-		sessionId: "owner",
-		settings: Settings.isolated(),
-		refreshScopedModels,
-		modelRegistry: { authStorage: auth, getAvailable: () => [], refreshProvider },
-	} as unknown as AgentSession);
-	const rows = (await service.get()).accounts;
-	await expect(service.logout("other", rows[1]!.id)).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
-	expect(signOut).not.toHaveBeenCalled();
-	expect(await service.logout("owner", rows[1]!.id)).toEqual({ loggedOut: true });
-	expect(signOut).toHaveBeenCalledWith("anthropic", 47);
-	expect(refreshProvider).toHaveBeenCalledWith("anthropic", "online");
-	expect(refreshScopedModels).toHaveBeenCalledTimes(1);
-	expect((await service.get()).accounts.map(account => account.id)).toEqual([rows[0]!.id]);
-	await expect(service.logout("owner", rows[1]!.id)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
-	expect(signOut).toHaveBeenCalledTimes(1);
-	service.dispose();
-});
+it.each([undefined, "Provider unavailable"])(
+	"signs out the exact native credential and preserves revocation errors (%s)",
+	async signOutError => {
+		let accounts = [
+			{ credentialId: 31, position: 0, email: "same@example.test", orgId: "one", active: true },
+			{ credentialId: 47, position: 1, email: "same@example.test", orgId: "two", active: false },
+		];
+		const signOut = mock(async (provider: string, id: number) => {
+			expect(provider).toBe("anthropic");
+			const found = accounts.some(account => account.credentialId === id);
+			accounts = accounts.filter(account => account.credentialId !== id);
+			return { removed: found, ...(signOutError ? { signOutError } : {}) };
+		});
+		const refreshProvider = mock(async () => {}),
+			refreshScopedModels = mock(async () => {});
+		const auth = {
+			credentials: {
+				list: () => [{ provider: "anthropic", credential: { type: "oauth" } }],
+				reload: async () => {},
+			},
+			oauth: { accounts: () => accounts, policy: () => undefined, signOut },
+			keys: { source: () => undefined, describe: () => undefined },
+		};
+		const service = new StudioAccountStatusService({
+			sessionId: "owner",
+			settings: Settings.isolated(),
+			refreshScopedModels,
+			modelRegistry: { authStorage: auth, getAvailable: () => [], refreshProvider },
+		} as unknown as AgentSession);
+		const rows = (await service.get()).accounts;
+		await expect(service.logout("other", rows[1]!.id)).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
+		expect(signOut).not.toHaveBeenCalled();
+		expect(await service.logout("owner", rows[1]!.id)).toEqual({
+			loggedOut: true,
+			...(signOutError ? { signOutError } : {}),
+		});
+		expect(signOut).toHaveBeenCalledWith("anthropic", 47);
+		expect(refreshProvider).toHaveBeenCalledWith("anthropic", "online");
+		expect(refreshScopedModels).toHaveBeenCalledTimes(1);
+		expect((await service.get()).accounts.map(account => account.id)).toEqual([rows[0]!.id]);
+		await expect(service.logout("owner", rows[1]!.id)).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+		expect(signOut).toHaveBeenCalledTimes(1);
+		service.dispose();
+	},
+);
 
 it("LiteLLM key and user USD budgets belong to one calling account and absent budgets remain unknown", async () => {
 	const reports = mock(async () => [

@@ -1,10 +1,14 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
-import { Icon } from "../icons";
+import { Icon, type IconName } from "../icons";
 import { demoMark } from "./PromptHead";
 import { usePreviewMode } from "../preview/PreviewContext";
-import type { ApprovalView } from "./approvalContent";
+import type { ApprovalRisk, ApprovalView } from "./approvalContent";
 import { useI18n } from "../i18n";
+import { useInputPreferences } from "../composer/InputPreferences";
+import { formatShortcut, isPrimaryModifier, SHORTCUTS } from "../keyboard/shortcuts";
+
+const RISK_ICON: Record<ApprovalRisk, IconName> = { high: "alert", medium: "shield", low: "shield" };
 
 export function ApprovalCard({
   view,
@@ -29,61 +33,79 @@ export function ApprovalCard({
   onDeny: () => void;
 }) {
   const [rememberOpen, setRememberOpen] = useState(false);
+  const rememberBtnRef = useRef<HTMLButtonElement | null>(null);
   const { marks } = usePreviewMode();
-  const canSession = Boolean(view.configuration) || view.session !== undefined;
-  const high = view.risk === "high";
   const { resolvedLanguage } = useI18n(); const zh = resolvedLanguage === "zh";
+  const canSession = Boolean(view.configuration) || view.session !== undefined;
+  const config = view.configuration;
+  const strict = useInputPreferences()["tools.approvalKeys"] === "strict";
+  const approveShortcut = formatShortcut(SHORTCUTS.followUp, "hint");
+  const riskLabel = view.risk === "high" ? zh ? "高风险" : "High risk" : view.risk === "medium" ? zh ? "中风险" : "Medium risk" : zh ? "低风险" : "Low risk";
   return (
-    <div className="approval-card">
+    <div className="approval-card is-native" data-risk={view.risk} onKeyDownCapture={event => {
+      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      if (event.key === "Escape" && rememberOpen) {
+        event.preventDefault(); event.stopPropagation();
+        setRememberOpen(false);
+        rememberBtnRef.current?.focus();
+        return;
+      }
+      if (!strict) return;
+      if (!["Enter", " ", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      event.preventDefault(); event.stopPropagation();
+      if (disabled) return;
+      if (event.key === "Enter" && isPrimaryModifier(event) && !event.shiftKey && !event.altKey) onAllow();
+      if (event.key === "Escape") onDeny();
+    }}>
       <div className="dk-top approval-head">
-        <span className={`dk-kind ${high ? "high" : view.risk === "medium" ? "med" : "low"}`}>
-          <Icon name="shield" extra="sm" />
-        </span>
-        <span className="dk-title">{view.configuration ? zh ? "配置更改审批" : "Configuration approval" : zh ? "审批请求" : "Approval request"}</span>
-        <span className={`chip ${high ? "red" : view.risk === "medium" ? "amber" : "gray"} xs`}>
-          {high ? zh ? "高风险" : "High risk" : view.risk === "medium" ? zh ? "中风险" : "Medium risk" : zh ? "低风险" : "Low risk"}
-        </span>
+        <span className="approval-risk-icon" aria-hidden="true"><Icon name={config ? "sliders" : RISK_ICON[view.risk]} extra="sm" /></span>
+        <span className="dk-title">{config ? zh ? "配置更改审批" : "Configuration approval" : zh ? "审批请求" : "Approval request"}</span>
+        <span className="approval-risk"><i aria-hidden="true" />{riskLabel}</span>
         <span className="dk-head-end">
-          {demoMark(demo, marks)}
+          {demoMark(demo, marks, zh)}
           {meta ? <span className="dk-agent">{meta}</span> : null}
         </span>
       </div>
       <div className="approval-body">
         <p className="dk-sub">{view.title}</p>
         {view.command ? (
-          <div className="codeblock dk-cmd"><div className="c-cmd">$ {view.command}</div></div>
+          <div className="codeblock dk-cmd"><span className="dk-prompt" aria-hidden="true">$</span><div className="c-cmd">{view.command}</div></div>
         ) : null}
-        {view.path ? <p className="dk-path">{view.path}{view.language ? ` · ${view.language}` : ""}</p> : null}
-        {view.configuration ? <div className="dk-config-change">
-          <div><strong>{zh ? "当前值" : "Current"}</strong><pre className="dk-extra">{view.configuration.previous}</pre></div>
-          <div><strong>{zh ? "更改为" : "Proposed"}</strong><pre className="dk-extra">{view.configuration.value}</pre></div>
-          <p className="dk-scope">{view.configuration.save ? zh ? "保存到全局配置" : "Save to global configuration" : zh ? "仅当前会话" : "Current session only"}</p>
-          {view.configuration.shadowedBy ? <p className="dk-reason">{zh ? "生效值仍由此来源覆盖" : "Effective value remains overridden by"}: {view.configuration.shadowedBy}</p> : null}
-          {view.configuration.expiresAt ? <p className="small muted">{zh ? "审批到期时间" : "Approval expires"} · {new Date(view.configuration.expiresAt).toLocaleTimeString()}</p> : null}
+        {!config && (view.path || view.scope) ? <div className="approval-facts">
+          {view.path ? <span className="approval-fact is-path"><Icon name="file-code" extra="xs" /><code>{view.path}</code>{view.language ? <em>{view.language}</em> : null}</span> : null}
+          {view.scope ? <span className="approval-fact"><Icon name="folder" extra="xs" />{zh ? "范围" : "Scope"}<b>{view.scope}</b></span> : null}
         </div> : null}
-        {view.restriction ? <p className="dk-reason">{zh ? "受限目录：每次操作都需批准，不能记住或为本会话放行。" : "Restricted folder: each action needs approval; grants cannot cover it."}</p> : null}
-        {view.extra ? <pre className="dk-extra">{view.extra}</pre> : null}
-        {view.reason ? <div className="dk-reason">{view.reason}</div> : null}
-        {view.scope ? (
-          <div className="dk-scope">
-            <Icon name="folder" extra="sm" />
-            {zh ? "范围：" : "Scope: "}{view.scope}
+        {config ? <div className="dk-config-change">
+          {view.path ? <p className="dk-config-key"><code>{view.path}</code></p> : null}
+          <div className="dk-config-diff">
+            <div className="dk-config-side is-before"><strong>{zh ? "当前值" : "Current"}</strong><pre className="dk-extra">{config.previous}</pre></div>
+            <span className="dk-config-arrow" aria-hidden="true"><Icon name="arrow-r" extra="sm" /></span>
+            <div className="dk-config-side is-after"><strong>{zh ? "更改为" : "Proposed"}</strong><pre className="dk-extra">{config.value}</pre></div>
           </div>
-        ) : null}
+          <div className="approval-facts">
+            <span className="approval-fact"><Icon name={config.save ? "globe" : "clock"} extra="xs" />{config.save ? zh ? "保存到全局配置" : "Save to global configuration" : zh ? "仅当前会话" : "Current session only"}</span>
+            {config.expiresAt ? <span className="approval-fact"><Icon name="clock" extra="xs" />{zh ? "审批到期" : "Expires"}<b>{new Date(config.expiresAt).toLocaleTimeString(zh ? "zh-CN" : "en-US")}</b></span> : null}
+          </div>
+          {config.shadowedBy ? <p className="approval-note is-warn"><Icon name="alert-c" extra="xs" /><span>{zh ? "生效值仍由此来源覆盖：" : "Effective value remains overridden by "}{config.shadowedBy}</span></p> : null}
+        </div> : null}
+        {view.extra ? <pre className="dk-extra">{view.extra}</pre> : null}
+        {view.reason ? <div className="dk-reason"><span className="dk-reason-label">{zh ? "原因" : "Reason"}</span><span>{view.reason}</span></div> : null}
+        {view.restriction ? <p className="approval-note is-lock"><Icon name="lock" extra="xs" /><span>{zh ? "受限目录：每次操作都需批准，不能记住或为本会话放行。" : "Restricted folder: each action needs approval; grants cannot cover it."}</span></p> : null}
       </div>
-      {view.configuration ? null : (
-        <p className="small muted dk-steer-hint">
-          {zh ? "此时在输入框发送消息，会拒绝这次调用并把消息转交给 OMP。" : "Sending a message now denies this call and steers the turn."}
-        </p>
-      )}
       {submitError}
-      <div className="dk-actions">
-        <button type="button" className="btn small danger" disabled={disabled} onClick={onDeny}>{zh ? "拒绝" : "Deny"}</button>
+      <div className="dk-actions approval-actions">
+        {config ? null : (
+          <p className="dk-steer-hint"><Icon name="steering" extra="xs" /><span>{strict
+            ? (zh ? `点击或按 ${approveShortcut} 批准，Esc 拒绝。普通 Enter 保留草稿。` : `Click or press ${approveShortcut} to approve, Esc to deny. Enter keeps the draft.`)
+            : (zh ? "此时在输入框发送消息，会拒绝这次调用并把消息转交给 OMP。" : "Sending a message now denies this call and steers the turn.")}</span></p>
+        )}
+        <button type="button" className="btn danger" disabled={disabled} onClick={onDeny}><Icon name="x" extra="xs" />{zh ? "拒绝" : "Deny"}</button>
         {view.grants && onGrant ? (
           <span className="approval-remember">
             <button
+              ref={rememberBtnRef}
               type="button"
-              className="btn small outline"
+              className="btn outline"
               disabled={disabled}
               aria-haspopup="menu"
               aria-expanded={rememberOpen}
@@ -121,7 +143,7 @@ export function ApprovalCard({
         ) : view.restriction ? null : (
           <button
             type="button"
-            className="btn small outline"
+            className="btn outline"
             disabled={disabled || !canSession}
             data-tip={canSession ? view.session : zh ? "此审批仅支持单次允许" : "This approval supports one-time permission only"}
             onClick={onAlways}
@@ -129,7 +151,7 @@ export function ApprovalCard({
             {zh ? "本会话允许" : "Allow for session"}
           </button>
         )}
-        <button type="button" className="btn small primary" disabled={disabled} onClick={onAllow}>{zh ? "允许一次" : "Allow once"}</button>
+        <button type="button" className="btn primary" disabled={disabled} onClick={onAllow}><Icon name="check" extra="xs" />{zh ? "允许一次" : "Allow once"}</button>
       </div>
     </div>
   );

@@ -1,17 +1,107 @@
-.managed-skill-provenance { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-secondary); }
-.managed-skill-provenance dl { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; }
-.managed-skill-provenance dl > div { display: flex; flex-wrap: wrap; gap: 6px; }
-.managed-skill-provenance dt { color: var(--text-muted); }
-.managed-skill-provenance dd { margin: 0; }
-.managed-skill-provenance p { margin: 6px 0; }
-.managed-skill-sessions { display: flex; flex-wrap: wrap; gap: 6px; }
-.managed-skill-sessions .btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.managed-skill-confirm { width: min(460px, calc(100vw - 32px)); padding: 24px; }
-.managed-skill-confirm h2 { margin: 0 0 12px; font-size: 17px; }
-.managed-skill-confirm p { line-height: 1.6; overflow-wrap: anywhere; }
-.managed-skill-confirm .dk-actions { margin-top: 20px; justify-content: flex-end; }
+/* Learned-skill provenance (ManagedSkillProvenance.tsx), shared by the Skills
+   drawer and the capability center: tiles when there is room, a list when not. */
+.managed-skill-provenance {
+  container: msp / inline-size;
+  display: grid;
+  gap: var(--sp-8);
+  margin-top: var(--sp-10);
+  padding: var(--sp-10) var(--sp-12);
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border));
+  border-radius: var(--r-8);
+  background: linear-gradient(160deg, var(--accent-softer), var(--surface) 70%);
+  color: var(--text-2);
+  font-size: var(--fs-11);
+  cursor: default;
+}
+.msp-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-6); min-width: 0; }
+.msp-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-4);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.msp-head strong { color: var(--text); font-size: var(--fs-12); font-weight: var(--fw-semibold); }
+.msp-counts { margin-left: auto; color: var(--text-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.msp-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--sp-6); margin: 0; }
+.msp-facts > div {
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-6) var(--sp-8);
+  border-radius: var(--r-6);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.msp-facts dt { color: var(--text-3); }
+.msp-facts dd { margin: 0; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.msp-facts code { color: var(--accent); font: var(--fw-semibold) var(--fs-11)/1.5 var(--font-mono); }
+.managed-skill-sessions { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
+.msp-session {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  max-width: 100%;
+  height: 24px;
+  padding: 0 var(--sp-8);
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-11);
+  cursor: pointer;
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.msp-session > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msp-session > .icon { flex: none; color: var(--text-3); }
+.msp-session:hover:not(:disabled) { border-color: var(--accent-border); color: var(--accent); }
+.msp-session:hover:not(:disabled) > .icon,
+.msp-session[aria-pressed="true"] > .icon { color: var(--accent); }
+.msp-session[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.msp-session:disabled { opacity: 0.55; cursor: not-allowed; }
+.msp-session:focus-visible { outline: 1.5px solid var(--accent-border); outline-offset: 1px; }
+.msp-unavailable { display: flex; align-items: center; gap: var(--sp-4); margin: 0; color: var(--text-3); }
+@container msp (max-width: 300px) {
+  .msp-facts { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .msp-facts > div { display: flex; justify-content: space-between; gap: var(--sp-8); padding: var(--sp-4) 0; border-radius: 0; background: none; box-shadow: none; }
+  .msp-facts > div + div { border-top: 1px dashed var(--border); }
+  .msp-facts dd { text-align: right; }
+}
+
+/* The capability center marks a learned skill with the same spark as its provenance. */
+.cap-learned-chip { display: inline-flex; align-items: center; gap: var(--sp-4); border: 1px solid var(--accent-border); background: var(--accent-softer); color: var(--accent); }
+
+/* Forget confirmation (ForgetSkillDialog.tsx). */
+.managed-skill-confirm { width: min(440px, calc(100vw - 32px)); padding: var(--sp-20) var(--sp-24) var(--sp-16); }
+.msc-head { display: flex; align-items: flex-start; gap: var(--sp-14); }
+.msc-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-8);
+  background: var(--red-soft);
+  color: var(--red);
+}
+.msc-copy { min-width: 0; }
+.managed-skill-confirm h2 { margin: var(--sp-2) 0 var(--sp-6); font-size: calc(17px * var(--text-font-scale)); }
+.managed-skill-confirm p { margin: 0; color: var(--text-2); line-height: 1.6; overflow-wrap: anywhere; }
+.managed-skill-confirm .msc-note,
+.managed-skill-confirm .msc-error { margin: var(--sp-12) 0 0 54px; padding: var(--sp-6) var(--sp-10); border-radius: var(--r-6); font-size: var(--fs-12); }
+.managed-skill-confirm .msc-note { background: var(--surface-2); color: var(--text-3); }
+.managed-skill-confirm .msc-error { background: var(--red-soft); color: var(--red); animation: var(--motion-reveal); }
+.managed-skill-confirm .dk-actions { margin-top: var(--sp-20); padding: 0; border-top: 0; justify-content: flex-end; }
+
+/* The learned row in the Skills drawer grows to carry its provenance and Forget. */
 .sk-slot:has(.managed-skill-drawer-meta) { --sk-h: 1fr; }
 .sk-card:has(.managed-skill-drawer-meta) { height: auto; min-height: 54px; padding-block: 10px; flex-wrap: wrap; }
+/* Keep the state bar on the 54px header row (10px padding + half the row) instead of the card's middle. */
+.sk-card:has(.managed-skill-drawer-meta)::before { top: 37px; }
 .sk-card:has(.managed-skill-drawer-meta) .sk-action-zone { height: 54px; }
-.managed-skill-drawer-meta { flex-basis: 100%; min-width: 0; padding: 0 8px 4px; cursor: default; }
-.managed-skill-drawer-meta .managed-skill-forget { margin-top: 6px; font-size: 11px; }
+.managed-skill-drawer-meta { display: grid; gap: var(--sp-6); flex-basis: 100%; min-width: 0; padding: 0 var(--sp-4) var(--sp-4); cursor: default; }
+.managed-skill-drawer-meta .managed-skill-provenance { margin-top: 0; }
+.managed-skill-drawer-meta .managed-skill-forget { justify-self: end; font-size: var(--fs-11); }

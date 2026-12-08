@@ -1,0 +1,106 @@
+/* Move project folder (MoveProjectDialog.tsx): the move reads as a route,
+   from the current folder down to the destination the user types. */
+.create-project-modal.project-move-dialog { width: min(540px, calc(100vw - 48px)); }
+.project-move-dialog:focus { outline: none; }
+.project-move-head { align-items: flex-start; gap: var(--sp-14); }
+.project-move-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.project-move-icon .icon { width: 20px; height: 20px; }
+.project-move-title { flex: 1; min-width: 0; }
+.project-move-dialog .create-project-head h2 { margin: 0; font-size: calc(20px * var(--text-font-scale)); }
+.project-move-dialog .create-branch-sub { margin-top: var(--sp-6); }
+
+.project-move-route { display: grid; gap: var(--sp-16); margin: var(--sp-4) 0 0; padding: 0; list-style: none; }
+.project-move-stop { position: relative; display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: var(--sp-12); }
+/* The dashed rail from the current folder to the destination. */
+.project-move-stop.is-from::after {
+  content: "";
+  position: absolute;
+  top: 26px;
+  bottom: calc(var(--sp-16) * -1 + 2px);
+  left: 10px;
+  border-left: 2px dashed var(--border-strong);
+  transition: border-color var(--dur) var(--ease);
+}
+.project-move-route:focus-within .project-move-stop.is-from::after { border-color: var(--accent-border); }
+.project-move-node {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  border: 2px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--text-3);
+}
+.is-from .project-move-node::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--text-3); }
+.is-to .project-move-node { border-color: var(--accent); background: var(--accent); color: var(--text-on-accent); }
+.project-move-dialog[aria-busy="true"] .is-to .project-move-node { animation: omp-pulse var(--loop-pulse) var(--ease-loop) infinite; }
+.project-move-stop-body { min-width: 0; }
+.project-move-label { display: block; margin-bottom: var(--sp-6); color: var(--text-2); font-size: var(--fs-12); font-weight: var(--fw-semibold); }
+.project-move-path {
+  display: block;
+  padding: var(--sp-10) var(--sp-12);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  background: color-mix(in srgb, var(--bg-inset) 55%, var(--surface-2));
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.project-move-input {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-8);
+  background: var(--bg-inset);
+  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
+}
+.project-move-input:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-softer); }
+.project-move-input:has(input:disabled) { opacity: 0.6; }
+.project-move-input > .icon { flex: none; margin: 0 var(--sp-10) 0 var(--sp-12); color: var(--accent); }
+.project-move-input input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--sp-12) 0 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-12);
+}
+.project-move-stop small {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-6);
+  margin-top: var(--sp-8);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  line-height: 1.5;
+}
+.project-move-stop small > .icon { flex: none; margin-top: 2px; }
+.project-move-dialog .create-project-error {
+  margin-top: var(--sp-14);
+  padding: var(--sp-8) var(--sp-12);
+  border-radius: var(--r-6);
+  background: var(--red-soft);
+  overflow-wrap: anywhere;
+  animation: var(--motion-reveal);
+}
+.project-move-dialog .create-project-error > .icon { flex: none; }

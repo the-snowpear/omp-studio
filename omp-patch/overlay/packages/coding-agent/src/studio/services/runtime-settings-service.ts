@@ -54,6 +54,8 @@ import { cfgPlanAutosave, cfgPlanAutosaveDir } from "../../plan-mode/settings";
 import { cfgTaskAgentServiceTierOverrides, cfgTaskEnableEffort, cfgTaskMaxEffort } from "../../task/settings";
 import { cfgImagesQuestionTimeoutMs } from "../../tools/settings";
 import { cfgSecretsEnabled } from "../../secrets/settings";
+import { cfgToolsApprovalKeys } from "../../tools/settings";
+import { cfgConfirmClear, cfgConfirmExit, cfgConfirmInterrupt, cfgPasteLargeMenuThreshold } from "../../modes/settings";
 import { isServiceTierInheritSettingValue } from "../../config/service-tier";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { cfgSteeringMode, cfgFollowUpMode, cfgInterruptMode } from "../../modes/settings";
@@ -246,6 +248,11 @@ const RUNTIME_SETTING_HANDLES = {
 	...GUI_SETTING_HANDLES,
 	"providers.fetch": cfgProvidersFetch,
 	"secrets.enabled": cfgSecretsEnabled,
+	"tools.approvalKeys": cfgToolsApprovalKeys,
+	"input.confirmClear": cfgConfirmClear,
+	"input.confirmExit": cfgConfirmExit,
+	"input.confirmInterrupt": cfgConfirmInterrupt,
+	"paste.largeMenuThreshold": cfgPasteLargeMenuThreshold,
 };
 type SettingValue<K extends keyof typeof RUNTIME_SETTING_HANDLES> = DefinitionValue<
 	(typeof RUNTIME_SETTING_HANDLES)[K]["definition"]
@@ -282,6 +289,11 @@ export const STUDIO_RUNTIME_SETTING_KEYS = [
 		"images.questionTimeoutMs",
 		"providers.fetch",
 		"secrets.enabled",
+		"tools.approvalKeys",
+		"input.confirmClear",
+		"input.confirmExit",
+		"input.confirmInterrupt",
+		"paste.largeMenuThreshold",
 	] as const),
 ];
 
@@ -315,6 +327,11 @@ export interface StudioRuntimeSettingsSnapshot extends Required<GuiSettingsSnaps
 	"images.questionTimeoutMs": number;
 	"providers.fetch": SettingValue<"providers.fetch">;
 	"secrets.enabled": SettingValue<"secrets.enabled">;
+	"tools.approvalKeys": SettingValue<"tools.approvalKeys">;
+	"input.confirmClear": SettingValue<"input.confirmClear">;
+	"input.confirmExit": SettingValue<"input.confirmExit">;
+	"input.confirmInterrupt": SettingValue<"input.confirmInterrupt">;
+	"paste.largeMenuThreshold": number;
 }
 
 export interface StudioRuntimeSettingsActivation {
@@ -361,6 +378,7 @@ export function isStudioRuntimeSettingValue(
 	switch (key) {
 		case "modelRoles.judge":
 			return typeof value === "string" && value.length <= 4096 && !/[\u0000-\u001f]/u.test(value);
+		case "input.confirmInterrupt":
 		case "edit.autoRepair.enabled":
 		case "extendedContext":
 		case "compaction.asyncEnabled":
@@ -375,6 +393,7 @@ export function isStudioRuntimeSettingValue(
 		case "claudeResets.salvageHorizonHours":
 		case "mcp.startupTimeoutMs":
 		case "images.questionTimeoutMs":
+		case "paste.largeMenuThreshold":
 			return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 2147483647;
 		case "task.agentServiceTierOverrides":
 			return (
@@ -398,6 +417,9 @@ export function isStudioRuntimeSettingValue(
 		case "task.maxEffort":
 		case "providers.autoThinkingMaxEffort":
 		case "providers.fetch":
+		case "tools.approvalKeys":
+		case "input.confirmClear":
+		case "input.confirmExit":
 		case "secrets.enabled":
 		case "features.unexpectedStopDetection":
 			return typeof value === "string" && RUNTIME_SETTING_HANDLES[key].enumValues?.includes(value) === true;
@@ -533,6 +555,11 @@ export class StudioRuntimeSettingsService {
 			"images.questionTimeoutMs": structuredClone(cfgImagesQuestionTimeoutMs.get(this.session.settings)),
 			"providers.fetch": cfgProvidersFetch.get(this.session.settings),
 			"secrets.enabled": cfgSecretsEnabled.get(this.session.settings),
+			"tools.approvalKeys": cfgToolsApprovalKeys.get(this.session.settings),
+			"input.confirmClear": cfgConfirmClear.get(this.session.settings),
+			"input.confirmExit": cfgConfirmExit.get(this.session.settings),
+			"input.confirmInterrupt": cfgConfirmInterrupt.get(this.session.settings),
+			"paste.largeMenuThreshold": cfgPasteLargeMenuThreshold.get(this.session.settings),
 		};
 	}
 

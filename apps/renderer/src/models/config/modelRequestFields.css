@@ -1,0 +1,3 @@
+.model-speech-formats { border: 0; padding: 0; margin: 0; min-width: 0; }
+.model-speech-formats legend { margin-bottom: var(--sp-6); }
+.model-speech-format-options { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin-bottom: var(--sp-6); }

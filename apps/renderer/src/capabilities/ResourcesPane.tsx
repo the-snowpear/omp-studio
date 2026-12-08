@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { ResourcePage } from "@omp-studio/studio-protocol";
 import { displayLog, type LogDisplay, type LogStyle } from "../files/logDisplay";
@@ -130,6 +130,11 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
     </WorkspaceEmpty>;
   }
 
+  // A one-page internal document needs no pager; its range moves into the footer.
+  const paged = !!page && (previousOffsets.length > 0 || page.nextOffset !== undefined);
+  const pageLabel = page ? `${zh ? `第 ${previousOffsets.length + 1} 页` : `Page ${previousOffsets.length + 1}`} · ${page.total ? page.offset + 1 : 0}-${page.nextOffset ?? page.total} / ${page.total}${page.truncated && page.nextOffset === undefined ? (zh ? " · 内容已截断" : " · Truncated") : ""}` : "";
+  const schemeIcon: IconName = mergeRequest ? "pull-request" : resourceScheme === "git" ? "branch" : resourceScheme === "session" ? "message" : "console";
+
   const content = <>
     {error && <div className="resources-notice is-error" role="alert"><Icon name="alert-c" /><div>
       <strong>{zh ? "未能读取资源" : "Resource could not be read"}</strong><p>{error}</p>
@@ -142,10 +147,10 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
       </header>}
       {page.image && <figure className="resources-image"><img alt={page.uri} src={`data:${page.image.mimeType};base64,${page.image.data}`} /></figure>}
       {(page.text || !page.image) && (initialUri
-        ? internalDocument ? <MarkdownText text={page.text} /> : <ResourceTextView key={page.offset} uri={page.uri} text={page.text} log={loaded?.log} label={zh ? "资源正文" : "Resource content"} readOnly />
+        ? internalDocument ? <article className="resources-internal-doc" key={`${page.uri}:${page.offset}`}><MarkdownText text={page.text} /></article> : <ResourceTextView key={page.offset} uri={page.uri} text={page.text} log={loaded?.log} label={zh ? "资源正文" : "Resource content"} readOnly />
         : <CapabilityEditor value={page.text} label={zh ? "资源正文" : "Resource content"} language={resourceLanguage(page.uri)} readOnly className="resources-text-editor" />)}
-      <div className="resources-pagination">
-        <span>{zh ? `第 ${previousOffsets.length + 1} 页` : `Page ${previousOffsets.length + 1}`} · {page.total ? page.offset + 1 : 0}-{page.nextOffset ?? page.total} / {page.total}{page.truncated && page.nextOffset === undefined ? (zh ? " · 内容已截断" : " · Truncated") : ""}</span>
+      {!initialUri || paged ? <div className="resources-pagination" style={{ "--progress": page.total ? `${Math.round(((page.nextOffset ?? page.total) / page.total) * 100)}%` : "0%" } as CSSProperties}>
+        <span>{pageLabel}</span>
         <button type="button" className="btn ghost" disabled={busy || !supported || !previousOffsets.length} onClick={() => {
           const offset = previousOffsets.at(-1);
           if (offset !== undefined) void read(page.uri, { offset, version: page.version, previous: previousOffsets.slice(0, -1) });
@@ -153,16 +158,19 @@ export function ResourceReader({ client, sessionId, available, initialUri }: Res
         <button type="button" className="btn ghost" disabled={busy || !supported || page.nextOffset === undefined} onClick={() => {
           if (page.nextOffset !== undefined) void read(page.uri, { offset: page.nextOffset, version: page.version, previous: [...previousOffsets, page.offset] });
         }}>{zh ? "下一页" : "Next page"}<Icon name="chevron-r" /></button>
-      </div>
+      </div> : null}
       <footer className="resources-document-foot">
-        {initialUri && <span>{zh ? "只读" : "Read-only"}</span>}<span>{page.image?.mimeType ?? "UTF-8"}</span>
-        <span>{zh ? "版本" : "Version"} <code data-tip={page.version}>{page.version.slice(0, 8)}</code></span>
+        {initialUri && <span className="resources-foot-chip"><Icon name="lock" extra="xs" />{zh ? "只读" : "Read-only"}</span>}
+        <span className="resources-foot-chip">{page.image?.mimeType ?? "UTF-8"}</span>
+        {initialUri && !paged ? <span className="resources-foot-chip">{pageLabel}</span> : null}
+        <span className="resources-foot-chip">{zh ? "版本" : "Version"} <code data-tip={page.version}>{page.version.slice(0, 8)}</code></span>
       </footer>
     </div> : empty}
   </>;
 
   if (initialUri) return <section className="resources-reader resources-window resources-log" aria-label={internalLabel} aria-busy={checking || busy}>
-    <header className="resources-log-header">
+    <header className="resources-log-header" data-scheme={internalDocument ? resourceScheme : "log"}>
+      <span className="resources-log-icon" aria-hidden="true"><Icon name={schemeIcon} /></span>
       <div><span className="resources-log-label">{internalLabel}</span><h3>{initialUri}</h3></div>
       {preview && marks && <span className="resources-demo">{zh ? "演示" : "Demo"}</span>}
       <button type="button" className="btn ghost" disabled={checking || busy || !supported} onClick={() => void read(initialUri)}><Icon name="refresh" />{zh ? "重新读取" : "Read again"}</button>

@@ -10,6 +10,8 @@ import { chipPayload, parseChipPayload } from "./ingest";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 import { useWordPrediction, type ComposerPrediction } from "./useWordPrediction";
 import { isPrimaryModifier } from "../keyboard/shortcuts";
+import { useInputPreferences } from "./InputPreferences";
+import { MENTION_SCOPES, mentionScope, mentionSearch, orderMentionCandidates, scopedMentionQuery } from "./mentionScopes";
 import {
   forwardRef,
   useCallback,
@@ -28,19 +30,24 @@ import {
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import type { ComposerChip, ComposerNode, ComposerSnapshot, MentionCandidate, PromptImage } from "./types";
-import type { PredictionResult } from "@omp-studio/studio-protocol";
+import type { PredictionResult, RichTextAtom, RichTextPart, SecretAtom } from "@omp-studio/studio-protocol";
 import { emptySnapshot, newChipId } from "./types";
 import { defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc, snapshotIsEmpty, displayDocFromSerializedText, hasSerializedReference } from "./serialize";
-import { fileToPromptImage, imagePreviewUrl, isImageFile } from "./ingest";
+import { fileToPromptImage, fileToBase64, textToBase64, imagePreviewUrl, isImageFile, isVideoFile } from "./ingest";
+import { LargePasteMenu, type PasteChoice } from "./LargePasteMenu";
+import { PasteChipPreview } from "./PasteChipPreview";
+import { previewNamedSecrets } from "../preview/secretsPreview";
 import { richPasteFromHtml, richPasteHasText, readRichClipboard, writeRichClipboard, type RichPaste } from "./richPaste";
 import { useSecretsChannel, type SecretsChannel } from "./useSecretsChannel";
 import { pasteNeedsSecrets, protectPasteText, richPasteContent } from "./secretPaste";
 import { SecretNamePopover } from "./SecretNamePopover";
-import { composerDocToRichText, richTextToComposerDoc, secretChip, localizedAtomChipLabel } from "./richTextAdapter";
-import type { RichTextPart, SecretAtom } from "@omp-studio/studio-protocol";
+import { composerDocToRichText, richTextToComposerDoc, secretChip, localizedAtomChipLabel, richTextHasSecret } from "./richTextAdapter";
 import {
   chipRemoveTarget,
   createChipElement,
+  createLoadingChipElement,
+  updateLoadingChipProgress,
+  renumberAtomChips,
   displaySessionChip,
   editorIsEmpty,
   findMentionToken,
@@ -100,6 +107,12 @@ type Props = {
   secrets?: SecretsChannel | false | null;
   /** Connect this draft only when a paste needs session-owned secret registration. */
   prepareSecrets?: () => Promise<SecretsChannel>;
+  importAttachment?: (
+    name: string,
+    data: string,
+    options?: { onProgress?: (percent: number) => void; signal?: AbortSignal },
+  ) => Promise<{ uri: string; path: string }>;
+  nativeMentionsAvailable?: boolean;
   dictation?: ComposerDictationBinding;
  prediction?:ComposerPrediction;
   predict?: (before:string,prefix:string,version:number)=>Promise<PredictionResult>;
@@ -126,6 +139,9 @@ type Props = {
   onFollowUp?: () => void;
   /** Escape when mention / slash menus are closed (queued-message edit cancel). */
   onEscape?: () => void;
+  onClearRequest?: () => void;
+  approvalPending?: boolean;
+  onApprove?: () => void;
   running?: boolean;
   onFocus?: (event: FocusEvent<HTMLDivElement>) => void;
   onBlur?: (event: FocusEvent<HTMLDivElement>) => void;
@@ -232,6 +248,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     sessionReferences,
     secrets,
     prepareSecrets,
+    importAttachment,
+    nativeMentionsAvailable,
     placeholder,
     disabled,
     submitDisabled = false,
@@ -248,6 +266,9 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     onQueue,
     onFollowUp,
     onEscape,
+    onClearRequest,
+    approvalPending,
+    onApprove,
     running,
     onFocus,
     onBlur,
@@ -259,6 +280,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   },
   ref,
 ) {
+  const inputPreferences = useInputPreferences();
   const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   const { preview: previewMode } = usePreviewMode();
@@ -293,6 +315,32 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const imagesRef = useRef(new Map<string, PromptImage>());
   const attachmentEpoch = useRef(0);
   const pendingAttachments = useRef<Promise<boolean> | null>(null);
+  const activeLoadsRef = useRef(new Map<HTMLElement, AbortController>());
+  const demoPasteCounterRef = useRef(0);
+  const [largePaste, setLargePaste] = useState<{
+    lines: number;
+    canFile: boolean;
+    secretProtected: boolean;
+    resolve: (choice: PasteChoice) => void;
+  }>();
+  const [pastePreview, setPastePreview] = useState<{
+    chipId: string;
+    label: string;
+    atom: Extract<RichTextAtom, { type: "paste" }>;
+  }>();
+  const largePasteRef = useRef(largePaste);
+  largePasteRef.current = largePaste;
+  const abortActiveLoads = useCallback(() => {
+    for (const [element, controller] of activeLoadsRef.current) {
+      controller.abort();
+      element.remove();
+    }
+    activeLoadsRef.current.clear();
+  }, []);
+  useEffect(() => () => {
+    largePasteRef.current?.resolve("cancel");
+    abortActiveLoads();
+  }, [abortActiveLoads]);
   useEffect(() => () => { attachmentEpoch.current++; }, []);
   const composingRef = useRef(false);
   const dictationEditorRef = useRef<DictationEditor | null>(null);
@@ -392,7 +440,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     // next to a `/plan` chip must not re-measure every capsule twice.
     if (chipSignature(editor) !== chipSignatureRef.current) {
       renumberImageChips(editor, zh);
-      for (const element of editor.querySelectorAll<HTMLElement>(".cm-chip-secret, .cm-chip-video, .cm-chip-paste")) {
+      renumberAtomChips(editor, zh);
+      for (const element of editor.querySelectorAll<HTMLElement>(".cm-chip-secret")) {
         const chip = parseChipPayload(element.dataset.chip ?? "");
         if (!chip) continue;
         const label = localizedAtomChipLabel(chip, zh);
@@ -638,43 +687,167 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     void next.then(() => { if (pendingAttachments.current === next) pendingAttachments.current = null; });
     return next;
   };
+  const mountLoadingChip = (
+    editor: HTMLElement,
+    kind: "image" | "video" | "file",
+    label: string,
+  ): { element: HTMLSpanElement; controller: AbortController } => {
+    const element = createLoadingChipElement(kind, label, document, zh);
+    const controller = new AbortController();
+    activeLoadsRef.current.set(element, controller);
+    dictationEditorRef.current?.beforeEdit();
+    insertNodesAtCaret(editor, [element, document.createTextNode(" ")]);
+    return { element, controller };
+  };
+
+  const finishLoadingChip = (element: HTMLSpanElement, replacement?: Node[]): void => {
+    activeLoadsRef.current.delete(element);
+    if (!element.isConnected) return;
+    if (!replacement) {
+      const spacer = element.nextSibling;
+      if (spacer?.nodeType === Node.TEXT_NODE && spacer.textContent === " ") spacer.remove();
+      element.remove();
+      return;
+    }
+    const fragment = document.createDocumentFragment();
+    for (const node of replacement) fragment.append(node);
+    const last = fragment.lastChild;
+    element.replaceWith(fragment);
+    if (last && editorRef.current?.contains(document.activeElement)) {
+      const after = last.nextSibling;
+      if (after?.nodeType === Node.TEXT_NODE && after.textContent === " ") placeCaretAfter(after);
+      else placeCaretAfter(last);
+    }
+  };
+
+  const landChipIntoLoading = (
+    loading: HTMLSpanElement,
+    draft: Omit<ComposerChip, "id"> & { id?: string },
+  ): void => {
+    const chip: ComposerChip = { ...draft, id: draft.id ?? newChipId() };
+    if (chip.image) imagesRef.current.set(chip.id, chip.image);
+    const chipElement = createChipElement(chip, document, zh);
+    if (loading.isConnected) {
+      finishLoadingChip(loading, [chipElement]);
+      emit();
+      return;
+    }
+    activeLoadsRef.current.delete(loading);
+    insertChip(chip);
+  };
+
   const readFiles = async (fileList: FileList | readonly File[], current: () => boolean): Promise<boolean> => {
     const files = Array.from(fileList);
     if (files.length === 0) return true;
     const resolved = workspaceId && executionTarget.id === null ? await resolveOsPaths(workspaceId, files) : new Map();
     if (!current()) return false;
     let skipped = 0;
+    const editor = editorRef.current;
     for (const file of files) {
       const meta = resolved.get(file);
       // Main resolved the real kind by stat, so a folder named `foo.png` never
       // reaches the image branch; extension sniffing is only the fallback.
       if (meta ? meta.kind === "image" : isImageFile(file)) {
-        const image = await fileToPromptImage(file).catch(() => null);
-        if (!current()) return false;
+        const loading = editor
+          ? mountLoadingChip(editor, "image", meta?.name || file.name || (zh ? "读取图片…" : "Loading image…"))
+          : undefined;
+        const image = await fileToPromptImage(file, loading ? {
+          onProgress: percent => updateLoadingChipProgress(loading.element, percent),
+          signal: loading.controller.signal,
+        } : undefined).catch(() => null);
+        if (loading?.controller.signal.aborted) {
+          finishLoadingChip(loading.element);
+          continue;
+        }
+        if (!current()) {
+          if (loading) finishLoadingChip(loading.element);
+          return false;
+        }
         // Disk-backed images travel as @path. Preview bytes are optional: a
         // read failure must not drop the capsule. SVG is the exception: @path
         // would make the Runtime read it as text, so it always travels as
         // wire bytes ([图N]) and the Runtime rasterizes it for vision.
         if (image) {
           const svg = image.mimeType === "image/svg+xml";
-          insertChip({
+          const draft: Omit<ComposerChip, "id"> = {
             kind: "image",
             label: meta && !svg ? meta.name : defaultImageChipLabel(undefined, zh),
             ...(meta && !svg ? { path: meta.path } : {}),
             image,
-          });
+          };
+          if (loading) landChipIntoLoading(loading.element, draft);
+          else insertChip(draft);
           continue;
         }
         if (meta) {
-          insertChip({
+          const draft: Omit<ComposerChip, "id"> = {
             kind: "image",
             label: meta.name,
             path: meta.path,
+          };
+          if (loading) landChipIntoLoading(loading.element, draft);
+          else insertChip(draft);
+          continue;
+        }
+        if (loading) finishLoadingChip(loading.element);
+        skipped += 1;
+        continue;
+      }
+      if (meta?.kind !== "dir" && isVideoFile(file)) {
+        if (meta) {
+          if (!current()) return false;
+          insertChip({
+            kind: "video",
+            label: zh ? "视频1" : "Video1",
+            path: meta.path,
+            atom: { type: "video", n: 1, link: meta.path },
           });
           continue;
         }
-        skipped += 1;
-        continue;
+        if (previewMode) {
+          if (!current()) return false;
+          const uri = `local://${file.name || "clip.mp4"}`;
+          insertChip({
+            kind: "video",
+            label: zh ? "视频1" : "Video1",
+            path: uri,
+            atom: { type: "video", n: 1, link: uri },
+          });
+          continue;
+        }
+        if (importAttachment && editor) {
+          const loading = mountLoadingChip(editor, "video", file.name || (zh ? "导入视频…" : "Importing video…"));
+          try {
+            const data = await fileToBase64(file, {
+              onProgress: percent => updateLoadingChipProgress(loading.element, Math.round(percent * 0.5)),
+              signal: loading.controller.signal,
+            });
+            if (loading.controller.signal.aborted) { finishLoadingChip(loading.element); continue; }
+            if (!current()) { finishLoadingChip(loading.element); return false; }
+            const imported = await importAttachment(file.name || "clip.mp4", data, {
+              onProgress: percent => updateLoadingChipProgress(loading.element, 50 + Math.round(percent * 0.5)),
+              signal: loading.controller.signal,
+            });
+            if (loading.controller.signal.aborted) { finishLoadingChip(loading.element); continue; }
+            if (!current()) { finishLoadingChip(loading.element); return false; }
+            landChipIntoLoading(loading.element, {
+              kind: "video",
+              label: zh ? "视频1" : "Video1",
+              path: imported.uri,
+              atom: { type: "video", n: 1, link: imported.uri },
+            });
+            continue;
+          } catch (cause) {
+            const aborted = loading.controller.signal.aborted;
+            finishLoadingChip(loading.element);
+            if (aborted) continue;
+            if (!current()) return false;
+            onError?.(cause instanceof Error ? cause.message : (zh ? "视频导入失败" : "Video import failed"));
+            return false;
+          }
+        }
+        onError?.(zh ? "当前会话不支持导入视频附件，请连接支持本地附件的 Runtime。" : "This session cannot import video attachments. Connect a Runtime with local attachment support.");
+        return false;
       }
       if (meta) {
         if (!current()) return false;
@@ -690,15 +863,15 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     if (skipped > 0) {
       onError?.(executionTarget.id !== null
         ? (zh
-            ? "SSH 工作区可以直接附加图片；普通文件请通过 @ 选择远端文件，本机文件尚不支持上传。"
-            : "SSH workspaces can attach images directly; use @ to select remote files, as uploading local files is not supported yet.")
+            ? "SSH 工作区可以直接附加图片或视频；普通文件请通过 @ 选择远端文件，本机文件尚不支持上传。"
+            : "SSH workspaces can attach images or videos directly; use @ to select remote files, as uploading local files is not supported yet.")
         : workspaceId
           ? (zh
               ? "有些文件读不到，未添加为胶囊：可能已被移动或是快捷方式。"
               : "Some files could not be read and were not attached: they may have been moved or are shortcuts.")
           : (zh
-              ? "当前环境无法解析磁盘路径，只有图片可以附件。"
-              : "Disk paths cannot be resolved here; only images can be attached."));
+              ? "当前环境无法解析磁盘路径，只有图片和视频可以附件。"
+              : "Disk paths cannot be resolved here; only images and videos can be attached."));
     }
     return skipped === 0;
   };
@@ -720,7 +893,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     const editor = editorRef.current;
     if (editor) {
       renumberImageChips(editor, zh);
-      for (const element of editor.querySelectorAll<HTMLElement>(".cm-chip-secret, .cm-chip-video, .cm-chip-paste")) {
+      renumberAtomChips(editor, zh);
+      for (const element of editor.querySelectorAll<HTMLElement>(".cm-chip-secret")) {
         const chip = parseChipPayload(element.dataset.chip ?? "");
         if (!chip) continue;
         const label = localizedAtomChipLabel(chip, zh);
@@ -733,6 +907,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       syncChipTruncation(editor);
     }
     setThumbs(current => current.map(thumb => ({ ...thumb, label: localizeImageChipLabel(thumb.label, zh) })));
+    setPastePreview(current => current ? { ...current, label: `${zh ? "粘贴" : "Paste"}${current.atom.n}` } : undefined);
   }, [zh]);
 
   /* Capsule truncation depends on the editor's content width; typing only moves
@@ -790,6 +965,10 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     },
     clear() {
       attachmentEpoch.current++;
+      abortActiveLoads();
+      largePasteRef.current?.resolve("cancel");
+      setLargePaste(undefined);
+      setPastePreview(undefined);
       setSessionPreview(undefined);
       setPreview(null);
       setAnnotatingId(null);
@@ -808,6 +987,10 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     },
     setSnapshot(snapshot, options) {
       attachmentEpoch.current++;
+      abortActiveLoads();
+      largePasteRef.current?.resolve("cancel");
+      setLargePaste(undefined);
+      setPastePreview(undefined);
       setSessionPreview(undefined);
       setPreview(null);
       setAnnotatingId(null);
@@ -895,11 +1078,19 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   useEffect(() => {
     if (mention?.trigger === "@" && mention.query.startsWith("s:")) {
       let cancelled = false;
+      const needle = mention.query.slice(2).toLowerCase();
+      if (previewMode) {
+        setCandidates(previewNamedSecrets()
+          .filter(row => row.id.toLowerCase().includes(needle))
+          .slice(0, 12)
+          .map(row => ({ kind: "secret", category: "secrets", id: `secret:${row.id}`, name: row.id, label: `@s:${row.id}`, detail: zh ? "命名秘密" : "Named secret" })));
+        setActiveIndex(0);
+        return () => { cancelled = true; };
+      }
       setCandidates([]);
       if (secretChannel) void secretChannel.client.query("secrets.listMeta", { sessionId: secretChannel.sessionId, optIn: true }).then(result => {
         if (cancelled) return;
-        const needle = mention.query.slice(2).toLowerCase();
-        setCandidates(result.entries.filter(row => row.id.includes(needle)).slice(0, 12).map(row => ({ kind: "secret", id: `secret:${row.id}`, name: row.id, label: `@s:${row.id}`, detail: zh ? "命名秘密" : "Named secret" })));
+        setCandidates(result.entries.filter(row => row.id.toLowerCase().includes(needle)).slice(0, 12).map(row => ({ kind: "secret", category: "secrets", id: `secret:${row.id}`, name: row.id, label: `@s:${row.id}`, detail: zh ? "命名秘密" : "Named secret" })));
         setActiveIndex(0);
       }).catch(() => {});
       return () => { cancelled = true; };
@@ -911,22 +1102,56 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     let cancelled = false;
     void loadMentions(mention.trigger, mention.query).then((items) => {
       if (cancelled) return;
-      setCandidates([...items]);
+      setCandidates(orderMentionCandidates(items));
       setActiveIndex(0);
     });
     return () => {
       cancelled = true;
     };
-  }, [mention, loadMentions, secretChannel, zh]);
+  }, [mention, loadMentions, secretChannel, previewMode, zh]);
+
+  const changeMentionScope = (scope: import("@omp-studio/studio-protocol").ComposerMentionCategory | undefined) => {
+    const editor = editorRef.current;
+    if (!editor || !mention) return;
+    const at = mentionAtCaret(editor) ?? findMentionToken(editor, mention.query, mention.trigger);
+    if (!at) return;
+    const query = scope ? scopedMentionQuery(scope, mention.query) : mentionSearch(mention.query);
+    at.textNode.replaceData(at.start, at.end - at.start, `@${query}`);
+    const range = document.createRange();
+    range.setStart(at.textNode, at.start + query.length + 1);
+    range.collapse(true);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+    emit(); setMention({ trigger: "@", query });
+  };
 
   const acceptMention = (item: MentionCandidate): void => {
     const editor = editorRef.current;
     if (!editor) return;
+    // Namespace shortcut rows jump straight into that scope without closing the palette.
+    if (item.namespaceShortcut && item.category && item.category !== "skills") {
+      changeMentionScope(item.category);
+      return;
+    }
     // Toolbar `@` often leaves the caret outside the token; still fold `@` into the capsule.
     const at = mentionAtCaret(editor) ?? (mention ? findMentionToken(editor, mention.query, mention.trigger) : null);
+    // Native directory drill-down (`appendSpace: false`) keeps `@dir/` open for continuous completion.
+    if (item.kind === "dir" && item.appendSpace === false && item.insertText && at) {
+      const token = item.insertText.startsWith("@") ? item.insertText : `@${item.insertText}`;
+      at.textNode.replaceData(at.start, at.end - at.start, token);
+      const range = document.createRange();
+      range.setStart(at.textNode, at.start + token.length);
+      range.collapse(true);
+      window.getSelection()?.removeAllRanges();
+      window.getSelection()?.addRange(range);
+      emit();
+      setMention({ trigger: "@", query: token.slice(1) });
+      return;
+    }
     const chip: ComposerChip = {
       id: newChipId(),
       kind: item.kind,
+      ...(item.atom ? { atom: item.atom } : {}),
       label: item.label,
       ...(item.kind === "secret" ? { secretAtom: { kind: "secret" as const, id: item.name ?? item.label.slice(3) }, ...(secretChannel ? { sessionRef: { sessionId: secretChannel.sessionId } } : {}) } : {}),
       ...(item.path === undefined ? {} : { path: item.path }),
@@ -1254,6 +1479,148 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     });
   };
 
+  const shouldOfferLargePaste = (plain: string, plainOnly: boolean): boolean => {
+    if (plainOnly || !plain) return false;
+    const threshold = inputPreferences["paste.largeMenuThreshold"];
+    if (!Number.isFinite(threshold) || threshold <= 0) return false;
+    if (plain.includes(SESSION_REFERENCE_START) || hasSerializedReference(plain)) return false;
+    if (lookupSessions) {
+      const trimmed = plain.trim();
+      if (lookupSessions.copiedIdentity(trimmed) || isSessionIdCandidate(trimmed)) return false;
+    }
+    const normalized = plain.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+    return normalized.split("\n").length >= threshold;
+  };
+
+  const insertRichTextDoc = (
+    editor: HTMLDivElement,
+    richText: readonly RichTextPart[],
+    options: { sessionId?: string; images?: readonly PromptImage[]; plainOnly: boolean },
+  ): void => {
+    const doc = richTextToComposerDoc(richText, { ...(options.sessionId ? { sessionId: options.sessionId } : {}), ...(options.images ? { images: options.images } : {}), zh });
+    let naming: { chipId: string; atom: SecretAtom } | undefined;
+    dictationEditorRef.current?.beforeEdit();
+    for (const node of doc.nodes) {
+      if (node.type === "text") {
+        if (options.plainOnly) insertPlainText(editor, node.value);
+        else insertSerializedText(editor, node.value);
+      } else {
+        if (node.chip.image) imagesRef.current.set(node.chip.id, node.chip.image);
+        insertNodesAtCaret(editor, [createChipElement(node.chip, document, zh)]);
+        if (!naming && node.chip.secretAtom?.ephemeral) naming = { chipId: node.chip.id, atom: node.chip.secretAtom };
+      }
+    }
+    emit();
+    refreshMention();
+    if (naming) setSecretNaming(naming);
+  };
+
+  const insertPasteChip = (
+    editor: HTMLDivElement,
+    content: readonly RichTextPart[],
+    wrapped: boolean,
+    sessionId?: string,
+  ): void => {
+    dictationEditorRef.current?.beforeEdit();
+    const chip: ComposerChip = {
+      id: newChipId(),
+      kind: "paste",
+      label: zh ? "粘贴1" : "Paste1",
+      atom: { type: "paste", n: 1, content, wrapped },
+      ...(sessionId ? { sessionRef: { sessionId } } : {}),
+    };
+    insertNodesAtCaret(editor, [createChipElement(chip, document, zh), document.createTextNode(" ")]);
+    emit();
+    refreshMention();
+  };
+
+  const applyLargePaste = async (
+    editor: HTMLDivElement,
+    normalized: string,
+    safe: readonly RichTextPart[] | undefined,
+    sessionId: string | undefined,
+    restorePasteCaret: () => void,
+    current: () => boolean,
+  ): Promise<boolean> => {
+    const lines = normalized.split("\n").length;
+    const hasSecret = safe ? richTextHasSecret(safe) : false;
+    const canFile = !hasSecret && (previewMode || Boolean(importAttachment));
+    const choice = await new Promise<PasteChoice>(resolve => {
+      setLargePaste({
+        lines,
+        canFile,
+        secretProtected: hasSecret,
+        resolve: picked => {
+          setLargePaste(undefined);
+          resolve(picked);
+        },
+      });
+    });
+    if (!current() || editorRef.current !== editor || choice === "cancel") return false;
+    restorePasteCaret();
+    if (choice === "wrapped" || choice === "inline") {
+      insertPasteChip(editor, safe ?? [normalized], choice === "wrapped", sessionId);
+      return true;
+    }
+    if (choice === "editable") {
+      if (safe) {
+        insertRichTextDoc(editor, safe, { ...(sessionId ? { sessionId } : {}), plainOnly: false });
+      } else {
+        dictationEditorRef.current?.beforeEdit();
+        insertSerializedText(editor, normalized);
+        emit();
+        refreshMention();
+      }
+      return true;
+    }
+    // `choice === "file"`: never write secret-bearing pastes to a plain local file.
+    if (hasSecret) {
+      insertPasteChip(editor, safe ?? [normalized], false, sessionId);
+      return true;
+    }
+    if (previewMode) {
+      const next = ++demoPasteCounterRef.current;
+      dictationEditorRef.current?.beforeEdit();
+      insertPlainText(editor, `local://paste-${next}.md `);
+      emit();
+      refreshMention();
+      return true;
+    }
+    if (!importAttachment) {
+      insertPasteChip(editor, [normalized], false, sessionId);
+      return true;
+    }
+    const loading = mountLoadingChip(editor, "file", zh ? "保存为会话文件…" : "Saving session file…");
+    try {
+      const imported = await importAttachment("paste.md", textToBase64(normalized), {
+        onProgress: percent => updateLoadingChipProgress(loading.element, percent),
+        signal: loading.controller.signal,
+      });
+      if (loading.controller.signal.aborted) {
+        finishLoadingChip(loading.element);
+        return false;
+      }
+      if (!current() || editorRef.current !== editor) {
+        finishLoadingChip(loading.element);
+        return false;
+      }
+      finishLoadingChip(loading.element, [document.createTextNode(`${imported.uri} `)]);
+      emit();
+      refreshMention();
+      return true;
+    } catch (cause) {
+      const aborted = loading.controller.signal.aborted;
+      finishLoadingChip(loading.element);
+      if (aborted) return false;
+      if (!current() || editorRef.current !== editor) return false;
+      insertPasteChip(editor, [normalized], false, sessionId);
+      onError?.(cause instanceof Error
+        ? `${zh ? "保存会话文件失败，已改为折叠文本芯片：" : "Failed to save session file; attached as inline chip: "}${cause.message}`
+        : (zh ? "保存会话文件失败，已改为折叠文本芯片。" : "Failed to save session file; attached as inline chip."));
+      return true;
+    }
+  };
+
   // Files on the clipboard (Explorer Ctrl+C, screenshot) become capsules. Rich
   // HTML (documents, web pages) becomes Markdown with ordered images; code-editor
   // copies and Ctrl+Shift+V stay plain text, so a pasted path stays a path.
@@ -1299,6 +1666,18 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         else { insertPlainText(editor, text); emit(); }
         return true;
       });
+      return;
+    }
+    if (shouldOfferLargePaste(text, plainOnly)) {
+      const normalized = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+      const range = window.getSelection()?.rangeCount ? window.getSelection()!.getRangeAt(0).cloneRange() : undefined;
+      const restore = () => {
+        if (!range || !editor.contains(range.commonAncestorContainer)) return;
+        const selection = window.getSelection();
+        selection?.removeAllRanges();
+        selection?.addRange(range);
+      };
+      void enqueueAttachment(current => applyLargePaste(editor, normalized, undefined, undefined, restore, current));
       return;
     }
     dictationEditorRef.current?.beforeEdit();
@@ -1347,7 +1726,16 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
           const needsSecrets = await pasteNeedsSecrets(plain, rich, custom);
           if (!current() || editorRef.current !== editor) return false;
           if (!needsSecrets) {
-            if (!custom) { restorePasteCaret(); pasteChecked(snapshot, rich); return true; }
+            if (!custom) {
+              restorePasteCaret();
+              const isPlainTextPaste = snapshot.files.length === 0 && !rich && !(resolveImagePaste && /\.(?:png|jpe?g|gif|webp|svg|svgz|bmp|tiff?|avif|heic|heif)["']?\s*$/iu.test(plain));
+              if (isPlainTextPaste && shouldOfferLargePaste(plain, plainOnly)) {
+                const normalized = plain.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+                return await applyLargePaste(editor, normalized, undefined, undefined, restorePasteCaret, current);
+              }
+              pasteChecked(snapshot, rich);
+              return true;
+            }
             safe = custom;
           } else {
             channel = secretScopeRef.current.channel ?? await prepareSecrets?.();
@@ -1378,22 +1766,13 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         }
         if (!current() || editorRef.current !== editor || !ownsChannel()) return false;
         restorePasteCaret();
-        if (!safe) { pasteChecked(snapshot, rich); return true; }
-        const doc = richTextToComposerDoc(safe, { ...(channel ? { sessionId: channel.sessionId } : {}), images, zh });
-        let naming: { chipId: string; atom: SecretAtom } | undefined;
-        dictationEditorRef.current?.beforeEdit();
-        for (const node of doc.nodes) {
-          if (node.type === "text") {
-            if (plainOnly) insertPlainText(editor, node.value);
-            else insertSerializedText(editor, node.value);
-          } else {
-            if (node.chip.image) imagesRef.current.set(node.chip.id, node.chip.image);
-            insertNodesAtCaret(editor, [createChipElement(node.chip, document, zh)]);
-            if (!naming && node.chip.secretAtom?.ephemeral) naming = { chipId: node.chip.id, atom: node.chip.secretAtom };
-          }
+        const isPlainTextPaste = !custom && snapshot.files.length === 0 && !rich && !(resolveImagePaste && /\.(?:png|jpe?g|gif|webp|svg|svgz|bmp|tiff?|avif|heic|heif)["']?\s*$/iu.test(plain));
+        if (isPlainTextPaste && shouldOfferLargePaste(plain, plainOnly)) {
+          const normalized = plain.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+          return await applyLargePaste(editor, normalized, safe, channel?.sessionId, restorePasteCaret, current);
         }
-        emit(); refreshMention();
-        if (naming) setSecretNaming(naming);
+        if (!safe) { pasteChecked(snapshot, rich); return true; }
+        insertRichTextDoc(editor, safe, { ...(channel ? { sessionId: channel.sessionId } : {}), images, plainOnly });
         return true;
       } catch {
         if (current()) setSecretPasteFailed(true);
@@ -1430,13 +1809,47 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    const imeComposing = composingRef.current || event.nativeEvent.isComposing || event.keyCode === 229;
+    if (approvalPending && inputPreferences["tools.approvalKeys"] === "strict" && !imeComposing && (mention || commandOpen) && event.key === "Enter" && isPrimaryModifier(event)) {
+      event.preventDefault();
+      return;
+    }
+    if (approvalPending && inputPreferences["tools.approvalKeys"] === "strict" && !imeComposing && !mention && !commandOpen && event.key === "Enter") {
+      if (isPrimaryModifier(event) && !event.shiftKey && !event.altKey) {
+        event.preventDefault();
+        onApprove?.();
+        return;
+      }
+      if (!event.shiftKey && !mention && !commandOpen) {
+        event.preventDefault();
+        return;
+      }
+    }
+    if (
+      onClearRequest
+      && (isPrimaryModifier(event) || (event.ctrlKey && !event.metaKey))
+      && !event.shiftKey
+      && !event.altKey
+      && event.key.toLowerCase() === "c"
+      && !imeComposing
+    ) {
+      const selection = event.currentTarget.ownerDocument.getSelection();
+      if ((!selection || selection.isCollapsed) && !editorIsEmpty(event.currentTarget)) {
+        event.preventDefault(); onClearRequest(); return;
+      }
+    }
     if ((event.key === "Enter" || event.key === " ") && (event.target as Node).nodeType === 1) {
-      const capsule = (event.target as Element).closest<HTMLElement>(".cm-chip-github, .cm-chip-git-commit, .cm-chip-browser, .cm-chip-session");
+      const capsule = (event.target as Element).closest<HTMLElement>(".cm-chip-github, .cm-chip-git-commit, .cm-chip-browser, .cm-chip-session, .cm-chip-paste");
       const payload = capsule && parseChipPayload(capsule.dataset.chip ?? "");
       if (payload?.reference) { event.preventDefault(); setGithubPreview(payload.reference); return; }
       if (payload?.sessionReference) {
         event.preventDefault();
         setSessionPreview({ chipId: payload.id, reference: payload.sessionReference });
+        return;
+      }
+      if (payload?.kind === "paste" && payload.atom?.type === "paste") {
+        event.preventDefault();
+        setPastePreview({ chipId: payload.id, label: payload.label, atom: payload.atom });
         return;
       }
     }
@@ -1497,7 +1910,22 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         return;
       }
     }
+    if (mention?.trigger === "@" && event.key === "Tab" && !mentionSearch(mention.query)) {
+      event.preventDefault();
+      const index = MENTION_SCOPES.indexOf(mentionScope(mention.query) ?? "files");
+      changeMentionScope(MENTION_SCOPES[(index + (event.shiftKey ? -1 : 1) + MENTION_SCOPES.length) % MENTION_SCOPES.length]);
+      return;
+    }
+    if (mention?.trigger === "@" && event.key === "Backspace" && mentionScope(mention.query) && !mentionSearch(mention.query)) {
+      event.preventDefault(); changeMentionScope(undefined); return;
+    }
     if (mention && candidates.length > 0) {
+      if (event.key === "Tab") {
+        event.preventDefault();
+        const item = candidates[activeIndex];
+        if (item) acceptMention(item);
+        return;
+      }
       if (event.key === "ArrowDown") {
         event.preventDefault();
         setActiveIndex((index) => (index + 1) % candidates.length);
@@ -1654,15 +2082,25 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         // The capsule × is a control, not a spot in the text: swallowing the
         // mousedown keeps the caret and the focus where the user left them.
         onMouseDown={(event) => {
-          if (chipRemoveTarget(event.target) !== null) event.preventDefault();
+          if (chipRemoveTarget(event.target) !== null || (event.target as Element).closest?.(".cm-chip[data-loading] .cm-chip-x")) event.preventDefault();
         }}
         onClick={(event) => {
           const target = event.target as HTMLElement;
-          const capsule = target.closest<HTMLElement>(".cm-chip-github, .cm-chip-git-commit, .cm-chip-browser, .cm-chip-session");
+          const loadingChip = target.closest(".cm-chip-x")?.closest<HTMLElement>(".cm-chip[data-loading]");
+          if (loadingChip) {
+            event.preventDefault();
+            activeLoadsRef.current.get(loadingChip)?.abort();
+            finishLoadingChip(loadingChip);
+            return;
+          }
+          const capsule = target.closest<HTMLElement>(".cm-chip-github, .cm-chip-git-commit, .cm-chip-browser, .cm-chip-session, .cm-chip-paste");
           const payload = capsule ? parseChipPayload(capsule.dataset.chip ?? "") : null;
           if (payload?.reference && !target.closest(".cm-chip-x")) setGithubPreview(payload.reference);
           const chipId = chipRemoveTarget(event.target);
           if (payload?.sessionReference && chipId === null) setSessionPreview({ chipId: payload.id, reference: payload.sessionReference });
+          if (payload?.kind === "paste" && payload.atom?.type === "paste" && chipId === null) {
+            setPastePreview({ chipId: payload.id, label: payload.label, atom: payload.atom });
+          }
           if (chipId === null) return;
           event.preventDefault();
           removeChip(chipId);
@@ -1715,8 +2153,19 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
           query={mention.query}
           items={candidates}
           activeIndex={activeIndex}
+          {...(() => {
+            const scope = mention.trigger === "^" ? "models" : mentionScope(mention.query);
+            if (scope === "secrets" && !previewMode && !secretChannel) {
+              return { emptyHint: zh ? "请先连接活动会话，再按 @s: 引用命名秘密。" : "Connect an active session to reference named secrets with @s:." };
+            }
+            if ((scope === "vcs" || scope === "mcp" || scope === "ssh") && !previewMode && nativeMentionsAvailable === false) {
+              return { emptyHint: zh ? "当前 Runtime 不支持该引用分类，请升级或连接支持新版引用的 Runtime。" : "This Runtime does not support this mention category." };
+            }
+            return {};
+          })()}
           onSelect={acceptMention}
           onHover={setActiveIndex}
+          onScope={changeMentionScope}
         />
       ) : null}
       <input
@@ -1762,6 +2211,68 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         syncChipTruncation(editor);
         emit();
       }} /> : null}
+      {largePaste ? (
+        <LargePasteMenu
+          lines={largePaste.lines}
+          canFile={largePaste.canFile}
+          secretProtected={largePaste.secretProtected}
+          onChoose={largePaste.resolve}
+        />
+      ) : null}
+      {pastePreview ? (
+        <PasteChipPreview
+          label={pastePreview.label}
+          atom={pastePreview.atom}
+          onClose={() => setPastePreview(undefined)}
+          onToggleWrapped={() => {
+            const editor = editorRef.current;
+            if (!editor) return;
+            const element = Array.from(editor.querySelectorAll<HTMLElement>(".cm-chip-paste"))
+              .find(chip => parseChipPayload(chip.dataset.chip ?? "")?.id === pastePreview.chipId);
+            if (!element) return;
+            const parsed = parseChipPayload(element.dataset.chip ?? "");
+            if (!parsed || parsed.atom?.type !== "paste") return;
+            const nextAtom: Extract<RichTextAtom, { type: "paste" }> = { ...parsed.atom, wrapped: !parsed.atom.wrapped };
+            element.dataset.chip = chipPayload({ ...parsed, atom: nextAtom });
+            setPastePreview({ chipId: parsed.id, label: parsed.label, atom: nextAtom });
+            emit();
+          }}
+          onExpand={() => {
+            const editor = editorRef.current;
+            if (!editor) return;
+            const element = Array.from(editor.querySelectorAll<HTMLElement>(".cm-chip-paste"))
+              .find(chip => parseChipPayload(chip.dataset.chip ?? "")?.id === pastePreview.chipId);
+            if (!element) { setPastePreview(undefined); return; }
+            const parsed = parseChipPayload(element.dataset.chip ?? "");
+            const content = parsed?.atom?.type === "paste" ? parsed.atom.content : pastePreview.atom.content;
+            const doc = richTextToComposerDoc(content, { ...(secretChannel ? { sessionId: secretChannel.sessionId } : {}), zh });
+            const nodes: Node[] = [];
+            for (const node of doc.nodes) {
+              if (node.type === "text") {
+                const lines = node.value.replaceAll("\r\n", "\n").replaceAll("\r", "\n").split("\n");
+                lines.forEach((line, index) => {
+                  if (line.length > 0) nodes.push(document.createTextNode(line));
+                  if (index < lines.length - 1) nodes.push(document.createElement("br"));
+                });
+              } else {
+                if (node.chip.image) imagesRef.current.set(node.chip.id, node.chip.image);
+                nodes.push(createChipElement(node.chip, document, zh));
+              }
+            }
+            const spacer = element.nextSibling;
+            if (spacer?.nodeType === Node.TEXT_NODE && spacer.textContent === " ") spacer.remove();
+            const fragment = document.createDocumentFragment();
+            for (const node of nodes) fragment.append(node);
+            const last = fragment.lastChild;
+            dictationEditorRef.current?.beforeEdit();
+            element.replaceWith(fragment);
+            setPastePreview(undefined);
+            emit();
+            editor.focus();
+            if (last) placeCaretAfter(last);
+          }}
+        />
+      ) : null}
     </div>
   );
 });

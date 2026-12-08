@@ -265,6 +265,9 @@ const BOOTSTRAP: ClientBootstrap = {
 };
 
 const QUERY_INPUTS = {
+  "composer.attachment.import": { sessionId: "s", name: "paste.md", data: "" },
+  "composer.mentions.read": { sessionId: "s", query: "" },
+  "composer.preferences.get": {},
  "archive.search": { sessionId: SESSION_ID, scope: "workspace", query: "queue" },
  "archive.transcript.read": { sessionId: SESSION_ID, targetSessionId: SESSION_ID },
  "archive.calls.list": { sessionId: SESSION_ID, scope: "workspace" },
@@ -401,6 +404,9 @@ const QUERY_INPUTS = {
 } satisfies { readonly [K in QueryName]: QueryInput<K> };
 
 const QUERY_RESPONSES = {
+  "composer.attachment.import": { ok: true, queryName: "composer.attachment.import", result: { uri: "local://paste.md", path: "/workspace/paste.md" } },
+  "composer.mentions.read": { ok: true, queryName: "composer.mentions.read", result: { items: [] } },
+  "composer.preferences.get": { ok: true, queryName: "composer.preferences.get", result: { "paste.largeMenuThreshold": 100, "tools.approvalKeys": "default", "input.confirmClear": "off", "input.confirmExit": "off", "input.confirmInterrupt": false } },
  "archive.search": { ok: false, queryName: "archive.search", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
  "archive.transcript.read": { ok: false, queryName: "archive.transcript.read", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },
  "archive.calls.list": { ok: false, queryName: "archive.calls.list", error: { code: "CAPABILITY_UNAVAILABLE", message: "No Runtime for this contract fixture" } },

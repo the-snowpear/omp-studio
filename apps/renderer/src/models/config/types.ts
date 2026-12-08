@@ -58,6 +58,14 @@ export type SharedModelForm = {
   extendedCacheTtlBeta: "" | "true" | "false";
   statefulResponses: "" | "true" | "false";
   preferWebsockets: "" | "true" | "false";
+  supportsNoneToolChoice: "" | "true" | "false";
+  supportsPromptCacheBreakpoints: "" | "true" | "false";
+  neutralizeDeepseekSpecialTokens: "" | "true" | "false";
+  thinkingFormat: string;
+  promptCacheSessionHeader: string;
+  sessionHeader: string;
+  voice: string;
+  speechFormats: string[];
   name: string;
   costIn: string;
   costOut: string;

@@ -1,9 +1,123 @@
-.advanced-sampling { border-top: 1px solid var(--border); margin-top: 6px; padding: 8px 12px; font-size: var(--fs-12); }
-.advanced-sampling summary { cursor: pointer; color: var(--text-2); padding: 4px 0; }
-.advanced-sampling summary .chip { margin-left: 8px; }
-.sampling-body { display: grid; gap: 12px; padding-top: 6px; animation: var(--motion-unfold); }
-.sampling-row { display: grid; gap: 6px; }
-.sampling-label { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-family: var(--font-mono); }
-.sampling-label input { width: 110px; min-width: 0; }
-.sampling-values, .sampling-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+/* Advanced sampling (AdvancedSampling.tsx): the footer of the composer model
+   menu, so every row has to fit ~220px. Each parameter is one line of control
+   (name, then input + Apply + Reset as a single field) over one line saying
+   where the effective value comes from. */
+.advanced-sampling { margin-top: var(--sp-6); padding: var(--sp-6) var(--sp-12) var(--sp-8); border-top: 1px solid var(--border); font-size: var(--fs-12); }
+.advanced-sampling > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  padding: var(--sp-4) 0;
+  color: var(--text-2);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+  user-select: none;
+  transition: color var(--dur-fast) var(--ease);
+}
+.advanced-sampling > summary::before { margin-inline-end: 0; }
+.advanced-sampling > summary:hover,
+.advanced-sampling[open] > summary { color: var(--text); }
+.advanced-sampling > summary > .icon { color: var(--accent); }
+.advanced-sampling > summary .chip { margin-inline-start: auto; font-weight: normal; }
+
+.sampling-body { display: grid; gap: var(--sp-8); padding-top: var(--sp-4); animation: var(--motion-unfold); }
 .sampling-body p { margin: 0; line-height: 1.5; }
+.sampling-hint { color: var(--text-3); font-size: var(--fs-11); }
+.sampling-note { display: flex; align-items: center; gap: var(--sp-6); color: var(--text-3); }
+.sampling-error { padding: var(--sp-6) var(--sp-8); border-radius: var(--r-6); background: var(--red-soft); color: var(--red); animation: var(--motion-reveal); }
+
+.sampling-rows { container: sampling / inline-size; display: grid; border: 1px solid var(--border); border-radius: var(--r-6); background: var(--surface); }
+.sampling-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "name field" "trail trail";
+  align-items: center;
+  gap: var(--sp-4) var(--sp-8);
+  padding: var(--sp-8);
+}
+.sampling-row + .sampling-row { border-top: 1px solid var(--border); }
+
+.sampling-name { grid-area: name; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-6); min-width: 0; }
+.sampling-name code { color: var(--text); font: var(--fw-semibold) var(--fs-12)/1.4 var(--font-mono); }
+.sampling-row[data-authored="true"] .sampling-name code { color: var(--accent); }
+.sampling-flag {
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-full);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-11);
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.sampling-field {
+  grid-area: field;
+  display: inline-flex;
+  height: 28px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-6);
+  background: var(--surface);
+  overflow: hidden;
+  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+.sampling-field:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-softer); }
+.sampling-row[data-dirty="true"] .sampling-field { border-color: var(--accent); }
+.sampling-field input {
+  width: 76px;
+  min-width: 0;
+  padding: 0 var(--sp-8);
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: var(--fs-12) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  appearance: textfield;
+}
+.sampling-field input::-webkit-inner-spin-button,
+.sampling-field input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.sampling-field input:focus { outline: none; }
+.sampling-field input::placeholder { color: var(--text-3); }
+.sampling-field input:disabled { background: var(--surface-2); color: var(--text-3); cursor: not-allowed; }
+.sampling-action {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  padding: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--border);
+  background: none;
+  color: var(--text-3);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.sampling-action:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.sampling-action:focus-visible { outline: none; background: var(--accent-softer); color: var(--accent); }
+.sampling-action:disabled { color: var(--text-faint); opacity: 0.45; cursor: default; }
+.sampling-action.is-apply:not(:disabled) { background: var(--accent); color: var(--text-on-accent); }
+.sampling-action.is-apply:not(:disabled):hover { background: color-mix(in srgb, var(--accent) 86%, var(--text)); color: var(--text-on-accent); }
+
+.sampling-trail { grid-area: trail; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-6); min-width: 0; color: var(--text-3); font-size: var(--fs-11); }
+.sampling-trail > .icon { flex: none; color: var(--text-faint); }
+.sampling-row[data-authored="true"] .sampling-inherited { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--text-3) 60%, transparent); }
+.sampling-effective {
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-weight: var(--fw-semibold);
+  line-height: 18px;
+}
+.sampling-row[data-authored="true"] .sampling-effective { background: var(--accent-soft); color: var(--accent); }
+/* The model menu is ~250px wide: name, field and value trail each take a line
+   there, so neither "temperature" nor a "Provider default" placeholder is cut. */
+@container sampling (max-width: 259px) {
+  .sampling-row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "name" "field" "trail"; gap: var(--sp-4); }
+  .sampling-name { justify-content: space-between; }
+  .sampling-field { display: flex; }
+  .sampling-field input { flex: 1; text-align: start; }
+}
+/* Outside the model menu there is room for a wider field, so "Provider default" placeholders fit. */
+@container sampling (min-width: 380px) {
+  .sampling-field input { width: 128px; }
+}

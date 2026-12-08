@@ -63,6 +63,20 @@ function typeDraft(text: string) {
   window.getSelection()!.removeAllRanges(); window.getSelection()!.addRange(caret);
   return editor;
 }
+
+it.each([false, true])("keeps an unavailable explicit recipient instead of sending to the main conversation (follow-up=%s)", async ctrlKey => {
+  const h = host();
+  await mount(h.client);
+  const text = "agent://removed-reviewer Review this private draft";
+  const editor = typeDraft(text);
+  fireEvent.keyDown(editor, { key: "Enter", ctrlKey });
+  await screen.findByText("The recipient is unavailable. Refresh or remove the recipient.");
+  expect(editor.textContent).toBe(text);
+  expect(h.calls.some(call => ["core.prompt", "core.followUp", "core.steer", "agent.send"].includes(call.name))).toBe(false);
+  expect(screen.getByText("Recipient unavailable")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Remove recipient · Esc" }));
+  await waitFor(() => expect(editor.textContent).toBe("Review this private draft"));
+});
 function seedHistory(h: ReturnType<typeof host>) {
   const fixture = contractFixtures.queryResponses["history.list"];
   if (!fixture.ok) throw new Error("history fixture");
@@ -123,7 +137,7 @@ it.each([true, false])("stages every preset without starting a process, preserve
   Object.defineProperty(image, "arrayBuffer", { value: async () => bytes.buffer });
   fireEvent.paste(editor, { clipboardData: { files: [image], getData: () => "" } });
   const chip = await waitFor(() => {
-    const chip = editor.querySelector<HTMLElement>(".cm-chip-image");
+    const chip = editor.querySelector<HTMLElement>(".cm-chip-image[data-chip]");
     expect(chip).not.toBeNull();
     return chip!;
   });

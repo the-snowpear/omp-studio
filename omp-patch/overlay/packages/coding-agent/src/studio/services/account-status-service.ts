@@ -198,7 +198,7 @@ export class StudioAccountStatusService {
 		this.#generation++;
 		this.#abort?.abort();
 	}
-	async logout(sessionId: string, id: string): Promise<{ loggedOut: true }> {
+	async logout(sessionId: string, id: string): Promise<{ loggedOut: true; signOutError?: string }> {
 		if (sessionId !== this.session.sessionId)
 			throw new SessionControlError("COMMAND_BLOCKED", "Account session changed");
 		const auth = this.session.modelRegistry.authStorage;
@@ -207,7 +207,8 @@ export class StudioAccountStatusService {
 				.accounts(provider, sessionId)
 				.find(row => accountId(provider, String(row.credentialId)) === id);
 			if (!account) continue;
-			if (!(await logoutCredential(this.session, provider, account.credentialId)).removed)
+			const result = await logoutCredential(this.session, provider, account.credentialId);
+			if (!result.removed)
 				throw new SessionControlError(
 					"COMMAND_BLOCKED",
 					"This account has already changed; refresh the account list",
@@ -220,7 +221,7 @@ export class StudioAccountStatusService {
 			this.#resets = this.#resets.filter(
 				row => row.provider !== provider || row.credentialId !== account.credentialId,
 			);
-			return { loggedOut: true };
+			return { loggedOut: true, ...(result.signOutError ? { signOutError: result.signOutError } : {}) };
 		}
 		throw new SessionControlError("INVALID_ARGUMENT", "The selected OAuth account is no longer available");
 	}

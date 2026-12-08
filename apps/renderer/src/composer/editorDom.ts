@@ -90,7 +90,7 @@ export function createChipElement(chip: ComposerChip, document: Document, zh: bo
   const span = document.createElement("span");
   span.className = `cm-chip cm-chip-${chip.kind}`;
   span.contentEditable = "false";
-  if (chip.kind === "github" || chip.kind === "git-commit" || chip.kind === "browser" || chip.kind === "session") {
+  if (chip.kind === "github" || chip.kind === "git-commit" || chip.kind === "browser" || chip.kind === "session" || chip.kind === "paste") {
     span.setAttribute("role", "button");
     span.tabIndex = 0;
     span.setAttribute("aria-label", chip.label);
@@ -100,6 +100,56 @@ export function createChipElement(chip: ComposerChip, document: Document, zh: bo
   const icon = chip.kind === "mode" ? "" : iconSvg(chipIconName(chip.kind), "sm");
   span.innerHTML = `${icon}<span class="cm-chip-label">${chipLabelHtml(chip.label)}</span>${removeButtonHtml(chip.label, zh)}`;
   return span;
+}
+
+export function createLoadingChipElement(
+  kind: "image" | "video" | "file",
+  label: string,
+  document: Document,
+  zh: boolean,
+): HTMLSpanElement {
+  const span = document.createElement("span");
+  span.className = `cm-chip cm-chip-${kind}`;
+  span.contentEditable = "false";
+  span.setAttribute("data-loading", "true");
+  span.title = label;
+  const cancelLabel = zh ? `取消导入 ${label}` : `Cancel ${label}`;
+  const icon = iconSvg(chipIconName(kind), "sm");
+  span.innerHTML = `${icon}<span class="cm-chip-label">${chipLabelHtml(label)}</span><span class="cm-chip-load-progress" aria-live="polite">0%</span><button type="button" class="cm-chip-x" tabindex="-1" aria-label="${escapeHtml(cancelLabel)}">${iconSvg("x", "sm")}</button>`;
+  return span;
+}
+
+export function updateLoadingChipProgress(chip: HTMLElement, percent: number): void {
+  const badge = chip.querySelector<HTMLElement>(".cm-chip-load-progress");
+  if (badge) badge.textContent = `${Math.max(0, Math.min(100, Math.round(percent)))}%`;
+}
+
+export function renumberAtomChips(editor: HTMLElement, zh: boolean): void {
+  let pasteIndex = 0;
+  for (const chip of editor.querySelectorAll<HTMLElement>(".cm-chip-paste")) {
+    if (chip.hasAttribute("data-loading")) continue;
+    const parsed = parseChipPayload(chip.dataset.chip ?? "");
+    if (!parsed || parsed.atom?.type !== "paste") continue;
+    pasteIndex += 1;
+    const atom = parsed.atom.n === pasteIndex ? parsed.atom : { ...parsed.atom, n: pasteIndex };
+    const label = `${zh ? "粘贴" : "Paste"}${pasteIndex}`;
+    chip.dataset.chip = chipPayload({ ...parsed, label, atom });
+    relabelChipElement(chip, label, zh);
+    chip.setAttribute("aria-label", label);
+    chip.title = label;
+  }
+  let videoIndex = 0;
+  for (const chip of editor.querySelectorAll<HTMLElement>(".cm-chip-video")) {
+    if (chip.hasAttribute("data-loading")) continue;
+    const parsed = parseChipPayload(chip.dataset.chip ?? "");
+    if (!parsed || parsed.atom?.type !== "video") continue;
+    videoIndex += 1;
+    const atom = parsed.atom.n === videoIndex ? parsed.atom : { ...parsed.atom, n: videoIndex };
+    const label = `${zh ? "视频" : "Video"}${videoIndex}`;
+    chip.dataset.chip = chipPayload({ ...parsed, label, atom });
+    relabelChipElement(chip, label, zh);
+    if (!parsed.path) chip.title = label;
+  }
 }
 
 export function displaySessionChip(element: HTMLElement, label: string, note: string, sessionId: string, zh: boolean): void {
@@ -141,6 +191,7 @@ export function readDoc(editor: HTMLElement, images: Map<string, PromptImage>): 
     }
     if (!isElement(node)) return;
     if (node.hasAttribute("data-composer-dictation")) return;
+    if (node.hasAttribute("data-loading")) return;
     if (node.classList.contains("cm-chip")) {
       const parsed = parseChipPayload(node.dataset.chip ?? "");
       if (!parsed) return;

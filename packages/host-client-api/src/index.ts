@@ -71,3 +71,4 @@ export { HostEventBus, HostEventCursor, eventMatchesScope } from "./events.js";
 export type { HostEventContext, HostEventSeed, HostEventSeedBase } from "./events.js";
 export * from "./shared-reads.js";
 export * from "./shared-environment-reads.js";
+export { readInputPreferences } from "./input-preferences.js";

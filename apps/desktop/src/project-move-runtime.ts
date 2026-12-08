@@ -9,7 +9,8 @@ export function supportsProjectMove(manifest: RuntimeInstallationManifest): bool
   if (!Number.isFinite(major) || !Number.isFinite(minor) || !Number.isFinite(patch)) return false;
   if (major > 19 || (major === 19 && (minor > 4 || (minor === 4 && patch > 3)))) return true;
   const revision = /^studio\.(\d+)$/u.exec(manifest.patchsetVersion);
-  return major === 19 && minor === 4 && patch === 3 && Number(revision?.[1]) >= 23;
+  // Public 19.4.3 builds start at studio.1 after development-build renumbering.
+  return major === 19 && minor === 4 && patch === 3 && Number(revision?.[1]) >= 1;
 }
 
 /** The transaction must finish its native rollback even if the caller closes its view. */

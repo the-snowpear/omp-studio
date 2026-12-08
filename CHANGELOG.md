@@ -7,38 +7,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.15] - 2026-12-08
+
 ### Added
 
+- Composer 引用菜单接入原生分类搜索，支持目录连续补全、命名空间与内部 URI；主输入框可将开头的可用本地子代理地址作为消息收件人。
+  Add categorized native Composer references with directory continuation, namespaces and internal URIs, and allow an eligible local subagent at the start of the main Composer to become the recipient.
+- 大段粘贴提供包裹块、折叠芯片、展开编辑和会话文件四种方式；媒体导入显示进度并支持取消，单附件上限 64 MiB。
+  Add wrapped-block, collapsed-chip, expanded-edit and session-file choices for large pastes, plus cancellable media imports with progress and a 64 MiB per-attachment limit.
+- 接入秘密粘贴检测、会话锁芯片、显式授权的命名秘密元数据和加密保存；秘密值使用私有输入通道，含秘密的长文本不保存为普通文件。
+  Add secret-paste detection, session-bound lock chips, explicit access to named-secret metadata and encrypted storage; values use the private input channel, and detected secret content cannot become an ordinary paste file.
+- 新增会话定时提示的添加、查看与取消，支持相对时长、本地时间和可用的额度恢复时间；待发提示阻止空闲回收，退出时提醒。
+  Add session scheduled prompts with relative/local/reset times, listing and cancellation. Pending prompts prevent idle recycling and appear in exit confirmation; delivery requires the session to remain running.
+- 支持会话 temperature、topP、topK 覆盖与恢复继承，以及当前服务商 OAuth 账户固定/取消固定，并区分手动固定和自动亲和。
+  Add per-session temperature/topP/topK overrides and inheritance reset, plus OAuth account pinning/unpinning that distinguishes explicit selection from automatic affinity.
+- 接入原生严格审批快捷键、清空/中断/退出确认和粘贴阈值偏好，冷草稿与应用退出无需启动 Runtime 即可读取全局/项目配置。
+  Respect native strict approval keys, clear/interrupt/exit confirmation and large-paste preferences, including global/project reads for cold drafts and app exit without starting a Runtime.
+- 自定义模型和目录覆盖补齐请求兼容开关、thinking 格式、会话/缓存请求头、音色和语音格式，支持显式关闭及恢复继承。
+  Extend custom models and catalog overrides with request compatibility switches, thinking formats, session/cache headers, voices and speech formats, including explicit false and inheritance reset.
 - 模型供应商支持品牌标识、网站图标、本地上传和自定义字母图标，选择保存在本机。
-- Model providers support brand marks, site icons, local uploads and custom monograms, with preferences stored locally.
+  Model providers support brand marks, site icons, local uploads and custom monograms, with preferences stored locally.
 - 工具调用行与折叠摘要展示模型查看过的图片，支持大图预览和截图跳转；连续工具链按响应轮次交替显示色带。
-- Show viewed images in tool rows and collapsed summaries, with full-size previews and frame links, and alternate rail colors by response round.
+  Show viewed images in tool rows and collapsed summaries, with full-size previews and frame links, and alternate rail colors by response round.
+- MCP 支持当前进程内动态挂载、卸载、重启与信息请求的接受/拒绝/取消；已学习技能可查看来源及授权历史关联，并可忘记后刷新。
+  Add process-scoped MCP mounting, unmounting, restart and elicitation accept/decline/cancel; inspect learned-skill provenance and authorized history links, or forget a skill and refresh it.
+- 新增 GitLab Issues/MR、讨论、文件差异和流水线读取面板，以及协调原生会话记录的项目迁移。GitLab 读取需要已登录的 glab。
+  Add GitLab issue/MR, discussion, diff and pipeline reading with authenticated glab, plus project relocation coordinated with native session records.
+- 新增 Working Memory/Model Size 评测入口（参数量为估算）、进程报告/内存/可用 CPU profile 采集、凭据加密诊断和预测统计；Live 适配原生 26 个音色。
+  Add Working Memory/Model Size evaluation with estimated parameter counts, process/memory/available CPU-profile capture, auth-encryption diagnostics and prediction statistics; expose the native set of 26 Live voices.
 
 ### Changed
 
-- 拆分 Runtime 服务组装、领域错误、Host 事件和评测路由，以及桌面会话协调与单 Worker 生命周期；模型配置统一使用 YAML 文档节点写入，Provider 草稿与保存共用映射，保留配置注释、未知字段和既有凭据。
-- Separate Runtime service assembly, domain errors, Host events and evaluation routing, and desktop session coordination from single-worker lifecycle; use YAML document edits and one provider mapping for previews and saves, preserving comments, unknown fields and stored credentials.
-- 将队列富文本对账移至 Runtime overlay，通过小型接缝注册；统计数据库解除循环依赖，反汇编 Worker 共用分页与备份逻辑并校验分页整数范围。
-- Move queued rich-text reconciliation into the Runtime overlay behind a small registration hook; remove the stats database cycle and share disassembler paging/backup helpers with integer bounds checks.
-- 图片窗口的缩放控件移到标题行，编辑工具改为不占用图片空间的浮窗；支持旋转、翻转、比例裁剪、画笔 / 矩形 / 箭头 / 文字标注、撤销，以及复制和另存为编辑后的副本。JPEG 保持 JPEG，其余导出 PNG，不覆盖原文件。
-- Move image zoom controls into the title row and editing tools into an overlay; add rotation, flips, aspect-locked cropping, pen / rectangle / arrow / text annotations, undo, and copy/save of edited images. Keep JPEG output for JPEG sources and use PNG otherwise, without overwriting the source.
+- 内置 Runtime 从 19.2.1 升级到 OMP 19.4.3，正式身份为 19.4.3-studio.1；审批、并发工具、Browser Relay v2、Jinja2 模板和焦点子代理命令使用原生语义。
+  Upgrade the bundled Runtime from 19.2.1 to OMP 19.4.3, released as 19.4.3-studio.1, using native approval, concurrent-tool, Browser Relay v2, Jinja2 and focused-subagent semantics.
+- 新对话先建立草稿，按需启动 Runtime；复用常驻工作台壳和环境读取，隔离各目标草稿、模型/预设与 thinking 选择。
+  Stage new conversations as drafts and start the Runtime on demand; reuse the persistent workbench and environment reads while isolating draft/model/preset/thinking choices by target.
+- 模型目录增加 models.dev、OpenRouter、Studio CDN 和 GitHub 回退与过期更新，补齐缺失的图像/工具/费用/上下文/thinking 信息，同时保留手动配置。
+  Refresh model catalogs through models.dev, OpenRouter, Studio CDN and GitHub fallbacks, enriching missing vision/tools/pricing/context/thinking metadata while preserving manual configuration.
+- 统一设置按原生目录分组、搜索和显示六类来源；敏感值只返回配置状态，预览数据按需加载，中英文实时切换保留编辑状态。
+  Group and search settings from the native registry with six source types; return only sensitive-setting status, load fixtures on demand and preserve editing state during live language changes.
+- 模型配置使用 YAML 文档节点写入，Provider 草稿与保存共用映射，保留配置注释、未知字段、换行格式和既有凭据；拆分 Runtime 服务组装、Host 领域路由及桌面单 Worker 生命周期。
+  Use YAML document edits and one provider mapping for previews and saves, preserving comments, unknown fields, line endings and stored credentials; separate Runtime service assembly, Host domain routing and desktop single-worker lifecycle.
+- 将队列富文本对账移至 Runtime overlay；统计数据库解除循环依赖并在独立 Worker 中聚合，反汇编 Worker 共用分页与备份逻辑。
+  Move queued rich-text reconciliation into the Runtime overlay, remove the stats database cycle and aggregate usage in a Worker, and share disassembler paging/backup logic.
+- 图片窗口缩放控件移到标题行，编辑工具采用浮窗；支持旋转、翻转、比例裁剪、画笔/矩形/箭头/文字、撤销及复制/另存副本。JPEG 保持 JPEG，其余导出 PNG，不覆盖原文件。
+  Move image zoom into the title row and editing tools into an overlay; support rotation, flips, aspect crops, pen/rectangle/arrow/text, undo and copy/save of edited copies. Keep JPEG output for JPEG sources and use PNG otherwise, without overwriting the source.
+- 思考与工具叙述使用 Markdown；长工具正文限高滚动，Grep 命中突出显示，长路径可展开；浏览器画面支持 screencast 并减少过期帧积压。
+  Render thinking/tool narratives as Markdown, constrain long tool bodies, highlight grep matches and reveal full paths; use browser screencast where available and avoid stale-frame buildup.
+- 服务商错误可折叠或关闭，侧栏失败状态随后续成功清除；画布节点显示生成时刻与耗时。
+  Make provider errors collapsible/dismissible and clear sidebar failure status after later success; show generation time and duration on Canvas nodes.
 
 ### Fixed
 
-- 修复空或缺失配置段上的模型角色与 Web Search 保存、多工具拦截规则序列化、诊断采集跨会话锁和安装回执后的写锁竞态；补齐未知查询、评测领域错误及 Runtime 输入边界，关闭 BTW 的秘密输入并拒绝无效定时 ID。
-- Fix model-role and Web Search saves with missing or null configuration sections, multi-tool rule serialization, diagnostic capture locks across sessions and the install receipt/write-lock race; preserve unknown-query and evaluation errors, complete Runtime input checks, disable secret input in BTW, and reject invalid schedule IDs.
-- 修复 Skills 读取与同类长工具正文无限撑高的问题；保留 Markdown 排版，加入限高与卡内滚动，并恢复缺少类型信息的技能正文解析。
-- Cap Skills reads and other long tool bodies with in-card scrolling while preserving Markdown formatting, including skill content without MIME metadata.
-- 修复 Runtime 19.4.3 迁移后的秘密粘贴与保存、数字 slash 绑定、工具拦截规则草稿、资源领域错误和活跃 Worker 回收；断连时清除秘密描述，秘密值继续使用 Runtime 私有输入通道。
-- Fix secret paste/save, numbered slash bindings, tool-rule drafts, resource domain errors and active-worker recycling after the Runtime 19.4.3 migration; clear secret descriptors on disconnect and keep values on the private Runtime input channel.
-- 修复浏览器下载覆盖与通知语言、GitLab 审批和分页、工作区迁移部分成功状态，以及 MCP 预览重连和协议／模型目录同步错误处理。
-- Fix browser download overwrite and notification locale, GitLab approval and pagination, partially completed workspace moves, MCP preview reconnects, and protocol/model-catalog synchronization errors.
-- 修复统一设置的作用域值、只读策略与忙态控制，按需加载设置预览数据；统一选项翻译，保持中英文切换时的账户、MCP、表单及 Composer 状态，隐藏无标记预览中的演示提示。
-- Fix settings scope values, read-only policy and busy controls; load settings fixtures on demand, unify option translations, preserve account/MCP/form/Composer state across language changes, and hide demo hints in unmarked previews.
-- 保留预测失败的原始错误码，补齐诊断和 Runtime 错误反馈；移除跨层重复校验，统一 Forge 类型与写操作刷新，修复浏览器注册表探测和图形缓存的重复释放。
-- Preserve prediction failure codes, expose diagnostic and Runtime errors, remove duplicate cross-layer validation, unify Forge types and mutation refreshes, and fix browser registry probing and repeated graphic-cache releases.
+- 修复 Host 遗漏引用查询/附件导入转发，以及显式子代理失效后 Enter/Ctrl+Enter 误发主对话；保持失效收件人、正文和可取消状态。
+  Fix missing Host forwarding for Composer references/attachment imports and Enter/Ctrl+Enter falling back to the main conversation after an explicit subagent becomes unavailable; preserve the recipient and draft until it is removed.
+- 修复冷草稿粘贴和富文本丢失、模型思考档位越界、懒启动命令重复准备，以及发送回执清掉等待期间新编辑的内容。
+  Fix cold-draft paste/rich-content loss, invalid draft thinking levels, duplicate lazy command preparation and receipts clearing content edited while waiting.
+- 修复秘密粘贴与保存、数字 slash 绑定、工具拦截规则草稿、资源领域错误和活跃 Worker 回收；断连时清除秘密描述，Ask/BTW 纯文本回答框关闭秘密芯片。
+  Fix secret paste/save, numbered slash bindings, tool-rule drafts, resource domain errors and active-worker recycling; clear secret descriptors on disconnect and disable secret chips in plain-text Ask/BTW inputs.
+- 修复空或缺失配置段上的模型角色与 Web Search 保存、多工具拦截规则序列化、小写环境变量凭据保存及认证类型切换后的旧引用残留。
+  Fix model-role/Web Search saves with missing or null sections, multi-tool rule serialization, lowercase environment credentials and stale credential references after changing authentication type.
+- OAuth 本地注销后保留服务商撤销失败警告，自动刷新不再清掉警告；改进模型前缀匹配和 OpenRouter thinking 元数据，忽略伪造的 0.9×上下文输出占位上限。
+  Retain provider revocation warnings after local OAuth logout and refresh; improve prefixed model matching and OpenRouter thinking metadata, ignoring synthetic 0.9×context output-cap placeholders.
+- 修复自动压缩后轮次变更丢失、嵌套失败工具的文件变更归属，以及展开 diff 的鼠标/键盘交互；截断说明跟随当前语言。
+  Preserve turn changes across automatic compaction and parent attribution for failed nested-tool file changes; restore expanded-diff mouse/keyboard interaction and localize truncation notices.
+- 修复 Skills 与同类长工具正文无限撑高，保留 Markdown 和缺少 MIME 信息的技能正文解析；任务 Dock 保留文件名并缩短路径显示。
+  Cap Skills and similar long tool content while retaining Markdown and parsing skill bodies without MIME metadata; preserve task Dock filenames while shortening displayed paths.
 - 对空 assistant 消息、空白文本和协议占位符合并相邻工具调用；实际文字与思考内容仍分段显示。
-- Merge adjacent tool calls across empty assistant messages, blank text and protocol placeholders; preserve boundaries for meaningful text and thinking.
+  Merge adjacent tool calls across empty assistant messages, blank text and protocol placeholders; preserve boundaries for meaningful text and thinking.
+- 修复浏览器下载覆盖、命名和通知语言、GitLab 审批与分页、项目迁移部分成功状态，以及正式 Runtime 重编号后的项目迁移兼容判断。
+  Fix browser download overwrite/naming/notification locale, GitLab approval/pagination, partially completed project-move state and project-migration compatibility after the stable Runtime renumbering.
+- 修复统一设置作用域、只读与忙态控制、MCP 预览重连和无标记预览提示；切换语言时保留账户、MCP、表单、Composer 及配置草稿。
+  Fix settings scope/read-only/busy behavior, MCP preview reconnects and unmarked-preview hints; preserve account, MCP, form, Composer and configuration drafts across language changes.
+- 修复诊断采集跨会话锁与安装回执后的写锁竞态；保留预测失败、未知查询和评测领域错误，统一 Forge 写操作刷新，并修复浏览器注册表探测和图形缓存重复释放。
+  Fix diagnostic capture locks across sessions and install receipt/write-lock races; preserve prediction, unknown-query and evaluation errors, unify Forge mutation refreshes, and fix browser registry probing and repeated graphic-cache release.
+- 修复 Windows 大体积 Runtime 冷启动时 daemon 在首个认证客户端连接前过早退出；用量缓存随 WAL 和本地日期变化失效，并兼容数字字符串及损坏数据行。
+  Fix premature daemon exit before the first authenticated client during Windows cold starts; invalidate usage caches for WAL/local-date changes and handle numeric strings or malformed database rows.
+- 历史批量取消归档保留失败项目以便重试，避免成功与失败结果被一起清空。
+  Retain failed entries after bulk unarchive so they can be retried instead of clearing successful and failed results together.
 
 ## [0.2.14] - 2026-12-04
 
@@ -829,7 +875,8 @@ Agent 改代码改嗨了、或者聊到第五轮发现方向歪了，以前想�
 
 - 初始正式版本发布，提供 OMP Studio 桌面工作台、Session 管理、审批模式与工具链集成。
 
-[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.10...HEAD
+[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.15...HEAD
+[0.2.15]: https://github.com/the-snowpear/omp-studio/compare/v0.2.14...v0.2.15
 [0.2.10]: https://github.com/the-snowpear/omp-studio/compare/v0.2.9...v0.2.10
 [0.2.9]: https://github.com/the-snowpear/omp-studio/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/the-snowpear/omp-studio/compare/v0.2.7...v0.2.8

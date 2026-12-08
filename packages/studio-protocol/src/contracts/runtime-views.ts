@@ -1,3 +1,4 @@
+import type { ComposerMentionCategory, ComposerMentionResult } from "./composer-mentions.js";
 import { type ChromeRelayHostOperation, type ChromeRelayHostStatus } from "./managed-browser.js";
 import { ARCHIVE_QUERY_KINDS, type ArchiveQueryOperation, type ArchiveQueryResultMap } from "./archive.js";
 import type { WebMcpListOptions, StudioWebMcpCatalog } from "./webmcp.js";
@@ -55,6 +56,8 @@ export type RuntimeViewOperation =
   | Extract<SelectiveCommitOperation, { kind: keyof SelectiveCommitQueryInputMap }>
   | PromptHistoryQueryOperation
   | Extract<ModelServicesOperation, { kind: keyof ModelServicesQueryInputMap }>
+  | { kind: "composer.attachment.import"; sessionId: string; name: string; data: string; uploadId?: string; final?: boolean; abort?: boolean }
+  | { kind: "composer.mentions.read"; sessionId: string; query: string; scope?: ComposerMentionCategory }
   | { kind: "runtime.close.confirm"; sessionId: string }
   | { kind: "interaction.form.read"; sessionId: string; interactionId: string; leaseGeneration: number }
   | { kind: "agent.spawn.options.read"; sessionId: string; definition: string }
@@ -72,6 +75,8 @@ export type RuntimeViewOperation =
   | { kind: "live.webrtc.release"; sessionId: string; audioId: string };
 export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServicesQueryResultMap, SelectiveCommitQueryResultMap, PromptHistoryQueryResultMap {
  "browser.relayHost.status": ChromeRelayHostStatus;
+  "composer.attachment.import": { uri: string; path: string; pending?: boolean };
+  "composer.mentions.read": ComposerMentionResult;
   "runtime.close.confirm": { allowed: boolean };
   "interaction.form.read": { form: InteractionForm };
   "agent.spawn.options.read": RuntimeFeatureResultMap["agent.spawn.options"];
@@ -88,7 +93,7 @@ export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServic
   "live.webrtc.mute": LiveAudioState;
   "live.webrtc.release": LiveAudioState;
 }
-export const RUNTIME_VIEW_KINDS = ["browser.relayHost.status",...ARCHIVE_QUERY_KINDS,...SELECTIVE_COMMIT_QUERY_KINDS, ...PROMPT_HISTORY_QUERY_KINDS, ...MODEL_SERVICES_QUERY_KINDS, "runtime.close.confirm", "interaction.form.read", "agent.spawn.options.read", "agent.messages.list", "agent.peers.list", "session.lease.read", "extensions.links.list", "browser.webmcp.list", "session.cache.get", "shell.view.read", "shell.view.release", "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute", "live.webrtc.release"] as const;
+export const RUNTIME_VIEW_KINDS = ["browser.relayHost.status",...ARCHIVE_QUERY_KINDS,...SELECTIVE_COMMIT_QUERY_KINDS, ...PROMPT_HISTORY_QUERY_KINDS, ...MODEL_SERVICES_QUERY_KINDS, "composer.attachment.import", "composer.mentions.read", "runtime.close.confirm", "interaction.form.read", "agent.spawn.options.read", "agent.messages.list", "agent.peers.list", "session.lease.read", "extensions.links.list", "browser.webmcp.list", "session.cache.get", "shell.view.read", "shell.view.release", "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute", "live.webrtc.release"] as const;
 export function isRuntimeViewKind(kind: string): kind is RuntimeViewOperation["kind"] {
   return (RUNTIME_VIEW_KINDS as readonly string[]).includes(kind);
 }

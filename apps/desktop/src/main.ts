@@ -40,7 +40,7 @@ import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
  * context is just a transport plus a coarse availability status.
  */
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type NativeImage, type WebContents } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, powerSaveBlocker, protocol, safeStorage, session, shell, systemPreferences, Tray, type NativeImage, type WebContents } from "electron";
 import { registerServiceDefinitionsIpc } from "./chrome-services.js";
 import { ServiceDefinitionStore } from "./service-definitions.js";
 import { localMemoryCredentialProvider, MemoryCredentialStore } from "./memory-credentials.js";
@@ -1285,6 +1285,23 @@ export async function main(): Promise<void> {
     : undefined;
 
   const application = createDesktopApplication({
+    confirmInputExit: async () => {
+      const options = {
+        type: "question" as const,
+        title: desktopText("退出 OMP Studio？", "Quit OMP Studio?"),
+        message: desktopText("退出应用将结束本机正在执行的任务。", "Quitting ends work running in this application."),
+        buttons: [desktopText("取消", "Cancel"), desktopText("退出应用", "Quit application")],
+        defaultId: 0, cancelId: 0, noLink: true,
+      };
+      const picked = rendererWindow && !rendererWindow.isDestroyed()
+        ? await dialog.showMessageBox(rendererWindow, options) : await dialog.showMessageBox(options);
+      return picked.response === 1;
+    },
+    showRepeatExitHint: () => {
+      if (Notification.isSupported()) {
+        new Notification({ title: "OMP Studio", body: desktopText("再次执行退出操作以退出应用", "Repeat the quit action to exit the application") }).show();
+      }
+    },
     confirmBeforeQuit: () => fileViewerIpc?.requestClose() ?? Promise.resolve(true),
     beforeShutdown: async () => { await mobileAccess?.stop(); await managedBrowser?.dispose(); remoteTerminals.disposeAll(); await tmux.disposeAll(); await remoteConnections.close(); remoteVault.close(); desktopSwap?.cleanExit(); stopAppNapGuard?.(); dictationAudio.dispose(); liveAudio.dispose(); browserObservation.dispose(); prediction.dispose(); mediaUploads.dispose(); await terminalRecordings.dispose(); },
     hostFactory,

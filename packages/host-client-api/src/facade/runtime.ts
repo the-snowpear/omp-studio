@@ -49,6 +49,7 @@ import { disconnectDiagnostic, readDisconnect, readUnavailable, unavailableDiagn
 import { RuntimeEvents } from "./runtime-events.js";
 
 const RUNTIME_VIEW_QUERIES: ReadonlySet<QueryName> = new Set([
+  "composer.mentions.read", "composer.attachment.import",
   "archive.search", "archive.transcript.read", "archive.calls.list",
   "archive.messages.grep", "archive.stats.read", "history.prompts.list",
   "history.prompts.read", "session.lease.read", "session.cache.get",
@@ -133,6 +134,14 @@ export class RuntimeFacade {
   }
 
   async query(request: ClientQueryRequest): Promise<ClientQueryResponse> {
+    if (request.queryName === "composer.preferences.get") {
+      const preferences = await readInputPreferences(this.#context.options.workspaceCwd?.());
+      const settings = this.currentSnapshotRef()?.runtimeSettings;
+      for (const key of Object.keys(preferences) as (keyof typeof preferences)[]) {
+        if (settings?.[key] !== undefined) Object.assign(preferences, { [key]: settings[key] });
+      }
+      return { ok: true, queryName: request.queryName, result: preferences };
+    }
     if (RUNTIME_VIEW_QUERIES.has(request.queryName)) return this.#readRuntimeView(request);
     if (isSensitiveOperationKind(request.queryName)) {
       const session = this.runtimeSession();
@@ -804,3 +813,4 @@ export class RuntimeFacade {
     } : undefined);
   }
 }
+import { readInputPreferences } from "../input-preferences.js";

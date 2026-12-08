@@ -623,11 +623,11 @@ export function CapabilitiesPage({
               ref={bindItem(skill.name)}
             >
               <div className="cap-item-summary">
-                <span className={`a-ic ${tone}`}><Icon name="book" extra="lg" /></span>
+                <span className={`a-ic ${tone}`}><Icon name={learnedOnly ? "sparkles" : "book"} extra="lg" /></span>
                 <div className="cap-item-main">
                   <div className="cap-item-name-row">
                     <span className="cap-item-name">{skill.name}</span>
-                    {learnedOnly ? <span className="chip outline xs">{t("skills.learned")}</span>
+                    {learnedOnly ? <span className="chip xs cap-learned-chip"><Icon name="sparkles" extra="xs" />{t("skills.learned")}</span>
                       : <span className={`cap-scope ${scope.cls}`}>{scope.label}</span>}
                     {skill.src ? <span className="chip outline xs">{skill.src}</span> : null}
                   </div>

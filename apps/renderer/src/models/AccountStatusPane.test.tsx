@@ -39,6 +39,29 @@ afterEach(() => {
   cleanup();
   localStorage.clear();
 });
+it("retains a failed provider revocation warning after the automatic refresh and hot language switches", async () => {
+  const status = getPreviewAccountStatus(false);
+  const commands: Record<string, unknown> = {};
+  let sequence = 0;
+  const client = {
+    command: vi.fn(async (name: string) => {
+      const requestId = String(++sequence);
+      commands[requestId] = { status: "completed", result: name === "accounts.logout" ? { loggedOut: true, signOutError: "Provider unavailable" } : { result: status } };
+      return { requestId };
+    }), getState: () => ({ commands }), subscribe: () => () => {},
+  } as unknown as StudioClient;
+  const capabilities = { capabilities: ["accounts.status", "accounts.logout"].map(id => ({ id, grade: "stable" })) } as ClientBootstrap["capabilityManifest"];
+  const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><AccountStatusPane client={client} sessionId="s" capabilities={capabilities} standalone /></I18nProvider>;
+  const view = render(page("zh"));
+  fireEvent.click((await screen.findAllByRole("button", { name: "退出登录" }))[0]!);
+  fireEvent.click(screen.getByRole("button", { name: "确认退出" }));
+  expect(await screen.findByText("Provider unavailable")).toBeTruthy();
+  await waitFor(() => expect(client.command).toHaveBeenCalledTimes(3));
+  for (const language of ["en", "zh"] as const) {
+    view.rerender(page(language));
+    expect(screen.getByRole("alert").textContent).toContain("Provider unavailable");
+  }
+});
 it("preview sign-out requires confirmation and never removes a native credential", async () => {
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
   const client = {

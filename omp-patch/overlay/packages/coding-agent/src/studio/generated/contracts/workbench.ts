@@ -432,6 +432,7 @@ export interface WorkbenchResultMap
 	"accounts.status.details": AccountStatusResult;
 	"accounts.logout": {
 		loggedOut: true;
+		signOutError?: string;
 	};
 	"services.list": {
 		enabled: boolean;

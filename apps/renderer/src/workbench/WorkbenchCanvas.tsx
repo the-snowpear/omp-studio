@@ -1,3 +1,10 @@
+import { InputPreferencesContext, useWorkspaceInputPreferences } from "../composer/InputPreferences";
+import { localAgentMentions, mentionScope, mentionSearch, nativeMentionCandidate } from "../composer/mentionScopes";
+import { composerAgentAddress } from "../composer/agentAddress";
+import { importComposerAttachment } from "../composer/importAttachment";
+import { ComposerRecipient } from "../composer/ComposerRecipient";
+import { PREVIEW_COMPOSER_AGENTS } from "../preview/composerMentionsPreview";
+import { useInputConfirmation } from "../composer/useInputConfirmation";
 import { previewHintCompression } from "../preview/runtimeQueuePreview";
 import { pickProject as chooseHostProject } from "../web/chooseProject";
 import { useHostControl } from "../web/controlState";
@@ -1929,6 +1936,28 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (await composerInputRef.current?.waitForAttachments?.() === false) return;
     const payload = composerInputRef.current?.getSnapshot() ?? draftLive.current;
     const slash = composerSlashExecute(payload, slashCatalog, zh);
+    const address = composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []);
+    if (address) {
+      if (!address.agent || (!preview && !can("agent.send"))) {
+        setComposerError(zh ? "收件 Agent 已不可用，请刷新或取消收件人。" : "The recipient is unavailable. Refresh or remove the recipient.");
+        return;
+      }
+      if (snapshotIsEmpty(address.body) || sending) return;
+      setSending(true); setComposerError(undefined);
+      try {
+        if (!preview) {
+          const handle = await client.command("agent.send", {
+            agentId: address.agent.agentId, expectedGeneration: address.agent.generation,
+            mode: address.agent.status === "running" ? "followUp" : "prompt", ...promptInputOf(address.body),
+          });
+          await waitReceipt(client, handle.requestId);
+        }
+        if (JSON.stringify(takeComposerSnapshot().doc) === JSON.stringify(payload.doc)) replaceDraft(emptySnapshot());
+        setStatusToast(zh ? `已发送给 ${address.label}` : `Sent to ${address.label}`);
+      } catch (error) { setComposerError(hostErrorMessage(error, zh ? "私发失败" : "Message failed")); }
+      finally { setSending(false); }
+      return;
+    }
     // Opening the file window is local UI, including while the Runtime is awaiting an answer.
     if (slash?.command.ui === "local-files") {
       replaceDraft(emptySnapshot());
@@ -2195,11 +2224,25 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (trigger === "/") return [];
     if (preview) return previewMentions(trigger, query, zh);
     try {
+      const scope = trigger === "^" ? "models" : mentionScope(query);
+      const search = mentionSearch(query);
+      if (scope === "models") return await loadMentions(client, "^", search, fileIndex, composerOwner ?? null);
+      const localAgents = scope === "chat" || (!scope && search) ? localAgentMentions(snapshot?.agents ?? [], query) : [];
+      if (trigger === "@" && composerOwner && can("composer.mentions.read")) {
+        const [native, extra] = await Promise.all([
+          client.query("composer.mentions.read", { sessionId: composerOwner, query }),
+          scope ? Promise.resolve([]) : loadMentions(client, trigger, query, fileIndex, can("session.skills.list") ? composerOwner : null),
+        ]);
+        const items = [...localAgents, ...native.items.map(nativeMentionCandidate), ...extra];
+        return items.filter((item, index) => items.findIndex(row => (row.insertText ?? row.path ?? row.id) === (item.insertText ?? item.path ?? item.id)) === index);
+      }
+      if (scope === "chat") return localAgents;
+      if (scope) return [];
       return await loadMentions(client, trigger, query, fileIndex, can("session.skills.list") ? composerOwner ?? null : null);
     } catch {
       return [];
     }
-  }, [preview, client, fileIndex, composerOwner, capabilities, zh]);
+  }, [preview, client, fileIndex, composerOwner, capabilities, zh, snapshot?.agents]);
   const predictDraft = useCallback(async (before:string,prefix:string,version:number) => {
     if(preview||!composerOwner||!can("prediction.query"))return {version,suffix:null,engine:"off" as const};
     return client.query("prediction.query",{sessionId:composerOwner,version,before,prefix});
@@ -2381,7 +2424,31 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       return revealConversationTarget(convoScrollerRef.current, { toolCallId });
     },
   };
+  const inputPreferences = useWorkspaceInputPreferences(client, snapshot?.runtimeSettings, workbenchVisible, preview, `${workspaceId ?? ""}:${selectedSessionId ?? ""}`);
+  const inputConfirmation = useInputConfirmation(viewIdentity);
+  const addressee = composerAgentAddress(draft, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []);
+  const stopTurn = async () => {
+    if (preview || !abortAllowed) return;
+    const assistant = convo.engine.getSnapshot().rows.findLast(row => row.type === "assistant");
+    const stoppedTurnId = assistant?.turnOpen === true ? assistant.turnId : undefined;
+    if (await run("core.abort", {})) {
+      if (stoppedTurnId !== undefined) convo.engine.settleOpenTurns(stoppedTurnId);
+      setAbortGeneration(generation => generation + 1);
+    }
+  };
+  const escapeComposer = async () => {
+    if (queueEdit !== undefined) { cancelQueuedEdit(); return; }
+    if (addressee) { replaceDraft(addressee.body); return; }
+    if (pendingInteraction?.kind === "approval") { await respond("cancel"); return; }
+    if (abortAllowed && await inputConfirmation.request("interrupt", inputPreferences["input.confirmInterrupt"] ? "confirm" : "off")) await stopTurn();
+  };
+  const clearComposer = async () => {
+    if (await inputConfirmation.request("clear", inputPreferences["input.confirmClear"])) composerInputRef.current?.clear();
+    composerInputRef.current?.focus();
+  };
+
   return (
+    <InputPreferencesContext.Provider value={inputPreferences}>
     <ComputerLinkProvider onOpen={openComputerFrame}>
     <SelectiveCommitLauncherProvider value={{ open: () => openSelectiveCommit(), blocked: commitBlocked }}>
     <SubagentHoverProvider scope={JSON.stringify([agentScope, viewIdentity, snapshot?.runtimeEpoch])}
@@ -2935,6 +3002,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               </button>
             </div> : null}
             <div className={`composer${btwMode ? " btw-mode" : ""}${composerRunning ? ` running ${composerExpanded ? "expanded" : "compact"}` : ""}`} id="composer">
+              {addressee ? <ComposerRecipient label={addressee.label} agent={addressee.agent} onRemove={() => replaceDraft(addressee.body)} /> : null}
               {btwMode ? <div className="composer-mode-hint" data-mode="btw">
                 <span className="composer-mode-badge"><Icon name="sparkles" extra="sm" />BTW</span>
                 <span className="composer-mode-text">{zh ? "旁路提问 · 不打断当前对话" : "Side question · the main chat keeps going"}</span>
@@ -2950,6 +3018,11 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               <div className="composer-ctx" aria-label={zh ? "已引用的上下文" : "Referenced context"} role="group" />
               <label className="sr-only" htmlFor="composerInput">{zh ? "消息输入框。发送给 Runtime 的文本。" : "Message input box. Text to send to the Runtime."}</label>
               <ChipComposer
+                nativeMentionsAvailable={can("composer.mentions.read")}
+                {...(!preview && composerOwner && can("composer.attachment.import") ? {
+                  importAttachment: (name: string, data: string, options?: { onProgress?: (percent: number) => void; signal?: AbortSignal }) =>
+                    importComposerAttachment(client, composerOwner, name, data, options),
+                } : {})}
                 secrets={!preview && runtimeConnected && executionMatches && snapshot?.sessionId ? { client, sessionId: snapshot.sessionId } : null}
                 prepareSecrets={async () => ({ client, sessionId: await prepareComposerSession(new AbortController().signal) })}
                 prediction={{client,sessionId:snapshot?.sessionId,available:runtimeConnected&&executionMatches&&can("prediction.prepare"),nextMessageAvailable:can("composer.predictions")}}
@@ -2988,17 +3061,22 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   void sendPrompt();
                 }}
                 onQueue={() => {
-                  if ((composerInputRef.current?.getSnapshot() ?? draftLive.current).text.startsWith("?") || skipAsk) void sendPrompt();
+                  const payload = takeComposerSnapshot();
+                  if (composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []) || payload.text.startsWith("?") || skipAsk) void sendPrompt();
                   else enqueueDraft();
                 }}
                 onFollowUp={() => {
+                  if (composerAgentAddress(takeComposerSnapshot(), preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? [])) { void sendPrompt(); return; }
                   if (queueEdit !== undefined) {
                     commitQueuedEdit();
                     return;
                   }
                   if (followUpEnabled) void sendFollowUp();
                 }}
-                {...(queueEdit === undefined ? {} : { onEscape: cancelQueuedEdit })}
+                onEscape={() => void escapeComposer()}
+                onClearRequest={() => void clearComposer()}
+                approvalPending={pendingInteraction?.kind === "approval"}
+                onApprove={() => { if (pendingInteraction?.kind === "approval") void respond("submit", pendingInteraction.approvalType === "configuration" ? "once" : true); }}
                 running={composerRunning}
                 onFocus={() => setComposerExpanded(true)}
                 onPointerDown={(event) => {
@@ -3154,17 +3232,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                     <button
                       className="send-btn abort"
                       disabled={!abortAllowed}
-                      onClick={() => {
-                        if (preview) return;
-                        const assistant = convo.engine.getSnapshot().rows.findLast((row) => row.type === "assistant");
-                        const stoppedTurnId = assistant?.turnOpen === true ? assistant.turnId : undefined;
-                        void run("core.abort", {}).then((ok) => {
-                          if (ok) {
-                            if (stoppedTurnId !== undefined) convo.engine.settleOpenTurns(stoppedTurnId);
-                            setAbortGeneration((generation) => generation + 1);
-                          }
-                        });
-                      }}
+                      onClick={() => void stopTurn()}
                       data-tip={t("composer.stop")}
                       aria-label={t("composer.stopRunning")}
                     >
@@ -3385,8 +3453,11 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       <DiagramDockInstances />
       <ToastHost message={terminalBindingError ? hostErrorMessage(terminalBindingError, zh ? "无法更新终端所属会话，原进程仍保留" : "Could not update the terminal's conversation; its process is preserved") : null} icon="terminal" onDismiss={() => setTerminalBindingError(undefined)} />
       {treeConfirm.dialog}
+      {inputConfirmation.dialog}
+      {inputConfirmation.repeatHint ? <ToastHost message={inputConfirmation.repeatHint} icon="info" onDismiss={inputConfirmation.dismissRepeatHint} /> : null}
     </SubagentHoverProvider>
     </SelectiveCommitLauncherProvider>
     </ComputerLinkProvider>
+    </InputPreferencesContext.Provider>
   );
 }

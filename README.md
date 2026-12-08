@@ -56,7 +56,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.14** 按用途配置模型，更新诊断与维护界面并适配窄窗口；优化桌面启动，修复 Worktree 启动选择与画布拖动。内置 Runtime 为 `19.2.1-studio.17`。 [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.14) · [发布说明](docs/releases/v0.2.14.md)
+> **0.2.15** 升级 OMP 19.4.3，带来即时新对话草稿、分类引用与长文本粘贴、秘密输入、定时提示、会话采样与账户固定，以及 GitLab 阅读和项目迁移；完善模型配置、MCP、技能来源、图片编辑与诊断。内置 Runtime 为 `19.4.3-studio.1`。 [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.15) · [详细发布说明](docs/releases/v0.2.15.md)
 
 <table>
 <tr>

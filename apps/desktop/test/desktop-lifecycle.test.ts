@@ -41,7 +41,7 @@ interface Harness {
   emitAllWindowsClosed(): void;
 }
 
-async function setup(options: { withTray?: boolean; withConfirm?: boolean; trayThrows?: boolean; beforeShutdown?: () => Promise<void>; scheduledPromptsCount?: number } = {}): Promise<Harness> {
+async function setup(options: { withTray?: boolean; withConfirm?: boolean; trayThrows?: boolean; beforeShutdown?: () => Promise<void>; scheduledPromptsCount?: number; exitMode?: "off" | "double" | "confirm"; closeAnswer?: boolean } = {}): Promise<Harness> {
   const events: string[] = [];
   let busy = false;
   let confirmAnswer = false;
@@ -64,6 +64,8 @@ async function setup(options: { withTray?: boolean; withConfirm?: boolean; trayT
     },
     isBusy: () => busy,
     scheduledPromptsCount: () => options.scheduledPromptsCount ?? 0,
+    ...(options.exitMode ? { inputPreferences: async () => ({ "input.confirmExit": options.exitMode }) } : {}),
+    ...(options.closeAnswer === undefined ? {} : { confirmClose: async () => { events.push("native.confirmClose"); return options.closeAnswer; } }),
   } as unknown as DesktopHostComposition;
 
   const window: DesktopWindow = {
@@ -79,6 +81,8 @@ async function setup(options: { withTray?: boolean; withConfirm?: boolean; trayT
   };
 
   const deps: DesktopApplicationDeps = {
+    confirmInputExit: async () => { events.push("input.confirmExit"); return confirmAnswer; },
+    showRepeatExitHint: () => events.push("input.repeatExit"),
     ...(options.beforeShutdown ? { beforeShutdown: options.beforeShutdown } : {}),
     hostFactory: { create: async () => host },
     createWindow: async (context) => {
@@ -150,6 +154,35 @@ async function setup(options: { withTray?: boolean; withConfirm?: boolean; trayT
     emitAllWindowsClosed: () => allWindowsClosedListener?.(),
   };
 }
+
+test("exit preference off/double/confirm respects cancellation and native close refusal", async () => {
+  const off = await setup({ exitMode: "off" });
+  off.trayActions()!.requestQuit(); await off.flush();
+  assert.equal(off.quitCalls(), 1);
+  const twice = await setup({ exitMode: "double" });
+  twice.trayActions()!.requestQuit(); await twice.flush();
+  assert.equal(twice.quitCalls(), 0);
+  assert.ok(twice.events.includes("input.repeatExit"));
+  twice.trayActions()!.requestQuit(); await twice.flush();
+  assert.equal(twice.quitCalls(), 1);
+  const confirm = await setup({ exitMode: "confirm", closeAnswer: false });
+  confirm.trayActions()!.requestQuit(); await confirm.flush();
+  assert.equal(confirm.quitCalls(), 0);
+  assert.ok(!confirm.events.includes("native.confirmClose"));
+  confirm.setConfirmAnswer(true);
+  confirm.trayActions()!.requestQuit(); await confirm.flush();
+  assert.equal(confirm.quitCalls(), 0);
+  assert.ok(confirm.events.includes("native.confirmClose"));
+});
+
+test("busy exit confirmation covers input confirmation without displaying a second dialog", async () => {
+  const h = await setup({ exitMode: "confirm", withConfirm: true, scheduledPromptsCount: 2 });
+  h.setBusy(true); h.setConfirmAnswer(true);
+  h.trayActions()!.requestQuit(); await h.flush();
+  assert.equal(h.confirmCalls(), 1);
+  assert.equal(h.events.includes("input.confirmExit"), false);
+  assert.equal(h.quitCalls(), 1);
+});
 
 describe("quit during startup", () => {
   test("opens the window before the Host settles and releases both on early quit", async () => {

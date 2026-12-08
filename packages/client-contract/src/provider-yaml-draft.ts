@@ -1,3 +1,4 @@
+import { MODEL_COMPAT_BOOLEAN_KEYS, MODEL_COMPAT_TEXT_KEYS, type ModelRequestOptions } from "./model-request-options.js";
 import { modelParameterValues } from "./model-adaptation.js";
 import type { ModelProviderModelInput, ModelProviderUpsertInput } from "./operations.js";
 /**
@@ -154,22 +155,25 @@ function remoteCompactionNode(rc: ModelProviderRemoteCompaction | undefined): Re
 }
 
 /** One `models:` row. Only `custom` rows are written, matching the save path. */
-function bedrockCompatNode(previous:Record<string,unknown>|undefined,enabled:boolean|undefined):Record<string,unknown> {
-  const compat={...nestedNode(previous?.compat)};
-  if(enabled===undefined)delete compat.bedrockMessagesApi;else compat.bedrockMessagesApi=enabled;
-  return Object.keys(compat).length?{compat}:{};
+function modelCompatNode(model: ModelRequestOptions, previous: unknown): Record<string, unknown> {
+  const compat = { ...nestedNode(previous) };
+  for (const key of [...MODEL_COMPAT_BOOLEAN_KEYS, ...MODEL_COMPAT_TEXT_KEYS]) {
+    if (model[key] === undefined) delete compat[key];
+    else compat[key] = model[key];
+  }
+  return compat;
 }
 
 export function providerModelYamlNode(model: ModelCatalogEntry | ModelProviderModelInput, previous: Record<string, unknown> | undefined): Record<string, unknown> {
   const row: Record<string, unknown> = { ...previous, id: model.id };
   for (const key of ["name", "kind", "webSearch", "api", "baseUrl", "contextWindow", "maxContextWindow", "maxTokens", "reasoning", "input", "supportsTools", "cost", "omitMaxOutputTokens", "preferWebsockets", "premiumMultiplier", "imageCountBudget", "headers", "contextPromotionTarget", "compactionModel", "remoteCompaction", "snapcompactShape", "thinking"]) delete row[key];
   const parameters = modelParameterValues(model);
-  Object.assign(row,bedrockCompatNode(previous,model.bedrockMessagesApi));
-  const compat = { ...nestedNode(row.compat) };
-  for (const key of ["requiresThinkingPresence", "extendedCacheTtlBeta", "statefulResponses"] as const) {
-    if (model[key] === undefined) delete compat[key]; else compat[key] = model[key];
-  }
+  const compat = modelCompatNode(model, previous?.compat);
   if (Object.keys(compat).length) row.compat = compat; else delete row.compat;
+  delete row.voice;
+  delete row.speechFormats;
+  if (model.voice !== undefined) row.voice = model.voice;
+  if (model.speechFormats !== undefined) row.speechFormats = [...model.speechFormats];
   if (model.preferWebsockets !== undefined) row.preferWebsockets = model.preferWebsockets;
   if (model.name) row.name = model.name;
   if (model.kind) row.kind = model.kind;
@@ -204,12 +208,12 @@ export function providerModelYamlNode(model: ModelCatalogEntry | ModelProviderMo
 export function providerOverrideYamlNode(override: ModelOverridePatch, previous: Record<string, unknown> | undefined): Record<string, unknown> {
   const row: Record<string, unknown> = { ...previous };
   for (const key of ["name", "kind", "api", "contextWindow", "maxContextWindow", "maxTokens", "reasoning", "thinking", "supportsTools", "input", "cost", "omitMaxOutputTokens", "preferWebsockets", "premiumMultiplier", "imageCountBudget", "headers", "contextPromotionTarget", "compactionModel", "remoteCompaction", "snapcompactShape"]) delete row[key];
-  Object.assign(row,bedrockCompatNode(previous,override.bedrockMessagesApi));
-  const compat = { ...nestedNode(row.compat) };
-  for (const key of ["requiresThinkingPresence", "extendedCacheTtlBeta", "statefulResponses"] as const) {
-    if (override[key] === undefined) delete compat[key]; else compat[key] = override[key];
-  }
+  const compat = modelCompatNode(override, previous?.compat);
   if (Object.keys(compat).length) row.compat = compat; else delete row.compat;
+  delete row.voice;
+  delete row.speechFormats;
+  if (override.voice !== undefined) row.voice = override.voice;
+  if (override.speechFormats !== undefined) row.speechFormats = [...override.speechFormats];
   if (override.preferWebsockets !== undefined) row.preferWebsockets = override.preferWebsockets;
   if (override.name !== undefined) row.name = override.name;
   // Purpose and wire API: a gateway's discovered image model is chat until an

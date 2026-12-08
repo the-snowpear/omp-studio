@@ -26,6 +26,14 @@
   --mode-badge: var(--accent);
   --mode-badge-ink: var(--text-on-accent);
 }
+.composer-mode-hint[data-mode="recipient"] {
+  --mode-ink: var(--accent);
+  --mode-fill: var(--accent-softer);
+  --mode-badge: var(--accent-soft);
+  --mode-badge-ink: var(--accent);
+}
+.composer-mode-hint[data-mode="recipient"] .composer-mode-badge { max-width: 60%; overflow: hidden; }
+.composer-mode-hint[data-mode="recipient"] > button { flex: none; margin-left: auto; }
 .composer-mode-hint[data-mode="skip"] {
   --mode-ink: var(--text-2);
   --mode-fill: var(--amber-soft);

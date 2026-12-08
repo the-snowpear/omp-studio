@@ -33,6 +33,10 @@ export function isImageFile(file: File): boolean {
   return /\.(png|jpe?g|gif|webp|svg|svgz)$/iu.test(file.name);
 }
 
+export function isVideoFile(file: File): boolean {
+  return file.type.startsWith("video/") || /\.(mp4|webm|mov|mkv|avi|m4v)$/iu.test(file.name);
+}
+
 function mimeFromFile(file: File): PromptImage["mimeType"] | null {
   if (isImageMimeType(file.type)) return file.type;
   const lower = file.name.toLowerCase();
@@ -54,10 +58,50 @@ export function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export async function fileToPromptImage(file: File): Promise<PromptImage | null> {
+export interface FileReadOptions {
+  readonly onProgress?: (percent: number) => void;
+  readonly signal?: AbortSignal;
+}
+
+export function textToBase64(text: string): string {
+  return bytesToBase64(new TextEncoder().encode(text));
+}
+
+function readFileArrayBuffer(file: File, options?: FileReadOptions): Promise<ArrayBuffer> {
+  if (options?.signal?.aborted) return Promise.reject(new DOMException("File read cancelled", "AbortError"));
+  if (!options?.onProgress && !options?.signal) return file.arrayBuffer();
+  return new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    const onAbort = () => {
+      try { reader.abort(); } catch {}
+    };
+    const cleanup = () => options.signal?.removeEventListener("abort", onAbort);
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    reader.onprogress = event => {
+      if (event.lengthComputable && event.total > 0) {
+        options.onProgress?.(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+      }
+    };
+    reader.onload = () => { cleanup(); options.onProgress?.(100); resolve(reader.result as ArrayBuffer); };
+    reader.onerror = () => { cleanup(); reject(reader.error ?? new Error("File read failed")); };
+    reader.onabort = () => { cleanup(); reject(new DOMException("File read cancelled", "AbortError")); };
+    reader.readAsArrayBuffer(file);
+  });
+}
+
+export async function fileToBase64(file: File, options?: FileReadOptions): Promise<string> {
+  const buffer = await readFileArrayBuffer(file, options);
+  return bytesToBase64(new Uint8Array(buffer));
+}
+
+export async function fileToPromptImage(
+  file: File,
+  progressOrOptions?: ((percent: number) => void) | FileReadOptions,
+): Promise<PromptImage | null> {
   const mimeType = mimeFromFile(file);
   if (mimeType === null) return null;
-  const buffer = await file.arrayBuffer();
+  const options = typeof progressOrOptions === "function" ? { onProgress: progressOrOptions } : progressOrOptions;
+  const buffer = await readFileArrayBuffer(file, options);
   return { type: "image", mimeType, data: bytesToBase64(new Uint8Array(buffer)) };
 }
 

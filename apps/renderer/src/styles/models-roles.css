@@ -232,8 +232,96 @@ body.is-pv-sorting * {
 }
 .pv-brand .brand { width: 19px; height: 19px; }
 .pv-brand .pv-custom-icon { width: 22px; height: 22px; object-fit: contain; border-radius: 4px; }
-.pv-icon-input { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
-.pv-engine { color: var(--muted); font-size: 11px; margin-top: 4px; }
+/* A UI glyph chosen as the Runtime provider icon: it follows the theme, unlike the logo plate above. */
+.pv-glyph {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-8);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.pv-glyph.is-hero { width: 40px; height: 40px; border-radius: var(--r-10); }
+.pv-glyph.is-inline { width: auto; height: auto; background: none; }
+.pv-engine { margin-top: 5px; }
+
+/* Engine source as a chip: the engine name in mono, then where Studio learned it. */
+.pv-engine-chip {
+  --c: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  max-width: 100%;
+  min-height: 22px;
+  padding: 1px var(--sp-8) 1px var(--sp-6);
+  border: 1px solid color-mix(in srgb, var(--c) 24%, var(--border));
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--c) 8%, transparent);
+  color: var(--text-2);
+  font-size: var(--fs-11);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.pv-engine-chip > .icon { flex: none; color: var(--c); }
+.pv-engine-chip > code { color: var(--c); font-family: var(--font-mono); font-weight: var(--fw-semibold); }
+.pv-engine-chip[data-source="explicit"] { --c: var(--accent); }
+.pv-engine-chip:is([data-source="discovery"], [data-source="name"]) { --c: var(--blue); }
+.pv-engine-chip[data-source="probe-cache"] { --c: var(--green); }
+
+.pv-runtime-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--sp-12);
+  max-width: 880px;
+}
+.pv-runtime-fields > .field {
+  align-content: start;
+  min-width: 0;
+  padding: var(--sp-12) var(--sp-14) var(--sp-14);
+  border: 1px solid var(--border);
+  border-radius: var(--r-10);
+  background: color-mix(in srgb, var(--bg-inset) 50%, var(--surface));
+}
+.pv-engine-meta { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
+.pv-field-note { display: flex; align-items: flex-start; gap: var(--sp-6); margin: var(--sp-2, 2px) 0 0; color: var(--text-3); font-size: var(--fs-11); line-height: 1.55; }
+.pv-field-note > .icon { flex: none; margin-top: 2px; }
+.pv-icon-input { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: var(--sp-10); }
+.pv-icon-preview {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-10);
+  background: var(--surface);
+}
+.pv-icon-entry { display: grid; gap: var(--sp-6); min-width: 0; }
+.pv-icon-kind {
+  --c: var(--green);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--c);
+  font-size: var(--fs-11);
+  animation: var(--motion-swap);
+}
+.pv-icon-kind[data-kind="default"] { --c: var(--text-3); }
+.pv-icon-kind[data-kind="unknown"] { --c: var(--amber); }
+.pv-icon-syntax { display: grid; gap: var(--sp-4); margin: var(--sp-4) 0 0; }
+.pv-icon-syntax > div { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); align-items: baseline; gap: var(--sp-8); }
+.pv-icon-syntax dt code {
+  display: inline-block;
+  padding: 0 var(--sp-6);
+  border-radius: var(--r-4);
+  background: var(--code-chip-bg);
+  color: var(--code-chip-text);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+}
+.pv-icon-syntax dd { margin: 0; color: var(--text-3); font-size: var(--fs-11); line-height: 1.5; }
 .pv-fallback { width: 32px; height: 32px; border-radius: var(--r-8); }
 .pv-fallback .icon { width: 18px; height: 18px; }
 .pv-title { flex: 1; min-width: 0; }

@@ -111,6 +111,7 @@ type ComputerWorkspaceQueryMap = { [K in ComputerWorkspaceQuery["kind"]]: Omit<E
 type SecretsQueryKind = Exclude<SecretsOperation["kind"], "richText.submit">;
 type SecretsQueryMap = { [K in SecretsQueryKind]: Omit<Extract<SecretsOperation, { kind: K }>, "kind"> };
 export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, ContextViewQueryMap, ComputerWorkspaceQueryMap, GitLabQueryInputMap {
+  "composer.preferences.get": EmptyInput;
   "canvas.projects.list": EmptyInput;
   "canvas.project.read": { projectId: string };
   "canvas.project.runs": { projectId: string };
@@ -215,6 +216,7 @@ export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, Con
 }
 
 export interface QueryResultMap extends Omit<import("@omp-studio/studio-protocol").SecretsResultMap, "richText.submit">, RuntimeViewResultMap, ContextViewResultMap, Pick<ComputerWorkspaceResultMap, ComputerWorkspaceQuery["kind"]>, GitLabQueryResultMap {
+  "composer.preferences.get": import("@omp-studio/studio-protocol").InputPreferences;
   "canvas.projects.list": { projects: CanvasProject[] };
   "canvas.project.read": { project: CanvasProject; document: CanvasDocument };
   "canvas.project.runs": { runs: CanvasRunBinding[] };

@@ -16,6 +16,59 @@ import * as ingest from "./ingest";
 import { dragComposerCapsule } from "./capsuleDrag";
 import { composerDropAt } from "./composerDrop";
 import { PreviewFileTree } from "../preview/surfaces";
+import { DEFAULT_INPUT_PREFERENCES, InputPreferencesContext } from "./InputPreferences";
+
+it.each(["wrapped", "inline", "editable", "file"])("large paste supports %s after secret detection", async choice => {
+  const ref = createRef<ChipComposerHandle>();
+  const importAttachment = vi.fn(async () => ({ uri: "local://notes.md", path: "notes.md" }));
+  render(<I18nProvider forcedLanguage="en"><InputPreferencesContext.Provider value={{ ...DEFAULT_INPUT_PREFERENCES, "paste.largeMenuThreshold": 3 }}>
+    <ChipComposer ref={ref} secrets={passthroughSecrets()} importAttachment={importAttachment} />
+  </InputPreferencesContext.Provider></I18nProvider>);
+  const editor = editorOf(); editor.focus(); stubNativeEditing(editor);
+  fireEvent.paste(editor, { clipboardData: { files: [], getData: (type: string) => type === "text/plain" ? "line one\nline two\nline three\nline four" : "" } });
+  const names = { wrapped: /Attach as wrapped block/, inline: /Attach as inline text/, editable: /Insert editable text/, file: /Save as session file/ };
+  fireEvent.click(await screen.findByRole("button", { name: names[choice as keyof typeof names] }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await waitFor(() => expect(ref.current!.getSnapshot().text).toContain(choice === "file" ? "local://notes.md" : "line one"));
+  if (choice === "wrapped" || choice === "inline") {
+    expect(ref.current!.getSnapshot().richText).toContainEqual(expect.objectContaining({ type: "paste", wrapped: choice === "wrapped" }));
+    fireEvent.click(screen.getByRole("button", { name: "Paste1" }));
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Expand/ }));
+    await waitFor(() => expect(ref.current!.getSnapshot().doc.nodes.some(n => n.type === "chip" && n.chip.kind === "paste")).toBe(false));
+  }
+});
+
+it("secret-bearing large pastes never offer a plain file and preview does not reveal the value", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const query = vi.fn(async () => ({ detected: true, richText: ["safe\n", { type: "secret", id: "protected", ephemeral: true, ref: "hidden" }], atoms: [] }));
+  render(<I18nProvider forcedLanguage="en"><InputPreferencesContext.Provider value={{ ...DEFAULT_INPUT_PREFERENCES, "paste.largeMenuThreshold": 2 }}>
+    <ChipComposer ref={ref} secrets={{ sessionId: "s", client: { query: query as unknown as StudioClient["query"] } }} importAttachment={vi.fn()} />
+  </InputPreferencesContext.Provider></I18nProvider>);
+  const editor = editorOf(); editor.focus();
+  fireEvent.paste(editor, { clipboardData: { files: [], getData: (type: string) => type === "text/plain" ? "safe\nprivate-value\nend" : "" } });
+  const choice = await screen.findByRole("button", { name: /Attach as inline text/ });
+  expect(screen.queryByRole("button", { name: /Save as session file/ })).toBeNull();
+  fireEvent.click(choice);
+  fireEvent.click(await screen.findByRole("button", { name: "Paste1" }));
+  expect((await screen.findByRole("dialog")).textContent).not.toContain("private-value");
+  expect(screen.getByRole("dialog").textContent).toContain("Protected secret");
+});
+
+it("cancelling a pending video chip aborts the upload and never inserts its late result", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  const pending = Promise.withResolvers<{ uri: string; path: string }>();
+  let signal: AbortSignal | undefined;
+  const importAttachment = vi.fn((_name: string, _data: string, options?: { signal?: AbortSignal }) => { signal = options?.signal; return pending.promise; });
+  render(<I18nProvider forcedLanguage="en"><ChipComposer ref={ref} secrets={false} importAttachment={importAttachment} /></I18nProvider>);
+  const editor = editorOf(); editor.focus();
+  fireEvent.paste(editor, { clipboardData: { files: [new File(["video"], "clip.mp4", { type: "video/mp4" })], getData: () => "" } });
+  await waitFor(() => expect(importAttachment).toHaveBeenCalled());
+  fireEvent.click(screen.getByRole("button", { name: "Cancel clip.mp4" }));
+  expect(signal?.aborted).toBe(true);
+  await act(async () => pending.resolve({ uri: "local://clip.mp4", path: "clip.mp4" }));
+  expect(ref.current!.getSnapshot().doc.nodes.some(n => n.type === "chip")).toBe(false);
+});
 
 afterEach(() => {
   cleanup();

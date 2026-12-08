@@ -1,3 +1,4 @@
+import type { ComposerMentionCategory, ComposerMentionResult } from "./generated/contracts/composer-mentions";
 import { type ChromeRelayHostOperation, type ChromeRelayHostStatus } from "./chrome-relay-host-protocol";
 import { ARCHIVE_QUERY_KINDS, type ArchiveQueryOperation, type ArchiveQueryResultMap } from "./archive-protocol";
 import type { WebMcpListOptions, StudioWebMcpCatalog } from "./webmcp-protocol";
@@ -72,6 +73,16 @@ export type RuntimeViewOperation =
 	| Extract<SelectiveCommitOperation, { kind: keyof SelectiveCommitQueryInputMap }>
 	| PromptHistoryQueryOperation
 	| Extract<ModelServicesOperation, { kind: keyof ModelServicesQueryInputMap }>
+	| {
+			kind: "composer.attachment.import";
+			sessionId: string;
+			name: string;
+			data: string;
+			uploadId?: string;
+			final?: boolean;
+			abort?: boolean;
+	  }
+	| { kind: "composer.mentions.read"; sessionId: string; query: string; scope?: ComposerMentionCategory }
 	| { kind: "runtime.close.confirm"; sessionId: string }
 	| { kind: "interaction.form.read"; sessionId: string; interactionId: string; leaseGeneration: number }
 	| { kind: "agent.spawn.options.read"; sessionId: string; definition: string }
@@ -101,6 +112,8 @@ export interface RuntimeViewResultMap
 		SelectiveCommitQueryResultMap,
 		PromptHistoryQueryResultMap {
 	"browser.relayHost.status": ChromeRelayHostStatus;
+	"composer.attachment.import": { uri: string; path: string; pending?: boolean };
+	"composer.mentions.read": ComposerMentionResult;
 	"runtime.close.confirm": { allowed: boolean };
 	"interaction.form.read": { form: InteractionForm };
 	"agent.spawn.options.read": RuntimeFeatureResultMap["agent.spawn.options"];
@@ -123,6 +136,8 @@ export const RUNTIME_VIEW_KINDS = [
 	...SELECTIVE_COMMIT_QUERY_KINDS,
 	...PROMPT_HISTORY_QUERY_KINDS,
 	...MODEL_SERVICES_QUERY_KINDS,
+	"composer.attachment.import",
+	"composer.mentions.read",
 	"runtime.close.confirm",
 	"interaction.form.read",
 	"agent.spawn.options.read",
@@ -141,4 +156,68 @@ export const RUNTIME_VIEW_KINDS = [
 ] as const;
 export function isRuntimeViewKind(kind: string): kind is RuntimeViewOperation["kind"] {
 	return (RUNTIME_VIEW_KINDS as readonly string[]).includes(kind);
+}
+
+const COMPOSER_MENTION_CATEGORIES = new Set<string>(["files", "models", "chat", "vcs", "mcp", "ssh", "secrets"]);
+/** Single Bridge control frame is capped at 1 MiB; keep chunk payloads well beneath it. */
+const MAX_ATTACHMENT_CHUNK_BASE64 = 768 * 1024;
+
+export function validateRuntimeViewOperation(operation: Record<string, unknown>): void {
+	if (operation.kind === "composer.mentions.read") {
+		if (typeof operation.sessionId !== "string" || !operation.sessionId || operation.sessionId.length > 128) {
+			throw new Error("Invalid mention session");
+		}
+		if (typeof operation.query !== "string" || operation.query.length > 4096 || operation.query.includes("\0")) {
+			throw new Error("Invalid mention query");
+		}
+		if (
+			operation.scope !== undefined &&
+			(typeof operation.scope !== "string" || !COMPOSER_MENTION_CATEGORIES.has(operation.scope))
+		) {
+			throw new Error("Invalid mention scope");
+		}
+		return;
+	}
+	if (operation.kind === "composer.attachment.import") {
+		if (typeof operation.sessionId !== "string" || !operation.sessionId || operation.sessionId.length > 128) {
+			throw new Error("Invalid attachment session");
+		}
+		if (
+			operation.uploadId !== undefined &&
+			(typeof operation.uploadId !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/u.test(operation.uploadId))
+		) {
+			throw new Error("Invalid attachment upload id");
+		}
+		if (operation.final !== undefined && typeof operation.final !== "boolean") {
+			throw new Error("Invalid attachment final flag");
+		}
+		if (operation.abort !== undefined && typeof operation.abort !== "boolean") {
+			throw new Error("Invalid attachment abort flag");
+		}
+		if (operation.abort === true) {
+			if (typeof operation.uploadId !== "string") throw new Error("Aborting an upload requires an upload id");
+			return;
+		}
+		if (
+			typeof operation.name !== "string" ||
+			!operation.name ||
+			operation.name.length > 255 ||
+			operation.name.includes("\0")
+		) {
+			throw new Error("Invalid attachment name");
+		}
+		const dot = operation.name.lastIndexOf(".");
+		const extension = dot > 0 ? operation.name.slice(dot) : "";
+		if (!/^\.[a-z0-9]{1,10}$/iu.test(extension)) {
+			throw new Error("Attachment needs a file extension");
+		}
+		if (
+			typeof operation.data !== "string" ||
+			operation.data.length > MAX_ATTACHMENT_CHUNK_BASE64 ||
+			operation.data.length % 4 !== 0 ||
+			!/^[A-Za-z0-9+/]*={0,2}$/u.test(operation.data)
+		) {
+			throw new Error("Invalid attachment payload");
+		}
+	}
 }

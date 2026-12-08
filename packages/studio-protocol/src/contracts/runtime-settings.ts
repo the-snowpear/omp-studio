@@ -1,4 +1,5 @@
 import { GUI_SETTING_KEYS, type GuiSettingsSnapshot } from "./gui-settings.js";
+import type { InputPreferences } from "./input-preferences.js";
 import type { SessionId } from "./ids.js";
 
 /** Runtime settings intentionally exposed to the Studio Bridge. */
@@ -33,6 +34,11 @@ export const STUDIO_RUNTIME_SETTING_KEYS = [
   "images.questionTimeoutMs",
   "providers.fetch",
   "secrets.enabled",
+  "tools.approvalKeys",
+  "input.confirmClear",
+  "input.confirmExit",
+  "input.confirmInterrupt",
+  "paste.largeMenuThreshold",
 ] as const;
 
 export type StudioRuntimeSettingKey = (typeof STUDIO_RUNTIME_SETTING_KEYS)[number];
@@ -63,7 +69,7 @@ export const STUDIO_RUNTIME_CODE_MODES = ["off", "on", "auto"] as const;
 export type StudioRuntimeCodeMode = (typeof STUDIO_RUNTIME_CODE_MODES)[number];
 
 /** Exact schema-backed public values; no arbitrary key/value escapes. */
-export interface StudioRuntimeSettingsSnapshot extends GuiSettingsSnapshot {
+export interface StudioRuntimeSettingsSnapshot extends GuiSettingsSnapshot, Partial<InputPreferences> {
   "modelRoles.judge"?: string;
   /** Legacy Runtime read-only compatibility; new consent is per governing window. */
   "claudeResets.autoRedeem"?: "unset" | "yes" | "no";

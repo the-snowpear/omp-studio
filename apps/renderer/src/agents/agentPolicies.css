@@ -1,12 +1,149 @@
 .agent-policy-badges { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin-block: var(--sp-6); }
-.agent-peers { margin-block: var(--sp-8); padding: var(--sp-8) var(--sp-12); border: 1px solid var(--border); border-radius: var(--r-6); color: var(--text-2); font-size: var(--fs-12); }
-.agent-peers > summary { cursor: pointer; font-weight: var(--fw-semibold); }
-.agent-peers > summary .chip { margin-inline-start: var(--sp-6); }
-.agent-peers-policy { color: var(--text-3); }
-.agent-peers-groups { display: flex; flex-wrap: wrap; gap: var(--sp-16); }
-.agent-peers-group { flex: 1 1 220px; min-width: 0; }
-.agent-peers-group h4 { margin-block: var(--sp-8) var(--sp-4); font-size: inherit; }
-.agent-peers-group ul { list-style: none; margin: 0; padding: 0; }
-.agent-peers-group li { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-8); padding-block: var(--sp-4); overflow-wrap: anywhere; }
-.agent-peers-group li span { color: var(--text-3); }
-.agent-peers-group li code { color: var(--text-2); }
+
+/* Peer roster (AgentPeersPane.tsx): a disclosure card whose body splits the
+   roster into the current agent tree and peers seen in other projects. It sits
+   in narrow inspectors and wide panes alike, so the groups wrap, never scroll. */
+.agent-peers {
+  margin-block: var(--sp-8);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+}
+.agent-peers > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-height: 36px;
+  padding: var(--sp-4) var(--sp-10);
+  border-radius: calc(var(--r-8) - 1px);
+  color: var(--text-3);
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--dur-fast) var(--ease);
+}
+.agent-peers > summary::before { margin-inline-end: 0; }
+.agent-peers > summary:hover { background: var(--surface-hover); }
+.agent-peers > summary:focus-visible { outline: 1.5px solid var(--accent-border); outline-offset: -1.5px; }
+.agent-peers[open] > summary { border-bottom: 1px solid var(--border); border-end-start-radius: 0; border-end-end-radius: 0; }
+.agent-peers > summary .chip { margin-inline-start: auto; }
+.agent-peers-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-6);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.agent-peers-title { color: var(--text); font-weight: var(--fw-semibold); }
+.agent-peers-count {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-peers-body { display: grid; gap: var(--sp-10); padding: var(--sp-10); animation: var(--motion-unfold); }
+.agent-peers-policy {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  margin: 0;
+  padding: var(--sp-2) var(--sp-8);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: var(--fs-11);
+}
+.agent-peers-policy i { flex: none; width: 6px; height: 6px; border-radius: var(--r-full); background: currentColor; }
+.agent-peers-policy[data-on="true"] { background: var(--green-soft); color: var(--green); }
+
+.agent-peers-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: var(--sp-10); }
+.agent-peers-group {
+  --c: var(--accent);
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--c) 6%, var(--surface)), var(--surface) 40px);
+}
+.agent-peers-group[data-scope="external"] { --c: var(--tint-teal); }
+.agent-peers-group h4 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  margin: 0;
+  padding: var(--sp-8) var(--sp-10);
+  color: var(--text);
+  font-size: inherit;
+  font-weight: var(--fw-semibold);
+}
+.agent-peers-group h4 > .icon { flex: none; color: var(--c); }
+.agent-peers-group h4 > span:not(.agent-peers-count) { min-width: 0; overflow-wrap: anywhere; }
+.agent-peers-group h4 > .agent-peers-count { margin-inline-start: auto; }
+.agent-peers-group ul { display: grid; gap: var(--sp-2); list-style: none; margin: 0; padding: 0 var(--sp-4) var(--sp-4); }
+.agent-peers-empty {
+  margin: 0 var(--sp-8) var(--sp-8);
+  padding: var(--sp-8);
+  border: 1px dashed var(--border);
+  border-radius: var(--r-4);
+  color: var(--text-3);
+  text-align: center;
+}
+
+.agent-peer {
+  --tone: var(--text-faint);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-6);
+  border-radius: var(--r-4);
+  transition: background var(--dur-fast) var(--ease);
+}
+.agent-peer:hover { background: var(--surface-hover); }
+.agent-peer[data-tone="run"] { --tone: var(--green); }
+.agent-peer[data-tone="wait"] { --tone: var(--amber); }
+.agent-peer[data-tone="idle"] { --tone: var(--text-3); }
+.agent-peer[data-tone="fail"] { --tone: var(--red); }
+.agent-peer-avatar {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-6);
+  background: color-mix(in srgb, var(--c) 12%, transparent);
+  color: var(--c);
+}
+.agent-peer-main { display: grid; gap: 1px; min-width: 0; }
+.agent-peer-main strong { color: var(--text); font-weight: var(--fw-semibold); overflow-wrap: anywhere; }
+.agent-peer-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--sp-6); min-width: 0; color: var(--text-3); font-size: var(--fs-11); overflow-wrap: anywhere; }
+.agent-peer-meta code { min-width: 0; color: var(--text-3); font: var(--fs-11)/1.5 var(--font-mono); }
+.agent-peer-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: 1px var(--sp-6);
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
+  color: var(--tone);
+  font-size: var(--fs-11);
+  white-space: nowrap;
+}
+.agent-peer-state i { flex: none; width: 6px; height: 6px; border-radius: var(--r-full); background: currentColor; }
+.agent-peer[data-tone="run"] .agent-peer-state i { animation: omp-pulse var(--loop-pulse) var(--ease-loop) infinite; }
+/* Parked, released or stopped: a hollow dot, present but not live. */
+.agent-peer[data-tone="rest"] .agent-peer-state i { background: none; box-shadow: inset 0 0 0 1.5px currentColor; }
+
+.agent-peers-status { display: flex; align-items: center; gap: var(--sp-6); margin: 0; padding: var(--sp-10) var(--sp-12); color: var(--text-3); animation: var(--motion-unfold); }

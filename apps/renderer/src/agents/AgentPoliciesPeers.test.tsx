@@ -62,7 +62,7 @@ describe("Agent policies and peers", () => {
     expect(await screen.findByText("design-system · review")).toBeTruthy();
     expect(query).toHaveBeenCalledExactlyOnceWith("agent.peers.list", { sessionId: "parent" });
     expect(within(screen.getByRole("region", { name: "当前子代理树" })).getByText("Worker")).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "跨项目外部 Peer" })).getAllByText("48217")).toHaveLength(2);
+    expect(within(screen.getByRole("region", { name: "跨项目外部对等代理" })).getAllByText("48217")).toHaveLength(2);
     expect(screen.queryByText("演示")).toBeNull();
     view.rerender(content("en"));
     expect(screen.getByRole("region", { name: "External peers" })).toBeTruthy();

@@ -56,7 +56,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.14** adds purpose-aware model setup and refreshed diagnostics and maintenance with narrow-window layouts. It improves desktop startup and fixes Worktree startup choices and canvas dragging. Bundled Runtime: `19.2.1-studio.17`. [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.14) · [Release notes](docs/releases/v0.2.14.md)
+> **0.2.15** upgrades to OMP 19.4.3 with immediate conversation drafts, categorized references and large-paste choices, secret input, scheduled prompts, session sampling and account pinning, GitLab reading and project relocation. It also improves model setup, MCP, skill provenance, image editing and diagnostics. Bundled Runtime: `19.4.3-studio.1`. [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.15) · [Detailed release notes](docs/releases/v0.2.15.md)
 
 <table>
 <tr>
