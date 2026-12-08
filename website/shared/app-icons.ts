@@ -38,6 +38,7 @@ const PATHS = {
   more: `<circle cx="3.5" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor" stroke="none"/>`,
   layout: `<rect x="2" y="2.5" width="12" height="11" rx="1.2"/><path d="M6 2.5v11"/>`,
   workbench: `<path d="M2 3h12v10H2zM6 3v10M6 8h8"/>`,
+  canvas: `<rect x="1.5" y="6" width="4" height="4" rx="1"/><rect x="10.5" y="1.5" width="4" height="4" rx="1"/><rect x="10.5" y="10.5" width="4" height="4" rx="1"/><path d="M5.5 8C8.5 8 7 3.5 10.5 3.5M5.5 8c3 0 1.5 4.5 5 4.5"/>`,
   split: `<rect x="2" y="2.5" width="12" height="11" rx="1.2"/><path d="M8 2.5v11M5 6H3.5M12.5 6H11"/>`,
   home: `<path d="M2.5 7 8 2l5.5 5M4 6v7.5h8V6"/>`,
   chart: `<path d="M2.5 2.4v11h11.2"/><path d="M5.7 13.4V10.2"/><path d="M8.9 13.4V4.6"/><path d="M12.1 13.4V7.4"/>`,

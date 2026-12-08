@@ -6,6 +6,7 @@ import arrowUp from "lucide-static/icons/arrow-up.svg?raw";
 import atSign from "lucide-static/icons/at-sign.svg?raw";
 import bot from "lucide-static/icons/bot.svg?raw";
 import boxes from "lucide-static/icons/boxes.svg?raw";
+import workflow from "lucide-static/icons/workflow.svg?raw";
 import brain from "lucide-static/icons/brain.svg?raw";
 import bookOpen from "lucide-static/icons/book-open.svg?raw";
 import check from "lucide-static/icons/check.svg?raw";
@@ -57,6 +58,7 @@ const brand = (d: string, vb = "0 0 24 24") =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vb}" fill="currentColor" aria-hidden="true"><path d="${d}"/></svg>`;
 
 export const icon = {
+  workflow,
   arrowLeft, arrowRight, arrowUp, atSign, bookOpen, bot, boxes, brain, check, clipboardCheck, mousePointer, play, smartphone,
   chevronDown, chevronRight, code, copy, download, file, fileDiff, folder, folderOpen,
   gitBranch, globe, history, house, keyboard, layers, layoutGrid, maximize, messageCircle,

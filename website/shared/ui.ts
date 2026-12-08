@@ -214,7 +214,7 @@ export const windowTab = (kind: Kind, on: boolean, ghost = false) =>
 // ---------------- Screenshots of the app's full pages ----------------
 const shotUrls = import.meta.glob<string>("./shots/**/*.webp", { eager: true, query: "?url", import: "default" });
 
-export type Shot = "workbench" | "home" | "history" | "agent-hub" | "model-config" | "capabilities" | "settings";
+export type Shot = "workbench" | "home" | "history" | "agent-hub" | "model-config" | "capabilities" | "settings" | "canvas" | "canvas-editor";
 
 /** URL of a real screenshot (recorded in preview mode with demo data). */
 export const shot = (name: Shot, theme: Theme = "light") => shotUrls[`./shots/${locale() === "en" ? "en/" : ""}${name}-${theme}.webp`]!;
@@ -265,4 +265,5 @@ export const PAGES: PageFeature[] = [
   { shot: "model-config", icon: "brain", tab: t("模型", "Models"), title: t("模型与账户", "Models & Accounts"), text: t("按用途查找模型，配置供应商、请求兼容项与角色模型；在会话中选择思考强度、采样参数和 OAuth 账户。", "Find models by purpose, configure providers, request options and role assignments. Choose thinking effort, sampling and an OAuth account per session.") },
   { shot: "capabilities", icon: "boxes", tab: t("能力", "Capabilities"), title: t("Skills 与 MCP", "Skills & MCP"), text: t("集中管理 Skills、Plugins、MCP 和命令；动态挂载或重启 MCP，查看已学习技能的来源，并可按需忘记。", "Manage Skills, Plugins, MCP and commands. Mount or restart MCP servers and inspect the provenance of learned skills, with an option to forget them.") },
   { shot: "settings", icon: "settings", tab: t("设置", "Settings"), title: t("设置与诊断", "Settings & Diagnostics"), text: t("按分组搜索设置，查看配置来源；诊断中心提供进程与内存信息，中英文切换保留正在编辑的内容。", "Search grouped settings and inspect where values come from. Check processes and memory in Diagnostics; language switches preserve your edits.") },
+  { shot: "canvas", icon: "workflow", tab: t("无限画布", "Canvas"), title: t("无限画布", "Infinite Canvas"), text: t("为编程项目整理文字、图片和音视频素材，连接生成或转写节点。每张画布独立保存，生成需要配置对应模型与账户。", "Organize text, images, video and audio for your coding project, with generation and transcription nodes. Each canvas is saved separately; generation requires configured models and accounts.") },
 ];

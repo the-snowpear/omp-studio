@@ -1,4 +1,4 @@
-// "Four things" section: a list of four beside a miniature of the app. On wide screens the
+// Workbench features beside a miniature of the app. On wide screens the
 // pair is pinned and scrolling walks down the list; on narrow ones the list is tapped. Either
 // way the open item puts the miniature into its state, and its controls drive it from there.
 import gsap from "gsap";
@@ -43,6 +43,10 @@ const STEPS = [
     title: t("钉住，或者干脆独立出去", "Pin or pop out separately"),
     text: t("图钉有五档，决定窗口跟着谁走。独立窗口在任务栏有自己的图标，可以拖到另一块显示器，重启后恢复位置。", "Five pin levels control what a window follows. Standalone OS windows get their own taskbar icon, move across monitors, and restore after restart."),
   },
+  {
+    title: t("无限画布，整理项目素材", "Canvas for project assets"),
+    text: t("把文字、图片、视频和音频放在同一张画布上，连接生成或转写节点。为编程项目准备参考图与素材，画布独立保存，随时回来继续。", "Arrange text, images, video and audio on one canvas, and connect generation or transcription nodes. Prepare references and assets for your coding project, then return to the saved canvas whenever you need it."),
+  },
 ];
 
 const ORDER = ["chat", "plan", "browser", "git"] as const;
@@ -79,7 +83,7 @@ const ring = (icon: AppIcon, c: string, n = "") => `<span style="--c:${c}">${a(i
 
 /** The app around the windows: title row, rail, sidebar with Explorer, top bar, tool cards. */
 const APP = `<div class="mini-top">${a("layout")}${a("arrow-l")}${a("arrow-r")}<span>${t("文件", "File")}</span><span>${t("编辑", "Edit")}</span><span>${t("视图", "View")}</span><span>${t("帮助", "Help")}</span><i></i>${a("minimize")}${a("maximize")}${a("x")}</div>
-<div class="mini-rail">${(["workbench", "home", "history", "package", "server", "settings"] as const).map((n, k) => `<span${k ? "" : " data-on"}>${a(n)}</span>`).join("")}<i></i><span class="mini-up">${a("download")}</span><span class="mini-face">S</span></div>
+<nav class="mini-rail" aria-label="${t("演示工作台导航", "Demo workbench navigation")}"><div class="mini-rail-group"><button type="button" data-mode="workbench" aria-label="${t("编程对话", "Coding conversation")}" aria-pressed="true">${a("workbench")}</button><button type="button" data-mode="canvas" aria-label="${t("无限画布", "Infinite Canvas")}" aria-pressed="false">${a("canvas")}</button></div><hr>${(["home", "history", "package", "server", "settings"] as const).map(n => `<span>${a(n)}</span>`).join("")}<i></i><hr><span class="mini-up">${a("download")}<b></b></span><span class="mini-face">S</span></nav>
 <div class="mini-side"><header>${a("menu")}${piMark(17)}<b>OMP Studio</b><i></i>${a("search")}</header>
 <p class="mini-new">${a("plus")}${t("新建对话", "New chat")}</p><p class="mini-new">${a("layers")}${t("技能&插件", "Skills & Plugins")}<i></i><small>5</small>${a("chevron-r")}</p>
 <p class="mini-cap">${t("项目与对话", "Projects & Chats")}</p>
@@ -99,13 +103,15 @@ ${card("bot", "Agents", `<i data-tone="red"></i>${t("1 失败", "1 failed")} <i 
 ${card("terminal", "Background tasks", "", `<ul>${task("terminal", "bunx tsc --noEmit", "green", "28s")}${task("terminal", "npm run check", "amber", "–")}${task("server", "web-dev", "green", ":30141")}${task("server", "test-watch", "amber", "59s")}</ul>`)}</div>
 <div class="mini-rings">${ring("cpu", "var(--o-border-strong)")}${ring("layers", "conic-gradient(var(--t-blue) 22%, var(--o-surface-3) 0)")}${ring("branch", "var(--t-orange)", "3")}${ring("bot", "conic-gradient(var(--t-green) 60%, var(--o-red) 0)", "4")}${ring("terminal", "var(--t-green)", "4")}</div>`;
 
-export function mountRules(root: HTMLElement) {
+export function mountRules(root: HTMLElement, openCanvas: () => void) {
+  root.style.setProperty("--rule-count", String(STEPS.length));
   root.innerHTML = `<div class="rules-pin"><div class="rules-text"><h2 id="windows-h"><span class="keep">${t("按任务", "Arrange windows")}</span><span class="keep">${t("安排窗口", "around your task")}</span></h2><ol class="rules-steps">${STEPS.map(
     (s, n) => `<li class="rule" data-step="${n}"><h3><button type="button" id="rule-${n}" aria-controls="rule-body-${n}">${s.title}</button></h3><div class="rule-body" id="rule-body-${n}" role="region" aria-labelledby="rule-${n}"><div><p>${s.text}</p><div class="rule-ctl" data-ctl="${n}"></div></div></div><i class="rule-bar" aria-hidden="true"></i></li>`,
   ).join("")}</ol></div>
 <div class="rules-stage"><div class="mini omp" data-theme="${document.documentElement.dataset.theme ?? "light"}"><div class="mini-inner">
 <div class="mini-desktop" aria-hidden="true"><div class="mini-taskbar"><span class="mini-task" data-on>${piMark(20)}</span><span class="mini-task" data-task="git">${a("branch")}</span></div></div>
 <div class="mini-app">${APP}<img class="mini-page" alt="" aria-hidden="true"></div>
+<div class="mini-canvas" hidden><img src="${shot("canvas-editor", (document.documentElement.dataset.theme ?? "light") as Theme)}" alt="${t("无限画布中的文本、图片与生成节点", "Text, image and generation nodes in Canvas")}"></div>
 <div class="mini-drop" aria-hidden="true"><span></span></div>
 <div class="mini-menu" role="group" aria-label="${t("固定浮窗", "Pin window")}"><p>${t("固定浮窗", "Pin window")}</p>${PIN_MODES.map((p, n) => `<button type="button" data-pin="${n}"><span>${p}</span>${a("check")}</button>`).join("")}</div>
 </div></div><p class="mini-note"></p></div></div>`;
@@ -123,6 +129,7 @@ export function mountRules(root: HTMLElement) {
   const drop = root.querySelector<HTMLElement>(".mini-drop")!;
   const menu = root.querySelector<HTMLElement>(".mini-menu")!;
   const page = root.querySelector<HTMLImageElement>(".mini-page")!;
+  const canvasPage = root.querySelector<HTMLElement>(".mini-canvas")!;
   const note = root.querySelector<HTMLElement>(".mini-note")!;
   const pullRow = root.querySelector<HTMLElement>("[data-pull]")!;
   const articles = [...root.querySelectorAll<HTMLElement>(".rule")];
@@ -179,7 +186,7 @@ export function mountRules(root: HTMLElement) {
 
   // ---- state ----
   const state = { step: -1, pulled: false, drop: null as { x: number; y: number } | null, layout: 4, zone: 2, pin: 0, float: null as { x: number; y: number } | null };
-  const touched = [false, false, false, false];
+  const touched = STEPS.map(() => false);
   let theme = (document.documentElement.dataset.theme ?? "light") as Theme;
 
   const cardTop = () => (root.querySelector<HTMLElement>('[data-card="git"]')?.offsetTop ?? 0) + WS.y;
@@ -249,6 +256,9 @@ export function mountRules(root: HTMLElement) {
         boxes.git = { x: VW * 0.6, y: VH * 0.3, w: VW * 0.37, h: VH * 0.56, o: 1 };
         if (state.pin === 4) boxes.other = { x: VW * 0.42, y: VH * 0.46, w: VW * 0.36, h: VH * 0.4, o: 1 };
       }
+    } else if (state.step === 4) {
+      boxes.chat = hidden(WS);
+      text = t("画布用于辅助整理和制作素材。生成或转写需要配置对应模型与账户。", "Canvas supports asset preparation. Generation and transcription require configured models and accounts.");
     }
     return { t: boxes, frameTo, text, on };
   }
@@ -270,6 +280,8 @@ export function mountRules(root: HTMLElement) {
     if (!duration) paintFrame();
     note.textContent = text;
     mini.dataset.step = String(state.step);
+    canvasPage.hidden = state.step !== 4;
+    app.inert = state.step === 4;
     mini.toggleAttribute("data-standalone", state.step === 3 && state.pin >= 3);
     mini.toggleAttribute("data-ontop", state.step === 3 && state.pin === 4);
     mini.toggleAttribute("data-page", state.step === 3 && state.pin === 2);
@@ -313,6 +325,10 @@ export function mountRules(root: HTMLElement) {
   ).join("")}</div>`;
   ctl(2).innerHTML = `<div class="seg" role="group" aria-label="${t("停靠位置", "Dock regions")}">${DOCK_ZONES.map((z, n) => `<button class="seg-btn" type="button" data-zone="${n}">${z}</button>`).join("")}</div>`;
   ctl(3).innerHTML = `<div class="seg" role="group" aria-label="${t("固定方式", "Pin modes")}">${PIN_MODES.map((p, n) => `<button class="seg-btn" type="button" data-pin="${n}">${p}</button>`).join("")}</div>`;
+  ctl(4).innerHTML = `<button class="seg-btn" type="button" data-open-canvas>${t("体验无限画布", "Try Canvas")}${a("arrow-r")}</button>`;
+  ctl(4).querySelector("button")!.addEventListener("click", openCanvas);
+  root.querySelector('[data-mode="canvas"]')!.addEventListener("click", () => act(4, () => {}));
+  root.querySelector('[data-mode="workbench"]')!.addEventListener("click", () => act(0, () => {}));
 
   function syncControls() {
     const pullBtn = root.querySelector<HTMLElement>("[data-pull-btn]")!;
@@ -456,7 +472,7 @@ export function mountRules(root: HTMLElement) {
   fit();
 
   // ---- scroll picks the step while the section is pinned; pressing a title always does ----
-  const pinned = matchMedia("(min-width: 961px) and (min-height: 620px)");
+  const pinned = matchMedia("(min-width: 961px) and (min-height: 800px)");
   const bars = articles.map((a) => a.querySelector<HTMLElement>(".rule-bar")!);
   let queued = false;
   let held = 0;
@@ -497,7 +513,8 @@ export function mountRules(root: HTMLElement) {
     if (state.step === 0) { state.pulled = !state.pulled; state.drop = null; }
     else if (state.step === 1) state.layout = (state.layout + 1) % LAYOUTS.length;
     else if (state.step === 2) state.zone = (state.zone + 1) % DOCK_ZONES.length;
-    else state.pin = (state.pin + 1) % PIN_MODES.length;
+    else if (state.step === 3) state.pin = (state.pin + 1) % PIN_MODES.length;
+    else return;
     render();
   }, 2600);
 
@@ -506,6 +523,7 @@ export function mountRules(root: HTMLElement) {
       theme = next;
       mini.dataset.theme = next;
       page.src = shot("home", theme);
+      canvasPage.querySelector("img")!.src = shot("canvas-editor", theme);
     },
   };
 }

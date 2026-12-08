@@ -81,7 +81,10 @@ function boot() {
   canvas.addEventListener("pointerdown", () => hint.removeAttribute("data-on"), { once: true });
 
   // ---------------- sections ----------------
-  const rules = mountRules($("#rules"));
+  const rules = mountRules($("#rules"), () => {
+    viewer.openPage("canvas");
+    $("#features").scrollIntoView({ behavior: reduced() ? "instant" : "smooth" });
+  });
   const viewer = mountViewer($("#viewer"), currentTheme, (theme) => {
     remember(theme);
     paintTheme(theme, false);

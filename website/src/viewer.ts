@@ -3,22 +3,15 @@
 // place until it is ready, and stays there on screens too small to use it.
 import { locale, t } from "../shared/i18n";
 import { i } from "../shared/icons";
-import { PAGES, shot, type Theme } from "../shared/ui";
+import { PAGES, shot, type Shot, type Theme } from "../shared/ui";
 
 const EMBED_SOURCE = "omp-studio-embed";
 const LIVE_W = 1280;
-const SUB_ROUTE_TITLES: Record<string, string> = {
-  statistics: t("用量统计", "Usage stats"),
-  workbench: t("工作台", "Workbench"),
-  diagnostics: t("诊断中心", "Diagnostics"),
-  canvas: t("无限画布", "Canvas"),
-  media: t("媒体", "Media"),
-  evaluation: t("评测", "Evaluation"),
-};
 const root = document.documentElement;
 const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 export interface Viewer {
+  openPage(route: Shot): void;
   setTheme(theme: Theme, notifyFrame: boolean): void;
   /** Ask the live page to change theme; resolves when it has, or shortly after. */
   syncTheme(theme: Theme): Promise<void>;
@@ -30,7 +23,6 @@ export function mountViewer(viewer: HTMLElement, currentTheme: () => Theme, onFr
     (p, n) => `<button type="button" role="tab" id="vt-${n}" aria-controls="viewer-panel" aria-selected="${n === 0}" tabindex="${n === 0 ? 0 : -1}" title="${p.title}">${i(p.icon)}<span>${p.tab}</span></button>`,
   ).join("")}</div>
 <span class="viewer-note">${t("演示数据", "Demo data")}<span class="live-only">${t("，可以直接点", ", interactive")}</span></span>
-<button type="button" class="viewer-btn" id="viewer-back" hidden>${i("arrowLeft")}<span></span></button>
 <button type="button" class="viewer-btn" id="viewer-reset" hidden title="${t("重置当前演示页面", "Reset live preview")}">${i("refresh")}<span>${t("重置", "Reset")}</span></button>
 </div>
 <div class="viewer-panel" id="viewer-panel" role="tabpanel" aria-labelledby="vt-0">
@@ -43,7 +35,6 @@ export function mountViewer(viewer: HTMLElement, currentTheme: () => Theme, onFr
   const tabs = [...viewer.querySelectorAll<HTMLElement>("[role=tab]")];
   const shotsEl = $("#viewer-shots");
   const shots = [...viewer.querySelectorAll<HTMLImageElement>(".viewer-shots img")];
-  const backBtn = $("#viewer-back");
   const resetBtn = $("#viewer-reset");
   const panelEl = $("#viewer-panel");
   const section = viewer.closest<HTMLElement>("section")!;
@@ -104,14 +95,12 @@ export function mountViewer(viewer: HTMLElement, currentTheme: () => Theme, onFr
   function sync() {
     const active = ready && liveQuery.matches;
     resetBtn.hidden = !active;
-    backBtn.hidden = !(active && subRoute !== null);
     if (frame) {
       frame.inert = !active;
       if (active) frame.removeAttribute("tabindex");
       else frame.tabIndex = -1;
     }
     const page = PAGES[activePage]!;
-    if (subRoute) backBtn.querySelector("span")!.textContent = t(`${SUB_ROUTE_TITLES[subRoute] ?? subRoute}，返回${page.tab}`, `${SUB_ROUTE_TITLES[subRoute] ?? subRoute} · Back to ${page.tab}`);
     if (textEl.textContent !== page.text) {
       textEl.textContent = page.text;
       if (!reduced()) textEl.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 380, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
@@ -211,13 +200,6 @@ export function mountViewer(viewer: HTMLElement, currentTheme: () => Theme, onFr
   tabsList.addEventListener("pointerenter", mountLive, { once: true });
   tabsList.addEventListener("focusin", mountLive, { once: true });
 
-  backBtn.addEventListener("click", () => {
-    subRoute = null;
-    sync();
-    if (frame && ready) post({ type: "set-route", route: PAGES[activePage]!.shot });
-    tabs[activePage]?.focus({ preventScroll: true });
-  });
-
   resetBtn.addEventListener("click", () => {
     if (!frame) return;
     subRoute = null;
@@ -282,6 +264,10 @@ export function mountViewer(viewer: HTMLElement, currentTheme: () => Theme, onFr
   fit();
 
   return {
+    openPage(route) {
+      const index = PAGES.findIndex(page => page.shot === route);
+      if (index !== -1) showPage(index, true);
+    },
     setTheme(theme, notifyFrame) {
       for (const img of shots) img.src = shot(img.dataset.shot as never, theme);
       if (notifyFrame && ready) post({ type: "set-theme", theme });

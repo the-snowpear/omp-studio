@@ -19,22 +19,29 @@ const browser = await chromium.launch({ executablePath: path.join(cache, revisio
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.25 });
 const errors = [];
 page.on("pageerror", error => errors.push(error.message));
+const routes = process.argv.slice(2);
+if (!routes.length) routes.push("workbench", "home", "history", "agent-hub", "model-config", "capabilities", "settings", "canvas", "canvas-editor");
 try {
   for (const lang of ["zh", "en"]) {
     const folder = lang === "en" ? "en" : "";
     mkdirSync(path.join(out, folder), { recursive: true });
     mkdirSync(path.join(readme, folder), { recursive: true });
     for (const theme of ["light", "dark"]) {
-      for (const route of ["workbench", "home", "history", "agent-hub", "model-config", "capabilities", "settings"]) {
-        await page.goto(`http://localhost:5190/live/website-embed.html?preview=1&marks=off&embed=1&theme=${theme}&lang=${lang}&route=${route}`);
+      for (const route of routes) {
+        const appRoute = route === "canvas-editor" ? "canvas" : route;
+        await page.goto(`http://localhost:5190/live/website-embed.html?preview=1&marks=off&embed=1&theme=${theme}&lang=${lang}&route=${appRoute}`);
         await page.locator('html[data-qa-ready="true"]').waitFor();
+        if (route === "canvas-editor") {
+          await page.locator('.cnv-card-open').first().click();
+          await page.locator('.react-flow__node').first().waitFor();
+        }
         await page.waitForTimeout(1200);
         if (errors.length) throw new Error(errors.join("\n"));
         const png = path.join(tmp, `${route}-${lang}-${theme}.png`);
         await page.screenshot({ path: png });
         const webp = path.join(out, folder, `${route}-${theme}.webp`);
         execFileSync("python", ["-c", "import sys;from PIL import Image;Image.open(sys.argv[1]).convert('RGB').save(sys.argv[2],quality=84,method=6)", png, webp]);
-        copyFileSync(webp, path.join(readme, folder, `${route}-${theme}.webp`));
+        if (appRoute !== "canvas") copyFileSync(webp, path.join(readme, folder, `${route}-${theme}.webp`));
         console.log(route, lang, theme);
       }
     }
