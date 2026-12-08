@@ -14,6 +14,7 @@
 :is(.ev-body, .tc-body) .md-command .hljs-comment { color: var(--text-faint); }
 .md-command-actions {
   position: absolute;
+  z-index: 1; /* Keep controls above the contained code surface. */
   top: 7px;
   right: 7px;
   display: flex;
