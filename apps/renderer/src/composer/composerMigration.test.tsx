@@ -69,13 +69,27 @@ it("keeps grouped selection order and serializes native references without anoth
   const items = [
     nativeMentionCandidate({ id: "f", label: "file", category: "files", insertText: "@src/a.ts" }),
     nativeMentionCandidate({ id: "a", label: "agent", category: "chat", insertText: "agent://reviewer" }),
+    nativeMentionCandidate({ id: "s", label: "Past chat", category: "chat", insertText: "session://019344b4-5c01-7450-a3c4-fc7a91c3d6fb" }),
     nativeMentionCandidate({ id: "d", label: "dir", category: "files", insertText: "@src/", directory: true, appendSpace: false }),
   ];
-  expect(orderMentionCandidates(items).map(x => x.id)).toEqual(["f", "d", "a"]);
+  expect(orderMentionCandidates(items).map(x => x.id)).toEqual(["f", "d", "a", "s"]);
+  expect(items[2]).toMatchObject({ kind: "session", category: "chat", insertText: "session://019344b4-5c01-7450-a3c4-fc7a91c3d6fb" });
   const doc = snapshotFromDoc({ nodes: [{ type: "chip", chip: { ...items[1]!, kind: "agent" } }] });
   expect(doc.text).toBe("agent://reviewer");
   expect(richTextToPlainCopy(doc.richText!)).toBe("agent://reviewer");
-  expect(items[2]).toMatchObject({ path: "src", appendSpace: false });
+  expect(items[3]).toMatchObject({ path: "src", appendSpace: false });
+  const sessionSnapshot = snapshotFromRichText([
+    { type: "mention", url: "session://019344b4-5c01-7450-a3c4-fc7a91c3d6fb", category: "chat", label: "Past chat" },
+  ]);
+  expect(sessionSnapshot.doc.nodes[0]).toMatchObject({
+    type: "chip",
+    chip: {
+      kind: "session",
+      label: "Past chat",
+      sessionReference: { sessionId: "019344b4-5c01-7450-a3c4-fc7a91c3d6fb", title: "Past chat", messages: [] },
+    },
+  });
+  expect(sessionSnapshot.text).toBe("session://019344b4-5c01-7450-a3c4-fc7a91c3d6fb");
 });
 
 it("strict approvals ignore Enter, shifted modifiers and IME but accept the explicit chord", () => {

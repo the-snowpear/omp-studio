@@ -342,6 +342,7 @@ export const en: LocaleDictionary = {
     recent: "Recent saved messages",
     excerpts: "Attached messages",
     idOnly: "Session ID only",
+    nativeRead: "Runtime reads the session on demand",
     noMessages: "No messages available to quote",
     clear: "Clear selection",
     user: "User",

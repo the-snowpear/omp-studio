@@ -60,7 +60,7 @@ function SessionUserCapsule({ chip, reference }: { chip: ComposerChip; reference
     count ? t("sessionReference.attached", { count }) : "",
   ].filter(Boolean).join(" · ");
   return <>
-    <span className="cm-chip cm-chip-session is-static" title={reference.sessionId} data-copy={chipCopyToken(chip)}
+    <span className="cm-chip cm-chip-session is-static" title={reference.sessionId} data-chip={chipPayload(chip)} data-copy={chipCopyToken(chip)}
       role="button" tabIndex={0} aria-label={[label, note].filter(Boolean).join(" · ")} onClick={() => setOpen(true)}
       onKeyDown={event => {
         if (event.key !== "Enter" && event.key !== " ") return;
@@ -71,7 +71,7 @@ function SessionUserCapsule({ chip, reference }: { chip: ComposerChip; reference
       <ChipLabel label={label} />
       {note ? <span className="session-chip-note" aria-hidden="true">{note}</span> : null}
     </span>
-    {open ? <SessionReferenceDialog reference={reference} initialSources={reference.matches} onClose={() => setOpen(false)} /> : null}
+    {open ? <SessionReferenceDialog reference={reference} initialSources={reference.matches} nativeAvailable={chip.atom?.type === "mention"} onClose={() => setOpen(false)} /> : null}
   </>;
 }
 

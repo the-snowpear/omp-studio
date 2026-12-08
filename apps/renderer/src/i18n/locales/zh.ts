@@ -342,6 +342,7 @@ const zhRaw = {
     recent: "最近保存的消息",
     excerpts: "附带的消息",
     idOnly: "仅发送会话 ID",
+    nativeRead: "将由 Runtime 按需读取原会话",
     noMessages: "此会话暂无可引用的消息",
     clear: "清除选择",
     user: "用户",

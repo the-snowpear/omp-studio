@@ -1,4 +1,5 @@
 import type { ConversationItem, HistoryEntryId, ThreadId, WorkspaceId } from "@omp-studio/client-contract";
+import type { RichTextAtom } from "@omp-studio/studio-protocol";
 import { referenceCodec } from "./referenceCodec";
 import { newChipId, type ComposerChip } from "./types";
 
@@ -20,6 +21,7 @@ export type SessionReferenceMessage = {
 
 export type SessionReference = {
   readonly sessionId: string;
+  readonly title?: string | undefined;
   readonly source?: SessionReferenceSource | undefined;
   readonly matches?: readonly SessionReferenceSource[] | undefined;
   readonly messages: readonly SessionReferenceMessage[];
@@ -32,6 +34,42 @@ const MESSAGE_CHAR_LIMIT = 1_000;
 
 export function isSessionIdCandidate(text: string): boolean {
   return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(text);
+}
+
+export function parseSessionUri(url: string): string | undefined {
+  if (!url.startsWith("session://")) return undefined;
+  const raw = url.slice("session://".length).split(/[/?#]/u, 1)[0]?.trim();
+  if (!raw) return undefined;
+  try {
+    const decoded = decodeURIComponent(raw).trim();
+    return decoded.length > 0 ? decoded : undefined;
+  } catch {
+    return raw;
+  }
+}
+
+export function sessionMentionAtom(
+  reference: SessionReference,
+  label: string,
+  url = `session://${reference.sessionId}`,
+): Extract<RichTextAtom, { type: "mention" }> {
+  return {
+    type: "mention",
+    url,
+    category: "chat",
+    label,
+  };
+}
+
+export function canUseNativeSessionReference(
+  reference: SessionReference,
+  options: { readonly nativeAvailable?: boolean; readonly crossEnvironment?: boolean } = {},
+): boolean {
+  if (!options.nativeAvailable) return false;
+  if (reference.messages.length > 0) return false;
+  if (options.crossEnvironment) return false;
+  if (!reference.source && (reference.matches?.length ?? 0) > 1) return false;
+  return true;
 }
 
 export function sessionSourceKey(source: SessionReferenceSource): string {
@@ -86,17 +124,24 @@ export function nextSessionReference(text: string, from: number) {
   return null;
 }
 
-export function sessionReferenceChip(reference: SessionReference, zh: boolean): ComposerChip {
+export function sessionReferenceChip(
+  reference: SessionReference,
+  zh: boolean,
+  options?: { readonly native?: boolean; readonly url?: string },
+): ComposerChip {
+  const label = sessionReferenceLabel(reference, zh);
+  const native = options?.native === true && reference.messages.length === 0;
   return {
     id: newChipId(),
     kind: "session",
-    label: sessionReferenceLabel(reference, zh),
+    label,
     sessionReference: reference,
+    ...(native ? { atom: sessionMentionAtom(reference, label, options?.url) } : {}),
   };
 }
 
 export function sessionReferenceLabel(reference: SessionReference, zh: boolean): string {
-  return reference.source?.title || (zh ? "会话 " : "Session ") + reference.sessionId.slice(0, 8);
+  return reference.source?.title || reference.title || (zh ? "会话 " : "Session ") + reference.sessionId.slice(0, 8);
 }
 
 export function recentSessionMessages(items: readonly ConversationItem[]): SessionReferenceMessage[] {

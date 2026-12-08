@@ -8,7 +8,7 @@ import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { MarkdownText } from "../conversation/markdown";
 import { sessionCopyMessage, useSessionReferences, writeSessionId } from "./SessionReferences";
-import { sessionSourceKey, SESSION_REFERENCE_MESSAGE_LIMIT, type SessionReference, type SessionReferenceMessage, type SessionReferenceSource } from "./sessionReference";
+import { canUseNativeSessionReference, sessionSourceKey, SESSION_REFERENCE_MESSAGE_LIMIT, type SessionReference, type SessionReferenceMessage, type SessionReferenceSource } from "./sessionReference";
 
 function messageMatches(left: SessionReferenceMessage, right: SessionReferenceMessage): boolean {
   return left.role === right.role && left.text === right.text && left.truncated === right.truncated;
@@ -25,9 +25,10 @@ function excerptRows(recent: readonly SessionReferenceMessage[], saved: readonly
 
 type ReadState = { key: string; messages?: readonly SessionReferenceMessage[]; error?: string };
 
-export function SessionReferenceDialog({ reference, initialSources, onSave, onClose }: {
+export function SessionReferenceDialog({ reference, initialSources, nativeAvailable, onSave, onClose }: {
   reference: SessionReference;
   initialSources?: readonly SessionReferenceSource[] | undefined;
+  nativeAvailable?: boolean | undefined;
   onSave?: (reference: SessionReference) => void;
   onClose: () => void;
 }) {
@@ -51,13 +52,18 @@ export function SessionReferenceDialog({ reference, initialSources, onSave, onCl
   const [openError, setOpenError] = useState<string>();
   const editable = onSave !== undefined;
   const available = !!source && actions?.available(source) === true;
+  const crossEnvironment = !!source && actions?.crossEnvironment(source) === true;
+  const nativeRead = canUseNativeSessionReference(
+    { ...reference, source, matches, messages: [] },
+    { nativeAvailable: nativeAvailable === true, crossEnvironment },
+  );
   const sourceKey = source ? sessionSourceKey(source) : "";
   const conversationTitle = t("sessionReference.title");
   const currentRead = read?.key === sourceKey ? read : undefined;
   const loaded = currentRead?.messages !== undefined;
-  const title = source
+  const title = (source
     ? actions?.previewTitle(source, resolvedLanguage === "zh") || source.title
-    : undefined;
+    : undefined) || reference.title;
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -110,9 +116,10 @@ export function SessionReferenceDialog({ reference, initialSources, onSave, onCl
       setOpenError(hostErrorMessage(error, ""));
     });
   };
+  const unexcerptedText = nativeRead ? t("sessionReference.nativeRead") : t("sessionReference.idOnly");
   const emptyText = editable
     ? t("sessionReference.noMessages")
-    : t("sessionReference.idOnly");
+    : unexcerptedText;
 
   return createPortal(<dialog ref={dialog} role="dialog" className="session-reference-dialog" aria-labelledby={labelId} onCancel={onClose}>
     <header className="session-reference-header">
@@ -193,7 +200,7 @@ export function SessionReferenceDialog({ reference, initialSources, onSave, onCl
     </section>
     <footer className="session-reference-footer">
       {editable ? <span className="session-reference-muted" aria-live="polite">
-        {selected.length ? t("sessionReference.selected", { count: selected.length }) : t("sessionReference.idOnly")}
+        {selected.length ? t("sessionReference.selected", { count: selected.length }) : unexcerptedText}
       </span> : null}
       <button type="button" className="btn outline" onClick={onClose}>{t(editable ? "common.cancel" : "common.close")}</button>
       {onSave ? <button type="button" className="btn primary" onClick={() => {

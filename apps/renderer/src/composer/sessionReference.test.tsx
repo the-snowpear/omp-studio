@@ -13,6 +13,8 @@ import { UserMessageBody } from "../conversation/UserMessageBody";
 import { selectOption } from "../test/selectOption";
 import { ChipComposer, type ChipComposerHandle } from "./ChipComposer";
 import { CopySessionMenuItem, SessionReferencesProvider } from "./SessionReferences";
+import { nativeMentionCandidate } from "./mentionScopes";
+import { previewMentions } from "./mentions";
 import { nextSessionReference, serializeSessionReference } from "./sessionReference";
 import { snapshotFromText } from "./serialize";
 import { snapshotOfQueued } from "./queueEdit";
@@ -218,4 +220,121 @@ it("keeps selected preview messages through language switching and shows saved m
   render(<I18nProvider forcedLanguage="en"><UserMessageBody text={serializeSessionReference(reference)} /></I18nProvider>);
   fireEvent.click(screen.getByRole("button", { name: /1 attached/u }));
   expect(within(screen.getByRole("dialog")).getByText(reference.messages[0]!.text)).toBeTruthy();
+});
+
+it("unifies @ session mentions and pasted IDs into one session capsule with native/inline routing", async () => {
+  mockDialog();
+  const client = localClient();
+  const originalQuery = client.query.bind(client);
+  vi.spyOn(client, "query").mockImplementation((async (name: string, input: unknown) => {
+    if (name === "history.locate") {
+      return [{ workspaceId: localWorkspace, workspaceName: "Local project", entry: { sessionId: sourceId, title: "Design review" } }] as never;
+    }
+    if (name === "session.transcript.readPage") {
+      return {
+        items: [
+          { kind: "message", role: "user", content: [{ type: "text", text: "Check the capsule layout." }] },
+          { kind: "message", role: "assistant", content: [{ type: "text", text: "Capsule layout looks consistent." }] },
+        ],
+      } as never;
+    }
+    return originalQuery(name as never, input as never);
+  }) as typeof client.query);
+  const ref = createRef<ChipComposerHandle>();
+  const loadMentions = vi.fn(async () => [
+    nativeMentionCandidate({
+      id: `session:${sourceId}`,
+      label: "Design review",
+      category: "chat",
+      insertText: `session://${sourceId}`,
+      detail: "Previous chat",
+    }),
+  ]);
+  render(wrap(client, <ChipComposer ref={ref} secrets={false} sessionReferences nativeMentionsAvailable loadMentions={loadMentions} />));
+  const editor = screen.getByRole("textbox");
+
+  // 1. Select historical session via @ menu -> unified .cm-chip-session + native session:// atom
+  act(() => ref.current!.openMention("@"));
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /Design review/ }));
+  const chip = editor.querySelector<HTMLElement>(".cm-chip-session");
+  expect(chip).not.toBeNull();
+  await waitFor(() => {
+    const snap = ref.current!.getSnapshot();
+    expect(snap.text.trim()).toBe(`session://${sourceId}`);
+    expect(snap.richText?.[0]).toMatchObject({ type: "mention", url: `session://${sourceId}`, category: "chat", label: "Design review" });
+  });
+
+  // 2. Selecting the same session again via @ deduplicates without adding a second capsule
+  act(() => ref.current!.openMention("@"));
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /Design review/ }));
+  expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1);
+
+  // 3. Clicking opens SessionReferenceDialog with native-read footer; selecting an excerpt switches to inline <session-reference>
+  fireEvent.click(screen.getByRole("button", { name: "Design review" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Runtime reads the session on demand")).toBeTruthy();
+  const checkboxes = await within(dialog).findAllByRole("checkbox");
+  fireEvent.click(checkboxes[0]!);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
+  const inlineSnap = ref.current!.getSnapshot();
+  expect(inlineSnap.text).toContain("<session-reference ");
+  expect(nextSessionReference(inlineSnap.text, 0)?.reference).toEqual({
+    sessionId: sourceId,
+    messages: [{ role: "user", text: "Check the capsule layout." }],
+  });
+
+  // 4. Clearing excerpts and applying switches back to native session://
+  fireEvent.click(screen.getByRole("button", { name: /Design review.*1 attached/u }));
+  const reopen = await screen.findByRole("dialog");
+  fireEvent.click(within(reopen).getByRole("button", { name: "Clear selection" }));
+  fireEvent.click(within(reopen).getByRole("button", { name: "Apply" }));
+  const backToNative = ref.current!.getSnapshot();
+  expect(backToNative.text.trim()).toBe(`session://${sourceId}`);
+  expect(backToNative.richText?.[0]).toMatchObject({ type: "mention", url: `session://${sourceId}` });
+
+  // 5. Same-environment paste also uses native session:// when nativeMentionsAvailable is true
+  act(() => ref.current!.clear());
+  paste(editor, sourceId);
+  await waitFor(() => expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1));
+  expect(ref.current!.getSnapshot().text.trim()).toBe(`session://${sourceId}`);
+
+  // 6. UserMessageBody renders native session:// mention as the same clickable .cm-chip-session with data-chip
+  cleanup();
+  render(wrap(client, <UserMessageBody
+    text={`Check session://${sourceId}`}
+    richText={["Check ", { type: "mention", url: `session://${sourceId}`, category: "chat", label: "Design review" }]}
+  />));
+  const bubbleChip = screen.getByRole("button", { name: "Design review" });
+  expect(bubbleChip.classList.contains("cm-chip-session")).toBe(true);
+  expect(bubbleChip.dataset.chip).toBeTruthy();
+  fireEvent.click(bubbleChip);
+  expect(within(await screen.findByRole("dialog")).getByText("Runtime reads the session on demand")).toBeTruthy();
+});
+
+it("keeps preview @chat: session mentions working across zh -> en -> zh switches", async () => {
+  mockDialog();
+  window.history.replaceState(null, "", "/?preview=1&marks=off");
+  const client = localClient();
+  const ref = createRef<ChipComposerHandle>();
+  const renderView = (language: "zh" | "en") => wrap(
+    client,
+    <ChipComposer
+      ref={ref}
+      secrets={false}
+      sessionReferences
+      nativeMentionsAvailable
+      loadMentions={async (trigger, query) => previewMentions(trigger, query, language === "zh")}
+    />,
+    language,
+  );
+  const { rerender } = render(renderView("zh"));
+  act(() => ref.current!.openMention("@"));
+  fireEvent.mouseDown(await screen.findByRole("tab", { name: "会话" }));
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /跟踪上游 pi-web 更新到 omp-web/ }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "跟踪上游 pi-web 更新到 omp-web" })).toBeTruthy());
+  expect(ref.current!.getSnapshot().text.trim()).toBe(`session://${previewSessionId("t1")}`);
+  rerender(renderView("en"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Track upstream pi-web updates to omp-web" })).toBeTruthy());
+  rerender(renderView("zh"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "跟踪上游 pi-web 更新到 omp-web" })).toBeTruthy());
 });

@@ -302,4 +302,50 @@ describe("displayDocFromSerializedText", () => {
       ),
     ).toBe("[图2]");
   });
+
+  it("round-trips standalone session:// URIs as session capsules and switches to inline excerpts when messages exist", () => {
+    const id = "019344b4-5c01-7450-a3c4-fc7a91c3d6fb";
+    const parsed = displayDocFromSerializedText(`参考 session://${id} 继续`, undefined, true);
+    expect(parsed.nodes).toEqual([
+      { type: "text", value: "参考 " },
+      {
+        type: "chip",
+        chip: expect.objectContaining({
+          kind: "session",
+          label: "会话 019344b4",
+          sessionReference: { sessionId: id, messages: [] },
+          atom: { type: "mention", url: `session://${id}`, category: "chat", label: "会话 019344b4" },
+        }),
+      },
+      { type: "text", value: " 继续" },
+    ]);
+    expect(serializeDoc(parsed).text).toBe(`参考 session://${id} 继续`);
+
+    const withExcerpts = chip({
+      kind: "session",
+      label: "Design review",
+      sessionReference: {
+        sessionId: id,
+        title: "Design review",
+        messages: [{ role: "assistant", text: `Mention session://${id} inside excerpt` }],
+      },
+      atom: { type: "mention", url: `session://${id}`, category: "chat", label: "Design review" },
+    });
+    const serialized = serializeChip(withExcerpts);
+    expect(serialized.startsWith("<session-reference ")).toBe(true);
+    const snapshot = snapshotFromDoc({ nodes: [{ type: "chip", chip: withExcerpts }] });
+    expect(snapshot.richText).toEqual([serialized]);
+    const reloaded = displayDocFromSerializedText(serialized, undefined, false);
+    expect(reloaded.nodes).toHaveLength(1);
+    expect(reloaded.nodes[0]).toMatchObject({
+      type: "chip",
+      chip: {
+        kind: "session",
+        sessionReference: {
+          sessionId: id,
+          messages: [{ role: "assistant", text: `Mention session://${id} inside excerpt` }],
+        },
+      },
+    });
+  });
 });

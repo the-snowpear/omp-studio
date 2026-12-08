@@ -1,6 +1,7 @@
 import type { RichText, RichTextAtom, RichTextPart, SecretAtom } from "@omp-studio/studio-protocol";
 import type { PromptTextInput } from "@omp-studio/client-contract";
 import { defaultImageChipLabel, normalizeDoc, serializeChip, snapshotFromDoc } from "./serialize";
+import { parseSessionUri, serializeSessionReference, sessionReferenceLabel, type SessionReference } from "./sessionReference";
 import { fileLabel, newChipId, type ComposerChip, type ComposerDoc, type ComposerSnapshot, type PromptImage } from "./types";
 
 export const RICH_TEXT_CLIPBOARD_TYPE = "application/x-omp-richtext";
@@ -32,6 +33,12 @@ export function composerDocToRichText(doc: ComposerDoc): readonly RichTextPart[]
     if (node.type === "text") return [node.value];
     const chip = node.chip;
     if (chip.kind === "mode") return [];
+    if (chip.kind === "session" && chip.sessionReference) {
+      if (chip.sessionReference.messages.length === 0 && chip.atom?.type === "mention") {
+        return [chip.atom];
+      }
+      return [serializeSessionReference(chip.sessionReference)];
+    }
     if (chip.kind === "secret" && chip.secretAtom) {
       return [{ type: "secret", ...secretFields(chip.secretAtom) }];
     }
@@ -74,7 +81,23 @@ export function richTextToComposerDoc(rich: RichText, options: { sessionId?: str
       case "paste": chip = { id: newChipId(), kind: "paste", label: `${zh ? "粘贴" : "Paste"}${part.n}`, atom: part, ...(sessionRef ? { sessionRef } : {}) }; break;
       case "model": chip = { id: newChipId(), kind: "model", label: part.name, name: part.selector, atom: part, ...(sessionRef ? { sessionRef } : {}) }; break;
       case "skill": chip = { id: newChipId(), kind: "skill", label: part.name, name: part.name, ...(part.path ? { path: part.path } : {}), atom: part }; break;
-      case "mention": chip = { id: newChipId(), kind: part.category === "folder" ? "dir" : part.category === "agent" || part.url.startsWith("agent://") ? "agent" : part.url.startsWith("session://") ? "session" : "file", label: part.label || fileLabel(part.url), path: part.url, atom: part }; break;
+      case "mention": {
+        const mentionSessionId = parseSessionUri(part.url);
+        if (mentionSessionId) {
+          const title = part.label && part.label !== part.url ? part.label : undefined;
+          const reference: SessionReference = { sessionId: mentionSessionId, ...(title ? { title } : {}), messages: [] };
+          chip = {
+            id: newChipId(),
+            kind: "session",
+            label: sessionReferenceLabel(reference, zh),
+            sessionReference: reference,
+            atom: part,
+          };
+        } else {
+          chip = { id: newChipId(), kind: part.category === "folder" ? "dir" : part.category === "agent" || part.url.startsWith("agent://") ? "agent" : "file", label: part.label || fileLabel(part.url), path: part.url, atom: part };
+        }
+        break;
+      }
     }
     return { type: "chip" as const, chip };
   }) });

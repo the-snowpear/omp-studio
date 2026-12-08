@@ -4,7 +4,7 @@ import { nextBrowserReference, serializeBrowserReference } from "./browserRefere
 import { gitCommitReferenceLabel, nextGitCommitReference, serializeGitCommitReference } from "./gitCommitReference";
 import type { ComposerChip, ComposerDoc, ComposerSnapshot, PromptImage } from "./types";
 import { isZh } from "../i18n";
-import { nextSessionReference, serializeSessionReference, sessionReferenceChip, sessionReferenceLabel, SESSION_REFERENCE_START } from "./sessionReference";
+import { nextSessionReference, parseSessionUri, serializeSessionReference, sessionReferenceChip, sessionReferenceLabel, SESSION_REFERENCE_START } from "./sessionReference";
 import { emptyDoc, emptySnapshot, fileLabel, newChipId } from "./types";
 
 export function defaultImageChipLabel(index?: number, zh = isZh()): string {
@@ -37,6 +37,12 @@ export function quoteMentionPath(path: string): string {
 }
 
 export function serializeChip(chip: ComposerChip, imageIndex?: number): string {
+  if (chip.kind === "session" && chip.sessionReference) {
+    if (chip.sessionReference.messages.length === 0 && chip.atom?.type === "mention") {
+      return chip.atom.url;
+    }
+    return serializeSessionReference(chip.sessionReference);
+  }
   if (chip.atom?.type === "mention") return chip.atom.url;
   switch (chip.kind) {
     case "secret": return chip.secretAtom?.ephemeral ? "" : `@s:${chip.secretAtom?.id ?? chip.name ?? ""}`;
@@ -93,9 +99,12 @@ export function snapshotFromDoc(doc: ComposerDoc): ComposerSnapshot {
   return { text, images, doc, ...(doc.nodes.some(node => node.type === "chip" && node.chip.kind !== "mode") ? { richText: composerDocToRichText(doc) } : {}) };
 }
 
+const SESSION_URI_TOKEN_RE = /session:\/\/[^\s<>)\]}"'`]+/gu;
+
 export function hasSerializedReference(text: string): boolean {
   return text.includes(SESSION_REFERENCE_START) || text.includes("<github-reference ") ||
-    text.includes("<git-commit-reference ") || text.includes("<browser-reference ");
+    text.includes("<git-commit-reference ") || text.includes("<browser-reference ") ||
+    firstMatch(SESSION_URI_TOKEN_RE.source, "gu", text, 0, match => isMentionBoundary(text, match.index) && parseSessionUri(match[0]) !== undefined) !== null;
 }
 
 export function snapshotFromText(text: string): ComposerSnapshot {
@@ -199,6 +208,14 @@ function nextSerializedToken(
   if (commit) consider(commit.start, commit.end, { id: newChipId(), kind: "git-commit", reference: commit.reference, label: gitCommitReferenceLabel(commit.reference) });
   const session = text.includes(SESSION_REFERENCE_START) ? nextSessionReference(text, from) : null;
   if (session) consider(session.start, session.end, sessionReferenceChip(session.reference, zh));
+  const sessionUri = text.includes("session://")
+    ? firstMatch(SESSION_URI_TOKEN_RE.source, "gu", text, from, match => isMentionBoundary(text, match.index) && parseSessionUri(match[0]) !== undefined)
+    : null;
+  if (sessionUri) {
+    const url = sessionUri[0];
+    const sessionId = parseSessionUri(url)!;
+    consider(sessionUri.index, sessionUri.index + url.length, sessionReferenceChip({ sessionId, messages: [] }, zh, { native: true, url }));
+  }
   const model = firstMatch(/\^([^\s^]+\/[^\s^]+)/gu.source, "gu", text, from, match => isSkillBoundary(text, match.index));
   if (model?.[1]) consider(model.index, model.index + model[0].length, { id: newChipId(), kind: "model", name: model[1], label: model[1].slice(model[1].indexOf("/") + 1) });
   const image = firstMatch(IMAGE_TOKEN_RE.source, "gu", text, from);
