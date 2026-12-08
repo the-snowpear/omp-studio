@@ -10,7 +10,7 @@
 <h1 align="center">OMP Studio</h1>
 
 <p align="center">
-  <b>Cross-platform desktop GUI &amp; arrangeable workbench for the <a href="https://github.com/can1357/oh-my-pi">oh-my-pi</a> (<code>omp</code>) AI coding agent</b><br>
+  <b>AI coding workbench for the <a href="https://github.com/can1357/oh-my-pi">oh-my-pi</a> (<code>omp</code>) AI coding agent</b><br>
   Windows · macOS · Linux — Multi-window chats, subagents, Git, terminal, browser, computer use, MCP, SSH &amp; WSL 2
 </p>
 
@@ -38,156 +38,39 @@
 
 <br>
 
-**OMP Studio** is a cross-platform desktop GUI and arrangeable workbench for the [oh-my-pi](https://github.com/can1357/oh-my-pi) (`omp`) AI coding agent on Windows, macOS, and Linux. Built with Electron and React, it brings parallel conversations, plan approvals, subagents, Git / worktrees, files, a terminal, a managed browser, computer use, MCP / Skills, and model configuration into a single window — talking directly to the Runtime through a typed **Studio Bridge** without scraping TUI text, parsing ANSI output, or simulating keystrokes.
+**OMP Studio** is an open-source **AI coding workbench** for [oh-my-pi](https://github.com/can1357/oh-my-pi) (`omp`) on Windows, macOS and Linux. Prepare tasks, run agents in parallel, and review code with Git, terminals and a browser beside the conversation. Connect to local, SSH or WSL 2 projects, or use the standalone Web workbench.
 
-**Drag workbench conversations and tools into windows, snap them into split layouts, dock them to any side, or pin them as independent system windows.** You can run several conversations side by side, each with its own tools.
-
-<p align="center">
-  <img src="docs/readme/demo-windows.webp" width="100%" alt="Demo: drag a conversation header to turn it into a floating window, then snap into left half, top right, and bottom right">
-  <br>
-  <sub>▲ Drag the header to open a floating window, use the layout picker to snap it left, then drag two conversations from the sidebar into the right-hand corners (recorded in preview mode)</sub>
-</p>
+**Arrange the workspace around your task.** Conversations and tools can float, snap into split layouts, dock to a side, or become independent system windows.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/stats-en-dark.svg">
-    <img src="docs/readme/stats-en-light.svg" width="100%" alt="5 dock regions · 6 split layouts · 8 resize directions · 3 desktop installers">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/en/workbench-dark.webp">
+    <img src="docs/readme/en/workbench-light.webp" width="100%" alt="Updated coding conversation with tool output, scheduled prompts, Composer and project tools">
   </picture>
 </p>
 
 > [!NOTE]
-> **0.2.15** upgrades to OMP 19.4.3 with immediate conversation drafts, categorized references and large-paste choices, secret input, scheduled prompts, session sampling and account pinning, GitLab reading and project relocation. It also improves model setup, MCP, skill provenance, image editing and diagnostics. Bundled Runtime: `19.4.3-studio.1`. [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.15) · [Detailed release notes](docs/releases/v0.2.15.md)
+> **0.2.15 · December 8, 2026** — OMP 19.4.3, on-demand conversation drafts, categorized references, large-paste options, secret chips, scheduled prompts and GitLab reading. Bundled Runtime: `19.4.3-studio.1`. [Release notes](docs/releases/v0.2.15.md)
+>
+> Screenshots use this version’s app components with isolated demo data. Accounts, model names and usage figures are examples. Bring your own model accounts; no provider keys are bundled.
 
-<table>
-<tr>
-<td width="33%" valign="top">
+## From a task to reviewed code
 
-### Flexible Workbench
-
-Conversations, tools, and web pages share the same window system: float, snap, split, group, minimize, or pin as standalone OS windows. Layouts restore across restarts.
-
-</td>
-<td width="34%" valign="top">
-
-### Typed Bridge
-
-The UI communicates with the Runtime via `query` / `command` / `event`. The renderer never receives tokens, process handles, or native paths; unknown mutations fail closed.
-
-</td>
-<td width="33%" valign="top">
-
-### All-in-One Local Capabilities
-
-Git / worktrees, files, terminal, managed browser, computer use, SSH / WSL 2 workspaces, LAN mobile access, Time Travel, BTW asides, evaluation, and voice dictation all live inside the workbench — no hopping between a TUI and a pile of web pages.
-
-</td>
-</tr>
-</table>
-
-<br>
+- **Prepare the input.** New conversations begin as drafts. Find references by category, continue into directories, fold long pastes or expand them to edit. Attachment imports show progress and can be cancelled. Detected secrets use session-bound lock chips.
+- **Choose how the Agent works.** Select a model and thinking effort, override sampling for one session, or pin an OAuth account. An eligible local subagent can receive a message directly from the main Composer.
+- **Follow parallel work.** Keep conversations side by side, inspect subagents in Agent Hub, handle plans and approvals, and schedule a follow-up prompt. Scheduled prompts require the owning session to remain running.
+- **Review the result.** Read Markdown thinking and tool output, inspect viewed images, and review per-turn file changes. Git / Worktrees, GitHub and GitLab reading stay within the workbench; GitLab requires an authenticated `glab`.
 
 <a id="windowed-workbench"></a>
 
 ## Windowed Workbench
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/workbench-dark.webp">
-    <img src="docs/readme/workbench-light.webp" width="100%" alt="Three-window layout with a command running on the left, a plan awaiting approval top-right, and a conversation awaiting a reply bottom-right">
-  </picture>
-  <br>
-  <sub>Three conversations share the workbench. A command runs on the left, a plan awaits approval top-right, and a conversation awaits a reply bottom-right.</sub>
-</p>
+- Drag a conversation from the sidebar or its header into a window, retaining drafts and tools.
+- Snap to edges and corners, or choose one of six layouts. Resize neighboring panes with their shared divider.
+- Move tools between the left sidebar, conversation tools, right sidebar, bottom bar and floating windows.
+- Pin a window to the workspace or app, or open it as an independent OS window on another display. Layouts restore across restarts.
 
-### 1 · Drag Out into a Window
-
-- **Drag a session from the sidebar** outside the list and release to open it as a floating window while keeping the current conversation in place.
-- **Drag the main conversation header** to pop out the conversation you are viewing together with its composer and conversation tools.
-- Moving, minimizing, or docking back **never recreates the conversation**. Drafts, reading position, and terminal state are all preserved; closing only closes the view and never stops running work.
-- Once all conversations are in windows, the main top bar switches to a **window tab bar** — click any tab to focus or restore its window.
-
-### 2 · Snap and Layout Templates
-
-<table>
-<tr>
-<td width="44%" valign="top">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/snap-picker-dark.webp">
-  <img src="docs/readme/snap-picker-light.webp" width="100%" alt="Layout picker on hovering the Maximize button: two equal columns, wide left column, three columns, two stacked left and right, left and two stacked right, four quarters">
-</picture>
-</td>
-<td valign="top">
-
-- Drag to the **left or right edge** to snap to half the workspace, to a **corner** for a quarter, or to the **top** to maximize. Trigger zones adapt to workspace size so you never have to chase a 1px border.
-- **Hover the Maximize button for 300ms** to open the layout picker: Two equal columns, Wide left column (2:1), Three columns, Two stacked left and right, Left and two stacked right, or Four quarters.
-- When a new window snaps in, existing windows **automatically move into the largest remaining space** instead of sitting hidden behind the new window.
-- Drag a shared divider to resize neighboring windows together; nudge with arrow keys, or double-click to reset default proportions.
-- Hold <kbd>Ctrl</kbd> (<kbd>⌘</kbd> on macOS) to temporarily disable snapping, or press <kbd>Esc</kbd> to cancel the drag.
-
-</td>
-</tr>
-</table>
-
-### 3 · Dock Tools Anywhere
-
-<p align="center">
-  <img src="docs/readme/demo-docking.webp" width="100%" alt="Demo: drag a browser tab into a floating window and snap it left of the conversation, then drag OMP Logs from the bottom bar into the right sidebar">
-  <br>
-  <sub>▲ Drag a browser tab into a floating window snapped left of the conversation, then move OMP Logs from the bottom bar into the right sidebar</sub>
-</p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/zones-en-dark.svg">
-    <img src="docs/readme/zones-en-light.svg" width="100%" alt="Five dock regions: Left sidebar, Conversation tools, Right sidebar, Bottom bar, Floating window">
-  </picture>
-</p>
-
-Files, Changes, Git, Browser, Computer, Agents, Terminal, Logs, BTW, and more can all move freely across **Left sidebar · Conversation tools · Right sidebar · Bottom bar · Floating window**.
-
-- Dragging past 6px displays a **live-content drop preview** and only commits on release; if you prefer not to drag, right-click or press <kbd>Shift</kbd>+<kbd>F10</kbd> to move, split, merge, or hide from the context menu.
-- The right sidebar splits into up to **two stacked groups**, and the bottom bar splits into up to **two side-by-side groups**; floating windows can hold multiple tabs.
-- **Conversations can dock too**: drop a conversation window into the right sidebar or bottom bar to keep it as a tab alongside tools.
-- Collapsed cards still show summaries — such as Git `M / A / D` counts and ahead/behind status, or Changes file counts and `+/-` line totals.
-
-### 4 · Pin into Independent Windows
-
-A floating window's Pin menu offers **Unpinned · Pin to workspace · Pin to application · Independent window · Always-on-top window**. Independent windows have their own taskbar icon and can be dragged to another display; open windows and their positions restore after a restart.
-
-<details>
-<summary><b>Keyboard Shortcuts</b></summary>
-
-| Action | Windows / Linux | macOS |
-|---|---|---|
-| New conversation | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | <kbd>⌘</kbd>+<kbd>⇧</kbd>+<kbd>O</kbd> |
-| Collapse / expand left sidebar | <kbd>Ctrl</kbd>+<kbd>B</kbd> | <kbd>⌘</kbd>+<kbd>B</kbd> |
-| Collapse / expand bottom bar | <kbd>Ctrl</kbd>+<kbd>J</kbd> | <kbd>⌘</kbd>+<kbd>J</kbd> |
-| Move focus between regions | <kbd>F6</kbd> / <kbd>Shift</kbd>+<kbd>F6</kbd> | <kbd>F6</kbd> / <kbd>⇧</kbd>+<kbd>F6</kbd> |
-| Temporarily disable snapping while dragging | Hold <kbd>Ctrl</kbd> | Hold <kbd>⌘</kbd> |
-| Tab / card menu | <kbd>Shift</kbd>+<kbd>F10</kbd> or Menu key | — |
-| Cancel drag or close menu | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
-
-Hidden tools can be restored from **View → Tools**; the first-run tutorial can be reopened anytime from **Help → Tutorial**.
-
-</details>
-
-<details>
-<summary><b>First-Run Tutorial</b>: 8 animated steps introducing the new workbench</summary>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/tour-dark.webp">
-    <img src="docs/readme/tour-light.webp" width="88%" alt="Meet the workbench, the first step of the onboarding tutorial">
-  </picture>
-</p>
-
-An eight-step animated tutorial introduces the workbench layout, dragging conversations into windows, snap splitting, docking tools, dragging between tabs and windows, conversation tools, independent windows, and essential shortcuts.
-
-</details>
-
-See [Workbench Docking & Layout](docs/workbench-docking.md) for the full rulebook.
-
-<br>
+[Docking, layout and keyboard guide](docs/workbench-docking.md)
 
 <a id="capabilities"></a>
 
@@ -197,16 +80,16 @@ See [Workbench Docking & Layout](docs/workbench-docking.md) for the full ruleboo
 <tr>
 <td width="50%" valign="top">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/home-dark.webp">
-  <img src="docs/readme/home-light.webp" width="100%" alt="Home: recent projects, Token usage chart, and heatmap">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/en/home-dark.webp">
+  <img src="docs/readme/en/home-light.webp" width="100%" alt="Home: recent projects, Token usage chart, and heatmap">
 </picture>
 <h3>Home &amp; Usage</h3>
 Jump back into the workbench from recent projects in one click; switch Token line charts and heatmaps by year, month, week, or day. Expand turn usage, cache hits, and context occupancy anytime from the conversation header.
 </td>
 <td width="50%" valign="top">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/history-dark.webp">
-  <img src="docs/readme/history-light.webp" width="100%" alt="Session history and Time Travel">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/en/history-dark.webp">
+  <img src="docs/readme/en/history-light.webp" width="100%" alt="Session history and Time Travel">
 </picture>
 <h3>Session History · Time Travel</h3>
 Save workspace snapshots per turn, preview file changes, and restore code only, conversation only, or both — with an automatic pre-restore backup. Disabled by default. See <a href="docs/time-travel.md">Time Travel</a>.
@@ -215,37 +98,37 @@ Save workspace snapshots per turn, preview file changes, and restore code only, 
 <tr>
 <td width="50%" valign="top">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/agent-hub-dark.webp">
-  <img src="docs/readme/agent-hub-light.webp" width="100%" alt="Agent Hub Orbit view showing agent relationships, communication, and the selected subagent details">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/en/agent-hub-dark.webp">
+  <img src="docs/readme/en/agent-hub-light.webp" width="100%" alt="Agent Hub with agent status, requests, Token usage and task details">
 </picture>
 <h3>Agent Hub</h3>
 Inspect status, request counts, Token usage, and spend for the main conversation and all subagents in one place; supports worker subagents, task files, and per-subagent account policies.
 </td>
 <td width="50%" valign="top">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/model-config-dark.webp">
-  <img src="docs/readme/model-config-light.webp" width="100%" alt="Model configuration: unified provider list">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/en/model-config-dark.webp">
+  <img src="docs/readme/en/model-config-light.webp" width="100%" alt="Updated model configuration with provider accounts and purpose filters">
 </picture>
 <h3>Unified Model Configuration</h3>
-Manage toggles, endpoints, and <code>modelProviderOrder</code> for Anthropic, OpenAI, OpenRouter, local LM Studio, and more on a single page; assign separate models and thinking effort to <code>@default</code>, <code>@plan</code>, and <code>@task</code> under Roles.
+Filter models by purpose and manage providers, accounts and request compatibility. Assign models and thinking effort per role; override sampling or pin an OAuth account for an individual session. Catalog refreshes preserve manual configuration.
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/capabilities-dark.webp">
-  <img src="docs/readme/capabilities-light.webp" width="100%" alt="Capabilities center: Skills / Plugins / MCP / Slash Commands">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/en/capabilities-dark.webp">
+  <img src="docs/readme/en/capabilities-light.webp" width="100%" alt="Capabilities center: Skills / Plugins / MCP / Slash Commands">
 </picture>
 <h3>Capabilities Center</h3>
-Toggle and probe Skills, Plugins, MCP, and Slash Commands on one page, or open their source folders directly; click <b>Add</b> in the sidebar to drop a Skill right into the current draft.
+Manage Skills, Plugins, MCP and commands in one place. Mount, unmount or restart MCP servers in the current process, respond to information requests, and inspect or forget learned skills with their provenance.
 </td>
 <td width="50%" valign="top">
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/settings-dark.webp">
-  <img src="docs/readme/settings-light.webp" width="100%" alt="Settings navigation and the mobile access pairing flow">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/en/settings-dark.webp">
+  <img src="docs/readme/en/settings-light.webp" width="100%" alt="Updated settings with grouped navigation and search">
 </picture>
 <h3>Settings &amp; Updates</h3>
-Clearly categorized, searchable settings; Runtime config saves across global, project, and session scopes. In-app updates verify signatures, and optional components install on demand. See <a href="docs/settings.md">Settings</a>.
+Search grouped settings and inspect value sources. Model configuration saves preserve YAML comments and existing credentials. Diagnostics include process and memory reports; language switches preserve your edits. See <a href="docs/settings.md">Settings</a>.
 </td>
 </tr>
 </table>
@@ -266,6 +149,7 @@ Clearly categorized, searchable settings; Runtime config saves across global, pr
 | **BTW Aside** | Ask side questions without interrupting the main thread; supports images, branching, and subagent reuse | [btw.md](docs/btw.md) |
 | **Voice Dictation** | Click or hold Space to dictate at the cursor; recovers audio from memory if transcription fails | [dictation.md](docs/dictation.md) |
 | **Evaluation Workspace** | Native benchmarks, instruction-following evals, background runs, history comparison, and Ratchet best-run diff export | [evaluation.md](docs/evaluation.md) |
+| **Canvas &amp; Media** | Auxiliary tools for project assets: organize text, images, video and audio, connect generation/transcription nodes, and crop or annotate images. Requires configured media models | [canvas.md](docs/canvas.md) |
 | **Conversation Details** | Tool cards, Plan / Vibe / approvals, queued & mid-turn replies, Shell replay, prompt cache status, and up to four input predictions | [omp-18.18.0.md](docs/migrations/omp-18.18.0.md) |
 
 </details>

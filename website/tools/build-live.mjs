@@ -52,6 +52,7 @@ if (!existsSync(ENTRY)) {
 const load = (p) => import(pathToFileURL(p).href);
 const vite = await load(vitePath);
 const react = (await load(reactPath)).default;
+const { vendorPrimitivesPlugin } = await load(path.join(RENDERER, "vendor-primitives-plugin.ts"));
 
 await rm(OUT, { recursive: true, force: true });
 await vite.build({
@@ -63,16 +64,16 @@ await vite.build({
   publicDir: path.join(RENDERER, "public"),
   logLevel: "warn",
   cacheDir: path.join(SITE, "node_modules", ".vite-live"),
-  plugins: [react()],
+  plugins: [react(), vendorPrimitivesPlugin()],
   resolve: {
     alias: [
       {
         find: "@oh-my-pi/pi-tui/html-form/data",
-        replacement: path.join(REPO, "omp-patch", "vendor", "oh-my-pi", "packages", "tui", "src", "html-form", "data.ts"),
+        replacement: path.join(REPO, "omp-patch", "vendor", "oh-my-pi", "packages", "coding-agent", "src", "tools", "html-form", "data.ts"),
       },
       {
         find: "@oh-my-pi/pi-tui/html-form/model",
-        replacement: path.join(REPO, "omp-patch", "vendor", "oh-my-pi", "packages", "tui", "src", "html-form", "model.ts"),
+        replacement: path.join(REPO, "omp-patch", "vendor", "oh-my-pi", "packages", "coding-agent", "src", "tools", "html-form", "model.ts"),
       },
     ],
   },

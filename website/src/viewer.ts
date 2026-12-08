@@ -11,6 +11,7 @@ const SUB_ROUTE_TITLES: Record<string, string> = {
   statistics: t("用量统计", "Usage stats"),
   workbench: t("工作台", "Workbench"),
   diagnostics: t("诊断中心", "Diagnostics"),
+  canvas: t("无限画布", "Canvas"),
   media: t("媒体", "Media"),
   evaluation: t("评测", "Evaluation"),
 };

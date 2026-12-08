@@ -10,7 +10,7 @@
 <h1 align="center">OMP Studio</h1>
 
 <p align="center">
-  <b>Desktop GUI &amp; arrangeable workbench for <a href="https://github.com/can1357/oh-my-pi">oh-my-pi</a> (<code>omp</code>) AI coding agent</b><br>
+  <b>AI coding workbench for <a href="https://github.com/can1357/oh-my-pi">oh-my-pi</a> (<code>omp</code>) AI coding agent</b><br>
   Windows · macOS · Linux 桌面工作台 — 多窗口对话、子 Agent、Git、终端、浏览器、电脑操作、MCP 与 SSH
 </p>
 
@@ -38,156 +38,39 @@
 
 <br>
 
-**OMP Studio** 是 [oh-my-pi](https://github.com/can1357/oh-my-pi)（`omp`）AI Coding Agent 的跨平台桌面 GUI 与可视化工作台（支持 Windows、macOS 与 Linux）。它基于 Electron 与 React，将多会话并行对话、审批、子 Agent、Git / Worktree、文件、终端、托管浏览器、电脑操作（Computer Use）、MCP / Skills 与模型配置放进同一扇窗口，通过类型化的 **Studio Bridge** 直接对接 Runtime，不解析 TUI 文本或 ANSI 输出，也不模拟按键。
+**OMP Studio** 是 [oh-my-pi](https://github.com/can1357/oh-my-pi)（`omp`）的开源 **AI 编程工作台**，支持 Windows、macOS 与 Linux。从准备任务、并行运行 Agent，到查看工具结果和审查代码改动，对话、Git、终端与浏览器都在同一工作台中。支持本地、SSH、WSL 2 项目，也可通过独立 Web 工作台使用。
 
-**工作台里的对话和工具都可以拖成窗口、吸附分屏、停到任意一侧，或钉成独立系统窗口。** 你可以同时开几场对话，每场各带自己的工具。
-
-<p align="center">
-  <img src="docs/readme/demo-windows.webp" width="100%" alt="演示：拖动对话顶栏变成浮窗，再吸附成左半屏、右上、右下三个窗口">
-  <br>
-  <sub>▲ 拖动顶栏打开浮窗，用布局选择器放到左半屏，再从侧栏拖入两场对话，分别吸附到右上和右下（预览模式录制）</sub>
-</p>
+**按任务摆放你的工作空间。** 对话和工具可以拖成浮窗、吸附分屏、停靠到任意一侧，或变成独立系统窗口。
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/stats-dark.svg">
-    <img src="docs/readme/stats-light.svg" width="100%" alt="5 种停靠位置 · 6 种分屏模板 · 8 向窗口缩放 · 3 个桌面安装包">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/workbench-dark.webp">
+    <img src="docs/readme/workbench-light.webp" width="100%" alt="新版编程对话：工具执行过程、定时提示、输入框与项目工具">
   </picture>
 </p>
 
 > [!NOTE]
-> **0.2.15** 升级 OMP 19.4.3，带来即时新对话草稿、分类引用与长文本粘贴、秘密输入、定时提示、会话采样与账户固定，以及 GitLab 阅读和项目迁移；完善模型配置、MCP、技能来源、图片编辑与诊断。内置 Runtime 为 `19.4.3-studio.1`。 [GitHub Release](https://github.com/the-snowpear/omp-studio/releases/tag/v0.2.15) · [详细发布说明](docs/releases/v0.2.15.md)
+> **0.2.15 · 2026-12-08** — 升级 OMP 19.4.3，带来按需启动的新对话草稿、分类引用、长文本处理、秘密芯片、定时提示与 GitLab 阅读。内置 Runtime：`19.4.3-studio.1`。[本版发布说明](docs/releases/v0.2.15.md)
+>
+> 截图使用本版本实际组件与隔离演示数据；账户、模型名和用量为示例。使用时配置自己的模型账户，应用不内置供应商密钥。
 
-<table>
-<tr>
-<td width="33%" valign="top">
+## 从任务到代码审查
 
-### 自由的工作台
-
-对话、工具和网页使用同一套窗口：浮动、吸附、分屏、成组、最小化，或钉成独立系统窗口。布局在重启后恢复。
-
-</td>
-<td width="34%" valign="top">
-
-### 类型化 Bridge
-
-界面通过 `query` / `command` / `event` 与 Runtime 通信。Renderer 拿不到 token、进程句柄或本机路径；未知写操作一律失败关闭。
-
-</td>
-<td width="33%" valign="top">
-
-### 一站式本机能力
-
-Git / Worktree、文件、终端、托管浏览器、电脑操作、SSH / WSL 2 工作区、局域网手机访问、Time Travel、BTW、评测与语音输入都在工作台内，不必在 TUI 和一堆网页之间切换。
-
-</td>
-</tr>
-</table>
-
-<br>
+- **准备输入**：新建对话先进入草稿。按类别查找引用、继续补全目录，将长文本折叠或展开编辑；附件导入显示进度并支持取消。检测到的秘密使用绑定会话的锁芯片。
+- **选择工作方式**：选择模型与思考强度，按会话调整采样参数或固定 OAuth 账户；在主输入框选择可用的本地子 Agent，可直接向它发消息。
+- **跟进并行任务**：多场对话并排，在 Agent Hub 查看子 Agent，处理计划与审批，或安排后续定时提示。定时提示需要所属会话保持运行。
+- **审查执行结果**：阅读 Markdown 思考与工具输出，查看模型用过的图片，按回合检查文件变化。Git / Worktree、GitHub 与 GitLab 阅读都在工作台内；GitLab 需要已登录的 `glab`。
 
 <a id="窗口化工作台"></a>
 
 ## 窗口化工作台
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/workbench-dark.webp">
-    <img src="docs/readme/workbench-light.webp" width="100%" alt="三窗口布局，左侧对话正在运行命令，右上等待计划审批，右下等待用户回答">
-  </picture>
-  <br>
-  <sub>三场对话各占一块区域。左边正在运行命令，右上等待计划审批，右下等待用户回答。</sub>
-</p>
+- 从侧栏或顶栏拖出对话，草稿和工具随窗口保留。
+- 贴边、贴角吸附，或选用六种布局模板；拖动共用分界线调整相邻区域。
+- 工具可在左侧栏、对话工具区、右侧栏、底栏和浮窗之间移动。
+- 窗口可固定在工作区或应用内，也可成为独立系统窗口，放到另一块显示器；重启后恢复布局。
 
-### 1 · 拖出来就是一个窗口
-
-- **从侧栏拖一场会话**到列表外，松手即打开为浮窗，原来的对话保持不动。
-- **拖主对话的顶栏**，正在看的这场对话会连同输入框和对话工具区一起变成浮窗。
-- 移动、最小化、收回都**不会重建对话**。草稿、阅读位置和终端状态全部保留；关闭只关闭视图，不会停止任务。
-- 全部对话都进入窗口后，主顶栏换成**窗口标签栏**，点击标签即可聚焦或恢复对应窗口。
-
-### 2 · 吸附与布局模板
-
-<table>
-<tr>
-<td width="44%" valign="top">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/snap-picker-dark.webp">
-  <img src="docs/readme/snap-picker-light.webp" width="100%" alt="悬停最大化按钮弹出的布局选择器：左右各半、左右 2:1、三列、左侧上下与右半、左半与右侧上下、四宫格">
-</picture>
-</td>
-<td valign="top">
-
-- 拖到**左右边缘**吸附为半屏，拖到**四角**为四分之一，拖到**顶部**为最大化。触发区随工作区尺寸自适应，不必把鼠标贴到边框上。
-- **悬停最大化按钮 300ms** 打开布局选择器，可选左右各半、2:1、三列、左栏上下分、右栏上下分、四宫格。
-- 新窗口吸附进来时，原来的窗口**自动移到剩余最大的空位**，不会留在新窗口背后。
-- 拖动共用分界线可联动调整相邻窗口；方向键微调，双击恢复默认比例。
-- 按住 <kbd>Ctrl</kbd>（macOS 为 <kbd>⌘</kbd>）可临时关闭吸附，<kbd>Esc</kbd> 取消本次拖动。
-
-</td>
-</tr>
-</table>
-
-### 3 · 工具可以停在任何地方
-
-<p align="center">
-  <img src="docs/readme/demo-docking.webp" width="100%" alt="演示：把网页标签拖成浮窗并吸附到对话左侧，再把底栏的 OMP Logs 拖进右侧栏">
-  <br>
-  <sub>▲ 网页标签拖成浮窗后吸附到对话左侧，底栏的 OMP Logs 拖进右侧栏</sub>
-</p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/zones-dark.svg">
-    <img src="docs/readme/zones-light.svg" width="100%" alt="五种停靠位置示意：左侧栏、对话工具区、右侧栏、底栏、浮窗">
-  </picture>
-</p>
-
-Files、Changes、Git、Browser、Computer、Agents、Terminal、Logs、BTW 等工具都能在 **左侧栏 · 对话工具区 · 右侧栏 · 底栏 · 浮窗** 之间移动。
-
-- 移动超过 6px 就会显示**真实内容的落点预览**，松手才提交；不想拖动时，右键或 <kbd>Shift</kbd>+<kbd>F10</kbd> 打开菜单，同样可以移动、拆分、合并或隐藏。
-- 右侧栏最多分**上下两组**，底栏最多分**左右两组**；浮窗内可以放多个标签。
-- **对话也能停靠**：把对话窗口拖进右侧栏或底栏，就和工具一起作为标签显示。
-- 折叠的卡片仍会显示摘要，例如 Git 的 `M / A / D` 计数和领先 / 落后，Changes 的文件数与 `+/-` 行数。
-
-### 4 · 钉成独立窗口
-
-浮窗的 Pin 菜单提供 **不固定 · 固定在工作区 · 固定在应用 · 独立窗口 · 独立窗口并置顶**。独立窗口在任务栏有自己的图标，可以拖到另一块显示器；重启后恢复仍然打开的窗口和位置。
-
-<details>
-<summary><b>快捷键速查</b></summary>
-
-| 操作 | Windows / Linux | macOS |
-|---|---|---|
-| 新建对话 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> | <kbd>⌘</kbd>+<kbd>⇧</kbd>+<kbd>O</kbd> |
-| 收起 / 展开左栏 | <kbd>Ctrl</kbd>+<kbd>B</kbd> | <kbd>⌘</kbd>+<kbd>B</kbd> |
-| 收起 / 展开底栏 | <kbd>Ctrl</kbd>+<kbd>J</kbd> | <kbd>⌘</kbd>+<kbd>J</kbd> |
-| 在区域之间切换焦点 | <kbd>F6</kbd> / <kbd>Shift</kbd>+<kbd>F6</kbd> | <kbd>F6</kbd> / <kbd>⇧</kbd>+<kbd>F6</kbd> |
-| 拖动时临时关闭吸附 | 按住 <kbd>Ctrl</kbd> | 按住 <kbd>⌘</kbd> |
-| 标签 / 卡片菜单 | <kbd>Shift</kbd>+<kbd>F10</kbd> 或菜单键 | — |
-| 取消拖动或关闭菜单 | <kbd>Esc</kbd> | <kbd>Esc</kbd> |
-
-隐藏的工具可以从 **视图 → 工具** 找回；首次使用教程可从 **帮助 → 使用教程** 重新打开。
-
-</details>
-
-<details>
-<summary><b>首次启动教程</b>：8 段动画讲清新工作台</summary>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/tour-dark.webp">
-    <img src="docs/readme/tour-light.webp" width="88%" alt="首次启动教程的第一步「认识工作台」">
-  </picture>
-</p>
-
-首次打开工作台教程时，可以通过 8 段动画了解工作台布局、拖出对话窗口、吸附分屏、停靠工具、标签与窗口互相拖放、对话工具区、独立窗口和常用快捷键。
-
-</details>
-
-更多规则见 [工作台停靠与布局](docs/workbench-docking.md)。
-
-<br>
+[停靠、布局与快捷键指南](docs/workbench-docking.md)
 
 <a id="能力全景"></a>
 
@@ -216,7 +99,7 @@ Files、Changes、Git、Browser、Computer、Agents、Terminal、Logs、BTW 等�
 <td width="50%" valign="top">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/agent-hub-dark.webp">
-  <img src="docs/readme/agent-hub-light.webp" width="100%" alt="Agent Hub 星图展示主 Agent 与各子 Agent 的派生和通讯关系，右侧显示所选子 Agent 的详情">
+  <img src="docs/readme/agent-hub-light.webp" width="100%" alt="Agent Hub 展示代理状态、请求、Token 用量与任务详情">
 </picture>
 <h3>Agent Hub</h3>
 集中查看主对话和全部子 Agent 的状态、请求数、Token 用量和花费；支持 worker 子 Agent、任务文件和按子代理设置账号策略。
@@ -224,10 +107,10 @@ Files、Changes、Git、Browser、Computer、Agents、Terminal、Logs、BTW 等�
 <td width="50%" valign="top">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/model-config-dark.webp">
-  <img src="docs/readme/model-config-light.webp" width="100%" alt="模型配置：统一供应商列表">
+  <img src="docs/readme/model-config-light.webp" width="100%" alt="新版模型配置：供应商账户与用途筛选">
 </picture>
 <h3>统一模型配置</h3>
-Anthropic、OpenAI、OpenRouter、本地 LM Studio 等供应商在同一页管理开关、端点和 <code>modelProviderOrder</code>；在角色页为 <code>@default</code>、<code>@plan</code>、<code>@task</code> 分别指定模型和思考强度。
+按用途筛选模型，管理供应商、账户与请求兼容项；按角色指定模型和思考强度，按会话调整采样或固定 OAuth 账户。目录更新保留手动配置。
 </td>
 </tr>
 <tr>
@@ -237,15 +120,15 @@ Anthropic、OpenAI、OpenRouter、本地 LM Studio 等供应商在同一页管�
   <img src="docs/readme/capabilities-light.webp" width="100%" alt="能力中心：Skills / Plugins / MCP / Slash Commands">
 </picture>
 <h3>能力中心</h3>
-在同一页开关和探测 Skills、Plugins、MCP 与 Slash Commands，也可以直接打开所在目录；侧栏点击「加入」即可把 Skill 放进当前草稿。
+集中管理 Skills、Plugins、MCP 与命令；在当前进程动态挂载、卸载或重启 MCP，回应信息请求，查看已学习技能的来源，并可按需忘记。
 </td>
 <td width="50%" valign="top">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/settings-dark.webp">
-  <img src="docs/readme/settings-light.webp" width="100%" alt="设置页的分类导航与手机访问配对流程">
+  <img src="docs/readme/settings-light.webp" width="100%" alt="新版设置页：分组导航与搜索">
 </picture>
 <h3>设置与更新</h3>
-设置分类清楚，并支持搜索；Runtime 配置按全局、项目和会话分层保存。应用内更新会验证签名，可选组件按需安装。详见 <a href="docs/settings.md">设置说明</a>。
+按分组搜索设置，查看生效值的来源；保存模型配置时保留 YAML 注释和既有凭据。诊断中心提供进程与内存报告，切换中英文保留编辑状态。详见 <a href="docs/settings.md">设置说明</a>。
 </td>
 </tr>
 </table>
@@ -266,6 +149,7 @@ Anthropic、OpenAI、OpenRouter、本地 LM Studio 等供应商在同一页管�
 | **BTW 旁路追问** | 不打断主线程地追问；支持图片、分支和子代理复用 | [btw.md](docs/btw.md) |
 | **语音输入** | 点击或按住空格听写，内容插入到光标位置；失败后可从内存恢复录音 | [dictation.md](docs/dictation.md) |
 | **评测工作区** | 原生基准、指令遵循评测、后台执行、历史对比，以及 Ratchet 最佳版本差异导出 | [evaluation.md](docs/evaluation.md) |
+| **画布与媒体** | 辅助整理项目素材：编排文本、图片、视频和音频，连接生成或转写节点，并支持图片裁剪与标注；需要配置对应媒体模型 | [canvas.md](docs/canvas.md) |
 | **对话细节** | 工具卡片、Plan / Vibe / 审批、排队与中途回复、Shell 回放、提示缓存状态和最多四条输入预测 | [omp-18.18.0.md](docs/migrations/omp-18.18.0.md) |
 
 </details>

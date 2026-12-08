@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OMP Studio — Arrangeable Desktop GUI &amp; Workbench for oh-my-pi (omp)</title>
-<meta name="description" content="OMP Studio is an open-source cross-platform desktop GUI and multi-window workbench for the oh-my-pi (omp) AI coding agent. Conversations, Git, terminal, managed browser (WebMCP), Agent Hub, Time Travel, Computer Use, MCP/Skills, and SSH/WSL 2 in snap-ready windows for Windows, macOS, and Linux.">
+<title>OMP Studio · An AI coding workbench you arrange · oh-my-pi GUI</title>
+<meta name="description" content="OMP Studio is an open-source AI coding workbench for oh-my-pi. Prepare tasks and file references, run agents in parallel, and review code with Git, terminals and a browser. Available on Windows, macOS and Linux, with SSH and standalone Web access.">
 <meta name="keywords" content="OMP Studio, oh-my-pi, omp, oh-my-pi GUI, AI coding agent, desktop workbench, Electron, React, TypeScript, MCP, WebMCP, Computer Use, Time Travel, Agent Hub, Git worktree, SSH workspace, WSL 2">
 <meta name="author" content="the-snowpear">
 <meta name="application-name" content="OMP Studio">
@@ -27,7 +27,7 @@
 <meta property="og:locale:alternate" content="zh_CN">
 <meta property="og:url" content="https://the-snowpear.github.io/omp-studio/en/">
 <meta property="og:title" content="OMP Studio — Give your Agents a desk you arrange">
-<meta property="og:description" content="Cross-platform desktop GUI &amp; arrangeable workbench for oh-my-pi (omp). Chats, Git, terminal, browser, Agent Hub, Time Travel, and computer use as snap-ready windows.">
+<meta property="og:description" content="OMP Studio is an open-source AI coding workbench for oh-my-pi. Prepare tasks and file references, run agents in parallel, and review code with Git, terminals and a browser. Available on Windows, macOS and Linux, with SSH and standalone Web access.">
 <meta property="og:image" content="https://the-snowpear.github.io/omp-studio/og-image-en.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -35,7 +35,7 @@
 
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="OMP Studio — Give your Agents a desk you arrange">
-<meta name="twitter:description" content="Open-source desktop workbench for oh-my-pi (omp): multi-window chats, Git, terminal, browser, Agent Hub, MCP, SSH &amp; WSL 2 on Windows, macOS, and Linux.">
+<meta name="twitter:description" content="OMP Studio is an open-source AI coding workbench for oh-my-pi. Prepare tasks and file references, run agents in parallel, and review code with Git, terminals and a browser. Available on Windows, macOS and Linux, with SSH and standalone Web access.">
 <meta name="twitter:image" content="https://the-snowpear.github.io/omp-studio/og-image-en.png">
 <meta name="twitter:image:alt" content="OMP Studio cross-platform AI coding agent workbench preview">
 
@@ -48,18 +48,25 @@
       "@id": "https://the-snowpear.github.io/omp-studio/en/#website",
       "url": "https://the-snowpear.github.io/omp-studio/en/",
       "name": "OMP Studio",
-      "alternateName": ["oh-my-pi Desktop Workbench", "omp-studio"],
+      "alternateName": [
+        "oh-my-pi Desktop Workbench",
+        "omp-studio"
+      ],
       "inLanguage": "en"
     },
     {
       "@type": "SoftwareApplication",
       "@id": "https://the-snowpear.github.io/omp-studio/en/#app",
       "name": "OMP Studio",
-      "alternateName": ["omp-studio", "oh-my-pi GUI", "oh-my-pi Desktop"],
-      "description": "OMP Studio is a cross-platform desktop GUI and arrangeable workbench for the oh-my-pi (omp) AI coding agent on Windows, macOS, and Linux. Built with Electron and React, it connects via a typed Studio Bridge to manage multi-window chats, subagents, Git worktrees, terminal, managed browser, computer use, Time Travel, and MCP / Skills.",
+      "alternateName": [
+        "omp-studio",
+        "oh-my-pi GUI",
+        "oh-my-pi Desktop"
+      ],
+      "description": "OMP Studio is an open-source AI coding workbench for oh-my-pi. Prepare tasks and file references, run agents in parallel, and review code with Git, terminals and a browser. Available on Windows, macOS and Linux, with SSH and standalone Web access.",
       "applicationCategory": "DeveloperApplication",
       "operatingSystem": "Windows 10, Windows 11, macOS 13+, Linux",
-      "softwareVersion": "0.2.11",
+      "softwareVersion": "0.2.15",
       "url": "https://the-snowpear.github.io/omp-studio/en/",
       "downloadUrl": "https://github.com/the-snowpear/omp-studio/releases",
       "installUrl": "https://the-snowpear.github.io/omp-studio/en/#download",
@@ -68,15 +75,13 @@
       "image": "https://the-snowpear.github.io/omp-studio/og-image-en.png",
       "screenshot": "https://the-snowpear.github.io/omp-studio/og-image-en.png",
       "featureList": [
-        "Multi-window conversations with edge/corner snapping and 6 split templates",
-        "Dockable tools across 5 regions plus standalone OS windows",
-        "Typed Studio Bridge without TUI text scraping or ANSI parsing",
-        "Agent Hub for monitoring main and worker subagent runs, tokens, and spend",
-        "Turn-level Time Travel workspace checkpoints and selective restore",
-        "Unified model config for Anthropic, OpenAI, OpenRouter, and local LM Studio",
-        "Capabilities Center for Skills, Plugins, MCP servers, and Slash Commands",
-        "Chat Browser with element quoting and native WebMCP plus Computer Use replay",
-        "Signed SSH workspaces, Windows WSL 2 support, and LAN mobile pairing"
+        "Coding Conversations: Draft first and start the Runtime on demand. Search references by category, fold or edit long pastes, and follow tool output alongside code changes.",
+        "Home & Usage: Resume recent projects and view Token usage by year, month, week or day.",
+        "History & Time Travel: Find, archive and reference conversations. Enable Time Travel when needed, preview diffs and restore code, conversation or both.",
+        "Agent Hub: Follow main and worker agents, their relationships, Token usage and spend as they work in parallel.",
+        "Models & Accounts: Filter models by purpose, manage providers and request options, assign role models and choose session thinking effort, sampling and accounts.",
+        "Skills & MCP: Manage skills, plugins and commands, mount or restart MCP servers, and inspect learned-skill provenance.",
+        "Settings & Diagnostics: Search grouped settings, inspect value sources and check processes and memory. Switching languages preserves edits."
       ],
       "offers": {
         "@type": "Offer",
@@ -88,12 +93,39 @@
         "name": "the-snowpear",
         "url": "https://github.com/the-snowpear"
       },
-      "inLanguage": ["en", "zh-CN"]
+      "inLanguage": [
+        "en",
+        "zh-CN"
+      ]
     },
     {
       "@type": "FAQPage",
       "@id": "https://the-snowpear.github.io/omp-studio/en/#faq",
       "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "What changes in the 0.2.15 coding workflow?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "New conversations start as drafts and prepare the Runtime when sending or when an action needs a session. References support categorized search and directory completion. Long pastes can be folded, expanded for editing or saved as session files; detected secrets become lock chips. Tool output, model configuration, MCP and GitLab reading are also updated."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Do scheduled prompts run after I close the app?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Prompts are delivered by a running session, using a duration, local time or an available provider quota-reset time. Pending prompts prevent idle recycling and appear in exit confirmation. They do not continue after the owning session or application closes."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What are Canvas and media tools for?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "They support your coding workflow: organize text, images, video and audio on an infinite canvas, connect generation or transcription nodes, or crop and annotate project images. Media generation requires your own configured models and accounts; provider charges apply."
+          }
+        },
         {
           "@type": "Question",
           "name": "How does OMP Studio relate to the oh-my-pi (omp) CLI?",
@@ -150,15 +182,15 @@
 <script type="module" src="../src/main.ts"></script>
 </head>
 <body>
-<a class="skip" href="#windows">Skip demo, jump to overview</a>
+<a class="skip" href="#features">Skip demo, jump to overview</a>
 <i class="top-mark" id="top-mark" aria-hidden="true"></i>
 
 <header class="top" id="top">
   <a class="brand" href="#desk" aria-label="OMP Studio Home"><span data-pi></span><b>OMP Studio</b></a>
   <nav class="top-nav" id="top-nav" aria-label="Page navigation">
     <a href="#desk">Desk</a>
+    <a href="#features">App preview</a>
     <a href="#windows">Windows</a>
-    <a href="#features">Features</a>
     <a href="#download">Download</a>
     <a href="#faq">FAQ</a>
   </nav>
@@ -183,7 +215,7 @@
             <span class="h-line">you arrange</span>
           </span>
         </h1>
-        <p class="lede">OMP Studio is the desktop workbench for <a href="https://github.com/can1357/oh-my-pi">oh-my-pi</a>. <button type="button" class="tw" data-open="chat">Chats</button>, <button type="button" class="tw" data-open="git">Git</button>, <button type="button" class="tw" data-open="terminal">Terminal</button>, and <button type="button" class="tw" data-open="browser">Browser</button> are windows: drag out, snap split, or pin standalone.</p>
+        <p class="lede">OMP Studio is an AI coding workbench for <a href="https://github.com/can1357/oh-my-pi">oh-my-pi</a>. Prepare tasks in <button type="button" class="tw" data-open="chat">Chat</button>, review changes in <button type="button" class="tw" data-open="git">Git</button>, and keep a <button type="button" class="tw" data-open="terminal">Terminal</button> and <button type="button" class="tw" data-open="browser">Browser</button> beside your work. Arrange every window to fit the task.</p>
       </div>
 
       <div class="cta">
@@ -219,10 +251,30 @@
     </div>
   </section>
 
+  <section class="sec features" id="features" aria-labelledby="features-h">
+    <header class="sec-head rv">
+      <h2 id="features-h">Try the updated coding workbench</h2>
+      <p class="viewer-text" id="viewer-text" aria-live="polite">Start with a draft, reference files and organize long pastes. Follow tool output and viewed images, then review the changes.</p>
+    </header>
+    <div class="viewer rv" id="viewer">
+      <div class="seo-fallback">
+        <ul>
+          <li><h3>Coding Conversations</h3><p>Draft first and start the Runtime on demand. Search references by category, fold or edit long pastes, and follow tool output alongside code changes.</p></li>
+          <li><h3>Home &amp; Usage</h3><p>Resume recent projects and view Token usage by year, month, week or day.</p></li>
+          <li><h3>History &amp; Time Travel</h3><p>Find, archive and reference conversations. Enable Time Travel when needed, preview diffs and restore code, conversation or both.</p></li>
+          <li><h3>Agent Hub</h3><p>Follow main and worker agents, their relationships, Token usage and spend as they work in parallel.</p></li>
+          <li><h3>Models &amp; Accounts</h3><p>Filter models by purpose, manage providers and request options, assign role models and choose session thinking effort, sampling and accounts.</p></li>
+          <li><h3>Skills &amp; MCP</h3><p>Manage skills, plugins and commands, mount or restart MCP servers, and inspect learned-skill provenance.</p></li>
+          <li><h3>Settings &amp; Diagnostics</h3><p>Search grouped settings, inspect value sources and check processes and memory. Switching languages preserves edits.</p></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
   <section class="sec windows" id="windows" aria-labelledby="windows-h">
     <div class="rules" id="rules">
       <div class="seo-fallback">
-        <h2 id="windows-h">Four rules, one workbench</h2>
+        <h2 id="windows-h">Arrange windows around your task</h2>
         <ol>
           <li><h3>Drag out into a window</h3><p>Drag any session out of the sidebar to open a floating window. Moving, minimizing, or docking back never reloads the chat — drafts, scroll position, and terminal state stay intact.</p></li>
           <li><h3>Snap edges, six templates</h3><p>Snap to halves, quarters, or maximize at the top. When a new window snaps in, existing windows automatically move into the largest remaining space.</p></li>
@@ -233,28 +285,10 @@
     </div>
   </section>
 
-  <section class="sec features" id="features" aria-labelledby="features-h">
-    <header class="sec-head rv">
-      <h2 id="features-h">Beyond windows, all inside one app</h2>
-      <p class="viewer-text" id="viewer-text" aria-live="polite">Manage Token usage, Time Travel checkpoints, Agent Hub subagents, multi-provider models, and MCP / Skills in one place.</p>
-    </header>
-    <div class="viewer rv" id="viewer">
-      <div class="seo-fallback">
-        <ul>
-          <li><h3>Home &amp; Usage</h3><p>Jump back into recent projects in one click. Switch Token line charts and heatmaps by year, month, week, or day.</p></li>
-          <li><h3>Session History &amp; Time Travel</h3><p>Save workspace snapshots per turn. Restore code only, conversation only, or both, with automatic pre-restore backup.</p></li>
-          <li><h3>Agent Hub</h3><p>Monitor status, request counts, Token usage, and spend across the main conversation and all subagents.</p></li>
-          <li><h3>Model Configuration</h3><p>Manage Anthropic, OpenAI, OpenRouter, and local LM Studio on one page, assigning models and thinking effort per role.</p></li>
-          <li><h3>Capabilities Center</h3><p>Toggle and inspect Skills, Plugins, MCP servers, and Slash Commands in one place.</p></li>
-          <li><h3>Settings &amp; Updates</h3><p>Searchable settings scoped across global, project, and session levels. In-app updates verify cryptographic signatures.</p></li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
   <section class="sec more" id="more" aria-labelledby="more-h">
     <header class="sec-head rv">
-      <h2 id="more-h">Everything you reach for daily</h2>
+      <h2 id="more-h">Tools around your coding workflow</h2>
+      <p>Keep browsers, files and remote environments close. For project images, video or audio, use the auxiliary <a href="https://github.com/the-snowpear/omp-studio/blob/main/docs/canvas.md">Canvas and media tools</a>.</p>
     </header>
     <div class="bento" id="bento">
       <article class="tile-card"><h3>Computer Use</h3><p>Every Agent action captures a frame you can scrub back through, pause per session, and resume explicitly.</p></article>
@@ -275,21 +309,21 @@
         <div class="dl-main">
           <img class="dl-icon" id="dl-icon" alt="" width="112" height="112">
           <h2 id="dl-h">Download OMP Studio</h2>
-          <p class="dl-ver" id="dl-ver" aria-live="polite">Latest v0.2.11 · Windows, macOS &amp; Linux</p>
+          <p class="dl-ver" id="dl-ver" aria-live="polite">Latest v0.2.15 · Windows, macOS &amp; Linux</p>
           <a class="dl-btn" id="dl-main" data-dl-primary href="https://github.com/the-snowpear/omp-studio/releases"><span class="dl-btn-os" data-dl-icon></span><span data-dl-label>See all downloads</span></a>
           <p class="dl-req" id="dl-req">Choose your platform on the right, or run from source.</p>
         </div>
         <div class="dl-list" id="dl-list">
           <section class="dl-os"><h3>Windows</h3><ul>
-            <li><a href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.11/OMP-Studio-Setup-0.2.11-windows-x64.exe"><b>x64</b><span>Windows 10 or later</span><em>229 MB</em></a></li>
-            <li><a href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.11/OMP-Studio-Setup-0.2.11-windows-arm64.exe"><b>ARM64</b><span>Windows 11, Snapdragon / ARM</span><em>215 MB</em></a></li>
+            <li><a data-download-platform="win-x64" href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.15/OMP-Studio-Setup-0.2.15-windows-x64.exe"><b>x64</b><span>Windows 10 or later</span><em>245 MB</em></a></li>
+            <li><a data-download-platform="win-arm64" href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.15/OMP-Studio-Setup-0.2.15-windows-arm64.exe"><b>ARM64</b><span>Windows 11, Snapdragon / ARM</span><em>232 MB</em></a></li>
           </ul></section>
           <section class="dl-os"><h3>macOS</h3><ul>
-            <li><a href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.11/OMP-Studio-0.2.11-macos-arm64.dmg"><b>Apple Silicon</b><span>macOS 13 or later</span><em>253 MB</em></a></li>
+            <li><a data-download-platform="mac-arm64" href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.15/OMP-Studio-0.2.15-macos-arm64.dmg"><b>Apple Silicon</b><span>macOS 13 or later</span><em>273 MB</em></a></li>
           </ul></section>
           <section class="dl-os"><h3>Linux</h3><ul>
-            <li><a href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.11/OMP-Studio-0.2.11-linux-x64.AppImage"><b>AppImage</b><span>x64 (AVX2), glibc 2.39+, FUSE 2</span><em>316 MB</em></a></li>
-            <li><a href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.11/OMP-Studio-0.2.11-linux-x64.deb"><b>deb</b><span>Ubuntu 24.04+ / Debian 13+, x64 (AVX2)</span><em>269 MB</em></a></li>
+            <li><a data-download-platform="linux-x64" href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.15/OMP-Studio-0.2.15-linux-x64.AppImage"><b>AppImage</b><span>x64 (AVX2), glibc 2.39+, FUSE 2</span><em>294 MB</em></a></li>
+            <li><a data-download-platform="linux-x64-deb" href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.15/OMP-Studio-0.2.15-linux-x64.deb"><b>deb</b><span>Ubuntu 24.04+ / Debian 13+, x64 (AVX2)</span><em>243 MB</em></a></li>
           </ul></section>
         </div>
       </div>
@@ -313,13 +347,16 @@
       <h2 id="faq-h">Frequently Asked Questions</h2>
     </header>
     <div class="faq-list rv">
+      <details><summary>What changes in the 0.2.15 coding workflow?</summary><p>New conversations start as drafts and prepare the Runtime when sending or when an action needs a session. References support categorized search and directory completion. Long pastes can be folded, expanded for editing or saved as session files; detected secrets become lock chips. Tool output, model configuration, MCP and GitLab reading are also updated.</p></details>
+      <details><summary>Do scheduled prompts run after I close the app?</summary><p>Prompts are delivered by a running session, using a duration, local time or an available provider quota-reset time. Pending prompts prevent idle recycling and appear in exit confirmation. They do not continue after the owning session or application closes.</p></details>
+      <details><summary>What are Canvas and media tools for?</summary><p>They support your coding workflow: organize text, images, video and audio on an infinite canvas, connect generation or transcription nodes, or crop and annotate project images. Media generation requires your own configured models and accounts; provider charges apply.</p></details>
       <details>
         <summary>How does OMP Studio relate to the oh-my-pi (omp) CLI?</summary>
         <p>OMP Studio is a desktop workbench shell for <a href="https://github.com/can1357/oh-my-pi">oh-my-pi</a> (<code>omp</code>). It reuses OMP's own <code>models.yml</code>, <code>omp login</code>, Skills, and session formats, invoking Runtime capabilities over a typed Studio Bridge (<code>query</code> / <code>command</code> / <code>event</code>) instead of wrapping a terminal or scraping ANSI text.</p>
       </details>
       <details>
         <summary>Which model providers are supported? Are API keys included?</summary>
-        <p>All providers supported by OMP work — including Anthropic, OpenAI, OpenRouter, and local LM Studio — with separate model and thinking-effort assignments for <code>@default</code>, <code>@plan</code>, and <code>@task</code>. Neither the app nor this repository ships any API keys.</p>
+        <p>Connect Anthropic, OpenAI, OpenRouter, local LM Studio and other OMP providers. Assign models and thinking effort to <code>@default</code>, <code>@plan</code> and <code>@task</code>. Neither the app nor this repository ships any API keys.</p>
       </details>
       <details>
         <summary>Which operating systems and architectures are supported?</summary>
@@ -346,7 +383,7 @@
     <p><span data-pi></span><b>OMP Studio</b></p>
     <p>MIT Licensed. Runtime from <a href="https://github.com/can1357/oh-my-pi">oh-my-pi</a> (Pi by Mario Zechner, omp by Can Bölük).</p>
   </div>
-  <p class="foot-note">UI previews on this page use demo data from preview mode. Models and logins follow OMP's models.yml and omp login; no provider keys are bundled.</p>
+  <p class="foot-note">Window layouts use a local interactive demo. Updated app pages use this version’s components with isolated demo data and do not connect to your projects or accounts. Configure your own models and logins after installing; no provider keys are bundled.</p>
   <nav aria-label="Footer links">
     <a href="https://github.com/the-snowpear/omp-studio">GitHub</a>
     <a href="https://github.com/the-snowpear/omp-studio/releases">Releases</a>

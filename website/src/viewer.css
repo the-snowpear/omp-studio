@@ -196,4 +196,8 @@ html[data-wm-dragging] .viewer-live {
     max-width: none;
     height: auto;
   }
+  .viewer-shots img[data-shot="workbench"] {
+    /* Keep the conversation in view instead of spending the phone crop on the sidebar. */
+    margin-left: -35%;
+  }
 }

@@ -41,3 +41,21 @@ else if (latest) {
     console.log(`[release] snapshot ${was} -> v${latest.version}`);
   }
 }
+
+// Keep the no-JavaScript downloads and search metadata on the same release as
+// the interactive page, including builds that use the offline snapshot.
+const release = latest || JSON.parse(await readFile(OUT, "utf8"));
+for (const file of ["../index.html", "../en/index.html"]) {
+  const url = new URL(file, import.meta.url);
+  const before = await readFile(url, "utf8");
+  const after = before
+    .replace(/("softwareVersion":\s*")[^"]+(")/g, (_match, start, end) => `${start}${release.version}${end}`)
+    .replace(/(<p class="dl-ver"[^>]*>[^<]*?v)[\d.]+/, (_match, start) => `${start}${release.version}`)
+    .replace(/<a data-download-platform="([^"]+)" href="[^"]*">([\s\S]*?)<\/a>/g, (match, platform, body) => {
+      const asset = release.assets.find(asset => asset.platform === platform);
+      if (!asset) return match;
+      const content = body.replace(/<em>.*?<\/em>/, `<em>${Math.round(asset.bytes / 1048576)} MB</em>`);
+      return `<a data-download-platform="${platform}" href="${asset.url}">${content}</a>`;
+    });
+  if (after !== before) await writeFile(url, after);
+}

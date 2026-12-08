@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OMP Studio：把 Agent 装进随你摆放的桌面工作台 · oh-my-pi GUI</title>
-<meta name="description" content="OMP Studio 是 oh-my-pi (omp) AI Coding Agent 的开源跨平台桌面 GUI 工作台。多窗口对话、子 Agent 编排（Agent Hub）、Git / Worktree、终端、托管浏览器（WebMCP）、Time Travel、Computer Use、MCP / Skills 与 SSH / WSL 2 全部放进同一张工作台，支持 Windows、macOS 与 Linux。">
+<title>OMP Studio · 可自由布局的 AI 编程工作台 · oh-my-pi GUI</title>
+<meta name="description" content="OMP Studio 是 oh-my-pi 的开源 AI 编程工作台。准备任务与文件引用，并行运行 Agent，在同一工作台审查代码、使用 Git、终端和浏览器。支持 Windows、macOS、Linux、SSH 与独立 Web 访问。">
 <meta name="keywords" content="OMP Studio, oh-my-pi, omp, oh-my-pi GUI, AI Coding Agent, AI 编程工作台, AI 编程助手, 桌面工作台, Electron, MCP, WebMCP, Computer Use, Time Travel, Agent Hub, Git Worktree, SSH 工作区, WSL 2, 开源 AI 工具">
 <meta name="author" content="the-snowpear">
 <meta name="application-name" content="OMP Studio">
@@ -27,7 +27,7 @@
 <meta property="og:locale:alternate" content="en_US">
 <meta property="og:url" content="https://the-snowpear.github.io/omp-studio/">
 <meta property="og:title" content="OMP Studio：把 Agent 装进一张随你摆放的工作台">
-<meta property="og:description" content="oh-my-pi (omp) 的跨平台桌面工作台。对话、Git、终端、浏览器、Agent Hub、Time Travel 与电脑操作都是可分屏停靠的窗口。支持 Windows、macOS 与 Linux。">
+<meta property="og:description" content="OMP Studio 是 oh-my-pi 的开源 AI 编程工作台。准备任务与文件引用，并行运行 Agent，在同一工作台审查代码、使用 Git、终端和浏览器。支持 Windows、macOS、Linux、SSH 与独立 Web 访问。">
 <meta property="og:image" content="https://the-snowpear.github.io/omp-studio/og-image.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -35,7 +35,7 @@
 
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="OMP Studio：把 Agent 装进一张随你摆放的工作台">
-<meta name="twitter:description" content="oh-my-pi (omp) 的跨平台桌面工作台：多窗口对话、Git、终端、托管浏览器、Agent Hub、MCP、SSH 与 WSL 2。">
+<meta name="twitter:description" content="OMP Studio 是 oh-my-pi 的开源 AI 编程工作台。准备任务与文件引用，并行运行 Agent，在同一工作台审查代码、使用 Git、终端和浏览器。支持 Windows、macOS、Linux、SSH 与独立 Web 访问。">
 <meta name="twitter:image" content="https://the-snowpear.github.io/omp-studio/og-image.png">
 <meta name="twitter:image:alt" content="OMP Studio 跨平台 AI 编程工作台界面展示">
 
@@ -48,18 +48,25 @@
       "@id": "https://the-snowpear.github.io/omp-studio/#website",
       "url": "https://the-snowpear.github.io/omp-studio/",
       "name": "OMP Studio",
-      "alternateName": ["OMP Studio 官网", "oh-my-pi Desktop Workbench"],
+      "alternateName": [
+        "OMP Studio 官网",
+        "oh-my-pi Desktop Workbench"
+      ],
       "inLanguage": "zh-CN"
     },
     {
       "@type": "SoftwareApplication",
       "@id": "https://the-snowpear.github.io/omp-studio/#app",
       "name": "OMP Studio",
-      "alternateName": ["omp-studio", "oh-my-pi GUI", "oh-my-pi Desktop"],
-      "description": "OMP Studio 是 oh-my-pi (omp) AI Coding Agent 的开源跨平台桌面 GUI 工作台，通过类型化 Studio Bridge 对接 Runtime，将多会话对话、Plan 审批、子 Agent、Git / Worktree、终端、托管浏览器、电脑操作、Time Travel 与 MCP / Skills 整合在可自由拖放布局的桌面窗口中。",
+      "alternateName": [
+        "omp-studio",
+        "oh-my-pi GUI",
+        "oh-my-pi Desktop"
+      ],
+      "description": "OMP Studio 是 oh-my-pi 的开源 AI 编程工作台。准备任务与文件引用，并行运行 Agent，在同一工作台审查代码、使用 Git、终端和浏览器。支持 Windows、macOS、Linux、SSH 与独立 Web 访问。",
       "applicationCategory": "DeveloperApplication",
       "operatingSystem": "Windows 10, Windows 11, macOS 13+, Linux",
-      "softwareVersion": "0.2.11",
+      "softwareVersion": "0.2.15",
       "url": "https://the-snowpear.github.io/omp-studio/",
       "downloadUrl": "https://github.com/the-snowpear/omp-studio/releases",
       "installUrl": "https://the-snowpear.github.io/omp-studio/#download",
@@ -68,15 +75,13 @@
       "image": "https://the-snowpear.github.io/omp-studio/og-image.png",
       "screenshot": "https://the-snowpear.github.io/omp-studio/og-image.png",
       "featureList": [
-        "多对话浮窗与吸附分屏（6 种预设布局模板与 8 向缩放）",
-        "工具 5 处自由停靠与独立系统窗口",
-        "类型化 Studio Bridge 通信（不解析 TUI/ANSI 文本）",
-        "Agent Hub 多子代理状态、Token 与花费监控",
-        "会话历史与按回合 Time Travel 代码/对话恢复",
-        "Anthropic、OpenAI、OpenRouter、本地 LM Studio 统一模型配置",
-        "Skills、Plugins、MCP 与 Slash Commands 能力中心",
-        "托管浏览器、元素引用、WebMCP 与 Computer Use 电脑操作回放",
-        "SSH 远程工作区、Windows WSL 2 工作区与局域网手机访问"
+        "编程对话: 草稿按需启动 Runtime，引用按类别搜索，长文本可折叠、展开编辑或存为会话文件；工具过程与改动集中阅读。",
+        "首页与用量: 从最近项目继续工作，按年、月、周、日查看 Token 用量。",
+        "会话历史与 Time Travel: 查找、归档和引用会话；按需启用 Time Travel，预览差异后选择恢复代码、对话或两者。",
+        "Agent Hub: 查看主对话与子 Agent 的状态、派生关系、Token 与花费，按任务跟进并行工作。",
+        "模型与账户: 按用途筛选模型，管理供应商与请求兼容项；为角色指定模型，在会话中调整思考强度、采样与账户。",
+        "Skills 与 MCP: 管理技能、插件与命令，动态挂载或重启 MCP，并查看已学习技能的来源。",
+        "设置与诊断: 分组搜索设置，查看生效值的来源，诊断进程与内存状态；切换中英文时保留编辑内容。"
       ],
       "offers": {
         "@type": "Offer",
@@ -88,12 +93,39 @@
         "name": "the-snowpear",
         "url": "https://github.com/the-snowpear"
       },
-      "inLanguage": ["zh-CN", "en"]
+      "inLanguage": [
+        "zh-CN",
+        "en"
+      ]
     },
     {
       "@type": "FAQPage",
       "@id": "https://the-snowpear.github.io/omp-studio/#faq",
       "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "0.2.15 的编程体验有哪些变化？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "新对话先建立草稿，发送或需要会话时才启动 Runtime。引用支持分类搜索和目录补全，长文本可折叠、展开编辑或存为会话文件，检测到的秘密以锁芯片处理。工具输出、模型配置、MCP 与 GitLab 阅读也得到更新。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "定时提示在关闭应用后还会发送吗？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "定时提示由运行中的会话发送，可使用相对时长、本地时间或可用的额度恢复时间。待发提示会阻止会话空闲回收，退出时也会提醒；关闭所属会话或应用后不会继续执行。"
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "画布与媒体功能可以做什么？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "它们是编程工作流的辅助工具：在无限画布中整理文本、图片、视频和音频，连接生成或转写节点，或在图片窗口裁剪和标注项目素材。媒体生成需要自行配置对应模型与账户，费用由服务商收取。"
+          }
+        },
         {
           "@type": "Question",
           "name": "OMP Studio 和 oh-my-pi (omp) CLI 是什么关系？",
@@ -192,15 +224,15 @@
 <script type="module" src="./src/main.ts"></script>
 </head>
 <body>
-<a class="skip" href="#windows">跳过演示，直接看介绍</a>
+<a class="skip" href="#features">跳过布局演示，查看新版界面</a>
 <i class="top-mark" id="top-mark" aria-hidden="true"></i>
 
 <header class="top" id="top">
   <a class="brand" href="#desk" aria-label="OMP Studio 首页"><span data-pi></span><b>OMP Studio</b></a>
   <nav class="top-nav" id="top-nav" aria-label="页面导航">
     <a href="#desk">工作台</a>
+    <a href="#features">新版界面</a>
     <a href="#windows">窗口</a>
-    <a href="#features">功能</a>
     <a href="#download">下载</a>
     <a href="#faq">问答</a>
   </nav>
@@ -225,7 +257,7 @@
             <span class="h-line">工作台</span>
           </span>
         </h1>
-        <p class="lede">OMP Studio 是 <a href="https://github.com/can1357/oh-my-pi">oh-my-pi</a> 的桌面工作台。<button type="button" class="tw" data-open="chat">对话</button>、<button type="button" class="tw" data-open="git">Git</button>、<button type="button" class="tw" data-open="terminal">终端</button>和<button type="button" class="tw" data-open="browser">浏览器</button>都是窗口：拖出来，吸附分屏，或钉成独立窗口。</p>
+        <p class="lede">OMP Studio 是 <a href="https://github.com/can1357/oh-my-pi">oh-my-pi</a> 的 AI 编程工作台。在<button type="button" class="tw" data-open="chat">对话</button>里准备任务，用<button type="button" class="tw" data-open="git">Git</button>审查改动，让<button type="button" class="tw" data-open="terminal">终端</button>和<button type="button" class="tw" data-open="browser">浏览器</button>随手可用。每个窗口都能按你的习惯摆放。</p>
       </div>
 
       <div class="cta">
@@ -261,10 +293,30 @@
     </div>
   </section>
 
+  <section class="sec features" id="features" aria-labelledby="features-h">
+    <header class="sec-head rv">
+      <h2 id="features-h">新版编程工作台，直接上手</h2>
+      <p class="viewer-text" id="viewer-text" aria-live="polite">从草稿开始，引用文件、整理长文本，再交给 Agent。新版工具卡片展示执行过程与图片，改动可逐项审查。</p>
+    </header>
+    <div class="viewer rv" id="viewer">
+      <div class="seo-fallback">
+        <ul>
+          <li><h3>编程对话</h3><p>草稿按需启动 Runtime，引用按类别搜索，长文本可折叠、展开编辑或存为会话文件；工具过程与改动集中阅读。</p></li>
+          <li><h3>首页与用量</h3><p>从最近项目继续工作，按年、月、周、日查看 Token 用量。</p></li>
+          <li><h3>会话历史与 Time Travel</h3><p>查找、归档和引用会话；按需启用 Time Travel，预览差异后选择恢复代码、对话或两者。</p></li>
+          <li><h3>Agent Hub</h3><p>查看主对话与子 Agent 的状态、派生关系、Token 与花费，按任务跟进并行工作。</p></li>
+          <li><h3>模型与账户</h3><p>按用途筛选模型，管理供应商与请求兼容项；为角色指定模型，在会话中调整思考强度、采样与账户。</p></li>
+          <li><h3>Skills 与 MCP</h3><p>管理技能、插件与命令，动态挂载或重启 MCP，并查看已学习技能的来源。</p></li>
+          <li><h3>设置与诊断</h3><p>分组搜索设置，查看生效值的来源，诊断进程与内存状态；切换中英文时保留编辑内容。</p></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
   <section class="sec windows" id="windows" aria-labelledby="windows-h">
     <div class="rules" id="rules">
       <div class="seo-fallback">
-        <h2 id="windows-h">四件事，就是整个工作台</h2>
+        <h2 id="windows-h">按任务安排窗口</h2>
         <ol>
           <li><h3>拖出来就是一个窗口</h3><p>从侧栏拖一场会话到列表外，松手就是一个浮窗。移动、最小化、收回都不会重建对话，草稿、阅读位置和终端状态全部保留。</p></li>
           <li><h3>贴边吸附，六种模板</h3><p>左右边缘是半屏，四角是四分之一，顶部是最大化。新窗口吸附进来时，原来的窗口自动移到剩下最大的空位。</p></li>
@@ -275,28 +327,10 @@
     </div>
   </section>
 
-  <section class="sec features" id="features" aria-labelledby="features-h">
-    <header class="sec-head rv">
-      <h2 id="features-h">窗口之外，也在同一个应用里</h2>
-      <p class="viewer-text" id="viewer-text" aria-live="polite">最近项目一键回到工作台，集中管理 Token 用量、Time Travel 快照、Agent Hub、多模型供应商与 MCP 能力中心。</p>
-    </header>
-    <div class="viewer rv" id="viewer">
-      <div class="seo-fallback">
-        <ul>
-          <li><h3>首页与用量</h3><p>最近项目一键回到工作台。Token 折线图和热力图按年、月、周、日切换。</p></li>
-          <li><h3>会话历史与 Time Travel</h3><p>按回合保存工作区快照。可以只恢复代码、只恢复对话，或两者都恢复，恢复前会留备份。</p></li>
-          <li><h3>Agent Hub</h3><p>集中查看主对话和全部子 Agent 的状态、请求数、Token 用量和花费。</p></li>
-          <li><h3>模型配置</h3><p>Anthropic、OpenAI、OpenRouter、本地 LM Studio 在同一页管理，并为不同角色指定模型和思考强度。</p></li>
-          <li><h3>能力中心</h3><p>Skills、Plugins、MCP 和 Slash Commands 在同一页开关和探测。</p></li>
-          <li><h3>设置与更新</h3><p>设置可搜索，配置按全局、项目、会话分层。应用内更新会验证签名。</p></li>
-        </ul>
-      </div>
-    </div>
-  </section>
-
   <section class="sec more" id="more" aria-labelledby="more-h">
     <header class="sec-head rv">
-      <h2 id="more-h">日常会用到的，都试得到</h2>
+      <h2 id="more-h">开发中的辅助工具</h2>
+      <p>浏览器、文件与远程环境随手可用；需要准备图片或音视频素材时，还可以使用<a href="https://github.com/the-snowpear/omp-studio/blob/main/docs/canvas.md">无限画布与媒体工具</a>。</p>
     </header>
     <div class="bento" id="bento">
       <article class="tile-card"><h3>电脑操作</h3><p>Agent 的每个动作都配一张画面，可以拖回去看它点了哪里，随时叫停，再决定要不要继续。</p></article>
@@ -317,21 +351,21 @@
         <div class="dl-main">
           <img class="dl-icon" id="dl-icon" alt="" width="112" height="112">
           <h2 id="dl-h">下载 OMP Studio</h2>
-          <p class="dl-ver" id="dl-ver" aria-live="polite">最新版本 v0.2.11 · 支持 Windows、macOS 与 Linux</p>
+          <p class="dl-ver" id="dl-ver" aria-live="polite">最新版本 v0.2.15 · 支持 Windows、macOS 与 Linux</p>
           <a class="dl-btn" id="dl-main" data-dl-primary href="https://github.com/the-snowpear/omp-studio/releases"><span class="dl-btn-os" data-dl-icon></span><span data-dl-label>前往下载页</span></a>
           <p class="dl-req" id="dl-req">前往 GitHub Releases 获取对应架构安装包，或从源码构建运行。</p>
         </div>
         <div class="dl-list" id="dl-list">
           <section class="dl-os"><h3>Windows</h3><ul>
-            <li><a href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.11/OMP-Studio-Setup-0.2.11-windows-x64.exe"><b>x64</b><span>Windows 10 或更新</span><em>229 MB</em></a></li>
-            <li><a href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.11/OMP-Studio-Setup-0.2.11-windows-arm64.exe"><b>ARM64</b><span>Windows 11，骁龙等 ARM 机型</span><em>215 MB</em></a></li>
+            <li><a data-download-platform="win-x64" href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.15/OMP-Studio-Setup-0.2.15-windows-x64.exe"><b>x64</b><span>Windows 10 或更新</span><em>245 MB</em></a></li>
+            <li><a data-download-platform="win-arm64" href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.15/OMP-Studio-Setup-0.2.15-windows-arm64.exe"><b>ARM64</b><span>Windows 11，骁龙等 ARM 机型</span><em>232 MB</em></a></li>
           </ul></section>
           <section class="dl-os"><h3>macOS</h3><ul>
-            <li><a href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.11/OMP-Studio-0.2.11-macos-arm64.dmg"><b>Apple Silicon</b><span>macOS 13 或更新</span><em>253 MB</em></a></li>
+            <li><a data-download-platform="mac-arm64" href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.15/OMP-Studio-0.2.15-macos-arm64.dmg"><b>Apple Silicon</b><span>macOS 13 或更新</span><em>273 MB</em></a></li>
           </ul></section>
           <section class="dl-os"><h3>Linux</h3><ul>
-            <li><a href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.11/OMP-Studio-0.2.11-linux-x64.AppImage"><b>AppImage</b><span>x64（AVX2），glibc 2.39+，FUSE 2</span><em>316 MB</em></a></li>
-            <li><a href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.11/OMP-Studio-0.2.11-linux-x64.deb"><b>deb</b><span>Ubuntu 24.04+ / Debian 13+，x64（AVX2）</span><em>269 MB</em></a></li>
+            <li><a data-download-platform="linux-x64" href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.15/OMP-Studio-0.2.15-linux-x64.AppImage"><b>AppImage</b><span>x64（AVX2），glibc 2.39+，FUSE 2</span><em>294 MB</em></a></li>
+            <li><a data-download-platform="linux-x64-deb" href="https://github.com/the-snowpear/omp-studio/releases/download/v0.2.15/OMP-Studio-0.2.15-linux-x64.deb"><b>deb</b><span>Ubuntu 24.04+ / Debian 13+，x64（AVX2）</span><em>243 MB</em></a></li>
           </ul></section>
         </div>
       </div>
@@ -355,6 +389,9 @@
       <h2 id="faq-h">常见问题</h2>
     </header>
     <div class="faq-list rv">
+      <details><summary>0.2.15 的编程体验有哪些变化？</summary><p>新对话先建立草稿，发送或需要会话时才启动 Runtime。引用支持分类搜索和目录补全，长文本可折叠、展开编辑或存为会话文件，检测到的秘密以锁芯片处理。工具输出、模型配置、MCP 与 GitLab 阅读也得到更新。</p></details>
+      <details><summary>定时提示在关闭应用后还会发送吗？</summary><p>定时提示由运行中的会话发送，可使用相对时长、本地时间或可用的额度恢复时间。待发提示会阻止会话空闲回收，退出时也会提醒；关闭所属会话或应用后不会继续执行。</p></details>
+      <details><summary>画布与媒体功能可以做什么？</summary><p>它们是编程工作流的辅助工具：在无限画布中整理文本、图片、视频和音频，连接生成或转写节点，或在图片窗口裁剪和标注项目素材。媒体生成需要自行配置对应模型与账户，费用由服务商收取。</p></details>
       <details>
         <summary>OMP Studio 和 oh-my-pi (omp) CLI 是什么关系？</summary>
         <p>OMP Studio 是 <a href="https://github.com/can1357/oh-my-pi">oh-my-pi</a>（<code>omp</code>）的跨平台桌面工作台外壳。模型、登录状态、Skills 与会话记录都直接沿用 OMP 自身的配置和格式，并通过类型化的 Studio Bridge（<code>query</code> / <code>command</code> / <code>event</code>）调用 Runtime 能力，不解析终端文本，也不模拟按键。</p>
@@ -388,7 +425,7 @@
     <p><span data-pi></span><b>OMP Studio</b></p>
     <p>MIT 许可。Runtime 来自 <a href="https://github.com/can1357/oh-my-pi">oh-my-pi</a>（Pi by Mario Zechner，omp by Can Bölük）。</p>
   </div>
-  <p class="foot-note">本页的界面均为预览模式下的演示数据。模型与登录沿用 OMP 的 models.yml 和 omp login，应用不内置任何供应商密钥。</p>
+  <p class="foot-note">窗口布局使用本地交互演示；新版界面使用本版本组件与隔离演示数据，不连接你的项目或账户。安装后配置自己的模型与登录，应用不内置供应商密钥。</p>
   <nav aria-label="页脚链接">
     <a href="https://github.com/the-snowpear/omp-studio">GitHub</a>
     <a href="https://github.com/the-snowpear/omp-studio/releases">下载 Releases</a>

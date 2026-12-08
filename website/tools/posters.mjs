@@ -1,9 +1,9 @@
-// Re-records shared/shots/*.webp from the live embed, so the posters match the page that
-// replaces them. Needs the dev server running and Python with Pillow:
+// Re-records bilingual, themed website and README screenshots from the live embed.
+// Needs the dev server running and Python with Pillow:
 //   npm run live && npm run dev
 //   node tools/posters.mjs
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
@@ -11,20 +11,34 @@ import { chromium } from "playwright-core";
 const cache = path.join(os.homedir(), "AppData/Local/ms-playwright");
 const revision = readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.slice(9)) - Number(a.slice(9)))[0];
 const out = path.join(import.meta.dirname, "../shared/shots");
-const tmp = path.join(import.meta.dirname, "../.shots/posters");
+const readme = path.join(import.meta.dirname, "../../docs/readme");
+const tmp = path.join(import.meta.dirname, "../../output/playwright/posters");
 mkdirSync(tmp, { recursive: true });
 
 const browser = await chromium.launch({ executablePath: path.join(cache, revision ?? "", "chrome-win64/chrome.exe") });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.25 });
-for (const theme of ["light", "dark"]) {
-  for (const route of ["home", "history", "agent-hub", "model-config", "capabilities", "settings"]) {
-    await page.goto(`http://localhost:5190/live/website-embed.html?preview=1&marks=off&embed=1&theme=${theme}&lang=zh&route=${route}`);
-    await page.waitForTimeout(3500);
-    const png = path.join(tmp, `${route}-${theme}.png`);
-    await page.screenshot({ path: png });
-    execFileSync("python", ["-c", "import sys;from PIL import Image;Image.open(sys.argv[1]).convert('RGB').save(sys.argv[2],quality=84,method=6)", png, path.join(out, `${route}-${theme}.webp`)]);
-    console.log(route, theme);
+const errors = [];
+page.on("pageerror", error => errors.push(error.message));
+try {
+  for (const lang of ["zh", "en"]) {
+    const folder = lang === "en" ? "en" : "";
+    mkdirSync(path.join(out, folder), { recursive: true });
+    mkdirSync(path.join(readme, folder), { recursive: true });
+    for (const theme of ["light", "dark"]) {
+      for (const route of ["workbench", "home", "history", "agent-hub", "model-config", "capabilities", "settings"]) {
+        await page.goto(`http://localhost:5190/live/website-embed.html?preview=1&marks=off&embed=1&theme=${theme}&lang=${lang}&route=${route}`);
+        await page.locator('html[data-qa-ready="true"]').waitFor();
+        await page.waitForTimeout(1200);
+        if (errors.length) throw new Error(errors.join("\n"));
+        const png = path.join(tmp, `${route}-${lang}-${theme}.png`);
+        await page.screenshot({ path: png });
+        const webp = path.join(out, folder, `${route}-${theme}.webp`);
+        execFileSync("python", ["-c", "import sys;from PIL import Image;Image.open(sys.argv[1]).convert('RGB').save(sys.argv[2],quality=84,method=6)", png, webp]);
+        copyFileSync(webp, path.join(readme, folder, `${route}-${theme}.webp`));
+        console.log(route, lang, theme);
+      }
+    }
   }
+} finally {
+  await browser.close();
 }
-await browser.close();
-rmSync(tmp, { recursive: true });

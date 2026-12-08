@@ -100,7 +100,7 @@ ${card("terminal", "Background tasks", "", `<ul>${task("terminal", "bunx tsc --n
 <div class="mini-rings">${ring("cpu", "var(--o-border-strong)")}${ring("layers", "conic-gradient(var(--t-blue) 22%, var(--o-surface-3) 0)")}${ring("branch", "var(--t-orange)", "3")}${ring("bot", "conic-gradient(var(--t-green) 60%, var(--o-red) 0)", "4")}${ring("terminal", "var(--t-green)", "4")}</div>`;
 
 export function mountRules(root: HTMLElement) {
-  root.innerHTML = `<div class="rules-pin"><div class="rules-text"><h2 id="windows-h"><span class="keep">${t("四件事，", "Four rules,")}</span><span class="keep">${t("就是整个工作台", "one workbench")}</span></h2><ol class="rules-steps">${STEPS.map(
+  root.innerHTML = `<div class="rules-pin"><div class="rules-text"><h2 id="windows-h"><span class="keep">${t("按任务", "Arrange windows")}</span><span class="keep">${t("安排窗口", "around your task")}</span></h2><ol class="rules-steps">${STEPS.map(
     (s, n) => `<li class="rule" data-step="${n}"><h3><button type="button" id="rule-${n}" aria-controls="rule-body-${n}">${s.title}</button></h3><div class="rule-body" id="rule-body-${n}" role="region" aria-labelledby="rule-${n}"><div><p>${s.text}</p><div class="rule-ctl" data-ctl="${n}"></div></div></div><i class="rule-bar" aria-hidden="true"></i></li>`,
   ).join("")}</ol></div>
 <div class="rules-stage"><div class="mini omp" data-theme="${document.documentElement.dataset.theme ?? "light"}"><div class="mini-inner">

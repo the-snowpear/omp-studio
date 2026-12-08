@@ -13,8 +13,6 @@ const dataUrl = (file, mime) =>
   `data:${mime};base64,${readFileSync(file).toString("base64")}`;
 
 const iconUrl = dataUrl(path.join(PUB, "icon-192.png"), "image/png");
-const lightShot = dataUrl(path.join(SHOTS, "home-light.webp"), "image/webp");
-const darkShot = dataUrl(path.join(SHOTS, "agent-hub-dark.webp"), "image/webp");
 
 const cache = path.join(os.homedir(), "AppData/Local/ms-playwright");
 const revision = readdirSync(cache).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => Number(b.slice(9)) - Number(a.slice(9)))[0];
@@ -24,18 +22,18 @@ const cards = [
   {
     out: path.join(PUB, "og-image.png"),
     lang: "zh-CN",
-    eyebrow: "oh-my-pi (omp) · 开源跨平台桌面工作台",
+    eyebrow: "oh-my-pi (omp) · 开源 AI 编程工作台",
     title: "把 Agent 装进一张<br><span>随你摆放</span>的工作台",
-    sub: "对话、Git、终端、浏览器、Agent Hub 与电脑操作都是窗口。拖放分屏、五处停靠或钉成独立系统窗口。",
-    pills: ["Windows · macOS · Linux", "Studio Bridge", "MCP · Skills · SSH"],
+    sub: "准备任务，并行运行 Agent，审查代码改动。对话、Git、终端与浏览器，在同一张可自由布局的工作台。",
+    pills: ["Windows · macOS · Linux", "Agent Hub", "MCP · Skills · SSH"],
   },
   {
     out: path.join(PUB, "og-image-en.png"),
     lang: "en",
-    eyebrow: "oh-my-pi (omp) · Open-Source Desktop Workbench",
+    eyebrow: "oh-my-pi (omp) · Open-Source AI Coding Workbench",
     title: "Give your Agents<br>a desk <span>you arrange</span>",
-    sub: "Conversations, Git, terminal, browser, Agent Hub, and computer use as snap-ready windows across Windows, macOS, and Linux.",
-    pills: ["Windows · macOS · Linux", "Typed Studio Bridge", "MCP · Skills · SSH"],
+    sub: "Prepare tasks, run agents in parallel, and review code. Keep conversations, Git, terminals and a browser in a workspace you arrange.",
+    pills: ["Windows · macOS · Linux", "Agent Hub", "MCP · Skills · SSH"],
   },
 ];
 
@@ -43,6 +41,9 @@ const browser = await chromium.launch({ executablePath: exe });
 const page = await browser.newPage({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1 });
 
 for (const c of cards) {
+  const folder = c.lang === "en" ? "en" : "";
+  const lightShot = dataUrl(path.join(SHOTS, folder, "workbench-light.webp"), "image/webp");
+  const darkShot = dataUrl(path.join(SHOTS, folder, "model-config-dark.webp"), "image/webp");
   await page.setContent(`<!doctype html>
 <html lang="${c.lang}">
 <head>

@@ -2,7 +2,7 @@
 // The demo story (project omp-web, the pi-web sync, the TS2322 error) is the
 // same one the app's own preview mode tells. Styles live in ui.css.
 import { a, type AppIcon } from "./app-icons";
-import { t } from "./i18n";
+import { locale, t } from "./i18n";
 import { type IconName } from "./icons";
 
 export type Theme = "light" | "dark";
@@ -212,12 +212,12 @@ export const windowTab = (kind: Kind, on: boolean, ghost = false) =>
   `<span class="ow-tab" data-tab="${kind}" style="--tint:${KINDS[kind].tint}"${on ? " data-on" : ""}${ghost ? " data-ghost" : ""}><button type="button" class="ow-tab-l" role="tab" aria-selected="${on}">${a(KINDS[kind].icon)}<span>${KINDS[kind].title}</span></button><button type="button" class="ow-tab-x" data-tab-close aria-label="${t("关闭", "Close")} ${KINDS[kind].title}" tabindex="-1">${a("x")}</button></span>`;
 
 // ---------------- Screenshots of the app's full pages ----------------
-const shotUrls = import.meta.glob<string>("./shots/*.webp", { eager: true, query: "?url", import: "default" });
+const shotUrls = import.meta.glob<string>("./shots/**/*.webp", { eager: true, query: "?url", import: "default" });
 
-export type Shot = "home" | "history" | "agent-hub" | "model-config" | "capabilities" | "settings";
+export type Shot = "workbench" | "home" | "history" | "agent-hub" | "model-config" | "capabilities" | "settings";
 
 /** URL of a real screenshot (recorded in preview mode with demo data). */
-export const shot = (name: Shot, theme: Theme = "light") => shotUrls[`./shots/${name}-${theme}.webp`]!;
+export const shot = (name: Shot, theme: Theme = "light") => shotUrls[`./shots/${locale() === "en" ? "en/" : ""}${name}-${theme}.webp`]!;
 
 // ---------------- Shared copy & layout definitions ----------------
 
@@ -258,10 +258,11 @@ export interface PageFeature {
 
 /** Full pages of the app, each with a real screenshot. */
 export const PAGES: PageFeature[] = [
+  { shot: "workbench", icon: "messageSquare", tab: t("对话", "Chat"), title: t("编程工作台", "Coding Workbench"), text: t("从草稿开始，引用文件、整理长文本，再交给 Agent。新版工具卡片展示执行过程与图片，改动可逐项审查。", "Start with a draft, reference files and organize long pastes. Follow tool output and viewed images, then review the changes.") },
   { shot: "home", icon: "house", tab: t("首页", "Home"), title: t("首页与用量", "Home & Usage"), text: t("最近项目一键回到工作台。Token 折线图和热力图按年、月、周、日切换。", "Jump back into recent projects in one click. Switch Token line charts and heatmaps by year, month, week, or day.") },
   { shot: "history", icon: "history", tab: t("会话历史", "History"), title: t("会话历史与 Time Travel", "Session History & Time Travel"), text: t("按回合保存工作区快照。可以只恢复代码、只恢复对话，或两者都恢复，恢复前会留备份。", "Save workspace snapshots per turn. Restore code only, conversation only, or both, with automatic pre-restore backup.") },
   { shot: "agent-hub", icon: "bot", tab: "Agent Hub", title: "Agent Hub", text: t("集中查看主对话和全部子 Agent 的状态、请求数、Token 用量和花费。", "Monitor status, request counts, Token usage, and spend across the main conversation and all subagents.") },
-  { shot: "model-config", icon: "brain", tab: t("模型", "Models"), title: t("模型配置", "Model Configuration"), text: t("Anthropic、OpenAI、OpenRouter、本地 LM Studio 在同一页管理，并为不同角色指定模型和思考强度。", "Manage Anthropic, OpenAI, OpenRouter, and local LM Studio on one page, assigning models and thinking effort per role.") },
-  { shot: "capabilities", icon: "boxes", tab: t("能力", "Capabilities"), title: t("能力中心", "Capabilities Center"), text: t("Skills、Plugins、MCP 和 Slash Commands 在同一页开关和探测。", "Toggle and inspect Skills, Plugins, MCP servers, and Slash Commands in one place.") },
-  { shot: "settings", icon: "settings", tab: t("设置", "Settings"), title: t("设置与更新", "Settings & Updates"), text: t("设置可搜索，配置按全局、项目、会话分层。应用内更新会验证签名。", "Searchable settings scoped across global, project, and session levels. In-app updates verify cryptographic signatures.") },
+  { shot: "model-config", icon: "brain", tab: t("模型", "Models"), title: t("模型与账户", "Models & Accounts"), text: t("按用途查找模型，配置供应商、请求兼容项与角色模型；在会话中选择思考强度、采样参数和 OAuth 账户。", "Find models by purpose, configure providers, request options and role assignments. Choose thinking effort, sampling and an OAuth account per session.") },
+  { shot: "capabilities", icon: "boxes", tab: t("能力", "Capabilities"), title: t("Skills 与 MCP", "Skills & MCP"), text: t("集中管理 Skills、Plugins、MCP 和命令；动态挂载或重启 MCP，查看已学习技能的来源，并可按需忘记。", "Manage Skills, Plugins, MCP and commands. Mount or restart MCP servers and inspect the provenance of learned skills, with an option to forget them.") },
+  { shot: "settings", icon: "settings", tab: t("设置", "Settings"), title: t("设置与诊断", "Settings & Diagnostics"), text: t("按分组搜索设置，查看配置来源；诊断中心提供进程与内存信息，中英文切换保留正在编辑的内容。", "Search grouped settings and inspect where values come from. Check processes and memory in Diagnostics; language switches preserve your edits.") },
 ];
