@@ -4,12 +4,15 @@ import {
   chipCopyToken,
   displayDocForUserMessage,
   displayDocFromSerializedText,
+  hasSerializedReference,
   quoteMentionPath,
   serializeChip,
   serializeDoc,
   snapshotFromDoc,
+  snapshotFromText,
   snapshotFromTextAndImages,
 } from "./serialize";
+import { canUseNativeSessionReference } from "./sessionReference";
 import { attachUserThumbs } from "../conversation/userMessageThumbs";
 
 it("localizes stored image labels while preserving IDs, image order, and legacy serialization", () => {
@@ -347,5 +350,27 @@ describe("displayDocFromSerializedText", () => {
         },
       },
     });
+  });
+
+  it("keeps trailing punctuation outside session:// URIs and does not treat raw session:// as a framed paste reference", () => {
+    const id = "019344b4-5c01-7450-a3c4-fc7a91c3d6fb";
+    expect(hasSerializedReference(`Docs: session://${id} and @src/App.tsx`)).toBe(false);
+
+    const english = displayDocFromSerializedText(`See session://${id}.`, undefined, false);
+    expect(english.nodes).toEqual([
+      { type: "text", value: "See " },
+      { type: "chip", chip: expect.objectContaining({ kind: "session", sessionReference: { sessionId: id, messages: [] } }) },
+      { type: "text", value: "." },
+    ]);
+
+    const chinese = snapshotFromText(`参考 session://${id}。`);
+    expect(chinese.doc.nodes).toEqual([
+      { type: "text", value: "参考 " },
+      { type: "chip", chip: expect.objectContaining({ kind: "session", sessionReference: { sessionId: id, messages: [] } }) },
+      { type: "text", value: "。" },
+    ]);
+
+    expect(canUseNativeSessionReference({ sessionId: id, matches: [], messages: [] }, { nativeAvailable: true })).toBe(false);
+    expect(canUseNativeSessionReference({ sessionId: id, messages: [] }, { nativeAvailable: true })).toBe(true);
   });
 });

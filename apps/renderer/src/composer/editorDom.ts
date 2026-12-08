@@ -485,6 +485,19 @@ export function findMentionToken(editor: HTMLElement, query: string, trigger: "@
   return found;
 }
 
+export function clearMention(mention: MentionQuery): void {
+  const document = mention.textNode.ownerDocument!;
+  const window = document.defaultView!;
+  mention.textNode.replaceData(mention.start, mention.end - mention.start, "");
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  range.setStart(mention.textNode, mention.start);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 export function replaceMention(mention: MentionQuery, chipEl: HTMLSpanElement): void {
   const document = mention.textNode.ownerDocument!;
   const window = document.defaultView!;

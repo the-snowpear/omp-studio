@@ -2,7 +2,7 @@ import { useSurfaceDocument, surfaceWindow } from "../dock/SurfaceContext";
 import { GitHubReferencePreview } from "./GitHubReferencePreview";
 import { SessionReferenceDialog } from "./SessionReferenceDialog";
 import { useSessionReferences } from "./SessionReferences";
-import { canUseNativeSessionReference, isSessionIdCandidate, parseSessionUri, sameSessionSource, sessionReferenceChip, sessionReferenceLabel, SESSION_REFERENCE_START, type SessionReference } from "./sessionReference";
+import { canUseNativeSessionReference, isSessionIdCandidate, matchesSessionReference, mergeLocatedSessionReference, parseSessionUri, sessionReferenceChip, sessionReferenceLabel, SESSION_REFERENCE_START, type SessionReference } from "./sessionReference";
 import type { GitHubReferenceSnapshot } from "./githubReference";
 import type { GitCommitReferenceSnapshot } from "./gitCommitReference";
 import type { BrowserReferenceSnapshot } from "./browserReference";
@@ -63,6 +63,7 @@ import {
   renumberImageChips,
   relabelChipElement,
   syncChipTruncation,
+  clearMention,
   replaceMention,
   writeDoc,
 } from "./editorDom";
@@ -297,7 +298,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   useEffect(() => { setSecretNaming(undefined); }, [secretChannel?.sessionId]);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const [githubPreview, setGithubPreview] = useState<GitHubReferenceSnapshot | GitCommitReferenceSnapshot | BrowserReferenceSnapshot>();
-  const [sessionPreview, setSessionPreview] = useState<{ chipId: string; reference: SessionReference; url?: string; nativeFallback?: boolean }>();
+  const [sessionPreview, setSessionPreview] = useState<{ chipId: string; reference: SessionReference; atomUrl?: string }>();
   const access = useSessionReferences();
   const lookupSessions = sessionReferences ? access : null;
   const savedCaret = useRef<Range | null>(null);
@@ -495,15 +496,24 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
 
   const buildSessionChip = (
     reference: SessionReference,
-    options?: { readonly id?: string | undefined; readonly url?: string | undefined; readonly nativeFallback?: boolean | undefined },
+    options?: { readonly id?: string | undefined; readonly atomUrl?: string | undefined },
   ): ComposerChip => {
     const crossEnvironment = !!reference.source && access?.crossEnvironment(reference.source) === true;
     const native = canUseNativeSessionReference(reference, {
-      nativeAvailable: nativeMentionsAvailable ?? options?.nativeFallback ?? false,
+      nativeAvailable: nativeMentionsAvailable ?? (options?.atomUrl !== undefined),
       crossEnvironment,
     });
-    const chip = sessionReferenceChip(reference, zh, { native, ...(options?.url ? { url: options.url } : {}) });
+    const chip = sessionReferenceChip(reference, zh, { native, ...(options?.atomUrl ? { url: options.atomUrl } : {}) });
     return options?.id ? { ...chip, id: options.id } : chip;
+  };
+
+  const openSessionPreview = (chip: Omit<ComposerChip, "image">): void => {
+    if (!chip.sessionReference) return;
+    setSessionPreview({
+      chipId: chip.id,
+      reference: chip.sessionReference,
+      ...(chip.atom?.type === "mention" ? { atomUrl: chip.atom.url } : {}),
+    });
   };
 
   const refreshSessionChips = (editor: HTMLElement) => {
@@ -641,8 +651,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     dictationEditorRef.current?.beforeEdit();
     const chip: ComposerChip = draft.sessionReference
       ? buildSessionChip(draft.sessionReference, {
-          ...(draft.id ? { id: draft.id } : {}),
-          ...(draft.atom?.type === "mention" ? { url: draft.atom.url, nativeFallback: true } : {}),
+          id: draft.id,
+          atomUrl: draft.atom?.type === "mention" ? draft.atom.url : undefined,
         })
       : { ...draft, id: draft.id ?? newChipId() };
     if (chip.image) imagesRef.current.set(chip.id, chip.image);
@@ -1184,19 +1194,12 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
           messages: [],
         };
         if (existingSessionChip(editor, reference)) {
-          if (at) {
-            at.textNode.replaceData(at.start, at.end - at.start, "");
-            const range = document.createRange();
-            range.setStart(at.textNode, at.start);
-            range.collapse(true);
-            window.getSelection()?.removeAllRanges();
-            window.getSelection()?.addRange(range);
-          }
+          if (at) clearMention(at);
           setMention(null);
           emit();
           return;
         }
-        const chip = buildSessionChip(reference, { url, nativeFallback: true });
+        const chip = buildSessionChip(reference, { atomUrl: url });
         const el = createChipElement(chip, document, zh);
         if (at) replaceMention(at, el);
         else insertNodesAtCaret(editor, [el, document.createTextNode(" ")]);
@@ -1208,24 +1211,17 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
           void lookupSessions.locate(sessionId).then(matches => {
             if (epoch !== attachmentEpoch.current || editorRef.current !== editor) return;
             const currentEl = sessionChipElements(editor).find(node => parseChipPayload(node.dataset.chip ?? "")?.id === chipId);
-            if (!currentEl) return;
-            const current = parseChipPayload(currentEl.dataset.chip ?? "");
-            if (!current?.sessionReference || current.sessionReference.source) return;
-            const sameEnvMatches = matches.filter(match => !access?.crossEnvironment(match));
-            const picked = sameEnvMatches.length === 1
-              ? sameEnvMatches[0]
-              : sameEnvMatches.find(match => match.workspaceId === workspaceId)
-                ?? (matches.length === 1 ? matches[0] : undefined);
-            const nextRef: SessionReference = picked
-              ? { ...current.sessionReference, source: picked, ...(matches.length > 1 ? { matches } : {}) }
-              : matches.length > 1
-                ? { ...current.sessionReference, matches }
-                : current.sessionReference;
-            if (nextRef === current.sessionReference) return;
+            const current = currentEl ? parseChipPayload(currentEl.dataset.chip ?? "") : null;
+            const nextRef = current?.sessionReference
+              ? mergeLocatedSessionReference(current.sessionReference, matches, {
+                  workspaceId,
+                  isCrossEnvironment: source => access?.crossEnvironment(source) === true,
+                })
+              : null;
+            if (!currentEl || !current || !nextRef) return;
             currentEl.dataset.chip = chipPayload(buildSessionChip(nextRef, {
               id: chipId,
-              url: current.atom?.type === "mention" ? current.atom.url : url,
-              nativeFallback: true,
+              atomUrl: current.atom?.type === "mention" ? current.atom.url : url,
             }));
             refreshSessionChips(editor);
             syncChipTruncation(editor);
@@ -1438,12 +1434,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const existingSessionChip = (editor: HTMLElement, reference: SessionReference, matchExcerpts = false) =>
     sessionChipElements(editor).find(element => {
       const existing = parseChipPayload(element.dataset.chip ?? "")?.sessionReference;
-      if (existing?.sessionId !== reference.sessionId) return false;
-      const sameOrigin = existing.source && reference.source
-        ? sameSessionSource(existing.source, reference.source)
-        : (!existing.source || !access?.crossEnvironment(existing.source))
-          && (!reference.source || !access?.crossEnvironment(reference.source));
-      return sameOrigin
+      return !!existing
+        && matchesSessionReference(existing, reference, source => access?.crossEnvironment(source) === true)
         && (!matchExcerpts || JSON.stringify(existing.messages) === JSON.stringify(reference.messages));
     });
 
@@ -1936,11 +1928,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       if (payload?.reference) { event.preventDefault(); setGithubPreview(payload.reference); return; }
       if (payload?.sessionReference) {
         event.preventDefault();
-        setSessionPreview({
-          chipId: payload.id,
-          reference: payload.sessionReference,
-          ...(payload.atom?.type === "mention" ? { url: payload.atom.url, nativeFallback: true } : {}),
-        });
+        openSessionPreview(payload);
         return;
       }
       if (payload?.kind === "paste" && payload.atom?.type === "paste") {
@@ -2193,13 +2181,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
           const payload = capsule ? parseChipPayload(capsule.dataset.chip ?? "") : null;
           if (payload?.reference && !target.closest(".cm-chip-x")) setGithubPreview(payload.reference);
           const chipId = chipRemoveTarget(event.target);
-          if (payload?.sessionReference && chipId === null) {
-            setSessionPreview({
-              chipId: payload.id,
-              reference: payload.sessionReference,
-              ...(payload.atom?.type === "mention" ? { url: payload.atom.url, nativeFallback: true } : {}),
-            });
-          }
+          if (payload?.sessionReference && chipId === null) openSessionPreview(payload);
           if (payload?.kind === "paste" && payload.atom?.type === "paste" && chipId === null) {
             setPastePreview({ chipId: payload.id, label: payload.label, atom: payload.atom });
           }
@@ -2305,7 +2287,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     {sessionPreview ? <SessionReferenceDialog
       reference={sessionPreview.reference}
       initialSources={sessionPreview.reference.matches}
-      nativeAvailable={nativeMentionsAvailable ?? sessionPreview.nativeFallback}
+      nativeAvailable={nativeMentionsAvailable ?? (sessionPreview.atomUrl !== undefined)}
       onClose={() => setSessionPreview(undefined)}
       onSave={reference => {
         const editor = editorRef.current;
@@ -2313,8 +2295,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         if (!editor || !element) return;
         element.dataset.chip = chipPayload(buildSessionChip(reference, {
           id: sessionPreview.chipId,
-          ...(sessionPreview.url ? { url: sessionPreview.url } : {}),
-          ...(sessionPreview.nativeFallback ? { nativeFallback: true } : {}),
+          atomUrl: sessionPreview.atomUrl,
         }));
         refreshSessionChips(editor);
         syncChipTruncation(editor);

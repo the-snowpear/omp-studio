@@ -36,6 +36,11 @@ export function isSessionIdCandidate(text: string): boolean {
   return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(text);
 }
 
+export type SessionMentionAtom = Extract<RichTextAtom, { type: "mention" }>;
+
+const SESSION_URI_RE = /session:\/\/[^\s<>)\]}"'`，。；：！？]+/gu;
+const TRAILING_URI_PUNCTUATION = /[.,;:!?]+$/u;
+
 export function parseSessionUri(url: string): string | undefined {
   if (!url.startsWith("session://")) return undefined;
   const raw = url.slice("session://".length).split(/[/?#]/u, 1)[0]?.trim();
@@ -48,11 +53,27 @@ export function parseSessionUri(url: string): string | undefined {
   }
 }
 
+export function nextSessionUri(
+  text: string,
+  from: number,
+  isBoundary: (index: number) => boolean,
+): { readonly start: number; readonly end: number; readonly url: string; readonly sessionId: string } | null {
+  if (!text.includes("session://")) return null;
+  SESSION_URI_RE.lastIndex = from;
+  for (let match = SESSION_URI_RE.exec(text); match; match = SESSION_URI_RE.exec(text)) {
+    if (!isBoundary(match.index)) continue;
+    const url = match[0].replace(TRAILING_URI_PUNCTUATION, "");
+    const sessionId = parseSessionUri(url);
+    if (sessionId) return { start: match.index, end: match.index + url.length, url, sessionId };
+  }
+  return null;
+}
+
 export function sessionMentionAtom(
   reference: SessionReference,
   label: string,
   url = `session://${reference.sessionId}`,
-): Extract<RichTextAtom, { type: "mention" }> {
+): SessionMentionAtom {
   return {
     type: "mention",
     url,
@@ -65,11 +86,63 @@ export function canUseNativeSessionReference(
   reference: SessionReference,
   options: { readonly nativeAvailable?: boolean; readonly crossEnvironment?: boolean } = {},
 ): boolean {
-  if (!options.nativeAvailable) return false;
-  if (reference.messages.length > 0) return false;
-  if (options.crossEnvironment) return false;
-  if (!reference.source && (reference.matches?.length ?? 0) > 1) return false;
+  if (!options.nativeAvailable || reference.messages.length > 0 || options.crossEnvironment) return false;
+  if (!reference.source && reference.matches !== undefined) return false;
   return true;
+}
+
+export function sessionChipFromMention(atom: SessionMentionAtom, zh: boolean): ComposerChip | null {
+  const sessionId = parseSessionUri(atom.url);
+  if (!sessionId) return null;
+  const title = atom.label && atom.label !== atom.url ? atom.label : undefined;
+  const reference: SessionReference = { sessionId, ...(title ? { title } : {}), messages: [] };
+  return {
+    id: newChipId(),
+    kind: "session",
+    label: sessionReferenceLabel(reference, zh),
+    sessionReference: reference,
+    atom,
+  };
+}
+
+export function sessionChipWire(
+  chip: ComposerChip,
+): { readonly kind: "native"; readonly atom: SessionMentionAtom } | { readonly kind: "inline"; readonly text: string } | null {
+  if (chip.kind !== "session" || !chip.sessionReference) return null;
+  if (chip.sessionReference.messages.length === 0 && chip.atom?.type === "mention") {
+    return { kind: "native", atom: chip.atom };
+  }
+  return { kind: "inline", text: serializeSessionReference(chip.sessionReference) };
+}
+
+export function matchesSessionReference(
+  existing: SessionReference,
+  incoming: SessionReference,
+  isCrossEnvironment?: (source: SessionReferenceSource) => boolean,
+): boolean {
+  if (existing.sessionId !== incoming.sessionId) return false;
+  if (existing.source && incoming.source) return sameSessionSource(existing.source, incoming.source);
+  const cross = (source?: SessionReferenceSource) => !!source && isCrossEnvironment?.(source) === true;
+  return !cross(existing.source) && !cross(incoming.source);
+}
+
+export function mergeLocatedSessionReference(
+  reference: SessionReference,
+  matches: readonly SessionReferenceSource[],
+  options: {
+    readonly workspaceId?: string | undefined;
+    readonly isCrossEnvironment?: ((source: SessionReferenceSource) => boolean) | undefined;
+  } = {},
+): SessionReference | null {
+  if (reference.source) return null;
+  const sameEnv = matches.filter(match => options.isCrossEnvironment?.(match) !== true);
+  const picked = sameEnv.length === 1
+    ? sameEnv[0]
+    : sameEnv.find(match => match.workspaceId === options.workspaceId)
+      ?? (matches.length === 1 ? matches[0] : undefined);
+  if (picked) return { ...reference, source: picked, ...(matches.length > 1 ? { matches } : {}) };
+  if (matches.length > 1) return { ...reference, matches };
+  return null;
 }
 
 export function sessionSourceKey(source: SessionReferenceSource): string {

@@ -338,3 +338,26 @@ it("keeps preview @chat: session mentions working across zh -> en -> zh switches
   rerender(renderView("zh"));
   await waitFor(() => expect(screen.getByRole("button", { name: "跟踪上游 pi-web 更新到 omp-web" })).toBeTruthy());
 });
+
+it("keeps pasted prose containing session:// plain and falls back to ID-only when a session cannot be located", async () => {
+  mockDialog();
+  const client = localClient();
+  vi.spyOn(client, "query").mockResolvedValue([] as never);
+  const ref = createRef<ChipComposerHandle>();
+  render(wrap(client, <ChipComposer ref={ref} secrets={false} sessionReferences nativeMentionsAvailable />));
+  const editor = screen.getByRole("textbox");
+
+  // Pasted prose mentioning session:// and @file must stay plain text, not turn into chips.
+  const prose = `Docs: use session://${sourceId} and @src/App.tsx to inspect.`;
+  paste(editor, prose);
+  expect(editor.querySelectorAll(".cm-chip")).toHaveLength(0);
+  expect(ref.current!.getSnapshot().text).toBe(prose);
+
+  // A session capsule whose locate() returns no matches must not claim native on-demand reading.
+  act(() => ref.current!.setSnapshot(snapshotFromText(`session://${sourceId}`)));
+  fireEvent.click(screen.getByRole("button", { name: "Session 019344b4" }));
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByText("Source session not found");
+  expect(within(dialog).getByText("Session ID only")).toBeTruthy();
+  expect(within(dialog).queryByText("Runtime reads the session on demand")).toBeNull();
+});
