@@ -1,4 +1,5 @@
 import type { ComposerMentionCategory, ComposerMentionItem, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
+import { parseSessionUri } from "./sessionReference";
 import type { MentionCandidate } from "./types";
 
 export const MENTION_SCOPES = ["files", "models", "chat", "vcs", "mcp", "ssh", "secrets"] as const;
@@ -26,7 +27,7 @@ export function scopedMentionQuery(scope: ComposerMentionCategory, query: string
 }
 
 export function mentionCategory(item: MentionCandidate): ComposerMentionCategory | "skills" {
-  return item.category ?? ({ model: "models", agent: "chat", secret: "secrets", skill: "skills", file: "files", dir: "files" } as const)[item.kind];
+  return item.category ?? ({ model: "models", agent: "chat", session: "chat", secret: "secrets", skill: "skills", file: "files", dir: "files" } as const)[item.kind];
 }
 
 /** Group candidates by first-seen category so visual list order matches keyboard activeIndex. */
@@ -112,12 +113,13 @@ export function nativeMentionCandidate(item: ComposerMentionItem): MentionCandid
   }
   const url = item.insertText;
   const isAgent = url.startsWith("agent://");
+  const isSession = parseSessionUri(url) !== undefined;
   const rest = isAgent ? url.slice("agent://".length) : "";
   const localAgent = isAgent && !!rest && rest !== "all" && !/^\d+$/u.test(rest) && !rest.includes("/");
   return {
     id: item.id,
     label: item.label,
-    kind: isAgent ? "agent" : item.directory ? "dir" : "file",
+    kind: isAgent ? "agent" : isSession ? "session" : item.directory ? "dir" : "file",
     category: item.category,
     insertText: url,
     ...(item.appendSpace === false ? { appendSpace: false } : {}),

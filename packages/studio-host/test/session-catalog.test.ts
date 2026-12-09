@@ -27,14 +27,22 @@ async function sessionFile(
 test("catalog keeps persisted approval waits beyond the title prefix and clears nested waits on parent repair", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-studio-catalog-approval-"));
   const file = join(root, "approval.jsonl");
+  const activityAt = "2026-08-23T03:00:00.000Z";
   const records = [
     { type: "session", id: "waiting", cwd: root, studioOrigin: "studio-host" },
     { type: "title", title: "Awaiting approval" },
     { type: "message", id: "user", parentId: null, message: { role: "user", content: "x".repeat(70000) } },
     { type: "custom", id: "ask", parentId: "user", customType: "tool_approval_requested", data: { toolCallId: "nested", parentToolCallId: "eval" } },
+    { type: "message", id: "failed", parentId: "ask", timestamp: activityAt, message: { role: "assistant", stopReason: "error" } },
   ];
   await writeFile(file, records.map(row => JSON.stringify(row)).join("\n") + "\n");
   const options = { sessionsRoot: root, archiveRoot: join(root, "missing"), prefixBytes: 65536 };
+  const workspaces = [{ workspaceId: "project", canonicalPath: root }];
+  await scanSessionCatalog({ ...options, locate: { sessionId: "wait", workspaces, allowPrefix: true } });
+  for (const locate of [{ sessionId: "waiting", workspaces }, { sessionIds: ["waiting"], workspaces }]) {
+    const [entry] = (await scanSessionCatalog({ ...options, locate })).sessions;
+    assert.deepEqual([entry?.lastActivityAt, entry?.waitingForApproval, entry?.lastTurnError], [activityAt, true, true]);
+  }
   assert.equal((await scanSessionCatalog(options)).sessions[0]?.waitingForApproval, true);
   await writeFile(file, [...records, { type: "message", id: "repair", parentId: "ask", message: { role: "toolResult", toolCallId: "eval", content: "Interrupted" } }].map(row => JSON.stringify(row)).join("\n") + "\n");
   assert.equal((await scanSessionCatalog(options)).sessions[0]?.waitingForApproval, undefined);
@@ -174,7 +182,7 @@ test("locates exact session IDs in registered workspaces, including the cold arc
   ]);
 });
 
-test("single-session locate reaches a metadata-only session the list views hide", async () => {
+test("locate hides metadata-only prefix matches but keeps exact and batch provisional lookups", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-studio-catalog-locate-empty-"));
   const project = join(root, "project");
   await mkdir(project);
@@ -184,13 +192,28 @@ test("single-session locate reaches a metadata-only session the list views hide"
     JSON.stringify({ type: "model_change", provider: "test", modelId: "test" }),
   ];
   await writeFile(join(project, "fresh.jsonl"), `${metadata.join("\n")}\n`);
-  const hidden = await scanSessionCatalog({ sessionsRoot: root, includeCliSessions: true });
-  assert.deepEqual(hidden.sessions, []);
-  const located = await scanSessionCatalog({
-    sessionsRoot: root, includeCliSessions: true,
-    locate: { sessionId: "fresh-id", workspaces: [{ workspaceId: "ws-one", canonicalPath: project }] },
-  });
-  assert.deepEqual(located.sessions.map(entry => [entry.sessionId, entry.workspaceId, entry.archived]), [["fresh-id", "ws-one", false]]);
+  await sessionFile(project, "started", { type: "session", id: "fresh-started", cwd: project, studioOrigin: "studio-host" });
+  const options = { sessionsRoot: root, includeCliSessions: true };
+  const workspaces = [{ workspaceId: "ws-one", canonicalPath: project }];
+  const hidden = await scanSessionCatalog(options);
+  assert.deepEqual(hidden.sessions.map(entry => entry.sessionId), ["fresh-started"]);
+
+  const prefix = { sessionId: "FRESH-", allowPrefix: true, workspaces };
+  const populated = await scanSessionCatalog({ ...options, locate: prefix });
+  assert.deepEqual(populated.sessions.map(entry => entry.sessionId), ["fresh-started"]);
+  const emptyOnly = await scanSessionCatalog({ ...options, locate: { ...prefix, sessionId: "fresh-i" } });
+  assert.deepEqual(emptyOnly.sessions, []);
+  const includeEmpty = await scanSessionCatalog({ ...options, includeEmptySessions: true, locate: prefix });
+  assert.deepEqual(includeEmpty.sessions.map(entry => entry.sessionId).sort(), ["fresh-id", "fresh-started"]);
+
+  for (const locate of [
+    { sessionId: "fresh-id", workspaces },
+    { sessionIds: ["fresh-id"], workspaces },
+    { sessionId: "FRESH-ID", allowPrefix: true, workspaces },
+  ]) {
+    const located = await scanSessionCatalog({ ...options, locate });
+    assert.deepEqual(located.sessions.map(entry => [entry.sessionId, entry.workspaceId, entry.archived]), [["fresh-id", "ws-one", false]]);
+  }
 });
 
 test("session catalog handles title slots, unknown origins, duplicates, corruption, oversize, and symlinks", async (t) => {
@@ -450,7 +473,7 @@ test("catalog caches old untitled sessions and empty shells while refreshing act
   let clock = Date.now();
   const activeTime = new Date(clock);
   const oldTime = new Date(clock - 60_000);
-  const header = (id: string) => JSON.stringify({ type: "session", id, studioOrigin: "studio-host" }) + "\n";
+  const header = (id: string) => JSON.stringify({ type: "session", id, cwd: root, studioOrigin: "studio-host" }) + "\n";
   const slot = (title: string) => JSON.stringify({ type: "title", title, pad: " ".repeat(220 - title.length) }) + "\n";
   const message = JSON.stringify({ type: "message", message: { role: "user", content: "hello" } }) + "\n";
   const active = join(root, "active.jsonl");
@@ -479,6 +502,11 @@ test("catalog caches old untitled sessions and empty shells while refreshing act
     t.mock.method(Date, "now", () => clock);
     syncBuiltinESMExports();
     const options = { sessionsRoot: root };
+    const located = await scanSessionCatalog({ ...options, locate: {
+      sessionId: "OLD-", allowPrefix: true, workspaces: [{ workspaceId: "project", canonicalPath: root }],
+    } });
+    assert.equal(located.sessions.length, 3, "prefix lookup excludes the three metadata-only shells");
+    assert.equal(streams.mock.callCount(), 0, "even a cold prefix lookup only reads bounded headers");
     assert.equal((await scanSessionCatalog(options)).sessions.length, 4);
     const initialOpens = opened.length;
     const initialStreams = streams.mock.callCount();

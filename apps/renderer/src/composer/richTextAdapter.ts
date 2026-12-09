@@ -1,7 +1,9 @@
 import type { RichText, RichTextAtom, RichTextPart, SecretAtom } from "@omp-studio/studio-protocol";
 import type { PromptTextInput } from "@omp-studio/client-contract";
-import { defaultImageChipLabel, normalizeDoc, serializeChip, snapshotFromDoc } from "./serialize";
-import { fileLabel, newChipId, type ComposerChip, type ComposerDoc, type ComposerSnapshot, type PromptImage } from "./types";
+import { magicKeywordPrefix, type MagicKeyword } from "../composerMode";
+import { defaultImageChipLabel, normalizeDoc, parseFramedReferences, serializeChip, snapshotFromDoc } from "./serialize";
+import { sessionChipFromMention, sessionChipWire } from "./sessionReference";
+import { fileLabel, newChipId, type ComposerChip, type ComposerDoc, type ComposerNode, type ComposerSnapshot, type PromptImage } from "./types";
 
 export const RICH_TEXT_CLIPBOARD_TYPE = "application/x-omp-richtext";
 
@@ -32,6 +34,8 @@ export function composerDocToRichText(doc: ComposerDoc): readonly RichTextPart[]
     if (node.type === "text") return [node.value];
     const chip = node.chip;
     if (chip.kind === "mode") return [];
+    const sessionWire = sessionChipWire(chip);
+    if (sessionWire) return [sessionWire.kind === "native" ? sessionWire.atom : sessionWire.text];
     if (chip.kind === "secret" && chip.secretAtom) {
       return [{ type: "secret", ...secretFields(chip.secretAtom) }];
     }
@@ -58,11 +62,15 @@ export function composerDocToRichText(doc: ComposerDoc): readonly RichTextPart[]
   });
 }
 
-export function richTextToComposerDoc(rich: RichText, options: { sessionId?: string; images?: readonly PromptImage[]; zh?: boolean } = {}): ComposerDoc {
-  const { sessionId, images, zh = true } = options;
-  return normalizeDoc({ nodes: flattenRichText(rich).map(part => {
-    if (typeof part === "string" || part.type === "md") return { type: "text" as const, value: typeof part === "string" ? part : part.data };
-    if (part.type === "secret") return { type: "chip" as const, chip: secretChip({ kind: "secret", ...part }, sessionId, zh) };
+export function richTextToComposerDoc(
+  rich: RichText,
+  options: { sessionId?: string; images?: readonly PromptImage[]; zh?: boolean; parseReferences?: boolean } = {},
+): ComposerDoc {
+  const { sessionId, images, zh = true, parseReferences = true } = options;
+  return normalizeDoc({ nodes: flattenRichText(rich).flatMap((part): ComposerNode[] => {
+    if (typeof part === "string") return parseReferences ? parseFramedReferences(part, zh) : (part.length > 0 ? [{ type: "text", value: part }] : []);
+    if (part.type === "md") return [{ type: "text", value: part.data }];
+    if (part.type === "secret") return [{ type: "chip", chip: secretChip({ kind: "secret", ...part }, sessionId, zh) }];
     let chip: ComposerChip;
     const sessionRef = sessionId ? { sessionId, ...("ref" in part && part.ref !== undefined ? { ref: part.ref } : {}) } : undefined;
     switch (part.type) {
@@ -74,15 +82,25 @@ export function richTextToComposerDoc(rich: RichText, options: { sessionId?: str
       case "paste": chip = { id: newChipId(), kind: "paste", label: `${zh ? "粘贴" : "Paste"}${part.n}`, atom: part, ...(sessionRef ? { sessionRef } : {}) }; break;
       case "model": chip = { id: newChipId(), kind: "model", label: part.name, name: part.selector, atom: part, ...(sessionRef ? { sessionRef } : {}) }; break;
       case "skill": chip = { id: newChipId(), kind: "skill", label: part.name, name: part.name, ...(part.path ? { path: part.path } : {}), atom: part }; break;
-      case "mention": chip = { id: newChipId(), kind: part.category === "folder" ? "dir" : part.category === "agent" || part.url.startsWith("agent://") ? "agent" : part.url.startsWith("session://") ? "session" : "file", label: part.label || fileLabel(part.url), path: part.url, atom: part }; break;
+      case "mention":
+        if (part.url.startsWith("session://")) {
+          const session = sessionChipFromMention(part, zh);
+          if (session) return [{ type: "chip", chip: session }];
+          if (part.category === "chat") return [{ type: "text", value: part.url }];
+        }
+        chip = { id: newChipId(), kind: part.category === "folder" ? "dir" : part.category === "agent" || part.url.startsWith("agent://") ? "agent" : "file", label: part.label || fileLabel(part.url), path: part.url, atom: part };
+        break;
     }
-    return { type: "chip" as const, chip };
+    return [{ type: "chip", chip }];
   }) });
 }
 
 /** The send path must use this rather than picking just text/images from a draft. */
-export function promptInputFromSnapshot(snapshot: ComposerSnapshot, text = snapshot.text): PromptTextInput {
-  return { text, richText: snapshot.richText ?? composerDocToRichText(snapshot.doc), ...(snapshot.images.length ? { images: [...snapshot.images] } : {}) };
+export function promptInputFromSnapshot(snapshot: ComposerSnapshot, keyword: MagicKeyword | null = null): PromptTextInput {
+  const text = snapshot.text.trim();
+  const prefix = magicKeywordPrefix(text, keyword);
+  const parts = snapshot.richText ?? composerDocToRichText(snapshot.doc);
+  return { text: prefix + text, richText: prefix ? [prefix, ...parts] : parts, ...(snapshot.images.length ? { images: [...snapshot.images] } : {}) };
 }
 
 export function snapshotFromRichText(rich: RichText, options: Parameters<typeof richTextToComposerDoc>[1] = {}): ComposerSnapshot {

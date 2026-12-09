@@ -124,9 +124,9 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
   const liveSnapshot = snapshotFrom(state);
   const sessionLive = liveSnapshot !== undefined;
   const sessionBusy = liveSnapshot?.isStreaming === true || liveSnapshot?.isCompacting === true;
-  // Runtime 18.20.2 forks a streaming session (the running turn stays in the original);
-  // compaction still rewrites history, so it keeps blocking Fork.
-  const forkBusy = liveSnapshot?.isCompacting === true;
+  // The confirmation dialog distinguishes modern non-interrupting forks from legacy forks.
+  const forkLive = preview || sessionLive;
+  const forkBusy = !preview && liveSnapshot?.isCompacting === true;
   const sessionActionReason = !sessionLive ? t("common.unavailable") : t("common.loading");
   const zh = resolvedLanguage === "zh";
   const previewProject = findPreviewProject(chrome.previewProjectId, zh);
@@ -309,7 +309,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
                 <ThreadActionMenuItems
                   live={sessionLive}
                   busy={sessionBusy}
-                  forkBusy={forkBusy}
+                  forkBusy={forkBusy} forkLive={forkLive}
                   compacting={liveSnapshot?.isCompacting === true}
                   compactPending={chrome.compactPending}
                   reason={sessionActionReason}
@@ -351,9 +351,9 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
         </nav>
         <button
           className="icon-btn"
-          data-tip={sessionLive && !forkBusy ? t("shell.tipForkThread") : sessionActionReason}
+          data-tip={forkLive && !forkBusy ? t("shell.tipForkThread") : sessionActionReason}
           aria-label={t("shell.forkThread")}
-          disabled={!sessionLive || forkBusy}
+          disabled={!forkLive || forkBusy}
           onClick={() => run(chrome.onForkThread)}
         ><Icon name="fork" /></button>
         <button
@@ -493,10 +493,10 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
       source={{ project: crumbProject, branch: crumbBranch, path: preview ? previewProject?.path : realActiveWorkspace?.root, connection: executionTarget.id === null ? undefined : executionTarget.name }}
       status={floatingStatus} onDetailsChange={setFloatingDetails}
       windowed={windowed} projectMenu={close => projectMenu(action => { close(); run(action); }, true)} branchMenu={close => branchMenu(action => { close(); run(action); }, true)}
-      threadActions={{ disabled: preview || !sessionLive || !!liveSnapshot?.isCompacting, forkDisabled: preview || !sessionLive || forkBusy, reason: preview ? t("common.unavailableInPreview") : sessionActionReason, onFork: () => run(chrome.onForkThread), onHandoff: () => run(chrome.onHandoffThread) }}
+      threadActions={{ disabled: preview || !sessionLive || !!liveSnapshot?.isCompacting, forkDisabled: !forkLive || forkBusy, reason: preview ? t("common.unavailableInPreview") : sessionActionReason, onFork: () => run(chrome.onForkThread), onHandoff: () => run(chrome.onHandoffThread) }}
       sessionMenu={close => {
         const finish = (action: () => void) => { close(); run(action); };
-        return <><ThreadActionMenuItems live={!preview && sessionLive} busy={sessionBusy} forkBusy={forkBusy} compacting={liveSnapshot?.isCompacting === true} compactPending={chrome.compactPending} reason={preview ? t("common.unavailableInPreview") : sessionActionReason}
+        return <><ThreadActionMenuItems live={!preview && sessionLive} busy={sessionBusy} forkBusy={forkBusy} forkLive={forkLive} compacting={liveSnapshot?.isCompacting === true} compactPending={chrome.compactPending} reason={preview ? t("common.unavailableInPreview") : sessionActionReason}
           onRename={() => finish(chrome.onRenameThread)} onFork={() => finish(chrome.onForkThread)} onHandoff={() => finish(chrome.onHandoffThread)} onCompact={() => finish(chrome.onCompactThread)} onExport={() => finish(chrome.onExportThread)} onHistory={() => finish(() => { revealMainWindow(); onRoute("history"); })} />
           <CopySessionMenuItem identity={chrome.sessionCopyIdentity} onClose={close} />
           {chrome.compactPending || liveSnapshot?.isCompacting ? <MenuItem icon="x" disabled={preview || !sessionLive} onClick={() => finish(chrome.onCancelCompact)}>{t("common.cancel")}</MenuItem> : null}

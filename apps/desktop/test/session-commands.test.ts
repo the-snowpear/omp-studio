@@ -9,12 +9,12 @@ import { test } from "node:test";
 import type { HostCatalogEntry, HostSessionCatalogProvider } from "@omp-studio/host-client-api";
 import type { CommandRequestId } from "@omp-studio/client-contract";
 import { threadIdFor } from "@omp-studio/host-client-api";
-import { ArtifactLibrary, SessionDeleteServiceError, type StudioSessionArchiveService, type StudioSessionDeleteService } from "@omp-studio/studio-host";
+import { ArtifactLibrary, CommandLedger, StudioRuntimeSessionController, SessionDeleteServiceError, type StudioBridgeClient, type StudioSessionArchiveService, type StudioSessionDeleteService } from "@omp-studio/studio-host";
 import type { DesktopRuntimeSession, DesktopSessionSwitchIntent } from "../src/host-composition.js";
-import type { ThreadId } from "@omp-studio/studio-protocol";
+import type { ThreadId, StudioOperation, StudioRequest, StudioReceipt, StudioEventEnvelope, ConversationRuntimeEvent, SessionForkResult, OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 
 import type { DesktopInteractionHost } from "../src/interaction-host.js";
-import { createDesktopSemanticCommands } from "../src/session-commands.js";
+import { createDesktopSemanticCommands, createWorkspaceSessionCatalog } from "../src/session-commands.js";
 import { RuntimeMediaFiles } from "../src/runtime-media-files.js";
 
 const T0 = "2026-08-31T03:00:00.000Z";
@@ -54,6 +54,198 @@ const baseOptions = {
   bindSession: () => {},
   interaction: {} as DesktopInteractionHost,
 };
+
+const editorRestore = {
+  editorText: "Review @file and the diagram",
+  editorRichText: ["Review ", { type: "mention", url: "file://src/main.ts", category: "file", label: "main.ts" }, { type: "secret", id: "named-secret" }, { type: "image", n: 1 }],
+  editorImages: [{ type: "image", mimeType: "image/svg+xml", data: "PHN2Zy8+" }],
+} as const;
+
+for (const operation of [
+  { kind: "session.fork", mode: "head" },
+  { kind: "session.fork", mode: "before-user", targetId: "user" },
+  { kind: "session.fork", mode: "after-entry", targetId: "assistant" },
+  { kind: "session.tree.branch", targetId: "user" },
+] as const satisfies readonly StudioOperation[]) {
+  test(`${operation.kind} ${"mode" in operation ? operation.mode : "compat"} preserves the source stream and complete clone receipt`, async () => {
+    let snapshot = { sessionId: "source", runtimeEpoch: 1, stateVersion: 7, isStreaming: true };
+    const result: SessionForkResult = { forked: true, sourceSessionId: "source", newSessionId: "clone", mode: "mode" in operation ? operation.mode : "before-user", hasMessages: false,
+      title: "Clone", keptItemIds: [], ...editorRestore };
+    const requests: StudioRequest[] = [];
+    let rebound = 0, bound = 0, reset = 0;
+    const session = { hello: () => ({}), controller: {
+      publication: () => ({ snapshot }),
+      resetConversationReplay: () => { reset++; },
+      invoke: async (request: StudioRequest) => {
+        requests.push(request);
+        // A source message completes after the Host snapshot is read. A stale
+        // fence must not reject a side clone or force an abort/retry.
+        snapshot = { ...snapshot, stateVersion: snapshot.stateVersion + 1 };
+        if (request.expectedStateVersion !== undefined && request.expectedStateVersion !== snapshot.stateVersion) {
+          return { status: "rejected", error: { code: "STATE_VERSION_CONFLICT", message: "stream advanced" } };
+        }
+        return { status: "completed", result };
+      },
+    } } as unknown as DesktopRuntimeSession;
+    const sessionRef = { current: session };
+    const commands = createDesktopSemanticCommands({ ...baseOptions, sessionRef,
+      synchronizeSessionIdentity: async () => { rebound++; }, bindSession: () => { bound++; } });
+    const receipt = await commands.invoke!(operation, "clone-request" as CommandRequestId);
+    assert.deepEqual(receipt, { ...result, snapshot });
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0]?.operation, operation);
+    assert.equal(requests[0]?.expectedStateVersion, undefined);
+    assert.equal(requests[0]?.runtimeEpoch, 1);
+    assert.equal(rebound, 0); assert.equal(bound, 0); assert.equal(reset, 0);
+    assert.equal(sessionRef.current, session);
+    assert.equal(snapshot.sessionId, "source"); assert.equal(snapshot.isStreaming, true);
+    snapshot = { ...snapshot, stateVersion: 9 }; // source keeps receiving updates
+    assert.equal(session.controller.publication()?.snapshot.stateVersion, 9);
+  });
+}
+
+for (const kind of ["session.fork", "session.tree.branch"] as const) {
+  test(`${kind} still adopts an identity-changing legacy Runtime and preserves its real fields`, async () => {
+    let snapshot = { sessionId: "source", runtimeEpoch: 1, stateVersion: 1 };
+    const result = kind === "session.fork" ? { forked: true, sessionId: "legacy-clone" }
+      : { cancelled: false, sessionId: "legacy-clone", ...editorRestore };
+    let rebound = 0;
+    const session = { hello: () => ({}), controller: {
+      publication: () => ({ snapshot }),
+      invoke: async () => { snapshot = { ...snapshot, sessionId: "legacy-clone", stateVersion: 2 }; return { status: "completed", result }; },
+    } } as unknown as DesktopRuntimeSession;
+    const commands = createDesktopSemanticCommands({ ...baseOptions, sessionRef: { current: session },
+      synchronizeSessionIdentity: async current => { assert.equal(current, session); rebound++; } });
+    const operation = kind === "session.fork" ? { kind } : { kind, targetId: "user" };
+    assert.deepEqual(await commands.invoke!(operation, "legacy-clone" as CommandRequestId), { ...result, snapshot });
+    assert.equal(rebound, 1);
+  });
+}
+
+for (const operation of [
+  { kind: "session.tree.navigate", targetId: "user" },
+  { kind: "session.rewind.execute", targetId: "user", restoreFiles: true, selectedPaths: ["src/main.ts"] },
+  { kind: "session.rewind.undo", rewindId: "rewind-1" },
+] as const satisfies readonly StudioOperation[]) {
+  test(`${operation.kind} clears source replay before receipt delivery and preserves rich editor/file outcomes`, async () => {
+    const snapshot = { sessionId: "source", runtimeEpoch: 1, stateVersion: 3 };
+    const result = { ...editorRestore, rewindId: "rewind-1", previousLeafId: "old", newLeafId: null,
+      leafId: null, cancelled: false, aborted: false, fileRevert: { restoredPaths: ["src/main.ts"], skippedPaths: [] } };
+    const order: string[] = [];
+    const session = { hello: () => ({}), controller: {
+      publication: () => ({ snapshot }),
+      invoke: async () => { order.push("completed"); return { status: "completed", result }; },
+      resetConversationReplay: (id: string) => { assert.equal(id, "source"); order.push("reset"); },
+    } } as unknown as DesktopRuntimeSession;
+    const commands = createDesktopSemanticCommands({ ...baseOptions, sessionRef: { current: session } });
+    const receipt = await commands.invoke!(operation, "rewind" as CommandRequestId);
+    order.push("receipt/reopen");
+    assert.deepEqual(receipt, { ...result, snapshot });
+    assert.deepEqual(order, ["completed", "reset", "receipt/reopen"]);
+  });
+}
+
+for (const scenario of ["receipt-before-resume", "legacy-resume-before-receipt", "legacy-same-turn-tail", "ordinary-navigation"] as const) {
+  test(`branch replay fence preserves only a distinct Ask resumed turn: ${scenario}`, async () => {
+  const snapshot = { sessionId: "source", runtimeId: "runtime", runtimeEpoch: 1, stateVersion: 1, isStreaming: false } as unknown as OperatorStateSnapshot;
+  let receive!: (event: StudioEventEnvelope) => void;
+  let eventSeq = 0;
+  const emit = (event: ConversationRuntimeEvent) => receive({ type: "studio.event", runtimeEpoch: snapshot.runtimeEpoch,
+    stateVersion: snapshot.stateVersion, eventSeq: ++eventSeq as never, occurredAt: T0, event });
+  const result = { cancelled: false, aborted: false, askReanswerCommitted: scenario !== "ordinary-navigation", leafId: "new-answer" };
+  const bridge = {
+    onProjectionChanged: () => () => {}, onResyncRequired: () => () => {},
+    onEvent: (listener: typeof receive) => { receive = listener; return () => {}; },
+    projectionSnapshot: () => snapshot,
+    requestSnapshot: async () => ({ snapshot, terminalReceipts: [] }),
+    readTranscript: async () => ({ runtimeEpoch: snapshot.runtimeEpoch, sessionId: snapshot.sessionId, branchLeafId: "new-answer", items: [], headCursor: "head", hasMoreBefore: false }),
+    invoke: async (request: StudioRequest, onReceipt: (receipt: StudioReceipt) => void) => {
+      const receipt: StudioReceipt = { type: "studio.receipt", requestId: request.requestId, runtimeEpoch: snapshot.runtimeEpoch, stateVersion: snapshot.stateVersion, status: "completed", result };
+      // Model synchronous socket frames before invoke resolves to Desktop.
+      // Legacy Runtime resumes before its receipt; the new one resumes after.
+      const resumed = () => {
+        const turnId = scenario === "legacy-same-turn-tail" ? "old" : "resumed";
+        emit({ kind: "conversation.message.started", sessionId: snapshot.sessionId, turnId, messageId: "new-message", role: "assistant", createdAt: T0 });
+        emit({ kind: "conversation.message.delta", sessionId: snapshot.sessionId, turnId, messageId: "new-message", blockId: "text", blockType: "text", delta: "resumed answer" });
+      };
+      if (scenario === "legacy-resume-before-receipt" || scenario === "legacy-same-turn-tail") resumed();
+      onReceipt(receipt);
+      if (scenario === "receipt-before-resume") resumed();
+      return receipt;
+    },
+  } as unknown as StudioBridgeClient;
+  const controller = new StudioRuntimeSessionController(bridge, new CommandLedger(), undefined, { backgroundCoalescing: true });
+  controller.setConversationVisibleSessions(new Set());
+  const session = { hello: () => ({}), controller } as unknown as DesktopRuntimeSession;
+  try {
+    await controller.refresh();
+    emit({ kind: "conversation.message.completed", sessionId: snapshot.sessionId, turnId: "old", messageId: "old-message",
+      item: { kind: "message", itemId: "old-message", parentId: null, createdAt: T0, role: "assistant", content: [{ type: "text", text: "old branch" }] } });
+    const commands = createDesktopSemanticCommands({ ...baseOptions, sessionRef: { current: session } });
+    assert.deepEqual(await commands.invoke!({ kind: "session.tree.navigate", targetId: "old-ask" }, "ask-reanswer" as CommandRequestId), { ...result, snapshot });
+    const reopened = await controller.openConversation({ target: { kind: "session", sessionId: snapshot.sessionId } });
+    const keepsTurn = scenario === "receipt-before-resume" || scenario === "legacy-resume-before-receipt";
+    assert.deepEqual(reopened.live.events.map(event => event.update.kind), keepsTurn ? ["conversation.message.started", "conversation.message.delta"] : []);
+    assert.ok(reopened.live.events.every(event => "turnId" in event.update && event.update.turnId === "resumed"));
+    const before = reopened.live.watermark;
+    // A retried completion fence for the same command remains harmless.
+    controller.resetConversationReplay(snapshot.sessionId, "ask-reanswer");
+    const second = await controller.openConversation({ target: { kind: "session", sessionId: snapshot.sessionId } });
+    assert.deepEqual(second.live, reopened.live);
+    assert.equal(second.live.watermark, before);
+  } finally { controller.dispose(); }
+  });
+}
+
+test("cancelled, aborted and failed branch changes preserve replay and binding", async () => {
+  const snapshot = { sessionId: "source", runtimeEpoch: 1, stateVersion: 1 };
+  let terminal: { status: string; result?: object; error?: { code: string; message: string } } = { status: "completed" };
+  let resets = 0, rebound = 0;
+  const session = { hello: () => ({}), controller: {
+    publication: () => ({ snapshot }), invoke: async () => terminal,
+    resetConversationReplay: () => { resets++; },
+  } } as unknown as DesktopRuntimeSession;
+  const commands = createDesktopSemanticCommands({ ...baseOptions, sessionRef: { current: session }, synchronizeSessionIdentity: async () => { rebound++; } });
+  for (const result of [{ cancelled: true }, { cancelled: false, aborted: true }]) {
+    terminal = { status: "completed", result };
+    assert.deepEqual(await commands.invoke!({ kind: "session.tree.navigate", targetId: "user" }, "cancelled" as CommandRequestId), { ...result, snapshot });
+  }
+  for (const code of ["BUSY_STREAMING", "BUSY_COMPACTING", "REWIND_CONFLICT", "STATE_VERSION_CONFLICT", "OUTCOME_UNKNOWN"]) {
+    terminal = { status: code === "OUTCOME_UNKNOWN" ? "outcome_unknown" : "failed", error: { code, message: "original Runtime reason" } };
+    await assert.rejects(async () => commands.invoke!({ kind: "session.rewind.execute", targetId: "user", restoreFiles: true }, code as CommandRequestId), { code, message: "original Runtime reason" });
+    await assert.rejects(async () => commands.invoke!({ kind: "session.rewind.undo", rewindId: "rewind-1" }, code as CommandRequestId), { code });
+  }
+  assert.equal(resets, 0); assert.equal(rebound, 0);
+});
+
+test("a zero-message clone hidden from history stays addressable for explicit resume", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-empty-clone-"));
+  const agentDir = join(root, "agent"), sessions = join(agentDir, "sessions"), cwd = join(root, "workspace");
+  const previous = process.env.OMP_AGENT_DIR;
+  try {
+    await mkdir(sessions, { recursive: true }); await mkdir(cwd);
+    await writeFile(join(sessions, "clone.jsonl"), JSON.stringify({ type: "session", id: "clone", version: 3, cwd, timestamp: T0, studioOrigin: "studio-host" }) + "\n"
+      + JSON.stringify({ type: "model_change", id: "model", parentId: null, provider: "provider", modelId: "model", timestamp: T0 }) + "\n");
+    process.env.OMP_AGENT_DIR = agentDir;
+    const catalog = createWorkspaceSessionCatalog(() => cwd, () => cwd,
+      () => [{ workspaceId: "workspace", canonicalPath: cwd, name: "Project", lastOpenedAt: T0 }]);
+    assert.deepEqual(await catalog.list(), []);
+    assert.deepEqual((await catalog.locate!("clone")).map(row => [row.workspaceId, row.entry.sessionId]), [["workspace", "clone"]]);
+    assert.equal(await catalog.resolveThreadId!(threadIdFor("clone")), "clone");
+    const sourceSnapshot = { sessionId: "source", runtimeEpoch: 1, stateVersion: 1, isStreaming: true };
+    const source = { hello: () => ({}), controller: { publication: () => ({ snapshot: sourceSnapshot }) } } as unknown as DesktopRuntimeSession;
+    const clone = { hello: () => ({}), controller: { publication: () => ({ snapshot: { ...sourceSnapshot, sessionId: "clone", isStreaming: false } }) } } as unknown as DesktopRuntimeSession;
+    const sessionRef = { current: source as DesktopRuntimeSession | undefined };
+    const commands = createDesktopSemanticCommands({ ...baseOptions, catalog, sessionRef, supportsConcurrentSessions: true,
+      bindSession: next => { sessionRef.current = next; }, switchSession: async intent => { assert.deepEqual(intent, { kind: "resume", sessionId: "clone" }); return clone; } });
+    assert.equal((await commands.resume({ threadId: threadIdFor("clone") as ThreadId })).sessionId, "clone");
+    assert.equal(sessionRef.current, clone);
+    assert.equal(source.controller.publication()?.snapshot.isStreaming, true);
+  } finally {
+    if (previous === undefined) delete process.env.OMP_AGENT_DIR; else process.env.OMP_AGENT_DIR = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("startup and recovery reject invalid model selectors before switching Runtime sessions", async () => {
   let switches = 0;

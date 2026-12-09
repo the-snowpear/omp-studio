@@ -23,6 +23,7 @@ import { AgentModelDetails } from "../models/AgentModelDetails";
 import { AgentPolicyBadges } from "./AgentPolicyBadges";
 import { AgentPeersPane } from "./AgentPeersPane";
 import { agentFocusSupported, useAgentViewFocus } from "./useAgentViewFocus";
+import { missingCap } from "./hub/capabilities";
 
 /** From this body width the details move out of their tab into a column beside the conversation. */
 const AGENT_DETAIL_WIDE_MIN = 1080;
@@ -170,6 +171,8 @@ function AgentDetailContent({ target, agents, visible, client, conversationClien
       <SubagentConversationPane target={target} preview={preview} previewComposer visible={visible && shown === "chat"}
         client={preview ? null : conversationClient} sendClient={preview ? null : client} agents={agents}
         canSend={canSend && !historical} runtimeConnected={runtimeConnected}
+        nativeMentionsAvailable={!missingCap(modelCapabilities, "richText.submit")}
+        mentionCatalogAvailable={!missingCap(modelCapabilities, "composer.mentions.read")}
         {...(parentSessionId === undefined ? {} : { parentSessionId })} {...(liveSessionId === undefined ? {} : { liveSessionId })}
         {...(viewState === undefined ? {} : { viewState })} {...(workspaceId === undefined ? {} : { workspaceId })}
         {...(loadMentions === undefined ? {} : { loadMentions })} {...(pendingInteractionSessionId === undefined ? {} : { pendingInteractionSessionId })} />

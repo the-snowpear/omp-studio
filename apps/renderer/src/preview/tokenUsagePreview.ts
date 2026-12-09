@@ -1,10 +1,12 @@
 import type { TokenUsageData } from "../usage/TokenUsagePanel";
 import { getPreviewTelemetry } from "./fixtures";
+import { previewGenerationSpeed } from "./generationSpeedPreview";
 
 export function previewTokenUsage(zh: boolean): TokenUsageData {
   const usage = getPreviewTelemetry(zh);
   return {
     total: usage.totalBurn,
+    generationSpeed: previewGenerationSpeed,
     copilotCredits: { unit: "credits", reported: 1.275, unreportedCalls: 1, subagents: { reported: 0.625, unreportedCalls: 0 }, retries: { reported: 0.15, unreportedCalls: 1 } },
     offTranscript: [{kind:"title", requests:1, tokens:184}, {kind:"jobCaption", requests:3, tokens:322}, {kind:"judge", requests:2, tokens:624}, {kind:"cacheWarming", requests:4, tokens:96}],
     decisionModels: [{purpose:"recall", provider:"openai", model:"gpt-5-mini", requests:2, tokens:624}],
@@ -19,7 +21,6 @@ export function previewTokenUsage(zh: boolean): TokenUsageData {
     rows: [
       { label: zh ? "本轮输入 / 输出" : "Turn input / output", value: `${usage.turnIn} / ${usage.turnOut}` },
       { label: zh ? "本轮耗时" : "Turn duration", value: usage.turnTime },
-      { label: zh ? "生成速度" : "Generation speed", value: `${usage.tps} tok/s` },
       { label: zh ? "会话总耗时" : "Session duration", value: usage.sessionTime },
     ],
     details: [

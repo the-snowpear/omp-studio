@@ -5237,7 +5237,8 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .cmp-role-ic[data-tint="gray"] { --role-c: var(--text-2); --role-soft: var(--surface-3); }
 /* 链尾失败/中止轮的「重试上一轮」操作行：常驻可见（不跟随 hover 显隐） */
 .ev-retry-actions { opacity: 1; }
-.cmp-more-zone { position: relative; display: block; }
+/* Keep the menu, not the trigger row, as the flyout's positioning anchor. */
+.cmp-more-zone { display: block; }
 .cmp-more {
   display: flex; align-items: center; gap: var(--sp-8);
   width: 100%;
@@ -5250,7 +5251,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .cmp-more .spacer { flex: 1; }
 .cmp-more:hover,
 .cmp-more-zone.is-open .cmp-more { background: var(--surface-hover); color: var(--text); }
-/* 「更多模型」二级弹窗：复用 rms-pop 分组样式，紧凑版；
+/* 模型菜单的侧边浮窗共用 rms-pop 外壳；
    底边与主菜单对齐，默认在右侧展开，右侧放不下翻到左侧（side-* 由 JS 测量决定） */
 .menu.rms-pop.cmp-flyout {
   position: absolute;
@@ -5259,6 +5260,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   max-height: min(360px, 55vh);
   z-index: 42;
 }
+.menu.rms-pop.cmp-flyout[hidden] { display: none; }
 .cmp-flyout.side-right { left: calc(100% + 8px); }
 .cmp-flyout.side-left { right: calc(100% + 8px); }
 .cmp-flyout .rms-group-label { padding: 5px 8px; }
@@ -5538,6 +5540,18 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   letter-spacing: 0.12em;
 }
 .create-project-body { padding: 0 var(--sp-24) var(--sp-8); }
+.archive-confirm-option {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  padding: var(--sp-8) 0;
+  color: var(--text-muted);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  cursor: pointer;
+}
+.archive-confirm-option input { margin: 0; flex-shrink: 0; accent-color: var(--accent); }
+.archive-confirm-option:has(input:disabled) { cursor: default; }
 .create-project-modal.project-removal-dialog {
   width: min(540px, calc(100vw - var(--sp-32)));
 }

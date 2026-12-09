@@ -21,6 +21,7 @@ import { expandSkillPrompts } from "./services/skill-prompt-expansion";
 import type { StudioStateProjector } from "./state-projector";
 import type { StudioHostRuntime } from "./studio-host-mode";
 import { StudioDomainError } from "./domain-error";
+import { isRecord } from "@oh-my-pi/pi-utils";
 
 export type StudioBridgeSend = (
 	frameId: string,
@@ -92,6 +93,8 @@ const SESSION_CONTROL_OPERATION_KINDS = new Set<string>([
 	"session.tree.navigate",
 	"session.tree.branch",
 	"session.fork",
+	"session.rewind.execute",
+	"session.rewind.undo",
 	"session.handoff",
 	"session.fast.set",
 	"session.prewalk.arm",
@@ -411,7 +414,13 @@ export class StudioBridgeDispatcher {
 				// a following conversation turn, so no conversation event will
 				// recompute telemetry. Refresh it now or the GUI context meter
 				// keeps showing pre-mutation numbers until the next turn.
-				if (this.#mutatesContextInPlace(operation)) this.projector.refreshTelemetry();
+				if (
+					this.#mutatesContextInPlace(operation) &&
+					!(isRecord(result) && (result.cancelled === true || result.aborted === true))
+				) {
+					this.projector.refreshTelemetry();
+					this.runtime.services.conversation?.resetBranch(this.runtime.sessionManager.getLeafId());
+				}
 				const completed: StudioReceipt = {
 					type: "studio.receipt",
 					requestId: request.requestId,
@@ -424,6 +433,14 @@ export class StudioBridgeDispatcher {
 				this.#remember(request, completed);
 				this.projector.recordTerminalReceipt(completed);
 				send(`receipt-completed:${commandId}`, completed);
+				if (
+					operation.kind === "session.tree.navigate" &&
+					isRecord(result) &&
+					result.askReanswerCommitted === true &&
+					result.cancelled !== true &&
+					result.aborted !== true
+				)
+					this.runtime.services.tree.resumeAfterReanswer();
 				if (isShutdownOperation) {
 					this.projector.emitRuntimeShutdownComplete();
 					queueMicrotask(() => this.runtime.requestShutdown());
@@ -465,7 +482,11 @@ export class StudioBridgeDispatcher {
 			case "runtime.resume":
 				return this.#executePauseOperation(operation);
 			case "session.fork":
-				return this.runtime.services.fork.fork(() => this.#settleBtw());
+				return this.runtime.services.fork.fork(operation);
+			case "session.rewind.execute":
+				return this.runtime.services.rewind.execute(operation);
+			case "session.rewind.undo":
+				return this.runtime.services.rewind.undo(operation);
 			case "session.handoff":
 				return this.runtime.services.handoff.handoff(operation.customInstructions);
 			case "permissions.mode.set":
@@ -812,10 +833,6 @@ export class StudioBridgeDispatcher {
 		}
 	}
 
-	async #settleBtw(): Promise<void> {
-		await Promise.all([this.runtime.services.btw.settle(), this.runtime.services.workbench.agentBtw.settle()]);
-	}
-
 	async #executeTreeOperation(operation: StudioRequest["operation"], commandId: string): Promise<unknown> {
 		switch (operation.kind) {
 			case "session.tree.get":
@@ -823,7 +840,7 @@ export class StudioBridgeDispatcher {
 			case "session.tree.navigate":
 				return await this.runtime.services.tree.navigate(commandId, operation);
 			case "session.tree.branch":
-				return await this.runtime.services.tree.branch(commandId, operation, () => this.#settleBtw());
+				return await this.runtime.services.tree.branch(commandId, operation);
 			default:
 				throw new StudioRuntimeCommandError("COMMAND_BLOCKED", "Tree operation is not registered");
 		}
@@ -843,7 +860,16 @@ export class StudioBridgeDispatcher {
 	/** Operations that rewrite the conversation context in place and finish
 	 *  without a conversation turn whose events would refresh telemetry. */
 	#mutatesContextInPlace(operation: StudioRequest["operation"]): boolean {
-		if (operation.kind === "session.clearContext" || operation.kind === "session.handoff") return true;
+		if (
+			[
+				"session.clearContext",
+				"session.handoff",
+				"session.tree.navigate",
+				"session.rewind.execute",
+				"session.rewind.undo",
+			].includes(operation.kind)
+		)
+			return true;
 		return (
 			operation.kind === "operator.invoke" &&
 			(operation.commandId === "builtin.compact" || operation.commandId === "builtin.handoff")

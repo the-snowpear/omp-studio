@@ -96,31 +96,31 @@ class FakeSessionControlSession implements SessionControlSession {
 	}
 }
 
-test("an input still preparing when fork starts cannot be admitted to the forked session", async () => {
+test("an input still preparing when a nondestructive fork starts stays admissible to its source", async () => {
 	const preferences = Promise.withResolvers<void>();
-	let id = "source";
 	const session = Object.assign(new FakeSessionControlSession(), {
-		getVibeModeState: () => undefined,
-		waitForIdle: async () => {},
-		beginStudioQueueBarrier() {},
-		releaseStudioQueueBarrier() {},
-		clearQueue() {},
-		fork: async () => {
-			id = "forked";
-			return true;
+		sessionId: "source",
+		getSubagentTreeSpend: () => ({ cost: 0 }),
+		sessionManager: {
+			getSessionId: () => "source",
+			getLeafId: () => null,
+			cloneBranch: async () => ({
+				getSessionId: () => "forked",
+				getEntries: () => [],
+				getSessionName: () => undefined,
+				close: async () => {},
+			}),
 		},
-		sessionManager: { getSessionId: () => id },
 	});
-	Object.defineProperty(session, "sessionId", { get: () => id });
 	const control = new SessionControlService(session, { beforeQueuedUserTurn: () => preferences.promise });
 	const submission = control.steer("belongs to source");
-	await new StudioForkService(session as unknown as AgentSession).fork();
+	const result = await new StudioForkService(session as unknown as AgentSession).fork();
 	preferences.resolve();
-	await expect(submission).rejects.toMatchObject({ code: "COMMAND_BLOCKED" });
-	expect(session.steerCalls).toEqual([]);
-	expect(session.followUpCalls).toEqual([]);
-	await control.steer("belongs to fork");
-	expect(session.steerCalls).toEqual(["belongs to fork"]);
+	await submission;
+	expect(result.newSessionId).toBe("forked");
+	expect(session.sessionId).toBe("source");
+	expect(session.steerCalls).toEqual(["belongs to source"]);
+	expect(session.abortCalls).toEqual([]);
 });
 
 describe("WP-021/022/023/024/025 SessionControlService", () => {

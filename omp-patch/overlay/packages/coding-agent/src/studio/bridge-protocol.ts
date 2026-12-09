@@ -1,4 +1,9 @@
 import type { EvaluationOperation } from "./evaluation-protocol";
+import type {
+	SessionForkMode,
+	SessionRewindExecuteInput,
+	SessionRewindUndoInput,
+} from "./generated/contracts/commands";
 import { isEvaluationOperationKind, validateEvaluationOperation } from "./evaluation-validation";
 import { type PredictionOperation, validatePredictionQuery } from "./prediction-protocol";
 import { validateChromeRelayHostOperation } from "./chrome-relay-host-protocol";
@@ -15,6 +20,7 @@ import { isUpgradeOperationKind, validateUpgradeOperation, type UpgradeOperation
 import * as crypto from "node:crypto";
 export * from "./bridge-capabilities";
 import type { OperatorStateSnapshot } from "./generated/contracts/state";
+import type { GenerationSpeedTelemetry } from "./generated/contracts/telemetry";
 import {
 	CONVERSATION_LIMITS,
 	type ConversationRuntimeEvent,
@@ -104,7 +110,9 @@ export type StudioOperation =
 	| { kind: "queue.enqueue"; text: string }
 	| { kind: "session.clearContext" }
 	| { kind: "session.drop" }
-	| { kind: "session.fork" }
+	| { kind: "session.fork"; mode?: SessionForkMode; targetId?: string }
+	| ({ kind: "session.rewind.execute" } & SessionRewindExecuteInput)
+	| ({ kind: "session.rewind.undo" } & SessionRewindUndoInput)
 	| { kind: "session.handoff"; customInstructions?: string }
 	| { kind: "session.fast.set"; enabled: boolean }
 	| { kind: "session.prewalk.arm"; target?: string }
@@ -336,6 +344,7 @@ export interface StudioProtocolError {
 		| "CAPABILITY_UNAVAILABLE"
 		| "RUNTIME_EPOCH_STALE"
 		| "STATE_VERSION_CONFLICT"
+		| "REWIND_CONFLICT"
 		| "CURSOR_STALE"
 		| "COMMAND_UNKNOWN"
 		| "COMMAND_BLOCKED"
@@ -393,6 +402,7 @@ export interface StudioSessionTelemetry {
 	editRejections?: Record<string, number>;
 	advisorCost?: number;
 	generationTps?: number;
+	generationSpeed?: GenerationSpeedTelemetry;
 	requestedModel?: string;
 	servedModel?: string;
 	sessionId: string;
@@ -803,7 +813,6 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			break;
 		case "session.clearContext":
 		case "session.drop":
-		case "session.fork":
 		case "session.tree.get":
 		case "turn.retry":
 		case "core.continue":
@@ -1184,6 +1193,44 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			break;
 		case "job.subscribe":
 			exactKeys(operation, ["kind"]);
+			break;
+		case "session.fork":
+			exactKeys(operation, ["kind", "mode", "targetId"]);
+			if (operation.mode !== undefined && !["head", "before-user", "after-entry"].includes(String(operation.mode)))
+				throw new StudioFrameError("Invalid fork mode");
+			if (operation.targetId !== undefined && !nonEmptyString(operation.targetId))
+				throw new StudioFrameError("Invalid fork target");
+			if (operation.mode !== undefined && operation.mode !== "head" && !nonEmptyString(operation.targetId))
+				throw new StudioFrameError("Fork target is required");
+			break;
+		case "session.rewind.execute":
+			exactKeys(operation, [
+				"kind",
+				"targetId",
+				"restoreFiles",
+				"selectedPaths",
+				"previewToken",
+				"allowStaleOverwrite",
+			]);
+			if (!nonEmptyString(operation.targetId) || typeof operation.restoreFiles !== "boolean")
+				throw new StudioFrameError("Invalid rewind request");
+			if (
+				operation.selectedPaths !== undefined &&
+				(!Array.isArray(operation.selectedPaths) || !operation.selectedPaths.every(nonEmptyString))
+			)
+				throw new StudioFrameError("Invalid rewind paths");
+			if (operation.previewToken !== undefined && !nonEmptyString(operation.previewToken))
+				throw new StudioFrameError("Invalid rewind preview token");
+			if (operation.allowStaleOverwrite !== undefined && typeof operation.allowStaleOverwrite !== "boolean")
+				throw new StudioFrameError("Invalid rewind overwrite option");
+			break;
+		case "session.rewind.undo":
+			exactKeys(operation, ["kind", "rewindId", "restoreFiles"]);
+			if (
+				!nonEmptyString(operation.rewindId) ||
+				(operation.restoreFiles !== undefined && typeof operation.restoreFiles !== "boolean")
+			)
+				throw new StudioFrameError("Invalid rewind undo request");
 			break;
 		case "session.tree.navigate":
 			exactKeys(operation, [

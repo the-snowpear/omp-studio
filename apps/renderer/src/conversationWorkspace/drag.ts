@@ -71,7 +71,8 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
   const locked = tools.store.getSnapshot().preferences.locked;
   const title = record?.title ?? (source && "title" in source ? source.title : "title" in input ? input.title : (zh ? "新对话" : "New conversation"));
   const reference = "reference" in input ? input.reference : "identity" in input && input.identity ? input.identity : conversationReference(record?.ref ?? (source && "ref" in source ? source.ref : { targetId: null }), title, zh);
-  const chip: DroppedChip | null = capsule ? capsule.target.chipOf(capsule.element) : reference ? sessionReferenceChip(reference, zh) : null;
+  const chip: DroppedChip | null = capsule ? capsule.target.chipOf(capsule.element)
+    : reference ? sessionReferenceChip({ ...reference, nativeUrl: `session://${reference.sessionId}`, matches: [] }, zh) : null;
   const opens = !!source && !locked && !(capsule && view?.placement === "native");
   if (!opens && !chip) return;
   const moving = view && view.placement !== "native" ? view : undefined;

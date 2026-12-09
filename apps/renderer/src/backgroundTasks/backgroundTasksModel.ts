@@ -90,7 +90,7 @@ export function taskDuration(task: BackgroundTask, now: number): string {
   return [hours ? `${hours}h` : "", minutes ? `${minutes}m` : "", remainder || !seconds ? `${remainder}s` : ""].filter(Boolean).join(" ");
 }
 
-export function taskStatusLabel(task: BackgroundTask, zh: boolean): string {
+export function taskStatusLabel(task: Pick<BackgroundTask, "state" | "failed">, zh: boolean): string {
   const labels: Record<string, readonly [string, string]> = {
     queued: ["排队中", "Queued"],
     running: ["运行中", "Running"],

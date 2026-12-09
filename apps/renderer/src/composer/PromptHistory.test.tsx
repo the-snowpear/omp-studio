@@ -56,8 +56,8 @@ async function advance(milliseconds = 260) {
   await act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
 }
 function mountHistory(client: StudioClient, { preview = false, surface = document }: { preview?: boolean; surface?: Document } = {}) {
-  const insertText = vi.fn(), focus = vi.fn();
-  const composerRef = { current: { insertText, focus } as unknown as ChipComposerHandle };
+  const insertHistoryText = vi.fn(), focus = vi.fn();
+  const composerRef = { current: { insertHistoryText, focus } as unknown as ChipComposerHandle };
   let language: "zh" | "en" = "zh", sessionId = "runtime";
   const tree = () => <I18nProvider forcedLanguage={language}><PreviewSurface preview={preview}><SurfaceProvider document={surface}>
     <PromptHistoryButton client={client} sessionId={sessionId} ownSession available canDelete composerRef={composerRef} />
@@ -67,7 +67,7 @@ function mountHistory(client: StudioClient, { preview = false, surface = documen
   const view = render(tree(), { container });
   const ui = within(surface.body);
   return {
-    ...view, ui, insertText, focus,
+    ...view, ui, insertHistoryText, focus,
     open: () => click(ui.getByRole("button", { name: language === "zh" ? "输入历史" : "Prompt history" })),
     body: () => ui.getByRole("region", { name: /^(完整内容|Full prompt)$/ }).querySelector("pre")?.textContent,
     update: async (nextLanguage: "zh" | "en", nextSessionId = sessionId) => {
@@ -76,6 +76,17 @@ function mountHistory(client: StudioClient, { preview = false, surface = documen
     },
   };
 }
+
+it("inserts the full saved prompt through history recall without sending it", async () => {
+  const prompt = "Review session://019344b4-5c01-7450-a3c4-fc7a91c3d6fb?turns=-5 with these notes.";
+  const api = historyClient(reference => ({ ...bodyFor(reference), prompt }));
+  const view = mountHistory(api.client);
+  await view.open();
+  await click(view.ui.getAllByRole("option")[0]!);
+  expect(view.insertHistoryText).toHaveBeenCalledExactlyOnceWith(prompt);
+  expect(view.ui.queryByRole("dialog")).toBeNull();
+  expect(api.command).not.toHaveBeenCalled();
+});
 
 it("keeps the body on a repeated scope click and rereads unchanged references after scope or search changes", async () => {
   const api = historyClient();
@@ -102,7 +113,7 @@ it("keeps the body on a repeated scope click and rereads unchanged references af
   await advance();
   expect(view.body()).toContain("runtime/workspace/1");
   expect(api.reads()).toHaveLength(4);
-  expect(view.insertText).not.toHaveBeenCalled();
+  expect(view.insertHistoryText).not.toHaveBeenCalled();
   expect(api.command).not.toHaveBeenCalled();
 });
 
@@ -118,7 +129,7 @@ it("keeps a failed deletion visible after successfully refreshing the history li
   expect(api.query.mock.calls.filter(([kind]) => kind === "history.prompts.list")).toHaveLength(2);
   expect(view.ui.getByRole("alert").textContent).toContain("The prompt was submitted again");
   expect(view.ui.getByText("Saved prompt 1")).toBeTruthy();
-  expect(view.insertText).not.toHaveBeenCalled();
+  expect(view.insertHistoryText).not.toHaveBeenCalled();
 });
 
 it("refreshes demo bodies through zh → en → zh without losing the selection, search or delete confirmation", async () => {
@@ -145,7 +156,7 @@ it("refreshes demo bodies through zh → en → zh without losing the selection,
   }
   expect(api.query).not.toHaveBeenCalled();
   expect(api.command).not.toHaveBeenCalled();
-  expect(view.insertText).not.toHaveBeenCalled();
+  expect(view.insertHistoryText).not.toHaveBeenCalled();
 });
 
 it("keeps real body reads and pending deletion alive across locale-only changes", async () => {
@@ -179,7 +190,7 @@ it("keeps real body reads and pending deletion alive across locale-only changes"
   expect(view.ui.queryByText("Saved prompt 2")).toBeNull();
   expect(api.command).toHaveBeenCalledExactlyOnceWith("history.prompts.delete", reference);
   expect(api.query.mock.calls.filter(([kind]) => kind === "history.prompts.list")).toHaveLength(1);
-  expect(view.insertText).not.toHaveBeenCalled();
+  expect(view.insertHistoryText).not.toHaveBeenCalled();
 });
 
 it("debounces hover reads and reuses the latest cached body when returning to a row", async () => {
@@ -212,7 +223,7 @@ it("does not insert or display a late body from a previous session", async () =>
   await view.update("zh", "other-session");
   expect(view.ui.queryByRole("dialog")).toBeNull();
   await act(async () => { pending.resolve(bodyFor({ sessionId: "runtime", scope: "workspace", id: 1, revision: "r1" })); });
-  expect(view.insertText).not.toHaveBeenCalled();
+  expect(view.insertHistoryText).not.toHaveBeenCalled();
   expect(view.ui.queryByRole("dialog")).toBeNull();
 
   await view.open();
@@ -262,6 +273,6 @@ it("owns its portal, sizing, focus and outside-pointer handling in the detached 
   fireEvent.keyDown(view.ui.getByRole("textbox"), { key: "Escape" });
   expect(view.ui.queryByRole("dialog")).toBeNull();
   expect(view.focus).toHaveBeenCalledOnce();
-  expect(view.insertText).not.toHaveBeenCalled();
+  expect(view.insertHistoryText).not.toHaveBeenCalled();
   expect(api.command).not.toHaveBeenCalled();
 });

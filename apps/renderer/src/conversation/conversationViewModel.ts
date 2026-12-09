@@ -8,7 +8,7 @@ import type {
   JsonValue,
   OpaqueCursor,
 } from "@omp-studio/client-contract";
-import type { ConversationAtomReferences, RichTextPart } from "@omp-studio/studio-protocol";
+import type { ConversationBranchNav, ConversationRootBranchNav, ConversationAtomReferences, RichTextPart } from "@omp-studio/studio-protocol";
 import type { ComposerDoc } from "../composer/types";
 import type { ConversationIdentity } from "./conversationHost";
 import type { UserMessageThumb, UserThumbMap } from "./userMessageThumbs";
@@ -31,6 +31,7 @@ export type ConversationState = {
   /** 上一轮停在中止上（`turn.aborted`）。行状态常被 `message.completed` 提前退化成
    *  `completed`，所以「还能继续」要另存一个会话级闩锁。 */
   readonly lastTurnInterrupted: boolean;
+  readonly rootBranchNav?: ConversationRootBranchNav;
   readonly userDisplays: { readonly [itemId: string]: ComposerDoc }; readonly userThumbs: UserThumbMap; readonly openTurnItems: { readonly [itemId: string]: string };
   readonly compacting?: { readonly action: string }; readonly messageErrors?: { readonly [messageId: string]: ConversationMessageError };
 };
@@ -40,10 +41,10 @@ export type AssistantSegment =
   | { readonly type: "thinking"; readonly key: string; readonly text: string; readonly truncated?: boolean }
   | { readonly type: "batch"; readonly key: string; readonly tools: readonly ToolView[] };
 export type TimelineRow =
-  | { readonly type: "user"; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly turnId?: string; readonly richText?: readonly RichTextPart[]; readonly atomReferences?: ConversationAtomReferences; readonly pending?: PendingUser["status"]; readonly requestId?: string; readonly error?: string; readonly doc?: ComposerDoc; readonly thumbs?: readonly UserMessageThumb[] }
+  | { readonly type: "user"; readonly branchNav?: ConversationBranchNav; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly turnId?: string; readonly richText?: readonly RichTextPart[]; readonly atomReferences?: ConversationAtomReferences; readonly pending?: PendingUser["status"]; readonly requestId?: string; readonly error?: string; readonly doc?: ComposerDoc; readonly thumbs?: readonly UserMessageThumb[] }
   | { readonly type: "extension"; readonly excludeFromContext?: boolean; readonly asyncNotify?: boolean; readonly itemId: string; readonly createdAt: string; readonly text: string; readonly atomReferences?: ConversationAtomReferences }
   | { readonly type: "advisor"; readonly itemId: string; readonly createdAt: string; readonly notes: readonly Extract<ConversationContentBlock, { type: "text" }>[] }
-  | { readonly type: "assistant"; readonly itemId: string; readonly createdAt: string; readonly segments: readonly AssistantSegment[]; readonly status: "streaming" | "completed" | "aborted" | "error"; readonly presentation?: "process" | "reply"; readonly turnId?: string; readonly turnOpen?: boolean; readonly error?: ConversationMessageError }
+  | { readonly type: "assistant"; readonly branchNav?: ConversationBranchNav; readonly persisted?: boolean; readonly itemId: string; readonly createdAt: string; readonly segments: readonly AssistantSegment[]; readonly status: "streaming" | "completed" | "aborted" | "error"; readonly presentation?: "process" | "reply"; readonly turnId?: string; readonly turnOpen?: boolean; readonly error?: ConversationMessageError }
   | { readonly type: "compaction"; readonly item: ConversationCompactionItem }
   | { readonly type: "compacting"; readonly action?: string }
   | { readonly type: "resetBoundary"; readonly item: ConversationResetBoundaryItem };
@@ -229,10 +230,10 @@ function persistedTimelineRow(state: ConversationState, item: ConversationItem, 
   }));
   if (item.role === "user") {
     const doc = state.userDisplays[item.itemId]; const thumbs = state.userThumbs[item.itemId];
-    return cachedRow(cache, item.itemId, [item, doc, thumbs, turnId], () => ({ type: "user", itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(turnId === undefined ? {} : { turnId }), ...(item.richText === undefined ? {} : { richText: item.richText }), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }), ...(doc === undefined ? {} : { doc }), ...(thumbs === undefined ? {} : { thumbs }) }));
+    return cachedRow(cache, item.itemId, [item, doc, thumbs, turnId], () => ({ type: "user", ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, text: messageText(item), ...(turnId === undefined ? {} : { turnId }), ...(item.richText === undefined ? {} : { richText: item.richText }), ...(item.atomReferences === undefined ? {} : { atomReferences: item.atomReferences }), ...(doc === undefined ? {} : { doc }), ...(thumbs === undefined ? {} : { thumbs }) }));
   }
   const turnOpen = state.openTurnItems[item.itemId] !== undefined; const error = state.messageErrors?.[item.itemId];
-  return cachedRow(cache, item.itemId, [item, ...tools, turnOpen, error, turnId], () => ({ type: "assistant", itemId: item.itemId, createdAt: item.createdAt, segments: assistantSegments(item.content, tools, turnOpen, false, item.atomReferences), status: error === undefined ? "completed" : "error", presentation: "reply", ...(turnId === undefined ? {} : { turnId }), ...(turnOpen ? { turnOpen: true } : {}), ...(error === undefined ? {} : { error }) }));
+  return cachedRow(cache, item.itemId, [item, ...tools, turnOpen, error, turnId], () => ({ type: "assistant", persisted: true, ...(item.branchNav ? { branchNav: item.branchNav } : {}), itemId: item.itemId, createdAt: item.createdAt, segments: assistantSegments(item.content, tools, turnOpen, false, item.atomReferences), status: error === undefined ? "completed" : "error", presentation: "reply", ...(turnId === undefined ? {} : { turnId }), ...(turnOpen ? { turnOpen: true } : {}), ...(error === undefined ? {} : { error }) }));
 }
 
 export function buildPersistedTimelineRow(state: ConversationState, item: ConversationItem, cache: TimelineRowCache = new Map(), turnId?: string): TimelineRow {

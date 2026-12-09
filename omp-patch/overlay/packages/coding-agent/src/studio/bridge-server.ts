@@ -7,6 +7,12 @@ import { CONTEXT_VIEW_KINDS } from "./context-view-protocol";
 import { isComputerWorkspaceQuery, type ComputerWorkspaceQuery } from "./computer-workspace-protocol";
 import { SessionControlError } from "./services/session-control-service";
 import { setRuntimeLocale } from "./locale";
+import { forkGrantFailure } from "./services/fork-grants-service";
+import type {
+	StudioForkGrantRequest,
+	StudioForkGrantResultMap,
+	StudioProtocolError,
+} from "./generated/contracts/protocol";
 import { isConcurrentStudioOperation } from "./command-arbiter";
 import { StudioBridgeDispatcher } from "./bridge-dispatcher";
 import {
@@ -32,7 +38,7 @@ const UPSTREAM_COMMIT = "95ebe3e61da61c2d6e1bfaee8e95f604db5312f0";
  * refuses to sign an artifact whose probed identity disagrees with the series,
  * so a stale value here fails the build (see `scripts/build-omp-host.mjs`).
  */
-const PATCHSET_VERSION = "studio.1";
+const PATCHSET_VERSION = "studio.6";
 
 /** Reads and interrupts must not wait for `core.prompt` to finish. Prompt holds
  *  `#dispatchQueue` for the whole turn, including 503 auto-retry backoff. */
@@ -226,6 +232,7 @@ export class StudioBridgeServer implements StudioBridgeLifecycle {
 		for (const socket of this.#sockets) socket.destroy();
 		this.#sockets.clear();
 		this.#authenticatedSocket = undefined;
+		this.#runtime?.services.forkGrants?.disconnect();
 		this.#congested = false;
 		this.#droppedEvents = 0;
 		const server = this.#server;
@@ -292,6 +299,7 @@ export class StudioBridgeServer implements StudioBridgeLifecycle {
 				this.#authenticatedSocket = undefined;
 				this.#timeTravelCapture = false;
 				this.#runtime?.services.timeTravel?.disconnect();
+				this.#runtime?.services.forkGrants?.disconnect();
 				// Congestion is a property of one peer; a reconnect starts even.
 				this.#congested = false;
 				this.#droppedEvents = 0;
@@ -336,6 +344,43 @@ export class StudioBridgeServer implements StudioBridgeLifecycle {
 							if (result.runtimeEpoch !== runtime.runtimeEpoch || typeof result.requestId !== "string")
 								throw new Error("Invalid snapshot result");
 							runtime.services.timeTravel?.complete(result.requestId, result.error);
+							continue;
+						}
+						const forkGrant = frame.body as StudioForkGrantRequest;
+						if (forkGrant.type === "studio.forkGrants.request") {
+							// Envelope only; the private executing service owns operation validation.
+							// No payload/error/request identifier from this channel enters generic logs.
+							activeRequestId = undefined;
+							if (
+								typeof forkGrant.requestId !== "string" ||
+								!forkGrant.requestId ||
+								forkGrant.requestId.length > 256 ||
+								forkGrant.runtimeEpoch !== runtime.runtimeEpoch
+							)
+								throw forkGrantFailure();
+							const requestId = forkGrant.requestId;
+							const send = (
+								value:
+									| { ok: true; result: StudioForkGrantResultMap[keyof StudioForkGrantResultMap] }
+									| { ok: false; error: StudioProtocolError },
+							): void => {
+								if (!socket.destroyed && socket === this.#authenticatedSocket)
+									socket.write(
+										encodeStudioFrame(requestId, runtime.runtimeEpoch, {
+											type: "studio.forkGrants.result",
+											requestId,
+											runtimeEpoch: runtime.runtimeEpoch,
+											...value,
+										}),
+									);
+							};
+							void runtime.services.forkGrants
+								.execute(forkGrant.operation)
+								.then(
+									result => send({ ok: true, result }),
+									() => send({ ok: false, error: forkGrantFailure().toProtocolError() }),
+								)
+								.catch(() => socket.destroy());
 							continue;
 						}
 						const computer = frame.body as {

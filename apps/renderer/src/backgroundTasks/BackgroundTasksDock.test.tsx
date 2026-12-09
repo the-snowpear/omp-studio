@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { I18nProvider } from "../i18n";
-import { PreviewModeProvider } from "../preview/PreviewContext";
+import { PreviewModeProvider, PreviewSurface } from "../preview/PreviewContext";
+import { activityHub } from "../notifications/activityStore";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { WORKBENCH_PANELS } from "../panels/registry";
 import { DockProvider, useDock } from "../dock/DockContext";
@@ -20,7 +21,7 @@ import * as serviceCommands from "../services/serviceCommands";
 
 let frames: FrameRequestCallback[] = [];
 function flush() { act(() => { const pending = frames; frames = []; pending.forEach(callback => callback(0)); }); }
-afterEach(() => { cleanup(); localStorage.removeItem(PREVIEW_MODE_STORAGE_KEY); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); frames = []; });
+afterEach(() => { cleanup(); activityHub.resetForTests(); localStorage.removeItem(PREVIEW_MODE_STORAGE_KEY); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); frames = []; });
 function Surface({ client }: { client: StudioClient }) {
   const { layout } = useDock();
   return <>
@@ -257,4 +258,50 @@ it("does not restore a minimized other window instead of opening the right sideb
   clickCardJob();
   expect(rightJobs(store)).toHaveLength(1);
   expect(store.getSnapshot().layout.floats.find(group => group.id === floating.id)?.minimized).toBe(true);
+});
+
+it("routes session-scoped focusRequest only to the matching real dock, ignoring preview and draft docks", () => {
+  const root = new DockStore(null);
+  const previewStore = root.fork({ target: "local", project: "ws-1", session: "s-target" }, true);
+  const draftStore = root.fork({ target: "local", project: "ws-1", session: "draft:1", draft: true }, false);
+  const targetStore = root.fork({ target: "local", project: "ws-1", session: "s-target" }, false);
+  const focus = new WindowFocusStore();
+  const client = { command: vi.fn() } as unknown as StudioClient;
+
+  render(
+    <I18nProvider forcedLanguage="zh">
+      <PreviewModeProvider switchEnabled>
+        <WindowFocusContext.Provider value={focus}>
+          <PreviewSurface preview>
+            <DockProvider definitions={WORKBENCH_PANELS} store={previewStore}>
+              <BackgroundTasksDock client={client} sessionId="s-target" scopeKey="preview:ws-1:s-target" available={false} jobsReady={false} workbenchVisible={false} canListServices={false} canStopServices={false} canCancelJobs={false} />
+            </DockProvider>
+          </PreviewSurface>
+          <PreviewSurface preview={false}>
+            <DockProvider definitions={WORKBENCH_PANELS} store={draftStore}>
+              <BackgroundTasksDock client={client} scopeKey="real:ws-1:draft" available={false} jobsReady={false} workbenchVisible={false} canListServices={false} canStopServices={false} canCancelJobs={false} />
+            </DockProvider>
+            <DockProvider definitions={WORKBENCH_PANELS} store={targetStore}>
+              <BackgroundTasksDock client={client} sessionId="s-target" scopeKey="real:ws-1:s-target" available={false} jobsReady={false} workbenchVisible={false} canListServices={false} canStopServices={false} canCancelJobs={false} />
+            </DockProvider>
+          </PreviewSurface>
+        </WindowFocusContext.Provider>
+      </PreviewModeProvider>
+    </I18nProvider>,
+  );
+
+  act(() => {
+    activityHub.requestFocus({
+      kind: "background-task",
+      itemKey: "job:build:1",
+      targetId: null,
+      sessionId: "s-target",
+      workspaceId: "ws-1",
+    });
+  });
+
+  expect(activityHub.getFocusRequest()).toBeNull();
+  expect(rightJobs(previewStore)).toHaveLength(0);
+  expect(rightJobs(draftStore)).toHaveLength(0);
+  expect(rightJobs(targetStore)).toHaveLength(1);
 });

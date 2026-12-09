@@ -37,6 +37,12 @@ import {
 import { verifyChallengeProof } from "./bridge-auth.js";
 import { StudioHostError } from "./command-arbiter.js";
 import { RuntimeProjection } from "./runtime-projection.js";
+import { hostText } from "./locale.js";
+import type { StudioForkGrantOperation, StudioForkGrantRequest, StudioForkGrantResponse, StudioForkGrantResultMap } from "@omp-studio/studio-protocol";
+
+function forkGrantError(code: "CAPABILITY_UNAVAILABLE" | "OUTCOME_UNKNOWN" | "COMMAND_BLOCKED" = "OUTCOME_UNKNOWN"): StudioHostError {
+  return new StudioHostError(code, hostText("无法移交分叉会话的秘密授权，请重新授权。", "Could not transfer secret authorization to the fork. Authorize the secrets again."));
+}
 
 export type StudioBridgeClientState =
   | "idle"
@@ -137,6 +143,7 @@ export class StudioBridgeClient {
   #snapshotPromise: Promise<StudioSnapshotResponse> | undefined;
   readonly #pendingRequests = new Map<string, PendingRequest>();
   readonly #pendingComputerQueries = new Map<string, PendingComputerQuery>();
+  readonly #pendingForkGrants = new Map<string, PendingComputerQuery>();
   readonly #computerListeners = new Set<(event: StudioComputerEventEnvelope) => void>();
   readonly #projectionListeners = new Set<(snapshot: StudioSnapshotResponse["snapshot"]) => void>();
   readonly #eventListeners = new Set<(event: StudioEventEnvelope) => void>();
@@ -439,6 +446,33 @@ export class StudioBridgeClient {
         clearTimeout(timer);
         this.#pendingComputerQueries.delete(requestId);
         reject(new StudioBridgeRequestError("CONNECTION_FAILED"));
+      }
+    });
+  }
+
+  /** Main-only authorization handoff. Never a command, receipt, event or replay. */
+  async forkGrants<K extends StudioForkGrantOperation["kind"]>(operation: Extract<StudioForkGrantOperation, { kind: K }>): Promise<StudioForkGrantResultMap[K]> {
+    if (!this.#hello?.capabilityManifest.capabilities.some(capability => capability.id === "studio.forkGrants" && capability.grade !== "unavailable")) {
+      throw forkGrantError("CAPABILITY_UNAVAILABLE");
+    }
+    const runtimeEpoch = this.#runtimeEpoch;
+    const socket = this.#socket;
+    if (this.#state !== "ready" || runtimeEpoch === undefined || socket === undefined) throw forkGrantError();
+    const requestId = (this.options.createRequestId ?? randomUUID)() as RequestId;
+    if (this.#pendingForkGrants.has(requestId)) throw forkGrantError();
+    const request: StudioForkGrantRequest<K> = { type: "studio.forkGrants.request", requestId, runtimeEpoch, operation };
+    return new Promise<StudioForkGrantResultMap[K]>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#pendingForkGrants.delete(requestId);
+        reject(forkGrantError());
+      }, this.options.requestTimeoutMs ?? 30_000);
+      this.#pendingForkGrants.set(requestId, { timer, reject, resolve: result => resolve(result as StudioForkGrantResultMap[K]) });
+      try {
+        socket.write(encodeFrame("fork-grants:" + requestId, runtimeEpoch, request));
+      } catch {
+        clearTimeout(timer);
+        this.#pendingForkGrants.delete(requestId);
+        reject(forkGrantError());
       }
     });
   }
@@ -843,7 +877,8 @@ export class StudioBridgeClient {
 
   #report(error: unknown, source: "projection" | "event" | "receipt" | "frame"): void {
     try {
-      this.options.onInternalError?.(error instanceof Error ? error : new Error(String(error)), source);
+      // JSON decoder errors can quote private frame bytes (including fork grants).
+      this.options.onInternalError?.(source === "frame" ? new Error("Studio Bridge frame could not be processed") : error instanceof Error ? error : new Error(String(error)), source);
     } catch {
       // Diagnostics must never influence the transport.
     }
@@ -881,6 +916,23 @@ export class StudioBridgeClient {
     return true;
   }
 
+  #processForkGrantFrame(frame: DecodedFrame): boolean {
+    if (!frame.body || typeof frame.body !== "object") return false;
+    const body = frame.body as Record<string, unknown>;
+    if (body.type !== "studio.forkGrants.result") return false;
+    // Only the envelope is transport-owned. Never report a private error body.
+    if (body.runtimeEpoch !== frame.header.runtimeEpoch || typeof body.requestId !== "string" || typeof body.ok !== "boolean") throw forkGrantError();
+    if (body.runtimeEpoch !== this.#runtimeEpoch) return true;
+    const response = body as unknown as StudioForkGrantResponse;
+    const pending = this.#pendingForkGrants.get(response.requestId);
+    if (!pending) return true;
+    clearTimeout(pending.timer);
+    this.#pendingForkGrants.delete(response.requestId);
+    if (response.ok) pending.resolve(response.result);
+    else pending.reject(forkGrantError("COMMAND_BLOCKED"));
+    return true;
+  }
+
   #processTimeTravelFrame(frame: DecodedFrame): boolean {
     if (frame.body && typeof frame.body === "object" && "type" in frame.body && frame.body.type === "timeTravel.capture.request") {
       const request = frame.body as TimeTravelCaptureRequest;
@@ -914,7 +966,7 @@ export class StudioBridgeClient {
   }
 
   #processControlFrame(frame: DecodedFrame): boolean {
-    if (this.#processComputerFrame(frame) || this.#processTimeTravelFrame(frame)) return true;
+    if (this.#processForkGrantFrame(frame) || this.#processComputerFrame(frame) || this.#processTimeTravelFrame(frame)) return true;
     if (
       frame.body !== null &&
       typeof frame.body === "object" &&
@@ -1021,6 +1073,11 @@ export class StudioBridgeClient {
 
   #rejectPending(code: "CONNECTION_FAILED" | "OUTCOME_UNKNOWN"): void {
     this.#rejectComputerQueries();
+    for (const pending of this.#pendingForkGrants.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(forkGrantError());
+    }
+    this.#pendingForkGrants.clear();
     for (const pending of this.#pendingRequests.values()) {
       if (pending.timer !== undefined) clearTimeout(pending.timer);
       pending.reject(new StudioBridgeRequestError(code));

@@ -8,6 +8,7 @@ import { PreviewModeProvider } from "./preview/PreviewContext";
 import { BackgroundProvider } from "./background/BackgroundProvider";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 import { __resetAppSettingsForTests, getAppSettings, updateAppSettings } from "./settings/appSettings";
+import { getPreviewArchiveConfirmation, setPreviewArchiveConfirmation } from "./preview/archiveConfirmationPreview";
 import { BACKGROUND_STORAGE_KEY } from "./background/backgroundSettings";
 import { SETTINGS_GUI_COVERAGE } from "./settings/catalog";
 import { setSettingsIntent, SettingsPage, type RuntimeSettingsApi } from "./SettingsPage";
@@ -27,6 +28,7 @@ afterEach(() => {
   window.localStorage.removeItem(BACKGROUND_STORAGE_KEY);
   window.sessionStorage.removeItem("omp.settingsIntent");
   __resetAppSettingsForTests(null);
+  setPreviewArchiveConfirmation(true);
   __resetUpdatesForTests();
   vi.unstubAllGlobals();
 });
@@ -156,6 +158,47 @@ describe("settings navigation and real preferences", () => {
     expect(getAppSettings().density).toBe("standard");
     expect(getAppSettings().restoreLastProject).toBe(false);
     expect(window.localStorage.getItem("omp.appSettings")).toContain('"theme":"light"');
+  });
+
+  it.each([false, true])("saves and searches the archive confirmation preference (preview=%s)", async preview => {
+    const mounted = renderSettings({ preview });
+    openTab("对话与输入");
+    const control = screen.getByRole("switch", { name: "归档会话前确认" });
+    expect(control.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(control);
+    expect(control.getAttribute("aria-checked")).toBe("false");
+    expect(getAppSettings().confirmBeforeArchive).toBe(preview);
+    if (preview) {
+      expect(getPreviewArchiveConfirmation()).toBe(false);
+      expect(localStorage.getItem("omp.appSettings")).toBeNull();
+    } else {
+      expect(localStorage.getItem("omp.appSettings")).toContain('"confirmBeforeArchive":false');
+    }
+    mounted.unmount();
+    if (!preview) __resetAppSettingsForTests(localStorage.getItem("omp.appSettings"));
+    renderSettings({ preview });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "archive" } });
+    fireEvent.click(screen.getByRole("button", { name: /归档会话前确认.*对话与输入/ }));
+    const reopened = await screen.findByRole("switch", { name: "归档会话前确认" });
+    await waitFor(() => expect(reopened.closest(".set-row")?.classList.contains("settings-search-highlight")).toBe(true));
+    expect(reopened.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it.each([false, true])("keeps the archive choice while switching zh → en → zh (preview=%s)", preview => {
+    localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
+    const surface = (language: "zh" | "en") => <PreviewModeProvider switchEnabled><I18nProvider forcedLanguage={language}><BackgroundProvider preview={preview} theme="light">
+      <SettingsPage onSetApprovalMode={vi.fn()} />
+    </BackgroundProvider></I18nProvider></PreviewModeProvider>;
+    const mounted = render(surface("zh"));
+    openTab("对话与输入");
+    const control = screen.getByRole("switch", { name: "归档会话前确认" });
+    fireEvent.click(control);
+    mounted.rerender(surface("en"));
+    expect(screen.getByRole("switch", { name: "Confirm before archiving sessions" })).toBe(control);
+    expect(control.getAttribute("aria-checked")).toBe("false");
+    mounted.rerender(surface("zh"));
+    expect(screen.getByRole("switch", { name: "归档会话前确认" })).toBe(control);
+    expect(control.getAttribute("aria-checked")).toBe("false");
   });
 
   it("keeps old Runtime settings unavailable and describes unsupported features without fake controls", () => {

@@ -29,6 +29,7 @@ import type {
   StudioPlanSaveAndQuitResult,
   StudioRuntimeSettingsGetResult,
   StudioRuntimeSettingsSetResult,
+  SessionTreeCommandOutcome,
   WorkspaceId,
 } from "@omp-studio/client-contract";
 
@@ -164,10 +165,10 @@ export function createWorkspaceSessionCatalog(
     return pending;
   };
   return {
-    ...(listWorkspaces && { async locate(sessionId: string) {
-      const workspaces = await listWorkspaces();
+    ...(listWorkspaces && { async locate(sessionId, input) {
+      const workspaces = (await listWorkspaces()).filter(workspace => input?.workspaceId === undefined || workspace.workspaceId === input.workspaceId);
       const byId = new Map(workspaces.map(workspace => [workspace.workspaceId, workspace]));
-      const result = await scanSessionCatalog({ includeCliSessions: true, locate: { sessionId, workspaces } });
+      const result = await scanSessionCatalog({ includeCliSessions: true, locate: { sessionId, workspaces, allowPrefix: input?.allowPrefix === true } });
       return result.sessions.map(entry => {
         const workspace = byId.get(entry.workspaceId!)!;
         return { workspaceId: workspace.workspaceId as WorkspaceId, workspaceName: workspace.name, entry: toCatalogEntry(entry) };
@@ -236,6 +237,8 @@ export function createDesktopSemanticCommands(options: {
   readonly agentDir?: () => string;
   readonly switchSession?: DesktopRuntimeSessionPort["switchSession"];
   readonly synchronizeSessionIdentity?: DesktopRuntimeSessionPort["synchronizeSessionIdentity"];
+  readonly stageForkSecretTransfer?: DesktopRuntimeSessionPort["stageForkSecretTransfer"];
+  readonly discardForkSecretTransfer?: DesktopRuntimeSessionPort["discardForkSecretTransfer"];
   readonly applyApprovalMode?: DesktopRuntimeSessionPort["applyApprovalMode"];
   readonly evacuateResident?: DesktopRuntimeSessionPort["evacuateResident"];
   readonly supportsConcurrentSessions?: boolean;
@@ -284,6 +287,7 @@ export function createDesktopSemanticCommands(options: {
     evacuation?: { readonly replaceActive?: boolean },
     retainForWorkspace?: string,
   ) {
+    options.discardForkSecretTransfer?.(sessionId);
     if (!archivedOnly) await releaseResidentSession(options, sessionId, evacuation);
     // Canvas deletion promises to retain paid outputs. Leave the transcript
     // discoverable until promotion succeeds, so the next sweep retries it.
@@ -623,7 +627,24 @@ export function createDesktopSemanticCommands(options: {
       });
       if (receipt.status !== "completed" && mediaDirectory && grants.length) await options.mediaFiles?.releaseInputs(mediaDirectory, grants);
       throwIfNotCompleted(receipt);
-      if (session.controller.publication()?.snapshot.sessionId !== snapshot.sessionId) await options.synchronizeSessionIdentity?.(session);
+      if (operation.kind === "session.tree.navigate" || operation.kind === "session.rewind.execute" || operation.kind === "session.rewind.undo") {
+        const outcome = receipt.result as SessionTreeCommandOutcome | undefined;
+        if (outcome?.cancelled !== true && outcome?.aborted !== true) {
+          // Clear the source branch before any asynchronous identity work or the
+          // command receipt can let a consumer reopen/replay the conversation.
+          session.controller.resetConversationReplay(snapshot.sessionId, requestId);
+        }
+      }
+      // New fork receipts name a separate clone; the source Worker stays bound
+      // and can keep streaming. Older Runtimes really change their identity and
+      // still need the existing lease/resident hand-off.
+      const fork = receipt.result as { sourceSessionId?: string; newSessionId?: string } | undefined;
+      const nonDestructiveFork = (operation.kind === "session.fork" || operation.kind === "session.tree.branch")
+        && fork?.sourceSessionId === snapshot.sessionId && fork?.newSessionId !== undefined;
+      if (nonDestructiveFork) await options.stageForkSecretTransfer?.(session, fork.newSessionId!);
+      if (!nonDestructiveFork && session.controller.publication()?.snapshot.sessionId !== snapshot.sessionId) {
+        await options.synchronizeSessionIdentity?.(session);
+      }
       const latest = session.controller.publication()?.snapshot ?? snapshot;
       if (operation.kind === "session.import.execute") {
         const imported = receipt.result as { imported?: unknown; sessionId?: unknown; cwd?: unknown };
@@ -729,10 +750,10 @@ export function createDesktopSemanticCommands(options: {
           result: carried.result ?? { consumed: true },
         };
       }
-      if (operation.kind === "session.tree.navigate" || operation.kind === "session.tree.branch") {
-        // Keep the Runtime editor fill-back (text + images) next to the
-        // snapshot. Other P4 commands stay snapshot-only so callers such as
-        // session.fork waitReceipt<OperatorStateSnapshot> keep working.
+      if (operation.kind === "session.tree.navigate" || operation.kind === "session.tree.branch"
+        || operation.kind === "session.fork" || operation.kind === "session.rewind.execute" || operation.kind === "session.rewind.undo") {
+        // Editor rich text/images and branch/undo identities exist only on the
+        // receipt. Preserve the full Runtime outcome, including legacy fields.
         return {
           ...((receipt.result ?? {}) as object),
           snapshot: latest,
@@ -877,6 +898,9 @@ function throwIfNotCompleted(receipt: { readonly status: string; readonly error?
   }
   if (code === "COMMAND_BLOCKED") {
     throw new StudioHostError("COMMAND_BLOCKED", receipt.error?.message ?? "a conflicting command is active");
+  }
+  if (code === "BUSY_STREAMING" || code === "BUSY_COMPACTING" || code === "REWIND_CONFLICT") {
+    throw new StudioHostError(code, receipt.error?.message ?? desktopText("当前无法完成 Runtime 操作，请重试。", "The Runtime operation could not complete. Try again."));
   }
   if (code === "INVALID_ARGUMENT" || receipt.status === "rejected") {
     throw new StudioHostError("INVALID_ARGUMENT", receipt.error?.message ?? "Runtime rejected the request");

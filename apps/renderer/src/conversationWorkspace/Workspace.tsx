@@ -124,10 +124,23 @@ export function ConversationWorkspace({ client, renderDocument }: { client: Stud
     </div>
     {createPortal(<div className="dock-floating-layer">{state.views.filter(view => view.placement === "float" || view.placement === "native").map((view, order) => <ConversationWindow key={view.id} view={view} store={store} hosts={hosts} bounds={bounds} order={order} snapLayer={snapLayer} />)}</div>, document.body)}
     <ConversationLayoutPreview store={store} />
-    {!pageVisible && !windowed && state.views.some(view => view.minimized && view.placement !== "native") ? <div className="dock-pinned-capsules" role="group" aria-label={zh ? "最小化的对话" : "Minimized conversations"}>{state.views.filter(view => view.minimized && view.placement !== "native").map(view => <MinimizedCapsule key={view.id} owner={store} capsuleId={view.id} locked={layoutLocked} onClick={() => store.focus(view.id)}><Icon name="message" extra="sm" /><span className="dock-capsule-title">{store.documentFor(view.id)?.title}</span><Icon name="restore" extra="sm" /></MinimizedCapsule>)}</div> : null}
+    {!pageVisible && !windowed && state.views.some(view => view.minimized && view.placement !== "native") ? <div className="dock-pinned-capsules" role="group" aria-label={zh ? "最小化的对话" : "Minimized conversations"}>{state.views.filter(view => view.minimized && view.placement !== "native").map(view => <MinimizedConversationCapsule key={view.id} view={view} store={store} hosts={hosts} locked={layoutLocked} />)}</div> : null}
     {visited.current.real && real.mountedDocuments().map(record => <PreviewSurface key={`real:${record.id}`} preview={false}><ConversationDocumentHost enabled={!preview} record={record} client={client} store={real} hosts={real.hosts} dock={dock} tabAdd={windowed ? tabAdd : null} renderDocument={renderDocument} /></PreviewSurface>)}
     {visited.current.demo && demo.mountedDocuments().map(record => <PreviewSurface key={`demo:${record.id}`} preview><ConversationDocumentHost enabled={preview} record={record} client={client} store={demo} hosts={demo.hosts} dock={dock} tabAdd={windowed ? tabAdd : null} renderDocument={renderDocument} /></PreviewSurface>)}
   </WorkspaceContext.Provider></WindowFocusContext.Provider></WorkspaceShellProvider>;
+}
+
+function MinimizedConversationCapsule({ view, store, hosts, locked }: { view: ConversationView; store: ConversationWorkspaceStore; hosts: DocumentHosts; locked: boolean }) {
+  const tabInfo = useSyncExternalStore(hosts.subscribeTabs, () => hosts.tab(view.documentId));
+  const title = tabInfo?.title || store.documentFor(view.id)?.title;
+  return (
+    <MinimizedCapsule owner={store} capsuleId={view.id} locked={locked} onClick={() => store.focus(view.id)}>
+      <Icon name="message" extra="sm" />
+      <span className="dock-capsule-title">{title}</span>
+      {tabInfo?.status ? <span className={`cw-window-status ${tabInfo.status.tone}`} aria-label={tabInfo.status.label}><span className="dot" /></span> : null}
+      <Icon name="restore" extra="sm" />
+    </MinimizedCapsule>
+  );
 }
 
 function ConversationDocumentHost({ enabled, record, client: initialClient, store, hosts, dock, tabAdd, renderDocument }: { enabled: boolean; record: ConversationDocument; client: StudioClient; store: ConversationWorkspaceStore; hosts: DocumentHosts; dock: DockStore; tabAdd: HTMLElement | null; renderDocument: (client: StudioClient) => ReactNode }) {

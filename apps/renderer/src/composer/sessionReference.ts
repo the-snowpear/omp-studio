@@ -1,10 +1,16 @@
 import type { ConversationItem, HistoryEntryId, ThreadId, WorkspaceId } from "@omp-studio/client-contract";
+import type { RichTextAtom } from "@omp-studio/studio-protocol";
 import { referenceCodec } from "./referenceCodec";
+import { parseSessionUri } from "./sessionUri";
 import { newChipId, type ComposerChip } from "./types";
+
+export { isSessionIdCandidate, nextSessionUri, parseSessionUri } from "./sessionUri";
 
 export type SessionReferenceSource = {
   readonly targetId: string | null;
   readonly workspaceId: WorkspaceId;
+  readonly sessionId?: string | undefined;
+  readonly archived?: boolean | undefined;
   readonly workspaceName?: string | undefined;
   readonly title?: string | undefined;
   readonly historyId?: HistoryEntryId | undefined;
@@ -20,6 +26,9 @@ export type SessionReferenceMessage = {
 
 export type SessionReference = {
   readonly sessionId: string;
+  /** Original resource, including its selectors. An inline-only reference has no URL. */
+  readonly nativeUrl?: string | undefined;
+  readonly title?: string | undefined;
   readonly source?: SessionReferenceSource | undefined;
   readonly matches?: readonly SessionReferenceSource[] | undefined;
   readonly messages: readonly SessionReferenceMessage[];
@@ -29,17 +38,66 @@ const SESSION_REFERENCE_TAG = "session-reference";
 export const SESSION_REFERENCE_START = "<" + SESSION_REFERENCE_TAG + " ";
 export const SESSION_REFERENCE_MESSAGE_LIMIT = 6;
 const MESSAGE_CHAR_LIMIT = 1_000;
+type SessionMentionAtom = Extract<RichTextAtom, { type: "mention" }>;
 
-export function isSessionIdCandidate(text: string): boolean {
-  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(text);
+export function canUseNativeSessionReference(reference: SessionReference, options: {
+  nativeAvailable?: boolean | undefined;
+  crossEnvironment?: boolean | undefined;
+  workspaceId?: string | undefined;
+}): boolean {
+  if (!options.nativeAvailable || !reference.nativeUrl || reference.messages.length || options.crossEnvironment) return false;
+  const { source, matches } = reference;
+  if (!source) return matches === undefined; // An original native atom, not a completed lookup.
+  if (source.archived || matches?.length === 0) return false;
+  // Runtime resolves the current cwd first. A bare ID cannot select another project's copy.
+  if (options.workspaceId !== undefined) return source.workspaceId === options.workspaceId;
+  return !matches?.some(other => other.targetId === source.targetId && other.workspaceId !== source.workspaceId);
+}
+
+export function sessionChipFromMention(atom: SessionMentionAtom, zh: boolean): ComposerChip | null {
+  const sessionId = parseSessionUri(atom.url);
+  if (!sessionId) return null;
+  const title = atom.label && atom.label !== atom.url ? atom.label : undefined;
+  return sessionReferenceChip({ sessionId, nativeUrl: atom.url, title, messages: [] }, zh, { native: true });
+}
+
+export function sessionChipWire(chip: ComposerChip):
+  { kind: "native"; atom: SessionMentionAtom } | { kind: "inline"; text: string } | null {
+  if (chip.kind !== "session" || !chip.sessionReference) return null;
+  if (!chip.sessionReference.messages.length && chip.atom?.type === "mention") return { kind: "native", atom: chip.atom };
+  return { kind: "inline", text: serializeSessionReference(chip.sessionReference) };
+}
+
+export function sameSessionMessage(left: SessionReferenceMessage, right: SessionReferenceMessage): boolean {
+  return left.role === right.role && left.text === right.text && !!left.truncated === !!right.truncated;
+}
+
+/** Bind a resolved prefix to its full ID without dropping the original range/query. */
+function sessionResourceUrl(reference: SessionReference): string | undefined {
+  const url = reference.nativeUrl;
+  return url && reference.source?.sessionId && parseSessionUri(url) !== reference.sessionId
+    ? url.replace(/^session:\/\/[^:?#/]+/u, () => `session://${reference.sessionId}`) : url;
+}
+
+export function matchesSessionReference(left: SessionReference, right: SessionReference): boolean {
+  return left.sessionId === right.sessionId && sessionResourceUrl(left) === sessionResourceUrl(right) && sameSessionSource(left.source, right.source)
+    && left.messages.length === right.messages.length && left.messages.every((message, i) => sameSessionMessage(message, right.messages[i]!));
+}
+
+export function mergeLocatedSessionReference(reference: SessionReference, matches: readonly SessionReferenceSource[]): SessionReference {
+  const known = reference.source;
+  const candidates = known ? matches.filter(match => sameSessionSource(match, known)) : matches;
+  const exact = known && candidates.find(match => match.sessionId === (known.sessionId ?? reference.sessionId));
+  const source = exact ?? (candidates.length === 1 ? candidates[0] : !matches.length ? known : undefined);
+  return { ...reference, sessionId: source?.sessionId ?? reference.sessionId, source, matches };
 }
 
 export function sessionSourceKey(source: SessionReferenceSource): string {
-  return JSON.stringify([source.targetId, source.workspaceId, source.previewThreadId]);
+  return JSON.stringify([source.targetId, source.workspaceId, source.sessionId, source.previewThreadId]);
 }
 
-export function sameSessionSource(left?: SessionReferenceSource, right?: SessionReferenceSource): boolean {
-  return left === undefined || right === undefined ? left === right : sessionSourceKey(left) === sessionSourceKey(right);
+function sameSessionSource(left?: SessionReferenceSource, right?: SessionReferenceSource): boolean {
+  return left === right || (!!left && !!right && left.targetId === right.targetId && left.workspaceId === right.workspaceId);
 }
 
 /** Preserve quoted text while keeping native prompt directives inert. */
@@ -86,17 +144,21 @@ export function nextSessionReference(text: string, from: number) {
   return null;
 }
 
-export function sessionReferenceChip(reference: SessionReference, zh: boolean): ComposerChip {
+export function sessionReferenceChip(reference: SessionReference, zh: boolean, options: {
+  id?: string | undefined; native?: boolean; url?: string | undefined;
+} = {}): ComposerChip {
+  const nativeUrl = reference.nativeUrl ?? options.url ?? (options.native ? `session://${reference.sessionId}` : undefined);
+  const resource = nativeUrl === reference.nativeUrl ? reference : { ...reference, nativeUrl };
+  const title = reference.source?.title || reference.title;
+  const url = sessionResourceUrl(resource);
   return {
-    id: newChipId(),
-    kind: "session",
-    label: sessionReferenceLabel(reference, zh),
-    sessionReference: reference,
+    id: options.id ?? newChipId(), kind: "session", label: sessionReferenceLabel(resource, zh), sessionReference: resource,
+    ...(url && options.native && !reference.messages.length ? { atom: { type: "mention", category: "chat", url, label: title || url } as const } : {}),
   };
 }
 
 export function sessionReferenceLabel(reference: SessionReference, zh: boolean): string {
-  return reference.source?.title || (zh ? "会话 " : "Session ") + reference.sessionId.slice(0, 8);
+  return reference.source?.title || reference.title || (zh ? "会话 " : "Session ") + reference.sessionId.slice(0, 8);
 }
 
 export function recentSessionMessages(items: readonly ConversationItem[]): SessionReferenceMessage[] {
@@ -110,11 +172,7 @@ export function recentSessionMessages(items: readonly ConversationItem[]): Sessi
     if (!text.trim()) continue;
     const characters = Array.from(text);
     const truncated = characters.length > MESSAGE_CHAR_LIMIT || textBlocks.some(block => block.truncated);
-    messages.push({
-      role: item.role,
-      text: characters.slice(0, MESSAGE_CHAR_LIMIT).join(""),
-      ...(truncated && { truncated }),
-    });
+    messages.push({ role: item.role, text: characters.slice(0, MESSAGE_CHAR_LIMIT).join(""), ...(truncated && { truncated }) });
   }
   return messages.reverse();
 }

@@ -60,6 +60,8 @@ import type {
   OperatorInvokeOutcome,
   OpaqueCursor,
   SessionTreeCommandOutcome,
+  SessionForkOutcome,
+  SessionRewindOutcome,
   RuntimeChannel,
   RuntimeInstallState,
   RuntimeDisconnectCode,
@@ -343,6 +345,8 @@ export type HostInvokeOutcome =
   | OperatorStateSnapshot
   | OperatorInvokeOutcome
   | SessionTreeCommandOutcome
+  | SessionForkOutcome
+  | SessionRewindOutcome
   | BtwAskOutcome
   | BtwBranchOutcome
   | ContinueTurnOutcome
@@ -380,7 +384,7 @@ export interface HostCatalogEntry {
 export interface HostSessionCatalogProvider {
   /** Omit workspaceId to retain the active-workspace compatibility path. */
   list(input?: { readonly workspaceId?: WorkspaceId }): HostCatalogEntry[] | Promise<HostCatalogEntry[]>;
-  locate?(sessionId: string): Promise<readonly {
+  locate?(sessionId: string, input?: { readonly workspaceId?: WorkspaceId; readonly allowPrefix?: boolean }): Promise<readonly {
     readonly workspaceId: WorkspaceId;
     readonly workspaceName: string;
     readonly entry: HostCatalogEntry;
@@ -761,8 +765,8 @@ export interface HostSemanticCommandService {
    * rejected / outcome_unknown rows stay aligned with the same command.
    * The Host remains the sole operation owner. `operator.invoke` returns
    * an `OperatorInvokeOutcome` (command output beside the snapshot);
-   * `session.tree.navigate` / `session.tree.branch` return the snapshot plus
-   * editor fill-back; `btw.ask` returns the ephemeral id and branch token,
+   * tree navigation, fork and rewind return their complete outcomes plus the
+   * snapshot (including editor rich text/images); `btw.ask` returns the ephemeral id and branch token,
    * `btw.branch` the branch outcome; `core.continue` returns whether the turn
    * started and how it resumed. Workbench operations, including focused subagent
    * commands, return their domain result alongside the post-command snapshot.
@@ -818,6 +822,9 @@ const CLIENT_ERROR_CODES: Record<ClientErrorCode, true> = {
   OUTCOME_UNKNOWN: true,
   INTERNAL_ERROR: true,
   CURSOR_STALE: true,
+  BUSY_STREAMING: true,
+  BUSY_COMPACTING: true,
+  REWIND_CONFLICT: true,
 };
 
 /** Narrow check for an already-shaped ClientError (e.g. thrown by a service). */
@@ -865,6 +872,9 @@ function mapStudioHostError(error: StudioHostError): ClientError {
     case "CAPABILITY_UNAVAILABLE":
       return { code: "CAPABILITY_UNAVAILABLE", message: error.message };
     case "BUSY_STREAMING":
+    case "BUSY_COMPACTING":
+    case "REWIND_CONFLICT":
+      return { code: error.code, message: error.message };
     case "COMMAND_BLOCKED":
     case "INTERACTION_STALE":
     case "NOT_OWNER":

@@ -104,3 +104,34 @@ test("history.list single-session query reaches a never-sent session through the
     await facade.close();
   }
 });
+
+test("history.locate prefers a case-insensitive exact ID match over longer prefix hits", async () => {
+  const facade = new StudioHostClientFacade({
+    authority: {
+      authorityId: "authority-1" as PublicAuthorityIdentity["authorityId"],
+      authorityEpoch: 1 as PublicAuthorityIdentity["authorityEpoch"],
+    },
+    platform: "win32",
+    arch: "x64",
+    backend: {} as HostBackend,
+    capabilityManifest: () => undefined,
+    commandManifest: () => undefined,
+    catalog: {
+      list: async () => [],
+      locate: async () => [
+        { workspaceId: "ws-1" as WorkspaceId, workspaceName: "Project", entry: { sessionId: "abc-1", modifiedAt: "2026-08-23T03:00:00.000Z", messageCount: 1, status: "active" as const } },
+        { workspaceId: "ws-1" as WorkspaceId, workspaceName: "Project", entry: { sessionId: "abc-10", modifiedAt: "2026-08-23T04:00:00.000Z", messageCount: 1, status: "active" as const } },
+      ],
+    },
+    diagnostics: createDefaultHostDiagnosticsFactory(),
+    install: async (): Promise<RuntimeInstallState> => ({ status: "installed", signature: "unknown" }),
+  });
+
+  try {
+    const located = await facade.query({ queryName: "history.locate", input: { sessionId: "ABC-1" } });
+    assert.ok(located.ok);
+    assert.deepEqual(located.result.map(match => match.entry.sessionId), ["abc-1"]);
+  } finally {
+    await facade.close();
+  }
+});

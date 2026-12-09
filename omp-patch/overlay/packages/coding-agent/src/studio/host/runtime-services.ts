@@ -30,6 +30,8 @@ import { ConversationProjectorHub } from "../services/conversation-projector-hub
 import { createRuntimePerformanceSampler } from "../services/runtime-performance";
 import { StudioFastPrewalkService } from "../services/fast-prewalk-service";
 import { StudioForkService } from "../services/fork-service";
+import { StudioForkGrantsService } from "../services/fork-grants-service";
+import { StudioRewindService } from "../services/rewind-service";
 import { StudioHandoffService } from "../services/handoff-service";
 import { StudioInteractionGateway } from "../services/interaction-port";
 import { StudioLiveService, type StudioLiveSessionFactory } from "../services/live-service";
@@ -39,7 +41,7 @@ import { StudioModelControlService } from "../services/model-control-service";
 import { studioPauseService } from "../services/pause-service";
 import { StudioPermissionControlService } from "../services/permission-control-service";
 import { StudioRuntimeSettingsService } from "../services/runtime-settings-service";
-import { StudioSessionTranscriptService } from "../services/session-transcript-service";
+import { StudioSessionTranscriptService, completedMessageBranchNav } from "../services/session-transcript-service";
 import { StudioTreeService } from "../services/tree-service";
 import { StudioTimeTravelBoundary } from "../services/time-travel-boundary";
 import { sessionFileOf, hydratePersistedStudioAgents } from "./session-recreate";
@@ -57,6 +59,7 @@ export interface StudioWorkerLifecycle {
 }
 
 interface StudioRuntimeServiceOptions {
+	runtimeId: string;
 	session: AgentSession;
 	bridgeConfig: StudioBridgeConfiguration;
 	tanCustomTools?: (CustomTool | ToolDefinition)[];
@@ -67,6 +70,7 @@ interface StudioRuntimeServiceOptions {
 
 /** Assemble resident services and own their subscriptions and disposal. */
 export function createStudioRuntimeServices({
+	runtimeId,
 	session,
 	bridgeConfig,
 	tanCustomTools,
@@ -184,8 +188,16 @@ export function createStudioRuntimeServices({
 		});
 		return choice === "Yes" || choice === "No" ? choice : undefined;
 	});
-	const tree = new StudioTreeService(session, interaction);
-	const fork = new StudioForkService(session);
+	const forkGrants = new StudioForkGrantsService(
+		session,
+		runtimeId,
+		bridgeConfig.runtimeEpoch as number,
+		workerLifecycle.generation,
+	);
+	const fork = new StudioForkService(session, forkGrants);
+	const tree = new StudioTreeService(session, interaction, fork);
+	const rewind = new StudioRewindService(session);
+	workbench.views.rewindReader = operation => rewind.preview(operation);
 	const handoff = new StudioHandoffService(session);
 	const fastPrewalk = new StudioFastPrewalkService(session);
 	const commands = new StudioCommandManifestService(session, (args, signal) =>
@@ -221,6 +233,10 @@ export function createStudioRuntimeServices({
 			return isLocalAgentSession(resolved) ? resolved.sessionManager : undefined;
 		};
 		const projector = new ConversationLiveProjector({
+			branchNav: (id, message) => {
+				const manager = localManager();
+				return manager ? completedMessageBranchNav(manager, id, message) : undefined;
+			},
 			restoreModelMentions: text =>
 				text.includes("<model ")
 					? expandModelMentionTags(
@@ -354,6 +370,8 @@ export function createStudioRuntimeServices({
 			cfg,
 			tree,
 			fork,
+			forkGrants,
+			rewind,
 			handoff,
 			fastPrewalk,
 			commands,
@@ -374,6 +392,7 @@ export function createStudioRuntimeServices({
 		dispose: () => {
 			if (disposed) return;
 			disposed = true;
+			forkGrants.dispose();
 			credentialBroker.close();
 			performanceSampler.dispose();
 			unsubscribeQueueCapture();

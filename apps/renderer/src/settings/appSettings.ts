@@ -11,6 +11,7 @@
 
 import { useCallback, useSyncExternalStore } from "react";
 import { LIGHT_LEVELS, type LightLevel } from "../lux/lightLevel";
+import { clearArchiveConfirmationSuppression } from "./archiveConfirmation";
 
 export type AppLanguage = "system" | "zh" | "en";
 export type AppTheme = "light" | "dark";
@@ -20,6 +21,9 @@ export type ToolActivityDetail = "full" | "concise" | "hidden";
 export type StartupPage = "home" | "workbench" | "last";
 export type StreamingCadenceHz = 30 | 60 | 90 | 120;
 export type ConversationWidthMode = "standard" | "wide" | "full" | "custom";
+export type CloseWindowBehavior = "tray" | "quit";
+export type NotifyPolicy = "smart" | "unfocused" | "always";
+export type LongTaskThresholdMinutes = 3 | 5 | 10 | 15;
 /** Explorer 文件图标着色：`cat` 按类型着色，`tri` 全灰阶只留敏感文件警示。 */
 export type FileTypePalette = "cat" | "tri";
 export type WebControlPosition = { readonly x: number; readonly y: number };
@@ -52,15 +56,28 @@ export interface AppSettings {
   /** 流式快照发布上限；实际频率仍受浏览器/显示器 RAF 限制。 */
   readonly streamingCadenceHz: StreamingCadenceHz;
   readonly toolActivity: ToolActivityDetail;
+  readonly confirmBeforeArchive: boolean;
   readonly restoreLastProject: boolean;
   readonly restoreLastSession: boolean;
   readonly startupPage: StartupPage;
   readonly rememberLayout: boolean;
   readonly perProjectLayout: boolean;
+  readonly closeWindowBehavior: CloseWindowBehavior;
+  readonly taskbarBadges: boolean;
+  readonly taskbarProgress: boolean;
+  readonly taskbarFlash: boolean;
+  readonly trayShowSessions: boolean;
+  readonly notifyDoNotDisturb: boolean;
+  readonly notifyPolicy: NotifyPolicy;
+  readonly notifySound: boolean;
   readonly notifyTaskDone: boolean;
   readonly notifyErrors: boolean;
   readonly notifyConfirmations: boolean;
+  readonly notifyPtyWait: boolean;
+  readonly notifyBackgroundTasks: boolean;
+  readonly notifyDownloads: boolean;
   readonly notifyLongTasks: boolean;
+  readonly notifyLongTaskMinutes: LongTaskThresholdMinutes;
   readonly webAccessVisible: boolean;
   /** null = 底部停靠；浮动位置是当前设备的视口坐标。 */
   readonly webAccessPosition: WebControlPosition | null;
@@ -93,15 +110,28 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   streaming: true,
   streamingCadenceHz: 60,
   toolActivity: "concise",
+  confirmBeforeArchive: true,
   restoreLastProject: true,
   restoreLastSession: true,
   startupPage: "workbench",
   rememberLayout: true,
   perProjectLayout: false,
+  closeWindowBehavior: "tray",
+  taskbarBadges: true,
+  taskbarProgress: false,
+  taskbarFlash: true,
+  trayShowSessions: true,
+  notifyDoNotDisturb: false,
+  notifyPolicy: "smart",
+  notifySound: true,
   notifyTaskDone: true,
   notifyErrors: true,
   notifyConfirmations: true,
+  notifyPtyWait: true,
+  notifyBackgroundTasks: true,
+  notifyDownloads: true,
   notifyLongTasks: false,
+  notifyLongTaskMinutes: 5,
   webAccessVisible: false,
   webAccessPosition: null,
   dictationDeviceId: "",
@@ -120,6 +150,9 @@ const FILE_TYPE_PALETTES: ReadonlyArray<FileTypePalette> = ["cat", "tri"];
 const TOOL_ACTIVITY: ReadonlyArray<ToolActivityDetail> = ["full", "concise", "hidden"];
 const STARTUP_PAGES: ReadonlyArray<StartupPage> = ["home", "workbench", "last"];
 const STREAMING_CADENCE_HZ: ReadonlyArray<StreamingCadenceHz> = [30, 60, 90, 120];
+const CLOSE_WINDOW_BEHAVIORS: ReadonlyArray<CloseWindowBehavior> = ["tray", "quit"];
+const NOTIFY_POLICIES: ReadonlyArray<NotifyPolicy> = ["smart", "unfocused", "always"];
+export const LONG_TASK_MINUTES: ReadonlyArray<LongTaskThresholdMinutes> = [3, 5, 10, 15];
 
 function pick<T extends string>(value: unknown, allowed: ReadonlyArray<T>): T | undefined {
   return typeof value === "string" && (allowed as readonly string[]).includes(value) ? (value as T) : undefined;
@@ -173,15 +206,28 @@ function parseStoredSettings(raw: string | null): AppSettings {
       streaming: pickBoolean(value.streaming) ?? DEFAULT_APP_SETTINGS.streaming,
       streamingCadenceHz: pickNumber(value.streamingCadenceHz, STREAMING_CADENCE_HZ) ?? DEFAULT_APP_SETTINGS.streamingCadenceHz,
       toolActivity: pick(value.toolActivity, TOOL_ACTIVITY) ?? DEFAULT_APP_SETTINGS.toolActivity,
+      confirmBeforeArchive: pickBoolean(value.confirmBeforeArchive) ?? DEFAULT_APP_SETTINGS.confirmBeforeArchive,
       restoreLastProject: pickBoolean(value.restoreLastProject) ?? DEFAULT_APP_SETTINGS.restoreLastProject,
       restoreLastSession: pickBoolean(value.restoreLastSession) ?? DEFAULT_APP_SETTINGS.restoreLastSession,
       startupPage: pick(value.startupPage, STARTUP_PAGES) ?? DEFAULT_APP_SETTINGS.startupPage,
       rememberLayout: pickBoolean(value.rememberLayout) ?? DEFAULT_APP_SETTINGS.rememberLayout,
       perProjectLayout: pickBoolean(value.perProjectLayout) ?? DEFAULT_APP_SETTINGS.perProjectLayout,
+      closeWindowBehavior: pick(value.closeWindowBehavior, CLOSE_WINDOW_BEHAVIORS) ?? DEFAULT_APP_SETTINGS.closeWindowBehavior,
+      taskbarBadges: pickBoolean(value.taskbarBadges) ?? DEFAULT_APP_SETTINGS.taskbarBadges,
+      taskbarProgress: pickBoolean(value.taskbarProgress) ?? DEFAULT_APP_SETTINGS.taskbarProgress,
+      taskbarFlash: pickBoolean(value.taskbarFlash) ?? DEFAULT_APP_SETTINGS.taskbarFlash,
+      trayShowSessions: pickBoolean(value.trayShowSessions) ?? DEFAULT_APP_SETTINGS.trayShowSessions,
+      notifyDoNotDisturb: pickBoolean(value.notifyDoNotDisturb) ?? DEFAULT_APP_SETTINGS.notifyDoNotDisturb,
+      notifyPolicy: pick(value.notifyPolicy, NOTIFY_POLICIES) ?? DEFAULT_APP_SETTINGS.notifyPolicy,
+      notifySound: pickBoolean(value.notifySound) ?? DEFAULT_APP_SETTINGS.notifySound,
       notifyTaskDone: pickBoolean(value.notifyTaskDone) ?? DEFAULT_APP_SETTINGS.notifyTaskDone,
       notifyErrors: pickBoolean(value.notifyErrors) ?? DEFAULT_APP_SETTINGS.notifyErrors,
       notifyConfirmations: pickBoolean(value.notifyConfirmations) ?? DEFAULT_APP_SETTINGS.notifyConfirmations,
+      notifyPtyWait: pickBoolean(value.notifyPtyWait) ?? DEFAULT_APP_SETTINGS.notifyPtyWait,
+      notifyBackgroundTasks: pickBoolean(value.notifyBackgroundTasks) ?? DEFAULT_APP_SETTINGS.notifyBackgroundTasks,
+      notifyDownloads: pickBoolean(value.notifyDownloads) ?? DEFAULT_APP_SETTINGS.notifyDownloads,
       notifyLongTasks: pickBoolean(value.notifyLongTasks) ?? DEFAULT_APP_SETTINGS.notifyLongTasks,
+      notifyLongTaskMinutes: pickNumber(value.notifyLongTaskMinutes, LONG_TASK_MINUTES) ?? DEFAULT_APP_SETTINGS.notifyLongTaskMinutes,
       webAccessVisible: pickBoolean(value.webAccessVisible) ?? DEFAULT_APP_SETTINGS.webAccessVisible,
       webAccessPosition: webControlPosition(value.webAccessPosition),
       dictationDeviceId: typeof value.dictationDeviceId === "string" ? value.dictationDeviceId : "",
@@ -212,15 +258,72 @@ function writeStorage(key: string, value: string): void {
 }
 
 let currentSettings: AppSettings = parseStoredSettings(readStorage(APP_SETTINGS_STORAGE_KEY));
+let shellPrefsRevision = 0;
 const listeners = new Set<() => void>();
 
 export function getAppSettings(): AppSettings {
   return currentSettings;
 }
 
-export function updateAppSettings(patch: Partial<AppSettings>): void {
+export function getDesktopShellPrefsRevision(): number {
+  return shellPrefsRevision;
+}
+
+const DESKTOP_SHELL_PREF_KEYS = [
+  "closeWindowBehavior",
+  "taskbarBadges",
+  "taskbarProgress",
+  "taskbarFlash",
+  "trayShowSessions",
+  "notifyDoNotDisturb",
+  "notifyPolicy",
+  "notifySound",
+  "notifyPtyWait",
+  "notifyDownloads",
+] as const;
+
+export function desktopShellPrefsFromSettings(settings: AppSettings) {
+  return {
+    closeWindowBehavior: settings.closeWindowBehavior,
+    taskbarBadges: settings.taskbarBadges,
+    taskbarProgress: settings.taskbarProgress,
+    taskbarFlash: settings.taskbarFlash,
+    trayShowSessions: settings.trayShowSessions,
+    notifyDoNotDisturb: settings.notifyDoNotDisturb,
+    notifyPolicy: settings.notifyPolicy,
+    notifySound: settings.notifySound,
+    notifyPtyWait: settings.notifyPtyWait,
+    notifyDownloads: settings.notifyDownloads,
+  };
+}
+
+export type DesktopShellPrefsSnapshot = ReturnType<typeof desktopShellPrefsFromSettings>;
+
+export function syncDesktopShellPrefs(patch: Partial<DesktopShellPrefsSnapshot> = desktopShellPrefsFromSettings(currentSettings)): void {
+  try {
+    void globalThis.ompStudioChrome?.setShellPrefs?.(patch);
+  } catch {
+    /* Web / harness without desktop chrome ignores shell pref sync */
+  }
+}
+
+export function updateAppSettings(
+  patch: Partial<AppSettings>,
+  options?: { readonly syncDesktop?: boolean },
+): void {
+  if (patch.confirmBeforeArchive !== undefined) clearArchiveConfirmationSuppression("real");
   currentSettings = { ...currentSettings, ...patch };
   writeStorage(APP_SETTINGS_STORAGE_KEY, JSON.stringify(currentSettings));
+  const shellPatch: Record<string, unknown> = {};
+  for (const key of DESKTOP_SHELL_PREF_KEYS) {
+    if (patch[key] !== undefined) shellPatch[key] = currentSettings[key];
+  }
+  if (Object.keys(shellPatch).length > 0) {
+    shellPrefsRevision += 1;
+    if (options?.syncDesktop !== false) {
+      syncDesktopShellPrefs(shellPatch as Partial<DesktopShellPrefsSnapshot>);
+    }
+  }
   for (const listener of listeners) listener();
 }
 
@@ -242,6 +345,8 @@ function subscribeAppSettings(listener: () => void): () => void {
 
 /** 测试辅助：把存储与内存状态复位后重建。 */
 export function __resetAppSettingsForTests(stored: string | null): void {
+  clearArchiveConfirmationSuppression("real");
+  shellPrefsRevision = 0;
   try {
     if (stored === null) globalThis.localStorage?.removeItem(APP_SETTINGS_STORAGE_KEY);
     else globalThis.localStorage?.setItem(APP_SETTINGS_STORAGE_KEY, stored);

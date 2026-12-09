@@ -1,13 +1,15 @@
 import type { ComposerMentionItem, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
+import { findPreviewThread, previewSessionId } from "./fixtures";
 export const PREVIEW_COMPOSER_AGENTS = [{
   agentId: "reviewer", generation: 1, displayName: "reviewer", kind: "worker", status: "running",
   updatedAt: "2026-12-08T00:00:00Z", hasLiveSession: true, hasTranscript: true, unreadCount: 0, activeJobIds: [],
 }] as unknown as readonly StudioAgentSnapshot[];
 export function composerMentionsPreview(zh: boolean): ComposerMentionItem[] {
+  const sample = findPreviewThread("t1", zh)?.thread;
   return [
     { id: "reviewer", label: "reviewer", category: "chat", insertText: "agent://reviewer", detail: zh ? "当前项目 · 审查变更" : "Current project · Reviewing changes", status: "running" },
     { id: "peer", label: zh ? "设计系统" : "Design system", category: "chat", insertText: "agent://4216", detail: "design-system", status: "idle" },
-    { id: "history", label: zh ? "输入框性能优化" : "Composer performance", category: "chat", insertText: "session://c2d6e1bf-aee8-495f-a04d-b5312f000001", detail: zh ? "历史会话" : "Previous chat" },
+    { id: "history", label: sample?.title ?? (zh ? "输入框性能优化" : "Composer performance"), category: "chat", insertText: `session://${previewSessionId("t1")}`, detail: zh ? "历史会话" : "Previous chat" },
     { id: "git-main", label: "main", category: "vcs", insertText: "git://main", detail: zh ? "本地分支" : "Local branch" },
     { id: "git-head", label: zh ? "最近一次提交" : "Latest commit", category: "vcs", insertText: "git://HEAD", detail: "05464225" },
     { id: "mcp", label: zh ? "组件规范" : "Component guide", category: "mcp", insertText: "mcp://docs/components", detail: "workspace-docs" },

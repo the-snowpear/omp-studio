@@ -75,6 +75,8 @@ export class ConversationEventFanout {
   readonly #resyncListeners = new Set<(reason: string) => void>();
   readonly #replay = new Map<string, ReplaySession>();
   readonly #streamSeq = new Map<string, number>();
+  /** Includes frames queued by the coalescer, before they receive streamSeq. */
+  readonly #receivedTurns = new Map<string, string>();
   readonly #evictedTurns = new Map<string, string | undefined>();
   #replayBytes = 0;
   #epoch: number | undefined;
@@ -96,9 +98,29 @@ export class ConversationEventFanout {
   resetEpoch(epoch: number): void {
     if (this.#epoch !== undefined && this.#epoch !== epoch) {
       this.#coalescer.reset();
-      this.#replay.clear(); this.#streamSeq.clear(); this.#evictedTurns.clear(); this.#replayBytes = 0;
+      this.#replay.clear(); this.#streamSeq.clear(); this.#receivedTurns.clear(); this.#evictedTurns.clear(); this.#replayBytes = 0;
     }
     this.#epoch = epoch;
+  }
+
+  currentTurnId(sessionId: string): string | undefined { return this.#receivedTurns.get(sessionId); }
+
+  /** Branch navigation invalidates replay, not the session's monotonic watermark.
+   * Legacy Ask reanswers may already have started a distinct new turn. */
+  resetSession(sessionId: string, preserveTurnId?: string): void {
+    this.#coalescer.resetSession(sessionId, preserveTurnId);
+    const session = this.#replay.get(sessionId);
+    if (preserveTurnId !== undefined && session?.turnId === preserveTurnId) {
+      for (const [key, forward] of session.events) {
+        if (turnIdOf(forward.envelope.event) !== preserveTurnId) this.#delete(session, key);
+      }
+    } else {
+      if (session !== undefined) this.#clear(session);
+      this.#replay.delete(sessionId);
+    }
+    if (preserveTurnId === undefined) this.#receivedTurns.delete(sessionId);
+    else this.#receivedTurns.set(sessionId, preserveTurnId);
+    if (preserveTurnId === undefined || this.#evictedTurns.get(sessionId) !== preserveTurnId) this.#evictedTurns.delete(sessionId);
   }
 
   getDiagnostics(): Readonly<Record<string, number>> {
@@ -199,6 +221,8 @@ export class ConversationEventFanout {
       return false;
     }
     this.resetEpoch(Number(envelope.runtimeEpoch));
+    const turnId = turnIdOf(event);
+    if (turnId !== undefined) this.#receivedTurns.set(event.sessionId, turnId);
     this.#coalescer.push(envelope as StudioEventEnvelope<ConversationRuntimeEvent>);
     return true;
   }
@@ -488,6 +512,7 @@ export class ConversationEventFanout {
     this.#resyncListeners.clear();
     this.#replay.clear();
     this.#streamSeq.clear();
+    this.#receivedTurns.clear();
     this.#evictedTurns.clear();
     this.#replayBytes = 0;
   }

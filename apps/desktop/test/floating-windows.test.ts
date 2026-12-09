@@ -119,3 +119,33 @@ test("display removal keeps native windows that still overlap a connected displa
   assert.equal(parent.webContents.events.some(event => event.kind === "rehome"), false);
   manager.dispose();
 });
+test("onThrottleChange delegates throttling coordination without overwriting parent throttling directly", () => {
+  const parent = new Window();
+  parent.webContents.throttled = false; // e.g., held unthrottled by active background attention
+  const handlers = new Map<string, (event: { sender: Contents }, input: unknown) => unknown>();
+  const ipc = { handle: (key: string, handler: (event: { sender: Contents }, input: unknown) => unknown) => handlers.set(key, handler), removeHandler: (key: string) => handlers.delete(key) };
+  const throttleSignals: boolean[] = [];
+  const manager = registerFloatingWindows({
+    parent: parent as unknown as BrowserWindow,
+    ipcMain: ipc as unknown as IpcMain,
+    allowedOrigin: "http://localhost:5173",
+    preloadPath: "preload.js",
+    areas: () => [{ x: 0, y: 0, width: 1920, height: 1040 }],
+    isQuitting: () => false,
+    openExternal: () => {},
+    onThrottleChange: (hasVisible) => { throttleSignals.push(hasVisible); },
+  });
+  const call = (channel: string, input: unknown) => handlers.get(channel)!({ sender: parent.webContents }, input);
+  const ticket = call(CHANNELS.prepare, { id: "real:group", title: "Terminal", topmost: false, minimized: false, maximized: false }) as FloatWindowTicket;
+  parent.webContents.handler({ url: ticket.url, frameName: ticket.key });
+  const child = new Window();
+  child.webContents.url = ticket.url;
+  parent.webContents.emit("did-create-window", child, { frameName: ticket.key });
+  call(CHANNELS.control, { key: ticket.key, action: "ready" });
+  call(CHANNELS.control, { key: ticket.key, action: "close" });
+  assert.equal(throttleSignals.includes(true), true);
+  assert.equal(throttleSignals.at(-1), false);
+  // Direct setBackgroundThrottling was NOT clobbered to true by floating-windows.
+  assert.equal(parent.webContents.throttled, false);
+  manager.dispose();
+});

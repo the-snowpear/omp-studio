@@ -110,8 +110,16 @@ declare global {
         requestMicrophoneAccess?(): Promise<"granted" | "denied">;
         /** Opens System Settings › Privacy & Security › Microphone (macOS only). */
         openMicrophoneSettings?(): Promise<boolean>;
-        /** App 级系统通知（固定文案；非 Host / Studio Bridge 面）。 */
-        notify(payload: { title: string; body?: string }): Promise<void>;
+        /** App 级系统通知（统一走 Main 通知服务，含聚焦策略、去重与点击回跳；非 Host / Studio Bridge 面）。 */
+        notify(payload: import("../../desktop/src/chrome-notify-shared").ChromeNotifyInput): Promise<void | boolean>;
+        /** 同步聚合后的全局活动态到 Main（驱动任务栏角标/进度条/闪烁与系统托盘摘要）。 */
+        syncAttention?(snapshot: import("../../desktop/src/chrome-notify-shared").DesktopAttentionSnapshot): Promise<void>;
+        /** 读取 Main 持久化的桌面壳/托盘/通知偏好。 */
+        getShellPrefs?(): Promise<import("../../desktop/src/chrome-notify-shared").DesktopShellPrefs>;
+        /** 更新并持久化桌面壳/托盘/通知偏好。 */
+        setShellPrefs?(patch: Partial<import("../../desktop/src/chrome-notify-shared").DesktopShellPrefs>): Promise<import("../../desktop/src/chrome-notify-shared").DesktopShellPrefs>;
+        /** 订阅 Main 发回的通知点击 / 托盘快捷动作 / Main 自发通知记录。 */
+        onShellAction?(listener: (action: import("../../desktop/src/chrome-notify-shared").DesktopShellAction) => void): () => void;
         /** 用系统默认浏览器打开 https 链接（Main `shell.openExternal`，不是 Electron 窗）。 */
         openUrl(payload: { url: string }): Promise<void>;
         /** 供应商站点图标（Main 抓取，返回小 data: URL）；旧版安装没有。 */

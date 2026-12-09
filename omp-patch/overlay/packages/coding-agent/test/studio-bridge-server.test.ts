@@ -25,6 +25,10 @@ import { StudioLiveService } from "@oh-my-pi/pi-coding-agent/studio/services/liv
 import { StudioLoopService } from "@oh-my-pi/pi-coding-agent/studio/services/loop-service";
 import { StudioPauseService } from "@oh-my-pi/pi-coding-agent/studio/services/pause-service";
 import { StudioSecretsService } from "@oh-my-pi/pi-coding-agent/studio/services/secrets-service";
+import { StudioForkGrantsService } from "../src/studio/services/fork-grants-service";
+import { SessionManager } from "../src/session/session-manager";
+import type { AgentSession } from "../src/session/agent-session";
+import type { StudioForkGrantResponse } from "../src/studio/generated/contracts/protocol";
 import type { StudioHostRuntime } from "@oh-my-pi/pi-coding-agent/studio/studio-host-mode";
 import { VERSION } from "@oh-my-pi/pi-utils";
 import { runtimeText, setRuntimeLocale } from "../src/studio/locale";
@@ -89,6 +93,7 @@ afterEach(async () => {
 
 function fakeRuntime(runtimeId = "runtime-instance-test", runtimeEpoch = 7): StudioHostRuntime {
 	const session = {
+		messages: [],
 		isStreaming: false,
 		isCompacting: false,
 		queuedMessageCount: 0,
@@ -113,6 +118,7 @@ function fakeRuntime(runtimeId = "runtime-instance-test", runtimeEpoch = 7): Stu
 
 function sessionControlRuntime(): { runtime: StudioHostRuntime; session: Record<string, unknown> } {
 	const session = {
+		messages: [],
 		isStreaming: false,
 		isCompacting: false,
 		queuedMessageCount: 0,
@@ -314,6 +320,63 @@ function sendHello(socket: net.Socket, challenge: string, versions = [1]): void 
 }
 
 describe("WP-011 Studio Bridge runtime server", () => {
+	test("fork grant export stays private without receipts or event sequence changes", async () => {
+		const fixture = await bridgeFixture();
+		const runtime = fakeRuntime();
+		const manager = SessionManager.inMemory(path.dirname(fixture.tokenFile));
+		const secret = "private-bridge-fork-value";
+		Object.assign(runtime.session, {
+			sessionId: "session-test",
+			sessionManager: manager,
+			obfuscator: { getNamedSecrets: () => [{ id: "e-kept", value: secret, ephemeral: true, n: 1 }] },
+		});
+		const grants = new StudioForkGrantsService(
+			runtime.session as AgentSession,
+			runtime.runtimeId,
+			runtime.runtimeEpoch,
+		);
+		Object.assign(runtime.services, { forkGrants: grants });
+		const offer = grants.capture([], [{ type: "secret", id: "e-kept", ephemeral: true, n: 1 }]);
+		offer.bind("clone-id");
+		offer.dispose();
+		const server = new StudioBridgeServer(fixture.endpoint, fixture.tokenFile);
+		servers.push(server);
+		try {
+			const started = server.start(runtime);
+			await waitForTokenConsumption(fixture.tokenFile);
+			const socket = await connect(fixture.endpoint);
+			const helloFrame = receiveFrame(socket);
+			sendHello(socket, "fork-grants");
+			const hello = (await helloFrame).body as StudioHelloResponse;
+			expect(hello.capabilityManifest.capabilities.some(capability => capability.id === "studio.forkGrants")).toBe(
+				true,
+			);
+			const before = await exchangeSnapshot(socket, "before-fork-grants");
+			await started;
+			const received = receiveFrame(socket);
+			socket.write(
+				encodeStudioFrame("grant-export", 7, {
+					type: "studio.forkGrants.request",
+					requestId: "grant-export",
+					runtimeEpoch: 7,
+					operation: { kind: "export", sourceSessionId: "session-test", newSessionId: "clone-id" },
+				}),
+			);
+			const response = (await received).body as StudioForkGrantResponse<"export">;
+			expect(response).toMatchObject({
+				type: "studio.forkGrants.result",
+				ok: true,
+				result: { package: { grants: [{ value: secret }] } },
+			});
+			const after = await exchangeSnapshot(socket, "after-fork-grants");
+			expect(after.lastEventSeq).toBe(before.lastEventSeq);
+			expect(after.terminalReceipts).toEqual(before.terminalReceipts);
+			expect(JSON.stringify(after)).not.toContain(secret);
+		} finally {
+			grants.dispose();
+			await manager.close();
+		}
+	});
 	test("authenticated language changes affect Runtime copy without receipts or event sequence changes", async () => {
 		const previous = process.env.OMP_STUDIO_LOCALE;
 		const fixture = await bridgeFixture();
@@ -479,6 +542,7 @@ describe("WP-011 Studio Bridge runtime server", () => {
 						cost: 0,
 					},
 					context: null,
+					generationSpeed: { turns: [] },
 					unavailableReason: "model_context_unknown",
 				},
 			},

@@ -63,7 +63,7 @@ export type MentionCandidate = {
   readonly status?: string;
   readonly namespaceShortcut?: boolean;
   readonly appendSpace?: boolean;
-  readonly kind: "secret" | "skill" | "agent" | "model" | "file" | "dir";
+  readonly kind: "secret" | "skill" | "agent" | "model" | "file" | "dir" | "session";
   readonly id: string;
   readonly label: string;
   readonly detail?: string;

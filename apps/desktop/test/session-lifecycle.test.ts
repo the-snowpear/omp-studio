@@ -147,6 +147,7 @@ interface LiveHandle {
   invokes: StudioRequest[];
   conversationListeners: Array<(event: StudioConversationForward) => void>;
   conversationReplay: StudioConversationForward[];
+  replayResets: string[];
   session: DesktopRuntimeSession;
   setSnapshot(next: OperatorStateSnapshot): void;
 }
@@ -157,6 +158,7 @@ function liveSession(initial: OperatorStateSnapshot = SNAPSHOT): LiveHandle {
     invokes: [],
     conversationListeners: [],
     conversationReplay: [],
+    replayResets: [],
     session: undefined as unknown as DesktopRuntimeSession,
     setSnapshot(next) {
       handle.snapshot = { ...next };
@@ -177,6 +179,9 @@ function liveSession(initial: OperatorStateSnapshot = SNAPSHOT): LiveHandle {
         };
         if (operation !== undefined && operation.kind === "operator.invoke") {
           receipt.result = { output: ["Session exported to: omp-session-x.html"], result: { consumed: true } };
+        }
+        if (operation?.kind === "session.fork") {
+          receipt.result = { forked: true, sourceSessionId: handle.snapshot.sessionId, newSessionId: "forked-session", mode: "head", hasMessages: true };
         }
         if (operation !== undefined && (operation.kind === "session.tree.navigate" || operation.kind === "session.tree.branch")) {
           receipt.result = {
@@ -230,6 +235,10 @@ function liveSession(initial: OperatorStateSnapshot = SNAPSHOT): LiveHandle {
           handle.conversationListeners = handle.conversationListeners.filter((item) => item !== listener);
         };
       },
+      resetConversationReplay: (sessionId: string) => {
+        handle.replayResets.push(sessionId);
+        handle.conversationReplay = handle.conversationReplay.filter(event => event.envelope.event.sessionId !== sessionId);
+      },
       replayConversationEvents: (_sessionId: SessionId, listener: (event: StudioConversationForward) => void) => {
         for (const event of handle.conversationReplay) listener(event);
       },
@@ -264,6 +273,7 @@ async function withReady(
     streaming?: boolean;
     startSession?: boolean;
     concurrentSessions?: boolean;
+    stageForkSecretTransfer?: DesktopRuntimeSessionPort["stageForkSecretTransfer"];
   } = {},
 ): Promise<void> {
   const profileDirectory = await mkdtemp(join(tmpdir(), "omp-p06-profile-"));
@@ -275,6 +285,7 @@ async function withReady(
     const switches: Array<{ kind: string; sessionId?: string }> = [];
     const port: DesktopRuntimeSessionPort = {
       ...(options.concurrentSessions === true ? { supportsConcurrentSessions: true } : {}),
+      ...(options.stageForkSecretTransfer ? { stageForkSecretTransfer: options.stageForkSecretTransfer } : {}),
       async start() {
         if (options.startSession === false) {
           return undefined;
@@ -591,10 +602,14 @@ test("operator.invoke completion carries the command output envelope", async () 
   });
 });
 
-test("session.tree.navigate completion keeps editor fill-back beside the snapshot", async () => {
+test("session.tree.navigate completion keeps editor fill-back and fences replay before receipt publication", async () => {
   await withReady(async ({ composition, live }) => {
     const events: ClientEvent[] = [];
-    composition.facade.subscribe({ scope: "all" }, (event) => events.push(event));
+    let resetsAtReceipt: readonly string[] = [];
+    composition.facade.subscribe({ scope: "all" }, (event) => {
+      events.push(event);
+      if (event.kind === "command.receipt") resetsAtReceipt = [...live.replayResets];
+    });
     await composition.facade.command({
       commandName: "session.tree.navigate",
       input: { targetId: "entry-1" },
@@ -616,6 +631,7 @@ test("session.tree.navigate completion keeps editor fill-back beside the snapsho
       askReanswerCommitted: false,
       snapshot: live.snapshot,
     });
+    assert.deepEqual(resetsAtReceipt, [SESSION_A]);
   });
 });
 
@@ -645,7 +661,7 @@ test("session.tree.branch completion keeps sessionId and editor fill-back beside
   });
 });
 
-test("other P4 completions stay snapshot-only", async () => {
+test("session.fork completion exposes its clone identity beside the unchanged source snapshot", async () => {
   await withReady(async ({ composition, live }) => {
     const events: ClientEvent[] = [];
     composition.facade.subscribe({ scope: "all" }, (event) => events.push(event));
@@ -661,8 +677,37 @@ test("other P4 completions stay snapshot-only", async () => {
     assert.equal(receiptEvent?.kind, "command.receipt");
     if (receiptEvent?.kind !== "command.receipt") return;
     assert.equal(receiptEvent.receipt.status, "completed");
-    assert.deepEqual(receiptEvent.receipt.result, live.snapshot);
+    assert.deepEqual(receiptEvent.receipt.result, { forked: true, sourceSessionId: SESSION_A, newSessionId: "forked-session", mode: "head", hasMessages: true, snapshot: live.snapshot });
+    assert.equal(live.snapshot.sessionId, SESSION_A);
+    assert.deepEqual(live.replayResets, []);
   });
+});
+
+test("fork public completion waits for the private Main handoff without exposing it", async () => {
+  let finishStage!: () => void;
+  const staged = new Promise<void>(resolve => { finishStage = resolve; });
+  let started = false;
+  await withReady(async ({ composition, live }) => {
+    const events: ClientEvent[] = [];
+    composition.facade.subscribe({ scope: "all" }, event => events.push(event));
+    await composition.facade.command({ commandName: "session.fork", input: { mode: "head" },
+      idempotencyKey: "fork-private-stage" as IdempotencyKey, requestId: "fork-private-stage" as CommandRequestId });
+    await waitUntil(() => started);
+    assert.equal(events.some(event => event.kind === "command.receipt"), false);
+    finishStage();
+    await waitUntil(() => events.some(event => event.kind === "command.receipt"));
+    const event = events.find(event => event.kind === "command.receipt");
+    assert.equal(event?.kind, "command.receipt");
+    if (event?.kind !== "command.receipt") return;
+    assert.equal(event.receipt.status, "completed");
+    assert.deepEqual(event.receipt.result, { forked: true, sourceSessionId: SESSION_A, newSessionId: "forked-session", mode: "head", hasMessages: true, snapshot: live.snapshot });
+    assert.doesNotMatch(JSON.stringify(events), /private-fixture-value|importToken|grants/);
+    assert.equal(live.snapshot.sessionId, SESSION_A);
+  }, { stageForkSecretTransfer: async (source, clone) => {
+    assert.equal(source.controller.publication()?.snapshot.sessionId, SESSION_A);
+    assert.equal(clone, "forked-session"); started = true;
+    await staged;
+  } });
 });
 
 test("bootstrap messagesCursor is only the opaque hint", async () => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { PublicAuthorityIdentity, RuntimeInstallState, SessionId } from "@omp-studio/client-contract";
+import type { ClientEvent, PublicAuthorityIdentity, RuntimeInstallState, SessionId } from "@omp-studio/client-contract";
 import type { HostBackend, StudioRuntimeSessionController } from "@omp-studio/studio-host";
 import type { ConversationOpenResult, RuntimeEpoch, RuntimeViewOperation } from "@omp-studio/studio-protocol";
 
@@ -23,6 +23,7 @@ test("facade exposes conversation, peer and Composer Runtime queries", async () 
   };
   const mentionResult = { items: [{ id: "git-main", label: "main", category: "vcs", insertText: "git://main" }] };
   const attachmentResult = { uri: "local://attachment-review.md", path: "/session/local/attachment-review.md" };
+  const rewindPreview = { sessionId, targetId: "user", previousLeafId: "reply", newLeafId: null, droppedTurns: 1, droppedMessages: 2, files: [], hasUntrackedShellCommands: false, previewToken: "private-preview" };
   const reads: RuntimeViewOperation[] = [];
   const runtimeSession = {
     openConversation: async () => result,
@@ -30,6 +31,7 @@ test("facade exposes conversation, peer and Composer Runtime queries", async () 
       reads.push(operation);
       if (operation.kind === "composer.mentions.read") return mentionResult;
       if (operation.kind === "composer.attachment.import") return attachmentResult;
+      if (operation.kind === "session.rewind.preview") return rewindPreview;
       return { peers: [], peerMessagingEnabled: false };
     },
     onConversationEvent: () => () => undefined,
@@ -49,11 +51,14 @@ test("facade exposes conversation, peer and Composer Runtime queries", async () 
       hello: () => ({ runtimeId: "runtime-1", runtimeEpoch: 1, classification: "managed" }),
       snapshot: () => ({ sessionId, runtimeEpoch: 1 }) as never,
       currentSession: () => runtimeSession,
+      session: { readRuntimeView: () => { throw new Error("must use selected session"); } } as unknown as StudioRuntimeSessionController,
     },
     catalog: { list: () => [] },
     diagnostics: createDefaultHostDiagnosticsFactory(),
     install: async (): Promise<RuntimeInstallState> => ({ status: "installed", signature: "unknown" }),
   });
+  const events: ClientEvent[] = [];
+  facade.subscribe({ scope: "all" }, event => events.push(event));
   try {
     const response = await facade.query({
       queryName: "conversation.open",
@@ -72,10 +77,15 @@ test("facade exposes conversation, peer and Composer Runtime queries", async () 
     assert.deepEqual(await facade.query({ queryName: "composer.attachment.import", input: attachment }), {
       ok: true, queryName: "composer.attachment.import", result: attachmentResult,
     });
+    assert.deepEqual(await facade.query({ queryName: "session.rewind.preview", input: { sessionId, targetId: "user" } }), {
+      ok: true, queryName: "session.rewind.preview", result: rewindPreview,
+    });
+    assert.deepEqual(events, []);
     assert.deepEqual(reads, [
       { kind: "agent.peers.list", sessionId },
       { kind: "composer.mentions.read", ...mentions },
       { kind: "composer.attachment.import", ...attachment },
+      { kind: "session.rewind.preview", sessionId, targetId: "user" },
     ]);
   } finally {
     await facade.close();

@@ -1,0 +1,2305 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>OMP Studio — 对话回退 & 分叉 视觉与交互规范稿</title>
+<style>
+  /* ============================================================
+     OMP Studio Design Tokens (aligned with apps/renderer/src/styles/tokens.css)
+     ============================================================ */
+  :root {
+    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono",
+      Menlo, Monaco, Consolas, "Courier New", monospace;
+
+    --fs-11: 11px;
+    --fs-12: 12px;
+    --fs-13: 13px;
+    --fs-14: 14px;
+    --fs-16: 16px;
+    --fs-18: 18px;
+    --fs-22: 22px;
+
+    --r-4: 6px;
+    --r-6: 9px;
+    --r-8: 12px;
+    --r-10: 16px;
+    --r-modal: 20px;
+    --r-full: 999px;
+
+    --sp-2: 2px;
+    --sp-4: 4px;
+    --sp-6: 6px;
+    --sp-8: 8px;
+    --sp-10: 10px;
+    --sp-12: 12px;
+    --sp-14: 14px;
+    --sp-16: 16px;
+    --sp-20: 20px;
+    --sp-24: 24px;
+
+    --dur-tactile: 80ms;
+    --dur-fast: 120ms;
+    --dur: 180ms;
+    --dur-slow: 250ms;
+    --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+    --ease-out: cubic-bezier(0.16, 0.84, 0.44, 1);
+  }
+
+  :root, :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #fbfbfc;
+    --bg-inset: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f2f2f5;
+    --surface-3: #e8e8ec;
+    --surface-hover: rgba(20, 20, 30, 0.045);
+    --surface-active: rgba(20, 20, 30, 0.08);
+    --border: rgba(15, 18, 25, 0.09);
+    --border-strong: rgba(15, 18, 25, 0.16);
+    --border-float: rgba(15, 18, 25, 0.14);
+
+    --text: #1d2129;
+    --text-2: #4e5560;
+    --text-3: #5c636e;
+    --text-faint: #6d7480;
+    --text-on-accent: #ffffff;
+    --glyph-faint: #8b929d;
+
+    --accent: #6e56cf;
+    --accent-hover: #5f48c0;
+    --accent-soft: rgba(110, 86, 207, 0.1);
+    --accent-softer: rgba(110, 86, 207, 0.06);
+    --accent-border: rgba(110, 86, 207, 0.35);
+
+    --user-bubble-bg: #eee9ff;
+    --user-bubble-text: #1d2129;
+
+    --green: #137a52;
+    --green-soft: rgba(19, 122, 82, 0.12);
+    --amber: #8f5a05;
+    --amber-soft: rgba(143, 90, 5, 0.12);
+    --red: #c0272c;
+    --red-soft: rgba(192, 39, 44, 0.1);
+    --blue: #1f6ba3;
+    --blue-soft: rgba(31, 107, 163, 0.12);
+
+    --backdrop: rgba(15, 17, 26, 0.48);
+    --shadow-modal: 0 24px 60px rgba(15, 18, 25, 0.18), 0 2px 8px rgba(15, 18, 25, 0.06);
+    --shadow-toast: 0 12px 32px rgba(15, 18, 25, 0.16), 0 1px 4px rgba(15, 18, 25, 0.08);
+    --shadow-float: 0 16px 40px rgba(15, 18, 25, 0.14);
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #121519;
+    --bg-inset: #0e1013;
+    --surface: #1a1b1f;
+    --surface-2: #222329;
+    --surface-3: #2b2c33;
+    --surface-hover: rgba(235, 235, 245, 0.055);
+    --surface-active: rgba(235, 235, 245, 0.1);
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --border-float: rgba(255, 255, 255, 0.16);
+
+    --text: #e7e8eb;
+    --text-2: #a7abb4;
+    --text-3: #8b909a;
+    --text-faint: #7c828c;
+    --text-on-accent: #121316;
+    --glyph-faint: #676b74;
+
+    --accent: #9e8cfc;
+    --accent-hover: #b0a2ff;
+    --accent-soft: rgba(158, 140, 252, 0.14);
+    --accent-softer: rgba(158, 140, 252, 0.08);
+    --accent-border: rgba(158, 140, 252, 0.42);
+
+    --user-bubble-bg: #9e8cfc;
+    --user-bubble-text: #121316;
+
+    --green: #46b983;
+    --green-soft: rgba(70, 185, 131, 0.15);
+    --amber: #e0a23c;
+    --amber-soft: rgba(224, 162, 60, 0.15);
+    --red: #f06568;
+    --red-soft: rgba(240, 101, 104, 0.14);
+    --blue: #5da9e0;
+    --blue-soft: rgba(93, 169, 224, 0.15);
+
+    --backdrop: rgba(0, 0, 0, 0.62);
+    --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --shadow-toast: 0 14px 36px rgba(0, 0, 0, 0.48);
+    --shadow-float: 0 20px 54px rgba(0, 0, 0, 0.5);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: var(--fs-14);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input { font: inherit; color: inherit; }
+  .mono { font-family: var(--font-mono); }
+
+  /* ---------- Top Spec Control Bar ---------- */
+  .spec-bar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 18px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-wrap: wrap;
+  }
+  .spec-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .spec-logo {
+    width: 24px;
+    height: 24px;
+    border-radius: 7px;
+    display: grid;
+    place-items: center;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 13px;
+  }
+  .spec-title {
+    font-weight: 600;
+    font-size: var(--fs-13);
+    letter-spacing: -0.01em;
+  }
+  .spec-subtitle {
+    color: var(--text-faint);
+    font-size: var(--fs-11);
+    margin-left: 6px;
+  }
+  .spec-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .seg {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: var(--r-6);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .seg button {
+    border: 0;
+    background: transparent;
+    padding: 4px 10px;
+    border-radius: 7px;
+    font-size: var(--fs-12);
+    color: var(--text-3);
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .seg button:hover { color: var(--text); }
+  .seg button.active {
+    background: var(--surface);
+    color: var(--text);
+    font-weight: 500;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+  .pulse-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--green);
+    display: inline-block;
+    animation: pulse 1.4s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.45; transform: scale(0.82); }
+  }
+
+  /* ---------- Views ---------- */
+  .view-panel { display: none; }
+  .view-panel.active { display: block; }
+
+  /* ---------- View 1: Interactive Workbench ---------- */
+  .wb-shell {
+    display: grid;
+    grid-template-columns: 256px minmax(0, 1fr);
+    min-height: calc(100vh - 49px);
+  }
+  @media (max-width: 860px) {
+    .wb-shell { grid-template-columns: 1fr; }
+    .wb-sidebar { display: none; }
+  }
+  .wb-sidebar {
+    background: var(--bg-inset);
+    border-right: 1px solid var(--border);
+    padding: 14px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sb-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px;
+    font-size: var(--fs-11);
+    font-weight: 600;
+    color: var(--text-faint);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .sb-thread {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--r-6);
+    border: 1px solid transparent;
+    background: transparent;
+    width: 100%;
+    text-align: left;
+    cursor: pointer;
+    font-size: var(--fs-12);
+    color: var(--text-2);
+    transition: background var(--dur-fast) var(--ease);
+  }
+  .sb-thread:hover { background: var(--surface-hover); }
+  .sb-thread.active {
+    background: var(--accent-softer);
+    border-color: var(--accent-border);
+    color: var(--text);
+    font-weight: 500;
+  }
+  .sb-thread-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+  }
+  .sb-thread-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .sb-thread-meta {
+    font-size: var(--fs-11);
+    color: var(--text-faint);
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .sb-note {
+    margin-top: auto;
+    padding: 10px;
+    border-radius: var(--r-8);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    font-size: var(--fs-11);
+    color: var(--text-3);
+    line-height: 1.55;
+  }
+
+  .wb-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    position: relative;
+  }
+  .wb-topbar {
+    height: 44px;
+    padding: 0 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .wb-crumb {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--fs-12);
+    color: var(--text-3);
+    min-width: 0;
+  }
+  .wb-crumb strong { color: var(--text); font-weight: 600; }
+  .pill-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--r-full);
+    font-size: var(--fs-11);
+    background: var(--surface-2);
+    color: var(--text-2);
+    border: 1px solid var(--border);
+  }
+  .pill-tag.live {
+    background: var(--green-soft);
+    color: var(--green);
+    border-color: transparent;
+  }
+  .pill-tag.accent {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: transparent;
+  }
+  .wb-topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .convo-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px 24px 28px;
+  }
+  .convo-doc {
+    max-width: 768px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  /* Root branch banner (shown when rewound before Turn 1) */
+  .root-branch-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border-radius: var(--r-8);
+    border: 1px solid var(--accent-border);
+    background: var(--accent-softer);
+    font-size: var(--fs-12);
+    color: var(--text-2);
+  }
+  .root-branch-banner-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .root-branch-banner-left svg { color: var(--accent); flex-shrink: 0; }
+
+  /* Conversation events */
+  .ev { display: flex; flex-direction: column; gap: 6px; }
+  .ev-user { align-items: flex-end; }
+  .ev-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--fs-12);
+    color: var(--text-faint);
+  }
+  .who {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text);
+    font-weight: 500;
+  }
+  .role-badge {
+    width: 20px;
+    height: 20px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .role-badge.u { background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); }
+  .role-badge.a { background: var(--accent-soft); color: var(--accent); }
+
+  .ev-copy-host {
+    display: flex;
+    flex-direction: column;
+  }
+  .ev-user .ev-copy-host {
+    align-items: flex-end;
+    max-width: 78%;
+  }
+  .ev-thumbs {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .thumb-card {
+    width: 64px;
+    height: 46px;
+    border-radius: var(--r-6);
+    border: 1px solid var(--border);
+    background: linear-gradient(135deg, #272b3a 0%, #3d3560 55%, #1f3a52 100%);
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: 4px 5px;
+    color: #fff;
+    font-size: 9px;
+    font-family: var(--font-mono);
+    overflow: hidden;
+  }
+
+  .ev-user .ev-body {
+    background: var(--user-bubble-bg);
+    color: var(--user-bubble-text);
+    border-radius: var(--r-10) var(--r-10) var(--r-4) var(--r-10);
+    padding: 10px 14px;
+    font-size: var(--fs-14);
+    line-height: 1.7;
+    word-break: break-word;
+  }
+  .ev-assistant .ev-body {
+    color: var(--text);
+    font-size: var(--fs-14);
+    line-height: 1.7;
+  }
+  .ev-assistant .ev-body p { margin: 0 0 8px; }
+  .ev-assistant .ev-body p:last-child { margin-bottom: 0; }
+  .ev-assistant code {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  .tool-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border-radius: var(--r-6);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: var(--fs-12);
+    color: var(--text-2);
+    width: fit-content;
+    margin-bottom: 4px;
+  }
+  .tool-summary .stat-add { color: var(--green); font-family: var(--font-mono); font-size: 11px; }
+  .tool-summary .stat-del { color: var(--red); font-family: var(--font-mono); font-size: 11px; }
+
+  /* Inline composer / message chips */
+  .cm-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    margin: 0 2px;
+    border-radius: var(--r-4);
+    font-size: var(--fs-12);
+    font-family: var(--font-mono);
+    line-height: 1.5;
+    vertical-align: -1px;
+    border: 1px solid color-mix(in srgb, currentColor 24%, transparent);
+    background: color-mix(in srgb, currentColor 11%, var(--surface));
+  }
+  .cm-chip.file { color: var(--blue); }
+  .cm-chip.skill { color: var(--accent); }
+  .cm-chip.img { color: var(--green); }
+
+  /* Message Action Bar & Inline Branch Nav < 1/2 > */
+  .ev-msg-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 6px;
+  }
+  .ev-msg-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--r-6);
+    background: transparent;
+    color: var(--text-3);
+    cursor: pointer;
+    position: relative;
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  }
+  .ev-msg-btn:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .ev-msg-btn:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+  .ev-msg-btn[data-tip]:hover::after {
+    content: attr(data-tip);
+    position: absolute;
+    bottom: calc(100% + 6px);
+    left: 50%;
+    transform: translateX(-50%);
+    white-space: nowrap;
+    padding: 4px 8px;
+    border-radius: var(--r-4);
+    background: var(--text);
+    color: var(--bg);
+    font-size: var(--fs-11);
+    font-weight: 500;
+    pointer-events: none;
+    z-index: 60;
+  }
+
+  .branch-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    height: 24px;
+    padding: 0 2px;
+    margin-right: 4px;
+    border-radius: var(--r-6);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: var(--fs-11);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+  .branch-nav button {
+    width: 20px;
+    height: 20px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-3);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    padding: 0;
+  }
+  .branch-nav button:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+  .branch-nav button:disabled { opacity: 0.35; cursor: not-allowed; }
+  .branch-nav-count { padding: 0 4px; color: var(--text-2); }
+
+  /* Streaming banner in assistant */
+  .streaming-card {
+    padding: 10px 14px;
+    border-radius: var(--r-8);
+    border: 1px dashed var(--accent-border);
+    background: var(--accent-softer);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: var(--fs-12);
+    color: var(--text-2);
+  }
+
+  /* Composer */
+  .composer-wrap {
+    padding: 10px 24px 18px;
+    background: linear-gradient(to top, var(--bg) 82%, transparent);
+  }
+  .composer-box {
+    max-width: 768px;
+    margin: 0 auto;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-10);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+  }
+  .composer-box.highlight {
+    border-color: var(--accent-border);
+    box-shadow: 0 0 0 3px var(--accent-softer);
+  }
+  .composer-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .composer-editor {
+    min-height: 40px;
+    font-size: var(--fs-14);
+    line-height: 1.6;
+    color: var(--text);
+    outline: none;
+    white-space: pre-wrap;
+  }
+  .composer-editor:empty::before {
+    content: attr(data-placeholder);
+    color: var(--text-faint);
+  }
+  .composer-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--fs-11);
+    color: var(--text-faint);
+  }
+
+  /* Floating MDI preview window (appears when forking to new window in MDI mode) */
+  .mdi-float-window {
+    position: fixed;
+    right: 22px;
+    bottom: 78px;
+    width: 340px;
+    max-width: calc(100vw - 32px);
+    background: var(--surface);
+    border: 1px solid var(--accent-border);
+    border-radius: var(--r-10);
+    box-shadow: var(--shadow-float);
+    z-index: 50;
+    overflow: hidden;
+    animation: sheetIn var(--dur) var(--ease-out);
+  }
+  .mdi-float-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 12px;
+    background: var(--accent-softer);
+    border-bottom: 1px solid var(--border);
+    font-size: var(--fs-12);
+    font-weight: 600;
+  }
+  .mdi-float-body {
+    padding: 12px;
+    font-size: var(--fs-12);
+    color: var(--text-2);
+    line-height: 1.55;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  /* ---------- Buttons ---------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 13px;
+    border-radius: var(--r-6);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-hover); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn.sm { height: 26px; padding: 0 10px; font-size: var(--fs-11); }
+  .btn.primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: var(--text-on-accent);
+  }
+  .btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  .btn.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
+  .btn.ghost:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+  .icon-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--r-6);
+    border: 0;
+    background: transparent;
+    color: var(--text-3);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .icon-btn:hover { background: var(--surface-hover); color: var(--text); }
+
+  /* ---------- Modals (aligned with .create-project-modal & .project-removal-option) ---------- */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: var(--backdrop);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    overflow-y: auto;
+    animation: fadeIn var(--dur-fast) var(--ease);
+  }
+  .modal-backdrop[hidden] { display: none; }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes sheetIn {
+    from { opacity: 0; transform: translateY(8px) scale(0.985); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  .studio-modal {
+    width: min(520px, 100%);
+    background: var(--surface);
+    border: 1px solid var(--border-float);
+    border-radius: var(--r-modal);
+    box-shadow: var(--shadow-modal);
+    overflow: hidden;
+    animation: sheetIn var(--dur) var(--ease-out);
+  }
+  .studio-modal.static-card {
+    animation: none;
+    box-shadow: 0 8px 26px rgba(15, 18, 25, 0.08);
+    width: 100%;
+  }
+  .modal-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 20px 22px 14px;
+  }
+  .modal-kicker {
+    display: block;
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  .modal-head h2 {
+    margin: 4px 0 0;
+    font-size: 20px;
+    line-height: 1.25;
+    letter-spacing: -0.02em;
+    font-weight: 650;
+  }
+  .modal-sub {
+    margin: 7px 0 0;
+    color: var(--text-3);
+    font-size: var(--fs-12);
+    line-height: 1.55;
+  }
+  .modal-body {
+    padding: 0 22px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .modal-foot {
+    padding: 14px 22px 18px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    border-top: 1px solid var(--border);
+    margin-top: 6px;
+  }
+
+  /* Choice Cards (aligned with .project-removal-option) */
+  .choice-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .choice-card {
+    --choice-color: var(--accent);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-8);
+    background: var(--surface);
+    cursor: pointer;
+    transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+  }
+  .choice-card:hover { border-color: var(--border-strong); }
+  .choice-card.selected {
+    border-color: color-mix(in srgb, var(--choice-color) 52%, var(--border));
+    background: color-mix(in srgb, var(--choice-color) 6%, var(--surface));
+  }
+  .choice-card-head {
+    display: grid;
+    grid-template-columns: auto 32px minmax(0, 1fr);
+    align-items: center;
+    gap: 11px;
+  }
+  .choice-card input[type="radio"] {
+    margin: 0;
+    accent-color: var(--choice-color);
+    width: 15px;
+    height: 15px;
+  }
+  .choice-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--r-8);
+    display: grid;
+    place-items: center;
+    color: var(--choice-color);
+    background: color-mix(in srgb, var(--choice-color) 12%, var(--surface));
+  }
+  .choice-text strong {
+    display: block;
+    font-size: var(--fs-13);
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.35;
+  }
+  .choice-text small {
+    display: block;
+    margin-top: 2px;
+    font-size: var(--fs-12);
+    color: var(--text-3);
+    line-height: 1.45;
+  }
+
+  /* File Revert List inside Choice Card */
+  .file-list {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 8px;
+    border-radius: var(--r-6);
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg) 72%, var(--surface));
+    max-height: 190px;
+    overflow-y: auto;
+  }
+  .file-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px;
+    border-radius: 6px;
+    font-size: var(--fs-12);
+    cursor: pointer;
+  }
+  .file-row:hover { background: var(--surface-hover); }
+  .file-row.disabled { opacity: 0.6; cursor: not-allowed; }
+  .file-row input[type="checkbox"] {
+    margin: 0;
+    accent-color: var(--accent);
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+  .file-path {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--text);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+  }
+  .file-badge {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: var(--r-4);
+    font-weight: 500;
+    flex-shrink: 0;
+  }
+  .file-badge.mod { background: var(--blue-soft); color: var(--blue); }
+  .file-badge.del { background: var(--red-soft); color: var(--red); }
+  .file-badge.restore { background: var(--green-soft); color: var(--green); }
+  .file-badge.conflict { background: var(--amber-soft); color: var(--amber); }
+  .file-badge.unrev { background: var(--surface-2); color: var(--text-3); }
+  .file-stat {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    display: inline-flex;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .file-stat .add { color: var(--green); }
+  .file-stat .del { color: var(--red); }
+
+  /* UI Callout (aligned with workspaces/StatusBits.tsx) */
+  .ui-callout {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 9px 12px;
+    border-radius: var(--r-8);
+    font-size: var(--fs-12);
+    line-height: 1.5;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text-2);
+  }
+  .ui-callout svg { flex-shrink: 0; margin-top: 2px; }
+  .ui-callout.warn {
+    background: var(--amber-soft);
+    border-color: color-mix(in srgb, var(--amber) 28%, transparent);
+    color: var(--text);
+  }
+  .ui-callout.warn svg { color: var(--amber); }
+  .ui-callout.info {
+    background: var(--blue-soft);
+    border-color: color-mix(in srgb, var(--blue) 28%, transparent);
+    color: var(--text);
+  }
+  .ui-callout.info svg { color: var(--blue); }
+  .ui-callout.ok {
+    background: var(--green-soft);
+    border-color: color-mix(in srgb, var(--green) 28%, transparent);
+    color: var(--text);
+  }
+  .ui-callout.ok svg { color: var(--green); }
+
+  .target-preview {
+    padding: 9px 12px;
+    border-radius: var(--r-8);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    font-size: var(--fs-12);
+    color: var(--text-2);
+    line-height: 1.5;
+  }
+  .target-preview-label {
+    font-size: 10.5px;
+    font-family: var(--font-mono);
+    color: var(--text-faint);
+    text-transform: uppercase;
+    margin-bottom: 3px;
+  }
+
+  /* ---------- Toast ---------- */
+  .toast-host {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 100;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .toast {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px 9px 14px;
+    border-radius: var(--r-8);
+    background: var(--surface);
+    border: 1px solid var(--border-float);
+    box-shadow: var(--shadow-toast);
+    font-size: var(--fs-12);
+    color: var(--text);
+    animation: sheetIn var(--dur) var(--ease-out);
+    max-width: calc(100vw - 32px);
+  }
+  .toast-static {
+    animation: none;
+    box-shadow: 0 4px 16px rgba(15, 18, 25, 0.08);
+  }
+
+  /* ---------- View 2: Spec Gallery ---------- */
+  .spec-sheet {
+    max-width: 1220px;
+    margin: 0 auto;
+    padding: 24px 24px 56px;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+  }
+  .sheet-section-title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+    margin: 0 0 16px;
+  }
+  .sheet-section-title h3 {
+    margin: 0;
+    font-size: var(--fs-16);
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  .sheet-section-title span {
+    font-size: var(--fs-12);
+    color: var(--text-faint);
+  }
+  .modal-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 960px) {
+    .modal-grid { grid-template-columns: 1fr; }
+  }
+  .spec-card-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .spec-caption {
+    font-size: var(--fs-11);
+    font-family: var(--font-mono);
+    color: var(--text-faint);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .state-matrix {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 14px;
+  }
+  .state-box {
+    padding: 14px 16px;
+    border-radius: var(--r-8);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .state-box-title {
+    font-size: var(--fs-11);
+    font-family: var(--font-mono);
+    color: var(--text-faint);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+</style>
+</head>
+<body>
+
+  <!-- Top Review & Control Strip -->
+  <header class="spec-bar">
+    <div class="spec-brand">
+      <div class="spec-logo">π</div>
+      <div>
+        <span class="spec-title" data-i18n="specTitle">OMP Studio · 对话回退与分叉视觉稿</span>
+        <span class="spec-subtitle" data-i18n="specSub">Visual &amp; Interaction Spec</span>
+      </div>
+    </div>
+
+    <div class="spec-controls">
+      <div class="seg" role="tablist">
+        <button type="button" class="active" data-view="demo" data-i18n="tabDemo">交互演示</button>
+        <button type="button" data-view="sheet" data-i18n="tabSheet">全态视觉规范</button>
+      </div>
+      <div class="seg">
+        <button type="button" class="active" data-theme-btn="light">Light</button>
+        <button type="button" data-theme-btn="dark">Dark</button>
+      </div>
+      <div class="seg">
+        <button type="button" class="active" data-lang-btn="zh">中文</button>
+        <button type="button" data-lang-btn="en">EN</button>
+      </div>
+      <div class="seg">
+        <button type="button" class="active" data-mdi-btn="single" data-i18n="modeSingle">单窗</button>
+        <button type="button" data-mdi-btn="mdi" data-i18n="modeMdi">多窗 MDI</button>
+      </div>
+      <div class="seg">
+        <button type="button" class="active" data-stream-btn="idle" data-i18n="stateIdle">空闲</button>
+        <button type="button" data-stream-btn="streaming"><span class="pulse-dot"></span><span data-i18n="stateStream">流式运行中</span></button>
+      </div>
+    </div>
+  </header>
+
+  <!-- VIEW 1: Interactive Workbench -->
+  <section id="view-demo" class="view-panel active">
+    <div class="wb-shell">
+      <aside class="wb-sidebar">
+        <div class="sb-section-head">
+          <span>omp-studio</span>
+          <span class="mono" style="font-weight:400;">main</span>
+        </div>
+        <div id="sidebar-threads"></div>
+        <div class="sb-note" data-i18n="demoHint">
+          交互提示：点击用户消息下的 <b>&lt; 2/2 &gt;</b> 切兄弟分支；点 <b>回退</b> 体验代码恢复确认与撤销 Toast；点用户或助手消息下的 <b>分叉</b> 测试单窗/多窗弹窗与流式无损分叉。
+        </div>
+      </aside>
+
+      <main class="wb-main">
+        <div class="wb-topbar">
+          <div class="wb-crumb">
+            <span>omp-studio</span>
+            <span>/</span>
+            <strong id="active-session-title">Typecheck 与 TS2322 修复</strong>
+            <span id="stream-pill" class="pill-tag live" hidden><span class="pulse-dot"></span><span data-i18n="streamingLabel">输出中</span></span>
+            <span id="mdi-pill" class="pill-tag accent" hidden>MDI</span>
+          </div>
+          <div class="wb-topbar-actions">
+            <button type="button" class="btn sm" id="topbar-fork-btn">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M6 9v2a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4V9"/><path d="M12 15v0"/></svg>
+              <span data-i18n="forkCurrent">Fork 当前对话</span>
+            </button>
+            <button type="button" class="btn sm ghost" id="reset-demo-btn" data-i18n="resetDemo">重置演示</button>
+          </div>
+        </div>
+
+        <div class="convo-scroll">
+          <div class="convo-doc" id="convo-doc"></div>
+        </div>
+
+        <div class="composer-wrap">
+          <div class="composer-box" id="composer-box">
+            <div class="composer-attachments" id="composer-attachments" hidden></div>
+            <div class="composer-editor" id="composer-editor" contenteditable="true" data-placeholder="输入消息…（回退或用户分叉后，原文与胶囊将还原到这里）"></div>
+            <div class="composer-foot">
+              <span id="composer-status" data-i18n="composerReady">就绪 · RichText 胶囊完整保真</span>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn sm" id="composer-send-branch-btn" data-i18n="sendAsNewBranch">发送为新分支</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </section>
+
+  <!-- VIEW 2: Full States & Modals Spec Sheet -->
+  <section id="view-sheet" class="view-panel">
+    <div class="spec-sheet">
+      <div>
+        <div class="sheet-section-title">
+          <h3 data-i18n="sheetModalsTitle">一、核心确认弹窗规范（RewindDialog &amp; ForkDialog）</h3>
+          <span data-i18n="sheetModalsSub">复用 .create-project-modal 与 .project-removal-option 单选卡片体系</span>
+        </div>
+
+        <div class="modal-grid" id="static-modal-grid"></div>
+      </div>
+
+      <div>
+        <div class="sheet-section-title">
+          <h3 data-i18n="sheetComponentsTitle">二、消息操作栏、分支切换器与反馈条全态</h3>
+          <span data-i18n="sheetComponentsSub">遵循 tokens.css 与 motion.css，中英热切零失真</span>
+        </div>
+
+        <div class="state-matrix" id="static-state-matrix"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Live Modal Backdrop -->
+  <div class="modal-backdrop" id="modal-backdrop" hidden>
+    <div id="modal-slot"></div>
+  </div>
+
+  <!-- Live Floating MDI Preview Window -->
+  <div id="mdi-float-slot"></div>
+
+  <!-- Live Toast Host -->
+  <div class="toast-host" id="toast-host"></div>
+
+<script>
+(() => {
+  /* ============================================================
+     Icons (matching OMP Studio icon set)
+     ============================================================ */
+  const ICONS = {
+    undo: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>',
+    branch: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M6 8.5V11a4 4 0 0 0 4 4h4a4 4 0 0 0 4-4V8.5"/><path d="M12 15v.5"/></svg>',
+    copy: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    annotate: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+    chevL: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>',
+    chevR: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>',
+    x: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
+    files: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M9 15h6"/><path d="M9 11h3"/></svg>',
+    chat: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    alert: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+    info: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>',
+    winNew: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M7 20h12a2 2 0 0 0 2-2V8"/></svg>',
+    winSwap: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m10 12 4-4m0 0h-3m3 0v3"/></svg>',
+    check: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>',
+  };
+
+  /* ============================================================
+     i18n Copy (zh / en)
+     ============================================================ */
+  const COPY = {
+    zh: {
+      specTitle: 'OMP Studio · 对话回退与分叉视觉稿',
+      specSub: 'Visual & Interaction Spec',
+      tabDemo: '交互演示',
+      tabSheet: '全态视觉规范',
+      modeSingle: '单窗',
+      modeMdi: '多窗 MDI',
+      stateIdle: '空闲',
+      stateStream: '流式运行中',
+      streamingLabel: '输出中',
+      forkCurrent: 'Fork 当前对话',
+      resetDemo: '重置演示',
+      demoHint: '交互提示：点击用户消息下的 <b>&lt; 2/2 &gt;</b> 切兄弟分支；点 <b>回退</b> 体验代码恢复确认与撤销 Toast；点用户或助手消息下的 <b>分叉</b> 测试单窗/多窗弹窗与流式无损分叉。',
+      composerReady: '就绪 · RichText 胶囊与图片附件完整保真',
+      composerPlaceholder: '输入消息…（回退或用户分叉后，原文与胶囊将还原到这里）',
+      sendAsNewBranch: '发送为新分支',
+      you: '你',
+      tipRewind: '回退到此消息',
+      tipRewindBusy: '流式输出中，请先停止后再回退',
+      tipForkUser: '从此消息前分叉新会话',
+      tipForkReply: '从此回复分叉新会话',
+      tipForkStreaming: '等待当前回复完成后分叉',
+      tipCopy: '复制',
+      tipAnnotate: '标注',
+      tipPrevBranch: '上一分支',
+      tipNextBranch: '下一分支',
+      rootBanner: (n) => `当前处于对话起点 · 已有 ${n} 个历史分支保留在会话树中`,
+      rootBannerBtn: '切换回原分支',
+      streamingNotice: '正在执行 npm run typecheck 并分析诊断输出…（此时仍可无损分叉历史消息）',
+      // Rewind Modal
+      rewindKicker: 'REWIND · 会话回退',
+      rewindTitle: '回退到此消息',
+      rewindSub: (turns) => `将对话回退到这条消息之前，原文、胶囊和图片会回到输入框。之后的 ${turns} 轮对话仍保留在原分支，可随时通过 < 1/2 > 切回。`,
+      rewindOptBoth: '回退对话并恢复代码修改',
+      rewindOptBothSub: '按本会话 ChangeJournal 精确还原所选文件，执行前自动备份以支持一键撤销。',
+      rewindOptChat: '仅回退对话',
+      rewindOptChatSub: '保持当前工作区文件现状不变。',
+      rewindNoFiles: '此消息之后没有 Agent 追踪到的文件改动，仅回退对话上下文。',
+      badgeMod: '恢复内容',
+      badgeDel: '删除新建',
+      badgeRestore: '恢复已删',
+      badgeConflict: '已外部修改',
+      badgeUnrev: '不可自动回滚',
+      conflictHint: '检测到外部修改的文件已默认取消勾选；手动勾选将会覆盖磁盘当前内容。',
+      shellCallout: '本区间包含外部 Shell 执行，仅恢复 Agent 追踪到的文件修改；依赖安装、git 操作或外部副作用需手动处理。',
+      cancel: '取消',
+      confirmRewindChat: '仅回退对话',
+      confirmRewindFiles: (n) => `回退并恢复 ${n} 个文件`,
+      // Fork Modal
+      forkKicker: 'FORK · 非破坏性分叉',
+      forkTitleUser: '从此消息前分叉新会话',
+      forkSubUser: '保留此消息之前的全部对话上下文，并将该条消息（含胶囊与图片）放回新会话输入框以改写重发。',
+      forkTitleReply: '从此回复分叉新会话',
+      forkSubReply: '保留从根到这条回复末尾（含本轮全部工具结果）的完整上下文，在新会话中以空白输入框探索新方向。',
+      forkTitleHead: 'Fork 当前对话',
+      forkSubHead: '克隆当前会话截至最新安全边界的完整记录到新会话，工作区文件保持不变。',
+      forkPreviewLabelUser: '将回填到新会话输入框',
+      forkPreviewLabelReply: '新会话将保留至此处',
+      forkSafeNotice: '原会话不受任何影响，也不会修改工作区文件。',
+      forkStreamNotice: '原会话当前正在流式输出，分叉不会中断原回合，后台将继续运行。',
+      mdiOpenLabel: '打开方式',
+      mdiNewWindow: '在新窗口打开（推荐）',
+      mdiNewWindowSub: '保留原对话窗口可见，在独立浮窗中打开新会话。',
+      mdiCurrentWindow: '在当前窗口切换',
+      mdiCurrentWindowSub: '在当前主对话视图切到新会话，原会话保留在侧栏。',
+      confirmFork: '确认分叉',
+      // Toasts
+      toastRewind: (turns, files) => files > 0 ? `已回退 ${turns} 轮对话，并恢复 ${files} 个文件` : `已回退 ${turns} 轮对话`,
+      toastUndo: '撤销',
+      toastUndone: '已撤销回退，对话分支与文件已还原',
+      toastForked: (where) => where === 'float' ? '已在新窗口打开分叉会话（原会话继续运行）' : '已分叉并切换到新会话',
+      toastReturn: '返回原会话',
+      toastSwitchedBranch: (i, t) => `已切换至分支 ${i} / ${t}（未改写磁盘文件）`,
+      sheetModalsTitle: '一、核心确认弹窗规范（RewindDialog & ForkDialog）',
+      sheetModalsSub: '复用 .create-project-modal 与 .project-removal-option 单选卡片体系',
+      sheetComponentsTitle: '二、消息操作栏、分支切换器与反馈条全态',
+      sheetComponentsSub: '遵循 tokens.css 与 motion.css，中英热切零失真',
+    },
+    en: {
+      specTitle: 'OMP Studio · Rewind & Fork Visual Spec',
+      specSub: 'Interactive & States Reference',
+      tabDemo: 'Interactive Demo',
+      tabSheet: 'All States Spec',
+      modeSingle: 'Single',
+      modeMdi: 'MDI Multi-Window',
+      stateIdle: 'Idle',
+      stateStream: 'Streaming',
+      streamingLabel: 'Streaming',
+      forkCurrent: 'Fork Thread',
+      resetDemo: 'Reset Demo',
+      demoHint: 'Try it: click <b>&lt; 2/2 &gt;</b> under the user bubble to switch sibling branches; click <b>Rewind</b> to inspect file recovery &amp; Undo toast; click <b>Fork</b> on user or assistant messages in Single / MDI / Streaming modes.',
+      composerReady: 'Ready · RichText chips & image attachments preserved',
+      composerPlaceholder: 'Type a message… (Rewind or User Fork restores text & chips here)',
+      sendAsNewBranch: 'Send as new branch',
+      you: 'You',
+      tipRewind: 'Rewind to this message',
+      tipRewindBusy: 'Stop streaming before rewinding',
+      tipForkUser: 'Fork new session before this message',
+      tipForkReply: 'Fork new session from this reply',
+      tipForkStreaming: 'Wait for current reply to finish',
+      tipCopy: 'Copy',
+      tipAnnotate: 'Annotate',
+      tipPrevBranch: 'Previous branch',
+      tipNextBranch: 'Next branch',
+      rootBanner: (n) => `At conversation start · ${n} earlier branch preserved in session tree`,
+      rootBannerBtn: 'Return to previous branch',
+      streamingNotice: 'Running npm run typecheck and inspecting diagnostics… (forking earlier messages stays non-destructive)',
+      rewindKicker: 'REWIND · CONVERSATION',
+      rewindTitle: 'Rewind to this message',
+      rewindSub: (turns) => `Roll back the conversation to before this message and restore its text, chips, and images to the composer. ${turns} later turn(s) remain reachable via < 1/2 >.`,
+      rewindOptBoth: 'Rewind conversation & revert code changes',
+      rewindOptBothSub: 'Restore selected files from this session’s ChangeJournal with an automatic pre-revert undo backup.',
+      rewindOptChat: 'Rewind conversation only',
+      rewindOptChatSub: 'Keep all workspace files untouched.',
+      rewindNoFiles: 'No agent-tracked file changes occurred after this message. Only conversation context will be rewound.',
+      badgeMod: 'Restore',
+      badgeDel: 'Delete new',
+      badgeRestore: 'Recreate',
+      badgeConflict: 'Modified externally',
+      badgeUnrev: 'Unrevertible',
+      conflictHint: 'Externally modified files are unchecked by default to avoid silently overwriting manual edits.',
+      shellCallout: 'External shell commands ran in this range. Only agent-tracked file writes are reverted; package installs, git actions, or external side effects must be handled manually.',
+      cancel: 'Cancel',
+      confirmRewindChat: 'Rewind conversation',
+      confirmRewindFiles: (n) => `Rewind & revert ${n} file${n === 1 ? '' : 's'}`,
+      forkKicker: 'FORK · NON-DESTRUCTIVE',
+      forkTitleUser: 'Fork new session before message',
+      forkSubUser: 'Clone all context prior to this message into a new session and place this message (with chips & images) in the new composer.',
+      forkTitleReply: 'Fork new session from this reply',
+      forkSubReply: 'Clone context through the end of this reply (including its tool results) into a new session with a fresh composer.',
+      forkTitleHead: 'Fork current thread',
+      forkSubHead: 'Clone the current session up to its latest safe boundary into a new session without touching workspace files.',
+      forkPreviewLabelUser: 'Will restore into new composer',
+      forkPreviewLabelReply: 'New session keeps context up to',
+      forkSafeNotice: 'The original session is untouched and workspace files will not be modified.',
+      forkStreamNotice: 'The original session is streaming — forking will not interrupt its running turn.',
+      mdiOpenLabel: 'Open destination',
+      mdiNewWindow: 'Open in new window (Recommended)',
+      mdiNewWindowSub: 'Keep the original conversation visible while opening the fork in a floating window.',
+      mdiCurrentWindow: 'Switch in current window',
+      mdiCurrentWindowSub: 'Replace the active view; the original session stays in the sidebar.',
+      confirmFork: 'Confirm fork',
+      toastRewind: (turns, files) => files > 0 ? `Rewound ${turns} turn(s) and reverted ${files} file(s)` : `Rewound ${turns} turn(s)`,
+      toastUndo: 'Undo',
+      toastUndone: 'Rewind undone — branch & files restored',
+      toastForked: (where) => where === 'float' ? 'Opened forked session in a new window (original still running)' : 'Forked and switched to new session',
+      toastReturn: 'Return to original',
+      toastSwitchedBranch: (i, t) => `Switched to branch ${i} / ${t} (disk files untouched)`,
+      sheetModalsTitle: '1. Confirmation Modals (RewindDialog & ForkDialog)',
+      sheetModalsSub: 'Built on .create-project-modal and .project-removal-option radio card primitives',
+      sheetComponentsTitle: '2. Action Bars, Inline Branch Nav & Feedback States',
+      sheetComponentsSub: 'Aligned with tokens.css / motion.css and zh ↔ en live switching',
+    },
+  };
+
+  /* ============================================================
+     State
+     ============================================================ */
+  const state = {
+    view: 'demo',
+    theme: 'light',
+    lang: 'zh',
+    mdi: false,
+    streaming: false,
+    mdiOpenPref: 'new-window',
+    activeSessionId: 's1',
+    sessions: [
+      { id: 's1', title: 'Typecheck 与 TS2322 修复', meta: '2 分支 · 14:02', original: true },
+    ],
+    // Branch state for s1
+    rewoundTo: null, // null | 'root' | 'u2'
+    turn2Branch: 1, // 0 or 1 (1 = 2/2)
+    branches: [
+      {
+        id: 'b1',
+        userText: '文档写完了。先只跑一下 typecheck，把报错汇总给我看，先别改代码。',
+        chips: [{ kind: 'file', label: 'packages/client/src/reducer.ts' }],
+        hasThumb: false,
+        assistantTool: 'Bash · npm run check -- --fast',
+        assistantDiff: null,
+        assistantText: '已完成快速类型检查：共发现 2 处 <code>TS2322</code>，分别位于 <code>reducer.ts:527</code> 和 <code>operations.ts:942</code>，尚未修改任何文件。',
+        files: [],
+      },
+      {
+        id: 'b2',
+        userText: '文档写完了。再跑一遍 typecheck，输出盯着，TS2322 一并修掉。',
+        chips: [{ kind: 'file', label: 'packages/client/src/reducer.ts' }],
+        hasThumb: true,
+        assistantTool: 'Edit 3 files · Bash typecheck',
+        assistantDiff: { add: 42, del: 18 },
+        assistantText: '已定位并修复全部 <code>TS2322</code> 类型不匹配问题，同时补齐了 <code>SessionTreeCommandOutcome</code> 的 <code>editorRichText</code> 字段，重新运行 typecheck 零报错通过。',
+        files: [
+          { path: 'packages/client/src/reducer.ts', action: 'mod', add: 18, del: 11, status: 'clean', checked: true },
+          { path: 'apps/renderer/src/conversation/RewindDialog.tsx', action: 'del', add: 0, del: 24, status: 'clean', checked: true },
+          { path: 'packages/client-contract/src/operations.ts', action: 'mod', add: 14, del: 4, status: 'conflict', checked: false },
+          { path: 'assets/preview-snapshot.png', action: 'mod', add: 0, del: 0, status: 'unrev', checked: false },
+        ],
+        hasShell: true,
+      },
+    ],
+    undoSnapshot: null,
+    mdiFloatSession: null,
+    composerChips: [],
+    composerHasThumb: false,
+  };
+
+  const t = (key, ...args) => {
+    const val = COPY[state.lang][key];
+    return typeof val === 'function' ? val(...args) : val;
+  };
+
+  /* ============================================================
+     Render Helpers
+     ============================================================ */
+  function renderChipsHtml(chips) {
+    return chips.map(c => `<span class="cm-chip ${c.kind}">@${c.label}</span>`).join(' ');
+  }
+
+  function renderSidebar() {
+    const el = document.getElementById('sidebar-threads');
+    el.innerHTML = state.sessions.map(s => {
+      const isLive = s.original && state.streaming;
+      return `
+        <button type="button" class="sb-thread ${s.id === state.activeSessionId ? 'active' : ''}" data-select-session="${s.id}">
+          <span class="sb-thread-main">
+            <span class="sb-thread-title">${s.title}</span>
+            <span class="sb-thread-meta">
+              ${isLive ? `<span class="pulse-dot"></span><span>${t('streamingLabel')}</span>` : `<span>${s.meta}</span>`}
+            </span>
+          </span>
+        </button>
+      `;
+    }).join('');
+    el.querySelectorAll('[data-select-session]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.activeSessionId = btn.dataset.selectSession;
+        renderDemo();
+      });
+    });
+  }
+
+  function renderDemo() {
+    renderSidebar();
+    const curSession = state.sessions.find(s => s.id === state.activeSessionId) || state.sessions[0];
+    document.getElementById('active-session-title').textContent = curSession.title;
+    document.getElementById('stream-pill').hidden = !(state.streaming && curSession.original);
+    document.getElementById('mdi-pill').hidden = !state.mdi;
+
+    const doc = document.getElementById('convo-doc');
+    const isOrig = curSession.original;
+    const branch = state.branches[state.turn2Branch];
+    const html = [];
+
+    if (!isOrig) {
+      // Forked session preview
+      html.push(`
+        <div class="ui-callout ok">
+          ${ICONS.branch}
+          <div>
+            <strong>${curSession.title}</strong><br/>
+            ${curSession.forkSummary}
+          </div>
+        </div>
+      `);
+      if (curSession.keptTurns >= 1) {
+        html.push(renderTurn1(false));
+      }
+      if (curSession.keptTurns >= 2) {
+        html.push(renderTurn2(branch, false));
+      }
+      if (curSession.keptTurns === 0) {
+        html.push(`
+          <div style="text-align:center;padding:36px 12px;color:var(--text-faint);font-size:13px;">
+            ${state.lang === 'zh' ? '新会话已从第一条消息前创建（0 历史消息），原文与胶囊已安全回填到下方输入框。' : 'New session created before the first message (0 history items). Original draft & chips restored below.'}
+          </div>
+        `);
+      }
+    } else {
+      if (state.rewoundTo === 'root') {
+        html.push(`
+          <div class="root-branch-banner">
+            <div class="root-branch-banner-left">
+              ${ICONS.branch}
+              <span>${t('rootBanner', state.branches.length)}</span>
+            </div>
+            <button type="button" class="btn sm primary" id="restore-from-root-btn">${t('rootBannerBtn')}</button>
+          </div>
+        `);
+      } else {
+        html.push(renderTurn1(true));
+        if (state.rewoundTo !== 'u2') {
+          html.push(renderTurn2(branch, true));
+        }
+        if (state.streaming) {
+          html.push(`
+            <div class="ev ev-assistant">
+              <div class="ev-head">
+                <span class="who"><span class="role-badge a">π</span>OMP</span>
+                <span class="pill-tag live"><span class="pulse-dot"></span>${t('streamingLabel')}</span>
+              </div>
+              <div class="streaming-card">
+                <span>${t('streamingNotice')}</span>
+                <div class="ev-msg-actions" style="margin:0;">
+                  <button type="button" class="ev-msg-btn" disabled data-tip="${t('tipForkStreaming')}">${ICONS.branch}</button>
+                </div>
+              </div>
+            </div>
+          `);
+        }
+      }
+    }
+
+    doc.innerHTML = html.join('');
+    bindConversationEvents(doc);
+    renderComposer();
+    renderMdiFloat();
+  }
+
+  function renderTurn1(interactive) {
+    const busyRewind = state.streaming;
+    return `
+      <div class="ev ev-user">
+        <div class="ev-head">
+          <span class="who"><span class="role-badge u">S</span>${t('you')}</span>
+          <span>13:54</span>
+        </div>
+        <div class="ev-copy-host">
+          <div class="ev-body">
+            先帮我整理一下 <span class="cm-chip file">@doc/feature-index.md</span> 里的对话树与分叉入口，然后补完重构文档。
+          </div>
+          ${interactive ? `
+          <div class="ev-msg-actions">
+            <button type="button" class="ev-msg-btn" data-action="rewind" data-target="u1" ${busyRewind ? 'disabled' : ''} data-tip="${busyRewind ? t('tipRewindBusy') : t('tipRewind')}">${ICONS.undo}</button>
+            <button type="button" class="ev-msg-btn" data-action="fork-user" data-target="u1" data-tip="${t('tipForkUser')}">${ICONS.branch}</button>
+            <button type="button" class="ev-msg-btn" data-action="copy" data-tip="${t('tipCopy')}">${ICONS.copy}</button>
+          </div>` : ''}
+        </div>
+      </div>
+
+      <div class="ev ev-assistant">
+        <div class="ev-head">
+          <span class="who"><span class="role-badge a">π</span>OMP</span>
+          <span>13:55</span>
+        </div>
+        <div class="tool-summary">
+          ${ICONS.files}
+          <span>Read 2 files · Edit <code>doc/feature-index.md</code></span>
+          <span class="stat-add">+24</span><span class="stat-del">-6</span>
+        </div>
+        <div class="ev-copy-host">
+          <div class="ev-body">
+            <p>已梳理完 <code>tree-service.ts</code>、<code>fork-service.ts</code> 和 <code>WorkbenchCanvas.tsx</code> 的入口映射，并补充了文档结构。</p>
+          </div>
+          ${interactive ? `
+          <div class="ev-msg-actions">
+            <button type="button" class="ev-msg-btn" data-action="fork-reply" data-target="a1" data-tip="${t('tipForkReply')}">${ICONS.branch}</button>
+            <button type="button" class="ev-msg-btn" data-action="copy" data-tip="${t('tipCopy')}">${ICONS.copy}</button>
+            <button type="button" class="ev-msg-btn" data-tip="${t('tipAnnotate')}">${ICONS.annotate}</button>
+          </div>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderTurn2(branch, interactive) {
+    const busyRewind = state.streaming;
+    const total = state.branches.length;
+    const idx = state.turn2Branch + 1;
+    return `
+      <div class="ev ev-user">
+        <div class="ev-head">
+          <span class="who"><span class="role-badge u">S</span>${t('you')}</span>
+          <span>14:02</span>
+        </div>
+        <div class="ev-copy-host">
+          ${branch.hasThumb ? `<div class="ev-thumbs"><div class="thumb-card">TS2322.png</div></div>` : ''}
+          <div class="ev-body">
+            ${branch.userText} ${renderChipsHtml(branch.chips)}
+          </div>
+          ${interactive ? `
+          <div class="ev-msg-actions">
+            ${total > 1 ? `
+              <span class="branch-nav">
+                <button type="button" data-branch-step="-1" ${idx <= 1 ? 'disabled' : ''} title="${t('tipPrevBranch')}">${ICONS.chevL}</button>
+                <span class="branch-nav-count">${idx}/${total}</span>
+                <button type="button" data-branch-step="1" ${idx >= total ? 'disabled' : ''} title="${t('tipNextBranch')}">${ICONS.chevR}</button>
+              </span>
+            ` : ''}
+            <button type="button" class="ev-msg-btn" data-action="rewind" data-target="u2" ${busyRewind ? 'disabled' : ''} data-tip="${busyRewind ? t('tipRewindBusy') : t('tipRewind')}">${ICONS.undo}</button>
+            <button type="button" class="ev-msg-btn" data-action="fork-user" data-target="u2" data-tip="${t('tipForkUser')}">${ICONS.branch}</button>
+            <button type="button" class="ev-msg-btn" data-action="copy" data-tip="${t('tipCopy')}">${ICONS.copy}</button>
+          </div>` : ''}
+        </div>
+      </div>
+
+      <div class="ev ev-assistant">
+        <div class="ev-head">
+          <span class="who"><span class="role-badge a">π</span>OMP</span>
+          <span>14:03</span>
+        </div>
+        <div class="tool-summary">
+          ${ICONS.files}
+          <span>${branch.assistantTool}</span>
+          ${branch.assistantDiff ? `<span class="stat-add">+${branch.assistantDiff.add}</span><span class="stat-del">-${branch.assistantDiff.del}</span>` : ''}
+        </div>
+        <div class="ev-copy-host">
+          <div class="ev-body">
+            <p>${branch.assistantText}</p>
+          </div>
+          ${interactive ? `
+          <div class="ev-msg-actions">
+            <button type="button" class="ev-msg-btn" data-action="fork-reply" data-target="a2" data-tip="${t('tipForkReply')}">${ICONS.branch}</button>
+            <button type="button" class="ev-msg-btn" data-action="copy" data-tip="${t('tipCopy')}">${ICONS.copy}</button>
+            <button type="button" class="ev-msg-btn" data-tip="${t('tipAnnotate')}">${ICONS.annotate}</button>
+          </div>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function bindConversationEvents(doc) {
+    const rootBtn = doc.querySelector('#restore-from-root-btn');
+    if (rootBtn) {
+      rootBtn.addEventListener('click', () => {
+        state.rewoundTo = null;
+        renderDemo();
+        showToast(t('toastSwitchedBranch', state.turn2Branch + 1, state.branches.length));
+      });
+    }
+    doc.querySelectorAll('[data-branch-step]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const delta = Number(btn.dataset.branchStep);
+        const next = Math.max(0, Math.min(state.branches.length - 1, state.turn2Branch + delta));
+        if (next === state.turn2Branch) return;
+        state.turn2Branch = next;
+        renderDemo();
+        showToast(t('toastSwitchedBranch', next + 1, state.branches.length));
+      });
+    });
+    doc.querySelectorAll('[data-action="rewind"]').forEach(btn => {
+      btn.addEventListener('click', () => openRewindModal(btn.dataset.target));
+    });
+    doc.querySelectorAll('[data-action="fork-user"]').forEach(btn => {
+      btn.addEventListener('click', () => openForkModal('user', btn.dataset.target));
+    });
+    doc.querySelectorAll('[data-action="fork-reply"]').forEach(btn => {
+      btn.addEventListener('click', () => openForkModal('reply', btn.dataset.target));
+    });
+  }
+
+  function renderComposer() {
+    const editor = document.getElementById('composer-editor');
+    editor.dataset.placeholder = t('composerPlaceholder');
+    const att = document.getElementById('composer-attachments');
+    if (state.composerChips.length > 0 || state.composerHasThumb) {
+      att.hidden = false;
+      att.innerHTML = [
+        state.composerHasThumb ? `<span class="cm-chip img">[图1 · TS2322.png]</span>` : '',
+        ...state.composerChips.map(c => `<span class="cm-chip ${c.kind}">@${c.label}</span>`),
+      ].join('');
+    } else {
+      att.hidden = true;
+      att.innerHTML = '';
+    }
+  }
+
+  function renderMdiFloat() {
+    const slot = document.getElementById('mdi-float-slot');
+    if (!state.mdiFloatSession) { slot.innerHTML = ''; return; }
+    const s = state.mdiFloatSession;
+    slot.innerHTML = `
+      <div class="mdi-float-window">
+        <div class="mdi-float-head">
+          <span style="display:inline-flex;align-items:center;gap:6px;">${ICONS.branch} ${s.title}</span>
+          <button type="button" class="icon-btn" id="close-mdi-float">${ICONS.x}</button>
+        </div>
+        <div class="mdi-float-body">
+          <div>${s.forkSummary}</div>
+          ${s.restoredText ? `<div class="target-preview"><div class="target-preview-label">${t('forkPreviewLabelUser')}</div>${s.restoredText}</div>` : ''}
+          <div style="display:flex;justify-content:flex-end;gap:6px;">
+            <button type="button" class="btn sm primary" id="focus-mdi-float">${state.lang === 'zh' ? '切换主视图查看' : 'Focus in main'}</button>
+          </div>
+        </div>
+      </div>
+    `;
+    slot.querySelector('#close-mdi-float').addEventListener('click', () => { state.mdiFloatSession = null; renderMdiFloat(); });
+    slot.querySelector('#focus-mdi-float').addEventListener('click', () => {
+      state.activeSessionId = s.id;
+      state.mdiFloatSession = null;
+      renderDemo();
+    });
+  }
+
+  /* ============================================================
+     Rewind Modal Builder (used both interactively & in Spec Sheet)
+     ============================================================ */
+  function buildRewindModalHtml({ turns, files, hasShell, mode, isStatic }) {
+    const hasFiles = files.length > 0;
+    const selectedCount = files.filter(f => f.checked && f.status !== 'unrev').length;
+    const hasConflict = files.some(f => f.status === 'conflict');
+    const actionLabel = hasFiles && mode === 'both' && selectedCount > 0
+      ? t('confirmRewindFiles', selectedCount)
+      : t('confirmRewindChat');
+
+    const badgeFor = (f) => {
+      if (f.status === 'conflict') return `<span class="file-badge conflict">${t('badgeConflict')}</span>`;
+      if (f.status === 'unrev') return `<span class="file-badge unrev">${t('badgeUnrev')}</span>`;
+      if (f.action === 'del') return `<span class="file-badge del">${t('badgeDel')}</span>`;
+      if (f.action === 'restore') return `<span class="file-badge restore">${t('badgeRestore')}</span>`;
+      return `<span class="file-badge mod">${t('badgeMod')}</span>`;
+    };
+
+    return `
+      <section class="studio-modal ${isStatic ? 'static-card' : ''}" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <div>
+            <span class="modal-kicker">${t('rewindKicker')}</span>
+            <h2>${t('rewindTitle')}</h2>
+            <p class="modal-sub">${t('rewindSub', turns)}</p>
+          </div>
+          ${isStatic ? '' : `<button type="button" class="icon-btn" data-close-modal>${ICONS.x}</button>`}
+        </div>
+        <div class="modal-body">
+          ${hasFiles ? `
+            <div class="choice-group">
+              <div class="choice-card ${mode === 'both' ? 'selected' : ''}" data-rewind-mode="both">
+                <div class="choice-card-head">
+                  <input type="radio" name="rewind-mode-${isStatic ? 's' : 'live'}" ${mode === 'both' ? 'checked' : ''} />
+                  <div class="choice-icon">${ICONS.files}</div>
+                  <div class="choice-text">
+                    <strong>${t('rewindOptBoth')}</strong>
+                    <small>${t('rewindOptBothSub')}</small>
+                  </div>
+                </div>
+                ${mode === 'both' ? `
+                  <div class="file-list">
+                    ${files.map((f, i) => `
+                      <label class="file-row ${f.status === 'unrev' ? 'disabled' : ''}">
+                        <input type="checkbox" data-file-idx="${i}" ${f.checked ? 'checked' : ''} ${f.status === 'unrev' ? 'disabled' : ''} />
+                        <span class="file-path" title="${f.path}">${f.path}</span>
+                        ${badgeFor(f)}
+                        ${(f.add || f.del) ? `<span class="file-stat">${f.add ? `<span class="add">+${f.add}</span>` : ''}${f.del ? `<span class="del">-${f.del}</span>` : ''}</span>` : ''}
+                      </label>
+                    `).join('')}
+                  </div>
+                ` : ''}
+              </div>
+
+              <div class="choice-card ${mode === 'chat' ? 'selected' : ''}" data-rewind-mode="chat">
+                <div class="choice-card-head">
+                  <input type="radio" name="rewind-mode-${isStatic ? 's' : 'live'}" ${mode === 'chat' ? 'checked' : ''} />
+                  <div class="choice-icon">${ICONS.chat}</div>
+                  <div class="choice-text">
+                    <strong>${t('rewindOptChat')}</strong>
+                    <small>${t('rewindOptChatSub')}</small>
+                  </div>
+                </div>
+              </div>
+            </div>
+            ${hasConflict && mode === 'both' ? `<div class="ui-callout warn">${ICONS.alert}<span>${t('conflictHint')}</span></div>` : ''}
+            ${hasShell && mode === 'both' ? `<div class="ui-callout info">${ICONS.info}<span>${t('shellCallout')}</span></div>` : ''}
+          ` : `
+            <div class="ui-callout info">${ICONS.info}<span>${t('rewindNoFiles')}</span></div>
+          `}
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" data-close-modal>${t('cancel')}</button>
+          <button type="button" class="btn primary" data-confirm-rewind>${actionLabel}</button>
+        </div>
+      </section>
+    `;
+  }
+
+  /* ============================================================
+     Fork Modal Builder (always shows modal; MDI adds destination cards)
+     ============================================================ */
+  function buildForkModalHtml({ kind, previewText, isMdi, openPref, isStreaming, isStatic }) {
+    const title = kind === 'user' ? t('forkTitleUser') : kind === 'reply' ? t('forkTitleReply') : t('forkTitleHead');
+    const sub = kind === 'user' ? t('forkSubUser') : kind === 'reply' ? t('forkSubReply') : t('forkSubHead');
+    const previewLabel = kind === 'user' ? t('forkPreviewLabelUser') : t('forkPreviewLabelReply');
+
+    return `
+      <section class="studio-modal ${isStatic ? 'static-card' : ''}" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <div>
+            <span class="modal-kicker">${t('forkKicker')}</span>
+            <h2>${title}</h2>
+            <p class="modal-sub">${sub}</p>
+          </div>
+          ${isStatic ? '' : `<button type="button" class="icon-btn" data-close-modal>${ICONS.x}</button>`}
+        </div>
+        <div class="modal-body">
+          ${previewText ? `
+            <div class="target-preview">
+              <div class="target-preview-label">${previewLabel}</div>
+              <div>${previewText}</div>
+            </div>
+          ` : ''}
+
+          ${isMdi ? `
+            <div class="choice-group">
+              <div style="font-size:12px;font-weight:600;color:var(--text-2);margin-top:2px;">${t('mdiOpenLabel')}</div>
+              <div class="choice-card ${openPref === 'new-window' ? 'selected' : ''}" data-fork-open="new-window">
+                <div class="choice-card-head">
+                  <input type="radio" name="fork-open-${isStatic ? kind : 'live'}" ${openPref === 'new-window' ? 'checked' : ''} />
+                  <div class="choice-icon">${ICONS.winNew}</div>
+                  <div class="choice-text">
+                    <strong>${t('mdiNewWindow')}</strong>
+                    <small>${t('mdiNewWindowSub')}</small>
+                  </div>
+                </div>
+              </div>
+              <div class="choice-card ${openPref === 'current' ? 'selected' : ''}" data-fork-open="current">
+                <div class="choice-card-head">
+                  <input type="radio" name="fork-open-${isStatic ? kind : 'live'}" ${openPref === 'current' ? 'checked' : ''} />
+                  <div class="choice-icon">${ICONS.winSwap}</div>
+                  <div class="choice-text">
+                    <strong>${t('mdiCurrentWindow')}</strong>
+                    <small>${t('mdiCurrentWindowSub')}</small>
+                  </div>
+                </div>
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="ui-callout ${isStreaming ? 'ok' : 'info'}">
+            ${isStreaming ? ICONS.check : ICONS.info}
+            <span>${isStreaming ? t('forkStreamNotice') : t('forkSafeNotice')}</span>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" data-close-modal>${t('cancel')}</button>
+          <button type="button" class="btn primary" data-confirm-fork>${t('confirmFork')}</button>
+        </div>
+      </section>
+    `;
+  }
+
+  /* ============================================================
+     Interactive Modal Flows
+     ============================================================ */
+  const backdrop = document.getElementById('modal-backdrop');
+  const modalSlot = document.getElementById('modal-slot');
+
+  function closeModal() {
+    backdrop.hidden = true;
+    modalSlot.innerHTML = '';
+  }
+
+  backdrop.addEventListener('mousedown', (e) => { if (e.target === backdrop) closeModal(); });
+  window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !backdrop.hidden) closeModal(); });
+
+  function openRewindModal(target) {
+    const branch = state.branches[state.turn2Branch];
+    const files = target === 'u2'
+      ? branch.files.map(f => ({ ...f }))
+      : [
+          { path: 'doc/feature-index.md', action: 'mod', add: 6, del: 24, status: 'clean', checked: true },
+          ...branch.files.map(f => ({ ...f })),
+        ];
+    const turns = target === 'u1' ? 2 : 1;
+    let mode = files.length > 0 ? 'both' : 'chat';
+
+    const paint = () => {
+      modalSlot.innerHTML = buildRewindModalHtml({
+        turns,
+        files,
+        hasShell: target === 'u2' ? Boolean(branch.hasShell) : true,
+        mode,
+        isStatic: false,
+      });
+      modalSlot.querySelectorAll('[data-close-modal]').forEach(b => b.addEventListener('click', closeModal));
+      modalSlot.querySelectorAll('[data-rewind-mode]').forEach(card => {
+        card.addEventListener('click', (e) => {
+          if (e.target.closest('.file-list')) return;
+          mode = card.dataset.rewindMode;
+          paint();
+        });
+      });
+      modalSlot.querySelectorAll('[data-file-idx]').forEach(cb => {
+        cb.addEventListener('change', () => {
+          files[Number(cb.dataset.fileIdx)].checked = cb.checked;
+          paint();
+        });
+      });
+      modalSlot.querySelector('[data-confirm-rewind]').addEventListener('click', () => {
+        const revertedCount = mode === 'both' ? files.filter(f => f.checked && f.status !== 'unrev').length : 0;
+        state.undoSnapshot = {
+          prevRewoundTo: state.rewoundTo,
+          prevBranch: state.turn2Branch,
+          revertedCount,
+        };
+        state.rewoundTo = target === 'u1' ? 'root' : 'u2';
+        const editor = document.getElementById('composer-editor');
+        if (target === 'u2') {
+          editor.textContent = branch.userText;
+          state.composerChips = [...branch.chips];
+          state.composerHasThumb = branch.hasThumb;
+        } else {
+          editor.textContent = '先帮我整理一下里的对话树与分叉入口，然后补完重构文档。';
+          state.composerChips = [{ kind: 'file', label: 'doc/feature-index.md' }];
+          state.composerHasThumb = false;
+        }
+        closeModal();
+        renderDemo();
+        const box = document.getElementById('composer-box');
+        box.classList.add('highlight');
+        setTimeout(() => box.classList.remove('highlight'), 1400);
+        showToast(t('toastRewind', turns, revertedCount), t('toastUndo'), () => {
+          if (!state.undoSnapshot) return;
+          state.rewoundTo = state.undoSnapshot.prevRewoundTo;
+          state.turn2Branch = state.undoSnapshot.prevBranch;
+          state.undoSnapshot = null;
+          editor.textContent = '';
+          state.composerChips = [];
+          state.composerHasThumb = false;
+          renderDemo();
+          showToast(t('toastUndone'));
+        });
+      });
+    };
+    backdrop.hidden = false;
+    paint();
+  }
+
+  function openForkModal(kind, target) {
+    const branch = state.branches[state.turn2Branch];
+    let previewText = '';
+    if (kind === 'user') {
+      previewText = target === 'u1'
+        ? '先帮我整理一下 @doc/feature-index.md 里的对话树与分叉入口…'
+        : `${branch.userText} ${renderChipsHtml(branch.chips)}`;
+    } else if (kind === 'reply') {
+      previewText = target === 'a1'
+        ? 'OMP (13:55) · Read 2 files · Edit doc/feature-index.md'
+        : `OMP (14:03) · ${branch.assistantTool}`;
+    }
+
+    const paint = () => {
+      modalSlot.innerHTML = buildForkModalHtml({
+        kind,
+        previewText,
+        isMdi: state.mdi,
+        openPref: state.mdiOpenPref,
+        isStreaming: state.streaming,
+        isStatic: false,
+      });
+      modalSlot.querySelectorAll('[data-close-modal]').forEach(b => b.addEventListener('click', closeModal));
+      modalSlot.querySelectorAll('[data-fork-open]').forEach(card => {
+        card.addEventListener('click', () => {
+          state.mdiOpenPref = card.dataset.forkOpen;
+          paint();
+        });
+      });
+      modalSlot.querySelector('[data-confirm-fork]').addEventListener('click', () => {
+        const id = `s-fork-${state.sessions.length + 1}`;
+        const label = kind === 'user'
+          ? (state.lang === 'zh' ? `分叉 · 改写消息 #${state.sessions.length}` : `Fork · Edit msg #${state.sessions.length}`)
+          : kind === 'reply'
+            ? (state.lang === 'zh' ? `分叉 · 续聊回复 #${state.sessions.length}` : `Fork · From reply #${state.sessions.length}`)
+            : (state.lang === 'zh' ? `分叉 · 完整对话 #${state.sessions.length}` : `Fork · Full thread #${state.sessions.length}`);
+        const keptTurns = kind === 'user' ? (target === 'u1' ? 0 : 1) : (target === 'a1' ? 1 : 2);
+        const newSession = {
+          id,
+          title: label,
+          meta: state.lang === 'zh' ? '刚刚 · 分叉自 s1' : 'Just now · forked',
+          original: false,
+          keptTurns,
+          forkSummary: state.streaming
+            ? t('forkStreamNotice')
+            : t('forkSafeNotice'),
+          restoredText: kind === 'user' ? previewText : '',
+        };
+        state.sessions.unshift(newSession);
+        closeModal();
+        const openInFloat = state.mdi && state.mdiOpenPref === 'new-window';
+        if (openInFloat) {
+          state.mdiFloatSession = newSession;
+          renderDemo();
+          showToast(t('toastForked', 'float'));
+        } else {
+          const prevId = state.activeSessionId;
+          state.activeSessionId = id;
+          if (kind === 'user') {
+            document.getElementById('composer-editor').textContent = target === 'u1'
+              ? '先帮我整理一下里的对话树与分叉入口，然后补完重构文档。'
+              : branch.userText;
+            state.composerChips = target === 'u1' ? [{ kind: 'file', label: 'doc/feature-index.md' }] : [...branch.chips];
+            state.composerHasThumb = target === 'u2' && branch.hasThumb;
+          } else {
+            document.getElementById('composer-editor').textContent = '';
+            state.composerChips = [];
+            state.composerHasThumb = false;
+          }
+          renderDemo();
+          showToast(t('toastForked', 'current'), t('toastReturn'), () => {
+            state.activeSessionId = prevId;
+            renderDemo();
+          });
+        }
+      });
+    };
+    backdrop.hidden = false;
+    paint();
+  }
+
+  /* ============================================================
+     Toast
+     ============================================================ */
+  let toastTimer;
+  function showToast(text, actionLabel, onAction) {
+    const host = document.getElementById('toast-host');
+    clearTimeout(toastTimer);
+    host.innerHTML = `
+      <div class="toast">
+        ${ICONS.check}
+        <span>${text}</span>
+        ${actionLabel ? `<button type="button" class="btn sm primary" id="toast-action">${actionLabel}</button>` : ''}
+      </div>
+    `;
+    if (actionLabel && onAction) {
+      host.querySelector('#toast-action').addEventListener('click', () => {
+        host.innerHTML = '';
+        onAction();
+      });
+    }
+    toastTimer = setTimeout(() => { host.innerHTML = ''; }, 6000);
+  }
+
+  /* ============================================================
+     View 2: Static All-States Spec Sheet
+     ============================================================ */
+  function renderSpecSheet() {
+    const grid = document.getElementById('static-modal-grid');
+    grid.innerHTML = `
+      <div class="spec-card-wrap">
+        <div class="spec-caption"><span>A. RewindDialog · 有追踪代码改动（含外部冲突与未追踪 Shell）</span><span>session.rewind.preview → execute</span></div>
+        ${buildRewindModalHtml({
+          turns: 1,
+          files: state.branches[1].files,
+          hasShell: true,
+          mode: 'both',
+          isStatic: true,
+        })}
+      </div>
+
+      <div class="spec-card-wrap">
+        <div class="spec-caption"><span>B. RewindDialog · 无代码改动（简洁确认态）</span><span>files.length === 0</span></div>
+        ${buildRewindModalHtml({
+          turns: 1,
+          files: [],
+          hasShell: false,
+          mode: 'chat',
+          isStatic: true,
+        })}
+      </div>
+
+      <div class="spec-card-wrap">
+        <div class="spec-caption"><span>C. ForkDialog · 用户消息分叉（多窗 MDI + 流式无损提示）</span><span>mode: "before-user"</span></div>
+        ${buildForkModalHtml({
+          kind: 'user',
+          previewText: '文档写完了。再跑一遍 typecheck，输出盯着，TS2322 一并修掉。 <span class="cm-chip file">@packages/client/src/reducer.ts</span>',
+          isMdi: true,
+          openPref: 'new-window',
+          isStreaming: true,
+          isStatic: true,
+        })}
+      </div>
+
+      <div class="spec-card-wrap">
+        <div class="spec-caption"><span>D. ForkDialog · 助手回复分叉（单窗态，保留到此回复末尾）</span><span>mode: "after-entry"</span></div>
+        ${buildForkModalHtml({
+          kind: 'reply',
+          previewText: 'OMP (14:03) · Edit 3 files · Bash typecheck (+42 -18)',
+          isMdi: false,
+          openPref: 'current',
+          isStreaming: false,
+          isStatic: true,
+        })}
+      </div>
+    `;
+
+    const matrix = document.getElementById('static-state-matrix');
+    matrix.innerHTML = `
+      <div class="state-box">
+        <div class="state-box-title">User Actions · 含多分支 &lt; 2/2 &gt;（空闲）</div>
+        <div class="ev ev-user" style="gap:4px;">
+          <div class="ev-body" style="max-width:100%;">文档写完了。再跑一遍 typecheck，TS2322 一并修掉。</div>
+          <div class="ev-msg-actions">
+            <span class="branch-nav">
+              <button type="button">${ICONS.chevL}</button>
+              <span class="branch-nav-count">2/2</span>
+              <button type="button" disabled>${ICONS.chevR}</button>
+            </span>
+            <button type="button" class="ev-msg-btn" data-tip="${t('tipRewind')}">${ICONS.undo}</button>
+            <button type="button" class="ev-msg-btn" data-tip="${t('tipForkUser')}">${ICONS.branch}</button>
+            <button type="button" class="ev-msg-btn" data-tip="${t('tipCopy')}">${ICONS.copy}</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="state-box">
+        <div class="state-box-title">User Actions · 流式运行中（回退禁用，分叉仍可用）</div>
+        <div class="ev ev-user" style="gap:4px;">
+          <div class="ev-body" style="max-width:100%;">先梳理一下接口，流式期间分叉不打断原回合。</div>
+          <div class="ev-msg-actions">
+            <button type="button" class="ev-msg-btn" disabled data-tip="${t('tipRewindBusy')}">${ICONS.undo}</button>
+            <button type="button" class="ev-msg-btn" data-tip="${t('tipForkUser')}">${ICONS.branch}</button>
+            <button type="button" class="ev-msg-btn" data-tip="${t('tipCopy')}">${ICONS.copy}</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="state-box">
+        <div class="state-box-title">Assistant Actions · 新增「从此回复分叉」</div>
+        <div class="ev ev-assistant">
+          <div class="ev-body"><p>已修复 <code>TS2322</code>，typecheck 零报错通过。</p></div>
+          <div class="ev-msg-actions">
+            <button type="button" class="ev-msg-btn" data-tip="${t('tipForkReply')}">${ICONS.branch}</button>
+            <button type="button" class="ev-msg-btn" data-tip="${t('tipCopy')}">${ICONS.copy}</button>
+            <button type="button" class="ev-msg-btn" data-tip="${t('tipAnnotate')}">${ICONS.annotate}</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="state-box">
+        <div class="state-box-title">Root Branch Banner · 回退到第一条消息前</div>
+        <div class="root-branch-banner">
+          <div class="root-branch-banner-left">${ICONS.branch}<span>${t('rootBanner', 2)}</span></div>
+          <button type="button" class="btn sm primary">${t('rootBannerBtn')}</button>
+        </div>
+      </div>
+
+      <div class="state-box">
+        <div class="state-box-title">Toast · 回退后即时撤销</div>
+        <div class="toast toast-static">
+          ${ICONS.check}
+          <span>${t('toastRewind', 1, 2)}</span>
+          <button type="button" class="btn sm primary">${t('toastUndo')}</button>
+        </div>
+      </div>
+
+      <div class="state-box">
+        <div class="state-box-title">Toast · 分叉完成快速返回原会话</div>
+        <div class="toast toast-static">
+          ${ICONS.check}
+          <span>${t('toastForked', 'current')}</span>
+          <button type="button" class="btn sm">${t('toastReturn')}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  /* ============================================================
+     Wire Global Spec Controls
+     ============================================================ */
+  function applyI18n() {
+    document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
+    document.querySelectorAll('[data-i18n]').forEach(el => {
+      const val = t(el.dataset.i18n);
+      if (typeof val === 'string') el.innerHTML = val;
+    });
+    renderDemo();
+    renderSpecSheet();
+  }
+
+  document.querySelectorAll('[data-view]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.view = btn.dataset.view;
+      document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('active', b === btn));
+      document.getElementById('view-demo').classList.toggle('active', state.view === 'demo');
+      document.getElementById('view-sheet').classList.toggle('active', state.view === 'sheet');
+    });
+  });
+
+  document.querySelectorAll('[data-theme-btn]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.theme = btn.dataset.themeBtn;
+      document.documentElement.setAttribute('data-theme', state.theme);
+      document.querySelectorAll('[data-theme-btn]').forEach(b => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  document.querySelectorAll('[data-lang-btn]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.lang = btn.dataset.langBtn;
+      document.querySelectorAll('[data-lang-btn]').forEach(b => b.classList.toggle('active', b === btn));
+      applyI18n();
+    });
+  });
+
+  document.querySelectorAll('[data-mdi-btn]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.mdi = btn.dataset.mdiBtn === 'mdi';
+      document.querySelectorAll('[data-mdi-btn]').forEach(b => b.classList.toggle('active', b === btn));
+      renderDemo();
+    });
+  });
+
+  document.querySelectorAll('[data-stream-btn]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.streaming = btn.dataset.streamBtn === 'streaming';
+      document.querySelectorAll('[data-stream-btn]').forEach(b => b.classList.toggle('active', b === btn));
+      renderDemo();
+    });
+  });
+
+  document.getElementById('topbar-fork-btn').addEventListener('click', () => openForkModal('head'));
+  document.getElementById('reset-demo-btn').addEventListener('click', () => {
+    state.activeSessionId = 's1';
+    state.sessions = [state.sessions.find(s => s.original)];
+    state.rewoundTo = null;
+    state.turn2Branch = 1;
+    state.mdiFloatSession = null;
+    state.composerChips = [];
+    state.composerHasThumb = false;
+    document.getElementById('composer-editor').textContent = '';
+    renderDemo();
+  });
+
+  document.getElementById('composer-send-branch-btn').addEventListener('click', () => {
+    const editor = document.getElementById('composer-editor');
+    const text = editor.textContent.trim();
+    if (!text) return;
+    state.branches.push({
+      id: `b${state.branches.length + 1}`,
+      userText: text,
+      chips: [...state.composerChips],
+      hasThumb: state.composerHasThumb,
+      assistantTool: 'Edit 1 file · Bash typecheck',
+      assistantDiff: { add: 8, del: 3 },
+      assistantText: state.lang === 'zh'
+        ? '已按新分支指令完成修改并通过 typecheck。现在可以用 <code>&lt; ' + state.branches.length + '/' + state.branches.length + ' &gt;</code> 在所有分支间切换！'
+        : 'Completed on the new branch and passed typecheck. Use <code>&lt; ' + state.branches.length + '/' + state.branches.length + ' &gt;</code> to switch between all branches!',
+      files: [
+        { path: 'packages/client/src/reducer.ts', action: 'mod', add: 8, del: 3, status: 'clean', checked: true },
+      ],
+      hasShell: false,
+    });
+    state.rewoundTo = null;
+    state.turn2Branch = state.branches.length - 1;
+    state.activeSessionId = 's1';
+    editor.textContent = '';
+    state.composerChips = [];
+    state.composerHasThumb = false;
+    renderDemo();
+    showToast(t('toastSwitchedBranch', state.branches.length, state.branches.length));
+  });
+
+  applyI18n();
+})();
+</script>
+</body>
+</html>

@@ -1,4 +1,6 @@
 import { StudioDomainError } from "../domain-error";
+import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import type { SessionManager } from "../../session/session-manager";
 import { flattenRichText, type RichText, type RichTextPart, type RichTextAtom } from "@oh-my-pi/pi-wire";
 import { richTextFromProviderText, type ProviderWireResolver } from "../../atoms/format";
 import { buildWireReferenceResolver } from "../../atoms/session-refs";
@@ -106,6 +108,7 @@ export type StudioSessionTranscriptSessionManager = {
 	getSessionId(): string;
 	getLeafId(): string | null;
 	getBranch(fromId?: string): readonly SessionEntry[];
+	getEntries?(): readonly SessionEntry[];
 };
 
 export type StudioToolResultResolver = (
@@ -364,6 +367,112 @@ function indexConversationEntry(entry: SessionEntry): IndexedConversationItem | 
 	return { entry, itemId: entry.id, kind, role, toolCallIds, toolResults: [] };
 }
 
+/** Native message_end is published before its queued append. Include its already-reserved identity once. */
+export function completedMessageBranchNav(manager: SessionManager, itemId: string, message: AgentMessage) {
+	const entries = manager.getEntries();
+	if (!manager.getEntry(itemId))
+		entries.push({
+			type: "message",
+			id: itemId,
+			parentId: manager.getLeafId(),
+			timestamp: new Date(message.timestamp).toISOString(),
+			message,
+		});
+	return projectRuntimeBranchNavigation(entries, itemId).branches.get(itemId);
+}
+
+/** Same visible-content tree as cold Host archives; bookkeeping can never create a sibling or leaf. */
+export function projectRuntimeBranchNavigation(
+	entries: readonly SessionEntry[],
+	leafId: string | null,
+): {
+	branches: Map<string, { index: number; total: number; siblingLeaves: readonly string[] }>;
+	rootBranchNav?: { total: number; latestLeafId: string };
+} {
+	const all = new Map(entries.map(entry => [entry.id, entry]));
+	const order = new Map(entries.map((entry, index) => [entry.id, index]));
+	const content = new Set(
+		entries
+			.filter(entry => {
+				if (entry.type === "message" && entry.message.role === "toolResult") return true;
+				try {
+					return indexConversationEntry(entry) !== undefined;
+				} catch {
+					return false;
+				}
+			})
+			.map(entry => entry.id),
+	);
+	const effective = new Map<string, string | null>();
+	const nearest = (id: string | null): string | null => {
+		const walked: string[] = [];
+		const seen = new Set<string>();
+		while (id !== null && !content.has(id)) {
+			if (effective.has(id)) {
+				id = effective.get(id)!;
+				break;
+			}
+			if (seen.has(id)) {
+				id = null;
+				break;
+			}
+			seen.add(id);
+			walked.push(id);
+			id = all.get(id)?.parentId ?? null;
+		}
+		for (const step of walked) effective.set(step, id);
+		return id;
+	};
+	const compare = (a: string, b: string): number =>
+		(Date.parse(all.get(a)!.timestamp) || 0) - (Date.parse(all.get(b)!.timestamp) || 0) ||
+		order.get(a)! - order.get(b)!;
+	const children = new Map<string | null, string[]>();
+	for (const id of content) {
+		const parent = nearest(all.get(id)!.parentId);
+		const siblings = children.get(parent) ?? [];
+		siblings.push(id);
+		children.set(parent, siblings);
+	}
+	for (const siblings of children.values()) siblings.sort(compare);
+	const latest = new Map<string, string>();
+	// Iterative post-order keeps long conversations off the JS call stack.
+	const pending: Array<[string, boolean]> = [...content].map(id => [id, false]);
+	const visiting = new Set<string>();
+	while (pending.length) {
+		const [id, done] = pending.pop()!;
+		if (latest.has(id)) continue;
+		const descendants = children.get(id) ?? [];
+		if (!done && !visiting.has(id)) {
+			visiting.add(id);
+			pending.push([id, true]);
+			for (const child of descendants) if (!visiting.has(child)) pending.push([child, false]);
+			continue;
+		}
+		const leaves = descendants
+			.map(child => latest.get(child))
+			.filter((child): child is string => child !== undefined);
+		latest.set(id, leaves.length ? leaves.reduce((a, b) => (compare(a, b) > 0 ? a : b)) : id);
+	}
+	const branches = new Map<string, { index: number; total: number; siblingLeaves: readonly string[] }>();
+	for (const siblings of children.values())
+		if (siblings.length > 1) {
+			const siblingLeaves = siblings.map(id => latest.get(id)!);
+			siblings.forEach((id, index) => branches.set(id, { index: index + 1, total: siblings.length, siblingLeaves }));
+		}
+	const roots = children.get(null) ?? [];
+	return {
+		branches,
+		...(nearest(leafId) === null && roots.length
+			? {
+					rootBranchNav: {
+						total: roots.length,
+						latestLeafId: roots.map(id => latest.get(id)!).reduce((a, b) => (compare(a, b) > 0 ? a : b)),
+					},
+				}
+			: {}),
+	};
+}
+
 /** Index identities and result ownership without cleaning or expanding any message bodies. */
 function indexConversationBranch(entries: readonly SessionEntry[]): IndexedConversationItem[] {
 	const items: IndexedConversationItem[] = [];
@@ -595,6 +704,7 @@ export type ConversationTranscriptSource = {
 	sessionId: string;
 	branchLeafId: string;
 	branch: readonly SessionEntry[];
+	entries?: readonly SessionEntry[];
 };
 
 function encodeConversationCursor(fields: CursorFields, secret: Buffer): string {
@@ -744,6 +854,12 @@ export function readConversationTranscriptPage(
 		source.toolResult,
 		source.sessionId,
 	);
+	const navigation = projectRuntimeBranchNavigation(source.entries ?? source.branch, source.branchLeafId || null);
+	items = items.map(item =>
+		item.kind === "message" && navigation.branches.has(item.itemId)
+			? { ...item, branchNav: navigation.branches.get(item.itemId)! }
+			: item,
+	);
 	let hasMoreBefore = start > 0;
 	const headCursor = encodeConversationCursor(
 		{
@@ -774,6 +890,7 @@ export function readConversationTranscriptPage(
 			items,
 			headCursor,
 			hasMoreBefore,
+			...(navigation.rootBranchNav ? { rootBranchNav: navigation.rootBranchNav } : {}),
 			...(olderCursor === undefined ? {} : { olderCursor }),
 		};
 	};
@@ -825,13 +942,7 @@ export class StudioSessionTranscriptService {
 		return readConversationTranscriptPage(this.#snapshot(true), args, this.#cursorSecret);
 	}
 
-	#snapshot(requireSession: boolean): {
-		toolResult?: StudioToolResultResolver;
-		runtimeEpoch: number;
-		sessionId: string;
-		branchLeafId: string;
-		branch: readonly SessionEntry[];
-	} {
+	#snapshot(requireSession: boolean): ConversationTranscriptSource {
 		const context = this.#context();
 		const sessionManager = context.sessionManager;
 		const sessionId = sessionManager?.getSessionId?.() || context.sessionId;
@@ -858,6 +969,7 @@ export class StudioSessionTranscriptService {
 			sessionId,
 			branchLeafId: leafId,
 			branch,
+			entries: sessionManager?.getEntries?.() ?? branch,
 		};
 	}
 }

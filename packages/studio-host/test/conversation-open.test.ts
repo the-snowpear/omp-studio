@@ -103,6 +103,74 @@ test("conversation.open closes subscribe-before-open race with a target watermar
   }
 });
 
+test("reopening a navigated, rewound or undone branch never resurrects the previous completed message", async () => {
+  let transcript = page(PARENT);
+  const harness = fakeBridge({ readTranscript: async () => transcript });
+  const controller = new StudioRuntimeSessionController(harness.bridge, new CommandLedger());
+  try {
+    harness.emit(envelope(1, { kind: "conversation.notice", sessionId: CHILD, level: "info", message: "child remains live" }));
+    let sequence = 2;
+    for (const action of ["navigate", "execute", "undo"]) {
+      const item = { kind: "message" as const, itemId: `old-${action}`, parentId: null, createdAt: AT, role: "assistant" as const, content: [{ type: "text" as const, text: "old branch" }] };
+      harness.emit(envelope(sequence++, { kind: "conversation.message.completed", sessionId: PARENT, turnId: action, messageId: item.itemId, item }));
+      const before = await controller.openConversation({ target: { kind: "session", sessionId: PARENT } });
+      assert.equal(before.live.events.length, 1);
+      transcript = action === "execute" ? { ...page(PARENT), rootBranchNav: { total: 1, latestLeafId: item.itemId } }
+        : { ...page(PARENT), branchLeafId: action, items: [{ ...item, itemId: action }] };
+      controller.resetConversationReplay(PARENT);
+      const reopened = await controller.openConversation({ target: { kind: "session", sessionId: PARENT } });
+      assert.deepEqual(reopened.page, transcript);
+      assert.equal(reopened.live.watermark, before.live.watermark);
+      assert.deepEqual(reopened.live.events, []);
+      assert.equal((await controller.openConversation({ target: { kind: "agent", parentSessionId: PARENT, agentId: AGENT } })).live.events.length, 1);
+    }
+  } finally {
+    controller.dispose();
+  }
+});
+
+test("an open begun on the previous branch is fenced after reset without cancelling a child open", async () => {
+  let finish!: (value: ConversationTranscriptPage) => void;
+  const pending = new Promise<ConversationTranscriptPage>(resolve => { finish = resolve; });
+  let delayed = true;
+  const harness = fakeBridge({ readTranscript: () => delayed ? pending : Promise.resolve(page(PARENT)), readAgentConversation: () => pending.then(() => page(CHILD)) });
+  const controller = new StudioRuntimeSessionController(harness.bridge, new CommandLedger());
+  try {
+    const staleOpen = controller.openConversation({ target: { kind: "session", sessionId: PARENT } });
+    const rejected = assert.rejects(staleOpen, { code: "CURSOR_STALE" });
+    const child = controller.openConversation({ target: { kind: "agent", parentSessionId: PARENT, agentId: AGENT } });
+    controller.resetConversationReplay(PARENT);
+    finish({ ...page(PARENT), branchLeafId: "old" });
+    await rejected;
+    assert.equal((await child).page.sessionId, CHILD);
+    delayed = false;
+    assert.equal((await controller.openConversation({ target: { kind: "session", sessionId: PARENT } })).page.branchLeafId, null);
+  } finally { controller.dispose(); }
+});
+
+test("rewind preview stays transient and rejects a stale session binding", async () => {
+  const harness = fakeBridge({});
+  const ledger = new CommandLedger();
+  let sessionId: SessionId = PARENT;
+  const operations: unknown[] = [];
+  const result = { sessionId: PARENT, targetId: "user", previousLeafId: "reply", newLeafId: null, droppedTurns: 1, droppedMessages: 2, files: [], hasUntrackedShellCommands: false };
+  harness.bridge.projectionSnapshot = () => ({ sessionId, runtimeEpoch: 1 }) as never;
+  harness.bridge.readRuntimeView = (async (operation: unknown) => { operations.push(operation); return result; }) as typeof harness.bridge.readRuntimeView;
+  const controller = new StudioRuntimeSessionController(harness.bridge, ledger);
+  try {
+    const before = ledger.terminalRevision;
+    assert.deepEqual(await controller.readRuntimeView({ kind: "session.rewind.preview", sessionId: PARENT, targetId: "user" }), result);
+    assert.deepEqual(operations, [{ kind: "session.rewind.preview", sessionId: PARENT, targetId: "user" }]);
+    assert.equal(ledger.terminalRevision, before);
+    assert.deepEqual(ledger.snapshot(), []);
+    await assert.rejects(controller.readRuntimeView({ kind: "session.rewind.preview", sessionId: CHILD, targetId: "user" }), { code: "OUTCOME_UNKNOWN" });
+    harness.bridge.readRuntimeView = (async () => { sessionId = CHILD; return result; }) as typeof harness.bridge.readRuntimeView;
+    await assert.rejects(controller.readRuntimeView({ kind: "session.rewind.preview", sessionId: PARENT, targetId: "user" }), { code: "CURSOR_STALE" });
+  } finally {
+    controller.dispose();
+  }
+});
+
 test("conversation.open returns explicit agent and child-session identity", async () => {
   const harness = fakeBridge({
     readAgentConversation: async (input) => {

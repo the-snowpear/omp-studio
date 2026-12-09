@@ -49,6 +49,7 @@ function shellKey(operation: Pick<ShellRead, "sessionId" | "sourceSessionId" | "
 
 /** Reads native state and negotiates media without recording transient payloads. */
 export class StudioRuntimeViews {
+	rewindReader?: (operation: Extract<RuntimeViewOperation, { kind: "session.rewind.preview" }>) => Promise<unknown>;
 	agentPeersReader?: () => AgentPeersResult;
 	relayHostReader?: (
 		operation: Extract<ChromeRelayHostOperation, { kind: "browser.relayHost.status" }>,
@@ -159,6 +160,9 @@ export class StudioRuntimeViews {
 			}
 			case "session.cache.get":
 				return { cache: this.session.getPromptCacheStatus() ?? null };
+			case "session.rewind.preview":
+				if (!this.rewindReader) throw new SessionControlError("CAPABILITY_UNAVAILABLE", "Rewind is unavailable");
+				return this.rewindReader(operation);
 			case "live.webrtc.connect":
 				return this.audio.connectWebRtc(operation);
 			case "live.webrtc.status":

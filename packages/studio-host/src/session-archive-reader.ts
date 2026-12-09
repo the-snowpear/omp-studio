@@ -10,6 +10,8 @@ import {
   conversationRedactKey,
   publicConversationToolCallId,
   type ConversationContentBlock,
+  type ConversationBranchNav,
+  type ConversationRootBranchNav,
   type ConversationItem,
   type JsonValue,
   type OpaqueCursor,
@@ -77,6 +79,7 @@ export interface SessionArchiveTranscriptPage {
   readonly sessionId: SessionId;
   readonly transcriptRevision: string;
   readonly branchLeafId: string | null;
+  readonly rootBranchNav?: ConversationRootBranchNav;
   readonly items: readonly ConversationItem[];
   readonly olderCursor?: OpaqueCursor;
   readonly headCursor: OpaqueCursor;
@@ -188,6 +191,8 @@ type ArchiveSnapshot = {
    * 扫描；跟着快照一起活着，追加续读只需要补上新记录。
    */
   byId: Map<string, ArchiveEntry>;
+  /** Recomputed per file revision, including off-branch appends with the same active leaf. */
+  navigation?: ReturnType<typeof projectArchiveBranchNavigation>;
 };
 
 type FileVersion = string;
@@ -327,6 +332,7 @@ export class StudioSessionArchiveReader {
       ...(signal ? { signal } : {}),
     });
     const items = await this.#projectedItems(located.path, snapshot, signal);
+    const navigation = snapshot.navigation ??= projectArchiveBranchNavigation(snapshot.entries, snapshot.branchLeafId);
     let endExclusive = items.length;
     if (input.cursor !== undefined) {
       const cursor = this.#decodeCursor(input.cursor);
@@ -348,7 +354,10 @@ export class StudioSessionArchiveReader {
       }
     }
     const start = selectArchivePageStart(items, endExclusive, limit);
-    let pageItems = items.slice(start, endExclusive);
+    let pageItems = items.slice(start, endExclusive).map(item => {
+      const branchNav = navigation.branches.get(item.itemId);
+      return item.kind === "message" && branchNav !== undefined ? { ...item, branchNav } : item;
+    });
     let hasMoreBefore = start > 0;
     const cursorBase = {
       sessionId: snapshot.sessionId,
@@ -363,6 +372,7 @@ export class StudioSessionArchiveReader {
       sessionId: snapshot.sessionId as SessionId,
       transcriptRevision: snapshot.transcriptRevision,
       branchLeafId: snapshot.branchLeafId,
+      ...(navigation.rootBranchNav ? { rootBranchNav: navigation.rootBranchNav } : {}),
       items: pageItems,
       ...(hasMoreBefore && pageItems[0] !== undefined
         ? { olderCursor: this.#encodeCursor({ ...cursorBase, boundary: pageItems[0].itemId }) }
@@ -1406,6 +1416,100 @@ function activeBranch(byId: ReadonlyMap<string, ArchiveEntry>, leafId: string | 
   return branch;
 }
 
+/** Visibility-only index: do not re-sanitize every historic body to build branch controls. */
+function isArchiveBranchContent(entry: ArchiveEntry): boolean {
+  if (entry.type === "reset_boundary") return true;
+  if (entry.type === "compaction") return typeof entry.summary === "string" && entry.summary.trim().length > 0;
+  if (entry.type !== "message" && entry.type !== "custom_message") return false;
+  const message = entry.type === "message" ? (isRecord(entry.message) ? entry.message : {}) : { ...entry, role: "custom" };
+  // Tool results are visible on their owning assistant item, but remain real
+  // content leaves so switching branches keeps the entire persisted tool batch.
+  if (entry.type === "message" && message.role === "toolResult") return true;
+  if (isHarnessInjectedUserMessage(message)) return false;
+  const role = publicArchiveConversationRole(message.role, message);
+  if (role === undefined) return false;
+  if (role === "advisor") {
+    const notes = isRecord(message.details) ? message.details.notes : undefined;
+    if (Array.isArray(notes) && notes.some(note => isRecord(note) && typeof note.note === "string")) return true;
+    return typeof message.content === "string" ? message.content.length > 0 : Array.isArray(message.content)
+      && message.content.some(block => isRecord(block) && block.type === "text" && typeof block.text === "string" && block.text.length > 0);
+  }
+  const content = message.content;
+  if (typeof content === "string") return true;
+  return Array.isArray(content) && content.some(block => isRecord(block) && (
+    (block.type === "text" && typeof block.text === "string")
+    || (block.type === "thinking" && typeof block.thinking === "string")
+    || (block.type === "toolCall" && typeof block.id === "string" && typeof block.name === "string")
+    || block.type === "image"
+  ));
+}
+
+/** Same content-tree semantics as Runtime; metadata never creates a sibling or leaf. */
+export function projectArchiveBranchNavigation(
+  entries: readonly ArchiveEntry[],
+  leafId: string | null,
+): { branches: ReadonlyMap<string, ConversationBranchNav>; rootBranchNav?: ConversationRootBranchNav } {
+  const byId = new Map(entries.map(entry => [entry.id, entry]));
+  const content = entries.filter(isArchiveBranchContent);
+  const contentIds = new Set(content.map(entry => entry.id));
+  const effective = new Map<string, string | null>();
+  const nearestContent = (start: string | null): string | null => {
+    let id = start;
+    const path = new Set<string>();
+    while (id !== null && !contentIds.has(id)) {
+      if (effective.has(id)) { id = effective.get(id)!; break; }
+      if (path.has(id)) throw new SessionArchiveError("SESSION_CORRUPT", "Session branch contains a cycle");
+      path.add(id);
+      id = byId.get(id)?.parentId ?? null;
+    }
+    for (const metadataId of path) effective.set(metadataId, id);
+    return id;
+  };
+  const positions = new Map(entries.map((entry, index) => [entry.id, index]));
+  const times = new Map(content.map(entry => [entry.id, typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) || 0 : 0]));
+  const compare = (left: string, right: string): number => (times.get(left)! - times.get(right)!) || (positions.get(left)! - positions.get(right)!);
+  const parents = new Map<string, string | null>();
+  const children = new Map<string | null, string[]>();
+  for (const entry of content) {
+    const parent = nearestContent(entry.parentId);
+    parents.set(entry.id, parent);
+    const siblings = children.get(parent) ?? [];
+    siblings.push(entry.id);
+    children.set(parent, siblings);
+  }
+  // Fold leaves upward once. This stays linear even for very deep histories,
+  // and a newer-timestamp internal node can never replace a real content leaf.
+  const pendingChildren = new Map(content.map(entry => [entry.id, children.get(entry.id)?.length ?? 0]));
+  const queue = content.filter(entry => pendingChildren.get(entry.id) === 0).map(entry => entry.id);
+  const latest = new Map(queue.map(id => [id, id]));
+  for (let index = 0; index < queue.length; index++) {
+    const id = queue[index]!;
+    const parent = parents.get(id)!;
+    if (parent === null) continue;
+    const candidate = latest.get(id)!;
+    const previous = latest.get(parent);
+    if (previous === undefined || compare(candidate, previous) > 0) latest.set(parent, candidate);
+    const remaining = pendingChildren.get(parent)! - 1;
+    pendingChildren.set(parent, remaining);
+    if (remaining === 0) queue.push(parent);
+  }
+  if (queue.length !== content.length) throw new SessionArchiveError("SESSION_CORRUPT", "Session branch contains a cycle");
+  const branches = new Map<string, ConversationBranchNav>();
+  for (const siblings of children.values()) {
+    if (siblings.length < 2) continue;
+    siblings.sort(compare);
+    const siblingLeaves = siblings.map(id => latest.get(id)!);
+    siblings.forEach((id, index) => branches.set(id, { index: index + 1, total: siblings.length, siblingLeaves }));
+  }
+  const roots = children.get(null) ?? [];
+  if (roots.length > 0 && nearestContent(leafId) === null) {
+    const leaves = roots.map(id => latest.get(id)!);
+    const latestLeafId = leaves.reduce((left, right) => compare(left, right) > 0 ? left : right);
+    return { branches, rootBranchNav: { total: roots.length, latestLeafId } };
+  }
+  return { branches };
+}
+
 function isArchiveTurnBoundaryItem(item: ConversationItem): boolean {
   return item.kind === "compaction" || item.kind === "resetBoundary" || item.role === "user";
 }
@@ -1638,7 +1742,7 @@ function projectEntry(entry: ArchiveEntry): ConversationItem | undefined {
       ...(message.role === "custom" && message.customType === "async-notify" ? { asyncNotify: true } : {}),
     };
   }
-  if (entry.type === "compaction" && typeof entry.summary === "string") {
+  if (entry.type === "compaction" && typeof entry.summary === "string" && entry.summary.trim().length > 0) {
     return {
       kind: "compaction",
       itemId: entry.id,
@@ -1670,8 +1774,9 @@ function projectAdvisorContent(details: unknown, content: unknown): Conversation
     }
   }
   if (blocks.length) return blocks;
-  const body = typeof content === "string" ? content : Array.isArray(content)
-    ? content.filter(part => part?.type === "text").map(part => part.text).join("\n") : "";
+  const texts = Array.isArray(content)
+    ? content.filter(part => isRecord(part) && part.type === "text" && typeof part.text === "string").map(part => part.text as string) : [];
+  const body = typeof content === "string" ? content : texts.some(text => text.length > 0) ? texts.join("\n") : "";
   return body ? projectContent(body, "") : [];
 }
 

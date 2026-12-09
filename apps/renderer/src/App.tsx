@@ -1,3 +1,4 @@
+import { ConversationActionNoticeHost } from "./conversation/ConversationActionNotice";
 import { FileCloseDialog } from "./files/FileCloseDialog";
 import { revealWorkbenchAfterPaint } from "./bootSplash";
 import { ConversationWorkspace } from "./conversationWorkspace/Workspace";
@@ -52,9 +53,11 @@ export { RealFileTree } from "./sidebar/WorkspaceTree";
 export { AppSidebar } from "./sidebar/AppSidebar";
 import { WebAccess } from "./web/WebAccess";
 import { WebAccessProvider } from "./web/WebAccessContext";
+import { DesktopShellBridge } from "./notifications/DesktopShellBridge";
+import { GlobalToastStack } from "./ToastHost";
 
 export function App({ client }: { readonly client: StudioClient }) {
-  return <PreviewModeProvider><FileCloseDialog /><ConversationWidthProvider><I18nProvider><WebAccessProvider><TerminalSessionsProvider>{client.supportsContexts === true || (client.supportsContexts === undefined && client.openContext) ? <ExecutionTargets client={client}>{() => <ConversationWorkspace client={client} renderDocument={renderConversationDocument} />}</ExecutionTargets> : <LegacyWorkbench client={client} />}<WebAccess /><TipHost /></TerminalSessionsProvider></WebAccessProvider></I18nProvider></ConversationWidthProvider></PreviewModeProvider>;
+  return <PreviewModeProvider><FileCloseDialog /><ConversationWidthProvider><I18nProvider><WebAccessProvider><TerminalSessionsProvider>{client.supportsContexts === true || (client.supportsContexts === undefined && client.openContext) ? <ExecutionTargets client={client}>{() => <ConversationWorkspace client={client} renderDocument={renderConversationDocument} />}</ExecutionTargets> : <LegacyWorkbench client={client} />}<DesktopShellBridge /><GlobalToastStack /><WebAccess /><TipHost /><ConversationActionNoticeHost /></TerminalSessionsProvider></WebAccessProvider></I18nProvider></ConversationWidthProvider></PreviewModeProvider>;
 }
 
 function renderConversationDocument(client: StudioClient) { return <TargetApp client={client} />; }
@@ -156,10 +159,36 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   const newThread = useCallback(() => setSelectedHistoryId(null), [setSelectedHistoryId]);
   const modelLoader = useMemo(() => createShellModelLoader(client, { coalesce: true }), [client]);
 
+  const notifyContextRef = useRef<{
+    zh: boolean;
+    targetId: string | null;
+    workspaceId?: string;
+    workspaceName?: string;
+    sessionId?: string;
+    sessionTitle?: string;
+    activeSession: boolean;
+  }>({ zh, targetId: executionTarget.id, activeSession: (!mdi || mdi.active) && route === "workbench" });
+  const liveSnap = state.clientState?.entities.snapshot;
+  const activeWsId = liveSnap?.sessionId
+    ? (state.clientState?.entities.residents?.residents.find((row) => row.sessionId === liveSnap.sessionId)?.workspaceId
+      ?? state.model.workspaces?.activeWorkspaceId
+      ?? mdi?.document.ref.workspaceId)
+    : (mdi?.document.ref.workspaceId ?? state.model.workspaces?.activeWorkspaceId);
+  const activeWsName = state.model.workspaces?.workspaces.find((ws) => ws.workspaceId === activeWsId)?.name;
+  notifyContextRef.current = {
+    zh,
+    targetId: executionTarget.id,
+    ...(activeWsId ? { workspaceId: String(activeWsId) } : {}),
+    ...(activeWsName ? { workspaceName: activeWsName } : {}),
+    ...(liveSnap?.sessionId ? { sessionId: String(liveSnap.sessionId) } : mdi?.document.ref.sessionId ? { sessionId: String(mdi.document.ref.sessionId) } : {}),
+    ...(liveSnap?.sessionTitle ? { sessionTitle: liveSnap.sessionTitle } : mdi?.document.title ? { sessionTitle: mdi.document.title } : {}),
+    activeSession: (!mdi || mdi.active) && route === "workbench",
+  };
+
   useEffect(() => {
     let cancelled = false;
     const offEvent = client.subscribe({ scope: "all" }, (event) => {
-      if (!mdi?.store.demo && (!mdi || mdi.active)) notifyFromEvent(event, tRef.current);
+      if (!mdi?.store.demo) notifyFromEvent(event, tRef.current, notifyContextRef.current);
       if (!cancelled && shouldRecordShellEvent(event)) dispatch({ type: "event", event });
     });
     let lastShell: ClientState | undefined;

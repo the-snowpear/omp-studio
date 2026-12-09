@@ -5,12 +5,17 @@ import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import { type IconName } from "../icons";
 import { type TranslationParams } from "../i18n";
 import { getAppSettings, readLastRoute } from "../settings/appSettings";
-import { desktopNotice, notifyAskConfirmation, clearAskConfirmationNotice } from "../settings/desktopNotice";
+import {
+  desktopNotice,
+  notifyAskConfirmation,
+  clearAskConfirmationNotice,
+  type NoticeSessionContext,
+} from "../settings/desktopNotice";
 import { type Action, type Route, type SecondaryRoute, type ViewState } from "./types";
 
 const KNOWN_ROUTES: ReadonlyArray<Route> = ["home", "workbench", "canvas", "history", "agent-hub", "capabilities", "model-config", "settings", "diagnostics", "media", "evaluation", "statistics"];
 
-function parseStoredRoute(value: string | undefined): Route | undefined {
+export function parseRoute(value: string | undefined): Route | undefined {
   return value !== undefined && (KNOWN_ROUTES as readonly string[]).includes(value) ? (value as Route) : undefined;
 }
 
@@ -19,26 +24,65 @@ export function initialRouteFromSettings(): Route {
   const settings = getAppSettings();
   if (!settings.restoreLastProject) return "home";
   if (settings.startupPage === "home") return "home";
-  if (settings.startupPage === "last") return parseStoredRoute(readLastRoute()) ?? "workbench";
+  if (settings.startupPage === "last") return parseRoute(readLastRoute()) ?? "workbench";
   return "workbench";
 }
 
-/** App 级系统通知：由 ClientEvent 流触发，偏好开关在 desktopNotice 内判断。 */
-export function notifyFromEvent(event: ClientEvent, t: (key: string, params?: TranslationParams) => string): void {
+/** App 级系统通知：由 ClientEvent 流触发，偏好开关与去重在 desktopNotice 内判断。 */
+export function notifyFromEvent(
+  event: ClientEvent,
+  t: (key: string, params?: TranslationParams) => string,
+  context: Partial<NoticeSessionContext> = {},
+): void {
   if (event.kind === "interaction.required") {
-    notifyAskConfirmation(event.interaction.interactionId, event.interaction.leaseGeneration, event.interaction.title);
+    const interactionSessionId = event.interaction.sessionId ?? context.sessionId;
+    const isSameSession = !event.interaction.sessionId || event.interaction.sessionId === context.sessionId;
+    notifyAskConfirmation(
+      event.interaction.interactionId,
+      event.interaction.leaseGeneration,
+      event.interaction.title,
+      {
+        ...context,
+        sessionId: interactionSessionId,
+        activeSession: Boolean(context.activeSession && isSameSession),
+      },
+    );
     return;
   }
   if (event.kind === "interaction.resolved") {
-    clearAskConfirmationNotice(event.interactionId, event.leaseGeneration);
+    clearAskConfirmationNotice(event.interactionId, event.leaseGeneration, context.sessionId);
     return;
   }
   if (event.kind === "command.receipt" && event.receipt.status === "failed") {
-    desktopNotice("error", t("shell.commandFailed"), event.receipt.error.message);
+    const head = context.workspaceName ? `${t("shell.commandFailed")} · ${context.workspaceName}` : t("shell.commandFailed");
+    desktopNotice("error", head, event.receipt.error.message, {
+      dedupeKey: `receipt:${context.targetId ?? "local"}:${event.receipt.requestId}`,
+      urgency: "critical",
+      ...(context.workspaceName ? { workspaceName: context.workspaceName } : {}),
+      ...(context.sessionTitle ? { sessionTitle: context.sessionTitle } : {}),
+      ...(context.activeSession === undefined ? {} : { activeSession: context.activeSession }),
+      target: {
+        ...(context.targetId === undefined ? {} : { targetId: context.targetId }),
+        ...(context.workspaceId ? { workspaceId: context.workspaceId } : {}),
+        ...(context.sessionId ? { sessionId: context.sessionId } : {}),
+        route: "workbench",
+      },
+    });
     return;
   }
   if (event.kind === "resync.required") {
-    desktopNotice("error", t("shell.resyncRequired"), event.reason);
+    const head = context.workspaceName ? `${t("shell.resyncRequired")} · ${context.workspaceName}` : t("shell.resyncRequired");
+    desktopNotice("error", head, event.reason, {
+      dedupeKey: `resync:${context.targetId ?? "local"}:${event.reason}`,
+      urgency: "critical",
+      ...(context.workspaceName ? { workspaceName: context.workspaceName } : {}),
+      ...(context.activeSession === undefined ? {} : { activeSession: context.activeSession }),
+      target: {
+        ...(context.targetId === undefined ? {} : { targetId: context.targetId }),
+        route: "diagnostics",
+        focusKind: "diagnostics",
+      },
+    });
   }
 }
 

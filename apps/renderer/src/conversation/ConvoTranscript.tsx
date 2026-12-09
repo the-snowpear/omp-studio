@@ -18,6 +18,7 @@ import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CONVERSATION_REVEAL, revealMountedConversationItem, type ConversationRevealRequest } from "./conversationReveal";
 import { ConversationVirtualList } from "./ConversationVirtualList";
+import type { ConversationTreeActionsProps } from "./BranchNavPill";
 import { usePreviewMode } from "../preview/PreviewContext";
 
 /** One rendered transcript item plus the inputs it was built from. */
@@ -274,7 +275,11 @@ export function ConvoTranscript({
   planLink,
   onRetryTurn,
   retryTurnDisabledReason,
-}: {
+  onForkAssistant,
+  assistantForkDisabledReason,
+  onNavigateBranch,
+  branchNavigateDisabledReason,
+}: ConversationTreeActionsProps & {
   scrollerRef?: RefObject<HTMLElement | null>;
   rows: readonly TimelineRow[];
   /** UI disclosure state belongs to one conversation, independently of virtual row mounts. */
@@ -414,6 +419,7 @@ export function ConvoTranscript({
             : undefined;
         return (
           <AssistantRunView
+            onForkAssistant={onForkAssistant} assistantForkDisabledReason={assistantForkDisabledReason} onNavigateBranch={onNavigateBranch} branchNavigateDisabledReason={branchNavigateDisabledReason}
             entries={entries}
             {...(sessionId === undefined ? {} : { sessionId })}
             {...(visualItem.end === latestAssistant ? {} : { tail: false })}
@@ -430,6 +436,7 @@ export function ConvoTranscript({
       const rowPlanBind = createdBinds[visualItem.index];
       return (
         <ConversationItemView
+          onForkAssistant={onForkAssistant} assistantForkDisabledReason={assistantForkDisabledReason} onNavigateBranch={onNavigateBranch} branchNavigateDisabledReason={branchNavigateDisabledReason}
           row={row}
           {...(sessionId === undefined ? {} : { sessionId })}
           {...(row.type === "advisor" ? { advisorOpen: advisorOverrides.get(row.itemId) ?? row.notes.some(note => note.severity === "blocker"), onToggleAdvisor } : {})}
@@ -457,6 +464,7 @@ export function ConvoTranscript({
       latestAssistant,
       liveAgents,
       onBranchUserMessage,
+      onForkAssistant, assistantForkDisabledReason, onNavigateBranch, branchNavigateDisabledReason,
       onInspectSubagent,
       onRestore,
       onRestoreUserMessage,
@@ -472,7 +480,7 @@ export function ConvoTranscript({
   const renderItem = useCallback(
     (index: number): ReactNode => {
       const visualItem = visualItems[index]!;
-      const deps: unknown[] = [demo, sessionId, onInspectSubagent, liveAgents, onReviewChanges];
+      const deps: unknown[] = [demo, sessionId, onInspectSubagent, liveAgents, onReviewChanges, onForkAssistant, assistantForkDisabledReason, onNavigateBranch, branchNavigateDisabledReason];
       if (visualItem.kind === "assistantRun") {
         deps.push(visualItem.end === latestAssistant, onRetryTurn, retryTurnDisabledReason);
         for (let rowIndex = visualItem.start; rowIndex <= visualItem.end; rowIndex += 1) {
@@ -511,6 +519,7 @@ export function ConvoTranscript({
       latestAssistant,
       liveAgents,
       onBranchUserMessage,
+      onForkAssistant, assistantForkDisabledReason, onNavigateBranch, branchNavigateDisabledReason,
       onInspectSubagent,
       onRestore,
       onRestoreUserMessage,

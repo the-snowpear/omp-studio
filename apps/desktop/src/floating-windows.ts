@@ -32,6 +32,8 @@ export function registerFloatingWindows(options: {
   restoreMainOnLastClose?: boolean;
   onVisibility?: (window: BrowserWindow) => void; onClosed?: (contents: WebContents) => void;
   onWillClose?: (window: BrowserWindow) => void;
+  /** Optional shared throttle coordinator (e.g. Main combining floating windows + background tasks). */
+  onThrottleChange?: (hasVisibleFloatingWindow: boolean) => void;
 }) {
   const { parent, ipcMain } = options;
   const entries = new Map<string, Entry>();
@@ -40,7 +42,13 @@ export function registerFloatingWindows(options: {
   const send = (event: FloatWindowEvent) => { if (!parent.webContents.isDestroyed()) parent.webContents.send(CHANNELS.changed, event); };
   const owns = (sender: { getURL(): string }) => [...entries.values()].some(entry => entry.window?.webContents === sender);
   const visible = () => [...entries.values()].some(entry => entry.window?.isVisible() && !entry.window.isMinimized());
-  const refreshThrottle = () => { if (!parent.webContents.isDestroyed()) parent.webContents.setBackgroundThrottling(!visible()); };
+  const refreshThrottle = () => {
+    if (options.onThrottleChange) {
+      options.onThrottleChange(visible());
+      return;
+    }
+    if (!parent.webContents.isDestroyed()) parent.webContents.setBackgroundThrottling(!visible());
+  };
   const showMain = () => { if (parent.isMinimized()) parent.restore(); parent.show(); parent.focus(); };
   const rehomeOffscreen = () => {
     if (options.isQuitting()) return;
@@ -115,6 +123,7 @@ export function registerFloatingWindows(options: {
   const closeWindows = () => {
     for (const entry of entries.values()) { entry.closing = true; if (entry.window && !entry.window.isDestroyed()) destroy(entry.window); }
     entries.clear();
+    refreshThrottle();
   };
   parent.webContents.on("did-navigate", closeWindows);
   parent.webContents.once("destroyed", closeWindows);

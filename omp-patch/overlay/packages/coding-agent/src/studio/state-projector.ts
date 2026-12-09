@@ -1,4 +1,12 @@
 import { logger } from "@oh-my-pi/pi-utils";
+import { Tokenizer } from "@oh-my-pi/pi-agent-core/tokenizer";
+import type { Model } from "@oh-my-pi/pi-ai";
+import type { StudioAgentSessionEvent } from "../thread/session-publisher";
+import {
+	buildGenerationSpeedTelemetry,
+	GENERATION_SPEED_ENTRY,
+	StudioGenerationSpeedCollector,
+} from "./generation-speed";
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import { readStudioPtyInputWaits } from "./services/job-inspect";
 import { sessionWaitingForApproval } from "./services/pending-approvals";
@@ -141,6 +149,11 @@ export class StudioStateProjector {
 	#telemetryQueued = false;
 	#lastRateAt = 0;
 	#telemetrySnapshot: StudioSessionTelemetry;
+	#generationSpeed: StudioGenerationSpeedCollector | undefined;
+	#speedSession: StudioHostRuntime["session"] | undefined;
+	#speedSessionId: string | undefined;
+	#speedBranch: readonly SessionEntry[] | undefined;
+	#speedTokenizer: { model: Model | undefined; tokenizer: Tokenizer } | undefined;
 	#retry: StudioRetryState | undefined;
 	#retrySessionId: string | undefined;
 	#awaitingAsyncWork = false;
@@ -180,6 +193,7 @@ export class StudioStateProjector {
 		});
 		this.#unsubscribeModel =
 			runtime.session.subscribe?.(event => {
+				this.#collectGenerationSpeed(event);
 				if (event.type === "auto_retry_start") {
 					this.#retrySessionId = runtime.sessionManager.getSessionId();
 					this.#retry = {
@@ -275,6 +289,9 @@ export class StudioStateProjector {
 		this.#unsubscribeSessionChange =
 			typeof runtime.session.registerSessionChangeCallback === "function"
 				? runtime.session.registerSessionChangeCallback(() => {
+						this.#generationSpeed = undefined;
+						this.#lastRateAt = 0;
+						this.refreshTelemetry();
 						bindJobManager();
 						bindMemoryCredential();
 						bindSessionTitle();
@@ -606,34 +623,17 @@ export class StudioStateProjector {
 		}
 		this.#emitEvent(event);
 		if (!isMain) return;
-		if (
-			event.kind === "conversation.message.completed" ||
-			event.kind === "conversation.turn.completed" ||
-			event.kind === "conversation.turn.aborted" ||
-			event.kind === "conversation.compaction.completed"
+		if (event.kind === "conversation.compaction.completed") this.#scheduleTelemetry(true);
+		else if (
+			event.kind !== "conversation.message.completed" &&
+			event.kind !== "conversation.turn.completed" &&
+			event.kind !== "conversation.turn.aborted" &&
+			event.kind !== "conversation.message.delta"
 		)
-			this.#scheduleTelemetry(true);
-		// A pure text delta cannot move any telemetry number a user can observe —
-		// usage is accounted at message/turn/compaction terminals — so it must not
-		// schedule a rebuild. Every other kind still does: tool boundaries and
-		// notices can follow a context mutation.
-		else if (event.kind !== "conversation.message.delta") this.#scheduleTelemetry(false);
-		else if (Date.now() - this.#lastRateAt >= 500) {
-			this.#lastRateAt = Date.now();
-			const rate = this.#runtime.session.tokenRate?.rate();
-			if (typeof rate === "number" && Number.isFinite(rate) && rate >= 0) {
-				this.#telemetrySnapshot = {
-					...this.#telemetrySnapshot,
-					capturedAt: new Date().toISOString(),
-					generationTps: rate,
-				};
-				this.#emitEvent({
-					kind: "session.telemetry.changed",
-					sessionId: this.#runtime.sessionId,
-					telemetry: this.#telemetrySnapshot,
-				});
-			}
-		}
+			this.#scheduleTelemetry(false);
+		// Native terminal events account usage and finish the trace before publishing.
+		// Raw session deltas (including tool arguments) drive the lightweight 500ms
+		// speed publication. Never rebuild context or walk history on the text hot path.
 		if (advances && this.#committedSnapshot !== undefined) {
 			// No clone here: `#emitEvent` copies the body into the envelope and
 			// `#notify` copies again per listener, so neither a listener nor the
@@ -642,12 +642,79 @@ export class StudioStateProjector {
 		}
 	}
 
+	#collectGenerationSpeed(event: StudioAgentSessionEvent): void {
+		if (this.#speedSession !== this.#runtime.session || this.#speedSessionId !== this.#runtime.sessionId) {
+			this.#telemetrySnapshot = this.#telemetry();
+		}
+		const speed = this.#speedCollector();
+		if (
+			this.#speedBranch &&
+			(event.type === "agent_end" || (event.type === "message_start" && event.message.role === "user"))
+		) {
+			// Persistence may follow message_end listeners; adopt durable ids before saving the trace.
+			speed.reconcileEntryIds(this.#speedBranch);
+		}
+		const changed = speed.accept(event);
+		if (event.type === "message_update") {
+			const now = Date.now();
+			if (now - this.#lastRateAt < 500) return;
+			this.#lastRateAt = now;
+			const rate = this.#runtime.session.tokenRate?.rate();
+			if (!changed && rate == null) return;
+			this.#telemetrySnapshot = {
+				...this.#telemetrySnapshot,
+				capturedAt: new Date(now).toISOString(),
+				generationSpeed: speed.snapshot(),
+				...(typeof rate === "number" && Number.isFinite(rate) && rate >= 0 ? { generationTps: rate } : {}),
+			};
+			if (this.#committedSnapshot) {
+				this.#committedSnapshot = { ...this.#committedSnapshot, telemetry: this.#telemetrySnapshot };
+				this.#committedKey = undefined;
+			}
+			this.#emitEvent({
+				kind: "session.telemetry.changed",
+				sessionId: this.#runtime.sessionId,
+				telemetry: this.#telemetrySnapshot,
+			});
+		} else if (event.type === "message_end" || event.type === "agent_end") this.#scheduleTelemetry(true);
+		else if (changed) this.#scheduleTelemetry(false);
+	}
+
+	#speedCollector(): StudioGenerationSpeedCollector {
+		const sessionId = this.#runtime.sessionId;
+		const session = this.#runtime.session;
+		const branch = session.sessionManager?.getBranchView?.();
+		if (!this.#generationSpeed || this.#speedSession !== session || this.#speedSessionId !== sessionId) {
+			this.#speedSession = session;
+			this.#speedSessionId = sessionId;
+			this.#speedTokenizer = undefined;
+			const manager = this.#runtime.sessionManager;
+			this.#generationSpeed = new StudioGenerationSpeedCollector(
+				buildGenerationSpeedTelemetry(sessionId, session.messages, branch),
+				text => {
+					const model = session.model;
+					if (!this.#speedTokenizer || this.#speedTokenizer.model !== model) {
+						this.#speedTokenizer = { model, tokenizer: new Tokenizer(model) };
+					}
+					return this.#speedTokenizer.tokenizer.countTokens(text);
+				},
+				trace => manager.appendCustomEntry?.(GENERATION_SPEED_ENTRY, { sessionId, trace }),
+			);
+		} else if (branch !== this.#speedBranch) {
+			// Normal appends grow the same read-only view; navigation/rebuild replaces it.
+			this.#generationSpeed.reconcile(buildGenerationSpeedTelemetry(sessionId, session.messages, branch));
+		}
+		this.#speedBranch = branch;
+		return this.#generationSpeed;
+	}
+
 	#telemetry(): StudioSessionTelemetry {
 		try {
 			return buildStudioSessionTelemetry({
 				sessionId: this.#runtime.sessionId,
 				session: this.#runtime.session,
 				capturedAt: new Date().toISOString(),
+				generationSpeed: this.#speedCollector().snapshot(),
 			});
 		} catch (error) {
 			logger.debug("Studio telemetry unavailable while Worker is not live", { error: String(error) });

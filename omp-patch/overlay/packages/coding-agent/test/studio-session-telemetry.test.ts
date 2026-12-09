@@ -1,4 +1,7 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import type { AssistantMessage } from "@oh-my-pi/pi-ai";
+import type { StudioAgentSessionEvent } from "@oh-my-pi/pi-coding-agent/thread/session-publisher";
+import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { trackDownload } from "@oh-my-pi/pi-coding-agent/downloads/activity";
 import type { StudioEventEnvelope } from "@oh-my-pi/pi-coding-agent/studio/bridge-protocol";
 import type { ConversationRuntimeEvent } from "@oh-my-pi/pi-coding-agent/studio/conversation-protocol";
@@ -14,24 +17,64 @@ const wait = (milliseconds: number): Promise<void> =>
 		setTimeout(resolve, milliseconds);
 	});
 
+function assistant(timestamp: number, output = 0): AssistantMessage {
+	return {
+		role: "assistant",
+		timestamp,
+		content: [],
+		api: "openai-completions",
+		model: "test",
+		provider: "test",
+		stopReason: "stop",
+		duration: 2_000,
+		ttft: 500,
+		usage: {
+			input: 100,
+			output,
+			cacheRead: 0,
+			cacheWrite: 0,
+			totalTokens: 100 + output,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+		},
+	};
+}
+
 function runtimeFixture(
 	options: {
 		readonly contextAvailable?: boolean;
 		readonly negativeUsage?: boolean;
 		readonly usedTokens?: () => number;
+		readonly manager?: SessionManager;
 	} = {},
 ): {
 	readonly runtime: StudioHostRuntime;
 	emitConversation(event: ConversationRuntimeEvent): void;
+	emitSession(event: StudioAgentSessionEvent): void;
+	changeSession(sessionId: string): void;
 } {
 	let conversationListener: ((event: ConversationRuntimeEvent) => void) | undefined;
+	let sessionListener: ((event: StudioAgentSessionEvent) => void) | undefined;
+	let sessionChange: (() => void) | undefined;
 	const negative = options.negativeUsage === true;
 	const runtime = {
 		runtimeId: "runtime-telemetry",
 		runtimeEpoch: 3,
 		sessionId: "session-telemetry",
-		sessionManager: {},
+		sessionManager: options.manager ?? {},
 		session: {
+			sessionManager: options.manager,
+			subscribe: (listener: (event: StudioAgentSessionEvent) => void) => {
+				sessionListener = listener;
+				return () => {
+					sessionListener = undefined;
+				};
+			},
+			registerSessionChangeCallback: (listener: () => void) => {
+				sessionChange = listener;
+				return () => {
+					sessionChange = undefined;
+				};
+			},
 			isStreaming: false,
 			isCompacting: false,
 			queuedMessageCount: 0,
@@ -99,6 +142,13 @@ function runtimeFixture(
 		runtime,
 		emitConversation(event) {
 			conversationListener?.(event);
+		},
+		emitSession(event) {
+			sessionListener?.(event);
+		},
+		changeSession(sessionId) {
+			Reflect.set(runtime, "sessionId", sessionId);
+			sessionChange?.();
 		},
 	};
 }
@@ -171,6 +221,7 @@ describe("studio session telemetry", () => {
 		expect(telemetryEvents()).toHaveLength(0);
 		await wait(320);
 		expect(telemetryEvents()).toHaveLength(1);
+		fixture.emitSession({ type: "agent_end", messages: [] });
 		fixture.emitConversation({
 			kind: "conversation.turn.completed",
 			sessionId: "session-telemetry",
@@ -182,6 +233,85 @@ describe("studio session telemetry", () => {
 		projector.dispose();
 		await wait(320);
 		expect(telemetryEvents()).toHaveLength(2);
+	});
+
+	test("returning to an earlier branch replaces the projected speed history without retaining later turns", () => {
+		const manager = SessionManager.inMemory();
+		manager.appendMessage({ role: "user", timestamp: 1_000, content: "first" });
+		const firstReplyId = manager.appendMessage(assistant(1_100, 100));
+		manager.appendMessage({ role: "user", timestamp: 5_000, content: "second" });
+		manager.appendMessage(assistant(5_100, 200));
+		const projector = new StudioStateProjector(runtimeFixture({ manager }).runtime);
+		try {
+			expect(projector.snapshot().telemetry?.generationSpeed?.turns).toHaveLength(2);
+			manager.branch(firstReplyId);
+			projector.refreshTelemetry();
+			const speed = projector.snapshot().telemetry?.generationSpeed;
+			expect(speed?.turns).toHaveLength(1);
+			expect(speed?.latestTurn).toMatchObject({ startedAt: 1_000, outputTokens: 100 });
+		} finally {
+			projector.dispose();
+		}
+	});
+
+	test("native deltas publish sampled active speed at 500ms without rebuilding context and a session switch drops the old trace", () => {
+		let now = 1_000;
+		const clock = spyOn(Date, "now").mockImplementation(() => now);
+		const fixture = runtimeFixture();
+		const stats = spyOn(fixture.runtime.session, "getSessionStats");
+		const projector = new StudioStateProjector(fixture.runtime);
+		const events: StudioEventEnvelope[] = [];
+		projector.onEvent(event => events.push(event));
+		try {
+			fixture.emitSession({
+				type: "message_start",
+				message: { role: "user", timestamp: now, content: "hello" },
+				studioEntryId: "user-live",
+			});
+			now = 1_100;
+			const message = assistant(now);
+			fixture.emitSession({ type: "message_start", message, studioEntryId: "request-live" });
+			const baseline = stats.mock.calls.length;
+			const sendDelta = () =>
+				fixture.emitSession({
+					type: "message_update",
+					message,
+					assistantMessageEvent: {
+						type: "toolcall_delta",
+						contentIndex: 0,
+						delta: "hello world",
+						partial: message,
+					},
+				});
+			now = 1_600;
+			sendDelta();
+			now = 1_700;
+			sendDelta();
+			now = 2_100;
+			sendDelta();
+			const emitted = events.filter(event => event.event.kind === "session.telemetry.changed");
+			expect(emitted).toHaveLength(2);
+			expect(stats.mock.calls).toHaveLength(baseline);
+			const speed = projector.snapshot().telemetry?.generationSpeed;
+			expect(speed?.latestTurn?.phase).toBe("generating");
+			expect(speed?.latestTurn?.requests[0].samples).toHaveLength(1);
+			expect(speed?.latestTurn?.requests[0].samples?.[0].atMs).toBe(600);
+			expect(speed?.latestTurn?.outputTokens).toBe(0);
+			expect(speed?.latestTurn?.generationMs).toBeUndefined();
+			fixture.emitSession({ type: "message_end", message });
+			const beforeCompletion = stats.mock.calls.length;
+			fixture.emitSession({ type: "agent_end", messages: [] });
+			expect(stats.mock.calls).toHaveLength(beforeCompletion + 1);
+			expect(projector.snapshot().telemetry?.generationSpeed?.latestTurn?.phase).toBe("idle");
+			fixture.changeSession("other-session");
+			expect(projector.snapshot().telemetry?.sessionId).toBe("other-session");
+			expect(projector.snapshot().telemetry?.generationSpeed?.turns).toEqual([]);
+			expect(projector.snapshot().telemetry?.generationSpeed?.latestTurn).toBeUndefined();
+		} finally {
+			projector.dispose();
+			stats.mockRestore();
+			clock.mockRestore();
+		}
 	});
 
 	test("refreshTelemetry recomputes immediately after an out-of-band context mutation", () => {

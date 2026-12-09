@@ -72,6 +72,10 @@ export class ConversationProjectorHub {
 		return counters;
 	}
 
+	resetBranch(leafId: string | null): void {
+		this.#main.resetBranch(leafId);
+	}
+
 	bind(target: ConversationLiveBindTarget): void {
 		this.#main.bind(target);
 	}

@@ -14,7 +14,63 @@ export interface SessionCopilotCredits extends ReportedCredits {
 	readonly retries?: ReportedCredits;
 }
 
-/** Sanitized, numeric-only Runtime telemetry for the active session. */
+export interface GenerationSpeedSample {
+	/** Milliseconds from the request start; no samples are synthesized during TTFT or tool execution. */
+	readonly atMs: number;
+	readonly tps: number;
+}
+
+export interface GenerationSpeedRequest {
+	readonly id: string;
+	readonly startedAt: number;
+	readonly completedAt?: number;
+	/** Final reported output only; zero while the request is in flight or failed without final usage. */
+	readonly outputTokens: number;
+	readonly ttftMs?: number;
+	/** Measured request duration minus TTFT, never wall time substituted for unknown TTFT. */
+	readonly generationMs?: number;
+	readonly samples?: readonly GenerationSpeedSample[];
+}
+
+export interface GenerationSpeedTool {
+	readonly id: string;
+	readonly tool: string;
+	readonly startedAt: number;
+	readonly completedAt?: number;
+}
+
+export interface GenerationSpeedTurn {
+	readonly id: string;
+	readonly startedAt: number;
+	readonly completedAt?: number;
+	/** Sum of final reported output from completed requests, excluding in-flight estimates. */
+	readonly outputTokens: number;
+	readonly inputTokens?: number;
+	readonly totalTokens?: number;
+	/** Absent if any completed request contributing output has unknown generation time. */
+	readonly generationMs?: number;
+	/** TTFT of the first request in this user turn. */
+	readonly ttftMs?: number;
+	readonly requestCount: number;
+	readonly toolCallCount: number;
+}
+
+export interface GenerationSpeedTrace extends GenerationSpeedTurn {
+	readonly requests: readonly GenerationSpeedRequest[];
+	readonly tools: readonly GenerationSpeedTool[];
+	readonly phase: "waiting" | "generating" | "tool" | "idle";
+	readonly sampleSource?: "local-tokenizer";
+	/** Some samples or earlier request/tool details were omitted to bound the trace. */
+	readonly samplesTruncated?: boolean;
+}
+
+export interface GenerationSpeedTelemetry {
+	readonly turns: readonly GenerationSpeedTurn[];
+	readonly latestTurn?: GenerationSpeedTrace;
+	readonly historyTruncated?: boolean;
+}
+
+/** Sanitized Runtime telemetry for the active session; no message bodies or tool arguments. */
 export interface SessionTelemetrySnapshot {
 	readonly offTranscript?: ReadonlyArray<{
 		kind: "title" | "jobCaption" | "judge" | "cacheWarming";
@@ -38,6 +94,7 @@ export interface SessionTelemetrySnapshot {
 	readonly editRejections?: Record<string, number>;
 	readonly advisorCost?: number;
 	readonly generationTps?: number;
+	readonly generationSpeed?: GenerationSpeedTelemetry;
 	readonly requestedModel?: string;
 	readonly servedModel?: string;
 	readonly sessionId: SessionId;

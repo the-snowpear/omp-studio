@@ -1,4 +1,5 @@
 import type { ComposerMentionCategory, ComposerMentionResult } from "./generated/contracts/composer-mentions";
+import type { SessionRewindPreview } from "./generated/contracts/runtime-views";
 import { type ChromeRelayHostOperation, type ChromeRelayHostStatus } from "./chrome-relay-host-protocol";
 import { ARCHIVE_QUERY_KINDS, type ArchiveQueryOperation, type ArchiveQueryResultMap } from "./archive-protocol";
 import type { WebMcpListOptions, StudioWebMcpCatalog } from "./webmcp-protocol";
@@ -92,6 +93,7 @@ export type RuntimeViewOperation =
 	| { kind: "extensions.links.list"; sessionId: string; sourceSessionId?: string; agentId?: string }
 	| { kind: "browser.webmcp.list"; sessionId: string; pageId: string; options?: WebMcpListOptions }
 	| { kind: "session.cache.get"; sessionId: string }
+	| { kind: "session.rewind.preview"; sessionId: string; targetId: string }
 	| {
 			kind: "shell.view.read";
 			sessionId: string;
@@ -123,6 +125,7 @@ export interface RuntimeViewResultMap
 	"extensions.links.list": { schemes: string[] };
 	"browser.webmcp.list": StudioWebMcpCatalog;
 	"session.cache.get": { cache: PromptCacheStatus | null };
+	"session.rewind.preview": SessionRewindPreview;
 	"shell.view.read": { available: boolean; presentation?: ShellVizPresentation; reason?: string };
 	"shell.view.release": { released: true };
 	"live.webrtc.connect": { audioId: string; sdpAnswer: string; state: LiveAudioState };
@@ -147,6 +150,7 @@ export const RUNTIME_VIEW_KINDS = [
 	"extensions.links.list",
 	"browser.webmcp.list",
 	"session.cache.get",
+	"session.rewind.preview",
 	"shell.view.read",
 	"shell.view.release",
 	"live.webrtc.connect",
@@ -163,6 +167,16 @@ const COMPOSER_MENTION_CATEGORIES = new Set<string>(["files", "models", "chat", 
 const MAX_ATTACHMENT_CHUNK_BASE64 = 768 * 1024;
 
 export function validateRuntimeViewOperation(operation: Record<string, unknown>): void {
+	if (operation.kind === "session.rewind.preview") {
+		if (
+			typeof operation.sessionId !== "string" ||
+			!operation.sessionId ||
+			typeof operation.targetId !== "string" ||
+			!operation.targetId
+		)
+			throw new Error("Invalid rewind preview target");
+		return;
+	}
 	if (operation.kind === "composer.mentions.read") {
 		if (typeof operation.sessionId !== "string" || !operation.sessionId || operation.sessionId.length > 128) {
 			throw new Error("Invalid mention session");

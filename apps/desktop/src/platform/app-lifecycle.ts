@@ -18,13 +18,15 @@ export function relaunchArguments(argv: readonly string[]): string[] {
  * Hidden browser parking windows mean window-all-closed is not a reliable quit signal. */
 export function handleMainWindowClose(event: { preventDefault(): void }, options: {
   platform: NodeJS.Platform; quitting: boolean; closeToTray: boolean; hasFloatingWindows: boolean;
+  closeWindowBehavior?: "tray" | "quit";
   hide(): void; requestQuit(): void;
 }): void {
   if (options.quitting) return;
   event.preventDefault();
+  const hideToTray = options.closeToTray && options.closeWindowBehavior !== "quit";
   // Linux can create a Tray object even when no desktop host displays it.
   // Only the Windows tray and macOS Dock guarantee a way back to a hidden window.
-  if (options.platform === "darwin" || (options.platform === "win32" && options.closeToTray) || options.hasFloatingWindows) options.hide();
+  if (options.platform === "darwin" || (options.platform === "win32" && hideToTray) || options.hasFloatingWindows) options.hide();
   else options.requestQuit();
 }
 

@@ -12,6 +12,8 @@ import type {
   SessionId,
   StateVersion,
   StudioOperation,
+  StudioForkGrantOperation,
+  StudioForkGrantPackage,
   StudioReceipt,
 } from "@omp-studio/studio-protocol";
 
@@ -58,6 +60,7 @@ function fakeWorkerFactory(state: {
   readonly dead: Set<string>;
   readonly failStartEpoch?: Set<number>;
   readonly failStop?: Set<string>;
+  forkGrants?: ((sessionId: string, operation: StudioForkGrantOperation) => Promise<unknown>) | undefined;
   readonly invokes: Array<{ sessionId: string; operation: StudioOperation }>;
   readonly launchedIn: Array<{ sessionId: string; workspaceId: string; cwd: string }>;
 }, beforeStart?: (sessionId: string, signal: AbortSignal) => Promise<void>): NonNullable<DesktopRuntimeSessionPortOptions["workerPortFactory"]> {
@@ -73,6 +76,7 @@ function fakeWorkerFactory(state: {
     const session = {
       controller: {
         publication: () => ({ commitSeq: 1, publishedAt: T0, snapshot: current(), terminalOutcomes: [] }),
+        forkGrants: (operation: StudioForkGrantOperation) => state.forkGrants?.(sessionId, operation),
         invoke: async (request: { requestId: string; operation: StudioOperation }): Promise<StudioReceipt> => {
           if (state.failInvoke.has(sessionId)) {
             throw new Error(`invoke failed for ${sessionId}`);
@@ -92,7 +96,7 @@ function fakeWorkerFactory(state: {
         alive && !state.dead.has(sessionId)
           ? ({ runtimeId: `runtime-${sessionId}`, runtimeEpoch: epoch, classification: "managed", ...(runtimeVersion === undefined ? {} : { runtimeVersion }) } satisfies HostRuntimeHelloView)
           : undefined,
-      capabilityManifest: () => undefined,
+      capabilityManifest: () => state.forkGrants ? { capabilities: [{ id: "studio.forkGrants", grade: "stable" }] } : undefined,
       commandManifest: () => undefined,
       onPublication: () => () => undefined,
     } as unknown as DesktopRuntimeSession;
@@ -139,6 +143,7 @@ function createHarness(
     dead: new Set<string>(),
     failStartEpoch: new Set<number>(),
     failStop: new Set<string>(),
+    forkGrants: undefined as ((sessionId: string, operation: StudioForkGrantOperation) => Promise<unknown>) | undefined,
     invokes: [] as Array<{ sessionId: string; operation: StudioOperation }>,
     launchedIn: [] as Array<{ sessionId: string; workspaceId: string; cwd: string }>,
     adopted: [] as Array<{ workspaceId: string; cwd: string }>,
@@ -291,6 +296,189 @@ const context = {
 
 const WORKSPACE_A = { workspaceId: "workspace-a", cwd: "C:/workspace" };
 const WORKSPACE_B = { workspaceId: "workspace-b", cwd: "C:/other" };
+
+function forkGrantHarness() {
+  const h = createHarness();
+  const calls: Array<{ sessionId: string; operation: StudioForkGrantOperation }> = [];
+  let mapPackage = (value: StudioForkGrantPackage): StudioForkGrantPackage | null => value;
+  let beforeImport = async (): Promise<void> => {};
+  const imported = new Set<string>();
+  h.state.forkGrants = async (sessionId, operation) => {
+    calls.push({ sessionId, operation });
+    if (operation.kind === "export") return { package: mapPackage({
+      transferId: `transfer-${operation.newSessionId}`, sourceRuntimeInstanceId: `runtime-${sessionId}` as never,
+      sourceRuntimeEpoch: 1 as RuntimeEpoch, sourceSessionId: sessionId, newSessionId: operation.newSessionId,
+      expiresAt: Date.now() + 60_000, grants: [{ id: "ephemeral-1", value: "private-fixture-value", ephemeral: true, n: 1 }],
+    }) };
+    if (operation.kind === "prepare") return { importToken: "private-import-token" };
+    await beforeImport();
+    imported.add(sessionId);
+    return { imported: true };
+  };
+  return { ...h, calls, imported,
+    setPackage(fn: typeof mapPackage) { mapPackage = fn; },
+    beforeImport(fn: typeof beforeImport) { beforeImport = fn; },
+  };
+}
+
+for (const mode of ["context", "switch"] as const) {
+  test(`fork grants install before ${mode} exposure, independent of the stopped source`, async () => {
+    const h = forkGrantHarness();
+    const importing = deferred(), release = deferred();
+    const views: unknown[] = [];
+    h.port.attachResidentsSink?.(change => {
+      if (change.residents.some(row => row.sessionId === "clone")) assert.equal(h.imported.has("clone"), true);
+      views.push(change);
+    });
+    h.port.attachSessionSink?.(session => {
+      if (session?.controller.publication()?.snapshot.sessionId === "clone") assert.equal(h.imported.has("clone"), true);
+    });
+    try {
+      const source = (await h.port.start(context))!;
+      h.state.streaming.add("fresh-1");
+      await h.port.stageForkSecretTransfer!(source, "clone");
+      assert.equal(source.controller.publication()?.snapshot.isStreaming, true);
+      assert.equal(source.controller.publication()?.snapshot.sessionId, "fresh-1");
+      assert.deepEqual(h.state.invokes, []);
+      await h.port.evacuateResident!("fresh-1", { replaceActive: false });
+      assert.equal(source.hello(), undefined);
+      h.beforeImport(async () => { importing.resolve(); await release.promise; });
+      const launch = mode === "context"
+        ? h.port.openContextSession!(WORKSPACE_A, { kind: "resume", sessionId: "clone" })
+        : h.port.switchSession!({ kind: "resume", sessionId: "clone" });
+      await importing.promise;
+      assert.equal(h.port.sessionFor!("clone"), undefined);
+      assert.equal(h.port.listResidents!().residents.some(row => row.sessionId === "clone"), false);
+      release.resolve();
+      const clone = await launch;
+      assert.equal(clone?.controller.publication()?.snapshot.sessionId, "clone");
+      assert.deepEqual(h.calls.map(call => call.operation.kind), ["export", "prepare", "import"]);
+      const prepare = h.calls[1]!.operation;
+      assert.equal(prepare.kind, "prepare");
+      if (prepare.kind === "prepare") assert.equal("grants" in prepare.binding, false);
+      assert.doesNotMatch(JSON.stringify(views), /private-fixture-value|private-import-token|grants/);
+    } finally { release.resolve(); await h.port.stop(); }
+  });
+}
+
+for (const failure of ["prepare", "import", "workspace", "destination"] as const) {
+  test(`a failed ${failure} handoff stops the unexposed candidate and cannot replay grants`, async () => {
+    const h = forkGrantHarness();
+    try {
+      const source = (await h.port.start(context))!;
+      await h.port.stageForkSecretTransfer!(source, "clone");
+      if (failure === "prepare" || failure === "import") {
+        const original = h.state.forkGrants!;
+        h.state.forkGrants = async (id, operation) => {
+          if (operation.kind === failure) {
+            h.calls.push({ sessionId: id, operation });
+            throw new Error("private-fixture-value private-import-token");
+          }
+          return original(id, operation);
+        };
+      }
+      if (failure === "destination") h.state.snapshotPatch = { sessionId: "continued-clone" as SessionId, continuationOf: "clone" as SessionId };
+      await assert.rejects(h.port.openContextSession!(failure === "workspace" ? WORKSPACE_B : WORKSPACE_A,
+        { kind: "resume", sessionId: "clone" }), error => {
+          assert.ok(error instanceof Error);
+          assert.match(error.message, /secret authorization|秘密授权/);
+          assert.doesNotMatch(error.message, /private-fixture-value|private-import-token/);
+          return true;
+        });
+      assert.equal(h.port.isResident!("clone"), false);
+      assert.equal(h.port.isResident!("continued-clone"), false);
+      assert.ok(h.state.stopped.includes("clone"));
+      assert.equal(h.imported.size, 0);
+      assert.doesNotMatch(JSON.stringify(h.port.lastUnavailable?.()), /private-fixture-value|private-import-token/);
+      const count = h.calls.length;
+      h.state.snapshotPatch = {};
+      await h.port.openContextSession!(WORKSPACE_A, { kind: "resume", sessionId: "clone" });
+      assert.equal(h.calls.length, count);
+      assert.equal(h.imported.size, 0); // Native reauthorization, never an automatic resend.
+    } finally { await h.port.stop(); }
+  });
+}
+
+test("fork grant memory is capped, expires within 60 seconds, and releases on discard/stop", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_800_000_000_000 });
+  const h = forkGrantHarness();
+  try {
+    const source = (await h.port.start(context))!;
+    h.setPackage(value => ({ ...value, expiresAt: Date.now() + 120_000 }));
+    for (let index = 0; index < 32; index++) await h.port.stageForkSecretTransfer!(source, `clone-${index}`);
+    await assert.rejects(h.port.stageForkSecretTransfer!(source, "overflow"));
+    assert.equal(h.calls.length, 32);
+    h.port.discardForkSecretTransfer!("clone-0");
+    await h.port.stageForkSecretTransfer!(source, "replacement");
+    t.mock.timers.tick(60_001);
+    const count = h.calls.length;
+    await h.port.openContextSession!(WORKSPACE_A, { kind: "resume", sessionId: "clone-1" });
+    assert.equal(h.calls.length, count); assert.equal(h.imported.size, 0);
+    await h.port.stageForkSecretTransfer!(source, "after-expiry");
+    await h.port.stop();
+    await h.port.start(context);
+    await h.port.openContextSession!(WORKSPACE_A, { kind: "resume", sessionId: "after-expiry" });
+    assert.equal(h.imported.size, 0);
+  } finally { await h.port.stop(); }
+});
+
+test("expiry during prepare never sends an import or exposes the candidate", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_800_000_000_000 });
+  const h = forkGrantHarness();
+  try {
+    const source = (await h.port.start(context))!;
+    await h.port.stageForkSecretTransfer!(source, "clone");
+    const original = h.state.forkGrants!;
+    h.state.forkGrants = async (id, operation) => {
+      const result = await original(id, operation);
+      if (operation.kind === "prepare") t.mock.timers.tick(60_001);
+      return result;
+    };
+    await assert.rejects(h.port.openContextSession!(WORKSPACE_A, { kind: "resume", sessionId: "clone" }));
+    assert.deepEqual(h.calls.map(call => call.operation.kind), ["export", "prepare"]);
+    assert.equal(h.port.isResident!("clone"), false);
+    assert.ok(h.state.stopped.includes("clone"));
+  } finally { await h.port.stop(); }
+});
+
+test("deleting the source clears its staged clones without a private import", async () => {
+  const h = forkGrantHarness();
+  try {
+    const source = (await h.port.start(context))!;
+    await h.port.stageForkSecretTransfer!(source, "clone");
+    h.port.discardForkSecretTransfer!("fresh-1");
+    await h.port.openContextSession!(WORKSPACE_A, { kind: "resume", sessionId: "clone" });
+    assert.deepEqual(h.calls.map(call => call.operation.kind), ["export"]);
+    assert.equal(h.imported.size, 0);
+  } finally { await h.port.stop(); }
+});
+
+test("oversize and expired packages never survive staging; no-grant forks use no slot", async () => {
+  const h = forkGrantHarness();
+  try {
+    const source = (await h.port.start(context))!;
+    h.setPackage(value => ({ ...value, grants: [{ id: "big", value: "x".repeat(256 * 1024), ephemeral: true }] }));
+    await assert.rejects(h.port.stageForkSecretTransfer!(source, "oversize"));
+    h.setPackage(value => ({ ...value, expiresAt: Date.now() - 1 }));
+    await assert.rejects(h.port.stageForkSecretTransfer!(source, "expired"));
+    h.setPackage(() => null);
+    for (let index = 0; index < 40; index++) await h.port.stageForkSecretTransfer!(source, `empty-${index}`);
+    const count = h.calls.length;
+    for (const sessionId of ["oversize", "expired", "empty-0"]) await h.port.openContextSession!(WORKSPACE_A, { kind: "resume", sessionId });
+    assert.equal(h.calls.length, count); assert.equal(h.imported.size, 0);
+  } finally { await h.port.stop(); }
+});
+
+test("a legacy Runtime receives no private export and still creates an unauthorised clone", async () => {
+  const h = createHarness();
+  try {
+    const source = (await h.port.start(context))!;
+    await h.port.stageForkSecretTransfer!(source, "clone");
+    await h.port.openContextSession!(WORKSPACE_A, { kind: "resume", sessionId: "clone" });
+    assert.deepEqual(h.state.invokes, []);
+    assert.equal(h.port.isResident!("clone"), true);
+  } finally { await h.port.stop(); }
+});
 
 test("project relocation fences launches until scoped residents stop and native work completes", async () => {
   const { port, state } = createHarness();

@@ -1,3 +1,4 @@
+import { BranchNavPill, type ConversationTreeActionsProps } from "./BranchNavPill";
 import { AnnotationButton } from "../annotations/Annotations";
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ConversationMessageError } from "@omp-studio/client-contract";
@@ -13,7 +14,7 @@ import { TurnDiffCard } from "./TurnDiffCard";
 import { compactRuleLabel, compactSummaryFoldable } from "./compactSummary";
 import type { AssistantSegment, TimelineRow } from "./conversationViewModel";
 import type { SubagentHubTarget, ThinkView, TurnFileChange } from "./toolMeta";
-import { UserMessageBody } from "./UserMessageBody";
+import { UserMessageBody, type CopyRichMessage } from "./UserMessageBody";
 import { afterConversationLayoutChange, beforeConversationLayoutChange } from "./conversationReflow";
 
 function formatTime(iso: string): string {
@@ -33,7 +34,9 @@ function MessageBody({
   copyText,
   restore,
   branch,
+  treeActions,
 }: {
+  treeActions?: ReactNode;
   text: string;
   atomReferences?: ConversationAtomReferences;
   sessionId?: string;
@@ -74,11 +77,11 @@ function MessageBody({
       </div>
     );
   }
-  if (copyText === undefined || copyText.length === 0) return body;
+  if (copyText === undefined || copyText.length === 0) return <>{body}{treeActions ? <div className="ev-msg-actions">{treeActions}</div> : null}</>;
   return (
     <div className="ev-copy-host">
       {body}
-      <MessageCopyActions text={copyText} />
+      <MessageCopyActions text={copyText} treeActions={treeActions} />
     </div>
   );
 }
@@ -226,7 +229,7 @@ function concludingReplyText(segments: readonly AssistantSegment[]): Extract<Ass
   return last;
 }
 
-export function MessageCopyButton({ text, label }: { text: string; label?: string }) {
+export function MessageCopyButton({ text, label, copyRich }: { text: string; label?: string; copyRich?: CopyRichMessage | undefined }) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const [copied, setCopied] = useState(false);
@@ -244,17 +247,14 @@ export function MessageCopyButton({ text, label }: { text: string; label?: strin
       className="ev-msg-copy"
       aria-label={copied ? (zh ? "已复制" : "Copied") : label ?? (zh ? "复制消息" : "Copy message")}
       data-tip={copied ? (zh ? "已复制" : "Copied") : label ?? (zh ? "复制" : "Copy")}
-      onClick={() => {
-        const clipboard = typeof navigator === "object" ? navigator.clipboard : undefined;
-        if (!clipboard) return;
-        clipboard
-          .writeText(text)
-          .then(() => {
-            setCopied(true);
-            if (timerRef.current !== undefined) clearTimeout(timerRef.current);
-            timerRef.current = setTimeout(() => setCopied(false), 1500);
-          })
-          .catch(() => {});
+      onClick={event => {
+        const owner = event.currentTarget.ownerDocument;
+        const write = copyRich?.(owner) ? Promise.resolve() : owner.defaultView?.navigator.clipboard?.writeText(text);
+        write?.then(() => {
+          setCopied(true);
+          if (timerRef.current !== undefined) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => setCopied(false), 1500);
+        }).catch(() => {});
       }}
     >
       <Icon name={copied ? "check" : "copy"} extra="sm" />
@@ -262,10 +262,11 @@ export function MessageCopyButton({ text, label }: { text: string; label?: strin
   );
 }
 
-function MessageCopyActions({ text }: { text: string }) {
+function MessageCopyActions({ text, treeActions }: { text: string; treeActions?: ReactNode }) {
   if (text.length === 0) return null;
   return (
     <div className="ev-msg-actions">
+      {treeActions}
       <MessageCopyButton text={text} />
       <AnnotationButton small source={{ kind: "message", label: "Reply", text }} />
     </div>
@@ -274,10 +275,14 @@ function MessageCopyActions({ text }: { text: string }) {
 
 function MessageUserActions({
   text,
+  copyRich,
   restore,
   branch,
+  nav,
 }: {
+  nav?: ReactNode;
   text: string;
+  copyRich?: CopyRichMessage;
   restore?: {
     disabled?: boolean;
     reason?: string;
@@ -293,12 +298,13 @@ function MessageUserActions({
   if (text.length === 0 && restore === undefined && branch === undefined) return null;
   return (
     <div className="ev-msg-actions">
+      {nav}
       {restore ? (
         <button
           type="button"
           className="ev-msg-copy"
-          aria-label={t("conversation.restore")}
-          data-tip={restore.disabled === true ? (restore.reason ?? t("conversation.cannotRestore")) : t("conversation.restore")}
+          aria-label={t("conversationTree.rewind")}
+          data-tip={restore.disabled === true ? (restore.reason ?? t("conversation.cannotRestore")) : t("conversationTree.rewind")}
           disabled={restore.disabled === true}
           onClick={() => restore.onRestore()}
         >
@@ -309,17 +315,28 @@ function MessageUserActions({
         <button
           type="button"
           className="ev-msg-copy"
-          aria-label={t("conversation.branchSession")}
-          data-tip={branch.disabled === true ? (branch.reason ?? t("conversation.cannotCreate")) : t("conversation.branchSession")}
+          aria-label={t("conversationTree.forkUser")}
+          data-tip={branch.disabled === true ? (branch.reason ?? t("conversation.cannotCreate")) : t("conversationTree.forkUser")}
           disabled={branch.disabled === true}
           onClick={() => branch.onBranch()}
         >
           <Icon name="branch" extra="sm" />
         </button>
       ) : null}
-      {text.length > 0 ? <MessageCopyButton text={text} /> : null}
+      {text.length > 0 ? <MessageCopyButton text={text} copyRich={copyRich} /> : null}
     </div>
   );
+}
+
+function AssistantTreeActions({ row, ...actions }: ConversationTreeActionsProps & { row: Extract<TimelineRow, { type: "assistant" }> }) {
+  const { t } = useI18n();
+  const reason = row.persisted !== true ? t("conversationTree.unpersisted") : actions.assistantForkDisabledReason;
+  const text = row.segments.filter(segment => segment.type === "text").map(segment => segment.text).join("\n");
+  return <>
+    {row.branchNav ? <BranchNavPill nav={row.branchNav} {...actions} /> : null}
+    {actions.onForkAssistant ? <button type="button" className="ev-msg-copy" aria-label={t("conversationTree.forkAssistant")} data-tip={reason ?? t("conversationTree.forkAssistant")}
+      disabled={reason !== undefined} onClick={() => actions.onForkAssistant?.(row.itemId, text)}><Icon name="branch" extra="sm" /></button> : null}
+  </>;
 }
 
 export type RowPlanBind = {
@@ -347,6 +364,7 @@ function renderAssistantSegments(
     onInspectSubagent?: (target: SubagentHubTarget) => void;
     liveAgents?: readonly StudioAgentSnapshot[];
     allowCopy?: boolean;
+    replyActions?: ReadonlyMap<AssistantSegment, ReactNode> | undefined;
     inlinePlans?: Readonly<Record<string, PlanCreatedLink>>;
     demo?: boolean;
     sessionId?: string;
@@ -373,6 +391,7 @@ function renderAssistantSegments(
         <MessageBody
           key={`body-${bodyCount}`}
           text={segment.text}
+          treeActions={options.replyActions?.get(segment)}
           {...(segment.atomReferences === undefined ? {} : { atomReferences: segment.atomReferences })}
           {...(options.sessionId === undefined ? {} : { sessionId: options.sessionId })}
           {...(showStreaming && segment.streaming === true ? { streaming: true } : {})}
@@ -486,7 +505,8 @@ function AssistantRunViewInner({
   onInspectSubagent,
   liveAgents,
   retryTurn,
-}: {
+  ...treeActions
+}: ConversationTreeActionsProps & {
   entries: readonly AssistantRunEntry[];
   sessionId?: string;
   expandAll?: boolean;
@@ -508,6 +528,11 @@ function AssistantRunViewInner({
   const last = entries.at(-1);
   if (first === undefined || last === undefined) return null;
   const segments = entries.flatMap((entry) => entry.row.segments);
+  const replyActions = new Map<AssistantSegment, ReactNode>();
+  for (const { row } of entries) {
+    const reply = [...row.segments].reverse().find(segment => segment.type === "text");
+    if (reply) replyActions.set(reply, <AssistantTreeActions row={row} {...treeActions} />);
+  }
   let inlinePlans: Record<string, PlanCreatedLink> | undefined;
   for (const entry of entries) {
     if (entry.planBind?.byToolCallId !== undefined) {
@@ -517,6 +542,7 @@ function AssistantRunViewInner({
     }
   }
   const displayOptions = {
+    replyActions,
     showThinking: appSettings.showThinkingSummary,
     toolActivity: appSettings.toolActivity,
     showToolIntent: appSettings.showToolIntent,
@@ -550,8 +576,9 @@ function AssistantRunViewInner({
     );
   });
   const errors = entries.map((entry) => entry.row.error === undefined ? null : <ProviderErrorDetail key={`error-${entry.row.itemId}`} error={entry.row.error} />);
+  const orphanBranchActions = entries.filter(entry => entry.row.branchNav && !entry.row.segments.some(segment => segment.type === "text")).map(entry => <div className="ev-msg-actions" key={`branches-${entry.row.itemId}`}><AssistantTreeActions row={entry.row} {...treeActions} /></div>);
   if (gallery) {
-    return <div data-item-id={first.row.itemId}>{renderAssistantSegments(segments, { expandAll: true, standalone: true, ...displayOptions })}{errors}{plans}{changes}{retryTurn === undefined ? null : (
+    return <div data-item-id={first.row.itemId}>{renderAssistantSegments(segments, { expandAll: true, standalone: true, ...displayOptions })}{orphanBranchActions}{errors}{plans}{changes}{retryTurn === undefined ? null : (
       <div className="ev-msg-actions ev-retry-actions">
         <button
           type="button"
@@ -570,7 +597,7 @@ function AssistantRunViewInner({
       </div>
     )}</div>;
   }
-  if (process && segments.length === 0 && errors.every((entry) => entry === null) && changes.every((entry) => entry === null) && plans.every((entry) => entry === null)) return null;
+  if (process && orphanBranchActions.length === 0 && segments.length === 0 && errors.every((entry) => entry === null) && changes.every((entry) => entry === null) && plans.every((entry) => entry === null)) return null;
   return (
     <div className={`ev ev-assistant${process ? " ev-process" : ""}`} data-item-id={first.row.itemId}>
       {process ? null : (
@@ -588,6 +615,7 @@ function AssistantRunViewInner({
         ...displayOptions,
         ...(!process && last.row.status !== "streaming" ? { allowCopy: true } : {}),
       })}
+      {orphanBranchActions}
       {errors}
       {plans}
       {changes}
@@ -618,6 +646,7 @@ export const AssistantRunView = memo(AssistantRunViewInner, (previous, next) => 
   if (previous.onReviewChanges !== next.onReviewChanges || previous.onInspectSubagent !== next.onInspectSubagent || previous.liveAgents !== next.liveAgents) return false;
   if (previous.retryTurn?.disabled !== next.retryTurn?.disabled || previous.retryTurn?.reason !== next.retryTurn?.reason) return false;
   if (previous.retryTurn?.onRetry !== next.retryTurn?.onRetry) return false;
+  if (previous.onForkAssistant !== next.onForkAssistant || previous.assistantForkDisabledReason !== next.assistantForkDisabledReason || previous.onNavigateBranch !== next.onNavigateBranch || previous.branchNavigateDisabledReason !== next.branchNavigateDisabledReason) return false;
   if (previous.entries.length !== next.entries.length) return false;
   for (let index = 0; index < previous.entries.length; index += 1) {
     const left = previous.entries[index]!;
@@ -707,7 +736,8 @@ export const ConversationItemView = memo(function ConversationItemView({
   planLink,
   advisorOpen,
   onToggleAdvisor,
-}: {
+  ...treeActions
+}: ConversationTreeActionsProps & {
   row: TimelineRow;
   sessionId?: string;
   onRestore?: (requestId: string) => void;
@@ -777,9 +807,11 @@ export const ConversationItemView = memo(function ConversationItemView({
           {...(restore === undefined && branch === undefined && row.text.length === 0
             ? {}
             : {
-                actions: (
+                actions: (copyRich: CopyRichMessage) => (
                   <MessageUserActions
+                    nav={row.branchNav ? <BranchNavPill nav={row.branchNav} {...treeActions} /> : null}
                     text={row.text}
+                    copyRich={copyRich}
                     {...(restore === undefined ? {} : { restore })}
                     {...(branch === undefined ? {} : { branch })}
                   />
@@ -815,7 +847,9 @@ export const ConversationItemView = memo(function ConversationItemView({
       />
     );
     const gallery = expandAll && !hasAssistantText(row.segments);
+    const lastText = [...row.segments].reverse().find(segment => segment.type === "text");
     const displayOptions = {
+      replyActions: lastText ? new Map([[lastText, <AssistantTreeActions row={row} {...treeActions} />]]) : undefined,
       showThinking: appSettings.showThinkingSummary,
       toolActivity: appSettings.toolActivity,
       showToolIntent: appSettings.showToolIntent,

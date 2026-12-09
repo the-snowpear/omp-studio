@@ -24,6 +24,16 @@ export type ComposerDraftBook = {
   readonly size: number;
 };
 
+// All MDI documents on one connection share the session-keyed draft book. A fork
+// can therefore prewrite its destination before any document/window is mounted.
+const sessionBooks = new Map<string, ComposerDraftBook>();
+export function sessionComposerDraftBook(targetId: string | null, preview: boolean): ComposerDraftBook {
+  const key = JSON.stringify([targetId, preview]);
+  let book = sessionBooks.get(key);
+  if (!book) { book = createComposerDraftBook(); sessionBooks.set(key, book); }
+  return book;
+}
+
 export function createComposerDraftBook(): ComposerDraftBook {
   const drafts = new Map<string, ComposerSnapshot>();
   return {

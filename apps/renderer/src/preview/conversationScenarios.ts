@@ -1,4 +1,4 @@
-import type { ConversationContentBlock, ConversationItem, JsonValue } from "@omp-studio/studio-protocol";
+import type { ConversationContentBlock, ConversationItem, JsonValue, SessionRewindPreview, SessionForkMode, SessionEditorRestore } from "@omp-studio/studio-protocol";
 import { isZh } from "../i18n";
 import { demoPath } from "./demoPaths";
 import landscape from "./assets/landscape.png?url";
@@ -6,6 +6,93 @@ import landscape from "./assets/landscape.png?url";
 const text = (value: string): ConversationContentBlock => ({ type: "text", text: value });
 const fence = (language: string, source: string) => `\`\`\`${language}\n${source}\n\`\`\``;
 type Turn = { user: string; answer: string | readonly ConversationContentBlock[] };
+
+/** Display-only branch memory. Never sends a command or writes the client reducer. */
+export class PreviewConversationTree {
+  private nodes = new Map<string, ConversationItem>();
+  private leaf: string | null;
+  private listeners = new Set<() => void>();
+  private undoLeaves = new Map<string, string | null>();
+  private serial = 0;
+  private changed = false;
+  constructor(items: readonly ConversationItem[], public readonly id: string) {
+    for (const item of items) this.nodes.set(item.itemId, item);
+    this.leaf = items.at(-1)?.itemId ?? null;
+    const user = [...items].reverse().find(item => item.kind === "message" && item.role === "user");
+    if (user?.kind === "message") {
+      const { branchNav: _nav, richText: _rich, atomReferences: _atoms, ...base } = user;
+      const alternate = { ...base, itemId: `${user.itemId}-alternative`, content: [text("Alternative approach")] };
+      this.nodes.set(alternate.itemId, alternate);
+    }
+  }
+  localize(items: readonly ConversationItem[], zh: boolean) {
+    for (const item of items) if (this.nodes.has(item.itemId)) this.nodes.set(item.itemId, item);
+    for (const [id, item] of this.nodes) if (id.endsWith("-alternative") && item.kind === "message") this.nodes.set(id, { ...item, content: [text(zh ? "采用另一种方案，先分析，再修改。" : "Try another approach: analyze first, then make changes.")] });
+  }
+  subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
+  private publish() { this.changed = true; for (const listener of this.listeners) listener(); }
+  get untouched() { return !this.changed; }
+  private branch(leaf = this.leaf): ConversationItem[] {
+    const result: ConversationItem[] = [], seen = new Set<string>();
+    while (leaf && !seen.has(leaf)) { seen.add(leaf); const item = this.nodes.get(leaf); if (!item) break; result.unshift(item); leaf = item.parentId; }
+    return result;
+  }
+  private latest(id: string): string {
+    const children = [...this.nodes.values()].filter(item => item.parentId === id);
+    if (!children.length) return id;
+    return children.map(child => this.latest(child.itemId)).reduce((latest, candidate) =>
+      Date.parse(this.nodes.get(candidate)!.createdAt) > Date.parse(this.nodes.get(latest)!.createdAt) ? candidate : latest);
+  }
+  page() {
+    const items = this.branch().map(item => {
+      if (item.kind !== "message") return item;
+      const siblings = [...this.nodes.values()].filter(candidate => candidate.kind === "message" && candidate.parentId === item.parentId && candidate.role === item.role);
+      return siblings.length > 1 ? { ...item, branchNav: { index: siblings.findIndex(candidate => candidate.itemId === item.itemId) + 1, total: siblings.length, siblingLeaves: siblings.map(candidate => this.latest(candidate.itemId)) } } : item;
+    });
+    const roots = [...this.nodes.values()].filter(item => item.parentId === null);
+    return { items, headCursor: "preview-tree" as never, hasMoreBefore: false,
+      ...(!items.some(item => item.kind === "message") && roots.length ? { rootBranchNav: { total: roots.length, latestLeafId: this.latest(roots[0]!.itemId) } } : {}) };
+  }
+  preview(targetId: string, zh: boolean): SessionRewindPreview {
+    const branch = this.branch(), index = branch.findIndex(item => item.itemId === targetId);
+    const target = branch[index];
+    if (!target) throw new Error(zh ? "消息不在当前分支中" : "Message is not on the current branch");
+    const dropped = branch.slice(index);
+    const noFiles = targetId.endsWith("-alternative");
+    return { targetId, previousLeafId: this.leaf, newLeafId: target.parentId, droppedTurns: dropped.filter(item => item.kind === "message" && item.role === "user").length,
+      droppedMessages: dropped.length, droppedTurnIds: dropped.filter(item => item.kind === "message" && item.role === "user").map(item => item.itemId),
+      files: noFiles ? [] : [
+        { path: "src/session.ts", action: "restore", status: "clean", added: 18, removed: 11 },
+        { path: "src/new-helper.ts", action: "delete", status: "clean", added: 0, removed: 24 },
+        { path: "src/previous.ts", action: "recreate", status: "clean", added: 8, removed: 0 },
+        { path: "src/config.ts", action: "restore", status: "conflict", added: 14, removed: 4 },
+        { path: "assets/snapshot.png", action: "restore", status: "unrevertible", added: 0, removed: 0, reason: "binary" },
+      ], hasUntrackedShellCommands: true, approximate: false, previewToken: `${this.id}:${this.leaf}` };
+  }
+  editor(targetId: string): SessionEditorRestore {
+    const item = this.nodes.get(targetId);
+    return item?.kind === "message" ? { editorText: item.content.filter(block => block.type === "text").map(block => block.text).join("\n"), ...(item.richText ? { editorRichText: item.richText } : {}) } : {};
+  }
+  rewind(targetId: string) {
+    const item = this.nodes.get(targetId);
+    if (!item) throw new Error("Unknown preview message");
+    const rewindId = `preview-undo-${++this.serial}`;
+    this.undoLeaves.set(rewindId, this.leaf); this.leaf = item.parentId; this.publish();
+    return { rewindId, ...this.editor(targetId) };
+  }
+  undo(rewindId: string) { if (this.undoLeaves.has(rewindId)) { this.leaf = this.undoLeaves.get(rewindId)!; this.undoLeaves.delete(rewindId); this.publish(); } }
+  navigate(leafId: string) { if (this.nodes.has(leafId)) { this.leaf = leafId; this.publish(); } }
+  append(item: ConversationItem) { this.nodes.set(item.itemId, { ...item, parentId: this.leaf }); this.leaf = item.itemId; this.publish(); }
+  fork(mode: SessionForkMode, targetId?: string) {
+    const target = targetId ? this.nodes.get(targetId) : undefined;
+    const leaf = mode === "head" ? this.leaf : mode === "before-user" ? target?.parentId ?? null : target?.itemId ?? null;
+    const items = this.branch(leaf);
+    const tree = new PreviewConversationTree([], `preview-fork-${crypto.randomUUID()}`);
+    tree.nodes = new Map(items.map(item => [item.itemId, item])); tree.leaf = leaf; tree.changed = true;
+    return { tree, keptItemIds: items.map(item => item.itemId), ...(mode === "before-user" && targetId ? this.editor(targetId) : {}) };
+  }
+}
+
 
 /** Stable, independent stories: switching a sidebar chat changes the actual transcript. */
 function conversation(id: string, turns: readonly Turn[]): readonly ConversationItem[] {

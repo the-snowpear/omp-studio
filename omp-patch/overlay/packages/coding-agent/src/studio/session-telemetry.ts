@@ -17,7 +17,8 @@ import type { SessionEntry } from "../session/session-entries";
 import { cfgSessionWarnCost, cfgSessionMaxCost } from "../session/settings";
 import type { Settings } from "../config/settings";
 import type { StudioSessionTelemetry } from "./bridge-protocol";
-import type { ReportedCredits, SessionCopilotCredits } from "./generated/contracts/telemetry";
+import type { GenerationSpeedTelemetry, ReportedCredits, SessionCopilotCredits } from "./generated/contracts/telemetry";
+import { buildGenerationSpeedTelemetry } from "./generation-speed";
 
 /** Hidden CLI argument handled by `cli.ts` before command dispatch. */
 export const STUDIO_SESSION_TELEMETRY_PROBE_ARG = "--studio-session-telemetry-probe";
@@ -32,6 +33,7 @@ export const STUDIO_SESSION_TELEMETRY_PROBE_ARG = "--studio-session-telemetry-pr
 export interface StudioTelemetrySessionPort {
 	sessionManager?: {
 		getEntriesView(): readonly SessionEntry[];
+		getBranchView?(): readonly SessionEntry[];
 		getUsageStatistics?(): { aiuNano: number; aiuUnknownCalls: number };
 	};
 	readonly settings?: Settings;
@@ -70,6 +72,8 @@ export interface BuildStudioSessionTelemetryInput {
 	readonly sessionId: string;
 	readonly session: StudioTelemetrySessionPort;
 	readonly capturedAt: string;
+	/** Live collectors supply their snapshot; archive readers reconstruct from the branch. */
+	readonly generationSpeed?: GenerationSpeedTelemetry;
 }
 
 interface TelemetryUsageShape {
@@ -80,6 +84,7 @@ interface TelemetryUsageShape {
 	timestamp?: number | string;
 	/** Provider request wall time in milliseconds, measured by the client. */
 	duration?: number;
+	completedAt?: number;
 	usage?: {
 		input?: number;
 		output?: number;
@@ -281,12 +286,19 @@ export function buildStudioSessionTelemetry(input: BuildStudioSessionTelemetryIn
 	}
 	if (assistant?.usage) {
 		const usage = assistant.usage;
+		const end =
+			assistant.completedAt ??
+			(typeof assistant.timestamp === "number" && Number.isFinite(assistant.duration) && assistant.duration! >= 0
+				? assistant.timestamp + assistant.duration!
+				: undefined);
 		const completedAt =
-			typeof assistant.timestamp === "number"
-				? new Date(assistant.timestamp).toISOString()
-				: typeof assistant.timestamp === "string" && assistant.timestamp.length > 0
-					? assistant.timestamp
-					: telemetry.capturedAt;
+			typeof end === "number" && Number.isFinite(end)
+				? new Date(end).toISOString()
+				: typeof assistant.timestamp === "number"
+					? new Date(assistant.timestamp).toISOString()
+					: typeof assistant.timestamp === "string" && assistant.timestamp.length > 0
+						? assistant.timestamp
+						: telemetry.capturedAt;
 		// `assistant.duration` is the provider request wall time measured by
 		// the client — the same source the status line's tok/s uses. Mirror
 		// utils/token-rate.ts: skip sub-100ms requests so TPS stays sane.
@@ -319,5 +331,8 @@ export function buildStudioSessionTelemetry(input: BuildStudioSessionTelemetryIn
 		telemetry.advisorCost = advisorCost;
 	if (typeof assistant?.model === "string") telemetry.requestedModel = assistant.model.slice(0, 256);
 	if (typeof assistant?.upstreamModel === "string") telemetry.servedModel = assistant.upstreamModel.slice(0, 256);
+	telemetry.generationSpeed =
+		input.generationSpeed ??
+		buildGenerationSpeedTelemetry(input.sessionId, messages, session.sessionManager?.getBranchView?.());
 	return telemetry;
 }

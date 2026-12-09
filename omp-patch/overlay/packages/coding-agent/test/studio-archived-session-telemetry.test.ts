@@ -10,6 +10,13 @@ import { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
 import { AuthStorage } from "@oh-my-pi/pi-coding-agent/session/auth-storage";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import type { StudioSessionTelemetry } from "@oh-my-pi/pi-coding-agent/studio/bridge-protocol";
+import { buildStudioSessionTelemetry } from "@oh-my-pi/pi-coding-agent/studio/session-telemetry";
+import {
+	buildGenerationSpeedTelemetry,
+	GENERATION_SPEED_ENTRY,
+	StudioGenerationSpeedCollector,
+} from "@oh-my-pi/pi-coding-agent/studio/generation-speed";
+import { createProbeStatsSession } from "@oh-my-pi/pi-coding-agent/studio/session-telemetry-probe";
 import type { ConversationRuntimeEvent } from "@oh-my-pi/pi-coding-agent/studio/conversation-protocol";
 import {
 	deriveProbeSessionInputs,
@@ -158,7 +165,7 @@ function fakeRuntime(session: AgentSession, sessionId: string): StudioHostRuntim
 		runtimeId: "runtime-parity",
 		runtimeEpoch: 1,
 		sessionId,
-		sessionManager: SessionManager.inMemory(),
+		sessionManager: session.sessionManager,
 		session,
 		services: {
 			pause: { state: () => ({ paused: false, pauseEpoch: 0 }), onChange: () => () => {} },
@@ -249,9 +256,9 @@ describe("studio archived session telemetry probe", () => {
 					messages: [fixture.userMessage, fixture.assistantMessage],
 				},
 			});
-			const manager = SessionManager.inMemory();
-			manager.appendMessage(fixture.userMessage);
-			manager.appendMessage(fixture.assistantMessage);
+			const manager = await SessionManager.open(fixture.sessionFile, undefined, undefined, {
+				suppressBreadcrumb: true,
+			});
 			liveSession = new AgentSession({
 				agent,
 				sessionManager: manager,
@@ -269,6 +276,81 @@ describe("studio archived session telemetry probe", () => {
 		} finally {
 			projector?.dispose();
 			await liveSession?.dispose();
+			await fs.rm(fixture.root, { recursive: true, force: true });
+		}
+	});
+
+	test("reopening and archive probing retain the last measured trace without fabricating samples for old turns", async () => {
+		const fixture = await createFixture();
+		try {
+			const manager = await SessionManager.open(fixture.sessionFile, undefined, undefined, {
+				suppressBreadcrumb: true,
+			});
+			const speed = new StudioGenerationSpeedCollector(
+				buildGenerationSpeedTelemetry(fixture.sessionId, [], manager.getBranch()),
+				text => text.length,
+				trace => manager.appendCustomEntry(GENERATION_SPEED_ENTRY, { sessionId: fixture.sessionId, trace }),
+			);
+			const prompt = { ...fixture.userMessage, timestamp: fixture.assistantMessage.timestamp + 10_000 };
+			const userId = manager.appendMessage(prompt);
+			speed.accept({ type: "message_start", message: prompt, studioEntryId: userId }, prompt.timestamp);
+			const reply = {
+				...fixture.assistantMessage,
+				timestamp: prompt.timestamp + 100,
+				duration: 2_000,
+				ttft: 500,
+				completedAt: prompt.timestamp + 2_100,
+			};
+			speed.accept({ type: "message_start", message: reply }, reply.timestamp);
+			for (const offset of [500, 1_000, 1_500]) {
+				speed.accept(
+					{
+						type: "message_update",
+						message: reply,
+						assistantMessageEvent: {
+							type: "text_delta",
+							contentIndex: 0,
+							delta: "sample",
+							partial: reply,
+						},
+					},
+					reply.timestamp + offset,
+				);
+			}
+			speed.accept({ type: "message_end", message: reply }, reply.completedAt);
+			const replyId = manager.appendMessage(reply);
+			speed.reconcileEntryIds(manager.getBranchView());
+			speed.accept({ type: "agent_end", messages: [] }, reply.completedAt + 10);
+			expect(speed.snapshot().latestTurn?.requests[0].id).toBe(replyId);
+			await manager.close();
+			const expected = speed.snapshot();
+			const settings = await Settings.loadReadOnly({ cwd: fixture.workspace, agentDir: fixture.agentDir });
+			const reopened = await createProbeStatsSession({
+				sessionFile: fixture.sessionFile,
+				expectedSessionId: fixture.sessionId,
+				allowedCwd: fixture.workspace,
+				settings,
+				agentDir: fixture.agentDir,
+			});
+			try {
+				const telemetry = buildStudioSessionTelemetry({
+					sessionId: fixture.sessionId,
+					session: reopened.session,
+					capturedAt: "2026-08-16T00:00:00.000Z",
+				});
+				expect(telemetry.generationSpeed).toEqual(expected);
+				expect(telemetry.generationSpeed?.turns[0].generationMs).toBeUndefined();
+				expect(telemetry.generationSpeed?.latestTurn?.requests[0].samples).toHaveLength(3);
+				// Forked sessions may retain transcript numbers but not another session's observed curve.
+				const forked = buildGenerationSpeedTelemetry("different-session", [], reopened.manager.getBranch());
+				expect(forked.latestTurn?.requests[0].samples).toBeUndefined();
+			} finally {
+				await reopened.dispose();
+			}
+			const { output } = await runProbe(fixture);
+			if (!output.ok) throw new Error(output.code);
+			expect(output.telemetry.generationSpeed).toEqual(expected);
+		} finally {
 			await fs.rm(fixture.root, { recursive: true, force: true });
 		}
 	});

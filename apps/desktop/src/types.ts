@@ -18,6 +18,7 @@
 
 import type { ClientTransport } from "@omp-studio/client-contract";
 import type { WorkspaceRegistry } from "@omp-studio/studio-host";
+import type { DesktopAttentionSnapshot, DesktopShellPrefs } from "./chrome-notify-shared.js";
 
 /** Public Host availability as surfaced to the window (no secrets). */
 export type DesktopRuntimeStatus = "ready" | "read-only";
@@ -115,6 +116,10 @@ export type DesktopWindowFactory = (context: DesktopWindowContext) => Promise<De
 export interface DesktopTray {
   /** Update tray menu and tooltip copy when the active UI language changes. */
   setLocale?(locale: string): void;
+  /** Update live tray tooltip, icon badge, and active session shortcuts. */
+  setAttention?(attention: DesktopAttentionSnapshot): void;
+  /** Update tray preferences (e.g. DND checkbox, session list visibility). */
+  setPrefs?(prefs: DesktopShellPrefs): void;
   /**
    * Best-effort one-time notification for the first close-to-tray hide.
    * Optional because non-Windows trays cannot show a balloon.

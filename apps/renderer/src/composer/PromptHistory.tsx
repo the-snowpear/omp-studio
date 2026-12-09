@@ -165,7 +165,7 @@ export function PromptHistoryButton({ client, sessionId, ownSession, available, 
     const body = await readBody(item);
     if (!body || epoch !== generation.current) return;
     if (body.truncated && !acceptTruncated) { setActive(items?.indexOf(item) ?? 0); return; }
-    composerRef.current?.insertText(body.prompt);
+    composerRef.current?.insertHistoryText(body.prompt);
     close();
   };
 

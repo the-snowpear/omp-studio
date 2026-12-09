@@ -17,7 +17,18 @@ import { DESKTOP_LANGUAGE_CHANNEL, type DesktopLocale } from "./desktop-language
 import { CHROME_PERFORMANCE_CHANNEL } from "./chrome-performance-shared.js";
 import type { MemorySample } from "@omp-studio/studio-protocol";
 import { CONVERSATION_VIEW_CHANNEL, type ConversationViewState } from "./conversation-views.js";
-import { CHROME_NOTIFY_CHANNEL } from "./chrome-notify-shared.js";
+import {
+  CHROME_ATTENTION_SYNC_CHANNEL,
+  CHROME_NOTIFY_CHANNEL,
+  CHROME_SHELL_ACTION_CHANNEL,
+  CHROME_SHELL_PREFS_CHANNEL,
+  CHROME_SHELL_PREFS_GET_CHANNEL,
+  isDesktopShellAction,
+  type ChromeNotifyInput,
+  type DesktopAttentionSnapshot,
+  type DesktopShellAction,
+  type DesktopShellPrefs,
+} from "./chrome-notify-shared.js";
 import { CHROME_OPEN_URL_CHANNEL } from "./chrome-open-url-shared.js";
 import { PROVIDER_ICON_CHANNEL, type ProviderIconResult } from "./provider-icon-shared.js";
 import {
@@ -200,8 +211,22 @@ export function createOmpStudioChromeApi(ipcRenderer: IpcRendererLike, webUtils?
     setLanguage(locale: DesktopLocale): Promise<void> {
       return ipcRenderer.invoke(DESKTOP_LANGUAGE_CHANNEL, { locale }) as Promise<void>;
     },
-    notify(payload: { title: string; body?: string }): Promise<void> {
-      return ipcRenderer.invoke(CHROME_NOTIFY_CHANNEL, payload) as Promise<void>;
+    notify(payload: ChromeNotifyInput): Promise<boolean> {
+      return ipcRenderer.invoke(CHROME_NOTIFY_CHANNEL, payload) as Promise<boolean>;
+    },
+    syncAttention(snapshot: DesktopAttentionSnapshot): Promise<void> {
+      return ipcRenderer.invoke(CHROME_ATTENTION_SYNC_CHANNEL, snapshot) as Promise<void>;
+    },
+    getShellPrefs(): Promise<DesktopShellPrefs> {
+      return ipcRenderer.invoke(CHROME_SHELL_PREFS_GET_CHANNEL) as Promise<DesktopShellPrefs>;
+    },
+    setShellPrefs(patch: Partial<DesktopShellPrefs>): Promise<DesktopShellPrefs> {
+      return ipcRenderer.invoke(CHROME_SHELL_PREFS_CHANNEL, patch) as Promise<DesktopShellPrefs>;
+    },
+    onShellAction(listener: (action: DesktopShellAction) => void): () => void {
+      return subscribeChannel<unknown>(ipcRenderer, CHROME_SHELL_ACTION_CHANNEL, (action) => {
+        if (isDesktopShellAction(action)) listener(action);
+      });
     },
     openUrl(payload: { url: string }): Promise<void> {
       return ipcRenderer.invoke(CHROME_OPEN_URL_CHANNEL, payload) as Promise<void>;

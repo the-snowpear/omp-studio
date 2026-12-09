@@ -93,6 +93,42 @@ function kinds(events: ConversationRuntimeEvent[]): string[] {
 	return events.map(event => event.kind);
 }
 
+test("branch reset drops abandoned pending text and retained tools before anchoring the next turn", () => {
+	const { projector, events } = createProjector();
+	try {
+		const old = assistant([{ type: "toolCall", id: "old-tool", name: "bash", arguments: {} }]);
+		projector.project({ type: "agent_start" });
+		projector.project({ type: "message_start", message: old });
+		projector.project({ type: "message_end", message: old });
+		projector.project({ type: "tool_execution_start", toolCallId: "old-tool", toolName: "bash", args: {} });
+		projector.project({
+			type: "tool_execution_end",
+			toolCallId: "old-tool",
+			toolName: "bash",
+			result: {
+				content: [{ type: "text", text: "abandoned" }],
+				details: { async: { jobId: "old-job", state: "running" } },
+			},
+			isError: false,
+		});
+		expect(projector.toolResult("session-1", "old-tool")).toBeDefined();
+		projector.resetBranch("kept-leaf");
+		expect(projector.toolResult("session-1", "old-tool")).toBeUndefined();
+		events.length = 0;
+		projector.project({ type: "agent_start" });
+		const next = user("new branch request");
+		projector.project({ type: "message_start", message: next });
+		projector.project({ type: "message_end", message: next });
+		projector.flush();
+		expect(events.find(event => event.kind === "conversation.message.completed")).toMatchObject({
+			item: { parentId: "kept-leaf" },
+		});
+		expect(JSON.stringify(events)).not.toContain("abandoned");
+	} finally {
+		projector.dispose();
+	}
+});
+
 test("distinguishes agent-loop failures and preserves a nested tool's parent identity", () => {
 	const { projector, events } = createProjector();
 	const message = assistant([{ type: "toolCall", id: "eval-parent", name: "eval", arguments: {} }]);

@@ -18,6 +18,7 @@ import {
 import { conversationFollowKey, useConversationScroll } from "./useConversationScroll";
 import { retainConversationWhileRemounting } from "./useConversation";
 import type { ConversationEngine, ConversationSnapshot } from "./conversationEngine";
+import { RootBranchBanner, type ConversationTreeActionsProps } from "./BranchNavPill";
 import { resetConversation, tagTimelineStructure, tailStreaming, timelineShapeToken, timelineStructureToken, type ConversationState, type TimelineRow, withCompactingRow } from "./conversationViewModel";
 import { isRetryTranscriptNotice } from "./activityStatus";
 import { isTransientStatusNotice } from "./transientStatusNotice";
@@ -88,7 +89,8 @@ export function ConversationPane({
   retryTurnDisabledReason,
   supplement,
   previewThreadId,
-}: {
+  ...treeActions
+}: ConversationTreeActionsProps & {
   runtimeTools?: RuntimeToolScope | undefined;
   snapshot?: ConversationSnapshot;
   /** Hot token/tool stream. Kept here so animation-frame updates do not
@@ -163,7 +165,7 @@ export function ConversationPane({
   const { state, rows, demo, loadingOlder, identityKey } = effectiveSnapshot?.state
     ? effectiveSnapshot
     : makeFallbackSnapshot(zh);
-  const showWelcome = Boolean(welcome && (forceWelcome || rows.length === 0) && compacting !== true);
+  const showWelcome = Boolean(welcome && !state.rootBranchNav && (forceWelcome || rows.length === 0) && compacting !== true);
   /**
    * `withCompactingRow` 追加行时返回**新数组**，令牌却只挂在 store 发布的那一个
    * 数组上，于是 `timelineStructureToken(displayRows)` 退化成数组身份。流式的每一帧
@@ -330,6 +332,7 @@ export function ConversationPane({
     </>
   ) : (
     <>
+      {state.rootBranchNav ? <RootBranchBanner nav={state.rootBranchNav} {...treeActions} /> : null}
       {demo ? null : <StatusBanner state={state} zh={zh} />}
       {state.hasMoreBefore && (state.hydrateStatus === "ready" || state.hydrateStatus === "resyncing" && displayRows.length > 0) ? (
         <div className="convo-load-earlier">
@@ -372,6 +375,7 @@ export function ConversationPane({
       ) : (
         <RuntimeToolProvider {...runtimeTools} sourceSessionId={state.identity?.sessionId}><ConvoTranscript
           scrollerRef={scrollerRef}
+          {...treeActions}
           rows={displayRows}
           stateScopeKey={previewThreadId ?? state.identity?.sessionId ?? ""}
           {...(state.identity?.sessionId === undefined ? {} : { sessionId: state.identity.sessionId })}

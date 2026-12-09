@@ -212,6 +212,8 @@ const PATHS = {
   sliders: '<path d="M2.4 4.6h11.2M2.4 11.4h11.2"/><circle cx="5.6" cy="4.6" r="1.9" fill="currentColor" stroke="none"/><circle cx="10.4" cy="11.4" r="1.9" fill="currentColor" stroke="none"/>',
   // 盾牌 + 实心锁孔。密钥类中 `.pem`/`.key`/`id_rsa` 用它；`.env` 走 key（见 PINNED_ICON）。
   "shield-key": '<path d="M8 1.8 13 4v3.6c0 3.3-2.2 5.3-5 6.5-2.8-1.2-5-3.2-5-6.5V4z"/><circle cx="8" cy="7.3" r="1.3" fill="currentColor" stroke="none"/><path d="M8 8.6v2.2"/>',
+  bell: '<path d="M4.2 10.5V7a3.8 3.8 0 0 1 7.6 0v3.5l1.2 1.5H3l1.2-1.5z"/><path d="M6.4 13.5a1.8 1.8 0 0 0 3.2 0"/>',
+  "bell-off": '<path d="M4.2 10.5V7a3.8 3.8 0 0 1 .9-2.5M7.5 3.2a3.8 3.8 0 0 1 4.3 3.8v3.5l1.2 1.5H3l1.2-1.5"/><path d="M6.4 13.5a1.8 1.8 0 0 0 3.2 0"/><path d="M2.5 2.5l11 11"/>',
 } satisfies Record<string, string>;
 
 /** Every key of `PATHS`. The only accepted `Icon` name — no `string` escape hatch. */

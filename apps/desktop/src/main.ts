@@ -69,7 +69,21 @@ import { handleMainWindowClose, moveToApplicationsMarkerPath, moveToApplications
 import { startAppNapGuard } from "./platform/app-nap.js";
 import { windowChromeOptions } from "./platform/window-chrome.js";
 import { registerChromeImageIpc } from "./chrome-image.js";
-import { registerChromeNotifyIpc, notifyPtyInputWait } from "./chrome-notify.js";
+import {
+  CHROME_SHELL_ACTION_CHANNEL,
+  type DesktopAttentionSnapshot,
+  type DesktopShellAction,
+  type DesktopShellPrefs,
+} from "./chrome-notify-shared.js";
+import {
+  createElectronNotificationService,
+  notifyPtyInputWait,
+  registerChromeNotifyIpc,
+  setActiveNotificationService,
+} from "./chrome-notify.js";
+import { createTaskbarController, createWindowTaskbarSurface, type TaskbarController } from "./platform/taskbar.js";
+import { createTrayToneIconProvider } from "./platform/taskbar-icons.js";
+import { readDesktopShellPrefsSync, writeDesktopShellPrefs } from "./shell-prefs-store.js";
 import { registerChromeOpenUrlIpc } from "./chrome-open-url.js";
 import { registerProviderIconIpc } from "./provider-icon.js";
 import { registerChromeLogsIpc } from "./chrome-logs.js";
@@ -94,7 +108,7 @@ import {
   loadInstallerTrustedKeys,
   packagedRuntimeInstallLayout,
 } from "./runtime-install.js";
-import { createAppTray, quitBusyDialogStrings, quitBusyMessageBoxOptions } from "./tray.js";
+import { createAppTray, quitBusyDialogStrings, quitBusyMessageBoxOptions, type TrayStatusTone } from "./tray.js";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
@@ -665,6 +679,42 @@ export async function main(): Promise<void> {
   let rendererWindow: BrowserWindow | null = null;
   let graphicRendererDist: string | undefined;
   let mobileAccess: ReturnType<typeof registerMobileAccessIpc> | undefined;
+  let shellPrefs: DesktopShellPrefs = readDesktopShellPrefsSync(desktopPaths().stateRoot);
+  let taskbarController: TaskbarController | null = null;
+  let latestAttention: DesktopAttentionSnapshot | null = null;
+
+  const showMainWindow = (): void => {
+    const win = rendererWindow;
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    if (!win.isVisible()) win.show();
+    win.focus();
+  };
+
+  const sendShellAction = (action: DesktopShellAction): void => {
+    const win = rendererWindow;
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+    win.webContents.send(CHROME_SHELL_ACTION_CHANNEL, action);
+  };
+
+  const notificationService = createElectronNotificationService({
+    isAppFocused: () => BrowserWindow.getFocusedWindow() !== null,
+    getFocusedSessionId: () => latestAttention?.focusedSessionId,
+    onActivateWindow: showMainWindow,
+    onShellAction: sendShellAction,
+    onAttentionCue: () => taskbarController?.requestAttentionCue(),
+    initialPrefs: shellPrefs,
+  });
+  setActiveNotificationService(notificationService);
+
+  const updateShellPrefs = (patch: Partial<DesktopShellPrefs>): DesktopShellPrefs => {
+    shellPrefs = { ...shellPrefs, ...patch };
+    notificationService.setPrefs(shellPrefs);
+    taskbarController?.setPrefs(shellPrefs);
+    trayRef?.setPrefs?.(shellPrefs);
+    void writeDesktopShellPrefs(desktopPaths().stateRoot, shellPrefs).catch(() => undefined);
+    return shellPrefs;
+  };
 
   const createWindow: DesktopWindowFactory = async (context) => {
     const [trustedKeys] = await Promise.all([keysReady, ready, cachedProfile, updatesConfigured]);
@@ -738,11 +788,23 @@ export async function main(): Promise<void> {
     }
     // Fixed named channels only; every payload validated at this boundary.
     // `dispose` removes handlers before Host shutdown on app quit.
+    let hasVisibleFloatingWindow = false;
+    const syncBackgroundThrottling = (): void => {
+      if (window.webContents.isDestroyed()) return;
+      const hasActiveAttention = latestAttention !== null && (
+        latestAttention.runningCount > 0
+        || latestAttention.waitingCount > 0
+        || latestAttention.backgroundJobCount > 0
+        || latestAttention.ptyWaitCount > 0
+      );
+      window.webContents.setBackgroundThrottling(!(hasVisibleFloatingWindow || hasActiveAttention));
+    };
     const floatingWindows = registerFloatingWindows({
       parent: window as BrowserWindow, ipcMain, allowedOrigin, preloadPath,
       restoreMainOnLastClose: process.platform === "linux",
       areas: () => screen.getAllDisplays().map(display => display.workArea),
       isQuitting: context.isQuitting, openExternal: url => { void shell.openExternal(url); },
+      onThrottleChange: visible => { hasVisibleFloatingWindow = visible; syncBackgroundThrottling(); },
       onVisibility: child => {
         const visible = child.isVisible() && !child.isMinimized();
         dictationAudio.setVisible(child.webContents.id, visible);
@@ -753,7 +815,13 @@ export async function main(): Promise<void> {
     });
     const onDisplayRemoved = () => floatingWindows.rehomeOffscreen();
     screen.on("display-removed", onDisplayRemoved);
-    managedBrowser = new DesktopManagedBrowser({ directory: join(activeProfileDirectory(), "browser"), downloadsDirectory: app.getPath("downloads"), windowFor: floatingWindows.windowFor, language: () => getDesktopLanguage() });
+    managedBrowser = new DesktopManagedBrowser({
+      directory: join(activeProfileDirectory(), "browser"),
+      downloadsDirectory: app.getPath("downloads"),
+      windowFor: floatingWindows.windowFor,
+      language: () => getDesktopLanguage(),
+      onDownloadComplete: (download) => { notificationService.notifyDownloadComplete(download); },
+    });
     new ManagedBrowserRelay({ manager: managedBrowser, directory: activeMediaDirectory });
     window.on("close", () => { if (context.isQuitting()) managedBrowser?.detachWindow(window as BrowserWindow); });
     const isTrustedSender = (sender: { getURL(): string }) => (sender === window.webContents || floatingWindows.owns(sender)) && isTrustedRendererUrl(sender.getURL(), allowedOrigin);
@@ -837,9 +905,35 @@ export async function main(): Promise<void> {
     } });
     const disposeChrome = registerTitleBarOverlayIpc({ isTrustedSender, hasTitleBarOverlay: sender => sender === window.webContents });
     const disposeLanguage = registerDesktopLanguageIpc({ isTrustedSender });
+    taskbarController = createTaskbarController({
+      platform: process.platform,
+      locale: getDesktopLanguage(),
+      initialPrefs: shellPrefs,
+      surface: createWindowTaskbarSurface({
+        window: window as BrowserWindow,
+        app,
+        createImageFromBuffer: (buf) => nativeImage.createFromBuffer(buf),
+      }),
+    });
+    const onAppFocusChange = (): void => {
+      taskbarController?.setFocused(BrowserWindow.getFocusedWindow() !== null);
+    };
+    app.on("browser-window-focus", onAppFocusChange);
+    app.on("browser-window-blur", onAppFocusChange);
+    onAppFocusChange();
     const disposeNotify = registerChromeNotifyIpc({
       isTrustedSender,
+      service: notificationService,
+      onAttentionSync: (snapshot) => {
+        latestAttention = snapshot;
+        taskbarController?.setAttention(snapshot);
+        trayRef?.setAttention?.(snapshot);
+        syncBackgroundThrottling();
+      },
+      getShellPrefs: () => shellPrefs,
+      onShellPrefsPatch: updateShellPrefs,
     });
+    syncBackgroundThrottling();
     const disposeOpenUrl = registerChromeOpenUrlIpc({
       ipcMain: {
         handle(channel, listener) {
@@ -1192,6 +1286,7 @@ export async function main(): Promise<void> {
     // macOS always hides to the Dock; a full-screen window leaves its Space first.
     window.on("close", (event) => handleMainWindowClose(event, {
       platform: process.platform, quitting: context.isQuitting(), closeToTray: closeToTrayEnabled,
+      closeWindowBehavior: shellPrefs.closeWindowBehavior,
       hasFloatingWindows: floatingWindows.hasWindows(), requestQuit: () => application.requestQuit(),
       hide: () => {
         if (process.platform === "darwin" && window.isFullScreen()) {
@@ -1268,6 +1363,10 @@ export async function main(): Promise<void> {
         disposeProfile();
         disposeOpenUrl.dispose();
         disposeProviderIcon.dispose();
+        app.removeListener("browser-window-focus", onAppFocusChange);
+        app.removeListener("browser-window-blur", onAppFocusChange);
+        taskbarController?.clear();
+        taskbarController = null;
         disposeNotify();
         disposeLanguage();
         disposeChrome();
@@ -1298,12 +1397,14 @@ export async function main(): Promise<void> {
       return picked.response === 1;
     },
     showRepeatExitHint: () => {
-      if (Notification.isSupported()) {
-        new Notification({ title: "OMP Studio", body: desktopText("再次执行退出操作以退出应用", "Repeat the quit action to exit the application") }).show();
-      }
+      notificationService.notifySystem(
+        "OMP Studio",
+        desktopText("再次执行退出操作以退出应用", "Repeat the quit action to exit the application"),
+        { force: true },
+      );
     },
     confirmBeforeQuit: () => fileViewerIpc?.requestClose() ?? Promise.resolve(true),
-    beforeShutdown: async () => { await mobileAccess?.stop(); await managedBrowser?.dispose(); remoteTerminals.disposeAll(); await tmux.disposeAll(); await remoteConnections.close(); remoteVault.close(); desktopSwap?.cleanExit(); stopAppNapGuard?.(); dictationAudio.dispose(); liveAudio.dispose(); browserObservation.dispose(); prediction.dispose(); mediaUploads.dispose(); await terminalRecordings.dispose(); },
+    beforeShutdown: async () => { notificationService.dispose(); setActiveNotificationService(undefined); await mobileAccess?.stop(); await managedBrowser?.dispose(); remoteTerminals.disposeAll(); await tmux.disposeAll(); await remoteConnections.close(); remoteVault.close(); desktopSwap?.cleanExit(); stopAppNapGuard?.(); dictationAudio.dispose(); liveAudio.dispose(); browserObservation.dispose(); prediction.dispose(); mediaUploads.dispose(); await terminalRecordings.dispose(); },
     hostFactory,
     createWindow,
     platform: process.platform,
@@ -1338,6 +1439,7 @@ export async function main(): Promise<void> {
       // Tray construction can fail on Linux. A successful object still does
       // not prove visibility; handleMainWindowClose owns the close policy.
       try {
+        const iconForTone = createTrayToneIconProvider<NativeImage>((buf, opts) => nativeImage.createFromBitmap(buf, opts));
         const tray = createAppTray({
           electron: {
             createImageFromPath: (iconPath) => nativeImage.createFromPath(iconPath),
@@ -1347,6 +1449,8 @@ export async function main(): Promise<void> {
               return {
                 setToolTip: (toolTip: string) => electronTray.setToolTip(toolTip),
                 setContextMenu: (menu: object) => electronTray.setContextMenu(menu as Menu),
+                setTitle: (title: string) => { if (typeof electronTray.setTitle === "function") electronTray.setTitle(title); },
+                setImage: (next: object) => electronTray.setImage(next as NativeImage),
                 on: (event: "click", listener: () => void) => electronTray.on(event, listener),
                 displayBalloon: (options: { icon?: object; title: string; content: string }) =>
                   electronTray.displayBalloon({ ...options, icon: image as NativeImage }),
@@ -1358,13 +1462,46 @@ export async function main(): Promise<void> {
           iconPath: resolveTrayIconPath({ appPath: app.getAppPath(), platform: process.platform }),
           persistRoot: resolveProfilePersistRoot(app.getPath("appData")),
           locale: getDesktopLanguage(),
+          initialPrefs: shellPrefs,
           onOpen: openWindow,
           onQuit: requestQuit,
+          onNewChat: () => {
+            openWindow();
+            sendShellAction({ kind: "new-chat" });
+          },
+          onOpenSession: (session) => {
+            openWindow();
+            sendShellAction({
+              kind: "navigate",
+              target: {
+                workspaceId: session.workspaceId,
+                sessionId: session.sessionId,
+                ...(session.targetId === undefined ? {} : { targetId: session.targetId }),
+                route: "workbench",
+                ...(session.waitKind === "plan"
+                  ? { focusKind: "plan" as const }
+                  : session.waitKind === "pty"
+                    ? { panel: "terminal", focusKind: "pty" as const }
+                    : session.phase === "waiting"
+                      ? { focusKind: "interaction" as const }
+                      : {}),
+              },
+            });
+          },
+          onToggleDnd: (enabled) => {
+            updateShellPrefs({ notifyDoNotDisturb: enabled });
+            sendShellAction({ kind: "toggle-dnd", enabled });
+          },
+          onFirstHideNotify: (copy) => {
+            notificationService.notifySystem(copy.title, copy.content, { force: true, dedupeKey: "tray:first-hide" });
+          },
+          iconForTone: (tone, base) => iconForTone(tone, base as NativeImage),
         });
         if (tray === undefined) {
           console.log("[omp-studio] tray unavailable; window close keeps quit behavior");
           return undefined;
         }
+        if (latestAttention !== null) tray.setAttention?.(latestAttention);
         closeToTrayEnabled = true;
         trayRef = tray;
         return tray;
@@ -1414,6 +1551,7 @@ export async function main(): Promise<void> {
 
   onDesktopLanguageChange((locale) => {
     trayRef?.setLocale?.(locale);
+    taskbarController?.setLocale(locale);
     applyAppMenu(locale);
   });
 

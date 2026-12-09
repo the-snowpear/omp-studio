@@ -129,6 +129,78 @@ test("terminal turn remains recoverable until the next turn starts", () => {
   assert.deepEqual(replayed.map((item) => item.streamSeq), [1, 2]);
 });
 
+test("branch reset discards only the source replay and preserves its monotonic watermark", () => {
+  const fanout = new ConversationEventFanout({ incrementalToolReplay: true });
+  const sibling = "sibling" as SessionId;
+  for (const sessionId of [SESSION_ID, sibling]) {
+    fanout.forward(envelope(1, {
+      kind: "conversation.message.completed", sessionId, turnId: "old-turn", messageId: "old-message",
+      item: { kind: "message", itemId: "old-message", parentId: null, createdAt: CREATED_AT, role: "assistant", content: [{ type: "text", text: "discarded branch" }] },
+    }));
+    fanout.forward(envelope(2, { kind: "conversation.turn.completed", sessionId, turnId: "old-turn" }));
+  }
+  const other = fanout.snapshot(sibling);
+  fanout.resetSession(SESSION_ID);
+  assert.deepEqual(fanout.snapshot(SESSION_ID), { status: "complete", watermark: 2, events: [] });
+  assert.deepEqual(fanout.snapshot(sibling), other);
+  assert.equal(fanout.getDiagnostics().replaySessions, 1);
+  fanout.forward(envelope(3, { kind: "conversation.notice", sessionId: SESSION_ID, level: "info", message: "new branch" }));
+  assert.equal(fanout.snapshot(SESSION_ID).events[0]?.streamSeq, 3);
+  fanout.resetSession(SESSION_ID);
+  fanout.resetSession(sibling);
+  assert.equal(fanout.getDiagnostics().replayBytes, 0);
+  fanout.dispose();
+});
+
+test("branch reset removes queued background text without dropping sibling delivery", () => {
+  const scheduled = new Set<() => void>();
+  const fanout = new ConversationEventFanout({ backgroundCoalescing: true,
+    delivery: { sliceEvents: 1, sliceMs: 0, schedule: callback => { scheduled.add(callback); return callback; }, cancelSchedule: handle => scheduled.delete(handle as () => void) },
+  });
+  fanout.setVisibleSessions(new Set());
+  const received: StudioConversationForward[] = [];
+  fanout.onEvent(forward => received.push(forward));
+  const sibling = "sibling" as SessionId;
+  for (const [index, sessionId] of [SESSION_ID, sibling, SESSION_ID, sibling].entries()) {
+    fanout.forward(envelope(index + 1, { kind: "conversation.message.delta", sessionId, turnId: "t", messageId: `m-${index}`, blockId: "b", blockType: "text", delta: "pending" }));
+  }
+  fanout.setVisibleSessions(new Set()); // materialize and deliver one slice
+  fanout.resetSession(SESSION_ID);
+  while (scheduled.size > 0) {
+    const callback = scheduled.values().next().value!;
+    scheduled.delete(callback); callback();
+  }
+  assert.deepEqual(received.map(item => item.envelope.event.sessionId), [SESSION_ID, sibling, sibling]);
+  assert.deepEqual(fanout.snapshot(SESSION_ID), { status: "complete", watermark: 1, events: [] });
+  assert.equal(fanout.snapshot(sibling).events.length, 2);
+  // Also discard text still in the coalescing window, not just a sliced outbox.
+  fanout.forward(envelope(5, { kind: "conversation.message.delta", sessionId: SESSION_ID, turnId: "t", messageId: "late", blockId: "b", blockType: "text", delta: "obsolete" }));
+  fanout.resetSession(SESSION_ID);
+  fanout.flush();
+  assert.equal(received.length, 3);
+  fanout.dispose();
+});
+
+test("legacy Ask preservation keeps only its distinct queued turn, not old replay or notices", () => {
+  const fanout = new ConversationEventFanout({ backgroundCoalescing: true });
+  fanout.setVisibleSessions(new Set());
+  fanout.forward(envelope(1, { kind: "conversation.turn.completed", sessionId: SESSION_ID, turnId: "old" }));
+  fanout.forward(envelope(2, { kind: "conversation.notice", sessionId: SESSION_ID, level: "info", message: "old branch notice" }));
+  const before = fanout.currentTurnId(SESSION_ID);
+  fanout.forward(envelope(3, { kind: "conversation.message.delta", sessionId: SESSION_ID, turnId: "resumed", messageId: "new", blockId: "b", blockType: "text", delta: "new turn" }));
+  assert.equal(before, "old");
+  assert.equal(fanout.currentTurnId(SESSION_ID), "resumed");
+  assert.equal(fanout.getDiagnostics().pendingItems, 1);
+  fanout.resetSession(SESSION_ID, "resumed");
+  const replay = fanout.snapshot(SESSION_ID);
+  assert.equal(replay.events.length, 1);
+  assert.equal(replay.events[0]?.envelope.event.kind, "conversation.message.delta");
+  assert.equal(replay.watermark, 3);
+  fanout.resetSession(SESSION_ID);
+  assert.equal(fanout.currentTurnId(SESSION_ID), undefined);
+  fanout.dispose();
+});
+
 test("target-local watermarks are independent of interleaved Runtime eventSeq", () => {
   const fanout = new ConversationEventFanout();
   fanout.forward(envelope(40, {
@@ -272,6 +344,12 @@ test("global LRU eviction bounds many child sessions and never returns a false e
   assert.deepEqual(evicted.events, []);
   assert.equal(newest.status, "complete");
   assert.equal(newest.events.length, 1);
+  fanout.resetSession("child-session-0");
+  assert.deepEqual(fanout.snapshot("child-session-0" as SessionId), { status: "complete", watermark: 1, events: [] });
+  assert.deepEqual(fanout.snapshot(`child-session-${CONVERSATION_REPLAY_SESSION_LIMIT}` as SessionId), newest);
+  fanout.forward(envelope(99, { kind: "conversation.notice", sessionId: "child-session-0" as SessionId, level: "info", message: "restored branch" }));
+  assert.equal(fanout.snapshot("child-session-0" as SessionId).events[0]?.streamSeq, 2);
+  fanout.dispose();
 });
 
 test("replay is session-scoped and fails closed when the bounded cache overflows", () => {

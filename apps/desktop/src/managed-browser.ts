@@ -79,7 +79,13 @@ export class DesktopManagedBrowser {
   #runtime?: ManagedBrowserRuntime;
   #disposed = false;
 
-  constructor(readonly options: { directory: string; downloadsDirectory: string; windowFor(key?: string): BrowserWindow | undefined; language?: () => string }) {
+  constructor(readonly options: {
+    directory: string;
+    downloadsDirectory: string;
+    windowFor(key?: string): BrowserWindow | undefined;
+    language?: () => string;
+    onDownloadComplete?: (download: { readonly id: string; readonly name: string; readonly sessionId?: string }) => void;
+  }) {
     this.store = new ManagedBrowserStore({ directory: options.directory, downloadsDirectory: options.downloadsDirectory, changed: sessionId => this.#changed(sessionId) });
     this.ready = this.store.load().then(() => mkdir(options.downloadsDirectory, { recursive: true })).then(() => undefined);
   }
@@ -716,9 +722,13 @@ export class DesktopManagedBrowser {
       } finally {
         release();
       }
-      if (state === "completed" && Notification.isSupported()) {
-        const notification = new Notification({ title: this.#text("下载完成", "Download complete"), body: download.name });
-        this.#notifications.set(download.id, notification); notification.once("close", () => this.#notifications.delete(download.id)); notification.show();
+      if (state === "completed") {
+        if (this.options.onDownloadComplete) {
+          this.options.onDownloadComplete({ id: download.id, name: download.name, sessionId: page.sessionId });
+        } else if (Notification.isSupported()) {
+          const notification = new Notification({ title: this.#text("下载完成", "Download complete"), body: download.name });
+          this.#notifications.set(download.id, notification); notification.once("close", () => this.#notifications.delete(download.id)); notification.show();
+        }
       }
     });
     lastPublishedAt = Date.now();

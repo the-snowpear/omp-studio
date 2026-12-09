@@ -16,14 +16,17 @@ import type {
   RuntimeId,
   SessionId,
   StudioPendingInteraction,
+  StudioForkGrantOperation,
+  StudioForkGrantResultMap,
   StudioReceipt,
   StudioRequest,
 } from "@omp-studio/studio-protocol";
 import { isSensitiveOperationKind } from "@omp-studio/studio-protocol";
 import { StudioBridgeClient } from "./bridge-client.js";
 import { BtwEventFanout, type StudioBtwForward } from "./btw-events.js";
-import { CommandLedger } from "./command-ledger.js";
+import { COMMAND_LEDGER_TERMINAL_CAP, CommandLedger } from "./command-ledger.js";
 import { StudioHostError } from "./command-arbiter.js";
+import { hostText } from "./locale.js";
 import {
   ConversationEventFanout,
   type StudioConversationForward,
@@ -56,6 +59,8 @@ export class StudioRuntimeSessionController {
   readonly #computerListeners = new Set<(event: StudioComputerForward) => void>();
   readonly #unsubscribeResync: () => void;
   readonly #conversation: ConversationEventFanout;
+  readonly #conversationBranchRevisions = new Map<string, number>();
+  readonly #conversationReplayResetRequests = new Set<string>();
   readonly #interaction = new InteractionEventFanout();
   readonly #telemetry = new TelemetryEventFanout();
   readonly #btw = new BtwEventFanout();
@@ -184,11 +189,25 @@ export class StudioRuntimeSessionController {
     // Sensitive queries never become ledger rows (including failures/replays).
     // Their Runtime service returns only value-free atoms and metadata.
     if (isSensitiveOperationKind(request.operation.kind)) return this.bridge.invoke(request);
+    const previousTurnId = this.#conversation.currentTurnId(snapshot.sessionId);
     const provisionalCommandId = request.requestId as unknown as CommandId;
     this.ledger.request(provisionalCommandId, request, snapshot.runtimeId, snapshot.stateVersion);
     this.#publish(snapshot);
     try {
       return await this.bridge.invoke(request, (receipt) => {
+        const kind = request.operation.kind;
+        if (receipt.status === "completed" && (kind === "session.tree.navigate" || kind === "session.rewind.execute" || kind === "session.rewind.undo")) {
+          const outcome = receipt.result as { cancelled?: boolean; aborted?: boolean; askReanswerCommitted?: boolean } | undefined;
+          if (outcome?.cancelled !== true && outcome?.aborted !== true) {
+            // New Runtime resumes Ask AFTER this receipt; fence before the next
+            // socket frame, not Desktop's Promise continuation. Legacy Runtime
+            // resumed BEFORE the receipt: preserve only a proven distinct turn.
+            const currentTurnId = this.#conversation.currentTurnId(snapshot.sessionId);
+            const resumedTurnId = kind === "session.tree.navigate" && outcome?.askReanswerCommitted === true
+              && currentTurnId !== previousTurnId ? currentTurnId : undefined;
+            this.resetConversationReplay(snapshot.sessionId, request.requestId, resumedTurnId);
+          }
+        }
         this.ledger.reconcileReceipt(receipt);
         const current = this.bridge.projectionSnapshot();
         if (current !== undefined) this.#publish(current);
@@ -236,6 +255,12 @@ export class StudioRuntimeSessionController {
       throw new StudioHostError("CURSOR_STALE", "Session changed during Computer read");
     }
     return result;
+  }
+
+  /** Main-only private bridge path; deliberately bypasses invoke and the ledger. */
+  async forkGrants<K extends StudioForkGrantOperation["kind"]>(operation: Extract<StudioForkGrantOperation, { kind: K }>): Promise<StudioForkGrantResultMap[K]> {
+    if (this.#disposed) throw new StudioHostError("OUTCOME_UNKNOWN", hostText("秘密授权移交已结束。", "The secret authorization transfer is closed."));
+    return this.bridge.forkGrants(operation);
   }
 
   onComputerEvent(listener: (event: StudioComputerForward) => void): () => void {
@@ -342,6 +367,7 @@ export class StudioRuntimeSessionController {
     if (snapshot === undefined) {
       throw new StudioHostError("OUTCOME_UNKNOWN", "Runtime snapshot is required before conversation open");
     }
+    const branchRevision = this.#conversationBranchRevisions.get(snapshot.sessionId) ?? 0;
     let page: ConversationTranscriptPage;
     let target: ConversationOpenResult["target"];
     if (input.target.kind === "session") {
@@ -369,6 +395,9 @@ export class StudioRuntimeSessionController {
         conversationSessionId: page.sessionId,
       };
     }
+    if (input.target.kind === "session" && branchRevision !== (this.#conversationBranchRevisions.get(snapshot.sessionId) ?? 0)) {
+      throw new StudioHostError("CURSOR_STALE", hostText("读取期间对话分支已切换，请重新载入。", "The conversation branch changed while loading. Reopen it."));
+    }
     const replay = this.#conversation.snapshot(page.sessionId);
     const live = replay.status === "resyncRequired"
       ? replay
@@ -392,6 +421,18 @@ export class StudioRuntimeSessionController {
 
   setConversationVisibleSessions(ids: ReadonlySet<string> | undefined): void { this.#conversation.setVisibleSessions(ids); }
   getConversationDiagnostics(): Readonly<Record<string, number>> { return this.#conversation.getDiagnostics(); }
+
+  resetConversationReplay(sessionId: string, requestId?: string, preserveTurnId?: string): void {
+    if (requestId !== undefined) {
+      if (this.#conversationReplayResetRequests.has(requestId)) return;
+      this.#conversationReplayResetRequests.add(requestId);
+      if (this.#conversationReplayResetRequests.size > COMMAND_LEDGER_TERMINAL_CAP) {
+        this.#conversationReplayResetRequests.delete(this.#conversationReplayResetRequests.values().next().value!);
+      }
+    }
+    this.#conversationBranchRevisions.set(sessionId, (this.#conversationBranchRevisions.get(sessionId) ?? 0) + 1);
+    this.#conversation.resetSession(sessionId, preserveTurnId);
+  }
 
   replayConversationEvents(sessionId: SessionId, listener: (event: StudioConversationForward) => void): void {
     this.#conversation.replay(sessionId, listener);
@@ -457,6 +498,8 @@ export class StudioRuntimeSessionController {
     this.#unsubscribeResync();
     this.#publicationListeners.clear();
     this.#conversation.dispose();
+    this.#conversationBranchRevisions.clear();
+    this.#conversationReplayResetRequests.clear();
     this.#interaction.dispose();
     this.#telemetry.dispose();
     this.#btw.dispose();
