@@ -993,6 +993,18 @@ describe("ChipComposer", () => {
     expect(leftoverAt).toBe(false);
   });
 
+  it("uses mention-read capability for scoped empty hints independently of RichText submission", async () => {
+    const ref = createRef<ChipComposerHandle>();
+    const loadMentions = vi.fn(async () => []);
+    render(<I18nProvider forcedLanguage="en"><PreviewModeProvider switchEnabled={false}>
+      <ChipComposer ref={ref} secrets={false} nativeMentionsAvailable mentionCatalogAvailable={false} loadMentions={loadMentions} />
+    </PreviewModeProvider></I18nProvider>);
+    act(() => ref.current!.openMention("@"));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "Git" }));
+    expect(await screen.findByText("This Runtime does not support this mention category.")).toBeTruthy();
+    expect(loadMentions).toHaveBeenCalled();
+  });
+
   it("opens a preview from a thumbnail and closes it without deleting the chip", () => {
     const ref = createRef<ChipComposerHandle>();
     render(<ChipComposer ref={ref} placeholder="msg" />);

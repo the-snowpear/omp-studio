@@ -15,14 +15,17 @@ import { ChipComposer, type ChipComposerHandle } from "./ChipComposer";
 import { CopySessionMenuItem, SessionReferencesProvider } from "./SessionReferences";
 import { nativeMentionCandidate } from "./mentionScopes";
 import { previewMentions } from "./mentions";
-import { nextSessionReference, serializeSessionReference } from "./sessionReference";
-import { snapshotFromText } from "./serialize";
+import { nextSessionReference, serializeSessionReference, sessionReferenceChip } from "./sessionReference";
+import { hasSessionReadOptions } from "./sessionUri";
+import { snapshotFromDoc, snapshotFromText } from "./serialize";
+import { promptInputFromSnapshot, RICH_TEXT_CLIPBOARD_TYPE } from "./richTextAdapter";
+import { serializeGithubReference } from "./githubReference";
 import { snapshotOfQueued } from "./queueEdit";
 import { planComposerSend } from "./commands";
 
 const sourceId = "019344b4-5c01-7450-a3c4-fc7a91c3d6fb";
 const sourceWorkspace = "source-workspace" as WorkspaceId;
-const localWorkspace = contractFixtures.bootstrap.selected!.workspaceId;
+const localWorkspace = contractFixtures.bootstrap.selected!.workspaceId!;
 const localClient = () => new StudioClientImpl(createContractFixtureApi());
 
 function wrap(client: StudioClient, children: ReactNode, language: "zh" | "en" = "en") {
@@ -35,6 +38,10 @@ function wrap(client: StudioClient, children: ReactNode, language: "zh" | "en" =
 
 function paste(editor: HTMLElement, text: string) {
   fireEvent.paste(editor, { clipboardData: { files: [], getData: (type: string) => type === "text/plain" ? text : "" } });
+}
+
+async function finishPaste(ref: {current: ChipComposerHandle | null}) {
+  await act(async () => { await ref.current!.waitForAttachments!(); });
 }
 
 function setClipboard() {
@@ -59,18 +66,19 @@ afterEach(() => {
 });
 
 it("copies the row ID with feedback and pastes an inline reference without sending", async () => {
+  const copiedId = "019344b4-5c01-7450-a3c4-fc7a91c3d600";
   const writeText = setClipboard();
   const client = localClient();
   const ref = createRef<ChipComposerHandle>();
   const submit = vi.fn();
   render(wrap(client, <>
-    <CopySessionMenuItem identity={{ sessionId: sourceId, source: { targetId: null, workspaceId: sourceWorkspace, title: "Other chat" } }} onClose={() => {}} />
+    <CopySessionMenuItem identity={{ sessionId: copiedId, source: { targetId: null, workspaceId: sourceWorkspace, title: "Other chat" } }} onClose={() => {}} />
     <ChipComposer ref={ref} secrets={false} sessionReferences onSubmit={submit} />
   </>));
   const copy = screen.getByRole("menuitem", { name: "Copy session ID" });
   fireEvent.click(copy);
   await screen.findByText("Session ID copied");
-  expect(writeText).toHaveBeenCalledWith(sourceId);
+  expect(writeText).toHaveBeenCalledWith(copiedId);
   writeText.mockRejectedValueOnce(new DOMException("denied", "NotAllowedError"));
   fireEvent.click(copy);
   await screen.findByText("Clipboard access was denied");
@@ -82,18 +90,18 @@ it("copies the row ID with feedback and pastes an inline reference without sendi
   range.collapse(true);
   window.getSelection()!.removeAllRanges();
   window.getSelection()!.addRange(range);
-  paste(editor, sourceId);
+  paste(editor, copiedId);
   expect(ref.current!.getSnapshot().doc.nodes).toMatchObject([
     { type: "text", value: "before " },
     { type: "chip", chip: { kind: "session", label: "Other chat" } },
     { type: "text", value: " after" },
   ]);
-  expect(nextSessionReference(ref.current!.getSnapshot().text, 0)?.reference).toEqual({ sessionId: sourceId, messages: [] });
-  paste(editor, sourceId);
+  expect(nextSessionReference(ref.current!.getSnapshot().text, 0)?.reference).toEqual({ sessionId: copiedId, messages: [] });
+  paste(editor, copiedId);
   expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1);
   fireEvent.keyDown(editor, { key: "v", ctrlKey: true, shiftKey: true });
-  paste(editor, sourceId);
-  expect(editor.textContent).toContain(sourceId);
+  paste(editor, copiedId);
+  expect(editor.textContent).toContain(copiedId);
   expect(submit).not.toHaveBeenCalled();
 });
 
@@ -113,11 +121,17 @@ it("preserves unknown UUIDs and ignores lookup results after switching drafts", 
   expect(editor.querySelector(".cm-chip-session")).toBeNull();
   paste(editor, unknown);
   await waitFor(() => expect(respond).toBeTypeOf("function"));
+  let ready = true;
+  const waiting = ref.current!.waitForAttachments!().then(value => { ready = value; });
   act(() => ref.current!.setSnapshot(snapshotFromText("another draft")));
-  await act(async () => respond([{
-    workspaceId: sourceWorkspace, workspaceName: "Source project",
-    entry: { title: "Late lookup", sessionId: unknown },
-  }]));
+  await act(async () => {
+    respond([{
+      workspaceId: sourceWorkspace, workspaceName: "Source project",
+      entry: { title: "Late lookup", sessionId: unknown },
+    }]);
+    await waiting;
+  });
+  expect(ready).toBe(false);
   expect(ref.current!.getSnapshot().text).toBe("another draft");
   expect(editor.querySelector(".cm-chip-session")).toBeNull();
 });
@@ -188,6 +202,40 @@ it("reads excerpts in the remote project's context and preserves the selection a
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   act(() => ref.current!.setSnapshot(queued));
   expect(ref.current!.getSnapshot().text).toBe(snapshot.text);
+});
+
+it("keeps scoped session links read-only for excerpt selection across language changes", async () => {
+  mockDialog();
+  const client = localClient();
+  const originalQuery = client.query.bind(client);
+  const query = vi.spyOn(client, "query").mockImplementation((async (name: string, input: unknown) => {
+    if (name === "history.locate") return [{ workspaceId: localWorkspace, workspaceName: "Local project", entry: { sessionId: sourceId, title: "Scoped session" } }] as never;
+    if (name === "session.transcript.readPage") return { items: [
+      { kind: "message", role: "user", content: [{ type: "text", text: "A turn outside the requested range" }] },
+    ] } as never;
+    return originalQuery(name as never, input as never);
+  }) as typeof client.query);
+  const ref = createRef<ChipComposerHandle>();
+  const url = `session://${sourceId}?turns=1`;
+  const view = (language: "zh" | "en") => wrap(client,
+    <ChipComposer ref={ref} secrets={false} sessionReferences nativeMentionsAvailable />, language);
+  const { rerender } = render(view("en"));
+  expect(hasSessionReadOptions(url)).toBe(true);
+  expect(hasSessionReadOptions(`session://${sourceId}:L2-L5`)).toBe(true);
+  expect(hasSessionReadOptions(`session://${sourceId}`)).toBe(false);
+  paste(screen.getByRole("textbox"), url);
+  await finishPaste(ref);
+  fireEvent.click(await screen.findByRole("button", { name: "Scoped session" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  expect(await dialog.findByText("This link has read options. You can't add excerpts from its full transcript; the original link is preserved.")).toBeTruthy();
+  expect(dialog.queryByText("A turn outside the requested range")).toBeNull();
+  expect(dialog.queryAllByRole("checkbox")).toHaveLength(0);
+  expect(query.mock.calls.some(([name]) => name === "session.transcript.readPage")).toBe(false);
+  rerender(view("zh"));
+  expect(await dialog.findByText("此链接带有读取选项，不会从完整会话新增摘录；原始链接会保留。")).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "应用" }));
+  expect(ref.current!.getSnapshot().text.trim()).toBe(url);
+  expect(query.mock.calls.some(([name]) => name === "session.transcript.readPage")).toBe(false);
 });
 
 it("keeps selected preview messages through language switching and shows saved message excerpts", async () => {
@@ -267,6 +315,7 @@ it("unifies @ session mentions and pasted IDs into one session capsule with nati
   // 2. Selecting the same session again via @ deduplicates without adding a second capsule
   act(() => ref.current!.openMention("@"));
   fireEvent.mouseDown(await screen.findByRole("option", { name: /Design review/ }));
+  await finishPaste(ref);
   expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1);
 
   // 3. Clicking opens SessionReferenceDialog with native-read footer; selecting an excerpt switches to inline <session-reference>
@@ -295,7 +344,8 @@ it("unifies @ session mentions and pasted IDs into one session capsule with nati
   // 5. Same-environment paste also uses native session:// when nativeMentionsAvailable is true
   act(() => ref.current!.clear());
   paste(editor, sourceId);
-  await waitFor(() => expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1));
+  await finishPaste(ref);
+  expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1);
   expect(ref.current!.getSnapshot().text.trim()).toBe(`session://${sourceId}`);
 
   // 6. UserMessageBody renders native session:// mention as the same clickable .cm-chip-session with data-chip
@@ -407,7 +457,8 @@ it("downgrades session:// capsules for legacy Runtimes, renders mixed native+inl
   const editor = screen.getByRole("textbox");
   act(() => ref.current!.clear());
   paste(editor, `session://${sourceId}`);
-  await waitFor(() => expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1));
+  await finishPaste(ref);
+  expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1);
   expect(ref.current!.getSnapshot().text.trim()).toBe(`session://${sourceId}`);
 
   const clipValues = new Map<string, string>();
@@ -423,7 +474,8 @@ it("downgrades session:// capsules for legacy Runtimes, renders mixed native+inl
   fireEvent.copy(editor, { clipboardData });
   // Pasting over the selected session replaces it without dropping the capsule.
   fireEvent.paste(editor, { clipboardData });
-  await waitFor(() => expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1));
+  await finishPaste(ref);
+  expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1);
   // Pasting at a collapsed caret when the session is already present deduplicates instead of doubling it.
   const endRange = document.createRange();
   endRange.selectNodeContents(editor);
@@ -431,48 +483,42 @@ it("downgrades session:// capsules for legacy Runtimes, renders mixed native+inl
   window.getSelection()!.removeAllRanges();
   window.getSelection()!.addRange(endRange);
   fireEvent.paste(editor, { clipboardData });
+  await finishPaste(ref);
   expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1);
   // Pasting into a cleared editor restores the session capsule.
   act(() => ref.current!.clear());
   fireEvent.paste(editor, { clipboardData });
-  await waitFor(() => expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1));
+  await finishPaste(ref);
+  expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1);
   expect(ref.current!.getSnapshot().text.trim()).toBe(`session://${sourceId}`);
 
   // 3. Selecting a source from multiple matches in the dialog persists matches so reopening keeps the source switcher.
   act(() => ref.current!.setSnapshot(snapshotFromText(`session://${secondId}`)));
   fireEvent.click(screen.getByRole("button", { name: "Session 019344b4" }));
   const multiDialog = await screen.findByRole("dialog");
-  selectOption(within(multiDialog).getByRole("combobox", { name: "Choose a session source" }), "This computer · Local project · Local copy");
+  selectOption(await within(multiDialog).findByRole("combobox", { name: "Choose a session source" }), "This computer · Local project · Local copy");
   fireEvent.click(within(multiDialog).getByRole("button", { name: "Apply" }));
   fireEvent.click(screen.getByRole("button", { name: "Local copy" }));
   expect(within(await screen.findByRole("dialog")).getByRole("combobox", { name: "Choose a session source" })).toBeTruthy();
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
 
-  // 4. Without explicit nativeMentionsAvailable, toggling excerpts on and back off remembers the original session:// URI query.
+  // 4. Previously saved excerpts keep their range when restored and cleared.
   cleanup();
   const subRef = createRef<ChipComposerHandle>();
-  const loadMentions = vi.fn(async () => [
-    nativeMentionCandidate({
-      id: `session:${sourceId}`,
-      label: "Design review",
-      category: "chat",
-      insertText: `session://${sourceId}?turns=-5`,
-    }),
-  ]);
-  render(wrap(client, <ChipComposer ref={subRef} secrets={false} sessionReferences loadMentions={loadMentions} />));
-  act(() => subRef.current!.openMention("@"));
-  fireEvent.mouseDown(await screen.findByRole("option", { name: /Design review/ }));
-  await waitFor(() => expect(subRef.current!.getSnapshot().text.trim()).toBe(`session://${sourceId}?turns=-5`));
-  fireEvent.click(screen.getByRole("button", { name: "Design review" }));
-  const excerptDialog = await screen.findByRole("dialog");
-  fireEvent.click((await within(excerptDialog).findAllByRole("checkbox"))[0]!);
-  fireEvent.click(within(excerptDialog).getByRole("button", { name: "Apply" }));
-  expect(subRef.current!.getSnapshot().text).toContain("<session-reference ");
+  const url = `session://${sourceId}?turns=-5`;
+  const stashed = snapshotFromDoc({ nodes: [{ type: "chip", chip: sessionReferenceChip({
+    sessionId: sourceId, nativeUrl: url, title: "Design review",
+    source: { targetId: null, workspaceId: localWorkspace, sessionId: sourceId },
+    messages: [{ role: "user", text: "Previously saved excerpt" }],
+  }, false) }] });
+  render(wrap(client, <ChipComposer ref={subRef} secrets={false} sessionReferences nativeMentionsAvailable />));
+  act(() => subRef.current!.setSnapshot(stashed));
   fireEvent.click(screen.getByRole("button", { name: /Design review.*1 attached/u }));
   const clearDialog = await screen.findByRole("dialog");
+  expect(within(clearDialog).getAllByRole("checkbox")).toHaveLength(1);
   fireEvent.click(within(clearDialog).getByRole("button", { name: "Clear selection" }));
   fireEvent.click(within(clearDialog).getByRole("button", { name: "Apply" }));
-  expect(subRef.current!.getSnapshot().text.trim()).toBe(`session://${sourceId}?turns=-5`);
+  expect(subRef.current!.getSnapshot().text.trim()).toBe(url);
 
   // 5. Mixed native session:// + excerpted <session-reference> renders both as capsules in UserMessageBody and round-trips queueEdit with richText.
   const excerptText = serializeSessionReference({ sessionId: secondId, messages: [{ role: "user", text: "Excerpt line" }] });
@@ -520,4 +566,112 @@ it("uses the latest language when async @chat: session locate completes after a 
     resolveLocate([{ workspaceId: localWorkspace, workspaceName: "Local project", entry: { sessionId: sourceId } }]);
   });
   expect(screen.getByRole("button", { name: "Session 019344b4" })).toBeTruthy();
+});
+
+it("keeps a different project's copy inline through queue edits, without swallowing the local @ selection", async () => {
+  const client = localClient();
+  const query = vi.spyOn(client, "query");
+  const ref = createRef<ChipComposerHandle>();
+  const url = `session://${sourceId}`;
+  const local = nativeMentionCandidate({ id: `session:${sourceId}`, label: "A copy", category: "chat", insertText: url });
+  render(wrap(client, <ChipComposer ref={ref} workspaceId="A" sessionReferences secrets={false} nativeMentionsAvailable loadMentions={async () => [local]} />));
+  act(() => ref.current!.insertChip({ kind: "session", label: "B copy", sessionReference: {
+    sessionId: sourceId, nativeUrl: url, source: { targetId: null, workspaceId: "B" as WorkspaceId, title: "B copy" }, messages: [],
+  } }));
+  const saved = ref.current!.getSnapshot();
+  expect(saved.text).toContain("<session-reference ");
+  act(() => ref.current!.setSnapshot(snapshotOfQueued({ ...saved, id: 1 })));
+  expect(screen.getByRole("button", { name: "B copy" })).toBeTruthy();
+  act(() => ref.current!.openMention("@"));
+  fireEvent.mouseDown(await screen.findByRole("option", { name: /A copy/ }));
+  const both = ref.current!.getSnapshot();
+  expect(both.richText).toContainEqual(expect.objectContaining({ type: "mention", url }));
+  expect(both.text).toContain(saved.text.trim());
+  expect(query.mock.calls.some(([name]) => name === "history.locate")).toBe(false);
+  const input = promptInputFromSnapshot(both, "ultrathink");
+  expect(input.text).toMatch(/^ultrathink\n/u);
+  expect(input.richText?.[0]).toBe("ultrathink\n");
+  // Wire-only history has no provenance: it must not invent a native link.
+  act(() => ref.current!.setSnapshot(snapshotOfQueued({ text: saved.text, richText: saved.richText!, id: 2 })));
+  expect(ref.current!.getSnapshot().text).toBe(saved.text);
+});
+
+it("waits for source lookup and retries an unavailable source after reopening", async () => {
+  mockDialog();
+  const client = localClient();
+  const query = client.query.bind(client);
+  let release!: (rows: unknown[]) => void;
+  let delayed = true, online = false;
+  vi.spyOn(client, "query").mockImplementation((async (name: string, input: unknown) => {
+    if (name !== "history.locate") return query(name as never, input as never);
+    if (delayed) return new Promise<unknown[]>(resolve => { release = resolve; });
+    return online ? [{ workspaceId: localWorkspace, entry: { sessionId: sourceId, title: "Reconnected" } }] : [];
+  }) as typeof client.query);
+  const ref = createRef<ChipComposerHandle>();
+  render(wrap(client, <ChipComposer ref={ref} secrets={false} sessionReferences nativeMentionsAvailable />));
+  const url = `session://${sourceId}`;
+  const atom = { type: "mention", url, category: "chat", label: "Imported" };
+  const editor = screen.getByRole("textbox");
+  fireEvent.paste(editor, { clipboardData: { files: [], getData: (type: string) => type === RICH_TEXT_CLIPBOARD_TYPE
+    ? JSON.stringify({ version: 1, richText: [atom] }) : type === "text/plain" ? url : "" } });
+  await waitFor(() => expect(release).toBeTypeOf("function"));
+  let ready = false;
+  const submission = ref.current!.waitForAttachments!().then(() => { ready = true; });
+  await Promise.resolve();
+  expect(ready).toBe(false);
+  delayed = false;
+  await act(async () => { release([]); await submission; });
+  expect(ref.current!.getSnapshot().text).toContain("<session-reference ");
+  fireEvent.click(screen.getByRole("button", { name: "Imported" }));
+  await screen.findByText("Source session not found");
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  online = true;
+  fireEvent.click(screen.getByRole("button", { name: "Imported" }));
+  expect(await screen.findByRole("heading", { name: "Reconnected" })).toBeTruthy();
+});
+
+it("preserves distinct excerpts and selectors, but replaces a keyed clipboard snapshot", async () => {
+  const client = localClient();
+  vi.spyOn(client, "query").mockResolvedValue([{ workspaceId: sourceWorkspace, entry: { sessionId: sourceId } }] as never);
+  const ref = createRef<ChipComposerHandle>();
+  render(wrap(client, <ChipComposer ref={ref} secrets={false} sessionReferences nativeMentionsAvailable workspaceId={sourceWorkspace} />));
+  const editor = screen.getByRole("textbox");
+  const frame = (text: string) => serializeSessionReference({ sessionId: sourceId, messages: [{ role: "user", text }] });
+  const text = `${frame("first")} vs ${frame("second")}`;
+  paste(editor, text);
+  expect(ref.current!.getSnapshot().text).toBe(text);
+  const first = `session://${sourceId}?turns=1`, second = `session://${sourceId}?turns=2`;
+  paste(editor, first); paste(editor, second);
+  await finishPaste(ref);
+  expect(ref.current!.getSnapshot().text).toContain(first);
+  expect(ref.current!.getSnapshot().text).toContain(second);
+
+  act(() => ref.current!.clear());
+  const issue = { kind: "issue" as const, number: 1, key: "repo/issue/1", title: "Example", url: "https://example.test/1", updatedAt: "now" };
+  const clipboard = (body: string) => {
+    const serialized = serializeGithubReference({ ...issue, text: body });
+    fireEvent.paste(editor, { clipboardData: { files: [], getData: (type: string) => type === RICH_TEXT_CLIPBOARD_TYPE
+      ? JSON.stringify({ version: 1, richText: [serialized, { type: "mention", url: first, category: "chat", label: "Previous chat" }] })
+      : type === "text/plain" ? serialized : "" } });
+  };
+  clipboard("old discussion"); clipboard("new discussion");
+  await finishPaste(ref);
+  expect(editor.querySelectorAll(".cm-chip-github")).toHaveLength(1);
+  expect(ref.current!.getSnapshot().text).not.toContain("old discussion");
+  expect(ref.current!.getSnapshot().text).toContain("new discussion");
+});
+
+it("keeps a native session mention atom when pasting into a composer without session lookup", () => {
+  const ref = createRef<ChipComposerHandle>();
+  render(<I18nProvider forcedLanguage="en"><PreviewModeProvider switchEnabled={false}>
+    <ChipComposer ref={ref} secrets={false} nativeMentionsAvailable />
+  </PreviewModeProvider></I18nProvider>);
+  const editor = screen.getByRole("textbox");
+  const url = `session://${sourceId}?turns=-2`;
+  fireEvent.paste(editor, { clipboardData: { files: [], getData: (type: string) => type === RICH_TEXT_CLIPBOARD_TYPE
+    ? JSON.stringify({ version: 1, richText: [{ type: "mention", url, category: "chat", label: "Previous chat" }] })
+    : type === "text/plain" ? url : "" } });
+  const snapshot = ref.current!.getSnapshot();
+  expect(snapshot.text).toBe(url);
+  expect(snapshot.richText).toEqual([{ type: "mention", category: "chat", url, label: "Previous chat" }]);
 });

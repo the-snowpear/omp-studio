@@ -343,6 +343,7 @@ const zhRaw = {
     excerpts: "附带的消息",
     idOnly: "仅发送会话 ID",
     nativeRead: "将由 Runtime 按需读取原会话",
+    scopedReadOnly: "此链接带有读取选项，不会从完整会话新增摘录；原始链接会保留。",
     noMessages: "此会话暂无可引用的消息",
     clear: "清除选择",
     user: "用户",

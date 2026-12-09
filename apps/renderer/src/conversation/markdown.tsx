@@ -37,7 +37,7 @@ export function RichTextAtomChip({ atom }: { atom: RichTextAtom }) {
     : atom.type === "model" ? <><strong>{atom.name}</strong><br /><code>{atom.selector}</code></>
       : (atom.type === "image" || atom.type === "video") && atom.link ? <><LocalFileImage src={atom.link} alt={label} /><small>{atom.dims ? `${atom.dims.w} × ${atom.dims.h}` : label}</small></> : null;
   return <span className="atom-hover"><span className={`cm-chip cm-chip-${atom.type} is-static`} tabIndex={preview ? 0 : undefined}
-    aria-label={label} data-copy={atom.type === "secret" ? atom.ephemeral ? "" : `@s:${atom.id}` : undefined}>
+    aria-label={label}>
     <Icon name={atom.type === "secret" ? "lock" : atom.type === "image" ? "image" : atom.type === "video" ? "play" : atom.type === "model" ? "bot" : "file"} extra="sm" />
     <span>{label}</span></span>{preview ? <span className="atom-hover-card" role="note">{preview}</span> : null}</span>;
 }

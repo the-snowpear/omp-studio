@@ -8,14 +8,7 @@ import { containsMagicKeyword, type MagicKeywordId } from "./magicKeywords";
 /** Sticky composer keywords (picker). Same three OMP magic words. */
 export type MagicKeyword = MagicKeywordId;
 
-/** True when `keyword` appears as a standalone prose token. */
-export function containsStandaloneKeyword(text: string, keyword: MagicKeyword): boolean {
-  return containsMagicKeyword(text, keyword);
-}
-
-/** Prepend the keyword on its own line when the draft does not already trigger it. */
-export function injectMagicKeyword(text: string, keyword: MagicKeyword | null): string {
-  if (keyword === null) return text;
-  if (containsStandaloneKeyword(text, keyword)) return text;
-  return `${keyword}\n${text}`;
+/** Prefix both wire representations with the same standalone keyword. */
+export function magicKeywordPrefix(text: string, keyword: MagicKeyword | null): string {
+  return keyword && !containsMagicKeyword(text, keyword) ? `${keyword}\n` : "";
 }

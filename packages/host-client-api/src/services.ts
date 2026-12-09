@@ -380,7 +380,7 @@ export interface HostCatalogEntry {
 export interface HostSessionCatalogProvider {
   /** Omit workspaceId to retain the active-workspace compatibility path. */
   list(input?: { readonly workspaceId?: WorkspaceId }): HostCatalogEntry[] | Promise<HostCatalogEntry[]>;
-  locate?(sessionId: string): Promise<readonly {
+  locate?(sessionId: string, input?: { readonly workspaceId?: WorkspaceId; readonly allowPrefix?: boolean }): Promise<readonly {
     readonly workspaceId: WorkspaceId;
     readonly workspaceName: string;
     readonly entry: HostCatalogEntry;

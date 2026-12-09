@@ -68,14 +68,18 @@ export class HistoryFacade {
   async query(request: ClientQueryRequest): Promise<ClientQueryResponse | undefined> {
     switch (request.queryName) {
       case "history.locate": {
-        const { sessionId } = request.input as ClientQueryRequest<"history.locate">["input"];
+        const { sessionId, workspaceId } = request.input as ClientQueryRequest<"history.locate">["input"];
         if (typeof sessionId !== "string" || sessionId.length === 0) {
           throw clientError("INVALID_ARGUMENT", "Session id is required");
         }
         const catalog = this.#context.options.catalog;
         if (!catalog.locate) throw clientError("CAPABILITY_UNAVAILABLE", "Session lookup is not available on this Host");
-        const matches = this.#context.options.evaluations?.sessionIds().has(sessionId) ? [] : await catalog.locate(sessionId);
-        const result = matches.map(match => ({ ...match, entry: this.#mapHistoryEntry(match.entry) }));
+        const matches = await catalog.locate(sessionId, { ...(workspaceId !== undefined && { workspaceId }), allowPrefix: true });
+        const hidden = this.#context.options.evaluations?.sessionIds();
+        const visible = matches.filter(match => !hidden?.has(match.entry.sessionId));
+        const lower = sessionId.toLowerCase();
+        const exact = visible.filter(match => match.entry.sessionId.toLowerCase() === lower);
+        const result = (exact.length ? exact : visible).map(match => ({ ...match, entry: this.#mapHistoryEntry(match.entry) }));
         return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
       }
       case "history.list": {
@@ -201,7 +205,8 @@ export class HistoryFacade {
     if (input.sessionId !== undefined && !catalog.some(entry => entry.sessionId === input.sessionId)) {
       const locate = this.#context.options.catalog.locate;
       if (locate !== undefined) {
-        const located = await locate.call(this.#context.options.catalog, input.sessionId);
+        const located = await locate.call(this.#context.options.catalog, input.sessionId,
+          input.workspaceId === undefined ? undefined : { workspaceId: input.workspaceId });
         const listed = new Set(catalog.map(entry => entry.sessionId));
         const extras = located
           .filter(row => input.workspaceId === undefined || row.workspaceId === input.workspaceId)

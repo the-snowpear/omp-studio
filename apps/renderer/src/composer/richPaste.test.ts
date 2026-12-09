@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { richPasteFromHtml, richPasteHasText } from "./richPaste";
+import { readRichClipboard, richPasteFromHtml, richPasteHasText, writeRichClipboard } from "./richPaste";
+
+it("keeps usable media links but pastes unowned media references as plain markers", () => {
+  const values = new Map<string, string>();
+  const data = { setData: (type: string, value: string) => values.set(type, value), getData: (type: string) => values.get(type) ?? "" };
+  const parts = [{ type: "image", n: 2, ref: 8 }, { type: "video", n: 1, ref: 3 }, { type: "image", n: 1, link: "diagram.png", ref: 4 }] as const;
+  const markers = ["[图2]", "$$VID3$$", { type: "image", n: 1, link: "diagram.png" }];
+  writeRichClipboard(data, parts, "source");
+  expect(readRichClipboard(data, "source")).toEqual(parts);
+  expect(readRichClipboard(data, "other")).toEqual(markers);
+  writeRichClipboard(data, parts);
+  expect(readRichClipboard(data)).toEqual(markers);
+});
 
 const text = (html: string, plain = "") => {
   const paste = richPasteFromHtml(html, plain);

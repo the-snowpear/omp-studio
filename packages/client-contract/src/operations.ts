@@ -135,7 +135,8 @@ export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, Con
   "capabilities.get": EmptyInput;
   "commands.getManifest": EmptyInput;
   "diagnostics.get": EmptyInput;
-  "history.locate": { readonly sessionId: SessionId };
+  /** Locate an exact ID or its case-insensitive prefix in registered projects. */
+  "history.locate": { readonly sessionId: string; readonly workspaceId?: WorkspaceId };
   "history.list": {
     readonly limit?: number;
     readonly offset?: number;

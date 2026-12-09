@@ -13,7 +13,7 @@ import { TurnDiffCard } from "./TurnDiffCard";
 import { compactRuleLabel, compactSummaryFoldable } from "./compactSummary";
 import type { AssistantSegment, TimelineRow } from "./conversationViewModel";
 import type { SubagentHubTarget, ThinkView, TurnFileChange } from "./toolMeta";
-import { UserMessageBody } from "./UserMessageBody";
+import { UserMessageBody, type CopyRichMessage } from "./UserMessageBody";
 import { afterConversationLayoutChange, beforeConversationLayoutChange } from "./conversationReflow";
 
 function formatTime(iso: string): string {
@@ -226,7 +226,7 @@ function concludingReplyText(segments: readonly AssistantSegment[]): Extract<Ass
   return last;
 }
 
-export function MessageCopyButton({ text, label }: { text: string; label?: string }) {
+export function MessageCopyButton({ text, label, copyRich }: { text: string; label?: string; copyRich?: CopyRichMessage | undefined }) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const [copied, setCopied] = useState(false);
@@ -244,17 +244,14 @@ export function MessageCopyButton({ text, label }: { text: string; label?: strin
       className="ev-msg-copy"
       aria-label={copied ? (zh ? "已复制" : "Copied") : label ?? (zh ? "复制消息" : "Copy message")}
       data-tip={copied ? (zh ? "已复制" : "Copied") : label ?? (zh ? "复制" : "Copy")}
-      onClick={() => {
-        const clipboard = typeof navigator === "object" ? navigator.clipboard : undefined;
-        if (!clipboard) return;
-        clipboard
-          .writeText(text)
-          .then(() => {
-            setCopied(true);
-            if (timerRef.current !== undefined) clearTimeout(timerRef.current);
-            timerRef.current = setTimeout(() => setCopied(false), 1500);
-          })
-          .catch(() => {});
+      onClick={event => {
+        const owner = event.currentTarget.ownerDocument;
+        const write = copyRich?.(owner) ? Promise.resolve() : owner.defaultView?.navigator.clipboard?.writeText(text);
+        write?.then(() => {
+          setCopied(true);
+          if (timerRef.current !== undefined) clearTimeout(timerRef.current);
+          timerRef.current = setTimeout(() => setCopied(false), 1500);
+        }).catch(() => {});
       }}
     >
       <Icon name={copied ? "check" : "copy"} extra="sm" />
@@ -274,10 +271,12 @@ function MessageCopyActions({ text }: { text: string }) {
 
 function MessageUserActions({
   text,
+  copyRich,
   restore,
   branch,
 }: {
   text: string;
+  copyRich?: CopyRichMessage;
   restore?: {
     disabled?: boolean;
     reason?: string;
@@ -317,7 +316,7 @@ function MessageUserActions({
           <Icon name="branch" extra="sm" />
         </button>
       ) : null}
-      {text.length > 0 ? <MessageCopyButton text={text} /> : null}
+      {text.length > 0 ? <MessageCopyButton text={text} copyRich={copyRich} /> : null}
     </div>
   );
 }
@@ -777,9 +776,10 @@ export const ConversationItemView = memo(function ConversationItemView({
           {...(restore === undefined && branch === undefined && row.text.length === 0
             ? {}
             : {
-                actions: (
+                actions: (copyRich: CopyRichMessage) => (
                   <MessageUserActions
                     text={row.text}
+                    copyRich={copyRich}
                     {...(restore === undefined ? {} : { restore })}
                     {...(branch === undefined ? {} : { branch })}
                   />

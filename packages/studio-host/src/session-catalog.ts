@@ -68,8 +68,8 @@ export interface SessionCatalogOptions {
   allowedCwd?: string;
   /** Include sessions with no conversation messages when sweeping a workspace. */
   includeEmptySessions?: boolean;
-  /** Find exact ids across registered workspaces in one catalog scan. */
-  locate?: ({ readonly sessionId: string } | { readonly sessionIds: readonly string[] }) & {
+  /** Match header IDs across registered workspaces in one catalog scan. Batches are exact. */
+  locate?: ({ readonly sessionId: string; readonly allowPrefix?: boolean } | { readonly sessionIds: readonly string[] }) & {
     readonly workspaces: readonly { workspaceId: string; canonicalPath: string }[];
   };
   /** Includes ordinary/unmarked OMP CLI sessions and unknown future origins. */
@@ -79,12 +79,9 @@ export interface SessionCatalogOptions {
 }
 
 interface ParsedHeader {
-  lastActivityAt?: string;
   id: string;
   /** Runtime metadata alone is not a conversation; at least one message must exist. */
   hasConversationMessage: boolean;
-  waitingForApproval?: boolean;
-  lastTurnError?: boolean;
   timestamp?: string;
   title?: string;
   studioOrigin?: string;
@@ -118,6 +115,7 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
   const allowedCwd = options.allowedCwd;
   const lookup = options.locate;
   const requestedIds = lookup && new Set("sessionIds" in lookup ? lookup.sessionIds : [lookup.sessionId]);
+  const idPrefix = lookup && "sessionId" in lookup && lookup.allowPrefix ? lookup.sessionId.toLowerCase() : undefined;
   const workspaceIds = lookup && new Map(lookup.workspaces.map(workspace =>
     [workspacePathKey(workspace.canonicalPath), workspace.workspaceId],
   ));
@@ -150,12 +148,12 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
     if (metadata.size > maxSessionBytes) return { note: "OVERSIZE_SKIPPED" };
     const header = await cachedSessionHeader(file, metadata, archived ? prefixBytes : Math.min(prefixBytes, metadata.size), maxSessionBytes);
     if (header === undefined) return { note: "CORRUPT_SKIPPED" };
-    // List views hide sessions without a conversation message yet (freshly
-    // created, never sent). An explicit single-session lookup may legitimately
-    // target exactly such a session — the renderer resolves provisional
-    // (unsent) rows through it for resume, archive and delete.
-    if (requestedIds && !requestedIds.has(header.id)) return {};
-    if (!header.hasConversationMessage && options.includeEmptySessions !== true && !requestedIds) return {};
+    // Lists and partial-prefix lookups hide never-sent sessions. Exact IDs
+    // (including batches) may still target provisional rows for resume, archive
+    // and delete; full IDs in prefix mode retain case-insensitive matching.
+    const exactIdMatch = requestedIds?.has(header.id) || (idPrefix !== undefined && header.id.toLowerCase() === idPrefix);
+    if (requestedIds && !exactIdMatch && !(idPrefix && header.id.toLowerCase().startsWith(idPrefix))) return {};
+    if (!header.hasConversationMessage && options.includeEmptySessions !== true && !exactIdMatch) return {};
     const workspaceId = header.cwd === undefined ? undefined : workspaceIds?.get(workspacePathKey(header.cwd));
     if (lookup && workspaceId === undefined) return {};
     if (allowedCwd !== undefined && (header.cwd === undefined || !sameWorkspaceCwd(header.cwd, allowedCwd))) {
@@ -163,6 +161,13 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
     }
     const origin = classifyOrigin(header.studioOrigin);
     if (origin !== "studio" && !includeCliSessions) return {};
+    // Reference lookups only need the header; exact/batch catalog reads and
+    // history lists still carry their normal activity timestamp and badges.
+    let activity: Awaited<ReturnType<typeof readSessionActivity>> | undefined;
+    if (idPrefix === undefined && !archived) {
+      try { activity = await readSessionActivity(file, metadata.size, metadata.mtimeMs); }
+      catch { return { note: "CORRUPT_SKIPPED" }; }
+    }
     const title = sanitizeTitle(header.title);
     const createdAt = normalizeTimestamp(header.timestamp);
     return {
@@ -172,10 +177,10 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
         origin,
         archived,
         pinned: pinnedSessionIds.has(header.id),
-        ...(header.waitingForApproval ? { waitingForApproval: true } : {}),
-        ...(header.lastTurnError ? { lastTurnError: true } : {}),
+        ...(activity?.waiting && { waitingForApproval: true }),
+        ...(activity?.lastTurnError && { lastTurnError: true }),
         modifiedAt: metadata.mtime.toISOString(),
-        ...(header.lastActivityAt && { lastActivityAt: header.lastActivityAt }),
+        ...(activity?.lastActivityAt && { lastActivityAt: activity.lastActivityAt }),
         sizeBytes: metadata.size,
         ...(title === undefined ? {} : { title }),
         ...(createdAt === undefined ? {} : { createdAt }),
@@ -265,12 +270,6 @@ async function cachedSessionHeader(
   let header: ParsedHeader | undefined;
   try {
     header = await readSessionHeader(file, byteLimit, maxSessionBytes);
-    if (header && !file.endsWith(".gz")) {
-      const activity = await readSessionActivity(file, metadata.size, metadata.mtimeMs);
-      header.waitingForApproval = activity.waiting;
-      header.lastTurnError = activity.lastTurnError;
-      if (activity.lastActivityAt) header.lastActivityAt = activity.lastActivityAt;
-    }
   } catch {
     // The file vanished or became unreadable between lstat and open.
     return undefined;

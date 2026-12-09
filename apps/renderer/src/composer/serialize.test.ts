@@ -5,6 +5,7 @@ import {
   displayDocForUserMessage,
   displayDocFromSerializedText,
   hasSerializedReference,
+  parseSessionText,
   quoteMentionPath,
   serializeChip,
   serializeDoc,
@@ -12,7 +13,8 @@ import {
   snapshotFromText,
   snapshotFromTextAndImages,
 } from "./serialize";
-import { canUseNativeSessionReference, mergeLocatedSessionReference } from "./sessionReference";
+import { canUseNativeSessionReference, serializeSessionReference } from "./sessionReference";
+import { parseSessionUri } from "./sessionUri";
 import { richTextToComposerDoc } from "./richTextAdapter";
 import { attachUserThumbs } from "../conversation/userMessageThumbs";
 
@@ -317,8 +319,8 @@ describe("displayDocFromSerializedText", () => {
         chip: expect.objectContaining({
           kind: "session",
           label: "会话 019344b4",
-          sessionReference: { sessionId: id, messages: [] },
-          atom: { type: "mention", url: `session://${id}`, category: "chat", label: "会话 019344b4" },
+          sessionReference: { sessionId: id, nativeUrl: `session://${id}`, messages: [] },
+          atom: { type: "mention", url: `session://${id}`, category: "chat", label: `session://${id}` },
         }),
       },
       { type: "text", value: " 继续" },
@@ -360,19 +362,20 @@ describe("displayDocFromSerializedText", () => {
     const english = displayDocFromSerializedText(`See session://${id}.`, undefined, false);
     expect(english.nodes).toEqual([
       { type: "text", value: "See " },
-      { type: "chip", chip: expect.objectContaining({ kind: "session", sessionReference: { sessionId: id, messages: [] } }) },
+      { type: "chip", chip: expect.objectContaining({ kind: "session", sessionReference: { sessionId: id, nativeUrl: `session://${id}`, messages: [] } }) },
       { type: "text", value: "." },
     ]);
 
     const chinese = snapshotFromText(`参考 session://${id}。`);
     expect(chinese.doc.nodes).toEqual([
       { type: "text", value: "参考 " },
-      { type: "chip", chip: expect.objectContaining({ kind: "session", sessionReference: { sessionId: id, messages: [] } }) },
+      { type: "chip", chip: expect.objectContaining({ kind: "session", sessionReference: { sessionId: id, nativeUrl: `session://${id}`, messages: [] } }) },
       { type: "text", value: "。" },
     ]);
 
     expect(canUseNativeSessionReference({ sessionId: id, matches: [], messages: [] }, { nativeAvailable: true })).toBe(false);
-    expect(canUseNativeSessionReference({ sessionId: id, messages: [] }, { nativeAvailable: true })).toBe(true);
+    expect(canUseNativeSessionReference({ sessionId: id, messages: [] }, { nativeAvailable: true })).toBe(false);
+    expect(canUseNativeSessionReference({ sessionId: id, nativeUrl: `session://${id}`, messages: [] }, { nativeAvailable: true })).toBe(true);
   });
 
   it("round-trips mixed native and excerpted session capsules through RichText and preserves Markdown/code/Chinese boundaries", () => {
@@ -414,7 +417,7 @@ describe("displayDocFromSerializedText", () => {
     const chinesePause = displayDocFromSerializedText(`参考 session://${firstId}、继续`, undefined, true);
     expect(chinesePause.nodes).toEqual([
       { type: "text", value: "参考 " },
-      { type: "chip", chip: expect.objectContaining({ kind: "session", sessionReference: { sessionId: firstId, messages: [] } }) },
+      { type: "chip", chip: expect.objectContaining({ kind: "session", sessionReference: { sessionId: firstId, nativeUrl: `session://${firstId}`, messages: [] } }) },
       { type: "text", value: "、继续" },
     ]);
 
@@ -425,12 +428,108 @@ describe("displayDocFromSerializedText", () => {
     ]) {
       expect(displayDocFromSerializedText(literal, undefined, false).nodes.some(node => node.type === "chip" && node.chip.kind === "session")).toBe(false);
     }
+  });
+});
 
-    const remoteMatch = { targetId: "ssh", workspaceId: "ws-remote" as never, title: "Remote copy" };
-    expect(mergeLocatedSessionReference(
-      { sessionId: firstId, messages: [] },
-      [remoteMatch],
-      { isCrossEnvironment: () => true, allowCrossEnvironmentFallback: false },
-    )).toBeNull();
+describe("trusted session text", () => {
+  it("preserves the native selector and query, Studio excerpts, and exact surrounding prose on restore", () => {
+    const prefix = "019344b4-5c0";
+    const url = `session://${prefix}?detail=user:full,call:brief&turns=-4,-1:L2-L5,-2:raw`;
+    const messages = [{ role: "user" as const, text: "Leave session://face, @team and [Img2] quoted." }];
+    const frame = serializeSessionReference({ sessionId: "other-chat", messages });
+    const before = "@team [Img2] 对照「", between = "」和 ", after = " @src/App.tsx /skill:review";
+    const text = before + url + between + frame + after;
+    const nodes = [
+      { type: "text", value: before },
+      { type: "chip", chip: { kind: "session", sessionReference: { sessionId: prefix, nativeUrl: url }, atom: { url } } },
+      { type: "text", value: between },
+      { type: "chip", chip: { kind: "session", sessionReference: { sessionId: "other-chat", messages } } },
+      { type: "text", value: after },
+    ];
+    expect(parseSessionText(text, false)).toMatchObject(nodes);
+    const snapshot = snapshotFromText(text);
+    expect(snapshot.doc.nodes).toMatchObject(nodes);
+    expect(snapshot.text).toBe(text);
+    expect(snapshot.richText).toEqual([before, expect.objectContaining({ type: "mention", url }), between, frame, after]);
+    const plain = `@team [Img2] ${url}`;
+    expect(snapshotFromText(plain).doc.nodes[0]).toEqual({ type: "text", value: "@team [Img2] " });
+    expect(snapshotFromText(plain).text).toBe(plain);
+  });
+
+  it("recognizes short ID prefixes and line ranges outside Markdown code and explicit links", () => {
+    const url = "session://0193:L2-L9,-3:raw";
+    const onward = "session://aBc:7..";
+    const literal = [
+      "Run ``read " + url + " `verbatim` ``",
+      `[see [notes] ${url}]( ${url} "read" )`, `[past]: ${url}`,
+      "````text", "```", `read ${url}`, "````", "~~~", url, "~~~",
+    ].join("\n");
+    const text = `${literal}\n见（${url}）、“${onward}”。`;
+    const expected = [
+      { type: "text", value: `${literal}\n见（` },
+      { type: "chip", chip: { sessionReference: { sessionId: "0193", nativeUrl: url } } },
+      { type: "text", value: "）、“" },
+      { type: "chip", chip: { sessionReference: { sessionId: "aBc", nativeUrl: onward } } },
+      { type: "text", value: "”。" },
+    ];
+    expect(parseSessionText(text, true)).toMatchObject(expected);
+    expect(displayDocFromSerializedText(text, undefined, false).nodes).toMatchObject(expected);
+    expect(serializeDoc({ nodes: parseSessionText(text, false) }).text).toBe(text);
+  });
+
+  it("restores real Studio frames but leaves framed Markdown examples literal in history and rich text", () => {
+    const messages = [{ role: "assistant" as const, text: "An unbalanced ` inside a genuine excerpt." }];
+    const frame = serializeSessionReference({ sessionId: "past", messages });
+    const examples = "Inline: `" + frame + "`\n~~~md\n" + frame + "\n~~~\nActual: ";
+    const text = examples + frame;
+    const expected = [
+      { type: "text", value: examples },
+      { type: "chip", chip: { kind: "session", sessionReference: { sessionId: "past", messages } } },
+    ];
+    expect(parseSessionText(text, false)).toMatchObject(expected);
+    expect(richTextToComposerDoc([text], { zh: false }).nodes).toMatchObject(expected);
+  });
+
+  it("only accepts a complete standalone pasted URL, not a query followed by prose", () => {
+    const id = "019344b4-5c01-7450-a3c4-fc7a91c3d6fb";
+    const url = `session://${id}?turns=-1`;
+    expect(parseSessionUri(url)).toBe(id);
+    for (const note of ["（上一轮）", "。", "见上文", " (last turn)", "."]) {
+      expect(parseSessionUri(url + note)).toBeUndefined();
+      expect(parseSessionText(url + note, false)).toMatchObject([
+        { type: "chip", chip: { sessionReference: { sessionId: id, nativeUrl: url } } },
+        { type: "text", value: note },
+      ]);
+    }
+  });
+
+  it("does not reinterpret a session:// pathname as its authority's conversation", () => {
+    const path = "session://019344b4/assets/log?turns=-2";
+    const text = `Resource ${path} (or session:// for the index)`;
+    expect(parseSessionText(text, false)).toEqual([{ type: "text", value: text }]);
+    const atom = { type: "mention", url: path, label: "log", category: "file" } as const;
+    expect(richTextToComposerDoc([atom]).nodes).toMatchObject([{ type: "chip", chip: { kind: "file", atom } }]);
+  });
+
+  it("keeps both model and session capsules when snapshotFromText restores a combined prompt", () => {
+    const url = "session://019344b4-5c01-7450-a3c4-fc7a91c3d6fb?turns=-2";
+    const text = `^anthropic/claude-sonnet compare ${url}`;
+    const snapshot = snapshotFromText(text);
+    expect(snapshot.doc.nodes).toMatchObject([
+      { type: "chip", chip: { kind: "model", name: "anthropic/claude-sonnet" } },
+      { type: "text", value: " compare " },
+      { type: "chip", chip: { kind: "session", sessionReference: { sessionId: "019344b4-5c01-7450-a3c4-fc7a91c3d6fb", nativeUrl: url }, atom: { type: "mention", url } } },
+    ]);
+    expect(snapshot.text).toBe(text);
+  });
+
+  it("resets unclosed Markdown links at blank lines so later paragraphs still parse session URLs", () => {
+    const url = "session://019344b4";
+    const text = `[unclosed](https://example.com/a\n\nCheck ${url} (notes).`;
+    expect(parseSessionText(text, false)).toMatchObject([
+      { type: "text", value: "[unclosed](https://example.com/a\n\nCheck " },
+      { type: "chip", chip: { kind: "session", sessionReference: { sessionId: "019344b4", nativeUrl: url } } },
+      { type: "text", value: " (notes)." },
+    ]);
   });
 });

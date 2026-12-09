@@ -87,7 +87,7 @@ import { SessionModelRecovery } from "../models/SessionModelRecovery";
 import { RuntimeQueueBar } from "../composer/RuntimeQueueBar";
 import { ScheduledPromptsBar, type ScheduledPromptAction, type ScheduledPromptsHandle } from "../composer/ScheduledPromptsBar";
 import { MessageQueueBar, type QueuedMessage } from "../MessageQueueBar";
-import { injectMagicKeyword, type MagicKeyword } from "../composerMode";
+import type { MagicKeyword } from "../composerMode";
 import { RuntimeLossBanner } from "../RuntimeLossBanner";
 import { ToastHost } from "../ToastHost";
 import { OmpLogsPanel } from "../panels/OmpLogsPanel";
@@ -1715,10 +1715,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       onPreviewDone: () => { if (marks) setStatusToast(zhRef.current ? "演示：已从这条消息新建会话（未调用 Host）" : "Demo: branched a new session from this message (Host not called)"); },
     });
   };
-  const promptInputOf = (payload: ComposerSnapshot): PromptTextInput => {
-    const text = injectMagicKeyword(payload.text.trim(), magicKeyword);
-    return promptInputFromSnapshot(payload, text);
-  };
+  const promptInputOf = (payload: ComposerSnapshot): PromptTextInput => promptInputFromSnapshot(payload, magicKeyword);
   const prepareComposerSession = async (signal: AbortSignal): Promise<string> => {
     const expected = selectedTargetRef.current;
     signal.throwIfAborted();
@@ -2052,10 +2049,11 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       setSending(false);
     }
   };
-  const sendFollowUp = async () => {
+  const dispatchFollowUpNow = async () => {
     if (!followUpEnabled || promptDispatchGate.busy) return;
+    const payload = takeComposerSnapshot();
+    if (snapshotIsEmpty(payload)) return;
     setComposerError(undefined);
-    const payload = composerInputRef.current?.getSnapshot() ?? draftLive.current;
     replaceDraft(emptySnapshot());
     if (!(await dispatchPrompt(payload, { asFollowUp: true }))) {
       replaceDraft(payload);
@@ -2074,7 +2072,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     };
   };
   const snapshotOfEntry = (entry: QueuedMessage): ComposerSnapshot => snapshotOfQueued(entry);
-  const activeQueue = (): QueuedMessage[] => (preview ? previewQueue : queuedMessages);
+  const activeQueue = (): QueuedMessage[] => (preview ? previewQueueRef.current : queuedMessagesRef.current);
   /** 排队栏当前要显示的条目（本会话的本地草稿；预览时为演示队列）。 */
   const sessionQueue = preview ? previewQueue : visibleQueuedMessages(queuedMessages, composerOwner);
   const applyQueueEditResult = (result: {
@@ -2082,29 +2080,32 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     readonly editing: QueueEditState | undefined;
     readonly composer: ComposerSnapshot;
   }) => {
-    if (preview) setPreviewQueue([...result.queue]);
-    else setQueuedMessages([...result.queue]);
+    const nextQueue = [...result.queue];
+    if (preview) { previewQueueRef.current = nextQueue; setPreviewQueue(nextQueue); }
+    else { queuedMessagesRef.current = nextQueue; setQueuedMessages(nextQueue); }
+    queueEditRef.current = result.editing;
     setQueueEdit(result.editing);
     replaceDraft(result.composer);
     setComposerError(undefined);
   };
-  const commitQueuedEdit = () => {
-    if (queueEdit === undefined) return;
+  const commitQueuedEditNow = () => {
+    const editing = queueEditRef.current;
+    if (editing === undefined) return;
     applyQueueEditResult(commitQueueEdit({
       queue: activeQueue(),
-      editing: queueEdit,
+      editing,
       composer: takeComposerSnapshot(),
     }));
   };
   const cancelQueuedEdit = () => {
-    if (queueEdit === undefined) return;
-    applyQueueEditResult(cancelQueueEdit({ queue: activeQueue(), editing: queueEdit }));
+    if (queueEditRef.current === undefined) return;
+    applyQueueEditResult(cancelQueueEdit({ queue: activeQueue(), editing: queueEditRef.current }));
     composerInputRef.current?.focus();
   };
   // ---- 流式期间 Enter 的本地排队栏：编辑留在原位、Composer 内改、立刻发送 / 删除；run 结束后自动 flush ----
-  const enqueueDraft = () => {
-    if (queueEdit !== undefined) {
-      commitQueuedEdit();
+  const enqueueDraftNow = () => {
+    if (queueEditRef.current !== undefined) {
+      commitQueuedEditNow();
       return;
     }
     const payload = takeComposerSnapshot();
@@ -2118,8 +2119,32 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     }
     if (!composerRunning) return;
     if (!can("core.followUp")) { setComposerError(zhRef.current ? "当前 Runtime 不支持消息队列，输入已保留为草稿。" : "Queue unavailable; input kept as a draft."); return; }
-    void sendFollowUp();
+    void dispatchFollowUpNow();
   };
+  const composerReadyActionRef = useRef({
+    dispatchFollowUpNow, commitQueuedEditNow, enqueueDraftNow,
+    preview, selectedSessionId, selectedThreadId, executionTargetId: executionTarget.id, workbenchVisible,
+  });
+  composerReadyActionRef.current = {
+    dispatchFollowUpNow, commitQueuedEditNow, enqueueDraftNow,
+    preview, selectedSessionId, selectedThreadId, executionTargetId: executionTarget.id, workbenchVisible,
+  };
+  const afterAttachments = async (run: (latest: typeof composerReadyActionRef.current) => void | Promise<void>) => {
+    const editing = queueEditRef.current;
+    const before = composerReadyActionRef.current;
+    if (await composerInputRef.current?.waitForAttachments?.() === false) return;
+    const latest = composerReadyActionRef.current;
+    if (queueEditRef.current !== editing || latest.preview !== before.preview ||
+      latest.selectedSessionId !== before.selectedSessionId || latest.selectedThreadId !== before.selectedThreadId ||
+      latest.executionTargetId !== before.executionTargetId || !latest.workbenchVisible) return;
+    await run(latest);
+  };
+  const sendFollowUp = () => afterAttachments(latest => latest.dispatchFollowUpNow());
+  const commitQueuedEdit = () => {
+    if (queueEditRef.current === undefined) return Promise.resolve();
+    return afterAttachments(latest => latest.commitQueuedEditNow());
+  };
+  const enqueueDraft = () => afterAttachments(latest => latest.enqueueDraftNow());
   const editQueuedMessage = (entry: QueuedMessage) => {
     const composer = takeComposerSnapshot();
     const queue = activeQueue();
@@ -2142,12 +2167,16 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   };
   // 「插入纠偏」：流式走 core.steer，打断当前回合（当前工具跑完后跳过尚未开始的
   // 调用，立刻处理这条）。空闲时等价于直接 prompt。预览模式只从本地列表移除。
-  const sendQueuedNow = async (entry: QueuedMessage) => {
+  const dispatchQueuedNow = async (entry: QueuedMessage) => {
+    if (!preview && (sending || (running ? !steerNowEnabled : busy))) return;
     let target = entry;
-    if (queueEdit?.entryId === entry.id) {
+    const editing = queueEditRef.current;
+    if (editing?.entryId === entry.id) {
+      const queue = preview ? previewQueueRef.current : queuedMessagesRef.current;
+      if (!queue.some(item => item.id === entry.id)) return;
       const result = commitQueueEdit({
-        queue: activeQueue(),
-        editing: queueEdit,
+        queue,
+        editing,
         composer: takeComposerSnapshot(),
       });
       applyQueueEditResult(result);
@@ -2155,6 +2184,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       if (updated === undefined) return;
       target = updated;
     }
+    const queueAfterEdit = preview ? previewQueueRef.current : queuedMessagesRef.current;
+    if (!queueAfterEdit.some(item => item.id === target.id)) return;
     if (preview) {
       setPreviewQueue((queue) => queue.filter((item) => item.id !== target.id));
       return;
@@ -2208,6 +2239,21 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     } finally {
       setSending(false);
     }
+  };
+  const queuedDispatchRef = useRef({ dispatch: dispatchQueuedNow, preview, selectedSessionId, selectedThreadId, executionTargetId: executionTarget.id, workbenchVisible });
+  queuedDispatchRef.current = { dispatch: dispatchQueuedNow, preview, selectedSessionId, selectedThreadId, executionTargetId: executionTarget.id, workbenchVisible };
+  const sendQueuedNow = async (entry: QueuedMessage) => {
+    const editing = queueEditRef.current;
+    const before = queuedDispatchRef.current;
+    if (editing?.entryId === entry.id) {
+      if (await composerInputRef.current?.waitForAttachments?.() === false) return;
+      const current = queuedDispatchRef.current;
+      if (!composerInputRef.current || queueEditRef.current !== editing || current.preview !== before.preview ||
+        current.selectedSessionId !== before.selectedSessionId || current.selectedThreadId !== before.selectedThreadId ||
+        current.executionTargetId !== before.executionTargetId ||
+        !current.workbenchVisible) return;
+    }
+    await queuedDispatchRef.current.dispatch(entry);
   };
   // 一次有界遍历后本地过滤；Git 变更立即失效，非 Git 目录短期到期后重读。
   const fileIndex = useMemo(
@@ -3018,7 +3064,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               <div className="composer-ctx" aria-label={zh ? "已引用的上下文" : "Referenced context"} role="group" />
               <label className="sr-only" htmlFor="composerInput">{zh ? "消息输入框。发送给 Runtime 的文本。" : "Message input box. Text to send to the Runtime."}</label>
               <ChipComposer
-                nativeMentionsAvailable={preview || can("composer.mentions.read")}
+                nativeMentionsAvailable={preview || can("richText.submit")}
+                mentionCatalogAvailable={preview || can("composer.mentions.read")}
                 {...(!preview && composerOwner && can("composer.attachment.import") ? {
                   importAttachment: (name: string, data: string, options?: { onProgress?: (percent: number) => void; signal?: AbortSignal }) =>
                     importComposerAttachment(client, composerOwner, name, data, options),
