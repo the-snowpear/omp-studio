@@ -1,5 +1,5 @@
 import { RuntimeToolProvider, type RuntimeToolScope } from "./ShellView";
-import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode, type RefObject } from "react";
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { ActivityLine } from "./ActivityLine";
@@ -27,6 +27,7 @@ import { useConversationViewLease } from "./conversationViews";
 import { useConversationView } from "../conversationWorkspace/Context";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 import { useConversationReading, type ConversationReadingMemory } from "./useConversationReading";
+import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { motionReduced } from "../motion";
 import { useI18n } from "../i18n";
 
@@ -136,12 +137,12 @@ export function ConversationPane({
   const scrollerRef = externalScrollerRef ?? localScrollerRef;
   const conversation = useConversationView();
   const execution = useExecutionTarget();
-  const [readingMemory] = useState<ConversationReadingMemory | undefined>(() => {
+  const readingMemory = useMemo<ConversationReadingMemory | undefined>(() => {
     if (!conversation) return undefined;
     let memory = execution.memory.get("conversation-reading") as ConversationReadingMemory | undefined;
     if (!memory) { memory = {}; execution.memory.set("conversation-reading", memory); }
     return memory;
-  });
+  }, [conversation?.document.id, execution.memory]);
   const beforeDetach = useMemo(() => conversation ? (save: () => void) =>
     conversation.store.hosts.onBeforeDetach(conversation.document.id, save) : undefined,
   [conversation?.store, conversation?.document.id]);
@@ -425,6 +426,18 @@ export function ConversationPane({
   const visualStreaming = switchState.phase === "leaving"
     ? tailStreaming(heldBody?.rows ?? [])
     : streaming;
+
+  // The session controller may have data while the view still displays its
+  // outgoing body or is restoring a hidden scroll anchor.
+  const visibleTranscript = !demo && !standby && !showWelcome && displayRows.length > 0
+    && (conversation?.visible ?? true) && (switchState.phase === "revealing" || switchState.phase === "idle");
+  const markedTranscript = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!visibleTranscript) { markedTranscript.current = undefined; return; }
+    if (!sessionSwitchPerformance.enabled() || markedTranscript.current === switchKey) return;
+    markedTranscript.current = switchKey;
+    performance.mark("conversation-visible-body-commit");
+  }, [visibleTranscript, switchKey]);
 
   useEffect(() => {
     jumpToLatestSlot?.({ visible: scroll.hasNewContent, jumpToLatest: scroll.jumpToLatest });

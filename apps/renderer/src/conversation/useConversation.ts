@@ -6,7 +6,7 @@ import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { conversationBodyReady } from "../conversationWorkspace/projectReads";
 import { useI18n } from "../i18n";
 
-export type UseConversationInput = { readonly preview: boolean; readonly client: ConversationClient | null; readonly identity: ConversationIdentity | null; readonly canRead: boolean; readonly runtimeConnected: boolean; readonly syncRevision?: number; readonly deferHydrate?: boolean; readonly previewThreadId?: string };
+export type UseConversationInput = { readonly preview: boolean; readonly client: ConversationClient | null; readonly identity: ConversationIdentity | null; readonly canRead: boolean; readonly runtimeConnected: boolean; readonly syncRevision?: number; readonly deferHydrate?: boolean; readonly previewThreadId?: string; readonly enabled?: boolean };
 export type UseConversationResult = ConversationSnapshot & { readonly engine: ConversationEngine; loadOlder: () => void; reload: () => Promise<void>; restoreFromUser: (itemId: string) => boolean; trackPending: (pending: PendingUser) => void; failPending: (requestId: string, error: string) => void; dropPending: (requestId: string) => void; settleOpenTurns: () => boolean };
 
 export function retainConversationWhileRemounting(current: ConversationSnapshot, previous: ConversationSnapshot | undefined, sessionId: ConversationIdentity["sessionId"] | undefined): ConversationSnapshot {
@@ -19,22 +19,22 @@ export function useConversation(input: UseConversationInput): UseConversationRes
   const { resolvedLanguage } = useI18n();
   const previewLocale = input.preview ? resolvedLanguage : "";
   const liveConnected = Boolean(input.runtimeConnected && input.identity?.runtimeEpoch !== undefined);
-  const engine = useMemo(() => createConversationEngine(defaultConversationEngineInput({ ...input, runtimeConnected: liveConnected, zh: input.preview ? resolvedLanguage === "zh" : undefined })), [input.preview, input.client, input.identity?.sessionId, input.identity?.runtimeEpoch, input.identity?.transcriptRevision, input.canRead, liveConnected, input.deferHydrate, input.previewThreadId, previewLocale]);
-  useEffect(() => { engine.start(); return () => engine.dispose(); }, [engine]);
+  const engine = useMemo(() => createConversationEngine(defaultConversationEngineInput({ ...input, ...(input.enabled === false ? { preview: false, client: null, identity: null, canRead: false } : {}), runtimeConnected: liveConnected, zh: input.preview ? resolvedLanguage === "zh" : undefined })), [input.enabled, input.preview, input.client, input.identity?.sessionId, input.identity?.runtimeEpoch, input.identity?.transcriptRevision, input.canRead, liveConnected, input.deferHydrate, input.previewThreadId, previewLocale]);
+  useEffect(() => { if (input.enabled !== false) engine.start(); return () => engine.dispose(); }, [engine, input.enabled]);
   useEffect(() => {
-    if (input.preview) return;
+    if (input.preview || input.enabled === false) return;
     const restored = (event: Event) => {
       if ((event as CustomEvent<{ sessionId: string }>).detail.sessionId === input.identity?.sessionId) void engine.reload();
     };
     window.addEventListener("omp-time-travel-restored", restored);
     return () => window.removeEventListener("omp-time-travel-restored", restored);
-  }, [engine, input.preview, input.identity?.sessionId]);
+  }, [engine, input.preview, input.identity?.sessionId, input.enabled]);
   const lastSync = useRef({ engine, revision: input.syncRevision });
   useEffect(() => {
     const previous = lastSync.current;
     lastSync.current = { engine, revision: input.syncRevision };
-    if (previous.engine === engine && previous.revision !== input.syncRevision && !input.preview) void engine.reload();
-  }, [engine, input.syncRevision, input.preview]);
+    if (previous.engine === engine && previous.revision !== input.syncRevision && !input.preview && input.enabled !== false) void engine.reload();
+  }, [engine, input.syncRevision, input.preview, input.enabled]);
   // The workbench consumes only low-frequency metadata. Token/tool deltas are
   // subscribed inside ConversationPane so they cannot wake the whole canvas.
   const current = useSyncExternalStore(engine.subscribeMetadata, engine.getMetadataSnapshot, engine.getMetadataSnapshot);
@@ -54,7 +54,8 @@ export function useConversation(input: UseConversationInput): UseConversationRes
      settled, when the target is a different session, and on unmount — a
      component that is gone must not be the last owner of a transcript window. */
   const previous = useRef<ConversationSnapshot | undefined>(undefined);
-  const retained = retainConversationWhileRemounting(current, previous.current, input.identity?.sessionId);
+  const retained = input.enabled === false ? current : retainConversationWhileRemounting(current, previous.current, input.identity?.sessionId);
+  if (input.enabled === false) previous.current = undefined;
   if (retained.rows.length > 0) previous.current = retained;
   else if (current.state.hydrateStatus === "ready" || current.state.hydrateStatus === "error" || current.state.hydrateStatus === "unavailable") previous.current = undefined;
   if (previous.current !== undefined && previous.current.state.identity?.sessionId !== input.identity?.sessionId) previous.current = undefined;

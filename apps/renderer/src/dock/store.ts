@@ -284,7 +284,8 @@ export class DockStore {
     this.dispatch({ type: "move", panels: [resolved.panel], target });
     this.dispatch({ type: "reveal", panel: resolved.panel });
   }
-  bindWindows(manager: WorkbenchWindows, documentId: string, title: string) {
+  bindWindows(manager: WorkbenchWindows, documentId: string, title: string, next?: { scope: DockScope; preview: boolean }) {
+    if (next) this.changeScope(next.scope, next.preview);
     this.windowManager = manager;
     this.documentId = documentId;
     this.conversationTitle = title;
@@ -385,11 +386,17 @@ export class DockStore {
     const history = state.histories.get(scopeKey(this.scope));
     const layout = this.layout;
     const preset = state.presets.find(preset => preset.id === layout.presetId)?.layout;
-    const baseline = preset && Object.keys(layout.browserPages).length ? instancePresetLayout(applyBrowserPagePreset(preset, layout)) : preset;
+    let modified: boolean | undefined;
     return {
       layout: this.projectLayout(withPins(this.presentedLayout(), pinsForScope(state.pins, this.scope))), preferences: state.preferences, presets: state.presets, scope: this.scope, preview: this.preview, modalPanel: this.modalPanel,
       canUndo: !!history?.undo.length, canRedo: !!history?.redo.length,
-      modified: !equal(instancePresetLayout(layout), baseline),
+      get modified() {
+        if (modified === undefined) {
+          const baseline = preset && Object.keys(layout.browserPages).length ? instancePresetLayout(applyBrowserPagePreset(preset, layout)) : preset;
+          modified = !equal(instancePresetLayout(layout), baseline);
+        }
+        return modified;
+      },
     };
   }
 
@@ -719,8 +726,13 @@ export class DockStore {
   }
 
   switchScope(scope: DockScope, preview: boolean): void {
+    if (this.changeScope(scope, preview)) this.publish();
+  }
+
+  /** Scope and window ownership can change in one commit before publishing. */
+  private changeScope(scope: DockScope, preview: boolean): boolean {
     const key = scopeKey(scope);
-    if (this.preview === preview && scopeKey(this.scope) === key) { this.flush(); return; }
+    if (this.preview === preview && scopeKey(this.scope) === key) { this.flush(); return false; }
     this.modalPanel = null;
     // A scope change is a hard boundary: batched writes from the previous scope
     // land now, and entering preview never writes real state.
@@ -730,7 +742,7 @@ export class DockStore {
     if (this.owner && !scope.draft) this.state.pins = this.state.pins.map(group => group.pin && !group.pin.owner ? { ...group, pin: { ...group.pin, owner: key } } : group);
     if (!this.state.layouts.has(key) || (!scope.draft && !this.state.saved.has(key))) this.state.layouts.set(key, this.startingLayout(scope, !!scope.draft));
     this.flush();
-    this.publish();
+    return true;
   }
 
   prepareDraft(scope: DockScope, layout?: DockLayout): DockScope {

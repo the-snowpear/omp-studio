@@ -5,7 +5,7 @@ import { useState } from "react";
 import type { ClientBootstrap, StudioClient } from "@omp-studio/client-contract";
 import type { RemoteApi, RemoteInventory } from "../../../desktop/src/remote/shared";
 import { RemoteScopeNotice } from "./RemoteScopeNotice";
-import { ExecutionTargets, useExecutionTarget, useTargetMemory } from "./ExecutionTargets";
+import { ExecutionTargetScope, ExecutionTargets, useExecutionTarget, useTargetMemory } from "./ExecutionTargets";
 import { ExecutionTargetPicker } from "./ExecutionTargetPicker";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
@@ -13,6 +13,23 @@ import { PreviewModeProvider } from "../preview/PreviewContext";
 vi.mock("../platform", async importOriginal => ({ ...await importOriginal<typeof import("../platform")>(), PLATFORM: "win32" }));
 const local = { subscribe: () => () => {}, close: async () => {} } as unknown as StudioClient;
 afterEach(() => { cleanup(); globalThis.ompStudioRemote = undefined; localStorage.clear(); });
+it("applies a delayed draft edit to its original document while the view shows another", async () => {
+  let finish!: () => void;
+  function Draft({ id }: { id: string }) {
+    const [value, setValue] = useTargetMemory("draft", () => id);
+    return <button onClick={() => { finish = () => setValue(previous => previous + "!"); }}>{value}</button>;
+  }
+  const view = (id: string) => <ExecutionTargets client={local}>{() =>
+    <ExecutionTargetScope id={null} memoryKey={id}><Draft id={id} /></ExecutionTargetScope>
+  }</ExecutionTargets>;
+  const rendered = render(view("A"));
+  fireEvent.click(screen.getByRole("button", { name: "A" }));
+  rendered.rerender(view("B"));
+  await act(async () => finish());
+  expect(screen.getByRole("button", { name: "B" })).toBeTruthy();
+  rendered.rerender(view("A"));
+  expect(screen.getByRole("button", { name: "A!" })).toBeTruthy();
+});
 function Surface() {
   const target = useExecutionTarget();
   const [draft, setDraft] = useTargetMemory("draft", () => "");

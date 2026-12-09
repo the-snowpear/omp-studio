@@ -23,6 +23,9 @@ export const ConversationViewContext = createContext<{
   root: HTMLElement;
   surface: Document;
   header: { title: HTMLElement; actions: HTMLElement };
+  /** Logical owner can advance within one document when its known workspace changes. */
+  ownerKey?: string;
+  memoryKey?: string;
 } | null>(null);
 export const useConversationView = () => useContext(ConversationViewContext);
 export const useConversationWorkspace = () => useContext(WorkspaceContext);

@@ -1,5 +1,5 @@
 import {
-  createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode,
+  createContext, Suspense, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode,
 } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import {
@@ -61,13 +61,14 @@ export function OpenAnnotationArtifact({ artifactId }: { artifactId: string }) {
   </button> : null;
 }
 
-export function AnnotationsProvider({ children, client, workspaceId, sessionId, runtimeSessionId, onInsert }: {
+export function AnnotationsProvider({ children, client, workspaceId, sessionId, runtimeSessionId, onInsert, ownerKey }: {
   children: ReactNode;
   client: StudioClient;
   workspaceId?: string | undefined;
   sessionId?: string | undefined;
   runtimeSessionId?: string | undefined;
   onInsert(text: string): void;
+  ownerKey?: string | undefined;
 }) {
   const { preview, marks } = usePreviewMode();
   const { resolvedLanguage } = useI18n();
@@ -89,7 +90,7 @@ export function AnnotationsProvider({ children, client, workspaceId, sessionId, 
   const generation = useRef(0), busyRef = useRef(false);
   const key = "omp.annotations.v1:" + encodeURIComponent(workspaceId ?? "none") + ":" + encodeURIComponent(sessionId ?? "draft");
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     generation.current++;
     busyRef.current = false;
     setBusy(false); setSelected(undefined); setUndo([]);
@@ -107,7 +108,7 @@ export function AnnotationsProvider({ children, client, workspaceId, sessionId, 
     }
     bundleRef.current = next; setBundle(next);
     return () => { generation.current++; };
-  }, [key, preview]);
+  }, [key, preview, ownerKey]);
 
   const commit = useCallback((next: AnnotationBundle) => {
     validateAnnotationBundle(next);

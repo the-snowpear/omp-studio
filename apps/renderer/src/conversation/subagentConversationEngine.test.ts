@@ -141,10 +141,11 @@ describe("subagentConversationEngine", () => {
       parentSessionId,
       liveSessionId: parentSessionId,
     });
-    expect(activeSubagentConversationEngineCount()).toBe(base + 1);
+    expect(activeSubagentConversationEngineCount()).toBe(base);
     let notified = 0;
     engine.subscribe(() => { notified += 1; });
     engine.start();
+    expect(activeSubagentConversationEngineCount()).toBe(base + 1);
     await vi.waitFor(() => expect(engine.getSnapshot().state.hydrateStatus).toBe("ready"));
     const before = engine.getSnapshot();
     expect(before.rows).toHaveLength(2);

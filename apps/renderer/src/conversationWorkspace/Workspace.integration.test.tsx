@@ -12,6 +12,7 @@ import { PREVIEW_PROJECTS } from "../preview/fixtures";
 import { WORKSPACE_STORAGE_KEY } from "./store";
 import { dragPreview } from "../dock/dragPreview";
 import { createDefaultLayout, dockReducer } from "../dock/model";
+import { collectRendererResources } from "../rendererResources";
 
 // Keep the real shell, dock hosts and Composer; page bodies and PTY contents
 // are outside these window flows and have their own suites.
@@ -116,6 +117,7 @@ describe("conversation windows", () => {
     fireEvent.keyDown(editor, { key: "o", code: "KeyO", ctrlKey: true, shiftKey: true });
     await waitFor(() => expect(floating.querySelector<HTMLElement>(".cw-document")?.dataset.conversationDocument).not.toBe(originalDocument));
     await waitFor(() => expect(floating.querySelector("[contenteditable=true]")).not.toBeNull());
+    expect(floating.querySelector("[contenteditable=true]")).toBe(editor);
     expect(document.querySelectorAll(".dock-conversation-window")).toHaveLength(windowCount);
     expect([floating.style.left, floating.style.top, floating.style.width, floating.style.height]).toEqual(position);
     expect(floating.querySelector("[contenteditable=true]")!.textContent).toBe("");
@@ -842,12 +844,23 @@ describe("conversation windows", () => {
     expect(document.querySelector<HTMLElement>(".cw-shared-bottom")?.dataset.conversationOwner).toBe(ownedDocument);
     const tool = document.querySelector<HTMLElement>("[data-dock-float]")!;
     expect(Number(tool.style.zIndex)).toBeGreaterThan(Math.max(...[...document.querySelectorAll<HTMLElement>(".dock-conversation-window")].map(frame => Number(frame.style.zIndex))));
+    const engineCount = collectRendererResources()["engines.active"]!;
     fireEvent.click(within(floating).getByRole("button", { name: "Close conversation view" }));
     await waitFor(() => expect(floating.isConnected).toBe(false));
     await waitFor(() => expect(tool.isConnected).toBe(true));
+    const remainingEditors = [...document.querySelectorAll("[contenteditable=true]")];
+    const retainedOwner = () => [...document.querySelectorAll<HTMLElement>(".cw-document")].find(node => node.dataset.conversationDocument === ownedDocument);
+    expect(retainedOwner()?.isConnected).toBe(true);
+    expect(retainedOwner()?.querySelector("[contenteditable=true]")).toBeNull();
+    await waitFor(() => expect(collectRendererResources()["engines.active"]).toBe(engineCount - 1));
+    await waitFor(() => expect(window.ompSessionPerf.snapshot(true).counters["real.detachedNodes"]).toBe(0));
     fireEvent.pointerDown(tool);
     expect(document.querySelector<HTMLElement>(".cw-shared-conversationTitle")?.dataset.conversationOwner).toBe(ownedDocument);
     expect(document.querySelector<HTMLElement>(".cw-shared-right")?.dataset.conversationOwner).toBe(ownedDocument);
+    fireEvent.click(within(tool).getByRole("button", { name: "Hide window group" }));
+    await waitFor(() => expect(retainedOwner()).toBeUndefined());
+    for (const editor of remainingEditors) expect(editor.isConnected).toBe(true);
+    expect(window.ompSessionPerf.snapshot(true).counters["real.detachedNodes"]).toBe(0);
   }, 10_000);
   it("expands, collapses and re-expands the active project from its sidebar row", async () => {
     // Regression: the toggle routed a collapsed project through selectProject,
@@ -1118,12 +1131,16 @@ describe("conversation windows", () => {
     drag([...document.querySelectorAll<HTMLElement>("#projectList .thread")].find(row => !row.classList.contains("active") && !row.textContent?.includes("pi-web updates"))!);
     await waitFor(() => expect(document.querySelectorAll(".dock-conversation-window")).toHaveLength(2));
     const second = [...document.querySelectorAll<HTMLElement>(".dock-conversation-window")].find(frame => frame !== first)!;
+    const closedEditor = second.querySelector<HTMLElement>("[contenteditable=true]")!;
+    const engines = collectRendererResources()["engines.active"] ?? 0;
     fireEvent.pointerDown(first);
     fireEvent.pointerDown(second);
     fireEvent.pointerEnter(main);
     expect(document.querySelector<HTMLElement>(".cw-shared-right")?.dataset.conversationOwner).toBe(second.querySelector<HTMLElement>(".cw-document")!.dataset.conversationDocument);
     fireEvent.click(within(second).getByRole("button", { name: "Close conversation view" }));
     await waitFor(() => expect(document.querySelector<HTMLElement>(".cw-shared-right")?.dataset.conversationOwner).toBe(owner));
+    await waitFor(() => expect(closedEditor.isConnected).toBe(false));
+    await waitFor(() => expect(collectRendererResources()["engines.active"] ?? 0).toBeLessThan(engines));
     fireEvent.click(within(first).getByRole("button", { name: "Minimize window" }));
     await waitFor(() => expect(document.querySelector<HTMLElement>(".cw-shared-right")?.dataset.conversationOwner).toBe(mainOwner));
     expect(document.querySelectorAll("#sidebar, #sidePanel, #bottomPanel, .bp-reveal")).toHaveLength(4);

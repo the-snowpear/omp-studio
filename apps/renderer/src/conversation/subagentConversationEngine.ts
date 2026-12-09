@@ -23,10 +23,9 @@ let activeEngines = 0;
 export function activeSubagentConversationEngineCount(): number { return activeEngines; }
 const OPEN_BUFFER_MAX_BYTES = 2 * 1024 * 1024;
 export function createSubagentConversationEngine(input: SubagentConversationEngineInput): SubagentConversationEngine {
-  activeEngines += 1;
   const parentSessionId = input.parentSessionId ?? input.liveSessionId;
   const initialSessionId = parentSessionId ?? ("unavailable" as SessionId);
-  const store = new ConversationStore({ target: { sessionId: initialSessionId, ...(input.target === null ? {} : { agentId: input.target.agentId }) }, identity: parentSessionId === undefined ? null : { sessionId: parentSessionId }, generation: generation++ });
+  const store = new ConversationStore({ target: { sessionId: initialSessionId, ...(input.target === null ? {} : { agentId: input.target.agentId }) }, identity: parentSessionId === undefined ? null : { sessionId: parentSessionId }, generation: generation++ }, "on-start");
   const listeners = new Set<() => void>(); let disposed = false; let started = false; let loadingOlder = false; let token = 0;
   let active = false;
   let connected = input.runtimeConnected;
@@ -36,8 +35,7 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
   function stopPreviewStream(): void { previewTimers.forEach(clearTimeout); previewTimers = []; }
   let snapshot: SubagentConversationSnapshot = { ...store.getSnapshot(), demo: input.preview, loadingOlder, identityKey: identityKey(store.getSnapshot().state.identity) };
   const offStore = store.subscribe(() => publish());
-  const unregisterDiagnostics = registerRendererResource("engines", () => ({ rows: snapshot.rows.length, listeners: listeners.size,
-    openBufferEvents: buffered.length, openBufferBytes: bufferedBytes }));
+  let unregisterDiagnostics: (() => void) | undefined;
   function publish(): void { if (disposed) return; const value = store.getSnapshot(); snapshot = { ...value, demo: input.preview, loadingOlder, identityKey: identityKey(value.state.identity) }; for (const listener of listeners) listener(); }
   function applyLiveEvent(event: Extract<ClientEvent, { kind: "conversation.changed" }>): void {
     if (event.streamSeq <= watermark) return;
@@ -126,6 +124,12 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
     unsubscribe?.(); unsubscribe = undefined;
     buffered = []; bufferedBytes = 0; loadingOlder = false;
     if (!active) return;
+    if (!wasStarted) {
+      activeEngines++;
+      store.start();
+      unregisterDiagnostics = registerRendererResource("engines", () => ({ rows: snapshot.rows.length, listeners: listeners.size,
+        openBufferEvents: buffered.length, openBufferBytes: bufferedBytes }));
+    }
     started = true;
     if (!input.preview && input.client !== null && connected) unsubscribe = createConversationSource(input.client).subscribe(onEvent);
     // Offline leaves the already-read conversation visible. A cold historical
@@ -141,7 +145,7 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
     // the store's empty one so a retained engine cannot hold the child transcript.
     dispose() {
       if (disposed) return; disposed = true; token += 1;
-      unregisterDiagnostics();
+      unregisterDiagnostics?.();
       stopPreviewStream();
       unsubscribe?.(); unsubscribe = undefined; offStore(); listeners.clear();
       store.dispose();
@@ -149,7 +153,7 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
       snapshot = { ...value, demo: input.preview, loadingOlder: false, identityKey: identityKey(value.state.identity) };
       buffered = []; bufferedBytes = 0; bufferOverflowed = false; loadingOlder = false;
       liveTarget = undefined; conversationSessionId = undefined; watermark = 0;
-      activeEngines -= 1;
+      if (started) activeEngines--;
     },
     loadOlder,
     reload: () => hydrate(true),

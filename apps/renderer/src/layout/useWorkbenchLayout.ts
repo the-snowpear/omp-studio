@@ -19,7 +19,7 @@ function sameVisibility(a: LayoutVisibility, b: LayoutVisibility): boolean {
 
 export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean) {
   const { document, window } = useConversationDom();
-  const rootRef = useRef<HTMLDivElement>(null);
+  const [root, rootRef] = useState<HTMLDivElement | null>(null);
   const [priority, setPriority] = useState<LayoutPanel | null>(null);
   const [visibility, setVisibility] = useState<LayoutVisibility>(() => visibilityOf(fitWorkbench(prefs, { width: window.innerWidth, height: window.innerHeight - 80, composerHeight: 160 })));
   const lastLayout = useRef<WorkbenchLayout | undefined>(undefined);
@@ -70,7 +70,6 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
   }, []);
 
   useLayoutEffect(() => {
-    const root = rootRef.current;
     if (!root || !active) return;
     let frame = 0;
     const sync = () => {
@@ -118,10 +117,9 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
       measurements.delete(root);
       window.removeEventListener("resize", schedule);
     };
-  }, [active, prefs.collapsed, prefs.sidebarWidth, prefs.sideOpen, prefs.panelWidth, prefs.bottomVisible, prefs.bottomOpen, prefs.bottomHeight, prefs.railMode, prefs.railWidth, priority]);
+  }, [root, active, prefs.collapsed, prefs.sidebarWidth, prefs.sideOpen, prefs.panelWidth, prefs.bottomVisible, prefs.bottomOpen, prefs.bottomHeight, prefs.railMode, prefs.railWidth, priority]);
   const previousVisibility = useRef(visibility);
   useLayoutEffect(() => {
-    const root = rootRef.current;
     const previous = previousVisibility.current;
     previousVisibility.current = visibility;
     if (!root || !active) return;
@@ -135,9 +133,8 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
         document.querySelector<HTMLElement>(trigger)?.focus({ preventScroll: true });
       }
     }
-  }, [active, visibility]);
+  }, [root, active, visibility]);
   useLayoutEffect(() => {
-    const root = rootRef.current;
     const panel = visibility.overlay;
     if (!root || !active || !panel) return;
     const drawerSelector = panel === "sidebar" ? "#sidebar" : panel === "side" ? "#sidePanel" : "#bottomPanel";
@@ -185,6 +182,6 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
       window.removeEventListener("keydown", key, true);
       if (previousFocus?.isConnected && !previousFocus.closest("[inert]")) previousFocus.focus({ preventScroll: true });
     };
-  }, [active, visibility.overlay, dismissOverlay]);
+  }, [root, active, visibility.overlay, dismissOverlay]);
   return { ...visibility, rootRef, focusPanel, releaseFocus, dismissOverlay };
 }

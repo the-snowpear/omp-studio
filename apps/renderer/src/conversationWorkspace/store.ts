@@ -1,4 +1,4 @@
-import { conversationDockScope, conversationKey, conversationVisible, type ConversationDocument, type ConversationRef, type ConversationView, type ConversationWorkspaceLayout, type Rect } from "./model";
+import { conversationDockScope, conversationKey, conversationVisible, type ConversationDocument, type ConversationRef, type ConversationView, type ConversationWorkspaceLayout, type MountedConversationView, type Rect } from "./model";
 import { conversationPanelId, type DockPinMode, type DockTarget } from "../dock/types";
 import type { SessionHistoryEntry, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { ProjectHistoryStore } from "../sidebar/useProjectHistories";
@@ -62,6 +62,7 @@ export class ConversationWorkspaceStore {
   private actions = new Map<string, ConversationAction>();
   private pendingDock = new Map<string, DockTarget>();
   private closedDocuments = new Set<string>();
+  private retainedToolViews = new Map<string, string>();
   private metadata = initial();
   private state: ConversationWorkspaceLayout;
   private listeners = new Set<() => void>();
@@ -116,6 +117,13 @@ export class ConversationWorkspaceStore {
       return ownerId;
     };
     this.manager.subscribe(() => {
+      const records = this.manager.getSnapshot().records;
+      const views = new Set(records.filter(record => record.content.kind === "conversation").map(record => record.id));
+      const tools = new Set(records.filter(record => record.content.kind === "tools").map(record => record.content.documentId));
+      for (const view of this.state.views) {
+        if (!views.has(view.id) && tools.has(view.documentId)) this.retainedToolViews.set(view.documentId, view.id);
+      }
+      for (const documentId of this.retainedToolViews.keys()) if (!tools.has(documentId)) this.retainedToolViews.delete(documentId);
       this.pruneClosedDocuments();
       this.publish();
     });
@@ -136,6 +144,21 @@ export class ConversationWorkspaceStore {
     return { ...this.metadata, views: layout.records.filter(record => record.content.kind === "conversation").map(asView), snap: layout.snap, snapAssistCell: layout.assist };
   }
   getSnapshot = () => this.state;
+  /** Stable UI lifetimes, including documents retained only by independent tools. */
+  mountedViews(): MountedConversationView[] {
+    const documents = new Map(this.state.documents.map(document => [document.id, document]));
+    const viewed = new Set(this.state.views.map(view => view.documentId));
+    const views = this.state.views.flatMap(view => {
+      const document = documents.get(view.documentId);
+      return document ? [{ key: `view:${view.id}`, document, view }] : [];
+    });
+    const tools = new Set(this.manager.getSnapshot().records.filter(record => record.content.kind === "tools").map(record => record.content.documentId));
+    return [...views, ...[...tools].flatMap(id => {
+      const document = documents.get(id);
+      const retained = this.retainedToolViews.get(id);
+      return document && !viewed.has(id) ? [{ key: retained ? `view:${retained}` : `tools:${id}`, document }] : [];
+    })];
+  }
   /** Keep lightweight identity/draft memory, not a mounted application per past selection. */
   mountedDocuments() {
     const referenced = new Set(this.manager.getSnapshot().records.map(record => record.content.documentId));
@@ -144,7 +167,7 @@ export class ConversationWorkspaceStore {
   getDiagnostics(deep = false) {
     const referenced = new Set(this.manager.getSnapshot().records.map(record => record.content.documentId));
     return { documents: this.state.documents.length, mountedDocuments: this.mountedDocuments().length, views: this.state.views.length,
-      unreferencedDocuments: this.state.documents.filter(document => !referenced.has(document.id)).length,
+      unreferencedDocuments: this.state.documents.filter(document => !referenced.has(document.id)).length, retainedToolOwners: this.retainedToolViews.size,
       listeners: this.listeners.size, ...this.hosts.getDiagnostics(deep) };
   }
   enablePersistence() { this.persistenceEnabled = true; }

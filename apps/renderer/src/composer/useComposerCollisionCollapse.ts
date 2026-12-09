@@ -1,10 +1,9 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useState } from "react";
 
 export function useComposerCollisionCollapse() {
-  const barRef = useRef<HTMLDivElement>(null);
+  const [bar, barRef] = useState<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
-    const bar = barRef.current;
     if (!bar) return;
 
     let frame: number | undefined;
@@ -58,7 +57,7 @@ export function useComposerCollisionCollapse() {
       resizeObserver?.disconnect();
       mutationObserver?.disconnect();
     };
-  }, []);
+  }, [bar]);
 
   return barRef;
 }

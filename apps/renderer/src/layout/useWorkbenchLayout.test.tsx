@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useWorkbenchLayout } from "./useWorkbenchLayout";
 import { CONVERSATION_MIN_WIDTH, SIDE_PANEL_LIMITS, type WorkbenchPreferences } from "./workbenchLayout";
+import { SessionPresentation, SessionSurface } from "../conversationWorkspace/SessionSurface";
 
 /**
  * Focus priority is the "show this panel even if it has to float" gesture. The
@@ -21,20 +22,21 @@ const NARROW = CONVERSATION_MIN_WIDTH + SIDE_PANEL_LIMITS.min - 40;
 
 type Layout = ReturnType<typeof useWorkbenchLayout>;
 
-function Probe({ prefs: preferences, onLayout }: { prefs: WorkbenchPreferences; onLayout: (layout: Layout) => void }) {
+function Probe({ prefs: preferences, onLayout, publish = false }: { prefs: WorkbenchPreferences; onLayout: (layout: Layout) => void; publish?: boolean }) {
   const layout = useWorkbenchLayout(preferences, true);
   onLayout(layout);
-  return (
+  const body = (
     <div ref={layout.rootRef} className="app-body">
       <aside id="sidebar" />
       <div id="workbench" />
       <div className="composer-region" />
     </div>
   );
+  return publish ? <SessionPresentation>{body}</SessionPresentation> : body;
 }
 
 /** jsdom has no layout: the solver reads `clientWidth` + one rect off the root. */
-function harness(width: number) {
+function harness(width: number, publish = false) {
   vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
     return this.matches(".app-body") ? width : 0;
   });
@@ -42,7 +44,7 @@ function harness(width: number) {
     return this.matches(".app-body") ? new DOMRect(0, 0, width, 800) : new DOMRect(0, 0, 0, 0);
   });
   const captured: { layout: Layout } = { layout: undefined as unknown as Layout };
-  const view = render(<Probe prefs={prefs} onLayout={(layout) => { captured.layout = layout; }} />);
+  const view = render(<SessionSurface><Probe publish={publish} prefs={prefs} onLayout={(layout) => { captured.layout = layout; }} /></SessionSurface>);
   return {
     view,
     get layout() { return captured.layout; },
@@ -56,6 +58,13 @@ afterEach(() => {
 });
 
 describe("workbench focus priority", () => {
+  it("measures a presentation mounted after its session controller committed", () => {
+    const f = harness(NARROW, true);
+    expect(f.layout.sideShown).toBe(false);
+    f.call(layout => layout.focusPanel("side"));
+    expect(f.layout.overlay).toBe("side");
+    expect(f.view.container.querySelector<HTMLElement>(".app-body")?.style.getPropertyValue("--panel-w")).not.toBe("");
+  });
   it("floats the focused panel in a window too narrow to dock it", () => {
     const f = harness(NARROW);
     expect(f.layout.overlay).toBeNull();

@@ -59,7 +59,7 @@ export function WorkspaceShellProvider({ store, preview, children }: { store: Co
 
 function ActiveShellContext({ binding, children }: { binding: WorkbenchShellBinding; children: ReactNode }) {
   return <ConversationViewContext.Provider value={binding.viewContext}><SurfaceProvider document={document}>
-    <ExecutionTargetScope id={binding.executionTargetId} memoryKey={binding.documentId} onSelect={binding.onSelectTarget}>
+    <ExecutionTargetScope id={binding.executionTargetId} memoryKey={binding.viewContext.memoryKey ?? binding.documentId} onSelect={binding.onSelectTarget}>
       <DockEngineBridge engine={binding.dockEngine}><DockMetersBridge value={binding.dockMeters}>
         <SessionReferencesProvider {...binding.sessionReferences}>{children}</SessionReferencesProvider>
       </DockMetersBridge></DockEngineBridge>

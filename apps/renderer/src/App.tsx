@@ -1,6 +1,7 @@
 import { FileCloseDialog } from "./files/FileCloseDialog";
 import { revealWorkbenchAfterPaint } from "./bootSplash";
 import { ConversationWorkspace } from "./conversationWorkspace/Workspace";
+import { SessionPresentation, SessionSurface, useConversationOwner } from "./conversationWorkspace/SessionSurface";
 import { initializeConversationClient, resyncConversationClient } from "./conversationWorkspace/client";
 import { isDraftInteractiveReady } from "./conversationWorkspace/model";
 import { ShellReadinessContext, useConversationView } from "./conversationWorkspace/Context";
@@ -57,7 +58,12 @@ export function App({ client }: { readonly client: StudioClient }) {
   return <PreviewModeProvider><FileCloseDialog /><ConversationWidthProvider><I18nProvider><WebAccessProvider><TerminalSessionsProvider>{client.supportsContexts === true || (client.supportsContexts === undefined && client.openContext) ? <ExecutionTargets client={client}>{() => <ConversationWorkspace client={client} renderDocument={renderConversationDocument} />}</ExecutionTargets> : <LegacyWorkbench client={client} />}<WebAccess /><TipHost /></TerminalSessionsProvider></WebAccessProvider></I18nProvider></ConversationWidthProvider></PreviewModeProvider>;
 }
 
-function renderConversationDocument(client: StudioClient) { return <TargetApp client={client} />; }
+function renderConversationDocument(client: StudioClient) { return <ConversationApp client={client} />; }
+
+function ConversationApp({ client }: { client: StudioClient }) {
+  const owner = useConversationOwner();
+  return <SessionSurface><TargetApp key={owner} client={client} /></SessionSurface>;
+}
 
 function LegacyWorkbench({ client }: { client: StudioClient }) {
   const [store] = useState(() => new DockStore());
@@ -258,7 +264,7 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
 
   const routedState = useMemo(() => ({ ...state, route, model: { ...state.model, ...(state.model.environment && runtimeConnection ? { environment: { ...state.model.environment, runtime: runtimeConnection } } : {}) } }), [state, route, runtimeConnection]);
   const body = state.loading && !mdi ? (
-    <div className="app">
+    <SessionPresentation><div className="app">
       <Titlebar />
       <div className="main-col">
         <div className="empty" style={{ flex: 1, justifyContent: "center" }}>
@@ -267,9 +273,9 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
           <p className="muted">{zh ? "正在请求启动数据…" : "Requesting bootstrap…"}</p>
         </div>
       </div>
-    </div>
+    </div></SessionPresentation>
   ) : state.error && state.bootstrap === undefined ? (
-    <div className="app">
+    <SessionPresentation><div className="app">
       <Titlebar />
       <div className="main-col">
         <div className="empty" style={{ flex: 1, justifyContent: "center" }}>
@@ -278,7 +284,7 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
           <p><span className="mono">{state.error.code}</span> {state.error.message}</p>
         </div>
       </div>
-    </div>
+    </div></SessionPresentation>
   ) : (
     <AppShell
       healthReady={committedModelScope === modelScope && !state.loading && runtimeStatus !== "connecting"}

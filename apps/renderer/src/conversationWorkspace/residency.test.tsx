@@ -1,14 +1,18 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { isInaccessible } from "@testing-library/dom";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ClientContextScope, ClientTransport, QueryInput, WorkspaceId } from "@omp-studio/client-contract";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import { App } from "../App";
-import { __resetAppSettingsForTests } from "../settings/appSettings";
+import { __resetAppSettingsForTests, updateAppSettings } from "../settings/appSettings";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "../settings/startupNotice";
 import { ONBOARDING_STORAGE_KEY, ONBOARDING_TOUR_ID } from "../onboarding/onboardingState";
 import { collectRendererResources } from "../rendererResources";
+import { createChipElement, readDoc } from "../composer/editorDom";
+import { snapshotFromDoc } from "../composer/serialize";
+import * as ingest from "../composer/ingest";
+import type { PromptImage } from "../composer/types";
 
 vi.setConfig({ testTimeout: 15_000 });
 afterEach(async () => {
@@ -121,7 +125,7 @@ it.each([false, true])("opens a conversation from History instead of restoring i
   if (released) {
     await expectConversation(1);
     await waitFor(() => expect(input.counts.closed).toBe(1));
-    expect(editor.isConnected).toBe(false);
+    expect(document.querySelector(".cw-main-conversation [contenteditable=true]")).toBe(editor);
     fireEvent.click(row(0)!);
   }
   await expectConversation(0);
@@ -143,18 +147,97 @@ it("keeps only the displayed conversation engine and closes replaced contexts wh
   expect(window.ompSessionPerf.snapshot(true).counters["real.detachedNodes"]).toBe(0);
 });
 
-it("restores the latest draft after releasing its view, without reusing its old editor DOM", async () => {
+it("keeps one editor DOM and restores isolated drafts while replacing conversation contexts", async () => {
   await mount();
   await select(0);
   const editor = document.querySelector<HTMLElement>(".cw-main-conversation [contenteditable=true]")!;
   editor.textContent = "draft"; fireEvent.input(editor);
   editor.textContent = "draft typed just before switching"; fireEvent.input(editor);
   await select(1);
-  await waitFor(() => expect(editor.isConnected).toBe(false));
+  expect(document.querySelector(".cw-main-conversation [contenteditable=true]")).toBe(editor);
+  await waitFor(() => expect(editor.textContent).toBe(""));
+  editor.textContent = "second session draft"; fireEvent.input(editor);
   await select(0);
   const restored = document.querySelector<HTMLElement>(".cw-main-conversation [contenteditable=true]")!;
-  expect(restored).not.toBe(editor);
+  expect(restored).toBe(editor);
   await waitFor(() => expect(restored.textContent).toBe("draft typed just before switching"));
+  await select(1);
+  expect(document.querySelector(".cw-main-conversation [contenteditable=true]")).toBe(editor);
+  await waitFor(() => expect(editor.textContent).toBe("second session draft"));
+  expect(document.querySelectorAll(".cw-main-conversation [contenteditable=true]")).toHaveLength(1);
+  expect(window.ompSessionPerf.snapshot(true).counters["real.detachedNodes"]).toBe(0);
+});
+
+it("isolates image and lock chips by conversation and preserves their identities through language switches", async () => {
+  await mount();
+  await select(0);
+  const editor = document.querySelector<HTMLElement>(".cw-main-conversation [contenteditable=true]")!;
+  editor.focus();
+  editor.textContent = "private draft "; fireEvent.input(editor);
+  const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN0cAAAAASUVORK5CYII=";
+  const bytes = Uint8Array.from(atob(data), value => value.charCodeAt(0));
+  const file = new File([bytes], "draft.png", { type: "image/png" });
+  Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+  fireEvent.paste(editor, { clipboardData: { files: [file], getData: () => "" } });
+  const image = await waitFor(() => {
+    const chip = editor.querySelector<HTMLElement>(".cm-chip-image[data-chip]");
+    expect(chip).not.toBeNull(); return chip!;
+  });
+  const imageId = JSON.parse(image.dataset.chip!).id;
+  const secret = { id: "secret-chip", kind: "secret" as const, label: "Lock1", sessionRef: { sessionId: "residency-session-0", ref: "secret-ref" }, secretAtom: { kind: "secret" as const, id: "protected-id", n: 1, ref: "secret-ref", ephemeral: false } };
+  editor.append(createChipElement(secret, document, false)); fireEvent.input(editor);
+  await select(1);
+  expect(document.querySelector(".cw-main-conversation [contenteditable=true]")).toBe(editor);
+  await waitFor(() => expect(editor.querySelectorAll(".cm-chip")).toHaveLength(0));
+  expect(editor.textContent).not.toContain("private draft");
+  await select(0);
+  await waitFor(() => expect(editor.querySelectorAll(".cm-chip")).toHaveLength(2));
+  const restoredImage = editor.querySelector<HTMLElement>(".cm-chip-image")!;
+  const restoredSecret = editor.querySelector<HTMLElement>(".cm-chip-secret")!;
+  for (const language of ["zh", "en", "zh"] as const) {
+    act(() => updateAppSettings({ language }));
+    expect(document.querySelector(".cw-main-conversation [contenteditable=true]")).toBe(editor);
+    expect(editor.querySelector(".cm-chip-image")).toBe(restoredImage);
+    expect(editor.querySelector(".cm-chip-secret")).toBe(restoredSecret);
+    expect(JSON.parse(restoredImage.dataset.chip!).id).toBe(imageId);
+    expect(JSON.parse(restoredImage.dataset.chip!).label).toBe(language === "zh" ? "图1" : "Img1");
+    expect(JSON.parse(restoredSecret.dataset.chip!)).toMatchObject({ id: secret.id, secretAtom: secret.secretAtom, sessionRef: secret.sessionRef });
+    expect(editor.textContent).toContain("private draft");
+  }
+  expect(window.ompSessionPerf.snapshot(true).counters["real.detachedNodes"]).toBe(0);
+});
+
+it("does not insert an image decoded for a departed conversation into the reused editor", async () => {
+  await mount(); await select(0);
+  const editor = document.querySelector<HTMLElement>(".cw-main-conversation [contenteditable=true]")!;
+  editor.focus(); editor.textContent = "first draft"; fireEvent.input(editor);
+  const decoding = Promise.withResolvers<PromptImage>();
+  const read = vi.spyOn(ingest, "fileToPromptImage").mockReturnValueOnce(decoding.promise);
+  const file = new File(["pending"], "pending.png", { type: "image/png" });
+  fireEvent.paste(editor, { clipboardData: { files: [file], getData: () => "" } });
+  await waitFor(() => expect(read).toHaveBeenCalledOnce());
+  const savedText = snapshotFromDoc(readDoc(editor, new Map())).text;
+  await select(1);
+  expect(document.querySelector(".cw-main-conversation [contenteditable=true]")).toBe(editor);
+  editor.textContent = "second draft"; fireEvent.input(editor);
+  const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN0cAAAAASUVORK5CYII=";
+  await act(async () => decoding.resolve({ type: "image", mimeType: "image/png", data }));
+  expect(editor.textContent).toBe("second draft");
+  expect(editor.querySelector(".cm-chip-image")).toBeNull();
+  await select(0);
+  await waitFor(() => expect(editor.textContent).toBe(savedText));
+  expect(editor.querySelector(".cm-chip-image")).toBeNull();
+});
+
+it("closes the previous conversation's model menu while retaining the editor", async () => {
+  await mount(); await select(0);
+  const editor = document.querySelector<HTMLElement>(".cw-main-conversation [contenteditable=true]")!;
+  const modelButton = () => document.querySelector<HTMLButtonElement>(".cw-main-conversation .meta-model")!;
+  fireEvent.click(modelButton());
+  expect(modelButton().getAttribute("aria-expanded")).toBe("true");
+  await select(1);
+  expect(document.querySelector(".cw-main-conversation [contenteditable=true]")).toBe(editor);
+  expect(modelButton().getAttribute("aria-expanded")).toBe("false");
 });
 
 it("releases a context even when switching away before its bootstrap completes", async () => {

@@ -73,7 +73,7 @@ function pageItems(items: readonly ConversationItem[], maxRows: number, maxBytes
 
 export class ConversationStore {
   private published = 0;
-  private readonly unregisterDiagnostics: () => void;
+  private unregisterDiagnostics: (() => void) | undefined;
   private background = false;
   private readonly backgroundPublishing: boolean;
   private backgroundTimer: ReturnType<typeof setTimeout> | undefined;
@@ -137,15 +137,22 @@ export class ConversationStore {
   private metadataSnapshot: ConversationStoreSnapshot;
   private metadataDependencies: readonly unknown[] = [];
 
-  constructor(options: ConversationStoreOptions) {
+  constructor(options: ConversationStoreOptions, activation: "immediate" | "on-start" = "immediate") {
     this.target = options.target; this.identity = options.identity; this.generation = options.generation;
     this.maxRows = options.maxRows ?? DEFAULT_MAX_ROWS; this.maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES; this.scheduler = options.scheduler ?? defaultScheduler;
     this.streamingCadenceHz = options.streamingCadenceHz ?? (() => getAppSettings().streamingCadenceHz);
     const state = { ...emptyConversationState(this.generation), identity: this.identity };
     this.snapshot = { state, rows: [] };
     this.metadataSnapshot = this.snapshot;
-    this.unregisterDiagnostics = registerRendererResource("stores", () => this.getDiagnostics());
     this.backgroundPublishing = options.backgroundPublishing ?? performanceOptions.backgroundPublishing;
+    if (activation === "immediate") this.start();
+  }
+
+  /** React can discard a prepared engine before it commits. Only a started
+   * store owns a diagnostic callback or document listener. */
+  start(): void {
+    if (this.disposed || this.unregisterDiagnostics) return;
+    this.unregisterDiagnostics = registerRendererResource("stores", () => this.getDiagnostics());
     if (this.backgroundPublishing && typeof document !== "undefined") {
       this.background = document.hidden;
       document.addEventListener("visibilitychange", this.visibilityChanged);
@@ -762,7 +769,7 @@ export class ConversationStore {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.unregisterDiagnostics();
+    this.unregisterDiagnostics?.();
     if (this.backgroundTimer !== undefined) clearTimeout(this.backgroundTimer);
     this.backgroundTimer = undefined;
     if (this.backgroundPublishing && typeof document !== "undefined") document.removeEventListener("visibilitychange", this.visibilityChanged);

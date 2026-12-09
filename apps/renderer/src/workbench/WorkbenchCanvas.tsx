@@ -1,3 +1,5 @@
+import type { ComponentProps } from "react";
+import { SessionSurface, SessionPresentation, useConversationOwner, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
 import { InputPreferencesContext, useWorkspaceInputPreferences } from "../composer/InputPreferences";
 import { localAgentMentions, mentionScope, mentionSearch, nativeMentionCandidate } from "../composer/mentionScopes";
 import { composerAgentAddress } from "../composer/agentAddress";
@@ -247,7 +249,12 @@ const PROMPT_SEND_PHASE_LABEL: Record<PromptSendPhase, string> = {
   initiating: "Initiating",
 };
 
-export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, onComposerDraftChange, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
+export function WorkbenchCanvas(props: ComponentProps<typeof WorkbenchCanvasSession>) {
+  const owner = useConversationOwner();
+  return <SessionSurface><WorkbenchCanvasSession key={owner + ":WorkbenchCanvasSession"} {...props} /></SessionSurface>;
+}
+
+function WorkbenchCanvasSession({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, onComposerDraftChange, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
   workbenchVisible: boolean;
   railMode: "hidden" | "expanded" | "compact";
   state: ViewState;
@@ -332,8 +339,11 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   onComposerInsertionApplied?: () => void;
   fileViewerActions?: FileViewerActions;
 }) {
+  const { isCurrent: sessionCurrent, wait: sessionWait, run: sessionAction } = useSessionLifetime();
+  const owner = useConversationOwner();
   const { document, window } = useConversationDom();
   const mdi = useConversationView();
+  const hasConversationView = !mdi || mdi.view !== undefined;
   const openFileInViewer = useOpenFile();
   const { t, resolvedLanguage } = useI18n();
   const localHostWritable = useHostControl();
@@ -351,6 +361,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const { draftLive, publishDraft, commitDraft } = useComposerDraft(draft, setDraft);
   const applyingDraft = useRef(false);
   const replaceDraft = useCallback((next: ComposerSnapshot) => {
+    if (!sessionCurrent()) return;
     const editor = composerRef.current;
     if (editor === null) {
       commitDraft(next);
@@ -370,6 +381,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
 
   const [planSaveBusy, setPlanSaveBusy] = useState(false);
   const [remotePlanSave, setRemotePlanSave] = useState<{ resolve(path: string | null): void }>();
+  const remotePlanSaveRef = useRef(remotePlanSave);
+  remotePlanSaveRef.current = remotePlanSave;
+  useLayoutEffect(() => () => remotePlanSaveRef.current?.resolve(null), []);
   const [remotePlanPath, setRemotePlanPath] = useState("PLAN.md");
   const planSaveBusyRef = useRef(false);
   const [sending, setSending] = useState(false);
@@ -390,10 +404,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const [composerExpanded, setComposerExpanded] = useState(true);
   const [modeCapsulesPresent, setModeCapsulesPresent] = useState(false);
   const composerInputRef = composerRef;
-  useEffect(() => {
-    const restored = composerDraftRef.current ?? draftLive.current;
-    if (!snapshotIsEmpty(restored)) replaceDraft(restored);
-  }, []);
+  const draftHandoff = useRef({ onComposerDraftChange, owner: mdi?.document.ref.sessionId ?? mdi?.document.id });
+  draftHandoff.current = { onComposerDraftChange, owner: mdi?.document.ref.sessionId ?? mdi?.document.id };
+
   // 流式期间按 Enter 的消息先排本地队列，本轮 run 结束后由 flush effect 按序发送。
   const [queuedMessages, setQueuedMessages] = useTargetMemory<QueuedMessage[]>("composer-queue", () => []);
   const [previewSpeeds, setPreviewSpeeds] = useState<Record<string, StudioSpeed>>({});
@@ -455,18 +468,39 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   // 预览模式的排队栏演示：t1「跟踪上游 pi-web 更新到 omp-web」流式中显示 fixture
   // 两条消息；操作只改本地列表，不触 Host（AGENTS.md 预览规则）。
   const previewQueueActive = preview === true && previewThreadId === "t1";
-  const [previewQueue, setPreviewQueue] = useState<QueuedMessage[]>([]);
+  const [previewQueue, setPreviewQueue] = useTargetMemory<QueuedMessage[]>("composer-preview-queue", () => previewQueueActive ? getPreviewQueuedMessages(zh).map(entry => ({ ...entry })) : []);
   const previewQueueSeqRef = useRef(100);
+  const previewQueueLanguage = useRef(zh);
   useEffect(() => {
-    // 进入 t1 重新播种演示队列；离开（run 结束的故事线）清空，如同已 flush。
-    setPreviewQueue(previewQueueActive ? getPreviewQueuedMessages(zh).map((entry) => ({ ...entry })) : []);
-  }, [previewQueueActive, previewQueueActive ? zh : false]);
+    const previous = getPreviewQueuedMessages(previewQueueLanguage.current);
+    previewQueueLanguage.current = zh;
+    if (!previewQueueActive) return;
+    const translated = getPreviewQueuedMessages(zh);
+    setPreviewQueue(queue => queue.map(entry => {
+      const original = previous.find(row => row.id === entry.id);
+      const next = translated.find(row => row.id === entry.id);
+      return original && next && original.text === entry.text ? { ...entry, text: next.text } : entry;
+    }));
+  }, [previewQueueActive, zh]);
   const queueEditRef = useRef(queueEdit);
   queueEditRef.current = queueEdit;
   const queuedMessagesRef = useRef(queuedMessages);
   queuedMessagesRef.current = queuedMessages;
   const previewQueueRef = useRef(previewQueue);
   previewQueueRef.current = previewQueue;
+  useLayoutEffect(() => () => {
+    let draft = composerRef.current?.getSnapshot() ?? draftLive.current;
+    const editing = queueEditRef.current;
+    if (editing) {
+      const inPreview = previewQueueRef.current.some(item => item.id === editing.entryId);
+      const parked = parkQueueEdit({ queue: inPreview ? previewQueueRef.current : queuedMessagesRef.current, editing, composer: draft });
+      if (inPreview) setPreviewQueue([...parked.queue]); else setQueuedMessages([...parked.queue]);
+      draft = parked.composer;
+    }
+    const handoff = draftHandoff.current;
+    if (handoff.owner) handoff.onComposerDraftChange?.(handoff.owner, draft);
+    setDraft(draft);
+  }, []);
   const queueViewRef = useRef({ selectedSessionId, preview });
   useEffect(() => {
     const prev = queueViewRef.current;
@@ -532,7 +566,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     .map(session => session.id).join(","));
   useEffect(() => {
     if (state.loading || !terminalConversationId || !terminalSessionId) return;
-    void terminalStore.rebindConversation(terminalConversationId, terminalSessionId, terminalTarget, terminalWorkspace).catch(setTerminalBindingError);
+    void sessionAction(() => terminalStore.rebindConversation(terminalConversationId, terminalSessionId, terminalTarget, terminalWorkspace).catch(setTerminalBindingError));
   }, [terminalStore, terminalConversationId, terminalSessionId, terminalTarget, terminalWorkspace, terminalBindings, state.loading]);
   const submittedPromptTitle = submittedPrompt !== undefined
     && (
@@ -565,7 +599,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const externalApprovalResolution = preview ? null : (state.clientState?.interaction.externalResolution ?? null);
   useFormInteractionLifecycle(pendingInteraction);
   const readForm = useCallback(async (interaction: Extract<ClientInteraction, { kind: "form" }>) => {
-    const result = await client.query("interaction.form.read", { sessionId: interaction.sessionId, interactionId: interaction.interactionId, leaseGeneration: interaction.leaseGeneration });
+    const result = await sessionWait(() => client.query("interaction.form.read", { sessionId: interaction.sessionId, interactionId: interaction.interactionId, leaseGeneration: interaction.leaseGeneration }));
     return result.form;
   }, [client]);
   const askDeckLive = isAskDeckInteraction(pendingInteraction);
@@ -659,6 +693,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         ...(snapshot?.sessionId === selectedSessionId ? { runtimeEpoch: snapshot.runtimeEpoch } : {}),
       };
   const convo = useConversation({
+    enabled: hasConversationView,
     preview,
     client: conversationClient,
     identity: conversationIdentity,
@@ -678,7 +713,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   useEffect(() => {
     if (wasCompactPending.current && compactPending !== true) {
       setCompactReloadHold(true);
-      void reloadConversation.current().finally(() => setCompactReloadHold(false));
+      void sessionAction(() => reloadConversation.current().finally(() => setCompactReloadHold(false)));
     }
     wasCompactPending.current = compactPending === true;
   }, [compactPending]);
@@ -756,7 +791,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     const child = action.agentId;
     if (!child) return false;
     openAgentDetail({ agentId: child });
-    await new Promise<void>(resolve => window.requestAnimationFrame(() => resolve()));
+    await sessionWait(() => new Promise<void>(resolve => window.requestAnimationFrame(() => resolve())));
     const host = dock.hosts.get(agentPanelId(agentScope, child));
     return revealConversationTarget(host.element.querySelector<HTMLElement>(".sa-inspect-scroll"), { toolCallId: action.toolCallId });
   };
@@ -783,8 +818,10 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   /* 在屏面的欢迎态：由 ConversationPane 上报（leaving 期间保留旧屏）。壳层布局类
      跟它走，避免切换瞬间 minimap 占宽把还在淡出的欢迎页向左顶。 */
   const [surfaceWelcome, setSurfaceWelcome] = useState(showWelcome);
-  const readingColumnRef = useRef<HTMLDivElement>(null);
-  const bottomRevealRef = useRef<HTMLButtonElement>(null);
+  const [readingColumn, setReadingColumn] = useState<HTMLDivElement | null>(null);
+  const readingColumnRef = useMemo(() => ({ current: readingColumn }), [readingColumn]);
+  const [bottomReveal, setBottomReveal] = useState<HTMLButtonElement | null>(null);
+  const bottomRevealRef = useMemo(() => ({ current: bottomReveal }), [bottomReveal]);
   const conversationWorkspace = useConversationWorkspace();
   const conversationWidth = useConversationWidth();
   useReadingColumn(readingColumnRef, conversationWidth, surfaceWelcome);
@@ -840,9 +877,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (!preview && executionTarget.id) { setCreateProjectOpen(false); executionTarget.openDirectory(); return; }
     setCreateProjectBusy(true);
     try {
-      const handle = await chooseHostProject(client, name);
+      const handle = await sessionWait(() => chooseHostProject(client, name));
       if (!handle) return;
-      const model = await waitReceipt<WorkspaceListReadModel>(client, handle.requestId, null);
+      const model = await sessionWait(() => waitReceipt<WorkspaceListReadModel>(client, handle.requestId, null));
       const active = model.workspaces.find((workspace) => workspace.active);
       if (!active) throw new Error(zhRef.current ? "选择的文件夹未注册为项目" : "The selected folder is not registered as a project");
       onSelectProject({ id: active.workspaceId, name: active.name });
@@ -883,8 +920,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (busy && !concurrent) return false;
     if (!concurrent) setBusy(true);
     try {
-      const handle = await client.command(name, input);
-      const result = await waitReceipt<{ readonly syncStatus?: "complete" | "partial"; readonly failedSessions?: number }>(client, handle.requestId);
+      const handle = await sessionWait(() => client.command(name, input));
+      const result = await sessionWait(() => waitReceipt<{ readonly syncStatus?: "complete" | "partial"; readonly failedSessions?: number }>(client, handle.requestId));
       if (name === "permissions.mode.set" && result.syncStatus === "partial") {
         setComposerError(zhRef.current ? `权限模式仅同步到部分 Runtime（${result.failedSessions ?? 0} 个失败），请稍后重试。` : `Permission mode synced to only some Runtimes (${result.failedSessions ?? 0} failed); please try again later.`);
         return false;
@@ -914,7 +951,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   // Host error so it can show the cause and offer a fresh snapshot.
   const respond = useCallback(async (decision: "submit" | "cancel", value?: InteractionResponseValue): Promise<boolean> => {
     try {
-      return await respondInDeck(decision, value);
+      return await sessionWait(() => respondInDeck(decision, value));
     } catch (error) {
       setComposerError(hostErrorMessage(error, zhRef.current ? "响应失败" : "Response failed"));
       return false;
@@ -940,7 +977,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       if (feedback) {
         return submitPlanDecision("refine", feedback);
       }
-      const ok = await submitPlanDecision("dismiss");
+      const ok = await sessionWait(() => submitPlanDecision("dismiss"));
       if (ok) {
         setStatusToast(zhRef.current ? "请在输入框写下修改意见" : "Write your requested changes in the input box");
         queueMicrotask(() => composerInputRef.current?.focus());
@@ -948,7 +985,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       return ok;
     }
     if (id === "dismiss") {
-      const ok = await submitPlanDecision("dismiss");
+      const ok = await sessionWait(() => submitPlanDecision("dismiss"));
       if (ok) queueMicrotask(() => composerInputRef.current?.focus());
       return ok;
     }
@@ -959,7 +996,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     const compactToken = compacting ? onCompactPending?.(true) : undefined;
     const token = typeof compactToken === "number" ? compactToken : undefined;
     try {
-      return await submitPlanDecision(id);
+      return await sessionWait(() => submitPlanDecision(id));
     } finally {
       if (compacting) onCompactPending?.(false, token);
     }
@@ -980,7 +1017,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         setStatusToast(zhRef.current ? "没有可用的本地项目，无法选择保存位置" : "No local project is available to choose a save location");
         return null;
       }
-      const picked = await chrome.pickPlanSavePath({ workspaceId: activeWorkspace.workspaceId });
+      const picked = await sessionWait(() => chrome.pickPlanSavePath({ workspaceId: activeWorkspace.workspaceId }));
       if (picked.status === "cancelled") return null;
       if (picked.status === "outside-workspace") {
         setStatusToast(zhRef.current ? `保存位置在工作区外（${picked.fileName}），已取消保存` : `Save location is outside the workspace (${picked.fileName}); save cancelled`);
@@ -1002,15 +1039,15 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     planSaveBusyRef.current = true;
     setPlanSaveBusy(true);
     try {
-      const path = await pickPlanSaveTarget();
+      const path = await sessionWait(() => pickPlanSaveTarget());
       if (path === null) return { ok: false, cancelled: true };
-      const handle = await client.command("mode.plan.review.saveAndQuit", { path });
-      const result = await waitReceipt<StudioPlanSaveAndQuitResult>(client, handle.requestId);
+      const handle = await sessionWait(() => client.command("mode.plan.review.saveAndQuit", { path }));
+      const result = await sessionWait(() => waitReceipt<StudioPlanSaveAndQuitResult>(client, handle.requestId));
       let selected = false;
       if (result.newSession === "started") {
         if (result.sessionId !== undefined && onBranchedSession !== undefined) {
           try {
-            selected = await onBranchedSession(result.sessionId);
+            selected = await sessionWait(() => onBranchedSession(result.sessionId!));
           } catch {
             selected = false;
           }
@@ -1063,6 +1100,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const executionMatches = snapshotIsViewedSession;
   const [worktreeGated, setWorktreeGated] = useState(false);
   const worktreeWait = useRef<{ promise: Promise<void>; resolve(): void } | undefined>(undefined);
+  useLayoutEffect(() => () => { worktreeWait.current?.resolve(); worktreeWait.current = undefined; }, []);
   const changeWorktreeGate = useCallback((blocked: boolean) => {
     setWorktreeGated(blocked);
     if (blocked && !worktreeWait.current) {
@@ -1138,14 +1176,14 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       return;
     }
     if (planStatus === "active" || planStatus === "paused") {
-      void run("mode.plan.review.open", {});
+      void sessionAction(() => run("mode.plan.review.open", {}));
       return;
     }
     if (planViewRef.current !== undefined) {
       setPlanDialogOpen(true);
       return;
     }
-    void run("mode.plan.review.open", {});
+    void sessionAction(() => run("mode.plan.review.open", {}));
   }, [planStatus, preview, run]);
   const previewPlanTitle = previewPlanFixture?.title ?? "Plan";
   const hasPlanReview = planReview !== undefined;
@@ -1405,18 +1443,18 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         const model = name === "session.model.set" ? (input as CommandInput<"session.model.set">).selector : undefined;
         if (expected.selectedSessionId === undefined) {
           ensureNewSession?.(model === undefined ? undefined : { model: { selector: model, roleId: null } });
-          const ready = await waitForNewSession?.();
+          const ready = await sessionWait(() => waitForNewSession?.());
           if (ready && !ready.ok) throw new Error(ready.error);
           createdSessionId = ready?.sessionId;
         } else {
-          await ensureSelectedSessionActive(client, {
+          await sessionWait(() => ensureSelectedSessionActive(client, {
             ...(snapshot?.sessionId === undefined ? {} : { activeSessionId: snapshot.sessionId }),
             selectedSessionId: expected.selectedSessionId as SessionId,
             ...(expected.selectedThreadId === undefined ? {} : { selectedThreadId: expected.selectedThreadId }),
             ...(model === undefined ? {} : { model }),
-          });
+          }));
         }
-        const manifest = await client.query("capabilities.get", {});
+        const manifest = await sessionWait(() => client.query("capabilities.get", {}));
         if (!manifest.capabilities.some(entry => entry.id === name && entry.grade !== "unavailable")) {
           throw new Error(t("composer.runtimeNotExposedModelSet"));
         }
@@ -1424,7 +1462,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       if (promptTargetChanged({ sent: expected, current: selectedTargetRef.current, createdSessionId })) {
         throw new Error(zhRef.current ? "模型选择期间已切换会话，本次选择已取消。" : "Session switched while selecting model; selection cancelled.");
       }
-      return await run(name, input);
+      return await sessionWait(() => run(name, input));
     } catch (error) {
       setComposerError(hostErrorMessage(error, zhRef.current ? "模型选择失败" : "Failed to select model"));
       return false;
@@ -1494,6 +1532,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     queueMicrotask(() => composerInputRef.current?.focus());
   };
   const clearTreeQueued = () => {
+    if (!sessionCurrent()) return;
     setQueueEdit(undefined);
     if (preview) {
       setPreviewQueue([]);
@@ -1528,11 +1567,11 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       && snapshot?.sessionId !== targetSessionId;
     setBusy(true);
     try {
-      await ensureSelectedSessionActive(client, {
+      await sessionWait(() => ensureSelectedSessionActive(client, {
         ...(snapshot?.sessionId === undefined ? {} : { activeSessionId: snapshot.sessionId }),
         ...(targetSessionId === undefined ? {} : { selectedSessionId: targetSessionId }),
         ...(targetThreadId === undefined ? {} : { selectedThreadId: targetThreadId }),
-      });
+      }));
       const currentTarget = selectedTargetRef.current;
       if (
         currentTarget.selectedSessionId !== targetSessionId
@@ -1541,10 +1580,10 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         throw { code: "STATE_VERSION_CONFLICT", message: zhRef.current ? "操作期间已切换会话，本次操作已取消。" : "Session switched during the operation; operation cancelled." };
       }
       if (needsResume) {
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        await sessionWait(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
       }
-      const handle = await client.command(name, { targetId });
-      const outcome = await waitReceipt<SessionTreeCommandOutcome>(client, handle.requestId);
+      const handle = await sessionWait(() => client.command(name, { targetId }));
+      const outcome = await sessionWait(() => waitReceipt<SessionTreeCommandOutcome>(client, handle.requestId));
       setComposerError(undefined);
       return outcome;
     } catch (error) {
@@ -1598,21 +1637,21 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   });
   const restoreUserMessage = (itemId: string, text: string) => {
     if (userRestoreDisabledReason !== undefined) return;
-    void executeUserMessageRestore({
+    void sessionAction(() => executeUserMessageRestore({
       preview,
       itemId,
       text,
       confirm: () => treeConfirm.ask("restore"),
       restorePreview: (targetId) => convoRef.current.restoreFromUser(targetId),
       navigate: async (targetId) => {
-        const outcome = await invokeTreeCommand("session.tree.navigate", targetId);
+        const outcome = await sessionWait(() => invokeTreeCommand("session.tree.navigate", targetId));
         if (outcome === undefined || outcome.cancelled === true) return undefined;
         return editorFillFromOutcome(outcome);
       },
       reload: () => convoRef.current.reload(),
       fillComposer: applyComposerFill,
       clearQueued: clearTreeQueued,
-    });
+    }));
   };
   // 「重试上一轮」：与 restore/branch 同一套门控习惯；busy 置位让按钮在回执
   // 落地前立即禁用（Runtime 的 retry() 是排程即返回，isStreaming 翻转有间隙）。
@@ -1628,6 +1667,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     return undefined;
   })();
   const retryLastTurn = () => {
+    if (!sessionCurrent()) return;
     if (preview || retryTurnDisabledReason !== undefined) return;
     setBusy(true);
     client
@@ -1664,6 +1704,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     && pendingInteraction === null;
   const continueEnabled = preview ? true : !worktreeGated && retryTurnDisabledReason === undefined;
   const continueTurn = () => {
+    if (!sessionCurrent()) return;
     if (!continueEnabled) return;
     if (preview) {
       if (marks) setStatusToast(zhRef.current ? "预览模式：继续仅演示，不会调用 Runtime" : "Preview mode: Continue is demo-only and does not invoke Runtime");
@@ -1691,14 +1732,14 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   };
   const branchUserMessage = (itemId: string, text: string) => {
     if (userBranchDisabledReason !== undefined) return;
-    void executeUserMessageBranch({
+    void sessionAction(() => executeUserMessageBranch({
       preview,
       itemId,
       text,
       confirm: () => treeConfirm.ask("branch"),
       restorePreview: (targetId) => convoRef.current.restoreFromUser(targetId),
       branch: async (targetId) => {
-        const outcome = await invokeTreeCommand("session.tree.branch", targetId);
+        const outcome = await sessionWait(() => invokeTreeCommand("session.tree.branch", targetId));
         if (outcome === undefined || outcome.cancelled === true) return undefined;
         return {
           ...editorFillFromOutcome(outcome),
@@ -1713,7 +1754,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       },
       clearQueued: clearTreeQueued,
       onPreviewDone: () => { if (marks) setStatusToast(zhRef.current ? "演示：已从这条消息新建会话（未调用 Host）" : "Demo: branched a new session from this message (Host not called)"); },
-    });
+    }));
   };
   const promptInputOf = (payload: ComposerSnapshot): PromptTextInput => {
     const text = injectMagicKeyword(payload.text.trim(), magicKeyword);
@@ -1725,22 +1766,22 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     let readySessionId: SessionId | undefined;
     if (expected.selectedSessionId === undefined) {
       if (!snapshot || draftPresetEditable) ensureNewSession?.(draftPreset);
-      const ready = await waitForNewSession?.();
+      const ready = await sessionWait(() => waitForNewSession?.());
       signal.throwIfAborted();
       if (ready && !ready.ok) throw new Error(ready.error);
       readySessionId = ready?.sessionId;
     } else if (retryDraftPreset) {
-      await retryDraftPreset(expected.selectedSessionId as SessionId);
+      await sessionWait(() => retryDraftPreset(expected.selectedSessionId as SessionId));
       signal.throwIfAborted();
     }
-    if (worktreeWait.current) await worktreeWait.current.promise;
+    if (worktreeWait.current) await sessionWait(() => worktreeWait.current!.promise);
     signal.throwIfAborted();
     const latest = client.getState?.()?.entities.snapshot;
-    await ensureSelectedSessionActive(client, {
+    await sessionWait(() => ensureSelectedSessionActive(client, {
       ...((readySessionId ?? latest?.sessionId) ? { activeSessionId: (readySessionId ?? latest!.sessionId) as SessionId } : {}),
       ...(expected.selectedSessionId ? { selectedSessionId: expected.selectedSessionId as SessionId } : {}),
       ...(expected.selectedThreadId ? { selectedThreadId: expected.selectedThreadId } : {}),
-    });
+    }));
     signal.throwIfAborted();
     if (promptTargetChanged({ sent: expected, current: selectedTargetRef.current, createdSessionId: readySessionId })) throw new Error(zhRef.current ? "输入准备期间已切换会话" : "The session changed while preparing input");
     const id = expected.selectedSessionId ?? readySessionId ?? client.getState?.()?.entities.snapshot?.sessionId;
@@ -1769,7 +1810,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           setComposerError(zhRef.current ? "当前回合进行中，斜杠指令请等结束后再发。" : "A turn is running; wait until it finishes before sending slash commands.");
           return false;
         }
-        return await runSlashCommand(plan.command, plan.args, payload.images);
+        return await sessionWait(() => runSlashCommand(plan.command, plan.args, payload.images));
       }
       const outboundPayload = plan.kind === "prompt" ? payload : plan.snapshot;
       const hasRichAtoms = outboundPayload.richText?.some(part => typeof part !== "string") === true;
@@ -1816,29 +1857,29 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       }
       setSending(true);
       if (options?.waitForReady === true && waitForNewSession !== undefined) {
-        const ready = await waitForNewSession();
+        const ready = await sessionWait(() => waitForNewSession());
         if (!ready.ok) throw { code: "SESSION_CREATE_FAILED", message: ready.error };
         readySessionId = ready.sessionId;
         if (readySessionId !== undefined) {
           rememberSubmittedPrompt(readySessionId);
-          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          await sessionWait(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
         }
       }
       if (worktreeWait.current) {
-        await worktreeWait.current.promise;
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        await sessionWait(() => worktreeWait.current!.promise);
+        await sessionWait(() => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
         const prepared = client.getState?.()?.entities.snapshot;
         if (prepared?.sessionId !== undefined && targetSessionId === undefined) {
           readySessionId = prepared.sessionId as SessionId;
           rememberSubmittedPrompt(readySessionId);
         }
       }
-      await ensureSelectedSessionActive(client, {
+      await sessionWait(() => ensureSelectedSessionActive(client, {
         ...((readySessionId ?? snapshot?.sessionId) === undefined ? {} : { activeSessionId: readySessionId ?? snapshot!.sessionId }),
         ...(targetSessionId === undefined ? {} : { selectedSessionId: targetSessionId }),
         ...(targetThreadId === undefined ? {} : { selectedThreadId: targetThreadId }),
-      });
-      if (targetSessionId !== undefined && retryDraftPreset) await retryDraftPreset(targetSessionId);
+      }));
+      if (targetSessionId !== undefined && retryDraftPreset) await sessionWait(() => retryDraftPreset(targetSessionId));
       if (promptTargetChanged({
         sent: { selectedSessionId: targetSessionId, selectedThreadId: targetThreadId },
         current: selectedTargetRef.current,
@@ -1848,7 +1889,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       }
       if (plan.kind === "apply-then-prompt") {
         for (const step of plan.apply) {
-          if (await runSlashCommand(step.command, step.args)) continue;
+          if (await sessionWait(() => runSlashCommand(step.command, step.args))) continue;
           if (optimisticRequestId !== undefined) convoRef.current.dropPending(optimisticRequestId);
           setOptimisticPrompt(undefined);
           return false;
@@ -1856,14 +1897,14 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         if (!hasPrompt) return true;
       }
       if (resumed) {
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        await sessionWait(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
       }
       if (optimisticRequestId !== undefined) {
         setOptimisticPrompt((current) => current !== undefined && current.pending.requestId === optimisticRequestId
           ? { pending: current.pending, phase: "sending" }
           : current);
       }
-      const handle = await client.command(commandName, outbound);
+      const handle = await sessionWait(() => client.command(commandName, outbound));
       const boundSessionId = (readySessionId ?? targetSessionId ?? client.getState?.()?.entities.snapshot?.sessionId) as SessionId | undefined;
       if (boundSessionId !== undefined) rememberSubmittedPrompt(boundSessionId);
       if (optimisticRequestId !== undefined) {
@@ -1933,7 +1974,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     // A pending create has no queue owner yet. Keep the second draft in the
     // editor until the first dispatch completes, including same-frame Enter.
     if (promptDispatchGate.busy && !composerRunning) return;
-    if (await composerInputRef.current?.waitForAttachments?.() === false) return;
+    if (await sessionWait(() => composerInputRef.current?.waitForAttachments?.()) === false) return;
     const payload = composerInputRef.current?.getSnapshot() ?? draftLive.current;
     const slash = composerSlashExecute(payload, slashCatalog, zh);
     const address = composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []);
@@ -1943,14 +1984,15 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         return;
       }
       if (snapshotIsEmpty(address.body) || sending) return;
+      const agent = address.agent;
       setSending(true); setComposerError(undefined);
       try {
         if (!preview) {
-          const handle = await client.command("agent.send", {
-            agentId: address.agent.agentId, expectedGeneration: address.agent.generation,
-            mode: address.agent.status === "running" ? "followUp" : "prompt", ...promptInputOf(address.body),
-          });
-          await waitReceipt(client, handle.requestId);
+          const handle = await sessionWait(() => client.command("agent.send", {
+            agentId: agent.agentId, expectedGeneration: agent.generation,
+            mode: agent.status === "running" ? "followUp" : "prompt", ...promptInputOf(address.body),
+          }));
+          await sessionWait(() => waitReceipt(client, handle.requestId));
         }
         if (JSON.stringify(takeComposerSnapshot().doc) === JSON.stringify(payload.doc)) replaceDraft(emptySnapshot());
         setStatusToast(zh ? `已发送给 ${address.label}` : `Sent to ${address.label}`);
@@ -1969,14 +2011,14 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       if (!question) return;
       if (!preview && selectedSessionId === undefined && (snapshot === undefined || draftPresetEditable)) {
         ensureNewSession?.(draftPreset);
-        const ready = await waitForNewSession?.();
+        const ready = await sessionWait(() => waitForNewSession?.());
         if (ready?.ok === false) {
           setComposerError(ready.error);
           return;
         }
       } else if (!preview && selectedSessionId !== undefined && retryDraftPreset) {
         try {
-          await retryDraftPreset(selectedSessionId as SessionId);
+          await sessionWait(() => retryDraftPreset(selectedSessionId as SessionId));
         } catch (error) {
           setComposerError(hostErrorMessage(error, zhRef.current ? "发送失败" : "Send failed"));
           return;
@@ -1984,9 +2026,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       }
       const anchorItemId = convoRef.current.state.items.at(-1)?.itemId ?? "";
       const scope = runWindowKey;
-      const ok = await btwSession.ask(question, true, [...payload.images], undefined, topicId => {
+      const ok = await sessionWait(() => btwSession.ask(question, true, [...payload.images], undefined, topicId => {
         setBtwAnchors(old => [...old, { topicId, question, anchorItemId, scope }]);
-      });
+      }));
       if (ok && draftLive.current.text === payload.text) replaceDraft(emptySnapshot());
       return;
     }
@@ -1999,9 +2041,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     }
     if (skipAsk && !snapshotIsEmpty(payload) && !preview && pendingInteraction) {
       const value = pendingInteraction.kind === "form" ? partialFormResponse(pendingInteraction) : partialAsk.current;
-      if (!await respond("cancel", value)) return;
+      if (!await sessionWait(() => respond("cancel", value))) return;
       replaceDraft(emptySnapshot());
-      if (!await dispatchPrompt(payload, { asFollowUp: composerRunning })) replaceDraft(payload);
+      if (!await sessionWait(() => dispatchPrompt(payload, { asFollowUp: composerRunning }))) replaceDraft(payload);
       return;
     }
     // OMP 18.11: typing while a tool approval waits denies that call and steers the turn.
@@ -2012,7 +2054,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       !snapshotIsEmpty(payload) &&
       slash === undefined
     ) {
-      void steerPastApproval(payload);
+      void sessionAction(() => steerPastApproval(payload));
       return;
     }
     if (composerRunning && slash === undefined) {
@@ -2023,7 +2065,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (!ready && slash === undefined) return;
     setComposerError(undefined);
     replaceDraft(emptySnapshot());
-    if (!(await dispatchPrompt(payload, { waitForReady: waitForNewSession !== undefined }))) {
+    if (!(await sessionWait(() => dispatchPrompt(payload, { waitForReady: waitForNewSession !== undefined })))) {
       replaceDraft(payload);
     }
   };
@@ -2033,9 +2075,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     replaceDraft(emptySnapshot());
     setSending(true);
     try {
-      if (!(await respond("cancel"))) throw new Error(zhRef.current ? "拒绝审批失败 / Could not deny the approval" : "Could not deny the approval");
+      if (!(await sessionWait(() => respond("cancel")))) throw new Error(zhRef.current ? "拒绝审批失败 / Could not deny the approval" : "Could not deny the approval");
       const outbound = promptInputOf(payload);
-      const handle = await client.command("core.steer", outbound);
+      const handle = await sessionWait(() => client.command("core.steer", outbound));
       convoRef.current.trackPending({
         requestId: handle.requestId,
         text: outbound.text,
@@ -2044,7 +2086,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         knownItemIds: convoRef.current.state.items.map((item) => item.itemId),
         doc: payload.doc,
       });
-      await waitReceipt(client, handle.requestId);
+      await sessionWait(() => waitReceipt(client, handle.requestId));
     } catch (error) {
       replaceDraft(payload);
       setComposerError(hostErrorMessage(error, zhRef.current ? "纠偏失败" : "Steer failed"));
@@ -2057,7 +2099,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     setComposerError(undefined);
     const payload = composerInputRef.current?.getSnapshot() ?? draftLive.current;
     replaceDraft(emptySnapshot());
-    if (!(await dispatchPrompt(payload, { asFollowUp: true }))) {
+    if (!(await sessionWait(() => dispatchPrompt(payload, { asFollowUp: true })))) {
       replaceDraft(payload);
     }
   };
@@ -2118,7 +2160,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     }
     if (!composerRunning) return;
     if (!can("core.followUp")) { setComposerError(zhRef.current ? "当前 Runtime 不支持消息队列，输入已保留为草稿。" : "Queue unavailable; input kept as a draft."); return; }
-    void sendFollowUp();
+    void sessionAction(() => sendFollowUp());
   };
   const editQueuedMessage = (entry: QueuedMessage) => {
     const composer = takeComposerSnapshot();
@@ -2164,7 +2206,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (!running) {
       if (busy) return;
       setQueuedMessages((queue) => queue.filter((item) => item.id !== target.id));
-      if (!(await dispatchPrompt(snapshotOfEntry(target)))) {
+      if (!(await sessionWait(() => dispatchPrompt(snapshotOfEntry(target))))) {
         setQueuedMessages((queue) => [{ ...target }, ...queue]);
       }
       return;
@@ -2180,7 +2222,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       let outboundPayload = snapshotOfEntry(target);
       if (planned.kind === "apply-then-prompt") {
         for (const step of planned.apply) {
-          const ok = await runSlashCommand(step.command, step.args);
+          const ok = await sessionWait(() => runSlashCommand(step.command, step.args));
           if (!ok) return;
         }
         outboundPayload = planned.snapshot;
@@ -2189,8 +2231,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       }
       const outbound = promptInputOf(outboundPayload);
       // A waiting approval would hold the steer; deny it first, as OMP does when the user types.
-      if (pendingInteraction?.kind === "approval" && !(await respond("cancel"))) return;
-      const handle = await client.command("core.steer", outbound);
+      if (pendingInteraction?.kind === "approval" && !(await sessionWait(() => respond("cancel")))) return;
+      const handle = await sessionWait(() => client.command("core.steer", outbound));
       const pendingConvo = convoRef.current;
       pendingConvo.trackPending({
         requestId: handle.requestId,
@@ -2200,7 +2242,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         knownItemIds: pendingConvo.state.items.map((item) => item.itemId),
         doc: outboundPayload.doc,
       });
-      await waitReceipt(client, handle.requestId);
+      await sessionWait(() => waitReceipt(client, handle.requestId));
       setQueuedMessages((queue) => queue.filter((item) => item.id !== target.id));
       if (!preview) onSessionTitleMaybeChanged?.();
     } catch (error) {
@@ -2226,19 +2268,19 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     try {
       const scope = trigger === "^" ? "models" : mentionScope(query);
       const search = mentionSearch(query);
-      if (scope === "models") return await loadMentions(client, "^", search, fileIndex, composerOwner ?? null);
+      if (scope === "models") return await sessionWait(() => loadMentions(client, "^", search, fileIndex, composerOwner ?? null));
       const localAgents = scope === "chat" || (!scope && search) ? localAgentMentions(snapshot?.agents ?? [], query) : [];
       if (trigger === "@" && composerOwner && can("composer.mentions.read")) {
-        const [native, extra] = await Promise.all([
+        const [native, extra] = await sessionWait(() => Promise.all([
           client.query("composer.mentions.read", { sessionId: composerOwner, query }),
           scope ? Promise.resolve([]) : loadMentions(client, trigger, query, fileIndex, can("session.skills.list") ? composerOwner : null),
-        ]);
+        ]));
         const items = [...localAgents, ...native.items.map(nativeMentionCandidate), ...extra];
         return items.filter((item, index) => items.findIndex(row => (row.insertText ?? row.path ?? row.id) === (item.insertText ?? item.path ?? item.id)) === index);
       }
       if (scope === "chat") return localAgents;
       if (scope) return [];
-      return await loadMentions(client, trigger, query, fileIndex, can("session.skills.list") ? composerOwner ?? null : null);
+      return await sessionWait(() => loadMentions(client, trigger, query, fileIndex, can("session.skills.list") ? composerOwner ?? null : null));
     } catch {
       return [];
     }
@@ -2284,14 +2326,14 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         return;
       }
       if (snapshot?.plan?.status === "active" || snapshot?.plan?.status === "paused") {
-        void run("mode.plan.review.open", {});
+        void sessionAction(() => run("mode.plan.review.open", {}));
         return;
       }
       if (planView !== undefined) {
         setPlanDialogOpen(true);
         return;
       }
-      if (!preview) void run("mode.plan.review.open", {});
+      if (!preview) void sessionAction(() => run("mode.plan.review.open", {}));
       return;
     }
     if (ui === "session-tree") {
@@ -2327,7 +2369,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   async function runSlashCommand(command: StudioSlashCommand, args: string, images?: readonly PromptImageInput[]): Promise<boolean> {
     let ok = false;
     try {
-      ok = await executeSlashCommand(command, args, {
+      ok = await sessionWait(() => executeSlashCommand(command, args, {
         client,
         preview,
         sessionId: composerOwner,
@@ -2344,7 +2386,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
             onBtwPreviewAsk();
             if (row.side || question.length === 0) return true;
           }
-          if (!row.side && question.length === 0) { await btwSession.refreshHistory?.(); return true; }
+          if (!row.side && question.length === 0) { await sessionWait(() => btwSession.refreshHistory?.()); return true; }
           return btwSession.ask(question, true, attachedImages ? [...attachedImages] : undefined,
             row.side ? { name: row.name, arguments: value } : undefined);
         },
@@ -2371,7 +2413,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         },
         onInvokeError: (row, error) => setComposerError(hostErrorMessage(error, zhRef.current ? `/${row.name} 失败` : `/${row.name} failed`)),
         onBindError: setComposerError,
-      });
+      }));
     } catch (error) {
       setComposerError(hostErrorMessage(error, zhRef.current ? `/${command.name} 失败` : `/${command.name} failed`));
       return false;
@@ -2431,7 +2473,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (preview || !abortAllowed) return;
     const assistant = convo.engine.getSnapshot().rows.findLast(row => row.type === "assistant");
     const stoppedTurnId = assistant?.turnOpen === true ? assistant.turnId : undefined;
-    if (await run("core.abort", {})) {
+    if (await sessionWait(() => run("core.abort", {}))) {
       if (stoppedTurnId !== undefined) convo.engine.settleOpenTurns(stoppedTurnId);
       setAbortGeneration(generation => generation + 1);
     }
@@ -2439,15 +2481,18 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const escapeComposer = async () => {
     if (queueEdit !== undefined) { cancelQueuedEdit(); return; }
     if (addressee) { replaceDraft(addressee.body); return; }
-    if (pendingInteraction?.kind === "approval") { await respond("cancel"); return; }
-    if (abortAllowed && await inputConfirmation.request("interrupt", inputPreferences["input.confirmInterrupt"] ? "confirm" : "off")) await stopTurn();
+    if (pendingInteraction?.kind === "approval") { await sessionWait(() => respond("cancel")); return; }
+    if (abortAllowed && await sessionWait(() => inputConfirmation.request("interrupt", inputPreferences["input.confirmInterrupt"] ? "confirm" : "off"))) await sessionWait(() => stopTurn());
   };
   const clearComposer = async () => {
-    if (await inputConfirmation.request("clear", inputPreferences["input.confirmClear"])) composerInputRef.current?.clear();
+    const allowed = await inputConfirmation.request("clear", inputPreferences["input.confirmClear"]);
+    if (!sessionCurrent()) return;
+    if (allowed) composerInputRef.current?.clear();
     composerInputRef.current?.focus();
   };
 
   return (
+    <SessionPresentation>
     <InputPreferencesContext.Provider value={inputPreferences}>
     <ComputerLinkProvider onOpen={openComputerFrame}>
     <SelectiveCommitLauncherProvider value={{ open: () => openSelectiveCommit(), blocked: commitBlocked }}>
@@ -2465,9 +2510,10 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           </form>
         </section>
       </div> : null}
-      <WorktreeLaunchGate client={client} context={{ sessionId: snapshot?.sessionId, available: hostWritable && runtimeConnected && executionMatches && !connection?.resyncRequired, capabilities }} visible={state.route === "workbench" && hostWritable} onGateChange={changeWorktreeGate} onOpenWorkspace={onOpenWorktree} />
+      <WorktreeLaunchGate key={owner + ":WorktreeLaunchGate"} client={client} context={{ sessionId: snapshot?.sessionId, available: hostWritable && runtimeConnected && executionMatches && !connection?.resyncRequired, capabilities }} visible={state.route === "workbench" && hostWritable} onGateChange={changeWorktreeGate} onOpenWorkspace={onOpenWorktree} />
       <div className={`workbench${!mdi && sideOpen ? " split-right" : ""}`} id="workbench">
-        <div ref={readingColumnRef} className={`convo-wrap${surfaceWelcome ? " is-empty" : ""}`} inert={contentLoading}>
+        <div ref={setReadingColumn} className={`convo-wrap${surfaceWelcome ? " is-empty" : ""}`} inert={contentLoading}>
+          {hasConversationView ? <>
           {contentLoading && <div className="cw-content-loading" role="status"><span className="spinner" />{zh ? "正在打开对话…" : "Opening conversation…"}</div>}
           {!state.loading && <RuntimeLossBanner
             {...(runtime === undefined ? {} : { runtime })}
@@ -2478,7 +2524,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           />}
           <DockRail mode={hideNewConversationRail ? "hidden" : railMode} />
           <DockCapsules />
-          <SessionModelRecovery demo={previewThreadId === "t5"} client={client} currentSessionId={snapshot?.sessionId} targetSessionId={selectedSessionId} threadId={selectedThreadId} available={runtimeConnected && !connection?.resyncRequired} capabilities={capabilities} onOpenModels={() => onRoute("model-config")} />
+          <SessionModelRecovery key={owner + ":SessionModelRecovery"} demo={previewThreadId === "t5"} client={client} currentSessionId={snapshot?.sessionId} targetSessionId={selectedSessionId} threadId={selectedThreadId} available={runtimeConnected && !connection?.resyncRequired} capabilities={capabilities} onOpenModels={() => onRoute("model-config")} />
           <SpillViewer.Provider value={openSpill}><InlineBtwContext.Provider value={{ anchors: btwAnchors.filter(note => note.scope === runWindowKey), session: btwSession, openPanel: () => dock.store.dispatch({ type: "open", panel: "btw" }) }}>
           <CommandBlockProvider workspaceId={workspaceId} sessionId={terminalSessionId} conversationId={terminalConversationId}>
           <ConversationPane
@@ -2532,7 +2578,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               onReveal={(toolCallId, wait) => preview ? revealConversationTarget(convoScrollerRef.current, { toolCallId }) : revealComputerAction({ sessionId: wait.sourceSessionId ?? wait.sessionId, toolCallId, ...(wait.sourceSessionId && wait.sourceSessionId !== wait.sessionId && wait.ownerAgentId ? { agentId: wait.ownerAgentId } : {}) })} />
             {/* 真实 pending Interaction 永远优先；预览关时 Plan Review 走 snapshot；预览开才用演示 Deck。 */}
             {deckInteraction ? (
-              <InteractionDeck partialAsk={partialAsk}
+              <InteractionDeck key={owner + ":InteractionDeck"} partialAsk={partialAsk}
                 interaction={deckInteraction}
                 externalResolution={externalApprovalResolution}
                 onRespond={respondInDeck}
@@ -2546,7 +2592,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                 options={planExecution.details?.options}
                 onSaveMarkdown={!preview && snapshot?.sessionId && planExecution.details?.reviewId && can("mode.plan.review.save")
                   ? markdown => run("mode.plan.review.save", { sessionId: snapshot.sessionId, reviewId: planExecution.details!.reviewId!, markdown }, true) : undefined}
-                executionControl={nativePlanEnabled ? <PlanExecutionPicker details={planExecution.details} role={planExecution.role} onChange={planExecution.setRole} loading={planExecution.loading} error={planExecution.error} disabled={planSaveBusy || !planExecution.details?.available} /> : undefined}
+                executionControl={nativePlanEnabled ? <PlanExecutionPicker key={owner + ":PlanExecutionPicker"} details={planExecution.details} role={planExecution.role} onChange={planExecution.setRole} loading={planExecution.loading} error={planExecution.error} disabled={planSaveBusy || !planExecution.details?.available} /> : undefined}
                 title={planReview.title ?? "Plan"}
                 body={planReview.body ?? ""}
                 expanded={planDialogOpen}
@@ -2613,7 +2659,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                       type="button"
                       className="create-project-folder"
                       disabled={createProjectBusy}
-                      onClick={() => void createProject()}
+                      onClick={() => void sessionAction(() => createProject())}
                     >
                       <span className="create-folder-icon">
                         {createProjectBusy ? <span className="spinner" aria-hidden="true" /> : <Icon name="folder-open" />}
@@ -2628,7 +2674,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   </div>
                   <div className="create-project-foot">
                     <button type="button" className="btn outline" disabled={createProjectBusy} onClick={() => setCreateProjectOpen(false)}>{t("common.cancel")}</button>
-                    <button type="button" className="btn primary" disabled={createProjectBusy} onClick={() => void createProject()}>
+                    <button type="button" className="btn primary" disabled={createProjectBusy} onClick={() => void sessionAction(() => createProject())}>
                       {createProjectBusy ? <><span className="spinner" aria-hidden="true" />{t("shell.creating")}</> : t("shell.selectFolderAndCreate")}
                     </button>
                   </div>
@@ -2661,7 +2707,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
                           if (!createBranchBusy && createBranchName.trim()) {
                             event.preventDefault();
-                            void createBranch();
+                            void sessionAction(() => createBranch());
                           }
                         }}
                       />
@@ -2671,7 +2717,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   </div>
                   <div className="create-project-foot">
                     <button type="button" className="btn outline" disabled={createBranchBusy} onClick={() => setCreateBranchOpen(false)}>{t("common.cancel")}</button>
-                    <button type="button" className="btn primary" disabled={!createBranchName.trim() || createBranchBusy} onClick={() => void createBranch()}>
+                    <button type="button" className="btn primary" disabled={!createBranchName.trim() || createBranchBusy} onClick={() => void sessionAction(() => createBranch())}>
                       {createBranchBusy ? <><span className="spinner" aria-hidden="true" />{t("shell.creating")}</> : t("shell.createAndSwitch")}
                     </button>
                   </div>
@@ -2717,7 +2763,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                           if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
                           if (!switchCommitBusy && switchCommitMessage.trim()) {
                             event.preventDefault();
-                            void submitSwitchCommit();
+                            void sessionAction(() => submitSwitchCommit());
                           }
                         }}
                       />
@@ -2727,7 +2773,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   </div>
                   <div className="create-project-foot">
                     <button type="button" className="btn outline" disabled={switchCommitBusy} onClick={cancelSwitchBlock}>{t("common.cancel")}</button>
-                    <button type="button" className="btn primary" disabled={!switchCommitMessage.trim() || switchCommitBusy} onClick={() => void submitSwitchCommit()}>
+                    <button type="button" className="btn primary" disabled={!switchCommitMessage.trim() || switchCommitBusy} onClick={() => void sessionAction(() => submitSwitchCommit())}>
                       {switchCommitBusy ? <><span className="spinner" aria-hidden="true" />{t("shell.committing")}</> : t("shell.commitAndSwitch")}
                     </button>
                   </div>
@@ -2757,7 +2803,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                 {hintCompression.mcp > 0 ? <span><b>{hintCompression.mcp}</b>{zh ? " 个 MCP" : " MCP"}</span> : null}
               </span>
             </div>}
-            {(preview || can("session.queue.get")) ? (<RuntimeQueueBar client={client} sessionId={snapshot?.sessionId} capabilities={capabilities} available={runtimeConnected && executionMatches && !connection?.resyncRequired} pending={snapshot?.pendingMessages ?? 0} running={Boolean(snapshot?.isStreaming || snapshot?.isCompacting || snapshot?.compactionMode === "handoff")} showDemo={previewThreadId === "t1"} />) : (!preview ? <RuntimeQueue client={client} sessionId={composerOwner} available={can("session.queue.list")} running={Boolean(snapshot?.isStreaming)} pending={snapshot?.pendingMessages ?? 0} hasDraft={() => !snapshotIsEmpty(takeComposerSnapshot())} onRecover={(recovered, owner) => {
+            {(preview || can("session.queue.get")) ? (<RuntimeQueueBar key={owner + ":RuntimeQueueBar"} client={client} sessionId={snapshot?.sessionId} capabilities={capabilities} available={runtimeConnected && executionMatches && !connection?.resyncRequired} pending={snapshot?.pendingMessages ?? 0} running={Boolean(snapshot?.isStreaming || snapshot?.isCompacting || snapshot?.compactionMode === "handoff")} showDemo={previewThreadId === "t1"} />) : (!preview ? <RuntimeQueue key={owner + ":RuntimeQueue"} client={client} sessionId={composerOwner} available={can("session.queue.list")} running={Boolean(snapshot?.isStreaming)} pending={snapshot?.pendingMessages ?? 0} hasDraft={() => !snapshotIsEmpty(takeComposerSnapshot())} onRecover={(recovered, owner) => {
               if (owner !== composerOwner) return;
               const current = takeComposerSnapshot();
               const merged = snapshotIsEmpty(current) ? recovered : {
@@ -2767,7 +2813,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               };
               replaceDraft(merged); composerInputRef.current?.focus();
             }} /> : null)}
-            {preview || can("session.schedule.list") || scheduleOpen ? <ScheduledPromptsBar
+            {preview || can("session.schedule.list") || scheduleOpen ? <ScheduledPromptsBar key={owner + ":ScheduledPromptsBar"}
               ref={scheduleRef}
               openRequest={scheduleOpen}
               client={client}
@@ -2785,7 +2831,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               {...(preview ? { demo: true } : {})}
               {...(queueEdit === undefined ? {} : { editingId: queueEdit.entryId })}
               onEdit={editQueuedMessage}
-              onSendNow={(entry) => void sendQueuedNow(entry)}
+              onSendNow={(entry) => void sessionAction(() => sendQueuedNow(entry))}
               onRemove={removeQueuedMessage}
             />
             </div>
@@ -2916,7 +2962,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                             ) : branchListState.status === "error" ? (
                               <div className="ctx-project-empty">
                                 <p>{branchListState.error}</p>
-                                <button className="btn small outline" onClick={() => void loadBranches()}>{t("common.retry")}</button>
+                                <button className="btn small outline" onClick={() => void sessionAction(() => loadBranches())}>{t("common.retry")}</button>
                               </div>
                             ) : localBranches.length === 0 ? (
                               <div className="ctx-project-empty">{t("git.noLocalBranches")}</div>
@@ -3018,13 +3064,15 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               <div className="composer-ctx" aria-label={zh ? "已引用的上下文" : "Referenced context"} role="group" />
               <label className="sr-only" htmlFor="composerInput">{zh ? "消息输入框。发送给 Runtime 的文本。" : "Message input box. Text to send to the Runtime."}</label>
               <ChipComposer
+                ownerKey={owner}
+                ownerDraft={composerDraftRef.current ?? draftLive.current}
                 nativeMentionsAvailable={can("composer.mentions.read")}
                 {...(!preview && composerOwner && can("composer.attachment.import") ? {
                   importAttachment: (name: string, data: string, options?: { onProgress?: (percent: number) => void; signal?: AbortSignal }) =>
                     importComposerAttachment(client, composerOwner, name, data, options),
                 } : {})}
                 secrets={!preview && runtimeConnected && executionMatches && snapshot?.sessionId ? { client, sessionId: snapshot.sessionId } : null}
-                prepareSecrets={async () => ({ client, sessionId: await prepareComposerSession(new AbortController().signal) })}
+                prepareSecrets={async () => ({ client, sessionId: await sessionWait(() => prepareComposerSession(new AbortController().signal)) })}
                 prediction={{client,sessionId:snapshot?.sessionId,available:runtimeConnected&&executionMatches&&can("prediction.prepare"),nextMessageAvailable:can("composer.predictions")}}
                 ref={composerInputRef}
                 id="composerInput"
@@ -3058,25 +3106,25 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                     commitQueuedEdit();
                     return;
                   }
-                  void sendPrompt();
+                  void sessionAction(() => sendPrompt());
                 }}
                 onQueue={() => {
                   const payload = takeComposerSnapshot();
-                  if (composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []) || payload.text.startsWith("?") || skipAsk) void sendPrompt();
+                  if (composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []) || payload.text.startsWith("?") || skipAsk) void sessionAction(() => sendPrompt());
                   else enqueueDraft();
                 }}
                 onFollowUp={() => {
-                  if (composerAgentAddress(takeComposerSnapshot(), preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? [])) { void sendPrompt(); return; }
+                  if (composerAgentAddress(takeComposerSnapshot(), preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? [])) { void sessionAction(() => sendPrompt()); return; }
                   if (queueEdit !== undefined) {
                     commitQueuedEdit();
                     return;
                   }
-                  if (followUpEnabled) void sendFollowUp();
+                  if (followUpEnabled) void sessionAction(() => sendFollowUp());
                 }}
-                onEscape={() => void escapeComposer()}
-                onClearRequest={() => void clearComposer()}
+                onEscape={() => void sessionAction(() => escapeComposer())}
+                onClearRequest={() => void sessionAction(() => clearComposer())}
                 approvalPending={pendingInteraction?.kind === "approval"}
-                onApprove={() => { if (pendingInteraction?.kind === "approval") void respond("submit", pendingInteraction.approvalType === "configuration" ? "once" : true); }}
+                onApprove={() => { if (pendingInteraction?.kind === "approval") void sessionAction(() => respond("submit", pendingInteraction.approvalType === "configuration" ? "once" : true)); }}
                 running={composerRunning}
                 onFocus={() => setComposerExpanded(true)}
                 onPointerDown={(event) => {
@@ -3137,7 +3185,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                     </button>
                   </span>
                 ) : null}
-                <ComposerApprovalPicker
+                <ComposerApprovalPicker key={owner + ":ComposerApprovalPicker"}
                   preview={preview}
                   mode={approvalMode}
                   {...(approvalIndeterminate ? { indeterminate: true } : {})}
@@ -3153,17 +3201,17 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                       onDraftPresetChange?.({ ...draftPreset, approvalMode: mode });
                       return;
                     }
-                    void (async () => {
+                    void sessionAction(() => (async () => {
                       const targetSessionId = selectedSessionId as SessionId | undefined;
                       const targetThreadId = selectedThreadId;
                       const needsResume =
                         targetSessionId !== undefined && snapshot?.sessionId !== targetSessionId;
                       try {
-                        await ensureSelectedSessionActive(client, {
+                        await sessionWait(() => ensureSelectedSessionActive(client, {
                           ...(snapshot?.sessionId === undefined ? {} : { activeSessionId: snapshot.sessionId }),
                           ...(targetSessionId === undefined ? {} : { selectedSessionId: targetSessionId }),
                           ...(targetThreadId === undefined ? {} : { selectedThreadId: targetThreadId }),
-                        });
+                        }));
                         const currentTarget = selectedTargetRef.current;
                         if (
                           currentTarget.selectedSessionId !== targetSessionId ||
@@ -3173,22 +3221,22 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                           return;
                         }
                         if (needsResume) {
-                          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+                          await sessionWait(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
                         }
-                        await run("permissions.mode.set", { mode });
+                        await sessionWait(() => run("permissions.mode.set", { mode }));
                       } catch (error) {
                         setComposerError(hostErrorMessage(error, t("composer.permissionSwitchFailed")));
                       }
-                    })();
+                    })());
                   }}
                 />
-                <ComposerModePicker
+                <ComposerModePicker key={owner + ":ComposerModePicker"}
                   composerActions={{
                     onAttachFiles: () => { setComposerExpanded(true); composerInputRef.current?.openFilePicker(); },
                     onMention: () => { setComposerExpanded(true); composerInputRef.current?.openMention("@"); },
                     onCommands: () => { setComposerExpanded(true); composerInputRef.current?.openCommandMenu(); },
                   }}
-                  {...(preview || (can("session.speed.get") && can("session.speed.set")) ? { speedControl: <ComposerSpeedControl previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} client={client} sessionId={snapshot?.sessionId} modelSelector={snapshot?.model?.selector} available={runtimeConnected && executionMatches && !connection?.resyncRequired} /> } : {})}
+                  {...(preview || (can("session.speed.get") && can("session.speed.set")) ? { speedControl: <ComposerSpeedControl key={owner + ":ComposerSpeedControl"} previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} client={client} sessionId={snapshot?.sessionId} modelSelector={snapshot?.model?.selector} available={runtimeConnected && executionMatches && !connection?.resyncRequired} /> } : {})}
                   preview={preview}
                   {...(snapshot === undefined ? {} : { snapshot })}
                   can={can}
@@ -3203,7 +3251,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   onCapsulesChange={setModeCapsulesPresent}
                 />
                 <span className="spacer" />
-                <ComposerModelPicker
+                <ComposerModelPicker key={owner + ":ComposerModelPicker"}
                   preview={preview}
                   previewSpeed={previewSpeed}
                   onPreviewSpeedChange={setPreviewSpeed}
@@ -3219,12 +3267,12 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   onRun={runModelPreference}
                   openNonce={modelMenuNonce}
                 />
-                {!can("session.speed.get") ? <ServiceTierPicker client={client} sessionId={composerOwner} available={can("session.tier.get")} modelKey={JSON.stringify(snapshot?.model)} /> : null}
+                {!can("session.speed.get") ? <ServiceTierPicker key={owner + ":ServiceTierPicker"} client={client} sessionId={composerOwner} available={can("session.tier.get")} modelKey={JSON.stringify(snapshot?.model)} /> : null}
                 <div className="cb-group">
-                  <PromptHistoryButton client={client} sessionId={composerOwner ?? snapshot?.sessionId} ownSession={composerOwner !== undefined}
+                  <PromptHistoryButton key={owner + ":PromptHistoryButton"} client={client} sessionId={composerOwner ?? snapshot?.sessionId} ownSession={composerOwner !== undefined}
                     available={can("history.prompts.list") && can("history.prompts.read") && runtimeConnected && !worktreeGated}
                     canDelete={can("history.prompts.delete")} composerRef={composerInputRef} />
-                  <DictationControl client={client} sessionId={composerOwner} draftId="composer" label={zh ? "工作台 / Composer" : "Workbench / Composer"} available={can("dictation.inspect") && runtimeConnected && !worktreeGated} visible={workbenchVisible} composerRef={composerInputRef} ensureSession={prepareDictationSession} onSubmit={() => { if (queueEdit !== undefined) commitQueuedEdit(); else void sendPrompt(); }} onSettings={() => { setSettingsIntent("voice", "dictation"); onRoute("settings"); }} onModels={() => { setModelConfigIntent({ tab: "roles", role: "dictation" }); onRoute("model-config"); }} />
+                  <DictationControl key={owner + ":DictationControl"} client={client} sessionId={composerOwner} draftId="composer" label={zh ? "工作台 / Composer" : "Workbench / Composer"} available={can("dictation.inspect") && runtimeConnected && !worktreeGated} visible={workbenchVisible} composerRef={composerInputRef} ensureSession={prepareDictationSession} onSubmit={() => { if (queueEdit !== undefined) commitQueuedEdit(); else void sessionAction(() => sendPrompt()); }} onSettings={() => { setSettingsIntent("voice", "dictation"); onRoute("settings"); }} onModels={() => { setModelConfigIntent({ tab: "roles", role: "dictation" }); onRoute("model-config"); }} />
                   {/* 运行中且没有草稿时，发送位变停止；上一轮停在没有最终汇报的尾巴上时
                       变播放键（空输入也能点，点了继续）；有草稿时保持"加入排队栏"，
                       否则会吃掉流式期间唯一的点击排队入口。编辑排队时始终是写回。 */}
@@ -3232,7 +3280,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                     <button
                       className="send-btn abort"
                       disabled={!abortAllowed}
-                      onClick={() => void stopTurn()}
+                      onClick={() => void sessionAction(() => stopTurn())}
                       data-tip={t("composer.stop")}
                       aria-label={t("composer.stopRunning")}
                     >
@@ -3260,10 +3308,10 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                         }
                         const payload = composerInputRef.current?.getSnapshot() ?? draftLive.current;
                         if (composerSlashExecute(payload, slashCatalog, zh) !== undefined) {
-                          void sendPrompt();
+                          void sessionAction(() => sendPrompt());
                           return;
                         }
-                        void sendPrompt();
+                        void sessionAction(() => sendPrompt());
                       }}
                       data-tip={
                         queueEdit !== undefined
@@ -3283,8 +3331,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               </div>
             </div>
           </div>
+          </> : null}
           <SharedSurface region="bottomReveal"><button
-            ref={bottomRevealRef}
+            ref={setBottomReveal}
             className="icon-btn small bp-reveal"
             data-tip={bottomVisible ? t("shell.collapseBottomBar") : t("shell.expandBottomBar")}
             aria-label={bottomVisible ? t("shell.collapseBottomBar") : t("shell.expandBottomBar")}
@@ -3383,7 +3432,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                 runs={testRuns}
                 rerunDisabled={testRerunDisabled}
                 rerunTitle={testRerunTitle}
-                onRerun={(command) => { void dispatchPrompt(snapshotFromText(rerunTestPrompt(command))); }}
+                onRerun={(command) => { void sessionAction(() => dispatchPrompt(snapshotFromText(rerunTestPrompt(command)))); }}
                 onReveal={(run) => { revealConversationTool(convoScrollerRef.current, run); }}
               />
             )}</div>,
@@ -3398,27 +3447,27 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                     <section>
                       <h3 className="dock-group-label">{t("shell.operatorModes")}</h3>
                       <div className="actions">
-                        <button className="btn outline" disabled={!can("mode.plan") || busy} onClick={() => void run("mode.plan.enter", {})}>Plan</button>
-                        <button className="btn outline" disabled={!can("mode.vibe") || busy} onClick={() => void run("mode.vibe.enter", {})}>Vibe</button>
-                        <button className="btn outline" disabled={!can("mode.plan") || busy} onClick={() => void run("mode.plan.exit", {})}>Exit plan</button>
-                        <button className="btn outline" disabled={!can("mode.vibe") || busy} onClick={() => void run("mode.vibe.exit", {})}>Exit vibe</button>
+                        <button className="btn outline" disabled={!can("mode.plan") || busy} onClick={() => void sessionAction(() => run("mode.plan.enter", {}))}>Plan</button>
+                        <button className="btn outline" disabled={!can("mode.vibe") || busy} onClick={() => void sessionAction(() => run("mode.vibe.enter", {}))}>Vibe</button>
+                        <button className="btn outline" disabled={!can("mode.plan") || busy} onClick={() => void sessionAction(() => run("mode.plan.exit", {}))}>Exit plan</button>
+                        <button className="btn outline" disabled={!can("mode.vibe") || busy} onClick={() => void sessionAction(() => run("mode.vibe.exit", {}))}>Exit vibe</button>
                       </div>
                     </section>
                     <section>
                       <h3 className="dock-group-label">{t("shell.operatorGoalLoop")}</h3>
                       <div className="actions">
-                        <button className="btn outline" disabled={!can("goal.create") || busy} onClick={() => void run("goal.create", { objective: "Continue current work" })}>Create goal</button>
-                        <button className="btn outline" disabled={!can("goal.pause") || busy} onClick={() => void run("goal.pause", {})}>Pause goal</button>
-                        <button className="btn outline" disabled={!can("goal.resume") || busy} onClick={() => void run("goal.resume", {})}>Resume goal</button>
-                        <button className="btn outline" disabled={!can("loop.enable") || busy} onClick={() => void run("loop.enable", {})}>Start loop</button>
-                        <button className="btn outline" disabled={!can("loop.pause") || busy} onClick={() => void run("loop.pause", {})}>Pause loop</button>
-                        <button className="btn outline" disabled={!can("loop.disable") || busy} onClick={() => void run("loop.disable", {})}>Stop loop</button>
+                        <button className="btn outline" disabled={!can("goal.create") || busy} onClick={() => void sessionAction(() => run("goal.create", { objective: "Continue current work" }))}>Create goal</button>
+                        <button className="btn outline" disabled={!can("goal.pause") || busy} onClick={() => void sessionAction(() => run("goal.pause", {}))}>Pause goal</button>
+                        <button className="btn outline" disabled={!can("goal.resume") || busy} onClick={() => void sessionAction(() => run("goal.resume", {}))}>Resume goal</button>
+                        <button className="btn outline" disabled={!can("loop.enable") || busy} onClick={() => void sessionAction(() => run("loop.enable", {}))}>Start loop</button>
+                        <button className="btn outline" disabled={!can("loop.pause") || busy} onClick={() => void sessionAction(() => run("loop.pause", {}))}>Pause loop</button>
+                        <button className="btn outline" disabled={!can("loop.disable") || busy} onClick={() => void sessionAction(() => run("loop.disable", {}))}>Stop loop</button>
                       </div>
                     </section>
                     {runtime?.classification === "limited-system" && <p className="capability-note">Runtime is Limited. P4 mutations are disabled until the capability manifest grants them.</p>}
                   </>
                 ) : null}
-                {commandManifest && <OperatorCommandForm manifest={commandManifest} busy={busy} enabled={can("operator.invoke")} onInvoke={(commandId, args) => void run("operator.invoke", { commandId, ...(args === undefined ? {} : { arguments: args }) })} />}
+                {commandManifest && <OperatorCommandForm key={owner + ":OperatorCommandForm"} manifest={commandManifest} busy={busy} enabled={can("operator.invoke")} onInvoke={(commandId, args) => void sessionAction(() => run("operator.invoke", { commandId, ...(args === undefined ? {} : { arguments: args }) }))} />}
               </>
             ) : undefined}
           />
@@ -3459,5 +3508,6 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     </SelectiveCommitLauncherProvider>
     </ComputerLinkProvider>
     </InputPreferencesContext.Provider>
+    </SessionPresentation>
   );
 }

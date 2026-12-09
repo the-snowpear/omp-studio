@@ -50,25 +50,17 @@ export function ExecutionTargetScope({ id, memoryKey, onSelect, children }: { id
 }
 export function useTargetMemory<T>(key: string, initial: () => T) {
   const { memory } = useExecutionTarget();
-  const [slot, setSlot] = useState<{ memory: Map<string, unknown>; key: string; value: T }>(() => ({
-    memory,
-    key,
-    value: memory.has(key) ? (memory.get(key) as T) : initial(),
-  }));
-  const aligned = slot.memory === memory && slot.key === key;
-  const resolved = aligned ? slot.value : memory.has(key) ? (memory.get(key) as T) : initial();
-  const current = useRef(resolved);
-  current.current = resolved;
-  useEffect(() => {
-    if (!aligned) setSlot({ memory, key, value: current.current });
-  }, [aligned, memory, key]);
+  const seed = useMemo(() => memory.has(key) ? memory.get(key) as T : initial(), [memory, key]);
+  const [, refresh] = useState(0);
   const update = useCallback<Dispatch<SetStateAction<T>>>(action => {
-    const next = typeof action === "function" ? (action as (previous: T) => T)(current.current) : action;
-    current.current = next;
+    // A late callback still owns the document that created it, even after the
+    // same view has switched to another document and back.
+    const previous = memory.has(key) ? memory.get(key) as T : seed;
+    const next = typeof action === "function" ? (action as (previous: T) => T)(previous) : action;
     memory.set(key, next);
-    setSlot({ memory, key, value: next });
-  }, [memory, key]);
-  return [resolved, update] as const;
+    if (!Object.is(next, previous)) refresh(revision => revision + 1);
+  }, [memory, key, seed]);
+  return [memory.has(key) ? memory.get(key) as T : seed, update] as const;
 }
 
 export function ExecutionTargets({ client, children }: { client: StudioClient; children(client: StudioClient, key: string): ReactNode }) {

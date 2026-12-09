@@ -39,7 +39,7 @@ export type ConversationEngine = {
 };
 
 let nextGeneration = 1;
-/** Engines created and not yet disposed. A leak shows up here before it shows up in RSS. */
+/** Engines that started and have not yet been disposed. */
 let activeEngines = 0;
 export function activeConversationEngineCount(): number { return activeEngines; }
 type BufferedConversationEvent = Extract<ClientEvent, { kind: "conversation.changed" }>;
@@ -47,9 +47,8 @@ const OPEN_BUFFER_MAX_BYTES = 2 * 1024 * 1024;
 
 export function createConversationEngine(input: ConversationEngineInput): ConversationEngine {
   const generation = nextGeneration++;
-  activeEngines += 1;
   const identity: ConversationIdentity | null = input.preview ? PREVIEW_CONVO_IDENTITY : input.identity;
-  const store = new ConversationStore({ target: { sessionId: identity?.sessionId ?? ("unavailable" as ConversationIdentity["sessionId"]) }, identity, generation });
+  const store = new ConversationStore({ target: { sessionId: identity?.sessionId ?? ("unavailable" as ConversationIdentity["sessionId"]) }, identity, generation }, "on-start");
   const listeners = new Set<() => void>();
   const metadataListeners = new Set<() => void>();
   let transportUnsubscribe: (() => void) | undefined;
@@ -65,8 +64,7 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
   let liveTarget: ConversationTarget | undefined; let conversationSessionId: string | undefined; let watermark = 0;
   let buffer: BufferedConversationEvent[] = []; let bufferBytes = 0; let bufferOverflowed = false;
   let snapshot: ConversationSnapshot = { ...store.getSnapshot(), demo: input.preview, loadingOlder: false, identityKey: identityKey(identity) };
-  const unregisterDiagnostics = registerRendererResource("engines", () => ({ rows: snapshot.rows.length, listeners: listeners.size + metadataListeners.size,
-    openBufferEvents: buffer.length, openBufferBytes: bufferBytes }));
+  let unregisterDiagnostics: (() => void) | undefined;
   metadataSnapshot = { ...store.getMetadataSnapshot(), demo: input.preview, loadingOlder: false, identityKey: identityKey(identity) };
 
   function publish(): void {
@@ -173,8 +171,13 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
     getMetadataSnapshot: () => metadataSnapshot,
     subscribeMetadata(listener) { if (disposed) return () => {}; metadataListeners.add(listener); return () => metadataListeners.delete(listener); },
     start() {
-      if (started || disposed || input.preview) return;
+      if (started || disposed) return;
       started = true;
+      activeEngines++;
+      store.start();
+      unregisterDiagnostics = registerRendererResource("engines", () => ({ rows: snapshot.rows.length, listeners: listeners.size + metadataListeners.size,
+        openBufferEvents: buffer.length, openBufferBytes: bufferBytes }));
+      if (input.preview) return;
       if (input.client !== null) transportUnsubscribe = createConversationSource(input.client).subscribe(onEvent);
       void hydrate();
     },
@@ -191,7 +194,7 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
      */
     dispose() {
       if (disposed) return; disposed = true; run += 1;
-      unregisterDiagnostics();
+      unregisterDiagnostics?.();
       transportUnsubscribe?.(); transportUnsubscribe = undefined;
       storeUnsubscribe(); storeMetadataUnsubscribe();
       listeners.clear(); metadataListeners.clear();
@@ -201,7 +204,7 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
       buffer = []; bufferBytes = 0; bufferOverflowed = false; loadingOlder = false;
       liveTarget = undefined; conversationSessionId = undefined; watermark = 0;
       initialCachedPage = undefined;
-      activeEngines -= 1;
+      if (started) activeEngines--;
     },
     getDiagnostics: () => ({ disposed: disposed ? 1 : 0, rows: snapshot.rows.length, listeners: listeners.size, metadataListeners: metadataListeners.size, openBufferEvents: buffer.length, openBufferBytes: bufferBytes }),
     loadOlder,

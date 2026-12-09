@@ -17,6 +17,8 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
@@ -102,7 +104,28 @@ export type ChipComposerHandle = ComposerDictationHandle & {
   isEmpty(): boolean;
 };
 
+/** An async action may retain a handle after its controller has been released. */
+function guardedComposerHandle(handle: ChipComposerHandle, current: () => boolean): ChipComposerHandle {
+  return new Proxy(handle, {
+    get(target, key: keyof ChipComposerHandle) {
+      const method = target[key];
+      if (method === undefined) return undefined;
+      return (...args: unknown[]) => {
+        if (current()) return Reflect.apply(method, target, args);
+        if (key === "getSnapshot") return emptySnapshot();
+        if (key === "waitForAttachments") return Promise.resolve(false);
+        if (key === "beginDictation") return false;
+        if (key === "commitDictation") return { applied: false, unchanged: false };
+        return undefined;
+      };
+    },
+  });
+}
+
 type Props = {
+  /** Stable document ownership; adoption and language changes keep this key. */
+  ownerKey?: string;
+  ownerDraft?: ComposerSnapshot;
   /** false disables detection; null protects a cold draft without borrowing an ambient session. */
   secrets?: SecretsChannel | false | null;
   /** Connect this draft only when a paste needs session-owned secret registration. */
@@ -241,6 +264,8 @@ async function resolveOsPaths(
 
 export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipComposer(
   {
+    ownerKey,
+    ownerDraft,
     id,
     ariaLabel,
     fileAccept,
@@ -280,6 +305,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   },
   ref,
 ) {
+  const ownerToken = useMemo(() => ({}), [ownerKey]);
+  const committedOwner = useRef(ownerToken);
   const inputPreferences = useInputPreferences();
   const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -361,6 +388,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
+    const listenerDocument = editor.ownerDocument;
     const transaction = new DictationEditor(editor);
     dictationEditorRef.current = transaction;
     const keyboard = new DictationKeyboard(editor, {
@@ -376,22 +404,22 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     const remember = () => transaction.rememberSelection();
     const beforeEdit = () => { if (!committingDictationRef.current) transaction.beforeEdit(); };
     editor.addEventListener("beforeinput", beforeEdit);
-    editor.ownerDocument.addEventListener("selectionchange", remember);
-    editor.ownerDocument.addEventListener("keyup", keyboard.keyup, true);
-    editor.ownerDocument.addEventListener("visibilitychange", keyboard.visibilityChange);
-    editor.ownerDocument.defaultView?.addEventListener("blur", keyboard.windowBlur);
+    listenerDocument.addEventListener("selectionchange", remember);
+    listenerDocument.addEventListener("keyup", keyboard.keyup, true);
+    listenerDocument.addEventListener("visibilitychange", keyboard.visibilityChange);
+    listenerDocument.defaultView?.addEventListener("blur", keyboard.windowBlur);
     return () => {
       keyboard.dispose();
       transaction.invalidate();
       dictationEditorRef.current = null;
       dictationKeyboardRef.current = null;
       editor.removeEventListener("beforeinput", beforeEdit);
-      editor.ownerDocument.removeEventListener("selectionchange", remember);
-      editor.ownerDocument.removeEventListener("keyup", keyboard.keyup, true);
-      editor.ownerDocument.removeEventListener("visibilitychange", keyboard.visibilityChange);
-      editor.ownerDocument.defaultView?.removeEventListener("blur", keyboard.windowBlur);
+      listenerDocument.removeEventListener("selectionchange", remember);
+      listenerDocument.removeEventListener("keyup", keyboard.keyup, true);
+      listenerDocument.removeEventListener("visibilitychange", keyboard.visibilityChange);
+      listenerDocument.defaultView?.removeEventListener("blur", keyboard.windowBlur);
     };
-  }, []);
+  }, [document]);
   const chipSignatureRef = useRef("");
   const imageChipKeyRef = useRef("");
   const truncationFrame = useRef(0);
@@ -928,7 +956,55 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     return () => observer.disconnect();
   }, [scheduleTruncation]);
 
-  useImperativeHandle(ref, () => ({
+  const resetTransientInput = () => {
+    attachmentEpoch.current++;
+    secretScopeRef.current.version++;
+    abortActiveLoads();
+    pendingAttachments.current = null;
+    largePasteRef.current?.resolve("cancel");
+    largePasteRef.current = undefined;
+    setLargePaste(undefined);
+    setSecretNaming(undefined);
+    setSecretPasteFailed(false);
+    setGithubPreview(undefined);
+    setPastePreview(undefined);
+    setSessionPreview(undefined);
+    setPreview(null);
+    setAnnotatingId(null);
+    savedCaret.current = null;
+    composingRef.current = false;
+    plainPasteRef.current = false;
+    predictionBusy.current = false;
+    invalidatePrediction();
+    setMention(null);
+    setCandidates([]);
+    setActiveIndex(0);
+    setSlashSource("");
+    setDetachedCommand(false);
+    setCommandDismissed(false);
+    setCommandIndex(0);
+    hadLeadingSlash.current = false;
+    dictationEditorRef.current?.invalidate();
+    dictationKeyboardRef.current?.bindingChanged();
+    setDictationSpanActive(false);
+    if (fileRef.current) fileRef.current.value = "";
+  };
+  useLayoutEffect(() => {
+    committedOwner.current = ownerToken;
+    if (ownerKey === undefined) return;
+    resetTransientInput();
+    dictationBindingRef.current = dictation;
+    setDictationBindingActive(Boolean(dictation?.active));
+    committingDictationRef.current = false;
+    const editor = editorRef.current;
+    if (!editor) return;
+    imagesRef.current.clear();
+    writeDoc(editor, (ownerDraft ?? emptySnapshot()).doc, imagesRef.current, zh);
+    refreshSessionChips(editor);
+    emit();
+  }, [ownerKey]);
+
+  useImperativeHandle(ref, () => guardedComposerHandle({
     setDictationBinding(binding) {
       dictationBindingRef.current = binding;
       const nextActive = Boolean(binding?.active);
@@ -964,14 +1040,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       editorRef.current?.focus(options);
     },
     clear() {
-      attachmentEpoch.current++;
-      abortActiveLoads();
-      largePasteRef.current?.resolve("cancel");
-      setLargePaste(undefined);
-      setPastePreview(undefined);
-      setSessionPreview(undefined);
-      setPreview(null);
-      setAnnotatingId(null);
+      resetTransientInput();
       const editor = editorRef.current;
       if (!editor) return;
       dictationEditorRef.current?.invalidate();
@@ -986,14 +1055,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       return snapshotOf(editor, imagesRef.current);
     },
     setSnapshot(snapshot, options) {
-      attachmentEpoch.current++;
-      abortActiveLoads();
-      largePasteRef.current?.resolve("cancel");
-      setLargePaste(undefined);
-      setPastePreview(undefined);
-      setSessionPreview(undefined);
-      setPreview(null);
-      setAnnotatingId(null);
+      resetTransientInput();
       const editor = editorRef.current;
       if (!editor) return;
       dictationEditorRef.current?.invalidate();
@@ -1073,7 +1135,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     isEmpty() {
       return editorRef.current ? editorIsEmpty(editorRef.current) : true;
     },
-  }));
+  }, () => committedOwner.current === ownerToken));
 
   useEffect(() => {
     if (mention?.trigger === "@" && mention.query.startsWith("s:")) {

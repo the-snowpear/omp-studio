@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { collectRendererResources } from "../rendererResources";
 import type { ConversationOpenResult, RuntimeEpoch, SessionId } from "@omp-studio/studio-protocol";
 import type { ConversationClient } from "./conversationHost";
 import { activeConversationEngineCount, createConversationEngine } from "./conversationEngine";
@@ -169,9 +170,14 @@ describe("createConversationEngine dispose (W03)", () => {
 
   it("is idempotent and decrements the active-engine count exactly once", () => {
     const base = activeConversationEngineCount();
+    const before = collectRendererResources();
     const engine = createConversationEngine({ preview: false, client: null, identity: { sessionId }, canRead: true, runtimeConnected: false, previewItems: [] });
+    expect(collectRendererResources()).toEqual(before);
+    expect(activeConversationEngineCount()).toBe(base);
+    engine.start();
     expect(activeConversationEngineCount()).toBe(base + 1);
     engine.dispose(); engine.dispose(); engine.dispose();
+    expect(collectRendererResources()).toEqual(before);
     expect(activeConversationEngineCount()).toBe(base);
     expect(engine.getSnapshot().rows).toEqual([]);
   });
