@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
-import type { SettingsRegistryItem } from "@omp-studio/studio-protocol";
+import { GUI_SETTING_DEFINITIONS, type SettingsRegistryItem } from "@omp-studio/studio-protocol";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
@@ -11,6 +11,9 @@ import type { ActiveSettingsGroup } from "./catalog";
 import { SettingsRegistryPane, SettingsRegistryProvider } from "./registry/SettingsRegistryPane";
 import { createSettingsRegistryPreview } from "./registry/settingsRegistryPreview";
 import { settingsRegistryGroup } from "./registry/domainMapping";
+import { localizeRegistryItem } from "./registry/localeOverrides";
+import { FEATURE_SETTINGS_BY_KEY } from "./registry/featureDefinitions";
+import { RUNTIME_SETTING_LOCALES } from "./registry/runtimeSettingLocales";
 
 const kinds = ["settings.registry.read", "settings.value.set", "settings.override.clear"];
 const manifest = { profile: "limited" as const, hash: "registry", generatedAt: "2026-12-04", capabilities: kinds.map(id => ({ id, grade: "stable" as const, version: 1, evidence: "test" })) };
@@ -120,6 +123,26 @@ it("hides every demo label with marks=off and preserves older-Runtime fallback w
   render(surface(client, "files", "en", { ...context, capabilities: { ...manifest, capabilities: [] } }));
   expect(screen.getByText("older-runtime")).toBeTruthy();
   expect(command).not.toHaveBeenCalled();
+});
+
+it("keeps Studio-authored copy ahead of Runtime fallback translations", () => {
+  const feature = item("bash.patterns");
+  expect(localizeRegistryItem(feature, "en")).toMatchObject({ label: FEATURE_SETTINGS_BY_KEY["bash.patterns"]!.en });
+  expect(localizeRegistryItem(feature, "zh")).toMatchObject({ label: FEATURE_SETTINGS_BY_KEY["bash.patterns"]!.zh });
+  const gui = item("retry.enabled");
+  expect(localizeRegistryItem(gui, "en")).toMatchObject({ label: GUI_SETTING_DEFINITIONS["retry.enabled"]!.en });
+  expect(localizeRegistryItem(gui, "zh")).toMatchObject({ label: GUI_SETTING_DEFINITIONS["retry.enabled"]!.zh });
+});
+
+it("keeps fallback Runtime translations from overwriting static search entries", () => {
+  const id = "images.questionTimeoutMs";
+  const fallback = RUNTIME_SETTING_LOCALES[id];
+  expect(fallback).toBeDefined();
+  const entry = buildSettingsCatalog([]).find(row => row.id === id);
+  expect(entry).toMatchObject({ group: "models" });
+  expect(entry?.zh).not.toBe(fallback?.zh);
+  expect(entry?.en).not.toBe(fallback?.en);
+  expect(buildSettingsCatalog([]).find(row => row.id === "lsp.projectConfig")).toMatchObject({ group: "files", en: "Read project LSP configuration" });
 });
 
 it("search catalogs and domain mapping cover every exposed descriptor including new Files settings", () => {
