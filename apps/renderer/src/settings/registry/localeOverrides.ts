@@ -1,6 +1,7 @@
 import { GUI_SETTING_DEFINITIONS, type GuiSettingKey } from "@omp-studio/studio-protocol";
 import { FEATURE_SETTINGS_BY_KEY } from "./featureDefinitions";
 import { registryOptionLabel } from "./optionLabels";
+import { RUNTIME_SETTING_LOCALES } from "./runtimeSettingLocales";
 import type { SettingsRegistryItem } from "@omp-studio/studio-protocol";
 
 
@@ -36,10 +37,10 @@ export const SETTINGS_REGISTRY_LOCALES: Readonly<Record<string, RegistryLocaleCo
   "launch.ownerNotifications": { zh: "通知任务所有者", en: "Notify task owners", descriptionZh: "后台任务状态变化时通知所属会话。", descriptionEn: "Notify the owning session when a background task changes state." },
   "prewalk.escalateTimeoutMs": { zh: "Prewalk 难度升级超时", en: "Prewalk escalation timeout", descriptionZh: "限制规划难度升级检查的等待时间（毫秒）。", descriptionEn: "Limit the time spent checking whether planning should escalate, in milliseconds." },
   "ssh.multiplexing": { zh: "SSH 连接复用", en: "SSH connection multiplexing", descriptionZh: "复用 SSH 连接以减少重复连接开销。", descriptionEn: "Reuse SSH connections to reduce repeated connection overhead." },
-  "hindsight.mentalModelMaxTokens": { zh: "Hindsight 心智模型 token 上限", en: "Hindsight mental-model token limit", descriptionZh: "限制 Hindsight 心智模型使用的 token 数。", descriptionEn: "Limit the tokens used for Hindsight mental models." },
+  "hindsight.mentalModelMaxTokens": { zh: "Hindsight 内置心智模型生成预算", en: "Hindsight built-in mental model generation budget", descriptionZh: "创建缺失的内置心智模型时传给 Hindsight 服务的生成 token 上限。不改变已有模型，也不限制注入指令的文本长度。", descriptionEn: "Generation token budget sent to Hindsight when creating missing built-in mental models. Does not change existing models or limit the text injected into instructions." },
   "tier.devin": { zh: "Devin 服务档位", en: "Devin service tier", descriptionZh: "指定 Devin 任务的服务档位。", descriptionEn: "Choose the service tier for Devin tasks." },
   "act.enabled": { zh: "启用 Act 工具", en: "Enable Act tool", descriptionZh: "允许 Agent 使用 Act 操作。", descriptionEn: "Allow the agent to use the Act operation." },
-  "task.maxEffortByModel": { zh: "按模型设置任务推理强度", en: "Task effort by model", descriptionZh: "按模型覆盖子任务的最大推理强度。", descriptionEn: "Override the maximum reasoning effort for tasks by model." },
+  "task.maxEffortByModel": { zh: "按模型降低子任务推理上限", en: "Lower task effort caps by model", descriptionZh: "为使用单次 effort 或单次模型选择的子任务进一步降低 task.maxEffort。按 provider/id 匹配不区分大小写的子串，最长匹配优先。", descriptionEn: "Further lower task.maxEffort for spawns with a per-call effort or model. The longest case-insensitive substring match against provider/id wins." },
   "task.peerMessaging": { zh: "子代理间消息", en: "Peer-agent messaging", descriptionZh: "控制子代理之间是否可互相发送消息。", descriptionEn: "Control whether subagents can send messages to one another." },
   "live.sleepPrevention": { zh: "实时模式防止休眠", en: "Prevent sleep during live sessions", descriptionZh: "实时语音连接期间保持系统或屏幕唤醒，仍可手动锁屏。", descriptionEn: "Keep the system or display awake while Live is connected. Manual locking remains available.", options: pairs({ off: ["关闭", "Off"], idle: ["防止系统休眠", "Keep system awake"], display: ["保持屏幕开启", "Keep display awake"] }) },
   "speech.cloud": { zh: "云端朗读（TTS）", en: "Cloud vocalization (TTS)", descriptionZh: "开启后，每段朗读文本都会上传到已配置的语音服务，由服务合成并返回音频。麦克风录音的上传由实时语音和听写各自控制。关闭后在本机合成。", descriptionEn: "Uploads each spoken text segment to your configured speech provider and plays the synthesized audio it returns. Live and dictation control their own microphone uploads. With this off, synthesis runs locally." },
@@ -63,10 +64,14 @@ export const SETTINGS_REGISTRY_LOCALES: Readonly<Record<string, RegistryLocaleCo
 export function localizeRegistryItem(item: SettingsRegistryItem, language: "zh" | "en"): { label: string; description: string; options: Readonly<Record<string, readonly [string, string]>> | undefined } {
   const legacy = FEATURE_SETTINGS_BY_KEY[item.id];
   const gui = GUI_SETTING_DEFINITIONS[item.id as GuiSettingKey];
-  const copy = SETTINGS_REGISTRY_LOCALES[item.id] ?? (legacy ? {
+  const copy: RegistryLocaleCopy | undefined = SETTINGS_REGISTRY_LOCALES[item.id] ?? (legacy ? {
     zh: legacy.zh, en: legacy.en, descriptionZh: legacy.hint, descriptionEn: legacy.hintEn,
-    options: legacy.options ? Object.fromEntries(legacy.options.map(([value, zh, en]) => [value, [zh, en] as const])) : undefined,
-  } : gui ? { zh: gui.zh, en: gui.en, descriptionZh: "note" in gui ? gui.note : `配置${gui.zh}。`, descriptionEn: "noteEn" in gui ? gui.noteEn : `Configure ${gui.en.toLowerCase()}.` } : undefined);
+    ...(legacy.options ? { options: Object.fromEntries(legacy.options.map(([value, zh, en]) => [value, [zh, en] as const])) } : {}),
+  } : gui ? {
+    zh: gui.zh, en: gui.en,
+    descriptionZh: "note" in gui ? gui.note : `配置${gui.zh}。`,
+    descriptionEn: "noteEn" in gui ? gui.noteEn : `Configure ${gui.en.toLowerCase()}.`,
+  } : RUNTIME_SETTING_LOCALES[item.id]);
   const options = copy?.options ?? Object.fromEntries((item.options ?? []).map(option => [option.value, [registryOptionLabel(option.value, "zh", option.label, item.id), registryOptionLabel(option.value, "en", option.label, item.id)] as const]));
   return copy
     ? { label: copy[language], description: language === "zh" ? copy.descriptionZh : copy.descriptionEn, options }
