@@ -131,6 +131,35 @@ describe("useConversation hold lifecycle (W03)", () => {
     expect(activeConversationEngineCount()).toBe(base);
   });
 
+  it("starts archive revalidation before yielding to prepare a large cached page", async () => {
+    const page: ConversationTranscriptReadPage = {
+      sessionId: sessionA, transcriptRevision: "rev", branchLeafId: null, headCursor: "head" as never, hasMoreBefore: false,
+      items: Array.from({ length: 80 }, (_, i) => ({ kind: "message", itemId: String(i), parentId: null, createdAt: "now", role: "user", content: [] })),
+    };
+    const gate = Promise.withResolvers<void>();
+    const yieldTask = vi.fn(() => gate.promise);
+    vi.stubGlobal("scheduler", { yield: yieldTask });
+    const project = acquireProjectReads({ subscribe: () => () => {} } as unknown as StudioClient, "ws" as WorkspaceId);
+    const cached = project.reads.savePage(page);
+    const query = vi.fn(async () => cached);
+    const client: ConversationClient = { query: query as never, subscribe: () => () => {} };
+    bindProjectReads(client, project.reads);
+    const hook = renderHook(() => useConversation({ preview: false, client, identity: { sessionId: sessionA }, canRead: true, runtimeConnected: false }));
+    try {
+      expect(yieldTask).toHaveBeenCalled();
+      expect(hook.result.current.rows).toHaveLength(0);
+      expect(query).toHaveBeenCalledTimes(1);
+      gate.resolve();
+      await vi.waitFor(() => expect(hook.result.current.state.hydrateStatus).toBe("ready"));
+      expect(hook.result.current.rows).toHaveLength(80);
+    } finally {
+      gate.resolve();
+      hook.unmount();
+      project.release();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("paints cached archive pages synchronously even while Runtime is connected and does not rebuild archive engines on runtimeConnected flips", async () => {
     const readGate = Promise.withResolvers<ConversationTranscriptReadPage>();
     const cachedPage: ConversationTranscriptReadPage = {

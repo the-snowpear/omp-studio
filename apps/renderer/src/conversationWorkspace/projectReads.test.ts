@@ -171,6 +171,25 @@ it("a prompt receipt evicts only the written session and preserves other warm pa
   current.release(); otherProject.release(); vi.runAllTimers();
 });
 
+it("keeps an in-flight archive warm through sidebar refreshes and discards it after a transcript write", async () => {
+  vi.useFakeTimers();
+  const fixture = contractFixtures.queryResponses["session.transcript.readPage"];
+  if (!fixture.ok) throw new Error("fixture");
+  const shared = acquireProjectReads({ subscribe: () => () => {} } as unknown as StudioClient, "workspace" as WorkspaceId);
+  const { sessionId } = fixture.result;
+  for (const write of [false, true]) {
+    const response = Promise.withResolvers<typeof fixture.result>();
+    const page = shared.reads.readFirstPage(sessionId, () => response.promise);
+    shared.reads.invalidate("history.list");
+    shared.reads.invalidate("git.");
+    if (write) shared.reads.invalidatePage(sessionId);
+    response.resolve(fixture.result);
+    const received = await page;
+    expect(shared.reads.page(sessionId)).toBe(write ? undefined : received);
+  }
+  shared.release(); vi.runAllTimers();
+});
+
 it("idle warming reads up to WARM_SESSION_BUDGET recent pages and is cancelled on project release", async () => {
   vi.useFakeTimers();
   const archive = contractFixtures.queryResponses["session.transcript.readPage"];

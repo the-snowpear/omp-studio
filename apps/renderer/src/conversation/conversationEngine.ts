@@ -4,7 +4,7 @@ import type { ConversationTarget } from "@omp-studio/studio-protocol";
 import { getPreviewConvoLive, PREVIEW_CONVO_IDENTITY, previewConversationItems } from "../preview/conversationFixtures";
 import { asClientError, identityKey, isStaleCursorError, type ConversationClient, type ConversationIdentity } from "./conversationHost";
 import { createConversationSource } from "./conversationSource";
-import { ConversationStore } from "./conversationStore";
+import { canHydratePageInline, ConversationStore } from "./conversationStore";
 import type { ConversationState, PendingUser, TimelineRow } from "./conversationViewModel";
 import { getDefaultThumbStore, type UserThumbStore } from "./userMessageThumbs";
 import { registerRendererResource } from "../rendererResources";
@@ -103,11 +103,29 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
     const itemIds = store.getSnapshot().state.items.filter(item => item.kind === "message" && item.role === "user").map(item => item.itemId);
     try { const thumbs = await (input.thumbStore ?? getDefaultThumbStore()).load(sessionId, itemIds); if (!disposed && token === run && current === thumbRead) store.setUserThumbs(thumbs); } catch { /* local decoration never blocks transcript */ }
   }
+  function displayCachedPage(page: ConversationTranscriptReadPage): void {
+    store.hydrate(page);
+    store.setLoading(true);
+    sessionSwitchPerformance.mark("conversation.cacheDisplay", { rows: page.items.length });
+  }
   async function hydrate(resyncing = false): Promise<void> {
     if (disposed) return;
     const token = ++run; loadingOlder = false; buffer = []; bufferBytes = 0; bufferOverflowed = false; conversationSessionId = undefined; watermark = 0;
     if (identity === null) { store.setUnavailable(isZh() ? "当前没有活动会话。" : "No active conversation."); return; }
-    if (input.deferHydrate) { store.setLoading(false); return; }
+    const current = () => !disposed && token === run;
+    const cached = token === 1 ? initialCachedPage : undefined;
+    let cachedDisplay: Promise<void> | undefined;
+    if (cached && cached.items.length > 0 && snapshot.rows.length === 0) {
+      const display = () => { if (current()) displayCachedPage(cached); };
+      const work = store.preparePage(cached, current);
+      if (work) cachedDisplay = work.then(display);
+      else display();
+    }
+    if (input.deferHydrate) {
+      if (cachedDisplay) await cachedDisplay;
+      if (current()) store.setLoading(false);
+      return;
+    }
     if (input.preview) {
       store.setLoading(resyncing); store.hydrate({ items: input.previewItems, headCursor: "preview" as never, hasMoreBefore: false }, (input.previewLive ?? []).map((update, index) => ({ streamSeq: index + 1, update })), input.previewLive?.length ?? 0); return;
     }
@@ -118,8 +136,12 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
     liveTarget = target;
     try {
       if (target) {
-        const opened = await source.open(target, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
+        const opening = source.open(target, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
+        const opened = cachedDisplay ? (await Promise.all([opening, cachedDisplay]))[0] : await opening;
         if (disposed || token !== run) return;
+        const work = store.preparePage(opened.page, current);
+        if (work) await work;
+        if (!current()) return;
         const resolvedSessionId = opened.target.conversationSessionId; conversationSessionId = resolvedSessionId; store.resolveTarget(resolvedSessionId, opened.page.runtimeEpoch);
         watermark = opened.live.watermark;
         if (opened.live.status === "resyncRequired") {
@@ -133,9 +155,17 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
         if (overflowed) { store.requireResync(isZh() ? "打开对话期间的事件缓冲已满，正在重新同步。" : "Event buffer filled while opening conversation; resyncing."); void hydrate(true); return; }
         for (const event of buffered) if (event.sessionId === conversationSessionId) applyLiveEvent(event);
       } else {
-        const page = await source.readArchive(identity.sessionId, undefined, undefined, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
-        if (disposed || token !== run) return; conversationSessionId = identity.sessionId;
-        if (token === 1 && page === initialCachedPage) store.confirmHydrated(); else store.hydrate(page);
+        const reading = source.readArchive(identity.sessionId, undefined, undefined, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
+        const page = cachedDisplay ? (await Promise.all([reading, cachedDisplay]))[0] : await reading;
+        if (!current()) return;
+        if (token === 1 && page === initialCachedPage) store.confirmHydrated();
+        else {
+          const work = store.preparePage(page, current);
+          if (work) await work;
+          if (!current()) return;
+          store.hydrate(page);
+        }
+        conversationSessionId = identity.sessionId;
         initialCachedPage = undefined;
       }
       void loadThumbs(token, identity.sessionId);
@@ -143,7 +173,11 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
       if (disposed || token !== run) return;
       try {
         const page = await source.readArchive(identity.sessionId, undefined, undefined, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
-        if (disposed || token !== run) return; conversationSessionId = identity.sessionId; store.hydrate(page); void loadThumbs(token, identity.sessionId);
+        if (cachedDisplay) await cachedDisplay;
+        const work = store.preparePage(page, current);
+        if (work) await work;
+        if (!current()) return;
+        conversationSessionId = identity.sessionId; store.hydrate(page); void loadThumbs(token, identity.sessionId);
       } catch (fallbackCause) { if (!disposed && token === run) store.setError(asClientError(fallbackCause ?? cause)); }
     }
   }
@@ -152,6 +186,8 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
     loadingOlder = true; publish(); metadataSnapshot = { ...store.getMetadataSnapshot(), demo: input.preview, loadingOlder, identityKey: identityKey(store.getMetadataSnapshot().state.identity) }; for (const listener of metadataListeners) listener(); const token = run; const source = createConversationSource(input.client);
     try {
       const page = liveTarget !== undefined && input.runtimeConnected ? await source.readLiveOlder(liveTarget, cursor, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) : await source.readArchive(identity!.sessionId, undefined, cursor, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
+      const work = store.preparePage(page, () => !disposed && token === run);
+      if (work) await work;
       if (!disposed && token === run) { store.prepend(page); void loadThumbs(token, identity!.sessionId); }
     } catch (cause) { if (disposed || token !== run) return; const error = asClientError(cause); if (isStaleCursorError(error)) await hydrate(true); else store.setError(error); }
     finally { if (!disposed && token === run) { loadingOlder = false; publish(); metadataSnapshot = { ...store.getMetadataSnapshot(), demo: input.preview, loadingOlder, identityKey: identityKey(store.getMetadataSnapshot().state.identity) }; for (const listener of metadataListeners) listener(); } }
@@ -162,7 +198,10 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
   if (input.preview) void hydrate();
   else if (input.canRead && input.client && identity) {
     const cached = projectReadsFor(input.client)?.page(identity.sessionId, identity.transcriptRevision);
-    if (cached) { initialCachedPage = cached; store.hydrate(cached); store.setLoading(true); sessionSwitchPerformance.mark("conversation.cacheDisplay", { rows: cached.items.length }); }
+    if (cached) {
+      initialCachedPage = cached;
+      if (canHydratePageInline(cached)) displayCachedPage(cached);
+    }
   }
 
   return {

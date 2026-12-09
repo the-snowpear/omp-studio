@@ -72,6 +72,7 @@ export class DocumentHosts {
   private hosts = new Map<string, ConversationHost>();
   private owners = new Map<string, symbol>();
   private views = new Map<string, { documentId: string; host: ConversationHost }>();
+  private viewSlots = new Map<string, HTMLElement>();
   private viewOwners = new Map<string, symbol>();
   private detachListeners = new Map<string, Set<() => void>>();
   existing(id: string) { return this.hosts.get(id); }
@@ -209,6 +210,19 @@ export class DocumentHosts {
       delete slots[part]; this.place(id, part);
     };
   }
+  /** A main/float slot belongs to the view. Switching documents in the same
+   * slot must not remove the editor, lose focus, or reinsert its transcript. */
+  attachView(viewId: string, slot: HTMLElement) {
+    this.viewSlots.set(viewId, slot);
+    const view = this.views.get(viewId);
+    if (view) this.place(view.documentId, "element");
+    return () => {
+      if (this.viewSlots.get(viewId) !== slot) return;
+      this.viewSlots.delete(viewId);
+      const current = this.views.get(viewId);
+      if (current) this.place(current.documentId, "element");
+    };
+  }
   preview(id: string, slots: Partial<ConversationHostSlots>) {
     this.get(id);
     this.previews.set(id, slots);
@@ -228,7 +242,8 @@ export class DocumentHosts {
     const host = this.hosts.get(id);
     if (!host) return; // Late slot cleanup must not recreate a released host.
     const element = host[part];
-    const destination = this.previews.get(id)?.[part] ?? this.slots.get(id)?.[part];
+    const viewSlot = part === "element" ? this.slotForView(id) : undefined;
+    const destination = this.previews.get(id)?.[part] ?? viewSlot ?? this.slots.get(id)?.[part];
     if (part === "element" && element.isConnected && element.parentElement !== destination) {
       for (const listener of this.detachListeners.get(id) ?? []) listener();
     }
@@ -247,5 +262,9 @@ export class DocumentHosts {
       for (const listener of host.listeners) listener();
     }
     host.tools?.hosts.flush();
+  }
+  private slotForView(documentId: string): HTMLElement | undefined {
+    for (const [id, view] of this.views) if (view.documentId === documentId) return this.viewSlots.get(id);
+    return undefined;
   }
 }

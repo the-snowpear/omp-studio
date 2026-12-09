@@ -64,6 +64,7 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
   async function hydrate(resyncing = false): Promise<void> {
     if (disposed || !active) return;
     const current = ++token; loadingOlder = false; buffered = []; bufferedBytes = 0; bufferOverflowed = false; conversationSessionId = undefined; watermark = 0;
+    const isCurrent = () => !disposed && current === token;
     if (input.target === null) { store.setUnavailable(isZh() ? "没有可读取的子 Agent 对话。" : "No subagent conversation available."); return; }
     store.setLoading(resyncing);
     if (input.preview) {
@@ -84,7 +85,10 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
       if (connected && input.liveSessionId === parentSessionId) {
         liveTarget = target;
         const opened = await source.open(target, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
-        if (disposed || current !== token) return; const resolvedSessionId = opened.target.conversationSessionId; conversationSessionId = resolvedSessionId; store.resolveTarget(resolvedSessionId, opened.page.runtimeEpoch);
+        const work = store.preparePage(opened.page, isCurrent);
+        if (work) await work;
+        if (!isCurrent()) return;
+        const resolvedSessionId = opened.target.conversationSessionId; conversationSessionId = resolvedSessionId; store.resolveTarget(resolvedSessionId, opened.page.runtimeEpoch);
         watermark = opened.live.watermark;
         if (opened.live.status === "resyncRequired") {
           store.hydrate(opened.page, [], watermark);
@@ -97,21 +101,32 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
         for (const event of queued) if (event.sessionId === conversationSessionId) applyLiveEvent(event);
       } else {
         const page = await source.readArchive(parentSessionId, input.target.agentId, undefined, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
-        if (disposed || current !== token) return; conversationSessionId = page.sessionId; store.resolveTarget(page.sessionId); store.hydrate(page);
+        const work = store.preparePage(page, isCurrent);
+        if (work) await work;
+        if (!isCurrent()) return;
+        conversationSessionId = page.sessionId; store.resolveTarget(page.sessionId); store.hydrate(page);
       }
     } catch (cause) {
       if (disposed || current !== token) return;
       liveTarget = undefined;
       try {
         const page = await source.readArchive(parentSessionId, input.target.agentId, undefined, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
-        if (disposed || current !== token) return; conversationSessionId = page.sessionId; store.resolveTarget(page.sessionId); store.hydrate(page);
+        const work = store.preparePage(page, isCurrent);
+        if (work) await work;
+        if (!isCurrent()) return;
+        conversationSessionId = page.sessionId; store.resolveTarget(page.sessionId); store.hydrate(page);
       } catch (fallback) { if (!disposed && current === token) store.setError(asClientError(fallback ?? cause)); }
     }
   }
   async function loadOlder(): Promise<void> {
     if (disposed || !active || loadingOlder || input.client === null || input.target === null || parentSessionId === undefined) return;
     const cursor = store.getOlderCursor(); if (cursor === undefined) return; loadingOlder = true; publish(); const current = token; const source = createConversationSource(input.client);
-    try { const page = liveTarget !== undefined && connected ? await source.readLiveOlder(liveTarget, cursor, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) : await source.readArchive(parentSessionId, input.target.agentId, cursor, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT); if (!disposed && current === token) store.prepend(page); }
+    try {
+      const page = liveTarget !== undefined && connected ? await source.readLiveOlder(liveTarget, cursor, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) : await source.readArchive(parentSessionId, input.target.agentId, cursor, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
+      const work = store.preparePage(page, () => !disposed && current === token);
+      if (work) await work;
+      if (!disposed && current === token) store.prepend(page);
+    }
     catch (cause) { if (disposed || current !== token) return; const error = asClientError(cause); if (isStaleCursorError(error)) await hydrate(true); else store.setError(error); }
     finally { if (!disposed && current === token) { loadingOlder = false; publish(); } }
   }

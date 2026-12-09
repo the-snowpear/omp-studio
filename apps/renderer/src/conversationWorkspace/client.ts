@@ -1,5 +1,5 @@
 import { createInitialClientState, eventMatchesScope, type ClientState } from "@omp-studio/client";
-import type { ClientBootstrap, ClientEvent, StudioClient, SubscriptionScope, Unsubscribe } from "@omp-studio/client-contract";
+import type { ClientBootstrap, ClientEvent, QueryInput, StudioClient, SubscriptionScope, Unsubscribe } from "@omp-studio/client-contract";
 import { CONVERSATION_LIMITS } from "@omp-studio/client-contract";
 
 import { measureSessionOperation, sessionSwitchPerformance } from "../sessionSwitchPerformance";
@@ -22,6 +22,10 @@ export async function resyncConversationClient(client: StudioClient) {
   const result = await ((client as StatefulClient).resync?.() ?? client.bootstrap());
   initializations.set(client, Promise.resolve(result));
   return result;
+}
+
+function firstTranscriptPage(input: QueryInput<"session.transcript.readPage">): boolean {
+  return !input.cursor && !input.agentId && (input.limit ?? CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) === CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT;
 }
 
 export function createConversationClient(open: () => Promise<{ client: StudioClient; owned: boolean; project?: ProjectReads; releaseProject?: () => void }>, waitForBody = false, cachedProject?: ProjectReads, allowRootProject = false, archive?: { target: StudioClient; workspaceId: import("@omp-studio/client-contract").WorkspaceId; sessionId?: import("@omp-studio/client-contract").SessionId }): StatefulClient {
@@ -94,18 +98,19 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
         archiveReads ??= acquireProjectReads(archive.target, archive.workspaceId);
         const reads = archiveReads.reads;
         bindProjectReads(client, reads);
-        const epoch = reads.owner.epoch;
-        const pageInput = input as import("@omp-studio/client-contract").QueryInput<"session.transcript.readPage">;
+        const pageInput = input as QueryInput<"session.transcript.readPage">;
         // Shared read-only project context and the view's own context open concurrently.
         void ready().catch(() => {});
         reads.owner.foreground++;
-        try {
+        const read = async () => {
           const reader = await reads.client();
           if (closed) throw new Error("Conversation client is closed");
           const page = await reader.query("session.transcript.readPage", pageInput);
           if (closed) throw new Error("Conversation client is closed");
-          if (epoch === reads.owner.epoch && !pageInput.cursor && !pageInput.agentId && (pageInput.limit ?? CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) === CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) return reads.savePage(page) as never;
-          return page as never;
+          return page;
+        };
+        try {
+          return await (firstTranscriptPage(pageInput) ? reads.readFirstPage(pageInput.sessionId, read) : read()) as never;
         } finally { reads.owner.foreground--; }
       }
       const target = await measureSessionOperation(`query.${name}.contextWait`, ready);
@@ -131,7 +136,6 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
         const bootstrap = await initializeConversationClient(target);
         if (!bootstrap.snapshot) return await readConnectionCached(client, name, { locale: activeLanguage(), key: ["readonly", bootstrap.commandManifestHash] }, () => target.query("commands.getManifest", {}), 30_000) as never;
       }
-      const epoch = project?.owner.epoch;
       const result = await measureSessionOperation(`query.${name}.request`, async () => {
         // Active-project flags and unscoped history follow the requesting conversation.
         const useProjectCache = name !== "projects.list"
@@ -139,14 +143,20 @@ export function createConversationClient(open: () => Promise<{ client: StudioCli
         if (project && useProjectCache && isProjectRead(name)) return project.read(name, input);
         const foreground = project && (name === "session.transcript.readPage" || name === "conversation.open") ? project.owner : undefined;
         if (foreground) foreground.foreground++;
-        try { return await target.query(name, input); }
+        try {
+          if (project && name === "session.transcript.readPage") {
+            const pageInput = input as QueryInput<"session.transcript.readPage">;
+            if (firstTranscriptPage(pageInput)) return await project.readFirstPage(pageInput.sessionId, async () => {
+              const page = await target.query("session.transcript.readPage", pageInput);
+              if (closed) throw new Error("Conversation client is closed");
+              return page;
+            }) as never;
+          }
+          return await target.query(name, input);
+        }
         finally { if (foreground) foreground.foreground--; }
       });
-      const pageInput = input as { cursor?: string; agentId?: string; limit?: number };
       if (name === "projects.list") selectRootProject((result as import("@omp-studio/client-contract").WorkspaceListReadModel).activeWorkspaceId);
-      if (!closed && epoch === project?.owner.epoch && name === "session.transcript.readPage" && !pageInput.cursor && !pageInput.agentId && (pageInput.limit ?? CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) === CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) {
-        return (project?.savePage(result as import("@omp-studio/client-contract").ConversationTranscriptReadPage) ?? result) as never;
-      }
       return result;
     }),
     command: async (name, input, options) => {

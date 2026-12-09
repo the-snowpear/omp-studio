@@ -213,6 +213,7 @@ function RichUserText({
 
 export function UserMessageBody({
   text,
+  historical = false,
   doc,
   richText,
   sessionId,
@@ -222,6 +223,7 @@ export function UserMessageBody({
   actions,
 }: {
   text: string;
+  historical?: boolean;
   doc?: ComposerDoc;
   richText?: readonly RichTextPart[];
   sessionId?: string;
@@ -276,7 +278,7 @@ export function UserMessageBody({
       onOpenImage={setPreview}
     />
   ) : (
-    <MarkdownText text={text} {...(paintKeywords ? { magicKeywords: true } : {})} />
+    <MarkdownText text={text} historical={historical} {...(paintKeywords ? { magicKeywords: true } : {})} />
   );
 
   const thumbsRow = subjects.length === 0 ? null : (

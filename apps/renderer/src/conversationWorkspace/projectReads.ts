@@ -201,6 +201,7 @@ class ConnectionReads {
     });
     this.#unregister ??= sessionSwitchPerformance.register(() => ({
       projectReadConsumers: [...this.projects.values()].reduce((sum, project) => sum + project.users, 0),
+      transcriptReadFlights: [...this.projects.values()].reduce((sum, project) => sum + project.pendingPageCount, 0),
       projectMetadataBytes: this.metadata.bytes, transcriptCacheBytes: this.pages.bytes,
       transcriptCacheEntries: this.pages.entries.size, projectReadFlights: this.pending.size,
     }));
@@ -216,6 +217,7 @@ class ConnectionReads {
   invalidateMetadata() { this.epoch++; this.metadata.clear(); this.pending.clear(); this.sessionTitles.clear(); }
   invalidate() {
     this.invalidateMetadata(); this.pages.clear();
+    for (const project of this.projects.values()) project.discardPendingPages();
     this.#usageEpoch++; this.usage.clear(); this.usagePending.clear();
   }
   observeAuthority(event: ClientEvent) {
@@ -266,6 +268,8 @@ export class ProjectReads {
   #closeTimer: ReturnType<typeof setTimeout> | undefined;
   #expiryTimer: ReturnType<typeof setTimeout> | undefined;
   #warm: AbortController | undefined;
+  #pageFlights = new Map<SessionId, { readers: number }>();
+  get pendingPageCount(): number { return this.#pageFlights.size; }
   constructor(readonly owner: ConnectionReads, readonly workspaceId: WorkspaceId) {}
   retain(): void {
     this.users++; this.used = Date.now(); clearTimeout(this.#closeTimer); clearTimeout(this.#expiryTimer);
@@ -287,6 +291,7 @@ export class ProjectReads {
   }
   dispose(): void {
     clearTimeout(this.#closeTimer); clearTimeout(this.#expiryTimer); this.#warm?.abort(); this.#close();
+    this.discardPendingPages();
     this.owner.epoch++;
     for (const key of this.owner.metadata.entries.keys()) if (key.startsWith(`${this.workspaceId}\0`)) this.owner.metadata.delete(key);
     for (const key of this.owner.pages.entries.keys()) if (key.startsWith(`${this.workspaceId}\0`)) this.owner.pages.delete(key);
@@ -336,7 +341,23 @@ export class ProjectReads {
       if (/^(git\.|github\.|workspace\.)/.test(name)) { this.invalidate("git."); this.invalidate("workspace.fileTree"); this.invalidate("projects.list"); }
     }
   }
-  invalidatePage(sessionId: SessionId): void { this.owner.pages.delete(`${this.workspaceId}\0${sessionId}`); }
+  invalidatePage(sessionId: SessionId): void {
+    this.#pageFlights.delete(sessionId);
+    this.owner.pages.delete(`${this.workspaceId}\0${sessionId}`);
+  }
+  discardPendingPages(): void { this.#pageFlights.clear(); }
+  /** An unrelated history or Git refresh must not discard an archive first page. */
+  async readFirstPage(sessionId: SessionId, read: () => Promise<ConversationTranscriptReadPage>): Promise<ConversationTranscriptReadPage> {
+    const flight = this.#pageFlights.get(sessionId) ?? { readers: 0 };
+    this.#pageFlights.set(sessionId, flight);
+    flight.readers++;
+    try {
+      const page = await read();
+      return this.#pageFlights.get(sessionId) === flight ? this.savePage(page) : page;
+    } finally {
+      if (--flight.readers === 0 && this.#pageFlights.get(sessionId) === flight) this.#pageFlights.delete(sessionId);
+    }
+  }
   invalidate(prefix: string): void {
     this.owner.epoch++;
     for (const key of this.owner.metadata.entries.keys()) if (key.startsWith(`${this.workspaceId}\0${prefix}`)) this.owner.metadata.delete(key);

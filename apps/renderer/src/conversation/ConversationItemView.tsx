@@ -25,6 +25,7 @@ function formatTime(iso: string): string {
 
 function MessageBody({
   text,
+  historical,
   atomReferences,
   sessionId,
   streaming,
@@ -35,6 +36,7 @@ function MessageBody({
   branch,
 }: {
   text: string;
+  historical: boolean;
   atomReferences?: ConversationAtomReferences;
   sessionId?: string;
   streaming?: boolean;
@@ -55,6 +57,7 @@ function MessageBody({
   const body = (
     <MarkdownText
       text={text}
+      historical={historical}
       {...(atomReferences === undefined ? {} : { atomReferences })}
       {...(sessionId === undefined ? {} : { sessionId })}
       {...(streaming === true ? { streaming: true } : {})}
@@ -344,13 +347,14 @@ function renderAssistantSegments(
     showToolIntent?: boolean;
     /** 设置 → 常规：流式输出（关闭后不带流式光标渲染）。 */
     showStreaming?: boolean;
+    isHistory: (segment: AssistantSegment) => boolean;
     onInspectSubagent?: (target: SubagentHubTarget) => void;
     liveAgents?: readonly StudioAgentSnapshot[];
     allowCopy?: boolean;
     inlinePlans?: Readonly<Record<string, PlanCreatedLink>>;
     demo?: boolean;
     sessionId?: string;
-  } = {},
+  },
 ): ReactNode[] {
   const showThinking = options.showThinking !== false;
   const showStreaming = options.showStreaming !== false;
@@ -373,6 +377,7 @@ function renderAssistantSegments(
         <MessageBody
           key={`body-${bodyCount}`}
           text={segment.text}
+          historical={options.isHistory(segment) && segment.streaming !== true}
           {...(segment.atomReferences === undefined ? {} : { atomReferences: segment.atomReferences })}
           {...(options.sessionId === undefined ? {} : { sessionId: options.sessionId })}
           {...(showStreaming && segment.streaming === true ? { streaming: true } : {})}
@@ -509,7 +514,12 @@ function AssistantRunViewInner({
   if (first === undefined || last === undefined) return null;
   const segments = entries.flatMap((entry) => entry.row.segments);
   let inlinePlans: Record<string, PlanCreatedLink> | undefined;
+  let streamingSegments: Set<AssistantSegment> | undefined;
   for (const entry of entries) {
+    if (entry.row.status === "streaming") {
+      streamingSegments ??= new Set();
+      for (const segment of entry.row.segments) streamingSegments.add(segment);
+    }
     if (entry.planBind?.byToolCallId !== undefined) {
       inlinePlans = inlinePlans === undefined
         ? { ...entry.planBind.byToolCallId }
@@ -517,6 +527,7 @@ function AssistantRunViewInner({
     }
   }
   const displayOptions = {
+    isHistory: (segment: AssistantSegment) => !streamingSegments?.has(segment),
     showThinking: appSettings.showThinkingSummary,
     toolActivity: appSettings.toolActivity,
     showToolIntent: appSettings.showToolIntent,
@@ -734,7 +745,7 @@ export const ConversationItemView = memo(function ConversationItemView({
   if (row.type === "advisor") return <AdvisorMessage row={row} {...(advisorOpen === undefined ? {} : { open: advisorOpen })} {...(onToggleAdvisor === undefined ? {} : { onToggle: onToggleAdvisor })} />;
   if (row.type === "extension") return <div className="ev ev-extension" data-item-id={row.itemId}>
     <div className="ev-head"><span className="who">{row.asyncNotify ? resolvedLanguage === "zh" ? "后台输出通知" : "Background output" : resolvedLanguage === "zh" ? "扩展通知" : "Extension notice"}</span>{row.excludeFromContext && <span className="chip gray xs ev-context-excluded" data-tip={resolvedLanguage === "zh" ? "这条消息只显示在界面里，模型看不到" : "Shown here only. The model does not see this message."}><Icon name="eye-off" extra="xs" />{resolvedLanguage === "zh" ? "仅界面可见" : "UI only"}</span>}<span>{formatTime(row.createdAt)}</span></div>
-    <MessageBody text={row.text} copyText={row.text} {...(row.atomReferences === undefined ? {} : { atomReferences: row.atomReferences })} {...(sessionId === undefined ? {} : { sessionId })} />
+    <MessageBody text={row.text} historical={row.historical === true} copyText={row.text} {...(row.atomReferences === undefined ? {} : { atomReferences: row.atomReferences })} {...(sessionId === undefined ? {} : { sessionId })} />
   </div>;
   if (row.type === "user") {
     const committed = isCommittedUserRow(row);
@@ -768,6 +779,7 @@ export const ConversationItemView = memo(function ConversationItemView({
         </div>
         <UserMessageBody
           text={row.text}
+          historical={row.historical === true}
           magicKeywords
           {...(row.doc === undefined ? {} : { doc: row.doc })}
           {...(row.richText === undefined ? {} : { richText: row.richText })}
@@ -816,6 +828,7 @@ export const ConversationItemView = memo(function ConversationItemView({
     );
     const gallery = expandAll && !hasAssistantText(row.segments);
     const displayOptions = {
+      isHistory: () => row.status !== "streaming",
       showThinking: appSettings.showThinkingSummary,
       toolActivity: appSettings.toolActivity,
       showToolIntent: appSettings.showToolIntent,

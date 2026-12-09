@@ -1,6 +1,7 @@
-import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from "react-markdown";
-import rehypeHighlight from "rehype-highlight";
-import { commandLanguages } from "../highlight/commandLanguages";
+import ReactMarkdown, { type Components, type Options } from "react-markdown";
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import { toJsxRuntime } from "hast-util-to-jsx-runtime";
+import { HIGHLIGHT, historicalMarkdownTree, markdownUrlTransform } from "./markdownHistory";
 import remarkGfm from "remark-gfm";
 import { scanStreamingMarkdown, type StreamingCodeFence, type StreamingMarkdownScan } from "./markdownBlocks";
 import { withMagicKeywordChildren } from "./magicKeywordMarkdown";
@@ -67,7 +68,6 @@ function ResolvedAtomText({ children }: { children: ReactNode }) {
 
 
 const REMARK: Options["remarkPlugins"] = [remarkGfm];
-const HIGHLIGHT: Options["rehypePlugins"] = [[rehypeHighlight, { detect: false, plainText: ["mermaid"], languages: commandLanguages, aliases: { powershell: ["pwsh", "ps1"] } }]];
 const MAX_HIGHLIGHT_CHARS = 96 * 1024;
 
 export function isSafeMarkdownUrl(value: string, image = false): boolean {
@@ -201,14 +201,18 @@ function componentsFor(streaming: boolean, magic: boolean, highlightEligible = f
   return components;
 }
 
-const MarkdownBlock = memo(function MarkdownBlock({ text, streaming, magic, staticPreview, sourceOffset }: { text: string; streaming: boolean; magic: boolean; staticPreview: boolean; sourceOffset?: number | undefined }) {
+const MarkdownBlock = memo(function MarkdownBlock({ text, streaming, magic, staticPreview, sourceOffset, historical = false }: { text: string; streaming: boolean; magic: boolean; staticPreview: boolean; sourceOffset?: number | undefined; historical?: boolean }) {
   const highlightEligible = !streaming && text.length <= MAX_HIGHLIGHT_CHARS;
   const plugins = highlightEligible && !performanceOptions.highlightWorker ? HIGHLIGHT : undefined;
   const components = useMemo(() => {
     const base = componentsFor(streaming, magic, highlightEligible, staticPreview);
     return sourceOffset === undefined ? base : withMarkdownSource(base, sourceOffset);
   }, [streaming, magic, highlightEligible, staticPreview, sourceOffset]);
-  return <ReactMarkdown urlTransform={(url, key) => key === "href" || parseFileReference(url, true) ? url : defaultUrlTransform(url)} remarkPlugins={REMARK} rehypePlugins={plugins} components={components}>{text}</ReactMarkdown>;
+  if (historical && !streaming) {
+    const tree = historicalMarkdownTree(text, magic, staticPreview, sourceOffset, highlightEligible);
+    return toJsxRuntime(tree, { Fragment, jsx, jsxs, components, ignoreInvalidStyle: true, passKeys: true, passNode: true });
+  }
+  return <ReactMarkdown urlTransform={markdownUrlTransform} remarkPlugins={REMARK} rehypePlugins={plugins} components={components}>{text}</ReactMarkdown>;
 });
 
 const NO_CLOSED_BLOCKS: readonly string[] = [];
@@ -230,9 +234,9 @@ type MarkdownRenderParts = {
   readonly openFence?: StreamingCodeFence;
 };
 
-export const MarkdownText = memo(function MarkdownText({ text, streaming = false, truncated = false, mark, magicKeywords = false, sourceOffset, staticPreview = false, atomReferences, sessionId }: {
+export const MarkdownText = memo(function MarkdownText({ text, streaming = false, truncated = false, mark, magicKeywords = false, sourceOffset, staticPreview = false, atomReferences, sessionId, historical = false }: {
   text: string; streaming?: boolean; truncated?: boolean; mark?: ReactNode; magicKeywords?: boolean; sourceOffset?: number | undefined; staticPreview?: boolean;
-  richText?: readonly RichTextPart[]; atomReferences?: ConversationAtomReferences; sessionId?: string;
+  richText?: readonly RichTextPart[]; atomReferences?: ConversationAtomReferences; sessionId?: string; historical?: boolean;
 }) {
   /* 续扫状态。流式期间正文只在尾部追加，把上一帧的扫描结果传回去，分块代价就只跟
      「这一帧新增的字符」有关，而不是跟已经产出的全文有关。 */
@@ -251,7 +255,7 @@ export const MarkdownText = memo(function MarkdownText({ text, streaming = false
     <div className={`convo-md${streaming ? " is-streaming" : ""}`}>
       <MarkdownBlockList blocks={parts.frozen} magic={magicKeywords} staticPreview={staticPreview} scope="frozen" />
       <MarkdownBlockList blocks={parts.pending} magic={magicKeywords} staticPreview={staticPreview} scope="pending" />
-      {parts.tail.length > 0 ? <MarkdownBlock text={parts.tail} streaming={streaming} magic={magicKeywords} staticPreview={staticPreview} sourceOffset={sourceOffset} /> : null}
+      {parts.tail.length > 0 ? <MarkdownBlock text={parts.tail} streaming={streaming} magic={magicKeywords} staticPreview={staticPreview} sourceOffset={sourceOffset} historical={historical} /> : null}
       {parts.openFence?.language.toLowerCase() === "svg" ? <SvgFigureImage source={parts.openFence.code} alt="SVG" streaming/> : parts.openFence !== undefined ? (
         <CodeFrame language={parts.openFence.language} text={parts.openFence.code} streaming>
           <code className={parts.openFence.language ? `language-${parts.openFence.language}` : undefined}>{parts.openFence.code}</code>
@@ -263,5 +267,5 @@ export const MarkdownText = memo(function MarkdownText({ text, streaming = false
 });
 
 export const MarkdownInline = memo(function MarkdownInline({ text, magicKeywords = false }: { text: string; magicKeywords?: boolean; k?: string }) {
-  return <span className="md-inline"><ReactMarkdown urlTransform={(url, key) => key === "href" || parseFileReference(url, true) ? url : defaultUrlTransform(url)} remarkPlugins={REMARK} components={componentsFor(false, magicKeywords)} unwrapDisallowed>{text}</ReactMarkdown></span>;
+  return <span className="md-inline"><ReactMarkdown urlTransform={markdownUrlTransform} remarkPlugins={REMARK} components={componentsFor(false, magicKeywords)} unwrapDisallowed>{text}</ReactMarkdown></span>;
 });

@@ -61,6 +61,26 @@ function itemBytes(item: ConversationItem): number {
   itemByteCache.set(item, bytes);
   return bytes;
 }
+const PAGE_SLICE_ROWS = 64;
+const PAGE_SLICE_BYTES = 256 * 1024;
+const PAGE_SLICE_MS = 4;
+
+export function canHydratePageInline(page: ConversationPage): boolean {
+  if (page.items.length > PAGE_SLICE_ROWS) return false;
+  const deadline = performance.now() + PAGE_SLICE_MS;
+  let bytes = 0;
+  for (const item of page.items) {
+    bytes += itemBytes(item);
+    if (bytes > PAGE_SLICE_BYTES || performance.now() >= deadline) return false;
+  }
+  return true;
+}
+
+function yieldToMainThread(): Promise<void> {
+  const scheduler = (globalThis as { scheduler?: { yield?(): Promise<void> } }).scheduler;
+  return scheduler?.yield?.() ?? new Promise(resolve => setTimeout(resolve, 0));
+}
+
 function pageItems(items: readonly ConversationItem[], maxRows: number, maxBytes: number): { items: ConversationItem[]; trimmed: boolean } {
   let bytes = 0; let start = items.length;
   while (start > 0 && items.length - start < maxRows) {
@@ -212,6 +232,38 @@ export class ConversationStore {
   setUnavailable(reason: string): void { this.status = "unavailable"; this.unavailableReason = reason; this.publishNow(); }
   setError(error: { readonly code: string; readonly message: string }): void { this.status = "error"; this.error = error; this.publishNow(); }
   requireResync(reason: string): void { this.status = "resyncing"; this.resyncRequired = true; this.notices = [...this.notices.slice(-(NOTICE_LIMIT - 1)), { id: `resync:${this.generation}:${Date.now()}`, level: "warning", message: reason, source: "conversation" }]; this.publishNow(); }
+
+  /** Stage immutable projection work before publishing a large page. At commit,
+   * row dependency checks reconcile any intervening live or local changes. */
+  preparePage(page: ConversationPage, current: () => boolean): Promise<void> | undefined {
+    if (this.disposed || !current() || canHydratePageInline(page)) return;
+    return this.prepareLargePage(page, current);
+  }
+
+  private async prepareLargePage(page: ConversationPage, current: () => boolean): Promise<void> {
+    const state = { ...emptyConversationState(this.generation), userDisplays: this.snapshot.state.userDisplays, userThumbs: this.userThumbs };
+    const prepared: TimelineRowCache = new Map();
+    let cursor = page.items.length;
+    let bytes = 0;
+    while (cursor > 0 && page.items.length - cursor < this.maxRows) {
+      await yieldToMainThread();
+      if (this.disposed || !current()) return;
+      const deadline = performance.now() + PAGE_SLICE_MS;
+      let sliceBytes = 0;
+      let sliceRows = 0;
+      while (cursor > 0 && page.items.length - cursor < this.maxRows) {
+        const item = page.items[cursor - 1]!;
+        const size = itemBytes(item);
+        if (cursor < page.items.length && bytes + size > this.maxBytes) { cursor = 0; break; }
+        buildPersistedTimelineRow(state, item, prepared, this.messageTurnIds.get(item.itemId));
+        cursor--;
+        bytes += size;
+        sliceBytes += size;
+        if (++sliceRows >= PAGE_SLICE_ROWS || sliceBytes >= PAGE_SLICE_BYTES || performance.now() >= deadline) break;
+      }
+    }
+    for (const [id, entry] of prepared) this.rowCache.set(id, entry);
+  }
 
   hydrate(page: ConversationPage, replay: readonly { readonly streamSeq: number; readonly update: ConversationRuntimeEvent }[] = [], watermark?: number): void {
     const bounded = pageItems(page.items, this.maxRows, this.maxBytes);
@@ -577,7 +629,8 @@ export class ConversationStore {
     const remaining: PendingUser[] = [];
     let changed = false;
     for (const pending of this.pendingUsers) {
-      const index = available.findIndex((item) => !pending.knownItemIds.includes(item.itemId));
+      const known = new Set(pending.knownItemIds);
+      const index = available.findIndex((item) => !known.has(item.itemId));
       if (index < 0) {
         remaining.push(pending);
         continue;

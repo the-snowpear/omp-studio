@@ -329,7 +329,7 @@ function ConversationSurfaceBinding({ workspace, id }: { workspace: Conversation
 
 function DocumentSlot({ view, hosts }: { view: ConversationView; hosts: DocumentHosts }) {
   const slot = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => hosts.attach(view.documentId, slot.current!), [hosts, view.documentId]);
+  useLayoutEffect(() => hosts.attachView(view.id, slot.current!), [hosts, view.id]);
   return <div className="cw-view-content" ref={slot} />;
 }
 

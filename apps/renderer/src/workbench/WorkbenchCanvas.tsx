@@ -250,7 +250,9 @@ const PROMPT_SEND_PHASE_LABEL: Record<PromptSendPhase, string> = {
 };
 
 export function WorkbenchCanvas(props: ComponentProps<typeof WorkbenchCanvasSession>) {
+  const view = useConversationView();
   const owner = useConversationOwner();
+  if (!view) return <WorkbenchCanvasSession {...props} />;
   return <SessionSurface><WorkbenchCanvasSession key={owner + ":WorkbenchCanvasSession"} {...props} /></SessionSurface>;
 }
 

@@ -77,6 +77,22 @@ it("keeps a former document's independent tools separate from the rebound view",
   release(); slot.remove();
 });
 
+it("keeps the focused editor connected throughout a main-slot document change", () => {
+  const hosts = new DocumentHosts(), slot = document.createElement("div");
+  document.body.append(slot);
+  const detach = hosts.attachView("main", slot);
+  const host = hosts.bindView("main", "first"), release = hosts.retainView("main");
+  const editor = document.createElement("textarea");
+  host.element.append(editor);
+  editor.focus();
+  const changes = new MutationObserver(() => {});
+  changes.observe(slot, { childList: true });
+  hosts.bindView("main", "second");
+  expect(changes.takeRecords()).toEqual([]);
+  expect(document.activeElement).toBe(editor);
+  changes.disconnect(); detach(); release(); slot.remove();
+});
+
 it("a replaced view or tool-owner cleanup cannot remove the successor view host", () => {
   const hosts = new DocumentHosts(), slot = document.createElement("div");
   document.body.append(slot);
