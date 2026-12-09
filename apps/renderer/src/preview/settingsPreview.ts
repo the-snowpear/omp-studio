@@ -9,6 +9,7 @@
 import { useCallback, useState } from "react";
 
 import { getAppSettings, type AppSettings } from "../settings/appSettings";
+import { setPreviewArchiveConfirmation, usePreviewArchiveConfirmation } from "./archiveConfirmationPreview";
 import type { RuntimeDemoApi } from "../settings/tabs";
 import type { UpdatePrefs } from "../settings/updates";
 
@@ -42,15 +43,28 @@ export const PREVIEW_APP_SETTINGS: AppSettings = {
   streaming: true,
   streamingCadenceHz: 60,
   toolActivity: "full",
+  confirmBeforeArchive: true,
   restoreLastProject: true,
   restoreLastSession: true,
   startupPage: "last",
   rememberLayout: true,
   perProjectLayout: true,
+  closeWindowBehavior: "tray",
+  taskbarBadges: true,
+  taskbarProgress: false,
+  taskbarFlash: true,
+  trayShowSessions: true,
+  notifyDoNotDisturb: false,
+  notifyPolicy: "smart",
+  notifySound: true,
   notifyTaskDone: true,
   notifyErrors: true,
   notifyConfirmations: true,
+  notifyPtyWait: true,
+  notifyBackgroundTasks: true,
+  notifyDownloads: true,
   notifyLongTasks: true,
+  notifyLongTaskMinutes: 5,
   webAccessVisible: false,
   webAccessPosition: null,
   dictationDeviceId: "",
@@ -106,14 +120,16 @@ export function usePreviewAppSettings(): {
   app: AppSettings;
   patch: (next: Partial<AppSettings>) => void;
 } {
+  const confirmBeforeArchive = usePreviewArchiveConfirmation();
   const [app, setApp] = useState<AppSettings>(() => {
     const appearance = getAppSettings();
     return { ...PREVIEW_APP_SETTINGS, theme: appearance.theme, density: appearance.density, language: appearance.language };
   });
   const patch = useCallback((next: Partial<AppSettings>) => {
+    if (next.confirmBeforeArchive !== undefined) setPreviewArchiveConfirmation(next.confirmBeforeArchive);
     setApp((previous) => ({ ...previous, ...next }));
   }, []);
-  return { app, patch };
+  return { app: { ...app, confirmBeforeArchive }, patch };
 }
 
 /** Runtime 设置的演示读写面。 */

@@ -582,6 +582,24 @@
 .toast > .icon { flex: none; margin-top: 1px; }
 .toast > span { min-width: 0; }
 .toast.is-busy { align-items: center; }
+.toast.has-action { pointer-events: auto; align-items: center; }
+.toast-action {
+  flex: none;
+  margin-left: var(--sp-4);
+  padding: 2px var(--sp-8);
+  border: 1px solid var(--border);
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-medium);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.toast-action:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
 /* The host waits MOTION_MS.slow before it clears the message (ToastHost). */
 .toast.leaving { animation: var(--motion-toast-out); }
 /* A notice travels from the edge it is pinned to. */

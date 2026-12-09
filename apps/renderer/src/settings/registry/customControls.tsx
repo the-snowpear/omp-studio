@@ -105,6 +105,8 @@ function RuntimeSetting({ name, runtime, persist }: { name: GuiSettingKey; runti
 export const registryCustomSettingIds: ReadonlySet<string> = new Set([
   "task.steps", "task.autoParallel", "computer.enabled", "computer.display", "computer.maxWidth", "computer.maxHeight", "computer.takeover",
   "stt.enabled", "stt.language", "stt.submitTrigger", "todo.backend", "spelling.autocomplete",
+  // Studio GUI owns unified desktop notification controls in LocalSettings; avoid rendering duplicate CLI-only toggles.
+  "completion.notify", "error.notify", "ask.notify",
 ]);
 
 /** Keep specialized lifecycle/credential flows, not parallel generic writes to the same setting. */

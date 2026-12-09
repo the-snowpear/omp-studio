@@ -30,7 +30,6 @@ import { contractFixtures } from "@omp-studio/testkit";
 import { ScheduledPromptsBar } from "../composer/ScheduledPromptsBar";
 import { ComposerModelPicker } from "../ComposerModelPicker";
 import { ComposerSpeedControl } from "../composer/ComposerSpeedControl";
-import { AdvancedSampling } from "../composer/AdvancedSampling";
 import { useI18n } from "../i18n";
 import { scheduledPromptsPreview } from "../preview/runtimeQueuePreview";
 import { getPreviewAccountStatus, PREVIEW_SESSION_OAUTH } from "../preview/accountsPreview";
@@ -369,7 +368,6 @@ function M5Harness() {
         client={harness} snapshot={snapshot} can={() => true} onRun={async (name, input) => { await harness.command(name, input); return true; }} />
       <ComposerSpeedControl client={harness} sessionId={snapshot.sessionId} modelSelector={snapshot.model.selector}
         previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} available />
-      <AdvancedSampling client={harness} sessionId={snapshot.sessionId} modelSelector={snapshot.model.selector} preview={preview} can={() => true} />
     </section>
     <AccountStatusPane client={harness} sessionId={snapshot.sessionId} capabilities={capabilities} standalone />
     <McpRuntimePane client={harness} sessionId={snapshot.sessionId} available dynamicAvailable />

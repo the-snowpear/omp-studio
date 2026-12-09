@@ -8,6 +8,7 @@ import { PreviewModeProvider, usePreviewMode } from "../preview/PreviewContext";
 import { StartupNotice } from "../StartupNotice";
 import { PreviewSwitch } from "../preview/surfaces";
 import { isEmbedMode } from "../embed/websiteEmbed";
+import { ActivityCenter } from "../notifications/ActivityCenter";
 
 export function Titlebar({
   canBack,
@@ -17,6 +18,7 @@ export function Titlebar({
   onToggleSidebar,
   sidebarCollapsed,
   menus,
+  showActivity = false,
 }: {
   canBack?: boolean;
   canForward?: boolean;
@@ -25,6 +27,7 @@ export function Titlebar({
   onToggleSidebar?: () => void;
   sidebarCollapsed?: boolean;
   menus?: ReactNode;
+  showActivity?: boolean;
 }) {
   const { window } = useConversationDom();
   const { t } = useI18n();
@@ -52,6 +55,7 @@ export function Titlebar({
       </button>
       <nav className="title-menus" aria-label={t("nav.menu")}>{menus}</nav>
       <div className="titlebar-end">
+        {!embed && showActivity ? <ActivityCenter /> : null}
         {!embed ? (
           <PreviewSwitch
             enabled={previewMode.enabled}

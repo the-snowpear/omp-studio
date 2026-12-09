@@ -1,8 +1,8 @@
 /**
  * Composer 右下角的「选择模型」「思考强度」pill 与弹出菜单。
  *
- * 模型菜单第一层列出已设置模型的角色；底部「更多模型」悬停展开第二层
- * 弹窗（复用角色卡片 RoleModelPicker 的 .rms-pop 分组样式，紧凑版），
+ * 模型菜单第一层列出已设置模型的角色；底部「更多模型」和「高级采样」
+ * 共用侧边浮窗，一次只打开一项，
  * 底边与主菜单对齐，默认在右侧展开、右侧放不下才翻到左侧。
  * 思考强度按当前模型能力（roleThinkingControl）过滤档位。
  *
@@ -12,7 +12,7 @@
  * Runtime 把选择记到下一轮用户对话，当前请求和自动重试仍用原模型。
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 import type {
   CommandInput,
@@ -26,7 +26,7 @@ import { SESSION_THINKING_SELECTORS, clampRoleThinking, roleThinkingControl } fr
 import type { OperatorStateSnapshot, StudioSpeed } from "@omp-studio/studio-protocol";
 import type { DraftSessionPreset } from "./conversationWorkspace/model";
 
-import { Icon } from "./icons";
+import { Icon, type IconName } from "./icons";
 import { useI18n } from "./i18n";
 import { hostErrorMessage } from "./hostError";
 import { MODEL_THINKING, createPreviewModelConfig } from "./preview/modelConfigFixtures";
@@ -53,7 +53,7 @@ interface ComposerPick {
   readonly thinking?: string;
 }
 
-const FLYOUT_CLOSE_GRACE_MS = 200;
+const FLYOUT_GRACE_MS = 200;
 const FLYOUT_WIDTH = 300;
 
 /** exactOptionalPropertyTypes：thinking 为空时不能显式携带 undefined 键。 */
@@ -89,7 +89,38 @@ function modelShortName(selector: string): string {
   return tail.split(":")[0] || selector;
 }
 
-/** Composer / 子代理编辑共用的模型菜单（角色列表 + 「更多模型」飞出层）。 */
+type ModelFlyout = "models" | "sampling";
+type FlyoutSide = "right" | "left";
+
+function ModelMenuFlyout({ open, side, onHover, onOpen, onLeave, icon, label, badge, role, panelLabel = label, children }: {
+  open: boolean;
+  side: FlyoutSide;
+  onHover: () => void;
+  onOpen: () => void;
+  onLeave: () => void;
+  icon: IconName;
+  label: string;
+  badge?: ReactNode;
+  role: "listbox" | "dialog";
+  panelLabel?: string;
+  children: ReactNode;
+}) {
+  const panelId = useId();
+  return <div className={`cmp-more-zone${open ? " is-open" : ""}`} onMouseEnter={onHover} onMouseLeave={onLeave}
+    onBlur={event => {
+      if (open && !event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(":hover")) onLeave();
+    }}>
+    <button type="button" className="cmp-more" aria-haspopup={role} aria-expanded={open} aria-controls={panelId} onClick={onOpen}>
+      <Icon name={icon} extra="sm" /><span>{label}</span><span className="spacer" />{badge}
+      <Icon name={side === "right" ? "chevron-r" : "chevron-l"} extra="sm" />
+    </button>
+    <div id={panelId} hidden={!open} className={`menu rms-pop rms-picker-pop cmp-flyout side-${side}`} role={role} aria-label={panelLabel}>
+      {children}
+    </div>
+  </div>;
+}
+
+/** Composer / 子代理编辑共用的模型菜单。只有会话模型使用采样浮窗。 */
 export function ComposerModelMenu({
   data,
   loading,
@@ -99,7 +130,7 @@ export function ComposerModelMenu({
   placement = "up",
   note,
   header,
-  footer,
+  sampling,
   inheritOption,
   isRoleSelected,
   isModelSelected,
@@ -119,7 +150,7 @@ export function ComposerModelMenu({
   note?: ReactNode;
   /** 渲染在角色列表上方的模式切换行（如 Task 子代理模式）；不传则不渲染。 */
   header?: ReactNode;
-  footer?: ReactNode;
+  sampling?: Omit<ComponentProps<typeof AdvancedSampling>, "open" | "preview"> | null;
   /** 列表首位的「继承」选项；不传则不渲染（SubagentsPanel 等复用方不受影响）。 */
   inheritOption?: {
     label: string;
@@ -136,8 +167,9 @@ export function ComposerModelMenu({
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const { marks } = usePreviewMode();
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [flyoutSide, setFlyoutSide] = useState<"right" | "left">("right");
+  const [flyout, setFlyout] = useState<ModelFlyout | null>(null);
+  const [flyoutSide, setFlyoutSide] = useState<FlyoutSide>("right");
+  if (flyout === "sampling" && !sampling) setFlyout(null);
   const flyoutTimer = useRef<number | undefined>(undefined);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -194,21 +226,38 @@ export function ComposerModelMenu({
   const effortId = effortItems[effortIndex]?.id;
   const effort = effortId === undefined || effortId === "keep" ? undefined : effortId as SessionThinkingSelector;
   const effortShown = effortItems[effortScrub ?? effortIndex];
-  const scheduleFlyoutClose = () => {
-    window.clearTimeout(flyoutTimer.current);
-    flyoutTimer.current = window.setTimeout(() => setMoreOpen(false), FLYOUT_CLOSE_GRACE_MS);
-  };
-  const keepFlyoutOpen = () => {
-    window.clearTimeout(flyoutTimer.current);
-    setMoreOpen(true);
-  };
+  const flyoutProps = (kind: ModelFlyout) => ({
+    open: flyout === kind,
+    side: flyoutSide,
+    onHover: () => {
+      window.clearTimeout(flyoutTimer.current);
+      // A diagonal path to the open panel may briefly cross the other trigger.
+      if (flyout && flyout !== kind) flyoutTimer.current = window.setTimeout(() => setFlyout(kind), FLYOUT_GRACE_MS);
+      else setFlyout(kind);
+    },
+    onOpen: () => {
+      window.clearTimeout(flyoutTimer.current);
+      setFlyout(kind);
+    },
+    onLeave: () => {
+      window.clearTimeout(flyoutTimer.current);
+      flyoutTimer.current = window.setTimeout(() => {
+        // Keep the form open while typing, even if the pointer is elsewhere.
+        if (!menuRef.current?.querySelector(".cmp-flyout:focus-within")) setFlyout(null);
+      }, FLYOUT_GRACE_MS);
+    },
+  });
 
   useLayoutEffect(() => {
-    if (!moreOpen) return;
-    const rect = menuRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    setFlyoutSide(rect.right + 8 + FLYOUT_WIDTH <= window.innerWidth - 8 ? "right" : "left");
-  }, [moreOpen]);
+    if (!flyout) return;
+    const place = () => {
+      const rect = menuRef.current?.getBoundingClientRect();
+      if (rect) setFlyoutSide(rect.right + 8 + FLYOUT_WIDTH <= window.innerWidth - 8 ? "right" : "left");
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [flyout]);
 
   return (
     <>
@@ -279,32 +328,8 @@ export function ComposerModelMenu({
           )}
         </div>
         <div className="cmp-menu-sep" />
-        <span
-          className={`cmp-more-zone${moreOpen ? " is-open" : ""}`}
-          onMouseEnter={keepFlyoutOpen}
-          onMouseLeave={scheduleFlyoutClose}
-        >
-          <button
-            type="button"
-            className="cmp-more"
-            aria-haspopup="listbox"
-            aria-expanded={moreOpen}
-            onClick={keepFlyoutOpen}
-          >
-            <Icon name="more" extra="sm" />
-            <span>{t("composer.moreModels")}</span>
-            <span className="spacer" />
-            <Icon name={flyoutSide === "right" ? "chevron-r" : "chevron-l"} extra="sm" />
-          </button>
-        </span>
-        {moreOpen ? (
-          <div
-            className={`menu rms-pop rms-picker-pop cmp-flyout side-${flyoutSide}`}
-            role="listbox"
-            aria-label={t("composer.allModels")}
-            onMouseEnter={keepFlyoutOpen}
-            onMouseLeave={scheduleFlyoutClose}
-          >
+        <ModelMenuFlyout {...flyoutProps("models")} icon="more" label={t("composer.moreModels")} role="listbox" panelLabel={t("composer.allModels")}>
+          {flyout === "models" ? <>
             <div className="cmp-model-filter">
               <label className="cmp-model-search">
                 <Icon name="search" extra="sm" />
@@ -368,9 +393,12 @@ export function ComposerModelMenu({
               ))
             )}
             </div>
-          </div>
-        ) : null}
-        {footer}
+          </> : null}
+        </ModelMenuFlyout>
+        {sampling ? <ModelMenuFlyout {...flyoutProps("sampling")} icon="sliders" label={t("sampling.title")} role="dialog"
+          badge={preview && marks ? <span className="chip gray xs">{t("sampling.demo")}</span> : null}>
+          <AdvancedSampling {...sampling} preview={preview} open={flyout === "sampling"} />
+        </ModelMenuFlyout> : null}
         {preview && marks ? (
           <div className="cmp-menu-note">
             <span className="chip gray xs">{t("common.demo")}</span>
@@ -727,7 +755,7 @@ export function ComposerModelPicker({
             preview={preview}
             allowConfigured={allowConfigured && !taskPicking}
             disabled={selecting || draftBusy || (taskPicking ? !taskReady : !modelReady)}
-            footer={!taskPicking ? <AdvancedSampling client={client} sessionId={snapshot?.sessionId} modelSelector={pick?.selector} preview={preview} can={can} /> : null}
+            sampling={taskPicking ? null : { client, sessionId: snapshot?.sessionId, modelSelector: pick?.selector, can }}
             header={
               <button
                 type="button"

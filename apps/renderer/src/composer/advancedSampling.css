@@ -1,35 +1,16 @@
-/* Advanced sampling (AdvancedSampling.tsx): the footer of the composer model
-   menu, so every row has to fit ~220px. Each parameter is one line of control
-   (name, then input + Apply + Reset as a single field) over one line saying
-   where the effective value comes from. */
-.advanced-sampling { margin-top: var(--sp-6); padding: var(--sp-6) var(--sp-12) var(--sp-8); border-top: 1px solid var(--border); font-size: var(--fs-12); }
-.advanced-sampling > summary {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-6);
-  padding: var(--sp-4) 0;
-  color: var(--text-2);
-  font-weight: var(--fw-semibold);
-  cursor: pointer;
-  user-select: none;
-  transition: color var(--dur-fast) var(--ease);
-}
-.advanced-sampling > summary::before { margin-inline-end: 0; }
-.advanced-sampling > summary:hover,
-.advanced-sampling[open] > summary { color: var(--text); }
-.advanced-sampling > summary > .icon { color: var(--accent); }
-.advanced-sampling > summary .chip { margin-inline-start: auto; font-weight: normal; }
-
-.sampling-body { display: grid; gap: var(--sp-8); padding-top: var(--sp-4); animation: var(--motion-unfold); }
+/* The header stays put while the parameter rows scroll inside the model flyout. */
+.sampling-head { flex: none; padding: var(--sp-8) var(--sp-10); border-bottom: 1px solid var(--border); }
+.sampling-head strong { display: flex; align-items: center; gap: var(--sp-6); color: var(--text); font-size: var(--fs-12); }
+.sampling-head .icon { color: var(--accent); }
+.sampling-body { display: grid; gap: var(--sp-8); padding: var(--sp-8); font-size: var(--fs-12); }
 .sampling-body p { margin: 0; line-height: 1.5; }
-.sampling-hint { color: var(--text-3); font-size: var(--fs-11); }
 .sampling-note { display: flex; align-items: center; gap: var(--sp-6); color: var(--text-3); }
 .sampling-error { padding: var(--sp-6) var(--sp-8); border-radius: var(--r-6); background: var(--red-soft); color: var(--red); animation: var(--motion-reveal); }
 
 .sampling-rows { container: sampling / inline-size; display: grid; border: 1px solid var(--border); border-radius: var(--r-6); background: var(--surface); }
 .sampling-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, max-content);
   grid-template-areas: "name field" "trail trail";
   align-items: center;
   gap: var(--sp-4) var(--sp-8);
@@ -37,18 +18,8 @@
 }
 .sampling-row + .sampling-row { border-top: 1px solid var(--border); }
 
-.sampling-name { grid-area: name; display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-6); min-width: 0; }
-.sampling-name code { color: var(--text); font: var(--fw-semibold) var(--fs-12)/1.4 var(--font-mono); }
-.sampling-row[data-authored="true"] .sampling-name code { color: var(--accent); }
-.sampling-flag {
-  padding: 0 var(--sp-6);
-  border-radius: var(--r-full);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: var(--fs-11);
-  line-height: 16px;
-  white-space: nowrap;
-}
+.sampling-name { grid-area: name; color: var(--text); font: var(--fw-semibold) var(--fs-12)/1.4 var(--font-mono); }
+.sampling-row[data-authored="true"] .sampling-name { color: var(--accent); }
 
 .sampling-field {
   grid-area: field;
@@ -63,9 +34,10 @@
 .sampling-field:focus-within { border-color: var(--accent-border); box-shadow: 0 0 0 3px var(--accent-softer); }
 .sampling-row[data-dirty="true"] .sampling-field { border-color: var(--accent); }
 .sampling-field input {
-  width: 76px;
+  /* Fit the longest placeholder ("Provider default") without widening the flyout. */
+  width: calc(16ch + 2 * var(--sp-6));
   min-width: 0;
-  padding: 0 var(--sp-8);
+  padding: 0 var(--sp-6);
   border: 0;
   background: none;
   color: var(--text);
@@ -82,6 +54,7 @@
 .sampling-action {
   display: grid;
   place-items: center;
+  flex: none;
   width: 26px;
   padding: 0;
   border: 0;
@@ -109,15 +82,9 @@
   line-height: 18px;
 }
 .sampling-row[data-authored="true"] .sampling-effective { background: var(--accent-soft); color: var(--accent); }
-/* The model menu is ~250px wide: name, field and value trail each take a line
-   there, so neither "temperature" nor a "Provider default" placeholder is cut. */
+/* Stack the field under its label when space gets tight. */
 @container sampling (max-width: 259px) {
   .sampling-row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "name" "field" "trail"; gap: var(--sp-4); }
-  .sampling-name { justify-content: space-between; }
   .sampling-field { display: flex; }
   .sampling-field input { flex: 1; text-align: start; }
-}
-/* Outside the model menu there is room for a wider field, so "Provider default" placeholders fit. */
-@container sampling (min-width: 380px) {
-  .sampling-field input { width: 128px; }
 }
