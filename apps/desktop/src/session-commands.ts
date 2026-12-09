@@ -165,10 +165,10 @@ export function createWorkspaceSessionCatalog(
     return pending;
   };
   return {
-    ...(listWorkspaces && { async locate(sessionId: string) {
-      const workspaces = await listWorkspaces();
+    ...(listWorkspaces && { async locate(sessionId, input) {
+      const workspaces = (await listWorkspaces()).filter(workspace => input?.workspaceId === undefined || workspace.workspaceId === input.workspaceId);
       const byId = new Map(workspaces.map(workspace => [workspace.workspaceId, workspace]));
-      const result = await scanSessionCatalog({ includeCliSessions: true, locate: { sessionId, workspaces } });
+      const result = await scanSessionCatalog({ includeCliSessions: true, locate: { sessionId, workspaces, allowPrefix: input?.allowPrefix === true } });
       return result.sessions.map(entry => {
         const workspace = byId.get(entry.workspaceId!)!;
         return { workspaceId: workspace.workspaceId as WorkspaceId, workspaceName: workspace.name, entry: toCatalogEntry(entry) };

@@ -1,8 +1,9 @@
 import { useSurfaceDocument, surfaceWindow } from "../dock/SurfaceContext";
 import { GitHubReferencePreview } from "./GitHubReferencePreview";
 import { SessionReferenceDialog } from "./SessionReferenceDialog";
-import { useSessionReferences } from "./SessionReferences";
-import { isSessionIdCandidate, sameSessionSource, sessionReferenceChip, sessionReferenceLabel, SESSION_REFERENCE_START, type SessionReference } from "./sessionReference";
+import { useSessionReferences, type SessionReferenceScope } from "./SessionReferences";
+import { canUseNativeSessionReference, isSessionIdCandidate, mergeLocatedSessionReference, parseSessionUri, sessionReferenceChip, SESSION_REFERENCE_START, type SessionReference, type SessionReferenceSource } from "./sessionReference";
+import { findSessionChip, insertComposerDoc } from "./insertComposerDoc";
 import type { GitHubReferenceSnapshot } from "./githubReference";
 import type { GitCommitReferenceSnapshot } from "./gitCommitReference";
 import type { BrowserReferenceSnapshot } from "./browserReference";
@@ -32,7 +33,7 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import type { ComposerChip, ComposerNode, ComposerSnapshot, MentionCandidate, PromptImage } from "./types";
 import type { PredictionResult, RichTextAtom, RichTextPart, SecretAtom } from "@omp-studio/studio-protocol";
 import { emptySnapshot, newChipId } from "./types";
-import { defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc, snapshotIsEmpty, displayDocFromSerializedText, hasSerializedReference } from "./serialize";
+import { defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc, snapshotIsEmpty, parseFramedReferences, parseSessionText, hasSerializedReference } from "./serialize";
 import { fileToPromptImage, fileToBase64, textToBase64, imagePreviewUrl, isImageFile, isVideoFile } from "./ingest";
 import { LargePasteMenu, type PasteChoice } from "./LargePasteMenu";
 import { PasteChipPreview } from "./PasteChipPreview";
@@ -63,6 +64,7 @@ import {
   renumberImageChips,
   relabelChipElement,
   syncChipTruncation,
+  clearMention,
   replaceMention,
   writeDoc,
 } from "./editorDom";
@@ -94,6 +96,7 @@ export type ChipComposerHandle = ComposerDictationHandle & {
   insertChip(chip: Omit<ComposerChip, "id"> & { id?: string }): void;
   /** Inserts text at the last caret (or the end), keeping serialized references as capsules. Never sends. */
   insertText(text: string): void;
+  insertHistoryText(text: string): void;
   removeSkillChip(name: string): void;
   openFilePicker(): void;
   waitForAttachments?(): Promise<boolean>;
@@ -113,6 +116,7 @@ type Props = {
     options?: { onProgress?: (percent: number) => void; signal?: AbortSignal },
   ) => Promise<{ uri: string; path: string }>;
   nativeMentionsAvailable?: boolean;
+  mentionCatalogAvailable?: boolean;
   dictation?: ComposerDictationBinding;
  prediction?:ComposerPrediction;
   predict?: (before:string,prefix:string,version:number)=>Promise<PredictionResult>;
@@ -250,6 +254,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     prepareSecrets,
     importAttachment,
     nativeMentionsAvailable,
+    mentionCatalogAvailable,
     placeholder,
     disabled,
     submitDisabled = false,
@@ -313,6 +318,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   /** Set by Ctrl/Cmd+Shift+V so the next paste skips HTML conversion. */
   const plainPasteRef = useRef(false);
   const imagesRef = useRef(new Map<string, PromptImage>());
+  const sessionTargetId = previewMode ? null : executionTarget.id;
+  const sessionWorkspaceId = dropTarget?.fileScope?.workspaceId ?? workspaceId;
   const attachmentEpoch = useRef(0);
   const pendingAttachments = useRef<Promise<boolean> | null>(null);
   const activeLoadsRef = useRef(new Map<HTMLElement, AbortController>());
@@ -493,16 +500,37 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     return snapshot;
   };
 
+  const buildSessionChip = (reference: SessionReference, id?: string): ComposerChip => sessionReferenceChip(reference, zh, {
+    id,
+    native: canUseNativeSessionReference(reference, {
+      nativeAvailable: nativeMentionsAvailable, workspaceId: sessionWorkspaceId,
+      crossEnvironment: !!reference.source && reference.source.targetId !== sessionTargetId,
+    }),
+  });
+
+  const materializeChip = (draft: Omit<ComposerChip, "id"> & { id?: string }): ComposerChip => {
+    if (!draft.sessionReference) return { ...draft, id: draft.id ?? newChipId() };
+    const reference = draft.sessionReference;
+    // Older drafts kept the original link only on the native atom.
+    return buildSessionChip(!reference.nativeUrl && draft.atom?.type === "mention"
+      ? { ...reference, nativeUrl: draft.atom.url } : reference, draft.id);
+  };
+
+  const openSessionPreview = (chip: Omit<ComposerChip, "image">) => {
+    if (chip.sessionReference) setSessionPreview({ chipId: chip.id, reference: chip.sessionReference });
+  };
+
   const refreshSessionChips = (editor: HTMLElement) => {
     for (const element of editor.querySelectorAll<HTMLElement>(".cm-chip-session")) {
-      const reference = parseChipPayload(element.dataset.chip ?? "")?.sessionReference;
-      if (!reference) continue;
-      const source = reference.source;
-      const label = source && access?.previewTitle(source, zh) || sessionReferenceLabel(reference, zh);
+      const prior = parseChipPayload(element.dataset.chip ?? "");
+      if (!prior?.sessionReference) continue;
+      const chip = materializeChip(prior);
+      const { source, messages, sessionId } = prior.sessionReference;
+      const label = (source && access?.previewTitle(source, zh)) || chip.label;
       const origin = source && access?.crossEnvironment(source) ? access.environmentName(source.targetId) : "";
-      const count = reference.messages.length;
-      const note = [origin, count ? t("sessionReference.attached", { count }) : ""].filter(Boolean).join(" · ");
-      displaySessionChip(element, label, note, reference.sessionId, zh);
+      const note = [origin, messages.length ? t("sessionReference.attached", { count: messages.length }) : ""].filter(Boolean).join(" · ");
+      element.dataset.chip = chipPayload({ ...chip, label });
+      displaySessionChip(element, label, note, sessionId, zh);
     }
   };
 
@@ -526,7 +554,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       return;
     }
     dictationEditorRef.current?.beforeEdit();
-    const chip: ComposerChip = { ...draft, id: draft.id ?? newChipId() };
+    const chip = materializeChip(draft);
     if ((chip.kind === "github" || chip.kind === "git-commit" || chip.kind === "browser") && chip.reference) {
       for (const element of editor.querySelectorAll<HTMLElement>(".cm-chip")) {
         const prior = parseChipPayload(element.dataset.chip ?? "");
@@ -614,16 +642,20 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     const editor = editorRef.current;
     if (!editor) return null;
     if (draft.sessionReference) {
-      const existing = existingSessionChip(editor, draft.sessionReference, draft.sessionReference.messages.length > 0);
+      const existing = findSessionChip(editor, draft.sessionReference);
       if (existing) return moveChipTo(existing, point);
     }
     dictationEditorRef.current?.beforeEdit();
-    const chip: ComposerChip = { ...draft, id: draft.id ?? newChipId() };
+    const chip = materializeChip(draft);
     if (chip.image) imagesRef.current.set(chip.id, chip.image);
     const element = createChipElement(chip, document, zh);
     insertNodesAtRange(editor, dropRangeAt(editor, point), [element]);
     typeAfter(editor, element);
     emit();
+    const reference = chip.sessionReference;
+    if (nativeMentionsAvailable && reference?.nativeUrl && reference.matches?.length === 0 && reference.source?.targetId === sessionTargetId) {
+      locateSessionChip(editor, element, reference.source);
+    }
     return element;
   };
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -908,7 +940,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     }
     setThumbs(current => current.map(thumb => ({ ...thumb, label: localizeImageChipLabel(thumb.label, zh) })));
     setPastePreview(current => current ? { ...current, label: `${zh ? "粘贴" : "Paste"}${current.atom.n}` } : undefined);
-  }, [zh]);
+  }, [zh, nativeMentionsAvailable, sessionTargetId, sessionWorkspaceId]);
 
   /* Capsule truncation depends on the editor's content width; typing only moves
      the height. A width-only ResizeObserver re-measures when the box actually
@@ -965,6 +997,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     },
     clear() {
       attachmentEpoch.current++;
+      pendingAttachments.current = null;
       abortActiveLoads();
       largePasteRef.current?.resolve("cancel");
       setLargePaste(undefined);
@@ -987,6 +1020,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     },
     setSnapshot(snapshot, options) {
       attachmentEpoch.current++;
+      pendingAttachments.current = null;
       abortActiveLoads();
       largePasteRef.current?.resolve("cancel");
       setLargePaste(undefined);
@@ -1005,20 +1039,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       if (!options?.preserveFocus || editor.ownerDocument.activeElement === editor) placeCaretAtEnd(editor);
     },
     insertChip,
-    insertText(text) {
-      const editor = editorRef.current;
-      if (!editor || disabled || text.length === 0) return;
-      editor.focus();
-      const caret = savedCaret.current;
-      const selection = window.getSelection();
-      if (caret && editor.contains(caret.commonAncestorContainer)) { selection?.removeAllRanges(); selection?.addRange(caret); }
-      else if (!selection || selection.rangeCount === 0 || !editor.contains(selection.anchorNode)) placeCaretAtEnd(editor);
-      invalidatePrediction();
-      dictationEditorRef.current?.beforeEdit();
-      insertSerializedText(editor, text);
-      emit();
-      refreshMention();
-    },
+    insertText: text => insertAtSavedCaret(text, false),
+    insertHistoryText: text => insertAtSavedCaret(text, true),
     removeSkillChip(name) {
       const editor = editorRef.current;
       if (!editor || !removeSkillChipsByName(editor, name)) return;
@@ -1028,13 +1050,14 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       fileRef.current?.click();
     },
     async waitForAttachments() {
+      const epoch = attachmentEpoch.current;
       let pending = pendingAttachments.current;
       while (pending) {
-        if (!await pending) return false;
+        if (!await pending || attachmentEpoch.current !== epoch) return false;
         if (pendingAttachments.current === pending) return true;
         pending = pendingAttachments.current;
       }
-      return true;
+      return attachmentEpoch.current === epoch;
     },
     openMention(trigger: "@" | "^") {
       const editor = editorRef.current;
@@ -1146,6 +1169,25 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       window.getSelection()?.addRange(range);
       emit();
       setMention({ trigger: "@", query: token.slice(1) });
+      return;
+    }
+    if (item.kind === "session" && item.atom?.type === "mention") {
+      const nativeUrl = item.atom.url;
+      const sessionId = parseSessionUri(nativeUrl);
+      if (!sessionId) return;
+      const source = sessionWorkspaceId ? { targetId: sessionTargetId, workspaceId: sessionWorkspaceId as SessionReferenceSource["workspaceId"] } : undefined;
+      const reference: SessionReference = { sessionId, nativeUrl, source, title: item.label !== nativeUrl ? item.label : undefined, messages: [] };
+      if (findSessionChip(editor, reference)) {
+        if (at) clearMention(at);
+      } else {
+        const element = createChipElement(buildSessionChip(reference), document, zh);
+        if (at) replaceMention(at, element);
+        else insertNodesAtCaret(editor, [element, document.createTextNode(" ")]);
+        // A native picker only lists the active cwd. Never broadcast its ID to unrelated Hosts.
+        if (!source || previewMode) locateSessionChip(editor, element, { targetId: sessionTargetId, workspaceId: sessionWorkspaceId });
+      }
+      setMention(null);
+      emit();
       return;
     }
     const chip: ComposerChip = {
@@ -1347,99 +1389,111 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     refreshMention();
   };
 
-  const sessionChipElements = (editor: HTMLElement) => [...editor.querySelectorAll<HTMLElement>(".cm-chip-session")];
-  const existingSessionChip = (editor: HTMLElement, reference: SessionReference, matchExcerpts = false) =>
-    sessionChipElements(editor).find(element => {
-      const existing = parseChipPayload(element.dataset.chip ?? "")?.sessionReference;
-      return existing?.sessionId === reference.sessionId && sameSessionSource(existing.source, reference.source)
-        && (!matchExcerpts || JSON.stringify(existing.messages) === JSON.stringify(reference.messages));
+  const latestSessionEditor = useRef({ buildSessionChip, emit, refreshMention, zh });
+  latestSessionEditor.current = { buildSessionChip, emit, refreshMention, zh };
+
+  const locateForPaste = (editor: HTMLElement, sessionId: string, scope: SessionReferenceScope | undefined,
+    apply: (matches: readonly SessionReferenceSource[]) => void,
+  ) => {
+    if (!lookupSessions) return;
+    const lookup = lookupSessions;
+    void enqueueAttachment(async current => {
+      const matches = await lookup.locate(sessionId, scope);
+      if (!current() || editorRef.current !== editor) return false;
+      apply(matches);
+      return true;
     });
+  };
+
+  const locateSessionChip = (editor: HTMLElement, element: HTMLElement, scope?: SessionReferenceScope) => {
+    const initial = parseChipPayload(element.dataset.chip ?? "")?.sessionReference;
+    if (!initial) return;
+    locateForPaste(editor, initial.sessionId, scope, matches => {
+      if (!editor.contains(element)) return;
+      // An item supplied by this Runtime's picker remains valid even if the Host hasn't indexed it.
+      if (scope && !matches.length && initial.matches === undefined) return;
+      const chip = parseChipPayload(element.dataset.chip ?? "");
+      if (!chip?.sessionReference) return;
+      const reference = mergeLocatedSessionReference(chip.sessionReference, matches);
+      const latest = latestSessionEditor.current;
+      if (findSessionChip(editor, reference, element)) element.remove();
+      else element.dataset.chip = chipPayload(latest.buildSessionChip(reference, chip.id));
+      latest.emit();
+    });
+  };
 
   const pasteSessionId = (editor: HTMLDivElement, text: string): boolean => {
     if (!lookupSessions) return false;
-    const sessionId = text.trim();
-    const copied = lookupSessions.copiedIdentity(sessionId);
-    if (!copied && !isSessionIdCandidate(sessionId)) return false;
-    const epoch = attachmentEpoch.current;
+    const trimmed = text.trim();
+    const uriId = parseSessionUri(trimmed);
+    const sessionId = uriId ?? trimmed;
+    const copied = uriId ? undefined : lookupSessions.copiedIdentity(sessionId);
+    if (!uriId && !copied && !isSessionIdCandidate(sessionId)) return false;
+    const reference: SessionReference = { sessionId, nativeUrl: uriId ? trimmed : `session://${sessionId}`, messages: [] };
     const pasted = document.createTextNode(text);
     dictationEditorRef.current?.beforeEdit();
     insertNodesAtCaret(editor, [pasted]);
     emit();
     refreshMention();
-    const replace = (reference: SessionReference) => {
-      if (epoch !== attachmentEpoch.current || !editor.contains(pasted) || pasted.data !== text) return;
-      const existing = existingSessionChip(editor, reference);
-      if (existing) pasted.remove();
-      else {
-        const selection = window.getSelection();
-        const caretWasInPaste = selection?.isCollapsed && (
-          selection.anchorNode === pasted || selection.anchorNode?.childNodes[selection.anchorOffset - 1] === pasted
-        );
-        const chip = createChipElement(sessionReferenceChip(reference, zh), document, zh);
-        const space = document.createTextNode(" ");
-        pasted.replaceWith(chip, space);
-        if (caretWasInPaste) placeCaretAfter(space);
-      }
-      emit();
-      refreshMention();
+    const replace = (resolved: SessionReference) => {
+      if (!editor.contains(pasted) || pasted.data !== text) return;
+      const latest = latestSessionEditor.current;
+      if (findSessionChip(editor, resolved)) { pasted.remove(); latest.emit(); return; }
+      const selection = window.getSelection();
+      const atPaste = selection?.isCollapsed && (selection.anchorNode === pasted || selection.anchorNode?.childNodes[selection.anchorOffset - 1] === pasted);
+      const element = createChipElement(latest.buildSessionChip(resolved), document, latest.zh);
+      const space = document.createTextNode(" ");
+      pasted.replaceWith(element, space);
+      if (atPaste) placeCaretAfter(space);
+      latest.emit();
+      latest.refreshMention();
+      return element;
     };
-    if (copied) replace({ ...copied, messages: [] });
-    else void lookupSessions.locate(sessionId).then(matches => {
-      if (matches.length === 1) replace({ sessionId, source: matches[0], messages: [] });
-      if (matches.length > 1) replace({ sessionId, matches, messages: [] });
-    });
+    if (uriId || copied?.source) {
+      // Explicit links can be inserted immediately, but cannot go native before the source is known.
+      const source = copied?.source;
+      const element = replace({ ...reference, source, matches: [] });
+      if (element && (!source || (nativeMentionsAvailable && source.targetId === sessionTargetId))) locateSessionChip(editor, element, source);
+    } else {
+      locateForPaste(editor, sessionId, undefined, matches => {
+        // An unknown bare UUID may be unrelated prose.
+        if (matches.length) replace(mergeLocatedSessionReference(reference, matches));
+      });
+    }
     return true;
   };
 
-  /** Serialized references keep their capsules; everything else is plain text. */
-  const insertSerializedText = (editor: HTMLDivElement, text: string): void => {
-    const normalized = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
-    if (hasSerializedReference(normalized)) {
-      const doc = displayDocFromSerializedText(normalized, undefined, zh);
-      const seenReferences = new Map<string, HTMLElement>();
-      for (const element of editor.querySelectorAll<HTMLElement>(".cm-chip")) {
-        const prior = parseChipPayload(element.dataset.chip ?? "");
-        if (prior?.reference?.key) seenReferences.set(prior.reference.key, element);
+  const insertContent = (editor: HTMLDivElement, nodes: readonly ComposerNode[]) => {
+    const inserted = insertComposerDoc(editor, nodes, zh, imagesRef.current, chip => {
+      const ref = chip.sessionReference;
+      return lookupSessions && ref?.nativeUrl && !ref.source ? buildSessionChip({ ...ref, matches: [] }, chip.id) : materializeChip(chip);
+    });
+    if (lookupSessions) {
+      for (const { chip, element } of inserted) {
+        if (chip.sessionReference?.nativeUrl && !chip.sessionReference.source) locateSessionChip(editor, element);
       }
-      const nodes: Node[] = [];
-      doc.nodes.forEach((node, index) => {
-        if (node.type === "text") {
-          const lines = node.value.split("\n");
-          lines.forEach((line, at) => {
-            if (line.length > 0) nodes.push(document.createTextNode(line));
-            if (at < lines.length - 1) nodes.push(document.createElement("br"));
-          });
-          return;
-        }
-        const chip = node.chip;
-        if (chip.sessionReference) {
-          if (existingSessionChip(editor, chip.sessionReference)) return;
-          nodes.push(createChipElement(chip, document, zh));
-          return;
-        }
-        if ((chip.kind === "github" || chip.kind === "git-commit" || chip.kind === "browser") && chip.reference) {
-          const existing = seenReferences.get(chip.reference.key);
-          if (existing) {
-            const prior = parseChipPayload(existing.dataset.chip ?? "");
-            const replacement = createChipElement({ ...chip, id: prior?.id ?? chip.id }, document, zh);
-            existing.replaceWith(replacement);
-            seenReferences.set(chip.reference.key, replacement);
-            return;
-          }
-          const created = createChipElement(chip, document, zh);
-          seenReferences.set(chip.reference.key, created);
-          nodes.push(created);
-          return;
-        }
-        if (chip.image) imagesRef.current.set(chip.id, chip.image);
-        nodes.push(createChipElement(chip, document, zh));
-        const nextNode = doc.nodes[index + 1];
-        if (chip.kind !== "mode" && !(nextNode?.type === "text" && /^\s/u.test(nextNode.value))) {
-          nodes.push(document.createTextNode(" "));
-        }
-      });
-      if (nodes.length > 0) insertNodesAtCaret(editor, nodes);
-    } else insertPlainText(editor, normalized);
+    }
+    return inserted;
+  };
+
+  const insertSerializedText = (editor: HTMLDivElement, text: string, history = false): void => {
+    const normalized = text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+    if (history) insertContent(editor, parseSessionText(normalized, zh));
+    else if (hasSerializedReference(normalized)) insertContent(editor, parseFramedReferences(normalized, zh));
+    else insertPlainText(editor, normalized);
+  };
+
+  const insertAtSavedCaret = (text: string, history: boolean): void => {
+    const editor = editorRef.current;
+    if (!editor || disabled || !text) return;
+    editor.focus();
+    const caret = savedCaret.current, selection = window.getSelection();
+    if (caret && editor.contains(caret.commonAncestorContainer)) { selection?.removeAllRanges(); selection?.addRange(caret); }
+    else if (!selection?.rangeCount || !editor.contains(selection.anchorNode)) placeCaretAtEnd(editor);
+    dictationEditorRef.current?.beforeEdit();
+    insertSerializedText(editor, text, history);
+    emit();
+    refreshMention();
   };
 
   /* Rich paste keeps the source order: text runs as Markdown, images as capsules.
@@ -1486,7 +1540,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     if (plain.includes(SESSION_REFERENCE_START) || hasSerializedReference(plain)) return false;
     if (lookupSessions) {
       const trimmed = plain.trim();
-      if (lookupSessions.copiedIdentity(trimmed) || isSessionIdCandidate(trimmed)) return false;
+      const uriSessionId = !/\s/u.test(trimmed) ? parseSessionUri(trimmed) : undefined;
+      if (lookupSessions.copiedIdentity(uriSessionId ?? trimmed) || uriSessionId || isSessionIdCandidate(trimmed)) return false;
     }
     const normalized = plain.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
     return normalized.split("\n").length >= threshold;
@@ -1497,22 +1552,18 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     richText: readonly RichTextPart[],
     options: { sessionId?: string; images?: readonly PromptImage[]; plainOnly: boolean },
   ): void => {
-    const doc = richTextToComposerDoc(richText, { ...(options.sessionId ? { sessionId: options.sessionId } : {}), ...(options.images ? { images: options.images } : {}), zh });
-    let naming: { chipId: string; atom: SecretAtom } | undefined;
+    const doc = richTextToComposerDoc(richText, {
+      ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+      ...(options.images ? { images: options.images } : {}),
+      zh,
+      parseReferences: !options.plainOnly,
+    });
     dictationEditorRef.current?.beforeEdit();
-    for (const node of doc.nodes) {
-      if (node.type === "text") {
-        if (options.plainOnly) insertPlainText(editor, node.value);
-        else insertSerializedText(editor, node.value);
-      } else {
-        if (node.chip.image) imagesRef.current.set(node.chip.id, node.chip.image);
-        insertNodesAtCaret(editor, [createChipElement(node.chip, document, zh)]);
-        if (!naming && node.chip.secretAtom?.ephemeral) naming = { chipId: node.chip.id, atom: node.chip.secretAtom };
-      }
-    }
+    const inserted = insertContent(editor, doc.nodes);
+    const secret = inserted.find(({ chip }) => chip.secretAtom?.ephemeral)?.chip;
     emit();
     refreshMention();
-    if (naming) setSecretNaming(naming);
+    if (secret?.secretAtom) setSecretNaming({ chipId: secret.id, atom: secret.secretAtom });
   };
 
   const insertPasteChip = (
@@ -1698,12 +1749,16 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     const editor = editorRef.current;
     if (!data || !editor) return;
     event.preventDefault();
+    const custom = snapshot.plainOnly || snapshot.files.length ? undefined : readRichClipboard(data, secretChannel?.sessionId);
     if (previewMode || secrets === false) {
       setSecretPasteFailed(false);
+      if (custom?.some(part => typeof part !== "string")) {
+        insertRichTextDoc(editor, custom, { plainOnly: false });
+        return;
+      }
       pasteChecked(snapshot);
       return;
     }
-    const custom = snapshot.plainOnly ? undefined : readRichClipboard(data, secretChannel?.sessionId);
     const { plain, html, plainOnly } = snapshot;
     const rich = !plainOnly ? richPasteFromHtml(html, plain) : null;
     const htmlText = rich?.parts.map(part => part.kind === "text" ? part.text : part.alt).join("") ?? "";
@@ -1844,7 +1899,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       if (payload?.reference) { event.preventDefault(); setGithubPreview(payload.reference); return; }
       if (payload?.sessionReference) {
         event.preventDefault();
-        setSessionPreview({ chipId: payload.id, reference: payload.sessionReference });
+        openSessionPreview(payload);
         return;
       }
       if (payload?.kind === "paste" && payload.atom?.type === "paste") {
@@ -2097,7 +2152,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
           const payload = capsule ? parseChipPayload(capsule.dataset.chip ?? "") : null;
           if (payload?.reference && !target.closest(".cm-chip-x")) setGithubPreview(payload.reference);
           const chipId = chipRemoveTarget(event.target);
-          if (payload?.sessionReference && chipId === null) setSessionPreview({ chipId: payload.id, reference: payload.sessionReference });
+          if (payload?.sessionReference && chipId === null) openSessionPreview(payload);
           if (payload?.kind === "paste" && payload.atom?.type === "paste" && chipId === null) {
             setPastePreview({ chipId: payload.id, label: payload.label, atom: payload.atom });
           }
@@ -2158,7 +2213,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
             if (scope === "secrets" && !previewMode && !secretChannel) {
               return { emptyHint: zh ? "请先连接活动会话，再按 @s: 引用命名秘密。" : "Connect an active session to reference named secrets with @s:." };
             }
-            if ((scope === "vcs" || scope === "mcp" || scope === "ssh") && !previewMode && nativeMentionsAvailable === false) {
+            if ((scope === "vcs" || scope === "mcp" || scope === "ssh") && !previewMode && mentionCatalogAvailable === false) {
               return { emptyHint: zh ? "当前 Runtime 不支持该引用分类，请升级或连接支持新版引用的 Runtime。" : "This Runtime does not support this mention category." };
             }
             return {};
@@ -2200,13 +2255,16 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         />
       ) : null}
     {githubPreview ? <GitHubReferencePreview reference={githubPreview} onSaveBrowser={reference => { insertChip({ kind: "browser", label: reference.title, reference }); }} onClose={() => setGithubPreview(undefined)} /> : null}
-    {sessionPreview ? <SessionReferenceDialog reference={sessionPreview.reference} initialSources={sessionPreview.reference.matches}
+    {sessionPreview ? <SessionReferenceDialog
+      reference={sessionPreview.reference}
+      initialSources={sessionPreview.reference.matches}
+      nativeAvailable={nativeMentionsAvailable} workspaceId={sessionWorkspaceId}
       onClose={() => setSessionPreview(undefined)}
       onSave={reference => {
         const editor = editorRef.current;
-        const element = editor && sessionChipElements(editor).find(chip => parseChipPayload(chip.dataset.chip ?? "")?.id === sessionPreview.chipId);
+        const element = editor && Array.from(editor.querySelectorAll<HTMLElement>(".cm-chip-session")).find(chip => parseChipPayload(chip.dataset.chip ?? "")?.id === sessionPreview.chipId);
         if (!editor || !element) return;
-        element.dataset.chip = chipPayload({ ...sessionReferenceChip(reference, zh), id: sessionPreview.chipId });
+        element.dataset.chip = chipPayload(buildSessionChip(reference, sessionPreview.chipId));
         refreshSessionChips(editor);
         syncChipTruncation(editor);
         emit();
@@ -2245,7 +2303,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
             if (!element) { setPastePreview(undefined); return; }
             const parsed = parseChipPayload(element.dataset.chip ?? "");
             const content = parsed?.atom?.type === "paste" ? parsed.atom.content : pastePreview.atom.content;
-            const doc = richTextToComposerDoc(content, { ...(secretChannel ? { sessionId: secretChannel.sessionId } : {}), zh });
+            const doc = richTextToComposerDoc(content, { ...(secretChannel ? { sessionId: secretChannel.sessionId } : {}), zh, parseReferences: false });
             const nodes: Node[] = [];
             for (const node of doc.nodes) {
               if (node.type === "text") {

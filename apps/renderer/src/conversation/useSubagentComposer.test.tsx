@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSubagentComposer } from "./useSubagentComposer";
 import { createSubagentViewBook, createSubagentViewState, subagentViewKey } from "./subagentViewState";
 import { snapshotFromText } from "../composer/serialize";
+import type { ChipComposerHandle } from "../composer/ChipComposer";
 import { I18nProvider } from "../i18n";
 import type { ReactNode } from "react";
 
@@ -25,6 +26,72 @@ describe("child composer ownership", () => {
     expect(viewState.draft.text).toBe("unfinished draft");
   });
 
+  it("waits for session lookup before sending an edited queued message", async () => {
+    const viewState = createSubagentViewState();
+    const { result } = renderHook(() => useSubagentComposer({ enabled: true, running: true, agent, sessionId: "child", client: null, preview: true, viewState }));
+    act(() => result.current.setDraft(snapshotFromText("original queued text")));
+    act(() => result.current.enqueueDraft());
+    const entry = viewState.queued[0]!;
+    let current = snapshotFromText(entry.text);
+    const pending = Promise.withResolvers<boolean>();
+    const editor = {
+      getSnapshot: () => current,
+      setSnapshot: (snapshot: typeof current) => { current = snapshot; },
+      waitForAttachments: () => pending.promise,
+      focus: vi.fn(), clear: vi.fn(),
+    } as unknown as ChipComposerHandle;
+    act(() => { result.current.composerRef.current = editor; result.current.editQueued(entry); });
+    current = snapshotFromText("session://019344b4-5c01-7450-a3c4-fc7a91c3d6fb");
+    let send!: Promise<void>;
+    act(() => { send = result.current.sendQueuedNow(entry); });
+    expect(viewState.queued[0]?.text).toBe("original queued text");
+    expect(viewState.queueEdit).toBeDefined();
+    await act(async () => { pending.resolve(true); await send; });
+    expect(viewState.queued).toEqual([]);
+    expect(viewState.queueEdit).toBeUndefined();
+  });
+
+  it("does not send a queued message if its edit is cancelled during lookup", async () => {
+    const viewState = createSubagentViewState();
+    const { result } = renderHook(() => useSubagentComposer({ enabled: true, running: true, agent, sessionId: "child", client: null, preview: true, viewState }));
+    act(() => result.current.setDraft(snapshotFromText("keep queued")));
+    act(() => result.current.enqueueDraft());
+    const entry = viewState.queued[0]!;
+    const pending = Promise.withResolvers<boolean>();
+    const editor = {
+      getSnapshot: () => snapshotFromText("edited while locating"),
+      setSnapshot: vi.fn(), waitForAttachments: () => pending.promise,
+      focus: vi.fn(), clear: vi.fn(),
+    } as unknown as ChipComposerHandle;
+    act(() => { result.current.composerRef.current = editor; result.current.editQueued(entry); });
+    let send!: Promise<void>;
+    act(() => { send = result.current.sendQueuedNow(entry); });
+    act(() => result.current.cancelEdit());
+    await act(async () => { pending.resolve(true); await send; });
+    expect(viewState.queueEdit).toBeUndefined();
+    expect(viewState.queued.map(item => item.text)).toEqual(["keep queued"]);
+  });
+
+  it("does not commit or enqueue a cancelled edit when enqueueDraft waits for lookup", async () => {
+    const viewState = createSubagentViewState();
+    const { result } = renderHook(() => useSubagentComposer({ enabled: true, running: true, agent, sessionId: "child", client: null, preview: true, viewState }));
+    act(() => result.current.setDraft(snapshotFromText("original item")));
+    act(() => result.current.enqueueDraft());
+    const entry = viewState.queued[0]!;
+    const pending = Promise.withResolvers<boolean>();
+    const editor = {
+      getSnapshot: () => snapshotFromText("edited draft"),
+      setSnapshot: vi.fn(), waitForAttachments: () => pending.promise,
+      focus: vi.fn(), clear: vi.fn(),
+    } as unknown as ChipComposerHandle;
+    act(() => { result.current.composerRef.current = editor; result.current.editQueued(entry); });
+    act(() => result.current.enqueueDraft());
+    act(() => result.current.cancelEdit());
+    await act(async () => { pending.resolve(true); await Promise.resolve(); });
+    expect(viewState.queueEdit).toBeUndefined();
+    expect(viewState.queued.map(item => item.text)).toEqual(["original item"]);
+  });
+
   it("never automatically sends a previous generation's queue to a revived agent", async () => {
     const viewState = createSubagentViewState();
     const { result, rerender } = renderHook(({ generation, running }) => useSubagentComposer({ enabled: true, running, agent: { ...agent, generation }, sessionId: "child", client: null, preview: true, viewState }),
@@ -35,7 +102,7 @@ describe("child composer ownership", () => {
     await act(async () => {});
     expect(result.current.staleQueue).toBe(true);
     expect(viewState.queued).toHaveLength(1);
-    act(() => result.current.sendQueuedNow(viewState.queued[0]!));
+    await act(async () => { await result.current.sendQueuedNow(viewState.queued[0]!); });
     await waitFor(() => expect(viewState.queued).toHaveLength(0));
   });
 

@@ -36,10 +36,12 @@ export function sessionCopyMessage(outcome: ClipboardOutcome, t: ReturnType<type
   return outcome.code === "clipboardFailed" && outcome.reason ? label + " · " + outcome.reason : label;
 }
 
+export type SessionReferenceScope = { readonly targetId: string | null; readonly workspaceId?: string | undefined };
+
 type SessionReferenceActions = {
   copy(identity: SessionIdentity, document: Document, showToast?: boolean): Promise<ClipboardOutcome>;
   copiedIdentity(sessionId: string): SessionIdentity | undefined;
-  locate(sessionId: string): Promise<readonly SessionReferenceSource[]>;
+  locate(sessionId: string, scope?: SessionReferenceScope): Promise<readonly SessionReferenceSource[]>;
   read(sessionId: string, source: SessionReferenceSource, zh: boolean, signal: AbortSignal): Promise<readonly SessionReferenceMessage[]>;
   open(sessionId: string, source: SessionReferenceSource): Promise<void>;
   environmentName(targetId: string | null): string;
@@ -68,28 +70,44 @@ async function readExcerpts(client: StudioClient, sessionId: SessionId, signal: 
   return messages;
 }
 
-async function locateOnHost(client: StudioClient, sessionId: SessionId, legacyWorkspaceId?: WorkspaceId): Promise<readonly SessionHistoryMatch[]> {
+async function locateOnHost(
+  client: StudioClient, sessionId: string, workspaceId: WorkspaceId | undefined, legacyWorkspaceId: WorkspaceId | undefined,
+): Promise<readonly SessionHistoryMatch[]> {
   try {
-    return await client.query("history.locate", { sessionId });
+    const matches = await client.query("history.locate", { sessionId, ...(workspaceId !== undefined && { workspaceId }) });
+    // Older exact-ID Hosts ignore workspaceId and return matches from every registered project.
+    return workspaceId === undefined ? matches : matches.filter(match => match.workspaceId === workspaceId);
   } catch {
-    // Older Hosts can still answer the exact-id query for each registered project.
+    // Before history.locate, history.list could only look up an exact ID. A
+    // partial match on its one-row page is not evidence that the ID is unique.
     const { workspaces } = await client.query("projects.list", {}).catch(() => ({ workspaces: [] }));
-    const matches: SessionHistoryMatch[] = [];
-    if (!workspaces.length && legacyWorkspaceId) {
-      const result = await client.query("history.list", { sessionId, limit: 1 });
-      return result.entries.map(entry => ({ workspaceId: legacyWorkspaceId, workspaceName: "", entry }));
+    const input = { sessionId: sessionId as SessionId, limit: 1 };
+    if (!workspaces.length) {
+      const active = workspaceId === undefined && legacyWorkspaceId ? legacyWorkspaceId : (await client.bootstrap()).selected?.workspaceId;
+      if (!active || (workspaceId !== undefined && workspaceId !== active)) return [];
+      const result = await client.query("history.list", input);
+      return result.entries.filter(entry => entry.sessionId === sessionId).map(entry => ({ workspaceId: active, workspaceName: "", entry }));
     }
+    const matches: SessionHistoryMatch[] = [];
     for (const workspace of workspaces) {
-      const input = { sessionId, limit: 1 };
+      if (workspaceId !== undefined && workspace.workspaceId !== workspaceId) continue;
       const result = await client.query("history.list", { ...input, workspaceId: workspace.workspaceId }).catch(() =>
         workspace.active ? client.query("history.list", input).catch(() => undefined) : undefined,
       );
-      for (const entry of result?.entries ?? []) matches.push({
+      for (const entry of result?.entries ?? []) if (entry.sessionId === sessionId) matches.push({
         workspaceId: workspace.workspaceId, workspaceName: workspace.name, entry,
       });
     }
     return matches;
   }
+}
+
+/** Prefer the native exact ID across all searched environments, not the first Host to respond. */
+function matchingSources(sessionId: string, sources: readonly SessionReferenceSource[]) {
+  const exact = sources.filter(source => source.sessionId === sessionId);
+  if (exact.length) return exact;
+  const prefix = sessionId.toLowerCase();
+  return prefix ? sources.filter(source => source.sessionId?.toLowerCase().startsWith(prefix)) : [];
 }
 
 export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children }: {
@@ -123,27 +141,30 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
         const copy = lastCopy.get(preview);
         return copy?.sessionId === sessionId ? copy : undefined;
       },
-      async locate(sessionId) {
+      async locate(sessionId, scope) {
         if (preview) {
-          for (const project of getPreviewProjects(resolvedLanguage === "zh")) {
-            const thread = project.threads.find(row => previewSessionId(row.id) === sessionId);
-            if (thread && thread.msgs > 0) return [{
+          if (scope && scope.targetId !== null) return [];
+          const sources = getPreviewProjects(resolvedLanguage === "zh")
+            .filter(project => scope?.workspaceId === undefined || project.id === scope.workspaceId)
+            .flatMap(project => project.threads.filter(thread => thread.msgs > 0).map(thread => ({
               targetId: null, workspaceId: project.id as WorkspaceId, workspaceName: project.name,
-              previewThreadId: thread.id, title: thread.title,
-            }];
-          }
-          return [];
+              previewThreadId: thread.id, title: thread.title, sessionId: previewSessionId(thread.id),
+              ...(thread.status === "archived" && { archived: true }),
+            })));
+          return matchingSources(sessionId, sources);
         }
-        const ids = new Set<string | null>([null, ...target.inventory.statuses
+        if (scope && !connected(scope.targetId)) return [];
+        const ids = new Set(scope ? [scope.targetId] : [null, ...target.inventory.statuses
           .filter(status => status.state === "connected").map(status => status.id)]);
         const results = await Promise.allSettled([...ids].map(async targetId => {
           const client = await registry.readyClient(targetId);
-          const matches = await locateOnHost(client, sessionId as SessionId, targetId === target.id ? workspaceId : undefined);
-          return matches.filter(match => match.entry.sessionId === sessionId).map(({ entry, ...project }) => ({
-            ...project, targetId, title: entry.title, historyId: entry.historyId, threadId: entry.threadId,
+          const matches = await locateOnHost(client, sessionId, scope?.workspaceId as WorkspaceId | undefined, targetId === target.id ? workspaceId : undefined);
+          return matches.map(({ entry, ...project }) => ({
+            ...project, targetId, sessionId: entry.sessionId, title: entry.title, historyId: entry.historyId, threadId: entry.threadId,
+            ...(entry.status === "archived" && { archived: true }),
           }));
         }));
-        return results.flatMap(result => result.status === "fulfilled" ? result.value : []);
+        return matchingSources(sessionId, results.flatMap(result => result.status === "fulfilled" ? result.value : []));
       },
       async read(sessionId, source, zh, signal) {
         if (preview) {
@@ -153,7 +174,7 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
         }
         if (!connected(source.targetId)) throw unavailable();
         const root = await registry.readyClient(source.targetId);
-        const read = (client: StudioClient) => readExcerpts(client, sessionId as SessionId, signal);
+        const read = (client: StudioClient) => readExcerpts(client, (source.sessionId ?? sessionId) as SessionId, signal);
         if (!root.openContext || root.supportsContexts === false) {
           const projects = await root.query("projects.list", {});
           const active = projects.activeWorkspaceId ?? projects.workspaces.find(workspace => workspace.active)?.workspaceId
@@ -168,7 +189,8 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
           release();
         }
       },
-      async open(sessionId, source) {
+      async open(requestedId, source) {
+        const sessionId = source.sessionId ?? requestedId;
         if (preview) {
           if (!workspaceStore || !source.previewThreadId || !findPreviewThread(source.previewThreadId, resolvedLanguage === "zh")) throw unavailable();
           const viewId = workspaceStore.openFromDirectory({

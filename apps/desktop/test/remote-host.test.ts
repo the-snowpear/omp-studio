@@ -6,6 +6,7 @@ import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { gzipSync } from "node:zlib";
 import { test } from "node:test";
 import type { ClientTransport, SessionId, WorkspaceId } from "@omp-studio/client-contract";
 import type { RemoteHost } from "../src/remote/host.js";
@@ -225,6 +226,13 @@ test("headless Host serves real workspace files and session references without a
     JSON.stringify({ type: "session", version: 3, id: sessionId, cwd: await realpath(referenceWorkspace), timestamp, title: "Remote reference" }),
     JSON.stringify({ type: "message", id: "prompt", parentId: null, timestamp, message: { role: "user", content: "Selected source message" } }),
   ].join("\n") + "\n");
+  const archivedId = "019344b4-2468-4234-a000-000000000001";
+  const archive = join(root, "agent", "archive", "sessions");
+  await mkdir(archive, { recursive: true });
+  await writeFile(join(archive, "older.jsonl.gz"), gzipSync([
+    JSON.stringify({ type: "session", id: archivedId, cwd: await realpath(workspace), title: "Older reference" }),
+    JSON.stringify({ type: "message", message: { role: "user", content: "Archived excerpt" } }),
+  ].join("\n") + "\n"));
   let host: RemoteHost | undefined;
   let endpoint: Awaited<ReturnType<typeof serveRemoteHost>> | undefined;
   try {
@@ -249,6 +257,18 @@ test("headless Host serves real workspace files and session references without a
       assert.equal(matches.result.length, 1);
       assert.equal(matches.result[0]?.workspaceId, reference.activeWorkspaceId);
       assert.equal(matches.result[0]?.entry.title, "Remote reference");
+      const sessionPrefix = sessionId.slice(0, 8).toUpperCase();
+      const ambiguous = await transport.query({ queryName: "history.locate", input: { sessionId: sessionPrefix } });
+      assert.ok(ambiguous.ok);
+      assert.deepEqual(ambiguous.result.map(row => [row.entry.sessionId, row.entry.status]).sort(), [
+        [archivedId, "archived"], [sessionId, "active"],
+      ]);
+      const scoped = await transport.query({ queryName: "history.locate", input: { sessionId: sessionPrefix, workspaceId: list.activeWorkspaceId! } });
+      assert.ok(scoped.ok);
+      assert.deepEqual(scoped.result.map(row => [row.workspaceId, row.entry.sessionId]), [[list.activeWorkspaceId, archivedId]]);
+      const byTitle = await transport.query({ queryName: "history.locate", input: { sessionId: "Remote reference" } });
+      assert.ok(byTitle.ok);
+      assert.deepEqual(byTitle.result, []);
       const reader = await transport.openContext({ workspaceId: reference.activeWorkspaceId! });
       try {
         const page = await reader.query({ queryName: "session.transcript.readPage", input: { sessionId } });

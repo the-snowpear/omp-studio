@@ -25,9 +25,10 @@ export type QueueEditResult<T extends EditableQueued> = {
 };
 
 export function snapshotOfQueued(entry: EditableQueued): ComposerSnapshot {
-  if (entry.richText) return snapshotFromRichText(entry.richText, { ...(entry.images ? { images: entry.images } : {}), ...(entry.sessionId ? { sessionId: entry.sessionId } : {}) });
-  return entry.doc
-    ? { ...snapshotFromDoc(entry.doc), text: entry.text, images: entry.images ?? [] }
+  // The local document retains reference origins and selectors that are intentionally absent on the wire.
+  if (entry.doc) return { ...snapshotFromDoc(entry.doc), text: entry.text, images: entry.images ?? [] };
+  return entry.richText
+    ? snapshotFromRichText(entry.richText, { ...(entry.images ? { images: entry.images } : {}), ...(entry.sessionId ? { sessionId: entry.sessionId } : {}) })
     : snapshotFromText(entry.text);
 }
 

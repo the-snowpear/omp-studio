@@ -44,6 +44,7 @@ function queueEntryOf(payload: ComposerSnapshot, id: number, sessionId: string):
 export function useSubagentComposer(input: {
   readonly enabled: boolean;
   readonly preview?: boolean;
+  readonly supportsRichText?: boolean;
   readonly running: boolean;
   readonly pendingInteraction?: boolean;
   readonly client: SubagentComposerClient | null;
@@ -116,7 +117,7 @@ export function useSubagentComposer(input: {
         expectedGeneration: agent.generation as Generation,
         text,
         mode,
-        ...(richText ? { richText } : {}),
+        ...(input.supportsRichText && richText?.some(part => typeof part !== "string") ? { richText } : {}),
         ...(images !== undefined && images.length > 0 ? { images: [...images] } : {}),
       });
       await waitReceipt(client as StudioClient, handle.requestId);
@@ -128,7 +129,7 @@ export function useSubagentComposer(input: {
       sendingRef.current = false;
       setSending(false);
     }
-  }, [input.agent, input.client, input.preview, input.enabled, setError]);
+  }, [input.agent, input.client, input.preview, input.enabled, input.supportsRichText, setError]);
 
   const invokeCommand = useCallback(async (name: string, args: string): Promise<boolean> => {
     if (!input.enabled || sendingRef.current) return false;
@@ -176,49 +177,25 @@ export function useSubagentComposer(input: {
     setDraft(emptySnapshot());
   };
 
-  const submitPrompt = () => {
-    if (queueEdit !== undefined) {
-      const result = commitQueueEdit({ queue: queued, editing: queueEdit, composer: takeSnapshot() });
-      setQueued([...result.queue]);
-      setQueueEdit(undefined);
-      composerRef.current?.setSnapshot(result.composer);
-      setDraft(result.composer);
-      return;
-    }
-    if (!promptEnabled || sendingRef.current) return;
+  const commitEditing = () => {
+    const editing = viewState.queueEdit;
+    if (!editing) return false;
+    applyQueueEdit(commitQueueEdit({ queue: viewState.queued, editing, composer: takeSnapshot() }));
+    return true;
+  };
+
+  const submitNow = (mode: "prompt" | "followUp") => {
+    if (commitEditing() || sendingRef.current || !(mode === "prompt" ? promptEnabled : followUpEnabled)) return;
     const payload = takeSnapshot();
-    const revAtSend = editRevisionRef.current;
-    void sendSnapshot(payload, "prompt").then((ok) => {
-      if (ok && editRevisionRef.current === revAtSend && takeSnapshot().text === payload.text) clearDraft();
+    if (snapshotIsEmpty(payload)) return;
+    const revision = editRevisionRef.current;
+    void sendSnapshot(payload, mode).then(ok => {
+      if (ok && editRevisionRef.current === revision && takeSnapshot().text === payload.text) clearDraft();
     });
   };
 
-  const submitFollowUp = () => {
-    if (queueEdit !== undefined) {
-      const result = commitQueueEdit({ queue: queued, editing: queueEdit, composer: takeSnapshot() });
-      setQueued([...result.queue]);
-      setQueueEdit(undefined);
-      composerRef.current?.setSnapshot(result.composer);
-      setDraft(result.composer);
-      return;
-    }
-    if (!followUpEnabled || sendingRef.current) return;
-    const payload = takeSnapshot();
-    const revAtSend = editRevisionRef.current;
-    void sendSnapshot(payload, "followUp").then((ok) => {
-      if (ok && editRevisionRef.current === revAtSend && takeSnapshot().text === payload.text) clearDraft();
-    });
-  };
-
-  const enqueueDraft = () => {
-    if (queueEdit !== undefined) {
-      const result = commitQueueEdit({ queue: queued, editing: queueEdit, composer: takeSnapshot() });
-      setQueued([...result.queue]);
-      setQueueEdit(undefined);
-      composerRef.current?.setSnapshot(result.composer);
-      setDraft(result.composer);
-      return;
-    }
+  const enqueueNow = () => {
+    if (commitEditing()) return;
     const payload = takeSnapshot();
     const parsed = subagentComposerText(payload);
     if (snapshotIsEmpty(payload) || parsed.kind === "empty") return;
@@ -236,6 +213,32 @@ export function useSubagentComposer(input: {
     clearDraft();
     setError(undefined);
   };
+
+  const draftActionRef = useRef({
+    submitNow, enqueueNow, viewState, sessionId: input.sessionId, generation: input.agent?.generation, client: input.client, preview,
+  });
+  draftActionRef.current = {
+    submitNow, enqueueNow, viewState, sessionId: input.sessionId, generation: input.agent?.generation, client: input.client, preview,
+  };
+
+  const whenDraftReady = (apply: (latest: typeof draftActionRef.current) => void): void => {
+    const pending = composerRef.current?.waitForAttachments?.();
+    if (!pending) { apply(draftActionRef.current); return; }
+    const editing = viewState.queueEdit;
+    const before = draftActionRef.current;
+    void pending.then(ready => {
+      if (!ready) return;
+      const latest = draftActionRef.current;
+      if (composerRef.current === null || viewState.queueEdit !== editing || latest.viewState !== before.viewState ||
+        latest.sessionId !== before.sessionId || latest.generation !== before.generation ||
+        latest.client !== before.client || latest.preview !== before.preview) return;
+      apply(latest);
+    });
+  };
+
+  const submitPrompt = () => whenDraftReady(latest => latest.submitNow("prompt"));
+  const submitFollowUp = () => whenDraftReady(latest => latest.submitNow("followUp"));
+  const enqueueDraft = () => whenDraftReady(latest => latest.enqueueNow());
 
   const applyQueueEdit = (result: { queue: readonly QueuedMessage[]; editing: QueueEditState | undefined; composer: ComposerSnapshot }) => {
     setQueued([...result.queue]);
@@ -271,15 +274,19 @@ export function useSubagentComposer(input: {
     setQueued((queue) => queue.filter((item) => item.id !== entry.id));
   };
 
-  const sendQueuedNow = (entry: QueuedMessage) => {
+  const dispatchQueuedNow = (entry: QueuedMessage) => {
+    if (sendingRef.current || !(input.running ? steerEnabled : channelReady)) return;
     let target = entry;
-    if (queueEdit?.entryId === entry.id) {
-      const result = commitQueueEdit({ queue: queued, editing: queueEdit, composer: takeSnapshot() });
+    const editing = viewState.queueEdit;
+    if (editing?.entryId === entry.id) {
+      if (!viewState.queued.some(item => item.id === entry.id)) return;
+      const result = commitQueueEdit({ queue: viewState.queued, editing, composer: takeSnapshot() });
       applyQueueEdit(result);
       const updated = result.queue.find((item) => item.id === entry.id);
       if (updated === undefined) return;
       target = updated;
     }
+    if (!viewState.queued.some(item => item.id === target.id)) return;
     if (sending) return;
     const mode = input.running ? "steer" : "prompt";
     if (input.running && !steerEnabled) return;
@@ -288,6 +295,20 @@ export function useSubagentComposer(input: {
     void sendSnapshot(snapshotOfQueued(target), mode).then((ok) => {
       if (!ok) setQueued((queue) => [{ ...target }, ...queue]);
     });
+  };
+
+  const queuedDispatchRef = useRef({ dispatch: dispatchQueuedNow, viewState, sessionId: input.sessionId, generation: input.agent?.generation, client: input.client, preview });
+  queuedDispatchRef.current = { dispatch: dispatchQueuedNow, viewState, sessionId: input.sessionId, generation: input.agent?.generation, client: input.client, preview };
+  const sendQueuedNow = async (entry: QueuedMessage) => {
+    const editing = viewState.queueEdit;
+    const before = queuedDispatchRef.current;
+    if (editing?.entryId === entry.id) {
+      if (await composerRef.current?.waitForAttachments?.() === false) return;
+      const current = queuedDispatchRef.current;
+      if (composerRef.current === null || viewState.queueEdit !== editing || current.viewState !== viewState || current.sessionId !== before.sessionId ||
+        current.generation !== before.generation || current.client !== before.client || current.preview !== before.preview) return;
+    }
+    queuedDispatchRef.current.dispatch(entry);
   };
 
   // Restore only when the editor mounts or switches viewState, never overwrite active IME typing on status updates.

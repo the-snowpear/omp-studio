@@ -371,6 +371,8 @@ export const en: LocaleDictionary = {
     recent: "Recent saved messages",
     excerpts: "Attached messages",
     idOnly: "Session ID only",
+    nativeRead: "Runtime reads the session on demand",
+    scopedReadOnly: "This link has read options. You can't add excerpts from its full transcript; the original link is preserved.",
     noMessages: "No messages available to quote",
     clear: "Clear selection",
     user: "User",

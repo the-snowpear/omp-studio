@@ -1644,6 +1644,8 @@ export function AgentHubPage({
                             sendClient={preview ? null : (client ?? null)}
                             agents={composerAgents}
                             canSend={chatCanSend}
+                            nativeMentionsAvailable={!missingCap(capabilities, "richText.submit")}
+                            mentionCatalogAvailable={!missingCap(capabilities, "composer.mentions.read")}
                             runtimeConnected={chatRuntimeConnected}
                             {...(parentSessionId === undefined
                               ? {}

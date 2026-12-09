@@ -2,9 +2,10 @@ import { composerDocToRichText, localizedAtomChipLabel, richTextToPlainCopy } fr
 import { nextGithubReference, serializeGithubReference } from "./githubReference";
 import { nextBrowserReference, serializeBrowserReference } from "./browserReference";
 import { gitCommitReferenceLabel, nextGitCommitReference, serializeGitCommitReference } from "./gitCommitReference";
-import type { ComposerChip, ComposerDoc, ComposerSnapshot, PromptImage } from "./types";
+import type { ComposerChip, ComposerDoc, ComposerNode, ComposerSnapshot, PromptImage } from "./types";
 import { isZh } from "../i18n";
-import { nextSessionReference, serializeSessionReference, sessionReferenceChip, sessionReferenceLabel, SESSION_REFERENCE_START } from "./sessionReference";
+import { nextSessionReference, sessionChipWire, sessionReferenceChip, sessionReferenceLabel, SESSION_REFERENCE_START } from "./sessionReference";
+import { nextSessionUri, referenceProse } from "./sessionUri";
 import { emptyDoc, emptySnapshot, fileLabel, newChipId } from "./types";
 
 export function defaultImageChipLabel(index?: number, zh = isZh()): string {
@@ -37,6 +38,8 @@ export function quoteMentionPath(path: string): string {
 }
 
 export function serializeChip(chip: ComposerChip, imageIndex?: number): string {
+  const sessionWire = sessionChipWire(chip);
+  if (sessionWire) return sessionWire.kind === "native" ? sessionWire.atom.url : sessionWire.text;
   if (chip.atom?.type === "mention") return chip.atom.url;
   switch (chip.kind) {
     case "secret": return chip.secretAtom?.ephemeral ? "" : `@s:${chip.secretAtom?.id ?? chip.name ?? ""}`;
@@ -44,7 +47,7 @@ export function serializeChip(chip: ComposerChip, imageIndex?: number): string {
     case "paste": return chip.atom?.type === "paste" ? richTextToPlainCopy(chip.atom.content) : "";
     case "github": return chip.reference && chip.reference.kind !== "commit" && chip.reference.kind !== "browser" ? serializeGithubReference(chip.reference) : chip.label;
     case "browser": return chip.reference?.kind === "browser" ? serializeBrowserReference(chip.reference) : chip.label;
-    case "session": return chip.sessionReference ? serializeSessionReference(chip.sessionReference) : chip.label;
+    case "session": return chip.label;
     case "git-commit": return chip.reference?.kind === "commit" ? serializeGitCommitReference(chip.reference) : chip.label;
     case "file":
       return `@${quoteMentionPath(chip.path ?? chip.label)}`;
@@ -100,8 +103,12 @@ export function hasSerializedReference(text: string): boolean {
 
 export function snapshotFromText(text: string): ComposerSnapshot {
   if (text.length === 0) return emptySnapshot();
-  if (hasSerializedReference(text)) return snapshotFromDoc(displayDocFromSerializedText(text));
-  if (/(^|\s)\^[^\s^]+\/[^\s^]+/u.test(text)) return snapshotFromDoc(displayDocFromSerializedText(text));
+  const hasModel = /(^|\s)\^[^\s^]+\/[^\s^]+/u.test(text);
+  if (text.includes("session://") && !hasModel) {
+    const nodes = parseSessionText(text, isZh());
+    if (nodes.some(node => node.type === "chip" && node.chip.atom?.type === "mention")) return snapshotFromDoc({ nodes });
+  }
+  if (hasSerializedReference(text) || hasModel) return snapshotFromDoc(displayDocFromSerializedText(text));
   return { text, images: [], doc: { nodes: [{ type: "text", value: text }] } };
 }
 
@@ -181,12 +188,10 @@ function mentionChipFromPath(raw: string): ComposerChip {
   return { id: newChipId(), kind: "agent", label: normalized, name: normalized };
 }
 
-function nextSerializedToken(
-  text: string,
-  from: number,
-  zh: boolean,
-): { readonly start: number; readonly end: number; readonly chip: ComposerChip } | null {
-  let best: { start: number; end: number; chip: ComposerChip } | null = null;
+type ChipToken = { readonly start: number; readonly end: number; readonly chip: ComposerChip };
+
+function nextFramedReferenceToken(text: string, from: number, zh: boolean): ChipToken | null {
+  let best: ChipToken | null = null;
   const consider = (start: number, end: number, chip: ComposerChip): void => {
     if (best === null || start < best.start) best = { start, end, chip };
   };
@@ -199,6 +204,64 @@ function nextSerializedToken(
   if (commit) consider(commit.start, commit.end, { id: newChipId(), kind: "git-commit", reference: commit.reference, label: gitCommitReferenceLabel(commit.reference) });
   const session = text.includes(SESSION_REFERENCE_START) ? nextSessionReference(text, from) : null;
   if (session) consider(session.start, session.end, sessionReferenceChip(session.reference, zh));
+  return best;
+}
+
+function nodesFromTokens(text: string, next: (from: number) => ChipToken | null): ComposerNode[] {
+  const nodes: ComposerNode[] = [];
+  let cursor = 0;
+  while (cursor < text.length) {
+    const token = next(cursor);
+    if (token === null) {
+      nodes.push({ type: "text", value: text.slice(cursor) });
+      break;
+    }
+    if (token.start > cursor) nodes.push({ type: "text", value: text.slice(cursor, token.start) });
+    nodes.push({ type: "chip", chip: token.chip });
+    cursor = token.end;
+  }
+  return nodes;
+}
+
+/** Parse only framed Studio reference tags, leaving surrounding prose verbatim. */
+export function parseFramedReferences(text: string, zh = isZh()): ComposerNode[] {
+  return parseTextNodes(text, zh, "frames");
+}
+
+function parseTextNodes(text: string, zh: boolean, mode: "frames" | "sessions" | "all"): ComposerNode[] {
+  const candidates: ChipToken[] = [];
+  if (hasSerializedReference(text)) {
+    for (let frame = nextFramedReferenceToken(text, 0, zh); frame; frame = nextFramedReferenceToken(text, frame.end, zh)) candidates.push(frame);
+  }
+  const scanUris = mode !== "frames" && text.includes("session://");
+  const inProse = scanUris || candidates.length ? referenceProse(text, candidates) : undefined;
+  const frames = inProse ? candidates.filter(frame => inProse(frame.start)) : candidates;
+  const nextUri = (from: number): ChipToken | null => {
+    const uri = scanUris && inProse && nextSessionUri(text, from, inProse);
+    if (!uri) return null;
+    const chip = sessionReferenceChip({ sessionId: uri.sessionId, messages: [] }, zh, { native: true, url: uri.url });
+    return { start: uri.start, end: uri.end, chip };
+  };
+  let frameIndex = 0, session = nextUri(0);
+  return nodesFromTokens(text, from => {
+    while (frames[frameIndex] && frames[frameIndex]!.start < from) frameIndex++;
+    if (session && session.start < from) session = nextUri(from);
+    const frame = frames[frameIndex];
+    const next = frame && (!session || frame.start <= session.start) ? frame : session;
+    return mode === "all" ? nextSerializedToken(text, from, zh, next) : next;
+  });
+}
+
+/** Restore trusted history text without interpreting ordinary @mentions or image-like labels. */
+export function parseSessionText(text: string, zh: boolean): ComposerNode[] {
+  return parseTextNodes(text, zh, "sessions");
+}
+
+function nextSerializedToken(text: string, from: number, zh: boolean, session: ChipToken | null): ChipToken | null {
+  let best = session;
+  const consider = (start: number, end: number, chip: ComposerChip): void => {
+    if (best === null || start < best.start) best = { start, end, chip };
+  };
   const model = firstMatch(/\^([^\s^]+\/[^\s^]+)/gu.source, "gu", text, from, match => isSkillBoundary(text, match.index));
   if (model?.[1]) consider(model.index, model.index + model[0].length, { id: newChipId(), kind: "model", name: model[1], label: model[1].slice(model[1].indexOf("/") + 1) });
   const image = firstMatch(IMAGE_TOKEN_RE.source, "gu", text, from);
@@ -256,19 +319,7 @@ export function displayDocFromSerializedText(
   images?: ReadonlyArray<PromptImage>,
   zh = isZh(),
 ): ComposerDoc {
-  const nodes: ComposerDoc["nodes"][number][] = [];
-  let cursor = 0;
-  while (cursor < text.length) {
-    const token = nextSerializedToken(text, cursor, zh);
-    if (token === null) {
-      nodes.push({ type: "text", value: text.slice(cursor) });
-      break;
-    }
-    if (token.start > cursor) nodes.push({ type: "text", value: text.slice(cursor, token.start) });
-    nodes.push({ type: "chip", chip: token.chip });
-    cursor = token.end;
-  }
-  return attachClipboardImages(normalizeDoc({ nodes }), images);
+  return attachClipboardImages({ nodes: parseTextNodes(text, zh, "all") }, images);
 }
 
 /**

@@ -831,6 +831,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                                     source: {
                                       targetId: executionTarget.id, workspaceId: workspace.workspaceId as WorkspaceId, workspaceName: workspace.name,
                                       title: entry.title ?? resolvedEntryTitle, historyId: entry.historyId, threadId: entry.threadId,
+                                      archived: entry.status === "archived",
                                     },
                                   } : undefined} onClose={() => runRowAction()} />
                                   <div className="menu-sep" />

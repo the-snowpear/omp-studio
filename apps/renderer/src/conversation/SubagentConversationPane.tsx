@@ -51,6 +51,8 @@ function SubagentConversationSurface({
   pendingInteraction,
   workspaceId,
   loadMentions,
+  nativeMentionsAvailable = false,
+  mentionCatalogAvailable = false,
   composerId,
   autoFocusComposer,
   previewComposer,
@@ -69,6 +71,8 @@ function SubagentConversationSurface({
   readonly liveSessionId?: SessionId;
   readonly pendingInteraction?: boolean;
   readonly workspaceId?: string;
+  readonly nativeMentionsAvailable?: boolean;
+  readonly mentionCatalogAvailable?: boolean;
   readonly loadMentions?: (trigger: "@" | "/" | "^", query: string) => Promise<readonly MentionCandidate[]>;
   readonly composerId?: string;
   readonly autoFocusComposer?: boolean;
@@ -107,6 +111,7 @@ function SubagentConversationSurface({
   const readyToSend = visible && snapshot.state.hydrateStatus === "ready" && (preview || runtimeConnected && (parentSessionId === undefined || parentSessionId === liveSessionId));
   const composer = useSubagentComposer({
     enabled: composerAllowed && readyToSend,
+    supportsRichText: nativeMentionsAvailable,
     running,
     pendingInteraction: pendingInteractionSessionId === undefined ? pendingInteraction === true : pendingInteractionSessionId === snapshot.state.identity?.sessionId,
     client: sendClient,
@@ -238,6 +243,9 @@ function SubagentConversationSurface({
           <ChipComposer
             ref={composer.composerRef}
             secrets={false}
+            sessionReferences
+            nativeMentionsAvailable={preview || nativeMentionsAvailable}
+            mentionCatalogAvailable={preview || mentionCatalogAvailable}
             id={composerDomId}
             placeholder={queuePlaceholder(composer.queueEdit !== undefined, running, zh)}
             describedBy={hintId}
