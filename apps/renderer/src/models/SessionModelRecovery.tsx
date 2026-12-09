@@ -1,5 +1,6 @@
+import { useSessionLifetime, useOwnerState, useOwnerRef } from "../conversationWorkspace/SessionSurface";
 import { AppSelect } from "../AppSelect";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type {
   ClientBootstrap,
   StudioClient,
@@ -32,22 +33,23 @@ export function SessionModelRecovery({
   demo?: boolean;
   onOpenModels: () => void;
 }) {
+  const { scope } = useSessionLifetime();
   const { preview, marks } = usePreviewMode();
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const [inspection, setInspection] = useState<SessionRestoreInspection>();
-  const [fallbackModels, setFallbackModels] = useState<{ model: string; label: string }[]>([]);
-  const [model, setModel] = useState("");
-  const [failure, setFailure] = useState<{ step: "inspect" | "restore"; cause: unknown }>();
+  const [inspection, setInspection] = useOwnerState<SessionRestoreInspection>(scope);
+  const [fallbackModels, setFallbackModels] = useOwnerState<{ model: string; label: string }[]>(scope, []);
+  const [model, setModel] = useOwnerState(scope, "");
+  const [failure, setFailure] = useOwnerState<{ step: "inspect" | "restore"; cause: unknown }>(scope);
   const error = failure && hostErrorMessage(failure.cause, failure.step === "inspect"
     ? (zh ? "无法检查会话模型" : "Cannot inspect the saved model")
     : (zh ? "恢复未完成，请重试。" : "Restore did not complete. Try again."));
-  const [busy, setBusy] = useState(false);
-  const [retry, setRetry] = useState(0);
-  const [confirmed, setConfirmed] = useState(false);
-  const [showNotice, setShowNotice] = useState(false);
+  const [busy, setBusy] = useOwnerState(scope, false);
+  const [retry, setRetry] = useOwnerState(scope, 0);
+  const [confirmed, setConfirmed] = useOwnerState(scope, false);
+  const [showNotice, setShowNotice] = useOwnerState(scope, false);
   const epoch = useRef(0);
-  const lock = useRef(false);
+  const lock = useOwnerRef(scope, false);
   const enabled = preview
     ? demo
     : !!(

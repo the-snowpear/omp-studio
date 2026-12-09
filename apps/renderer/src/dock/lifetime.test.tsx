@@ -32,6 +32,26 @@ function geometry() {
 }
 
 describe("dock content lifetime", () => {
+  it("keeps the user's latest scroll position when an open card receives new session definitions", () => {
+    geometry();
+    const store = new DockStore(null);
+    store.dispatch({ type: "move", panels: ["agents"], target: { region: "rail" } });
+    store.dispatch({ type: "card", panel: "agents", collapsed: false, height: null });
+    const tree = (ownerId: string) => <DockProvider store={store} ownerId={ownerId} definitions={[...WORKBENCH_PANELS]}>
+      <div data-conversation-document={ownerId}><DockCardRegion region="rail" /></div>
+      <DockPanel id="agents"><div data-testid="roster-scroll" /></DockPanel>
+    </DockProvider>;
+    const view = render(tree("A"));
+    flush(); flush();
+    const scroller = view.getByTestId("roster-scroll");
+    scroller.scrollTop = 37;
+    view.rerender(tree("B"));
+    scroller.scrollTop = 80;
+    flush(); flush();
+    expect(view.getByTestId("roster-scroll")).toBe(scroller);
+    expect(scroller.scrollTop).toBe(80);
+  });
+
   it.each(["context-viewer", "annotations", "local-files", "spill-output"] as const)("removes the %s backdrop as soon as a title drag starts", panel => {
     geometry();
     const store = new DockStore(null);

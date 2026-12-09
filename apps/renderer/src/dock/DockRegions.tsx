@@ -61,38 +61,48 @@ function useAutomaticCardHeights(list: RefObject<HTMLDivElement | null>, panels:
   const { document, window } = useConversationDom();
   const { hosts, definitions, layout } = useDock();
   const automatic = panels.filter(id => (overlay || !layout.cards[id]!.collapsed) && (layout.cards[id]!.height === null || id === "context") && usesNaturalHeight(id));
-  const ids = automatic.map(id => `${id}:${layout.cards[id]!.height ?? "auto"}`).join(",");
+  const sizes = automatic.map(id => {
+    const definition = definitionFor(definitions, id);
+    return { id, preferred: layout.cards[id]!.height, minimum: minimumBody(definition), initial: initialBody(definition) };
+  });
+  // Titles, actions and session-specific definitions may change without moving any card.
+  const sizingKey = JSON.stringify(sizes);
   useLayoutEffect(() => {
     const root = list.current;
     if (!root || !automatic.length) return;
     let frame = 0;
     const observed = new Set<Element>();
-    const entries = automatic.map(id => ({ id, host: hosts.get(id).element, definition: definitionFor(definitions, id) }));
+    const entries = sizes.map(size => ({ ...size, host: hosts.get(size.id).element }));
     const measure = () => {
       frame = 0;
       if (document.body.classList.contains("dock-resizing") || document.body.classList.contains("dock-dragging")) return;
-      const readings = entries.map(({ id, host, definition }) => {
+      const currentChildren = new Set<Element>();
+      const readings = entries.map(({ id, host, preferred, minimum, initial }) => {
         const slot = root.querySelector<HTMLElement>(`[data-dock-slot="${id}"]`);
         const children = [...host.children].filter((child): child is HTMLElement => child instanceof HTMLElement && !child.hidden);
         for (const child of children) {
+          currentChildren.add(child);
           if (!observed.has(child)) { observer?.observe(child); observed.add(child); }
         }
         const top = host.getBoundingClientRect().top;
         const context = id === "context" ? contextCardGeometry(host) : null;
         const natural = children.reduce((height, child) => Math.max(height, child.getBoundingClientRect().bottom - top, child.offsetTop + child.scrollHeight), 0);
         return { slot, height: context
-          ? clamp(layout.cards[id]!.height ?? context.natural, Math.max(minimumBody(definition), context.minimum), context.natural)
-          : clamp(Math.ceil(natural || minimumBody(definition)), minimumBody(definition), initialBody(definition)) };
+          ? clamp(preferred ?? context.natural, Math.max(minimum, context.minimum), context.natural)
+          : clamp(Math.ceil(natural || minimum), minimum, initial) };
       });
+      for (const child of observed) if (!currentChildren.has(child)) {
+        observer?.unobserve(child);
+        observed.delete(child);
+      }
       for (const { slot, height } of readings) {
         if (slot && slot.style.height !== `${height}px`) slot.style.height = `${height}px`;
       }
-      hosts.schedule();
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
     const mutations = new MutationObserver(schedule);
-    const releaseAutoHeight = entries.filter(({ id }) => layout.cards[id]!.height === null).map(({ id }) => hosts.autoHeight(id));
+    const releaseAutoHeight = entries.filter(({ preferred }) => preferred === null).map(({ id }) => hosts.autoHeight(id));
     for (const { id, host } of entries) {
       observer?.observe(host);
       mutations.observe(host, { subtree: true, childList: true, characterData: true });
@@ -105,10 +115,9 @@ function useAutomaticCardHeights(list: RefObject<HTMLDivElement | null>, panels:
     return () => {
       window.removeEventListener(CONVERSATION_LAYOUT_CHANGE, syncAfterLayout);
       cancelAnimationFrame(frame); observer?.disconnect(); mutations.disconnect();
-      for (const { id } of entries) hosts.rememberScroll(id);
       for (const release of releaseAutoHeight) release();
     };
-  }, [hosts, definitions, ids, list]);
+  }, [hosts, sizingKey, list]);
 }
 
 function useDockDrag() {
@@ -143,6 +152,8 @@ function useCardReorder(list: RefObject<HTMLDivElement | null>, panels: PanelId[
   const frame = useRef(0);
   const ids = panels.join(",");
   useLayoutEffect(() => {
+    // The drag captured its starting card rects. Idle lists need no FLIP measurement.
+    if (!source && !previous.current.source) return;
     const root = list.current;
     if (!root?.isConnected) {
       cancelAnimationFrame(frame.current);
@@ -597,13 +608,12 @@ export function DockGroupRegion({ region, visible, expanded = true }: { region: 
 }
 
 /** Tools use the whole conversation height, including the space beside the Composer. */
-function useConversationSpace(anchor: RefObject<HTMLElement | null>) {
+function useConversationSpace(anchor: RefObject<HTMLElement | null>, active = true) {
   const { document, window } = useConversationDom();
-  const { hosts } = useDockEngine();
   const [space, setSpace] = useState({ width: 0, height: 0, bottom: 12, top: 8 });
   useLayoutEffect(() => {
     const conversation = anchor.current?.closest<HTMLElement>(".convo-wrap");
-    if (!conversation) return;
+    if (!active || !conversation) return;
     let frame = 0;
     const read = () => {
       frame = 0;
@@ -616,17 +626,22 @@ function useConversationSpace(anchor: RefObject<HTMLElement | null>) {
     };
     const schedule = () => { if (!frame) frame = requestAnimationFrame(read); };
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
-    const observe = () => {
-      observer?.observe(conversation);
+    let header: HTMLElement | null = null;
+    const observeHeader = () => {
+      const current = conversation.querySelector<HTMLElement>(":scope > .convo-head, :scope > .convo-topbar");
+      if (current === header) { if (header) schedule(); return; }
+      if (header) observer?.unobserve(header);
+      header = current;
+      if (header) observer?.observe(header);
       schedule();
     };
-    const mutations = new MutationObserver(observe);
+    const mutations = new MutationObserver(observeHeader);
     mutations.observe(conversation, { childList: true });
-    observe(); read();
+    observer?.observe(conversation);
+    observeHeader(); schedule();
     window.addEventListener("resize", schedule);
     return () => { cancelAnimationFrame(frame); observer?.disconnect(); mutations.disconnect(); window.removeEventListener("resize", schedule); };
-  }, [anchor]);
-  useLayoutEffect(() => hosts.flush(), [hosts, space.width, space.height, space.top, space.bottom]);
+  }, [anchor, active]);
   return space;
 }
 
@@ -765,7 +780,7 @@ function ExpandedRail() {
   </aside>;
 }
 
-function CompactRail() {
+function CompactRail({ identity }: { identity: string }) {
   const { document, window } = useConversationDom();
   const drag = useDockDrag();
   const contextMenu = useDockContextMenu();
@@ -778,6 +793,8 @@ function CompactRail() {
   const icons = useRef<HTMLDivElement>(null);
   const overlay = useRef<HTMLDivElement>(null);
   const [opened, setOpened] = useState<PanelId | null>(null);
+  const [previousIdentity, setIdentity] = useState(identity);
+  if (previousIdentity !== identity) { setIdentity(identity); setOpened(null); }
   const active = opened && layout.rail.panels.includes(opened) ? opened : null;
   const panels = useSyncExternalStore(dragPreview.subscribe, () => {
     const state = dragPreview.snapshot();
@@ -870,7 +887,7 @@ function RailIcon({ definition, active, overlayId, onPointerDown, onClick, onCon
 export function DockRail({ mode }: { mode: RailMode }) {
   const { scope, preview } = useDock();
   if (mode === "hidden") return null;
-  return mode === "expanded" ? <ExpandedRail /> : <CompactRail key={scopeKey(scope, preview)} />;
+  return mode === "expanded" ? <ExpandedRail /> : <CompactRail identity={scopeKey(scope, preview)} />;
 }
 export function DockRailToggle() {
   const { layout, railHiddenByDefault } = useDock();
@@ -1083,9 +1100,9 @@ export function DockCapsules() {
   const text = useLabels();
   const view = useConversationView();
   const root = useRef<HTMLDivElement>(null);
-  const space = useConversationSpace(root);
   // In window mode the window tab bar lists minimized tools instead.
   const minimized = useAllWindowed() || (view && !view.visible) ? [] : layout.floats.filter(group => group.minimized && !group.pin && store.windowManager?.get(store.windowId(group.id))?.content.kind !== "conversation");
+  const space = useConversationSpace(root, minimized.length > 0);
   const capacity = Math.max(1, Math.floor(Math.max(0, space.width - 64) / 184)) * 2;
   const overflow = minimized.length > capacity;
   const displayed = overflow ? minimized.slice(0, Math.max(0, capacity - 1)) : minimized;

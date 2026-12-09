@@ -54,6 +54,24 @@ it("backfills an old anchor without repeatedly reading when Store retention stop
   expect(loadOlder).toHaveBeenCalledOnce();
 });
 
+it("keeps the outgoing offset when the next document reuses the same connected scroller", () => {
+  const value = snapshot(), oldMemory: ConversationReadingMemory = {}, nextMemory: ConversationReadingMemory = {};
+  const node = scroller(timelineRowKey(value.rows[0]!));
+  let captureBeforeSelection!: () => void;
+  const beforeDetach = (save: () => void) => { captureBeforeSelection = save; return () => {}; };
+  const mounted = renderHook(({ memory }) => useConversationReading({ memory, visible: true, snapshot: value, scrollerRef: node,
+    follow: memory === nextMemory, detachFromLatest: vi.fn(), loadOlder: vi.fn(), beforeDetach }), { initialProps: { memory: oldMemory } });
+  node.current.scrollTop = 350;
+  captureBeforeSelection();
+  node.current.scrollTop = 900;
+  mounted.rerender({ memory: nextMemory });
+  expect(oldMemory.reading?.anchor?.scrollTop).toBe(350);
+  const measure = vi.spyOn(node.current, "getBoundingClientRect");
+  captureBeforeSelection();
+  expect(nextMemory.reading).toMatchObject({ following: true, anchor: null });
+  expect(measure).not.toHaveBeenCalled();
+});
+
 it("restores an anchor from cached rows before the refresh completes", async () => {
   const value = snapshot(), itemId = timelineRowKey(value.rows[0]!);
   const memory: ConversationReadingMemory = { reading: { anchor: { itemId, offset: 0, scrollTop: 350, scrollHeight: 1200 }, following: false, rows: value.rows.length } };

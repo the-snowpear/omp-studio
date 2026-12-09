@@ -379,6 +379,11 @@ export class ProjectReads {
     });
     this.owner.pending.set(key, task); return task;
   }
+  /** Scheduling only. Checking a selection must not retain a page or renew its timer. */
+  hasPage(sessionId: SessionId): boolean {
+    const entry = this.owner.pages.entries.get(`${this.workspaceId}\0${sessionId}`);
+    return !!entry && entry.expires > Date.now() && entry.value.items.length > 0;
+  }
   page(sessionId: SessionId, revision?: string): ConversationTranscriptReadPage | undefined {
     const page = this.owner.pages.get(`${this.workspaceId}\0${sessionId}`, TRANSCRIPT_PAGE_TTL_MS);
     return page && (!revision || page.transcriptRevision === revision) ? page : undefined;

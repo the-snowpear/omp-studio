@@ -178,3 +178,111 @@ OMP_STUDIO_BUILD_CACHE_ROOT=D:/Project/.codex-build/ss node .tools/build-cache/r
 ```text
 python -X utf8 scripts/native-session-perf-summary.py tmp/native-p2-final/run-nQp4ND --maps tmp/p2-final-symbols/assets
 ```
+
+## P2a 返工：热切首帧与工作台布局
+
+起点为 `03abc13a`。本次在 Windows 的原生 Electron 生产 Renderer 上验收。每次运行都另建 profile 和 24 份合成归档，先冷切 12 次，再在两个会话之间切换 24 次。
+
+1. 导航栏只在 `collapsed` 真正改变时追踪动效。逐帧回调取最新的 Dock 和测量函数。壳层单独更新 DOM 的文档归属，导航和背景只订阅自己显示的属性。
+2. 工作台按 DOM 节点保存布局，比较 CSS 变量与分隔条的 ARIA 值后才写入。宽版面板和顶栏从 ResizeObserver 读取宽度。Composer 按实际控件及尺寸缓存各档所需宽度，在同一帧完成读取再选档。Minimap 的激活标记与滚动同步合并。虚拟列表复用同列宽和字体下的实测行高，移除 ref 绑定时的重复行高测量。
+3. 主槽在选中通知前保存离场文档的阅读位置。已提交的宿主和 Dock 可在切换提交中直接绑定下一份文档。命中可绘制正文时同步切入，离底时先定位再揭示，贴底时直接显示。归档复查、冷切与大页分批读取仍各自受文档生命周期约束。
+4. 工作台、Canvas、编辑器和工具栏直接渲染到常驻视图。弹窗、队列、表单及未决请求按文档代次隔离。草稿交接从离场编辑器读取，并保存编辑中的队列项。已绑定项目的文档切到另一项目后，各项目分别保有草稿，首次给草稿绑定项目则沿用原槽。
+5. 在会话滚动区、项目列表和导航栏内部裁切层设置 `contain: layout style`。工作台页面槽直接使用已有页面状态，不再从后代的 `:has()` 推断页面是否打开。Composer 的弹层与固定定位菜单仍使用原定位容器。
+
+交互回归覆盖缓存命中首次提交时的正文与草稿、输入焦点、图片解码中的编辑、锁芯片与语言切换、旧命令回执、离底阅读、浮窗与拖动停靠。独立 Chrome 158 使用真实工具栏 hook 和 CSS，在宽度、字号、密度、中英文与矮窗组合下交叉测量 280 次，四档选择均与逐档实测一致。
+
+### 原生采样揭示的两处回归
+
+第一次返工采样 `run-8X77Mp` 的 22 次命中都在首个 Paint 显示目标正文，p95 仍有 150.25 ms。每次恰有 5 次涉及至少 900 个元素的 `UpdateLayoutTree`，22 次共 1,950.00 ms。第 21 步从输入到正文标记用时 71.01 ms，再到该 Paint 用时 79.24 ms。采样栈指向 Dock 卡片卸载时的滚动扫描、虚拟列表初次绑定时的尺寸读取，以及 Minimap 的视口测量。
+
+额外启用 Chromium 样式失效追踪的短轮 `smoke-hJHOt3` 记录了 14 次 `div#root` 的整棵子树失效，关联选择器为 `.page-body:has(.cap-layout) > .page-wide > :not(.cap-layout)`。能力中心改用现成的 `data-route` 和页面局部 class，Web 控制条在停靠时显式标记自己的父容器。Dock 现在只在槽位实际变化时记滚动、测宿主几何，同一批测量复用祖先尺寸。虚拟列表从滚动容器已观测的尺寸起步，Minimap 先读取一份滚动数据再写滑块。短轮包含额外的高开销追踪类别，延迟对照使用常规 trace。
+
+`run-8X77Mp` 的草稿内容恢复，但新增的原生焦点断言失败。焦点事件证实，同一主槽选择另一会话时，壳主动聚焦了窗口容器；冷加载还会因设置 `inert` 让 Chromium 把焦点移到 `body`。主槽现只在需要时请求窗口焦点，并在冷加载结束后尊重用户最新的焦点选择。单独短轮验证 A → 冷 B → 暖 A 保持同一编辑器，等待期间主动选中的侧栏按钮也保留了焦点，非贴底阅读偏差为 0.20 px。
+
+### 最终构建与计时口径
+
+`npm run check -- --only renderer` 通过，254.2 秒。`npm run check -- --production` 通过，232.8 秒，含架构、选择器、动效、类型、核心测试和生产产物。定向回归包括切换和资源归属 83 项、Dock 88 项、队列和正文 65 项、导航与壳订阅 14 项，以及 Web 控制条、虚拟列表与 Minimap 37 项。各切片有重叠，不将它们相加当作独立用例数。验证命令使用 checkout 的 `.tools/build-cache/run.cjs` 与短路径 `OMP_STUDIO_BUILD_CACHE_ROOT=D:/Project/.codex-build/ss`。
+
+原生运行使用 Windows、Electron 43.8.8、Playwright 1.62.1、独立离线 Host 和合成会话。脚本记录的运行形态是 `production-renderer/development-electron-shell`，使用生产 Renderer 与仓库编译的桌面主进程。采集共用同一生产包，91 份 JavaScript 资源与离线符号构建的 SHA-256 逐一匹配。每组 p95 取排序后的第 `ceil(0.95 × n)` 个样本。首屏命中用应用记录的 `conversation.cacheDisplay` 对齐输入序号。计时分为从 `session-switch-input` 到提交后首次 Renderer Paint、以及从提交标记本身到该 Paint。前段包含输入分发和 React 提交，后段反映提交后的绘制等待。
+
+样式统计仅截取 22 次命中从输入到可见正文 Paint 的窗口。`elementCount ≥ 900` 用于复核原 trace 中每次涉及约 1,000–1,190 个元素的全树更新；同时保留全部 `UpdateLayoutTree` 的次数、耗时和元素数，避免将较小的实际重算算作零开销。Long Task 使用完整 24 步暖切墙钟时间作为分母。采样器从已有 Windows 进程清单中记录 Node 编译和测试进程数。短轮 `run-vUCXCm` 在 8 次暖切进程采样中有 5 次检测到并发任务，其延迟不用于正式复测对照。
+
+复算时在工作树根目录执行以下命令。三个正式样本分别位于 `tmp/native-rework-v2-five/run-pVvS7W/`、`tmp/native-rework-confirm/run-U25GNj/` 和 `tmp/native-rework-quiet/run-yOgAva/`，各含 `report.json`、`renderer-switch.trace.json` 与 `processes.jsonl`。`--style-invalidations` 仅用于追踪选择器失效的诊断短轮。
+
+```bash
+export OMP_STUDIO_BUILD_CACHE_ROOT=D:/Project/.codex-build/ss
+export PLAYWRIGHT_MODULE=C:/Users/123/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright-core
+node .tools/build-cache/run.cjs npm run check -- --only renderer
+node .tools/build-cache/run.cjs npm run check -- --production
+(cd apps/renderer && node ../../.tools/build-cache/run.cjs node ../../node_modules/vite/bin/vite.js build --sourcemap hidden --outDir ../../tmp/rework-v2-symbols)
+OMP_NATIVE_PERF_OUTPUT=D:/Project/.codex-build/session-switch-performance/tmp/native-rework-v2-five node .tools/build-cache/run.cjs node scripts/native-session-perf.mjs --cpu-profile --trace --acceptance --verify-reading
+OMP_NATIVE_PERF_OUTPUT=D:/Project/.codex-build/session-switch-performance/tmp/native-rework-confirm node .tools/build-cache/run.cjs node scripts/native-session-perf.mjs --cpu-profile --trace --acceptance --verify-reading
+OMP_NATIVE_PERF_OUTPUT=D:/Project/.codex-build/session-switch-performance/tmp/native-rework-quiet node .tools/build-cache/run.cjs node scripts/native-session-perf.mjs --cpu-profile --trace --acceptance --verify-reading
+python -X utf8 scripts/native-session-perf-summary.py tmp/native-rework-v2-five/run-pVvS7W --maps tmp/rework-v2-symbols/assets
+python -X utf8 scripts/native-session-perf-summary.py tmp/native-rework-confirm/run-U25GNj --maps tmp/rework-v2-symbols/assets
+python -X utf8 scripts/native-session-perf-summary.py tmp/native-rework-quiet/run-yOgAva --maps tmp/rework-v2-symbols/assets
+```
+
+### Paint 与 Long Task 对照
+
+以下 A 为 `run-pVvS7W`，B 为 `run-U25GNj`，C 为 `run-yOgAva`。每次都完成五轮长稳。冷切阶段分别采样 9、11、9 次，暖切阶段各采样 8 次，均未检出同时运行的 Node 构建或测试。三次 `coldReadyMed` 的最大值比最小值高 7.7%。表中的 Paint 单位为 ms，每格依次为 p50 / p95。
+
+| 22 次首屏命中 | `coldReadyMed` | 输入 → 任意 Paint | 输入 → 正文提交后 Paint | 输入 → 可见正文提交后 Paint | 完整暖切 Long Task 占比 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P2a 首次 `run-fZXrtG` | 721.80 | 34.34 / 37.23 | 109.77 / 117.37 | 110.54 / 138.05 | 8.560% |
+| P2a 最终 `run-nQp4ND` | 1,002.05 | 86.83 / 122.28 | 258.28 / 375.12 | 258.28 / 375.12 | 24.619% |
+| 返工 A | 620.55 | 59.54 / 71.99 | 59.54 / 71.99 | 59.54 / 71.99 | 1.339% |
+| 返工 B | 578.05 | 52.61 / 79.21 | 52.61 / 79.21 | 52.61 / 79.21 | 1.072% |
+| 返工 C | 576.30 | 62.17 / 78.80 | 62.17 / 78.80 | 62.17 / 78.80 | 1.740% |
+
+三次正式采集的 66 次命中均逐一匹配到同一结果：目标正文已出现在首个 Paint。只看**提交标记到 Paint**，A 的正文为 30.20 / 36.53，可见正文为 30.63 / 36.92；B 分别为 27.08 / 38.85 和 27.44 / 39.27；C 分别为 30.82 / 42.50 和 31.41 / 42.99。正文 ≤40 ms 的 p95 门槛通过两次，可见正文 ≤50 ms 通过三次。从用户输入开始计时，三次均超出 40 / 50 ms。A、B、C 的暖切 Long Task 分别为 209 / 15,604.8、172 / 16,042.2、292 / 16,777.3 ms，都低于 5%。
+
+| 全部 24 步，含第 1、2 步未命中 | 输入 → 任意 Paint | 输入 → 正文提交后 Paint | 输入 → 可见正文提交后 Paint |
+| --- | ---: | ---: | ---: |
+| P2a 首次 | 34.34 / 37.23 | 110.26 / 152.89 | 110.82 / 297.26 |
+| P2a 最终 | 85.52 / 122.28 | 260.60 / 375.12 | 260.60 / 472.87 |
+| 返工 A | 58.09 / 71.99 | 60.15 / 95.38 | 60.15 / 220.17 |
+| 返工 B | 52.00 / 79.21 | 54.77 / 82.40 | 54.77 / 202.62 |
+| 返工 C | 58.84 / 78.80 | 62.46 / 82.62 | 62.46 / 199.78 |
+
+例如 B 第 2 步首次任意 Paint 在 16.22 ms，正文提交在 79.44 ms，随后 Paint 在 81.51 ms。可见正文标记在 190.97 ms，随后 Paint 在 202.62 ms。这一步经过未命中时的正文过渡与定位。A 第 1 步对应的正文和可见正文 Paint 分别为 99.39 和 220.17 ms。冷切阶段先扫描 12 个会话，首屏缓存仍保留既有的 12 项上限。参见 `conversation/ConversationPane.tsx:292` 的定位流程与 `conversation/conversationSwitchPhase.ts` 的冷切状态机。
+
+### 样式重算与剩余的首帧时间
+
+| 命中窗口，共 22 次 | `UpdateLayoutTree` 总数 | 其中 ≥5 ms | `elementCount` 中位数 | 累计样式耗时 | 每次切换涉及 ≥900 元素的次数 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P2a 首次 | 353 | 160 | 9 | 1,320.59 ms | 7–10 |
+| P2a 最终 | 377 | 183 | 9 | 3,434.35 ms | 7–10 |
+| 返工 A | 66 | 19 | 130 | 207.13 ms | 0 |
+| 返工 B | 66 | 18 | 130 | 205.64 ms | 0 |
+| 返工 C | 66 | 22 | 130 | 243.25 ms | 0 |
+
+三次采集的每次命中都触发 3 次局部更新。A、B 单次最多 278 个元素，C 为 300 个；≥5 ms 更新的元素数中位数分别为 278、278、300。返工前的中位数 9 同时包含许多很小的更新，最后一列直接给出原全树热点是否还存在。
+
+A、B 命中样本的输入 → Paint p95 都落在第 8 步。下表给出同一 Renderer 主线程上的实际 trace 时点。样式、布局与 PrePaint 列为 Chromium 事件耗时，源位置为相应区间的主要符号化采样栈。帧回调耗时包含其内部的样式及布局事件。
+
+| 第 8 步，自输入计时 | 返工 A | 返工 B | 源位置与操作 |
+| --- | --- | --- | --- |
+| 虚拟列表首次滚动定位 | 21.73 ms 开始，样式 6.34 ms，布局 3.78 ms | 19.81 ms 开始，样式 7.27 ms，布局 4.82 ms | `ConvoTranscript.tsx:538` 按行高上下文绑定 `ConversationVirtualList.tsx:105`。TanStack `virtual-core/src/index.ts:942` 在 `_willUpdate` 调用 `scrollTo`，实测栈落在发行包 `dist/esm/index.js:153`。两轮均涉及 278 个元素 |
+| 查找视口内阅读块 | 32.97 ms 开始，PrePaint 1.38 ms | 32.54 ms 开始，PrePaint 9.55 ms | `conversationReflow.ts:89` 的 `visibleBlock`，实际命中栈为第 92 行调用的 `elementFromPoint` |
+| 可见正文标记 / 正文控制器标记 | 35.07 / 35.46 ms | 43.69 / 44.16 ms | `ConversationPane.tsx:443`、`useConversation.ts:42` |
+| 标记后的局部更新、事件分发 | 53.23 ms 开始，30 元素样式 1.36 ms；57.17 ms 开始分发 6.34 ms | 62.54 ms 开始，30 元素样式 1.21 ms；65.35 ms 开始分发 6.37 ms | 对应区间主要样本标记为 Chromium `(program)`，trace 未提供更细的业务函数归属 |
+| 重排快照帧 | 63.66 ms 开始，回调 5.57 ms，含 130 元素样式 2.71 ms、布局 2.58 ms | 71.83 ms 开始，回调 5.32 ms，含 130 元素样式 2.78 ms、布局 2.26 ms | `conversationReflow.ts:174` 的 `snapshot`，第 177 行读取 `host.getBoundingClientRect().width` |
+| 首个 Paint，已含目标正文 | **71.99 ms** | **79.21 ms** | 从各自正文标记再到该次 Paint 用时 36.53、35.05 ms。分段 p95 与整步 p95 分别从各自样本分布计算 |
+
+22 个命中窗口的 `getBoundingClientRect` 直接调用者按 CPU 样本计数。P2a 最终的前四位是 `NavRail.tsx:96`（838）、`useWorkbenchLayout.ts:75`（765）、`useComposerCollisionCollapse.ts:11`（662）和 `dock/hosts.ts:326`（251）。返工 A 的全部调用者为 `conversationReflow.ts:174`（176）、`:63`（2）和 `ConversationMinimap.tsx:624`（1）；B 为 `conversationReflow.ts:174`（168）、`:63`（1）。按相邻样本时间估算，A / B 落在虚拟列表 `scrollTo` 的累计时长为 209.89 / 211.66 ms，落在重排快照栈的为 96.36 / 94.24 ms。这些是采样归属，与表中的 Chromium 事件存在重叠。
+
+C 的输入 → Paint p95 落在第 12 步。`scrollTo` 栈在 24.43 ms 开始的 300 元素样式与布局分别用了 9.78、6.66 ms；正文提交在 45.93 ms；`conversationReflow.ts:174` 的帧回调在 72.17 ms 开始，用了 4.42 ms；78.80 ms 首次绘制。**正文提交 → Paint p95 超过 40 ms 的样本**是第 18 步：正文标记在 28.94 ms，56.60 ms 开始的局部样式为 1.72 ms，60.15 ms 开始的事件分发为 4.94 ms，65.18 ms 开始的 `conversationReflow.ts:174` 帧回调为 4.21 ms（其中样式 2.37 ms、布局 1.70 ms），到 71.43 ms 绘制。原始 trace 按微秒计算，提交后 p95 为 42.50 ms。C 的 `boundingRectCallers` 为 `conversationReflow.ts:174`（158）、`ConversationVirtualList.tsx:99`（1）、`ConversationMinimap.tsx:624`（1）。
+
+### 五轮内存与功能底线
+
+| 完整 Windows 原生运行 | 各轮进程树私有工作集峰值（MiB） | 最高值较第一轮增量 | 阅读锚点误差 | 最终引擎 / Store / 挂载文档 / 脱离节点 |
+| --- | --- | ---: | ---: | --- |
+| P2a 最终 | 842.89、894.66、802.57、918.70、824.38 | +75.81 MiB | 0 px | 1 / 1 / 1 / 0 |
+| 返工 A | 770.10、743.48、737.56、749.32、765.60 | **0.00 MiB** | 0.20 px | 1 / 1 / 1 / 0 |
+| 返工 B | 754.73、732.02、756.73、727.45、745.92 | **+2.00 MiB** | 0 px | 1 / 1 / 1 / 0 |
+| 返工 C | 764.43、737.66、753.54、736.76、748.95 | **0.00 MiB** | 0 px | 1 / 1 / 1 / 0 |
+
+A、B、C 的各轮有效进程样本分别为 71、68、69、71、69，69、66、66、66、65，以及 65、69、65、67、70，均无工作集样本缺失。三次的草稿隔离、内容恢复和编辑器焦点检查均通过，页面错误均为 0。三次暖切的历史 Markdown HAST 缓存均新增 264 次命中、0 次未命中。整场累计比例为 A 97.04%（2,063 命中、63 未命中），B、C 均为 98.37%（2,049 命中、34 未命中），P2a 最终为 98.32%。
+
+本项目的构建和单测在正式采集之前结束。计时窗口之外，Windows 采样器在 A 的第 1、2、4 个内存轮次检出其他 Node 构建或测试，B 的第 1 轮有 18 个此类采样点，后四轮为 0。额外复核 C 的第一内存轮为 0，第 2–5 轮分别有 20、65、62、14 个采样点检出其他任务。三次内存结果均满足 200 MiB 上限，整机独占条件下的连续五轮内存结果尚未验证。

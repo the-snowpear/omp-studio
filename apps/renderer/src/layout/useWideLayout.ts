@@ -23,20 +23,18 @@ export function useWideLayout<T extends HTMLElement>(min: number, band = 24): [(
     detach.current?.();
     detach.current = undefined;
     if (!element) return;
-    const sync = () => {
-      const width = element.clientWidth;
+    // Bodies can live in a native float window: observe with that document's own constructor.
+    const Observer = element.ownerDocument.defaultView?.ResizeObserver ?? (typeof ResizeObserver === "undefined" ? undefined : ResizeObserver);
+    if (!Observer) return;
+    const observer = new Observer(([entry]) => {
+      const width = entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect.width;
       if (!width) return;
       const next = tier.current ? width >= min - band : width >= min;
       if (next === tier.current) return;
       tier.current = next;
       setWide(next);
-    };
-    sync();
-    // Bodies can live in a native float window: observe with that document's own constructor.
-    const Observer = element.ownerDocument.defaultView?.ResizeObserver ?? (typeof ResizeObserver === "undefined" ? undefined : ResizeObserver);
-    if (!Observer) return;
-    const observer = new Observer(sync);
-    observer.observe(element);
+    });
+    observer.observe(element, { box: "border-box" });
     detach.current = () => observer.disconnect();
   }, [min, band]);
   return [ref, wide];

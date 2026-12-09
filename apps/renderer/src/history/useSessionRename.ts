@@ -1,4 +1,5 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
+import { useOwnerRef, useOwnerState, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
 import type { Dispatch, SetStateAction } from "react";
 import type { OperatorInvokeOutcome, SessionHistoryEntry, SessionHistoryReadModel, SessionId, ThreadId, WorkspaceId } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
@@ -26,14 +27,15 @@ interface useSessionRenameInput {
 
 export function useSessionRename({ renameTargetSessionId, selected, renameTargetWorkspaceId, threadTitle, workspaceActionQueue, snapshot, can, client, refreshHistoryAfterTitle, patchSessionHistoryMetadata, setShellNotice, ensureWorkspaceActive }: useSessionRenameInput) {
   const { resolvedLanguage } = useI18n();
+  const { scope, isCurrent } = useSessionLifetime();
   const zhRef = useRef(resolvedLanguage === "zh");
   zhRef.current = resolvedLanguage === "zh";
   /** 顶栏「重命名对话」模态：builtin.rename 持久化到会话标题槽。 */
-  const [renameOpen, setRenameOpen] = useState(false);
-  const [renameValue, setRenameValue] = useState("");
-  const [renameBusy, setRenameBusy] = useState(false);
-  const [renameError, setRenameError] = useState<string | undefined>(undefined);
-  const renameContextRef = useRef<{ sessionId?: SessionId; threadId?: ThreadId; workspaceId?: WorkspaceId } | undefined>(undefined);
+  const [renameOpen, setRenameOpen] = useOwnerState(scope, false);
+  const [renameValue, setRenameValue] = useOwnerState(scope, "");
+  const [renameBusy, setRenameBusy] = useOwnerState(scope, false);
+  const [renameError, setRenameError] = useOwnerState<string | undefined>(scope, undefined);
+  const renameContextRef = useOwnerRef<{ sessionId?: SessionId; threadId?: ThreadId; workspaceId?: WorkspaceId } | undefined>(scope, undefined);
   /** initialTitle：行级菜单显式传入所在行标题；顶栏缺省用当前查看会话标题。 */
   const openRenameDialog = (initialTitle?: string, context?: { sessionId?: SessionId; threadId?: ThreadId; workspaceId?: WorkspaceId }) => {
     renameContextRef.current = context ?? {
@@ -51,6 +53,7 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
     setRenameError(undefined);
     setRenameBusy(true);
     void workspaceActionQueue.enqueue(async () => {
+      if (!isCurrent()) return;
       const zh = zhRef.current;
       try {
         const context = renameContextRef.current;
@@ -79,6 +82,7 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
             throw new Error(zh ? "当前查看会话缺少 threadId，无法重命名" : "Current session is missing threadId and cannot be renamed");
           }
           await ensureWorkspaceActive(targetWorkspaceId);
+          if (!isCurrent()) return;
           const resume = await client.command("session.resume", { threadId: targetThreadId });
           const resumed = await waitReceipt<OperatorStateSnapshot>(client, resume.requestId);
           if (selected?.sessionId !== undefined && resumed.sessionId !== selected.sessionId) {
@@ -86,6 +90,7 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
           }
           renamedSessionId = resumed.sessionId;
         }
+        if (!isCurrent()) return;
         const handle = await client.command("operator.invoke", { commandId: "builtin.rename", arguments: next });
         const outcome = await waitReceipt<OperatorInvokeOutcome>(client, handle.requestId);
         if (renamedSessionId !== undefined && outcome.snapshot.sessionId !== renamedSessionId) {

@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Profiler } from "react";
 import { isInaccessible } from "@testing-library/dom";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ClientContextScope, ClientTransport, QueryInput, WorkspaceId } from "@omp-studio/client-contract";
+import type { ClientContextScope, ClientTransport, ConversationTranscriptReadPage, QueryInput, WorkspaceId } from "@omp-studio/client-contract";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import { App } from "../App";
@@ -23,7 +24,7 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 
-function fixture(beforeBootstrap?: () => Promise<void>) {
+function fixture(beforeBootstrap?: () => Promise<void>, beforePageRead?: () => Promise<void>) {
   const workspaceId = "residency-project" as WorkspaceId;
   const history = contractFixtures.queryResponses["history.list"];
   if (!history.ok) throw new Error("Expected history fixture");
@@ -45,7 +46,13 @@ function fixture(beforeBootstrap?: () => Promise<void>) {
         const result = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as any;
         if (request.queryName === "projects.list") result.result = { activeWorkspaceId: workspaceId, workspaces: [{ workspaceId, name: "Residency project", active: true, lastOpenedAt: "2026-11-09T00:00:00Z" }] };
         if (request.queryName === "history.list") result.result = { entries, total: entries.length };
-        if (request.queryName === "session.transcript.readPage") result.result.sessionId = (request.input as QueryInput<"session.transcript.readPage">).sessionId;
+        if (request.queryName === "session.transcript.readPage") {
+          if (beforePageRead) await beforePageRead();
+          const sessionId = (request.input as QueryInput<"session.transcript.readPage">).sessionId;
+          const page = result.result as ConversationTranscriptReadPage;
+          result.result = { ...page, sessionId, items: page.items.map(item => item.kind === "message" && item.role === "user"
+            ? { ...item, content: [{ type: "text", text: `Archive of ${sessionId}` }] } : item) };
+        }
         if (request.queryName === "session.agents.list") result.result = { sessionId: scope?.sessionId, agents: [] };
         if (request.queryName === "residents.list") result.result = { generatedAt: "2026-11-09T00:00:00Z", residents: [] };
         return result;
@@ -58,7 +65,7 @@ function fixture(beforeBootstrap?: () => Promise<void>) {
   return { counts, client: new StudioClientImpl(transport()) };
 }
 
-async function mount(input = fixture(), startupPage: "home" | "workbench" = "workbench") {
+async function mount(input = fixture(), startupPage: "home" | "workbench" = "workbench", onCommit?: () => void) {
   localStorage.setItem("omp.previewMode", "0");
   localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
   localStorage.setItem(ONBOARDING_STORAGE_KEY, ONBOARDING_TOUR_ID);
@@ -69,7 +76,8 @@ async function mount(input = fixture(), startupPage: "home" | "workbench" = "wor
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   HTMLElement.prototype.scrollIntoView = vi.fn();
   HTMLElement.prototype.scrollTo = vi.fn();
-  render(<App client={input.client} />);
+  const app = <App client={input.client} />;
+  render(onCommit ? <Profiler id="workspace" onRender={onCommit}>{app}</Profiler> : app);
   await waitFor(() => startupPage === "home"
     ? expect(document.querySelector("#pageBody")?.getAttribute("data-route")).toBe("home")
     : expect(row(0)).toBeDefined());
@@ -168,6 +176,59 @@ it("keeps one editor DOM and restores isolated drafts while replacing conversati
   expect(window.ompSessionPerf.snapshot(true).counters["real.detachedNodes"]).toBe(0);
 });
 
+it("shows the selected archive and restores its draft on the first warm commit while Host reads are blocked", async () => {
+  const gate = Promise.withResolvers<void>();
+  let blocked = false;
+  const waitForHost = () => blocked ? gate.promise : Promise.resolve();
+  let first: { body: string | null; visible: boolean; draft: string | null } | undefined;
+  await mount(fixture(waitForHost, waitForHost), "workbench", () => {
+    if (!blocked || first || !row(0)?.classList.contains("active")) return;
+    const body = document.querySelector<HTMLElement>(".cw-main-conversation .convo-body");
+    first = { body: body?.textContent ?? null,
+      visible: body?.dataset.phase === "idle" && !body.closest("[inert], [hidden]") && !document.querySelector(".cw-main-conversation .cw-content-loading"),
+      draft: document.querySelector(".cw-main-conversation [contenteditable]")?.textContent ?? null };
+  });
+  await select(0);
+  await screen.findByText("Archive of residency-session-0");
+  const editor = document.querySelector<HTMLElement>(".cw-main-conversation [contenteditable=true]")!;
+  editor.textContent = "first document draft"; fireEvent.input(editor);
+  await select(1);
+  await screen.findByText("Archive of residency-session-1");
+  editor.textContent = "second document draft"; fireEvent.input(editor);
+  editor.focus();
+  try {
+    blocked = true;
+    fireEvent.click(row(0)!);
+    expect(first?.body).toContain("Archive of residency-session-0");
+    expect(first?.body).not.toContain("Archive of residency-session-1");
+    expect(first?.visible).toBe(true);
+    expect(first?.draft).toBe("first document draft");
+    expect(document.querySelector(".cw-main-conversation [contenteditable]")).toBe(editor);
+    expect(document.activeElement).toBe(editor);
+  } finally { await act(async () => gate.resolve()); }
+});
+
+it.each([false, true])("resumes editor focus lost to cold loading unless the user clicks elsewhere (click=%s)", async clickElsewhere => {
+  const gate = Promise.withResolvers<void>();
+  let blocked = false;
+  const waitForHost = () => blocked ? gate.promise : Promise.resolve();
+  await mount(fixture(waitForHost, waitForHost));
+  await select(0);
+  const editor = document.querySelector<HTMLElement>(".cw-main-conversation #composerInput")!;
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  editor.focus();
+  blocked = true;
+  fireEvent.click(row(1)!);
+  await waitFor(() => expect(editor.closest("[inert]")).not.toBeNull());
+  // jsdom does not deliver Chromium's focusout when a focused ancestor becomes inert.
+  expect(document.activeElement).toBe(editor);
+  act(() => editor.blur());
+  if (clickElsewhere) fireEvent.pointerDown(document.body);
+  await act(async () => gate.resolve());
+  await waitFor(() => expect(editor.closest("[inert]")).toBeNull());
+  expect(document.activeElement).toBe(clickElsewhere ? document.body : editor);
+});
+
 it("isolates image and lock chips by conversation and preserves their identities through language switches", async () => {
   await mount();
   await select(0);
@@ -255,10 +316,11 @@ it("releases a context even when switching away before its bootstrap completes",
   expect(input.counts.opened).toBe(2);
 });
 
-it("preserves sidebar scroll across a context switch while the incoming composer waits for bootstrap", async () => {
+it("preserves sidebar scroll across a cold switch while the incoming conversation loads", async () => {
   let blockNext = false;
   const gate = Promise.withResolvers<void>();
-  const input = await mount(fixture(() => blockNext ? gate.promise : Promise.resolve()));
+  const waitForHost = () => blockNext ? gate.promise : Promise.resolve();
+  const input = await mount(fixture(waitForHost, waitForHost));
   await select(0);
   const projectList = document.querySelector<HTMLElement>("#projectList")!;
   projectList.scrollTop = 180;

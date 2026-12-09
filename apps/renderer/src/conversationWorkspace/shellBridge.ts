@@ -24,7 +24,7 @@ export type WorkbenchShellBinding = {
 };
 
 export type WorkbenchShellRegion = "background" | "title" | "navigation" | "sidebar";
-const regions: readonly WorkbenchShellRegion[] = ["background", "title", "navigation", "sidebar"];
+type DocumentRegion = "title" | "sidebar";
 function shallowEqual(left: object, right: object): boolean {
   const first = left as Record<string, unknown>, second = right as Record<string, unknown>;
   const keys = Object.keys(first);
@@ -52,15 +52,13 @@ export function useShellProps<T extends object>(props: T): T {
   return previous.current;
 }
 
-function sameRegion(previous: WorkbenchShellBinding, next: WorkbenchShellBinding, region: WorkbenchShellRegion): boolean {
-  if (previous.documentId !== next.documentId) return false;
-  if (region === "background") return previous.route === next.route && previous.theme === next.theme;
-  if (!shallowEqual(previous.viewContext.header, next.viewContext.header)
+function sameRegion(previous: WorkbenchShellBinding, next: WorkbenchShellBinding, region: DocumentRegion): boolean {
+  if (previous.documentId !== next.documentId || !shallowEqual(previous.viewContext.header, next.viewContext.header)
     || !shallowEqual({ ...previous.viewContext, header: next.viewContext.header }, next.viewContext)
     || previous.dockEngine !== next.dockEngine || previous.dockMeters !== next.dockMeters
     || previous.executionTargetId !== next.executionTargetId || previous.onSelectTarget !== next.onSelectTarget
     || !shallowEqual(previous.sessionReferences, next.sessionReferences)) return false;
-  const prop = region === "title" ? "titlebar" : region === "navigation" ? "nav" : "sidebar";
+  const prop = region === "title" ? "titlebar" : "sidebar";
   return shallowEqual(previous[prop], next[prop]);
 }
 
@@ -68,13 +66,27 @@ function sameRegion(previous: WorkbenchShellBinding, next: WorkbenchShellBinding
 export class WorkbenchShellBridge {
   private snapshot: WorkbenchShellBinding | null = null;
   private listeners = new Set<() => void>();
-  private regions: Record<WorkbenchShellRegion, WorkbenchShellBinding | null> = { background: null, title: null, navigation: null, sidebar: null };
+  private regions: Record<DocumentRegion, WorkbenchShellBinding | null> = { title: null, sidebar: null };
+  private nav: WorkbenchShellBinding["nav"] | null = null;
+  private background: Pick<WorkbenchShellBinding, "route" | "theme"> | null = null;
+  getNavigation = () => this.nav;
+  getBackground = () => this.background;
+  getOwner = () => this.snapshot?.documentId;
   getSnapshot = () => this.snapshot;
-  getRegionSnapshot = (region: WorkbenchShellRegion) => this.regions[region];
+  getRegionSnapshot = (region: DocumentRegion) => this.regions[region];
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   publish(binding: WorkbenchShellBinding | null) {
-    let changed = false;
-    for (const region of regions) {
+    let changed = this.snapshot?.documentId !== binding?.documentId;
+    const nav = binding?.nav ?? null;
+    if (this.nav !== nav && !(this.nav && nav && shallowEqual(this.nav, nav))) {
+      this.nav = nav;
+      changed = true;
+    }
+    if (this.background?.route !== binding?.route || this.background?.theme !== binding?.theme) {
+      this.background = binding && { route: binding.route, theme: binding.theme };
+      changed = true;
+    }
+    for (const region of ["title", "sidebar"] as const) {
       const previous = this.regions[region];
       if (previous === binding || (previous && binding && sameRegion(previous, binding, region))) continue;
       this.regions[region] = binding;

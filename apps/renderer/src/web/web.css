@@ -345,13 +345,11 @@
 
 /* Docking reserves space for Composer and approvals; floating is an explicit
    user choice, with a persistent way back to the non-overlapping layout. */
-#root:has(> .web-access-strip:not(.is-floating)) {
+#root.web-strip-docked {
   display: flex;
   flex-direction: column;
 }
-#root:has(> .web-access-strip:not(.is-floating)) > .conversation-workspace,
-#root:has(> .web-access-strip:not(.is-floating)) > .app,
-#root:has(> .web-access-strip:not(.is-floating)) > .page {
+#root.web-strip-docked > :is(.conversation-workspace, .app, .page) {
   flex: 1;
   height: 0;
   min-height: 0;

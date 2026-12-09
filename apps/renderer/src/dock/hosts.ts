@@ -137,15 +137,19 @@ export class PanelHosts {
     this.get(id);
     this.slots.set(id, node); this.placeHost(id); this.observer?.observe(node); this.schedule();
     return () => {
-      if (this.slots.get(id) === node) { this.slots.delete(id); this.placeHost(id); }
+      if (this.slots.get(id) === node) {
+        // A real card collapse can hide a scrollport before the next measure,
+        // including browsers that keep the body in the external host layer.
+        if (!this.previewSlots.has(id) && node.closest(".dock-card-region-rail, .dock-rail-overlay")) this.rememberScroll(id);
+        this.slots.delete(id); this.placeHost(id);
+      }
       this.observer?.unobserve(node); this.schedule();
     };
   }
-  rememberScroll(id: PanelId): void {
+  private rememberScroll(id: PanelId): void {
     const host = this.hosts.get(id);
     if (!host || host.element.hidden || host.pendingScroll) return;
     host.pendingScroll = capturePanelScroll(host.element);
-    this.schedule();
   }
   private placeHost(id: PanelId): void {
     const host = this.hosts.get(id);
@@ -161,7 +165,7 @@ export class PanelHosts {
     if (!parent) return;
     const changed = host.element.parentElement !== parent || host.element.hasAttribute("data-dock-embedded") !== embedded;
     if (host.element.parentElement !== parent) {
-      if (embedded || host.element.hasAttribute("data-dock-embedded")) this.rememberScroll(id);
+      this.rememberScroll(id);
       // moveBefore preserves focus, iframe state and running media when a live
       // panel moves between the rail and the host layer in the same document.
       const movable = parent as MoveTarget;
@@ -211,7 +215,9 @@ export class PanelHosts {
     const element = this.hosts.get(id)?.element;
     if (!element) return;
     const automatic = this.previewAutoHeight.get(id) ?? !!this.autoHeightOwners.get(id)?.size;
-    if (automatic) element.dataset.dockAutoHeight = "true"; else delete element.dataset.dockAutoHeight;
+    if (automatic !== element.hasAttribute("data-dock-auto-height")) {
+      if (automatic) element.dataset.dockAutoHeight = "true"; else delete element.dataset.dockAutoHeight;
+    }
   }
   autoHeight(id: PanelId) {
     this.get(id);
@@ -329,21 +335,39 @@ export class PanelHosts {
     // Read every rect and ancestor style first, then write once per host.
     const readings = [];
     const pixel = (value: number) => Math.round(value * 100) / 100;
+    // Sibling slots share their clip ancestors. These caches live for one
+    // measurement only, including explicit synchronous drag measurements.
+    const styles = new Map<Element, CSSStyleDeclaration>();
+    const boxes = new Map<Element, DOMRect>();
+    const styleOf = (element: Element) => {
+      let style = styles.get(element);
+      if (!style) { style = element.ownerDocument.defaultView!.getComputedStyle(element); styles.set(element, style); }
+      return style;
+    };
+    const boxOf = (element: Element) => {
+      let box = boxes.get(element);
+      if (!box) { box = element.getBoundingClientRect(); boxes.set(element, box); }
+      return box;
+    };
     for (const [id, host] of this.hosts) {
       const slot = this.previewSlots.get(id) ?? this.slots.get(id);
       const preview = this.previewSlots.has(id) || !!slot?.closest(".dock-layout-preview");
       const doc = slot?.ownerDocument ?? host.surface;
-      const rect = slot?.getBoundingClientRect();
-      let visible = Boolean(slot && rect && rect.width > 0 && rect.height > 0 && slot.getClientRects().length && !slot.closest('[inert], [hidden]') && (doc === document || !doc.hidden));
+      const embedded = host.element.hasAttribute("data-dock-embedded");
+      const rect = slot?.isConnected && !slot.closest('[inert], [hidden]') && (doc === document || !doc.hidden) ? boxOf(slot) : undefined;
+      let visible = !!rect && rect.width > 0 && rect.height > 0;
       let left = rect?.left ?? 0, right = rect?.right ?? 0, top = rect?.top ?? 0, bottom = rect?.bottom ?? 0;
-      if (slot && rect && visible) {
+      if (slot && visible && embedded) {
+        // A rail card moves and clips its embedded body natively.
+        visible = styleOf(slot).visibility !== "hidden";
+      } else if (slot && visible) {
         for (let parent = slot.parentElement; parent && parent !== doc.body; parent = parent.parentElement) {
-          const css = doc.defaultView!.getComputedStyle(parent);
+          const css = styleOf(parent);
           if (css.visibility === "hidden" || css.display === "none") { visible = false; break; }
           const clipsX = /auto|scroll|hidden|clip/.test(css.overflowX);
           const clipsY = /auto|scroll|hidden|clip/.test(css.overflowY);
           if (!clipsX && !clipsY) continue;
-          const box = parent.getBoundingClientRect();
+          const box = boxOf(parent);
           if (clipsX) { left = Math.max(left, box.left); right = Math.min(right, box.right); }
           if (clipsY) { top = Math.max(top, box.top); bottom = Math.min(bottom, box.bottom); }
         }
@@ -354,7 +378,6 @@ export class PanelHosts {
       const height = rect?.height ?? host.visibility.height;
       // Embedded rail hosts are clipped by the card list itself. Keep the
       // offscreen host mounted so it can scroll back into view natively.
-      const embedded = host.element.hasAttribute("data-dock-embedded");
       const shown = visible && (embedded || (right > left && bottom > top));
       const floating = slot?.closest<HTMLElement>("[data-dock-float]");
       const overlay = slot?.closest(".dock-rail-overlay, .dock-rail-expanded");
@@ -362,11 +385,11 @@ export class PanelHosts {
       // expanded card's resize strip when matching the inner bottom corners.
       const railFrame = slot?.closest<HTMLElement>(".dock-rail-overlay, .dock-card-region-rail .dock-card");
       let railRadius = 0, railOverlap = 0;
-      if (railFrame && rect) {
-        const css = doc.defaultView!.getComputedStyle(railFrame);
+      if (!embedded && shown && railFrame && rect) {
+        const css = styleOf(railFrame);
         const border = Number.parseFloat(css.borderBottomWidth) || 0;
         railRadius = pixel(Math.max(0, (Number.parseFloat(css.borderBottomLeftRadius) || 0) - border));
-        const inset = railFrame.getBoundingClientRect().bottom - border - rect.bottom;
+        const inset = boxOf(railFrame).bottom - border - rect.bottom;
         railOverlap = pixel(Math.max(0, railRadius - Math.max(0, inset)));
       }
       const drawer = slot?.closest(".adaptive-workbench[data-layout-overlay]");
@@ -389,8 +412,10 @@ export class PanelHosts {
     }
     for (const { host, visible, width, height, shown, style, preview, region, maximized, workbenchSurface, windowId } of readings) {
       const { element } = host;
-      element.toggleAttribute("data-workbench-surface", workbenchSurface);
-      if (windowId) element.dataset.dockWindow = windowId; else delete element.dataset.dockWindow;
+      if (element.hasAttribute("data-workbench-surface") !== workbenchSurface) element.toggleAttribute("data-workbench-surface", workbenchSurface);
+      if (element.dataset.dockWindow !== windowId) {
+        if (windowId) element.dataset.dockWindow = windowId; else delete element.dataset.dockWindow;
+      }
       if (element.dataset.dockRegion !== region) element.dataset.dockRegion = region;
       if (element.hasAttribute("data-dock-maximized") !== maximized) element.toggleAttribute("data-dock-maximized", maximized);
       if (element.classList.contains("is-drag-preview") !== preview) element.classList.toggle("is-drag-preview", preview);

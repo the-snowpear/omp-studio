@@ -200,6 +200,7 @@ try {
           "devtools.timeline",
           "blink.user_timing",
           "disabled-by-default-v8.cpu_profiler",
+          ...(process.argv.includes("--style-invalidations") ? ["disabled-by-default-devtools.timeline.invalidationTracking", "disabled-by-default-devtools.timeline.stack"] : []),
         ].join(","),
         transferMode: "ReturnAsStream",
       });
@@ -259,11 +260,16 @@ try {
     const composer = page.locator(".cw-main-conversation #composerInput");
     const draft = "Offline draft 组合输入";
     await composer.fill(draft);
+    const focusedEditor = await composer.elementHandle();
     await select(1);
     if (await composer.textContent() === draft) throw new Error("Draft leaked into another conversation");
+    const focusedInNext = await focusedEditor.evaluate(node => node.isConnected && node === node.ownerDocument.activeElement);
     await select(0, { tail: false });
     await page.waitForFunction(value => document.querySelector(".cw-main-conversation #composerInput")?.textContent === value, draft);
     report.draftRestored = true;
+    report.focusRetained = focusedInNext && await focusedEditor.evaluate(node => node.isConnected && node === node.ownerDocument.activeElement);
+    await focusedEditor.dispose();
+    if (!report.focusRetained) throw new Error("Switching displaced the focused composer");
     const restored = await page.waitForFunction(({ anchor, tolerance }) => {
       const scroller = document.querySelector(".cw-main-conversation .convo-scroll");
       const row = [...scroller.querySelectorAll("[data-item-id]")].find(row => row.dataset.itemId === anchor.itemId);

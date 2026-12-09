@@ -20,9 +20,10 @@ export async function applyDraftPreset(
   snapshot: OperatorStateSnapshot,
   preset: DraftSessionPreset | undefined,
   zh: boolean,
+  isCurrent: () => boolean,
   retry = false,
 ): Promise<void> {
-  if (!preset) return;
+  if (!preset || !isCurrent()) return;
   const command = async <T extends CommandName>(name: T, input: CommandInput<T>): Promise<CommandResult<T>> => {
     const handle = await client.command(name, input);
     return waitReceipt<CommandResult<T>>(client, handle.requestId);
@@ -36,7 +37,7 @@ export async function applyDraftPreset(
     await command("session.thinking.set", { level: preset.thinking });
   }
   // Partial sync can already have applied the mode to the source session.
-  if (preset.approvalMode !== undefined && (retry || snapshot.approvalMode !== preset.approvalMode)) {
+  if (isCurrent() && preset.approvalMode !== undefined && (retry || snapshot.approvalMode !== preset.approvalMode)) {
     const result = await command("permissions.mode.set", { mode: preset.approvalMode });
     if (result.syncStatus === "partial") {
       throw new Error(zh ? "权限模式仅同步到部分 Runtime，请稍后重试。" : "Permission mode synced to only some Runtimes. Please retry.");

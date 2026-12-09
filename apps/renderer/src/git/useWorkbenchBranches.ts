@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { StudioClient, WorkspaceId, GitBranchRecord, GitOperationResult } from "@omp-studio/client-contract";
 import { useI18n } from "../i18n";
 import { useConversationDom } from "../conversationWorkspace/Context";
@@ -57,7 +57,7 @@ export function useWorkbenchBranches({ client, gitWorkspaceId, realGit, preview,
     [gitWorkspaceId, rawSwitchBlock],
   );
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     loadGeneration.current += 1;
     actionGeneration.current += 1;
     setContextBranchMenuOpen(false);
@@ -73,7 +73,8 @@ export function useWorkbenchBranches({ client, gitWorkspaceId, realGit, preview,
     setSwitchCommitMessage("");
     setSwitchCommitBusy(false);
     setSwitchCommitError(undefined);
-  }, [gitWorkspaceId]);
+    return () => { loadGeneration.current++; actionGeneration.current++; };
+  }, [client, gitWorkspaceId]);
 
   const loadBranches = useCallback(async () => {
     if (gitWorkspaceId === undefined) return;

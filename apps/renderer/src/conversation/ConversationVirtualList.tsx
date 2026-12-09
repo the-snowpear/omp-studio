@@ -1,6 +1,6 @@
-import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range, type Rect, type VirtualizerOptions, type VirtualItem } from "@tanstack/react-virtual";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { lastKnownRowHeightContext, rememberRowHeightContext, rememberRowHeight, rowHeightEstimate, type RowHeightContext } from "./rowHeightCache";
+import { knownRowHeight, lastKnownRowHeightContext, rememberRowHeightContext, rememberRowHeight, rowHeightEstimate, type RowHeightContext } from "./rowHeightCache";
 import { TYPOGRAPHY_BEFORE_CHANGE, TYPOGRAPHY_CHANGE } from "../settings/typography";
 import { conversationIsFollowing, conversationScrollIdentity, isConversationReflowing, observeConversationReflow, type ConversationReflowObserver } from "./conversationReflow";
 
@@ -8,6 +8,29 @@ export const MAX_MOUNTED_CONVERSATION_ROWS = 120;
 export const CONVERSATION_OVERSCAN = 6;
 const UNMEASURED_TAIL_ROWS = 8;
 const INITIAL_OVERSCAN = 2;
+
+// The scroll element survives a document change. Reuse its last observed box
+// while the first batch of rows commits, including in a native float window.
+const viewportRects = new WeakMap<HTMLElement, Rect>();
+const observeViewport: VirtualizerOptions<HTMLElement, HTMLElement>["observeElementRect"] = (instance, notify) => {
+  const element = instance.scrollElement;
+  const Observer = element?.ownerDocument.defaultView?.ResizeObserver;
+  if (!element || !Observer) return observeElementRect(instance, notify);
+  let previous = viewportRects.get(element);
+  if (previous) notify(previous);
+  const observer = new Observer(([entry]) => {
+    if (!entry) return;
+    const box = entry.borderBoxSize?.[0];
+    const width = Math.round(box?.inlineSize ?? entry.contentRect.width);
+    const height = Math.round(box?.blockSize ?? entry.contentRect.height);
+    if (previous?.width === width && previous.height === height) return;
+    previous = { width, height };
+    viewportRects.set(element, previous);
+    notify(previous);
+  });
+  observer.observe(element, { box: "border-box" });
+  return () => observer.disconnect();
+};
 
 /** The transcript is anchored at the bottom, so when the virtualizer hands back
  *  more rows than we are willing to mount, the ones worth keeping are the last
@@ -88,13 +111,20 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
     estimateSize: (index: number) => rowHeightEstimate(keysRef.current[index], heightContext.current),
     rangeExtractor,
     measureElement: (element, entry) => {
-      const height = entry?.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height;
       const key = element.dataset.rowKey;
+      // A remounted row already has an observed height for this column and font.
+      // Its new observer will correct it if its content has changed.
+      if (!entry) {
+        const known = knownRowHeight(key, heightContext.current);
+        if (known !== undefined) return known;
+      }
+      const height = entry?.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height;
       if (key !== undefined && contextInitialized.current) rememberRowHeight(key, height, heightContext.current);
       return height;
     },
     overscan,
     enabled,
+    observeElementRect: observeViewport,
     // The first render can happen before ResizeObserver has reported the
     // scroller (and jsdom never reports one). Seed a viewport so the list does
     // not flash empty; real measurements replace it immediately.
@@ -144,11 +174,6 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
       const key = el.dataset.rowKey;
       if (key !== undefined && keysRef.current[index] === key) {
         mountedRows.current.set(key, el);
-        const height = el.getBoundingClientRect().height;
-        if (height > 0) {
-          if (contextInitialized.current) rememberRowHeight(key, height, heightContext.current);
-          virtualizer.resizeItem(index, height);
-        }
       }
     } else {
       for (const [key, node] of mountedRows.current) if (!node.isConnected) mountedRows.current.delete(key);

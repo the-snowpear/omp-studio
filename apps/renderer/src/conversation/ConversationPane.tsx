@@ -10,7 +10,6 @@ import {
   IDLE_CONVERSATION_SWITCH,
   nextConversationSwitch,
   SWITCH_SETTLE_FRAMES,
-  SWITCH_WARM_SETTLE_FRAMES,
   switchPhaseMs,
   switchVeilLeaving,
   type ConversationSwitchPhase,
@@ -26,7 +25,7 @@ import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { useConversationViewLease } from "./conversationViews";
 import { useConversationView } from "../conversationWorkspace/Context";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
-import { useConversationReading, type ConversationReadingMemory } from "./useConversationReading";
+import { readingAnchor, useConversationReading, type ConversationReadingMemory } from "./useConversationReading";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { motionReduced } from "../motion";
 import { useI18n } from "../i18n";
@@ -206,23 +205,29 @@ export function ConversationPane({
   const paintable = !pending;
   /** 过场只认会话本身：transcript revision / runtime epoch 变化（回溯、分支、重连）
    *  同样会重建 engine，但内容照旧，跟着走过场只会白闪一下。 */
-  const switchKey = state.identity?.sessionId ?? (demo ? "demo" : "");
+  const sessionKey = state.identity?.sessionId ?? (demo ? previewThreadId ?? "demo" : "");
+  const viewOwner = conversation?.ownerKey ?? conversation?.document.id;
+  const switchKey = viewOwner ? JSON.stringify([viewOwner, sessionKey]) : sessionKey;
+  const scrollIdentity = viewOwner ? JSON.stringify([viewOwner, identityKey]) : identityKey;
   const reducedMotion = motionReduced();
   const painted = useRef<PaintedBody | null>(null);
   const [switchState, dispatchSwitch] = useReducer(nextConversationSwitch, IDLE_CONVERSATION_SWITCH);
   const canFade = painted.current !== null && !reducedMotion;
+  const hasBody = !standby && !showWelcome && displayRows.length > 0;
+  const cached = hasBody && state.hydrateStatus === "resyncing";
+  const restoreAnchor = !!readingAnchor(readingMemory?.reading, state.identity?.sessionId);
   // 派生自 props 的状态：在 render 内 dispatch（React 官方许可的模式），让新阶段与
   // 新快照落进同一次提交——否则总有一帧画着「上一阶段该画的东西」，那一帧就是硬切。
   if (switchKey !== switchState.key) {
     // 欢迎面 → 欢迎面（新建会话回执把 identity 从 null 换成新会话）：屏上的面没变，
     // 走 identity 过场会把同一块欢迎页淡出再淡入，看起来就是闪一下重载。
-    if (showWelcome && painted.current?.welcome === true) {
+    if (showWelcome && (painted.current === null || painted.current.welcome)) {
       dispatchSwitch({ type: "adopt", key: switchKey });
-    } else {
-      const warm = paintable && !showWelcome && displayRows.length > 0
-        && (painted.current?.welcome === false || state.hydrateStatus === "resyncing");
-      dispatchSwitch({ type: "identity", key: switchKey, paintable, canFade, warm });
-    }
+    } else if (cached || hasBody && painted.current?.welcome === false) {
+      dispatchSwitch({ type: "cached", key: switchKey, restoreAnchor });
+    } else dispatchSwitch({ type: "identity", key: switchKey, paintable, canFade });
+  } else if (cached && (switchState.phase === "waiting" || switchState.phase === "leaving")) {
+    dispatchSwitch({ type: "cached", key: switchKey, restoreAnchor });
   } else if (pending && (switchState.phase === "idle" || switchState.phase === "revealing")) {
     dispatchSwitch({ type: "pending", canFade });
   } else if (switchState.phase === "waiting" && paintable) {
@@ -254,7 +259,7 @@ export function ConversationPane({
     // identityKey / pin 在 leaving 期间随旧屏冻结：此刻滚动编排若按新 pin 归位，
     // stickToTail 会把还在屏上的旧欢迎页拖到底部。冻结在 leaving 结束的同一提交里
     // 解开（早于 settling / 淡入），新 transcript 的 pinned 复位仍然先于可见帧。
-    identityKey: held?.identityKey ?? identityKey,
+    identityKey: held?.identityKey ?? scrollIdentity,
     itemCount: held?.itemCount ?? liveItemCount,
     loadingOlder,
     pin: held?.pin ?? livePin,
@@ -274,12 +279,12 @@ export function ConversationPane({
   // "冷 Runtime 开半天"的原因。leaving 期间又切一次会话不会重置 seq，所以这里的
   // 定时器继续跑，旧 transcript 不会因为反复点侧边栏而迟迟淡不完。
   useEffect(() => {
-    const ms = switchPhaseMs(switchState.phase, reducedMotion, switchState.warm === true);
+    const ms = switchPhaseMs(switchState.phase, reducedMotion);
     if (ms === null) return;
     const seq = switchState.seq;
     const timer = window.setTimeout(() => dispatchSwitch({ type: "elapsed", seq, paintable: paintableRef.current }), ms);
     return () => window.clearTimeout(timer);
-  }, [reducedMotion, switchState.phase, switchState.seq, switchState.warm]);
+  }, [reducedMotion, switchState.phase, switchState.seq]);
 
   /* 新 transcript 先隐身挂载两帧：第一帧让虚拟列表量真实行高，第二帧让统一的
      `.convo-doc` ResizeObserver 把 scroller 贴到底。两者完成后才淡入，用户不会看到
@@ -293,12 +298,12 @@ export function ConversationPane({
       const pendingReading = readingRestored();
       if (pendingReading) void pendingReading.then(finish); else finish();
     };
-    if (typeof requestAnimationFrame !== "function") {
+    if (switchState.warm || typeof requestAnimationFrame !== "function") {
       settle();
       return () => { cancelled = true; };
     }
     let frameId: number | null = null;
-    let remaining = switchState.warm ? SWITCH_WARM_SETTLE_FRAMES : SWITCH_SETTLE_FRAMES;
+    let remaining = SWITCH_SETTLE_FRAMES;
     const next = () => {
       remaining -= 1;
       if (remaining <= 0) {
@@ -380,7 +385,7 @@ export function ConversationPane({
         <RuntimeToolProvider {...runtimeTools} sourceSessionId={state.identity?.sessionId}><ConvoTranscript
           scrollerRef={scrollerRef}
           rows={displayRows}
-          stateScopeKey={previewThreadId ?? state.identity?.sessionId ?? ""}
+          stateScopeKey={switchKey}
           rowHeightPanelKey={JSON.stringify([execution.id, conversation?.document.ref.workspaceId, demo ? previewThreadId : identityKey,
             conversation?.view?.placement === "main" ? "main" : conversation?.view?.id ?? "standalone"])}
           {...(state.identity?.sessionId === undefined ? {} : { sessionId: state.identity.sessionId })}
@@ -408,13 +413,12 @@ export function ConversationPane({
   // leaving 期间即使新会话已经读到，也必须继续画进入过场前捕获的旧节点；此前这里会在
   // 140ms 淡出中途把 DOM 换成新 transcript，正是切换时第一次整屏跳动的来源。
   const heldBody = switchState.phase === "leaving" ? painted.current : null;
-  // key 变化的那趟 render 末尾会排队 identity/adopt dispatch，React 随即丢弃该趟 JSX
-  // 重渲——但 ref 写入不会回滚。不在这里拦下，「永远可画」的欢迎页会在 leaving 开始
-  // 前就把 painted 换成自己，旧 transcript 再也留不住，切换时整块硬切加一次淡出淡入。
-  const keysChanging = switchKey !== switchState.key;
-  if (paintable && switchState.phase !== "leaving" && !keysChanging) {
-    painted.current = { node: liveBody, itemCount: liveItemCount, contentKey: liveContentKey, rows: displayRows, welcome: showWelcome, identityKey, pin: livePin, identity: state.identity, demo };
-  }
+  // Only a committed body can be held for a later fade. A superseded render may never reach the screen.
+  useLayoutEffect(() => {
+    if (paintable && switchState.phase !== "leaving") {
+      painted.current = { node: liveBody, itemCount: liveItemCount, contentKey: liveContentKey, rows: displayRows, welcome: showWelcome, identityKey: scrollIdentity, pin: livePin, identity: state.identity, demo };
+    }
+  });
   const body = switchState.phase === "leaving" ? heldBody?.node ?? null : paintable ? liveBody : null;
   const minimapRows = standby !== undefined || showWelcome
     ? []

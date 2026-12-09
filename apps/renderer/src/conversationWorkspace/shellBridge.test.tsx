@@ -48,6 +48,19 @@ it("retains event identity while invoking the latest committed target", () => {
   expect(publish).toHaveBeenCalledOnce();
 });
 
+it("updates chrome ownership without republishing equal navigation or background props", () => {
+  const bridge = new WorkbenchShellBridge();
+  const initial = binding();
+  bridge.publish(initial);
+  const nav = bridge.getNavigation(), background = bridge.getBackground();
+  bridge.publish({ ...initial, documentId: "second", nav: { ...initial.nav } });
+  expect(bridge.getOwner()).toBe("second");
+  expect(bridge.getNavigation()).toBe(nav);
+  expect(bridge.getBackground()).toBe(background);
+  bridge.publish({ ...initial, nav: { ...initial.nav, collapsed: true } });
+  expect(bridge.getNavigation()?.collapsed).toBe(true);
+});
+
 it("does not clear a successor published before the previous document releases", async () => {
   const bridge = new WorkbenchShellBridge();
   const initial = binding();

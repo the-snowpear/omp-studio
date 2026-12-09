@@ -47,6 +47,7 @@ it("keeps one view's editor while rebinding its document and ignores departed sl
   host.element.append(editor);
   let captured = false;
   hosts.onBeforeDetach("first", () => { captured = editor.isConnected && editor.value === "draft"; });
+  hosts.captureViewReading("main-view");
   const nextSlotCleanup = hosts.attach("next", slot);
   const next = hosts.bindView("main-view", "next");
   oldSlotCleanup();

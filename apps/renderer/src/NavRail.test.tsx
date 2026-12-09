@@ -80,6 +80,20 @@ function renderRail(options: {
 }
 
 describe("AppNavRail", () => {
+  it("only follows a width change and uses the current document's dock callback", () => {
+    const first = vi.fn(), next = vi.fn();
+    const rail = (collapsed: boolean, onLayoutShift: () => void) => <I18nProvider forcedLanguage="en"><AppNavRail activeRoute="workbench" collapsed={collapsed} onLayoutShift={onLayoutShift} profile={{ displayName: "Ada", avatarSrc: "" }} update={null} onOpenUpdate={vi.fn()} onNavigate={vi.fn()} onToggleCollapsed={vi.fn()} /></I18nProvider>;
+    const view = render(rail(false, first));
+    view.container.querySelector<HTMLElement>(".app-rail")!.style.transitionDuration = "0s";
+    const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect");
+    view.rerender(rail(false, next));
+    expect(box).not.toHaveBeenCalled();
+    view.rerender(rail(true, next));
+    expect(box).toHaveBeenCalled();
+    expect(first).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledOnce();
+  });
+
   it("renders the seven primary destinations and marks the active route", () => {
     const { nav } = renderRail({ activeRoute: "home" });
     const buttons = Array.from(nav.querySelectorAll<HTMLButtonElement>(".app-rail-top .app-rail-btn"));

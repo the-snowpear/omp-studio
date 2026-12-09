@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, type ReactNode } from "react";
+import { useOwnerRef, useOwnerState, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
 import { useI18n } from "../i18n";
 import { createPortal } from "react-dom";
 import { Icon } from "../icons";
@@ -66,25 +67,26 @@ export function useUserMessageTreeConfirm(preview: boolean): {
   readonly ask: (kind: UserMessageTreeConfirmKind) => Promise<boolean>;
   readonly dialog: ReactNode;
 } {
-  const [kind, setKind] = useState<UserMessageTreeConfirmKind | null>(null);
-  const resolveRef = useRef<((ok: boolean) => void) | undefined>(undefined);
+  const { scope } = useSessionLifetime();
+  const [kind, setKind] = useOwnerState<UserMessageTreeConfirmKind | null>(scope, null);
+  const resolveRef = useOwnerRef<((ok: boolean) => void) | undefined>(scope, undefined);
   const close = useCallback((ok: boolean) => {
     const resolve = resolveRef.current;
     resolveRef.current = undefined;
     setKind(null);
     resolve?.(ok);
-  }, []);
+  }, [resolveRef, setKind]);
   const ask = useCallback((next: UserMessageTreeConfirmKind) => {
     resolveRef.current?.(false);
     return new Promise<boolean>((resolve) => {
       resolveRef.current = resolve;
       setKind(next);
     });
-  }, []);
-  useEffect(() => () => {
+  }, [resolveRef, setKind]);
+  useLayoutEffect(() => () => {
     resolveRef.current?.(false);
     resolveRef.current = undefined;
-  }, []);
+  }, [resolveRef]);
   return {
     ask,
     dialog: kind === null

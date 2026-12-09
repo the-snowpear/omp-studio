@@ -38,13 +38,13 @@ export function useConversation(input: UseConversationInput): UseConversationRes
   // The workbench consumes only low-frequency metadata. Token/tool deltas are
   // subscribed inside ConversationPane so they cannot wake the whole canvas.
   const current = useSyncExternalStore(engine.subscribeMetadata, engine.getMetadataSnapshot, engine.getMetadataSnapshot);
-  const firstBody = useRef(false);
+  const firstBody = useMemo(() => ({ marked: false }), [input.client, input.identity?.sessionId, input.preview]);
   useLayoutEffect(() => {
-    if (firstBody.current || input.preview || !(current.rows.length > 0 || current.state.hydrateStatus === "ready")) return;
-    firstBody.current = true;
+    if (firstBody.marked || input.preview || !(current.rows.length > 0 || current.state.hydrateStatus === "ready")) return;
+    firstBody.marked = true;
     sessionSwitchPerformance.mark("conversation.bodyCommit", { rows: current.rows.length });
     if (sessionSwitchPerformance.enabled()) performance.mark("conversation-body-commit");
-  }, [input.preview, current.rows.length, current.state.hydrateStatus]);
+  }, [firstBody, input.preview, current.rows.length, current.state.hydrateStatus]);
   useEffect(() => {
     if (!input.preview && input.client && (current.rows.length > 0 || ["ready", "error", "unavailable"].includes(current.state.hydrateStatus))) conversationBodyReady(input.client);
   }, [input.client, input.preview, current.rows.length, current.state.hydrateStatus]);
@@ -53,23 +53,14 @@ export function useConversation(input: UseConversationInput): UseConversationRes
      revision / epoch / client swap). It is dropped as soon as the remount has
      settled, when the target is a different session, and on unmount — a
      component that is gone must not be the last owner of a transcript window. */
-  const previous = useRef<ConversationSnapshot | undefined>(undefined);
+  const previous = useMemo<{ current?: ConversationSnapshot | undefined }>(() => ({}), [input.client]);
   const retained = input.enabled === false ? current : retainConversationWhileRemounting(current, previous.current, input.identity?.sessionId);
   if (input.enabled === false) previous.current = undefined;
   if (retained.rows.length > 0) previous.current = retained;
   else if (current.state.hydrateStatus === "ready" || current.state.hydrateStatus === "error" || current.state.hydrateStatus === "unavailable") previous.current = undefined;
   if (previous.current !== undefined && previous.current.state.identity?.sessionId !== input.identity?.sessionId) previous.current = undefined;
-  useEffect(() => () => { previous.current = undefined; }, []);
-  const callbacks = useRef({
-    loadOlder: () => engine.loadOlder(), reload: () => engine.reload(), restoreFromUser: (itemId: string) => engine.restoreFromUser(itemId),
-    trackPending: (pending: PendingUser) => engine.trackPending(pending), failPending: (requestId: string, error: string) => engine.failPending(requestId, error), dropPending: (requestId: string) => engine.dropPending(requestId),
-    settleOpenTurns: () => engine.settleOpenTurns(),
-  });
-  callbacks.current = { loadOlder: () => engine.loadOlder(), reload: () => engine.reload(), restoreFromUser: (itemId) => engine.restoreFromUser(itemId), trackPending: (pending) => engine.trackPending(pending), failPending: (requestId, error) => engine.failPending(requestId, error), dropPending: (requestId) => engine.dropPending(requestId), settleOpenTurns: () => engine.settleOpenTurns() };
-  const stable = useRef({
-    loadOlder: () => callbacks.current.loadOlder(), reload: () => callbacks.current.reload(), restoreFromUser: (itemId: string) => callbacks.current.restoreFromUser(itemId),
-    trackPending: (pending: PendingUser) => callbacks.current.trackPending(pending), failPending: (requestId: string, error: string) => callbacks.current.failPending(requestId, error), dropPending: (requestId: string) => callbacks.current.dropPending(requestId),
-    settleOpenTurns: () => callbacks.current.settleOpenTurns(),
-  }).current;
-  return { ...retained, engine, ...stable };
+  useEffect(() => () => { previous.current = undefined; }, [previous]);
+  // An action started in A always talks to A's engine, including after A → B → A.
+  return { ...retained, engine, loadOlder: engine.loadOlder, reload: engine.reload, restoreFromUser: engine.restoreFromUser,
+    trackPending: engine.trackPending, failPending: engine.failPending, dropPending: engine.dropPending, settleOpenTurns: engine.settleOpenTurns };
 }

@@ -33,6 +33,7 @@ interface ExecutionTargetContextValue {
 const Context = createContext<ExecutionTargetContextValue>({ id: null, kind: "local", wsl: undefined, refreshWsl() {}, name: "This computer", inventory: { profiles: [], statuses: [] }, api: undefined, inventoryError: "", syncRevision: 0, syncError: "", refresh: async () => {}, connect: async () => {}, cancelConnection: async () => {}, select: async () => {}, openDirectory: () => {}, directoryRequest: 0, memory: new Map() });
 export function useExecutionTarget() { return useContext(Context); }
 interface TargetRegistry {
+  existingClient(id: string | null): StudioClient | undefined;
   client(id: string | null): StudioClient;
   readyClient(id: string | null): Promise<StudioClient>;
   scope(id: string | null, memoryKey: string): ExecutionTargetContextValue;
@@ -305,6 +306,7 @@ export function ExecutionTargets({ client, children }: { client: StudioClient; c
   const preparingProfile = preparing && rawInventory.profiles.find(profile => profile.id === preparing.id);
   const activeClient = id === null ? client : clientFor(id);
   const registry: TargetRegistry = {
+    existingClient: target => target === null ? client : clients.current.get(target),
     client: target => target === null ? client : clientFor(target),
     readyClient: async target => { if (target === null) return client; await synchronize(target); return clientFor(target); },
     scope: (target, key) => {

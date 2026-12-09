@@ -1041,7 +1041,7 @@ export function CapabilitiesPage({
   };
 
   return (
-    <div className="page-wide">
+    <div className="page-wide cap-page">
       {forgetting ? <ForgetSkillDialog name={forgetting} client={client} sessionId={sessionId}
         onCancel={() => setForgetting(undefined)}
         onForgot={() => {

@@ -36,14 +36,17 @@ export function rememberRowHeight(key: string, height: number, context?: RowHeig
   heights.set(entry, height);
   if (heights.size > MAX_ROW_HEIGHT_ENTRIES) heights.delete(heights.keys().next().value!);
 }
-export function rowHeightEstimate(key: string | undefined, context?: RowHeightContext): number {
-  if (key === undefined) return DEFAULT_ROW_ESTIMATE;
+export function knownRowHeight(key: string | undefined, context?: RowHeightContext): number | undefined {
+  if (key === undefined) return undefined;
   const entry = cacheKey(key, context);
   const remembered = heights.get(entry);
-  if (remembered === undefined) return DEFAULT_ROW_ESTIMATE;
+  if (remembered === undefined) return undefined;
   heights.delete(entry);
   heights.set(entry, remembered);
   return remembered;
+}
+export function rowHeightEstimate(key: string | undefined, context?: RowHeightContext): number {
+  return knownRowHeight(key, context) ?? DEFAULT_ROW_ESTIMATE;
 }
 /** Explicit typography invalidation or test reset. Width changes do not call it. */
 export function resetRowHeightCache(): void {

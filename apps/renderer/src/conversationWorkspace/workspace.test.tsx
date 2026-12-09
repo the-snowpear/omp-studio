@@ -8,6 +8,21 @@ import { PanelHosts } from "../dock/hosts";
 const a = { targetId: null, workspaceId: "a", sessionId: "chat-a" };
 const b = { targetId: "ssh-b", workspaceId: "b", sessionId: "chat-b" };
 describe("conversation workspace", () => {
+  it("captures the displayed reading position before a selection reaches the window and sidebar", () => {
+    const store = new ConversationWorkspaceStore(null), view = store.open(a), first = store.documentFor(view)!;
+    store.hosts.bindView(view, first.id);
+    const captures: string[] = [];
+    const stop = store.hosts.onBeforeDetach(first.id, () => { captures.push(store.manager.get(view)!.content.documentId); });
+    let capturedBeforePublication = false;
+    const off = store.subscribe(() => { capturedBeforePublication = captures.length > 0; });
+    store.openFromDirectory(b);
+    expect(capturedBeforePublication).toBe(true);
+    expect(captures).toEqual([first.id]);
+    store.hosts.bindView(view, store.documentFor(view)!.id);
+    expect(captures).toHaveLength(1);
+    stop(); off();
+  });
+
   it("keeps the mounted view key across main selection, float, dock and new draft", () => {
     const store = new ConversationWorkspaceStore(null);
     const view = store.open(a), first = store.mountedViews()[0]!;

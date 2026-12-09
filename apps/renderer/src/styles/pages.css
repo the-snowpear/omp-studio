@@ -802,7 +802,7 @@ img.profile-edit-avatar-img { display: block; }
 /* 能力中心 / 设置：.page-body 不再滚动。标题与侧栏钉在视口里，
    每个标签面板自己滚 —— 切页时两层叠在同一视口里交叉淡入，
    高度塌缩不会把整页弹回顶部。 */
-.page-body:has(.cap-layout),
+.page-body[data-route="capabilities"],
 .page-body:has(.set-layout),
 .page-body:has(.stats-page),
 .page-body:has(.hub-page.is-chat-preview),
@@ -820,14 +820,14 @@ img.profile-edit-avatar-img { display: block; }
   width: 100%;
   min-height: 0;
 }
-.page-body:has(.cap-layout) > .page-wide {
+.page-body > .cap-page {
   flex: 1;
   min-height: 0;
   width: 100%;
   display: flex;
   flex-direction: column;
 }
-.page-body:has(.cap-layout) > .page-wide > :not(.cap-layout) {
+.cap-page > :not(.cap-layout) {
   flex-shrink: 0;
 }
 .page-body:has(.set-layout) > .page-wide {

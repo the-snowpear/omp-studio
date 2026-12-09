@@ -477,6 +477,7 @@ describe("回归：筛选 / 预览 / 失败分类", () => {
     fireEvent.click(screen.getByRole("button", { name: "筛选事件" }));
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "仅显示错误与关键节点" }));
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "显示全部节点" }));
+    await paintMinimap();
 
     const active = view.container.querySelector(".mm-mark.active");
     expect(active).not.toBeNull();

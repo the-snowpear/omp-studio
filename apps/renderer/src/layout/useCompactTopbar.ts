@@ -8,17 +8,17 @@ export function useCompactTopbar(widthSource?: HTMLElement | null) {
     const element = ref.current;
     if (!element) return;
     const source = widthSource ?? element;
-    const sync = () => {
-      const width = source.clientWidth;
+    const Observer = source.ownerDocument.defaultView?.ResizeObserver ?? globalThis.ResizeObserver;
+    if (!Observer) return;
+    const observer = new Observer(([entry]) => {
+      const width = entry?.borderBoxSize?.[0]?.inlineSize ?? entry?.contentRect.width;
       // Detached (an inactive conversation's top bar) or not laid out yet: keep the last tier.
       if (!width) return;
       const mode = width <= 520 ? "narrow" : width <= 1000 ? "compact" : "full";
       if (element.dataset.chromeSize !== mode) element.dataset.chromeSize = mode;
-    };
-    sync();
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(sync);
-    observer?.observe(source);
-    return () => observer?.disconnect();
+    });
+    observer.observe(source, { box: "border-box" });
+    return () => observer.disconnect();
   }, [widthSource]);
   return ref;
 }

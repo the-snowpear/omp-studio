@@ -76,13 +76,17 @@ export class DocumentHosts {
   private viewOwners = new Map<string, symbol>();
   private detachListeners = new Map<string, Set<() => void>>();
   existing(id: string) { return this.hosts.get(id); }
+  /** A cold selection can still be pending. Capture the document actually on screen. */
+  captureViewReading(viewId: string) {
+    const bound = this.views.get(viewId);
+    if (bound) for (const listener of this.detachListeners.get(bound.documentId) ?? []) listener();
+  }
   /** Commit only: a view keeps its DOM while document-scoped consumers rebind. */
   bindView(viewId: string, documentId: string): ConversationHost {
     const previous = this.views.get(viewId);
     if (previous?.documentId === documentId) return previous.host;
     const host = previous?.host ?? this.get(documentId);
     if (previous) {
-      for (const listener of this.detachListeners.get(previous.documentId) ?? []) listener();
       if (this.hosts.get(previous.documentId) === host) this.hosts.delete(previous.documentId);
       this.owners.delete(previous.documentId);
       this.slots.delete(previous.documentId); this.previews.delete(previous.documentId);
@@ -244,6 +248,8 @@ export class DocumentHosts {
     const element = host[part];
     const viewSlot = part === "element" ? this.slotForView(id) : undefined;
     const destination = this.previews.get(id)?.[part] ?? viewSlot ?? this.slots.get(id)?.[part];
+    const inPlace = destination ? element.parentElement === destination : !element.parentNode && element.ownerDocument === document;
+    if (inPlace && (part !== "element" || host.surface === element.ownerDocument)) return;
     if (part === "element" && element.isConnected && element.parentElement !== destination) {
       for (const listener of this.detachListeners.get(id) ?? []) listener();
     }
@@ -261,7 +267,8 @@ export class DocumentHosts {
       host.surface = element.ownerDocument;
       for (const listener of host.listeners) listener();
     }
-    host.tools?.hosts.flush();
+    if (part === "element") host.tools?.hosts.flush();
+    else host.tools?.hosts.schedule();
   }
   private slotForView(documentId: string): HTMLElement | undefined {
     for (const [id, view] of this.views) if (view.documentId === documentId) return this.viewSlots.get(id);

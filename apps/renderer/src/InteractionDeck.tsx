@@ -1,3 +1,4 @@
+import { useConversationOwner, useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ClientInteraction, InteractionResponseValue } from "@omp-studio/client-contract";
 import { ApprovalCard } from "./deck/ApprovalCard";
@@ -317,7 +318,9 @@ export function InteractionDeck({ interaction, onRespond, onRefresh, disabled, l
   const zh = resolvedLanguage === "zh";
   useFormInteractionLifecycle(interaction);
   useEffect(() => { if (interaction?.kind === "form" && leaving) closeFormSession(interaction); }, [interaction?.interactionId, interaction?.leaseGeneration, leaving]);
-  const [notice, setNotice] = useState<ExternalApprovalResolution | null>(externalResolution ?? null);
+  const owner = useConversationOwner();
+  const { scope } = useSessionLifetime();
+  const [notice, setNotice] = useOwnerState<ExternalApprovalResolution | null>(scope, externalResolution ?? null);
   useEffect(() => { if (externalResolution) setNotice(externalResolution); }, [externalResolution]);
   useEffect(() => {
     if (!notice) return;
@@ -329,14 +332,14 @@ export function InteractionDeck({ interaction, onRespond, onRefresh, disabled, l
       : notice.approved === false ? (zh ? "已由外部扩展拒绝" : "Denied by external extension")
         : (zh ? "已由外部扩展处理" : "Resolved by external extension")}
   </p> : null;
-  if (interaction?.kind === "form") return <>{resolutionNotice}<LiveFormQueue key={`${interaction.interactionId}:${interaction.leaseGeneration}`} interaction={interaction} onRespond={onRespond} readForm={readForm} disabled={disabled} {...(leaving === undefined ? {} : { leaving })} /></>;
+  if (interaction?.kind === "form") return <>{resolutionNotice}<LiveFormQueue key={`${owner}:${interaction.interactionId}:${interaction.leaseGeneration}`} interaction={interaction} onRespond={onRespond} readForm={readForm} disabled={disabled} {...(leaving === undefined ? {} : { leaving })} /></>;
   if (interaction === null || externalApprovalMatches(interaction, externalResolution)) {
     return <>{resolutionNotice}<div className="deck" role="region" aria-label={zh ? "待处理的审批与提问" : "Pending approvals & questions"} /></>;
   }
   if (interaction.kind === "ask" || interaction.kind === "select") {
     return (
       <>{resolutionNotice}<LiveAskQueue partialAsk={partialAsk}
-        key={`${interaction.interactionId}:${interaction.leaseGeneration}`}
+        key={`${owner}:${interaction.interactionId}:${interaction.leaseGeneration}`}
         interaction={interaction}
         onRespond={onRespond}
         disabled={disabled}
@@ -345,7 +348,7 @@ export function InteractionDeck({ interaction, onRespond, onRefresh, disabled, l
     );
   }
   return (
-    <>{resolutionNotice}<PromptDeckShell key={`${interaction.interactionId}:${interaction.leaseGeneration}`} interaction={interaction} onRespond={onRespond} onRefresh={onRefresh} disabled={disabled} leaving={leaving === true} /></>
+    <>{resolutionNotice}<PromptDeckShell key={`${owner}:${interaction.interactionId}:${interaction.leaseGeneration}`} interaction={interaction} onRespond={onRespond} onRefresh={onRefresh} disabled={disabled} leaving={leaving === true} /></>
   );
 }
 

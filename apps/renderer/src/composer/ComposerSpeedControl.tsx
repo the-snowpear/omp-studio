@@ -1,5 +1,6 @@
 import { AppSelect } from "../AppSelect";
-import { useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
+import { useOwnerRef, useOwnerState, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type {
   SessionSpeedState,
@@ -26,13 +27,14 @@ export function ComposerSpeedControl({
   const { preview } = usePreviewMode();
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const [speed, setSpeed] = useState<SessionSpeedState>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>();
-  const [confirm, setConfirm] = useState<StudioSpeed>();
-  const generation = useRef(0);
-  const lock = useRef(false);
-  const writes = useRef(0);
+  const { scope } = useSessionLifetime();
+  const [speed, setSpeed] = useOwnerState<SessionSpeedState>(scope);
+  const [busy, setBusy] = useOwnerState(scope, false);
+  const [error, setError] = useOwnerState<unknown>(scope);
+  const [confirm, setConfirm] = useOwnerState<StudioSpeed>(scope);
+  const generation = useOwnerRef(scope, 0);
+  const lock = useOwnerRef(scope, false);
+  const writes = useOwnerRef(scope, 0);
   useEffect(() => {
     const epoch = ++generation.current;
     lock.current = false;
@@ -74,7 +76,7 @@ export function ComposerSpeedControl({
       generation.current++;
       unsubscribe?.();
     };
-  }, [client, sessionId, modelSelector, available, preview, previewSelected]);
+  }, [scope, client, sessionId, modelSelector, available, preview, previewSelected]);
   async function apply(value: StudioSpeed) {
     if (
       !speed?.model ||
