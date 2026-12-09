@@ -93,14 +93,18 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
   const pinnedKey = revealKey ?? anchorKey;
   const anchorIndex = pinnedKey === null ? -1 : itemKeys.indexOf(pinnedKey);
   const rangeExtractor = useCallback((range: Range) => conversationRange(range, anchorIndex), [anchorIndex]);
+  const marginRowCount = useRef(-1);
   /** Offset from the scroller's scroll origin to the top of the list. Measured
    *  against the scroller itself rather than via `offsetTop`, whose reference is
    *  whichever ancestor happens to be positioned. */
   const measureMargin = useCallback(() => {
     const host = hostRef.current; const scroller = scrollerRef?.current;
     if (host === null || scroller === null || scroller === undefined) return;
-    const next = host.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    const bounds = host.getBoundingClientRect();
+    const next = bounds.top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    marginRowCount.current = keysRef.current.length;
     setScrollMargin((current) => Math.abs(current - next) < 0.5 ? current : next);
+    return bounds.width;
   }, [scrollerRef]);
   const virtualizer = useVirtualizer<HTMLElement, HTMLElement>({
     count: itemKeys.length,
@@ -230,7 +234,7 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
   // （长审查会话吃到 GB 级内存）。下方 ResizeObserver 已观察 host / scroller / parent，
   // 任何上方兄弟高度变化都会触发回调重测 margin；此处只需挂载时定初值、并在行集
   // 变化（结构重挂）时补一次。
-  useLayoutEffect(() => { if (enabled) measureMargin(); }, [enabled, measureMargin, itemKeys.length]);
+  useLayoutEffect(() => { if (enabled && marginRowCount.current !== itemKeys.length) measureMargin(); }, [enabled, measureMargin, itemKeys.length]);
   const visible = capVirtualItems(virtualizer.getVirtualItems());
   if (!enabled) return <>{itemKeys.map((key, index) => <div key={key}>{renderItem(index)}</div>)}</>;
   // A newly opened/animated panel can be mounted before it has a non-zero

@@ -33,7 +33,7 @@ function mountConversation() {
     host,
     beforeEvent: "test-before",
     changeEvent: "test-change",
-    measureMargin: vi.fn(),
+    measureMargin: () => 900,
     measure,
     pinRow,
   });
@@ -52,6 +52,7 @@ describe("conversation reflow transaction", () => {
     const view = mountConversation();
     const release = registerConversationScroll(view.scroller, "thread-2", () => false);
     try {
+      expect(view.measure.mock.calls).toEqual([[900]]);
       cancelConversationReflow(view.scroller);
       vi.advanceTimersToNextFrame();
       expect(view.row.getBoundingClientRect).not.toHaveBeenCalled();

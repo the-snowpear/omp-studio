@@ -151,7 +151,7 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
   host: HTMLElement;
   beforeEvent: string;
   changeEvent: string;
-  measureMargin: () => void;
+  measureMargin: () => number | undefined;
   measure: (width: number) => void;
   pinRow: (key: string | null) => void;
 }): ConversationReflowObserver {
@@ -303,6 +303,10 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
   observer?.observe(host, { box: "border-box" });
   observer?.observe(scroller);
   if (host.parentElement !== null) observer?.observe(host.parentElement);
+  // Seed heights while the first rows are still mounted. The existing margin
+  // measurement already has their column width; only the reader snapshot waits.
+  const initialWidth = measureMargin();
+  if (initialWidth !== undefined) measureAt(initialWidth);
   scheduleSnapshot();
   return {
     afterCommit: () => { restore(); },
