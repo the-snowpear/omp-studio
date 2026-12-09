@@ -28,6 +28,8 @@ import type { StudioCommandManifestService } from "../services/command-manifest-
 import type { ConversationProjectorHub } from "../services/conversation-projector-hub";
 import type { StudioFastPrewalkService } from "../services/fast-prewalk-service";
 import type { StudioForkService } from "../services/fork-service";
+import type { StudioForkGrantsService } from "../services/fork-grants-service";
+import type { StudioRewindService } from "../services/rewind-service";
 import type { StudioHandoffService } from "../services/handoff-service";
 import type { StudioInteractionGateway } from "../services/interaction-port";
 import type { StudioJobService } from "../services/job-service";
@@ -92,6 +94,8 @@ export interface StudioHostRuntime {
 		prediction?: StudioPredictionService;
 		tree: StudioTreeService;
 		fork: StudioForkService;
+		forkGrants: StudioForkGrantsService;
+		rewind: StudioRewindService;
 		handoff: StudioHandoffService;
 		fastPrewalk: StudioFastPrewalkService;
 		commands: StudioCommandManifestService;
@@ -206,7 +210,9 @@ export function createStudioHostRuntime(
 	resumedFromSessionId?: string,
 	mcpManager?: MCPManager,
 ): StudioHostRuntime {
+	const runtimeId = createRuntimeId();
 	const graph = createStudioRuntimeServices({
+		runtimeId,
 		session,
 		bridgeConfig,
 		tanCustomTools,
@@ -217,7 +223,7 @@ export function createStudioHostRuntime(
 	const shutdownSignal = Promise.withResolvers<void>();
 	let shutdownRequested = false;
 	return Object.freeze({
-		runtimeId: createRuntimeId(),
+		runtimeId,
 		...(resumedFromSessionId ? { resumedFromSessionId } : {}),
 		runtimeEpoch: bridgeConfig.runtimeEpoch as number,
 		get sessionId() {

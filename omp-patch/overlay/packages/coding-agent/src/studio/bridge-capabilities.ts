@@ -82,6 +82,10 @@ export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	"session.tree.navigate",
 	"session.tree.branch",
 	"session.fork",
+	"session.fork.nonDestructive",
+	"session.rewind",
+	"session.rewind.execute",
+	"session.rewind.undo",
 	"session.handoff",
 	"session.model.set",
 	"session.thinking.set",
@@ -96,6 +100,7 @@ export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	"remoteUi.standard",
 	"remoteUi.leaseGeneration",
 	"studio.locale",
+	"studio.forkGrants",
 	"tui.manualCompatibility",
 ] as const;
 

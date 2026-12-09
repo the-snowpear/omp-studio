@@ -3355,7 +3355,7 @@ index 2f770b4217..4860531120 100644
  {% if hasMcpMount %}
  MCP servers (ephemeral, this session):
 diff --git a/packages/coding-agent/src/sdk.ts b/packages/coding-agent/src/sdk.ts
-index 065e8e454c..76271b348b 100644
+index 065e8e454c..ace64fdb8f 100644
 --- a/packages/coding-agent/src/sdk.ts
 +++ b/packages/coding-agent/src/sdk.ts
 @@ -1,4 +1,5 @@
@@ -3364,7 +3364,15 @@ index 065e8e454c..76271b348b 100644
  import { ChangeJournal } from "./commit/selective/journal";
  import { createCommitPrelude } from "./commit/selective/prelude-definition";
  import { cfgDisasmBackend } from "./disasm/active";
-@@ -327,6 +328,7 @@ import { AgentOutputManager } from "./task/output-manager";
+@@ -278,6 +279,7 @@ import { kUsageLimitRequestProvider } from "./session/turn-recovery";
+ import { getReadableCompactionEntry, getRestorableSessionModels } from "./session/session-context";
+ import { completionRecord, journalCompletion } from "./session/model-usage-journal";
+ import { SessionManager } from "./session/session-manager";
++import { isUserRequestEntry } from "./session/transcript/transcript-entry";
+ import { cfgOffline } from "./config/auxiliary-model-policy";
+ import { SHAPE_RULE } from "./spotlight/shape";
+ import { buildCallContext } from "./spotlight/context";
+@@ -327,6 +329,7 @@ import { AgentOutputManager } from "./task/output-manager";
  import { wrapStreamFnWithProviderConcurrency } from "./task/provider-concurrency";
  import { sessionDelegationBias } from "./task/prompt-policy";
  import { spawnRootSessionId } from "./task/root-session";
@@ -3372,7 +3380,7 @@ index 065e8e454c..76271b348b 100644
  import { isScoutSpawnable } from "./task/spawn-policy";
  import { isMainThread } from "./thread/identity";
  import type { StructuredSubagentSchemaMode } from "./task/task-details";
-@@ -392,7 +394,12 @@ import { createBrowserPrelude } from "./tools/browser/host-prelude";
+@@ -392,7 +395,12 @@ import { createBrowserPrelude } from "./tools/browser/host-prelude";
  import { isMCPToolName, normalizeToolNames, presentationOrder } from "./tools/builtin-names";
  import { createRatchetPrelude } from "./ratchet/prelude-definition";
  import { createArchivePrelude } from "./archive/prelude-definition";
@@ -3386,7 +3394,7 @@ index 065e8e454c..76271b348b 100644
  import { isIrcEnabled } from "./irc/messaging";
  import { imageGenTool } from "./tools/image-gen";
  import { isFindEnabled } from "./tools/jfind";
-@@ -1130,6 +1137,8 @@ export interface CreateAgentSessionOptions {
+@@ -1130,6 +1138,8 @@ export interface CreateAgentSessionOptions {
  	 * Print, RPC, ACP and subagent sessions read replies as text. Default: false.
  	 */
  	tuiTranscript?: boolean;
@@ -3395,7 +3403,7 @@ index 065e8e454c..76271b348b 100644
  	/**
  	 * Name the unnamed session from the operator's messages once each reply begins
  	 * (see `title.generator`). Only the interactive TUI sets this; ignored for subagents. Default: false.
-@@ -1179,8 +1188,8 @@ export interface CreateAgentSessionResult {
+@@ -1179,8 +1189,8 @@ export interface CreateAgentSessionResult {
  	session: AgentSession;
  	/** Extensions result (loaded extensions + runtime) */
  	extensionsResult: LoadExtensionsResult;
@@ -3406,7 +3414,7 @@ index 065e8e454c..76271b348b 100644
  	/** MCP manager for server lifecycle management (undefined if MCP disabled) */
  	mcpManager?: MCPManager;
  	/** Warning if session was restored with a different model than saved */
-@@ -1971,6 +1980,7 @@ export function createAutoLearnCaptureRunner(
+@@ -1971,6 +1981,7 @@ export function createAutoLearnCaptureRunner(
   * ```
   */
  export async function createAgentSession(options: CreateAgentSessionOptions = {}): Promise<CreateAgentSessionResult> {
@@ -3414,7 +3422,7 @@ index 065e8e454c..76271b348b 100644
  	registerLocalInferenceApi();
  	const extensionRoots = options.extensionRoots?.();
  	const explicit = extensionRoots?.explicit ?? options.additionalExtensionPaths ?? [];
-@@ -2216,6 +2226,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2216,6 +2227,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  	const agentKind: AgentKind = isSubagentSession ? SUB_AGENT_RULE_NAME : MAIN_AGENT_RULE_NAME;
  	// Visuals (Mermaid, SVG figures, table charts) are drawn only in the top-level TUI transcript.
  	const tuiTranscript = options.tuiTranscript === true && !isSubagentSession;
@@ -3422,7 +3430,7 @@ index 065e8e454c..76271b348b 100644
  	const resolvedAgentName = (options.agentName ?? agentKind).trim().toLowerCase();
  	const rawRulesPromise =
  		options.rules !== undefined
-@@ -2777,12 +2788,13 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2777,12 +2789,13 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			isToolActive: name => activeToolNames.has(name),
  			setActiveToolNames,
  			toolRegistry,
@@ -3438,7 +3446,34 @@ index 065e8e454c..76271b348b 100644
  			// Explicit resolvers retain their existing pass-through contract. Ordinary
  			// sessions inherit stored affinity into the child's own provider session.
  			getApiKey: options.getApiKey,
-@@ -3044,6 +3056,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -2919,10 +2932,26 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 				// Session artifacts (local:// plans, outputs) are never commit material.
+ 				if (!journal || change.path.startsWith(`${journal.dir}${path.sep}`)) return;
+ 				const owner = change.agent ?? journalAgent;
++				// Child turns are not in the root tree, and a background task can outlive the turn that spawned it.
++				const turnEntryId = isSubagentSession
++					? undefined
++					: sessionManager
++							.getBranch()
++							.findLast(
++								entry =>
++									isUserRequestEntry(entry) &&
++									!(
++										entry.type === "message" &&
++										entry.message.role === "user" &&
++										(entry.message.synthetic === true ||
++											(entry.message.steering === true && entry.message.attribution !== "user"))
++									),
++							)?.id;
+ 				journal.recordChange({
+ 					agent: owner.agent,
+ 					parent: owner.parent,
+ 					tool: change.tool,
++					turnEntryId,
+ 					path: change.path,
+ 					before: change.before,
+ 					after: change.after,
+@@ -3044,6 +3073,8 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			return [...enabled, ...mcpNamespaces.preludes(evalBound, taken)];
  		};
  		toolSession.getEvalPreludes = getEvalPreludes;
@@ -3447,7 +3482,7 @@ index 065e8e454c..76271b348b 100644
  		// SessionTools owns the advertised snapshot; before it exists the base
  		// prompt is built from, and therefore advertises, the live set.
  		toolSession.getAdvertisedEvalPreludes = () => session?.getAdvertisedEvalPreludes() ?? getEvalPreludes();
-@@ -4531,13 +4545,18 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4531,13 +4562,18 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		// `auto` enforces the per-model policy (inline for Gemini, off otherwise), so
  		// a mid-session model switch re-decides it. Prompt and agent (description
  		// pruning) must agree: every prompt rebuild re-syncs the agent's pruning.
@@ -3468,7 +3503,7 @@ index 065e8e454c..76271b348b 100644
  		// The process agent dir uses the process-wide store; a session rooted in
  		// another agent dir keeps its own, closed when the session is disposed.
  		// Either opens only when a hint is first looked up, so a session that
-@@ -4591,8 +4610,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4591,8 +4627,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			toolNames,
  			tools,
  			toolCommands,
@@ -3479,7 +3514,7 @@ index 065e8e454c..76271b348b 100644
  			let activeRepoContext = initialActiveRepoContext;
  			// Re-discover rules and context files from disk on every session-scoped
  			// rebuild. The rule buckets are otherwise frozen at
-@@ -4603,7 +4624,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4603,7 +4641,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			// injection state is retained only for rule names that remain registered.
  			// Sessions handed an explicit rule set (subagents inherit the parent's) keep it
  			// but still re-bucket, so live `ttsr.*` filter changes apply to them too.
@@ -3488,7 +3523,7 @@ index 065e8e454c..76271b348b 100644
  				const disabledExtensions = [...cfgDisabledExtensions.get(settings)];
  				// These reads share only the cwd and discovery scope. Start them together:
  				// a slow repository lookup must not delay context files or rules, including
-@@ -4653,31 +4674,40 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4653,31 +4691,40 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  					setActiveRules(nextActiveRules);
  				}
  			}
@@ -3545,7 +3580,7 @@ index 065e8e454c..76271b348b 100644
  				};
  			}
  
-@@ -4752,9 +4782,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4752,9 +4799,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			const appendPrompt = composeAppendPrompt(appendParts, options.appendSystemPrompt);
  			// Owned/in-band tool dialects (non-native) require the full functions-
  			// namespace catalog; native tool calling lets the compact name list suffice.
@@ -3557,7 +3592,7 @@ index 065e8e454c..76271b348b 100644
  				const treeRoot = path.resolve(promptCwd);
  				const treeEpoch = hasSession ? session.transcriptEpoch : 0;
  				const conversation = sessionManager.getSessionId();
-@@ -4827,7 +4857,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4827,7 +4874,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				eagerTasksAlways: agentKind === "main" && cfgTaskEager.get(settings) === "always",
  				taskBatch: cfgTaskBatch.get(settings),
  				scoutAvailable: isScoutSpawnable(cfgTaskDisabledAgents.get(settings), options.spawns ?? "*"),
@@ -3566,7 +3601,7 @@ index 065e8e454c..76271b348b 100644
  				taskIrcEnabled: !restrictToolNames && isIrcEnabled(settings, options.taskDepth ?? 0, isSubagentSession),
  				autoQaEnabled: !restrictToolNames && isAutoQaEnabled(settings),
  				ovnfs: ovnfsCommand(settings),
-@@ -4836,13 +4866,13 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4836,13 +4883,13 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				resultShaping: spotlightExperiment && toolNames.includes("read") ? SHAPE_RULE : undefined,
  				workspaceTree: workspaceTreePromise ?? emptyWorkspaceTree,
  				includeWorkspaceTree,
@@ -3583,7 +3618,7 @@ index 065e8e454c..76271b348b 100644
  				includeModelInPrompt: cfgIncludeModelInPrompt.get(settings),
  				personality: agentKind === "sub" ? "none" : cfgPersonality.get(settings),
  				subagent: agentKind === "sub",
-@@ -4864,6 +4894,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -4864,6 +4911,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				systemPrompt: typeof customPrompt === "string" ? [customPrompt] : customPrompt,
  				// The viewer attributes only default blocks the callback left unchanged.
  				sources: defaultPrompt.sources,
@@ -3591,7 +3626,7 @@ index 065e8e454c..76271b348b 100644
  			};
  		};
  
-@@ -5022,7 +5053,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5022,7 +5070,11 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  		}
  
  		setSessionActiveToolNames(initialToolNames);
@@ -3604,7 +3639,7 @@ index 065e8e454c..76271b348b 100644
  			"buildSystemPrompt",
  			rebuildSystemPrompt,
  			initialToolNames,
-@@ -5173,7 +5208,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5173,7 +5225,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			await extensionRunner.emitAfterProviderResponse(response, model, signal);
  		};
  
@@ -3613,7 +3648,7 @@ index 065e8e454c..76271b348b 100644
  			toolContextStore.setUIContext(uiContext, hasUI);
  		};
  
-@@ -5857,6 +5892,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5857,6 +5909,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			convertToLlm: convertToLlmFinal,
  			rebuildSystemPrompt,
  			systemPromptSources,

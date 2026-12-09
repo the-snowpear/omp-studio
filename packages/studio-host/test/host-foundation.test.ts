@@ -12,6 +12,8 @@ import {
   encodeFrame,
   parseStudioHelloRequest,
   type StudioHelloResponse,
+  type StudioForkGrantPackage,
+  type StudioForkGrantRequest,
   type StudioComputerQueryRequest,
   type StudioComputerEventEnvelope,
   COMPUTER_WORKSPACE_KINDS,
@@ -138,6 +140,7 @@ async function listenForHello(
     snapshot?: (requestId: string, hello: StudioHelloResponse) => StudioSnapshotResponse;
     onRequest?: (request: StudioRequest, socket: Socket, hello: StudioHelloResponse) => void;
     onComputerQuery?: (request: StudioComputerQueryRequest, socket: Socket, hello: StudioHelloResponse) => void;
+    onForkGrants?: (request: StudioForkGrantRequest, socket: Socket, hello: StudioHelloResponse) => void;
     onTimeTravelResult?: (result: { requestId: string; error?: string }) => void;
     onLocale?: (locale: "zh" | "en") => void;
   } = {},
@@ -174,6 +177,10 @@ async function listenForHello(
               continue;
             }
             socket.write(response);
+            continue;
+          }
+          if ((frame.body as { type?: unknown }).type === "studio.forkGrants.request" && negotiated && hooks.onForkGrants) {
+            hooks.onForkGrants(frame.body as StudioForkGrantRequest, socket, negotiated);
             continue;
           }
           if ((frame.body as { type?: unknown }).type === "computer.query" && negotiated && hooks.onComputerQuery) {
@@ -2411,6 +2418,109 @@ for (const supported of [true, false]) {
     } finally {
       controller.dispose(); client.close(); await bridge.close();
     }
+  });
+}
+
+for (const supported of [true, false]) {
+  test(`fork authorization stays private and capability-gated (${supported ? "current" : "legacy"})`, async () => {
+    const token = "fork-private-fixture";
+    const handoff: StudioForkGrantPackage = { transferId: "fork-transfer", sourceRuntimeInstanceId: "runtime-instance-1" as RuntimeInstanceId,
+      sourceRuntimeEpoch: epoch, sourceSessionId: "source", newSessionId: "clone", expiresAt: Date.now() + 60_000,
+      grants: [{ id: "ephemeral-1", value: "private-fixture-value", ephemeral: true, n: 1 }] };
+    const privateRequests: StudioForkGrantRequest[] = [];
+    let commands = 0, events = 0, publications = 0;
+    const diagnostics: string[] = [];
+    const bridge = await listenForHello(hello => {
+      const result = helloResponse(hello, token);
+      if (supported) result.capabilityManifest.capabilities.push({ id: "studio.forkGrants", grade: "stable", version: 1, evidence: "fixture" });
+      return result;
+    }, {
+      onRequest() { commands++; },
+      onForkGrants(request, socket, hello) {
+        privateRequests.push(request);
+        const operation = request.operation;
+        const failed = operation.kind === "export" && operation.newSessionId === "error";
+        const result = operation.kind === "export" ? { package: handoff }
+          : operation.kind === "prepare" ? { importToken: "private-import-token" } : { imported: true };
+        socket.write(encodeFrame("private-result", hello.runtimeEpoch, {
+          type: "studio.forkGrants.result", requestId: request.requestId, runtimeEpoch: hello.runtimeEpoch,
+          ...(failed ? { ok: false, error: { code: "INVALID_ARGUMENT", message: "private-fixture-value private-import-token", details: handoff, retryable: false } } : { ok: true, result }),
+        }));
+      },
+    });
+    const client = new StudioBridgeClient({ endpoint: bridge.endpoint, token, requestTimeoutMs: 1000, onInternalError: error => diagnostics.push(error.message) });
+    const ledger = new CommandLedger();
+    const controller = new StudioRuntimeSessionController(client, ledger);
+    client.onEvent(() => { events++; });
+    controller.onPublication(() => { publications++; });
+    try {
+      await assert.rejects(controller.forkGrants({ kind: "export", sourceSessionId: "source", newSessionId: "clone" }));
+      await client.connect(); await controller.refresh();
+      publications = 0;
+      const exported = () => controller.forkGrants({ kind: "export", sourceSessionId: "source", newSessionId: "clone" });
+      if (supported) {
+        assert.deepEqual(await exported(), { package: handoff });
+        const { grants: _grants, ...binding } = handoff;
+        const prepared = await controller.forkGrants({ kind: "prepare", binding });
+        assert.equal(prepared.importToken, "private-import-token");
+        assert.deepEqual(await controller.forkGrants({ kind: "import", importToken: prepared.importToken, package: handoff }), { imported: true });
+        await assert.rejects(controller.forkGrants({ kind: "export", sourceSessionId: "source", newSessionId: "error" }), error => {
+          assert.ok(error instanceof StudioHostError);
+          assert.doesNotMatch(JSON.stringify(error) + error.message, /private-fixture-value|private-import-token/);
+          return true;
+        });
+      } else await assert.rejects(exported, { code: "CAPABILITY_UNAVAILABLE" });
+      assert.equal(privateRequests.length, supported ? 4 : 0);
+      assert.equal(commands, 0); assert.equal(events, 0); assert.equal(publications, 0);
+      assert.deepEqual(ledger.snapshot(), []); assert.deepEqual(diagnostics, []);
+      assert.doesNotMatch(JSON.stringify(controller.publication()), /private-fixture-value|private-import-token/);
+      assert.equal(client.state, "ready");
+    } finally { controller.dispose(); client.close(); await bridge.close(); }
+  });
+}
+
+test("a damaged private reply cannot quote secret bytes into Bridge diagnostics", async () => {
+  const token = "damaged-private-fixture";
+  const diagnostics: string[] = [];
+  const bridge = await listenForHello(hello => {
+    const result = helloResponse(hello, token);
+    result.capabilityManifest.capabilities.push({ id: "studio.forkGrants", grade: "stable", version: 1, evidence: "fixture" });
+    return result;
+  }, { onForkGrants(request, socket, hello) {
+    const frame = encodeFrame("private", hello.runtimeEpoch, { type: "studio.forkGrants.result", requestId: request.requestId,
+      runtimeEpoch: hello.runtimeEpoch, ok: true, result: "private-fixture-value" });
+    // Preserve the frame lengths but make JSON decoding fail beside the value.
+    frame[frame.length - 2] = 0x01;
+    socket.write(frame);
+  } });
+  const client = new StudioBridgeClient({ endpoint: bridge.endpoint, token, requestTimeoutMs: 1000,
+    onInternalError: error => diagnostics.push(error.message) });
+  try {
+    await client.connect(); await client.requestSnapshot();
+    await assert.rejects(client.forkGrants({ kind: "export", sourceSessionId: "source", newSessionId: "clone" }), { code: "OUTCOME_UNKNOWN" });
+    assert.deepEqual(diagnostics, ["Studio Bridge frame could not be processed"]);
+  } finally { client.close(); await bridge.close(); }
+});
+
+for (const lost of ["prepare", "import"] as const) {
+  test(`fork authorization never replays a lost ${lost} response on reconnect`, async () => {
+    const token = "fork-loss-fixture";
+    let sends = 0;
+    const bridge = await listenForHello(hello => {
+      const result = helloResponse(hello, token);
+      result.capabilityManifest.capabilities.push({ id: "studio.forkGrants", grade: "stable", version: 1, evidence: "fixture" });
+      return result;
+    }, { onForkGrants(_request, socket) { sends++; socket.destroy(); } });
+    const client = new StudioBridgeClient({ endpoint: bridge.endpoint, token, requestTimeoutMs: 1000 });
+    const binding = { transferId: "lost-transfer", sourceRuntimeInstanceId: "runtime-instance-1" as RuntimeInstanceId,
+      sourceRuntimeEpoch: epoch, sourceSessionId: "source", newSessionId: "clone", expiresAt: Date.now() + 60_000 };
+    try {
+      await client.connect(); await client.requestSnapshot();
+      await assert.rejects(client.forkGrants(lost === "prepare" ? { kind: "prepare", binding }
+        : { kind: "import", importToken: "lost-token", package: { ...binding, grants: [] } }), { code: "OUTCOME_UNKNOWN" });
+      await client.reconnect(); await client.requestSnapshot();
+      assert.equal(sends, 1); assert.equal(client.state, "ready");
+    } finally { client.close(); await bridge.close(); }
   });
 }
 

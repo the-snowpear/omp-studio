@@ -10,7 +10,7 @@ import type {
   PublicAuthorityIdentity,
   WorkspaceId,
 } from "@omp-studio/client-contract";
-import type { HostBackend, EvaluationCoordinator } from "@omp-studio/studio-host";
+import { StudioHostError, type HostBackend, type EvaluationCoordinator, type StudioRuntimeSessionController, type RuntimePublication } from "@omp-studio/studio-host";
 import type { CommandId, EvaluationRecord, InteractionId, OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import {
   StudioHostClientFacade,
@@ -124,6 +124,37 @@ for (const fail of [false, true]) {
       assert.equal(invokes, 1);
       assert.equal((await waitForReceipt(events, "receipt-write" as CommandRequestId)).status, "completed");
     } finally { finish(); await facade.close(); }
+  });
+}
+
+for (const code of ["BUSY_STREAMING", "BUSY_COMPACTING", "REWIND_CONFLICT", "CAPABILITY_UNAVAILABLE"] as const) for (const ledgerFirst of [false, true]) {
+  test(`rewind query and ${ledgerFirst ? "ledger-first" : "task"} receipts preserve ${code} from the Runtime`, async () => {
+    const error = new StudioHostError(code, "Runtime explanation");
+    const session = { readRuntimeView: async () => { throw error; }, onConversationEvent: () => () => {}, onConversationResync: () => () => {} } as unknown as StudioRuntimeSessionController;
+    let publish!: (publication: RuntimePublication) => void;
+    const facade = makeFacade({
+      runtime: { hello: () => ({ runtimeId: "runtime", runtimeEpoch: 3, classification: "managed" }), snapshot: () => snapshot, currentSession: () => session,
+        onPublication: listener => { publish = listener; return () => {}; } },
+      commands: { resume: () => snapshot, drop: () => snapshot, respond: () => snapshot, invoke: async (operation, requestId) => {
+        if (ledgerFirst) publish({ commitSeq: 1, publishedAt: "2026-12-01T00:00:00.000Z", snapshot, terminalOutcomes: [{
+          commandId: "rewind-command" as never, requestId: requestId!, runtimeId: snapshot.runtimeId, runtimeEpoch: snapshot.runtimeEpoch,
+          operationKind: operation.kind, requestedAt: "2026-12-01T00:00:00.000Z", status: "failed", errorCode: code, errorMessage: error.message,
+        }] });
+        throw error;
+      } },
+    });
+    const events: ClientEvent[] = [];
+    facade.subscribe({ scope: "all" }, event => events.push(event));
+    try {
+      const response = await facade.query({ queryName: "session.rewind.preview", input: { sessionId: snapshot.sessionId, targetId: "user" } });
+      assert.deepEqual(response, { ok: false, queryName: "session.rewind.preview", error: { code, message: "Runtime explanation" } });
+      assert.deepEqual(events, []); // preview never enters the command registry
+      const requestId = code as CommandRequestId;
+      await facade.command({ commandName: "session.rewind.execute", input: { targetId: "user", restoreFiles: true }, requestId, idempotencyKey: code as IdempotencyKey });
+      const receipt = await waitForReceipt(events, requestId);
+      assert.equal(receipt.status, "failed");
+      assert.deepEqual(receipt.error, { code, message: "Runtime explanation" });
+    } finally { await facade.close(); }
   });
 }
 

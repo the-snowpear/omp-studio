@@ -543,8 +543,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                           {wait || running || completed ? null : <span className="t-meta">{thread.time}</span>}
                           {wait ? <ThreadWaitChip kind={wait} /> : completed ? <ThreadCompletedChip /> : null}
                         </button>
-                        {/* 悬停操作区：最右「归档」（演示：本地隐藏），其左 ⋯ 菜单（顶栏同款；
-                            演示行无真实会话，会话动作禁用，写表面不伪造目标）。 */}
+                        {/* 预览行只开放本地归档与当前行的内存树分叉；其余写操作不伪造 Host 目标。 */}
                         <span className="t-actions">
                           <ThreadRowMenu
                             id={thread.id}
@@ -555,12 +554,13 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                               <>
                                 <ThreadActionMenuItems
                                   live={false}
+                                  forkLive={chrome.previewThreadId === thread.id}
                                   busy={false}
                                   compacting={false}
                                   compactPending={false}
                                   reason={marks ? t("common.unavailableInPreview") : t("common.unavailable")}
                                   onRename={() => {}}
-                                  onFork={() => {}}
+                                  onFork={() => runRowAction(chrome.onForkThread)}
                                   onHandoff={() => {}}
                                   onCompact={() => {}}
                                   onExport={() => {}}

@@ -1,7 +1,8 @@
 import type { ClientEvent, ConversationItem, ConversationRuntimeEvent, ConversationTranscriptReadPage } from "@omp-studio/client-contract";
 import { CONVERSATION_LIMITS, utf8ByteLength } from "@omp-studio/client-contract";
 import type { ConversationTarget } from "@omp-studio/studio-protocol";
-import { getPreviewConvoLive, PREVIEW_CONVO_IDENTITY, previewConversationItems } from "../preview/conversationFixtures";
+import type { PreviewConversationTree } from "../preview/conversationScenarios";
+import { getPreviewConversationTree, getPreviewConvoLive, PREVIEW_CONVO_IDENTITY, previewConversationItems } from "../preview/conversationFixtures";
 import { asClientError, identityKey, isStaleCursorError, type ConversationClient, type ConversationIdentity } from "./conversationHost";
 import { createConversationSource } from "./conversationSource";
 import { ConversationStore } from "./conversationStore";
@@ -18,6 +19,7 @@ export type ConversationEngineInput = {
   /** Hold archive/live I/O while a selected resident session is being activated. */
   readonly deferHydrate?: boolean;
   readonly previewLive?: readonly ConversationRuntimeEvent[]; readonly thumbStore?: UserThumbStore;
+  readonly previewTree?: PreviewConversationTree;
 };
 export type ConversationSnapshot = { readonly state: ConversationState; readonly rows: readonly TimelineRow[]; readonly demo: boolean; readonly loadingOlder: boolean; readonly identityKey: string };
 /** Numeric-only counters for the diagnostics sampler; never rows, text or ids. */
@@ -111,7 +113,8 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
     if (identity === null) { store.setUnavailable(isZh() ? "当前没有活动会话。" : "No active conversation."); return; }
     if (input.deferHydrate) { store.setLoading(false); return; }
     if (input.preview) {
-      store.setLoading(resyncing); store.hydrate({ items: input.previewItems, headCursor: "preview" as never, hasMoreBefore: false }, (input.previewLive ?? []).map((update, index) => ({ streamSeq: index + 1, update })), input.previewLive?.length ?? 0); return;
+      const live = input.previewTree && !input.previewTree.untouched ? [] : input.previewLive ?? [];
+      store.setLoading(resyncing); store.hydrate(input.previewTree?.page() ?? { items: input.previewItems, headCursor: "preview" as never, hasMoreBefore: false }, live.map((update, index) => ({ streamSeq: index + 1, update })), live.length); return;
     }
     if (!input.canRead || input.client === null) { store.setUnavailable(isZh() ? "当前环境无法读取对话。" : "Cannot read conversations in this environment."); return; }
     store.setLoading(resyncing || initialCachedPage !== undefined);
@@ -173,8 +176,9 @@ export function createConversationEngine(input: ConversationEngineInput): Conver
     getMetadataSnapshot: () => metadataSnapshot,
     subscribeMetadata(listener) { if (disposed) return () => {}; metadataListeners.add(listener); return () => metadataListeners.delete(listener); },
     start() {
-      if (started || disposed || input.preview) return;
+      if (started || disposed) return;
       started = true;
+      if (input.preview) { transportUnsubscribe = input.previewTree?.subscribe(() => { void hydrate(); }); return; }
       if (input.client !== null) transportUnsubscribe = createConversationSource(input.client).subscribe(onEvent);
       void hydrate();
     },
@@ -219,5 +223,5 @@ export function defaultConversationEngineInput(input: Omit<ConversationEngineInp
   // Only `t1` is the streaming demo. Handing the live fixture to every preview
   // thread pins `running` true everywhere, which turns the send button into the
   // stop button and hides the paused-continue state entirely.
-  return { ...input, previewItems: input.preview ? previewConversationItems(input.previewThreadId, previewZh) : [], ...(input.preview && input.previewThreadId === "t1" ? { previewLive: getPreviewConvoLive(previewZh) } : {}) };
+  return { ...input, ...(input.preview ? { previewTree: getPreviewConversationTree(input.previewThreadId, previewZh) } : {}), previewItems: input.preview ? previewConversationItems(input.previewThreadId, previewZh) : [], ...(input.preview && input.previewThreadId === "t1" ? { previewLive: getPreviewConvoLive(previewZh) } : {}) };
 }

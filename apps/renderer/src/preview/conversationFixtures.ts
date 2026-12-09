@@ -9,7 +9,18 @@ import type { JsonValue } from "@omp-studio/client-contract";
 import type { TimelineRow } from "../conversation/conversationViewModel";
 import { isZh } from "../i18n";
 import { getNativeToolGallery } from "./nativeToolGallery";
-import { getPreviewThreadItems } from "./conversationScenarios";
+import { getPreviewThreadItems, PreviewConversationTree } from "./conversationScenarios";
+const previewTrees = new Map<string, PreviewConversationTree>();
+export function getPreviewConversationTree(threadId: string | undefined, zh: boolean): PreviewConversationTree {
+  const key = threadId ?? "default";
+  let tree = previewTrees.get(key);
+  if (!tree) { tree = new PreviewConversationTree(previewConversationItems(threadId, zh), key); previewTrees.set(key, tree); }
+  tree.localize(previewConversationItems(threadId, zh), zh);
+  return tree;
+}
+export function registerPreviewFork(tree: PreviewConversationTree) { previewTrees.set(tree.id, tree); }
+export function clearPreviewConversationTrees() { previewTrees.clear(); }
+
 import { getPreviewContentGalleryItems } from "./contentGallery";
 import { previewToolImageBlocks } from "./toolImagePreview";
 

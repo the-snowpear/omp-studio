@@ -28,6 +28,8 @@ export type SlashNativeUi =
   | "skills-drawer"
   | "session-tree"
   | "user-message-branch"
+  | "session-fork"
+  | "session-rewind"
   | "context-viewer"
   | "local-files"
   | "scheduled-prompts"
@@ -358,7 +360,8 @@ export const BUILTIN_SLASH_CATALOG: readonly StudioSlashCommand[] = [
   }),
   cmd("resume", "Switch to another session", "session", { select: "native-ui", ui: "history" }),
   cmd("retry", "Retry last failed turn", "session", { select: "run-now", typed: { name: "turn.retry" } }),
-  cmd("fork", "Fork from previous message", "session", { select: "run-now", typed: { name: "session.fork" } }),
+  cmd("fork", "Confirm a fork of the current conversation", "session", { select: "native-ui", ui: "session-fork" }),
+  cmd("rewind", "Rewind before the latest user message", "session", { select: "native-ui", ui: "session-rewind" }),
   /* Opens the selective-commit panel on a native draft; it never commits or calls a model by itself. */
   cmd("commit", "Pick changes by ownership and commit", "workspace", { allowArgs: true, hint: "[notes]", select: "complete-args", invokeId: "builtin.commit" }),
   cmd("branch", "Create branch from previous message", "session", { select: "native-ui", ui: "user-message-branch" }),
@@ -531,8 +534,9 @@ const SLASH_ZH_OVERRIDES: Record<string, SlashZhOverride> = {
   handoff: { description: "在后台生成当前会话的交接摘要" },
   resume: { description: "切换到另一会话" },
   retry: { description: "重试上一轮失败" },
-  fork: { description: "从先前消息分叉" },
-  branch: { description: "从先前消息建分支" },
+  fork: { description: "确认分叉当前完整对话" },
+  rewind: { description: "回退到最近一条用户消息之前" },
+  branch: { description: "从最近一条用户消息前分叉" },
   tree: { description: "打开会话树" },
   session: {
     description: "会话信息 / 删除 / 固定账号",
@@ -690,11 +694,13 @@ export function visibleSlashCatalog(zh: boolean): StudioSlashCommand[] {
   return BUILTIN_SLASH_CATALOG.filter((command) => command.availability !== "hidden").map((command) => localizeSlashCommand(command, zh));
 }
 
-/** /local belongs to the workbench and is available before the Runtime catalog arrives. */
+/** Workbench dialogs are local entry points, not Runtime slash invocations. */
 export function composerSlashCatalog(manifest: OperatorCommandManifest | undefined, zh: boolean): StudioSlashCommand[] {
   if (manifest === undefined) return visibleSlashCatalog(zh);
   const projected = mergeSlashCatalogWithManifest(manifest, zh);
-  return [localizeSlashCommand(LOCAL_FILES_COMMAND, zh), ...projected.filter(command => normalizedSlashName(command.name) !== LOCAL_FILES_COMMAND.name)];
+  const local = [LOCAL_FILES_COMMAND, ...BUILTIN_SLASH_CATALOG.filter(command => ["fork", "branch", "rewind"].includes(command.name))];
+  const names = new Set(local.map(command => command.name));
+  return [...local.map(command => localizeSlashCommand(command, zh)), ...projected.filter(command => !names.has(normalizedSlashName(command.name)))];
 }
 
 function scoreCommand(command: StudioSlashCommand, needle: string): number {

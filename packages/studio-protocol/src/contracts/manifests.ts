@@ -58,6 +58,12 @@ export interface OperatorCommandManifest {
   unclassifiedBuiltins: string[];
 }
 
+/** Negotiated enhancements, not baseline requirements: older runtimes remain usable. */
+export const OPTIONAL_SESSION_CAPABILITIES = [
+  "session.rewind",
+  "session.fork.nonDestructive",
+] as const;
+
 export const FULL_PARITY_REQUIRED_CAPABILITIES = [
   "core.prompt",
   "core.steer",

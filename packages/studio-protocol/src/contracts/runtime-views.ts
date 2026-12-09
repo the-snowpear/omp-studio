@@ -49,6 +49,31 @@ export interface StudioAgentMessages {
   truncated: boolean;
 }
 
+export interface SessionRewindFileChange {
+  /** Workspace-relative path; resolution and write safety belong to the Runtime. */
+  readonly path: string;
+  readonly action: "restore" | "delete" | "recreate";
+  readonly status: "clean" | "conflict" | "already_reverted" | "unrevertible";
+  readonly added: number;
+  readonly removed: number;
+  readonly reason?: string;
+  /** Legacy ChangeJournal records were matched by time instead of a turn id. */
+  readonly approximate?: boolean;
+}
+
+export interface SessionRewindPreview {
+  readonly targetId: string;
+  readonly previousLeafId: string | null;
+  readonly newLeafId: string | null;
+  readonly droppedTurns: number;
+  readonly droppedMessages: number;
+  readonly droppedTurnIds: readonly string[];
+  readonly files: readonly SessionRewindFileChange[];
+  readonly hasUntrackedShellCommands: boolean;
+  readonly approximate: boolean;
+  readonly previewToken: string;
+}
+
 /** Transient reads, reversible close checks and media negotiation: no payload is persisted in the command ledger. */
 export type RuntimeViewOperation =
  | Extract<ChromeRelayHostOperation, { kind: "browser.relayHost.status" }>
@@ -67,6 +92,7 @@ export type RuntimeViewOperation =
   | { kind: "extensions.links.list"; sessionId: string; sourceSessionId?: string; agentId?: string }
   | { kind: "browser.webmcp.list"; sessionId: string; pageId: string; options?: WebMcpListOptions }
   | { kind: "session.cache.get"; sessionId: string }
+  | { kind: "session.rewind.preview"; sessionId: string; targetId: string }
   | { kind: "shell.view.read"; sessionId: string; sourceSessionId?: string; agentId?: string; toolCallId: string; preferences?: ShellVizPreferences }
   | { kind: "shell.view.release"; sessionId: string; sourceSessionId?: string; agentId?: string; toolCallId: string }
   | { kind: "live.webrtc.connect"; sessionId: string; audioId: string; sdpOffer: string; voice?: string }
@@ -86,6 +112,7 @@ export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServic
   "extensions.links.list": { schemes: string[] };
   "browser.webmcp.list": StudioWebMcpCatalog;
   "session.cache.get": { cache: PromptCacheStatus | null };
+  "session.rewind.preview": SessionRewindPreview;
   "shell.view.read": { available: boolean; presentation?: ShellVizPresentation; reason?: string };
   "shell.view.release": { released: true };
   "live.webrtc.connect": { audioId: string; sdpAnswer: string; state: LiveAudioState };
@@ -93,7 +120,7 @@ export interface RuntimeViewResultMap extends ArchiveQueryResultMap, ModelServic
   "live.webrtc.mute": LiveAudioState;
   "live.webrtc.release": LiveAudioState;
 }
-export const RUNTIME_VIEW_KINDS = ["browser.relayHost.status",...ARCHIVE_QUERY_KINDS,...SELECTIVE_COMMIT_QUERY_KINDS, ...PROMPT_HISTORY_QUERY_KINDS, ...MODEL_SERVICES_QUERY_KINDS, "composer.attachment.import", "composer.mentions.read", "runtime.close.confirm", "interaction.form.read", "agent.spawn.options.read", "agent.messages.list", "agent.peers.list", "session.lease.read", "extensions.links.list", "browser.webmcp.list", "session.cache.get", "shell.view.read", "shell.view.release", "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute", "live.webrtc.release"] as const;
+export const RUNTIME_VIEW_KINDS = ["browser.relayHost.status",...ARCHIVE_QUERY_KINDS,...SELECTIVE_COMMIT_QUERY_KINDS, ...PROMPT_HISTORY_QUERY_KINDS, ...MODEL_SERVICES_QUERY_KINDS, "composer.attachment.import", "composer.mentions.read", "runtime.close.confirm", "interaction.form.read", "agent.spawn.options.read", "agent.messages.list", "agent.peers.list", "session.lease.read", "extensions.links.list", "browser.webmcp.list", "session.cache.get", "session.rewind.preview", "shell.view.read", "shell.view.release", "live.webrtc.connect", "live.webrtc.status", "live.webrtc.mute", "live.webrtc.release"] as const;
 export function isRuntimeViewKind(kind: string): kind is RuntimeViewOperation["kind"] {
   return (RUNTIME_VIEW_KINDS as readonly string[]).includes(kind);
 }

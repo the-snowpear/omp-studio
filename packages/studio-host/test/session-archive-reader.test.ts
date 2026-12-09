@@ -148,6 +148,78 @@ test("Time Travel reads the selected branch, preserves later branches, and pages
   assert.equal(later.activeLeafId, "restore");
 });
 
+test("cold branch controls skip metadata and choose chronological siblings and actual latest content leaves", async () => {
+  const entry = (id: string, parentId: string | null, second: number, fields: Record<string, unknown> = {}) =>
+    JSON.stringify({ type: "message", id, parentId, timestamp: new Date(Date.UTC(2026, 7, 16, 10, 0, second)).toISOString(), message: { role: "user", content: id }, ...fields }) + "\n";
+  const { reader } = await fixture([
+    entry("model", null, 0, { type: "model_change" }),
+    entry("root", "model", 1),
+    entry("common", "root", 2),
+    // Append order deliberately differs from sibling timestamp order.
+    entry("new", "common", 6), entry("new-leaf", "new", 7),
+    entry("label", "common", 3, { type: "label" }),
+    entry("old", "label", 4),
+    entry("internal-newest", "old", 100),
+    entry("old-leaf", "internal-newest", 8),
+    entry("tie-later", "old", 8),
+    entry("usage", "old-leaf", 110, { type: "custom", customType: "model_usage", activeLeafId: "new-leaf" }),
+    entry("pointer", "old-leaf", 120, { type: "custom", customType: "studio-active-leaf", activeLeafId: "new-leaf" }),
+  ]);
+  const page = await reader.readPage({ sessionId: "session-a" });
+  assert.deepEqual(page.items.map(item => item.itemId), ["root", "common", "new", "new-leaf"]);
+  const selected = page.items.find(item => item.itemId === "new");
+  assert.deepEqual(selected?.kind === "message" && selected.branchNav, { index: 2, total: 2, siblingLeaves: ["tie-later", "new-leaf"] });
+  assert.equal(page.rootBranchNav, undefined);
+});
+
+test("cold root rewind and branch switches survive reopen without marker-created branches or stale navigation", async () => {
+  const marker = (id: string, activeLeafId: string | null) => JSON.stringify({ type: "custom", customType: "studio-active-leaf", id, parentId: "first", activeLeafId, timestamp: "2026-08-16T12:00:00.000Z" }) + "\n";
+  const { reader, sessionFile, workspace } = await fixture([userLine("first", "original", null)]);
+  assert.equal((await reader.readPage({ sessionId: "session-a" })).items[0]?.kind, "message");
+  await appendFile(sessionFile, marker("rewind-root", null));
+  const root = await reader.readPage({ sessionId: "session-a" });
+  assert.equal(root.branchLeafId, null);
+  assert.deepEqual(root.items, []);
+  assert.deepEqual(root.rootBranchNav, { total: 1, latestLeafId: "first" });
+  const reopened = new StudioSessionArchiveReader({ sessionsRoot: dirname(dirname(sessionFile)), allowedCwd: workspace });
+  assert.deepEqual((await reopened.readPage({ sessionId: "session-a" })).rootBranchNav, root.rootBranchNav);
+  // Returning to the original branch doesn't create a content sibling for the pointer.
+  await appendFile(sessionFile, marker("undo-root", "first"));
+  const restored = await reopened.readPage({ sessionId: "session-a" });
+  assert.equal(restored.items[0]?.kind === "message" && restored.items[0].branchNav, undefined);
+  // Append an off-branch sibling but keep the SAME active leaf; cached transcript
+  // projection must not freeze branch navigation at its earlier one-branch state.
+  await appendFile(sessionFile, userLine("second", "alternative", null) + marker("keep-first", "first"));
+  const revised = await reopened.readPage({ sessionId: "session-a" });
+  assert.deepEqual(revised.items[0]?.kind === "message" && revised.items[0].branchNav, { index: 1, total: 2, siblingLeaves: ["first", "second"] });
+  await appendFile(sessionFile, marker("back-to-root", null));
+  const empty = await reopened.readPage({ sessionId: "session-a", limit: 1 });
+  assert.deepEqual(empty.rootBranchNav, { total: 2, latestLeafId: "second" });
+  assert.deepEqual((await reopened.readPage({ sessionId: "session-a", cursor: empty.headCursor })).rootBranchNav, empty.rootBranchNav);
+  await appendFile(sessionFile, marker("switch-second", empty.rootBranchNav!.latestLeafId));
+  assert.deepEqual((await reader.readPage({ sessionId: "session-a" })).items.map(item => item.itemId), ["second"]);
+});
+
+test("branch controls use visible extension content and ignore hidden harness offshoots", async () => {
+  const raw = (id: string, parentId: string | null, fields: Record<string, unknown>) => JSON.stringify({ id, parentId, timestamp: HEADER.timestamp, ...fields }) + "\n";
+  const { reader } = await fixture([
+    userLine("root", "root", null),
+    raw("summary", "root", { type: "branch_summary", summary: "private context" }),
+    raw("hidden", "root", { type: "message", message: { role: "user", synthetic: true, content: "do not display" } }),
+    raw("extension-hidden", "root", { type: "custom_message", customType: "advisor", display: false, content: "private" }),
+    raw("empty", "root", { type: "message", message: { role: "assistant", content: [] } }),
+    raw("advisor", "summary", { type: "custom_message", customType: "advisor", display: true, content: "", details: { notes: [{ note: "review" }] } }),
+    raw("reply", "hidden", { type: "message", message: { role: "assistant", content: "visible answer" } }),
+    raw("tools", "advisor", { type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "call", name: "Read", arguments: {} }] } }),
+    raw("tool-result", "tools", { type: "message", message: { role: "toolResult", toolCallId: "call", toolName: "Read", content: "result" } }),
+    raw("pointer", "root", { type: "custom", customType: "studio-active-leaf", activeLeafId: "tool-result" }),
+  ]);
+  const page = await reader.readPage({ sessionId: "session-a" });
+  assert.deepEqual(page.items.map(item => item.itemId), ["root", "advisor", "tools"]);
+  const advisor = page.items.find(item => item.itemId === "advisor");
+  assert.deepEqual(advisor?.kind === "message" && advisor.branchNav, { index: 1, total: 2, siblingLeaves: ["tool-result", "reply"] });
+});
+
 test("rejects a non-positive parsed snapshot cache budget", () => {
   assert.throws(
     () => new StudioSessionArchiveReader({ allowedCwd: "C:/workspace", snapshotCacheMaxBytes: 0 }),

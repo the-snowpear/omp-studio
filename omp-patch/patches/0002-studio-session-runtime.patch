@@ -949,6 +949,53 @@ index 7fa43321f7..ef62c23117 100644
  				};
  				return false;
  			},
+diff --git a/packages/coding-agent/src/secrets/session-secrets.ts b/packages/coding-agent/src/secrets/session-secrets.ts
+index 46cefd6d1c..283ac96cfa 100644
+--- a/packages/coding-agent/src/secrets/session-secrets.ts
++++ b/packages/coding-agent/src/secrets/session-secrets.ts
+@@ -112,28 +112,38 @@ export class SessionSecrets {
+ 	register(
+ 		id: string,
+ 		value: string,
+-		options?: { ephemeral?: boolean },
++		options?: { ephemeral?: boolean; n?: number; checkOwner?: () => void },
+ 	): Promise<{ id: string; n?: number; placeholder: string }> {
+-		return this.#serialize(() => this.#register(id, value, options?.ephemeral === true));
++		return this.#serialize(() =>
++			this.#register(id, value, options?.ephemeral === true, options?.n, options?.checkOwner),
++		);
+ 	}
+ 
+ 	async #register(
+ 		id: string,
+ 		value: string,
+ 		ephemeral: boolean,
++		inheritedNumber?: number,
++		checkOwner?: () => void,
+ 	): Promise<{ id: string; n?: number; placeholder: string }> {
++		checkOwner?.();
+ 		if (!this.enabled) throw new Error("Secret protection is disabled");
+ 		const existing = this.atom(id);
+-		const n = ephemeral ? (existing?.n ?? ++this.#ephemeralIndex) : undefined;
++		const n = ephemeral ? (existing?.n ?? inheritedNumber ?? ++this.#ephemeralIndex) : undefined;
++		this.#ephemeralIndex = Math.max(this.#ephemeralIndex, n ?? 0);
+ 		const entry = { id, value, ephemeral, n };
+ 		const current = this.#obfuscator;
+ 		if (!current?.obfuscates()) {
+ 			const named = current?.getNamedSecrets().filter(secret => secret.id !== id) ?? [];
+ 			named.push(entry);
+-			this.#obfuscator = await this.#build(named);
++			const built = await this.#build(named);
++			checkOwner?.();
++			if (this.#closed) throw new Error("This session is closed");
++			this.#obfuscator = built;
+ 		} else if (current.getNamedSecrets().length === 0) {
+ 			await getSecretPlaceholderKey(this.keyDir);
+ 		}
++		checkOwner?.();
+ 		const obfuscator = this.#obfuscator;
+ 		if (!obfuscator || this.#closed) throw new Error("Secret protection could not be initialized");
+ 		const placeholder = obfuscator.registerNamedSecret(id, value, entry);
 diff --git a/packages/coding-agent/src/session/agent-session-handle.ts b/packages/coding-agent/src/session/agent-session-handle.ts
 index 39b692123b..315e16b018 100644
 --- a/packages/coding-agent/src/session/agent-session-handle.ts
@@ -1036,7 +1083,7 @@ index d236f14331..1567fef42e 100644
  	attribution?: MessageAttribution;
  	/** Called synchronously with the messages pushed onto the steering queue. See {@link PromptOptions.onPromptQueued}. */
 diff --git a/packages/coding-agent/src/session/agent-session.ts b/packages/coding-agent/src/session/agent-session.ts
-index 7cefe194f6..f985f0526b 100644
+index 7cefe194f6..bab850b47a 100644
 --- a/packages/coding-agent/src/session/agent-session.ts
 +++ b/packages/coding-agent/src/session/agent-session.ts
 @@ -177,6 +177,7 @@ import { releaseJudgmentBatches } from "../eval/judgment-batch-bridge";
@@ -1207,7 +1254,20 @@ index 7cefe194f6..f985f0526b 100644
  			skills: config.skills,
  			skillWarnings: config.skillWarnings,
  			skillsSettings: config.skillsSettings,
-@@ -4894,6 +4936,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -4032,7 +4074,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	}
+ 
+ 	/** Authorize an explicitly supplied value for this session and its tools. */
+-	registerNamedSecret(id: string, value: string, options?: { ephemeral?: boolean }) {
++	registerNamedSecret(
++		id: string,
++		value: string,
++		options?: { ephemeral?: boolean; n?: number; checkOwner?: () => void },
++	) {
+ 		return this.#secrets.register(id, value, options);
+ 	}
+ 
+@@ -4894,6 +4940,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * the recovery wait always sees the in-flight handler and blocks until it — and
  	 * everything it schedules — settles. */
  	#dispatchAgentEvent = async (event: AgentEvent): Promise<void> => {
@@ -1217,7 +1277,7 @@ index 7cefe194f6..f985f0526b 100644
  		// Revoke before the first await: delayed end-of-turn maintenance must
  		// never revoke a foreground-control grant acquired by a later prompt.
  		const computerControlRevocation =
-@@ -5094,8 +5139,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -5094,8 +5143,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		if (this.#sessionMessageAlreadyPersisted(message)) return;
  		if (message.role === "assistant") {
  			const assistantMsg = message as AssistantMessage;
@@ -1230,7 +1290,7 @@ index 7cefe194f6..f985f0526b 100644
  			if (assistantMsg.stopReason !== "aborted" && assistantMsg.stopReason !== "error" && assistantMsg.usage) {
  				assistantMsg.contextSnapshot = {
  					promptTokens: calculatePromptTokens(assistantMsg.usage),
-@@ -5182,6 +5229,17 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -5182,6 +5233,17 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			if (message.role === "custom" && message.customType === "ttsr-injection") {
  				this.#ttsr.releaseDeferredReservationFromDetails(message.details);
  			}
@@ -1248,7 +1308,7 @@ index 7cefe194f6..f985f0526b 100644
  			return;
  		}
  		if (message.role === "hookMessage" || message.role === "custom") {
-@@ -5204,6 +5262,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -5204,6 +5266,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  					message.timestamp,
  					message.role === "custom" ? message.excludeFromContext : undefined,
  				);
@@ -1257,7 +1317,7 @@ index 7cefe194f6..f985f0526b 100644
  			}
  			if (message.role === "custom" && message.customType === "ttsr-injection") {
  				this.#ttsr.markInjectedFromDetails(message.details);
-@@ -6180,7 +6240,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -6180,7 +6244,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  					return;
  				}
  			}
@@ -1266,7 +1326,7 @@ index 7cefe194f6..f985f0526b 100644
  				options?.onSkip?.("aborted");
  				return;
  			}
-@@ -6309,6 +6369,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -6309,6 +6373,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#schedulePostPromptTask(
  			async signal => {
  				try {
@@ -1281,7 +1341,7 @@ index 7cefe194f6..f985f0526b 100644
  					// Foreground compaction may be replacing history or reconnecting persistence.
  					if (signal.aborted || this.#isDisposed || this.#abortInProgress || this.isCompacting) {
  						this.#skipAgentContinue("session-unavailable", request);
-@@ -6418,6 +6486,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -6418,6 +6490,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				delayMs: 100,
  				generation: options.generation,
  				shouldContinue: () => this.agent.hasQueuedMessages(),
@@ -1289,7 +1349,7 @@ index 7cefe194f6..f985f0526b 100644
  			});
  			return true;
  		}
-@@ -6462,6 +6531,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -6462,6 +6535,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  						queuedOnly: true,
  						generation,
  						shouldContinue: () => this.agent.hasQueuedMessages(),
@@ -1297,7 +1357,7 @@ index 7cefe194f6..f985f0526b 100644
  					});
  					return;
  				}
-@@ -6778,6 +6848,21 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -6778,6 +6852,21 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			return;
  		}
  		const end = this.#loopEnd;
@@ -1319,7 +1379,7 @@ index 7cefe194f6..f985f0526b 100644
  		this.#closeRun();
  		void this.#emitSessionEvent(end.event).catch(error =>
  			logger.warn("agent_end session event emission failed", { error: String(error) }),
-@@ -6880,6 +6965,38 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -6880,6 +6969,38 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		await this.#extensionRunner.emit(mapped);
  	}
  
@@ -1358,7 +1418,23 @@ index 7cefe194f6..f985f0526b 100644
  	/**
  	 * Subscribe to agent events.
  	 * Session persistence is handled internally (saves messages on message_end).
-@@ -7921,6 +8038,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -7230,6 +7351,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		}
+ 	}
+ 
++	/** Hold the native transition fence across a disk/history transaction, without interrupting work. */
++	async runIdleHistoryTransaction<T>(body: () => Promise<T>): Promise<T> {
++		const queued = this.#enterSessionTransition(() => this.runIdleHistoryTransaction(body));
++		if (queued) return queued;
++		using _transition = this.#beginSessionTransition();
++		this.#assertIdleForSnapshot("rewind the session");
++		return await body();
++	}
++
+ 	#beginSessionTransition(): Disposable {
+ 		// Before anything awaits: a reload keeps the session id, so only the transition itself can supersede
+ 		// a pending idle check or an in-flight recap that belong to the transcript being replaced.
+@@ -7921,6 +8051,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  
  	/** Drop the in-memory conversation state and edit snapshots after the terminal dispose flush. */
  	#releaseRetainedSessionMemory(): void {
@@ -1366,7 +1442,7 @@ index 7cefe194f6..f985f0526b 100644
  		this.#releaseQueuedTtsrReservations();
  		this.agent.reset();
  		this.#prunedTerminalFailure = undefined;
-@@ -8404,6 +8522,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -8404,6 +8535,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		return this.#tools.systemPromptSources;
  	}
  
@@ -1382,7 +1458,7 @@ index 7cefe194f6..f985f0526b 100644
  	/** Base system prompt blocks the next turn builds on, before any `before_agent_start` override. */
  	get baseSystemPrompt(): string[] {
  		return this.#tools.baseSystemPrompt;
-@@ -8872,6 +8999,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -8872,6 +9012,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  
  	/** Cancel active context maintenance, preserving an optional source reason. */
  	abortCompaction(reason?: unknown): void {
@@ -1390,7 +1466,7 @@ index 7cefe194f6..f985f0526b 100644
  		void this.#maintenance.abortCompaction(reason);
  	}
  
-@@ -8925,6 +9053,30 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -8925,6 +9066,30 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	}
  
  	/** All messages including custom types like BashExecutionMessage */
@@ -1421,7 +1497,7 @@ index 7cefe194f6..f985f0526b 100644
  	get messages(): AgentMessage[] {
  		return this.agent.state.messages;
  	}
-@@ -10047,9 +10199,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10047,9 +10212,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  
  		const promptAttribution = options?.attribution ?? (options?.synthetic ? "agent" : "user");
  
@@ -1434,7 +1510,7 @@ index 7cefe194f6..f985f0526b 100644
  			if (!streamingBehavior) {
  				// Busy because another client prompt is in flight (agent-started runs were waited
  				// out above). Its live turn holds the session; its setup claims nothing yet.
-@@ -10063,7 +10215,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10063,7 +10228,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			const queued = await this.#queueUserMessage(expandedText, options?.images, streamingBehavior, {
  				timestamp: submittedAt,
  				attribution: promptAttribution,
@@ -1443,7 +1519,7 @@ index 7cefe194f6..f985f0526b 100644
  				rawText: typedText,
  				onPromptQueued: options?.onPromptQueued,
  				onPromptAdmitted: onPromptQueuedAdmitted,
-@@ -10137,7 +10289,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10137,7 +10302,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			const queued = await this.#queueUserMessage(expandedText, options?.images, streamingBehavior, {
  				timestamp: submittedAt,
  				attribution: promptAttribution,
@@ -1452,7 +1528,7 @@ index 7cefe194f6..f985f0526b 100644
  				rawText: typedText,
  				preprocessed: { images: normalizedImages },
  				preparedInput: input,
-@@ -10205,10 +10357,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10205,10 +10370,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				...options,
  				followUpBatch: followUps,
  				images: normalizedImages,
@@ -1469,7 +1545,7 @@ index 7cefe194f6..f985f0526b 100644
  			});
  		} catch (error) {
  			turnError = error;
-@@ -10688,7 +10842,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10688,7 +10855,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		expandedText: string,
  		options?: Pick<
  			PromptOptions,
@@ -1478,7 +1554,7 @@ index 7cefe194f6..f985f0526b 100644
  		> & {
  			prependMessages?: AgentMessage[];
  			skipPostPromptRecoveryWait?: boolean;
-@@ -10712,6 +10866,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10712,6 +10879,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#promptSetupAbortController = setupAbort;
  		try {
  			options?.onPromptAdmitted?.();
@@ -1486,7 +1562,7 @@ index 7cefe194f6..f985f0526b 100644
  			await this.#recovery.maybeRestoreRetryFallbackPrimary();
  			// Auto-prewalk: return from the previous task's handoff before the usage preflight checks the model,
  			// then judge this task alongside the rest of setup; the decision is applied right before dispatch.
-@@ -10991,6 +11146,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10991,6 +11159,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  					// the dispatch so they admit into the run they targeted.
  					this.#wakeDispatchLiveWaiters();
  					options?.followUpBatch?.release();
@@ -1494,7 +1570,7 @@ index 7cefe194f6..f985f0526b 100644
  				});
  				await run;
  			} finally {
-@@ -11017,33 +11173,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11017,33 +11186,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * subagent's transcript (shown to the operator, never sent to the model).
  	 *
  	 * Returns `true` when a command consumed `text`. Commands resolve through the
@@ -1536,7 +1612,7 @@ index 7cefe194f6..f985f0526b 100644
  	}
  
  	/**
-@@ -11051,18 +11194,25 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11051,18 +11207,25 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * `onRouted` fires once the command is found, before its handler runs.
  	 */
  	async #tryExecuteExtensionCommand(text: string, onRouted?: () => void): Promise<"ran" | "failed" | undefined> {
@@ -1566,7 +1642,7 @@ index 7cefe194f6..f985f0526b 100644
  
  		try {
  			await this.#extensionRunner.runScoped(() => command.handler(args, ctx));
-@@ -11180,12 +11330,34 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11180,12 +11343,34 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * If the command returns void, returns empty string to indicate it was handled.
  	 */
  	async #tryExecuteCustomCommand(text: string): Promise<string | null> {
@@ -1603,7 +1679,7 @@ index 7cefe194f6..f985f0526b 100644
  
  		// Find matching command
  		const loaded =
-@@ -11199,6 +11371,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11199,6 +11384,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#commandAbortControllers.add(controller);
  		const ctx = {
  			...baseCtx,
@@ -1611,7 +1687,7 @@ index 7cefe194f6..f985f0526b 100644
  			hasQueuedMessages: baseCtx.hasPendingMessages,
  			signal: controller.signal,
  		} as unknown as CustomCommandContext;
-@@ -11250,6 +11423,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11250,6 +11436,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			timestamp: submittedAt,
  			attribution: options?.attribution,
  			richText: expanded === text ? options?.richText : undefined,
@@ -1619,7 +1695,7 @@ index 7cefe194f6..f985f0526b 100644
  			rawText: text,
  			onPromptQueued: options?.onPromptQueued,
  		});
-@@ -11315,6 +11489,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11315,6 +11502,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				timestamp: submittedAt,
  				attribution: options?.attribution,
  				richText: expandedText === text ? options?.richText : undefined,
@@ -1627,7 +1703,7 @@ index 7cefe194f6..f985f0526b 100644
  				rawText: text,
  				onPromptQueued: options?.onPromptQueued,
  			});
-@@ -11515,7 +11690,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11515,7 +11703,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			!options?.preparedInput && attribution === "user"
  				? this.#takeQueuedSessionAgentNotice(input.model, mode)
  				: undefined;
@@ -1636,7 +1712,7 @@ index 7cefe194f6..f985f0526b 100644
  		// A queued user message (RPC/SDK/collab steer or follow-up, or a typed message
  		// while streaming) is a deliberate resume; re-enable advisor auto-resume that
  		// a user interrupt suppressed. An aside is non-interrupting by design — it must
-@@ -11626,6 +11801,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11626,6 +11814,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		if (this.activeVoiceCall) markDuringLiveCall(userMessage);
  		this.#queuedMessageRawText.set(userMessage, rawText);
  		const group = [...companions, userMessage];
@@ -1647,7 +1723,7 @@ index 7cefe194f6..f985f0526b 100644
  		if (mode === "followUp") {
  			for (const message of group) this.agent.followUp(message);
  			return group;
-@@ -11878,6 +12057,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11878,6 +12070,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#scheduleAgentContinue({
  			source: "queued-message-drain",
  			queuedOnly: true,
@@ -1655,7 +1731,7 @@ index 7cefe194f6..f985f0526b 100644
  			shouldContinue: () => {
  				this.#queuedMessageDrainScheduled = false;
  				return (
-@@ -12180,6 +12360,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12180,6 +12373,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			this.#resumeStrandedIrcAsides();
  			return;
  		}
@@ -1668,7 +1744,7 @@ index 7cefe194f6..f985f0526b 100644
  		this.#allowQueuedMessageDrainRetry();
  		// Keyword notices and their user message must enter the queue in one synchronous phase.
  		if (deliverAs === "followUp") {
-@@ -12533,15 +12719,24 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12533,15 +12732,24 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 *  `forInterrupt` also withdraws input the run already dequeued but never recorded — live-steered
  	 *  into the aborted response, or taken for its next model call — and treats it as queued ahead of
  	 *  the rest (it was queued first). */
@@ -1696,7 +1772,7 @@ index 7cefe194f6..f985f0526b 100644
  		const recordable = (m: AgentMessage): boolean =>
  			m.role !== "developer" && isDisplayableQueuedMessage(m) && !isUserAuthoredQueuedMessage(m);
  		const recordedOnInterrupt = new Set<AgentMessage>();
-@@ -12595,6 +12790,39 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12595,6 +12803,39 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		);
  	}
  
@@ -1736,7 +1812,7 @@ index 7cefe194f6..f985f0526b 100644
  	/** Whether an empty submit should interrupt the streaming turn: displayable input is
  	 *  queued, or live steering sits in the in-flight response, which the abort requeues
  	 *  for the continuation turn. */
-@@ -12602,18 +12830,97 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12602,18 +12843,97 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		return this.queuedMessageCount > 0 || this.agent.peekUndeliveredQueuedMessages().some(isDisplayableQueuedMessage);
  	}
  
@@ -1845,7 +1921,7 @@ index 7cefe194f6..f985f0526b 100644
  		return {
  			steering: steering.map(queueChipText),
  			followUp: followUp.map(queueChipText),
-@@ -12622,6 +12929,66 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12622,6 +12942,66 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		};
  	}
  
@@ -1912,7 +1988,7 @@ index 7cefe194f6..f985f0526b 100644
  	/** Last {@link getQueuedMessages} snapshot emitted as a `queue_update` event.
  	 *  Coalesces the agent's internal `onQueueChange` notification down to the
  	 *  externally observable transitions RPC/ACP/TUI subscribers actually care
-@@ -12663,7 +13030,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12663,7 +13043,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * already delivered target changes nothing; repeated calls may remove further
  	 * duplicates.
  	 */
@@ -1921,7 +1997,7 @@ index 7cefe194f6..f985f0526b 100644
  		return this.takeQueuedMessage(text, queue) !== undefined;
  	}
  
-@@ -12685,7 +13052,19 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12685,7 +13065,19 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * {@link removeQueuedMessage}, returning the removed message as editor-restorable
  	 * content (its chip text and images); undefined when nothing matched.
  	 */
@@ -1942,7 +2018,7 @@ index 7cefe194f6..f985f0526b 100644
  		const selected = queue === "steering" ? this.agent.peekSteeringQueue() : this.agent.peekFollowUpQueue();
  		const index = this.#findQueuedUserMessage(selected, text);
  		if (index < 0) return undefined;
-@@ -12702,7 +13081,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12702,7 +13094,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * {@link removeQueuedMessage}; agent-attributed handoffs are never promoted. A missing
  	 * or already delivered target changes nothing; repeated calls may promote duplicates.
  	 */
@@ -1951,7 +2027,7 @@ index 7cefe194f6..f985f0526b 100644
  		const followUp = this.agent.peekFollowUpQueue();
  		const index = this.#findQueuedUserMessage(followUp, text);
  		if (index < 0) return false;
-@@ -12728,7 +13107,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12728,7 +13120,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * matches the raw text the caller originally submitted first, then the queued chip text
  	 * itself (exact); -1 when nothing matches.
  	 */
@@ -1964,7 +2040,7 @@ index 7cefe194f6..f985f0526b 100644
  		let index = queue.findIndex(
  			message => isUserAuthoredQueuedMessage(message) && this.#queuedMessageRawText.get(message) === text,
  		);
-@@ -12741,7 +13124,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12741,7 +13137,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	/** Companions are inserted contiguously before their user; this is where that group starts. */
  	#queuedUserGroupStart(queue: readonly AgentMessage[], userIndex: number): number {
  		let start = userIndex;
@@ -1979,7 +2055,7 @@ index 7cefe194f6..f985f0526b 100644
  		return start;
  	}
  
-@@ -12910,6 +13299,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12910,6 +13312,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		return this.#promptSkills;
  	}
  
@@ -1990,7 +2066,7 @@ index 7cefe194f6..f985f0526b 100644
  	/** Start MCP namespace hint compression held by `deferHintCompression` (see `createAgentSession`). */
  	startHintCompression(): void {
  		this.#mcpNamespaces?.startCompression();
-@@ -13660,7 +14053,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -13660,7 +14066,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		detachTools?: boolean;
  		/** Internal `/compact` startup keeps the manual-compaction marker alive while aborting the active turn. */
  		preserveCompaction?: boolean;
@@ -2002,7 +2078,7 @@ index 7cefe194f6..f985f0526b 100644
  		const userInterrupt = isInterruptReason(options?.reason);
  		this.#pendingAbortErrorId = userInterrupt ? AIError.create(AIError.Flag.UserInterrupt) : undefined;
  		// Latch only when the interrupt stops something; an idle Esc would otherwise fold
-@@ -13771,6 +14168,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -13771,6 +14181,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				} else this.#recordWithoutTurn([message]);
  			}
  		} finally {
@@ -2010,7 +2086,43 @@ index 7cefe194f6..f985f0526b 100644
  			this.#abortInProgress = false;
  			this.#drainStrandedQueuedMessages();
  			if (forceQueuedDelivery) this.#forcedQueuedMessageDeliveryCount--;
-@@ -15036,6 +15434,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -13958,7 +14369,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	 * transcript message, inclusive, plus the artifacts, and the transition runs like
+ 	 * {@link branch} (`session_before_branch`/`session_branch` hooks with reason `"fork"`,
+ 	 * agent messages rebuilt from the cut). A cut inside an assistant tool-call batch is
+-	 * extended through the batch's recorded tool results (see {@link #resolveForkLeaf}), and
++	 * extended through the batch's recorded tool results (see {@link resolveForkLeaf}), and
+ 	 * the hook's `entryId` is that last kept entry. An entry fork always requires an idle
+ 	 * session; `options.requireIdle` applies the same rule to the whole-session fork.
+ 	 * Either refusal throws {@link SessionBusyError} before any session state is discarded.
+@@ -13974,7 +14385,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			if (this.sessionManager.getEntry(entryId)?.type !== "message") {
+ 				throw new Error(`Invalid entry ID for forking: ${entryId}`);
+ 			}
+-			const leafId = this.#resolveForkLeaf(entryId);
++			const leafId = this.resolveForkLeaf(entryId);
+ 			// Await inside the `using` scope so the transition stays open until it settles.
+ 			// Kept tool results may cite `local://N.log`, so the fork carries the spills too.
+ 			return await this.#branchIntoNewSession("fork", leafId, leafId, {
+@@ -14067,7 +14478,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	 * tool calls whose results exist in the source session. Non-message entries between
+ 	 * results (labels, custom entries) are kept only when a later result follows them.
+ 	 */
+-	#resolveForkLeaf(entryId: string): string {
++	resolveForkLeaf(entryId: string): string {
+ 		const answered = new Set<string>();
+ 		let batch: AssistantMessage | undefined;
+ 		const path = this.sessionManager.getBranch(entryId);
+@@ -14089,7 +14500,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		let leafId = entryId;
+ 		let cursor = entryId;
+ 		while (pending.size > 0) {
+-			const children = this.sessionManager.getChildren(cursor);
++			const children = this.sessionManager.getChildren(cursor).filter(child => child.activeLeafId === undefined);
+ 			const result = children.findLast(
+ 				child =>
+ 					child.type === "message" && child.message.role === "toolResult" && pending.has(child.message.toolCallId),
+@@ -15036,6 +15447,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	}
  
  	async #retry(options?: { replayTools?: boolean }): Promise<boolean> {
@@ -2020,7 +2132,7 @@ index 7cefe194f6..f985f0526b 100644
  		const didRetry = await this.#recovery.retry(this.#prunedTerminalFailure, options);
  		// A manual retry is the user resuming the run they interrupted, so it lifts the
  		// interrupt's auto-resume suppression the same way a typed prompt does.
-@@ -16432,6 +16833,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -16432,6 +16846,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		options: {
  			summarize?: boolean;
  			customInstructions?: string;
@@ -2029,7 +2141,7 @@ index 7cefe194f6..f985f0526b 100644
  			/**
  			 * Opts into the two-phase `ask` toolResult re-answer protocol
  			 * (issue #5642): set only by the interactive `/tree` selector, which
-@@ -16486,7 +16889,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -16486,7 +16902,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		// navigated straight onto the ask result), and must still return
  		// `reopenAsk` / branch the new answer instead of silently reporting a
  		// no-op (chatgpt-codex review on #5895).
@@ -2043,7 +2155,7 @@ index 7cefe194f6..f985f0526b 100644
  			return { cancelled: false };
  		}
  
-@@ -16656,7 +17064,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -16656,7 +17077,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		// model consumes it, mirroring a live `ask` completion (issue #6483).
  		let isAskReanswerCompletion = false;
  
@@ -2056,7 +2168,7 @@ index 7cefe194f6..f985f0526b 100644
  			// User request (plain prompt, or a user-invoked skill/collab prompt): leaf = parent
  			// (null if root), the draft the user typed goes back to the editor with its images.
  			newLeafId = targetEntry.parentId;
-@@ -17173,7 +17585,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -17173,7 +17598,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		];
  		const keyList = keys.map(key => key.id).join(", ");
  		const runner = this.#extensionRunner;
@@ -2065,7 +2177,7 @@ index 7cefe194f6..f985f0526b 100644
  			if (!coordinator.notifiedKeys.has(actions[0].attemptKey)) {
  				coordinator.notifiedKeys.add(actions[0].attemptKey);
  				this.emitNotice(
-@@ -17206,12 +17618,23 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -17206,12 +17631,23 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				? `Spend a saved ${providerLabel} rate-limit reset?\n${lines[0]}`
  				: `Spend ${actions.length} saved ${providerLabel} rate-limit resets?\n${lines.join("\n")}`;
  		try {
@@ -2095,7 +2207,7 @@ index 7cefe194f6..f985f0526b 100644
  			if (choice === "Always redeem" || choice === "Never redeem") {
  				for (const key of keys) {
  					if (key.get(this.settings) === "unset")
-@@ -17771,7 +18194,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -17771,7 +18207,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * @returns the archive path and member names, or `undefined` when the main
  	 * session has no messages.
  	 */
@@ -2104,7 +2216,7 @@ index 7cefe194f6..f985f0526b 100644
  		const messages = this.messages;
  		if (messages.length === 0) return undefined;
  		const entries: Array<readonly [string, string]> = [["session.md", `${this.formatSessionAsText()}\n`]];
-@@ -17814,7 +18237,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -17814,7 +18250,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			entries.push([`subagents/${key}.md`, `${text}\n`]);
  			subagentCount++;
  		}
@@ -2748,10 +2860,18 @@ index 5906bdcf70..0e8a46ec1f 100644
  	}
  
 diff --git a/packages/coding-agent/src/session/session-manager.ts b/packages/coding-agent/src/session/session-manager.ts
-index ad4992096f..3fa7aa8ff0 100644
+index ad4992096f..a9b030d32e 100644
 --- a/packages/coding-agent/src/session/session-manager.ts
 +++ b/packages/coding-agent/src/session/session-manager.ts
-@@ -59,6 +59,7 @@ import {
+@@ -31,6 +31,7 @@ import {
+ import { isTaskToolDetails } from "../task/task-details";
+ import { isUserRequestEntry } from "./transcript/transcript-entry";
+ import { type AiuCall, callAiu, sessionAiu } from "./aiu-billing";
++import { CHANGE_BLOBS_DIR, CHANGE_JOURNAL_FILE } from "./artifacts-dir-entries";
+ import type { SessionTreePosition } from "../modes/view-model/status-line/host";
+ import * as snapcompact from "@oh-my-pi/snapcompact";
+ import { moveFileAcrossDevices } from "../utils/atomic-file";
+@@ -59,6 +60,7 @@ import {
  	buildSessionContext,
  	type SessionContext,
  	snapcompactHistoryBlockOptions,
@@ -2759,7 +2879,7 @@ index ad4992096f..3fa7aa8ff0 100644
  } from "./session-context";
  import {
  	type BranchSummaryEntry,
-@@ -95,6 +96,7 @@ import {
+@@ -95,6 +97,7 @@ import {
  	type SessionSpend,
  	type SessionTreeNode,
  	TAN_FORK_BOUNDARY_CUSTOM_TYPE,
@@ -2767,7 +2887,7 @@ index ad4992096f..3fa7aa8ff0 100644
  	type ThinkingLevelChangeEntry,
  	TITLE_CHANGE_ENTRY_TYPE,
  	type TitleChangeEntry,
-@@ -1155,7 +1157,12 @@ export class SessionManager {
+@@ -1155,7 +1158,12 @@ export class SessionManager {
  	#titleUpdatedAt = "";
  	#hasTitleSlot = true;
  	#entries: SessionEntry[] = [];
@@ -2780,7 +2900,7 @@ index ad4992096f..3fa7aa8ff0 100644
  
  	/** File reflects all current entries; appends can go incrementally. */
  	#fileIsCurrent = false;
-@@ -1267,6 +1274,8 @@ export class SessionManager {
+@@ -1267,6 +1275,8 @@ export class SessionManager {
  	 * back to the most-recent session instead of being treated as a fresh crumb.
  	 */
  	#breadcrumbFresh = false;
@@ -2789,7 +2909,7 @@ index ad4992096f..3fa7aa8ff0 100644
  	#sessionNameChangedCallbacks = new Set<() => void>();
  	#locationChangedCallbacks = new Set<() => void>();
  	#persistenceErrorCallbacks = new Set<(error: Error) => void>();
-@@ -2418,6 +2427,8 @@ export class SessionManager {
+@@ -2418,6 +2428,8 @@ export class SessionManager {
  			providerPromptCacheKey: options?.providerPromptCacheKey,
  			taskPromptCacheKey: options?.taskPromptCacheKey,
  		};
@@ -2798,7 +2918,7 @@ index ad4992096f..3fa7aa8ff0 100644
  		const workspace = normalizeSessionWorkspace({
  			cwd: this.#cwd,
  			directories: options?.additionalDirectories ?? [],
-@@ -2430,6 +2441,7 @@ export class SessionManager {
+@@ -2430,6 +2442,7 @@ export class SessionManager {
  
  		this.#entries = [];
  		this.#index.clear();
@@ -2806,7 +2926,7 @@ index ad4992096f..3fa7aa8ff0 100644
  		this.#fileIsCurrent = false;
  		this.#rewriteRequired = false;
  		this.#loadedMalformedRecords = 0;
-@@ -2466,17 +2478,115 @@ export class SessionManager {
+@@ -2466,17 +2479,115 @@ export class SessionManager {
  		const repairedUsage = normalizeLoadedUsage(entries);
  		if (repairedUsage > 0) logger.warn("Loaded assistant messages with incomplete usage", { count: repairedUsage });
  		this.#index.rebuild(entries);
@@ -2924,7 +3044,7 @@ index ad4992096f..3fa7aa8ff0 100644
  	#setLeaf(id: string | null): void {
  		this.#index.setLeaf(id);
  		const batch = this.#atomicEntryBatch;
-@@ -3659,6 +3769,10 @@ export class SessionManager {
+@@ -3659,6 +3770,10 @@ export class SessionManager {
  		);
  	}
  
@@ -2935,7 +3055,7 @@ index ad4992096f..3fa7aa8ff0 100644
  	getSessionFile(): string | undefined {
  		return this.#sessionFile;
  	}
-@@ -4012,7 +4126,20 @@ export class SessionManager {
+@@ -4012,7 +4127,20 @@ export class SessionManager {
  			| PythonExecutionMessage
  			| FileMentionMessage,
  	): string {
@@ -2957,7 +3077,7 @@ index ad4992096f..3fa7aa8ff0 100644
  		this.#recordEntry(entry);
  		return entry.id;
  	}
-@@ -4158,9 +4285,10 @@ export class SessionManager {
+@@ -4158,9 +4286,10 @@ export class SessionManager {
  			tokensAfter?: number;
  		} = {},
  	): string {
@@ -2969,7 +3089,24 @@ index ad4992096f..3fa7aa8ff0 100644
  			summary,
  			shortSummary,
  			firstKeptEntryId,
-@@ -4231,7 +4359,7 @@ export class SessionManager {
+@@ -4188,8 +4317,14 @@ export class SessionManager {
+ 		return entry.id;
+ 	}
+ 
+-	appendCustomEntry(customType: string, data?: unknown): string {
+-		const entry: CustomEntry = { type: "custom", customType, data, ...this.#freshEntryFields() };
++	appendCustomEntry(customType: string, data?: unknown, options?: { preserveActiveLeaf?: boolean }): string {
++		const entry: CustomEntry = {
++			type: "custom",
++			customType,
++			data,
++			...this.#freshEntryFields(),
++			...(options?.preserveActiveLeaf ? { activeLeafId: this.getLeafId() } : {}),
++		};
+ 		this.#recordEntry(entry);
+ 		return entry.id;
+ 	}
+@@ -4231,7 +4366,7 @@ export class SessionManager {
  			attribution,
  			excludeFromContext,
  		});
@@ -2978,7 +3115,7 @@ index ad4992096f..3fa7aa8ff0 100644
  		const entry: CustomMessageEntry<T> = {
  			type: "custom_message",
  			customType: normalized.customType,
-@@ -4494,6 +4622,22 @@ export class SessionManager {
+@@ -4494,6 +4629,22 @@ export class SessionManager {
  		return conversationTip(this.#entries, this.#index.branchView());
  	}
  
@@ -3001,7 +3138,106 @@ index ad4992096f..3fa7aa8ff0 100644
  	/**
  	 * The session as a tree. A well-formed session has exactly one root; orphaned
  	 * entries (broken parent chain) are returned as roots too.
-@@ -4731,10 +4875,11 @@ export class SessionManager {
+@@ -4703,6 +4854,98 @@ export class SessionManager {
+ 		return newSessionFile;
+ 	}
+ 
++	/**
++	 * Clone a captured branch without touching this manager, its writer, queues or identity.
++	 * The child is published atomically only after its artifacts are ready. File-change
++	 * ownership and rewind backups deliberately never cross a new-session boundary.
++	 */
++	async cloneBranch(leafId: string | null, subagentTree?: SubagentTreeSpend): Promise<SessionManager | undefined> {
++		if (!this.#persist || !this.#sessionFile) return undefined;
++		const branch = leafId === null ? [] : this.getBranch(leafId);
++		if (leafId !== null && branch.at(-1)?.id !== leafId) throw new Error(`Entry ${leafId} not found`);
++		const history = structuredClone(
++			branch.filter(entry => entry.type !== "custom" || entry.customType !== "studio-active-leaf"),
++		).map(entry => (entry.activeLeafId === undefined ? entry : { ...entry, activeLeafId: undefined }));
++		const keptIds = new Set(history.map(entry => entry.id));
++		// Empty forks still carry the model, effort and sampling in effect.
++		for (const type of branch.length === 0 ? (["model_change", "thinking_level_change"] as const) : []) {
++			const setting = this.getBranch().findLast(entry => entry.type === type);
++			if (setting && !keptIds.has(setting.id)) {
++				history.push({
++					...structuredClone(setting),
++					parentId: history.at(-1)?.id ?? null,
++					activeLeafId: undefined,
++				});
++			}
++		}
++		const sampling = branch.some(entry => entry.type === "message" || entry.type === "custom_message")
++			? undefined
++			: this.getSamplingOverrides();
++		if (sampling)
++			history.push({
++				type: "sampling_change",
++				id: generateId(new Set(history.map(entry => entry.id))),
++				parentId: history.at(-1)?.id ?? null,
++				timestamp: nowIso(),
++				sampling: structuredClone(sampling),
++				activeLeafId: history.at(-1)?.id ?? null,
++			});
++		const sourceArtifacts = this.getArtifactsDir();
++		const manager = new SessionManager(this.#cwd, this.#sessionDir, true, this.#storage);
++		manager.#suppressBreadcrumb = true;
++		manager.#resetToNewSession({
++			parentSession: this.#sessionFile,
++			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header),
++			studioOrigin: this.#header.studioOrigin,
++		});
++		manager.#header.title = this.#sessionName;
++		manager.#header.titleSource = this.#titleSource;
++		manager.#header.inheritedThroughEntryId = inheritedMarkerWithin(
++			history,
++			this.#entries,
++			inheritedPrefixEnd(this.#header.inheritedThroughEntryId, this.#entries),
++		);
++		manager.#header.additionalDirectories = [...this.#additionalDirectories];
++		manager.#additionalDirectories = [...this.#additionalDirectories];
++		manager.#sessionName = this.#sessionName;
++		manager.#titleSource = this.#titleSource;
++		manager.#titleUpdatedAt = nowIso();
++		manager.#hasTitleSlot = true;
++		manager.#entries = history;
++		manager.#index.rebuild(history);
++		SessionManager.#repairForkedInterruptedTail(history, manager.#index.pathTo());
++		manager.#index.rebuild(history);
++		manager.sanitizeLoadedOpenAIResponsesReplayMetadata();
++		manager.#header.forkBaseline = manager.#forkBaseline(subagentTree ?? { cost: 0 });
++		manager.#forceFileCreation = true;
++		const destinationArtifacts = manager.getArtifactsDir()!;
++		try {
++			if (sourceArtifacts) {
++				let exists = false;
++				try {
++					exists = (await fs.promises.stat(sourceArtifacts)).isDirectory();
++				} catch (error) {
++					if (!isEnoent(error)) throw error;
++				}
++				if (exists)
++					await fs.promises.cp(sourceArtifacts, destinationArtifacts, {
++						recursive: true,
++						force: false,
++						errorOnExist: true,
++						filter: file =>
++							![CHANGE_JOURNAL_FILE, CHANGE_BLOBS_DIR, "rewind-undo"].includes(
++								path.relative(sourceArtifacts, file),
++							),
++					});
++			}
++			await manager.#rewriteAtomically();
++			return manager;
++		} catch (error) {
++			await fs.promises.rm(destinationArtifacts, { recursive: true, force: true });
++			throw error;
++		}
++	}
++
+ 	/** Resolve the canonical default session directory for a cwd. */
+ 	static getDefaultSessionDir(
+ 		cwd: string,
+@@ -4731,10 +4974,11 @@ export class SessionManager {
  		cwd: string,
  		sessionDir?: string,
  		storage: SessionStorage = new FileSessionStorage(),
@@ -3014,7 +3250,7 @@ index ad4992096f..3fa7aa8ff0 100644
  		manager.#resetToNewSession(options);
  		return manager;
  	}
-@@ -4779,6 +4924,7 @@ export class SessionManager {
+@@ -4779,6 +5023,7 @@ export class SessionManager {
  			copyArtifacts?: boolean;
  			suppressBreadcrumb?: boolean;
  			sessionFile?: string;
@@ -3022,7 +3258,7 @@ index ad4992096f..3fa7aa8ff0 100644
  			resetInheritedCost?: boolean;
  			repairInterruptedTail?: boolean;
  			/** Id of the fork in place of a minted one (see {@link NewSessionOptions.sessionId}). */
-@@ -4788,6 +4934,7 @@ export class SessionManager {
+@@ -4788,6 +5033,7 @@ export class SessionManager {
  		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
  		const manager = new SessionManager(cwd, dir, true, storage);
  		manager.#suppressBreadcrumb = options?.suppressBreadcrumb === true;
@@ -3030,7 +3266,7 @@ index ad4992096f..3fa7aa8ff0 100644
  
  		// A missing source must fail instead of forking an empty parentless session:
  		// the loader swallows ENOENT by default for fresh-session opens, so fork opts out.
-@@ -4811,6 +4958,7 @@ export class SessionManager {
+@@ -4811,6 +5057,7 @@ export class SessionManager {
  				providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(sourceHeader),
  				taskPromptCacheKey: sourceHeader?.taskPromptCacheKey,
  				sessionId: options?.sessionId,
@@ -3038,7 +3274,7 @@ index ad4992096f..3fa7aa8ff0 100644
  			},
  			options?.sessionFile,
  		);
-@@ -4945,6 +5093,38 @@ export class SessionManager {
+@@ -4945,6 +5192,38 @@ export class SessionManager {
  		return manager;
  	}
  
@@ -3077,7 +3313,7 @@ index ad4992096f..3fa7aa8ff0 100644
  	/**
  	 * Whether `session` is filed under `cwd` (its cwd-derived session directory,
  	 * or a worktree sibling's) while the directory it recorded no longer exists:
-@@ -5053,7 +5233,10 @@ export class SessionManager {
+@@ -5053,7 +5332,10 @@ export class SessionManager {
  		cwd: string,
  		sessionDir?: string,
  		storage: SessionStorage = new FileSessionStorage(),
@@ -3089,7 +3325,7 @@ index ad4992096f..3fa7aa8ff0 100644
  	): Promise<SessionManager> {
  		const dir = sessionDir ?? (await SessionManager.getDefaultSessionDirAsync(cwd, undefined, storage));
  		const resolvedCwd = path.resolve(cwd);
-@@ -5074,7 +5257,8 @@ export class SessionManager {
+@@ -5074,7 +5356,8 @@ export class SessionManager {
  				(!sessionDir || pathIsWithin(dir, path.dirname(breadcrumb.sessionFile)))
  			) {
  				const manager = new SessionManager(cwd, dir, true, storage);
@@ -3099,7 +3335,7 @@ index ad4992096f..3fa7aa8ff0 100644
  				return manager;
  			}
  		} else if (breadcrumb) {
-@@ -5189,8 +5373,9 @@ export class SessionManager {
+@@ -5189,8 +5472,9 @@ export class SessionManager {
  		}
  
  		const manager = new SessionManager(cwd, dir, true, storage);

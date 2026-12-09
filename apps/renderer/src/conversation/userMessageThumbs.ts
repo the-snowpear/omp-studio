@@ -20,6 +20,7 @@ export type UserThumbStore = {
   load(sessionId: string, itemIds: readonly string[]): Promise<UserThumbMap>;
   save(sessionId: string, itemId: string, thumbs: readonly UserMessageThumb[]): Promise<void>;
   dropSession(sessionId: string): Promise<void>;
+  copySession(sourceSessionId: string, destinationSessionId: string, keptItemIds: readonly string[]): Promise<void>;
 };
 
 const DB_NAME = "omp-studio-ui";
@@ -227,6 +228,13 @@ export function createMemoryThumbStore(): UserThumbStore {
     async dropSession(sessionId) {
       sessions.delete(sessionId);
     },
+    async copySession(sourceSessionId, destinationSessionId, keptItemIds) {
+      const source = sessions.get(sourceSessionId);
+      if (!source) return;
+      const destination = sessions.get(destinationSessionId) ?? new Map();
+      for (const id of keptItemIds) { const images = source.get(id); if (images) destination.set(id, images); }
+      sessions.set(destinationSessionId, destination);
+    },
   };
 }
 
@@ -288,6 +296,25 @@ export function createIndexedDbThumbStore(): UserThumbStore {
         const row: StoredRow = { id: recordId(sessionId, itemId), sessionId, itemId, images: stored };
         await requestValue(store.put(row));
       });
+    },
+    async copySession(sourceSessionId, destinationSessionId, keptItemIds) {
+      if (sourceSessionId === destinationSessionId || keptItemIds.length === 0) return;
+      const db = await openThumbDb();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, "readwrite");
+          const store = tx.objectStore(STORE_NAME);
+          tx.oncomplete = () => resolve();
+          tx.onerror = tx.onabort = () => reject(tx.error ?? new Error("IndexedDB copy failed"));
+          for (const itemId of new Set(keptItemIds)) {
+            const read = store.get(recordId(sourceSessionId, itemId));
+            read.onsuccess = () => {
+              const row = read.result as StoredRow | undefined;
+              if (row) store.put({ ...row, id: recordId(destinationSessionId, itemId), sessionId: destinationSessionId });
+            };
+          }
+        });
+      } finally { db.close(); }
     },
     async dropSession(sessionId) {
       await withStore("readwrite", async (store) => {

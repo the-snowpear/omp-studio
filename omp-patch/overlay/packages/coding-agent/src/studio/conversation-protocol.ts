@@ -45,6 +45,7 @@ export type ConversationMessageItem = {
 	content: readonly ConversationContentBlock[];
 	excludeFromContext?: boolean;
 	asyncNotify?: boolean;
+	branchNav?: { readonly index: number; readonly total: number; readonly siblingLeaves: readonly string[] };
 };
 
 export type ConversationCompactionItem = {
@@ -88,6 +89,7 @@ export interface ConversationTranscriptPage {
 	olderCursor?: string;
 	headCursor: string;
 	hasMoreBefore: boolean;
+	rootBranchNav?: { readonly total: number; readonly latestLeafId: string };
 }
 
 export const SESSION_TRANSCRIPT_READ_KIND = "session.transcript.read" as const;

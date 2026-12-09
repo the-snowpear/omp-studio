@@ -7,7 +7,7 @@ import { redactText, type HostRuntimeDisconnect, type HostRuntimeUnavailable } f
 import { FileSessionLeaseStore, relativeWorkspacePath, sweepStaleSockets, type SessionLease, type SessionLeaseStore } from "@omp-studio/studio-host";
 import { observeForgeUpdates } from "./forge-updates.js";
 import { IsolatedForwarder } from "./interaction-host.js";
-import type { ApprovalMode, CommandLedgerEntry, OperatorStateSnapshot, RequestId, WorkspaceId } from "@omp-studio/studio-protocol";
+import type { ApprovalMode, CommandLedgerEntry, OperatorStateSnapshot, RequestId, StudioForkGrantPackage, WorkspaceId } from "@omp-studio/studio-protocol";
 import type { ResidentSessionPhase, ResidentSessionRow, ResidentWaitKind, ResidentsReadModel } from "@omp-studio/client-contract";
 import type { DesktopResidentsChange, DesktopRuntimeSession, DesktopRuntimeSessionContext, DesktopRuntimeSessionPort } from "./host-composition.js";
 import { UpdateRestartBlockedError, updateRestartBlockerForSnapshot } from "./update-restart.js";
@@ -131,6 +131,53 @@ export function createDesktopRuntimeSessionPort(
   const ownerId = options.ownerId ?? `desktop-${process.pid}-${randomUUID()}`;
   const residents = new Map<string, ResidentRuntime>();
   const evaluationSessions = new Set<string>();
+  // Main-only, process-local and never serialized into a restore file or read model.
+  const forkTransfers = new Map<string, {
+    readonly workspace: { workspaceId: string; cwd: string };
+    readonly sourceSessionId: string;
+    readonly expiresAt: number;
+    readonly timer: ReturnType<typeof setTimeout>;
+    package?: StudioForkGrantPackage;
+  }>();
+  const forkTransferError = () => new Error(desktopText(
+    "无法移交分叉会话的秘密授权，请重新授权。",
+    "Could not transfer secret authorization to the fork. Authorize the secrets again.",
+  ));
+  const discardForkSecretTransfer = (sessionId: string): void => {
+    const transfer = forkTransfers.get(sessionId);
+    if (transfer) clearTimeout(transfer.timer);
+    forkTransfers.delete(sessionId);
+  };
+  const clearForkSecretTransfers = (): void => {
+    for (const sessionId of forkTransfers.keys()) discardForkSecretTransfer(sessionId);
+  };
+  const installForkSecretTransfer = async (
+    session: DesktopRuntimeSession, requestedId: string | undefined,
+    target: { workspaceId: string; cwd: string }, signal: AbortSignal,
+  ): Promise<void> => {
+    if (!requestedId) return;
+    const transfer = forkTransfers.get(requestedId);
+    if (!transfer) return; // Restart/expiry falls back to native reauthorization.
+    discardForkSecretTransfer(requestedId); // Consume before any private network operation.
+    try {
+      const snapshot = session.controller.publication()?.snapshot;
+      const handoff = transfer.package;
+      if (!handoff || transfer.expiresAt <= Date.now() || handoff.expiresAt <= Date.now() ||
+        handoff.newSessionId !== requestedId || snapshot?.sessionId !== requestedId ||
+        target.workspaceId !== transfer.workspace.workspaceId || target.cwd !== transfer.workspace.cwd) throw forkTransferError();
+      const { grants: _grants, ...binding } = handoff;
+      const { importToken } = await waitForStartup(session.controller.forkGrants({ kind: "prepare", binding }), signal);
+      signal.throwIfAborted();
+      if (transfer.expiresAt <= Date.now()) throw forkTransferError();
+      await waitForStartup(session.controller.forkGrants({ kind: "import", importToken, package: handoff }), signal);
+      signal.throwIfAborted();
+      const current = session.controller.publication()?.snapshot;
+      if (!session.hello() || current?.sessionId !== requestedId || current.runtimeEpoch !== snapshot.runtimeEpoch) throw forkTransferError();
+    } catch {
+      // Includes token/connection loss: never retry and never expose private diagnostics.
+      throw forkTransferError();
+    }
+  };
   let socketSweep: Promise<void> | undefined;
   const workerOptions: DesktopRuntimeSessionPortOptions = {
     ...options,
@@ -468,6 +515,7 @@ export function createDesktopRuntimeSessionPort(
   };
 
   const stopResident = async (resident: ResidentRuntime): Promise<void> => {
+    discardForkSecretTransfer(resident.sessionId);
     resident.stopping = true;
     try {
       await resident.port.stop();
@@ -505,6 +553,7 @@ export function createDesktopRuntimeSessionPort(
   };
 
   const stopAll = async (): Promise<void> => {
+    clearForkSecretTransfers();
     for (const worker of starting) await discardStartup(worker);
     const current = [...residents.values()];
     for (const resident of current) await stopResident(resident);
@@ -588,6 +637,8 @@ export function createDesktopRuntimeSessionPort(
       if (residents.has(snapshot.sessionId)) {
         throw new Error("Runtime Worker returned an already-resident Session identity");
       }
+      await installForkSecretTransfer(session, requestedId, selected, signal);
+      signal.throwIfAborted();
       // New Workers inherit the last pending global mode before becoming visible.
       if (pendingApprovalMode !== undefined) {
         await waitForStartup(invokePermissionMode(session, pendingApprovalMode, !background), signal);
@@ -943,8 +994,44 @@ export function createDesktopRuntimeSessionPort(
       return allowed.every(Boolean);
     },
     cancelStartup,
+    stageForkSecretTransfer(source: DesktopRuntimeSession, newSessionId: string): Promise<void> {
+      return runScoped(`session:${newSessionId}`, async () => {
+        // Older Runtimes keep native reauthorization; never send an unknown frame.
+        if (!source.capabilityManifest()?.capabilities.some(capability => capability.id === "studio.forkGrants" && capability.grade !== "unavailable")) return;
+        const resident = [...residents.values()].find(row => row.session === source && !row.stopping);
+        if (!resident || !source.hello() || residents.has(newSessionId) || forkTransfers.has(newSessionId) || forkTransfers.size >= 32) throw forkTransferError();
+        const signal = lifetime.signal;
+        const expiresAt = Date.now() + 60_000;
+        const timer = setTimeout(() => discardForkSecretTransfer(newSessionId), 60_000);
+        timer.unref?.();
+        const pending = { workspace: { ...resident.workspace }, sourceSessionId: resident.sessionId, expiresAt, timer };
+        forkTransfers.set(newSessionId, pending); // Reserve before awaiting export; delete/stop can revoke it.
+        try {
+          const { package: handoff } = await waitForStartup(source.controller.forkGrants({ kind: "export", sourceSessionId: resident.sessionId, newSessionId }), signal);
+          signal.throwIfAborted();
+          if (forkTransfers.get(newSessionId) !== pending) throw forkTransferError();
+          discardForkSecretTransfer(newSessionId);
+          if (handoff === null) return;
+          const deadline = Math.min(expiresAt, handoff.expiresAt);
+          if (handoff.newSessionId !== newSessionId || handoff.sourceSessionId !== resident.sessionId || deadline <= Date.now() ||
+            Buffer.byteLength(JSON.stringify(handoff), "utf8") > 256 * 1024) throw forkTransferError();
+          const expiryTimer = setTimeout(() => discardForkSecretTransfer(newSessionId), deadline - Date.now());
+          expiryTimer.unref?.();
+          forkTransfers.set(newSessionId, { ...pending, expiresAt: deadline, timer: expiryTimer, package: handoff });
+        } catch {
+          discardForkSecretTransfer(newSessionId);
+          throw forkTransferError();
+        }
+      }).catch(() => { throw forkTransferError(); });
+    },
+    discardForkSecretTransfer(sessionId) {
+      discardForkSecretTransfer(sessionId);
+      // Deletion revokes both sides; merely stopping a source Worker does not.
+      for (const [id, transfer] of forkTransfers) if (transfer.sourceSessionId === sessionId) discardForkSecretTransfer(id);
+    },
     stop(): Promise<void> {
       if (stoppingPool) return stoppingPool;
+      clearForkSecretTransfers();
       cancelStartup();
       stoppingPool = coordinator.runExclusive(stopAll).finally(() => {
         lifetime = new AbortController();
@@ -1175,6 +1262,7 @@ export function createDesktopRuntimeSessionPort(
       return residents.has(sessionId);
     },
     evacuateResident(sessionId, evacuation): Promise<{ found: boolean; active?: DesktopRuntimeSession }> {
+      discardForkSecretTransfer(sessionId);
       return runExclusive(async () => {
         const resident = residents.get(sessionId);
         if (resident === undefined) return { found: false };

@@ -238,8 +238,11 @@ export interface DesktopRuntimeSessionPort {
   sessionFor?(sessionId: string, workspaceId?: string): DesktopRuntimeSession | undefined;
   /** Synchronous read-only borrow within the requested workspace. */
   connectedSessionForWorkspace?(workspaceId: string): DesktopRuntimeSession | undefined;
-  /** Await native in-process fork/branch identity adoption and transfer the writer lease. */
+  /** Await legacy in-process fork/branch identity adoption and transfer the writer lease. */
   synchronizeSessionIdentity?(session: DesktopRuntimeSession): Promise<void>;
+  /** Main-only, one-shot secret handoff staged before the public fork receipt. */
+  stageForkSecretTransfer?(source: DesktopRuntimeSession, newSessionId: string): Promise<void>;
+  discardForkSecretTransfer?(sessionId: string): void;
   openContextSession?(workspace: { workspaceId: string; cwd: string }, intent: DesktopSessionSwitchIntent): Promise<DesktopRuntimeSession | undefined>;
   /** True when switching the active view keeps sibling Runtime Workers resident. */
   readonly supportsConcurrentSessions?: boolean;
@@ -957,6 +960,12 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       bindings: context.backend.bindings,
       leaseStore: sessionLeaseCleanup,
       agentDir: () => defaultOmpAgentDir(),
+      ...(context.runtimeSession?.stageForkSecretTransfer === undefined ? {} : {
+        stageForkSecretTransfer: (source, newSessionId) => context.runtimeSession!.stageForkSecretTransfer!(source, newSessionId),
+      }),
+      ...(context.runtimeSession?.discardForkSecretTransfer === undefined ? {} : {
+        discardForkSecretTransfer: sessionId => context.runtimeSession!.discardForkSecretTransfer!(sessionId),
+      }),
       ...(context.runtimeSession?.synchronizeSessionIdentity === undefined ? {} : {
         synchronizeSessionIdentity: session => context.runtimeSession!.synchronizeSessionIdentity!(session),
       }),

@@ -52,7 +52,7 @@ const RUNTIME_VIEW_QUERIES: ReadonlySet<QueryName> = new Set([
   "composer.mentions.read", "composer.attachment.import",
   "archive.search", "archive.transcript.read", "archive.calls.list",
   "archive.messages.grep", "archive.stats.read", "history.prompts.list",
-  "history.prompts.read", "session.lease.read", "session.cache.get",
+  "history.prompts.read", "session.lease.read", "session.cache.get", "session.rewind.preview",
   "models.available.read", "models.available.release", "models.antigravity.readiness",
   "models.systemTemplates.list", "models.systemTemplates.inspect", "models.systemTemplates.file.read",
   "models.auth.providers.read", "commit.draft.prepare", "commit.draft.read",

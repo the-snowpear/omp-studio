@@ -52,9 +52,9 @@ import { conversationViewLeases } from "../conversation/conversationViews";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useConversationWidth } from "../settings/ConversationWidthContext";
 import { useReadingColumn } from "../layout/useReadingColumn";
-import type { ClientInteraction, CommandName, CommandState, CommandInput, InteractionResponseValue, OperatorInvokeOutcome, PromptTextInput, SessionHistoryEntry, SessionId, SessionTreeCommandOutcome, ThreadId, StudioPlanSaveAndQuitResult, Unsubscribe, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
+import type { ClientInteraction, CommandName, CommandState, CommandInput, InteractionResponseValue, OperatorInvokeOutcome, PromptTextInput, SessionHistoryEntry, SessionId, ThreadId, StudioPlanSaveAndQuitResult, Unsubscribe, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
 import { selectComposerReceipt, selectComposerTerminal } from "@omp-studio/client";
-import { promptInputFromSnapshot, snapshotFromRichText } from "../composer/richTextAdapter";
+import { promptInputFromSnapshot } from "../composer/richTextAdapter";
 import { type ShellEventLogEntry } from "../shellMemory";
 import type { ApprovalMode, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import type { OperatorCommandManifest } from "@omp-studio/studio-protocol";
@@ -76,7 +76,7 @@ import { LuxOrbit } from "../lux/LuxOrbit";
 import { composerFollowUpEnabled, composerOwnerSessionId, composerOwnsLiveSnapshot, composerPromptEnabled, composerQueueEnabled, composerRunningForTarget, createComposerDispatchGate, promptTargetChanged, visibleQueuedMessages } from "../composer/dispatch";
 import { beginQueueEdit, cancelQueueEdit, commitQueueEdit, parkQueueEdit, snapshotOfQueued, switchQueueEdit, type QueueEditState } from "../composer/queueEdit";
 import { createWorkspaceFileIndex, followWorkspaceFileIndex, loadMentions, previewMentions, workspaceDirectoryLister } from "../composer/mentions";
-import { snapshotFromDoc, snapshotFromText, snapshotFromTextAndImages, snapshotIsEmpty } from "../composer/serialize";
+import { snapshotFromDoc, snapshotFromText, snapshotIsEmpty } from "../composer/serialize";
 import { useComposerDraft } from "../composer/useComposerDraft";
 import { emptySnapshot, type ComposerSnapshot } from "../composer/types";
 import type { FileViewerActions } from "../files/fileActions";
@@ -123,8 +123,9 @@ import { revealConversationTool, revealConversationTarget } from "../conversatio
 import { useConversation } from "../conversation/useConversation";
 import type { PendingUser } from "../conversation/conversationViewModel";
 import { tailInterrupted } from "../conversation/conversationViewModel";
-import { executeUserMessageBranch, executeUserMessageRestore, userMessageRestoreDisabledReason, type UserMessageEditorFill } from "../conversation/userMessageRestore";
-import { useUserMessageTreeConfirm } from "../conversation/UserMessageTreeConfirm";
+import { snapshotFromEditorFill, userMessageRestoreDisabledReason, type UserMessageEditorFill } from "../conversation/userMessageRestore";
+import { forkSupportFromManifest, useConversationTreeActions, type ForkDestination } from "../conversation/useConversationTreeActions";
+import type { ForkOpenMode } from "../conversation/ForkDialog";
 import { claimTransientToast, isTransientStatusNotice, transientStatusFamily } from "../conversation/transientStatusNotice";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { PREVIEW_LEDGER_COMMANDS, PREVIEW_SHELL_EVENTS, PREVIEW_TODO_FILES, findPreviewProject, getPreviewProjects, getPreviewQueuedMessages, getPreviewRunActivity, getPreviewTodos, previewSessionId } from "../preview/fixtures";
@@ -247,7 +248,7 @@ const PROMPT_SEND_PHASE_LABEL: Record<PromptSendPhase, string> = {
   initiating: "Initiating",
 };
 
-export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, onComposerDraftChange, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
+export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, onForkedSession, forkNonce, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, onComposerDraftChange, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
   workbenchVisible: boolean;
   railMode: "hidden" | "expanded" | "compact";
   state: ViewState;
@@ -276,6 +277,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   onSelectPreviewThread?: (id: string) => void;
   onSelectThread?: (entry: SessionHistoryEntry) => void;
   onBranchedSession?: (sessionId: string) => Promise<boolean>;
+  onForkedSession?: (destination: ForkDestination, mode: ForkOpenMode) => Promise<void>;
+  forkNonce?: number;
   hiddenPreviewThreads?: ReadonlySet<string>;
   sideOpen: boolean;
   layoutOverlayDismiss?: () => void;
@@ -430,7 +433,6 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const { preview, marks } = usePreviewMode();
   const draftInteractiveReady = isDraftInteractiveReady(mdi?.document, preview, state.model.workspaces !== undefined);
   const contentLoading = state.loading && !draftInteractiveReady;
-  const treeConfirm = useUserMessageTreeConfirm(preview);
   const agentViewBook = sharedSubagentViewBook;
   const contextInspectorOpened = usePanelOpened("context-viewer");
   const openContextInspector = () => dock.store.dispatch({ type: "open", panel: "context-viewer" });
@@ -511,16 +513,6 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     setComposerError(undefined);
     setQueueEdit(undefined);
   }, [selectedSessionId, selectedThreadId, viewIdentity]);
-  const pendingComposerFillRef = useRef<{ sessionId: string; fill: UserMessageEditorFill } | undefined>(undefined);
-  useEffect(() => {
-    const pending = pendingComposerFillRef.current;
-    if (pending === undefined || pending.sessionId !== selectedSessionId) return;
-    pendingComposerFillRef.current = undefined;
-    const restored = snapshotFromTextAndImages(pending.fill.text ?? "", pending.fill.images);
-    replaceDraft(restored);
-    setComposerError(undefined);
-    queueMicrotask(() => composerInputRef.current?.focus());
-  }, [selectedSessionId]);
   const snapshot = snapshotFrom(state);
   const terminalConversationId = mdi?.view && mdi.view.placement !== "main" ? mdi.document.id : undefined;
   const terminalSessionId = terminalConversationId || !mdi ? snapshot?.sessionId : undefined;
@@ -1486,9 +1478,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     convo.dropPending(requestId);
   };
   const applyComposerFill = (fill: UserMessageEditorFill) => {
-    const restored = fill.richText && fill.richText.length > 0
-      ? snapshotFromRichText(fill.richText, { ...(composerOwner ? { sessionId: composerOwner } : {}), ...(fill.images ? { images: fill.images } : {}), zh: zhRef.current })
-      : snapshotFromTextAndImages(fill.text ?? "", fill.images);
+    const restored = snapshotFromEditorFill(fill, preview ? previewThreadId : composerOwner, zhRef.current);
     replaceDraft(restored);
     setComposerError(undefined);
     queueMicrotask(() => composerInputRef.current?.focus());
@@ -1504,23 +1494,13 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       queue.filter((entry) => visibleQueuedMessages([entry], sessionId).length === 0),
     );
   };
-  const editorFillFromOutcome = (outcome: SessionTreeCommandOutcome): UserMessageEditorFill => ({
-    ...(outcome.editorText === undefined ? {} : { text: outcome.editorText }),
-    ...(outcome.editorImages === undefined || outcome.editorImages.length === 0
-      ? {}
-      : { images: outcome.editorImages }),
-  });
-  const invokeTreeCommand = async (
-    name: "session.tree.navigate" | "session.tree.branch",
-    targetId: string,
-  ): Promise<SessionTreeCommandOutcome | undefined> => {
-    if (busy) return undefined;
+  const prepareTreeSession = async (): Promise<void> => {
+    if (busy) throw new Error(t("conversationTree.working"));
     const targetSessionId = selectedSessionId as SessionId | undefined;
     const targetThreadId = selectedThreadId;
     const viewingHistory = viewIdentity?.startsWith("history:") === true;
     if (viewingHistory && targetSessionId === undefined) {
-      setComposerError(zhRef.current ? "当前历史会话缺少 sessionId，无法安全执行会话树操作。" : "The current historical session is missing sessionId, so session tree operations cannot safely proceed.");
-      return undefined;
+      throw new Error(zhRef.current ? "当前历史会话缺少 sessionId，无法安全执行会话树操作。" : "The current historical session is missing sessionId, so session tree operations cannot safely proceed.");
     }
     const needsResume =
       viewingHistory
@@ -1543,20 +1523,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       if (needsResume) {
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       }
-      const handle = await client.command(name, { targetId });
-      const outcome = await waitReceipt<SessionTreeCommandOutcome>(client, handle.requestId);
       setComposerError(undefined);
-      return outcome;
-    } catch (error) {
-      const message = hostErrorMessage(error, name === "session.tree.branch" ? (zhRef.current ? "新建会话失败" : "Failed to branch session") : (zhRef.current ? "恢复失败" : "Failed to restore"));
-      if (isTransientStatusNotice(message)) {
-        const claimed = claimTransientToast(transientStatusFamily(message), lastStatusToast.current);
-        lastStatusToast.current = claimed.next;
-        if (claimed.show) setStatusToast(message);
-        return undefined;
-      }
-      setComposerError(message);
-      return undefined;
     } finally {
       setBusy(false);
     }
@@ -1576,17 +1543,24 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     busy
     || (!treeTargetMatches && !canResumeViewedHistory)
     || (treeTargetMatches && (!runtimeConnected || !snapshotReady));
-  const userRestoreDisabledReason = userMessageRestoreDisabledReason({
+  const userRestoreDisabledReason = running ? t("conversationTree.busy") : userMessageRestoreDisabledReason({
     preview,
     running,
     compacting: treeTargetMatches && snapshot?.isCompacting === true,
     resyncRequired: Boolean(connection?.resyncRequired) || convo.state.resyncRequired,
     sessionCreating: sessionCreating === true,
     gated: !preview && treeActionGated,
-    canNavigateTree: can("session.tree.navigate") || can("session.tree") || canResumeViewedHistory,
-  });
-  // Runtime 18.20.2 branches while a turn streams: the new session starts from the
-  // chosen message and the running turn keeps going in the original session.
+    canNavigateTree: can("session.rewind") || can("session.tree.navigate") || can("session.tree") || canResumeViewedHistory,
+  }, zh);
+  const forkSessionId = selectedSessionId ?? snapshot?.sessionId;
+  const bootstrapSnapshot = state.bootstrap?.snapshot;
+  // The shell model can still describe a previous Runtime. Only skip the probe
+  // when the bootstrap manifest describes this target and Runtime generation.
+  const forkManifest = snapshot && bootstrapSnapshot && snapshot.sessionId === forkSessionId
+    && bootstrapSnapshot.sessionId === forkSessionId && bootstrapSnapshot.runtimeId === snapshot.runtimeId
+    && bootstrapSnapshot.runtimeEpoch === snapshot.runtimeEpoch
+    ? state.bootstrap?.capabilityManifest : undefined;
+  const forkSupport = forkSupportFromManifest(forkManifest);
   const userBranchDisabledReason = userMessageRestoreDisabledReason({
     preview,
     running: retrying,
@@ -1594,26 +1568,20 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     resyncRequired: Boolean(connection?.resyncRequired) || convo.state.resyncRequired,
     sessionCreating: sessionCreating === true,
     gated: !preview && treeActionGated,
-    canNavigateTree: can("session.tree.branch") || can("session.tree") || canResumeViewedHistory,
+    canNavigateTree: runtime?.classification !== "limited-system"
+      && (canResumeViewedHistory || forkSupport !== undefined || !forkManifest?.capabilities.length),
+  }, zh);
+  const treeActions = useConversationTreeActions({ client, sessionId: forkSessionId, preview, marks, previewThreadId,
+    engine: convo.engine, mdi: mdi?.store.isWindowed() === true, streaming: running,
+    rewindSupported: can("session.rewind"), forkSupport,
+    rewindDisabledReason: userRestoreDisabledReason, forkDisabledReason: userBranchDisabledReason,
+    prepare: prepareTreeSession, fillComposer: applyComposerFill, clearQueued: clearTreeQueued,
+    onForked: async (destination, mode) => { if (!onForkedSession) throw new Error(t("conversationTree.failed")); await onForkedSession(destination, mode); },
   });
-  const restoreUserMessage = (itemId: string, text: string) => {
-    if (userRestoreDisabledReason !== undefined) return;
-    void executeUserMessageRestore({
-      preview,
-      itemId,
-      text,
-      confirm: () => treeConfirm.ask("restore"),
-      restorePreview: (targetId) => convoRef.current.restoreFromUser(targetId),
-      navigate: async (targetId) => {
-        const outcome = await invokeTreeCommand("session.tree.navigate", targetId);
-        if (outcome === undefined || outcome.cancelled === true) return undefined;
-        return editorFillFromOutcome(outcome);
-      },
-      reload: () => convoRef.current.reload(),
-      fillComposer: applyComposerFill,
-      clearQueued: clearTreeQueued,
-    });
-  };
+  const previousForkNonce = useRef(forkNonce);
+  useEffect(() => { if (forkNonce !== previousForkNonce.current) { previousForkNonce.current = forkNonce; treeActions.forkHead(); } }, [forkNonce, treeActions.forkHead]);
+  const restoreUserMessage = treeActions.rewind;
+  const branchUserMessage = treeActions.forkUser;
   // 「重试上一轮」：与 restore/branch 同一套门控习惯；busy 置位让按钮在回执
   // 落地前立即禁用（Runtime 的 retry() 是排程即返回，isStreaming 翻转有间隙）。
   const retryTurnDisabledReason = (() => {
@@ -1688,32 +1656,6 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         setComposerError(hostErrorMessage(error, t("composer.continueUnavailable")));
       })
       .finally(() => setBusy(false));
-  };
-  const branchUserMessage = (itemId: string, text: string) => {
-    if (userBranchDisabledReason !== undefined) return;
-    void executeUserMessageBranch({
-      preview,
-      itemId,
-      text,
-      confirm: () => treeConfirm.ask("branch"),
-      restorePreview: (targetId) => convoRef.current.restoreFromUser(targetId),
-      branch: async (targetId) => {
-        const outcome = await invokeTreeCommand("session.tree.branch", targetId);
-        if (outcome === undefined || outcome.cancelled === true) return undefined;
-        return {
-          ...editorFillFromOutcome(outcome),
-          ...(outcome.sessionId === undefined ? {} : { sessionId: outcome.sessionId }),
-        };
-      },
-      selectSession: async (sessionId) => (onBranchedSession === undefined ? false : onBranchedSession(sessionId)),
-      reload: () => convoRef.current.reload(),
-      fillComposer: applyComposerFill,
-      stashComposerFill: (sessionId, fill) => {
-        pendingComposerFillRef.current = { sessionId, fill };
-      },
-      clearQueued: clearTreeQueued,
-      onPreviewDone: () => { if (marks) setStatusToast(zhRef.current ? "演示：已从这条消息新建会话（未调用 Host）" : "Demo: branched a new session from this message (Host not called)"); },
-    });
   };
   const promptInputOf = (payload: ComposerSnapshot): PromptTextInput => {
     const text = injectMagicKeyword(payload.text.trim(), magicKeyword);
@@ -2298,10 +2240,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       openChanges();
       return;
     }
-    if (ui === "user-message-branch") {
-      setStatusToast(t("shell.clickOnUserMessageForNewSession"));
-      return;
-    }
+    if (ui === "user-message-branch") { treeActions.latestUser("fork"); return; }
+    if (ui === "session-fork") { treeActions.forkHead(); return; }
+    if (ui === "session-rewind") { treeActions.latestUser("rewind"); return; }
     onSlashUi(ui);
   }
   const openSlashIntent = (intent: SlashUiIntent) => {
@@ -2492,8 +2433,13 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
             onRestore={restorePending}
             onRestoreUserMessage={restoreUserMessage}
             onBranchUserMessage={branchUserMessage}
+            onForkAssistant={treeActions.forkAssistant}
+            assistantForkDisabledReason={treeActions.navigating ? t("conversationTree.working") : userBranchDisabledReason ?? (!preview && forkSupport === "legacy" ? t("conversationTree.legacyAssistant") : undefined)}
+            onNavigateBranch={treeActions.navigate}
+            branchNavigateDisabledReason={treeActions.navigating ? t("conversationTree.working") : userRestoreDisabledReason}
             {...(userRestoreDisabledReason === undefined ? {} : { userRestoreDisabledReason })}
             {...(userBranchDisabledReason === undefined ? {} : { userBranchDisabledReason })}
+            {...(treeActions.navigating ? { userRestoreDisabledReason: t("conversationTree.working"), userBranchDisabledReason: t("conversationTree.working") } : {})}
             scrollerRef={convoScrollerRef}
             onSurfaceWelcomeChange={setSurfaceWelcome}
             onReviewChanges={(turnId) => openChanges({ turnId })}
@@ -3047,7 +2993,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   // Draft ownership follows the same truth as the queue: on a
                   // fresh-draft surface whose session is still being created the
                   // snapshot's session must not receive this draft.
-                  const owner = composerOwner ?? mdi?.document.id;
+                  const owner = preview ? previewThreadId : composerOwner ?? mdi?.document.id;
                   if (owner !== undefined) onComposerDraftChange?.(owner, next);
                   // Keystrokes land in the live ref first; the render-visible
                   // `draft` follows only at a status boundary or a typing pause.
@@ -3453,7 +3399,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       <ToastHost message={statusToast} icon="info" onDismiss={() => setStatusToast(null)} />
       <DiagramDockInstances />
       <ToastHost message={terminalBindingError ? hostErrorMessage(terminalBindingError, zh ? "无法更新终端所属会话，原进程仍保留" : "Could not update the terminal's conversation; its process is preserved") : null} icon="terminal" onDismiss={() => setTerminalBindingError(undefined)} />
-      {treeConfirm.dialog}
+      {treeActions.dialog}
       {inputConfirmation.dialog}
       {inputConfirmation.repeatHint ? <ToastHost message={inputConfirmation.repeatHint} icon="info" onDismiss={inputConfirmation.dismissRepeatHint} /> : null}
     </SubagentHoverProvider>

@@ -847,6 +847,35 @@ index c8afffa07a..95c5ffac71 100644
  		return `${take ? "Selected" : "Deselected"} ${touched} change line(s).`;
  	}
  
+diff --git a/packages/coding-agent/src/commit/selective/journal.ts b/packages/coding-agent/src/commit/selective/journal.ts
+index a4631de756..7944d72185 100644
+--- a/packages/coding-agent/src/commit/selective/journal.ts
++++ b/packages/coding-agent/src/commit/selective/journal.ts
+@@ -58,6 +58,8 @@ type StoredDelta = LineDelta | string;
+  */
+ export interface ChangeRecord extends JournalAgent {
+ 	type: "change";
++	/** Root user request that owns this write, when known; unset for legacy and unlinked subagent writes. */
++	turnEntryId?: string;
+ 	/** Epoch ms when the write landed. */
+ 	at: number;
+ 	/** Tool that wrote (`edit`, `write`, `ast_edit`, `task`, `bash`, `eval`). */
+@@ -80,6 +82,7 @@ export interface ChangeRecord extends JournalAgent {
+ 
+ /** Content snapshot passed to {@link ChangeJournal.recordChange}; `null` = file absent. */
+ export interface ChangeInput extends JournalAgent {
++	turnEntryId?: string;
+ 	tool: string;
+ 	path: string;
+ 	before: string | null;
+@@ -209,6 +212,7 @@ export class ChangeJournal {
+ 				agent: input.agent,
+ 				parent: input.parent,
+ 				tool: input.tool,
++				turnEntryId: input.turnEntryId,
+ 				path: input.path,
+ 			};
+ 			// The tip returns only once this record is in the file: after a failed or unstored
 diff --git a/packages/coding-agent/src/commit/selective/prelude-definition.ts b/packages/coding-agent/src/commit/selective/prelude-definition.ts
 index 71ef1801aa..db22490522 100644
 --- a/packages/coding-agent/src/commit/selective/prelude-definition.ts

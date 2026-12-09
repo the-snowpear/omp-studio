@@ -229,14 +229,21 @@ export class StudioRuntimeCommandArbiter {
 		if (
 			state.isCompacting &&
 			!DEFERRED_SESSION_PREFERENCE_KINDS.has(request.operation.kind) &&
-			!COMPACTION_CANCEL_KINDS.has(request.operation.kind)
+			!COMPACTION_CANCEL_KINDS.has(request.operation.kind) &&
+			request.operation.kind !== "session.fork" &&
+			request.operation.kind !== "session.tree.branch"
 		) {
 			throw new StudioRuntimeCommandError("BUSY_COMPACTING", "Runtime is compacting");
 		}
 		if (!this.#registeredOperations.has(request.operation.kind)) {
 			throw new StudioRuntimeCommandError("COMMAND_BLOCKED", "Operation is not registered with the Runtime arbiter");
 		}
-		if (this.#interaction !== undefined && !DEFERRED_SESSION_PREFERENCE_KINDS.has(request.operation.kind)) {
+		if (
+			this.#interaction !== undefined &&
+			!DEFERRED_SESSION_PREFERENCE_KINDS.has(request.operation.kind) &&
+			request.operation.kind !== "session.fork" &&
+			request.operation.kind !== "session.tree.branch"
+		) {
 			throw new StudioRuntimeCommandError("COMMAND_BLOCKED", "An interaction is active");
 		}
 		if (isConcurrentStudioOperation(request.operation.kind)) {

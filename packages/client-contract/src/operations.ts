@@ -41,6 +41,13 @@ import type {
   SessionTelemetryReadResult,
   SessionCompactionRead,
   SessionThinkingSelector,
+  SessionEditorImage,
+  SessionForkMode,
+  SessionForkResult,
+  SessionRewindExecuteInput,
+  SessionRewindUndoInput,
+  SessionRewindResult,
+  RichTextPart,
   StudioAgentSnapshot,
   StudioPlanSaveAndQuitResult,
   StudioRuntimeSettingKey,
@@ -460,11 +467,7 @@ export interface AgentDefinitionConfigureInput {
  * `ImageContent` wire shape (`type` + base64 `data` + `mimeType`). SVG bytes
  * are accepted and rasterized to PNG by the Runtime before the model call.
  */
-export type PromptImageInput = {
-  readonly type: "image";
-  readonly mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/svg+xml";
-  readonly data: string;
-};
+export type PromptImageInput = SessionEditorImage;
 
 export type PromptTextInput = {
   readonly text: string;
@@ -535,7 +538,9 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
    * tree; not a new session (`session.create` / `/new`).
    */
   "session.clearContext": EmptyInput;
-  "session.fork": EmptyInput;
+  "session.fork": { readonly mode?: SessionForkMode; readonly targetId?: string };
+  "session.rewind.execute": SessionRewindExecuteInput;
+  "session.rewind.undo": SessionRewindUndoInput;
   /**
    * Generate a handoff summary in the background and compact the current
    * session seeded with it. The Runtime switches to the new session, so the
@@ -543,7 +548,7 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
    */
   "session.handoff": { readonly customInstructions?: string };
   "session.tree.get": EmptyInput;
-  "session.tree.navigate": { readonly targetId: string; readonly summarize?: boolean; readonly customInstructions?: string; readonly reanswer?: unknown };
+  "session.tree.navigate": { readonly targetId: string; readonly summarize?: boolean; readonly customInstructions?: string; readonly reanswer?: unknown; readonly exactLeaf?: boolean; readonly restoreRoot?: boolean };
   "session.tree.branch": { readonly targetId: string };
   "operator.invoke": { readonly commandId: string; readonly arguments?: unknown };
   /** Side-channel question that does not enter the main transcript. */
@@ -941,6 +946,7 @@ export interface SessionTreeCommandOutcome {
   readonly cancelled?: boolean;
   readonly sessionId?: string;
   readonly editorText?: string;
+  readonly editorRichText?: readonly RichTextPart[];
   readonly editorImages?: ReadonlyArray<PromptImageInput>;
   readonly leafId?: string | null;
   readonly aborted?: boolean;
@@ -983,12 +989,23 @@ export interface ContinueTurnOutcome {
   readonly mode: "restored" | "continue" | "none";
 }
 
+export interface SessionForkOutcome extends SessionForkResult {
+  readonly snapshot: OperatorStateSnapshot;
+}
+
+export interface SessionRewindOutcome extends SessionRewindResult {
+  readonly snapshot: OperatorStateSnapshot;
+}
+
 export type CommandResultMap = CoreCommandResultMap & ModelServicesCommandResultMap & {
   [K in Exclude<
     keyof RuntimeCommandInputMap,
     | EvaluationOperation["kind"]
     | keyof ModelServicesCommandInputMap
     | "operator.invoke"
+    | "session.fork"
+    | "session.rewind.execute"
+    | "session.rewind.undo"
     | "session.tree.navigate"
     | "session.tree.branch"
     | WorkbenchOperation["kind"]
@@ -1009,6 +1026,9 @@ export type CommandResultMap = CoreCommandResultMap & ModelServicesCommandResult
 } & {
   "operator.invoke": OperatorInvokeOutcome;
 
+  "session.fork": SessionForkOutcome;
+  "session.rewind.execute": SessionRewindOutcome;
+  "session.rewind.undo": SessionRewindOutcome;
   "session.tree.navigate": SessionTreeCommandOutcome;
   "session.tree.branch": SessionTreeCommandOutcome;
   "btw.ask": BtwAskOutcome;
@@ -1036,6 +1056,9 @@ export type ClientErrorCode =
   | "TRANSPORT_ERROR"
   | "OUTCOME_UNKNOWN"
   | "INTERNAL_ERROR"
+  | "BUSY_STREAMING"
+  | "BUSY_COMPACTING"
+  | "REWIND_CONFLICT"
   | "CURSOR_STALE";
 
 export interface ClientError {

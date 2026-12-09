@@ -1,0 +1,43 @@
+.create-project-modal.conversation-action-dialog { width: min(520px, calc(100vw - var(--sp-32))); max-height: calc(100dvh - var(--sp-32)); display: flex; flex-direction: column; }
+.conversation-action-dialog .create-project-head { flex-shrink: 0; padding-top: var(--sp-20); padding-bottom: var(--sp-14); }
+.conversation-action-dialog .create-project-head h2 { font-size: calc(20px * var(--ui-font-scale)); }
+.conversation-action-dialog .create-project-foot .btn { height: 32px; }
+.conversation-action-dialog .create-project-foot { flex-shrink: 0; flex-wrap: wrap; border-top: 1px solid var(--border); }
+.conversation-action-body { display: flex; flex-direction: column; gap: var(--sp-12); overflow-y: auto; }
+.conversation-action-body > p { margin: 0; }
+.conversation-action-body .project-removal-options { flex-shrink: 0; }
+.conversation-action-loading { display: flex; align-items: center; gap: var(--sp-10); min-height: 96px; color: var(--text-muted); font-size: var(--fs-12); }
+.rewind-choice { border: 1px solid var(--border); border-radius: var(--r-8); overflow: hidden; }
+.rewind-choice.selected { border-color: var(--accent-border); background: var(--accent-softer); }
+.rewind-choice > .project-removal-option { border: 0; background: transparent; }
+.rewind-files { margin: 0 var(--sp-10) var(--sp-10); padding: var(--sp-6); max-height: 190px; overflow: auto; border: 1px solid var(--border); border-radius: var(--r-6); background: var(--bg); }
+.rewind-file { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-6); font-size: var(--fs-11); border-radius: var(--r-4); cursor: pointer; }
+.rewind-file:hover { background: var(--surface-hover); }
+.rewind-file input { flex: none; accent-color: var(--accent); }
+.rewind-file-name { flex: 1; min-width: 0; }
+.rewind-file-name > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rewind-file-name small { display: block; color: var(--text-muted); overflow-wrap: anywhere; }
+.rewind-file:has(input:disabled) { opacity: .65; cursor: default; }
+.rewind-file-badge { border-radius: var(--r-4); padding: var(--sp-2) var(--sp-4); font-size: var(--fs-11); flex-shrink: 0; background: var(--surface-2); color: var(--text-2); }
+.rewind-file-badge.restore { color: var(--blue); background: var(--blue-soft); }
+.rewind-file-badge.delete { color: var(--red); background: var(--red-soft); }
+.rewind-file-badge.recreate { color: var(--green); background: var(--green-soft); }
+.rewind-file-badge.conflict { color: var(--amber); background: var(--amber-soft); }
+.rewind-file-stat { display: inline-flex; flex-shrink: 0; gap: var(--sp-4); font-family: var(--font-mono); }
+.rewind-file-stat > :first-child { color: var(--green); }
+.rewind-file-stat > :last-child { color: var(--red); }
+.fork-target { padding: var(--sp-10) var(--sp-12); border: 1px solid var(--border); border-radius: var(--r-8); background: var(--bg); font-size: var(--fs-12); color: var(--text-2); }
+.fork-target > span { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-11); }
+.fork-target p { margin: var(--sp-4) 0 0; max-height: 100px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ev-msg-actions:has(.branch-nav), .ev-assistant > .ev-msg-actions { opacity: 1; }
+.branch-nav, .branch-nav-part { display: inline-flex; align-items: center; }
+.branch-nav { gap: 1px; height: 24px; padding: 0 var(--sp-2); margin-right: var(--sp-4); border-radius: var(--r-6); border: 1px solid var(--border); background: var(--surface); font: var(--fs-11) var(--font-mono); font-variant-numeric: tabular-nums; }
+.branch-nav button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-4); background: transparent; color: var(--text-3); cursor: pointer; }
+.branch-nav button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.branch-nav button:disabled { opacity: .35; cursor: default; }
+.branch-nav-count { padding: 0 var(--sp-4); color: var(--text-2); }
+.root-branch-banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-12); padding: var(--sp-10) var(--sp-14); margin-bottom: var(--sp-16); border: 1px solid var(--accent-border); border-radius: var(--r-8); background: var(--accent-softer); font-size: var(--fs-12); color: var(--text-2); }
+.root-branch-banner > span { display: flex; align-items: center; gap: var(--sp-8); }
+.root-branch-banner .icon { color: var(--accent); }
+.conversation-tree-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); }
+@media (max-width: 540px) { .rewind-file { flex-wrap: wrap; } .rewind-file-name { min-width: 60%; } }

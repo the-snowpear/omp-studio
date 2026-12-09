@@ -55,6 +55,8 @@ export interface ConversationLiveBindTarget {
 }
 
 export interface ConversationLiveProjectorOptions {
+	/** Completed-message boundary only; never invoked for token deltas. */
+	branchNav?: (itemId: string, message: AgentMessage) => ConversationMessageItem["branchNav"];
 	restoreModelMentions?: (text: string) => string;
 	sessionId: string;
 	runtimeEpoch: number;
@@ -365,6 +367,12 @@ export class ConversationLiveProjector {
 		this.#generation += 1;
 		this.#target = undefined;
 		if (target !== undefined) this.bind(target);
+	}
+
+	resetBranch(leafId: string | null): void {
+		this.#clearLiveState();
+		this.#generation++;
+		this.#lastItemId = leafId;
 	}
 
 	flush(): void {
@@ -1122,6 +1130,10 @@ export class ConversationLiveProjector {
 			...(message?.role === "custom" && message.excludeFromContext ? { excludeFromContext: true } : {}),
 			...(message?.role === "custom" && message.customType === "async-notify" ? { asyncNotify: true } : {}),
 		};
+		if (message && (open.role === "user" || open.role === "assistant")) {
+			const branchNav = this.#options.branchNav?.(open.messageId, message);
+			if (branchNav) item.branchNav = branchNav;
+		}
 		this.#lastItemId = open.messageId;
 		if (open.role === "assistant") this.#lastAssistantId = open.messageId;
 		open.blocks.clear();

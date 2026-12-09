@@ -215,9 +215,17 @@ it("bare /btw is executable so it opens history without a model prompt", () => {
   expect(resolveSlashExecute(command, "", true)).toEqual({ kind: "typed", name: "btw.ask", input: { question: "" } });
 });
 
+it.each([['fork', 'session-fork'], ['branch', 'user-message-branch'], ['rewind', 'session-rewind']] as const)("/%s opens a local confirmation even with an older manifest", async (name, ui) => {
+  const catalog = composerSlashCatalog(manifest([]), false);
+  const plan = composerSlashExecute(snapshotFromText(`/${name}`), catalog, false)!;
+  const onNativeUi = vi.fn(), onTyped = vi.fn(), command = vi.fn();
+  expect(await executeSlashCommand(plan.command, plan.args, { client: { command }, preview: false, zh: false, onNativeUi, onTyped } as unknown as SlashExecution)).toBe(true);
+  expect(onNativeUi).toHaveBeenCalledWith(ui, undefined); expect(command).not.toHaveBeenCalled(); expect(onTyped).not.toHaveBeenCalled();
+});
+
 it("opens session files even when the Runtime advertises no local command", () => {
   const catalog = composerSlashCatalog(manifest([entry()]), true);
-  expect(catalog.map(command => command.name)).toEqual(["local", "test"]);
+  expect(catalog.map(command => command.name)).toEqual(["local", "fork", "rewind", "branch", "test"]);
   expect(composerSlashExecute(snapshotFromText("/local"), catalog, true)?.command.ui).toBe("local-files");
   expect(composerSlashExecute(snapshotFromText("/local review notes.md"), catalog, true))
     .toMatchObject({ kind: "execute", command: { name: "local", ui: "local-files" }, args: "review notes.md" });

@@ -69,6 +69,57 @@ export type StudioComputerQueryResponse<K extends ComputerWorkspaceQuery["kind"]
   runtimeEpoch: RuntimeEpoch;
 } & ({ ok: true; result: ComputerWorkspaceResultMap[K] } | { ok: false; error: StudioProtocolError });
 
+/**
+ * Private fork authorization handoff. These frames are authenticated Host/Runtime
+ * traffic only: never StudioOperation, client queries, command receipts, snapshots
+ * or ledger records. The Host holds the package only until the clone starts.
+ */
+export interface StudioForkGrantBinding {
+  readonly transferId: string;
+  readonly sourceRuntimeInstanceId: RuntimeInstanceId;
+  readonly sourceRuntimeEpoch: RuntimeEpoch;
+  readonly sourceSessionId: string;
+  readonly newSessionId: string;
+  /** Epoch milliseconds; no renewal across a process restart. */
+  readonly expiresAt: number;
+}
+
+export interface StudioForkGrant {
+  readonly id: string;
+  readonly value: string;
+  readonly ephemeral: boolean;
+  readonly n?: number;
+}
+
+export interface StudioForkGrantPackage extends StudioForkGrantBinding {
+  readonly grants: readonly StudioForkGrant[];
+}
+
+export type StudioForkGrantOperation =
+  | { readonly kind: "export"; readonly sourceSessionId: string; readonly newSessionId: string }
+  | { readonly kind: "prepare"; readonly binding: StudioForkGrantBinding }
+  | { readonly kind: "import"; readonly importToken: string; readonly package: StudioForkGrantPackage };
+
+export interface StudioForkGrantResultMap {
+  /** Null means the authorized clone needs no grants, not an expired offer. */
+  readonly export: { readonly package: StudioForkGrantPackage | null };
+  readonly prepare: { readonly importToken: string };
+  readonly import: { readonly imported: true };
+}
+
+export interface StudioForkGrantRequest<K extends StudioForkGrantOperation["kind"] = StudioForkGrantOperation["kind"]> {
+  readonly type: "studio.forkGrants.request";
+  readonly requestId: RequestId;
+  readonly runtimeEpoch: RuntimeEpoch;
+  readonly operation: Extract<StudioForkGrantOperation, { kind: K }>;
+}
+
+export type StudioForkGrantResponse<K extends StudioForkGrantOperation["kind"] = StudioForkGrantOperation["kind"]> = {
+  readonly type: "studio.forkGrants.result";
+  readonly requestId: RequestId;
+  readonly runtimeEpoch: RuntimeEpoch;
+} & ({ readonly ok: true; readonly result: StudioForkGrantResultMap[K] } | { readonly ok: false; readonly error: StudioProtocolError });
+
 /** Independent from studio.event/eventSeq; change.revision is the Computer workspace revision. */
 export interface StudioComputerEventEnvelope {
   type: "computer.event";
@@ -102,6 +153,7 @@ export type StudioErrorCode =
   | "NOT_OWNER"
   | "BUSY_STREAMING"
   | "BUSY_COMPACTING"
+  | "REWIND_CONFLICT"
   | "MODE_CONFLICT"
   | "TERMINAL_REQUIRED"
   | "OUTCOME_UNKNOWN"

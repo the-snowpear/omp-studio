@@ -1093,7 +1093,7 @@ describe("conversation windows", () => {
     const title = within(floating).getByRole("button", { name: /New chat/ });
     await new Promise(resolve => setTimeout(resolve, 0));
     fireEvent.keyDown(title, { key: "ArrowDown" });
-    expect(screen.getByRole("menuitem", { name: /Fork/ }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("menuitem", { name: /Fork/ }).hasAttribute("disabled")).toBe(false);
     fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     const editor = floating.querySelector("[contenteditable=true]");

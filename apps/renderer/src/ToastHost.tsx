@@ -249,7 +249,7 @@ export function ToastHost({
   placement?: "top" | "bottom";
   sticky?: boolean;
   variant?: "default" | "capsule";
-  action?: ToastAction;
+  action?: ToastAction | undefined;
   onDismiss: () => void;
 }) {
   const id = useId();
@@ -265,6 +265,7 @@ export function ToastHost({
     () => queue.hasGlobalStack(),
   );
 
+  const hasAction = action !== undefined;
   useEffect(() => {
     if (!message) return;
     setLeaving(false);
@@ -279,12 +280,12 @@ export function ToastHost({
       }
       setLeaving(true);
       outTimer = win.setTimeout(() => dismissRef.current(), exitMs);
-    }, SHOW_MS);
+    }, hasAction ? 10000 : SHOW_MS);
     return () => {
       win.clearTimeout(showTimer);
       if (outTimer !== undefined) win.clearTimeout(outTimer);
     };
-  }, [doc, message, sticky, icon]);
+  }, [doc, message, sticky, icon, hasAction]);
 
   useEffect(() => {
     if (!message) {
