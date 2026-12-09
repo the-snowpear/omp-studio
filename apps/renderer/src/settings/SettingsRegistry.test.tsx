@@ -11,7 +11,7 @@ import type { ActiveSettingsGroup } from "./catalog";
 import { SettingsRegistryPane, SettingsRegistryProvider } from "./registry/SettingsRegistryPane";
 import { createSettingsRegistryPreview } from "./registry/settingsRegistryPreview";
 import { settingsRegistryGroup } from "./registry/domainMapping";
-import { localizeRegistryItem } from "./registry/localeOverrides";
+import { localizeRegistryItem, type RegistryLocaleCopy } from "./registry/localeOverrides";
 import { FEATURE_SETTINGS_BY_KEY } from "./registry/featureDefinitions";
 import { RUNTIME_SETTING_LOCALES } from "./registry/runtimeSettingLocales";
 
@@ -76,6 +76,38 @@ it("hot-switches zh → en → zh without losing a JSON draft or rereading setti
   expect(command.mock.calls).toEqual([["settings.registry.read", { sessionId: "settings" }]]);
 });
 
+it.each([false, true])("hot-switches Runtime-only enum copy without losing its selection (preview: %s)", async preview => {
+  const id = "speech.mode";
+  const copy = RUNTIME_SETTING_LOCALES[id]!;
+  const { client, command } = clientFor([item(id, {
+    type: "enum", tab: "providers", values: ["all", "assistant", "yield"],
+    defaultValue: "assistant", effectiveValue: "assistant", configuredValue: "assistant",
+  })]);
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
+  const mounted = render(surface(client, "voice", "zh"));
+  const control = await screen.findByRole("combobox", { name: "语音朗读模式" });
+  expect(screen.getByText(copy.descriptionZh)).toBeTruthy();
+  selectOption(control, "仅最终消息");
+  await waitFor(() => expect(control.textContent).toContain("仅最终消息"));
+  fireEvent.click(control);
+
+  mounted.rerender(surface(client, "voice", "en"));
+  expect(screen.getByRole("combobox", { name: copy.en })).toBe(control);
+  expect(screen.getByText(copy.descriptionEn)).toBeTruthy();
+  expect(control.textContent).toContain("Final message only");
+  expect(screen.getByRole("option", { name: "All (messages + thinking)" })).toBeTruthy();
+
+  mounted.rerender(surface(client, "voice", "zh"));
+  expect(screen.getByRole("combobox", { name: "语音朗读模式" })).toBe(control);
+  expect(screen.getByText(copy.descriptionZh)).toBeTruthy();
+  expect(control.textContent).toContain("仅最终消息");
+  expect(screen.getByRole("option", { name: "全部（消息与思考）" })).toBeTruthy();
+  expect(command.mock.calls).toEqual(preview ? [] : [
+    ["settings.registry.read", { sessionId: "settings" }],
+    ["settings.value.set", { sessionId: "settings", id, value: "yield", scope: "global" }],
+  ]);
+});
+
 it("edits authored Bash layers without promoting effective project rules", async () => {
   const global = [{ match: "git status*", approval: "prompt" }, { path: "/workspace/a", patterns: [{ match: "scoped*", approval: "allow" }] }];
   const { client, command } = clientFor([item("bash.patterns", { type: "array", tab: "shell", effectiveValue: [{ match: "project-only*", approval: "allow" }], configuredValue: [], defaultValue: [], source: "project", editableLayers: { global, session: null } })]);
@@ -125,13 +157,41 @@ it("hides every demo label with marks=off and preserves older-Runtime fallback w
   expect(command).not.toHaveBeenCalled();
 });
 
-it("keeps Studio-authored copy ahead of Runtime fallback translations", () => {
-  const feature = item("bash.patterns");
-  expect(localizeRegistryItem(feature, "en")).toMatchObject({ label: FEATURE_SETTINGS_BY_KEY["bash.patterns"]!.en });
-  expect(localizeRegistryItem(feature, "zh")).toMatchObject({ label: FEATURE_SETTINGS_BY_KEY["bash.patterns"]!.zh });
+it("uses Studio's OTLP restart notice instead of generic GUI copy", () => {
+  const telemetry = item("telemetry.otlpExportEnabled");
+  expect(localizeRegistryItem(telemetry, "en")).toMatchObject({
+    label: "OTLP export", description: "Export traces, logs, and metrics using OTEL_* endpoints. Changes require a Runtime restart.",
+  });
+  expect(localizeRegistryItem(telemetry, "zh")).toMatchObject({
+    label: "OTLP 导出", description: "使用 OTEL_* 端点导出 traces、logs 和 metrics；修改后需重启 Runtime。",
+  });
+});
+
+it("resolves overlapping copy in Studio → feature → GUI → Runtime order", () => {
+  const telemetry = item("telemetry.otlpExportEnabled");
   const gui = item("retry.enabled");
-  expect(localizeRegistryItem(gui, "en")).toMatchObject({ label: GUI_SETTING_DEFINITIONS["retry.enabled"]!.en });
-  expect(localizeRegistryItem(gui, "zh")).toMatchObject({ label: GUI_SETTING_DEFINITIONS["retry.enabled"]!.zh });
+  const runtimeOnly = item("speech.mode");
+  const feature = FEATURE_SETTINGS_BY_KEY["bash.patterns"]!;
+  const fallback = RUNTIME_SETTING_LOCALES[runtimeOnly.id]!;
+  const features = FEATURE_SETTINGS_BY_KEY as Record<string, typeof feature>;
+  const runtime = RUNTIME_SETTING_LOCALES as Record<string, RegistryLocaleCopy>;
+  // Create collisions only for this test; the shipped fallback table is disjoint.
+  features[telemetry.id] = feature;
+  features[gui.id] = feature;
+  runtime[gui.id] = fallback;
+  try {
+    expect(localizeRegistryItem(telemetry, "en").description).toContain("Runtime restart");
+    expect(localizeRegistryItem(gui, "en").description).toBe(feature.hintEn);
+    delete features[gui.id];
+    expect(localizeRegistryItem(gui, "en").label).toBe(GUI_SETTING_DEFINITIONS["retry.enabled"].en);
+    expect(localizeRegistryItem(runtimeOnly, "en")).toEqual({
+      label: fallback.en, description: fallback.descriptionEn, options: fallback.options,
+    });
+  } finally {
+    delete features[telemetry.id];
+    delete features[gui.id];
+    delete runtime[gui.id];
+  }
 });
 
 it("keeps fallback Runtime translations from overwriting static search entries", () => {

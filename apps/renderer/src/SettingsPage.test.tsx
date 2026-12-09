@@ -228,7 +228,7 @@ describe("Runtime settings and preview isolation", () => {
     </I18nProvider></PreviewModeProvider>;
     const mounted = render(surface("zh"));
     openTab("工具与终端");
-    const provider = screen.getByRole("combobox", { name: "网页读取服务" });
+    const provider = await screen.findByRole("combobox", { name: "网页读取服务" });
     selectOption(provider, "本地读取");
     if (!preview) {
       await waitFor(() => expect(onSet).toHaveBeenCalledWith("providers.fetch", "local", true));
@@ -250,27 +250,27 @@ describe("Runtime settings and preview isolation", () => {
     expect(secrets.textContent).toBe("关闭");
   });
 
-  it("keeps preview changes in the preview after moving between categories", () => {
+  it("keeps preview changes in the preview after moving between categories", async () => {
     const onSet = vi.fn();
     renderSettings({ preview: true, runtimeSettings: { snapshot, onSet } });
     openTab("对话与输入");
-    selectOption(screen.getByRole("combobox", { name: "Steering 消息处理" }), "一次处理全部");
+    selectOption(await screen.findByRole("combobox", { name: "Steering 消息处理" }), "一次处理全部");
     openTab("工具与终端"); openTab("对话与输入");
     expect(screen.getByRole("combobox", { name: "Steering 消息处理" }).textContent).toBe("一次处理全部");
     expect(onSet).not.toHaveBeenCalled();
     expect(window.localStorage.getItem("omp.appSettings")).toBeNull();
   });
 
-  it("keeps feature-setting previews local when navigating away and back", () => {
+  it("keeps feature-setting previews local when navigating away and back", async () => {
     renderSettings({ preview: true });
     openTab("上下文与记忆");
-    fireEvent.click(screen.getByRole("switch", { name: "空闲压缩" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "空闲压缩" }));
     openTab("常规与通知");
     openTab("上下文与记忆");
     expect(screen.getByRole("switch", { name: "空闲压缩" }).getAttribute("aria-checked")).toBe("true");
   });
 
-  it("restores inherited idle recap in preview and remembers global changes behind the session override", () => {
+  it("restores inherited idle recap in preview and remembers global changes behind the session override", async () => {
     window.history.replaceState(null, "", "?preview=1&marks=off");
     const surface = (language: "zh" | "en") => <PreviewModeProvider><I18nProvider forcedLanguage={language}>
       <BackgroundProvider preview theme="light"><SettingsPage onSetApprovalMode={vi.fn()} /></BackgroundProvider>
@@ -278,7 +278,7 @@ describe("Runtime settings and preview isolation", () => {
     try {
       setSettingsIntent("interaction");
       const mounted = render(surface("zh"));
-      const recap = screen.getByRole("switch", { name: "空闲回顾" });
+      const recap = await screen.findByRole("switch", { name: "空闲回顾" });
       const row = within(recap.closest(".set-row")!);
       expect(recap.getAttribute("aria-checked")).toBe("false");
       mounted.rerender(surface("en"));
@@ -315,10 +315,10 @@ describe("Runtime settings and preview isolation", () => {
     } finally { window.history.replaceState(null, "", "/"); }
   });
 
-  it("exposes previously hidden session storage settings in preview", () => {
+  it("exposes previously hidden session storage settings in preview", async () => {
     renderSettings({ preview: true });
     openTab("更新与维护");
-    expect(screen.getByRole("switch", { name: "后台自动压缩闲置会话" })).toBeTruthy();
+    expect(await screen.findByRole("switch", { name: "后台自动压缩闲置会话" })).toBeTruthy();
     expect(screen.getByRole("spinbutton", { name: "闲置天数" })).toBeTruthy();
   });
 
@@ -326,7 +326,7 @@ describe("Runtime settings and preview isolation", () => {
     renderSettings({ preview: true });
     openTab("更新与维护");
     selectOption(screen.getByRole("combobox", { name: "运行设置保存范围" }), "仅当前会话");
-    const toggle = screen.getByRole("switch", { name: "OTLP 导出" });
+    const toggle = await screen.findByRole("switch", { name: "OTLP 导出" });
     expect((toggle as HTMLButtonElement).disabled).toBe(true);
     expect(within(toggle.closest(".set-row")!).getByText("此设置只能保存到用户配置。")).toBeTruthy();
     selectOption(screen.getByRole("combobox", { name: "运行设置保存范围" }), "用户配置");

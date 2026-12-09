@@ -12,8 +12,8 @@ const manifest = { profile: "limited" as const, generatedAt: "2026-11-15", hash:
 const context = { available: true, sessionId: "settings", capabilities: manifest };
 afterEach(() => { cleanup(); localStorage.removeItem(PREVIEW_MODE_STORAGE_KEY); });
 
-function mountRows(rows: FeatureSettingRow[], group: "shell" | "auxiliary" = "shell") {
-  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+function mountRows(rows: FeatureSettingRow[], group: "shell" | "auxiliary" | "context" = "shell", preview = false) {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
   const receipts: Record<string, unknown> = {};
   let serial = 0;
   const command = vi.fn(async (kind: string, input: Record<string, unknown>) => {
@@ -59,6 +59,20 @@ it("does not write merged rules when an older Runtime lacks authored layers", as
   expect((pattern as HTMLInputElement).disabled).toBe(true);
   expect((screen.getByRole("button", { name: "Save rules" }) as HTMLButtonElement).disabled).toBe(true);
   expect(command.mock.calls.every(([kind]) => kind === "preferences.features.get")).toBe(true);
+});
+
+it.each([false, true])("uses a boolean switch for embedding input type on the legacy surface (preview: %s)", async preview => {
+  const key = "mnemopi.embeddingInputType";
+  const command = mountRows([{ key, value: false, source: "global" }], "context", preview);
+  const toggle = await screen.findByRole("switch", { name: "Send embedding input type" });
+  await waitFor(() => expect(toggle).toHaveProperty("disabled", false));
+  expect(toggle.getAttribute("aria-checked")).toBe(String(preview));
+  fireEvent.click(toggle);
+  await waitFor(() => expect(toggle.getAttribute("aria-checked")).toBe(String(!preview)));
+  if (preview) expect(command).not.toHaveBeenCalled();
+  else expect(command).toHaveBeenCalledWith("preferences.features.set", {
+    sessionId: "settings", key, scope: "global", value: true,
+  });
 });
 
 it.each([
