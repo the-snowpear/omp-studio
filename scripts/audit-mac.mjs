@@ -161,15 +161,15 @@ export async function auditMacOutput(outputDir = defaultMacOutputDirectory(), op
   const pkg = JSON.parse(asar.extractFile(asarPath, "package.json").toString("utf8"));
   if (pkg.main !== "./dist/src/main.js") throw new Error("Packaged app package.json main entrypoint must be './dist/src/main.js'.");
   const preloadUnpacked = join(resources, "app.asar.unpacked", "dist", "preload.cjs");
-  const asarFilePacked = (entry) => {
+  const asarFilePacked = (...segments) => {
     try {
-      return asar.extractFile(asarPath, entry).length > 0;
+      return asar.extractFile(asarPath, join(...segments)).length > 0;
     } catch {
       return false;
     }
   };
-  if (!asarFilePacked("dist/preload.cjs") && !existsSync(preloadUnpacked)) throw new Error("Sandboxed preload dist/preload.cjs is not in the packaged app.");
-  if (!asarFilePacked("dist/web-host/host.mjs")) throw new Error("Shared Host dist/web-host/host.mjs is not in the packaged app (desktop ipc: host unavailable); run a full build instead of --skip-build.");
+  if (!asarFilePacked("dist", "preload.cjs") && !existsSync(preloadUnpacked)) throw new Error("Sandboxed preload dist/preload.cjs is not in the packaged app.");
+  if (!asarFilePacked("dist", "web-host", "host.mjs")) throw new Error("Shared Host dist/web-host/host.mjs is not in the packaged app (desktop ipc: host unavailable); run a full build instead of --skip-build.");
   for (const name of ["trayTemplate.png", "trayTemplate@2x.png"]) requireFile(join(resources, "darwin", name), "Menu bar template image");
   notes.push("renderer + CSP, main entry, preload, web-host, tray templates");
 

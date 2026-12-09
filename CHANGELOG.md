@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- macOS 打包可在 Intel Mac 上原生构建 darwin-x64 应用、dmg 与更新 zip（`npm run pack:mac` 按宿主原生架构产出，交叉构建仍被拒绝）；Apple Silicon 的 arm64 产物不变。
-  The macOS pack can now build a native darwin-x64 app, dmg and update zip on an Intel Mac (`npm run pack:mac` follows the native host arch, cross-builds remain refused); arm64 output on Apple Silicon is unchanged.
+- macOS 本地打包可在 Intel Mac 上原生构建 darwin-x64 应用、dmg 与更新 zip（`npm run pack:mac` 按宿主原生架构产出，交叉构建仍被拒绝；仅限本机从源码打包，暂未纳入官方发布资产）；Apple Silicon 的 arm64 产物不变。
+  The local macOS pack can now build a native darwin-x64 app, dmg and update zip on an Intel Mac (`npm run pack:mac` follows the native host arch, cross-builds remain refused; local source packaging only, not yet included in official release assets); arm64 output on Apple Silicon is unchanged.
 
 ## [0.2.15] - 2026-12-08
 
