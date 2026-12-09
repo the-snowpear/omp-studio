@@ -44,7 +44,7 @@ test("builder container-specific architecture names match the signed Linux downl
 });
 
 test("packaging errors remain failures after electron-builder temporary-file cleanup", () => {
-  for (const [script, error] of [["pack-linux.mjs", /Build the linux-x64 Runtime on a native linux-x64 runner/u], ["pack-mac.mjs", /pack:mac builds the darwin-arm64 app/u]]) {
+  for (const [script, error] of [["pack-linux.mjs", /Build the linux-x64 Runtime on a native linux-x64 runner/u], ["pack-mac.mjs", /Unsupported target platform: darwin-ia32/u]]) {
     const entry = new URL(`./${script}`, import.meta.url);
     const bootstrap = `import { createRequire } from "node:module";
       const require = createRequire(${JSON.stringify(entry.href)});

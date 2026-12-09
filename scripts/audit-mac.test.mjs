@@ -38,20 +38,21 @@ function infoPlist({ omit = [] } = {}) {
   return buildPlist(info);
 }
 
-async function bundle() {
+async function bundle(arch = "arm64", { omitWebHost = false } = {}) {
   const out = mkdtempSync(join(tmpdir(), "omp-audit-mac-"));
-  const app = join(out, "mac-arm64", "OMP Studio.app");
+  const app = join(out, `mac-${arch}`, "OMP Studio.app");
   const contents = join(app, "Contents");
   const resources = join(contents, "Resources");
   write(join(contents, "Info.plist"), infoPlist());
   write(join(contents, "PkgInfo"), "APPL????");
-  write(join(contents, "MacOS", "OMP Studio"), machO());
+  write(join(contents, "MacOS", "OMP Studio"), machO(arch));
   mkdirSync(join(contents, "Frameworks"), { recursive: true });
   write(join(contents, "_CodeSignature", "CodeResources"), "<plist/>");
 
   const appSource = join(out, "app-source");
   write(join(appSource, "package.json"), JSON.stringify({ main: "./dist/src/main.js" }));
   write(join(appSource, "dist", "preload.cjs"), "module.exports = {};");
+  if (!omitWebHost) write(join(appSource, "dist", "web-host", "host.mjs"), "// shared host");
   // asar 3.4.1 resolves with an ended WriteStream before its buffered bytes
   // finish writing. Reading immediately can yield a zero-filled package.json.
   const archive = await require("@electron/asar").createPackage(appSource, join(resources, "app.asar"));
@@ -64,19 +65,19 @@ async function bundle() {
   write(join(resources, "zh_CN.lproj", "InfoPlist.strings"), infoPlistStrings(MAC_USAGE_DESCRIPTIONS_ZH));
 
   const runtime = join(resources, "runtime", "versions", RUNTIME);
-  write(join(runtime, "omp"), machO());
-  write(join(runtime, "runtime-manifest.json"), JSON.stringify({ runtimeVersion: RUNTIME, platform: "darwin-arm64", entrypoint: "omp" }));
+  write(join(runtime, "omp"), machO(arch));
+  write(join(runtime, "runtime-manifest.json"), JSON.stringify({ runtimeVersion: RUNTIME, platform: `darwin-${arch}`, entrypoint: "omp" }));
   const keys = join(resources, "runtime-keys");
   write(join(keys, "key-id.txt"), "k1\n");
   write(join(keys, "trusted-public.pem"), "-----BEGIN PUBLIC KEY-----\nabc\n-----END PUBLIC KEY-----\n");
   write(join(keys, "trusted-keys.json"), JSON.stringify({ schema: 1, activeKeyId: "k1", keys: { k1: "trusted-public.pem" } }));
 
-  const pty = join(resources, "app.asar.unpacked", "node_modules", "node-pty", "prebuilds", "darwin-arm64");
-  write(join(pty, "pty.node"), machO());
-  write(join(pty, "spawn-helper"), machO());
+  const pty = join(resources, "app.asar.unpacked", "node_modules", "node-pty", "prebuilds", `darwin-${arch}`);
+  write(join(pty, "pty.node"), machO(arch));
+  write(join(pty, "spawn-helper"), machO(arch));
 
-  write(join(out, `OMP-Studio-${VERSION}-macos-arm64.dmg`), "dmg");
-  write(join(out, `OMP-Studio-${VERSION}-macos-arm64.zip`), "zip");
+  write(join(out, `OMP-Studio-${VERSION}-macos-${arch}.dmg`), "dmg");
+  write(join(out, `OMP-Studio-${VERSION}-macos-${arch}.zip`), "zip");
   return { out, app, contents, resources };
 }
 
@@ -114,6 +115,18 @@ test("a complete ad hoc bundle passes every check", async () => {
   assert.ok(calls.some((call) => call.startsWith("/usr/bin/hdiutil verify ")));
   assert.ok(calls.some((call) => call.startsWith("/usr/bin/ditto -x -k ")));
   assert.equal(calls.filter((call) => call.startsWith("/usr/bin/codesign --verify --deep --strict")).length, 2, "the app and the copy restored from the zip");
+});
+
+test("a complete darwin-x64 bundle passes with arch x64", async () => {
+  const { out, app } = await bundle("x64");
+  const report = await auditMacOutput(out, { ...harness(app).options, arch: "x64" });
+  assert.equal(report.appPath, app);
+  assert.ok(report.notes.some((note) => note.includes("node-pty x64")), report.notes.join("\n"));
+});
+
+test("a bundle without the shared web-host fails", async () => {
+  const { out, app } = await bundle("arm64", { omitWebHost: true });
+  await assert.rejects(() => auditMacOutput(out, harness(app).options), /dist\/web-host\/host\.mjs is not in the packaged app/u);
 });
 
 test("anything outside Contents/Resources fails: the Windows extraFiles layout breaks the seal", async () => {

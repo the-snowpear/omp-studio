@@ -11,6 +11,10 @@ import {
   deriveMacBuilderConfig,
   infoPlistStrings,
   macDmgFileName,
+  assertMacArch,
+  macTargetPlatform,
+  macUnpackedDirectory,
+  macFileExclusions,
   macSignOptions,
   macUpdateZipFileName,
   parseBuilderYaml,
@@ -69,6 +73,23 @@ test("mac settings: arm64 dmg, ad hoc identity through the custom signer, macOS 
 test("artifact names follow the macos-arm64 release naming", () => {
   assert.equal(macDmgFileName("0.1.7"), "OMP-Studio-0.1.7-macos-arm64.dmg");
   assert.equal(macUpdateZipFileName("0.1.7"), "OMP-Studio-0.1.7-macos-arm64.zip");
+});
+
+test("x64 keeps the arm64 default and parameterises target, names and unpacked directory", () => {
+  const base = parseBuilderYaml(readFileSync(ymlPath, "utf8"));
+  const x64 = deriveMacBuilderConfig(base, { ...options, arch: "x64" });
+  assert.deepEqual(x64.mac.target, [{ target: "dmg", arch: ["x64"] }]);
+  assert.equal(macDmgFileName("0.1.7", "x64"), "OMP-Studio-0.1.7-macos-x64.dmg");
+  assert.equal(macUpdateZipFileName("0.1.7", "x64"), "OMP-Studio-0.1.7-macos-x64.zip");
+  assert.equal(macTargetPlatform("x64"), "darwin-x64");
+  assert.equal(macUnpackedDirectory("x64"), "mac-x64");
+  assert.equal(macUnpackedDirectory(), "mac-arm64");
+  assert.equal(macDmgFileName("0.1.7"), "OMP-Studio-0.1.7-macos-arm64.dmg");
+  assert.throws(() => assertMacArch("ppc"), /Unsupported macOS arch/u);
+  assert.throws(() => deriveMacBuilderConfig(base, { ...options, arch: "ppc" }), /Unsupported macOS arch/u);
+  assert.ok(x64.files.includes("!**/node-pty/prebuilds/darwin-arm64/**"), x64.files.join("\n"));
+  assert.ok(!x64.files.includes("!**/node-pty/prebuilds/darwin-x64/**"), x64.files.join("\n"));
+  assert.ok(macFileExclusions().includes("!**/node-pty/prebuilds/darwin-x64/**"));
 });
 
 test("the signer never touches the Runtime payload and keeps the hardened runtime off for ad hoc", () => {
