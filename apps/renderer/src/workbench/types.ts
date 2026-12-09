@@ -59,8 +59,11 @@ export type ShellChrome = {
   projectHistories: ProjectHistoryCache;
   /** Real mode: the project list is still being fetched. */
   projectsLoading: boolean;
-  /** Renderer-only rows for fresh sessions with a draft or accepted prompt. */
+  /** Renderer-only transitions for submitted sessions and the legacy fallback. */
   provisionalThreads: ReadonlyArray<ProvisionalProjectThread>;
+  activeDraftId?: string | undefined;
+  onSelectDraft: (draft: import("../composer/draftStore").NewChatDraftSummary) => void;
+  onDiscardDraft: (draft: import("../composer/draftStore").NewChatDraftSummary) => void;
   /** Current blank-history workbench, used only for active-row styling. */
   activeProvisionalSessionId?: SessionId;
   theme: "light" | "dark";

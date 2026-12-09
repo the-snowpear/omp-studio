@@ -26,7 +26,7 @@ function renderProvisionalThread(submitted = true) {
     sessionId: "session-streaming" as SessionId,
     title: "正在流式输出的会话",
     titleState: "missing" as const,
-    running: true,
+    running: submitted,
     submitted,
   };
   const onSelectProvisionalThread = vi.fn();

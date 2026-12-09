@@ -9,6 +9,7 @@ import { DocumentHosts } from "./hosts";
 import { WorkbenchShellBridge } from "./shellBridge";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { isZh } from "../i18n";
+import { createDraftId, hasPersistableDraft, sessionComposerDraftBook } from "../composer/draftStore";
 import { snapTree, WINDOW_MINIMUM, type SnapRatios, type SnapNode, type SnapTemplate, type WindowSnapLayout } from "../dock/snap";
 
 export type ConversationAction = { id: string; kind: "rename" | "fork" | "handoff" | "compact" | "export" | "archive" | "delete"; entry: SessionHistoryEntry; workspaceId: string };
@@ -62,6 +63,7 @@ export class ConversationWorkspaceStore {
   private actions = new Map<string, ConversationAction>();
   private pendingDock = new Map<string, DockTarget>();
   private closedDocuments = new Set<string>();
+  private restoredDraftDocuments = new Set<string>();
   private metadata = initial();
   private state: ConversationWorkspaceLayout;
   private listeners = new Set<() => void>();
@@ -71,12 +73,14 @@ export class ConversationWorkspaceStore {
   private dirtySave = false;
   readonly demo: boolean;
 
-  constructor(private storage: Pick<Storage, "getItem" | "setItem"> | null, demo = false, private persistenceEnabled = true) {
+  constructor(private storage: Pick<Storage, "getItem" | "setItem"> | null, demo = false, private persistenceEnabled = true,
+    private draftPresence: (targetId: string | null, draftId: string | undefined) => boolean = hasPersistableDraft) {
     this.demo = demo;
     if (!demo) {
       try {
         const saved = JSON.parse(storage?.getItem(WORKSPACE_STORAGE_KEY) ?? "null") as (ConversationWorkspaceLayout & { windowLayout?: WindowLayout; focus?: ReturnType<WorkbenchWindows["focus"]["checkpoint"]> }) | null;
         if (saved && Array.isArray(saved.documents)) {
+          this.restoredDraftDocuments = new Set(saved.documents.filter(doc => doc.ref.draftId && doc.ref.draftId !== "initial").map(doc => doc.id));
           const { views, snap, snapAssistCell, windowLayout, focus, ...metadata } = saved;
           const validDocs = new Set(saved.documents.map(doc => doc.id));
           this.legacyCoordinates = saved.coordinateVersion !== 1;
@@ -199,8 +203,10 @@ export class ConversationWorkspaceStore {
     const open = new Set(windowLayout.records.map(record => record.content.documentId));
     const documents = this.metadata.documents.filter(doc => open.has(doc.id)).map(({ page, pagePhase, route, ...doc }) => {
       const ref = { ...doc.ref };
-      delete ref.noContextFiles;
-      return { ...doc, ref, ...(ref.sessionId || ref.historyId ? {} : { title: isZh() ? "新对话" : "New conversation" }) };
+      const persistentDraft = ref.draftId !== undefined && (this.draftPresence(ref.targetId, ref.draftId)
+        || (this.restoredDraftDocuments.has(doc.id) && !sessionComposerDraftBook(ref.targetId, false).hydrated));
+      if (!persistentDraft) delete ref.noContextFiles;
+      return { ...doc, ref, ...(ref.sessionId || ref.historyId || persistentDraft ? {} : { title: isZh() ? "新对话" : "New conversation" }) };
     });
     const docById = new Map(documents.map(doc => [doc.id, doc]));
     const records = windowLayout.records.flatMap((record): WorkbenchWindow[] => {
@@ -242,12 +248,12 @@ export class ConversationWorkspaceStore {
       const active = documents.find(document => document.id === this.metadata.activeDocumentId);
       if (active && active.id === keepPageDocument) {
         this.updateDocument(active.id, {
-          ref: { targetId, workspaceId: active.ref.workspaceId ?? workspaceId, draftId: crypto.randomUUID(), ...(this.demo ? { previewProjectId: active.ref.previewProjectId, previewThreadId: "t0" } : {}) },
+          ref: { targetId, workspaceId: active.ref.workspaceId ?? workspaceId, draftId: createDraftId(), ...(this.demo ? { previewProjectId: active.ref.previewProjectId, previewThreadId: "t0" } : {}) },
           title: draftTitle,
         });
         ids.delete(active.id);
       } else if (active) {
-        this.open({ targetId, workspaceId: active.ref.workspaceId ?? workspaceId, draftId: crypto.randomUUID() }, "current", undefined, draftTitle);
+        this.open({ targetId, workspaceId: active.ref.workspaceId ?? workspaceId, draftId: createDraftId() }, "current", undefined, draftTitle);
       }
       for (const view of this.state.views) {
         if (ids.has(view.documentId)) this.close(view.id);
@@ -266,7 +272,7 @@ export class ConversationWorkspaceStore {
       if (this.metadata.activeDocumentId && ids.has(this.metadata.activeDocumentId)) {
         const survivor = this.state.views.find(view => !ids.has(view.documentId) && !view.minimized);
         if (survivor) this.focus(survivor.id);
-        else this.open({ targetId, workspaceId: nextWorkspaceId, draftId: nextWorkspaceId ? crypto.randomUUID() : "initial" });
+        else this.open({ targetId, workspaceId: nextWorkspaceId, draftId: nextWorkspaceId ? createDraftId() : "initial" });
       }
       for (const view of this.state.views) if (ids.has(view.documentId)) this.close(view.id);
       for (const id of ids) this.closedDocuments.add(id);
@@ -280,7 +286,7 @@ export class ConversationWorkspaceStore {
   }
   requestAction(ref: ConversationRef, entry: SessionHistoryEntry, kind: ConversationAction["kind"]) {
     const viewId = this.open(ref), document = this.documentFor(viewId)!;
-    this.actions.set(document.id, { id: crypto.randomUUID(), kind, entry, workspaceId: ref.workspaceId! });
+    this.actions.set(document.id, { id: createDraftId(), kind, entry, workspaceId: ref.workspaceId! });
     this.publish(false);
   }
   setGeometry(workbench: Rect, canvas: Rect) {
@@ -332,7 +338,7 @@ export class ConversationWorkspaceStore {
   }
   /** A new draft window that keeps the owner's project and connection (the active conversation by default). */
   openNewWindow(owner = this.state.documents.find(doc => doc.id === this.state.activeDocumentId), options?: { noContextFiles?: boolean }) {
-    return this.open({ targetId: owner?.ref.targetId ?? null, workspaceId: owner?.ref.workspaceId, previewProjectId: owner?.ref.previewProjectId, draftId: crypto.randomUUID(), ...(options?.noContextFiles ? { noContextFiles: true } : {}) }, "float", this.nextWindowRect());
+    return this.open({ targetId: owner?.ref.targetId ?? null, workspaceId: owner?.ref.workspaceId, previewProjectId: owner?.ref.previewProjectId, draftId: createDraftId(), ...(options?.noContextFiles ? { noContextFiles: true } : {}) }, "float", this.nextWindowRect());
   }
   /** /new changes this view's conversation, retaining its window and workspace tools. */
   startDraftInView(viewId: string, transfer?: (previousDocumentId: string, documentId: string) => void, title?: string, options?: { noContextFiles?: boolean }): string {
@@ -340,7 +346,7 @@ export class ConversationWorkspaceStore {
       const owner = this.documentFor(viewId)!;
       const tools = this.hosts.existing(owner.id)?.tools?.store;
       const ref: ConversationRef = { targetId: owner.ref.targetId, workspaceId: owner.ref.workspaceId ?? tools?.getSnapshot().scope.project ?? undefined,
-        draftId: crypto.randomUUID(), ...(options?.noContextFiles ? { noContextFiles: true } : {}), ...(this.demo ? { previewProjectId: owner.ref.previewProjectId } : {}) };
+        draftId: createDraftId(), ...(options?.noContextFiles ? { noContextFiles: true } : {}), ...(this.demo ? { previewProjectId: owner.ref.previewProjectId } : {}) };
       tools?.prepareDraft(conversationDockScope(ref, ref.draftId!, this.demo), tools.newDraftLayout());
       this.updateDocument(owner.id, { toolsTransferred: true });
       this.activate(viewId);
@@ -373,7 +379,7 @@ export class ConversationWorkspaceStore {
       const route = !found && ref.draftId === "initial" ? undefined : ("workbench" as const);
       let document: ConversationDocument;
       if (!found) {
-        document = { id: crypto.randomUUID(), ref, title: title ?? (isZh() ? "新对话" : "New conversation"), route };
+        document = { id: createDraftId(), ref, title: title ?? (isZh() ? "新对话" : "New conversation"), route };
         this.metadata = { ...this.metadata, documents: [...this.metadata.documents, document] };
       } else if (found.route !== route || (title !== undefined && found.title !== title)) {
         document = { ...found, route, ...(title !== undefined ? { title } : {}) };
@@ -398,7 +404,7 @@ export class ConversationWorkspaceStore {
         this.publish();
         return current.id;
       }
-      const id = crypto.randomUUID();
+      const id = createDraftId();
       this.manager.register({ id, content: { kind: "conversation", documentId: document.id }, title: document.title, placement: placement === "float" ? "float" : "main", pin: "none", minimum: WINDOW_MINIMUM, rect: rect ?? { x: 40, y: 40, width: 640, height: 560 }, minimized: false, maximized: false });
       this.activate(id);
       this.publish();
@@ -436,7 +442,7 @@ export class ConversationWorkspaceStore {
   private settleActive() {
     if (this.windows.getSnapshot().activeId || this.manager.getSnapshot().records.some(record => !record.minimized)) return;
     const next = this.recentViews()[0];
-    if (!next) { this.open({ targetId: null, draftId: crypto.randomUUID() }); return; }
+    if (!next) { this.open({ targetId: null, draftId: createDraftId() }); return; }
     if (next.documentId === this.metadata.activeDocumentId && next.id === this.metadata.activeViewId) return;
     this.metadata = { ...this.metadata, activeDocumentId: next.documentId, activeViewId: next.id };
     this.publish();

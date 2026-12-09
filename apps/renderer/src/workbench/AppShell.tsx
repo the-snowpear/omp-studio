@@ -43,7 +43,9 @@ import { executeSlashCommand } from "../composer/executeSlash";
 import { snapshotIsEmpty } from "../composer/serialize";
 import { composerOwnerSessionId } from "../composer/dispatch";
 import { createWorkspaceFileIndex, followWorkspaceFileIndex, loadMentions, previewMentions, workspaceDirectoryLister } from "../composer/mentions";
-import { createComposerDraftBook, sessionComposerDraftBook } from "../composer/draftStore";
+import { createComposerDraftBook, createDraftId, sessionComposerDraftBook, type ComposerDraftRecord, type NewChatDraftSummary } from "../composer/draftStore";
+import { draftTitlePreview, hasPersistableDraft as snapshotHasPersistableDraft, sanitizeDraftSnapshot } from "../composer/draftSanitize";
+import { mergeRescueIntoPersistence } from "../composer/draftPersistence";
 import { snapshotFromEditorFill } from "../conversation/userMessageRestore";
 import type { ForkDestination } from "../conversation/useConversationTreeActions";
 import type { ForkOpenMode } from "../conversation/ForkDialog";
@@ -248,7 +250,11 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const [selectedProject, setSelectedProject] = useState<SelectedProject | null>(() => previewOn() ? CURRENT_PROJECT : null);
   const composerRef = useRef<ChipComposerHandle | null>(null);
   const composerFocusPending = useRef(false);
+  const composerDraftBook = sessionComposerDraftBook(executionTarget.id, previewMode.preview);
+  executionTarget.memory.set(COMPOSER_DRAFTS_MEMORY_KEY, composerDraftBook);
   const [draftPreset, setDraftPreset] = useTargetMemory<DraftSessionPreset | undefined>(DRAFT_PRESET_MEMORY_KEY, () => undefined);
+  const draftPresetRef = useRef(draftPreset);
+  draftPresetRef.current = draftPreset;
   const [composerInsertion, setComposerInsertion] = useState<{ owner: string | undefined; text: string }>();
   const clearComposerInsertion = useCallback(() => setComposerInsertion(undefined), []);
   const [selectedProvisionalSessionId, setSelectedProvisionalSessionId] = useTargetMemory<string | undefined>("provisional-session", () => undefined);
@@ -286,6 +292,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     clearThreadRef = false,
     fromScope = dockSelectionRef.current,
     preview = false,
+    submitted = false,
   }: {
     sessionId: string;
     workspaceId: string | null;
@@ -295,6 +302,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     clearThreadRef?: boolean;
     fromScope?: DockScope;
     preview?: boolean;
+    submitted?: boolean;
   }) => {
     const scope: DockScope = { target: target ?? fromScope.target, project: workspaceId, session: sessionId };
     let committed: DockScope = dockSelectionRef.current;
@@ -310,13 +318,17 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       if (mdi && !preview) {
         const document = mdi.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
         if (document) {
+          const draftOwner = document.ref.draftId === "initial" ? document.id : document.ref.draftId;
+          if (draftOwner) {
+            composerDraftBook.bindSession(draftOwner, sessionId);
+            if (submitted) composerDraftBook.promoteToHistory(sessionId);
+          }
           const nextRef: ConversationRef = {
             ...document.ref,
             targetId: executionTarget.id,
             workspaceId: workspaceId ?? undefined,
             sessionId,
-            draftId: undefined,
-            noContextFiles: undefined,
+            ...(submitted ? { draftId: undefined, noContextFiles: undefined } : {}),
             ...(clearThreadRef ? { threadId: undefined, historyId: undefined } : {}),
             ...(threadId !== undefined ? { threadId } : {}),
             ...(historyId !== undefined ? { historyId } : {}),
@@ -324,27 +336,27 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
           mdi.store.updateDocument(document.id, { ref: nextRef });
         }
       }
+      if (!mdi && fromScope.draft) {
+        composerDraftBook.bindSession(fromScope.session.replace(/^draft:/u, ""), sessionId);
+        if (submitted) composerDraftBook.promoteToHistory(sessionId);
+      }
       commitDockSelection(scope);
       committed = scope;
     };
     if (mdi) mdi.store.batch(commit);
     else commit();
     return committed;
-  }, [dock.store, mdi?.store, mdi?.document.id, executionTarget.id, commitDockSelection]);
+  }, [composerDraftBook, dock.store, mdi?.store, mdi?.document.id, executionTarget.id, commitDockSelection]);
   const beginDockDraft = useCallback((project: string | null) => {
     initialDockSelection.current = false;
-    const scope: DockScope = { target: executionTarget.id ?? "local", project, session: `draft:${crypto.randomUUID()}`, draft: true };
+    const scope: DockScope = { target: executionTarget.id ?? "local", project, session: `draft:${createDraftId()}`, draft: true };
     dock.store.beginDraft(scope);
     setFreshView(value => value + 1);
     dockSelectionRef.current = scope;
     setDockSelection(scope);
     return scope;
   }, [dock.store, executionTarget.id, setDockSelection]);
-  /* 每个会话的草稿快照不进 React state：击键时写 state 会把整个 AppShell
-     （58 处 state）按字符重渲一次。草稿只在「挂载/切会话恢复」边界被读，
-     用 ref 簿记即可（`composer/draftStore.ts`）。 */
-  const composerDraftBook = sessionComposerDraftBook(executionTarget.id, previewMode.preview);
-  executionTarget.memory.set(COMPOSER_DRAFTS_MEMORY_KEY, composerDraftBook);
+  // Exact drafts stay outside React; sidebar subscriptions belong to AppSidebar.
   const [draftSkills, setDraftSkills] = useState<ReadonlySet<string>>(() => new Set());
   const [usedSkills, setUsedSkills] = useState<ReadonlySet<string>>(() => new Set());
   const usedSkillsIdentityRef = useRef("");
@@ -359,10 +371,63 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     }
     setUsedSkills((prev) => mergeUsedSkills(prev, names));
   }, []);
-  const onComposerDraftChange = useCallback((sessionId: string, draft: ComposerSnapshot) => {
-    if (mdi && sessionId !== mdi.document.id) composerDraftBook.set(mdi.document.id, emptySnapshot());
-    composerDraftBook.set(sessionId, draft);
-  }, [composerDraftBook, mdi?.document.id]);
+  const onComposerDraftChange = useCallback((owner: string, draft: ComposerSnapshot) => {
+    const current = mdi?.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
+    if (mdi && !current) return;
+    const scope = dockSelectionRef.current;
+    const prior = composerDraftBook.getRecord(owner);
+    const newChat = (current?.ref.draftId !== undefined && (!previewRef.current || current.ref.draftId !== "initial" || current.ref.previewThreadId === "t0"))
+      || (!mdi && (scope.draft || prior?.kind === "new-chat"));
+    const workspaceId = current?.ref.workspaceId ?? scope.project ?? prior?.workspaceId ?? undefined;
+    if (!newChat) {
+      composerDraftBook.set(owner, draft, { kind: "session", workspaceId });
+      return;
+    }
+    let key = current ? current.ref.draftId === "initial" ? current.id : current.ref.draftId! : prior?.key ?? scope.session.replace(/^draft:/u, "");
+    if ((current?.ref.draftId === "initial" || key === "initial") && snapshotHasPersistableDraft(draft)) {
+      const previousKey = key;
+      key = createDraftId();
+      composerDraftBook.deleteDraft(previousKey);
+      if (current) {
+        mdi!.store.updateDocument(current.id, { ref: { ...current.ref, draftId: key, workspaceId }, title: draftTitlePreview(sanitizeDraftSnapshot(draft).text) ?? t("conversation.newChat") });
+      } else commitDockSelection({ ...scope, session: `draft:${key}` });
+    }
+    composerDraftBook.set(key, draft, {
+      kind: "new-chat", workspaceId, preset: draftPresetRef.current,
+      noContextFiles: current?.ref.noContextFiles ?? prior?.noContextFiles,
+    });
+    const boundSessionId = current?.ref.sessionId ?? prior?.boundSessionId;
+    if (boundSessionId) composerDraftBook.bindSession(key, boundSessionId);
+  }, [composerDraftBook, mdi?.store, mdi?.document.id, commitDockSelection, t]);
+  const changeDraftPreset = useCallback((preset: DraftSessionPreset) => {
+    draftPresetRef.current = preset;
+    setDraftPreset(preset);
+    const current = mdi?.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
+    const owner = current ? current.ref.draftId === "initial" ? current.id : current.ref.draftId ?? current.ref.sessionId
+      : dockSelectionRef.current.session.replace(/^draft:/u, "");
+    const snapshot = composerRef.current?.getSnapshot() ?? composerDraftBook.get(owner) ?? emptySnapshot();
+    if (owner && !snapshotIsEmpty(snapshot)) onComposerDraftChange(owner, snapshot);
+  }, [composerDraftBook, mdi?.store, mdi?.document.id, onComposerDraftChange, setDraftPreset]);
+  const onComposerDraftPublished = useCallback(() => {
+    const current = mdi?.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
+    if (!current?.ref.draftId || (previewRef.current && current.ref.draftId === "initial" && current.ref.previewThreadId !== "t0")) return;
+    if (!composerDraftBook.hydrated && current.ref.draftId !== "initial") return;
+    const owner = current.ref.draftId === "initial" ? current.id : current.ref.draftId;
+    const title = composerDraftBook.getRecord(owner)?.titlePreview ?? t("conversation.newChat");
+    dock.store.setConversationTitle(title);
+    mdi!.store.updateDocument(current.id, { title });
+  }, [composerDraftBook, dock.store, mdi?.store, mdi?.document.id, t]);
+  const onComposerDraftRestored = useCallback((record: ComposerDraftRecord) => {
+    if (record.preset) {
+      const preset = { ...record.preset, ...draftPresetRef.current };
+      draftPresetRef.current = preset;
+      setDraftPreset(preset);
+    }
+    const current = mdi?.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
+    if (current?.ref.draftId && current.ref.noContextFiles !== record.noContextFiles) {
+      mdi!.store.updateDocument(current.id, { ref: { ...current.ref, noContextFiles: record.noContextFiles } });
+    }
+  }, [mdi?.store, mdi?.document.id, setDraftPreset]);
   useEffect(() => {
     if (selectedHistoryId !== null) setSelectedProvisionalSessionId(undefined);
   }, [selectedHistoryId]);
@@ -378,6 +443,11 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     removeSessions: removeHistorySessions,
     clear: clearProjectHistory,
   } = projectHistories;
+  const observedHistorySessions = useRef<ReadonlySet<string>>(new Set());
+  observedHistorySessions.current = new Set([
+    ...(state.model.history?.entries ?? []),
+    ...Object.values(projectHistoryCache).flatMap(bucket => bucket.model?.entries ?? []),
+  ].flatMap(entry => entry.sessionId ? [entry.sessionId] : []));
   const expandProject = useCallback((workspaceId: string) => {
     setExpandedProjects((current) => {
       if (current.has(workspaceId)) return current;
@@ -459,6 +529,50 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const provisionalStore = mdi?.store.provisional(executionTarget.id) ?? ownProvisionalStore;
   const provisionalThreadsBySession = useSyncExternalStore(provisionalStore.subscribe, provisionalStore.getSnapshot);
   const setProvisionalThreadsBySession = provisionalStore.setCache;
+  const onComposerSubmitted = useCallback((sessionId: string, title?: string) => {
+    const current = mdi?.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
+    const ownsSession = current ? current.ref.sessionId === sessionId : dockSelectionRef.current.session === sessionId;
+    const stored = composerDraftBook.getRecord(sessionId);
+    const owner = current?.ref.draftId === "initial" ? current.id : current?.ref.draftId ?? (stored?.kind === "new-chat" ? stored.key : undefined);
+    const newChat = owner !== undefined;
+    if (ownsSession && owner) {
+      const nextDraft = composerRef.current?.getSnapshot() ?? emptySnapshot();
+      composerDraftBook.set(owner, nextDraft, {
+        kind: "new-chat", workspaceId: current?.ref.workspaceId ?? stored?.workspaceId ?? dockSelectionRef.current.project ?? undefined,
+        preset: draftPresetRef.current ?? stored?.preset, noContextFiles: current?.ref.noContextFiles ?? stored?.noContextFiles,
+      });
+      composerDraftBook.bindSession(owner, sessionId);
+      if (snapshotIsEmpty(nextDraft)) composerDraftBook.deleteDraft(owner);
+    }
+    composerDraftBook.promoteToHistory(sessionId);
+    if (ownsSession) {
+      draftPresetRef.current = undefined;
+      setDraftPreset(undefined);
+      if (current?.ref.draftId) mdi!.store.updateDocument(current.id, { ref: { ...current.ref, draftId: undefined, noContextFiles: undefined } });
+    }
+    const workspaceId = current?.ref.workspaceId ?? dockSelectionRef.current.project;
+    if (newChat && ownsSession && title && workspaceId) {
+      provisionalStore.setCache(previous => ({ ...previous, [sessionId]: {
+        ...previous[sessionId], workspaceId: workspaceId as WorkspaceId, sessionId: sessionId as SessionId,
+        title: previous[sessionId]?.submitted ? previous[sessionId]!.title : title,
+        titleState: previous[sessionId]?.titleState ?? "missing", running: true, submitted: true,
+      } }));
+    }
+  }, [composerDraftBook, mdi?.store, mdi?.document.id, provisionalStore, setDraftPreset]);
+  const promoteObservedDrafts = useCallback(() => {
+    for (const draft of composerDraftBook.getNewChatsSnapshot()) {
+      if (draft.boundSessionId && observedHistorySessions.current.has(draft.boundSessionId)) onComposerSubmitted(draft.boundSessionId);
+    }
+  }, [composerDraftBook, onComposerSubmitted]);
+  useEffect(() => {
+    let cancelled = false;
+    const rescued = previewMode.preview ? Promise.resolve() : mergeRescueIntoPersistence();
+    void rescued.then(() => composerDraftBook.hydrateMetadata(zhRef.current)).then(() => {
+      if (!cancelled) promoteObservedDrafts();
+    }).catch(() => { void composerDraftBook.hydrateMetadata(zhRef.current); });
+    return () => { cancelled = true; };
+  }, [composerDraftBook, previewMode.preview, promoteObservedDrafts]);
+  useEffect(() => { promoteObservedDrafts(); }, [projectHistoryCache, state.model.history, promoteObservedDrafts]);
   /** In-flight unarchive commands; a second click on the same row is a no-op. */
   const unarchiveBusyThreadIdsRef = useRef<ReadonlySet<string>>(new Set());
   /** 左上菜单「新建项目」：递增后 WorkbenchCanvas 打开已有创建项目对话框。 */
@@ -778,7 +892,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       if (session && canPromote && (scope.session !== session || scope.project !== project)) {
         const formal: DockScope = { target: executionTarget.id ?? scope.target, project, session };
         if (scope.draft) {
-          scope = adoptDraftSession({ sessionId: formal.session, workspaceId: formal.project, target: formal.target, fromScope: scope });
+          scope = adoptDraftSession({ sessionId: formal.session, workspaceId: formal.project, target: formal.target, fromScope: scope, submitted: true });
         } else {
           commitDockSelection(formal);
           scope = formal;
@@ -805,6 +919,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
           threadId: selected.threadId,
           historyId: selected.historyId,
           fromScope: scope,
+          submitted: true,
         });
       } else {
         if (mdi) {
@@ -885,8 +1000,22 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     sessionCreating: creatingSession || localDraft !== undefined,
     liveSessionId: snapshot?.sessionId,
   }) ?? localDraft?.id;
+  const activeDraftId = !previewMode.preview || mdi?.document.ref.draftId !== "initial" || previewThreadId === "t0" ? mdi?.document.ref.draftId : undefined;
+  const composerDraftOwner = activeDraftId !== undefined
+    ? activeDraftId === "initial" ? mdi!.document.id : activeDraftId
+    : !mdi && dockSelection.draft ? dockSelection.session.replace(/^draft:/u, "") : activeComposerOwner ?? mdi?.document.id;
   /** Restore boundary only: read, never subscribe (see `composer/draftStore.ts`). */
-  const activeComposerDraft = composerDraftBook.get(activeComposerOwner ?? mdi?.document.id);
+  const activeComposerDraft = composerDraftBook.get(composerDraftOwner);
+  const activeDraftRecord = composerDraftBook.getRecord(composerDraftOwner);
+  const awaitingDraftMetadata = activeDraftId !== undefined && activeDraftId !== "initial" && !composerDraftBook.hydrated;
+  useEffect(() => {
+    if (mdi && !mdi.active) return;
+    composerDraftBook.setActiveOwner(composerDraftOwner);
+    return () => { composerDraftBook.setActiveOwner(undefined); };
+  }, [composerDraftBook, composerDraftOwner, mdi?.active]);
+  useEffect(() => {
+    if (activeDraftId && dockSelection.project) composerDraftBook.attachWorkspace(composerDraftOwner!, dockSelection.project);
+  }, [composerDraftBook, activeDraftId, composerDraftOwner, dockSelection.project]);
   useEffect(() => {
     if (composerInsertion && composerInsertion.owner !== activeComposerOwner) setComposerInsertion(undefined);
   }, [composerInsertion, activeComposerOwner]);
@@ -908,7 +1037,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const untitledThreadTitle = selectedHistoryId === null
     ? t("conversation.newChat")
     : t("conversation.untitledSession");
-  const threadTitle = state.loading && mdi ? mdi.document.title : previewMode.preview
+  const threadTitle = (state.loading || awaitingDraftMetadata) && mdi ? mdi.document.title
+    : activeDraftId !== undefined ? activeDraftRecord?.titlePreview ?? t("conversation.newChat") : previewMode.preview
     ? (previewThread?.thread.title ?? (zh ? "跟踪上游 pi-web 更新到 omp-web" : "Track upstream pi-web updates to omp-web"))
     : currentThreadTitle ?? (state.route === "history" ? t("menu.history") : state.route === "home" ? t("menu.home") : state.route === "agent-hub" ? "Agent Hub" : state.route === "capabilities" ? t("menu.capabilities") : state.route === "model-config" ? t("menu.modelConfig") : untitledThreadTitle);
   const selectedTitleIsPlaceholder = isPlaceholderSessionTitle(selected?.title);
@@ -924,6 +1054,11 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     readonly final?: boolean;
   }) => {
     if (change.sessionId === undefined) return;
+    const current = mdi?.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
+    if (current?.ref.draftId && !change.submitted && (!previewMode.preview || current.ref.draftId !== "initial" || current.ref.previewThreadId === "t0")) {
+      return;
+    }
+    if (change.submitted && current?.ref.draftId) onComposerSubmitted(String(change.sessionId), change.title);
     // The surface owner moved away, but the snapshot still describes this
     // session (the selection/resume switch is in flight). Applying the hide
     // now would remove the live session's row and the transition already
@@ -967,7 +1102,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         excludedSessionIds: provisionalStore.excludedSessionIds,
       }),
     );
-  }, [composerDraftBook, creatingSession, mdi?.document.id, mdi?.document.ref.draftId, previewMode.preview, provisionalStore, residentModel, selectedHistoryId, selectedTitleIsPlaceholder, setProvisionalThreadsBySession, snapshot?.sessionId, t]);
+  }, [composerDraftBook, creatingSession, mdi?.store, mdi?.document.id, mdi?.document.ref.draftId, onComposerSubmitted, previewMode.preview, provisionalStore, residentModel, selectedHistoryId, selectedTitleIsPlaceholder, setProvisionalThreadsBySession, snapshot?.sessionId, t]);
   useEffect(() => {
     if (pendingFinalHidesRef.current.size === 0) return;
     for (const id of [...pendingFinalHidesRef.current]) {
@@ -1621,7 +1756,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
           value.model?.entries.some((candidate) => candidate.historyId === entry.historyId),
         )?.[0] as WorkspaceId | undefined;
         const targetWorkspaceId = cachedWorkspaceId
-          ?? residentForSession(residentModel, entry.sessionId)?.workspaceId;
+          ?? residentForSession(residentModel, entry.sessionId)?.workspaceId
+          ?? historyWorkspaceRef.current;
         await ensureWorkspaceActive(targetWorkspaceId);
         const handle = await client.command("session.unarchive", { threadId: entry.threadId });
         await waitReceipt(client, handle.requestId);
@@ -1679,6 +1815,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       if (!id) continue;
       dock.store.deleteSession({ target: executionTarget.id ?? "local", project: workspaceId ?? null, session: id });
       provisionalStore.exclude(String(id));
+      composerDraftBook.deleteSession(String(id));
       void getDefaultThumbStore().dropSession(String(id)).catch(() => {});
     }
     setProvisionalThreadsBySession(current => Object.fromEntries(Object.entries(current).filter(([id]) => !deleted.has(id))));
@@ -1816,8 +1953,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       if (!entry) throw new Error(t("history.deleteHistoryPending"));
       const workspaceId = sidebarDelete.kind === "real" ? sidebarDelete.workspaceId : sidebarDelete.thread.workspaceId;
       await deleteSessionThread(entry, deleteManagedArtifacts, workspaceId, false);
-      // 草稿簿按会话 id 记账：会话没了，它的未发送草稿也别再占着。
-      if (entry.sessionId !== undefined) composerDraftBook.set(entry.sessionId, emptySnapshot());
       setSidebarDelete(null);
     } catch (error) {
       setSidebarDeleteError(error);
@@ -2005,7 +2140,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       .then((created): NewSessionWaitResult => {
         if (created?.sessionId) {
           adoptCreated(created.sessionId);
-          setDraftPreset(undefined);
         }
         return { ok: true, ...(created?.sessionId === undefined ? {} : { sessionId: created.sessionId as SessionId }) };
       })
@@ -2050,13 +2184,13 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         throw new Error(zhRef.current ? "会话已切换，请重新发送。" : "The session changed. Please send again.");
       }
       await applyDraftPreset(client, current, draftPreset, zhRef.current, true);
-      setDraftPreset(undefined);
     });
   }, [client, draftPreset, mdi?.document.ref.sessionId, previewMode.preview, setDraftPreset, workspaceActionQueue]);
 
   const reuseEmptyDraft = useCallback((targetId: string | null, workspaceId: string | undefined, noContextFiles = false) => {
     if (!mdi?.active || !mdi.view || sessionCreateWaitRef.current || creatingSession || selectedProvisionalSessionId !== undefined) return false;
     const { document } = mdi;
+    if (document.ref.draftId && document.ref.draftId !== "initial" && !composerDraftBook.hydrated) return false;
     if (mdi.store.demo && document.ref.previewThreadId !== "t0") return false;
     if (!isUnboundDraftRef(document.ref)) return false;
     if (document.ref.targetId !== targetId || (document.ref.workspaceId ?? null) !== (workspaceId ?? null)) return false;
@@ -2073,7 +2207,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       composerRef.current?.focus();
     });
     return true;
-  }, [mdi?.active, mdi?.document, mdi?.view?.id, creatingSession, selectedProvisionalSessionId, draftSkills, draftPreset, go, workbenchHidden]);
+  }, [composerDraftBook, mdi?.active, mdi?.document, mdi?.view?.id, creatingSession, selectedProvisionalSessionId, draftSkills, draftPreset, go, workbenchHidden]);
 
   const startNewChat = useCallback((noContextFiles?: boolean) => {
     if (mdi) {
@@ -2183,7 +2317,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
    * 否则会话会建到旧项目的 cwd 里。 */
   const startNewChatInProject = useCallback((project: SelectedProject) => {
     if (mdi) {
-      if (!reuseEmptyDraft(executionTarget.id, project.id)) mdi.store.openFromDirectory({ targetId: executionTarget.id, workspaceId: project.id, draftId: crypto.randomUUID() });
+      if (!reuseEmptyDraft(executionTarget.id, project.id)) mdi.store.openFromDirectory({ targetId: executionTarget.id, workspaceId: project.id, draftId: createDraftId() });
       return;
     }
     if (previewMode.preview) {
@@ -2385,6 +2519,47 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     })();
   };
 
+  const openNewChatDraft = (draft: NewChatDraftSummary) => {
+    const record = composerDraftBook.getRecord(draft.key);
+    if (!record || !onRoute("workbench")) return;
+    if (mdi) {
+      mdi.store.openFromDirectory({
+        targetId: executionTarget.id, workspaceId: draft.workspaceId, draftId: draft.key,
+        ...(draft.boundSessionId ? { sessionId: draft.boundSessionId } : {}),
+        ...(draft.noContextFiles ? { noContextFiles: true } : {}),
+        ...(previewMode.preview ? { previewProjectId: draft.workspaceId, previewThreadId: "t0" } : {}),
+      }, draft.titlePreview ?? t("conversation.newChat"));
+      return;
+    }
+    draftPresetRef.current = record.preset;
+    setDraftPreset(record.preset);
+    commitDockSelection({ target: executionTarget.id ?? "local", project: draft.workspaceId ?? null,
+      session: draft.boundSessionId ?? `draft:${draft.key}`, ...(!draft.boundSessionId ? { draft: true } : {}) });
+    setSelectedProvisionalSessionId(draft.boundSessionId);
+    onNewThread();
+    setFreshView(value => value + 1);
+  };
+  const discardNewChatDraft = (draft: NewChatDraftSummary) => {
+    composerDraftBook.deleteDraft(draft.key);
+    if (mdi) {
+      const documents = mdi.store.getSnapshot().documents.filter(doc => doc.ref.targetId === executionTarget.id && doc.ref.draftId === draft.key);
+      mdi.store.batch(() => {
+        for (const doc of documents) {
+          const memory = fileTargets.scope(executionTarget.id, doc.id).memory;
+          memory.delete(DRAFT_PRESET_MEMORY_KEY);
+          memory.delete("composer-current-draft");
+          mdi.store.discardDraft(doc.id);
+        }
+      });
+    } else if (composerDraftOwner === draft.key || activeDraftRecord?.key === draft.key) {
+      draftPresetRef.current = undefined;
+      setDraftPreset(undefined);
+      setSelectedProvisionalSessionId(undefined);
+      onNewThread();
+      beginDockDraft(draft.workspaceId ?? null);
+    }
+  };
+
   const requestArchiveProvisionalThread = (thread: ProvisionalProjectThread) => {
     if (discardLocalDraft(thread)) return;
     if (archiveBusyRef.current) {
@@ -2410,18 +2585,20 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       ...(isPreview ? { previewThreadId, previewProjectId } : {}) };
     const title = destination.title ?? t("conversation.untitledSession");
     const draft = snapshotFromEditorFill(destination.fill, destination.sessionId, zhRef.current);
-    // This is the destination's actual session draft book, not a pending fill
-    // consumed after navigation. Every subsequent identity boundary reads it.
-    composerDraftBook.set(destination.sessionId, draft);
-    if (isPreview && destination.previewThreadId) registerPreviewForkThread(destination.previewThreadId, project, destination.hasMessages ? destination.keptItemIds?.length ?? 0 : 0);
+    const draftId = destination.hasMessages ? undefined : createDraftId();
+    const owner = draftId ?? (isPreview ? destination.previewThreadId ?? destination.sessionId : destination.sessionId);
+    composerDraftBook.set(owner, draft, { kind: draftId ? "new-chat" : "session", workspaceId: project });
+    if (draftId) composerDraftBook.bindSession(draftId, destination.sessionId);
+    if (isPreview && destination.previewThreadId && destination.hasMessages) registerPreviewForkThread(destination.previewThreadId, project, destination.keptItemIds?.length ?? 0);
     if (!isPreview) {
       await getDefaultThumbStore().copySession(destination.sourceSessionId, destination.sessionId, destination.keptItemIds ?? []).catch(() => {});
-      provisionalStore.setCache(current => ({ ...current, [destination.sessionId]: {
+      if (destination.hasMessages) provisionalStore.setCache(current => ({ ...current, [destination.sessionId]: {
         workspaceId: project, sessionId: destination.sessionId as SessionId, title, titleState: "stable", running: false, submitted: true,
       } }));
       void refreshHistoryModels(project);
     }
     const ref: ConversationRef = { targetId: executionTarget.id, workspaceId: project,
+      ...(draftId ? { draftId } : {}),
       ...(isPreview ? { previewThreadId: destination.previewThreadId, previewProjectId: project } : { sessionId: destination.sessionId }) };
     if (mdi) {
       // Activate the originating view for a current-window choice, not an
@@ -2462,7 +2639,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const selectBranchedSession = async (sessionId: string): Promise<boolean> => {
     const project = dockSelectionRef.current.project;
     const fromScope = beginDockDraft(project);
-    adoptDraftSession({ sessionId, workspaceId: project, fromScope, clearThreadRef: true });
+    adoptDraftSession({ sessionId, workspaceId: project, fromScope, clearThreadRef: true, submitted: true });
     await refreshHistoryModels(project as WorkspaceId);
     try {
       const history = await client.query("history.list", {
@@ -2985,6 +3162,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       try {
         const handle = await client.command("workspace.remove", { workspaceId: target.id, ...(deleteSessions ? { deleteSessions: true } : {}) });
         const workspaces = await waitReceipt<WorkspaceListReadModel>(client, handle.requestId, null);
+        composerDraftBook.deleteWorkspace(String(target.id), { includeSessions: deleteSessions });
         onWorkspacesChange(workspaces);
         clearProjectHistory(target.id);
         collapseProject(target.id);
@@ -3022,7 +3200,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       const model = await waitReceipt<WorkspaceListReadModel>(host, handle.requestId);
       onWorkspacesChange(model);
       const project = model.workspaces.find(row => row.workspaceId === model.activeWorkspaceId)!;
-      if (mdi) { mdi.store.openFromDirectory({ targetId, workspaceId: project.workspaceId, draftId: crypto.randomUUID() }); return; }
+      if (mdi) { mdi.store.openFromDirectory({ targetId, workspaceId: project.workspaceId, draftId: createDraftId() }); return; }
       startNewChatInProject({ id: project.workspaceId, name: project.name });
       const outcome = await waitForNewSession();
       if (!outcome.ok) throw new Error(outcome.error);
@@ -3037,7 +3215,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     addContext: ({ path, label, lines }) => {
       const composer = composerRef.current;
       if (!composer) return;
-      const id = `file-context-${crypto.randomUUID()}`;
+      const id = `file-context-${createDraftId()}`;
       composer.insertChip({ id, kind: /\.(png|jpe?g|gif|webp)$/iu.test(path) ? "image" : "file", label, path });
       if (lines) {
         const snapshot = composer.getSnapshot(), nodes = [...snapshot.doc.nodes];
@@ -3079,6 +3257,9 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     projectHistories: projectHistoryCache,
     projectsLoading,
     provisionalThreads: Object.values(provisionalThreadsBySession),
+    activeDraftId: activeDraftId === undefined ? activeDraftRecord?.kind === "new-chat" ? activeDraftRecord.key : undefined : composerDraftOwner,
+    onSelectDraft: openNewChatDraft,
+    onDiscardDraft: discardNewChatDraft,
     ...(selectedHistoryId === null && activeComposerOwner !== undefined
       ? { activeProvisionalSessionId: activeComposerOwner as SessionId }
       : {}),
@@ -3267,6 +3448,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     if (!mdi || state.loading) return;
     const existing = mdi.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
     if (!existing) return;
+    if (existing.ref.draftId && existing.ref.draftId !== "initial" && !composerDraftBook.hydrated) return;
     const ref: ConversationRef = {
       ...existing.ref,
       targetId: executionTarget.id,
@@ -3278,7 +3460,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       }),
     };
     mdi.store.updateDocument(mdi.document.id, { ref, title: threadTitle, projectName: previewMode.preview ? findPreviewProject(previewProjectId, zh)?.name : selectedProject?.name });
-  }, [mdi?.document.id, threadTitle, dockSelection.project, selected?.sessionId, selected?.threadId, selected?.historyId, previewProjectId, previewThreadId, previewMode.preview, previewMode.preview ? zh : false, executionTarget.id, selectedProject?.name, state.loading]);
+  }, [composerDraftBook, mdi?.document.id, threadTitle, dockSelection.project, selected?.sessionId, selected?.threadId, selected?.historyId, previewProjectId, previewThreadId, previewMode.preview, previewMode.preview ? zh : false, executionTarget.id, selectedProject?.name, state.loading]);
   const canvasSessionId = selectedProvisionalSessionId ?? selected?.sessionId ?? mdi?.document.ref.sessionId;
   const canvasThreadId = selected?.threadId ?? mdi?.document.ref.threadId ?? (mdi ? undefined : state.bootstrap?.selected?.threadId);
   const draftPresetEditable = !previewMode.preview
@@ -3286,23 +3468,24 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     && !creatingSession
     && (canvasSessionId === undefined
       ? isUnboundDraftRef(mdi.document.ref)
-      : draftPreset !== undefined && mdi.document.ref.sessionId === canvasSessionId);
+      : mdi.document.ref.sessionId === canvasSessionId && (mdi.document.ref.draftId !== undefined || draftPreset !== undefined));
   const railPresented = !dock.railHiddenByDefault && dock.layout.rail.mode !== "hidden";
+  const conversationWorkspace = mdi?.store;
   const flushDockHosts = useCallback(() => {
-    if (!mdi) {
+    if (!conversationWorkspace) {
       dock.hosts.flush();
       return;
     }
     let flushedOwn = false;
-    for (const record of mdi.store.manager.getSnapshot().records) {
-      const tools = mdi.store.hosts.existing(record.content.documentId)?.tools;
+    for (const record of conversationWorkspace.manager.getSnapshot().records) {
+      const tools = conversationWorkspace.hosts.existing(record.content.documentId)?.tools;
       if (tools) {
         tools.hosts.flush();
         if (tools.hosts === dock.hosts) flushedOwn = true;
       }
     }
     if (!flushedOwn) dock.hosts.flush();
-  }, [mdi, dock.hosts]);
+  }, [conversationWorkspace, dock.hosts]);
   // The workbench deck records the swarm under this scope and the Hub's deck reads it: same inputs, same history.
   const hubSwarmScope = agentSwarmScope(executionTarget.id, dockSelection.project ?? undefined,
     previewMode.preview ? `preview:${chrome.previewThreadId ?? "current"}` : canvasSessionId ?? snapshot?.sessionId, previewMode.preview);
@@ -3684,7 +3867,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
             ensureNewSession={ensureNewSession}
             draftPresetEditable={draftPresetEditable}
             {...(draftPreset === undefined ? {} : { draftPreset })}
-            onDraftPresetChange={setDraftPreset}
+            onDraftPresetChange={changeDraftPreset}
             {...(draftPresetEditable && canvasSessionId !== undefined ? { retryDraftPreset } : {})}
             {...(creatingSession ? { sessionCreating: true } : {})}
             {...(previewMode.preview ? { previewProjectId: chrome.previewProjectId, previewThreadId: chrome.previewThreadId, onPreviewDeckWait: setPreviewDeckWait } : {})}
@@ -3710,7 +3893,11 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
             onOpenGit={() => { setSideTab("git"); }}
              composerRef={composerRef}
              {...(activeComposerDraft === undefined ? {} : { composerDraft: activeComposerDraft })}
+             {...(composerDraftOwner === undefined ? {} : { composerDraftOwner })}
              onComposerDraftChange={onComposerDraftChange}
+             onComposerDraftPublished={onComposerDraftPublished}
+             onComposerDraftRestored={onComposerDraftRestored}
+             onComposerSubmitted={onComposerSubmitted}
              composerInsertion={composerInsertion}
              onComposerInsertionApplied={clearComposerInsertion}
             fileViewerActions={fileViewerActions}
