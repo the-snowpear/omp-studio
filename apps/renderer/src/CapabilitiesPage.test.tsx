@@ -9,6 +9,7 @@ import type {
 } from "@omp-studio/client-contract";
 import type { StudioSlashCommand } from "./composer/commands";
 import { CapabilitiesPage } from "./CapabilitiesPage";
+import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 
@@ -65,11 +66,13 @@ function fakeClient(options?: {
   readonly servers?: McpServerRecord[];
   readonly logLines?: readonly string[];
   readonly holdTest?: Promise<void>;
+  readonly failSkillList?: boolean;
   readonly identities?: ReadonlyArray<{
     readonly id: string;
     readonly name: string;
     readonly description: string;
     readonly source: string;
+    readonly scope?: "workspace" | "global" | "builtin" | "runtime";
     readonly conflict: boolean;
     readonly path?: string;
   }>;
@@ -106,6 +109,19 @@ function fakeClient(options?: {
     const isTest = String(requestId).includes("mcp.test");
     const isSkillList = String(requestId).includes("session.skills.list");
     const fire = () => {
+      if (isSkillList && options?.failSkillList) {
+        cb({
+          kind: "command.receipt",
+          receipt: {
+            requestId,
+            commandName: "session.skills.list",
+            status: "failed",
+            error: { code: "UNAVAILABLE", message: "runtime unavailable" },
+            observedAt: T0,
+          } as CommandReceipt,
+        });
+        return;
+      }
       cb({
         kind: "command.receipt",
         receipt: {
@@ -197,6 +213,59 @@ describe("CapabilitiesPage", () => {
     expect(within(offRow).queryByRole("switch", { checked: false })).toBeTruthy();
     const onRow = document.querySelector('[data-name="research-writer"]') as HTMLElement;
     expect(within(onRow).queryByRole("switch", { checked: true })).toBeTruthy();
+  });
+
+  it("keeps discovered user skills visible when the current Runtime loaded only some of them", async () => {
+    const client = fakeClient({
+      skills: [
+        skill("loaded-global", "global"),
+        { ...skill("disabled-global", "global"), enabled: false },
+        skill("plugin-skill", "builtin"),
+      ],
+      identities: [
+        { id: "1", name: "loaded-global", description: "", source: "user", scope: "global", conflict: false, path: "/home/x/loaded-global/SKILL.md" },
+        { id: "2", name: "plugin-skill", description: "", source: "plugin", scope: "global", conflict: false, path: "/home/x/plugin/SKILL.md" },
+      ],
+    });
+    renderPage({ preview: false, sessionId: "s1", client });
+
+    const loaded = await screen.findByText("loaded-global");
+    const disabled = await screen.findByText("disabled-global");
+    expect((loaded.closest("[data-name]") as HTMLElement).querySelectorAll(".cap-step.on")).toHaveLength(3);
+    expect((disabled.closest("[data-name]") as HTMLElement).querySelectorAll(".cap-step.on")).toHaveLength(1);
+    expect((disabled.closest("[data-name]") as HTMLElement).querySelectorAll(".cap-step.off")).toHaveLength(2);
+    expect(screen.getAllByText("plugin-skill")).toHaveLength(1);
+    expect(screen.getByText("/home/x/loaded-global/SKILL.md")).toBeTruthy();
+
+    const toggle = within(disabled.closest("[data-name]") as HTMLElement).getByRole("switch", { checked: false });
+    fireEvent.click(toggle);
+    await waitFor(() => expect(client.command).toHaveBeenCalledWith("skills.setEnabled", {
+      name: "disabled-global",
+      enabled: true,
+      scope: "user",
+    }));
+  });
+
+  it("shows unknown load status instead of not-loaded when session.skills.list fails", async () => {
+    window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
+    render(
+      <I18nProvider forcedLanguage="en">
+        <PreviewModeProvider switchEnabled>
+          <CapabilitiesPage
+            client={fakeClient({
+              skills: [skill("user-skill", "global")],
+              failSkillList: true,
+            })}
+            sessionId="s1"
+          />
+        </PreviewModeProvider>
+      </I18nProvider>,
+    );
+
+    const row = (await screen.findByText("user-skill")).closest("[data-name]") as HTMLElement;
+    expect(within(row).getByText("Loaded status unknown")).toBeTruthy();
+    expect(within(row).getByText("Session availability unknown")).toBeTruthy();
+    expect(within(row).getByRole("switch", { checked: true })).toBeTruthy();
   });
 
   it("lists builtin slash commands in real mode and runs ones that need no args", async () => {

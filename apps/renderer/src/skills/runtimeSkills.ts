@@ -69,6 +69,67 @@ export function runtimeSkillToPreview(skill: RuntimeSkillIdentity, model: Extens
   };
 }
 
+function withManagedScope(skill: SkillPreview): SkillPreview {
+  const managedScope = skill.scope === "workspace" ? "project" : skill.scope === "global" ? "user" : undefined;
+  return managedScope ? { ...skill, managedScope } : skill;
+}
+
+function matchesRuntimeIdentity(skill: SkillPreview, identity: RuntimeSkillIdentity): boolean {
+  if (identity.scope === undefined || skill.scope === identity.scope) return true;
+  if (identity.learned && skill.learned) return true;
+  // Host classifies user-level plugin and managed skills as "builtin", while
+  // Runtime classifies them by _source.level ("global" / "runtime").
+  if (skill.scope === "builtin" && (identity.scope === "global" || identity.scope === "runtime")) return true;
+  return false;
+}
+
+/** Keep the Host's discovered inventory visible and overlay the facts from the
+ * current Runtime. A configured skill is still useful in the capability list
+ * when this particular session has not loaded it yet. Runtime-only identities
+ * (for example built-ins) remain visible as additional rows.
+ */
+export function mergeRuntimeSkills(
+  model: ExtensibilityReadModel,
+  identities: readonly RuntimeSkillIdentity[],
+): SkillPreview[] {
+  const configured = model.skills.map(skill => withManagedScope(skillToPreview(skill)));
+  const used = new Set<number>();
+  const byName = new Map<string, number[]>();
+  configured.forEach((skill, index) => {
+    const indices = byName.get(skill.name) ?? [];
+    indices.push(index);
+    byName.set(skill.name, indices);
+  });
+
+  const runtimeOnly: SkillPreview[] = [];
+  for (const identity of identities) {
+    const nameIndices = (byName.get(identity.name) ?? []).filter(index => !used.has(index));
+    const exactCandidates = nameIndices.filter(index => {
+      const skill = configured[index]!;
+      return identity.scope === undefined || skill.scope === identity.scope;
+    });
+    const candidates = exactCandidates.length > 0
+      ? exactCandidates
+      : nameIndices.filter(index => matchesRuntimeIdentity(configured[index]!, identity));
+    const matched = !identity.conflict && candidates.length === 1 ? candidates[0] : undefined;
+    if (matched !== undefined) {
+      used.add(matched);
+      const base = configured[matched]!;
+      configured[matched] = {
+        ...base,
+        desc: base.desc || identity.description,
+        ...(identity.path ? { path: identity.path } : {}),
+        loaded: true,
+        session: true,
+      };
+    } else {
+      runtimeOnly.push(runtimeSkillToPreview(identity, model));
+    }
+  }
+
+  return [...configured, ...runtimeOnly];
+}
+
 export async function loadLearnedSkills(client: StudioClient, model: ExtensibilityReadModel, sessionId?: string): Promise<SkillPreview[]> {
   const configured = (model.managedSkills ?? model.skills.filter(skill => skill.sourceKind === "managed")).map(skillToPreview);
   if (!sessionId) return configured;

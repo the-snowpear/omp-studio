@@ -1,7 +1,7 @@
 import { WorkspaceTabs, WorkspacePanel } from "./workspaces/Workspace";
 import { DisassemblerPane } from "./capabilities/DisassemblerPane";
 import { SkillsharePane } from "./skillshare/SkillsharePane";
-import { loadLearnedSkills, loadRuntimeSkills, runtimeSkillToPreview, useRuntimeSkillsRefresh } from "./skills/runtimeSkills";
+import { loadLearnedSkills, loadRuntimeSkills, mergeRuntimeSkills, useRuntimeSkillsRefresh } from "./skills/runtimeSkills";
 import { ForgetSkillDialog } from "./skills/ForgetSkillDialog";
 import { ManagedSkillProvenance } from "./skills/ManagedSkillProvenance";
 import { ResourcesPane } from "./capabilities/ResourcesPane";
@@ -231,6 +231,7 @@ export function CapabilitiesPage({
   const [tab, setTab] = useState<CapTab>("skills");
   const [realSkills, setRealSkills] = useState<SkillPreview[]>([]);
   const [realLearnedSkills, setRealLearnedSkills] = useState<SkillPreview[]>([]);
+  const [runtimeSkillsUnavailable, setRuntimeSkillsUnavailable] = useState(false);
   const [previewSkillOverrides, setPreviewSkillOverrides] = useState<Record<string, boolean | null>>({});
   const [forgetting, setForgetting] = useState<string>();
   const demoSkills = useMemo(() => preview ? previewSkills(zh).flatMap(skill => {
@@ -287,6 +288,7 @@ export function CapabilitiesPage({
     const epoch = ++refreshEpoch.current;
     if (preview) {
       setRealPlugins([]);
+      setRuntimeSkillsUnavailable(false);
       setMcpServers([]);
       setCommandManifest(undefined);
       setLoadError(null);
@@ -299,11 +301,13 @@ export function CapabilitiesPage({
     ]);
     if (epoch !== refreshEpoch.current) return;
     let identityError: LocalizedMessage | null = null;
+    let nextRuntimeUnavailable = false;
     let nextSkills: SkillPreview[] = [];
     let nextLearned: SkillPreview[] = [];
     let nextPlugins: PluginPreview[] = [];
     if (skillsResult.status === "fulfilled") {
       const inventory = skillsResult.value;
+      nextSkills = sessionId ? mergeRuntimeSkills(inventory, []) : inventory.skills.map(skillToPreview);
       try {
         nextLearned = await loadLearnedSkills(client, inventory, canReadLearned && skillsView === "learned" ? sessionId : undefined);
       } catch (error) {
@@ -313,18 +317,19 @@ export function CapabilitiesPage({
         try {
           const identities = await loadRuntimeSkills(client, sessionId);
           if (epoch !== refreshEpoch.current) return;
-          nextSkills = identities.map(skill => runtimeSkillToPreview(skill, inventory));
+          nextSkills = mergeRuntimeSkills(inventory, identities);
         } catch (error) {
           if (epoch !== refreshEpoch.current) return;
-          nextSkills = [];
+          nextRuntimeUnavailable = true;
           identityError = hostErrorMessage(error, "") || { key: "skills.runtimeUnavailable" };
         }
-      } else nextSkills = skillsResult.value.skills.map(skillToPreview);
+      }
       nextPlugins = skillsResult.value.plugins.map(pluginToPreview);
     }
     if (epoch !== refreshEpoch.current) return;
     setRealSkills(nextSkills);
     setRealLearnedSkills(nextLearned);
+    setRuntimeSkillsUnavailable(nextRuntimeUnavailable);
     setRealPlugins(nextPlugins);
     if (mcpResult.status === "fulfilled") {
       setMcpServers([...mcpResult.value.servers]);
@@ -631,7 +636,7 @@ export function CapabilitiesPage({
                       : <span className={`cap-scope ${scope.cls}`}>{scope.label}</span>}
                     {skill.src ? <span className="chip outline xs">{skill.src}</span> : null}
                   </div>
-                  {!learnedOnly ? <Stepper loaded={skill.loaded} session={skill.session} configuredOnly={!preview && !sessionId} /> : null}
+                  {!learnedOnly ? <Stepper loaded={skill.loaded} session={skill.session} configuredOnly={!preview && (!sessionId || runtimeSkillsUnavailable)} /> : null}
                 </div>
                 <div className="cap-item-actions">
                   {learnedOnly ? <button type="button" className="btn small outline danger" disabled={!canForget}
