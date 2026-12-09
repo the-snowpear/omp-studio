@@ -19,7 +19,7 @@ export const PREVIEW_INHERITED_FEATURE_SETTINGS: FeatureSettingRow[] = [
   {key:"task.enableLsp",value:true,source:"project"},
   {key:"mnemopi.recallRelevance",value:"off",source:"default"},
   {key:"mnemopi.embeddingQueryPrefix",value:"query: ",source:"global"},
-  {key:"mnemopi.embeddingInputType",value:"search_query",source:"global"},
+  {key:"mnemopi.embeddingInputType",value:true,source:"global"},
   {key:"tools.intentTracing",value:false,source:"default"},
   {key:"providers.cacheWarmingStrategy",value:"auto",source:"default"},
   { key: "models.noJudge", value: false, source: "default" },
