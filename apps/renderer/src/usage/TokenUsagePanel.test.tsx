@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SessionTelemetrySnapshot } from "@omp-studio/studio-protocol";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { I18nProvider } from "../i18n";
 import { TokenUsagePanel } from "./TokenUsagePanel";
 
-afterEach(() => { cleanup(); window.history.replaceState(null, "", "/"); localStorage.clear(); });
+beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} }); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); localStorage.clear(); });
 const telemetry: SessionTelemetrySnapshot = {
   sessionId: "session" as SessionTelemetrySnapshot["sessionId"], capturedAt: "2026-11-02T06:00:00Z", context: null,
   tokens: { input: 1000, output: 200, reasoning: 50, cacheRead: 3000, cacheWrite: 400, total: 4600, cost: 0.12 },

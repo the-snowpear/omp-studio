@@ -1,11 +1,12 @@
 import type { CSSProperties } from "react";
-import type { ReportedCredits, SessionCopilotCredits, SessionTelemetrySnapshot } from "@omp-studio/studio-protocol";
+import type { GenerationSpeedTelemetry, ReportedCredits, SessionCopilotCredits, SessionTelemetrySnapshot } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { previewTokenUsage } from "../preview/tokenUsagePreview";
 import type { ViewedSessionTelemetryState } from "../telemetry/useViewedSessionTelemetry";
 import { fmtTokens } from "./tokenUsage";
+import { GenerationSpeed } from "./GenerationSpeed";
 import "./tokenUsagePanel.css";
 
 type UsageRow = { label: string; value: string };
@@ -20,6 +21,7 @@ export interface TokenUsageData {
   decisionModels?: readonly {purpose: string; provider: string; model: string; requests: number; tokens: number}[] | undefined;
   details: UsageRow[];
   copilotCredits?: SessionCopilotCredits | undefined;
+  generationSpeed?: GenerationSpeedTelemetry | undefined;
 }
 
 function formatCost(value: number): string {
@@ -36,13 +38,17 @@ function formatDuration(ms: number): string {
 function liveTokenUsage(telemetry: SessionTelemetrySnapshot, zh: boolean): TokenUsageData {
   const { tokens, lastCompletedTurn: turn } = telemetry;
   const cache = tokens.cacheRead + tokens.cacheWrite;
-  const tps = telemetry.generationTps ?? turn?.tps;
-  const completedAt = turn ? Date.parse(turn.completedAt) : NaN;
+  const generationSpeed = telemetry.generationSpeed;
+  const latest = generationSpeed?.latestTurn;
+  const completedAt = latest ? latest.completedAt ?? Date.parse(telemetry.capturedAt) : turn ? Date.parse(turn.completedAt) : NaN;
+  const turnDuration = latest ? completedAt - latest.startedAt : turn?.durationMs;
+  const sessionStart = generationSpeed?.turns[0]?.startedAt;
   const details: UsageRow[] = [
     { label: zh ? "推理 Token" : "Reasoning tokens", value: fmtTokens(tokens.reasoning) },
     { label: zh ? "缓存读取" : "Cache read", value: fmtTokens(tokens.cacheRead) },
     { label: zh ? "缓存写入" : "Cache write", value: fmtTokens(tokens.cacheWrite) },
   ];
+  if (!generationSpeed && telemetry.generationTps !== undefined) details.push({ label: zh ? "原生平滑速率" : "Native smoothed rate", value: `${telemetry.generationTps.toFixed(1)} tok/s` });
   if (telemetry.advisorCost !== undefined) details.push({ label: zh ? "Advisor 费用" : "Advisor cost", value: formatCost(telemetry.advisorCost) });
   if (telemetry.treeCost !== undefined) details.push({ label: zh ? "会话树费用 (USD)" : "Session tree (USD)", value: `$${telemetry.treeCost.toFixed(4)}` });
   if (telemetry.budget) details.push({
@@ -58,9 +64,10 @@ function liveTokenUsage(telemetry: SessionTelemetrySnapshot, zh: boolean): Token
   }
   return {
     total: fmtTokens(tokens.total),
+    generationSpeed,
     copilotCredits: telemetry.copilotCredits,
     offTranscript: telemetry.offTranscript, decisionModels: telemetry.decisionModels,
-    turn: turn ? fmtTokens(turn.total) : "—",
+    turn: latest?.totalTokens !== undefined ? fmtTokens(latest.totalTokens) : turn ? fmtTokens(turn.total) : "—",
     cost: formatCost(tokens.cost),
     cacheHit: `${tokens.cacheRead + tokens.input > 0 ? Math.round(tokens.cacheRead / (tokens.cacheRead + tokens.input) * 100) : 0}%`,
     parts: [
@@ -69,10 +76,11 @@ function liveTokenUsage(telemetry: SessionTelemetrySnapshot, zh: boolean): Token
       { kind: "cache", value: fmtTokens(cache), weight: cache },
     ],
     rows: [
-      { label: zh ? "本轮输入 / 输出" : "Turn input / output", value: turn ? `${fmtTokens(turn.input)} / ${fmtTokens(turn.output)}` : "—" },
-      { label: zh ? "本轮耗时" : "Turn duration", value: turn?.durationMs !== undefined ? formatDuration(turn.durationMs) : "—" },
-      { label: zh ? "生成速度" : "Generation speed", value: tps !== undefined ? `${tps.toFixed(1)} tok/s` : "—" },
-      { label: zh ? "上轮完成于" : "Last completed", value: Number.isFinite(completedAt) ? new Date(completedAt).toLocaleTimeString() : "—" },
+      { label: zh ? "本轮输入 / 输出" : "Turn input / output", value: latest?.inputTokens !== undefined ? `${fmtTokens(latest.inputTokens)} / ${fmtTokens(latest.outputTokens)}` : turn ? `${fmtTokens(turn.input)} / ${fmtTokens(turn.output)}` : "—" },
+      { label: zh ? "本轮耗时" : "Turn duration", value: turnDuration !== undefined ? formatDuration(turnDuration) : "—" },
+      sessionStart !== undefined && Number.isFinite(completedAt) && !generationSpeed?.historyTruncated
+        ? { label: zh ? "会话总耗时" : "Session duration", value: formatDuration(completedAt - sessionStart) }
+        : { label: zh ? "上轮完成于" : "Last completed", value: Number.isFinite(completedAt) ? new Date(completedAt).toLocaleTimeString(zh ? "zh-CN" : "en-GB") : "—" },
     ],
     details,
   };
@@ -133,6 +141,7 @@ export function TokenUsagePanel({ telemetry, view, onOpenCounter, onClose }: {
           </div>)}</dl>
         </section>
         <div className="usage-round"><UsageRows rows={data.rows} /></div>
+        <GenerationSpeed key={preview ? "preview" : telemetry?.sessionId} data={data.generationSpeed} />
         {([
           { key: "off", icon: "layers", title: zh ? "旁路辅助调用" : "Off-transcript calls", note: zh ? "不进入对话的后台调用" : "Background calls outside the chat", rows: data.offTranscript?.map(row => ({
             id: row.kind, label: ({ title: zh ? "会话标题" : "Session title", jobCaption: zh ? "作业摘要" : "Job caption", judge: zh ? "评判" : "Judge", cacheWarming: zh ? "缓存预热" : "Cache warming" } as Record<string, string>)[row.kind] ?? row.kind, detail: undefined, requests: row.requests, tokens: row.tokens })) },

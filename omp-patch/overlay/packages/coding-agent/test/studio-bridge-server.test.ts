@@ -89,6 +89,7 @@ afterEach(async () => {
 
 function fakeRuntime(runtimeId = "runtime-instance-test", runtimeEpoch = 7): StudioHostRuntime {
 	const session = {
+		messages: [],
 		isStreaming: false,
 		isCompacting: false,
 		queuedMessageCount: 0,
@@ -113,6 +114,7 @@ function fakeRuntime(runtimeId = "runtime-instance-test", runtimeEpoch = 7): Stu
 
 function sessionControlRuntime(): { runtime: StudioHostRuntime; session: Record<string, unknown> } {
 	const session = {
+		messages: [],
 		isStreaming: false,
 		isCompacting: false,
 		queuedMessageCount: 0,
@@ -479,6 +481,7 @@ describe("WP-011 Studio Bridge runtime server", () => {
 						cost: 0,
 					},
 					context: null,
+					generationSpeed: { turns: [] },
 					unavailableReason: "model_context_unknown",
 				},
 			},

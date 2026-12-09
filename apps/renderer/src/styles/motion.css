@@ -107,6 +107,14 @@
 @keyframes omp-fade-in {
   from { opacity: 0; }
 }
+/* Chart data reveals along its time axis; the live head is a status loop. */
+@keyframes omp-chart-wipe {
+  from { clip-path: inset(0 100% 0 0); }
+}
+@keyframes omp-chart-halo {
+  from { scale: 1; opacity: 0.45; }
+  to { scale: 2.6; opacity: 0; }
+}
 @keyframes omp-fade-out {
   to { opacity: 0; }
 }

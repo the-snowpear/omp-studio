@@ -15,6 +15,7 @@ import { isUpgradeOperationKind, validateUpgradeOperation, type UpgradeOperation
 import * as crypto from "node:crypto";
 export * from "./bridge-capabilities";
 import type { OperatorStateSnapshot } from "./generated/contracts/state";
+import type { GenerationSpeedTelemetry } from "./generated/contracts/telemetry";
 import {
 	CONVERSATION_LIMITS,
 	type ConversationRuntimeEvent,
@@ -393,6 +394,7 @@ export interface StudioSessionTelemetry {
 	editRejections?: Record<string, number>;
 	advisorCost?: number;
 	generationTps?: number;
+	generationSpeed?: GenerationSpeedTelemetry;
 	requestedModel?: string;
 	servedModel?: string;
 	sessionId: string;
