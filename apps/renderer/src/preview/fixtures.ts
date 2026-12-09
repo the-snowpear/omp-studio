@@ -195,8 +195,11 @@ export type PreviewSideAgent = {
 };
 
 
+const previewForkThreads = new Map<string, { projectId: string; messages: number }>();
+export function registerPreviewForkThread(id: string, projectId: string, messages: number) { previewForkThreads.set(id, { projectId, messages }); }
+
 export function getPreviewProjects(zh = isZh()): PreviewProject[] {
-  return [
+  const projects: PreviewProject[] = [
     {
       id: "p1", name: "omp-web", path: demoPath("omp-web"),
       branch: "main", worktree: null, dirty: 3, insertions: 214, deletions: 58, running: true,
@@ -236,6 +239,10 @@ export function getPreviewProjects(zh = isZh()): PreviewProject[] {
       ],
     },
   ];
+  return projects.map(project => ({ ...project, threads: [
+    ...[...previewForkThreads].filter(([, fork]) => fork.projectId === project.id).reverse().map(([id, fork]): PreviewThread => ({ id, title: zh ? "分叉会话" : "Forked session", time: zh ? "刚刚" : "just now", msgs: fork.messages, status: "idle" })),
+    ...project.threads,
+  ] }));
 }
 
 export const PREVIEW_PROJECTS: PreviewProject[] = getPreviewProjects();

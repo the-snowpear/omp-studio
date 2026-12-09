@@ -262,8 +262,9 @@ export function CrumbMenu({ id, openId, onToggle, tip, current, children, menu }
 
 /** 顶栏「对话选项」与侧栏会话行 ⋯ 菜单共用的会话动作项（归档项作用目标不同，由调用方各自追加）。
     live/busy/compacting 语义与顶栏一致，只是取值来源不同：顶栏看当前会话，行菜单看所在行。 */
-export function ThreadActionMenuItems({ live, busy, compacting, forkBusy = compacting, compactPending, reason, onRename, onFork, onHandoff, onCompact, onExport, onHistory, onPin, pinned }: {
+export function ThreadActionMenuItems({ live, forkLive = live, busy, compacting, forkBusy = compacting, compactPending, reason, onRename, onFork, onHandoff, onCompact, onExport, onHistory, onPin, pinned }: {
   live: boolean;
+  forkLive?: boolean;
   busy: boolean;
   /** Fork only blocks compaction, not an active streaming turn. */
   forkBusy?: boolean;
@@ -293,8 +294,8 @@ export function ThreadActionMenuItems({ live, busy, compacting, forkBusy = compa
       {onPin ? <MenuItem icon="pin" disabled={!live} onClick={onPin}>{pinned ? (zh ? "取消置顶" : "Unpin") : (zh ? "置顶" : "Pin")}</MenuItem> : null}
       <MenuItem
         icon="fork"
-        disabled={!live || forkBusy}
-        {...(live && !forkBusy ? {} : { title: reason })}
+        disabled={!forkLive || forkBusy}
+        {...(forkLive && !forkBusy ? {} : { title: reason })}
         onClick={onFork}
       >{t("shell.forkThread")}</MenuItem>
       <MenuItem

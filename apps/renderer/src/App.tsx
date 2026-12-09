@@ -1,3 +1,4 @@
+import { ConversationActionNoticeHost } from "./conversation/ConversationActionNotice";
 import { FileCloseDialog } from "./files/FileCloseDialog";
 import { revealWorkbenchAfterPaint } from "./bootSplash";
 import { ConversationWorkspace } from "./conversationWorkspace/Workspace";
@@ -54,7 +55,7 @@ import { WebAccess } from "./web/WebAccess";
 import { WebAccessProvider } from "./web/WebAccessContext";
 
 export function App({ client }: { readonly client: StudioClient }) {
-  return <PreviewModeProvider><FileCloseDialog /><ConversationWidthProvider><I18nProvider><WebAccessProvider><TerminalSessionsProvider>{client.supportsContexts === true || (client.supportsContexts === undefined && client.openContext) ? <ExecutionTargets client={client}>{() => <ConversationWorkspace client={client} renderDocument={renderConversationDocument} />}</ExecutionTargets> : <LegacyWorkbench client={client} />}<WebAccess /><TipHost /></TerminalSessionsProvider></WebAccessProvider></I18nProvider></ConversationWidthProvider></PreviewModeProvider>;
+  return <PreviewModeProvider><FileCloseDialog /><ConversationWidthProvider><I18nProvider><WebAccessProvider><TerminalSessionsProvider>{client.supportsContexts === true || (client.supportsContexts === undefined && client.openContext) ? <ExecutionTargets client={client}>{() => <ConversationWorkspace client={client} renderDocument={renderConversationDocument} />}</ExecutionTargets> : <LegacyWorkbench client={client} />}<WebAccess /><TipHost /><ConversationActionNoticeHost /></TerminalSessionsProvider></WebAccessProvider></I18nProvider></ConversationWidthProvider></PreviewModeProvider>;
 }
 
 function renderConversationDocument(client: StudioClient) { return <TargetApp client={client} />; }

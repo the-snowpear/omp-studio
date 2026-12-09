@@ -1,5 +1,6 @@
 import { StudioAgentHubError } from "../src/studio/services/agent-hub-service";
 import { StudioJobError } from "../src/studio/services/job-service";
+import { StudioRewindError } from "../src/studio/services/rewind-service";
 import { StudioOmfgError } from "../src/studio/services/omfg-service";
 import { SessionControlError } from "../src/studio/services/session-control-service";
 import { describe, expect, test, spyOn } from "bun:test";
@@ -169,11 +170,18 @@ function fixture() {
 		runtimeEpoch: 7,
 		sessionId: "session-control-test",
 		session,
+		sessionManager: { getLeafId: () => "new-leaf" },
 		waitForShutdown: () => new Promise<void>(() => {}),
 		requestShutdown: () => {
 			shutdownRequests += 1;
 		},
 		services: {
+			conversation: {
+				onEvent: () => () => {},
+				resetBranch: (leaf: string | null) => {
+					serviceCalls.push(`reset:${leaf}`);
+				},
+			},
 			workbench: {
 				secrets,
 				execute: (operation: WorkbenchOperation) =>
@@ -197,6 +205,8 @@ function fixture() {
 			permissions,
 			tree: {
 				cancelReanswer: () => {},
+				resumeAfterReanswer: () => {},
+
 				getTree: () => {
 					serviceCalls.push("session.tree.get");
 					return { leafId: null, roots: [] };
@@ -209,6 +219,12 @@ function fixture() {
 					serviceCalls.push(`session.tree.branch:${commandId}`);
 					return { cancelled: false, sessionId: "branched-session", editorText: "hello" };
 				},
+			},
+			rewind: {
+				execute: async () => {
+					throw new StudioRewindError("REWIND_CONFLICT", "changed");
+				},
+				undo: async () => ({}),
 			},
 			fork: {
 				fork: async () => {
@@ -340,6 +356,50 @@ function fixture() {
 		shutdownRequests: () => shutdownRequests,
 	};
 }
+
+test("Ask re-answer resets and publishes its receipt before an immediate resumed turn", async () => {
+	const f = fixture();
+	const navigate = spyOn(f.runtime.services.tree, "navigate").mockResolvedValue({
+		cancelled: false,
+		askReanswerCommitted: true,
+	});
+	const resume = spyOn(f.runtime.services.tree, "resumeAfterReanswer").mockImplementation(() => {
+		expect(f.serviceCalls).toContain("reset:new-leaf");
+		expect((f.frames.at(-1)!.body as StudioReceipt).status).toBe("completed");
+		f.serviceCalls.push("new-turn");
+	});
+	try {
+		await f.dispatcher.dispatch(f.request("ask-tree", { kind: "session.tree.navigate", targetId: "ask-result" }));
+		expect(resume).toHaveBeenCalledTimes(1);
+		expect(f.serviceCalls.at(-1)).toBe("new-turn");
+	} finally {
+		navigate.mockRestore();
+		resume.mockRestore();
+		f.loop.dispose();
+		f.dispatcher.dispose();
+		f.projector.dispose();
+	}
+});
+
+test("rewind conflicts retain their code after acceptance; compaction rejects before acceptance", async () => {
+	const f = fixture();
+	try {
+		await f.dispatcher.dispatch(
+			f.request("rewind-conflict", { kind: "session.rewind.execute", targetId: "user", restoreFiles: true }),
+		);
+		expect(f.frames.map(frame => (frame.body as StudioReceipt).status)).toEqual(["accepted", "failed"]);
+		expect((f.frames.at(-1)!.body as StudioReceipt).error?.code).toBe("REWIND_CONFLICT");
+		f.frames.length = 0;
+		f.session.isCompacting = true;
+		await f.dispatcher.dispatch(f.request("rewind-busy", { kind: "session.rewind.undo", rewindId: "undo" }));
+		expect(f.frames.map(frame => (frame.body as StudioReceipt).status)).toEqual(["rejected"]);
+		expect((f.frames.at(-1)!.body as StudioReceipt).error?.code).toBe("BUSY_COMPACTING");
+	} finally {
+		f.loop.dispose();
+		f.dispatcher.dispose();
+		f.projector.dispose();
+	}
+});
 
 describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
 	test("abort keeps the loop paused when an earlier prompt finishes late", async () => {

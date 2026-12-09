@@ -48,6 +48,18 @@ export type ConversationContentBlock =
       truncated?: boolean;
     };
 
+/** One-based index; each sibling resolves to its latest active content leaf. */
+export interface ConversationBranchNav {
+  readonly index: number;
+  readonly total: number;
+  readonly siblingLeaves: readonly string[];
+}
+
+export interface ConversationRootBranchNav {
+  readonly total: number;
+  readonly latestLeafId: string;
+}
+
 export type ConversationMessageItem = {
   kind: "message";
   itemId: string;
@@ -59,6 +71,8 @@ export type ConversationMessageItem = {
   atomReferences?: ConversationAtomReferences;
   excludeFromContext?: boolean;
   asyncNotify?: boolean;
+  /** Present only when this content node has two or more sibling branches. */
+  branchNav?: ConversationBranchNav;
 };
 
 export type ConversationCompactionItem = {
@@ -129,6 +143,8 @@ export interface ConversationTranscriptPage {
   runtimeEpoch: RuntimeEpoch;
   sessionId: SessionId;
   branchLeafId: string | null;
+  /** Active branch is empty, but historic content branches remain reachable. */
+  rootBranchNav?: ConversationRootBranchNav;
   items: readonly ConversationItem[];
   olderCursor?: OpaqueCursor;
   headCursor: OpaqueCursor;

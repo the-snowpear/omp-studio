@@ -318,6 +318,26 @@ export class ConversationCoalescer {
 
   getDiagnostics(): Readonly<Record<string, number>> { return { pendingItems: this.#items, pendingBytes: this.#bytes }; }
 
+  /** Drop a superseded branch without flushing its delayed text into the new one. */
+  resetSession(sessionId: string, preserveTurnId?: string): void {
+    const retain = (event: ConversationRuntimeEvent) => event.sessionId !== sessionId
+      || (preserveTurnId !== undefined && "turnId" in event && event.turnId === preserveTurnId);
+    this.#groups = this.#groups.filter(group => {
+      if (retain(group.last.event)) return true;
+      this.#items -= group.items;
+      this.#bytes -= group.retainedBytes;
+      return false;
+    });
+    this.#tail = undefined;
+    if (this.#groups.length === 0 && this.#timer !== undefined) {
+      this.#clearTimer(this.#timer);
+      this.#timer = undefined;
+    }
+    this.#outbox = this.#outbox.slice(this.#outboxHead).filter(envelope => retain(envelope.event));
+    this.#outboxHead = 0;
+    if (this.#outbox.length === 0) this.#cancelScheduled();
+  }
+
   reset(): void {
     if (this.#timer !== undefined) this.#clearTimer(this.#timer);
     this.#timer = undefined;

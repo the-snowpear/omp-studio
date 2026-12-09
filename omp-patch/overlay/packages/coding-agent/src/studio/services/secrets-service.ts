@@ -135,7 +135,9 @@ export class StudioSecretsService {
 				}
 				case "richText.submit": {
 					// Explicit atoms are the grant; raw $$SECn$$ strings are never resolved.
-					for (const part of flattenRichText(operation.richText)) {
+					const parts = [...flattenRichText(operation.richText)];
+					for (const part of parts) {
+						if (typeof part !== "string" && part.type === "paste") parts.push(...flattenRichText(part.content));
 						if (typeof part === "string" || part.type !== "secret") continue;
 						if (part.ephemeral) {
 							if (!this.#atom(part.id)?.ephemeral)
@@ -143,7 +145,9 @@ export class StudioSecretsService {
 									"COMMAND_BLOCKED",
 									runtimeText("会话临时秘密不可用。", "Session-only secret unavailable"),
 								);
-						} else {
+						} else if (!this.#atom(part.id)) {
+							// An already registered value is explicit session authorization, including
+							// private fork imports. Only new vault reads require session opt-in.
 							if (!(await this.#vault()))
 								throw new SessionControlError(
 									"COMMAND_BLOCKED",

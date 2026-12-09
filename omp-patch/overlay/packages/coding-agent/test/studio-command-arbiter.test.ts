@@ -12,6 +12,33 @@ const request = (operation: StudioRequest["operation"], requestId: string): Stud
 	operation,
 });
 
+test("nondestructive fork ignores stream versions and does not take the prompt's lease", async () => {
+	const arbiter = new StudioRuntimeCommandArbiter(
+		() => ({ runtimeEpoch: 7, stateVersion: 99, isStreaming: true, isCompacting: false }),
+		["core.prompt", "session.fork", "session.tree.branch"],
+	);
+	const held = Promise.withResolvers<void>();
+	const prompt = arbiter.run(
+		request({ kind: "core.prompt", text: "keep streaming" }, "prompt"),
+		"prompt",
+		"gui",
+		() => held.promise,
+	);
+	try {
+		const result = await arbiter.run(
+			{ ...request({ kind: "session.fork", mode: "head" }, "fork"), expectedStateVersion: 1 },
+			"fork",
+			"gui",
+			() => "cloned",
+		);
+		expect(result).toBe("cloned");
+		expect(arbiter.currentLease()?.commandId).toBe("prompt");
+	} finally {
+		held.resolve();
+		await prompt;
+	}
+});
+
 describe("WP-014 Runtime command arbiter", () => {
 	test("allows only one GUI/TUI process-exclusive command into the service", async () => {
 		const arbiter = new StudioRuntimeCommandArbiter(() => ({

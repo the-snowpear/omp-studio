@@ -43,7 +43,11 @@ import { executeSlashCommand } from "../composer/executeSlash";
 import { snapshotIsEmpty } from "../composer/serialize";
 import { composerOwnerSessionId } from "../composer/dispatch";
 import { createWorkspaceFileIndex, followWorkspaceFileIndex, loadMentions, previewMentions, workspaceDirectoryLister } from "../composer/mentions";
-import { createComposerDraftBook } from "../composer/draftStore";
+import { createComposerDraftBook, sessionComposerDraftBook } from "../composer/draftStore";
+import { snapshotFromEditorFill } from "../conversation/userMessageRestore";
+import type { ForkDestination } from "../conversation/useConversationTreeActions";
+import type { ForkOpenMode } from "../conversation/ForkDialog";
+import { showConversationActionNotice } from "../conversation/ConversationActionNotice";
 import { emptySnapshot, type ComposerSnapshot } from "../composer/types";
 import type { FileViewerActions } from "../files/fileActions";
 import { mergeUsedSkills } from "../skills/skillUsage";
@@ -51,7 +55,7 @@ import { RuntimeLossBanner } from "../RuntimeLossBanner";
 import { StatusNotice } from "../StatusNotice";
 import { ToastHost } from "../ToastHost";
 import { SessionReferencesProvider } from "../composer/SessionReferences";
-import { previewSessionId } from "../preview/fixtures";
+import { previewSessionId, registerPreviewForkThread } from "../preview/fixtures";
 import { compactNoticeFromOutput } from "../compactNotice";
 import { CommandPalette, type CommandPaletteHandle } from "../CommandPalette";
 import { buildPaletteGroups, type BottomTab, type PaletteAction, type SideTab } from "../commandPaletteCatalog";
@@ -335,11 +339,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   /* 每个会话的草稿快照不进 React state：击键时写 state 会把整个 AppShell
      （58 处 state）按字符重渲一次。草稿只在「挂载/切会话恢复」边界被读，
      用 ref 簿记即可（`composer/draftStore.ts`）。 */
-  const [composerDraftBook] = useTargetMemory(COMPOSER_DRAFTS_MEMORY_KEY, () => {
-    const book = createComposerDraftBook();
-    executionTarget.memory.set(COMPOSER_DRAFTS_MEMORY_KEY, book);
-    return book;
-  });
+  const composerDraftBook = sessionComposerDraftBook(executionTarget.id, previewMode.preview);
+  executionTarget.memory.set(COMPOSER_DRAFTS_MEMORY_KEY, composerDraftBook);
   const [draftSkills, setDraftSkills] = useState<ReadonlySet<string>>(() => new Set());
   const [usedSkills, setUsedSkills] = useState<ReadonlySet<string>>(() => new Set());
   const usedSkillsIdentityRef = useRef("");
@@ -873,8 +874,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   // row must not be presented as this surface's own.
   const localDraft = !previewMode.preview && mdi && selectedProvisionalSessionId === undefined && selected?.sessionId === undefined
     && isUnboundDraftRef(mdi.document.ref) ? mdi.document : undefined;
-  const activeComposerOwner = composerOwnerSessionId({
-    selectedSessionId: selectedProvisionalSessionId ?? selected?.sessionId,
+  const activeComposerOwner = previewMode.preview ? previewThreadId : composerOwnerSessionId({
+    selectedSessionId: selectedProvisionalSessionId ?? selected?.sessionId ?? mdi?.document.ref.sessionId,
     sessionCreating: creatingSession || localDraft !== undefined,
     liveSessionId: snapshot?.sessionId,
   }) ?? localDraft?.id;
@@ -1875,20 +1876,9 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     }
   };
 
-  /** 顶栏「对话选项」Fork：Runtime 切换身份（快照 sessionId 变为新会话），
-      重查 history 让侧栏/历史页出现新会话。 */
-  const forkThread = () => {
-    void workspaceActionQueue.enqueue(async () => {
-      try {
-        const handle = await client.command("session.fork", {});
-        const receipt = await waitReceipt<OperatorStateSnapshot>(client, handle.requestId);
-        await selectBranchedSession(receipt.sessionId);
-        setShellNotice({ text: t("shell.forkedToNewSession", { id: receipt.sessionId }), icon: "check" });
-      } catch (error) {
-        setShellNotice({ text: hostErrorMessage(error, zhRef.current ? "Fork 失败" : "Fork failed"), icon: "alert" });
-      }
-    });
-  };
+  // Header, topbar and row menus share the exact same confirmation path as /fork.
+  const [forkNonce, setForkNonce] = useState(0);
+  const forkThread = () => { onRoute("workbench"); setForkNonce(value => value + 1); };
 
   const reportHandoffError = (error: unknown) => {
     setShellNotice({ text: hostErrorMessage(error, zhRef.current ? "交接失败" : "Handoff failed"), icon: "alert" });
@@ -2460,13 +2450,73 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     })();
   };
 
+  const openForkedSession = async (destination: ForkDestination, mode: ForkOpenMode): Promise<void> => {
+    const isPreview = previewMode.preview;
+    const project = (isPreview ? previewProjectId : mdi?.document.ref.workspaceId ?? dockSelectionRef.current.project ?? selectedProject?.id ?? state.bootstrap?.selected?.workspaceId) as WorkspaceId;
+    const sourceEntry = selected;
+    const sourceRef: ConversationRef = mdi?.document.ref ?? { targetId: executionTarget.id, workspaceId: project, sessionId: destination.sourceSessionId,
+      ...(sourceEntry ? { historyId: sourceEntry.historyId, threadId: sourceEntry.threadId } : {}),
+      ...(isPreview ? { previewThreadId, previewProjectId } : {}) };
+    const title = destination.title ?? t("conversation.untitledSession");
+    const draft = snapshotFromEditorFill(destination.fill, destination.sessionId, zhRef.current);
+    // This is the destination's actual session draft book, not a pending fill
+    // consumed after navigation. Every subsequent identity boundary reads it.
+    composerDraftBook.set(destination.sessionId, draft);
+    if (isPreview && destination.previewThreadId) registerPreviewForkThread(destination.previewThreadId, project, destination.hasMessages ? destination.keptItemIds?.length ?? 0 : 0);
+    if (!isPreview) {
+      await getDefaultThumbStore().copySession(destination.sourceSessionId, destination.sessionId, destination.keptItemIds ?? []).catch(() => {});
+      provisionalStore.setCache(current => ({ ...current, [destination.sessionId]: {
+        workspaceId: project, sessionId: destination.sessionId as SessionId, title, titleState: "stable", running: false, submitted: true,
+      } }));
+      void refreshHistoryModels(project);
+    }
+    const ref: ConversationRef = { targetId: executionTarget.id, workspaceId: project,
+      ...(isPreview ? { previewThreadId: destination.previewThreadId, previewProjectId: project } : { sessionId: destination.sessionId }) };
+    if (mdi) {
+      // Activate the originating view for a current-window choice, not an
+      // unrelated window the operator may have focused while the receipt ran.
+      if (mode === "current" && mdi.view) mdi.store.activate(mdi.view.id);
+      mdi.store.open(ref, mode === "new-window" ? "float" : "current", mode === "new-window" ? mdi.store.nextWindowRect() : undefined, title);
+    } else if (isPreview) {
+      setPreviewThreadId(destination.previewThreadId!);
+    } else {
+      // Empty forks need no catalog row to be visible and own their draft.
+      commitDockSelection({ target: executionTarget.id ?? "local", project, session: destination.sessionId });
+      onNewThread(); setSelectedProvisionalSessionId(destination.sessionId); onRoute("workbench");
+      // Explicit locate includes empty transcripts; normal history.list does not.
+      const history = await client.query("history.list", { workspaceId: project, sessionId: destination.sessionId as SessionId, limit: 1 });
+      const entry = history.entries[0];
+      if (entry && dockSelectionRef.current.session === destination.sessionId) {
+        const handle = await client.command("session.resume", { threadId: entry.threadId });
+        await waitReceipt(client, handle.requestId);
+      }
+    }
+    showConversationActionNotice({ key: "forked", preview: isPreview, action: { key: "returnSource", run: async () => {
+      if (mdi) {
+        const existing = mdi.store.viewFor(sourceRef);
+        if (existing) mdi.store.focus(existing.id);
+        else mdi.store.open(sourceRef, mdi.store.isWindowed() ? "float" : "current", undefined, viewedSourceTitle);
+      } else if (isPreview) setPreviewThreadId(sourceRef.previewThreadId!);
+      else if (sourceEntry) await openHistoryEntry(sourceEntry, project);
+      else {
+        commitDockSelection({ target: executionTarget.id ?? "local", project, session: destination.sourceSessionId });
+        onNewThread(); setSelectedProvisionalSessionId(destination.sourceSessionId);
+        const history = await client.query("history.list", { workspaceId: project, sessionId: destination.sourceSessionId as SessionId, limit: 1 });
+        if (history.entries[0]) { const handle = await client.command("session.resume", { threadId: history.entries[0].threadId }); await waitReceipt(client, handle.requestId); }
+      }
+    } } });
+  };
+  const viewedSourceTitle = threadTitle;
+
   const selectBranchedSession = async (sessionId: string): Promise<boolean> => {
     const project = dockSelectionRef.current.project;
     const fromScope = beginDockDraft(project);
     adoptDraftSession({ sessionId, workspaceId: project, fromScope, clearThreadRef: true });
-    await refreshHistoryModels();
+    await refreshHistoryModels(project as WorkspaceId);
     try {
       const history = await client.query("history.list", {
+        workspaceId: project as WorkspaceId,
+        sessionId: sessionId as SessionId,
         limit: PROJECT_THREADS_QUERY_MAX,
         status: "active",
       });
@@ -3494,7 +3544,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
             onOpenWorktree={openManagedWorktree}
             state={state}
             client={client}
-            viewIdentity={selectedProvisionalSessionId === undefined
+            viewIdentity={previewMode.preview ? `preview:${previewThreadId}` : selectedProvisionalSessionId === undefined
               ? (selectedHistoryId === null ? `live:${freshView}` : `history:${selectedHistoryId}`)
               : `draft:${selectedProvisionalSessionId}`}
             {...(canvasSessionId === undefined ? {} : { selectedSessionId: canvasSessionId as string })}
@@ -3513,6 +3563,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
             onSelectPreviewThread={chrome.onSelectPreviewThread}
             onSelectThread={openHistoryEntry}
             onBranchedSession={selectBranchedSession}
+            onForkedSession={openForkedSession}
+            forkNonce={forkNonce}
             hiddenPreviewThreads={chrome.hiddenPreviewThreads}
             sideOpen={mdi ? sideOpen : layout.sideShown}
             panelWidth={panelWidth}

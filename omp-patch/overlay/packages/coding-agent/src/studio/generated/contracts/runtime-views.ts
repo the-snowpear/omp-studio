@@ -86,6 +86,31 @@ export interface StudioAgentMessages {
 	truncated: boolean;
 }
 
+export interface SessionRewindFileChange {
+	/** Workspace-relative path; resolution and write safety belong to the Runtime. */
+	readonly path: string;
+	readonly action: "restore" | "delete" | "recreate";
+	readonly status: "clean" | "conflict" | "already_reverted" | "unrevertible";
+	readonly added: number;
+	readonly removed: number;
+	readonly reason?: string;
+	/** Legacy ChangeJournal records were matched by time instead of a turn id. */
+	readonly approximate?: boolean;
+}
+
+export interface SessionRewindPreview {
+	readonly targetId: string;
+	readonly previousLeafId: string | null;
+	readonly newLeafId: string | null;
+	readonly droppedTurns: number;
+	readonly droppedMessages: number;
+	readonly droppedTurnIds: readonly string[];
+	readonly files: readonly SessionRewindFileChange[];
+	readonly hasUntrackedShellCommands: boolean;
+	readonly approximate: boolean;
+	readonly previewToken: string;
+}
+
 /** Transient reads, reversible close checks and media negotiation: no payload is persisted in the command ledger. */
 export type RuntimeViewOperation =
 	| Extract<
@@ -168,6 +193,11 @@ export type RuntimeViewOperation =
 			sessionId: string;
 	  }
 	| {
+			kind: "session.rewind.preview";
+			sessionId: string;
+			targetId: string;
+	  }
+	| {
 			kind: "shell.view.read";
 			sessionId: string;
 			sourceSessionId?: string;
@@ -236,6 +266,7 @@ export interface RuntimeViewResultMap
 	"session.cache.get": {
 		cache: PromptCacheStatus | null;
 	};
+	"session.rewind.preview": SessionRewindPreview;
 	"shell.view.read": {
 		available: boolean;
 		presentation?: ShellVizPresentation;
@@ -271,6 +302,7 @@ export const RUNTIME_VIEW_KINDS = [
 	"extensions.links.list",
 	"browser.webmcp.list",
 	"session.cache.get",
+	"session.rewind.preview",
 	"shell.view.read",
 	"shell.view.release",
 	"live.webrtc.connect",

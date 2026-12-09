@@ -17,7 +17,7 @@ import type { AgentOperation, JobOperation } from "./agents-jobs";
 
 import type { EvaluationOperation } from "./evaluation";
 
-import type { SessionTranscriptRead } from "./conversation";
+import type { RichTextPart, SessionTranscriptRead } from "./conversation";
 
 import type { CommandId, InteractionId } from "./ids";
 
@@ -74,6 +74,56 @@ export type CoreOperation =
 			drain: true;
 	  };
 
+export type SessionForkMode = "head" | "before-user" | "after-entry";
+
+export interface SessionEditorImage {
+	readonly type: "image";
+	readonly mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/svg+xml";
+	readonly data: string;
+}
+
+/** Receipt-only editor content; image bytes never enter the public transcript. */
+export interface SessionEditorRestore {
+	readonly editorText?: string;
+	readonly editorRichText?: readonly RichTextPart[];
+	readonly editorImages?: readonly SessionEditorImage[];
+}
+
+export interface SessionForkResult extends SessionEditorRestore {
+	readonly forked: true;
+	readonly sourceSessionId: string;
+	readonly newSessionId: string;
+	readonly mode: SessionForkMode;
+	readonly hasMessages: boolean;
+	readonly title?: string;
+	/** Persisted content retained by the clone, for local thumbnail migration. */
+	readonly keptItemIds?: readonly string[];
+}
+
+export interface SessionRewindExecuteInput {
+	readonly targetId: string;
+	readonly restoreFiles: boolean;
+	readonly selectedPaths?: readonly string[];
+	readonly previewToken?: string;
+	readonly allowStaleOverwrite?: boolean;
+}
+
+export interface SessionRewindUndoInput {
+	readonly rewindId: string;
+	readonly restoreFiles?: boolean;
+}
+
+export interface SessionRewindResult extends SessionEditorRestore {
+	readonly rewindId: string;
+	readonly previousLeafId: string | null;
+	readonly newLeafId: string | null;
+	readonly undone?: boolean;
+	readonly fileRevert?: {
+		readonly restoredPaths: readonly string[];
+		readonly skippedPaths: readonly string[];
+	};
+}
+
 export type SessionOperation =
 	| {
 			kind: "queue.enqueue";
@@ -87,7 +137,15 @@ export type SessionOperation =
 	  }
 	| {
 			kind: "session.fork";
+			mode?: SessionForkMode;
+			targetId?: string;
 	  }
+	| ({
+			kind: "session.rewind.execute";
+	  } & SessionRewindExecuteInput)
+	| ({
+			kind: "session.rewind.undo";
+	  } & SessionRewindUndoInput)
 	| {
 			kind: "session.handoff";
 			customInstructions?: string;

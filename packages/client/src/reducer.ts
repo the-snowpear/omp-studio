@@ -519,6 +519,8 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "session.prewalk.restart": true,
   "session.clearContext": true,
   "session.fork": true,
+  "session.rewind.execute": true,
+  "session.rewind.undo": true,
   "session.handoff": true,
   "session.model.set": true,
   "session.thinking.set": true,

@@ -194,6 +194,10 @@ function ledgerErrorCode(errorCode: string | undefined): ClientError["code"] {
       return "INVALID_ARGUMENT";
     case "RESYNC_REQUIRED":
       return "RESYNC_REQUIRED";
+    case "BUSY_STREAMING":
+    case "BUSY_COMPACTING":
+    case "REWIND_CONFLICT":
+      return errorCode;
     default:
       return "INTERNAL_ERROR";
   }

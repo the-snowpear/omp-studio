@@ -22,7 +22,9 @@ export function ToastHost({
   sticky = false,
   variant = "default",
   onDismiss,
+  action,
 }: {
+  action?: { label: string; onClick: () => void } | undefined;
   message: string | null;
   icon?: IconName;
   placement?: "top" | "bottom";
@@ -48,7 +50,7 @@ export function ToastHost({
       }
       setLeaving(true);
       outTimer = window.setTimeout(() => dismissRef.current(), exitMs);
-    }, SHOW_MS);
+    }, action ? 10000 : SHOW_MS);
     return () => {
       window.clearTimeout(showTimer);
       if (outTimer) window.clearTimeout(outTimer);
@@ -61,6 +63,7 @@ export function ToastHost({
       <div key={message} className={`toast${sticky ? " is-busy" : ""}${leaving ? " leaving" : ""}${variant === "capsule" ? " is-capsule" : ""}`}>
         {sticky ? <span className="spinner" aria-hidden="true" /> : <Icon name={icon} extra="sm" />}
         <span>{message}</span>
+        {action ? <button type="button" className="btn small outline" onClick={action.onClick}>{action.label}</button> : null}
       </div>
     </div>,
     document.body,

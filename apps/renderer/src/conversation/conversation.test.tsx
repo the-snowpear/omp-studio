@@ -21,6 +21,20 @@ describe("createConversationEngine", () => {
     await engine.reload(); expect(query).toHaveBeenCalledTimes(2); engine.dispose();
   });
 
+  it.each(["page", "error"])("ignores a pre-rewind open %s after the branch reload completes", async kind => {
+    let resolveOld!: (page: ConversationOpenResult) => void;
+    let rejectOld!: (error: unknown) => void;
+    const root = { ...opened, page: { ...page, items: [], rootBranchNav: { total: 1, latestLeafId: "user" } } };
+    const query = vi.fn().mockImplementationOnce(() => new Promise<ConversationOpenResult>((resolve, reject) => { resolveOld = resolve; rejectOld = reject; })).mockResolvedValue(root);
+    const engine = createConversationEngine({ preview: false, client: client(query as ConversationClient["query"]), identity: { sessionId, runtimeEpoch: epoch }, canRead: true, runtimeConnected: true, previewItems: [] });
+    engine.start(); await engine.reload();
+    if (kind === "page") resolveOld(opened); else rejectOld({ code: "CURSOR_STALE", message: "old branch" });
+    await Promise.resolve(); await Promise.resolve();
+    expect(engine.getSnapshot().state.hydrateStatus).toBe("ready"); expect(engine.getSnapshot().rows).toEqual([]);
+    expect(engine.getSnapshot().state.rootBranchNav).toEqual({ total: 1, latestLeafId: "user" });
+    expect(query).toHaveBeenCalledTimes(2); engine.dispose();
+  });
+
   it("falls back to the archive when live open is unavailable", async () => {
     const queryMock = vi.fn(async (name: string) => { if (name === "conversation.open") throw { code: "UNAVAILABLE", message: "offline" }; return { sessionId, transcriptRevision: "r", branchLeafId: null, items: page.items, headCursor: "archive-head", hasMoreBefore: false }; });
     const engine = createConversationEngine({ preview: false, client: client(queryMock as unknown as ConversationClient["query"]), identity: { sessionId, runtimeEpoch: epoch }, canRead: true, runtimeConnected: true, previewItems: [] });
@@ -129,7 +143,7 @@ describe("createConversationEngine", () => {
 
   it("reads thumbnails only for loaded user messages and restores earlier thumbnails on pagination", async () => {
     const load = vi.fn(async (_sessionId: string, _itemIds: readonly string[]) => ({}));
-    const thumbStore = { load, save: vi.fn(async () => undefined), dropSession: vi.fn(async () => undefined) };
+    const thumbStore = { load, save: vi.fn(async () => undefined), dropSession: vi.fn(async () => undefined), copySession: vi.fn(async () => undefined) };
     const query = vi.fn(async (name: string) => name === "conversation.open"
       ? { ...opened, page: { ...page, olderCursor: "older" as never, hasMoreBefore: true } }
       : { ...page, items: [{ kind: "message", itemId: "earlier", parentId: null, createdAt: "then", role: "user", content: [{ type: "text", text: "earlier" }] }] });
@@ -199,7 +213,7 @@ describe("createConversationEngine dispose (W03)", () => {
       if (name === "conversation.open") return { ...opened, page: { ...page, olderCursor: "older" } };
       return new Promise((done) => { resolveOlder = done; });
     }) as unknown as ConversationClient["query"];
-    const thumbStore = { load: vi.fn(() => new Promise<Record<string, never>>((done) => { resolveThumbs = done; })), save: vi.fn(async () => undefined), dropSession: vi.fn(async () => undefined) };
+    const thumbStore = { load: vi.fn(() => new Promise<Record<string, never>>((done) => { resolveThumbs = done; })), save: vi.fn(async () => undefined), dropSession: vi.fn(async () => undefined), copySession: vi.fn(async () => undefined) };
     const engine = createConversationEngine({ preview: false, client: client(query), identity: { sessionId, runtimeEpoch: epoch }, canRead: true, runtimeConnected: true, previewItems: [], thumbStore });
     engine.start(); await vi.waitFor(() => expect(engine.getSnapshot().state.hydrateStatus).toBe("ready"));
     const older = engine.loadOlder();

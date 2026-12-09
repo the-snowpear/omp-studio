@@ -19,6 +19,8 @@ describe("WP-034 StudioTreeService", () => {
 	test("projects a path-free tree and preserves the active leaf", () => {
 		const session = {
 			sessionManager: {
+				appendCustomEntry: () => "marker",
+				flush: async () => {},
 				getLeafId: () => "entry-1",
 				getTree: () => [
 					{
@@ -75,6 +77,8 @@ describe("WP-034 StudioTreeService", () => {
 			resumeAfterAskReanswer: () => resumed++,
 			settings: TREE_SETTINGS,
 			sessionManager: {
+				appendCustomEntry: () => "marker",
+				flush: async () => {},
 				getLeafId: () => "leaf",
 				getTree: () => [],
 				getEntry: () => undefined,
@@ -88,7 +92,7 @@ describe("WP-034 StudioTreeService", () => {
 			]),
 		).navigate("cmd-1", { targetId: "ask-result" });
 		expect(result).toMatchObject({ askReanswerCommitted: true, leafId: "leaf" });
-		expect(resumed).toBe(1);
+		expect(resumed).toBe(0); // Dispatcher resumes only after publishing the receipt.
 		expect(committedAnswer?.details).toEqual({
 			answers: [{ name: "q1", question: "Pick", answer: "B" }],
 			notes: [{ name: "q1", question: "Pick", option: "B", value: "b", text: "Keep this choice" }],
@@ -106,6 +110,8 @@ describe("WP-034 StudioTreeService", () => {
 			}),
 			settings: TREE_SETTINGS,
 			sessionManager: {
+				appendCustomEntry: () => "marker",
+				flush: async () => {},
 				getLeafId: () => "leaf",
 				getTree: () => [],
 				getEntry: () => undefined,
@@ -136,6 +142,8 @@ describe("WP-034 StudioTreeService", () => {
 			resumeAfterAskReanswer: () => {},
 			settings: TREE_SETTINGS,
 			sessionManager: {
+				appendCustomEntry: () => "marker",
+				flush: async () => {},
 				getLeafId: () => "leaf",
 				getTree: () => [],
 				getEntry: () => undefined,
@@ -161,6 +169,8 @@ describe("WP-034 StudioTreeService", () => {
 			}),
 			settings: TREE_SETTINGS,
 			sessionManager: {
+				appendCustomEntry: () => "marker",
+				flush: async () => {},
 				getLeafId: () => "leaf",
 				getTree: () => [],
 				getEntry: () => undefined,
@@ -184,6 +194,8 @@ describe("WP-034 StudioTreeService", () => {
 			},
 			settings: TREE_SETTINGS,
 			sessionManager: {
+				appendCustomEntry: () => "marker",
+				flush: async () => {},
 				getLeafId: () => "leaf",
 				getTree: () => [],
 				getEntry: () => undefined,
@@ -207,6 +219,8 @@ describe("WP-034 StudioTreeService", () => {
 			},
 			settings: TREE_SETTINGS,
 			sessionManager: {
+				appendCustomEntry: () => "marker",
+				flush: async () => {},
 				getLeafId: () => "leaf",
 				getTree: () => [],
 				getEntry: () => undefined,
@@ -234,6 +248,8 @@ describe("WP-034 StudioTreeService", () => {
 			}),
 			settings: TREE_SETTINGS,
 			sessionManager: {
+				appendCustomEntry: () => "marker",
+				flush: async () => {},
 				getLeafId: () => "leaf",
 				getTree: () => [],
 				getEntry: () => undefined,
@@ -246,87 +262,15 @@ describe("WP-034 StudioTreeService", () => {
 			askReanswerCommitted: false,
 			leafId: "leaf",
 			editorText: "look",
-			editorImages: [{ type: "image", mimeType: "image/png", data: "aaa" }],
-		});
-	});
-
-	test("streaming branch waits for abort settlement before changing the transcript", async () => {
-		const settled = Promise.withResolvers<void>();
-		const events: string[] = [];
-		const session = {
-			sessionId: "session-1",
-			isStreaming: true,
-			isCompacting: false,
-			abort: async () => {
-				events.push("abort");
-			},
-			waitForIdle: async () => {
-				events.push("wait");
-				await settled.promise;
-			},
-			beginStudioQueueBarrier() {},
-			releaseStudioQueueBarrier() {},
-			clearQueue() {},
-			branch: async () => {
-				events.push("branch");
-				return { selectedText: "x", selectedImages: [], cancelled: false };
-			},
-			sessionManager: { getLeafId: () => "leaf", getSessionId: () => "branched", getTree: () => [] },
-		} as unknown as AgentSession;
-		const result = new StudioTreeService(session).branch("cmd-1", { targetId: "entry-1" });
-		await Promise.resolve();
-		expect(events).toEqual(["abort", "wait"]);
-		settled.resolve();
-		expect(await result).toMatchObject({ cancelled: false, sessionId: "branched" });
-		expect(events).toEqual(["abort", "wait", "branch"]);
-	});
-
-	test("refuses to branch while compacting without calling branch", async () => {
-		let branchCalls = 0;
-		const session = {
-			isStreaming: false,
-			isCompacting: true,
-			branch: async () => {
-				branchCalls += 1;
-				return { selectedText: "x", selectedImages: [], cancelled: false };
-			},
-			sessionManager: { getLeafId: () => "leaf", getSessionId: () => "session-1", getTree: () => [] },
-		} as unknown as AgentSession;
-		await expect(new StudioTreeService(session).branch("cmd-1", { targetId: "entry-1" })).rejects.toMatchObject({
-			code: "BUSY_COMPACTING",
-		});
-		expect(branchCalls).toBe(0);
-	});
-
-	test("branch receipts include sessionId, editorText, and filtered editorImages", async () => {
-		const session = {
-			abort: async () => {},
-			waitForIdle: async () => {},
-			beginStudioQueueBarrier() {},
-			releaseStudioQueueBarrier() {},
-			clearQueue() {},
-			isStreaming: false,
-			isCompacting: false,
-			branch: async () => ({
-				selectedText: "from user",
-				selectedImages: [
-					{ type: "image", mimeType: "image/jpeg", data: "bbb" },
-					{ type: "image", mimeType: "image/tiff", data: "skip" },
-				],
-				cancelled: false,
-			}),
-			sessionManager: { getLeafId: () => "leaf", getSessionId: () => "branched-session", getTree: () => [] },
-		} as unknown as AgentSession;
-		await expect(new StudioTreeService(session).branch("cmd-1", { targetId: "entry-1" })).resolves.toEqual({
-			cancelled: false,
-			sessionId: "branched-session",
-			editorText: "from user",
-			editorImages: [{ type: "image", mimeType: "image/jpeg", data: "bbb" }],
+			editorImages: [
+				{ type: "image", mimeType: "image/png", data: "aaa" },
+				{ type: "image", mimeType: "image/svg+xml", data: "skip" },
+			],
 		});
 	});
 });
 
-test("restoring and branching a tagged prompt returns editable model selectors, even after registry rewind", async () => {
+test("restoring a tagged prompt returns editable model selectors", async () => {
 	const modelMentions = [{ agent: "m1", selector: "provider/model", name: "Model" }];
 	const session = {
 		abort: async () => {},
@@ -335,7 +279,13 @@ test("restoring and branching a tagged prompt returns editable model selectors, 
 		releaseStudioQueueBarrier() {},
 		clearQueue() {},
 		modelMentions,
-		sessionManager: { getLeafId: () => "leaf", getSessionId: () => "session", getEntry: () => undefined },
+		sessionManager: {
+			appendCustomEntry: () => "marker",
+			flush: async () => {},
+			getLeafId: () => "leaf",
+			getSessionId: () => "session",
+			getEntry: () => undefined,
+		},
 		navigateTree: async () => ({ cancelled: false, editorText: 'ask <model agent="m1" name="Model"/>' }),
 		branch: async () => {
 			session.modelMentions = [];
@@ -346,7 +296,6 @@ test("restoring and branching a tagged prompt returns editable model selectors, 
 	expect(await service.navigate("navigate", { targetId: "user" })).toMatchObject({
 		editorText: "ask ^provider/model",
 	});
-	expect(await service.branch("branch", { targetId: "user" })).toMatchObject({ editorText: "ask ^provider/model" });
 });
 
 function deferredReanswer() {
@@ -367,7 +316,13 @@ function deferredReanswer() {
 		settings: TREE_SETTINGS,
 		isStreaming: false,
 		isCompacting: false,
-		sessionManager: { getLeafId: () => leaf, getEntry: () => undefined, getCwd: () => process.cwd() },
+		sessionManager: {
+			appendCustomEntry: () => "marker",
+			flush: async () => {},
+			getLeafId: () => leaf,
+			getEntry: () => undefined,
+			getCwd: () => process.cwd(),
+		},
 		navigateTree: async (_target: string, options: Record<string, unknown>) => {
 			if (options.reanswerAskResult) {
 				committed++;
@@ -397,6 +352,8 @@ describe("Studio form history boundaries", () => {
 		const legacy = { questions: [{ id: "old", question: "Old question?", options: [{ label: "A" }] }] };
 		const session = {
 			sessionManager: {
+				appendCustomEntry: () => "marker",
+				flush: async () => {},
 				getLeafId: () => "current-leaf",
 				getEntry: (id: string) =>
 					id === "old-result"

@@ -37,7 +37,7 @@ type MutableBlock = { readonly blockId: string; readonly blockType: "text" | "th
 type MutableMessage = { readonly messageId: string; readonly turnId: string; readonly role: ConversationMessageItem["role"]; readonly createdAt: string; readonly blocks: Map<string, MutableBlock>; aborted: boolean; dirty: boolean; materialized?: LiveMessage };
 
 export type ConversationStoreSnapshot = { readonly state: ConversationState; readonly rows: readonly TimelineRow[] };
-export type ConversationPage = Pick<ConversationTranscriptPage, "items" | "olderCursor" | "headCursor" | "hasMoreBefore">;
+export type ConversationPage = Pick<ConversationTranscriptPage, "items" | "olderCursor" | "headCursor" | "hasMoreBefore" | "rootBranchNav">;
 export type ConversationStoreTarget = { readonly sessionId: string; readonly agentId?: string };
 export type ConversationStoreOptions = {
   readonly target: ConversationStoreTarget;
@@ -118,6 +118,7 @@ export class ConversationStore {
   private userThumbs: UserThumbMap = {};
   private olderCursor: OpaqueCursor | undefined;
   private headCursor: OpaqueCursor | undefined;
+  private rootBranchNav: ConversationState["rootBranchNav"];
   private hasMoreBefore = false;
   private status: ConversationState["hydrateStatus"] = "idle";
   private unavailableReason: string | undefined;
@@ -206,6 +207,7 @@ export class ConversationStore {
   requireResync(reason: string): void { this.status = "resyncing"; this.resyncRequired = true; this.notices = [...this.notices.slice(-(NOTICE_LIMIT - 1)), { id: `resync:${this.generation}:${Date.now()}`, level: "warning", message: reason, source: "conversation" }]; this.publishNow(); }
 
   hydrate(page: ConversationPage, replay: readonly { readonly streamSeq: number; readonly update: ConversationRuntimeEvent }[] = [], watermark?: number): void {
+    this.rootBranchNav = page.rootBranchNav;
     const bounded = pageItems(page.items, this.maxRows, this.maxBytes);
     this.items = bounded.items; this.olderCursor = page.olderCursor; this.headCursor = page.headCursor; this.hasMoreBefore = page.hasMoreBefore || bounded.trimmed;
     this.liveMessages.clear(); this.clearLiveTools(); this.liveOrder = []; this.openTurnItems.clear(); this.messageErrors.clear(); this.compacting = undefined;
@@ -358,6 +360,7 @@ export class ConversationStore {
           }
         }
         if (update.item.role === "user" || update.item.role === "assistant") {
+          this.rootBranchNav = undefined;
           this.messageTurnIds.set(update.item.itemId, update.turnId);
         }
         if (!hydratedIds?.has(update.item.itemId)) this.upsertItem(update.item);
@@ -683,7 +686,7 @@ export class ConversationStore {
     return result;
   }
   private state(): ConversationState {
-    return { generation: this.generation, identity: this.identity, items: this.items, liveMessages: this.materializeMessages(), liveTools: this.liveToolsRecord(), liveOrder: this.liveOrder, ...(this.olderCursor === undefined ? {} : { olderCursor: this.olderCursor }), ...(this.headCursor === undefined ? {} : { headCursor: this.headCursor }), hasMoreBefore: this.hasMoreBefore, hydrateStatus: this.status, ...(this.unavailableReason === undefined ? {} : { unavailableReason: this.unavailableReason }), ...(this.error === undefined ? {} : { error: this.error }), notices: this.notices, pendingUsers: this.pendingUsers, ...(this.lastStreamSeq === undefined ? {} : { lastEventSeq: this.lastStreamSeq }), resyncRequired: this.resyncRequired, lastTurnInterrupted: this.lastTurnInterrupted, userDisplays: this.userDisplays as Record<string, ComposerDoc>, userThumbs: this.userThumbs, openTurnItems: Object.fromEntries(this.openTurnItems), ...(this.compacting === undefined ? {} : { compacting: this.compacting }), messageErrors: Object.fromEntries(this.messageErrors) };
+    return { generation: this.generation, identity: this.identity, items: this.items, liveMessages: this.materializeMessages(), liveTools: this.liveToolsRecord(), liveOrder: this.liveOrder, ...(this.olderCursor === undefined ? {} : { olderCursor: this.olderCursor }), ...(this.headCursor === undefined ? {} : { headCursor: this.headCursor }), hasMoreBefore: this.hasMoreBefore, ...(this.rootBranchNav ? { rootBranchNav: this.rootBranchNav } : {}), hydrateStatus: this.status, ...(this.unavailableReason === undefined ? {} : { unavailableReason: this.unavailableReason }), ...(this.error === undefined ? {} : { error: this.error }), notices: this.notices, pendingUsers: this.pendingUsers, ...(this.lastStreamSeq === undefined ? {} : { lastEventSeq: this.lastStreamSeq }), resyncRequired: this.resyncRequired, lastTurnInterrupted: this.lastTurnInterrupted, userDisplays: this.userDisplays as Record<string, ComposerDoc>, userThumbs: this.userThumbs, openTurnItems: Object.fromEntries(this.openTurnItems), ...(this.compacting === undefined ? {} : { compacting: this.compacting }), messageErrors: Object.fromEntries(this.messageErrors) };
   }
   private queuePublish(streaming = false): void {
     if (this.disposed) return;
@@ -742,7 +745,7 @@ export class ConversationStore {
     // tail forces a copy, and then only because `rows` must stay one array.
     const rows = tagTimelineStructure(transientRows.length === 0 ? this.persistedRows : [...this.persistedRows, ...transientRows], this.structureToken, this.shapeToken);
     this.snapshot = { state, rows };
-    const metadataDependencies: readonly unknown[] = [state.identity, state.items, state.olderCursor, state.headCursor, state.hasMoreBefore, state.hydrateStatus, state.unavailableReason, state.error, state.notices, state.pendingUsers, state.resyncRequired, state.lastTurnInterrupted, state.userDisplays, state.userThumbs, state.compacting];
+    const metadataDependencies: readonly unknown[] = [state.identity, state.items, state.rootBranchNav, state.olderCursor, state.headCursor, state.hasMoreBefore, state.hydrateStatus, state.unavailableReason, state.error, state.notices, state.pendingUsers, state.resyncRequired, state.lastTurnInterrupted, state.userDisplays, state.userThumbs, state.compacting];
     const metadataChanged = metadataDependencies.length !== this.metadataDependencies.length || metadataDependencies.some((value, index) => value !== this.metadataDependencies[index]);
     if (metadataChanged) { this.metadataDependencies = metadataDependencies; this.metadataSnapshot = this.snapshot; for (const listener of this.metadataListeners) listener(); }
     for (const listener of this.listeners) listener();

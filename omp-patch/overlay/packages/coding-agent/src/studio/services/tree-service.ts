@@ -11,32 +11,14 @@ import type { StudioInteractionPort } from "./interaction-port";
 import { presentHtmlForm } from "./form-presentation";
 import { runtimeText } from "../locale";
 import { askTimeoutMs } from "../../modes/settings";
-import { withStudioSessionTransition } from "./session-control-service";
+import { editorImagesFrom, StudioForkService } from "./fork-service";
+import { publicRichText } from "./session-transcript-service";
+import type { SessionManager } from "../../session/session-manager";
 
-const EDITOR_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
-
-export type StudioEditorImage = {
-	type: "image";
-	mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
-	data: string;
-};
-
-function editorImagesFrom(
-	images: ReadonlyArray<{ type?: string; mimeType?: string; data?: string }> | undefined,
-): StudioEditorImage[] {
-	if (images === undefined || images.length === 0) return [];
-	const out: StudioEditorImage[] = [];
-	for (const image of images) {
-		if (image.type !== "image") continue;
-		if (typeof image.data !== "string" || image.data.length === 0) continue;
-		if (!EDITOR_IMAGE_MIME.has(image.mimeType ?? "")) continue;
-		out.push({
-			type: "image",
-			mimeType: image.mimeType as StudioEditorImage["mimeType"],
-			data: image.data,
-		});
-	}
-	return out;
+/** Off-branch cursor metadata persists even the null root without becoming a child branch. */
+export async function persistActiveLeaf(manager: SessionManager): Promise<void> {
+	manager.appendCustomEntry("studio-active-leaf", { activeLeafId: manager.getLeafId() }, { preserveActiveLeaf: true });
+	await manager.flush();
 }
 
 export interface StudioTreeNode {
@@ -85,10 +67,15 @@ export class StudioTreeService {
 	#navigationGeneration = 0;
 	#reanswerAbort: AbortController | undefined;
 
+	#forkService: StudioForkService;
+
 	constructor(
 		private readonly session: AgentSession,
 		private readonly interaction?: StudioInteractionPort,
-	) {}
+		forkService?: StudioForkService,
+	) {
+		this.#forkService = forkService ?? new StudioForkService(session);
+	}
 
 	/** A new navigation, operator abort or Runtime teardown must not commit a late re-answer. */
 	cancelReanswer(reason = "Tree re-answer superseded"): void {
@@ -131,7 +118,10 @@ export class StudioTreeService {
 		const leafId = manager.getLeafId();
 		const mentions = [...(this.session.modelMentions ?? [])];
 		const targetId = input.restoreRoot ? leafId : input.targetId;
-		if (targetId === null) return { cancelled: false, leafId: null };
+		if (targetId === null) {
+			await persistActiveLeaf(manager);
+			return { cancelled: false, leafId: null };
+		}
 		if (!input.exactLeaf && !input.restoreRoot) this.#assertAskReanswerAvailable(targetId);
 		let result = await this.session.navigateTree(targetId, {
 			summarize: input.summarize,
@@ -139,7 +129,7 @@ export class StudioTreeService {
 			allowAskReopen: !input.exactLeaf && !input.restoreRoot,
 			exactLeaf: input.exactLeaf,
 			restoreRoot: input.restoreRoot,
-			requireIdle: input.exactLeaf || input.restoreRoot,
+			requireIdle: true,
 		});
 		if (result.reopenAsk !== undefined) {
 			if (this.interaction === undefined) {
@@ -197,14 +187,7 @@ export class StudioTreeService {
 				reanswerAskResult: reanswer,
 			});
 		}
-		if (result.askReanswerCommitted) this.session.resumeAfterAskReanswer();
-		if (!result.cancelled && (input.exactLeaf || input.restoreRoot)) {
-			// A metadata child makes the chosen branch survive a restart without truncating history.
-			this.session.sessionManager.appendCustomEntry("studio-time-travel", {
-				targetId: this.session.sessionManager.getLeafId(),
-			});
-			await this.session.sessionManager.flush();
-		}
+		if (!result.cancelled) await persistActiveLeaf(manager);
 		const editorImages = editorImagesFrom(result.editorImages);
 		return {
 			cancelled: result.cancelled,
@@ -214,32 +197,19 @@ export class StudioTreeService {
 			...(result.editorText === undefined
 				? {}
 				: { editorText: this.#restoreModelTags(result.editorText, mentions) }),
+			...(result.editorRichText === undefined ? {} : { editorRichText: publicRichText(result.editorRichText) }),
 			...(editorImages.length === 0 ? {} : { editorImages }),
 		};
 	}
 
-	async branch(
-		_commandId: string,
-		input: { targetId: string },
-		beforeTransition?: () => Promise<void>,
-	): Promise<unknown> {
-		if (this.session.isCompacting) throw new StudioTreeError("BUSY_COMPACTING", "Runtime is compacting");
-		this.cancelReanswer();
-		return withStudioSessionTransition(
-			this.session,
-			async () => {
-				const mentions = [...(this.session.modelMentions ?? [])];
-				const result = await this.session.branch(input.targetId);
-				const editorImages = editorImagesFrom(result.selectedImages);
-				return {
-					cancelled: result.cancelled,
-					sessionId: this.session.sessionManager.getSessionId(),
-					editorText: this.#restoreModelTags(result.selectedText, mentions),
-					...(editorImages.length === 0 ? {} : { editorImages }),
-				};
-			},
-			beforeTransition,
-		);
+	/** Dispatcher calls only after resetting projections and publishing the terminal receipt. */
+	resumeAfterReanswer(): void {
+		this.session.resumeAfterAskReanswer();
+	}
+
+	async branch(_commandId: string, input: { targetId: string }): Promise<unknown> {
+		const result = await this.#forkService.fork({ mode: "before-user", targetId: input.targetId });
+		return { ...result, cancelled: false, sessionId: result.newSessionId };
 	}
 
 	#assertAskReanswerAvailable(targetId: string): void {
