@@ -260,9 +260,9 @@ export function ConversationPane({
     contentKey: held?.contentKey ?? liveContentKey,
     settling: switchState.phase === "settling" || switchState.phase === "revealing" || state.hydrateStatus === "loading" || state.hydrateStatus === "resyncing",
   });
-  useConversationReading({ memory: readingMemory,
-    // Wait for the existing two-frame initial layout before restoring the anchor offset.
-    visible: (conversation?.visible ?? true) && (switchState.phase === "idle" || switchState.phase === "revealing"),
+  const readingRestored = useConversationReading({ memory: readingMemory,
+    // Restore while hidden; settling cannot reveal a different reading position.
+    visible: (conversation?.visible ?? true) && (switchState.phase === "idle" || switchState.phase === "revealing" || switchState.phase === "settling"),
     snapshot: effectiveSnapshot ?? makeFallbackSnapshot(zh), scrollerRef, follow: scroll.follow,
     detachFromLatest: scroll.detachFromLatest, loadOlder: onLoadOlder, beforeDetach });
   const prevLoading = useRef(loadingOlder);
@@ -286,9 +286,15 @@ export function ConversationPane({
   useEffect(() => {
     if (switchState.phase !== "settling") return;
     const seq = switchState.seq;
+    let cancelled = false;
+    const settle = () => {
+      const finish = () => { if (!cancelled) dispatchSwitch({ type: "settled", seq }); };
+      const pendingReading = readingRestored();
+      if (pendingReading) void pendingReading.then(finish); else finish();
+    };
     if (typeof requestAnimationFrame !== "function") {
-      dispatchSwitch({ type: "settled", seq });
-      return;
+      settle();
+      return () => { cancelled = true; };
     }
     let frameId: number | null = null;
     let remaining = switchState.warm ? SWITCH_WARM_SETTLE_FRAMES : SWITCH_SETTLE_FRAMES;
@@ -296,14 +302,14 @@ export function ConversationPane({
       remaining -= 1;
       if (remaining <= 0) {
         frameId = null;
-        dispatchSwitch({ type: "settled", seq });
+        settle();
         return;
       }
       frameId = requestAnimationFrame(next);
     };
     frameId = requestAnimationFrame(next);
-    return () => { if (frameId !== null) cancelAnimationFrame(frameId); };
-  }, [switchState.phase, switchState.seq, switchState.warm]);
+    return () => { cancelled = true; if (frameId !== null) cancelAnimationFrame(frameId); };
+  }, [switchState.phase, switchState.seq, switchState.warm, readingRestored]);
 
   useEffect(() => {
     if (!prevLoading.current && loadingOlder) scroll.preparePrepend();

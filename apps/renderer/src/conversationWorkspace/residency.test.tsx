@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { isInaccessible } from "@testing-library/dom";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ClientContextScope, ClientTransport, SessionId, WorkspaceId } from "@omp-studio/client-contract";
+import type { ClientContextScope, ClientTransport, QueryInput, WorkspaceId } from "@omp-studio/client-contract";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import { App } from "../App";
@@ -41,7 +41,7 @@ function fixture(beforeBootstrap?: () => Promise<void>) {
         const result = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as any;
         if (request.queryName === "projects.list") result.result = { activeWorkspaceId: workspaceId, workspaces: [{ workspaceId, name: "Residency project", active: true, lastOpenedAt: "2026-11-09T00:00:00Z" }] };
         if (request.queryName === "history.list") result.result = { entries, total: entries.length };
-        if (request.queryName === "session.transcript.readPage") result.result.sessionId = scope?.sessionId as SessionId;
+        if (request.queryName === "session.transcript.readPage") result.result.sessionId = (request.input as QueryInput<"session.transcript.readPage">).sessionId;
         if (request.queryName === "session.agents.list") result.result = { sessionId: scope?.sessionId, agents: [] };
         if (request.queryName === "residents.list") result.result = { generatedAt: "2026-11-09T00:00:00Z", residents: [] };
         return result;

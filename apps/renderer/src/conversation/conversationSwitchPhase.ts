@@ -25,9 +25,9 @@ export const SWITCH_LEAVE_MS = MOTION_MS.fast;
 export const SWITCH_SETTLE_FRAMES = 2;
 /** 新 transcript 淡入（与骨架淡出重叠）的时长：一整块表面到场（--dur-slower）。 */
 export const SWITCH_REVEAL_MS = MOTION_MS.slower;
-/** 热切换（数据已在内存）的稳定帧数与显现时长：跳过离场等待，用 --dur-fast 快速落定。 */
+/** Keep a measured settling frame for warm data, then show it without a fade. */
 export const SWITCH_WARM_SETTLE_FRAMES = 1;
-export const SWITCH_WARM_REVEAL_MS = MOTION_MS.fast;
+export const SWITCH_WARM_REVEAL_MS = 0;
 
 export type ConversationSwitchPhase = "idle" | "leaving" | "waiting" | "settling" | "revealing";
 
@@ -120,6 +120,7 @@ export function nextConversationSwitch(
   }
   if (event.type === "settled") {
     if (event.seq !== state.seq || state.phase !== "settling") return state;
+    if (state.warm && !state.veil) return { phase: "idle", key: state.key, seq: state.seq + 1, veil: false, warm: false };
     return { phase: "revealing", key: state.key, seq: state.seq + 1, veil: state.veil, ...(state.warm ? { warm: true } : {}) };
   }
   if (event.seq !== state.seq) return state;

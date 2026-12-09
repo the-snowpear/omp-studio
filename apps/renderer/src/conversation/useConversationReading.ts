@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 import type { ConversationSnapshot } from "./conversationEngine";
 import { timelineRowKey } from "./conversationViewModel";
 import { captureAnchor, type ScrollAnchor } from "./useConversationScroll";
@@ -23,8 +23,9 @@ export function useConversationReading({ memory, visible, snapshot, scrollerRef,
   const restored = useRef(false);
   const previousCount = useRef(-1);
   const lifetime = useRef(0);
+  const restoration = useRef<{ promise: Promise<void>; finish: () => void; done: boolean } | undefined>(undefined);
   const current = useRef({ snapshot, follow });
-  current.current = { snapshot, follow };
+  useLayoutEffect(() => { current.current = { snapshot, follow }; }, [snapshot, follow]);
   const save = useCallback(() => {
     const scroller = scrollerRef.current, value = current.current;
     // Portal removal zeroes geometry before React's child cleanup can run.
@@ -36,26 +37,39 @@ export function useConversationReading({ memory, visible, snapshot, scrollerRef,
   }, [memory, scrollerRef]);
   useLayoutEffect(() => {
     lifetime.current++;
-    if (visible && memory) pending.current = memory.reading;
+    if (visible && memory) {
+      pending.current = memory.reading;
+      const reading = pending.current;
+      if (reading && !reading.following && (!reading.conversationSessionId || reading.conversationSessionId === snapshot.state.identity?.sessionId)) {
+        let finish!: () => void;
+        const promise = new Promise<void>(resolve => { finish = resolve; });
+        const gate = { promise, done: false, finish: () => { gate.done = true; finish(); } };
+        restoration.current = gate;
+      }
+    }
     return () => {
       save();
+      restoration.current?.finish();
+      restoration.current = undefined;
       lifetime.current++;
       restored.current = false;
       previousCount.current = -1;
     };
-  }, [visible, memory, save]);
+  }, [visible, memory, save, snapshot.state.identity?.sessionId]);
   useLayoutEffect(() => beforeDetach?.(save), [beforeDetach, save]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const refreshing = snapshot.state.hydrateStatus === "loading" || snapshot.state.hydrateStatus === "resyncing";
     if (refreshing && snapshot.rows.length === 0) {
       restored.current = false;
       previousCount.current = -1;
     }
     const ready = snapshot.state.hydrateStatus === "ready";
+    if (!ready && !refreshing && snapshot.state.hydrateStatus !== "idle") restoration.current?.finish();
     if (!visible || !memory || (!ready && !(refreshing && snapshot.rows.length > 0)) || snapshot.loadingOlder || restored.current) return;
     const reading = pending.current;
     if (!reading || reading.following || (reading.conversationSessionId && reading.conversationSessionId !== snapshot.state.identity?.sessionId)) {
       restored.current = true;
+      restoration.current?.finish();
       return;
     }
     const anchor = reading.anchor;
@@ -73,8 +87,12 @@ export function useConversationReading({ memory, visible, snapshot, scrollerRef,
     if (anchor) queueMicrotask(() => {
       if (token !== lifetime.current) return;
       void revealConversationTarget(scrollerRef.current, { itemId: anchor.itemId, offset: anchor.offset, flash: false }).then(found => {
-        if (!found && token === lifetime.current && scrollerRef.current) scrollerRef.current.scrollTop = anchor.scrollTop;
+        if (token !== lifetime.current) return;
+        if (!found && scrollerRef.current) scrollerRef.current.scrollTop = anchor.scrollTop;
+        restoration.current?.finish();
       });
     });
+    else restoration.current?.finish();
   }, [visible, memory, snapshot, detachFromLatest, loadOlder, scrollerRef]);
+  return useCallback(() => restoration.current?.done === false ? restoration.current.promise : undefined, []);
 }

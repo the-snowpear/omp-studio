@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { memo, startTransition, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { StudioClient, WorkspaceId, SessionId } from "@omp-studio/client-contract";
 import { DockProvider, useDockEngine } from "../dock/DockContext";
@@ -23,9 +23,9 @@ import { ExecutionTargetScope, useExecutionTargets } from "../workspaces/Executi
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { ConversationViewContext, WorkspaceContext, useConversationLayoutLocked, type SharedRegion } from "./Context";
-import { conversationDockScope, conversationVisible, MIN_VIEW, type ConversationDocument, type ConversationView } from "./model";
+import { conversationDockScope, conversationVisible, MIN_VIEW, type ConversationDocument, type ConversationView, type ConversationWorkspaceLayout } from "./model";
 import { ConversationWorkspaceStore } from "./store";
-import type { DocumentHosts } from "./hosts";
+import type { ConversationHost, DocumentHosts } from "./hosts";
 import { snapCells } from "./snap";
 import { WindowSnapButton, SnapAssist, SnapDividers } from "../dock/SnapLayout";
 import { dragConversation } from "./drag";
@@ -41,17 +41,50 @@ import { useWorkbenchPageMotion } from "./pageMotion";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import "./workspace.css";
 
+/** Only a single main slot can lag. Metadata, layout changes and independent
+ * windows remain one synchronous snapshot, including draft-to-session binding. */
+export function canDeferMainSwitch(next: ConversationWorkspaceLayout, previous: ConversationWorkspaceLayout): boolean {
+  return next.views.length === 1 && previous.views.length === 1
+    && next.views[0]!.placement === "main" && previous.views[0]!.placement === "main"
+    && next.views[0]!.documentId !== previous.views[0]!.documentId
+    && next.snap === previous.snap
+    && next.sidebarVisible === previous.sidebarVisible && next.sidebarWidth === previous.sidebarWidth
+    && next.panelWidth === previous.panelWidth && next.bottomHeight === previous.bottomHeight && next.railCollapsed === previous.railCollapsed;
+}
+
 export function ConversationWorkspace({ client, renderDocument }: { client: StudioClient; renderDocument: (client: StudioClient) => ReactNode }) {
   const { preview } = usePreviewMode();
-  const { t, resolvedLanguage } = useI18n();
-  const zh = resolvedLanguage === "zh";
   const visited = useRef({ real: !preview, demo: preview });
   if (preview) visited.current.demo = true; else visited.current.real = true;
   const [real] = useState(() => new ConversationWorkspaceStore(localStorage, false, !preview));
   const [demo] = useState(() => new ConversationWorkspaceStore(null, true));
-  const store = preview ? demo : real;
   if (!preview) real.enablePersistence();
-  const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const realState = useSyncExternalStore(real.subscribe, real.getSnapshot);
+  const demoState = useSyncExternalStore(demo.subscribe, demo.getSnapshot);
+  const selection = useMemo(() => ({ realState, demoState, realDocuments: real.mountedDocuments(), demoDocuments: demo.mountedDocuments(),
+    realGeometry: real.geometry, demoGeometry: demo.geometry,
+    realOnlyMain: real.manager.getSnapshot().records.every(record => record.placement === "main"),
+    demoOnlyMain: demo.manager.getSnapshot().records.every(record => record.placement === "main"),
+  }), [real, demo, realState, demoState]);
+  const deferred = useDeferredValue(selection);
+  const deferMain = preview
+    ? selection.demoOnlyMain && deferred.demoOnlyMain && selection.demoGeometry === deferred.demoGeometry && canDeferMainSwitch(demoState, deferred.demoState)
+    : selection.realOnlyMain && deferred.realOnlyMain && selection.realGeometry === deferred.realGeometry && canDeferMainSwitch(realState, deferred.realState);
+  return <WorkspaceContents client={client} renderDocument={renderDocument} real={real} demo={demo} preview={preview}
+    visitedReal={visited.current.real} visitedDemo={visited.current.demo} selection={deferMain ? deferred : selection} />;
+}
+
+/** External-store notifications stay above this memo boundary. A newer selection
+ * can interrupt body reconciliation while the sidebar paints its urgent state. */
+const WorkspaceContents = memo(function WorkspaceContents({ client, renderDocument, real, demo, preview, visitedReal, visitedDemo, selection }: {
+  client: StudioClient; renderDocument: (client: StudioClient) => ReactNode;
+  real: ConversationWorkspaceStore; demo: ConversationWorkspaceStore; preview: boolean; visitedReal: boolean; visitedDemo: boolean;
+  selection: { realState: ConversationWorkspaceLayout; demoState: ConversationWorkspaceLayout; realDocuments: ConversationDocument[]; demoDocuments: ConversationDocument[] };
+}) {
+  const { t, resolvedLanguage } = useI18n();
+  const zh = resolvedLanguage === "zh";
+  const store = preview ? demo : real;
+  const state = preview ? selection.demoState : selection.realState;
   const removed = store.deletionNotice;
   const removalMessage = !removed ? null : removed.cleanupWarning !== undefined
     ? partialSessionDeletionNotice(removed.title, removed.cleanupWarning, zh)
@@ -87,7 +120,7 @@ export function ConversationWorkspace({ client, renderDocument }: { client: Stud
   const [snapLayer, setSnapLayer] = useState<HTMLDivElement | null>(null);
   const [titleRow, setTitleRow] = useState<HTMLDivElement | null>(null);
   const [tabAdd, setTabAdd] = useState<HTMLElement | null>(null);
-  const windowed = store.allWindowed();
+  const windowed = state.views.length > 0 && !main;
   const snapped = state.snap && store.manager.getSnapshot().records.some(view => Object.values(state.snap!.members).includes(view.id) && store.manager.visible(view));
   const snapSize = store.manager.size();
   const context = useMemo(() => ({ store, slots, snapLayer, titleRow }), [store, slots, snapLayer, titleRow]);
@@ -125,13 +158,45 @@ export function ConversationWorkspace({ client, renderDocument }: { client: Stud
     {createPortal(<div className="dock-floating-layer">{state.views.filter(view => view.placement === "float" || view.placement === "native").map((view, order) => <ConversationWindow key={view.id} view={view} store={store} hosts={hosts} bounds={bounds} order={order} snapLayer={snapLayer} />)}</div>, document.body)}
     <ConversationLayoutPreview store={store} />
     {!pageVisible && !windowed && state.views.some(view => view.minimized && view.placement !== "native") ? <div className="dock-pinned-capsules" role="group" aria-label={zh ? "最小化的对话" : "Minimized conversations"}>{state.views.filter(view => view.minimized && view.placement !== "native").map(view => <MinimizedCapsule key={view.id} owner={store} capsuleId={view.id} locked={layoutLocked} onClick={() => store.focus(view.id)}><Icon name="message" extra="sm" /><span className="dock-capsule-title">{store.documentFor(view.id)?.title}</span><Icon name="restore" extra="sm" /></MinimizedCapsule>)}</div> : null}
-    {visited.current.real && real.mountedDocuments().map(record => <PreviewSurface key={`real:${record.id}`} preview={false}><ConversationDocumentHost enabled={!preview} record={record} client={client} store={real} hosts={real.hosts} dock={dock} tabAdd={windowed ? tabAdd : null} renderDocument={renderDocument} /></PreviewSurface>)}
-    {visited.current.demo && demo.mountedDocuments().map(record => <PreviewSurface key={`demo:${record.id}`} preview><ConversationDocumentHost enabled={preview} record={record} client={client} store={demo} hosts={demo.hosts} dock={dock} tabAdd={windowed ? tabAdd : null} renderDocument={renderDocument} /></PreviewSurface>)}
+    {visitedReal && selection.realDocuments.map(record => <PreviewSurface key={`real:${record.id}`} preview={false}><ConversationDocumentHost state={selection.realState} enabled={!preview} record={record} client={client} store={real} hosts={real.hosts} dock={dock} tabAdd={windowed ? tabAdd : null} renderDocument={renderDocument} /></PreviewSurface>)}
+    {visitedDemo && selection.demoDocuments.map(record => <PreviewSurface key={`demo:${record.id}`} preview><ConversationDocumentHost state={selection.demoState} enabled={preview} record={record} client={client} store={demo} hosts={demo.hosts} dock={dock} tabAdd={windowed ? tabAdd : null} renderDocument={renderDocument} /></PreviewSurface>)}
   </WorkspaceContext.Provider></WindowFocusContext.Provider></WorkspaceShellProvider>;
+});
+
+type DocumentHostProps = { state: ConversationWorkspaceLayout; enabled: boolean; record: ConversationDocument; client: StudioClient; store: ConversationWorkspaceStore; hosts: DocumentHosts; dock: DockStore; tabAdd: HTMLElement | null; renderDocument: (client: StudioClient) => ReactNode };
+type DocumentResources = { host: ConversationHost; localDock: DockStore };
+
+/** Allocate only after commit; the state transition keeps the ensuing heavy
+ * body render interruptible, independently of external-store notifications. */
+export function CommittedConversationResources({ record, hosts, dock, preview, children }: {
+  record: ConversationDocument; hosts: DocumentHosts; dock: DockStore; preview: boolean;
+  children: (resources: DocumentResources) => ReactNode;
+}) {
+  const [resources, setResources] = useState<DocumentResources | null>(null);
+  const current = useRef<(DocumentResources & { releaseHost: () => void }) | null>(null);
+  const release = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    clearTimeout(release.current);
+    const retained = current.current ??= {
+      host: hosts.get(record.id),
+      localDock: dock.fork(conversationDockScope(record.ref, record.id, preview), preview),
+      releaseHost: hosts.retain(record.id),
+    };
+    startTransition(() => setResources(retained));
+    return () => {
+      release.current = setTimeout(() => { retained.localDock.dispose(); retained.releaseHost(); current.current = null; }, 0);
+    };
+  }, [record.id, hosts, dock, preview]);
+  return resources ? children(resources) : null;
 }
 
-function ConversationDocumentHost({ enabled, record, client: initialClient, store, hosts, dock, tabAdd, renderDocument }: { enabled: boolean; record: ConversationDocument; client: StudioClient; store: ConversationWorkspaceStore; hosts: DocumentHosts; dock: DockStore; tabAdd: HTMLElement | null; renderDocument: (client: StudioClient) => ReactNode }) {
-  const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
+function ConversationDocumentHost(props: DocumentHostProps) {
+  return <CommittedConversationResources record={props.record} hosts={props.hosts} dock={props.dock} preview={props.store.demo}>
+    {resources => <ConversationDocumentBody {...props} {...resources} />}
+  </CommittedConversationResources>;
+}
+
+function ConversationDocumentBody({ state, enabled, record, client: initialClient, store, hosts, tabAdd, renderDocument, host, localDock }: DocumentHostProps & DocumentResources) {
   const terminalStore = useTerminalStore();
   const { resolvedLanguage } = useI18n();
   const zhRef = useRef(resolvedLanguage === "zh");
@@ -149,16 +214,15 @@ function ConversationDocumentHost({ enabled, record, client: initialClient, stor
       const shared = acquireProjectReads(target, workspaceId as WorkspaceId);
       return { client: opened, owned: true, project: shared.reads, releaseProject: shared.release };
     }, !!record.ref.sessionId && !store.demo,
-    !store.demo && record.ref.workspaceId ? cachedProjectReads(rawTarget, record.ref.workspaceId as WorkspaceId) : undefined, !store.demo);
+    !store.demo && record.ref.workspaceId ? cachedProjectReads(rawTarget, record.ref.workspaceId as WorkspaceId) : undefined, !store.demo,
+    !store.demo && record.ref.workspaceId && record.ref.sessionId ? { target: rawTarget, workspaceId: record.ref.workspaceId as WorkspaceId, sessionId: record.ref.sessionId as SessionId } : undefined);
     if (!store.demo) bindConnectionReads(created, rawTarget);
     return created;
   });
-  const host = hosts.get(record.id);
   const surface = useSyncExternalStore(useCallback(listener => { host.listeners.add(listener); return () => { host.listeners.delete(listener); }; }, [host]), () => host.surface);
   const view = state.views.find(view => view.documentId === record.id);
   const active = enabled && record.id === state.activeDocumentId;
   useLayoutEffect(() => { if (active) sessionSwitchPerformance.mark("switch.commit"); }, [active, record.id]);
-  const [localDock] = useState(() => dock.fork(conversationDockScope(record.ref, record.id, store.demo), store.demo));
   const dockedVisible = useSyncExternalStore(localDock.subscribe, () => view?.placement !== "docked" || active && dockedPanelVisible(localDock.getSnapshot().layout, conversationPanelId(view.id)));
   const visible = enabled && !!view && conversationVisible(view, state) && dockedVisible;
   localDock.documentId = record.id;
@@ -196,15 +260,12 @@ function ConversationDocumentHost({ enabled, record, client: initialClient, stor
   }], [view?.id, content, record.title, store, resolvedLanguage]);
   const releaseClient = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useLayoutEffect(() => {
-    const releaseHost = hosts.retain(record.id);
     clearTimeout(releaseClient.current);
     return () => { releaseClient.current = setTimeout(() => {
       void client.close();
       void terminalStore.disposeConversation(record.id);
-      localDock.dispose();
-      releaseHost();
     }, 0); };
-  }, [client, localDock, hosts, record.id, terminalStore]);
+  }, [client, record.id, terminalStore]);
   const onSelectTarget = async (targetId: string | null) => {
     const target = await registryRef.current.readyClient(targetId);
     const bootstrap = await target.bootstrap();

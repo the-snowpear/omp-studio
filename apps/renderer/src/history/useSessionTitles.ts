@@ -7,6 +7,7 @@ import type {
 import { usePreviewMode } from "../preview/PreviewContext";
 import { waitReceipt, hostErrorMessage } from "../hostError";
 import type { NativeHistoryContext } from "./NativeArchivePane";
+import { projectReadsFor, readConnectionCached } from "../conversationWorkspace/projectReads";
 
 const TITLE_BATCH_LIMIT = 32;
 const TITLE_CACHE_TTL_MS = 5_000;
@@ -47,8 +48,12 @@ async function flushTitleBatch(client: StudioClient, state: TitleBatchState) {
         // the caller already has a non-empty title or the session is still being named.
         const expiresAt = row?.title ? now + TITLE_CACHE_TTL_MS : now + 400;
         for (const request of queued.get(id)!) {
-          state.entries.delete(request.key);
-          state.entries.set(request.key, { row, expiresAt });
+          // Standalone consumers have no shared connection binding. Workspace
+          // views retain only DTOs in ConnectionReads, never this client's state.
+          if (!projectReadsFor(client)) {
+            state.entries.delete(request.key);
+            state.entries.set(request.key, { row, expiresAt });
+          }
           request.resolve(row);
         }
       }
@@ -67,17 +72,19 @@ async function inspectSharedTitles(client: StudioClient, sessionId: string, pair
   const entries = new Map(pairs.filter(([id]) => id));
   const rows = await Promise.all([...entries].map(async ([id, title]) => {
     const key = JSON.stringify([id, title]);
-    const entry = state.entries.get(key);
+    const entry = projectReadsFor(client) ? undefined : state.entries.get(key);
     if (!force && entry && entry.expiresAt > now) return entry.row;
-    const inFlight = state.pending.get(key);
-    if (inFlight) return inFlight;
-    const request = { key, ...Promise.withResolvers<SessionTitleRow | undefined>() };
-    if (state.queued.size === 0) queueMicrotask(() => { void flushTitleBatch(client, state); });
-    const waiting = state.queued.get(id) ?? [];
-    waiting.push(request);
-    state.queued.set(id, waiting);
-    state.pending.set(key, request.promise);
-    return request.promise;
+    return readConnectionCached(client, "session.titles.inspect", { sessionId: id, key: title }, () => {
+      const inFlight = state.pending.get(key);
+      if (inFlight) return inFlight;
+      const request = { key, ...Promise.withResolvers<SessionTitleRow | undefined>() };
+      if (state.queued.size === 0) queueMicrotask(() => { void flushTitleBatch(client, state); });
+      const waiting = state.queued.get(id) ?? [];
+      waiting.push(request);
+      state.queued.set(id, waiting);
+      state.pending.set(key, request.promise);
+      return request.promise;
+    }, row => row?.title ? TITLE_CACHE_TTL_MS : 400, force);
   }));
   return new Map(rows.flatMap(row => row ? [[row.sessionId, row] as const] : []));
 }

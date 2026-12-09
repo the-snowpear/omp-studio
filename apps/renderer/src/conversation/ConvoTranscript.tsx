@@ -15,7 +15,7 @@ import {
   type TurnFileChange,
 } from "./toolMeta";
 import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CONVERSATION_REVEAL, revealMountedConversationItem, type ConversationRevealRequest } from "./conversationReveal";
 import { ConversationVirtualList } from "./ConversationVirtualList";
 import { usePreviewMode } from "../preview/PreviewContext";
@@ -340,7 +340,7 @@ export function ConvoTranscript({
   const revealRef = useRef<((index: number, mounted: () => void) => void) | null>(null);
   const revealData = useRef({ rows, visualItems });
   revealData.current = { rows, visualItems };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const scroller = scrollerRef?.current;
     if (!scroller) return;
     const reveal = (event: Event) => {

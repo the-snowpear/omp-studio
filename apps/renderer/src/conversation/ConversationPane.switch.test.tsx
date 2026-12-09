@@ -1,8 +1,10 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { useDeferredValue, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeEpoch, SessionId } from "@omp-studio/studio-protocol";
 import { ConversationPane } from "./ConversationPane";
-import { SWITCH_LEAVE_MS, SWITCH_REVEAL_MS, SWITCH_SETTLE_FRAMES, SWITCH_WARM_REVEAL_MS, SWITCH_WARM_SETTLE_FRAMES } from "./conversationSwitchPhase";
+import { SWITCH_LEAVE_MS, SWITCH_REVEAL_MS, SWITCH_SETTLE_FRAMES, SWITCH_WARM_SETTLE_FRAMES } from "./conversationSwitchPhase";
+import { conversationScrollIdentity } from "./conversationReflow";
 import type { ConversationSnapshot } from "./conversationEngine";
 import { resetConversation, type HydrateStatus, type TimelineRow } from "./conversationViewModel";
 
@@ -84,10 +86,6 @@ describe("ConversationPane session switch", () => {
       expect(phase()).toBe("settling");
       expect(view.container.querySelector(".convo-body")?.getAttribute("data-warm")).toBe("true");
       act(() => { vi.advanceTimersByTime(SWITCH_WARM_SETTLE_FRAMES * 20); });
-      expect(phase()).toBe("revealing");
-      act(() => { vi.advanceTimersByTime(0); });
-      expect(phase()).toBe("revealing");
-      act(() => { vi.advanceTimersByTime(SWITCH_WARM_REVEAL_MS); });
       expect(phase()).toBe("idle");
     } finally {
       if (previous === null) root.removeAttribute("data-perf-tier");
@@ -103,7 +101,7 @@ describe("ConversationPane session switch", () => {
     expect(body?.getAttribute("data-warm")).toBe("true");
     expect(view.container.querySelector(".convo-veil")).toBeNull();
     act(() => { vi.advanceTimersByTime(SWITCH_WARM_SETTLE_FRAMES * 20); });
-    expect(body?.getAttribute("data-phase")).toBe("revealing");
+    expect(body?.getAttribute("data-phase")).toBe("idle");
     expect(body?.textContent).toContain("Cached transcript");
   });
 
@@ -179,6 +177,28 @@ describe("ConversationPane session switch", () => {
     }
     // 同一个骨架 DOM 节点全程没被重建，所以 shimmer 不会跟着每次点击重新起跳。
     expect(view.container.querySelector(".convo-veil")).toBe(first);
+  });
+
+  it("lands on the final body and scroll identity after ten selections spaced 50 ms apart", async () => {
+    vi.useFakeTimers();
+    const snapshots = Array.from({ length: 10 }, (_, index) => snapshot(`burst-${index}`, "ready", [userRow(`Body ${index}`)]));
+    function Burst() {
+      const [selected, setSelected] = useState(0);
+      const body = useDeferredValue(selected);
+      return <>{snapshots.map((_, index) => <button key={index} aria-pressed={selected === index} onClick={() => setSelected(index)}>Session {index}</button>)}{pane(snapshots[body]!)}</>;
+    }
+    const view = render(<Burst />);
+    const position = armScroller(view);
+    for (let index = 0; index < 10; index++) {
+      fireEvent.click(view.getByRole("button", { name: `Session ${index}` }));
+      expect(view.getByRole("button", { name: `Session ${index}` }).getAttribute("aria-pressed")).toBe("true");
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(SWITCH_REVEAL_MS + 40); });
+    expect(view.container.querySelector(".convo-body")?.textContent).toContain("Body 9");
+    expect(view.container.querySelector(".convo-body")?.textContent).not.toContain("Body 8");
+    expect(conversationScrollIdentity(view.container.querySelector<HTMLElement>(".convo-scroll")!)).toBe("burst-9:1:");
+    expect(position.scrollTop).toBe(2000);
   });
 
   it("covers a same-session reload that clears its rows", () => {

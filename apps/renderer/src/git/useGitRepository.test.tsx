@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, expect, it, vi } from "vitest";
 import type { ClientEvent, GitRepositoryReadModel, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { useGitRepository } from "./useGitRepository";
+import { acquireProjectReads, bindConnectionReads, bindProjectReads } from "../conversationWorkspace/projectReads";
 
 const execution = vi.hoisted(() => ({ syncRevision: 0 }));
 vi.mock("../workspaces/ExecutionTargets", () => ({ useExecutionTarget: () => execution }));
@@ -63,6 +64,37 @@ it("shares the initial read and subscription across consumers and StrictMode rep
   view.unmount();
   await act(async () => {});
   expect(f.unsubscribe).toHaveBeenCalledTimes(1);
+});
+
+it("manual refresh bypasses root connection data inside its TTL", async () => {
+  const root = fixture(), client = fixture();
+  bindConnectionReads(client.client, root.client);
+  const view = render(<Consumer client={client.client} name="tree" />);
+  await waitFor(() => expect(screen.getByTestId("tree").textContent).toBe("main"));
+  client.query.mockResolvedValue(repository(workspace, "new-branch"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh tree" }));
+  await waitFor(() => expect(screen.getByTestId("tree").textContent).toBe("new-branch"));
+  expect(client.query).toHaveBeenCalledTimes(2);
+  view.unmount();
+});
+
+it("reuses the connection DTO after closing a temporary client, while subscriptions follow the new instance", async () => {
+  const root = fixture(), first = fixture(), next = fixture();
+  const shared = acquireProjectReads(root.client, workspace);
+  bindProjectReads(first.client, shared.reads); bindProjectReads(next.client, shared.reads);
+  const view = render(<Consumer client={first.client} name="tree" />);
+  try {
+    await waitFor(() => expect(screen.getByTestId("tree").textContent).toBe("main"));
+    view.rerender(<Consumer client={next.client} name="tree" />);
+    await act(async () => {});
+    expect(screen.getByTestId("tree").textContent).toBe("main");
+    expect(first.unsubscribe).toHaveBeenCalledOnce(); expect(next.subscribe).toHaveBeenCalledOnce();
+    expect(next.query).not.toHaveBeenCalled();
+    next.query.mockResolvedValue(repository(workspace, "updated"));
+    await act(async () => next.changed());
+    expect(screen.getByTestId("tree").textContent).toBe("updated");
+    expect(next.query).toHaveBeenCalledOnce();
+  } finally { view.unmount(); vi.useFakeTimers(); shared.release(); await vi.runAllTimersAsync(); vi.useRealTimers(); }
 });
 
 it("discards an older fetch and reads once more for changes received during it", async () => {

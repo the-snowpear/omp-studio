@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { QueryResult, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { hostErrorMessage } from "../hostError";
 import { useI18n } from "../i18n";
+import { getConnectionCached, readConnectionCached, invalidateConnectionCached } from "../conversationWorkspace/projectReads";
 
 /** The breadcrumb never needs file revisions, diffs or untracked line counts. */
 export function useGitSummary(client: StudioClient, workspaceId?: WorkspaceId) {
@@ -14,16 +15,20 @@ export function useGitSummary(client: StudioClient, workspaceId?: WorkspaceId) {
     let active = true, generation = 0;
     const read = () => {
       const token = ++generation;
-      void client.query("git.repository.summary", { workspaceId }).then(repository => {
+      void readConnectionCached(client, "git.repository.summary", { workspaceId }, () => client.query("git.repository.summary", { workspaceId })).then(repository => {
         if (active && token === generation) setValue({ client, workspaceId, repository });
       }).catch(cause => { if (active && token === generation) setValue({ client, workspaceId, error: hostErrorMessage(cause, zhRef.current ? "无法读取 Git 摘要" : "Cannot read Git summary") }); });
     };
     read();
     const off = client.subscribe({ scope: "all" }, event => {
-      if (event.kind === "git.repository.changed" && event.repository.workspaceId === workspaceId) read();
+      if (event.kind === "git.repository.changed" && event.repository.workspaceId === workspaceId) {
+        invalidateConnectionCached(client, workspaceId, "git.");
+        read();
+      }
     });
     return () => { active = false; off(); };
   }, [client, workspaceId]);
   const current = value?.client === client && value.workspaceId === workspaceId ? value : undefined;
-  return { repository: current?.repository, error: current?.error };
+  const cached = workspaceId ? getConnectionCached<QueryResult<"git.repository.summary">>(client, "git.repository.summary", { workspaceId }) : undefined;
+  return { repository: current?.repository ?? cached, error: current?.error };
 }

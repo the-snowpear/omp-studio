@@ -73,14 +73,12 @@ describe("conversationSwitchPhase", () => {
     });
   });
 
-  it("bypasses fade-out and uses fast reveal when switching to a warm cached transcript", () => {
+  it("bypasses both fades after measuring a warm cached transcript", () => {
     const settling = toSession(IDLE_CONVERSATION_SWITCH, "b", { canFade: true, paintable: true, warm: true });
     expect(settling).toMatchObject({ phase: "settling", key: "b", veil: false, warm: true });
-    const revealing = settle(settling);
-    expect(revealing).toMatchObject({ phase: "revealing", key: "b", veil: false, warm: true });
-    expect(switchPhaseMs(revealing.phase, false, revealing.warm)).toBe(SWITCH_WARM_REVEAL_MS);
-    expect(switchPhaseMs(revealing.phase, true, revealing.warm)).toBe(0);
-    expect(elapse(revealing, true)).toMatchObject({ phase: "idle", key: "b", veil: false, warm: false });
+    expect(settle(settling)).toMatchObject({ phase: "idle", key: "b", veil: false, warm: false });
+    expect(SWITCH_WARM_REVEAL_MS).toBe(0);
+    expect(switchPhaseMs("revealing", false, true)).toBe(0);
   });
 
   it("keeps one running fade-out when the target changes mid-fade", () => {

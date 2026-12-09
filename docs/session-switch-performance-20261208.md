@@ -47,3 +47,29 @@ node .tools/build-cache/run.cjs node scripts/check.mjs --production
 Host 28.2 秒通过；Facade 22.2 秒通过；Renderer 核心 260.6 秒通过。定向套件最初 198 项通过、Minimap 7 项因旧测试没有等待绘制帧而失败；保留原断言、补齐时序后，Minimap 单独门禁 36.6 秒通过。生产门禁全部通过，227.9 秒（含架构、动效、所有核心套件、Renderer、preload、远端和 Web Host 生产包）。
 
 首帧 overscan 的恢复帧 Long Task 未进行原生测量，不能认定这一性能目标已经达标。
+
+## P1a：并行读取与可中断切换
+
+Worker-A：`conversationWorkspace/{client,projectReads}`、`history/useSessionTitles`、`git/{useGitRepository,useGitSummary}`、`conversation/persistedSessionAgents` 及对应回归。归档首屏通过同工作区共享上下文与会话上下文并行；展示 DTO 缓存由连接级所有者持有，按 authority、工作区、会话和必要的语言/manifest hash 隔离；标题检查等待正文就绪。
+
+Worker-B：`conversationWorkspace/Workspace`、`sidebar/AppSidebar`、`conversation/{ConversationPane,ConvoTranscript,conversationSwitchPhase,useConversationReading}` 及对应回归。独立侧栏选中态、延后正文切换，取消暖切强制淡入；锚点恢复完成后才结束 settling。提交后分配宿主和 Dock 资源，防止放弃渲染遗留资源。
+
+预取仅响应 pointerdown，无悬停预取。取消能停止排队与结果回填；现有 StudioClient 查询协议无 AbortSignal，已下发的 Host 查询无法由此撤回。没有为取消扩大协议或复用 Facade。
+
+定向命令：
+
+```text
+node .tools/build-cache/run.cjs node scripts/check.mjs --only renderer --suite conversationWorkspace --suite conversationSwitchPhase --suite ConversationPane.switch --suite useConversationReading --suite sessionSwitchPerformance --suite rendererPerformance --suite useSessionTitles --suite useGitRepository --suite useGitSummary --suite persistedSessionAgents
+```
+
+首轮 206 项通过、2 项冷草稿首发重试失败。根因是同一文档从草稿绑定为会话的元数据也被延后，重试读取了旧身份；现仅单主槽的跨文档切换允许延后，元数据绑定和 MDI 操作同步。原断言保留，修复后的 PersistentWorkbenchShell 套件 103.5 秒通过。
+
+最终验证：
+
+```text
+node .tools/build-cache/run.cjs node scripts/check.mjs --only renderer --suite conversationWorkspace/client --suite conversationWorkspace/projectReads --suite committedResources --suite useGitRepository --suite useSessionTitles
+node .tools/build-cache/run.cjs node scripts/check.mjs --production
+node .tools/build-cache/run.cjs node scripts/check.mjs --only renderer --suite persistedSessionAgents --suite committedResources
+```
+
+以上全部通过，分别用时 39.1、156.3、36.9 秒。交叉核查覆盖了缓存隔离、根连接手动刷新、readonly/live manifest 分离及提交资源释放。新增每隔 50 ms 连续切换 10 个会话的行为回归；像素锚点误差 ≤ 3 px 和原生 Paint 仍未实测，因此暖切仍保留一帧 settling，没有贸然降为零帧。

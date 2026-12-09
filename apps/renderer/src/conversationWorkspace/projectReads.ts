@@ -82,6 +82,64 @@ function connectionReads(target: StudioClient): ConnectionReads {
 export function bindConnectionReads(client: StudioClient, target: StudioClient): void {
   targets.set(client, connectionReads(target));
 }
+type CacheScope = { workspaceId?: string | undefined; sessionId?: string | undefined; locale?: string | undefined; key?: unknown };
+function cacheOwner(client: object): ConnectionReads | undefined { return bindings.get(client as ReadClient)?.owner ?? targets.get(client as StudioClient); }
+function connectionKey(owner: ConnectionReads, client: object, name: string, scope: CacheScope): string {
+  return `${scope.workspaceId ?? bindings.get(client as ReadClient)?.workspaceId ?? ""}\0${name}\0${JSON.stringify([owner.authorityEpoch, scope.sessionId, scope.locale, scope.key])}`;
+}
+/** Only immutable display DTOs cross a temporary conversation client's lifetime. */
+export function getConnectionCached<T>(client: object, name: string, scope: CacheScope): T | undefined {
+  const owner = cacheOwner(client);
+  return owner?.metadata.get(connectionKey(owner, client, name, scope)) as T | undefined;
+}
+export function invalidateConnectionCached(client: object, workspaceId: string, prefix: string): void {
+  const owner = cacheOwner(client);
+  if (!owner) return;
+  owner.epoch++;
+  const keyPrefix = `${workspaceId}\0${prefix}`;
+  for (const key of owner.metadata.entries.keys()) if (key.startsWith(keyPrefix)) owner.metadata.delete(key);
+  for (const key of owner.pending.keys()) if (key.startsWith(keyPrefix)) owner.pending.delete(key);
+}
+export function readConnectionCached<T>(client: object, name: string, scope: CacheScope, load: () => Promise<T>, ttl: number | ((value: T) => number) = 3_000, force = false): Promise<T> {
+  const owner = cacheOwner(client);
+  if (!owner) return load();
+  const key = connectionKey(owner, client, name, scope), epoch = owner.epoch;
+  const cached = owner.metadata.get(key) as T | undefined;
+  if (!force && cached !== undefined) return Promise.resolve(cached);
+  const pending = owner.pending.get(key);
+  if (pending && !force) return pending as Promise<T>;
+  owner.retainRoot();
+  const task = load().then(value => {
+    if (epoch === owner.epoch && owner.pending.get(key) === task) owner.metadata.set(key, value, typeof ttl === "number" ? ttl : ttl(value));
+    return value;
+  }).finally(() => {
+    if (owner.pending.get(key) === task) owner.pending.delete(key);
+    owner.releaseRoot();
+  });
+  owner.pending.set(key, task);
+  return task;
+}
+
+/** Pointer intent only. Aborting drops queued work and prevents late cache writes. */
+export function prefetchConversationPage(client: StudioClient, workspaceId: WorkspaceId, sessionId: SessionId, signal: AbortSignal): void {
+  const owner = cacheOwner(client) ?? connectionReads(client);
+  if (signal.aborted || owner.foreground || !owner.prefetchSupported || owner.pages.get(`${workspaceId}\0${sessionId}`)) return;
+  const timer = setTimeout(() => {
+    signal.removeEventListener("abort", cancel);
+    if (signal.aborted || owner.foreground || owner.pages.get(`${workspaceId}\0${sessionId}`)) return;
+    const shared = acquireProjectReads(owner.target, workspaceId), epoch = owner.epoch;
+    void shared.reads.client().then(target => {
+      if (signal.aborted || owner.foreground) return undefined;
+      return target.query("session.transcript.prefetch", { sessionId });
+    }).then(result => {
+      if (!signal.aborted && epoch === owner.epoch && result?.status === "ready") shared.reads.savePage(result.page);
+    }).catch(error => {
+      if (["INVALID_ARGUMENT", "CAPABILITY_UNAVAILABLE"].includes((error as { code?: string }).code ?? "")) owner.prefetchSupported = false;
+    }).finally(shared.release);
+  }, 0);
+  const cancel = () => clearTimeout(timer);
+  signal.addEventListener("abort", cancel, { once: true });
+}
 export function getCachedUsage(client: StudioClient, locale: Locale): TokenUsageReadModel | undefined {
   return (bindings.get(client)?.owner ?? targets.get(client))?.usage.get(locale)?.model;
 }
@@ -148,7 +206,7 @@ class ConnectionReads {
     }));
   }
   releaseRoot() {
-    if (this.usagePending.size || [...this.projects.values()].some(project => project.users > 0)) return;
+    if (this.usagePending.size || this.pending.size || [...this.projects.values()].some(project => project.users > 0)) return;
     clearTimeout(this.#rootTimer);
     this.#rootTimer = setTimeout(() => {
       this.#offRoot?.(); this.#offRoot = undefined;

@@ -1,4 +1,6 @@
 import { dragConversation } from "../conversationWorkspace/drag";
+import { prefetchConversationPage } from "../conversationWorkspace/projectReads";
+import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { useConversationView, useConversationDom } from "../conversationWorkspace/Context";
 import { PanelInstances } from "../dock/PanelRegistration";
 import { DockToolbar, useOptionalDock } from "../dock/DockContext";
@@ -8,7 +10,7 @@ import { useSessionTitles } from "../history/useSessionTitles";
 import { SessionTitleMark } from "../history/SessionTitleMark";
 import { previewSessionTitle } from "../preview/sessionTitlePreview";
 import { setDiagnosticsIntent } from "../pageIntents";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
 import { panelSize, SIDEBAR_LIMITS } from "../layout/workbenchLayout";
@@ -52,6 +54,8 @@ import { PROJECT_THREADS_INITIAL } from "../workbench/sessionSelection";
 import { fileManagerName } from "../platformCopy";
 import type { SelectedProject } from "../workbench/sessionSelection";
 
+const noSelectionSubscription = () => () => {};
+
 function relativeTime(iso: string, zh: boolean): string {
   const then = Date.parse(iso);
   if (!Number.isFinite(then)) return "";
@@ -79,6 +83,42 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
   const executionTarget = useExecutionTarget();
   const zh = resolvedLanguage === "zh";
   const { preview, marks } = usePreviewMode();
+  const activeDocument = useSyncExternalStore(mdi?.store.subscribe ?? noSelectionSubscription, () => {
+    const current = mdi?.store.getSnapshot();
+    return current?.documents.find(record => record.id === current.activeDocumentId);
+  });
+  const selectedHistoryId = activeDocument ? activeDocument.ref.historyId ?? null : chrome.selectedHistoryId;
+  const selectedSessionId = activeDocument ? activeDocument.ref.sessionId ?? activeDocument.ref.draftId : chrome.activeProvisionalSessionId;
+  const selectedPreviewThreadId = activeDocument ? activeDocument.ref.previewThreadId : chrome.previewThreadId;
+  useLayoutEffect(() => {
+    if (!activeDocument) return;
+    const frame = requestAnimationFrame(() => sessionSwitchPerformance.mark("switch.highlightPaint"));
+    return () => cancelAnimationFrame(frame);
+  }, [activeDocument?.id]);
+  const prefetchCancel = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => prefetchCancel.current?.(), [client, activeDocument?.id, preview]);
+  const prefetchThread = (event: ReactPointerEvent<HTMLElement>, workspaceId: WorkspaceId, sessionId: SessionId | undefined) => {
+    prefetchCancel.current?.();
+    if (preview || event.button !== 0 || !sessionId) return;
+    const controller = new AbortController();
+    const ownerWindow = event.currentTarget.ownerDocument.defaultView!;
+    const origin = { x: event.clientX, y: event.clientY };
+    const cancel = () => {
+      controller.abort();
+      ownerWindow.removeEventListener("pointercancel", cancel);
+      ownerWindow.removeEventListener("pointerup", cancel);
+      ownerWindow.removeEventListener("blur", cancel);
+      ownerWindow.removeEventListener("pointermove", move);
+      if (prefetchCancel.current === cancel) prefetchCancel.current = undefined;
+    };
+    const move = (next: PointerEvent) => { if (Math.hypot(next.clientX - origin.x, next.clientY - origin.y) >= 6) cancel(); };
+    prefetchCancel.current = cancel;
+    ownerWindow.addEventListener("pointercancel", cancel, { once: true });
+    ownerWindow.addEventListener("pointerup", cancel, { once: true });
+    ownerWindow.addEventListener("blur", cancel, { once: true });
+    ownerWindow.addEventListener("pointermove", move);
+    prefetchConversationPage(client, workspaceId, sessionId, controller.signal);
+  };
   const appUpdate = useAppUpdate();
   const effectiveUpdate = preview ? getPreviewAppUpdate(zh) : (appUpdate.state.updateInfo?.available ? appUpdate.state.updateInfo : null);
   const hasUpdate = effectiveUpdate?.available === true;
@@ -532,8 +572,8 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                       >
                         <button
                           type="button"
-                          className={`thread${chrome.previewThreadId === thread.id ? " active" : ""}`}
-                          aria-current={chrome.previewThreadId === thread.id ? "page" : undefined}
+                          className={`thread${selectedPreviewThreadId === thread.id ? " active" : ""}`}
+                          aria-current={selectedPreviewThreadId === thread.id ? "page" : undefined}
                           data-window-drag={mdi ? "" : undefined}
                           onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: { targetId: mdi.document.ref.targetId, workspaceId: project.id, previewProjectId: project.id, previewThreadId: thread.id }, title: thread.title, identity: thread.msgs > 0 ? { sessionId: previewSessionId(thread.id), source: { targetId: null, workspaceId: project.id as WorkspaceId, workspaceName: project.name, previewThreadId: thread.id, title: thread.title }, messages: [] } : undefined }, zh); }}
                           onClick={() => chrome.onSelectPreviewThread(thread.id)}
@@ -677,8 +717,8 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                           >
                             <button
                               type="button"
-                              className={`thread${chrome.activeProvisionalSessionId === thread.sessionId ? " active" : ""}`}
-                              {...(chrome.activeProvisionalSessionId === thread.sessionId ? { "aria-current": "page" as const } : {})}
+                              className={`thread${selectedSessionId === thread.sessionId ? " active" : ""}`}
+                              {...(selectedSessionId === thread.sessionId ? { "aria-current": "page" as const } : {})}
                               aria-label={transientTitle}
                               data-window-drag={mdi ? "" : undefined}
                               onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: mdi.store.getSnapshot().documents.find(doc => doc.id === thread.documentId)?.ref ?? { targetId: mdi.document.ref.targetId, workspaceId: thread.workspaceId, ...(thread.submitted ? { sessionId: thread.sessionId } : { draftId: thread.draftId ?? thread.sessionId }) }, title: transientTitle }, zh); }}
@@ -785,10 +825,10 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                         >
                           <button
                             type="button"
-                            className={`thread${chrome.selectedHistoryId === entry.historyId || chrome.activeProvisionalSessionId === entry.sessionId ? " active" : ""}`}
-                            aria-current={chrome.selectedHistoryId === entry.historyId ? "page" : undefined}
+                            className={`thread${selectedHistoryId === entry.historyId || selectedSessionId === entry.sessionId ? " active" : ""}`}
+                            aria-current={selectedHistoryId === entry.historyId || selectedSessionId === entry.sessionId ? "page" : undefined}
                             data-window-drag={mdi ? "" : undefined}
-                            onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: { targetId: mdi.document.ref.targetId, workspaceId: workspace.workspaceId, sessionId: entry.sessionId, threadId: entry.threadId, historyId: entry.historyId }, title: resolvedEntryTitle }, zh); }}
+                            onPointerDown={event => { prefetchThread(event, workspace.workspaceId, entry.sessionId); if (mdi) dragConversation(event, mdi.store, { ref: { targetId: mdi.document.ref.targetId, workspaceId: workspace.workspaceId, sessionId: entry.sessionId, threadId: entry.threadId, historyId: entry.historyId }, title: resolvedEntryTitle }, zh); }}
                             onClick={() => chrome.onSelectThread(entry, workspace.workspaceId as WorkspaceId)}
                           >
                             <ThreadSpin running={running} errored={errored} />

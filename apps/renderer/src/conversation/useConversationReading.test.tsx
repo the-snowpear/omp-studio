@@ -1,9 +1,10 @@
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { contractFixtures } from "@omp-studio/testkit";
 import { createConversationEngine } from "./conversationEngine";
 import { timelineRowKey } from "./conversationViewModel";
 import { useConversationReading, type ConversationReadingMemory } from "./useConversationReading";
+import { revealConversationTarget } from "./conversationReveal";
 
 vi.mock("./conversationReveal", async original => ({ ...await original<typeof import("./conversationReveal")>(), revealConversationTarget: vi.fn(async () => false) }));
 const engines: ReturnType<typeof createConversationEngine>[] = [];
@@ -62,4 +63,24 @@ it("restores an anchor from cached rows before the refresh completes", async () 
   await waitFor(() => expect(node.current.scrollTop).toBe(350));
   mounted.rerender({ current: value });
   expect(detach).toHaveBeenCalledOnce(); expect(loadOlder).not.toHaveBeenCalled();
+});
+
+it("holds settling until the virtual anchor lands and ignores a released view's late fallback", async () => {
+  const value = snapshot(), itemId = timelineRowKey(value.rows[0]!);
+  const memory: ConversationReadingMemory = { reading: { anchor: { itemId, offset: 11, scrollTop: 350, scrollHeight: 1200 }, following: false, rows: value.rows.length } };
+  const anchor = Promise.withResolvers<boolean>();
+  vi.mocked(revealConversationTarget).mockReturnValueOnce(anchor.promise);
+  const node = scroller(itemId);
+  const mounted = renderHook(() => useConversationReading({ memory, visible: true, snapshot: value, scrollerRef: node, follow: false, detachFromLatest: vi.fn(), loadOlder: vi.fn() }));
+  const settled = vi.fn();
+  const pending = mounted.result.current();
+  expect(pending).toBeInstanceOf(Promise);
+  void pending!.then(settled);
+  await act(async () => {});
+  expect(settled).not.toHaveBeenCalled();
+  mounted.unmount();
+  node.current.scrollTop = 900;
+  await act(async () => { anchor.resolve(false); });
+  expect(node.current.scrollTop).toBe(900);
+  expect(settled).toHaveBeenCalledOnce();
 });
