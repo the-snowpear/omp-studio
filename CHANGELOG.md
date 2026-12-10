@@ -24,8 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- 切换对话时保留工作台状态、草稿与阅读位置，大型对话记录分段准备。最后一轮优化的 Windows 同机对照中，缓存命中的正文绘制 P95 从 28.35 ms 降至 27.45 和 26.46 ms，冷切就绪时间基本持平。
-  Preserve workbench state, drafts and reading position across conversation switches and prepare large transcripts in stages. In matched Windows runs for the final optimization, cached transcript paint P95 fell from 28.35 ms to 27.45 and 26.46 ms. Cold switch readiness stayed similar. [双语实测图表 / Benchmark charts](docs/releases/v0.2.16.md)
+- 切换对话时保留工作台状态、草稿与阅读位置，大型对话记录分段准备。Windows x64 正式包同机对照中，暖切正文就绪中位数从 v0.2.15 的 517.5 ms 降至 189.1 ms，冷切中位数从 931.3 ms 降至 572.9 ms。
+  Preserve workbench state, drafts and reading position across conversation switches and prepare large transcripts in stages. In matched Windows x64 release builds, median warm transcript readiness fell from 517.5 ms in v0.2.15 to 189.1 ms. Median cold readiness fell from 931.3 ms to 572.9 ms. [双语实测图表 / Benchmark charts](docs/releases/v0.2.16.md)
 - Runtime patchset 更新至 `19.4.3-studio.6`；恢复时优先尝试复用现有 Bridge，并限制自动恢复与启动错误摘要。
   Update the Runtime patchset to `19.4.3-studio.6`; recovery prefers an existing Bridge where possible and bounds automatic retries and startup error summaries.
 - 更多 Runtime 设置现在有简体中文名称、说明和选项。切换语言时保留正在编辑的设置。
