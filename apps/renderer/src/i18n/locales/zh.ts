@@ -1651,8 +1651,14 @@ const zhRaw = {
     "configured": "配置",
     "loadedUnknown": "加载状态未知",
     "loaded": "已加载",
+    "notLoaded": "未加载",
     "sessionUnknown": "会话可用性未知",
     "sessionAvailable": "会话可用",
+    "sessionUnavailable": "会话不可用",
+    "skillFileUnavailable": "Host 清单中没有对应的技能文件",
+    "sourcePlugin": "插件",
+    "sourceClaudePlugin": "Claude 插件",
+    "sourceManaged": "托管",
     "items": "{count} 项",
     "createNotImplemented": "创建 Skill（暂未实现）",
     "viewNotImplemented": "查看详情（暂未实现）",
@@ -2570,6 +2576,14 @@ const zhRaw = {
       "customValue": "自定义 · {width} px",
       "globalDisplay": "全局显示偏好 · 不改变当前会话内容",
       "openSettings": "在设置中调整宽度"
+    },
+    "terminal": {
+      "section": "集成终端",
+      "reset": "恢复终端默认值",
+      "rightClickBehavior": "鼠标右键行为",
+      "rightClickBehaviorDesc": "控制在终端屏幕点击鼠标右键时的动作。TUI 开启鼠标上报时，按住 Shift + 右键可强制触发。",
+      "rightClickMenu": "弹出上下文菜单",
+      "rightClickCopyPaste": "有选区即复制，无选区即粘贴"
     },
     "fonts": {
       "title": "字体",
@@ -3523,6 +3537,20 @@ const zhRaw = {
     "overwriteAndAsk": "覆盖本轮并提问"
   },
   "terminal": {
+    "contextMenu": {
+      "aria": "终端菜单",
+      "openManagedBrowser": "在内置浏览器打开",
+      "openSystemBrowser": "在系统浏览器打开",
+      "copyLink": "复制链接",
+      "managedBrowserUnavailable": "当前连接不支持内置浏览器",
+      "copy": "复制",
+      "paste": "粘贴",
+      "selectAll": "全选",
+      "pasteDisabledEnded": "终端已结束，无法粘贴",
+      "pasteDisabledReadOnly": "当前为只读视图，接管控制权后可粘贴",
+      "copyFailed": "无法写入剪贴板",
+      "pasteFailed": "无法读取剪贴板，请使用快捷键粘贴"
+    },
     "tmux": {
       "controlNotice": "此终端进入了 tmux -CC 控制模式。SSH 工作区请使用「附加 tmux…」。",
       "exitControl": "退出控制模式",

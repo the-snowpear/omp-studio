@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { HostRuntimeHelloView } from "@omp-studio/host-client-api";
-import { InMemorySessionLeaseStore, type SessionLeaseStore } from "@omp-studio/studio-host";
+import { InMemorySessionLeaseStore, WorkspaceRegistry, type SessionLeaseStore } from "@omp-studio/studio-host";
+import { createOmpWorkspaceService } from "@omp-studio/host-client-api/workspaces";
 import type {
   OperatorStateSnapshot,
   RuntimeEpoch,
@@ -20,6 +21,7 @@ import type {
 import type { DesktopRuntimeSession, DesktopRuntimeSessionPort } from "../src/host-composition.js";
 import { createDesktopRuntimeSessionPort, type DesktopRuntimeSessionPortOptions } from "../src/runtime-session.js";
 import { UpdateRestartBlockedError } from "../src/update-restart.js";
+import { SessionWorkspaceConflictError } from "../src/runtime-session-shared.js";
 
 const T0 = "2026-08-15T21:30:00.000Z";
 
@@ -132,6 +134,7 @@ function createHarness(
   maxResidentSessions?: number,
   idleWorkerTtlMs = 10 * 60_000,
   beforeStart?: (sessionId: string, signal: AbortSignal) => Promise<void>,
+  workspaces?: DesktopRuntimeSessionPortOptions["workspaces"],
 ) {
   const state = {
     runtimeVersion: "1.0.0",
@@ -154,6 +157,7 @@ function createHarness(
     ownerId: "broker-test",
     sessionLeaseStore: new InMemorySessionLeaseStore(),
     workerPortFactory: fakeWorkerFactory(state, beforeStart),
+    ...(workspaces ? { workspaces } : {}),
   });
   port.attachWorkspaceSink?.((workspace) => {
     state.adopted.push({ ...workspace });
@@ -574,6 +578,120 @@ test("opening background conversation contexts preserves foreground and each wor
     assert.equal(state.launchedIn.find(row => row.sessionId === "context-b")?.cwd, WORKSPACE_B.cwd);
     assert.equal(state.stopped.length, 0);
   } finally { await port.stop(); }
+});
+
+for (const foreground of [false, true]) test(`forced context restart replaces only the ${foreground ? "foreground" : "background"} Worker`, async () => {
+  const { port, state } = createHarness();
+  const selected: Array<DesktopRuntimeSession | undefined> = [];
+  port.attachSessionSink!(session => selected.push(session));
+  try {
+    const active = (await port.start(context))!;
+    const background = (await port.openContextSession!(WORKSPACE_B, { kind: "resume", sessionId: "background" }))!;
+    const target = foreground ? active : background;
+    const workspace = foreground ? WORKSPACE_A : WORKSPACE_B;
+    const sessionId = target.controller.publication()!.snapshot.sessionId;
+    const intent = { kind: "resume" as const, sessionId };
+    assert.equal(await port.openContextSession!(workspace, intent), target, "ordinary reconnect reuses the live Worker");
+    const before = state.created.length;
+    const next = (await port.openContextSession!(workspace, intent, { force: true }))!;
+    assert.notEqual(next, target);
+    assert.equal(next.controller.publication()!.snapshot.sessionId, sessionId);
+    assert.ok(next.hello()!.runtimeEpoch > target.controller.publication()!.snapshot.runtimeEpoch);
+    assert.deepEqual(state.stopped, [sessionId]);
+    assert.equal(state.created.length, before + 1);
+    assert.equal(port.sessionFor!(foreground ? "background" : "fresh-1"), foreground ? background : active);
+    assert.equal(port.listResidents!().activeSessionId, "fresh-1");
+    assert.deepEqual(selected, foreground ? [undefined, next] : []);
+  } finally { await port.stop(); }
+});
+
+test("a conflicting context cannot force-restart or replace an unhealthy Worker in a different project", async () => {
+  const { port, state } = createHarness();
+  try {
+    const active = await port.start(context);
+    await assert.rejects(
+      port.openContextSession!(WORKSPACE_B, { kind: "resume", sessionId: "fresh-1" }, { force: true }),
+      SessionWorkspaceConflictError,
+    );
+    state.dead.add("fresh-1");
+    await assert.rejects(
+      port.openContextSession!(WORKSPACE_B, { kind: "resume", sessionId: "fresh-1" }),
+      SessionWorkspaceConflictError,
+    );
+    assert.equal(port.sessionFor!("fresh-1", WORKSPACE_A.workspaceId), active);
+    assert.equal(state.created.length, 1);
+    assert.deepEqual(state.stopped, []);
+    assert.equal(port.lastUnavailable?.(), undefined);
+  } finally { await port.stop(); }
+});
+
+test("a same-directory context adopts the current registry identity without replacing its Worker", async () => {
+  const { port, state } = createHarness();
+  try {
+    const active = await port.start(context);
+    const target = { workspaceId: "replacement-id", cwd: join(WORKSPACE_A.cwd, ".") };
+    assert.equal(await port.openContextSession!(target, { kind: "resume", sessionId: "fresh-1" }), active);
+    assert.equal(port.sessionFor!("fresh-1", target.workspaceId), active);
+    assert.equal(port.listResidents!().residents[0]!.workspaceId, target.workspaceId);
+    assert.equal(state.created.length, 1);
+    assert.deepEqual(state.stopped, []);
+  } finally { await port.stop(); }
+});
+
+test("Windows case-only directory rename and project re-registration preserve the resident session", { skip: process.platform !== "win32" }, async () => {
+  const profileDirectory = await mkdtemp(join(tmpdir(), "omp-project-reregister-"));
+  const registry = new WorkspaceRegistry(join(profileDirectory, "workspaces.json"));
+  const { port, state } = createHarness(undefined, undefined, undefined, registry);
+  const originalPath = join(profileDirectory, "ProjectCase"), currentPath = join(profileDirectory, "projectcase");
+  try {
+    await mkdir(originalPath);
+    const original = await registry.upsertByPath(originalPath);
+    const session = await port.start({ ...context, profileDirectory, workspace: { workspaceId: original.workspaceId, cwd: original.canonicalPath } });
+    const service = createOmpWorkspaceService({ registry, pickDirectory: async () => currentPath,
+      onActivated: async row => { await port.rebind!({ workspaceId: row.workspaceId, cwd: row.canonicalPath }, { launchIfMissing: false }); },
+      onDeactivated: async () => { await port.rebind!(undefined); },
+    });
+    await service.remove!({ workspaceId: original.workspaceId as never });
+    await rename(originalPath, currentPath);
+    const model = await service.openPath!({ path: currentPath });
+    const current = registry.get(model.activeWorkspaceId!)!;
+    assert.notEqual(current.workspaceId, original.workspaceId);
+    assert.equal(port.sessionFor!("fresh-1", current.workspaceId), session);
+    assert.equal(await port.openContextSession!({ workspaceId: current.workspaceId, cwd: current.canonicalPath }, { kind: "resume", sessionId: "fresh-1" }), session);
+    assert.equal(state.created.length, 1);
+    assert.deepEqual(state.stopped, []);
+  } finally { await port.stop(); await rm(profileDirectory, { recursive: true, force: true }); }
+});
+
+for (const removed of [false, true]) test(`restart restoration ${removed ? "does not resurrect a removed project" : "resolves a re-registered project instead of its saved id"}`, async () => {
+  const profileDirectory = await mkdtemp(join(tmpdir(), "omp-restore-workspace-"));
+  const registry = new WorkspaceRegistry(join(profileDirectory, "workspaces.json"));
+  const { port, state } = createHarness(undefined, undefined, undefined, registry);
+  try {
+    const projectPath = join(profileDirectory, "project"), fallbackPath = join(profileDirectory, "fallback");
+    await mkdir(projectPath); await mkdir(fallbackPath);
+    const old = await registry.upsertByPath(projectPath);
+    await registry.remove(old.workspaceId);
+    const current = removed ? undefined : await registry.upsertByPath(projectPath);
+    const fallback = await registry.upsertByPath(fallbackPath);
+    const restorePath = join(profileDirectory, "update-session-restore.json");
+    await writeFile(restorePath, JSON.stringify({ activeSessionId: "saved", residents: [
+      { sessionId: "saved", workspace: { workspaceId: old.workspaceId, cwd: old.canonicalPath } },
+    ] }));
+    const session = await port.start({ ...context, profileDirectory, workspace: { workspaceId: fallback.workspaceId, cwd: fallback.canonicalPath } });
+    assert.ok(session);
+    assert.ok(session.hello());
+    assert.equal(state.launchedIn.length, 1);
+    assert.equal(state.launchedIn[0]!.workspaceId, (current ?? fallback).workspaceId);
+    if (current) {
+      assert.equal(session.controller.publication()!.snapshot.sessionId, "saved");
+      assert.equal(await port.openContextSession!({ workspaceId: current.workspaceId, cwd: current.canonicalPath }, { kind: "resume", sessionId: "saved" }), session);
+    } else {
+      assert.equal(port.isResident!("saved"), false);
+      assert.equal(registry.list().some(row => row.canonicalPath === old.canonicalPath), false);
+    }
+    await assert.rejects(readFile(restorePath), /ENOENT/);
+  } finally { await port.stop(); await rm(profileDirectory, { recursive: true, force: true }); }
 });
 
 test("model reads select only a healthy resident in the requested workspace", async () => {

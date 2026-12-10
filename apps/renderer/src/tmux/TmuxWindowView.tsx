@@ -9,7 +9,7 @@ import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useI18n } from "../i18n";
 import { registerTerminalBrowserLinks } from "../browser/terminalBrowserLinks";
-import { BrowserLinkMenu } from "../browser/browserLinks";
+import { useTerminalSurfaceMenu } from "../TerminalContextMenu";
 import type { TerminalSessions } from "../terminalSessions";
 
 type PaneRect = Extract<TmuxLayoutNode, { type: "pane" }>;
@@ -71,7 +71,7 @@ export function TmuxWindowView({ topology, window: info, store, active, demo, co
         return <div className={`tmux-pane${pane.active ? " is-active" : ""}`} key={pane.terminalId} hidden={!shown} data-pane-id={rect.paneId} style={tmuxPaneStyle(geometry, cell.width, cell.height)} onMouseDown={() => { if (topology.state === "attached" && !pane.active) void command({ kind: "selectPane", paneId: rect.paneId }); }}>
           {demo ? <div className="tmux-demo-pane"><span className="tmux-demo-title">{pane.title}</span>{marks ? <span>{t("terminal.tmux.demoPane")}</span> : null}</div>
             : pane.off ? <div className="tmux-pane-overlay">{t("terminal.tmux.off")}</div>
-              : <TmuxPaneScreen store={store} terminalId={pane.terminalId} rect={geometry} selected={active && !!shown && pane.active} ended={topology.state !== "attached" || pane.dead} onFocus={() => { if (topology.state === "attached" && !pane.active) void command({ kind: "selectPane", paneId: rect.paneId }); }} />}
+              : <TmuxPaneScreen store={store} terminalId={pane.terminalId} rect={geometry} visible={active && !!shown} selected={active && !!shown && pane.active} ended={topology.state !== "attached" || pane.dead} onFocus={() => { if (topology.state === "attached" && !pane.active) void command({ kind: "selectPane", paneId: rect.paneId }); }} />}
           {pane.paused ? <div className="tmux-pane-overlay" role="status">{t("terminal.tmux.paused")}</div> : null}
         </div>;
       })}
@@ -94,10 +94,17 @@ function TmuxDivider({ divider, cell, command, disabled }: { divider: Divider; c
     onKeyDown={event => { const direction = horizontal ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"]; const index = direction.indexOf(event.key); if (disabled || index < 0) return; event.preventDefault(); pending.current = Math.max(1, cells + (index ? 1 : -1)); flush(); }} />;
 }
 
-function TmuxPaneScreen({ store, terminalId, rect, selected, ended, onFocus }: { store: TerminalSessions; terminalId: string; rect: PaneRect; selected: boolean; ended: boolean; onFocus(): void }) {
+function TmuxPaneScreen({ store, terminalId, rect, visible, selected, ended, onFocus }: { store: TerminalSessions; terminalId: string; rect: PaneRect; visible: boolean; selected: boolean; ended: boolean; onFocus(): void }) {
   const element = useRef<HTMLDivElement>(null), hovered = useRef<string | null>(null);
-  const [linkMenu, setLinkMenu] = useState<{ url: string; x: number; y: number }>();
   const document = useSurfaceDocument(), { settings } = useAppSettings();
+  const { onContextMenu, bindTerminal, menu } = useTerminalSurfaceMenu({
+    getTerminal: () => store.hosts.get(terminalId)?.term,
+    hoveredLink: hovered,
+    behavior: settings.terminalRightClickBehavior,
+    writable: !ended,
+    ended,
+    visible,
+  });
   useEffect(() => {
     const node = element.current!;
     let host = store.hosts.get(terminalId);
@@ -107,11 +114,12 @@ function TmuxPaneScreen({ store, terminalId, rect, selected, ended, onFocus }: {
       term.onData(data => { void store.api?.write(terminalId, data); });
       host = { term }; store.attachHost(terminalId, host);
     } else if (host.term.element) { node.appendChild(host.term.element); host.term.open(node); }
+    const unbindShortcuts = bindTerminal(host.term);
     const links = registerTerminalBrowserLinks(host.term, url => { hovered.current = url; });
     const observer = new MutationObserver(() => applyTheme(host.term));
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => { links.dispose(); observer.disconnect(); };
-  }, [store, terminalId, document]);
+    return () => { links.dispose(); observer.disconnect(); unbindShortcuts(); };
+  }, [store, terminalId, document, bindTerminal]);
   useEffect(() => {
     const host = store.hosts.get(terminalId);
     if (!host) return;
@@ -119,5 +127,5 @@ function TmuxPaneScreen({ store, terminalId, rect, selected, ended, onFocus }: {
     host.term.options.disableStdin = ended; host.term.options.cursorBlink = !ended;
   }, [store, terminalId, rect.cols, rect.rows, ended, settings.terminalFontFamily, settings.terminalFontSize]);
   useEffect(() => { if (selected) store.hosts.get(terminalId)?.term.focus(); }, [store, terminalId, selected]);
-  return <><div className="tmux-xterm" ref={element} onFocus={onFocus} onContextMenu={event => { if (hovered.current) { event.preventDefault(); setLinkMenu({ url: hovered.current, x: event.clientX, y: event.clientY }); } }} />{linkMenu ? <BrowserLinkMenu url={linkMenu.url} point={linkMenu} onClose={() => setLinkMenu(undefined)} /> : null}</>;
+  return <><div className="tmux-xterm" ref={element} onFocus={onFocus} onContextMenu={onContextMenu} />{menu}</>;
 }

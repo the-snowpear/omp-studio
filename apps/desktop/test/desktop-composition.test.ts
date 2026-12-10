@@ -820,6 +820,78 @@ for (const failure of ["throw", "empty"] as const) test(`a conversation context 
   }));
 });
 
+test("conversation recovery restarts the requested resident and reports workspace conflicts without poisoning Runtime health", async () => {
+  await withTempProfile(async profileDirectory => withTempExecutable(async executablePath => {
+    const workspaceA = { workspaceId: "workspace-a", cwd: profileDirectory };
+    const workspaceB = { workspaceId: "workspace-b", cwd: join(profileDirectory, "other-project") };
+    const starts: string[] = [], stops: string[] = [];
+    let fresh = 0;
+    const pool = createDesktopRuntimeSessionPort({
+      sessionLeaseStore: new InMemorySessionLeaseStore(),
+      workerPortFactory: ({ resumeSessionId, nextRuntimeEpoch }) => {
+        const sessionId = resumeSessionId ?? `context-${++fresh}`;
+        const epoch = nextRuntimeEpoch();
+        const worker = fakeSessionPort({ ready: true, snapshot: { ...SNAPSHOT, sessionId: sessionId as SessionId, runtimeEpoch: epoch as RuntimeEpoch } }).port;
+        let alive = true;
+        return {
+          async start(context) {
+            starts.push(sessionId);
+            const session = (await worker.start(context))!;
+            session.hello = () => alive ? { ...HELLO_VIEW, runtimeId: `runtime-${sessionId}`, runtimeEpoch: epoch } : undefined;
+            return session;
+          },
+          async stop() { if (alive) stops.push(sessionId); alive = false; },
+        };
+      },
+    });
+    const composition = await createDesktopHostComposition({
+      platform: fakePlatform(profileDirectory).port, authorityLock: fakeAuthorityLock().port,
+      privateEndpoint: fakePrivateEndpoint().port,
+      resolver: { probe: fullParityProbe() }, preference: { kind: "system", executable: executablePath, allowLimited: false },
+      runtimeSession: pool,
+      facade: { getActiveWorkspace: () => workspaceA, resolveImportWorkspace: async id => id === workspaceA.workspaceId ? workspaceA.cwd : workspaceB.cwd },
+    });
+    const command = async (transport: import("@omp-studio/client-contract").ClientTransport, id: string, force = true) => {
+      const receipt = new Promise<import("@omp-studio/client-contract").CommandReceipt>(resolve => {
+        const off = transport.subscribe({ scope: "command", requestId: id as CommandRequestId }, event => {
+          if (event.kind === "command.receipt") { off(); resolve(event.receipt); }
+        });
+      });
+      await transport.command({ commandName: "runtime.ensure", input: { force }, requestId: id as CommandRequestId, idempotencyKey: id as IdempotencyKey });
+      return receipt;
+    };
+    try {
+      const active = pool.sessionFor!("context-1")!;
+      const background = (await pool.openContextSession!(workspaceB, { kind: "resume", sessionId: "background" }))!;
+      const view = await composition.transport.openContext!({ workspaceId: workspaceB.workspaceId as WorkspaceId, sessionId: "background" as SessionId });
+      assert.equal((await command(view, "restart-background")).status, "completed");
+      assert.deepEqual(stops, ["background"]);
+      assert.deepEqual(starts, ["context-1", "background", "background"]);
+      const after = await view.bootstrap();
+      assert.ok(after.runtime.runtimeEpoch! > background.controller.publication()!.snapshot.runtimeEpoch);
+      assert.equal(after.snapshot?.sessionId, "background");
+      assert.equal(pool.sessionFor!("context-1"), active);
+      assert.equal((await composition.transport.bootstrap()).snapshot?.sessionId, "context-1");
+
+      const wrong = await composition.transport.openContext!({ workspaceId: workspaceB.workspaceId as WorkspaceId, sessionId: "context-1" as SessionId });
+      for (const force of [false, true]) {
+        const receipt = await command(wrong, `wrong-workspace-${force}`, force);
+        assert.equal(receipt.status, "failed");
+        if (receipt.status === "failed") {
+          assert.equal(receipt.error.code, "INVALID_ARGUMENT");
+          assert.match(receipt.error.message, /sidebar/);
+        }
+        assert.equal((await wrong.bootstrap()).runtime.unavailableCode, undefined, "a session conflict is not a launch failure");
+        assert.equal((await composition.transport.bootstrap()).runtime.status, "connected");
+        assert.deepEqual(stops, ["background"]);
+      }
+      const repaired = await composition.transport.openContext!({ workspaceId: workspaceA.workspaceId as WorkspaceId, sessionId: "context-1" as SessionId });
+      assert.equal((await repaired.bootstrap()).runtime.status, "connected");
+      await repaired.close(); await wrong.close(); await view.close();
+    } finally { await composition.shutdown(); }
+  }));
+});
+
 test("composition follows the P1 initialization order and bootstraps read-only without a runtime", async () => {
   await withTempProfile(async (profileDirectory) => {
     const platform = fakePlatform(profileDirectory);

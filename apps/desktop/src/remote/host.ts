@@ -54,7 +54,7 @@ export async function createRemoteHost(options: RemoteHostOptions): Promise<Remo
   await registry.load();
   const log = createHostFileLog({ directory: join(stateDirectory, "logs") });
   const memoryCredentials = new TransientMemoryCredentials();
-  const runtimes = createDesktopRuntimeSessionPort({ log, memoryCredentials });
+  const runtimes = createDesktopRuntimeSessionPort({ log, memoryCredentials, workspaces: registry });
   const runner = new HostProcessRunner();
   const queue = new GitWriteQueue();
   const pickDirectory = async (): Promise<undefined> => { throw new Error("Choose a remote directory with workspace.register"); };

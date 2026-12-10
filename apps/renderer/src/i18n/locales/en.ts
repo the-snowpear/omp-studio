@@ -1651,8 +1651,14 @@ export const en: LocaleDictionary = {
     "configured": "Configured",
     "loadedUnknown": "Loaded status unknown",
     "loaded": "Loaded",
+    "notLoaded": "Not loaded",
     "sessionUnknown": "Session availability unknown",
     "sessionAvailable": "Session available",
+    "sessionUnavailable": "Unavailable in session",
+    "skillFileUnavailable": "No matching skill file in the Host inventory",
+    "sourcePlugin": "Plugin",
+    "sourceClaudePlugin": "Claude Plugin",
+    "sourceManaged": "Managed",
     "items": "{count} items",
     "createNotImplemented": "Create Skill (not implemented)",
     "viewNotImplemented": "View details (not implemented)",
@@ -2570,6 +2576,14 @@ export const en: LocaleDictionary = {
       "customValue": "Custom · {width} px",
       "globalDisplay": "Global display preference · Leaves conversation content unchanged",
       "openSettings": "Adjust width in Settings"
+    },
+    "terminal": {
+      "section": "Integrated terminal",
+      "reset": "Reset terminal settings",
+      "rightClickBehavior": "Right-click behavior",
+      "rightClickBehaviorDesc": "Controls what happens when right-clicking in the terminal screen. Hold Shift + right-click to bypass TUI mouse reporting.",
+      "rightClickMenu": "Open context menu",
+      "rightClickCopyPaste": "Copy selection, or paste when nothing is selected"
     },
     "fonts": {
       "title": "Fonts",
@@ -3523,6 +3537,20 @@ export const en: LocaleDictionary = {
     "overwriteAndAsk": "Overwrite current turn and ask"
   },
   "terminal": {
+    "contextMenu": {
+      "aria": "Terminal menu",
+      "openManagedBrowser": "Open in managed browser",
+      "openSystemBrowser": "Open in system browser",
+      "copyLink": "Copy link",
+      "managedBrowserUnavailable": "Managed browser unavailable for this connection",
+      "copy": "Copy",
+      "paste": "Paste",
+      "selectAll": "Select All",
+      "pasteDisabledEnded": "Terminal has ended; cannot paste",
+      "pasteDisabledReadOnly": "Read-only view; take control to paste",
+      "copyFailed": "Could not write to clipboard",
+      "pasteFailed": "Could not read clipboard; use keyboard shortcut to paste"
+    },
     "tmux": {
       "controlNotice": "This terminal entered tmux -CC control mode. Use Attach tmux… in an SSH workspace.",
       "exitControl": "Exit control mode",

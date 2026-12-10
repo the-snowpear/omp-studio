@@ -556,23 +556,12 @@ export interface HostExtensibilityService {
     readonly scope?: "user" | "project";
   }): ConfigWriteResult | Promise<ConfigWriteResult>;
   /**
-   * Whole-skill enable/disable: toggles the winning SKILL.md frontmatter
-   * `enabled` field. `scope` maps user → global, project → workspace;
-   * builtin skills are rejected.
+   * Whole-skill enable/disable: toggles the discovered SKILL.md frontmatter
+   * `enabled` field. Builtin skills are rejected.
    */
-  setSkillEnabled(input: {
-    readonly name: string;
-    readonly enabled: boolean;
-    readonly scope?: "user" | "project";
-  }): ConfigWriteResult | Promise<ConfigWriteResult>;
-  /**
-   * Open the winning skill directory in the system file manager. Paths stay
-   * in the adapter; the Renderer only supplies the skill name.
-   */
-  revealSkill(input: {
-    readonly name: string;
-    readonly scope?: "user" | "project";
-  }): ConfigWriteResult | Promise<ConfigWriteResult>;
+  setSkillEnabled(input: CommandInput<"skills.setEnabled">): ConfigWriteResult | Promise<ConfigWriteResult>;
+  /** Open a discovered skill directory; the filesystem path stays in the adapter. */
+  revealSkill(input: CommandInput<"skills.reveal">): ConfigWriteResult | Promise<ConfigWriteResult>;
   /**
    * Open the native OMP skills root (user or project). Creates it if missing.
    */

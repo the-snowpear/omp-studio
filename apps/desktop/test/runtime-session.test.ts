@@ -16,6 +16,7 @@ import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { PassThrough } from "node:stream";
 
 import { privateEndpoint } from "@omp-studio/platform";
 import { createChallengeProof, HostBackend, StudioBridgeHandshakeError, type RuntimeResolution } from "@omp-studio/studio-host";
@@ -288,7 +289,7 @@ async function runtimeHarness(
   t: TestContext,
   options: DesktopRuntimeSessionPortOptions = {},
   manifestOutcome: "completed" | "disconnect" | "process-exit" | "rejected" = "completed",
-  onHello?: () => void,
+  onHello?: () => void | boolean,
 ) {
   const directory = await mkdtemp(join(tmpdir(), "omp-rs-lifecycle-"));
   const lines: string[] = [];
@@ -296,6 +297,7 @@ async function runtimeHarness(
   const sockets: RuntimeSocket[] = [];
   const spawnArgs: string[][] = [];
   class RuntimeChild extends EventEmitter {
+    readonly stderr = new PassThrough();
     exitCode: number | null = null;
     signalCode: NodeJS.Signals | null = null;
     constructor(readonly epoch: RuntimeEpoch, readonly token: string, readonly sessionId: string) { super(); }
@@ -305,6 +307,7 @@ async function runtimeHarness(
       this.exitCode = code;
       this.signalCode = signal;
       this.emit("exit", code, signal);
+      setImmediate(() => this.stderr.end());
       for (const socket of sockets) if (socket.child === this) socket.destroy();
     }
   }
@@ -318,10 +321,7 @@ async function runtimeHarness(
         const request = frame.body as { type: string; requestId: string; challenge: string; operation?: { kind: string } };
         let response: unknown;
         if (request.type === "studio.hello") {
-          if (onHello) {
-            onHello();
-            continue;
-          }
+          if (onHello && onHello() !== false) continue;
           response = {
             type: "studio.hello.result", requestId: request.requestId, selectedProtocolVersion: 1,
             runtimeVersion: "7.0.0-studio.1", upstreamVersion: "0.0.0", upstreamCommit: UPSTREAM,
@@ -436,6 +436,60 @@ async function runtimeHarness(
     },
   };
 }
+
+test("early startup exit includes bounded redacted stderr through its final unterminated line", async t => {
+  let helloReady!: () => void;
+  const ready = new Promise<void>(resolve => { helloReady = resolve; });
+  const harness = await runtimeHarness(t, {}, "completed", helloReady);
+  const start = harness.start();
+  const failure = assert.rejects(start, error => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /exited before ready/);
+    assert.match(error.message, /Invalid configuration/);
+    assert.match(error.message, /final startup detail/);
+    assert.doesNotMatch(error.message, /private-secret-value|old-startup-line|C:\\Users\\|\/Users\/|D:\\work\\/);
+    assert.ok(error.message.length < 4_500);
+    return true;
+  });
+  await ready;
+  const child = harness.children.at(-1)!;
+  child.stderr.write(
+    `old-startup-line at C:\\Users\\alice\\early.js\n${"diagnostic noise\n".repeat(2_000)}` +
+    `at /Users/bob/first.js\nInvalid configuration token=private-secret-value at D:\\work\\second.js\n`,
+  );
+  child.exit(1);
+  // Exit has fired but stdio has not closed yet; the last bytes still belong to this launch.
+  child.stderr.write("final startup detail");
+  await failure;
+  assert.equal(harness.port.lastUnavailable!()!.code, "exited-before-ready");
+  assert.match(harness.port.lastUnavailable!()!.reason, /final startup detail/);
+  assert.doesNotMatch(harness.port.lastUnavailable!()!.reason, /C:\\Users\\|\/Users\/|D:\\work\\/);
+  assert.ok(harness.lines.some(line => line.includes("runtime.stderr final startup detail")), "full Host logging still flushes the final line");
+});
+
+test("a fresh failed launch does not reuse stderr from a healthy previous Worker", async t => {
+  let blockHello = false, helloReady!: () => void;
+  const ready = new Promise<void>(resolve => { helloReady = resolve; });
+  const harness = await runtimeHarness(t, {}, "completed", () => {
+    if (!blockHello) return false;
+    helloReady();
+  });
+  await harness.start();
+  harness.children.at(-1)!.stderr.write("previous-session-only\n");
+  blockHello = true;
+  const failure = assert.rejects(harness.port.ensure!({ force: true }), error => {
+    assert.ok(error instanceof Error);
+    assert.match(error.message, /new-launch-only/);
+    assert.doesNotMatch(error.message, /previous-session-only/);
+    return true;
+  });
+  await ready;
+  const child = harness.children.at(-1)!;
+  child.stderr.write("new-launch-only");
+  child.exit(1);
+  await failure;
+  assert.equal(harness.port.lastUnavailable!()!.code, "exited-before-ready");
+});
 
 test("workspace rebind, session switch and relaunch reuse backend verification until invalidated", async t => {
   const { port, launchContext } = await runtimeHarness(t);

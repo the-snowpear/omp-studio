@@ -4,9 +4,10 @@
  * or installation leaves the port read-only. Bridge tokens stay under the Host
  * profile, and stopping retires the controller, process and connection together.
  */
-import type { ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { mkdir, rm } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
+import { stripVTControlCharacters } from "node:util";
 import type { RuntimeInstaller } from "@omp-studio/runtime-installer";
 import { join, resolve } from "node:path";
 import { terminateProcessTree } from "./platform/process-tree.js";
@@ -31,7 +32,7 @@ import type { EnvironmentId, OperatorCommandManifest, RuntimeEpoch, RuntimeId, S
 import type { DesktopRuntimeSession, DesktopRuntimeSessionContext } from "./host-composition.js";
 import type { HostLog } from "./host-log.js";
 import { startMemoryCredentialBroker } from "./memory-credentials.js";
-import { getDesktopLanguage, onDesktopLanguageChange } from "./desktop-language-shared.js";
+import { desktopText, getDesktopLanguage, onDesktopLanguageChange } from "./desktop-language-shared.js";
 import type { RuntimeSessionLaunchOptions, SingleRuntimeWorkerPort, DesktopRuntimeSessionPortOptions } from "./runtime-session-types.js";
 import { helloView, isUsableWorkspaceDirectory, selectVerifiedCommandManifest, runtimeSocketDirectory, waitForStartup, errorDetail, unavailableFacts, classifyLaunchFailure } from "./runtime-session-shared.js";
 
@@ -430,6 +431,7 @@ export function createSingleDesktopRuntimeSessionPort({
     });
     bridge = client;
     unsubscribeLanguage = onDesktopLanguageChange(locale => client.setLocale(locale));
+    let output: ReturnType<typeof attachRuntimeOutput> | undefined;
 
     try {
       signal.throwIfAborted();
@@ -486,7 +488,6 @@ export function createSingleDesktopRuntimeSessionPort({
         // compatibility probe and honor explicit deadlines in both wait layers.
         readyTimeoutMs: options.handshakeTimeoutMs ?? 40_000,
         waitUntilReady: async (child) => {
-          attachRuntimeOutput(child, log);
           child.once("exit", (code, signal) => {
             lastExit = { code, signal };
             log?.write(
@@ -525,7 +526,12 @@ export function createSingleDesktopRuntimeSessionPort({
           stdio: ["ignore", "ignore", "pipe"],
           ...(process.platform === "win32" ? {} : POSIX_PROCESS_GROUP_SPAWN_OPTIONS),
         },
-        ...(options.spawnProcess === undefined ? {} : { spawnProcess: options.spawnProcess }),
+        spawnProcess: ((command: string, args: readonly string[], spawnOptions: SpawnOptions) => {
+          const child = (options.spawnProcess ?? spawn)(command, args, spawnOptions);
+          // Start draining before containment/handshake: an early exit can race both.
+          output = attachRuntimeOutput(child, log);
+          return child;
+        }) as typeof spawn,
       });
       processPort = port;
       await port.start(binding);
@@ -589,9 +595,18 @@ export function createSingleDesktopRuntimeSessionPort({
       return session;
     } catch (error) {
       log?.write("error", "runtime.launch.fail", `generation=${launchGeneration} ${errorDetail(error)}`);
-      rememberUnavailable(classifyLaunchFailure(error));
+      const failure = classifyLaunchFailure(error);
+      rememberUnavailable(failure);
       await stopCurrent("replace");
+      const stderr = await output?.failureTail();
+      if (stderr) {
+        const reason = `${failure.reason}\n${desktopText("启动错误输出（末尾）：", "Startup stderr (tail):")}\n${stderr}`;
+        rememberUnavailable({ ...failure, reason });
+        throw new Error(reason, { cause: error });
+      }
       throw error;
+    } finally {
+      output?.discardStartupTail();
     }
   }
 
@@ -649,14 +664,14 @@ export function createSingleDesktopRuntimeSessionPort({
 
 const MAX_RUNTIME_LOG_LINE_CHARS = 16_384;
 
-function attachRuntimeOutput(child: ChildProcess, log: HostLog | undefined): void {
-  if (log === undefined) {
-    // stderr is spawned as a pipe, so an unread stream buffers inside Node
-    // without bound. Nothing to log it into means it still has to be drained.
-    child.stdout?.resume();
-    child.stderr?.resume();
-    return;
-  }
+function attachRuntimeOutput(child: ChildProcess, log: HostLog | undefined) {
+  let startupTail = "";
+  let capturing = true;
+  let stderrEnded = !child.stderr;
+  let finishStderr!: () => void;
+  const stderrDone = new Promise<void>(resolve => { finishStderr = resolve; });
+  if (stderrEnded) finishStderr();
+  const discardStartupTail = () => { capturing = false; startupTail = ""; };
   const pipe = (stream: NodeJS.ReadableStream | null | undefined, event: "runtime.stdout" | "runtime.stderr"): void => {
     if (!stream) return;
     const decoder = new StringDecoder("utf8");
@@ -664,10 +679,11 @@ function attachRuntimeOutput(child: ChildProcess, log: HostLog | undefined): voi
     const emitLine = (raw: string): void => {
       const trimmed = raw.trim();
       if (trimmed.length > 0) {
-        log.write("info", event, trimmed);
+        log?.write("info", event, trimmed);
       }
     };
     const consume = (text: string): void => {
+      if (capturing && event === "runtime.stderr") startupTail = (startupTail + text).slice(-MAX_RUNTIME_LOG_LINE_CHARS);
       buffer += text;
       let newline = buffer.indexOf("\n");
       while (newline >= 0) {
@@ -682,19 +698,47 @@ function attachRuntimeOutput(child: ChildProcess, log: HostLog | undefined): voi
       }
     };
     stream.on("data", (chunk: Buffer | string) => {
+      if (!log && (!capturing || event !== "runtime.stderr")) return;
       consume(typeof chunk === "string" ? chunk : decoder.write(chunk));
     });
+    let ended = false;
     const flushTail = (): void => {
+      if (ended) return;
+      ended = true;
       const tail = decoder.end();
-      if (tail.length > 0) buffer += tail;
+      if (tail.length > 0) consume(tail);
       if (buffer.length > 0) {
         emitLine(buffer);
         buffer = "";
       }
+      if (event === "runtime.stderr") { stderrEnded = true; finishStderr(); }
     };
     stream.once("end", flushTail);
     stream.once("close", flushTail);
   };
   pipe(child.stdout, "runtime.stdout");
   pipe(child.stderr, "runtime.stderr");
+  return {
+    discardStartupTail,
+    async failureTail(): Promise<string> {
+      // exit precedes stdio close; a descendant may keep a pipe open, so do not
+      // wait indefinitely to report a startup failure.
+      if (!stderrEnded) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([stderrDone, new Promise<void>(resolve => { timer = setTimeout(resolve, 100); })]);
+        } finally { if (timer !== undefined) clearTimeout(timer); }
+      }
+      let redacted = stripVTControlCharacters(startupTail).replace(
+        /(\b(?:token|api[_-]?key|secret|password|authorization)["']?\s*[:=]\s*)(?:Bearer\s+)?(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/giu,
+        "$1[redacted]",
+      );
+      for (let i = 0; i < 1_024; i++) {
+        const next = redactText(redacted);
+        if (next === redacted) break;
+        redacted = next;
+      }
+      return redacted.slice(-4_096).trim();
+    },
+  };
 }

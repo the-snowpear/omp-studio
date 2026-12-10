@@ -1,7 +1,7 @@
 import { WorkspaceTabs, WorkspacePanel } from "./workspaces/Workspace";
 import { DisassemblerPane } from "./capabilities/DisassemblerPane";
 import { SkillsharePane } from "./skillshare/SkillsharePane";
-import { loadLearnedSkills, loadRuntimeSkills, runtimeSkillToPreview, useRuntimeSkillsRefresh } from "./skills/runtimeSkills";
+import { loadLearnedSkills, loadRuntimeSkills, mergeRuntimeSkills, useRuntimeSkillsRefresh } from "./skills/runtimeSkills";
 import { ForgetSkillDialog } from "./skills/ForgetSkillDialog";
 import { ManagedSkillProvenance } from "./skills/ManagedSkillProvenance";
 import { ResourcesPane } from "./capabilities/ResourcesPane";
@@ -12,11 +12,13 @@ import { createPortal } from "react-dom";
 import type {
   ClientBootstrap,
   ConfigWriteResult,
+  ExtensibilityReadModel,
   McpServerRecord,
   McpTestResult,
+  SkillSelector,
   StudioClient,
 } from "@omp-studio/client-contract";
-import type { OperatorCommandManifest } from "@omp-studio/studio-protocol";
+import type { OperatorCommandManifest, RuntimeSkillIdentity } from "@omp-studio/studio-protocol";
 import { Icon, type IconName } from "./icons";
 import { ToastHost } from "./ToastHost";
 import { tabPaneClass, tabPaneRole, useOverlappingTabs } from "./pageTransition";
@@ -35,7 +37,7 @@ import {
   slashNeedsArgs,
   type StudioSlashCommand,
 } from "./composer/commands";
-import { pluginToPreview, skillToPreview } from "./extensibilityMap";
+import { pluginToPreview } from "./extensibilityMap";
 import { hostErrorMessage, waitReceipt } from "./hostError";
 import {
   createPreviewDrawerItems,
@@ -106,11 +108,32 @@ function previewPlugins(zh: boolean): PluginPreview[] {
 }
 
 function scopeOf(t: TFunc, skill: SkillPreview): { cls: "global" | "builtin" | "project"; label: string } {
+  if (skill.learned || skill.scope === "learned") return { cls: "global", label: t("skills.scopeLearned") };
   if (skill.scope === "global") return { cls: "global", label: t("capabilities.scopeGlobal") };
   if (skill.scope === "builtin") return { cls: "builtin", label: t("capabilities.scopeBuiltin") };
   if (skill.scope === "runtime") return { cls: "builtin", label: t("skills.scopeRuntime") };
-  if (skill.scope === "learned") return { cls: "global", label: t("skills.scopeLearned") };
   return { cls: "project", label: t("capabilities.scopeProject") };
+}
+
+function skillSourceLabel(t: TFunc, skill: SkillPreview): string {
+  if (skill.providerId === "omp-plugins") return t("capabilities.sourcePlugin");
+  if (skill.providerId === "claude-plugins") return t("capabilities.sourceClaudePlugin");
+  if (skill.providerId === "omp-managed") return t("capabilities.sourceManaged");
+  return skill.src;
+}
+
+function skillSelectorOf(skill: SkillPreview): SkillSelector | undefined {
+  if (skill.scope === "builtin") return undefined;
+  if (skill.fileId) return { fileId: skill.fileId };
+  if (!skill.hostInventory) return undefined;
+  return {
+    name: skill.name,
+    ...(skill.scope === "workspace" ? { scope: "project" } : skill.scope === "global" ? { scope: "user" } : {}),
+  };
+}
+
+function skillBusyKey(skill: SkillPreview): string {
+  return skill.fileId ?? `${skill.scope}:${skill.name}`;
 }
 
 function Switch({ on, label, onToggle, disabled }: { on: boolean; label: string; onToggle: () => void; disabled?: boolean }) {
@@ -148,8 +171,8 @@ function Stepper({ loaded, session, configuredOnly }: { loaded: boolean; session
   return (
     <span className="cap-stepper" role="group" aria-label={t("capabilities.stepperAria")}>
       {seg(true, t("capabilities.configured"))}
-      {seg(configuredOnly ? false : loaded, configuredOnly ? t("capabilities.loadedUnknown") : t("capabilities.loaded"))}
-      {seg(configuredOnly ? false : session, configuredOnly ? t("capabilities.sessionUnknown") : t("capabilities.sessionAvailable"))}
+      {seg(!configuredOnly && loaded, t(configuredOnly ? "capabilities.loadedUnknown" : loaded ? "capabilities.loaded" : "capabilities.notLoaded"))}
+      {seg(!configuredOnly && session, t(configuredOnly ? "capabilities.sessionUnknown" : session ? "capabilities.sessionAvailable" : "capabilities.sessionUnavailable"))}
     </span>
   );
 }
@@ -229,7 +252,14 @@ export function CapabilitiesPage({
   const canReadLearned = runtimeAvailable && supports("skills.managed.list");
   const canForget = preview || (runtimeAvailable && !!sessionId && supports("skills.managed.delete"));
   const [tab, setTab] = useState<CapTab>("skills");
-  const [realSkills, setRealSkills] = useState<SkillPreview[]>([]);
+  const [skillRead, setSkillRead] = useState<{
+    client: StudioClient;
+    inventory: ExtensibilityReadModel;
+    runtime?: { sessionId: string; identities: readonly RuntimeSkillIdentity[] };
+  }>();
+  const read = skillRead?.client === client ? skillRead : undefined;
+  const inventory = read?.inventory;
+  const runtimeSkills = read?.runtime?.sessionId === sessionId ? read?.runtime?.identities : undefined;
   const [realLearnedSkills, setRealLearnedSkills] = useState<SkillPreview[]>([]);
   const [previewSkillOverrides, setPreviewSkillOverrides] = useState<Record<string, boolean | null>>({});
   const [forgetting, setForgetting] = useState<string>();
@@ -237,14 +267,13 @@ export function CapabilitiesPage({
     const override = previewSkillOverrides[skill.name];
     return override === null ? [] : [{ ...skill, enabled: override ?? skill.enabled }];
   }) : [], [preview, previewSkillOverrides, zh]);
-  const skills = preview ? demoSkills : realSkills;
+  const skills = useMemo(() => preview ? demoSkills : inventory ? mergeRuntimeSkills(inventory, runtimeSkills ?? []) : [], [preview, demoSkills, inventory, runtimeSkills]);
   const learnedSkills = preview ? demoSkills.filter(skill => skill.learned) : realLearnedSkills;
-  const [realPlugins, setRealPlugins] = useState<PluginPreview[]>([]);
   const [previewPluginOverrides, setPreviewPluginOverrides] = useState<Record<string, boolean>>({});
   const plugins = useMemo(() => preview ? previewPlugins(zh).map(plugin => {
     const override = previewPluginOverrides[plugin.name];
     return override === undefined ? plugin : { ...plugin, enabled: override };
-  }) : realPlugins, [preview, previewPluginOverrides, realPlugins, zh]);
+  }) : inventory?.plugins.map(pluginToPreview) ?? [], [preview, previewPluginOverrides, inventory, zh]);
   const [previewMcpOverrides, setPreviewMcpOverrides] = useState<Record<string, Partial<Pick<PreviewMcp, "status" | "instructions">>>>({});
   const mcp = useMemo(() => preview ? createPreviewMcp(zh).map(server => ({ ...server, ...previewMcpOverrides[server.name] })) : [], [preview, previewMcpOverrides, zh]);
   const [mcpServers, setMcpServers] = useState<McpServerRecord[]>([]);
@@ -283,67 +312,79 @@ export function CapabilitiesPage({
   );
 
   const refreshEpoch = useRef(0);
+  const refreshCurrent = useRef<() => Promise<void>>(null);
   const refresh = useCallback(async () => {
     const epoch = ++refreshEpoch.current;
     if (preview) {
-      setRealPlugins([]);
+      setSkillRead(undefined);
+      setRealLearnedSkills([]);
       setMcpServers([]);
       setCommandManifest(undefined);
       setLoadError(null);
       return;
     }
-    const [skillsResult, mcpResult, manifestResult] = await Promise.allSettled([
-      client.query("skills.get", {}),
+    const skills = client.query("skills.get", {});
+    const otherReads = Promise.allSettled([
       client.query("mcp.get", {}),
       client.query("commands.getManifest", {}),
-    ]);
-    if (epoch !== refreshEpoch.current) return;
-    let identityError: LocalizedMessage | null = null;
-    let nextSkills: SkillPreview[] = [];
-    let nextLearned: SkillPreview[] = [];
-    let nextPlugins: PluginPreview[] = [];
-    if (skillsResult.status === "fulfilled") {
-      const inventory = skillsResult.value;
-      try {
-        nextLearned = await loadLearnedSkills(client, inventory, canReadLearned && skillsView === "learned" ? sessionId : undefined);
-      } catch (error) {
-        identityError = hostErrorMessage(error, "") || { key: "skills.learnedReadFailed" };
+    ]).then(([mcpResult, manifestResult]) => {
+      if (epoch === refreshEpoch.current) {
+        setMcpServers(mcpResult.status === "fulfilled" ? [...mcpResult.value.servers] : []);
+        setCommandManifest(manifestResult.status === "fulfilled" ? manifestResult.value : undefined);
       }
-      if (sessionId) {
-        try {
-          const identities = await loadRuntimeSkills(client, sessionId);
-          if (epoch !== refreshEpoch.current) return;
-          nextSkills = identities.map(skill => runtimeSkillToPreview(skill, inventory));
-        } catch (error) {
-          if (epoch !== refreshEpoch.current) return;
-          nextSkills = [];
-          identityError = hostErrorMessage(error, "") || { key: "skills.runtimeUnavailable" };
-        }
-      } else nextSkills = skillsResult.value.skills.map(skillToPreview);
-      nextPlugins = skillsResult.value.plugins.map(pluginToPreview);
-    }
+      return mcpResult;
+    });
+    const [skillsResult] = await Promise.allSettled([skills]);
     if (epoch !== refreshEpoch.current) return;
-    setRealSkills(nextSkills);
-    setRealLearnedSkills(nextLearned);
-    setRealPlugins(nextPlugins);
-    if (mcpResult.status === "fulfilled") {
-      setMcpServers([...mcpResult.value.servers]);
-    } else {
-      setMcpServers([]);
+    if (skillsResult.status === "rejected") {
+      setSkillRead(undefined);
+      setRealLearnedSkills([]);
+      setLoadError(hostErrorMessage(skillsResult.reason, "") || { key: "skills.readFailed" });
+      await otherReads;
+      return;
     }
-    setCommandManifest(manifestResult.status === "fulfilled" ? manifestResult.value : undefined);
-    const loadError = skillsResult.status === "rejected"
-      ? hostErrorMessage(skillsResult.reason, "") || { key: "skills.readFailed" }
-      : mcpResult.status === "rejected"
+
+    const inventory = skillsResult.value;
+    setSkillRead(current => ({
+      client,
+      inventory,
+      ...(current?.client === client && current.runtime?.sessionId === sessionId ? { runtime: current.runtime } : {}),
+    }));
+    setLoadError(inventory.unavailableReason ?? null);
+    const learnedRead = loadLearnedSkills(client, inventory, canReadLearned && skillsView === "learned" ? sessionId : undefined).then(
+      learned => { if (epoch === refreshEpoch.current) setRealLearnedSkills(learned); },
+      error => {
+        if (epoch === refreshEpoch.current) setRealLearnedSkills([]);
+        return hostErrorMessage(error, "") || { key: "skills.learnedReadFailed" };
+      },
+    );
+    const runtimeRead = sessionId ? loadRuntimeSkills(client, sessionId).then(
+      identities => {
+        if (epoch === refreshEpoch.current) setSkillRead({ client, inventory, runtime: { sessionId, identities } });
+      },
+      error => {
+        if (epoch === refreshEpoch.current) setSkillRead({ client, inventory });
+        return hostErrorMessage(error, "") || { key: "skills.runtimeUnavailable" };
+      },
+    ) : undefined;
+    void Promise.all([runtimeRead, learnedRead, otherReads]).then(([runtimeError, learnedError, mcpResult]) => {
+      if (epoch !== refreshEpoch.current) return;
+      const loadError = mcpResult.status === "rejected"
         ? hostErrorMessage(mcpResult.reason, "") || { key: "capabilities.mcpReadFailed" }
-        : skillsResult.value.unavailableReason ?? mcpResult.value.unavailableReason ?? null;
-    setLoadError(identityError ?? loadError);
+        : inventory.unavailableReason ?? mcpResult.value.unavailableReason ?? null;
+      setLoadError(runtimeError ?? learnedError ?? loadError);
+    });
+    await otherReads;
   }, [canReadLearned, client, preview, sessionId, skillsView]);
   useRuntimeSkillsRefresh(client, refresh);
 
   useEffect(() => {
+    refreshCurrent.current = refresh;
     void refresh();
-    return () => { refreshEpoch.current += 1; };
+    return () => {
+      refreshCurrent.current = null;
+      refreshEpoch.current += 1;
+    };
   }, [refresh]);
 
   const counts: Record<CapTab, number> = {
@@ -362,13 +403,15 @@ export function CapabilitiesPage({
     if (intent.name) setHighlight(intent.name);
   }, []);
 
+  const focusedIntent = useRef<string | null>(null);
   useEffect(() => {
-    if (!highlight || incoming !== tab) return;
+    if (!highlight || incoming !== tab || focusedIntent.current === highlight) return;
     const el = itemRefs.current.get(highlight);
     if (!el) return;
-    el.focus();
+    focusedIntent.current = highlight;
+    el.focus({ preventScroll: true });
     el.scrollIntoView({ block: "nearest" });
-  }, [tab, incoming, highlight]);
+  }, [tab, incoming, highlight, skills, learnedSkills, plugins, mcp, mcpServers, slash]);
 
   const bindItem = (name: string) => (node: HTMLElement | null) => {
     if (node) itemRefs.current.set(name, node);
@@ -405,8 +448,10 @@ export function CapabilitiesPage({
       if (marks) toast(t("capabilities.demoOpenedDir"));
       return;
     }
+    const selector = skillSelectorOf(skill);
+    if (!selector) return;
     try {
-      const handle = await client.command("skills.reveal", { name: skill.name, ...(skill.managedScope && { scope: skill.managedScope }) });
+      const handle = await client.command("skills.reveal", selector);
       const receipt = await waitReceipt<ConfigWriteResult>(client, handle.requestId);
       toast(receipt.message ?? t("capabilities.openedSkillDir", { name: skill.name, fileManager: fileManagerName(t) }));
     } catch (error) {
@@ -439,7 +484,7 @@ export function CapabilitiesPage({
         const handle = await client.command("mcp.refresh", { name: item.name });
         const receipt = await waitReceipt<ConfigWriteResult>(client, handle.requestId);
         toast(receipt.message ?? t("capabilities.refreshedConfig"));
-        await refresh();
+        await refreshCurrent.current?.();
       } catch (error) {
         toast(hostErrorMessage(error, t("capabilities.refreshFailed")));
       }
@@ -461,7 +506,7 @@ export function CapabilitiesPage({
         });
         const result = await waitReceipt<McpTestResult>(client, handle.requestId);
         toast(result.ok ? (result.detail || t("capabilities.connectedTools", { count: result.toolCount ?? 0 })) : result.detail);
-        await refresh();
+        await refreshCurrent.current?.();
       } catch (error) {
         toast(hostErrorMessage(error, t("capabilities.testConnectionFailed")));
       }
@@ -510,19 +555,22 @@ export function CapabilitiesPage({
       setPreviewSkillOverrides(current => ({ ...current, [skill.name]: !skill.enabled }));
       return;
     }
+    const selector = skillSelectorOf(skill);
+    if (!selector) return;
+    const busyKey = skillBusyKey(skill);
     const next = !skill.enabled;
-    setSkillBusy((current) => new Set(current).add(skill.name));
+    setSkillBusy((current) => new Set(current).add(busyKey));
     try {
-      const handle = await client.command("skills.setEnabled", { name: skill.name, enabled: next, ...(skill.managedScope && { scope: skill.managedScope }) });
+      const handle = await client.command("skills.setEnabled", { ...selector, enabled: next });
       const receipt = await waitReceipt<ConfigWriteResult>(client, handle.requestId);
       toast(receipt.message ?? (next ? t("common.enabled") : t("common.disabled")));
-      await refresh();
+      await refreshCurrent.current?.();
     } catch (error) {
-      toast(error instanceof Error ? error.message : t("capabilities.skillToggleFailed"));
+      toast(hostErrorMessage(error, t("capabilities.skillToggleFailed")));
     } finally {
       setSkillBusy((current) => {
         const nextSet = new Set(current);
-        nextSet.delete(skill.name);
+        nextSet.delete(busyKey);
         return nextSet;
       });
     }
@@ -545,7 +593,7 @@ export function CapabilitiesPage({
       const handle = await client.command("plugins.setEnabled", { name: plugin.name, enabled: next });
       const receipt = await waitReceipt<ConfigWriteResult>(client, handle.requestId);
       toast(receipt.message ?? (next ? t("common.enabled") : t("common.disabled")));
-      await refresh();
+      await refreshCurrent.current?.();
     } catch (error) {
       toast(error instanceof Error ? error.message : t("capabilities.pluginToggleFailed"));
     } finally {
@@ -569,7 +617,7 @@ export function CapabilitiesPage({
       });
       const receipt = await waitReceipt<ConfigWriteResult>(client, handle.requestId);
       toast(receipt.message ?? (next ? t("common.enabled") : t("common.disabled")));
-      await refresh();
+      await refreshCurrent.current?.();
     } catch (error) {
       toast(error instanceof Error ? error.message : t("capabilities.mcpToggleFailed"));
     } finally {
@@ -588,7 +636,7 @@ export function CapabilitiesPage({
         const handle = await client.command("mcp.setInstructions", {name:server.name,scope:server.scope,enabled:server.instructions === false});
         const receipt = await waitReceipt<ConfigWriteResult>(client, handle.requestId);
         toast(receipt.message ?? { key: "capabilities.mcpInstructionsUpdated" });
-        await refresh();
+        await refreshCurrent.current?.();
       } catch (error) { toast(hostErrorMessage(error, "") || { key: "capabilities.mcpInstructionsFailed" }); }
     });
   };
@@ -597,7 +645,7 @@ export function CapabilitiesPage({
     const rows = learnedOnly ? learnedSkills : skills;
     const fail = skills.filter((skill) => Boolean(skill.error)).length;
     const disabled = skills.filter((skill) => skill.enabled === false).length;
-    const ok = preview ? skills.filter((skill) => skill.session).length : skills.length - fail - disabled;
+    const ok = skills.filter(skill => preview ? skill.session : skill.enabled && !skill.error).length;
     return (
       <>
 
@@ -613,7 +661,11 @@ export function CapabilitiesPage({
         {withUniqueDrawerKeys(rows).map(({ item: skill, key }) => {
           const scope = scopeOf(t, skill);
           const tone = skill.error ? "amber" : preview ? (skill.session ? "purple" : "gray") : "purple";
+          const source = skillSourceLabel(t, skill);
           const sourcePath = skill.path && skill.path !== skill.src ? skill.path : "";
+          const selector = skillSelectorOf(skill);
+          const fileUnavailable = skill.scope === "builtin" || (!preview && !selector);
+          const busyKey = skillBusyKey(skill);
           return (
             <div
               key={key}
@@ -629,9 +681,9 @@ export function CapabilitiesPage({
                     <span className="cap-item-name">{skill.name}</span>
                     {learnedOnly ? <span className="chip xs cap-learned-chip"><Icon name="sparkles" extra="xs" />{t("skills.learned")}</span>
                       : <span className={`cap-scope ${scope.cls}`}>{scope.label}</span>}
-                    {skill.src ? <span className="chip outline xs">{skill.src}</span> : null}
+                    {source ? <span className="chip outline xs">{source}</span> : null}
                   </div>
-                  {!learnedOnly ? <Stepper loaded={skill.loaded} session={skill.session} configuredOnly={!preview && !sessionId} /> : null}
+                  {!learnedOnly ? <Stepper loaded={skill.loaded} session={skill.session} configuredOnly={!preview && runtimeSkills === undefined} /> : null}
                 </div>
                 <div className="cap-item-actions">
                   {learnedOnly ? <button type="button" className="btn small outline danger" disabled={!canForget}
@@ -639,27 +691,24 @@ export function CapabilitiesPage({
                     data-tip={!canForget ? t("skills.forgetUnavailable") : undefined}
                     onClick={() => setForgetting(skill.name)}>
                     <Icon name="trash" extra="sm" />{t("skills.forget")}
-                  </button> : <>{preview ? (
-                    <Switch
-                      on={skill.enabled}
-                      label={t("capabilities.toggleSkillAria", { name: skill.name })}
-                      onToggle={() => void toggleSkill(skill)}
-                    />
-                  ) : skill.scope === "builtin" || (sessionId && !skill.managedScope) ? (
-                    <Disabled className="switch" tip={sessionId && !skill.managedScope ? (zh ? "Runtime 身份不支持按名称修改" : "Runtime identities cannot be changed by name") : t("capabilities.scopeBuiltin")}>
+                  </button> : <>{!preview && fileUnavailable ? (
+                    <Disabled className="switch" tip={skill.scope === "builtin" ? t("capabilities.scopeBuiltin") : t("capabilities.skillFileUnavailable")}>
                       <span className="sr-only">{t("capabilities.toggleSkillAria", { name: skill.name })}</span>
                     </Disabled>
                   ) : (
                     <Switch
                       on={skill.enabled}
                       label={t("capabilities.toggleSkillAria", { name: skill.name })}
-                      disabled={skillBusy.has(skill.name)}
+                      disabled={!preview && skillBusy.has(busyKey)}
                       onToggle={() => void toggleSkill(skill)}
                     />
                   )}
                   <Disabled className="btn small outline" tip={CONTRACT.view}>{t("capabilities.viewDetails")}</Disabled>
-                  {skill.scope === "builtin" || (sessionId && !skill.managedScope) ? (
-                    <Disabled className="icon-btn small" tip={CONTRACT.builtinDir}><Icon name="folder-open" extra="sm" /></Disabled>
+                  {fileUnavailable ? (
+                    <Disabled className="icon-btn small" tip={skill.scope === "builtin" ? CONTRACT.builtinDir : t("capabilities.skillFileUnavailable")}>
+                      <Icon name="folder-open" extra="sm" />
+                      <span className="sr-only">{t("capabilities.openSourceDirAria", { name: skill.name })}</span>
+                    </Disabled>
                   ) : (
                     <button
                       type="button"

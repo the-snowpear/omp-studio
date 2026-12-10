@@ -15,7 +15,10 @@ export type SkillPreview = {
   conflict?: boolean;
   learned?: boolean;
   provenance?: ManagedSkillProvenanceView;
-  managedScope?: "user" | "project";
+  fileId?: string;
+  providerId?: string;
+  /** True when the row originates from Host `skills.get` (including older Hosts without `fileId`). */
+  hostInventory?: boolean;
   name: string;
   desc: string;
   src: string;
@@ -366,6 +369,7 @@ export function matchesDrawerQuery(item: DrawerItem, query: string): boolean {
  */
 export function drawerItemKey(item: DrawerItem): string {
   if (item.kind === "plugin") return `plugin:${item.src}:${item.name}`;
+  if (item.fileId) return `skill:file:${item.fileId}`;
   if (item.learned) return `skill:managed:${item.name}`;
   return `skill:${item.scope}:${item.src}:${item.name}`;
 }

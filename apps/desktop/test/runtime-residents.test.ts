@@ -19,6 +19,8 @@ import type {
   DesktopRuntimeSessionPort,
 } from "../src/host-composition.js";
 import { createDesktopRuntimeSessionPort, type DesktopRuntimeSessionPortOptions } from "../src/runtime-session.js";
+import { getDesktopLanguage, setDesktopLanguage } from "../src/desktop-language-shared.js";
+import { SessionWorkspaceConflictError } from "../src/runtime-session-shared.js";
 
 const WORKSPACE_A = { workspaceId: "workspace-a", cwd: "C:/workspace" };
 const WORKSPACE_B = { workspaceId: "workspace-b", cwd: "C:/other" };
@@ -299,6 +301,31 @@ test("missing-model recovery preserves the current worker and forwards only the 
  } finally { await port.stop(); }
 });
 
+
+test("background update blockers name their project and session across live language changes", async () => {
+  const { port, publish, stopped } = createHarness();
+  const previousLanguage = getDesktopLanguage();
+  try {
+    await port.start(context);
+    await port.openContextSession!(WORKSPACE_B, { kind: "resume", sessionId: "waiting-background" });
+    publish("waiting-background", { sessionTitle: "Review changes", pendingInteraction: { owner: "gui", request: { kind: "approval" } } as never });
+    for (const language of ["zh", "en", "zh"] as const) {
+      setDesktopLanguage(language);
+      const blocker = port.updateRestartBlocker!()!;
+      assert.match(blocker, /other/);
+      assert.match(blocker, /Review changes/);
+      assert.match(blocker, language === "zh" ? /项目.*待完成的交互/ : /project.*pending interactions/);
+      await assert.rejects(port.openContextSession!(WORKSPACE_B, { kind: "resume", sessionId: "fresh-1" }), error => {
+        assert.ok(error instanceof SessionWorkspaceConflictError);
+        assert.match(error.message, language === "zh" ? /侧栏.*无需重装/ : /sidebar.*reinstalling Runtime is not needed/);
+        return true;
+      });
+    }
+    assert.deepEqual(stopped, []);
+    publish("waiting-background", { pendingInteraction: undefined });
+    assert.equal(port.updateRestartBlocker!(), undefined);
+  } finally { setDesktopLanguage(previousLanguage); await port.stop(); }
+});
 
 test("native PTY demand notifies once per wait and respects the runtime notification setting", async () => {
   const notifications: string[] = [];

@@ -1,7 +1,7 @@
 /** Shared options for resident coordination and single Runtime workers. */
 import type { spawn } from "node:child_process";
 import type { Socket } from "node:net";
-import type { RuntimeContainmentPort, SessionLeaseStore, WindowsBridgeAclPort } from "@omp-studio/studio-host";
+import type { RuntimeContainmentPort, SessionLeaseStore, WindowsBridgeAclPort, WorkspaceRegistry } from "@omp-studio/studio-host";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import type { DesktopRuntimeSession, DesktopRuntimeSessionContext, DesktopRuntimeSessionPort } from "./host-composition.js";
 import type { HostLog } from "./host-log.js";
@@ -24,6 +24,8 @@ export interface DesktopRuntimeSessionPortOptions {
   readonly onPtyInputWait?: (wait: NonNullable<OperatorStateSnapshot["ptyInputWaits"]>[number]) => void;
   readonly managedBrowser?: boolean;
   readonly memoryCredentials?: MemoryCredentialProvider;
+  /** Current registry truth for saved restore identities and diagnostic project names. */
+  readonly workspaces?: Pick<WorkspaceRegistry, "get" | "list">;
   /** Bridge token state lives under `<profile>/<bridgeDirectoryName>`; defaults to `bridge`. */
   readonly bridgeDirectoryName?: string;
   /** Injectable current-user ACL provider for the bridge directory/token. */

@@ -19,6 +19,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@noble/hashes": "2.3.0",
     "@omp-studio/studio-protocol": "0.2.15"
   }
 }

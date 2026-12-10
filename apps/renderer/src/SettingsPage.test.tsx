@@ -160,6 +160,70 @@ describe("settings navigation and real preferences", () => {
     expect(window.localStorage.getItem("omp.appSettings")).toContain('"theme":"light"');
   });
 
+  it.each([false, true])("changes and resets terminal right-click behavior without leaking preview preferences (preview=%s)", async preview => {
+    updateAppSettings({ theme: "dark", restoreLastProject: false });
+    const stored = localStorage.getItem("omp.appSettings");
+    renderSettings({ preview }); openTab("工具与终端");
+    const control = screen.getByRole("combobox", { name: "鼠标右键行为" });
+    expect(control.textContent).toBe("弹出上下文菜单");
+    expect(control.closest(".set-section")?.querySelector("h4")?.textContent).toBe("集成终端");
+    selectOption(control, "有选区即复制，无选区即粘贴");
+    expect(control.textContent).toBe("有选区即复制，无选区即粘贴");
+    expect(getAppSettings().terminalRightClickBehavior).toBe(preview ? "menu" : "copyPaste");
+    if (preview) expect(localStorage.getItem("omp.appSettings")).toBe(stored);
+    else expect(localStorage.getItem("omp.appSettings")).toContain('"terminalRightClickBehavior":"copyPaste"');
+    openTab("常规与通知"); openTab("工具与终端");
+    expect(screen.getByRole("combobox", { name: "鼠标右键行为" }).textContent).toBe("有选区即复制，无选区即粘贴");
+    fireEvent.click(screen.getByRole("button", { name: "恢复终端默认值" }));
+    expect(control.textContent).toBe("弹出上下文菜单");
+    expect(getAppSettings().terminalRightClickBehavior).toBe("menu");
+    expect(getAppSettings().theme).toBe("dark"); expect(getAppSettings().restoreLastProject).toBe(false);
+    if (preview) expect(localStorage.getItem("omp.appSettings")).toBe(stored);
+  });
+
+  it.each([false, true])("finds terminal right-click behavior by configuration key and focuses the actual setting (preview=%s)", async preview => {
+    renderSettings({ preview, language: "en" });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "terminalRightClickBehavior" } });
+    fireEvent.click(screen.getByRole("button", { name: /Right-click behavior.*Tools and terminal/ }));
+    expect(screen.getByRole("tab", { name: "Tools and terminal" }).getAttribute("aria-selected")).toBe("true");
+    const control = await screen.findByRole("combobox", { name: "Right-click behavior" });
+    await waitFor(() => expect(control.closest(".set-row")?.classList.contains("settings-search-highlight")).toBe(true));
+    expect(document.activeElement).toBe(control);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "right click" } });
+    expect(screen.getByRole("button", { name: /Right-click behavior.*Tools and terminal/ })).toBeTruthy();
+  });
+
+  it.each([false, true])("preserves the terminal preference during zh → en → zh on the mounted settings page (preview=%s)", preview => {
+    localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
+    const surface = (language: "zh" | "en") => <PreviewModeProvider switchEnabled><I18nProvider forcedLanguage={language}><BackgroundProvider preview={preview} theme="light">
+      <SettingsPage onSetApprovalMode={vi.fn()} />
+    </BackgroundProvider></I18nProvider></PreviewModeProvider>;
+    const view = render(surface("zh")); openTab("工具与终端");
+    const control = screen.getByRole("combobox", { name: "鼠标右键行为" });
+    selectOption(control, "有选区即复制，无选区即粘贴");
+    view.rerender(surface("en"));
+    expect(screen.getByRole("combobox", { name: "Right-click behavior" })).toBe(control);
+    expect(control.textContent).toBe("Copy selection, or paste when nothing is selected");
+    expect(screen.getByRole("heading", { name: "Integrated terminal" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reset terminal settings" })).toBeTruthy();
+    view.rerender(surface("zh"));
+    expect(screen.getByRole("combobox", { name: "鼠标右键行为" })).toBe(control);
+    expect(control.textContent).toBe("有选区即复制，无选区即粘贴");
+    expect(screen.getByRole("heading", { name: "集成终端" })).toBeTruthy();
+    if (preview) expect(localStorage.getItem("omp.appSettings")).toBeNull();
+  });
+
+  it("restores persisted terminal behavior and defaults older preferences to the menu", () => {
+    __resetAppSettingsForTests('{"theme":"dark"}');
+    expect(getAppSettings().terminalRightClickBehavior).toBe("menu");
+    const view = renderSettings(); openTab("工具与终端");
+    selectOption(screen.getByRole("combobox", { name: "鼠标右键行为" }), "有选区即复制，无选区即粘贴");
+    const stored = localStorage.getItem("omp.appSettings");
+    view.unmount(); __resetAppSettingsForTests(stored);
+    renderSettings(); openTab("工具与终端");
+    expect(screen.getByRole("combobox", { name: "鼠标右键行为" }).textContent).toBe("有选区即复制，无选区即粘贴");
+  });
+
   it.each([false, true])("saves and searches the archive confirmation preference (preview=%s)", async preview => {
     const mounted = renderSettings({ preview });
     openTab("对话与输入");
