@@ -13,7 +13,7 @@ import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
 import { ConversationWorkspaceStore, WORKSPACE_STORAGE_KEY } from "./conversationWorkspace/store";
 import { __resetComposerDraftBooksForTests, sessionComposerDraftBook } from "./composer/draftStore";
 import { DRAFT_RESCUE_KEY, getDefaultDraftPersistence } from "./composer/draftPersistence";
-import { sanitizeForPersistence, type PersistedDraftRecord } from "./composer/draftSanitize";
+import { sanitizeForPersistence, type PersistedDraftBlob, type PersistedDraftRecord } from "./composer/draftSanitize";
 import { snapshotFromDoc, snapshotFromText } from "./composer/serialize";
 import { host, closeConversationTestClients, selector } from "./test/conversationHost";
 import { updateAppSettings } from "./settings/appSettings";
@@ -77,9 +77,10 @@ function seedDraftWindow(workspaceId: WorkspaceId, draftId: string, title: strin
   windows.flush();
 }
 
-function lifecycleHost(archived = false) {
+function lifecycleHost(archived = false, capabilities: typeof contractFixtures.bootstrap.capabilityManifest.capabilities = []) {
   const base = structuredClone(contractFixtures.bootstrap);
   const { snapshot: _snapshot, ...coldBootstrap } = base;
+  const manifest = { ...base.capabilityManifest, capabilities: [...base.capabilityManifest.capabilities, ...capabilities] };
   const history = contractFixtures.queryResponses["history.list"];
   if (!history.ok) throw new Error("Missing history fixture");
   const workspaceId = "lifecycle-workspace" as WorkspaceId;
@@ -98,11 +99,12 @@ function lifecycleHost(archived = false) {
     const listeners = new Set<(event: ClientEvent) => void>();
     return {
       openContext: async next => transport(next),
-      bootstrap: async () => ({ ...coldBootstrap, cursor: String(cursor) as never,
+      bootstrap: async () => ({ ...coldBootstrap, capabilityManifest: manifest, cursor: String(cursor) as never,
         ...(!scope || scope.sessionId ? { snapshot: snapshot(scope?.sessionId) } : {}),
         selected: { workspaceId, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}) }, residents }),
       query: async request => {
         const response = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as any;
+        if (request.queryName === "capabilities.get") response.result = manifest;
         if (request.queryName === "projects.list") response.result = projects();
         if (request.queryName === "residents.list") response.result = residents;
         if (request.queryName === "session.state") response.result = snapshot(scope?.sessionId);
@@ -441,6 +443,13 @@ describe("Composer draft persistence through desktop restart", () => {
     const pending = Promise.withResolvers<void>();
     const h = freshDraftHost(pending.promise);
     const submit = Promise.withResolvers<void>();
+    const save = Promise.withResolvers<void>();
+    const persistence = getDefaultDraftPersistence();
+    const putRecord = persistence.putRecord.bind(persistence);
+    const writes = vi.spyOn(persistence, "putRecord").mockImplementation(async record => {
+      await save.promise;
+      await putRecord(record);
+    });
     const openContext = h.client.openContext.bind(h.client);
     vi.spyOn(h.client, "openContext").mockImplementation(async scope => {
       const contextual = await openContext(scope);
@@ -451,36 +460,51 @@ describe("Composer draft persistence through desktop restart", () => {
       });
       return contextual;
     });
-    seedDraftWindow(h.workspaceId, "initial", "New conversation");
-    const editor = await mountDraft(h);
-    typeDraft(editor, "Draft waiting for session");
-    const book = sessionComposerDraftBook(null, false);
-    const draftId = book.getNewChatsSnapshot()[0]!.key;
-    fireEvent.keyDown(editor, { key: "Enter" });
-    await waitFor(() => expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(1));
-    expect(editor.textContent).toBe("");
-    expect(book.get(draftId)?.text).toBe("Draft waiting for session");
-    act(() => window.dispatchEvent(new Event("pagehide")));
-    let rescue = localStorage.getItem(DRAFT_RESCUE_KEY)!;
-    expect(rescue).toContain("Draft waiting for session");
-    expect(h.calls.some(call => call.name === "core.prompt")).toBe(false);
-    // Settle the simulated transport so its callbacks do not leak into the next mount.
-    h.failNextCommand("core.prompt");
-    await act(async () => pending.resolve());
-    await waitFor(() => expect(book.getRecord(draftId)?.boundSessionId).toBe("chosen-session-1"));
-    expect(editor.textContent).toBe("");
-    expect(book.get(draftId)?.text).toBe("Draft waiting for session");
-    act(() => window.dispatchEvent(new Event("pagehide")));
-    rescue = localStorage.getItem(DRAFT_RESCUE_KEY)!;
-    expect(rescue).toContain("Draft waiting for session");
-    expect(rescue).toContain("chosen-session-1");
-    await act(async () => submit.resolve());
-    await waitFor(() => expect(editor.textContent).toBe("Draft waiting for session"));
-    await restartDrafts();
-    localStorage.setItem(DRAFT_RESCUE_KEY, rescue);
-    await mountDraft(freshDraftHost());
-    await waitFor(() => expect(activeEditor().textContent).toBe("Draft waiting for session"));
-    expect(sessionComposerDraftBook(null, false).getRecord(draftId)?.kind).toBe("new-chat");
+    let book: ReturnType<typeof sessionComposerDraftBook> | undefined;
+    let flushing: Promise<void> | undefined;
+    try {
+      seedDraftWindow(h.workspaceId, "initial", "New conversation");
+      const editor = await mountDraft(h);
+      book = sessionComposerDraftBook(null, false);
+      typeDraft(editor, "Draft waiting for session");
+      const draftId = book.getNewChatsSnapshot()[0]!.key;
+      flushing = book.flush();
+      await waitFor(() => expect(writes).toHaveBeenCalled());
+      fireEvent.keyDown(editor, { key: "Enter" });
+      await waitFor(() => expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(1));
+      expect(editor.textContent).toBe("");
+      expect(book.get(draftId)?.text).toBe("Draft waiting for session");
+      act(() => window.dispatchEvent(new Event("pagehide")));
+      let rescue = localStorage.getItem(DRAFT_RESCUE_KEY)!;
+      expect(rescue).toContain("Draft waiting for session");
+      expect(h.calls.some(call => call.name === "core.prompt")).toBe(false);
+      h.failNextCommand("core.prompt");
+      await act(async () => pending.resolve());
+      await waitFor(() => expect(book!.getRecord(draftId)?.boundSessionId).toBe("chosen-session-1"));
+      expect(editor.textContent).toBe("");
+      expect(book.get(draftId)?.text).toBe("Draft waiting for session");
+      act(() => window.dispatchEvent(new Event("pagehide")));
+      rescue = localStorage.getItem(DRAFT_RESCUE_KEY)!;
+      expect(rescue).toContain("Draft waiting for session");
+      expect(rescue).toContain("chosen-session-1");
+      await act(async () => submit.resolve());
+      await waitFor(() => expect(editor.textContent).toBe("Draft waiting for session"));
+      await act(async () => { save.resolve(); await flushing; await book!.flush(); });
+      await restartDrafts();
+      localStorage.setItem(DRAFT_RESCUE_KEY, rescue);
+      await mountDraft(freshDraftHost());
+      await waitFor(() => expect(activeEditor().textContent).toBe("Draft waiting for session"));
+      book = sessionComposerDraftBook(null, false);
+      expect(book.getRecord(draftId)?.kind).toBe("new-chat");
+    } finally {
+      await act(async () => {
+        pending.resolve(); submit.resolve(); save.resolve();
+        await flushing;
+        await book?.flush();
+      });
+      cleanup();
+      await closeConversationTestClients();
+    }
   });
 
   it("keeps a newer editor draft when an earlier prepared prompt fails", async () => {
@@ -540,7 +564,10 @@ describe("Composer draft persistence through desktop restart", () => {
       preset: { model: { selector, roleId: null }, thinking: "high", approvalMode: "always-ask" }, noContextFiles: true });
     seedDraftWindow(h.workspaceId, "image-draft", "Image draft", true);
     await book.flush();
+    const persistence = getDefaultDraftPersistence();
+    const saved = (await persistence.listRecords())[0]!;
     await restartDrafts();
+    const writes = vi.spyOn(persistence, "putRecord");
     await mountDraft(freshDraftHost());
     const recovered = sessionComposerDraftBook(null, false);
     await waitFor(() => expect(recovered.get("image-draft")?.images[0]?.data).toBe(data));
@@ -554,6 +581,121 @@ describe("Composer draft persistence through desktop restart", () => {
     expect(restoredImage.type === "chip" && restoredImage.chip.id).toBe("stable-image");
     expect(recovered.get("image-draft")?.images[0]?.data).toBe(data);
     expect(recovered.getRecord("image-draft")).toMatchObject({ noContextFiles: true, preset: { thinking: "high", approvalMode: "always-ask" } });
+    expect(recovered.getRecord("image-draft")?.updatedAt).toBe(saved.updatedAt);
+    expect(recovered.getRescueEntries()).toEqual([]);
+    await recovered.flush();
+    expect(writes).not.toHaveBeenCalled();
+    expect(await persistence.readRecord(saved.storageKey)).toEqual(saved);
+  });
+
+  it("leaves timestamps, ordering and storage unchanged when mounting and viewing yesterday's draft", async () => {
+    setupDomEnv();
+    const h = freshDraftHost();
+    const persistence = getDefaultDraftPersistence();
+    const records = [
+      { key: "recent-draft", text: "Recent draft body", updatedAt: Date.parse("2026-12-10T00:00:00Z") },
+      { key: "yesterday-draft", text: "Yesterday draft body", updatedAt: Date.parse("2026-12-09T00:00:00Z") },
+    ].map(({ key, text, updatedAt }) => sanitizeForPersistence({ key, kind: "new-chat", targetId: null,
+      workspaceId: h.workspaceId, snapshot: snapshotFromText(text), updatedAt }, () => "unused")!);
+    for (const record of records) await persistence.putRecord(record);
+    seedDraftWindow(h.workspaceId, records[0]!.key, records[0]!.titlePreview!);
+    const writes = vi.spyOn(persistence, "putRecord");
+    await mountDraft(h);
+    await waitFor(() => expect(activeEditor().textContent).toBe("Recent draft body"));
+    const book = sessionComposerDraftBook(null, false);
+    const summaries = records.map(({ key, updatedAt }) => ({ key, updatedAt }));
+    const currentSummaries = () => book.getNewChatsSnapshot().map(({ key, updatedAt }) => ({ key, updatedAt }));
+    expect(currentSummaries()).toEqual(summaries);
+    expect(book.getRescueEntries()).toEqual([]);
+    await book.flush();
+    expect(writes).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Yesterday draft body" }));
+    await waitFor(() => expect(activeEditor().textContent).toBe("Yesterday draft body"));
+    expect(currentSummaries()).toEqual(summaries);
+    expect(book.getRescueEntries()).toEqual([]);
+    await book.flush();
+    act(() => window.dispatchEvent(new Event("pagehide")));
+    expect(localStorage.getItem(DRAFT_RESCUE_KEY)).toBeNull();
+    expect(writes).not.toHaveBeenCalled();
+    for (const record of records) expect(await persistence.readRecord(record.storageKey)).toEqual(record);
+  });
+
+  it("restores session B without deleting its saved body when selected before metadata finishes", async () => {
+    setupDomEnv();
+    const h = lifecycleHost();
+    const persistence = getDefaultDraftPersistence();
+    const draft = sanitizeForPersistence({ key: "metadata-pending-draft", kind: "new-chat", targetId: null,
+      workspaceId: h.workspaceId, snapshot: snapshotFromText("A restored draft"), updatedAt: 10 }, () => "unused")!;
+    const session = sanitizeForPersistence({ key: h.entries[1]!.sessionId, kind: "session", targetId: null,
+      workspaceId: h.workspaceId, snapshot: snapshotFromText("B saved unsent body"), updatedAt: 20 }, () => "unused")!;
+    await persistence.putRecord(draft);
+    await persistence.putRecord(session);
+    seedDraftWindow(h.workspaceId, draft.key, draft.titlePreview!);
+    const pending = Promise.withResolvers<readonly PersistedDraftRecord[]>();
+    vi.spyOn(persistence, "listRecords").mockReturnValueOnce(pending.promise);
+    const writes = vi.spyOn(persistence, "putRecord");
+    try {
+      await mountDraft(h);
+      const book = sessionComposerDraftBook(null, false);
+      expect(book.hydrated).toBe(false);
+      const priorEditor = activeEditor();
+      const row = await sidebarRow("Lifecycle B");
+      fireEvent.click(row.querySelector("button")!);
+      await waitFor(() => expect(activeEditor()).not.toBe(priorEditor));
+      expect(activeEditor().textContent).toBe("");
+      expect(book.getRescueEntries()).toEqual([]);
+      await act(async () => pending.resolve([draft, session]));
+      await waitFor(() => expect(activeEditor().textContent).toBe("B saved unsent body"));
+      expect(book.get(session.key)?.text).toBe("B saved unsent body");
+      expect(book.getRecord(session.key)?.updatedAt).toBe(session.updatedAt);
+      expect(book.getRescueEntries()).toEqual([]);
+      await book.flush();
+      expect(writes).not.toHaveBeenCalled();
+      expect(await persistence.readRecord(session.storageKey)).toEqual(session);
+    } finally {
+      await act(async () => pending.resolve([draft, session]));
+    }
+  });
+
+  it("waits for restored image bytes before sending Ctrl+Enter follow-up", async () => {
+    setupDomEnv();
+    const h = lifecycleHost(false, [{ id: "core.followUp", grade: "stable", version: 1, evidence: "test" }]);
+    const persistence = getDefaultDraftPersistence();
+    const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aIWkAAAAASUVORK5CYII=";
+    const blob: PersistedDraftBlob = { blobId: "delayed-follow-up-image", mimeType: "image/png", bytes: data.length, data };
+    const snapshot = snapshotFromDoc({ nodes: [{ type: "text", value: "Image follow-up " }, { type: "chip", chip: {
+      id: "follow-up-image", kind: "image", label: "图1", image: { type: "image", mimeType: blob.mimeType, data: blob.data },
+    } }] });
+    const record = sanitizeForPersistence({ key: h.entries[0]!.sessionId, kind: "session", targetId: null,
+      workspaceId: h.workspaceId, snapshot, updatedAt: 10 }, () => blob.blobId)!;
+    await persistence.putBlob(blob);
+    await persistence.putRecord(record);
+    const windows = new ConversationWorkspaceStore(localStorage, false, true);
+    windows.open({ targetId: null, workspaceId: h.workspaceId, sessionId: h.entries[0]!.sessionId,
+      threadId: h.entries[0]!.threadId, historyId: h.entries[0]!.historyId }, "current", undefined, "Lifecycle A");
+    windows.flush();
+    const pending = Promise.withResolvers<PersistedDraftBlob | undefined>();
+    const reads = vi.spyOn(persistence, "readBlob").mockReturnValueOnce(pending.promise);
+    try {
+      const editor = await mountDraft(h);
+      await waitFor(() => expect(reads).toHaveBeenCalledWith(blob.blobId));
+      await waitFor(() => expect(editor.querySelector(".cm-chip-image")).not.toBeNull());
+      const book = sessionComposerDraftBook(null, false);
+      expect(book.get(record.key)?.images[0]?.data).toBe("");
+      await act(async () => { fireEvent.keyDown(editor, { key: "Enter", ctrlKey: true }); });
+      expect(h.commands.some(command => command.name === "core.followUp")).toBe(false);
+      expect(editor.querySelector(".cm-chip-image")).not.toBeNull();
+      await act(async () => pending.resolve(blob));
+      await waitFor(() => expect(h.commands.filter(command => command.name === "core.followUp")).toHaveLength(1));
+      const sent = h.commands.find(command => command.name === "core.followUp")!;
+      expect(sent.input.images).toEqual([{ type: "image", mimeType: blob.mimeType, data: blob.data }]);
+      expect(sent.input.text).toContain("Image follow-up");
+    } finally {
+      await act(async () => pending.resolve(blob));
+      cleanup();
+      for (const client of clients.splice(0)) await client.close();
+      await sessionComposerDraftBook(null, false).flush();
+    }
   });
 
   it.each(["none", "body", "preset"] as const)("preserves a restored window while metadata is delayed and respects edits to %s", async edit => {
@@ -567,20 +709,34 @@ describe("Composer draft persistence through desktop restart", () => {
     seedDraftWindow(h.workspaceId, record.key, "Restored heading", true);
     const pending = Promise.withResolvers<readonly PersistedDraftRecord[]>();
     vi.spyOn(persistence, "listRecords").mockReturnValueOnce(pending.promise);
-    const editor = await mountDraft(h);
-    expect(sessionComposerDraftBook(null, false).hydrated).toBe(false);
-    expect(editor.textContent).toBe("");
-    act(() => window.dispatchEvent(new Event("pagehide")));
-    const saved = JSON.parse(localStorage.getItem(WORKSPACE_STORAGE_KEY)!) as { documents: { ref: { draftId?: string; noContextFiles?: boolean }; title: string }[] };
-    expect(saved.documents.find(doc => doc.ref.draftId === record.key)).toMatchObject({ title: "Restored heading", ref: { noContextFiles: true } });
-    if (userEdited) typeDraft(editor, "New body while loading");
-    if (edit === "preset") await chooseDraftModel();
-    await act(async () => pending.resolve([record]));
-    await waitFor(() => expect(editor.textContent).toBe(userEdited ? "New body while loading" : "Original restored body"));
-    expect(sessionComposerDraftBook(null, false).get(record.key)?.text).toBe(userEdited ? "New body while loading" : "Original restored body");
-    if (!userEdited) expect(sessionComposerDraftBook(null, false).getRecord(record.key)?.preset).toEqual({
-      ...record.preset, ...(edit === "preset" ? { model: { selector, roleId: null } } : {}),
-    });
+    const writes = vi.spyOn(persistence, "putRecord");
+    try {
+      const editor = await mountDraft(h);
+      expect(sessionComposerDraftBook(null, false).hydrated).toBe(false);
+      expect(editor.textContent).toBe("");
+      act(() => window.dispatchEvent(new Event("pagehide")));
+      const saved = JSON.parse(localStorage.getItem(WORKSPACE_STORAGE_KEY)!) as { documents: { ref: { draftId?: string; noContextFiles?: boolean }; title: string }[] };
+      expect(saved.documents.find(doc => doc.ref.draftId === record.key)).toMatchObject({ title: "Restored heading", ref: { noContextFiles: true } });
+      if (userEdited) typeDraft(editor, "New body while loading");
+      if (edit === "preset") await chooseDraftModel();
+      await act(async () => pending.resolve([record]));
+      await waitFor(() => expect(editor.textContent).toBe(userEdited ? "New body while loading" : "Original restored body"));
+      const book = sessionComposerDraftBook(null, false);
+      expect(book.get(record.key)?.text).toBe(userEdited ? "New body while loading" : "Original restored body");
+      const preset = { ...record.preset, ...(edit === "preset" ? { model: { selector, roleId: null } } : {}) };
+      if (!userEdited) expect(book.getRecord(record.key)?.preset).toEqual(preset);
+      await book.flush();
+      const stored = await persistence.readRecord(record.storageKey);
+      expect(stored?.text).toBe(userEdited ? "New body while loading" : "Original restored body");
+      if (!userEdited) expect(stored?.preset).toEqual(preset);
+      if (edit === "none") {
+        expect(writes).not.toHaveBeenCalled();
+        expect(stored).toEqual(record);
+        expect(book.getRescueEntries()).toEqual([]);
+      } else expect(writes).toHaveBeenCalled();
+    } finally {
+      await act(async () => pending.resolve([record]));
+    }
   });
 
   it("coalesces MDI document titles and Canvas publication without continuing-key renders or layout reads", async () => {

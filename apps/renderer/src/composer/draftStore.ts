@@ -364,7 +364,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
       if (disposed || !dirty.size) return flushing ?? Promise.resolve();
       if (flushing) return flushing.then(() => book.flush());
       const changes = [...dirty.values()];
-      flushing = Promise.all([...imageWrites.values()]).then(() => runDraftPersistenceTask(persistence, async () => {
+      flushing = Promise.allSettled([...imageWrites.values()]).then(() => runDraftPersistenceTask(persistence, async () => {
         if (disposed) return;
         const committed: DraftRescueEntry[] = [];
         for (const change of changes) {

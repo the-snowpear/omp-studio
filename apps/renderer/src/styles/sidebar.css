@@ -264,8 +264,9 @@
    元素非法），平铺为兄弟节点后用绝对定位浮在行右侧。 */
 .thread-row { position: relative; display: flex; align-items: center; }
 .thread-row .thread { flex: 1 1 0; width: auto; }
-/* 操作区：最右「归档」，其左「⋯ 更多」。被动状态在悬停或键盘聚焦时
-   让位给操作按钮；阻断态仍保留等待胶囊。
+/* 操作区：最右「归档」，其左「⋯ 更多」。鼠标仅在悬停时让位；点击行后
+   行按钮仍持有焦点，不能用整行 :focus-within 将操作区永久挂住。
+   键盘可见焦点与操作按钮内部焦点继续保留操作区；阻断态保留等待胶囊。
    常驻布局 + opacity/visibility 过渡：隐藏时不可聚焦也不挡点击；
    显隐与标题/时间戳的淡出用同一时长和曲线，交叉渐变不打架。 */
 .t-actions {
@@ -282,13 +283,13 @@
   pointer-events: none;
   transition: opacity var(--dur-fast) var(--ease-out), visibility var(--dur-fast) var(--ease-out);
 }
-.thread-row[data-trailing-hover="reveal"]:is(:hover, :focus-within) .t-actions {
+.thread-row[data-trailing-hover="reveal"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-actions {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
 }
 /* 阻断态保留等待胶囊；整行右键仍可打开操作菜单。 */
-.thread-row[data-trailing-hover="keep"]:is(:hover, :focus-within) .t-actions {
+.thread-row[data-trailing-hover="keep"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-actions {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -297,8 +298,7 @@
    z-index(--z-menu) 只在该上下文内有效；后续 .thread-row 同为 positioned、
    按 DOM 顺序后绘，会把向下弹出的 tip 盖住，看起来像 tip 半透明透出下一行。
    悬停/聚焦时把整行提到 z-index:1，气泡恢复盖在相邻行之上。 */
-.thread-row:hover,
-.thread-row:focus-within { z-index: 1; }
+.thread-row:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) { z-index: 1; }
 /* 会话行 ⋯ 菜单弹层（ThreadRowMenu portal 到 body）：比顶栏 crumb 弹层
    （.menu 基础 min-width 240px）稍窄；定位与视口钳制由 JS 计算。 */
 .thread-row-popover { position: fixed; min-width: 208px; }
@@ -322,19 +322,19 @@
    时间戳收 0 后，标题右缘距行右缘 = .thread 右内边距 8px（--sp-8），
    换算标题坐标：clear = 48 - 8 = 40px，带宽 18px → fade = 58px。
    即：文字恰好在 ⋯ 按钮左缘前完全消失，之前保持可见。 */
-.thread-row[data-trailing-hover="reveal"]:is(:hover, :focus-within) .t-meta,
-.thread-row[data-trailing-hover="reveal"]:is(:hover, :focus-within) .t-wait {
+.thread-row[data-trailing-hover="reveal"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-meta,
+.thread-row[data-trailing-hover="reveal"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-wait {
   opacity: 0;
   max-width: 0;
   /* 宽度归零后抵消 flex gap，标题右缘仍对齐 --sp-8 内边距。 */
   margin-left: calc(-1 * var(--sp-6));
 }
-.thread-row[data-trailing-hover="reveal"]:is(:hover, :focus-within) .t-wait {
+.thread-row[data-trailing-hover="reveal"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-wait {
   padding-inline: 0;
   border-width: 0;
   visibility: hidden;
 }
-.thread-row[data-trailing-hover="reveal"]:is(:hover, :focus-within) .t-title {
+.thread-row[data-trailing-hover="reveal"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-title {
   --title-fade: 58px;
   --title-clear: 40px;
 }
@@ -369,11 +369,11 @@
   display: inline-block;
   white-space: nowrap;
 }
-.thread-row[data-trailing-hover]:is(:hover, :focus-within) .t-scroll {
+.thread-row[data-trailing-hover]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-scroll {
   transform: translateX(min(100cqw - 100% - 58px, 0px));
   transition: transform var(--dur-marquee) var(--ease-out) calc(var(--tip-delay) + var(--dur-slower));
 }
-.thread-row[data-trailing-hover="keep"]:is(:hover, :focus-within) .t-scroll {
+.thread-row[data-trailing-hover="keep"]:is(:hover, :has(:focus-visible), :has(.t-actions :focus-within)) .t-scroll {
   transform: translateX(min(100cqw - 100% - 18px, 0px));
 }
 /* 「展开更多」：第 7 位起的出现口，与会话标题同左缘（文件夹槽 + gap）。 */

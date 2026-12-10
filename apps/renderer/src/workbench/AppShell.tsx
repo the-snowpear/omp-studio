@@ -236,6 +236,13 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   /** Real projects may be expanded together; preview keeps its fixture selection below.
       启动时按本地记忆恢复各项目展开状态；从未写过记忆时保持旧行为（首启展开活动项目）。 */
   const sharedSidebarMemory = fileTargets.scope(executionTarget.id, "app-shell").memory;
+  const pendingForkFills = useMemo(() => {
+    const existing = sharedSidebarMemory.get("composer-fork-fills") as WeakSet<ComposerSnapshot> | undefined;
+    if (existing) return existing;
+    const fills = new WeakSet<ComposerSnapshot>();
+    sharedSidebarMemory.set("composer-fork-fills", fills);
+    return fills;
+  }, [sharedSidebarMemory]);
   const projectList = useMemo(() => {
     const key = previewMode.preview ? "previewProjectList" : "projectList";
     const existing = sharedSidebarMemory.get(key) as SidebarProjectList | undefined;
@@ -255,6 +262,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const [draftPreset, setDraftPreset] = useTargetMemory<DraftSessionPreset | undefined>(DRAFT_PRESET_MEMORY_KEY, () => undefined);
   const draftPresetRef = useRef(draftPreset);
   draftPresetRef.current = draftPreset;
+  const pendingPresetRestore = useRef<string | undefined>(undefined);
   const [composerInsertion, setComposerInsertion] = useState<{ owner: string | undefined; text: string }>();
   const clearComposerInsertion = useCallback(() => setComposerInsertion(undefined), []);
   const [selectedProvisionalSessionId, setSelectedProvisionalSessionId] = useTargetMemory<string | undefined>("provisional-session", () => undefined);
@@ -406,7 +414,10 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     const owner = current ? current.ref.draftId === "initial" ? current.id : current.ref.draftId ?? current.ref.sessionId
       : dockSelectionRef.current.session.replace(/^draft:/u, "");
     const snapshot = composerRef.current?.getSnapshot() ?? composerDraftBook.get(owner) ?? emptySnapshot();
-    if (owner && !snapshotIsEmpty(snapshot)) onComposerDraftChange(owner, snapshot);
+    if (owner && !snapshotIsEmpty(snapshot)) {
+      pendingPresetRestore.current = undefined;
+      onComposerDraftChange(owner, snapshot);
+    } else if (owner && !composerDraftBook.hydrated) pendingPresetRestore.current = owner;
   }, [composerDraftBook, mdi?.store, mdi?.document.id, onComposerDraftChange, setDraftPreset]);
   const onComposerDraftPublished = useCallback(() => {
     const current = mdi?.store.getSnapshot().documents.find(doc => doc.id === mdi.document.id);
@@ -427,7 +438,17 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     if (current?.ref.draftId && current.ref.noContextFiles !== record.noContextFiles) {
       mdi!.store.updateDocument(current.id, { ref: { ...current.ref, noContextFiles: record.noContextFiles } });
     }
-  }, [mdi?.store, mdi?.document.id, setDraftPreset]);
+    if (pendingPresetRestore.current === record.key) {
+      pendingPresetRestore.current = undefined;
+      onComposerDraftChange(record.key, record.snapshot);
+    }
+    // A new fork is a user mutation; commit its editor normalization once.
+    const owner = current ? current.ref.draftId === "initial" ? current.id : current.ref.draftId ?? current.ref.sessionId
+      : dockSelectionRef.current.session.replace(/^draft:/u, "");
+    if (owner && composerDraftBook.getRecord(owner)?.snapshot === record.snapshot && pendingForkFills.delete(record.snapshot)) {
+      onComposerDraftChange(record.key, composerRef.current?.getSnapshot() ?? record.snapshot);
+    }
+  }, [composerDraftBook, mdi?.store, mdi?.document.id, onComposerDraftChange, pendingForkFills, setDraftPreset]);
   useEffect(() => {
     if (selectedHistoryId !== null) setSelectedProvisionalSessionId(undefined);
   }, [selectedHistoryId]);
@@ -2587,6 +2608,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     const draft = snapshotFromEditorFill(destination.fill, destination.sessionId, zhRef.current);
     const draftId = destination.hasMessages ? undefined : createDraftId();
     const owner = draftId ?? (isPreview ? destination.previewThreadId ?? destination.sessionId : destination.sessionId);
+    pendingForkFills.add(draft);
     composerDraftBook.set(owner, draft, { kind: draftId ? "new-chat" : "session", workspaceId: project });
     if (draftId) composerDraftBook.bindSession(draftId, destination.sessionId);
     if (isPreview && destination.previewThreadId && destination.hasMessages) registerPreviewForkThread(destination.previewThreadId, project, destination.keptItemIds?.length ?? 0);

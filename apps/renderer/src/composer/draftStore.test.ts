@@ -143,6 +143,34 @@ describe("safe persistence projection", () => {
 });
 
 describe("attachment storage and recovery", () => {
+  it("persists every draft's prose after a pending image write fails and drops only the missing image on recovery", async () => {
+    const { book, persistence } = memoryBook(), pending = Promise.withResolvers<void>();
+    vi.spyOn(persistence, "putBlob").mockReturnValue(pending.promise);
+    const body = "image draft body survives ";
+    book.set("text", snapshotFromText("plain draft survives"));
+    book.set("image", pictureDraft("unwritten-image-bytes", body), { kind: "new-chat" });
+    const flushing = book.flush();
+    expect(await persistence.listRecords()).toEqual([]);
+    pending.reject(new Error("Image storage unavailable"));
+    await expect(flushing).resolves.toBeUndefined();
+    expect((await persistence.listRecords()).map(record => [record.key, record.text])).toEqual([
+      ["text", "plain draft survives"], ["image", `${body}[图1]`],
+    ]);
+    expect(await persistence.listBlobMetadata()).toEqual([]);
+    book.dispose();
+
+    const restored = createComposerDraftBook({ persistence });
+    await restored.hydrateMetadata(false);
+    await restored.ensureBlobsLoaded("image", false);
+    expect(restored.get("text")?.text).toBe("plain draft survives");
+    expect(restored.get("image")?.text).toBe(body);
+    expect(restored.get("image")?.images).toEqual([]);
+    await restored.flush();
+    expect((await persistence.listRecords()).find(record => record.key === "image")).toMatchObject({ text: body, blobIds: [] });
+    restored.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("writes images immediately, caches SHA by image identity and deduplicates their final blob", async () => {
     const digest = vi.fn(async () => new Uint8Array(32).fill(3).buffer); vi.stubGlobal("crypto", { subtle: { digest } });
     const { book, persistence } = memoryBook(); const snapshot = pictureDraft("payload");
