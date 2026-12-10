@@ -385,9 +385,8 @@ export interface CreateSecureWindowDeps<
   readonly openExternal?: (url: string) => void;
 }
 
-export function loadRendererTarget(window: WindowLike, target: RendererTarget): void {
-  if (target.kind === "file") void window.loadFile(target.path);
-  else void window.loadURL(target.url);
+export function loadRendererTarget(window: WindowLike, target: RendererTarget): Promise<void> {
+  return target.kind === "file" ? window.loadFile(target.path) : window.loadURL(target.url);
 }
 
 /**
@@ -417,6 +416,6 @@ export function createSecureWindow<
   // leaving a window that looks like a blank white shell.
   window.webContents.on("did-finish-load", showFirstFrame);
   window.webContents.on("did-fail-load", showFirstFrame);
-  if (!deps.deferLoad) loadRendererTarget(window, deps.target);
+  if (!deps.deferLoad) void loadRendererTarget(window, deps.target).catch(error => console.error("[omp-studio] renderer load failed", error));
   return window;
 }

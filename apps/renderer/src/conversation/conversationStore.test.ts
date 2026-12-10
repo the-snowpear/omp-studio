@@ -28,6 +28,30 @@ function create(session = "session") {
   return { sessionId, frames, store: new ConversationStore({ target: { sessionId }, identity: { sessionId }, generation: 1, scheduler: frames.frame }) };
 }
 
+it.each(["result", "nested call", "oversized latest", "aborted owner"] as const)("enforces the history budget when folding a %s", scenario => {
+  const frames = scheduler(), sessionId = "session" as SessionId, turnId = "turn";
+  const store = new ConversationStore({ target: { sessionId }, identity: { sessionId }, generation: 1, scheduler: frames.frame, maxBytes: 8192 });
+  const owner = { ...item("owner", "assistant", ""), content: [{ type: "toolCall" as const, toolCallId: "parent", toolName: "bash" }] };
+  const other = item("other", "user", "a".repeat(2500));
+  const aborted = scenario === "aborted owner";
+  store.hydrate({ items: aborted ? [owner, other] : [other, owner], headCursor: "h" as never, hasMoreBefore: false });
+  if (aborted) store.applyEvent(started(sessionId, "owner"));
+  const nested = scenario === "nested call";
+  const toolCallId = nested ? "nested" : "parent";
+  store.applyEvent({ kind: "conversation.tool.started", sessionId, messageId: "owner", turnId, toolCallId, toolName: "bash", startedAt: "now",
+    ...(nested ? { parentToolCallId: "parent", arguments: { command: "x".repeat(2400) } } : {}) });
+  if (!nested) store.applyEvent({ kind: "conversation.tool.completed", sessionId, turnId, toolCallId, completedAt: "now",
+    result: { type: "toolResult", toolCallId, isError: false, output: "x".repeat(scenario === "oversized latest" ? 8000 : 2400) } });
+  store.applyEvent({ kind: aborted ? "conversation.turn.aborted" : "conversation.turn.completed", sessionId, turnId });
+  frames.flush();
+  const state = store.getSnapshot().state;
+  expect(state.items.map(row => row.itemId)).toEqual([aborted ? "other" : "owner"]);
+  expect(state.hasMoreBefore).toBe(true);
+  if (aborted) expect(state.liveTools.parent?.result?.output).toHaveLength(2400);
+  else expect(state.items[0]).toMatchObject({ content: expect.arrayContaining([expect.objectContaining({ type: nested ? "toolCall" : "toolResult", toolCallId })]) });
+  store.dispose();
+});
+
 it("keeps extension notifications distinct from assistant replies when the live message is reloaded", () => {
   const { store, sessionId, frames } = create();
   const extension: ConversationMessageItem = { ...item("extension", "assistant", "扩展已准备"), role: "extension" };

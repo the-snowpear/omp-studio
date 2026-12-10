@@ -534,6 +534,8 @@ macOS host 日志：`~/Library/Application Support/omp-studio/logs/host-YYYY-MM-
 
 ### 流式性能与资源释放
 
+主窗口 Renderer 退出后的退避重载、托盘唤起与人工恢复见 Desktop `renderer-recovery.ts`、`main.ts`。流式 Markdown 的保留堆回归运行 `node scripts/streaming-markdown-heap.mjs`。Renderer 的 `conversation/ConvoTranscript.tsx` 按虚拟行挂载期缓存渲染结果，`agents/agentDockActions.ts` 构造 Agent 目录回调。工作台保留堆回归运行 `node scripts/startup-perf.mjs --roster-heap`（使用现有 Playwright 性能测试环境）。
+
 | 功能 | 入口 | 边界 |
 |---|---|---|
 | Host 工具增量 replay / 后台缓冲 | `packages/studio-host/src/replay-text-buffer.ts`、`conversation-coalescer.ts`、`conversation-events.ts`、`runtime-session-controller.ts` | 头截断不变；合并在 streamSeq 前；控制/打开为屏障；非 ASCII 保留原事件边界 |

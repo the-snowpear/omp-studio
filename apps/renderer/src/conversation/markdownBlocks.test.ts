@@ -10,6 +10,18 @@ function visible(scan: StreamingMarkdownScan) {
 }
 
 describe("splitStreamingMarkdown", () => {
+  it("preserves UTF-16 in frozen paragraphs and long checkpoint fence labels", () => {
+    const paragraph = "中文🙂\uD800 and \uDC00\r\n\r\n";
+    let text = paragraph + "```typescriptreact\r\n";
+    let scan = scanStreamingMarkdown(text);
+    for (const append of ["first\r\n", "second\r\n", "third\r\n", "fourth\r\n"]) {
+      text += append;
+      scan = scanStreamingMarkdown(text, scan);
+    }
+    expect(scan.frozen).toEqual([paragraph]);
+    expect(scan.checkpoint.openFence?.language).toBe("typescriptreact");
+    expect(visible(scan)).toEqual(visible(scanStreamingMarkdown(text)));
+  });
   it("freezes complete top-level blocks and leaves only the mutable tail", () => {
     expect(splitStreamingMarkdown("intro\n\n## Next\npartial")).toEqual({ closed: ["intro\n\n"], tail: "## Next\npartial" });
   });

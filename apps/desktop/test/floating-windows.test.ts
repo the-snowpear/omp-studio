@@ -65,6 +65,18 @@ test("independent windows remain interactive while the main window is hidden; to
   control("showMain"); assert.equal(parent.shown, true);
   manager.dispose();
 });
+
+test("a crashed opener releases pinned windows without showing a hidden Linux workbench", () => {
+  const { parent, child, manager, control } = setup(true);
+  control("ready"); parent.hide();
+  const events = parent.webContents.events.length;
+  parent.webContents.emit("render-process-gone");
+  assert.equal(child.isDestroyed(), true);
+  assert.equal(manager.hasWindows(), false);
+  assert.equal(parent.shown, false);
+  assert.equal(parent.webContents.events.length, events);
+  manager.dispose();
+});
 test("native close first requests panel handback; only acknowledgement destroys the window", () => {
   const { parent, child, manager, control } = setup();
   control("ready");
