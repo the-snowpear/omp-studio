@@ -118,6 +118,27 @@ test("a cancelled Intel build cannot repackage previous outputs", (t) => {
   assert.equal(readFileSync(join(previousApp, "content"), "utf8"), "new application");
 });
 
+test("a cancelled arm64 build cannot repackage previous outputs", (t) => {
+  const outputDirectory = mkdtempSync(join(tmpdir(), "omp-mac-output-"));
+  t.after(() => rmSync(outputDirectory, { recursive: true, force: true }));
+  const version = "0.1.7";
+  const arch = "arm64";
+  const previousApp = join(outputDirectory, "mac-arm64", MAC_APP_BUNDLE);
+  const dmg = join(outputDirectory, macDmgFileName(version, arch));
+  mkdirSync(previousApp, { recursive: true });
+  writeFileSync(join(previousApp, "content"), "old application");
+  writeFileSync(dmg, "old image");
+
+  assert.throws(() => finalizeMacBuildOutput({ outputDirectory, version, arch, artifactPaths: [] }), /did not produce .*\.dmg in this build/u);
+  assert.equal(readFileSync(join(previousApp, "content"), "utf8"), "old application");
+  assert.equal(readFileSync(dmg, "utf8"), "old image");
+
+  writeFileSync(join(previousApp, "content"), "new application");
+  writeFileSync(dmg, "new image");
+  assert.equal(finalizeMacBuildOutput({ outputDirectory, version, arch, artifactPaths: [dmg] }), previousApp);
+  assert.equal(readFileSync(join(previousApp, "content"), "utf8"), "new application");
+});
+
 test("the signer never touches the Runtime payload and keeps the hardened runtime off for ad hoc", () => {
   const app = "/out/mac-arm64/OMP Studio.app";
   const sign = macSignOptions({ app, version: "43.4.0", entitlements: "/m.plist", entitlementsInherit: "/i.plist" });

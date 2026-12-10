@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+
+- macOS 正式发布新增 Intel（`darwin-x64`）资产：DMG、更新 ZIP、Runtime ZIP 与签名目录 `updates-darwin-x64.json` 与 Apple Silicon 分开命名、构建与校验，互不覆盖；打包审计同时补齐 DMG 与更新 ZIP 内部的 node-pty 架构、`spawn-helper` 执行位和 Runtime 自身签名复验。
+  Official macOS releases now also publish Intel (`darwin-x64`) assets — DMG, update ZIP, Runtime ZIP and the signed `updates-darwin-x64.json` catalog — named, built and verified separately from Apple Silicon so the two never overwrite each other; the pack audit also verifies node-pty architecture, the `spawn-helper` execute bit, and the Runtime's own signature inside both the DMG and update ZIP.
+
 
 ## [0.2.16] - 2026-12-11
 

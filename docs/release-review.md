@@ -67,11 +67,11 @@
 - **历史事故**：
   - **`v0.1.11`（Runs `40320843281`、`40321107734`）**：两次推 Tag 发现 `build-macos` 被跳过而紧急取消，改用手动 `workflow_dispatch` 重发。原因是 `include_macos` 当时只读 `inputs.include_macos`，`push` 事件下为空；早期还曾因 `docs/releases/v<version>.md` 漏列构建平台下载链接而被迫重推。
 - **审查防线**：
-  - 修改 [`release.yml`](../.github/workflows/release.yml) 或 [`scripts/release-plan.mjs`](../scripts/release-plan.mjs) 时，确保 `push` Tag 与手动 `workflow_dispatch` 走同一套矩阵推导，桌面正式版固定包含 **Windows x64、Windows ARM64、macOS Apple Silicon（`darwin-arm64`）、Linux x64** 四个桌面目标及全部 **6 个 SSH 远端环境**。
+- 修改 [`release.yml`](../.github/workflows/release.yml) 或 [`scripts/release-plan.mjs`](../scripts/release-plan.mjs) 时，确保 `push` Tag 与手动 `workflow_dispatch` 走同一套矩阵推导，桌面正式版固定包含 **Windows x64、Windows ARM64、macOS Apple Silicon（`darwin-arm64`）、macOS Intel（`darwin-x64`）、Linux x64** 五个桌面目标及全部 **6 个 SSH 远端环境**。
   - 打 Tag 前在本地核对 `prepare` 阶段同款元数据约束：
     1. [`apps/renderer/src/preview/mode.ts`](../apps/renderer/src/preview/mode.ts) 中 `PREVIEW_MODE_SWITCH_ENABLED` 必须为 `false`；
     2. 桌面版 `version` 不含 `-` 预发布后缀，且远端 GitHub Releases 中不存在同名非草稿 Tag；
-    3. 若提供 `docs/releases/v<version>.md`，其下载链接必须完整覆盖四个桌面平台的实际产物名（由 `assertReleaseNotePlatforms` 强制校验）；
+   3. 若提供 `docs/releases/v<version>.md`，其下载链接必须完整覆盖五个桌面平台的实际产物名（由 `assertReleaseNotePlatforms` 强制校验）；
     4. `CHANGELOG.md`、`README.md`、`README.en.md` 与 `docs/README.md` 中的当前版本号、最新修复口径及文档入口已同步，不留上一版的过期提示。
 
 ### 6. 编译缓存预热与正式签名工件严格隔离
@@ -103,7 +103,7 @@
 - [ ] **预览开关关闭**：`apps/renderer/src/preview/mode.ts` 中 `PREVIEW_MODE_SWITCH_ENABLED === false`。
 - [ ] **Runtime 身份与补丁干净**（改过 `omp-patch/` 时）：已跑 `omp:patches:regen`，无手改 `.patch`，`studio.N` 已递增，vendor 子模块无未提交脏状态。
 - [ ] **多语言与文案完整**（改过界面文案时）：按 [`localization.md`](localization.md) 核对中英文键值、占位符与实时切换，无单语硬编码回退。
-- [ ] **发布文档与链接完整**：`CHANGELOG.md` 已落版；`docs/releases/v<version>.md` 下载链接与四桌面平台产物名完全一致；`README.md` / `README.en.md` 版本说明不过期；对尚未根因确认的用户反馈诚实标注未修复，不夸大覆盖范围。
+- [ ] **发布文档与链接完整**：`CHANGELOG.md` 已落版；`docs/releases/v<version>.md` 下载链接与五桌面平台产物名完全一致；`README.md` / `README.en.md` 版本说明不过期；对尚未根因确认的用户反馈诚实标注未修复，不夸大覆盖范围。
 
 ### 第 2 步：按改动面执行验证门禁（精准选跑）
 
@@ -121,7 +121,7 @@
 2. **推送 Tag 或触发工作流**：确认 `prepare` Job 在十余秒内通过版本唯一性与发布页平台链接校验；监控矩阵构建，遇托管机器排队取消时使用 `Re-run failed jobs`。
 3. **发布后闭环核验**：
    - 核对 GitHub Release 公开状态（桌面版为 `Latest`，独立 Runtime 不抢 `Latest`，canary 为 `prerelease`）。
-   - 核对公开资产齐全（四桌面平台安装包/Runtime/blockmap/签名清单 + 六平台 `remote-environment-*` 清单与归档 + Windows v1 迁移索引），签名清单记录的大小与 SHA-256 同 GitHub 已上传附件一致。
+   - 核对公开资产齐全（五桌面平台安装包/Runtime/blockmap/签名清单 + 六平台 `remote-environment-*` 清单与归档 + Windows v1 迁移索引），签名清单记录的大小与 SHA-256 同 GitHub 已上传附件一致。
    - 在审查记录中**明确写出验证边界**（例如哪些平台做了真实安装/GUI 实测，哪些仅由跨平台 CI 打包审计覆盖而未做真机 Gatekeeper/UAC/SSH 验收）。
 
 ---

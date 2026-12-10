@@ -123,18 +123,18 @@ test("a desktop republish rejects a reused Runtime version with different bytes 
   await assert.rejects(() => buildUpdateAssetsV2({ ...otherChannel, previous: [previous] }), /different bytes or channel/);
 });
 
-async function darwinFixture(channel = "stable") {
+async function darwinFixture(channel = "stable", arch = "arm64") {
   const root = await mkdtemp(join(tmpdir(), "omp-v2-release-mac-")), runtimeDir = join(root, "runtime");
   await mkdir(runtimeDir);
-  const exe = Buffer.from("signed-darwin-runtime"), manifest = Buffer.from(JSON.stringify({ runtimeVersion: "18.0.0-studio.1", upstreamVersion: "18.0.0", upstreamCommit: "a".repeat(40), patchsetVersion: "studio.1", studioProtocol: { min: 1, max: 1 }, profile: "full-parity-v1", capabilityHash: "fixture", commandManifestHash: "fixture", platform: "darwin-arm64", entrypoint: "omp", channel }));
+  const exe = Buffer.from("signed-darwin-runtime"), manifest = Buffer.from(JSON.stringify({ runtimeVersion: "18.0.0-studio.1", upstreamVersion: "18.0.0", upstreamCommit: "a".repeat(40), patchsetVersion: "studio.1", studioProtocol: { min: 1, max: 1 }, profile: "full-parity-v1", capabilityHash: "fixture", commandManifestHash: "fixture", platform: `darwin-${arch}`, entrypoint: "omp", channel }));
   const sums = Buffer.from(JSON.stringify({ algorithm: "sha256", files: { omp: hash(exe), "runtime-manifest.json": hash(manifest) } }));
   const payload = Buffer.concat([manifest, Buffer.from("\0"), sums]);
   for (const [name, bytes] of [["omp", exe], ["runtime-manifest.json", manifest], ["checksums.json", sums], ["runtime-signature.json", JSON.stringify({ algorithm: "ed25519", keyId, payloadSha256: hash(payload), signature: sign(null, payload, signingKey).toString("base64url") })]]) await writeFile(join(runtimeDir, name), bytes);
   const installer = join(root, "outputs", "installer-mac");
   await mkdir(installer, { recursive: true });
-  await writeFile(join(installer, "OMP-Studio-1.0.0-macos-arm64.zip"), "app-zip-fixture");
-  await writeFile(join(installer, "OMP-Studio-1.0.0-macos-arm64.dmg"), "dmg-fixture");
-  return { root, runtimeDir, platform: "darwin-arm64", appVersion: "1.0.0", repo: "owner/repo", keys, signingKey, keyId };
+  await writeFile(join(installer, `OMP-Studio-1.0.0-macos-${arch}.zip`), "app-zip-fixture");
+  await writeFile(join(installer, `OMP-Studio-1.0.0-macos-${arch}.dmg`), "dmg-fixture");
+  return { root, runtimeDir, platform: `darwin-${arch}`, appVersion: "1.0.0", repo: "owner/repo", keys, signingKey, keyId };
 }
 
 test("a macOS desktop release: the update zip in the catalog, the signed dmg beside it, no v1 index", async () => {
@@ -168,6 +168,29 @@ test("a macOS desktop release: the update zip in the catalog, the signed dmg bes
   const { rm } = await import("node:fs/promises");
   await rm(join(out, "OMP-Studio-1.0.0-macos-arm64.dmg"));
   await assert.rejects(() => verifyUpdateAssets(out, keys, "owner/repo", "darwin-arm64"), /ENOENT/u);
+});
+
+test("a macOS Intel desktop release: x64 assets in their own catalog, never the arm64 names", async () => {
+  const options = await darwinFixture("stable", "x64");
+  const { out, manifest, notes } = await buildUpdateAssetsV2({ ...options, previousIndex: join(options.root, "never-read.json") });
+  assert.equal(out, join(options.root, "outputs", "release", "darwin-x64"));
+  assert.equal(manifest.platform, "darwin-x64");
+  assert.equal(manifest.app.file.asset, "OMP-Studio-1.0.0-macos-x64.zip");
+  assert.equal(manifest.runtime.file.asset, "OMP-Studio-Runtime-18.0.0-studio.1-macos-x64.zip");
+  assert.equal(manifest.firstInstall.asset, "OMP-Studio-1.0.0-macos-x64.dmg");
+  assert.deepEqual((await readdir(out)).sort(), [
+    "OMP-Studio-1.0.0-macos-x64.dmg",
+    "OMP-Studio-1.0.0-macos-x64.zip",
+    "OMP-Studio-1.0.0-macos-x64.zip.blockmap",
+    "OMP-Studio-Runtime-18.0.0-studio.1-macos-x64.zip",
+    "OMP-Studio-Runtime-18.0.0-studio.1-macos-x64.zip.blockmap",
+    "release-notes.md",
+    "updates-darwin-x64.json",
+  ]);
+  assert.equal((await verifyUpdateAssets(out, keys, "owner/repo", "darwin-x64")).app.version, "1.0.0");
+  assert.match(notes, /macOS · Intel/u);
+  assert.match(notes, /macos-x64\.zip/u);
+  assert.doesNotMatch(notes, /macos-arm64/u);
 });
 
 test("a Runtime-only macOS release carries no dmg", async () => {

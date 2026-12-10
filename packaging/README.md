@@ -128,4 +128,4 @@ npm run pack:mac:audit            # 单独重跑审计
 - 只有公钥；
 - node-pty 的 `spawn-helper` 可执行，且不带 Windows 预编译；
 - `codesign --verify --deep --strict` 和 `hdiutil verify` 通过；
-- DMG 只读挂载、ZIP 用 `ditto -x` 解包后，内部应用及 Runtime 的架构也与目标一致，Runtime 保持 `0755`，应用签名复验通过。
+- DMG 只读挂载、ZIP 用 `ditto -x` 解包后，内部应用、Runtime 与 node-pty 的架构也与目标一致，Runtime 保持 `0755`、自身签名与应用签名复验通过，`spawn-helper` 保持可执行。
