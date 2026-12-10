@@ -12,6 +12,7 @@ import type { SecretsOperation, WorkbenchOperation, WorkbenchResultMap } from "@
 import type { PredictionQuery, PredictionResult } from "@omp-studio/studio-protocol";
 import type { UpgradeOperation, UpgradeResultMap } from "@omp-studio/studio-protocol";
 import type { EvaluationOperation } from "@omp-studio/studio-protocol";
+import type { SkillSelector } from "./skills.js";
 /**
  * Semantic request/response maps and envelopes for the product client.
  *
@@ -769,12 +770,7 @@ interface CoreCommandInputMap {
    * field of the winning skill record. `skills.get` reflects the change
    * immediately; builtin skills cannot be toggled.
    */
-  "skills.setEnabled": {
-    readonly name: string;
-    readonly enabled: boolean;
-    /** Which inventory scope to edit; resolved by the Host when omitted. */
-    readonly scope?: "user" | "project";
-  };
+  "skills.setEnabled": SkillSelector & { readonly enabled: boolean };
   /**
    * Enable/disable a configured MCP server in OMP-native mcp.json
    * (and user-level disabledServers / enabledServers). Reflects in `mcp.get`
@@ -790,14 +786,8 @@ interface CoreCommandInputMap {
     readonly enabled: boolean;
     readonly scope: "user" | "project";
   };
-  /**
-   * Open the winning skill's directory in the system file manager.
-   * Paths stay in the Host; the Renderer only supplies the skill name.
-   */
-  "skills.reveal": {
-    readonly name: string;
-    readonly scope?: "user" | "project";
-  };
+  /** Open the discovered skill directory without exposing its path. */
+  "skills.reveal": SkillSelector;
   /**
    * Open the native OMP skills root (user `~/.omp/agent/skills` or project
    * `.omp/skills`) in the system file manager. Creates the directory if missing.

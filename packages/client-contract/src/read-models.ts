@@ -876,10 +876,14 @@ export type SkillSourceKind = "native" | "plugin" | "managed";
  */
 export interface SkillRecord {
   readonly provenance?: ManagedSkillProvenanceView;
+  /** Opaque file identity; absent on older Hosts. The name is display-only. */
+  readonly fileId?: string;
   readonly name: string;
   readonly desc: string;
   readonly scope: SkillScope;
   readonly sourceKind: SkillSourceKind;
+  /** Locale-independent discovery provider. */
+  readonly providerId?: string;
   /** Safe display label: OMP / Codex / Claude / OpenCode / GitHub / Agents / 插件 / 托管. */
   readonly sourceLabel: string;
   /** Frontmatter `enabled` is not `false`. */

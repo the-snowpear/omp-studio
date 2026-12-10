@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
 
+import { skillFileId } from "@omp-studio/client-contract";
 import { createOmpExtensibilityService } from "../src/omp-extensibility-adapter.js";
 
 const NOW = "2026-08-13T15:41:14.000Z";
@@ -601,6 +602,49 @@ describe("skills.setEnabled (whole-skill toggle)", () => {
 });
 
 describe("skills.reveal / skills.revealRoot", () => {
+  test("opens and toggles the selected file when two skills share a display name", async () => {
+    const home = await mkdtemp(join(tmpdir(), "omp-ext-skill-id-"));
+    const cwd = join(home, "project");
+    const root = join(home, ".omp", "agent", "skills");
+    const opened: string[] = [];
+    try {
+      await mkdir(cwd);
+      await writeSkill(root, "审阅", "---\nname: 审阅\ndescription: selected copy\n---\n");
+      await writeSkill(root, "skill", "---\nname: skill\ndescription: other copy\n---\n");
+      const service = createOmpExtensibilityService({ home, cwd, revealDirectory: async dir => { opened.push(dir); } });
+      const selected = (await service.get()).skills.find(skill => skill.desc === "selected copy");
+      assert.equal(selected?.name, "skill");
+      assert.ok(selected?.fileId);
+      await service.revealSkill({ fileId: selected.fileId });
+      await service.setSkillEnabled({ fileId: selected.fileId, enabled: false });
+      assert.deepEqual(opened, [join(root, "审阅")]);
+      assert.match(await readFile(join(root, "审阅", "SKILL.md"), "utf8"), /^enabled: false$/mu);
+      assert.doesNotMatch(await readFile(join(root, "skill", "SKILL.md"), "utf8"), /^enabled:/mu);
+      await assert.rejects(
+        async () => { await service.setSkillEnabled({ fileId: "   ", enabled: false }); },
+        { code: "INVALID_ARGUMENT" },
+      );
+      assert.equal(
+        skillFileId("C:\\Users\\Alice\\ProjectCase\\.omp\\skills\\Foo\\SKILL.md"),
+        skillFileId("\\\\?\\c:/users/alice/projectcase/.omp/skills/foo/skill.md"),
+      );
+      assert.equal(
+        skillFileId("\\\\Server\\Share\\skills\\Foo\\SKILL.md"),
+        skillFileId("\\\\?\\UNC\\server\\share\\skills\\foo\\skill.md"),
+      );
+      assert.equal(
+        skillFileId("/private/var/folders/ab/T/Café/SKILL.md"),
+        skillFileId("/var/folders/ab/T/Cafe\u0301/SKILL.md"),
+      );
+      assert.notEqual(
+        skillFileId("/home/dev/Proj/SKILL.md"),
+        skillFileId("/home/dev/proj/SKILL.md"),
+      );
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   test("opens the winning skill directory and refuses unknown names", async () => {
     const home = await mkdtemp(join(tmpdir(), "omp-ext-reveal-"));
     const cwd = join(home, "project");

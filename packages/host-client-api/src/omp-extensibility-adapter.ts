@@ -18,12 +18,15 @@ import * as fs from "node:fs/promises";
 import { homedir } from "node:os";
 import * as path from "node:path";
 
-import type {
-  ConfigWriteResult,
-  ExtensibilityReadModel,
-  PluginRecord,
-  PluginSourceKind,
-  SkillRecord,
+import {
+  skillFileId,
+  type CommandInput,
+  type ConfigWriteResult,
+  type ExtensibilityReadModel,
+  type PluginRecord,
+  type PluginSourceKind,
+  type SkillRecord,
+  type SkillSelector,
 } from "@omp-studio/client-contract";
 
 import { hostText } from "./locale.js";
@@ -92,10 +95,12 @@ function toSkillRecord(skill: DiscoveredSkill, registry?: ManagedSkillSourceRegi
   const provenance = skill.providerId === "omp-managed" ? mapManagedSkillProvenance(skill.frontmatter, registry) : undefined;
   return {
     ...(provenance ? { provenance } : {}),
+    fileId: skillFileId(skill.path),
     name: safeName(skill.name, "skill"),
     desc,
     scope: skill.scope,
     sourceKind: skill.sourceKind,
+    providerId: skill.providerId,
     sourceLabel: skill.sourceLabel,
     enabled: skill.enabled,
     hide: skill.hide || skill.disableModelInvocation,
@@ -325,30 +330,34 @@ export function createOmpExtensibilityService(
   const now = options.now ?? (() => new Date().toISOString());
   const resolveCwd = (): string => options.getCwd?.() ?? options.cwd ?? process.cwd();
 
-  const findSkill = async (input: {
-    readonly name: string;
-    readonly scope?: "user" | "project";
-  }): Promise<DiscoveredSkill> => {
-    const { name } = input;
-    if (typeof name !== "string" || name.trim().length === 0) {
-      throw { code: "INVALID_ARGUMENT", message: "skills name must not be empty" };
-    }
-    if (input.scope !== undefined && input.scope !== "user" && input.scope !== "project") {
-      throw { code: "INVALID_ARGUMENT", message: "skills scope must be 'user' or 'project'" };
-    }
-    const home = options.home ?? homedir();
-    const cwd = resolveCwd();
-    const { skills } = await discoverSkills({ home, cwd });
-    let target: DiscoveredSkill | undefined;
-    if (input.scope === undefined) {
-      target = skills.find((skill) => skill.name === name && skill.scope !== "builtin") ?? skills.find((skill) => skill.name === name);
+  const findSkill = async (input: SkillSelector, allowBuiltinFallback = false): Promise<DiscoveredSkill> => {
+    if ("fileId" in input) {
+      if (typeof input.fileId !== "string" || input.fileId.trim().length === 0) {
+        throw { code: "INVALID_ARGUMENT", message: "skills fileId must not be empty" };
+      }
     } else {
-      const want = input.scope === "user" ? "global" : "workspace";
-      target = skills.find((skill) => skill.name === name && skill.scope === want)
-        ?? (want === "global" ? skills.find((skill) => skill.name === name && skill.scope === "builtin") : undefined);
+      if (typeof input.name !== "string" || input.name.trim().length === 0) {
+        throw { code: "INVALID_ARGUMENT", message: "skills name must not be empty" };
+      }
+      if (input.scope !== undefined && input.scope !== "user" && input.scope !== "project") {
+        throw { code: "INVALID_ARGUMENT", message: "skills scope must be 'user' or 'project'" };
+      }
     }
+    const { skills } = await discoverSkills({ home: options.home ?? homedir(), cwd: resolveCwd() });
+    if ("fileId" in input) {
+      const target = skills.find((skill) => skillFileId(skill.path) === input.fileId);
+      if (target) return target;
+      throw { code: "INVALID_ARGUMENT", message: hostText("该技能已不在磁盘清单中。", "This skill is no longer in the discovered inventory.") };
+    }
+
+    const { name, scope } = input;
+    const named = skills.filter((skill) => skill.name === name);
+    const target = scope === undefined
+      ? named.find((skill) => skill.scope !== "builtin") ?? named[0]
+      : named.find((skill) => skill.scope === (scope === "user" ? "global" : "workspace"))
+        ?? (allowBuiltinFallback && scope === "user" ? named.find((skill) => skill.scope === "builtin") : undefined);
     if (target === undefined) {
-      const detail = input.scope === undefined ? "" : ` in ${input.scope} scope`;
+      const detail = scope === undefined ? "" : ` in ${scope} scope`;
       throw { code: "INVALID_ARGUMENT", message: `Skill "${name}" is not installed${detail}` };
     }
     return target;
@@ -462,40 +471,13 @@ export function createOmpExtensibilityService(
       );
     },
 
-    async setSkillEnabled(input: {
-      readonly name: string;
-      readonly enabled: boolean;
-      readonly scope?: "user" | "project";
-    }): Promise<ConfigWriteResult> {
-      const { name, enabled } = input;
-      if (typeof name !== "string" || name.trim().length === 0) {
-        throw { code: "INVALID_ARGUMENT", message: "skills.setEnabled name must not be empty" };
-      }
+    async setSkillEnabled(input: CommandInput<"skills.setEnabled">): Promise<ConfigWriteResult> {
+      const { enabled } = input;
       if (typeof enabled !== "boolean") {
         throw { code: "INVALID_ARGUMENT", message: "skills.setEnabled enabled must be a boolean" };
       }
-      if (input.scope !== undefined && input.scope !== "user" && input.scope !== "project") {
-        throw { code: "INVALID_ARGUMENT", message: "skills.setEnabled scope must be 'user' or 'project'" };
-      }
-
-      const home = options.home ?? homedir();
-      const cwd = resolveCwd();
-      const { skills } = await discoverSkills({ home, cwd });
-
-      // The winning (deduplicated) record is the one the UI lists. An
-      // explicit scope maps user → global, project → workspace and only
-      // considers that scope's visible record.
-      let target: DiscoveredSkill | undefined;
-      if (input.scope === undefined) {
-        target = skills.find((skill) => skill.name === name && skill.scope !== "builtin") ?? skills.find((skill) => skill.name === name);
-      } else {
-        const want = input.scope === "user" ? "global" : "workspace";
-        target = skills.find((skill) => skill.name === name && skill.scope === want);
-      }
-      if (target === undefined) {
-        const detail = input.scope === undefined ? "" : ` in ${input.scope} scope`;
-        throw { code: "INVALID_ARGUMENT", message: `Skill "${name}" is not installed${detail}` };
-      }
+      const target = await findSkill(input);
+      const name = safeName(target.name, "skill");
       if (target.scope === "builtin") {
         throw { code: "INVALID_ARGUMENT", message: hostText(`Skill "${name}" 是内置技能，不可切换`, `Skill "${name}" is built in and cannot be toggled`) };
       }
@@ -516,23 +498,21 @@ export function createOmpExtensibilityService(
       );
     },
 
-    async revealSkill(input: {
-      readonly name: string;
-      readonly scope?: "user" | "project";
-    }): Promise<ConfigWriteResult> {
+    async revealSkill(input: SkillSelector): Promise<ConfigWriteResult> {
       const reveal = options.revealDirectory;
       if (reveal === undefined) {
         throw { code: "UNAVAILABLE", message: hostText("无法打开系统文件资源管理器。", "Unable to open the system file manager.") };
       }
-      const target = await findSkill(input);
+      const target = await findSkill(input, true);
+      const name = safeName(target.name, "skill");
       const directory = path.dirname(target.path);
       try {
         await fs.access(directory);
       } catch {
-        throw { code: "UNAVAILABLE", message: hostText(`Skill "${target.name}" 没有本地目录`, `Skill "${target.name}" has no local directory`) };
+        throw { code: "UNAVAILABLE", message: hostText(`Skill "${name}" 没有本地目录`, `Skill "${name}" has no local directory`) };
       }
       await reveal(directory);
-      return WRITE_OK(hostText(`已打开 ${target.name} 所在目录`, `Opened folder for ${target.name}`));
+      return WRITE_OK(hostText(`已打开 ${name} 所在目录`, `Opened folder for ${name}`));
     },
 
     async revealSkillRoot(input?: {
