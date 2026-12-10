@@ -249,8 +249,10 @@ function injectGeometry(container: HTMLElement, geometry: Geometry): void {
 /** Minimap geometry is intentionally read after the transcript's first commit. */
 async function paintMinimap(): Promise<void> {
   await act(async () => {
-    if (vi.isFakeTimers()) vi.advanceTimersToNextFrame();
-    else await new Promise<void>(resolve => { requestAnimationFrame(() => resolve()); });
+    if (vi.isFakeTimers()) {
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersByTime(1);
+    } else await new Promise<void>(resolve => { requestAnimationFrame(() => setTimeout(resolve, 0)); });
   });
 }
 
@@ -270,6 +272,25 @@ describe("ConversationMinimap 组件", () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
+  });
+
+  it("defers new-row geometry past the first frame and still handles scroll immediately", async () => {
+    vi.useFakeTimers();
+    try {
+      const view = render(<Harness rows={ROWS} />);
+      injectGeometry(view.container, { scrollHeight: 500, clientHeight: 250, rowHeight: 100 });
+      await paintMinimap();
+      const scroller = screen.getByTestId("scroller");
+      const read = vi.spyOn(scroller, "scrollHeight", "get");
+      view.rerender(<Harness rows={ROWS.slice(1)} />);
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(read).not.toHaveBeenCalled();
+      fireEvent.scroll(scroller);
+      expect(read).toHaveBeenCalled();
+      read.mockClear();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(read).toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
   });
 
   it("渲染带类型的圆点按钮，点击跳转到对应行", async () => {

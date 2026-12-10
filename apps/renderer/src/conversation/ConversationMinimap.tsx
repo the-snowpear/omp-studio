@@ -774,27 +774,26 @@ export function ConversationMinimap({
   }, [requestMeasure, syncActiveMark, syncViewport]);
 
   const frameRef = useRef<number | null>(null);
+  const taskRef = useRef<number | null>(null);
   const scheduleSync = useCallback(() => {
-    if (typeof requestAnimationFrame !== "function") {
-      syncAll();
-      return;
-    }
-    if (frameRef.current !== null) return;
+    if (frameRef.current !== null || taskRef.current !== null) return;
     frameRef.current = requestAnimationFrame(() => {
       frameRef.current = null;
-      syncAll();
+      // Rows and ResizeObserver can both request the first sync. Yield past
+      // this paint for either source; input handlers still update immediately.
+      taskRef.current = window.setTimeout(() => {
+        taskRef.current = null;
+        syncAll();
+      }, 0);
     });
   }, [syncAll]);
 
-  useEffect(
-    () => () => {
-      if (frameRef.current !== null && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(frameRef.current);
-        frameRef.current = null;
-      }
-    },
-    [],
-  );
+  useLayoutEffect(() => () => {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    if (taskRef.current !== null) window.clearTimeout(taskRef.current);
+    frameRef.current = null;
+    taskRef.current = null;
+  }, [scheduleSync]);
 
   /* Defer subtree measurement until the transcript has committed its first frame. */
   useEffect(() => {

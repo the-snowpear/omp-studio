@@ -17,7 +17,7 @@ import {
 import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CONVERSATION_REVEAL, revealMountedConversationItem, type ConversationRevealRequest } from "./conversationReveal";
-import { ConversationVirtualList } from "./ConversationVirtualList";
+import { ConversationVirtualList, type RevealVirtualRow } from "./ConversationVirtualList";
 import { usePreviewMode } from "../preview/PreviewContext";
 
 /** One rendered transcript item plus the inputs it was built from. */
@@ -337,7 +337,7 @@ export function ConvoTranscript({
     return result;
   }, [planLink, structureToken]);
   const visualItems = useMemo(() => renderItems(rows), [shapeToken]);
-  const revealRef = useRef<((index: number, mounted: () => void) => void) | null>(null);
+  const revealRef = useRef<RevealVirtualRow | null>(null);
   const revealData = useRef({ rows, visualItems });
   revealData.current = { rows, visualItems };
   // The parent attaches its scroller ref after child layout effects. Register
@@ -355,7 +355,10 @@ export function ConvoTranscript({
       const row = current.rows[rowIndex];
       const index = current.visualItems.findIndex(item => item.kind === "row" ? item.index === rowIndex : item.start <= rowIndex && item.end >= rowIndex);
       if (row === undefined || index < 0 || revealRef.current === null) { request.finish(false); return; }
-      revealRef.current(index, () => revealMountedConversationItem(scroller, { ...request, itemId: timelineRowKey(row) }));
+      revealRef.current(index, mounted => {
+        if (mounted) revealMountedConversationItem(scroller, { ...request, itemId: timelineRowKey(row) });
+        else request.finish(false);
+      });
     };
     scroller.addEventListener(CONVERSATION_REVEAL, reveal);
     return () => scroller.removeEventListener(CONVERSATION_REVEAL, reveal);
@@ -535,7 +538,6 @@ export function ConvoTranscript({
         </div>
       ) : null}
       <ConversationVirtualList
-        key={rowHeightPanelKey}
         {...(rowHeightPanelKey === undefined ? {} : { rowHeightPanelKey })}
         revealRef={revealRef}
         {...(scrollerRef === undefined || demo ? {} : { scrollerRef })}

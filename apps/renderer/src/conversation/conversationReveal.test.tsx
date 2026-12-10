@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { act, cleanup, fireEvent, render, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConvoTranscript } from "./ConvoTranscript";
+import { knownRowHeight, lastKnownRowHeightContext } from "./rowHeightCache";
 import { revealConversationTarget } from "./conversationReveal";
 import type { TimelineRow } from "./conversationViewModel";
 
@@ -67,4 +68,31 @@ it("preserves an advisor batch choice when offscreen navigation unmounts and rem
   expect(within(remounted as HTMLElement).getByRole("button", { expanded: true })).toBeTruthy();
   expect(view.getByText("First review note.")).toBeTruthy();
   await expect(revealConversationTarget(scroller!, { itemId: "review" })).resolves.toBe(true);
+});
+
+it("reuses the list while cancelling a pending jump and isolating same-ID heights", async () => {
+  const scroller = document.createElement("section");
+  document.body.append(scroller);
+  const ref = { current: scroller };
+  const scrollTo = vi.fn();
+  scroller.scrollTo = scrollTo;
+  const rows = (text: string): TimelineRow[] => Array.from({ length: 80 }, (_, i) => ({ type: "user", itemId: `shared-${i}`, createdAt: "", text }));
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const height = this.textContent?.includes("tall") ? 200 : 80;
+    return { top: 0, bottom: height, height, width: 640 } as DOMRect;
+  });
+  const surface = (panel: string, text: string) => <ConvoTranscript rows={rows(text)} scrollerRef={ref} rowHeightPanelKey={panel} />;
+  const view = render(surface("jump-a", "short"), { container: scroller });
+  const list = scroller.querySelector(".convo-virtual-list");
+  const key = list!.firstElementChild!.getAttribute("data-row-key")!;
+  const pending = revealConversationTarget(scroller, { itemId: "shared-60" });
+  scrollTo.mockClear();
+  view.rerender(surface("jump-b", "tall"));
+  await expect(pending).resolves.toBe(false);
+  expect(scroller.querySelector(".convo-virtual-list")).toBe(list);
+  expect(knownRowHeight(key, lastKnownRowHeightContext("jump-a"))).toBe(80);
+  expect(knownRowHeight(key, lastKnownRowHeightContext("jump-b"))).toBe(200);
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
+  expect(scrollTo).not.toHaveBeenCalled();
+  expect(list?.querySelector(".mm-flash")).toBeNull();
 });
