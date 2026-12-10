@@ -82,7 +82,7 @@ test("platform table follows the artifact platform", () => {
   assert.equal(runtimeEntrypointFor("darwin-arm64"), "omp");
   assert.equal(runtimeEntrypointFor("linux-x64"), "omp");
   assert.equal(runtimeEntrypointFor("linux-arm64"), "omp");
-  assert.deepEqual([...UPDATE_PLATFORMS], ["win32-x64", "win32-arm64", "darwin-arm64", "linux-x64"]);
+  assert.deepEqual([...UPDATE_PLATFORMS], ["win32-x64", "win32-arm64", "darwin-arm64", "darwin-x64", "linux-x64"]);
 });
 test("a macOS catalog ships the desktop as a zipped app and rejects the Windows installer", () => {
   const m = manifest(); m.platform = "darwin-arm64"; m.app!.file = file("OMP-Studio-1.0.0-macos-arm64.zip"); m.app!.blockmap = file("OMP-Studio-1.0.0-macos-arm64.zip.blockmap");
@@ -92,8 +92,9 @@ test("a macOS catalog ships the desktop as a zipped app and rejects the Windows 
   assert.throws(() => verifyUpdateManifest(envelope(exe), { test: key }, "owner/repo", "darwin-arm64"), /metadata/);
   const zip = manifest(); zip.app!.file = file("app.zip"); zip.app!.blockmap = file("app.zip.blockmap");
   assert.throws(() => verifyUpdateManifest(envelope(zip), { test: key }, "owner/repo", "win32-x64"), /metadata/);
-  const intel = manifest(); (intel as { platform: string }).platform = "darwin-x64";
-  assert.throws(() => verifyUpdateManifest(envelope(intel), { test: key }, "owner/repo", "darwin-x64"), /identity/);
+  const intel = manifest(); intel.platform = "darwin-x64"; intel.app!.file = file("OMP-Studio-1.0.0-macos-x64.zip"); intel.app!.blockmap = file("OMP-Studio-1.0.0-macos-x64.zip.blockmap");
+  intel.runtime = { ...intel.app!, file: file("OMP-Studio-Runtime-18.0.0-macos-x64.zip"), blockmap: file("OMP-Studio-Runtime-18.0.0-macos-x64.zip.blockmap") };
+  assert.equal(verifyUpdateManifest(envelope(intel), { test: key }, "owner/repo", "darwin-x64").manifest.platform, "darwin-x64");
 });
 test("a macOS first-install dmg survives verification, so the journaled catalog verifies again", () => {
   const m = manifest(); m.platform = "darwin-arm64"; m.app!.file = file("OMP-Studio-1.0.0-macos-arm64.zip"); m.app!.blockmap = file("OMP-Studio-1.0.0-macos-arm64.zip.blockmap");

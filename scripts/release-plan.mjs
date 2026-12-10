@@ -17,7 +17,7 @@ export function releasePlan({ kind = "desktop", arch = "both", includeMacos = fa
   const desktop = kind === "desktop";
   const windows = runners.filter(row => row.target.startsWith("win32-") && (desktop || arch === "both" || row.target.endsWith(`-${arch}`)));
   const linux = desktop || includeLinux ? runners.filter(row => row.target === "linux-x64") : [];
-  const desktopPlatforms = [...windows.map(row => row.target), ...(desktop || includeMacos ? ["darwin-arm64"] : []), ...linux.map(row => row.target)];
+  const desktopPlatforms = [...windows.map(row => row.target), ...(desktop ? ["darwin-arm64", "darwin-x64"] : includeMacos ? ["darwin-arm64"] : []), ...linux.map(row => row.target)];
   const targets = platforms && platforms !== "all" ? platforms.split(",")
     : kind === "desktop" ? runners.map(row => row.target)
     : desktopPlatforms;
