@@ -12,6 +12,7 @@ import { PREVIEW_PROJECTS } from "../preview/fixtures";
 import { WORKSPACE_STORAGE_KEY } from "./store";
 import { dragPreview } from "../dock/dragPreview";
 import { createDefaultLayout, dockReducer } from "../dock/model";
+import { __resetComposerDraftBooksForTests } from "../composer/draftStore";
 
 // Keep the real shell, dock hosts and Composer; page bodies and PTY contents
 // are outside these window flows and have their own suites.
@@ -23,7 +24,7 @@ vi.mock("../TerminalPane", () => ({ TerminalPane: () => null }));
 // These full workbench flows include animated moves and mounted preview panels.
 vi.setConfig({ testTimeout: 15_000 });
 
-afterEach(() => { cleanup(); localStorage.clear(); window.history.replaceState(null, "", "/"); __resetAppSettingsForTests(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); __resetComposerDraftBooksForTests(); localStorage.clear(); window.history.replaceState(null, "", "/"); __resetAppSettingsForTests(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 function client(options: { delayContext?: Promise<void>; bootstrap?: () => void; openContext?: (scope: ClientContextScope) => void; openProjectContext?: () => void; reportActiveProject?: boolean; reportContextSession?: boolean; historyCount?: number } = {}) {
   const workspaceId = contractFixtures.bootstrap.residents!.residents[0]!.workspaceId;
   const transport: ClientTransport = {
@@ -104,7 +105,7 @@ describe("conversation windows", () => {
   it.each([false, true])("starts a new conversation in the focused window and retains its original draft (preview=%s)", async preview => {
     await mount(preview);
     const originalRow = document.querySelector<HTMLElement>("#projectList .thread:not(.active)")!;
-    const originalTitle = originalRow.textContent;
+    const originalTitle = originalRow.querySelector(".t-scroll")!.textContent;
     drag(originalRow);
     await waitFor(() => expect(document.querySelector(".dock-conversation-window [contenteditable=true]")).not.toBeNull());
     const floating = document.querySelector<HTMLElement>(".dock-conversation-window")!;
@@ -119,7 +120,7 @@ describe("conversation windows", () => {
     expect(document.querySelectorAll(".dock-conversation-window")).toHaveLength(windowCount);
     expect([floating.style.left, floating.style.top, floating.style.width, floating.style.height]).toEqual(position);
     expect(floating.querySelector("[contenteditable=true]")!.textContent).toBe("");
-    const row = [...document.querySelectorAll<HTMLElement>("#projectList .thread")].find(item => item.textContent === originalTitle)!;
+    const row = [...document.querySelectorAll<HTMLElement>("#projectList .thread")].find(item => item.querySelector(".t-scroll")?.textContent === originalTitle)!;
     fireEvent.click(row);
     await waitFor(() => {
       const restored = document.querySelector<HTMLElement>(`[data-conversation-document="${originalDocument}"] [contenteditable=true]`);

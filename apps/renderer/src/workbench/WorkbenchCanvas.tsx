@@ -78,6 +78,7 @@ import { beginQueueEdit, cancelQueueEdit, commitQueueEdit, parkQueueEdit, snapsh
 import { createWorkspaceFileIndex, followWorkspaceFileIndex, loadMentions, previewMentions, workspaceDirectoryLister } from "../composer/mentions";
 import { snapshotFromDoc, snapshotFromText, snapshotIsEmpty } from "../composer/serialize";
 import { useComposerDraft } from "../composer/useComposerDraft";
+import { flushSync } from "react-dom";
 import { emptySnapshot, type ComposerSnapshot } from "../composer/types";
 import type { FileViewerActions } from "../files/fileActions";
 import { skillNamesInDoc, skillNamesInText } from "../skills/skillUsage";
@@ -149,6 +150,8 @@ import { type PlanActionDetail, type PlanActionId } from "../deck/types";
 import { residentForSession } from "../sidebar/threadRunning";
 import { sidebarProjectOrder } from "../sidebar/projectOrder";
 import { provisionalThreadTitle } from "../sidebar/provisionalThread";
+import { sessionComposerDraftBook, type ComposerDraftRecord } from "../composer/draftStore";
+import { localizeDraftSnapshot } from "../composer/draftSanitize";
 import { type ThreadWaitKind } from "../sidebar/threadWait";
 import { ensureSelectedSessionActive, type NewSessionWaitResult } from "../sessionLifecycle";
 import { isNewConversationSurface, shouldShowConversationWelcome } from "../conversation/welcomeGate";
@@ -248,7 +251,7 @@ const PROMPT_SEND_PHASE_LABEL: Record<PromptSendPhase, string> = {
   initiating: "Initiating",
 };
 
-export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, onForkedSession, forkNonce, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, onComposerDraftChange, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
+export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, onForkedSession, forkNonce, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
   workbenchVisible: boolean;
   railMode: "hidden" | "expanded" | "compact";
   state: ViewState;
@@ -330,7 +333,11 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   onViewedTelemetryRefresh?: () => void;
   telemetryRefreshToken?: number;
   onComposerDraftChange?: (sessionId: string, draft: ComposerSnapshot) => void;
+  onComposerDraftPublished?: () => void;
   composerDraft?: ComposerSnapshot;
+  composerDraftOwner?: string;
+  onComposerDraftRestored?: (record: ComposerDraftRecord) => void;
+  onComposerSubmitted?: (sessionId: string, title?: string) => void;
   composerInsertion?: { owner: string | undefined; text: string } | undefined;
   onComposerInsertionApplied?: () => void;
   fileViewerActions?: FileViewerActions;
@@ -350,25 +357,50 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const [draft, setDraft] = useTargetMemory<ComposerSnapshot>("composer-current-draft", () => composerDraft ?? emptySnapshot());
   const composerDraftRef = useRef<ComposerSnapshot | undefined>(composerDraft);
   composerDraftRef.current = composerDraft;
+  const persistDraftChanges = useRef(true);
+  const persistenceOwnerRef = useRef<string | undefined>(undefined);
   /* 精确草稿不重渲；渲染视图仅在状态边界或停止输入后发布。 */
-  const { draftLive, publishDraft, commitDraft } = useComposerDraft(draft, setDraft);
+  const publishDraftView = (next: ComposerSnapshot) => {
+    if (persistDraftChanges.current) onComposerDraftPublished?.();
+    setDraft(next);
+  };
+  const { draftLive, publishDraft, commitDraft } = useComposerDraft(draft, publishDraftView,
+    mdi ? next => flushSync(() => publishDraftView(next)) : undefined);
   const applyingDraft = useRef(false);
-  const replaceDraft = useCallback((next: ComposerSnapshot) => {
-    const editor = composerRef.current;
-    if (editor === null) {
-      commitDraft(next);
-      return;
+  const draftEdited = useRef(false);
+  const restoredDraftOwner = useRef<string | undefined>(undefined);
+  const draftBlobLoad = useRef<Promise<ComposerSnapshot | undefined> | undefined>(undefined);
+  // Optimistic clearing must not erase a prompt still waiting for Runtime acceptance.
+  const pendingDraftPersistence = useRef<{ owner: string; snapshot: ComposerSnapshot } | undefined>(undefined);
+  const notifyDraftChange = useCallback((next: ComposerSnapshot) => {
+    if (!persistDraftChanges.current) return;
+    draftEdited.current = true;
+    const owner = persistenceOwnerRef.current;
+    if (owner !== undefined) {
+      const pending = pendingDraftPersistence.current;
+      onComposerDraftChange?.(owner, pending?.owner === owner && snapshotIsEmpty(next) ? pending.snapshot : next);
     }
+  }, [onComposerDraftChange]);
+  const replaceDraft = useCallback((next: ComposerSnapshot, { persist = true }: { persist?: boolean } = {}) => {
+    const previousPersistence = persistDraftChanges.current;
+    persistDraftChanges.current = persist;
     applyingDraft.current = true;
     try {
+      const editor = composerRef.current;
+      if (editor === null) {
+        notifyDraftChange(next);
+        commitDraft(next);
+        return;
+      }
       // Both methods emit the normalized document once, including image labels.
       if (next.doc.nodes.length === 0) editor.clear();
       else editor.setSnapshot(next);
     } finally {
       applyingDraft.current = false;
+      persistDraftChanges.current = previousPersistence;
     }
-  }, [composerRef, commitDraft]);
-  const [submittedPrompt, setSubmittedPrompt] = useState<{ readonly sessionId?: SessionId; readonly title: string } | undefined>(undefined);
+  }, [composerRef, commitDraft, notifyDraftChange]);
+  const [submittedPrompt, setSubmittedPrompt] = useState<{ readonly sessionId?: SessionId; readonly title: string; readonly submitted?: boolean } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
 
   const [planSaveBusy, setPlanSaveBusy] = useState(false);
@@ -395,7 +427,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const composerInputRef = composerRef;
   useEffect(() => {
     const restored = composerDraftRef.current ?? draftLive.current;
-    if (!snapshotIsEmpty(restored)) replaceDraft(restored);
+    if (!snapshotIsEmpty(restored)) replaceDraft(restored, { persist: false });
   }, []);
   // 流式期间按 Enter 的消息先排本地队列，本轮 run 结束后由 flush effect 按序发送。
   const [queuedMessages, setQueuedMessages] = useTargetMemory<QueuedMessage[]>("composer-queue", () => []);
@@ -502,13 +534,19 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     const previous = composerViewRef.current;
     composerViewRef.current = { sessionId: selectedSessionId, threadId: selectedThreadId, viewIdentity };
     if (previous.sessionId === selectedSessionId && previous.threadId === selectedThreadId && previous.viewIdentity === viewIdentity) return;
+    const liveDraft = composerRef.current?.getSnapshot() ?? draftLive.current;
     if (previous.sessionId === undefined && selectedSessionId !== undefined
       && previous.viewIdentity === viewIdentity && snapshotFrom(state)?.sessionId === selectedSessionId) {
-      onComposerDraftChange?.(selectedSessionId, composerRef.current?.getSnapshot() ?? draftLive.current);
-      return;
+      if (pendingDraftPersistence.current) return;
+      if (draftEdited.current) {
+        onComposerDraftChange?.(selectedSessionId, liveDraft);
+        return;
+      }
     }
+    draftEdited.current = false;
+    restoredDraftOwner.current = undefined;
     const restoredSnapshot = composerDraftRef.current ?? emptySnapshot();
-    replaceDraft(restoredSnapshot);
+    replaceDraft(restoredSnapshot, { persist: false });
     setSubmittedPrompt((current) => current !== undefined && selectedSessionId !== undefined && current.sessionId === selectedSessionId ? current : undefined);
     setComposerError(undefined);
     setQueueEdit(undefined);
@@ -1041,8 +1079,48 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const composerOwner = composerOwnerSessionId(composerTarget) as SessionId | undefined;
   useEffect(() => {
     if (submittedPrompt === undefined || submittedPrompt.sessionId !== undefined || composerOwner === undefined) return;
-    setSubmittedPrompt({ sessionId: composerOwner, title: submittedPrompt.title });
+    setSubmittedPrompt({ ...submittedPrompt, sessionId: composerOwner });
   }, [composerOwner, submittedPrompt]);
+  const draftBook = sessionComposerDraftBook(executionTarget.id, preview);
+  const draftsHydrated = useSyncExternalStore(draftBook.subscribePresence, () => draftBook.hydrated);
+  const persistenceOwner = composerDraftOwner ?? (preview ? previewThreadId : composerOwner ?? mdi?.document.id);
+  persistenceOwnerRef.current = persistenceOwner;
+  useEffect(() => {
+    if (!draftsHydrated || !persistenceOwner) return;
+    let cancelled = false;
+    const record = draftBook.getRecord(persistenceOwner);
+    if (!record) return;
+    if (!draftEdited.current && restoredDraftOwner.current !== persistenceOwner) {
+      restoredDraftOwner.current = persistenceOwner;
+      replaceDraft(localizeDraftSnapshot(record.snapshot, zhRef.current), { persist: false });
+      onComposerDraftRestored?.(record);
+    }
+    if (!record.pendingBlobIds?.length || !workbenchVisible) return;
+    const loading = draftBook.ensureBlobsLoaded(persistenceOwner, zhRef.current).then(loaded => {
+      if (cancelled || !loaded) return loaded;
+      if (!draftEdited.current) replaceDraft(localizeDraftSnapshot(loaded, zhRef.current), { persist: false });
+      else {
+        const live = composerRef.current?.getSnapshot() ?? draftLive.current;
+        const images = new Map(loaded.doc.nodes.flatMap(node => node.type === "chip" && node.chip.image ? [[node.chip.id, node.chip.image] as const] : []));
+        let changed = false;
+        const nodes = live.doc.nodes.flatMap((node): typeof live.doc.nodes[number][] => {
+          if (node.type !== "chip" || node.chip.image?.data !== "") return [node];
+          const image = images.get(node.chip.id);
+          changed = true;
+          if (!image && !node.chip.path) return [];
+          const { image: _image, ...chip } = node.chip;
+          return [{ type: "chip", chip: { ...chip, ...(image ? { image } : {}) } }];
+        });
+        if (changed) replaceDraft(localizeDraftSnapshot(snapshotFromDoc({ nodes }), zhRef.current), { persist: false });
+      }
+      return loaded;
+    }).catch(error => {
+      if (!cancelled) setComposerError(hostErrorMessage(error, zhRef.current ? "读取草稿图片失败" : "Could not load draft images"));
+      return undefined;
+    });
+    draftBlobLoad.current = loading;
+    return () => { cancelled = true; if (draftBlobLoad.current === loading) draftBlobLoad.current = undefined; };
+  }, [draftBook, draftsHydrated, persistenceOwner, workbenchVisible, replaceDraft, onComposerDraftRestored]);
   useEffect(() => {
     if (!workbenchVisible || !composerInsertion || composerInsertion.owner !== composerOwner || !composerInputRef.current) return;
     const current = composerInputRef.current.getSnapshot();
@@ -1264,9 +1342,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       visible,
       ...(provisionalTitle === undefined ? {} : { title: provisionalTitle }),
       running,
-      submitted: submittedPromptTitle !== undefined || running,
+      submitted: submittedPrompt?.submitted === true || sessionStreaming,
     });
-  }, [onProvisionalSessionChange, provisionalTitle, running, provisionalOwner, submittedPromptTitle, textReady, workspaceId, preview]);
+  }, [onProvisionalSessionChange, provisionalTitle, running, provisionalOwner, submittedPromptTitle, submittedPrompt?.submitted, sessionStreaming, textReady, workspaceId, preview]);
   useEffect(() => {
     if (preview || !snapshot || !composerOwner || executionTarget.id) return;
     conversationViewLeases.setOwnerKnown();
@@ -1692,9 +1770,21 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   };
   // sendPrompt 与排队 flush 共用的发送路径。失败时置 composerError 并返回 false，
   // 草稿恢复方式由调用方决定（输入框草稿回填 vs 排队条目回队）。
-  const dispatchPrompt = async (payload: ComposerSnapshot, options?: { readonly asFollowUp?: boolean; readonly waitForReady?: boolean }): Promise<boolean> => {
+  const dispatchPrompt = async (payload: ComposerSnapshot, options?: { readonly asFollowUp?: boolean; readonly waitForReady?: boolean; readonly clearComposer?: boolean }): Promise<boolean> => {
     if (!promptDispatchGate.tryEnter()) return false;
     const plan = planComposerSend(payload, slashCatalog, zh);
+    const pendingDraft = options?.clearComposer && plan.kind !== "execute" && persistenceOwner
+      ? { owner: persistenceOwner, snapshot: payload } : undefined;
+    if (pendingDraft) pendingDraftPersistence.current = pendingDraft;
+    if (options?.clearComposer) replaceDraft(emptySnapshot());
+    const settlePendingDraft = (publish = false) => {
+      if (!pendingDraft || pendingDraftPersistence.current !== pendingDraft) return;
+      pendingDraftPersistence.current = undefined;
+      if (publish && persistenceOwnerRef.current === pendingDraft.owner) {
+        onComposerDraftChange?.(pendingDraft.owner, takeComposerSnapshot());
+      }
+    };
+    let awaitingReceipt = false;
     let optimisticRequestId: string | undefined;
     let readySessionId: SessionId | undefined;
     const targetSessionId = selectedSessionId as SessionId | undefined;
@@ -1726,6 +1816,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
             : {
                 ...(sessionId === undefined ? {} : { sessionId }),
                 title: acceptedPromptTitle,
+                submitted: current?.submitted === true && current.sessionId === sessionId,
               },
         );
       };
@@ -1792,7 +1883,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           setOptimisticPrompt(undefined);
           return false;
         }
-        if (!hasPrompt) return true;
+        if (!hasPrompt) { settlePendingDraft(true); return true; }
       }
       if (resumed) {
         await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -1811,6 +1902,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           : current);
       }
       promptUnsub.current?.();
+      awaitingReceipt = true;
       const watchReceipt = () => {
         const commands = client.getState?.()?.commands;
         if (commands === undefined) return;
@@ -1826,10 +1918,15 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         promptUnsub.current?.();
         promptUnsub.current = undefined;
         if (receipt.phase === "completed") {
+          settlePendingDraft(true);
+          const terminal = selectComposerTerminal(commands, handle.requestId);
+          const result = terminal?.status === "completed" ? terminal.result : undefined;
+          const started = result && typeof result === "object" && "started" in result ? result.started : undefined;
+          if (started !== false && boundSessionId !== undefined) {
+            setSubmittedPrompt(current => current ? { ...current, submitted: true } : current);
+            onComposerSubmitted?.(boundSessionId, acceptedPromptTitle);
+          }
           if (optimisticRequestId !== undefined) {
-            const terminal = selectComposerTerminal(commands, handle.requestId);
-            const result = terminal?.status === "completed" ? terminal.result : undefined;
-            const started = result && typeof result === "object" && "started" in result ? result.started : undefined;
             if (started === false) {
               convoRef.current.dropPending(optimisticRequestId);
               setOptimisticPrompt((current) => current?.pending.requestId === optimisticRequestId ? undefined : current);
@@ -1838,13 +1935,17 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           return;
         }
         const message = receipt.phase === "failed" ? receipt.error.message : receipt.reason;
+        settlePendingDraft(true);
+        setSubmittedPrompt(current => current?.submitted ? current : undefined);
+        if (persistenceOwnerRef.current === (pendingDraft?.owner ?? persistenceOwner)
+          && !promptTargetChanged({ sent: { selectedSessionId: targetSessionId, selectedThreadId: targetThreadId }, current: selectedTargetRef.current, createdSessionId: boundSessionId })
+          && snapshotIsEmpty(takeComposerSnapshot())) replaceDraft(payload);
         if (optimisticRequestId !== undefined) {
           convoRef.current.failPending(optimisticRequestId, message);
           setOptimisticPrompt((current) => current?.pending.requestId === optimisticRequestId ? undefined : current);
           return;
         }
         setComposerError(message);
-        if (snapshotIsEmpty(takeComposerSnapshot())) replaceDraft(payload);
       };
       promptUnsub.current = client.onState
         ? client.onState(() => watchReceipt())
@@ -1857,8 +1958,10 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       setComposerError(message);
       if (optimisticRequestId !== undefined) convoRef.current.failPending(optimisticRequestId, message);
       setOptimisticPrompt(undefined);
+      setSubmittedPrompt(current => current?.submitted ? current : undefined);
       return false;
     } finally {
+      if (!awaitingReceipt) settlePendingDraft(true);
       promptDispatchGate.leave();
       setSending(false);
     }
@@ -1872,6 +1975,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     // A pending create has no queue owner yet. Keep the second draft in the
     // editor until the first dispatch completes, including same-frame Enter.
     if (promptDispatchGate.busy && !composerRunning) return;
+    if (draftBlobLoad.current && await draftBlobLoad.current === undefined) return;
     if (await composerInputRef.current?.waitForAttachments?.() === false) return;
     const payload = composerInputRef.current?.getSnapshot() ?? draftLive.current;
     const slash = composerSlashExecute(payload, slashCatalog, zh);
@@ -1939,8 +2043,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (skipAsk && !snapshotIsEmpty(payload) && !preview && pendingInteraction) {
       const value = pendingInteraction.kind === "form" ? partialFormResponse(pendingInteraction) : partialAsk.current;
       if (!await respond("cancel", value)) return;
-      replaceDraft(emptySnapshot());
-      if (!await dispatchPrompt(payload, { asFollowUp: composerRunning })) replaceDraft(payload);
+      if (!await dispatchPrompt(payload, { asFollowUp: composerRunning, clearComposer: true }) && snapshotIsEmpty(takeComposerSnapshot())) replaceDraft(payload);
       return;
     }
     // OMP 18.11: typing while a tool approval waits denies that call and steers the turn.
@@ -1961,8 +2064,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     const ready = composerPromptEnabled({ textReady: !snapshotIsEmpty(payload), sending, running: composerRunning, pendingInteraction: pendingInteraction !== null, promptChannelReady, sessionCreating, newConversation: !preview && isNewConversation });
     if (!ready && slash === undefined) return;
     setComposerError(undefined);
-    replaceDraft(emptySnapshot());
-    if (!(await dispatchPrompt(payload, { waitForReady: waitForNewSession !== undefined }))) {
+    if (!(await dispatchPrompt(payload, { waitForReady: waitForNewSession !== undefined, clearComposer: true }))
+      && persistenceOwnerRef.current === persistenceOwner && snapshotIsEmpty(takeComposerSnapshot())) {
       replaceDraft(payload);
     }
   };
@@ -1993,11 +2096,14 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   };
   const dispatchFollowUpNow = async () => {
     if (!followUpEnabled || promptDispatchGate.busy) return;
+    const owner = persistenceOwnerRef.current;
+    if (draftBlobLoad.current && await draftBlobLoad.current === undefined) return;
+    if (await composerInputRef.current?.waitForAttachments?.() === false || persistenceOwnerRef.current !== owner) return;
     const payload = takeComposerSnapshot();
     if (snapshotIsEmpty(payload)) return;
     setComposerError(undefined);
-    replaceDraft(emptySnapshot());
-    if (!(await dispatchPrompt(payload, { asFollowUp: true }))) {
+    if (!(await dispatchPrompt(payload, { asFollowUp: true, clearComposer: true }))
+      && persistenceOwnerRef.current === owner && snapshotIsEmpty(takeComposerSnapshot())) {
       replaceDraft(payload);
     }
   };
@@ -3040,8 +3146,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   // Draft ownership follows the same truth as the queue: on a
                   // fresh-draft surface whose session is still being created the
                   // snapshot's session must not receive this draft.
-                  const owner = preview ? previewThreadId : composerOwner ?? mdi?.document.id;
-                  if (owner !== undefined) onComposerDraftChange?.(owner, next);
+                  notifyDraftChange(next);
                   // Keystrokes land in the live ref first; the render-visible
                   // `draft` follows only at a status boundary or a typing pause.
                   publishDraft(next, applyingDraft.current);

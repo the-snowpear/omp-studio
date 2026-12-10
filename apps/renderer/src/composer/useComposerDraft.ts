@@ -12,12 +12,16 @@ function draftStatus(snapshot: ComposerSnapshot): number {
 }
 
 /** Exact live draft, with a trailing render publication while typing. */
-export function useComposerDraft(initial: ComposerSnapshot, onPublish: (snapshot: ComposerSnapshot) => void) {
+export function useComposerDraft(
+  initial: ComposerSnapshot,
+  onPublish: (snapshot: ComposerSnapshot) => void,
+  onDeferredPublish = onPublish,
+) {
   const draftLive = useRef(initial);
   const publishedStatus = useRef<number | undefined>(undefined);
   if (publishedStatus.current === undefined) publishedStatus.current = draftStatus(initial);
-  const publishTo = useRef(onPublish);
-  publishTo.current = onPublish;
+  const publishTo = useRef({ immediate: onPublish, deferred: onDeferredPublish });
+  publishTo.current = { immediate: onPublish, deferred: onDeferredPublish };
   const timer = useRef(0);
 
   const cancel = useCallback(() => {
@@ -32,13 +36,13 @@ export function useComposerDraft(initial: ComposerSnapshot, onPublish: (snapshot
     const status = draftStatus(next);
     if (immediate || status !== publishedStatus.current) {
       publishedStatus.current = status;
-      publishTo.current(next);
+      publishTo.current.immediate(next);
       return;
     }
     timer.current = window.setTimeout(() => {
       timer.current = 0;
       publishedStatus.current = status;
-      publishTo.current(draftLive.current);
+      publishTo.current.deferred(draftLive.current);
     }, DRAFT_PUBLISH_MS);
   }, [cancel]);
 

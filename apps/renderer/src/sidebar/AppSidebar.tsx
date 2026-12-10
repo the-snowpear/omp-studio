@@ -8,7 +8,7 @@ import { useSessionTitles } from "../history/useSessionTitles";
 import { SessionTitleMark } from "../history/SessionTitleMark";
 import { previewSessionTitle } from "../preview/sessionTitlePreview";
 import { setDiagnosticsIntent } from "../pageIntents";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
 import { panelSize, SIDEBAR_LIMITS } from "../layout/workbenchLayout";
@@ -31,9 +31,10 @@ import { getPreviewAppUpdate, getPreviewProjects, findPreviewProject } from "../
 import { PreviewFileTree } from "../preview/surfaces";
 import { usableCapabilityManifest } from "../deck/interactionGate";
 import { ThreadSpin } from "./ThreadSpin";
-import { ThreadWaitChip } from "./ThreadWaitChip";
+import { ThreadTrailingSlot } from "./ThreadTrailingSlot";
+import { resolveThreadTrailingState, trailingHoverMode } from "./threadTrailing";
+import { sessionComposerDraftBook, type NewChatDraftSummary } from "../composer/draftStore";
 import { useSidebarActivity } from "./useSidebarActivity";
-import { ThreadCompletedChip } from "./ThreadCompletedChip";
 import { residentForSession, residentRowsOf, threadRunningFromLive } from "./threadRunning";
 import { sidebarProjectOrder } from "./projectOrder";
 import { isPlaceholderSessionTitle, projectHasSession, provisionalThreadForHistoryEntry, sidebarThreadTitle } from "./provisionalThread";
@@ -79,6 +80,9 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
   const executionTarget = useExecutionTarget();
   const zh = resolvedLanguage === "zh";
   const { preview, marks } = usePreviewMode();
+  const draftBook = sessionComposerDraftBook(executionTarget.id, preview);
+  const draftPresence = useSyncExternalStore(draftBook.subscribePresence, draftBook.getPresenceSnapshot);
+  const newChats = useSyncExternalStore(draftBook.subscribeNewChats, draftBook.getNewChatsSnapshot);
   const appUpdate = useAppUpdate();
   const effectiveUpdate = preview ? getPreviewAppUpdate(zh) : (appUpdate.state.updateInfo?.available ? appUpdate.state.updateInfo : null);
   const hasUpdate = effectiveUpdate?.available === true;
@@ -242,6 +246,14 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
     ...(liveSnapshot?.plan?.status === undefined ? {} : { planStatus: liveSnapshot.plan.status }),
     ...(liveSnapshot?.waitingForApproval === undefined ? {} : { snapshotWaitingForApproval: liveSnapshot.waitingForApproval }),
     ...(persistedWaitingForApproval === undefined ? {} : { persistedWaitingForApproval }),
+  });
+  const threadRunningForSession = (sessionId: SessionId | undefined) => threadRunningFromLive({
+    ...(sessionId === undefined ? {} : { sessionId }),
+    ...(hasResidentModel ? { residents: residentRows } : {
+      ...(liveSnapshot?.sessionId === undefined ? {} : { snapshotSessionId: liveSnapshot.sessionId }),
+      ...(liveSnapshot?.isStreaming === undefined ? {} : { streaming: liveSnapshot.isStreaming }),
+      ...(liveSnapshot?.isCompacting === undefined ? {} : { compacting: liveSnapshot.isCompacting }),
+    }),
   });
   const threadErrorForSession = (sessionId: SessionId | undefined, persistedLastTurnError?: boolean) => threadErrorFromLive({
     ...(sessionId === undefined ? {} : { sessionId }),
@@ -425,6 +437,38 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
   };
   const projectShare = chrome.splitRatio * 100;
   const fileShare = 100 - projectShare;
+  const renderDraftRow = (draft: NewChatDraftSummary) => {
+    const id = `draft:${draft.key}`;
+    const title = draft.titlePreview ?? t("conversation.newChat");
+    const active = chrome.activeDraftId === draft.key || mdi?.document.ref.draftId === draft.key
+      || (draft.boundSessionId !== undefined && chrome.activeProvisionalSessionId === draft.boundSessionId);
+    const sessionId = draft.boundSessionId as SessionId | undefined;
+    const wait = threadWaitForSession(sessionId);
+    const running = threadRunningForSession(sessionId);
+    const completed = !wait && !running && isRecentlyCompleted(sessionId);
+    const trailing = resolveThreadTrailingState({ wait, running, completed, unsentNewChat: true });
+    return <div className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}`} data-trailing-hover={trailingHoverMode(trailing)} key={id}
+      onContextMenu={event => openRowMenuAtCursor(event, id)}>
+      <button type="button" className={`thread${active ? " active" : ""}`} aria-current={active ? "page" : undefined}
+        aria-label={title} data-window-drag={mdi ? "" : undefined}
+        onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: {
+          targetId: executionTarget.id, workspaceId: draft.workspaceId, draftId: draft.key,
+          ...(draft.boundSessionId ? { sessionId: draft.boundSessionId } : {}),
+          ...(draft.noContextFiles ? { noContextFiles: true } : {}),
+          ...(preview ? { previewProjectId: draft.workspaceId, previewThreadId: "t0" } : {}),
+        }, title }, zh); }}
+        onClick={() => chrome.onSelectDraft(draft)}>
+        <ThreadSpin running={running} />
+        <span className="t-title"><span className="t-scroll">{title}</span></span>
+        <ThreadTrailingSlot state={trailing} />
+      </button>
+      <span className="t-actions">
+        <ThreadRowMenu id={id} openId={openRowMenuId} onToggle={setOpenRowMenuId}
+          contextPoint={openRowMenuId === id ? rowMenuPoint : null}
+          menu={<MenuItem icon="trash" danger onClick={() => runRowAction(() => chrome.onDiscardDraft(draft))}>{t("sidebar.discardDraft")}</MenuItem>} />
+      </span>
+    </div>;
+  };
   return (
     <aside ref={sidebarRef} className={`sidebar${chrome.collapsed ? " collapsed" : ""}${leftCardsExpanded ? "" : " explorer-collapsed"}`} id="sidebar" inert={chrome.collapsed} aria-label={t("shell.projectAndChat")}>
       <div className="sidebar-resizer" id="sbResizer" role="separator" aria-orientation="vertical" aria-label={t("shell.adjustPanelWidth")} aria-valuemin={200} aria-valuemax={400} aria-valuenow={chrome.sidebarWidth} tabIndex={0} onPointerDown={onResizePointerDown} onKeyDown={onResizeKeyDown} onDoubleClick={() => chrome.onResizeSidebar(272)} />
@@ -516,32 +560,38 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                 {open ? (() => {
                   const limit = chrome.projectThreadLimits[project.id] ?? PROJECT_THREADS_INITIAL;
                   const threads = project.threads.filter((thread) => !chrome.hiddenPreviewThreads.has(thread.id));
-                  const rank = (thread: (typeof threads)[number]) => thread.status === "running" ? 0 : thread.recentlyEnded ? 1 : 2;
-                  const visible = [...threads].sort((a, b) => rank(a) - rank(b)).slice(0, limit);
+                  const rows = [
+                    ...newChats.filter(draft => draft.workspaceId === project.id).map(draft => ({ kind: "new-draft" as const, draft, rank: 2, updatedAt: draft.updatedAt })),
+                    ...threads.map(thread => ({ kind: "history" as const, thread, rank: thread.status === "running" ? 0 : thread.recentlyEnded ? 1 : 3, updatedAt: 0 })),
+                  ].sort((a, b) => a.rank - b.rank || b.updatedAt - a.updatedAt);
+                  const visible = rows.slice(0, limit);
                   return (<>
-                    {visible.map((thread) => {
+                    {visible.map(row => {
+                      if (row.kind === "new-draft") return renderDraftRow(row.draft);
+                      const thread = row.thread;
                       const wait = thread.id === "t3" ? chrome.previewDeckWait : thread.wait;
                       const running = thread.status === "running";
                       const errored = !running && !wait && thread.lastTurnError === true;
                       const completed = thread.recentlyEnded && !running && !wait && !errored;
+                      const trailing = resolveThreadTrailingState({ wait, running, completed, hasDraft: draftPresence.has(thread.id), timeLabel: thread.time });
                       return (
                       <div
                         className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
+                        data-trailing-hover={trailingHoverMode(trailing)}
                         key={thread.id}
                         onContextMenu={(event) => openRowMenuAtCursor(event, thread.id)}
                       >
                         <button
                           type="button"
-                          className={`thread${chrome.previewThreadId === thread.id ? " active" : ""}`}
-                          aria-current={chrome.previewThreadId === thread.id ? "page" : undefined}
+                          className={`thread${!chrome.activeDraftId && chrome.previewThreadId === thread.id ? " active" : ""}`}
+                          aria-current={!chrome.activeDraftId && chrome.previewThreadId === thread.id ? "page" : undefined}
                           data-window-drag={mdi ? "" : undefined}
                           onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: { targetId: mdi.document.ref.targetId, workspaceId: project.id, previewProjectId: project.id, previewThreadId: thread.id }, title: thread.title, identity: thread.msgs > 0 ? { sessionId: previewSessionId(thread.id), source: { targetId: null, workspaceId: project.id as WorkspaceId, workspaceName: project.name, previewThreadId: thread.id, title: thread.title }, messages: [] } : undefined }, zh); }}
                           onClick={() => chrome.onSelectPreviewThread(thread.id)}
                         >
                           <ThreadSpin running={running} errored={errored} />
                           <span className="t-title"><SessionTitleMark row={previewSessionTitle(thread.id,thread.title)} title={thread.title}/><span className="t-scroll">{thread.title}</span></span>
-                          {wait || running || completed ? null : <span className="t-meta">{thread.time}</span>}
-                          {wait ? <ThreadWaitChip kind={wait} /> : completed ? <ThreadCompletedChip /> : null}
+                          <ThreadTrailingSlot state={trailing} />
                         </button>
                         {/* 预览行只开放本地归档与当前行的内存树分叉；其余写操作不伪造 Host 目标。 */}
                         <span className="t-actions">
@@ -554,7 +604,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                               <>
                                 <ThreadActionMenuItems
                                   live={false}
-                                  forkLive={chrome.previewThreadId === thread.id}
+                                  forkLive={chrome.previewThreadId === thread.id && thread.msgs > 0}
                                   busy={false}
                                   compacting={false}
                                   compactPending={false}
@@ -583,14 +633,14 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                       </div>
                       );
                     })}
-                    {visible.length < threads.length ? (
+                    {visible.length < rows.length ? (
                       <button type="button" className="load-more" onClick={() => chrome.onLoadMoreThreads(project.id)}>
                         <Icon name="chevron-d" extra="sm" />
                         <span>{t("common.expand")}</span>
-                        <span className="lm-count">{`+${threads.length - visible.length}`}</span>
+                        <span className="lm-count">{`+${rows.length - visible.length}`}</span>
                       </button>
                     ) : null}
-                    {!threads.length ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("home.noRecentSessions")}</p></div> : null}
+                    {!rows.length ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("home.noRecentSessions")}</p></div> : null}
                   </>);
                 })() : null}
               </div>
@@ -639,39 +689,37 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                     const page = historyState?.model?.entries ?? [];
                     const entries = [...page, ...activity.extra.filter(row => row.workspaceId === workspace.workspaceId && row.entry.sessionId && !projectHasSession(page, row.entry.sessionId)).map(row => row.entry)];
                     const total = historyState?.model?.total ?? 0;
-                    const entryRunning = (entry: (typeof entries)[number]) => threadRunningFromLive({
-                      ...(entry.sessionId === undefined ? {} : { sessionId: entry.sessionId }),
-                      ...(hasResidentModel
-                        ? { residents: residentRows }
-                        : {
-                          ...(liveSnapshot?.sessionId === undefined ? {} : { snapshotSessionId: liveSnapshot.sessionId }),
-                          ...(liveSnapshot?.isStreaming === undefined ? {} : { streaming: liveSnapshot.isStreaming }),
-                          ...(liveSnapshot?.isCompacting === undefined ? {} : { compacting: liveSnapshot.isCompacting }),
-                        }),
-                    });
+                    const entryRunning = (entry: (typeof entries)[number]) => threadRunningForSession(entry.sessionId);
                     const projectProvisionalThreads = chrome.provisionalThreads.filter(
                       (thread) => thread.workspaceId === workspace.workspaceId,
                     );
                     const transientThreads = projectProvisionalThreads.filter(
-                      (thread) => !projectHasSession(entries, thread.sessionId),
+                      (thread) => !projectHasSession(entries, thread.sessionId) && !newChats.some(draft => draft.boundSessionId === thread.sessionId),
                     );
+                    const projectDrafts = newChats.filter(draft => draft.workspaceId === workspace.workspaceId && (!draft.boundSessionId || !projectHasSession(entries, draft.boundSessionId as SessionId)));
                     const rows = [
-                      ...transientThreads.map(thread => ({ kind: "draft" as const, thread, rank: thread.running ? 0 : 2 })),
-                      ...entries.map(entry => ({ kind: "history" as const, entry, rank: entryRunning(entry) ? 0 : isRecentlyCompleted(entry.sessionId) ? 1 : 3 })),
-                    ].sort((a, b) => a.rank - b.rank);
+                      ...projectDrafts.map(draft => ({ kind: "new-draft" as const, draft, rank: 2, updatedAt: draft.updatedAt })),
+                      ...transientThreads.map(thread => ({ kind: "provisional" as const, thread, rank: thread.running ? 0 : isRecentlyCompleted(thread.sessionId) ? 1 : 2, updatedAt: 0 })),
+                      ...entries.map(entry => ({ kind: "history" as const, entry, rank: entryRunning(entry) ? 0 : isRecentlyCompleted(entry.sessionId) ? 1 : 3, updatedAt: 0 })),
+                    ].sort((a, b) => a.rank - b.rank || b.updatedAt - a.updatedAt);
                     const visible = rows.slice(0, limit);
-                    const remaining = Math.max(0, total + transientThreads.length - visible.length);
+                    const remaining = Math.max(0, total + transientThreads.length + projectDrafts.length - visible.length);
                     return (<>
                       {visible.map(row => {
-                        if (row.kind === "draft") {
+                        if (row.kind === "new-draft") return renderDraftRow(row.draft);
+                        if (row.kind === "provisional") {
                           const thread = row.thread;
                           const transientTitle = thread.sessionId === liveSnapshot?.sessionId && liveSnapshotTitle
                             ? liveSnapshotTitle
                             : thread.title;
                           const errored = !thread.running && threadErrorForSession(thread.sessionId);
+                          const wait = threadWaitForSession(thread.sessionId);
+                          const completed = !wait && !thread.running && !errored && isRecentlyCompleted(thread.sessionId);
+                          const trailing = resolveThreadTrailingState({ wait, running: thread.running, completed, unsentNewChat: !thread.submitted });
                           return (
                           <div
-                            className={`thread-row${thread.running ? " running" : ""}${errored ? " has-error" : ""}`}
+                            className={`thread-row${thread.running ? " running" : ""}${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
+                            data-trailing-hover={trailingHoverMode(trailing)}
                             key={`provisional:${thread.sessionId}`}
                             onContextMenu={(event: ReactMouseEvent) => openRowMenuAtCursor(event, `provisional:${String(thread.sessionId)}`)}
                           >
@@ -686,12 +734,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                             >
                               <ThreadSpin running={thread.running} errored={errored} />
                               <span className="t-title"><SessionTitleMark row={titleMetadata.rows.get(String(thread.sessionId))} title={transientTitle}/><span className="t-scroll">{transientTitle}</span></span>
-                              {/* 未发送的草稿行挂一个中性 tag，和进入历史目录后的真实会话区分。 */}
-                              {!thread.submitted ? (
-                                <span className="t-wait chip gray xs" role="status" aria-label={t("sidebar.draftTag")}>
-                                  {t("sidebar.draftTag")}
-                                </span>
-                              ) : null}
+                              <ThreadTrailingSlot state={trailing} />
                             </button>
                             {thread.submitted ? (
                               <span className="t-actions">
@@ -743,20 +786,13 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                               </span>
                             ) : (
                               <span className="t-actions">
-                                {/* 草稿行（未发送）没有 live 会话动作；只给归档与删除，
-                                    否则空会话会一直留在项目列表里。 */}
                                 <ThreadRowMenu
                                   id={`provisional:${String(thread.sessionId)}`}
                                   openId={openRowMenuId}
                                   onToggle={setOpenRowMenuId}
                                   contextPoint={openRowMenuId === `provisional:${String(thread.sessionId)}` ? rowMenuPoint : null}
                                   menu={
-                                    <>
-                                      <MenuItem icon="archive" onClick={() => runRowAction(() => chrome.onArchiveProvisionalThread(thread))}>{t("history.archiveSession")}</MenuItem>
-                                      <button type="button" role="menuitem" className="menu-item danger" onClick={() => runRowAction(() => chrome.onDeleteProvisionalThread(thread))}>
-                                        <Icon name="trash" extra="sm" /><span>{t("history.deleteSession")}</span>
-                                      </button>
-                                    </>
+                                    <MenuItem icon="trash" danger onClick={() => runRowAction(() => chrome.onDeleteProvisionalThread(thread))}>{t("sidebar.discardDraft")}</MenuItem>
                                   }
                                 />
                               </span>
@@ -777,9 +813,11 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                         const running = entryRunning(entry);
                         const errored = !wait && !running && threadErrorForSession(entry.sessionId, entry.lastTurnError);
                         const completed = !wait && !running && !errored && isRecentlyCompleted(entry.sessionId);
+                        const trailing = resolveThreadTrailingState({ wait, running, completed, hasDraft: draftPresence.has(entry.sessionId ?? ""), timeLabel: relativeTime(entry.lastActiveAt, zh) });
                         return (
                         <div
                           className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
+                          data-trailing-hover={trailingHoverMode(trailing)}
                           key={entry.historyId}
                           onContextMenu={(event) => openRowMenuAtCursor(event, entry.historyId)}
                         >
@@ -796,8 +834,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                               {entry.pinned === true ? <span className="t-pin" role="img" aria-label={t("history.pinned")}><Icon name="pin" extra="sm" /></span> : null}
                               <SessionTitleMark row={titleMetadata.rows.get(entry.sessionId ?? "")} title={resolvedEntryTitle}/><span className="t-scroll">{resolvedEntryTitle}</span>
                             </span>
-                            {wait || running || completed ? null : <span className="t-meta">{relativeTime(entry.lastActiveAt, zh)}</span>}
-                          {wait ? <ThreadWaitChip kind={wait} /> : completed ? <ThreadCompletedChip /> : null}
+                            <ThreadTrailingSlot state={trailing} />
                           </button>
                           {/* 悬停操作区：最右「归档」（session.archive），其左 ⋯ 菜单（顶栏同款；
                               会话动作作用于所在行，非当前会话先打开 resume 再执行）。 */}

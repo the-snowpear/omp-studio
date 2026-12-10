@@ -1,4 +1,5 @@
 import type { SessionHistoryEntry, SessionId, WorkspaceId } from "@omp-studio/client-contract";
+import { draftTitlePreview } from "../composer/draftSanitize";
 
 export const PROVISIONAL_THREAD_TITLE_CODE_POINTS = 20;
 
@@ -24,7 +25,7 @@ export type ProvisionalProjectThread = {
   readonly submitted: boolean;
   /** Set once a ready history.list for this workspace has observed sessionId. */
   readonly persistedSeen?: boolean;
-  /** Stable MDI document/draft identity so unsent drafts reopen their original document. */
+  /** Source document for submitted transitions; unsent MDI rows live in the draft book. */
   readonly documentId?: string | undefined;
   readonly draftId?: string | undefined;
 };
@@ -116,6 +117,7 @@ export function buildProvisionalProjectThread(input: {
     || input.sessionCreating
     || (input.selectedHistoryId !== null && !allowSelectedUntitledSubmit)
     || !input.composer.visible
+    || (input.composer.documentId !== undefined && !input.composer.submitted)
     || input.sessionId === undefined
     || input.workspaceId === undefined
   ) {
@@ -221,9 +223,7 @@ export function reconcileProvisionalProjectThread(
 /** Prompt-derived display fallback only. It never becomes Runtime sessionName,
  * so the existing LLM title generator remains the sole title authority. */
 export function provisionalThreadTitle(text: string): string | undefined {
-  const normalized = text.replace(/\s+/gu, " ").trim();
-  if (normalized.length === 0) return undefined;
-  return Array.from(normalized).slice(0, PROVISIONAL_THREAD_TITLE_CODE_POINTS).join("");
+  return draftTitlePreview(text);
 }
 
 export function projectHasSession(

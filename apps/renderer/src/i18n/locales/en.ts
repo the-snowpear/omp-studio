@@ -3862,7 +3862,9 @@ export const en: LocaleDictionary = {
     "waitingAsk": "Pending Answer",
     "completed": "Turn ended",
     "apiErrorStopped": "Stopped due to API error",
-    "draftTag": "Draft"
+    "draftTag": "Draft",
+    "unsentDraft": "Unsent draft",
+    "discardDraft": "Discard draft"
   },
   "tests": {
     "notice": "Test commands run by the agent in this session. Click a row to correlate with the Bash card in chat. Failures display runner output verbatim without suite tree parsing.",

@@ -3862,7 +3862,9 @@ const zhRaw = {
     "waitingAsk": "待回答",
     "completed": "本轮已结束",
     "apiErrorStopped": "API 报错停止",
-    "draftTag": "草稿"
+    "draftTag": "草稿",
+    "unsentDraft": "有未发送草稿",
+    "discardDraft": "丢弃草稿"
   },
   "tests": {
     "notice": "当前会话里 Agent 跑过的测试命令。点一行可对上对话里的 Bash 卡片。失败时直接展示 runner 原文，不解析成套件树。",
