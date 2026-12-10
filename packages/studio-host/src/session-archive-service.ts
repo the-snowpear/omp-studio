@@ -4,7 +4,8 @@ import { dirname, join, relative, resolve } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
 
-import { GzipFileError, readGunzipCapped, readGunzipPrefix } from "./gzip-file.js";
+import { GzipFileError, readGunzipCapped } from "./gzip-file.js";
+import { readSessionHeaderPrefix, SESSION_HEADER_PREFIX_BYTES } from "./session-header-prefix.js";
 import { defaultOmpArchiveRoot, defaultOmpSessionsRoot } from "./session-catalog.js";
 import { sameWorkspacePath } from "./workspace-path.js";
 
@@ -15,7 +16,6 @@ const DEFAULT_GC_LOCK_STALE_MS = 60 * 60 * 1000;
 const SESSION_SUFFIX = ".jsonl";
 const COMPRESSED_SESSION_SUFFIX = ".jsonl.gz";
 const GC_LOCK_NAME = "gc.lock";
-const HEADER_PREFIX_BYTES = 64 * 1024;
 /** Tail bytes read to recover the transcript's last-active timestamp. */
 const TAIL_SCAN_BYTES = 1024 * 1024;
 /** Suffix for a source renamed out of discovery while its destination lands. */
@@ -474,14 +474,8 @@ async function readPlainSessionHeader(file: string): Promise<{ id: string; cwd?:
   try {
     const metadata = await lstat(file);
     if (!metadata.isFile() || metadata.isSymbolicLink()) return undefined;
-    const handle = await open(file, "r");
-    try {
-      const buffer = Buffer.alloc(Math.min(HEADER_PREFIX_BYTES, metadata.size));
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      return parseSessionHeaderFromText(buffer.subarray(0, bytesRead).toString("utf8"));
-    } finally {
-      await handle.close();
-    }
+    const prefix = await readSessionHeaderPrefix(file, Math.min(SESSION_HEADER_PREFIX_BYTES, metadata.size), metadata.size);
+    return parseSessionHeaderFromText(prefix);
   } catch {
     return undefined;
   }
@@ -489,8 +483,7 @@ async function readPlainSessionHeader(file: string): Promise<{ id: string; cwd?:
 
 async function readGzSessionHeader(file: string, maxSessionBytes: number): Promise<{ id: string; cwd?: string } | undefined> {
   try {
-    const prefix = await readGunzipPrefix(file, HEADER_PREFIX_BYTES, maxSessionBytes);
-    return parseSessionHeaderFromText(prefix.toString("utf8"));
+    return parseSessionHeaderFromText(await readSessionHeaderPrefix(file, SESSION_HEADER_PREFIX_BYTES, maxSessionBytes));
   } catch {
     return undefined;
   }

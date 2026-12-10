@@ -47,6 +47,11 @@ export type ArchivePending =
 export type ThreadRowActionKind = "rename" | "pin" | "fork" | "handoff" | "compact" | "export";
 
 export type ShellChrome = {
+  chatAvailable?: boolean;
+  pureChat?: boolean;
+  onNewPureChat?: () => void;
+  onRenamePreviewChat?: (id: string, title: string) => void;
+  onContinueInProject?: (sessionId: string, title: string) => void;
   sessionCopyIdentity?: import("../composer/SessionReferences").SessionIdentity | undefined;
   collapsed: boolean;
   skillsOpen: boolean;

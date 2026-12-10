@@ -18,6 +18,7 @@ import { isWorkbenchOperationKind, validateWorkbenchOperation, type WorkbenchOpe
 import { checkRichText, type StudioRichTextPart } from "./secrets-protocol";
 import { isUpgradeOperationKind, validateUpgradeOperation, type UpgradeOperation } from "./runtime-upgrade-protocol";
 import * as crypto from "node:crypto";
+import { isAbsolute } from "node:path";
 export * from "./bridge-capabilities";
 import type { OperatorStateSnapshot } from "./generated/contracts/state";
 import type { GenerationSpeedTelemetry } from "./generated/contracts/telemetry";
@@ -110,7 +111,7 @@ export type StudioOperation =
 	| { kind: "queue.enqueue"; text: string }
 	| { kind: "session.clearContext" }
 	| { kind: "session.drop" }
-	| { kind: "session.fork"; mode?: SessionForkMode; targetId?: string }
+	| { kind: "session.fork"; mode?: SessionForkMode; targetId?: string; studioTargetCwd?: string }
 	| ({ kind: "session.rewind.execute" } & SessionRewindExecuteInput)
 	| ({ kind: "session.rewind.undo" } & SessionRewindUndoInput)
 	| { kind: "session.handoff"; customInstructions?: string }
@@ -1195,7 +1196,15 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 			exactKeys(operation, ["kind"]);
 			break;
 		case "session.fork":
-			exactKeys(operation, ["kind", "mode", "targetId"]);
+			exactKeys(operation, ["kind", "mode", "targetId", "studioTargetCwd"]);
+			if (
+				operation.studioTargetCwd !== undefined &&
+				(!nonEmptyString(operation.studioTargetCwd) ||
+					!isAbsolute(operation.studioTargetCwd) ||
+					operation.studioTargetCwd.includes("\0"))
+			) {
+				throw new StudioFrameError("Invalid fork workspace path");
+			}
 			if (operation.mode !== undefined && !["head", "before-user", "after-entry"].includes(String(operation.mode)))
 				throw new StudioFrameError("Invalid fork mode");
 			if (operation.targetId !== undefined && !nonEmptyString(operation.targetId))

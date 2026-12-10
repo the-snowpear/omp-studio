@@ -240,6 +240,7 @@ export class HistoryFacade {
       threadId: threadIdFor(entry.sessionId),
       environmentId: environmentIdFor(this.#context.options.authority.authorityId),
       ...(entry.sessionId.length === 0 ? {} : { sessionId }),
+      ...(entry.sessionKind === undefined ? {} : { sessionKind: entry.sessionKind }),
       ...(title === undefined ? {} : { title }),
       ...(summary === undefined ? {} : { summary }),
       startedAt: entry.createdAt ?? entry.modifiedAt,

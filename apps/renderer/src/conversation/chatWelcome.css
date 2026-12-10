@@ -1,0 +1,158 @@
+.chat-welcome {
+  width: min(100%, 32rem);
+  margin-inline: auto;
+  padding-block: var(--sp-16) var(--sp-32);
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-24);
+  text-align: center;
+  animation: var(--motion-reveal);
+}
+
+.chat-welcome-switch {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+  max-width: 100%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+}
+
+.chat-welcome-switch > button {
+  min-width: 0;
+  min-height: 40px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--sp-6);
+  padding-inline: var(--sp-12);
+  border: 1px solid transparent;
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-14);
+  font-weight: var(--fw-semibold);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.chat-welcome-switch > button:hover { color: var(--text); }
+.chat-welcome-switch > button[aria-selected="true"] {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.chat-welcome-switch > button[data-kind="chat"][aria-selected="true"] > .ic { color: var(--blue); }
+.chat-welcome-switch > button[aria-disabled="true"] { color: var(--text-faint); cursor: default; }
+.chat-welcome-switch small { color: var(--text-3); font-size: var(--fs-11); font-weight: var(--fw-regular); }
+
+.chat-welcome-panel {
+  width: 100%;
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-16);
+}
+
+.chat-welcome-hero,
+.chat-welcome-project {
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-8);
+}
+
+.chat-welcome-glyph {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  font: var(--fw-semibold) var(--fs-22) / 1 var(--font-mono);
+}
+
+.chat-welcome-hero[data-kind="chat"] .chat-welcome-glyph {
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+.chat-welcome-glyph > .ic { width: 23px; height: 23px; }
+
+.chat-welcome-hero > h1 {
+  margin: 0;
+  font-size: var(--fs-22);
+  font-weight: var(--fw-semibold);
+  line-height: 1.25;
+}
+
+.chat-welcome-hero > p,
+.chat-welcome-project > p,
+.chat-welcome-note {
+  margin: 0;
+  max-width: 37ch;
+  color: var(--text-2);
+  font-size: var(--fs-14);
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.chat-welcome-note { color: var(--text-3); font-size: var(--fs-12); }
+
+.chat-welcome-recents {
+  width: min(100%, 27rem);
+  display: grid;
+  gap: var(--sp-6);
+  margin-top: var(--sp-8);
+}
+
+.chat-welcome-recents > header,
+.chat-welcome-recents h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
+
+.chat-welcome-recents > header { justify-content: space-between; }
+.chat-welcome-recents h2 { margin: 0; font-size: var(--fs-12); color: var(--text-2); }
+
+.chat-welcome-recent {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+  min-height: 38px;
+  padding-inline: var(--sp-10);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  color: var(--text-2);
+  cursor: pointer;
+  text-align: left;
+  font-size: var(--fs-12);
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+
+.chat-welcome-recent:hover { background: var(--surface-2); border-color: var(--border-strong); }
+.chat-welcome-recent > .ic:first-child { color: var(--blue); }
+.chat-welcome-recent > span {
+  min-width: 0;
+  flex: 1;
+  color: var(--text);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chat-welcome-recent > time { color: var(--text-3); font-size: var(--fs-11); }
+.chat-welcome :is(button, a):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+.conversation-draft-welcome {
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-8);
+  padding-block-start: var(--sp-8);
+}
+.conversation-draft-welcome > [role="tabpanel"] { width: 100%; min-width: 0; }
+.conversation-draft-welcome .chat-welcome-note { margin-inline: auto; text-align: center; }
+.conversation-draft-welcome .chat-welcome-switch > button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }

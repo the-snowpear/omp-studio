@@ -214,6 +214,12 @@ export function readDoc(editor: HTMLElement, images: Map<string, PromptImage>): 
   return normalizeDoc({ nodes });
 }
 
+/** Match the contenteditable separators when constructing a draft offscreen. */
+export function needsChipSpacer(node: ComposerNode, next: ComposerNode | undefined): boolean {
+  if (node.type !== "chip" || next?.type === "text") return false;
+  return !["mode", "github", "git-commit", "browser", "session"].includes(node.chip.kind);
+}
+
 export function writeDoc(editor: HTMLElement, doc: ComposerDoc, images: Map<string, PromptImage>, zh: boolean): void {
   const document = editor.ownerDocument!;
   editor.replaceChildren();
@@ -230,8 +236,7 @@ export function writeDoc(editor: HTMLElement, doc: ComposerDoc, images: Map<stri
     editor.append(createChipElement(node.chip, document, zh));
     // Existing text already carries its intended spacing. Add the editing
     // spacer only between/end capsules, never before the next text node.
-    const next = doc.nodes[index + 1];
-    if (next?.type !== "text" && node.chip.kind !== "mode" && node.chip.kind !== "github" && node.chip.kind !== "git-commit" && node.chip.kind !== "browser" && node.chip.kind !== "session") editor.append(document.createTextNode(" "));
+    if (needsChipSpacer(node, doc.nodes[index + 1])) editor.append(document.createTextNode(" "));
   }
 }
 
@@ -408,7 +413,7 @@ export type MentionQuery = {
   end: number;
 };
 
-const MENTION_TOKEN = /(?:^|[\s([{<"'])([@^])([^\s]*)$/u;
+const MENTION_TOKEN = /(?:^|[\s([{<"'])([@^])("[^"\r\n]*"?|'[^'\r\n]*'?|[^\s]*)$/u;
 
 function inChip(node: Node): boolean {
   const el = isElement(node) ? node : node.parentElement;

@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,6 +21,7 @@ import { PassThrough } from "node:stream";
 import { privateEndpoint } from "@omp-studio/platform";
 import { createChallengeProof, HostBackend, StudioBridgeHandshakeError, type RuntimeResolution } from "@omp-studio/studio-host";
 import {
+  CHAT_WORKSPACE_ID,
   encodeFrame,
   FrameDecoder,
   type OperatorCommandManifest,
@@ -719,4 +720,53 @@ test("pipe close before process exit preserves exit details without duplicate re
   assert.ok((await recovered)?.hello());
   assert.equal(harness.children.length, 2, "dead process must cold-launch rather than attempting dead-pipe reconnect");
   assert.equal(harness.lines.some(line => line.startsWith("runtime.reconnect.ok")), false);
+});
+
+test("Chat launches a custom prompt by private file and resumes by session ID", async t => {
+  const profile = await mkdtemp(join(tmpdir(), "omp-rs-chat-"));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const installed = join(profile, "runtimes");
+  const cwd = join(profile, "chat", "work");
+  const prompt = "A custom prompt with a Windows argv-sized payload.\n".repeat(390).trim();
+  await writeLiveRuntime(installed, "19.4.3-studio.8");
+  const launches: string[][] = [];
+  let stagedFile: string | undefined;
+  let stagedPrompt: string | undefined;
+  const port = createDesktopRuntimeSessionPort({
+    chatWorkspace: { cwd, ensure: async () => { await mkdir(cwd, { recursive: true }); return cwd; } },
+    windowsAcl: {
+      secureDirectory: async () => undefined,
+      createSecureTokenFile: (path, token) => writeFile(path, token),
+    },
+    spawnProcess: ((_executable: string, args: string[]) => {
+      launches.push(args);
+      const promptFileFlag = args.indexOf("--studio-chat-system-prompt-file");
+      if (promptFileFlag !== -1) {
+        stagedFile = args[promptFileFlag + 1]!;
+        stagedPrompt = readFileSync(stagedFile, "utf8");
+      }
+      throw new Error("stop after reading launch arguments");
+    }) as unknown as typeof spawn,
+  });
+  t.after(() => port.stop());
+  await port.start(context(profile, installed));
+  await assert.rejects(() => lstat(cwd), { code: "ENOENT" });
+  await assert.rejects(() => port.switchSession!({
+    kind: "fresh", sessionKind: "chat", chatSystemPrompt: { mode: "custom", text: "\n" + prompt + " " },
+  }), /stop after reading launch arguments/);
+  await assert.rejects(() => port.openContextSession!({ workspaceId: CHAT_WORKSPACE_ID, cwd }, {
+    kind: "resume", sessionId: "saved-chat",
+  }), /stop after reading launch arguments/);
+  assert.equal(stagedPrompt, prompt);
+  assert.ok(stagedFile);
+  await assert.rejects(() => lstat(stagedFile!), { code: "ENOENT" });
+  const [fresh, resume] = launches;
+  assert.ok(fresh);
+  assert.ok(fresh.includes("--studio-chat"));
+  assert.equal(fresh[fresh.indexOf("--studio-chat-system-prompt-mode") + 1], "custom");
+  assert.equal(fresh.some(arg => arg.includes(prompt)), false);
+  assert.ok(resume);
+  assert.ok(resume.includes("--studio-chat"));
+  assert.equal(resume[resume.indexOf("--resume") + 1], "saved-chat");
+  assert.equal(resume.some(arg => arg.startsWith("--studio-chat-system-prompt-")), false);
 });

@@ -1,6 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useConversationOwner } from "../conversationWorkspace/SessionSurface";
-import type { OpaqueCursor, SessionHistoryEntry, SessionHistoryMatch, SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
+import { CHAT_WORKSPACE_ID, type OpaqueCursor, type SessionHistoryEntry, type SessionHistoryMatch, type SessionId, type StudioClient, type WorkspaceId } from "@omp-studio/client-contract";
 import { ToastHost } from "../ToastHost";
 import { SurfaceProvider, useSurfaceDocument } from "../dock/SurfaceContext";
 import { useConversationView } from "../conversationWorkspace/Context";
@@ -9,7 +9,7 @@ import { hostErrorMessage } from "../hostError";
 import { useI18n } from "../i18n";
 import { MenuItem } from "../menus";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { findPreviewThread, getPreviewProjects, previewSessionId } from "../preview/fixtures";
+import { findPreviewThread, getPreviewChatProject, getPreviewProjects, previewSessionId } from "../preview/fixtures";
 import { previewConversationItems } from "../preview/conversationFixtures";
 import { useExecutionTarget, useExecutionTargets } from "../workspaces/ExecutionTargets";
 import { recentSessionMessages, SESSION_REFERENCE_MESSAGE_LIMIT, type SessionReference, type SessionReferenceMessage, type SessionReferenceSource } from "./sessionReference";
@@ -149,10 +149,14 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
         return copy?.sessionId === sessionId ? copy : undefined;
       },
       async locate(sessionId, scope) {
+        // A Chat ID can resolve outside the active cwd. Check the whole local
+        // Host for copies while keeping a known source for excerpt selection.
+        const workspace = scope?.workspaceId === CHAT_WORKSPACE_ID ? undefined : scope?.workspaceId;
         if (preview) {
           if (scope && scope.targetId !== null) return [];
-          const sources = getPreviewProjects(resolvedLanguage === "zh")
-            .filter(project => scope?.workspaceId === undefined || project.id === scope.workspaceId)
+          const zh = resolvedLanguage === "zh";
+          const sources = [...getPreviewProjects(zh), getPreviewChatProject(zh)]
+            .filter(project => workspace === undefined || project.id === workspace)
             .flatMap(project => project.threads.filter(thread => thread.msgs > 0).map(thread => ({
               targetId: null, workspaceId: project.id as WorkspaceId, workspaceName: project.name,
               previewThreadId: thread.id, title: thread.title, sessionId: previewSessionId(thread.id),
@@ -165,7 +169,7 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
           .filter(status => status.state === "connected").map(status => status.id)]);
         const results = await Promise.allSettled([...ids].map(async targetId => {
           const client = await registry.readyClient(targetId);
-          const matches = await locateOnHost(client, sessionId, scope?.workspaceId as WorkspaceId | undefined, targetId === target.id ? workspaceId : undefined);
+          const matches = await locateOnHost(client, sessionId, workspace as WorkspaceId | undefined, targetId === target.id ? workspaceId : undefined);
           return matches.map(({ entry, ...project }) => ({
             ...project, targetId, sessionId: entry.sessionId, title: entry.title, historyId: entry.historyId, threadId: entry.threadId,
             ...(entry.status === "archived" && { archived: true }),

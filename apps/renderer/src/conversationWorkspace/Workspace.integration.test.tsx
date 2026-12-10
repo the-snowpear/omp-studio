@@ -1262,7 +1262,8 @@ describe("conversation windows", () => {
     const tool = () => document.querySelector<HTMLElement>("[data-dock-float]");
     fireEvent.click(within(strip()).getByRole("button", { name: "New tab" }));
     const menu = screen.getByRole("menu", { name: "New tab" });
-    expect(within(menu).getAllByRole("menuitem")[0]!.textContent).toContain("New conversation");
+    expect(within(menu).getAllByRole("menuitem")[0]!.textContent).toContain("New project conversation");
+    expect(within(menu).getByRole("menuitem", { name: "New chat" })).toBeDefined();
     fireEvent.click(within(menu).getByRole("menuitem", { name: /^Changes/ }));
     await waitFor(() => expect(windowTabs()).toHaveLength(3));
     const toolTab = () => within(tablist()).getByRole("tab", { name: /^Changes · / });
@@ -1278,7 +1279,7 @@ describe("conversation windows", () => {
     await waitFor(() => expect(tool()).toBeNull());
     expect(windowTabs()).toHaveLength(2);
     fireEvent.click(within(strip()).getByRole("button", { name: "New tab" }));
-    fireEvent.click(within(screen.getByRole("menu", { name: "New tab" })).getByRole("menuitem", { name: "New conversation" }));
+    fireEvent.click(within(screen.getByRole("menu", { name: "New tab" })).getByRole("menuitem", { name: "New project conversation" }));
     await waitFor(() => expect(windows()).toHaveLength(3));
     expect(windowTabs()).toHaveLength(3);
   });

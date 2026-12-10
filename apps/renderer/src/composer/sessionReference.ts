@@ -1,5 +1,5 @@
-import type { ConversationItem, HistoryEntryId, ThreadId, WorkspaceId } from "@omp-studio/client-contract";
-import type { RichTextAtom } from "@omp-studio/studio-protocol";
+import { CHAT_WORKSPACE_ID, type ConversationItem, type HistoryEntryId, type ThreadId, type WorkspaceId } from "@omp-studio/client-contract";
+import type { RichTextAtom, SessionKind } from "@omp-studio/studio-protocol";
 import { referenceCodec } from "./referenceCodec";
 import { parseSessionUri } from "./sessionUri";
 import { newChipId, type ComposerChip } from "./types";
@@ -44,11 +44,17 @@ export function canUseNativeSessionReference(reference: SessionReference, option
   nativeAvailable?: boolean | undefined;
   crossEnvironment?: boolean | undefined;
   workspaceId?: string | undefined;
+  targetId?: string | null | undefined;
+  sessionKind?: SessionKind | undefined;
 }): boolean {
-  if (!options.nativeAvailable || !reference.nativeUrl || reference.messages.length || options.crossEnvironment) return false;
+  if (options.sessionKind === "chat" || !options.nativeAvailable || !reference.nativeUrl || reference.messages.length || options.crossEnvironment) return false;
   const { source, matches } = reference;
   if (!source) return matches === undefined; // An original native atom, not a completed lookup.
   if (source.archived || matches?.length === 0) return false;
+  if (source.workspaceId === CHAT_WORKSPACE_ID && source.targetId === null && options.targetId === null) {
+    return matches?.some(match => match.targetId === null && match.workspaceId === CHAT_WORKSPACE_ID && match.sessionId === source.sessionId) === true
+      && !matches.some(match => match.targetId === null && match.workspaceId !== CHAT_WORKSPACE_ID);
+  }
   // Runtime resolves the current cwd first. A bare ID cannot select another project's copy.
   if (options.workspaceId !== undefined) return source.workspaceId === options.workspaceId;
   return !matches?.some(other => other.targetId === source.targetId && other.workspaceId !== source.workspaceId);

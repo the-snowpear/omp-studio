@@ -1,20 +1,27 @@
-import type { UpgradeResultMap } from "@omp-studio/studio-protocol";
+import type { SessionKind, UpgradeResultMap } from "@omp-studio/studio-protocol";
 import { invokeUpgrade } from "../runtimeUpgrade";
 import { composerMentionsPreview } from "../preview/composerMentionsPreview";
 import { mentionScope, mentionSearch, nativeMentionCandidate } from "./mentionScopes";
 import { loadRuntimeSkills } from "../skills/runtimeSkills";
 import { createPreviewModelConfig } from "../preview/modelConfigFixtures";
+import { CHAT_WORKSPACE_ID, isSystemFilePath, type SystemEntry } from "@omp-studio/client-contract";
 import type {
   AgentDefinitionRecord,
+  SessionHistoryMatch,
   SkillRecord,
   StudioClient,
   WorkspaceFileTreeReadModel,
   WorkspaceId,
 } from "@omp-studio/client-contract";
 
+import { normalizeInput, parentPath } from "../fileBrowser/model";
 import { SKIPPED_DIRS } from "../explorer-types";
 import { isZh, pickLocale } from "../i18n";
 import type { MentionCandidate } from "./types";
+import { quoteMentionPath } from "./serialize";
+import { createPreviewFileBrowserSource } from "../preview/fileBrowserPreview";
+import { getPreviewChatProject, getPreviewProjects, previewSessionId } from "../preview/fixtures";
+import { sessionReferenceLabel, sessionSourceKey, type SessionReferenceSource } from "./sessionReference";
 
 /** `@` shows agents, skills (when the query is non-empty), and workspace paths. `/` is the command menu, not a mention. */
 const MENTION_LIMIT = 12;
@@ -26,7 +33,8 @@ function matchQuery(item: MentionCandidate, query: string): boolean {
     item.label.toLowerCase().includes(needle) ||
     (item.name !== undefined && item.name.toLowerCase().includes(needle)) ||
     (item.detail !== undefined && item.detail.toLowerCase().includes(needle)) ||
-    (item.path !== undefined && item.path.toLowerCase().includes(needle))
+    (item.path !== undefined && item.path.toLowerCase().includes(needle)) ||
+    (item.sessionReference?.sessionId.toLowerCase().startsWith(needle) === true)
   );
 }
 
@@ -344,4 +352,94 @@ export async function loadMentions(
     files?.search(query).catch(() => [] as MentionCandidate[]) ?? Promise.resolve([] as MentionCandidate[]),
   ]);
   return dedupeById([...agents, ...skills, ...entries]).slice(0, MENTION_LIMIT);
+}
+
+
+function sessionMention(source: SessionReferenceSource & { sessionId: string }, zh: boolean): MentionCandidate {
+  const { sessionId } = source;
+  const nativeUrl = "session://" + sessionId;
+  // Start inline until the selected source has been checked for local ID collisions.
+  const reference = { sessionId, nativeUrl, source, matches: [], messages: [] };
+  return {
+    kind: "session", category: "chat",
+    id: sessionSourceKey(source),
+    label: sessionReferenceLabel(reference, zh),
+    ...(source.workspaceName ? { detail: source.workspaceName } : {}),
+    sessionReference: reference,
+  };
+}
+
+function historySessionMention({ workspaceId, workspaceName, entry }: SessionHistoryMatch, zh: boolean): MentionCandidate[] {
+  return entry.sessionId ? [sessionMention({
+    targetId: null, workspaceId, workspaceName, sessionId: entry.sessionId,
+    historyId: entry.historyId, threadId: entry.threadId, title: entry.title, archived: entry.status === "archived",
+  }, zh)] : [];
+}
+
+export function previewSessionMentions(query: string, zh: boolean, kind: SessionKind): MentionCandidate[] {
+  const projects = kind === "chat" ? [...getPreviewProjects(zh), getPreviewChatProject(zh)] : [getPreviewChatProject(zh)];
+  return filterMentions(projects.flatMap(project => project.threads.filter(thread => thread.msgs > 0).map(thread =>
+    sessionMention({
+      targetId: null, workspaceId: project.id as WorkspaceId, sessionId: previewSessionId(thread.id),
+      workspaceName: project.name, title: thread.title, previewThreadId: thread.id, archived: thread.status === "archived",
+    }, zh))), query);
+}
+
+const SESSION_MENTION_CACHE_MS = 30_000;
+
+/** Share one recent catalog read while the user types after @chat:. */
+export function createLocalSessionMentionSearch(client: StudioClient, zh: boolean, kind: SessionKind) {
+  const chat = { workspaceId: CHAT_WORKSPACE_ID, name: zh ? "纯对话" : "Chat" };
+  let cache: { expires: number; candidates: Promise<MentionCandidate[]> } | undefined;
+  async function load(): Promise<MentionCandidate[]> {
+    const projects = kind === "chat"
+      ? (await client.query("projects.list", {}).catch(() => ({ workspaces: [] }))).workspaces
+      : [];
+    return (await Promise.all([chat, ...projects].map(async project => {
+      const history = await client.query("history.list", { workspaceId: project.workspaceId, limit: 200 });
+      return history.entries.flatMap(entry => historySessionMention({ workspaceId: project.workspaceId, workspaceName: project.name, entry }, zh));
+    }).map(request => request.catch(() => [])))).flat();
+  }
+  return async (query: string): Promise<MentionCandidate[]> => {
+    if (!cache || cache.expires < Date.now()) cache = { expires: Date.now() + SESSION_MENTION_CACHE_MS, candidates: load() };
+    const candidates = filterMentions(await cache.candidates, query);
+    // The recent list is bounded. A native ID or prefix can locate an older entry.
+    if (candidates.length || !/^[0-9a-f-]{8,36}$/iu.test(query)) return candidates;
+    const matches = await client.query("history.locate", { sessionId: query }).catch(() => []);
+    return matches
+      .filter(match => kind === "chat" || match.workspaceId === CHAT_WORKSPACE_ID)
+      .flatMap(match => historySessionMention(match, zh))
+      .slice(0, MENTION_LIMIT);
+  };
+}
+
+type AbsoluteFileEntry = Pick<SystemEntry, "name" | "path" | "type" | "denied">;
+
+/** Only inspect the directory the user typed in the absolute @path token. */
+export async function loadAbsoluteFileMentions(query: string, list: (path: string) => Promise<readonly AbsoluteFileEntry[]>): Promise<MentionCandidate[]> {
+  const path = query.trim().replace(/^["']|["']$/gu, "");
+  const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
+  if (slash < 0 || !isSystemFilePath(path)) return [];
+  const base = path.slice(0, slash + 1);
+  const needle = path.slice(slash + 1).toLowerCase();
+  const entries = await list(base).catch(() => []);
+  return entries
+    .filter(entry => !entry.denied && entry.name.toLowerCase().startsWith(needle))
+    .slice(0, MENTION_LIMIT)
+    .map(entry => {
+      const file = { kind: entry.type, category: "files", id: entry.path, label: entry.name, detail: entry.path, path: entry.path } as const;
+      if (entry.type !== "dir") return file;
+      const quoted = quoteMentionPath(entry.path.replace(/[\\/]+$/u, "") + "/");
+      const token = quoted.startsWith('"') || quoted.startsWith("'") ? quoted.slice(0, -1) : quoted;
+      return { ...file, appendSpace: false, insertText: "@" + token };
+    });
+}
+
+export function previewAbsoluteFileMentions(query: string, zh: boolean): Promise<MentionCandidate[]> {
+  return loadAbsoluteFileMentions(query, async path => {
+    const source = createPreviewFileBrowserSource(undefined, Date.now(), zh ? "zh" : "en");
+    const places = await source.places();
+    const directory = parentPath(normalizeInput(path, places) + ".", places.separator);
+    return (await source.list(directory)).entries;
+  });
 }

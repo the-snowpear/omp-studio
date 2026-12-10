@@ -230,3 +230,15 @@ it("opens session files even when the Runtime advertises no local command", () =
   expect(composerSlashExecute(snapshotFromText("/local review notes.md"), catalog, true))
     .toMatchObject({ kind: "execute", command: { name: "local", ui: "local-files" }, args: "review notes.md" });
 });
+
+it("uses only tool-free slash commands and text templates in Chat", () => {
+  const runtime = manifest([
+    entry({ id: "builtin.plan", name: "plan" }),
+    entry({ id: "builtin.compact", name: "compact" }),
+    entry({ id: "template.email", name: "template:email", source: "prompt-template" }),
+  ]);
+  const chat = composerSlashCatalog(runtime, false, "chat");
+  expect(chat.map(command => command.name).sort()).toEqual(["branch", "compact", "fork", "rewind", "template:email"]);
+  expect(composerSlashCatalog(undefined, false, "chat").some(command => command.aliases.includes("drop"))).toBe(true);
+  expect(composerSlashCatalog(runtime, false).some(command => command.name === "plan")).toBe(true);
+});

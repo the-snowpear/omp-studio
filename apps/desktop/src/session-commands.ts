@@ -22,7 +22,7 @@ import { threadIdFor, formatRuntimeMissingMessage, type HostRuntimeDisconnect, t
 import { desktopText } from "./desktop-language-shared.js";
 import { scanSessionCatalog, SessionDeleteServiceError, StudioHostError, removeSessionPin, type StudioSessionArchiveService, type StudioSessionDeleteService } from "@omp-studio/studio-host";
 import type { SessionCatalogEntry, StoredWorkspace } from "@omp-studio/studio-host";
-import { SESSION_THINKING_SELECTORS, type ApprovalMode, type RequestId, type SessionModelState, type SessionThinkingSelector, type StudioOperation, type ThreadId } from "@omp-studio/studio-protocol";
+import { CHAT_WORKSPACE_ID, SESSION_THINKING_SELECTORS, type ApprovalMode, type RequestId, type SessionModelState, type SessionThinkingSelector, type StudioOperation, type SessionForkResult, type ThreadId } from "@omp-studio/studio-protocol";
 import type {
   ConfigWriteResult,
   ContinueTurnOutcome,
@@ -130,6 +130,7 @@ export function fencesOnStateVersion(kind: StudioOperation["kind"]): boolean {
 function toCatalogEntry(entry: SessionCatalogEntry): HostCatalogEntry {
   return {
     sessionId: entry.sessionId,
+    ...(entry.sessionKind === undefined ? {} : { sessionKind: entry.sessionKind }),
     modifiedAt: entry.modifiedAt,
     ...(entry.lastActivityAt && { lastActivityAt: entry.lastActivityAt }),
     ...(entry.waitingForApproval && { waitingForApproval: true }),
@@ -208,6 +209,8 @@ export function createDesktopSemanticCommands(options: {
   readonly mediaWorkspaceId?: () => string | undefined;
   readonly resolveImportWorkspace?: (workspaceId: string) => Promise<string | undefined>;
   readonly registerImportedWorkspace?: (cwd: string) => Promise<string>;
+  readonly resolveForkWorkspace?: (workspaceId: WorkspaceId) => Promise<string | undefined>;
+  readonly chatWorkspace?: { readonly cwd: string; resolveThreadId(threadId: ThreadId): Promise<string | undefined> };
 
   readonly sessionRef: { current: DesktopRuntimeSession | undefined };
   readonly catalog: HostSessionCatalogProvider;
@@ -390,6 +393,16 @@ export function createDesktopSemanticCommands(options: {
     },
     deleteWorkspaceSessions,
     create: async (input) => {
+      const kind = input?.sessionKind === undefined ? "agent" : input.sessionKind;
+      if (kind !== "agent" && kind !== "chat") {
+        throw new StudioHostError("INVALID_ARGUMENT", desktopText("请选择受支持的会话类型。", "Choose a supported session type."));
+      }
+      if (kind === "chat" && options.chatWorkspace === undefined) {
+        throw new StudioHostError("CAPABILITY_UNAVAILABLE", desktopText("此 Host 暂不支持纯对话。", "Chat is unavailable on this Host."));
+      }
+      if (kind === "agent" && input?.chatSystemPrompt !== undefined) {
+        throw new StudioHostError("INVALID_ARGUMENT", desktopText("纯对话系统提示词只能用于 Chat 会话。", "Chat system prompts apply only to Chat sessions."));
+      }
       if (input?.noContextFiles !== undefined && typeof input.noContextFiles !== "boolean") {
         throw new StudioHostError("INVALID_ARGUMENT", "Choose a boolean noContextFiles startup option");
       }
@@ -405,10 +418,18 @@ export function createDesktopSemanticCommands(options: {
       if (options.switchSession === undefined) {
         throw new StudioHostError("CAPABILITY_UNAVAILABLE", "Fresh Runtime sessions are not available");
       }
-      let next = await options.switchSession({ kind: "fresh", ...(input?.noContextFiles === undefined ? {} : { noContextFiles: input.noContextFiles }), ...(input?.model === undefined ? {} : { model: input.model }),
-        ...(input?.preset === undefined ? {} : { preset: input.preset }), ...(input?.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+      let next = await options.switchSession({
+        kind: "fresh",
+        ...(input?.noContextFiles === undefined ? {} : { noContextFiles: input.noContextFiles }),
+        ...(input?.model === undefined ? {} : { model: input.model }),
+        ...(input?.preset === undefined ? {} : { preset: input.preset }),
+        ...(input?.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+        ...(kind === "chat" ? {
+          sessionKind: kind,
+          ...(input?.chatSystemPrompt === undefined ? {} : { chatSystemPrompt: input.chatSystemPrompt }),
+        } : {}),
       });
-      if (next?.controller.publication()?.snapshot === undefined && options.ensureRuntime !== undefined) {
+      if (kind === "agent" && next?.controller.publication()?.snapshot === undefined && options.ensureRuntime !== undefined) {
         next = (await options.ensureRuntime()) ?? next;
       }
       options.bindSession(next);
@@ -428,7 +449,7 @@ export function createDesktopSemanticCommands(options: {
         }
         created = next.controller.publication()?.snapshot ?? created;
       }
-      if (input?.approvalMode !== undefined) {
+      if (kind === "agent" && input?.approvalMode !== undefined) {
         if (options.applyApprovalMode) {
           const applied = await options.applyApprovalMode(input.approvalMode, next);
           if (applied.syncStatus !== "complete") {
@@ -461,7 +482,10 @@ export function createDesktopSemanticCommands(options: {
           "Choose an available workspace and prepare the session resume again.",
         ));
       }
-      const target = prepared?.result.targetSessionId ?? await resolveCatalogSessionId(options, threadId);
+      const currentId = prepared?.result.targetSessionId ?? await findCatalogSessionId(options, threadId);
+      const chatId = currentId === undefined ? await options.chatWorkspace?.resolveThreadId(threadId) : undefined;
+      const target = currentId ?? chatId;
+      if (target === undefined) throw new StudioHostError("INVALID_ARGUMENT", "Session is not available in this workspace");
       const previous = options.sessionRef.current;
       const snapshot = previous?.controller.publication()?.snapshot;
       if (snapshot !== undefined) {
@@ -482,7 +506,7 @@ export function createDesktopSemanticCommands(options: {
         ...(prepared?.workspace ? {
           resumeWorkspace: prepared.workspace,
           allowRelocation: prepared.result.recordedCwd !== prepared.workspace.cwd,
-        } : {}),
+        } : chatId === undefined ? {} : { resumeWorkspace: { workspaceId: CHAT_WORKSPACE_ID, cwd: options.chatWorkspace!.cwd } }),
       };
       let restoredSession = await options.switchSession(intent);
       // Recovery is for a cold Host, not a failed replacement of a healthy Worker.
@@ -577,6 +601,38 @@ export function createDesktopSemanticCommands(options: {
       if (operation.kind === "diagnostics.debug.capture" && (!mediaDirectory || !options.mediaFiles)) {
         throw missingRuntime(desktopText("此连接无法保存诊断产物", "This connection cannot save diagnostic artifacts"));
       }
+      const invokeOperation = (input: StudioOperation) => session.controller.invoke({
+        type: "studio.request",
+        requestId: requestId as unknown as RequestId,
+        runtimeEpoch: snapshot.runtimeEpoch,
+        ...(fencesOnStateVersion(input.kind) ? { expectedStateVersion: snapshot.stateVersion } : {}),
+        operation: input,
+      });
+      if (operation.kind === "session.fork") {
+        const { targetWorkspaceId, targetSessionKind, studioTargetCwd: _privatePath, ...fork } = operation;
+        operation = fork;
+        if (targetWorkspaceId !== undefined || targetSessionKind !== undefined) {
+          if (snapshot.sessionKind !== "chat" || targetSessionKind !== "agent" || targetWorkspaceId === undefined) {
+            throw new StudioHostError("INVALID_ARGUMENT", desktopText(
+              "请选择要继续纯对话的代码项目。", "Choose a code project to continue this Chat session.",
+            ));
+          }
+          return withSessionFileOperation(threadIdFor(snapshot.sessionId), async () => {
+            const cwd = await options.resolveForkWorkspace?.(targetWorkspaceId);
+            if (!cwd) throw new StudioHostError("INVALID_ARGUMENT", desktopText("目标项目不可用。", "The target project is unavailable."));
+            if (options.sessionRef.current !== session || session.controller.publication()?.snapshot.sessionId !== snapshot.sessionId) {
+              throw new StudioHostError("INVALID_ARGUMENT", desktopText("会话已切换，请重新发起分叉。", "The session changed. Start the fork again."));
+            }
+            const receipt = await invokeOperation({ ...fork, studioTargetCwd: cwd });
+            throwIfNotCompleted(receipt);
+            return {
+              ...(receipt.result as SessionForkResult),
+              newWorkspaceId: targetWorkspaceId,
+              snapshot: session.controller.publication()?.snapshot ?? snapshot,
+            };
+          });
+        }
+      }
       if (operation.kind === "worktrees.session.resume.prepare") {
         // A new selection supersedes both aliases of an earlier preparation,
         // including when this attempt fails or now needs an explicit workspace.
@@ -615,13 +671,7 @@ export function createDesktopSemanticCommands(options: {
         }
         operation = { ...operation, inputTransfers: grants };
       }
-      const receipt = await session.controller.invoke({
-        type: "studio.request",
-        requestId: requestId as unknown as RequestId,
-        runtimeEpoch: snapshot.runtimeEpoch,
-        ...(fencesOnStateVersion(operation.kind) ? { expectedStateVersion: snapshot.stateVersion } : {}),
-        operation,
-      }).catch(async cause => {
+      const receipt = await invokeOperation(operation).catch(async cause => {
         if (mediaDirectory && grants.length) await options.mediaFiles?.releaseInputs(mediaDirectory, grants);
         throw cause;
       });
@@ -851,13 +901,22 @@ async function releaseResidentSession(
 }
 
 async function resolveCatalogSessionId(
+  options: Parameters<typeof findCatalogSessionId>[0],
+  threadId: ThreadId,
+): Promise<string> {
+  const sessionId = await findCatalogSessionId(options, threadId);
+  if (sessionId === undefined) throw new StudioHostError("INVALID_ARGUMENT", "Session is not available in this workspace");
+  return sessionId;
+}
+
+async function findCatalogSessionId(
   options: {
     readonly catalog: HostSessionCatalogProvider;
     readonly sessionRef?: { current: DesktopRuntimeSession | undefined };
     readonly resolveResidentSessionId?: (threadId: ThreadId) => string | undefined;
   },
   threadId: ThreadId,
-): Promise<string> {
+): Promise<string | undefined> {
   const activeSessionId = options.sessionRef?.current?.controller.publication()?.snapshot?.sessionId;
   if (activeSessionId !== undefined && threadIdFor(activeSessionId) === threadId) {
     return activeSessionId;
@@ -874,11 +933,7 @@ async function resolveCatalogSessionId(
   // The session is on disk but has no conversation message yet (fresh, never
   // sent), so no list view contains it. Its thread is still addressable — the
   // renderer resolves these sessions for resume, archive and delete.
-  const emptySessionId = await options.catalog.resolveThreadId?.(threadId);
-  if (emptySessionId !== undefined) {
-    return emptySessionId;
-  }
-  throw new StudioHostError("INVALID_ARGUMENT", "Session is not available in this workspace");
+  return await options.catalog.resolveThreadId?.(threadId);
 }
 
 function throwIfNotCompleted(receipt: { readonly status: string; readonly error?: { readonly code?: string; readonly message?: string } }): void {

@@ -31,6 +31,7 @@ type ForkRequest = { kind: "fork"; source: ForkSource; targetId: string | undefi
 type Request = { kind: "rewind"; targetId: string; text: string; probe: boolean } | ForkRequest;
 export function useConversationTreeActions(input: {
   client: ClientStateSource; sessionId: string | undefined; preview: boolean; marks: boolean; previewThreadId: string | undefined;
+  conversationOnly?: boolean;
   engine: ConversationEngine; mdi: boolean; streaming: boolean; rewindSupported: boolean; forkSupport: ForkSupport | undefined;
   rewindDisabledReason: string | undefined; forkDisabledReason: string | undefined;
   prepare: () => Promise<void>; fillComposer: (fill: UserMessageEditorFill) => void; clearQueued: () => void;
@@ -179,6 +180,7 @@ export function useConversationTreeActions(input: {
     rewind, forkUser, forkAssistant, forkHead, latestUser, navigate,
     navigating,
     dialog: request?.kind === "rewind" ? <RewindDialog targetId={request.targetId} supported={input.preview || input.rewindSupported || request.probe} demo={input.preview && input.marks}
+      conversationOnly={input.conversationOnly === true}
       loadPreview={async () => {
         if (input.preview) return getPreviewConversationTree(input.previewThreadId, locale.current.zh).preview(request.targetId, locale.current.zh);
         // Runtime view reads do not wake cold historical sessions. Activate once,

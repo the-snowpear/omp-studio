@@ -47,6 +47,7 @@ export interface OmpWorkspaceAdapterOptions {
   readonly deleteWorkspaceSessions?: (cwd: string) => Promise<{ readonly deleted: number; readonly warnings: number }>;
   readonly moveWorkspace?: (workspaceId: WorkspaceId, destination: string) => Promise<void>;
   readonly now?: () => string;
+  readonly chatWorkspaceId?: WorkspaceId;
 }
 
 const NAME_MAX = 80;
@@ -64,16 +65,18 @@ function toRecord(stored: StoredWorkspace, activeId: string | undefined): Worksp
   };
 }
 
-function toModel(registry: WorkspaceRegistry): WorkspaceListReadModel {
+function toModel(registry: WorkspaceRegistry, chatWorkspaceId?: WorkspaceId): WorkspaceListReadModel {
   const activeId = registry.activeWorkspaceId && !registry.get(registry.activeWorkspaceId)?.managed ? registry.activeWorkspaceId : undefined;
   return {
     workspaces: registry.list().filter(entry => !entry.managed).map((entry) => toRecord(entry, activeId)),
     ...(activeId === undefined ? {} : { activeWorkspaceId: activeId as WorkspaceId }),
+    ...(chatWorkspaceId === undefined ? {} : { chatWorkspaceId }),
   };
 }
 
 export function createOmpWorkspaceService(options: OmpWorkspaceAdapterOptions): HostWorkspaceService {
   const now = options.now ?? (() => new Date().toISOString());
+  const model = () => toModel(options.registry, options.chatWorkspaceId);
   const activate = async (stored: StoredWorkspace): Promise<void> => {
     if (stored.managed) throw new Error(hostText("项目记录已不存在", "Project record no longer exists"));
     if (options.onActivated === undefined) return;
@@ -84,14 +87,14 @@ export function createOmpWorkspaceService(options: OmpWorkspaceAdapterOptions): 
   return {
     ...(options.moveWorkspace ? { async move(input: { readonly workspaceId: WorkspaceId; readonly destination: string }) {
       await options.moveWorkspace!(input.workspaceId, input.destination);
-      return toModel(options.registry);
+      return model();
     } } : {}),
     async list(): Promise<WorkspaceListReadModel> {
       const previous = options.registry.activeWorkspaceId;
       await options.registry.refreshAvailability();
       const active = options.registry.activeWorkspaceId;
       if (active !== undefined && active !== previous) await activate(options.registry.get(active)!);
-      return toModel(options.registry);
+      return model();
     },
 
     async forgetUnavailable(): Promise<WorkspaceListReadModel> {
@@ -99,7 +102,7 @@ export function createOmpWorkspaceService(options: OmpWorkspaceAdapterOptions): 
       await options.registry.forgetUnavailable();
       const active = options.registry.activeWorkspaceId;
       if (active !== undefined && active !== previous) await activate(options.registry.get(active)!);
-      return toModel(options.registry);
+      return model();
     },
 
     remove(input): Promise<WorkspaceListReadModel> {
@@ -125,7 +128,7 @@ export function createOmpWorkspaceService(options: OmpWorkspaceAdapterOptions): 
           if (active === undefined) await options.onDeactivated?.();
           else await activate(options.registry.get(active)!);
         }
-        return toModel(options.registry);
+        return model();
       });
       removal = pending.catch(() => undefined);
       return pending;
@@ -141,7 +144,7 @@ export function createOmpWorkspaceService(options: OmpWorkspaceAdapterOptions): 
       if (!wasActive) {
         await activate(stored);
       }
-      return toModel(options.registry);
+      return model();
     },
 
     async pick(input?: { readonly name?: string }): Promise<WorkspaceListReadModel> {
@@ -152,14 +155,14 @@ export function createOmpWorkspaceService(options: OmpWorkspaceAdapterOptions): 
       const displayName = input?.name === undefined ? undefined : sanitizeDisplayText(input.name, NAME_MAX);
       const stored = await options.registry.upsertByPath(dir, now(), displayName);
       await activate(stored);
-      return toModel(options.registry);
+      return model();
     },
 
     async openPath(input): Promise<WorkspaceListReadModel> {
       if (typeof input.path !== "string" || input.path.includes("\0") || !isAbsolute(input.path)) throw new Error(hostText("项目路径必须是绝对目录路径", "Project path must be an absolute directory path"));
       const stored = await options.registry.upsertByPath(input.path, now());
       await activate(stored);
-      return toModel(options.registry);
+      return model();
     },
   };
 }

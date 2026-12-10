@@ -8,7 +8,8 @@ import type { UpgradeOperation } from "./runtime-upgrade";
 import type { AgentOperation, JobOperation } from "./agents-jobs";
 import type { EvaluationOperation } from "./evaluation";
 import type { RichTextPart, SessionTranscriptRead } from "./conversation";
-import type { CommandId, InteractionId } from "./ids";
+import type { CommandId, InteractionId, WorkspaceId } from "./ids";
+import type { SessionKind } from "./session-kind";
 import type { RemoteInteractionResponse } from "./interactions";
 import type { LoopCondition, SessionThinkingSelector } from "./state";
 import type {
@@ -88,7 +89,7 @@ export type SessionOperation =
   | { kind: "queue.enqueue"; text: string }
   | { kind: "session.clearContext" }
   | { kind: "session.drop" }
-  | { kind: "session.fork"; mode?: SessionForkMode; targetId?: string }
+  | { kind: "session.fork"; mode?: SessionForkMode; targetId?: string; targetWorkspaceId?: WorkspaceId; targetSessionKind?: SessionKind; studioTargetCwd?: string }
   | ({ kind: "session.rewind.execute" } & SessionRewindExecuteInput)
   | ({ kind: "session.rewind.undo" } & SessionRewindUndoInput)
   | { kind: "session.handoff"; customInstructions?: string }

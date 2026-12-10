@@ -171,6 +171,32 @@ index 8d97d5aa2e..ca5952f7e6 100644
  	/** Read the current credential snapshot generation. */
  	readonly generation: number;
  	/** Subscribe to credential snapshot generation changes. */
+diff --git a/packages/ai/src/providers/anthropic.ts b/packages/ai/src/providers/anthropic.ts
+index bb8369dcc8..24d7410387 100644
+--- a/packages/ai/src/providers/anthropic.ts
++++ b/packages/ai/src/providers/anthropic.ts
+@@ -4063,7 +4063,7 @@ function buildParams(
+ 			);
+ 	const tools = suppressToolsForNone
+ 		? undefined
+-		: toolPlan.tools
++		: toolPlan.tools?.length
+ 			? convertTools(
+ 					toolPlan.tools,
+ 					isOAuthToken,
+diff --git a/packages/ai/src/providers/openai-responses.ts b/packages/ai/src/providers/openai-responses.ts
+index 363f4c8f01..c41c2737f6 100644
+--- a/packages/ai/src/providers/openai-responses.ts
++++ b/packages/ai/src/providers/openai-responses.ts
+@@ -1816,7 +1816,7 @@ export function buildParams(
+ 
+ 	let strictToolsApplied = false;
+ 	let wireToolNames: ReadonlyMap<string, string> | undefined;
+-	if (context.tools) {
++	if (context.tools?.length) {
+ 		const disableStrictTools =
+ 			disableStrictToolsOverride || isStrictToolsDisabledForScope(providerSessionState, strictToolsScope);
+ 		const strictMode = !disableStrictTools && model.compat.supportsStrictMode !== false;
 diff --git a/packages/coding-agent/src/archive/archive.ts b/packages/coding-agent/src/archive/archive.ts
 index 41038bbf6e..5481d6393c 100644
 --- a/packages/coding-agent/src/archive/archive.ts
@@ -1083,7 +1109,7 @@ index d236f14331..1567fef42e 100644
  	attribution?: MessageAttribution;
  	/** Called synchronously with the messages pushed onto the steering queue. See {@link PromptOptions.onPromptQueued}. */
 diff --git a/packages/coding-agent/src/session/agent-session.ts b/packages/coding-agent/src/session/agent-session.ts
-index 7cefe194f6..bab850b47a 100644
+index 7cefe194f6..364d6b37e9 100644
 --- a/packages/coding-agent/src/session/agent-session.ts
 +++ b/packages/coding-agent/src/session/agent-session.ts
 @@ -177,6 +177,7 @@ import { releaseJudgmentBatches } from "../eval/judgment-batch-bridge";
@@ -1442,7 +1468,18 @@ index 7cefe194f6..bab850b47a 100644
  		this.#releaseQueuedTtsrReservations();
  		this.agent.reset();
  		this.#prunedTerminalFailure = undefined;
-@@ -8404,6 +8535,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -8289,6 +8420,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	}
+ 
+ 	/** Whether agent is currently streaming a response */
++	get isChatMode(): boolean {
++		return this.sessionManager.getHeader()?.studioSessionKind === "chat";
++	}
++
+ 	get isStreaming(): boolean {
+ 		return this.agent.state.isStreaming || this.#promptInFlightCount > 0;
+ 	}
+@@ -8404,6 +8539,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		return this.#tools.systemPromptSources;
  	}
  
@@ -1458,7 +1495,7 @@ index 7cefe194f6..bab850b47a 100644
  	/** Base system prompt blocks the next turn builds on, before any `before_agent_start` override. */
  	get baseSystemPrompt(): string[] {
  		return this.#tools.baseSystemPrompt;
-@@ -8872,6 +9012,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -8872,6 +9016,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  
  	/** Cancel active context maintenance, preserving an optional source reason. */
  	abortCompaction(reason?: unknown): void {
@@ -1466,7 +1503,7 @@ index 7cefe194f6..bab850b47a 100644
  		void this.#maintenance.abortCompaction(reason);
  	}
  
-@@ -8925,6 +9066,30 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -8925,6 +9070,30 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	}
  
  	/** All messages including custom types like BashExecutionMessage */
@@ -1497,7 +1534,7 @@ index 7cefe194f6..bab850b47a 100644
  	get messages(): AgentMessage[] {
  		return this.agent.state.messages;
  	}
-@@ -10047,9 +10212,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10047,9 +10216,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  
  		const promptAttribution = options?.attribution ?? (options?.synthetic ? "agent" : "user");
  
@@ -1510,7 +1547,7 @@ index 7cefe194f6..bab850b47a 100644
  			if (!streamingBehavior) {
  				// Busy because another client prompt is in flight (agent-started runs were waited
  				// out above). Its live turn holds the session; its setup claims nothing yet.
-@@ -10063,7 +10228,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10063,7 +10232,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			const queued = await this.#queueUserMessage(expandedText, options?.images, streamingBehavior, {
  				timestamp: submittedAt,
  				attribution: promptAttribution,
@@ -1519,7 +1556,7 @@ index 7cefe194f6..bab850b47a 100644
  				rawText: typedText,
  				onPromptQueued: options?.onPromptQueued,
  				onPromptAdmitted: onPromptQueuedAdmitted,
-@@ -10137,7 +10302,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10137,7 +10306,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			const queued = await this.#queueUserMessage(expandedText, options?.images, streamingBehavior, {
  				timestamp: submittedAt,
  				attribution: promptAttribution,
@@ -1528,7 +1565,7 @@ index 7cefe194f6..bab850b47a 100644
  				rawText: typedText,
  				preprocessed: { images: normalizedImages },
  				preparedInput: input,
-@@ -10205,10 +10370,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10205,10 +10374,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				...options,
  				followUpBatch: followUps,
  				images: normalizedImages,
@@ -1545,7 +1582,7 @@ index 7cefe194f6..bab850b47a 100644
  			});
  		} catch (error) {
  			turnError = error;
-@@ -10688,7 +10855,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10688,7 +10859,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		expandedText: string,
  		options?: Pick<
  			PromptOptions,
@@ -1554,7 +1591,7 @@ index 7cefe194f6..bab850b47a 100644
  		> & {
  			prependMessages?: AgentMessage[];
  			skipPostPromptRecoveryWait?: boolean;
-@@ -10712,6 +10879,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10712,6 +10883,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#promptSetupAbortController = setupAbort;
  		try {
  			options?.onPromptAdmitted?.();
@@ -1562,7 +1599,27 @@ index 7cefe194f6..bab850b47a 100644
  			await this.#recovery.maybeRestoreRetryFallbackPrimary();
  			// Auto-prewalk: return from the previous task's handoff before the usage preflight checks the model,
  			// then judge this task alongside the rest of setup; the decision is applied right before dispatch.
-@@ -10991,6 +11159,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -10830,12 +11002,15 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 				const autoResizeImages = !cfgImagesNoAutoResize.get(this.settings);
+ 				const fileMentionMessages = await generateFileMentionMessages(fileMentions, this.sessionManager.getCwd(), {
+ 					autoResizeImages,
+-					useHashLines: resolveFileDisplayMode(this).hashLines,
++					useHashLines: !this.isChatMode && resolveFileDisplayMode(this).hashLines,
++					allowReadContinuation: !this.isChatMode,
+ 					// Mentions display tagged rows like `read`: record them where edit
+ 					// checks provenance, the tool session's store.
+-					snapshotStore: this.#evalToolSession
+-						? getEditStore(this.#evalToolSession)
+-						: (this.editStore ??= new EditStore()),
++					snapshotStore: this.isChatMode
++						? undefined
++						: this.#evalToolSession
++							? getEditStore(this.#evalToolSession)
++							: (this.editStore ??= new EditStore()),
+ 					signal: setupAbort.signal,
+ 				});
+ 				// Attached-file images follow images.noAutoResize for the WebP pass too; other payloads keep the cap.
+@@ -10991,6 +11166,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  					// the dispatch so they admit into the run they targeted.
  					this.#wakeDispatchLiveWaiters();
  					options?.followUpBatch?.release();
@@ -1570,7 +1627,7 @@ index 7cefe194f6..bab850b47a 100644
  				});
  				await run;
  			} finally {
-@@ -11017,33 +11186,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11017,33 +11193,20 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * subagent's transcript (shown to the operator, never sent to the model).
  	 *
  	 * Returns `true` when a command consumed `text`. Commands resolve through the
@@ -1612,7 +1669,7 @@ index 7cefe194f6..bab850b47a 100644
  	}
  
  	/**
-@@ -11051,18 +11207,25 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11051,18 +11214,25 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * `onRouted` fires once the command is found, before its handler runs.
  	 */
  	async #tryExecuteExtensionCommand(text: string, onRouted?: () => void): Promise<"ran" | "failed" | undefined> {
@@ -1642,7 +1699,7 @@ index 7cefe194f6..bab850b47a 100644
  
  		try {
  			await this.#extensionRunner.runScoped(() => command.handler(args, ctx));
-@@ -11180,12 +11343,34 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11180,12 +11350,34 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * If the command returns void, returns empty string to indicate it was handled.
  	 */
  	async #tryExecuteCustomCommand(text: string): Promise<string | null> {
@@ -1679,7 +1736,7 @@ index 7cefe194f6..bab850b47a 100644
  
  		// Find matching command
  		const loaded =
-@@ -11199,6 +11384,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11199,6 +11391,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#commandAbortControllers.add(controller);
  		const ctx = {
  			...baseCtx,
@@ -1687,7 +1744,7 @@ index 7cefe194f6..bab850b47a 100644
  			hasQueuedMessages: baseCtx.hasPendingMessages,
  			signal: controller.signal,
  		} as unknown as CustomCommandContext;
-@@ -11250,6 +11436,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11250,6 +11443,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			timestamp: submittedAt,
  			attribution: options?.attribution,
  			richText: expanded === text ? options?.richText : undefined,
@@ -1695,7 +1752,7 @@ index 7cefe194f6..bab850b47a 100644
  			rawText: text,
  			onPromptQueued: options?.onPromptQueued,
  		});
-@@ -11315,6 +11502,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11315,6 +11509,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				timestamp: submittedAt,
  				attribution: options?.attribution,
  				richText: expandedText === text ? options?.richText : undefined,
@@ -1703,7 +1760,7 @@ index 7cefe194f6..bab850b47a 100644
  				rawText: text,
  				onPromptQueued: options?.onPromptQueued,
  			});
-@@ -11515,7 +11703,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11515,7 +11710,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			!options?.preparedInput && attribution === "user"
  				? this.#takeQueuedSessionAgentNotice(input.model, mode)
  				: undefined;
@@ -1712,7 +1769,7 @@ index 7cefe194f6..bab850b47a 100644
  		// A queued user message (RPC/SDK/collab steer or follow-up, or a typed message
  		// while streaming) is a deliberate resume; re-enable advisor auto-resume that
  		// a user interrupt suppressed. An aside is non-interrupting by design — it must
-@@ -11626,6 +11814,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11626,6 +11821,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		if (this.activeVoiceCall) markDuringLiveCall(userMessage);
  		this.#queuedMessageRawText.set(userMessage, rawText);
  		const group = [...companions, userMessage];
@@ -1723,7 +1780,7 @@ index 7cefe194f6..bab850b47a 100644
  		if (mode === "followUp") {
  			for (const message of group) this.agent.followUp(message);
  			return group;
-@@ -11878,6 +12070,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -11878,6 +12077,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#scheduleAgentContinue({
  			source: "queued-message-drain",
  			queuedOnly: true,
@@ -1731,7 +1788,7 @@ index 7cefe194f6..bab850b47a 100644
  			shouldContinue: () => {
  				this.#queuedMessageDrainScheduled = false;
  				return (
-@@ -12180,6 +12373,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12180,6 +12380,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			this.#resumeStrandedIrcAsides();
  			return;
  		}
@@ -1744,7 +1801,7 @@ index 7cefe194f6..bab850b47a 100644
  		this.#allowQueuedMessageDrainRetry();
  		// Keyword notices and their user message must enter the queue in one synchronous phase.
  		if (deliverAs === "followUp") {
-@@ -12533,15 +12732,24 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12533,15 +12739,24 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 *  `forInterrupt` also withdraws input the run already dequeued but never recorded — live-steered
  	 *  into the aborted response, or taken for its next model call — and treats it as queued ahead of
  	 *  the rest (it was queued first). */
@@ -1772,7 +1829,7 @@ index 7cefe194f6..bab850b47a 100644
  		const recordable = (m: AgentMessage): boolean =>
  			m.role !== "developer" && isDisplayableQueuedMessage(m) && !isUserAuthoredQueuedMessage(m);
  		const recordedOnInterrupt = new Set<AgentMessage>();
-@@ -12595,6 +12803,39 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12595,6 +12810,39 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		);
  	}
  
@@ -1812,7 +1869,7 @@ index 7cefe194f6..bab850b47a 100644
  	/** Whether an empty submit should interrupt the streaming turn: displayable input is
  	 *  queued, or live steering sits in the in-flight response, which the abort requeues
  	 *  for the continuation turn. */
-@@ -12602,18 +12843,97 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12602,18 +12850,97 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		return this.queuedMessageCount > 0 || this.agent.peekUndeliveredQueuedMessages().some(isDisplayableQueuedMessage);
  	}
  
@@ -1921,7 +1978,7 @@ index 7cefe194f6..bab850b47a 100644
  		return {
  			steering: steering.map(queueChipText),
  			followUp: followUp.map(queueChipText),
-@@ -12622,6 +12942,66 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12622,6 +12949,66 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		};
  	}
  
@@ -1988,7 +2045,7 @@ index 7cefe194f6..bab850b47a 100644
  	/** Last {@link getQueuedMessages} snapshot emitted as a `queue_update` event.
  	 *  Coalesces the agent's internal `onQueueChange` notification down to the
  	 *  externally observable transitions RPC/ACP/TUI subscribers actually care
-@@ -12663,7 +13043,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12663,7 +13050,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * already delivered target changes nothing; repeated calls may remove further
  	 * duplicates.
  	 */
@@ -1997,7 +2054,7 @@ index 7cefe194f6..bab850b47a 100644
  		return this.takeQueuedMessage(text, queue) !== undefined;
  	}
  
-@@ -12685,7 +13065,19 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12685,7 +13072,19 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * {@link removeQueuedMessage}, returning the removed message as editor-restorable
  	 * content (its chip text and images); undefined when nothing matched.
  	 */
@@ -2018,7 +2075,7 @@ index 7cefe194f6..bab850b47a 100644
  		const selected = queue === "steering" ? this.agent.peekSteeringQueue() : this.agent.peekFollowUpQueue();
  		const index = this.#findQueuedUserMessage(selected, text);
  		if (index < 0) return undefined;
-@@ -12702,7 +13094,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12702,7 +13101,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * {@link removeQueuedMessage}; agent-attributed handoffs are never promoted. A missing
  	 * or already delivered target changes nothing; repeated calls may promote duplicates.
  	 */
@@ -2027,7 +2084,7 @@ index 7cefe194f6..bab850b47a 100644
  		const followUp = this.agent.peekFollowUpQueue();
  		const index = this.#findQueuedUserMessage(followUp, text);
  		if (index < 0) return false;
-@@ -12728,7 +13120,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12728,7 +13127,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * matches the raw text the caller originally submitted first, then the queued chip text
  	 * itself (exact); -1 when nothing matches.
  	 */
@@ -2040,7 +2097,7 @@ index 7cefe194f6..bab850b47a 100644
  		let index = queue.findIndex(
  			message => isUserAuthoredQueuedMessage(message) && this.#queuedMessageRawText.get(message) === text,
  		);
-@@ -12741,7 +13137,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12741,7 +13144,13 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	/** Companions are inserted contiguously before their user; this is where that group starts. */
  	#queuedUserGroupStart(queue: readonly AgentMessage[], userIndex: number): number {
  		let start = userIndex;
@@ -2055,7 +2112,7 @@ index 7cefe194f6..bab850b47a 100644
  		return start;
  	}
  
-@@ -12910,6 +13312,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -12910,6 +13319,10 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		return this.#promptSkills;
  	}
  
@@ -2066,7 +2123,7 @@ index 7cefe194f6..bab850b47a 100644
  	/** Start MCP namespace hint compression held by `deferHintCompression` (see `createAgentSession`). */
  	startHintCompression(): void {
  		this.#mcpNamespaces?.startCompression();
-@@ -13660,7 +14066,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -13660,7 +14073,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		detachTools?: boolean;
  		/** Internal `/compact` startup keeps the manual-compaction marker alive while aborting the active turn. */
  		preserveCompaction?: boolean;
@@ -2078,7 +2135,7 @@ index 7cefe194f6..bab850b47a 100644
  		const userInterrupt = isInterruptReason(options?.reason);
  		this.#pendingAbortErrorId = userInterrupt ? AIError.create(AIError.Flag.UserInterrupt) : undefined;
  		// Latch only when the interrupt stops something; an idle Esc would otherwise fold
-@@ -13771,6 +14181,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -13771,6 +14188,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				} else this.#recordWithoutTurn([message]);
  			}
  		} finally {
@@ -2086,7 +2143,7 @@ index 7cefe194f6..bab850b47a 100644
  			this.#abortInProgress = false;
  			this.#drainStrandedQueuedMessages();
  			if (forceQueuedDelivery) this.#forcedQueuedMessageDeliveryCount--;
-@@ -13958,7 +14369,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -13958,7 +14376,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * transcript message, inclusive, plus the artifacts, and the transition runs like
  	 * {@link branch} (`session_before_branch`/`session_branch` hooks with reason `"fork"`,
  	 * agent messages rebuilt from the cut). A cut inside an assistant tool-call batch is
@@ -2095,7 +2152,7 @@ index 7cefe194f6..bab850b47a 100644
  	 * the hook's `entryId` is that last kept entry. An entry fork always requires an idle
  	 * session; `options.requireIdle` applies the same rule to the whole-session fork.
  	 * Either refusal throws {@link SessionBusyError} before any session state is discarded.
-@@ -13974,7 +14385,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -13974,7 +14392,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			if (this.sessionManager.getEntry(entryId)?.type !== "message") {
  				throw new Error(`Invalid entry ID for forking: ${entryId}`);
  			}
@@ -2104,7 +2161,7 @@ index 7cefe194f6..bab850b47a 100644
  			// Await inside the `using` scope so the transition stays open until it settles.
  			// Kept tool results may cite `local://N.log`, so the fork carries the spills too.
  			return await this.#branchIntoNewSession("fork", leafId, leafId, {
-@@ -14067,7 +14478,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -14067,7 +14485,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * tool calls whose results exist in the source session. Non-message entries between
  	 * results (labels, custom entries) are kept only when a later result follows them.
  	 */
@@ -2113,7 +2170,7 @@ index 7cefe194f6..bab850b47a 100644
  		const answered = new Set<string>();
  		let batch: AssistantMessage | undefined;
  		const path = this.sessionManager.getBranch(entryId);
-@@ -14089,7 +14500,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -14089,7 +14507,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		let leafId = entryId;
  		let cursor = entryId;
  		while (pending.size > 0) {
@@ -2122,7 +2179,7 @@ index 7cefe194f6..bab850b47a 100644
  			const result = children.findLast(
  				child =>
  					child.type === "message" && child.message.role === "toolResult" && pending.has(child.message.toolCallId),
-@@ -15036,6 +15447,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -15036,6 +15454,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	}
  
  	async #retry(options?: { replayTools?: boolean }): Promise<boolean> {
@@ -2132,7 +2189,33 @@ index 7cefe194f6..bab850b47a 100644
  		const didRetry = await this.#recovery.retry(this.#prunedTerminalFailure, options);
  		// A manual retry is the user resuming the run they interrupted, so it lifts the
  		// interrupt's auto-resume suppression the same way a typed prompt does.
-@@ -16432,6 +16846,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -15579,7 +16000,14 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		}
+ 		const reminder: AgentMessage = {
+ 			role: "developer",
+-			content: [{ type: "text", text: sideChannelNoToolsReminder }],
++			content: [
++				{
++					type: "text",
++					text: this.agent.state.tools.length
++						? sideChannelNoToolsReminder
++						: "This is a side question about the conversation. Answer the question directly.",
++				},
++			],
+ 			attribution: "agent",
+ 			timestamp: Date.now(),
+ 		};
+@@ -15765,6 +16193,9 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			// switch rolled back via restoreState); re-read it on the next model call either way.
+ 			this.#sessionInit = undefined;
+ 			await this.sessionManager.setSessionFile(sessionPath);
++			if (this.isChatMode !== (previousSessionState.header.studioSessionKind === "chat")) {
++				throw new Error("Open the session in a worker dedicated to its session kind.");
++			}
+ 			this.#bash.markSessionTransition(bashTransition);
+ 			const newCwd = this.sessionManager.getCwd();
+ 			const recordedCwd = this.sessionManager.getRecordedCwd() ?? previousSessionState.cwd;
+@@ -16432,6 +16863,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		options: {
  			summarize?: boolean;
  			customInstructions?: string;
@@ -2141,7 +2224,7 @@ index 7cefe194f6..bab850b47a 100644
  			/**
  			 * Opts into the two-phase `ask` toolResult re-answer protocol
  			 * (issue #5642): set only by the interactive `/tree` selector, which
-@@ -16486,7 +16902,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -16486,7 +16919,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		// navigated straight onto the ask result), and must still return
  		// `reopenAsk` / branch the new answer instead of silently reporting a
  		// no-op (chatgpt-codex review on #5895).
@@ -2155,7 +2238,7 @@ index 7cefe194f6..bab850b47a 100644
  			return { cancelled: false };
  		}
  
-@@ -16656,7 +17077,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -16656,7 +17094,11 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		// model consumes it, mirroring a live `ask` completion (issue #6483).
  		let isAskReanswerCompletion = false;
  
@@ -2168,7 +2251,7 @@ index 7cefe194f6..bab850b47a 100644
  			// User request (plain prompt, or a user-invoked skill/collab prompt): leaf = parent
  			// (null if root), the draft the user typed goes back to the editor with its images.
  			newLeafId = targetEntry.parentId;
-@@ -17173,7 +17598,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -17173,7 +17615,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		];
  		const keyList = keys.map(key => key.id).join(", ");
  		const runner = this.#extensionRunner;
@@ -2177,7 +2260,7 @@ index 7cefe194f6..bab850b47a 100644
  			if (!coordinator.notifiedKeys.has(actions[0].attemptKey)) {
  				coordinator.notifiedKeys.add(actions[0].attemptKey);
  				this.emitNotice(
-@@ -17206,12 +17631,23 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -17206,12 +17648,23 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  				? `Spend a saved ${providerLabel} rate-limit reset?\n${lines[0]}`
  				: `Spend ${actions.length} saved ${providerLabel} rate-limit resets?\n${lines.join("\n")}`;
  		try {
@@ -2207,7 +2290,7 @@ index 7cefe194f6..bab850b47a 100644
  			if (choice === "Always redeem" || choice === "Never redeem") {
  				for (const key of keys) {
  					if (key.get(this.settings) === "unset")
-@@ -17771,7 +18207,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -17771,7 +18224,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	 * @returns the archive path and member names, or `undefined` when the main
  	 * session has no messages.
  	 */
@@ -2216,7 +2299,7 @@ index 7cefe194f6..bab850b47a 100644
  		const messages = this.messages;
  		if (messages.length === 0) return undefined;
  		const entries: Array<readonly [string, string]> = [["session.md", `${this.formatSessionAsText()}\n`]];
-@@ -17814,7 +18250,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -17814,7 +18267,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			entries.push([`subagents/${key}.md`, `${text}\n`]);
  			subagentCount++;
  		}
@@ -2794,7 +2877,7 @@ index b2d1c13bac..cf02c2056b 100644
 +	reportPurge(options, diagnostic);
  }
 diff --git a/packages/coding-agent/src/session/session-entries.ts b/packages/coding-agent/src/session/session-entries.ts
-index 961ce8a244..f39ae270c7 100644
+index 961ce8a244..92c8bf08a8 100644
 --- a/packages/coding-agent/src/session/session-entries.ts
 +++ b/packages/coding-agent/src/session/session-entries.ts
 @@ -30,6 +30,10 @@ export const TITLE_CHANGE_ENTRY_TYPE = "title_change";
@@ -2808,21 +2891,39 @@ index 961ce8a244..f39ae270c7 100644
  export type SessionTitleSource = "auto" | "user";
  
  /** Fixed-width first-line slot carrying the mutable current session title. */
-@@ -104,6 +108,8 @@ export interface SessionHeader {
+@@ -70,6 +74,14 @@ export function parseSessionOrigin(value: unknown): SessionOrigin | undefined {
+ 	return value === "chrome" ? value : undefined;
+ }
+ 
++export interface StudioChatSystemPromptConfig {
++	mode: "default" | "custom" | "none";
++	text?: string;
++}
++
++export const DEFAULT_CHAT_SYSTEM_PROMPT =
++	"You are a helpful conversational assistant in a tool-free chat session. You do not have access to local files, a shell, or external tools unless the user explicitly attaches content to the message. Answer directly and concisely.";
++
+ export interface SessionHeader {
+ 	type: "session";
+ 	version?: number; // v1 sessions don't have this
+@@ -104,6 +116,10 @@ export interface SessionHeader {
  	providerPromptCacheKey?: string;
  	/** Local-only Task candidate, gated by the actual request model's cache policy; omitted from shares and HTML. */
  	taskPromptCacheKey?: string;
 +	/** Optional creation marker ignored by unpatched OMP readers. */
 +	studioOrigin?: StudioSessionOrigin;
++	studioSessionKind?: "chat";
++	studioChatSystemPrompt?: StudioChatSystemPromptConfig;
  	/**
  	 * Last entry a fork copied from its parent with the inherited spend reset (`forkFrom` with
  	 * `resetInheritedCost`). Model calls at or before it, in file order, are the parent's: billing
-@@ -140,6 +146,10 @@ export interface NewSessionOptions {
+@@ -140,6 +156,11 @@ export interface NewSessionOptions {
  	 * from outside check it with `SessionManager.assertSessionIdAvailable` first.
  	 */
  	sessionId?: string;
 +	/** Creation marker for a fresh session; never applied while opening an existing session. */
 +	studioOrigin?: StudioSessionOrigin;
++	studioChatSystemPrompt?: StudioChatSystemPromptConfig;
 +	/** Reset inherited usage totals when forking a session. */
 +	resetInheritedCost?: boolean;
  }
@@ -2860,7 +2961,7 @@ index 5906bdcf70..0e8a46ec1f 100644
  	}
  
 diff --git a/packages/coding-agent/src/session/session-manager.ts b/packages/coding-agent/src/session/session-manager.ts
-index ad4992096f..a9b030d32e 100644
+index ad4992096f..9456a0bc45 100644
 --- a/packages/coding-agent/src/session/session-manager.ts
 +++ b/packages/coding-agent/src/session/session-manager.ts
 @@ -31,6 +31,7 @@ import {
@@ -2909,16 +3010,32 @@ index ad4992096f..a9b030d32e 100644
  	#sessionNameChangedCallbacks = new Set<() => void>();
  	#locationChangedCallbacks = new Set<() => void>();
  	#persistenceErrorCallbacks = new Set<(error: Error) => void>();
-@@ -2418,6 +2428,8 @@ export class SessionManager {
+@@ -2406,6 +2416,11 @@ export class SessionManager {
+ 		this.#titleUpdatedAt = "";
+ 		this.#hasTitleSlot = true;
+ 
++		const studioChatSystemPrompt =
++			options?.studioChatSystemPrompt ??
++			(this.#header?.studioSessionKind === "chat"
++				? (this.#header.studioChatSystemPrompt ?? { mode: "default" })
++				: undefined);
+ 		const timestamp = nowIso();
+ 		this.#header = {
+ 			type: "session",
+@@ -2418,6 +2433,12 @@ export class SessionManager {
  			providerPromptCacheKey: options?.providerPromptCacheKey,
  			taskPromptCacheKey: options?.taskPromptCacheKey,
  		};
 +		const studioOrigin = options?.studioOrigin ?? this.#newSessionStudioOrigin;
 +		if (studioOrigin) this.#header.studioOrigin = studioOrigin;
++		if (studioChatSystemPrompt) {
++			this.#header.studioSessionKind = "chat";
++			this.#header.studioChatSystemPrompt = studioChatSystemPrompt;
++		}
  		const workspace = normalizeSessionWorkspace({
  			cwd: this.#cwd,
  			directories: options?.additionalDirectories ?? [],
-@@ -2430,6 +2442,7 @@ export class SessionManager {
+@@ -2430,6 +2451,7 @@ export class SessionManager {
  
  		this.#entries = [];
  		this.#index.clear();
@@ -2926,14 +3043,13 @@ index ad4992096f..a9b030d32e 100644
  		this.#fileIsCurrent = false;
  		this.#rewriteRequired = false;
  		this.#loadedMalformedRecords = 0;
-@@ -2466,17 +2479,115 @@ export class SessionManager {
+@@ -2466,17 +2488,115 @@ export class SessionManager {
  		const repairedUsage = normalizeLoadedUsage(entries);
  		if (repairedUsage > 0) logger.warn("Loaded assistant messages with incomplete usage", { count: repairedUsage });
  		this.#index.rebuild(entries);
 +		this.clearReservedMessageIds();
- 	}
- 
--	#freshEntryFields(): { id: string; parentId: string | null; timestamp: string; runtime: RuntimeIdentity } {
++	}
++
 +	#occupiedIds(): { has(id: string): boolean } {
 +		return { has: id => this.#index.has(id) || this.#reservedMessageIdSet.has(id) };
 +	}
@@ -2948,8 +3064,9 @@ index ad4992096f..a9b030d32e 100644
 +		const [reserved] = this.#reservedMessageIds.splice(index, 1);
 +		this.#reservedMessageIdSet.delete(reserved.id);
 +		return reserved.id;
-+	}
-+
+ 	}
+ 
+-	#freshEntryFields(): { id: string; parentId: string | null; timestamp: string; runtime: RuntimeIdentity } {
 +	#freshEntryFields(id = this.#nextId()): {
 +		id: string;
 +		parentId: string | null;
@@ -3044,7 +3161,17 @@ index ad4992096f..a9b030d32e 100644
  	#setLeaf(id: string | null): void {
  		this.#index.setLeaf(id);
  		const batch = this.#atomicEntryBatch;
-@@ -3659,6 +3770,10 @@ export class SessionManager {
+@@ -2899,6 +3019,9 @@ export class SessionManager {
+ 			taskPromptCacheKey: this.#header.taskPromptCacheKey,
+ 			inheritedThroughEntryId: inheritedPrefixEnd(this.#header.inheritedThroughEntryId, this.#entries),
+ 			forkBaseline: subagentTree && this.#forkBaseline(subagentTree),
++			studioOrigin: this.#header.studioOrigin,
++			studioSessionKind: this.#header.studioSessionKind,
++			studioChatSystemPrompt: this.#header.studioChatSystemPrompt,
+ 		};
+ 		this.#sessionName = this.#header.title;
+ 		this.#titleSource = this.#header.titleSource;
+@@ -3659,6 +3782,10 @@ export class SessionManager {
  		);
  	}
  
@@ -3055,7 +3182,7 @@ index ad4992096f..a9b030d32e 100644
  	getSessionFile(): string | undefined {
  		return this.#sessionFile;
  	}
-@@ -4012,7 +4127,20 @@ export class SessionManager {
+@@ -4012,7 +4139,20 @@ export class SessionManager {
  			| PythonExecutionMessage
  			| FileMentionMessage,
  	): string {
@@ -3077,7 +3204,7 @@ index ad4992096f..a9b030d32e 100644
  		this.#recordEntry(entry);
  		return entry.id;
  	}
-@@ -4158,9 +4286,10 @@ export class SessionManager {
+@@ -4158,9 +4298,10 @@ export class SessionManager {
  			tokensAfter?: number;
  		} = {},
  	): string {
@@ -3089,7 +3216,7 @@ index ad4992096f..a9b030d32e 100644
  			summary,
  			shortSummary,
  			firstKeptEntryId,
-@@ -4188,8 +4317,14 @@ export class SessionManager {
+@@ -4188,8 +4329,14 @@ export class SessionManager {
  		return entry.id;
  	}
  
@@ -3106,7 +3233,7 @@ index ad4992096f..a9b030d32e 100644
  		this.#recordEntry(entry);
  		return entry.id;
  	}
-@@ -4231,7 +4366,7 @@ export class SessionManager {
+@@ -4231,7 +4378,7 @@ export class SessionManager {
  			attribution,
  			excludeFromContext,
  		});
@@ -3115,7 +3242,7 @@ index ad4992096f..a9b030d32e 100644
  		const entry: CustomMessageEntry<T> = {
  			type: "custom_message",
  			customType: normalized.customType,
-@@ -4494,6 +4629,22 @@ export class SessionManager {
+@@ -4494,6 +4641,22 @@ export class SessionManager {
  		return conversationTip(this.#entries, this.#index.branchView());
  	}
  
@@ -3138,7 +3265,17 @@ index ad4992096f..a9b030d32e 100644
  	/**
  	 * The session as a tree. A well-formed session has exactly one root; orphaned
  	 * entries (broken parent chain) are returned as roots too.
-@@ -4703,6 +4854,98 @@ export class SessionManager {
+@@ -4639,6 +4802,9 @@ export class SessionManager {
+ 			title: this.#sessionName,
+ 			titleSource: this.#titleSource,
+ 			parentSession: this.#persist ? sourceSessionFile : undefined,
++			studioOrigin: this.#header.studioOrigin,
++			studioSessionKind: this.#header.studioSessionKind,
++			studioChatSystemPrompt: this.#header.studioChatSystemPrompt,
+ 			// Keep the source's cache affinity, as full forks do; a Task sibling candidate is
+ 			// discarded on partial sessions (see the catalog rules README).
+ 			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header),
+@@ -4703,6 +4869,112 @@ export class SessionManager {
  		return newSessionFile;
  	}
  
@@ -3147,7 +3284,11 @@ index ad4992096f..a9b030d32e 100644
 +	 * The child is published atomically only after its artifacts are ready. File-change
 +	 * ownership and rewind backups deliberately never cross a new-session boundary.
 +	 */
-+	async cloneBranch(leafId: string | null, subagentTree?: SubagentTreeSpend): Promise<SessionManager | undefined> {
++	async cloneBranch(
++		leafId: string | null,
++		subagentTree?: SubagentTreeSpend,
++		targetCwd?: string,
++	): Promise<SessionManager | undefined> {
 +		if (!this.#persist || !this.#sessionFile) return undefined;
 +		const branch = leafId === null ? [] : this.getBranch(leafId);
 +		if (leafId !== null && branch.at(-1)?.id !== leafId) throw new Error(`Entry ${leafId} not found`);
@@ -3179,12 +3320,24 @@ index ad4992096f..a9b030d32e 100644
 +				activeLeafId: history.at(-1)?.id ?? null,
 +			});
 +		const sourceArtifacts = this.getArtifactsDir();
-+		const manager = new SessionManager(this.#cwd, this.#sessionDir, true, this.#storage);
++		const cwd = targetCwd ?? this.#cwd;
++		const managedRoot = targetCwd && resolveManagedSessionRoot(this.#sessionDir, this.#cwd);
++		const sessionDir = targetCwd
++			? computeDefaultSessionDir(cwd, this.#storage, managedRoot || undefined)
++			: this.#sessionDir;
++		const manager = new SessionManager(cwd, sessionDir, true, this.#storage);
 +		manager.#suppressBreadcrumb = true;
 +		manager.#resetToNewSession({
 +			parentSession: this.#sessionFile,
-+			providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(this.#header),
++			providerPromptCacheKey: targetCwd
++				? undefined
++				: SessionManager.getInheritedProviderPromptCacheKey(this.#header),
 +			studioOrigin: this.#header.studioOrigin,
++			studioChatSystemPrompt:
++				!targetCwd && this.#header.studioSessionKind === "chat"
++					? (this.#header.studioChatSystemPrompt ?? { mode: "default" })
++					: undefined,
++			additionalDirectories: targetCwd ? undefined : [...this.#additionalDirectories],
 +		});
 +		manager.#header.title = this.#sessionName;
 +		manager.#header.titleSource = this.#titleSource;
@@ -3193,8 +3346,6 @@ index ad4992096f..a9b030d32e 100644
 +			this.#entries,
 +			inheritedPrefixEnd(this.#header.inheritedThroughEntryId, this.#entries),
 +		);
-+		manager.#header.additionalDirectories = [...this.#additionalDirectories];
-+		manager.#additionalDirectories = [...this.#additionalDirectories];
 +		manager.#sessionName = this.#sessionName;
 +		manager.#titleSource = this.#titleSource;
 +		manager.#titleUpdatedAt = nowIso();
@@ -3237,12 +3388,12 @@ index ad4992096f..a9b030d32e 100644
  	/** Resolve the canonical default session directory for a cwd. */
  	static getDefaultSessionDir(
  		cwd: string,
-@@ -4731,10 +4974,11 @@ export class SessionManager {
+@@ -4731,10 +5003,11 @@ export class SessionManager {
  		cwd: string,
  		sessionDir?: string,
  		storage: SessionStorage = new FileSessionStorage(),
 -		options?: Pick<NewSessionOptions, "sessionId">,
-+		options?: Pick<NewSessionOptions, "sessionId" | "studioOrigin">,
++		options?: Pick<NewSessionOptions, "sessionId" | "studioOrigin" | "studioChatSystemPrompt">,
  	): SessionManager {
  		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
  		const manager = new SessionManager(cwd, dir, true, storage);
@@ -3250,7 +3401,7 @@ index ad4992096f..a9b030d32e 100644
  		manager.#resetToNewSession(options);
  		return manager;
  	}
-@@ -4779,6 +5023,7 @@ export class SessionManager {
+@@ -4779,6 +5052,7 @@ export class SessionManager {
  			copyArtifacts?: boolean;
  			suppressBreadcrumb?: boolean;
  			sessionFile?: string;
@@ -3258,7 +3409,7 @@ index ad4992096f..a9b030d32e 100644
  			resetInheritedCost?: boolean;
  			repairInterruptedTail?: boolean;
  			/** Id of the fork in place of a minted one (see {@link NewSessionOptions.sessionId}). */
-@@ -4788,6 +5033,7 @@ export class SessionManager {
+@@ -4788,6 +5062,7 @@ export class SessionManager {
  		const dir = sessionDir ?? SessionManager.getDefaultSessionDir(cwd, undefined, storage);
  		const manager = new SessionManager(cwd, dir, true, storage);
  		manager.#suppressBreadcrumb = options?.suppressBreadcrumb === true;
@@ -3266,15 +3417,19 @@ index ad4992096f..a9b030d32e 100644
  
  		// A missing source must fail instead of forking an empty parentless session:
  		// the loader swallows ENOENT by default for fresh-session opens, so fork opts out.
-@@ -4811,6 +5057,7 @@ export class SessionManager {
+@@ -4811,6 +5086,11 @@ export class SessionManager {
  				providerPromptCacheKey: SessionManager.getInheritedProviderPromptCacheKey(sourceHeader),
  				taskPromptCacheKey: sourceHeader?.taskPromptCacheKey,
  				sessionId: options?.sessionId,
-+				studioOrigin: options?.studioOrigin,
++				studioOrigin: options?.studioOrigin ?? sourceHeader?.studioOrigin,
++				studioChatSystemPrompt:
++					sourceHeader?.studioSessionKind === "chat"
++						? (sourceHeader.studioChatSystemPrompt ?? { mode: "default" })
++						: undefined,
  			},
  			options?.sessionFile,
  		);
-@@ -4945,6 +5192,38 @@ export class SessionManager {
+@@ -4945,6 +5225,38 @@ export class SessionManager {
  		return manager;
  	}
  
@@ -3313,7 +3468,7 @@ index ad4992096f..a9b030d32e 100644
  	/**
  	 * Whether `session` is filed under `cwd` (its cwd-derived session directory,
  	 * or a worktree sibling's) while the directory it recorded no longer exists:
-@@ -5053,7 +5332,10 @@ export class SessionManager {
+@@ -5053,7 +5365,10 @@ export class SessionManager {
  		cwd: string,
  		sessionDir?: string,
  		storage: SessionStorage = new FileSessionStorage(),
@@ -3325,7 +3480,7 @@ index ad4992096f..a9b030d32e 100644
  	): Promise<SessionManager> {
  		const dir = sessionDir ?? (await SessionManager.getDefaultSessionDirAsync(cwd, undefined, storage));
  		const resolvedCwd = path.resolve(cwd);
-@@ -5074,7 +5356,8 @@ export class SessionManager {
+@@ -5074,7 +5389,8 @@ export class SessionManager {
  				(!sessionDir || pathIsWithin(dir, path.dirname(breadcrumb.sessionFile)))
  			) {
  				const manager = new SessionManager(cwd, dir, true, storage);
@@ -3335,7 +3490,7 @@ index ad4992096f..a9b030d32e 100644
  				return manager;
  			}
  		} else if (breadcrumb) {
-@@ -5189,8 +5472,9 @@ export class SessionManager {
+@@ -5189,8 +5505,9 @@ export class SessionManager {
  		}
  
  		const manager = new SessionManager(cwd, dir, true, storage);
@@ -3346,6 +3501,15 @@ index ad4992096f..a9b030d32e 100644
  		return manager;
  	}
  
+@@ -5201,7 +5518,7 @@ export class SessionManager {
+ 	static inMemory(
+ 		cwd: string = getProjectDir(),
+ 		storage: SessionStorage = new MemorySessionStorage(),
+-		options?: Pick<NewSessionOptions, "sessionId">,
++		options?: Pick<NewSessionOptions, "sessionId" | "studioChatSystemPrompt">,
+ 	): SessionManager {
+ 		const manager = new SessionManager(cwd, "", false, storage);
+ 		manager.#resetToNewSession(options);
 diff --git a/packages/coding-agent/src/session/session-transfer.ts b/packages/coding-agent/src/session/session-transfer.ts
 index d5c1614c5d..d2b616ec9b 100644
 --- a/packages/coding-agent/src/session/session-transfer.ts
@@ -4421,6 +4585,109 @@ index 6863a292ff..39e56b7c65 100644
  	steer: async (publisher, text, images, options) => settle(publisher, publisher.session.steer(text, images, options)),
  	abort: async (publisher, options) => settle(publisher, publisher.session.abort(options)),
  	dispose: async (publisher, options) => settle(publisher, publisher.session.dispose(options)),
+diff --git a/packages/coding-agent/src/utils/file-mentions.ts b/packages/coding-agent/src/utils/file-mentions.ts
+index e8be587ecb..9844704ce1 100644
+--- a/packages/coding-agent/src/utils/file-mentions.ts
++++ b/packages/coding-agent/src/utils/file-mentions.ts
+@@ -74,7 +74,7 @@ interface TextOutput {
+ 	shownLines?: number;
+ }
+ 
+-function buildTextOutput(textContent: string): TextOutput {
++function buildTextOutput(textContent: string, allowReadContinuation: boolean): TextOutput {
+ 	const allLines = textContent.split("\n");
+ 	const totalFileLines = allLines.length;
+ 	const truncation = truncateHead(textContent);
+@@ -94,16 +94,27 @@ function buildTextOutput(textContent: string): TextOutput {
+ 		return { body: snippet.text, notice, lineCount: totalFileLines, firstLineCut: true };
+ 	}
+ 
++	const shownLines = truncation.truncated ? countNewlines(truncation.content) + 1 : undefined;
++	const notice = allowReadContinuation
++		? formatHeadTruncationNotice(truncation, { startLine: 1, totalFileLines })
++		: shownLines === undefined
++			? ""
++			: `
++
++[Showing the first ${shownLines} of ${totalFileLines} lines. The attachment was truncated.]`;
+ 	return {
+ 		body: truncation.content,
+-		notice: formatHeadTruncationNotice(truncation, { startLine: 1, totalFileLines }),
++		notice,
+ 		lineCount: totalFileLines,
+ 		firstLineCut: false,
+-		shownLines: truncation.truncated ? countNewlines(truncation.content) + 1 : undefined,
++		shownLines,
+ 	};
+ }
+ 
+-async function buildDirectoryListing(absolutePath: string): Promise<{ output: string; lineCount: number }> {
++async function buildDirectoryListing(
++	absolutePath: string,
++	allowReadContinuation: boolean,
++): Promise<{ output: string; lineCount: number }> {
+ 	let entries: string[];
+ 	try {
+ 		entries = await Array.fromAsync(new Bun.Glob("*").scan({ cwd: absolutePath, dot: true, onlyFiles: false }));
+@@ -151,7 +162,11 @@ async function buildDirectoryListing(absolutePath: string): Promise<{ output: st
+ 
+ 	const notices: string[] = [];
+ 	if (entryLimitReached) {
+-		notices.push(`${DEFAULT_DIR_LIMIT} entries limit reached. Use limit=${DEFAULT_DIR_LIMIT * 2} for more`);
++		notices.push(
++			allowReadContinuation
++				? `${DEFAULT_DIR_LIMIT} entries limit reached. Use limit=${DEFAULT_DIR_LIMIT * 2} for more`
++				: `Showing the first ${DEFAULT_DIR_LIMIT} directory entries`,
++		);
+ 	}
+ 	if (truncation.truncated) {
+ 		notices.push(`${formatBytes(DEFAULT_MAX_BYTES)} limit reached`);
+@@ -192,6 +207,7 @@ export function extractFileMentions(text: string): string[] {
+ export interface FileMentionOptions {
+ 	autoResizeImages?: boolean;
+ 	useHashLines?: boolean;
++	allowReadContinuation?: boolean;
+ 	snapshotStore?: EditStore;
+ 	signal?: AbortSignal;
+ }
+@@ -204,6 +220,7 @@ export async function generateFileMentionMessages(
+ 	if (filePaths.length === 0) return [];
+ 
+ 	const autoResizeImages = options?.autoResizeImages ?? true;
++	const allowReadContinuation = options?.allowReadContinuation ?? true;
+ 
+ 	const files: FileMentionMessage["files"] = [];
+ 
+@@ -217,7 +234,7 @@ export async function generateFileMentionMessages(
+ 		try {
+ 			const stat = await Bun.file(absolutePath).stat();
+ 			if (stat.isDirectory()) {
+-				const { output, lineCount } = await buildDirectoryListing(absolutePath);
++				const { output, lineCount } = await buildDirectoryListing(absolutePath, allowReadContinuation);
+ 				files.push({ path: resolvedPath, content: output, lineCount });
+ 				continue;
+ 			}
+@@ -310,7 +327,7 @@ export async function generateFileMentionMessages(
+ 					return [];
+ 				}
+ 				if (result.ok && result.content.trim().length > 0) {
+-					const { body, notice, lineCount } = buildTextOutput(result.content);
++					const { body, notice, lineCount } = buildTextOutput(result.content, allowReadContinuation);
+ 					files.push({ path: resolvedPath, content: body + notice, lineCount });
+ 				} else {
+ 					const reason = result.error || `cannot read ${ext} file`;
+@@ -337,7 +354,10 @@ export async function generateFileMentionMessages(
+ 			const snapshotStore = options?.useHashLines ? options.snapshotStore : undefined;
+ 			const normalized = snapshotStore ? normalizeToLF(content) : content;
+ 			const displayText = snapshotStore ? splitAddressableFileLines(normalized).join("\n") : normalized;
+-			const { body, notice, lineCount, firstLineCut, shownLines } = buildTextOutput(displayText);
++			const { body, notice, lineCount, firstLineCut, shownLines } = buildTextOutput(
++				displayText,
++				allowReadContinuation,
++			);
+ 			let output = body + notice;
+ 			// A cut line 1 has no whole row to anchor, so it gets no tag (as `read` emits no
+ 			// editable row for it). A head-truncated view records only the rows it shows, so
 diff --git a/packages/coding-agent/src/wm-bench/runner.ts b/packages/coding-agent/src/wm-bench/runner.ts
 index eb141cc7ea..14f96b2d8c 100644
 --- a/packages/coding-agent/src/wm-bench/runner.ts

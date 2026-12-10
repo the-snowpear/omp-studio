@@ -14,12 +14,12 @@ import childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 import { syncBuiltinESMExports } from "node:module";
 import { PassThrough } from "node:stream";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { mock, test } from "node:test";
 
-import type { ClientBootstrap, ClientError, CommandRequestId, EventCursor, IdempotencyKey, ModelConfigReadModel, ResidentsReadModel, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
+import { CHAT_WORKSPACE_ID, type ClientBootstrap, type ClientError, type CommandReceipt, type CommandRequestId, type EventCursor, type IdempotencyKey, type ModelConfigReadModel, type ResidentsReadModel, type WorkspaceId, type WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { privateEndpoint, type PlatformPort } from "@omp-studio/platform";
 import { AuthorityAlreadyOwnedError } from "@omp-studio/platform-win32";
 import {
@@ -37,7 +37,9 @@ import {
   type StudioEventEnvelope,
   type StudioHelloResponse,
 } from "@omp-studio/studio-protocol";
-import type { HostModelsService, HostRuntimeHelloView } from "@omp-studio/host-client-api";
+import { threadIdFor, type HostModelsService, type HostRuntimeHelloView } from "@omp-studio/host-client-api";
+import { createOmpWorkspaceService } from "@omp-studio/host-client-api/workspaces";
+import { createWorkspaceSessionCatalog } from "../src/session-commands.js";
 import type { RuntimeProbePort, StudioBtwForward, StudioComputerForward, StudioConversationForward, StudioRuntimeSessionController, StudioTelemetryForward } from "@omp-studio/studio-host";
 
 import {
@@ -50,7 +52,7 @@ import {
 } from "../src/host-composition.js";
 import type { DesktopHostComposition } from "../src/types.js";
 import { createDesktopRuntimeSessionPort } from "../src/runtime-session.js";
-import { InMemorySessionLeaseStore } from "@omp-studio/studio-host";
+import { InMemorySessionLeaseStore, WorkspaceRegistry } from "@omp-studio/studio-host";
 import { runtimeEntrypointFor } from "@omp-studio/runtime-installer";
 import { UpdateRestartBlockedError } from "../src/update-restart.js";
 import { completeDesktopRuntimeTrial } from "../src/runtime-startup.js";
@@ -1675,4 +1677,96 @@ test("shutdown finishes releasing runtime, endpoint, and lease even when a sub-r
       assert.equal(lock.released, true);
     });
   });
+});
+
+test("a zero-project Chat context reads cold and creates or resumes under the managed workspace", async () => {
+  await withTempProfile(async profile => withTempExecutable(async executablePath => {
+    const cwd = join(profile, "chat", "work");
+    const registry = new WorkspaceRegistry(join(profile, "workspaces.json"));
+    const chatWorkspace = { cwd, ensure: async () => {
+      await mkdir(cwd, { recursive: true });
+      return (await registry.upsertByPath(cwd, undefined, "Chat", false, "chat")).canonicalPath;
+    } };
+    const previousAgentDir = process.env.OMP_AGENT_DIR;
+    process.env.OMP_AGENT_DIR = join(profile, "agent");
+    const workspaces = createOmpWorkspaceService({ registry, pickDirectory: async () => undefined, chatWorkspaceId: CHAT_WORKSPACE_ID });
+    const launches: string[] = [];
+    const pool = createDesktopRuntimeSessionPort({
+      chatWorkspace, workspaces: registry, sessionLeaseStore: new InMemorySessionLeaseStore(),
+      workerPortFactory: startup => {
+        const worker = fakeSessionPort({ ready: true, snapshot: {
+          ...SNAPSHOT,
+          sessionId: (startup.resumeSessionId ?? "new-chat") as SessionId,
+          ...(startup.sessionKind === undefined ? {} : { sessionKind: startup.sessionKind }),
+          chatSystemPrompt: startup.chatSystemPrompt ?? { mode: "none" },
+        } }).port;
+        return {
+          start: async context => {
+            launches.push(context.workspace!.workspaceId);
+            return worker.start(context);
+          },
+          stop: () => worker.stop(),
+        };
+      },
+    });
+    const composition = await createDesktopHostComposition({
+      platform: fakePlatform(profile).port, authorityLock: fakeAuthorityLock().port,
+      privateEndpoint: fakePrivateEndpoint().port, runtimeSession: pool,
+      resolver: { probe: fullParityProbe() }, preference: { kind: "system", executable: executablePath, allowLimited: false },
+      facade: { chatWorkspace, workspaces,
+        catalog: createWorkspaceSessionCatalog(() => undefined, id => id === CHAT_WORKSPACE_ID ? cwd : undefined, () => registry.list()),
+      },
+    });
+    try {
+      const root = composition.transport;
+      const scope = await root.openContext!({ workspaceId: CHAT_WORKSPACE_ID });
+      assert.equal((await scope.bootstrap()).selected.workspaceId, CHAT_WORKSPACE_ID);
+      const projects = await scope.query({ queryName: "projects.list", input: {} });
+      assert.ok(projects.ok);
+      assert.deepEqual(projects.result, { workspaces: [], chatWorkspaceId: CHAT_WORKSPACE_ID });
+      const history = await scope.query({ queryName: "history.list", input: { workspaceId: CHAT_WORKSPACE_ID } });
+      assert.ok(history.ok);
+      assert.deepEqual(history.result.entries, []);
+      await assert.rejects(() => lstat(cwd), { code: "ENOENT" });
+      assert.deepEqual(launches, []);
+
+      const receiptFor = (transport: typeof root, requestId: string) => new Promise<CommandReceipt>(resolve => {
+        const off = transport.subscribe({ scope: "command", requestId: requestId as CommandRequestId }, event => {
+          if (event.kind === "command.receipt") { off(); resolve(event.receipt); }
+        });
+      });
+      const creation = receiptFor(scope, "create-chat");
+      await scope.command({ commandName: "session.create", requestId: "create-chat" as CommandRequestId,
+        idempotencyKey: "create-chat" as IdempotencyKey,
+        input: { sessionKind: "chat", chatSystemPrompt: { mode: "custom", text: "A private prompt." }, approvalMode: "yolo" },
+      });
+      assert.equal((await creation).status, "completed");
+      assert.deepEqual((await scope.bootstrap()).snapshot?.chatSystemPrompt, { mode: "custom", text: "A private prompt." });
+      assert.equal((await root.bootstrap()).snapshot, undefined);
+      assert.equal(registry.activeWorkspaceId, undefined);
+
+      const sessions = join(process.env.OMP_AGENT_DIR!, "sessions");
+      await mkdir(sessions, { recursive: true });
+      await writeFile(join(sessions, "saved-chat.jsonl"), [
+        { type: "session", id: "saved-chat", cwd, studioOrigin: "studio-host", studioSessionKind: "chat", studioChatSystemPrompt: { mode: "none" } },
+        { type: "message", id: "message-1", parentId: null, message: { role: "user", content: "hello" } },
+      ].map(record => JSON.stringify(record)).join("\n") + "\n");
+      const found = await root.query({ queryName: "history.locate", input: { sessionId: "saved-chat" } });
+      assert.ok(found.ok);
+      assert.deepEqual(found.result.map(row => [row.workspaceId, row.entry.sessionKind]), [[CHAT_WORKSPACE_ID, "chat"]]);
+      const resumption = receiptFor(root, "resume-chat");
+      await root.command({ commandName: "session.resume", requestId: "resume-chat" as CommandRequestId,
+        idempotencyKey: "resume-chat" as IdempotencyKey, input: { threadId: threadIdFor("saved-chat") },
+      });
+      assert.equal((await resumption).status, "completed");
+      assert.deepEqual(launches, [CHAT_WORKSPACE_ID, CHAT_WORKSPACE_ID]);
+      assert.deepEqual((await root.bootstrap()).snapshot?.chatSystemPrompt, { mode: "none" });
+      assert.equal(registry.activeWorkspaceId, undefined);
+      await scope.close();
+    } finally {
+      if (previousAgentDir === undefined) delete process.env.OMP_AGENT_DIR;
+      else process.env.OMP_AGENT_DIR = previousAgentDir;
+      await composition.shutdown();
+    }
+  }));
 });

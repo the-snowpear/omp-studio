@@ -347,6 +347,7 @@ export class StudioStateProjector {
 		}
 		const sessionManager = this.#runtime.sessionManager as SessionTitlePort | undefined;
 		const sessionTitle = sessionManager?.getSessionName?.();
+		const header = this.#runtime.sessionManager?.getHeader?.();
 		const modes = this.#modeService.state();
 		const plan = modes.plan;
 		const goal = modes.goal;
@@ -379,10 +380,11 @@ export class StudioStateProjector {
 			runtimeEpoch: this.#runtime.runtimeEpoch,
 			stateVersion: this.stateVersion,
 			sessionId: this.#runtime.sessionId,
-			...(this.#runtime.resumedFromSessionId ? { resumedFromSessionId: this.#runtime.resumedFromSessionId } : {}),
-			...(this.#runtime.sessionManager?.getHeader?.()?.continuationOf
-				? { continuationOf: this.#runtime.sessionManager.getHeader()!.continuationOf }
+			...(header?.studioSessionKind === "chat"
+				? { sessionKind: "chat", chatSystemPrompt: header.studioChatSystemPrompt ?? { mode: "default" } }
 				: {}),
+			...(this.#runtime.resumedFromSessionId ? { resumedFromSessionId: this.#runtime.resumedFromSessionId } : {}),
+			...(header?.continuationOf ? { continuationOf: header.continuationOf } : {}),
 			workerResidency,
 			workerGeneration,
 			...(sessionTitle === undefined ? {} : { sessionTitle }),

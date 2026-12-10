@@ -1,8 +1,8 @@
 import { Fragment, useLayoutEffect, useRef } from "react";
-import type { ComposerMentionCategory } from "@omp-studio/studio-protocol";
+import type { ComposerMentionCategory, SessionKind } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../icons";
-import { MENTION_SCOPES, mentionCategory, mentionScope, mentionSearch, orderMentionCandidates } from "./mentionScopes";
+import { composerMentionScopes, mentionCategory, mentionScope, mentionSearch, orderMentionCandidates } from "./mentionScopes";
 import type { MentionCandidate } from "./types";
 import "./mentionMenu.css";
 
@@ -34,8 +34,9 @@ export function localizeMentionStatus(status: string, zh: boolean): string {
   }
 }
 
-export function MentionMenu({ trigger, query, items, activeIndex, emptyHint, onSelect, onHover, onScope }: {
+export function MentionMenu({ trigger, query, items, sessionKind = "agent", activeIndex, emptyHint, onSelect, onHover, onScope }: {
   trigger: "@" | "/" | "^";
+  sessionKind?: SessionKind;
   query: string;
   items: readonly MentionCandidate[];
   activeIndex: number;
@@ -44,7 +45,7 @@ export function MentionMenu({ trigger, query, items, activeIndex, emptyHint, onS
   onHover: (index: number) => void;
   onScope?: (scope: ComposerMentionCategory | undefined) => void;
 }) {
-  const { resolvedLanguage } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const resultsRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -78,12 +79,12 @@ export function MentionMenu({ trigger, query, items, activeIndex, emptyHint, onS
   }
   return <div className="cm-mention cm-mention-palette">
     {trigger === "@" ? <div className="cm-mention-scopes" role="tablist" aria-label={zh ? "引用分类" : "Mention categories"}>
-      {MENTION_SCOPES.map(category => <button type="button" key={category} role="tab" aria-selected={(scope ?? "files") === category}
+      {composerMentionScopes(sessionKind).map(category => <button type="button" key={category} role="tab" aria-selected={(scope ?? "files") === category}
         className={"cm-mention-scope category-" + category} onMouseDown={event => { event.preventDefault(); onScope?.(scope === category ? undefined : category); }}>
         <Icon name={ICONS[category]} extra="xs" /><span>{labels[category]}</span>
       </button>)}
     </div> : null}
-    <div className="cm-mention-head"><span>{scope ? labels[scope] : zh ? "引用" : "Mention"}</span><span className="muted tiny">{search || (zh ? "搜索文件、会话和资源" : "Search files, chats and resources")}</span></div>
+    <div className="cm-mention-head"><span>{scope ? labels[scope] : zh ? "引用" : "Mention"}</span><span className="muted tiny">{search || (sessionKind === "chat" ? t("chatComposer.mentionSearch") : zh ? "搜索文件、会话和资源" : "Search files, chats and resources")}</span></div>
     <div ref={resultsRef} className="cm-mention-results" role="listbox" aria-label={zh ? "引用搜索结果" : "Mention search results"}>
       {ordered.length === 0 ? <div className="cm-mention-empty muted small">{emptyHint ?? (zh ? "没有匹配项，继续输入或切换分类" : "No matches. Keep typing or switch categories.")}</div>
         : grouped.map(({ category, entries }) => <Fragment key={category}>

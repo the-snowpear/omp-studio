@@ -39,11 +39,10 @@ function insideWorkspace(root: string, canonical: string): string | null {
   return escaped === "" ? "." : toForward(escaped);
 }
 
-export async function resolveDroppedPath(cwd: string, absolutePath: string): Promise<ResolvedDroppedPath> {
-  if (typeof absolutePath !== "string" || absolutePath.length === 0 || absolutePath.length > 4_096) {
+export async function resolveDroppedPath(cwd: string | undefined, absolutePath: string): Promise<ResolvedDroppedPath> {
+  if (typeof absolutePath !== "string" || !isAbsolute(absolutePath) || absolutePath.includes("\0") || absolutePath.length > 4_096) {
     return { ok: false, reason: "invalid" };
   }
-  const root = await realpath(resolve(cwd)).catch(() => resolve(cwd));
   const resolved = resolve(absolutePath);
   let metadata;
   try {
@@ -58,7 +57,8 @@ export async function resolveDroppedPath(cwd: string, absolutePath: string): Pro
   } catch {
     return { ok: false, reason: "missing" };
   }
-  const inside = insideWorkspace(root, canonical);
+  const root = cwd === undefined ? undefined : await realpath(cwd).catch(() => resolve(cwd));
+  const inside = root === undefined ? null : insideWorkspace(root, canonical);
   const scope: DroppedPathScope = inside === null ? "absolute" : "workspace";
   const path = inside ?? toForward(canonical);
   const name = basename(canonical);
@@ -70,7 +70,7 @@ export async function resolveDroppedPath(cwd: string, absolutePath: string): Pro
   return { ok: true, kind, scope, path, name };
 }
 
-export async function resolveDroppedPaths(cwd: string, paths: readonly string[]): Promise<ResolvedDroppedPath[]> {
+export async function resolveDroppedPaths(cwd: string | undefined, paths: readonly string[]): Promise<ResolvedDroppedPath[]> {
   const out: ResolvedDroppedPath[] = [];
   for (const path of paths) out.push(await resolveDroppedPath(cwd, path));
   return out;

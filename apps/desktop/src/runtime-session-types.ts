@@ -2,7 +2,7 @@
 import type { spawn } from "node:child_process";
 import type { Socket } from "node:net";
 import type { RuntimeContainmentPort, SessionLeaseStore, WindowsBridgeAclPort, WorkspaceRegistry } from "@omp-studio/studio-host";
-import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
+import type { ChatSystemPromptConfig, OperatorStateSnapshot, SessionKind } from "@omp-studio/studio-protocol";
 import type { DesktopRuntimeSession, DesktopRuntimeSessionContext, DesktopRuntimeSessionPort } from "./host-composition.js";
 import type { HostLog } from "./host-log.js";
 import type { MemoryCredentialProvider } from "./memory-credentials.js";
@@ -10,6 +10,15 @@ import type { MemoryCredentialProvider } from "./memory-credentials.js";
 export interface RuntimeSessionLaunchOptions {
   readonly preset?: string;
   readonly sessionId?: string;
+  readonly sessionKind?: SessionKind;
+  readonly chatSystemPrompt?: ChatSystemPromptConfig;
+}
+
+export interface DesktopChatWorkspace {
+  /** Stable private cwd, usable as a read scope before registration. */
+  readonly cwd: string;
+  /** Create and register the directory only when starting a Chat Worker. */
+  ensure(): Promise<string>;
 }
 
 /** Process lifecycle only; workspace/session coordination belongs to the resident pool. */
@@ -21,6 +30,7 @@ export type SingleRuntimeWorkerPort = Pick<
 };
 
 export interface DesktopRuntimeSessionPortOptions {
+  readonly chatWorkspace?: DesktopChatWorkspace;
   readonly onPtyInputWait?: (wait: NonNullable<OperatorStateSnapshot["ptyInputWaits"]>[number]) => void;
   readonly managedBrowser?: boolean;
   readonly memoryCredentials?: MemoryCredentialProvider;
@@ -64,11 +74,9 @@ export interface DesktopRuntimeSessionPortOptions {
   /** Opaque Broker owner identity; production creates one per Host process. */
   readonly ownerId?: string;
   /** Injectable Worker port factory used by desktop multi-session tests. */
-  readonly workerPortFactory?: (input: {
+  readonly workerPortFactory?: (input: RuntimeSessionLaunchOptions & {
     readonly resumeSessionId?: string;
     readonly model?: string;
-    readonly preset?: string;
-    readonly sessionId?: string;
     readonly allowRelocation?: boolean;
     readonly nextRuntimeEpoch: () => number;
   }) => SingleRuntimeWorkerPort;

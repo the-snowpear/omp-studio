@@ -1,3 +1,4 @@
+import { Icon } from "../icons";
 import { AppSelect } from "../AppSelect";
 import { useEffect } from "react";
 import { useOwnerRef, useOwnerState, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
@@ -15,12 +16,13 @@ export function ComposerSpeedControl({
   client,
   sessionId,
   modelSelector,
-  available, previewSelected, onPreviewChange,
+  available, previewSelected, onPreviewChange, toolbar = false,
 }: {
   client: StudioClient;
   sessionId?: string | undefined;
   modelSelector?: string | undefined;
   available: boolean;
+  toolbar?: boolean;
   previewSelected?: StudioSpeed;
   onPreviewChange?: (value: StudioSpeed) => void;
 }) {
@@ -127,7 +129,7 @@ export function ComposerSpeedControl({
     ultrafast: "Ultrafast",
     slow: "Slow",
   };
-  return (
+  const panel = (
     <div className="composer-speed">
       <label className="composer-speed-row">
         <span className="am-label">{zh ? "服务档位" : "Service speed"}</span>
@@ -203,4 +205,18 @@ export function ComposerSpeedControl({
       ) : null}
     </div>
   );
+  if (!toolbar) return panel;
+  const title = zh ? "服务档位" : "Service speed";
+  return <details className="composer-speed-tool" onKeyDown={event => {
+    if (event.key !== "Escape" || !event.currentTarget.open) return;
+    event.stopPropagation();
+    event.currentTarget.open = false;
+    event.currentTarget.querySelector("summary")?.focus();
+  }}>
+    <summary className="icon-btn small" aria-label={title}
+      data-tip={speed ? title + " · " + labels[speed.selected] : title}>
+      <Icon name={speed?.selected === "slow" ? "clock" : "zap"} extra="sm" />
+    </summary>
+    <div className="rms-pop composer-speed-menu">{panel}</div>
+  </details>;
 }

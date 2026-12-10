@@ -18,7 +18,8 @@ import {
   type SessionId,
 } from "@omp-studio/studio-protocol";
 
-import { GzipFileError, readGunzipCapped, readGunzipPrefix } from "./gzip-file.js";
+import { GzipFileError, readGunzipCapped } from "./gzip-file.js";
+import { readSessionHeaderPrefix, SESSION_HEADER_PREFIX_BYTES } from "./session-header-prefix.js";
 import { defaultOmpArchiveRoot } from "./session-catalog.js";
 import { sameWorkspacePath } from "./workspace-path.js";
 import { SharedRead } from "./shared-read.js";
@@ -540,7 +541,7 @@ export class StudioSessionArchiveReader {
     const currentVersion = await readFileVersion(parentFile, this.#maxSessionBytes);
     const header = indexed !== undefined && indexed.version === currentVersion
       ? indexed
-      : await readHeader(parentFile, Math.min(this.#maxSessionBytes, 64 * 1024), this.#maxSessionBytes);
+      : await readHeader(parentFile, Math.min(this.#maxSessionBytes, SESSION_HEADER_PREFIX_BYTES), this.#maxSessionBytes);
     if (header === undefined || header.id !== sessionId) {
       throw new SessionArchiveError("SESSION_CORRUPT", "Session header is missing or invalid");
     }
@@ -581,7 +582,7 @@ export class StudioSessionArchiveReader {
       if (entry.isSymbolicLink() || !entry.isFile()) continue;
       if (entry.name !== plain && entry.name !== compressed) continue;
       const path = join(dir, entry.name);
-      const header = await readHeader(path, Math.min(this.#maxSessionBytes, 64 * 1024), this.#maxSessionBytes);
+      const header = await readHeader(path, Math.min(this.#maxSessionBytes, SESSION_HEADER_PREFIX_BYTES), this.#maxSessionBytes);
       if (header === undefined) continue;
       this.#index.versions.set(path, header.version);
       return { path, sessionId: header.id };
@@ -661,7 +662,7 @@ export class StudioSessionArchiveReader {
   }
 
   async #headerId(path: string): Promise<string | undefined> {
-    const header = await readHeader(path, Math.min(this.#maxSessionBytes, 64 * 1024), this.#maxSessionBytes);
+    const header = await readHeader(path, Math.min(this.#maxSessionBytes, SESSION_HEADER_PREFIX_BYTES), this.#maxSessionBytes);
     if (header) this.#index.versions.set(path, header.version);
     else this.#index.versions.delete(path);
     return header?.id;
@@ -681,7 +682,7 @@ export class StudioSessionArchiveReader {
       const path = matches[0]!;
       const currentVersion = await readFileVersion(path, this.#maxSessionBytes);
       if (currentVersion === this.#index.versions.get(path)) return path;
-      const header = await readHeader(path, Math.min(this.#maxSessionBytes, 64 * 1024), this.#maxSessionBytes);
+      const header = await readHeader(path, Math.min(this.#maxSessionBytes, SESSION_HEADER_PREFIX_BYTES), this.#maxSessionBytes);
       if (header?.id === sessionId) {
         this.#index.versions.set(path, header.version);
         this.#index.headers.set(path, header);
@@ -694,7 +695,7 @@ export class StudioSessionArchiveReader {
     }
     if (workspaceScoped && matches.length > 1) {
       const headers = await Promise.all(matches.map(path =>
-        readHeader(path, Math.min(this.#maxSessionBytes, 64 * 1024), this.#maxSessionBytes),
+        readHeader(path, Math.min(this.#maxSessionBytes, SESSION_HEADER_PREFIX_BYTES), this.#maxSessionBytes),
       ));
       matches = matches.filter((_, index) => {
         const header = headers[index];
@@ -1068,7 +1069,7 @@ export class StudioSessionArchiveReader {
       if (!force && this.#index.paths !== undefined && samePaths(this.#index.paths, paths)) return;
     }
     const build = (async () => {
-      const byteLimit = Math.min(this.#maxSessionBytes, 64 * 1024);
+      const byteLimit = Math.min(this.#maxSessionBytes, SESSION_HEADER_PREFIX_BYTES);
       const resolved = new Array<IndexedHeader | undefined>(paths.length);
       let nextIndex = 0;
       await Promise.all(
@@ -1258,24 +1259,9 @@ async function readHeader(path: string, byteLimit: number, maxSessionBytes: numb
     return undefined;
   }
   if (!metadata.isFile() || metadata.isSymbolicLink() || metadata.size > maxSessionBytes) return undefined;
-  let text: string;
-  if (isCompressedSessionPath(path)) {
-    try {
-      const prefix = await readGunzipPrefix(path, byteLimit, maxSessionBytes);
-      text = prefix.toString("utf8");
-    } catch {
-      return undefined;
-    }
-  } else {
-    const handle = await open(path, "r");
-    try {
-      const buffer = Buffer.alloc(Math.min(byteLimit, metadata.size));
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      text = buffer.subarray(0, bytesRead).toString("utf8");
-    } finally {
-      await handle.close();
-    }
-  }
+  const text = await readSessionHeaderPrefix(path, isCompressedSessionPath(path) ? byteLimit : Math.min(byteLimit, metadata.size), maxSessionBytes)
+    .catch(() => undefined);
+  if (text === undefined) return undefined;
   for (const line of text.split(/\r?\n/u).slice(0, 8)) {
     try {
       const value = JSON.parse(line) as unknown;

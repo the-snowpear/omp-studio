@@ -5,7 +5,7 @@
  */
 
 import type { CommandName, ThreadId } from "@omp-studio/client-contract";
-import type { CommandSource, OperatorCommandManifest, OperatorCommandManifestEntry } from "@omp-studio/studio-protocol";
+import type { CommandSource, OperatorCommandManifest, OperatorCommandManifestEntry, SessionKind } from "@omp-studio/studio-protocol";
 
 import { snapshotFromDoc, snapshotIsEmpty } from "./serialize";
 import type { ComposerDoc, ComposerSnapshot } from "./types";
@@ -694,13 +694,20 @@ export function visibleSlashCatalog(zh: boolean): StudioSlashCommand[] {
   return BUILTIN_SLASH_CATALOG.filter((command) => command.availability !== "hidden").map((command) => localizeSlashCommand(command, zh));
 }
 
-/** Workbench dialogs are local entry points, not Runtime slash invocations. */
-export function composerSlashCatalog(manifest: OperatorCommandManifest | undefined, zh: boolean): StudioSlashCommand[] {
-  if (manifest === undefined) return visibleSlashCatalog(zh);
-  const projected = mergeSlashCatalogWithManifest(manifest, zh);
+const CHAT_SLASH_COMMANDS = new Set([
+  "new", "clear", "compact", "btw", "delete", "drop", "export",
+  "model", "switch", "sampling", "fork", "branch", "rewind",
+]);
+
+/** Workbench dialogs are local entry points, independent of the Runtime manifest. */
+export function composerSlashCatalog(manifest: OperatorCommandManifest | undefined, zh: boolean, kind: SessionKind = "agent"): StudioSlashCommand[] {
   const local = [LOCAL_FILES_COMMAND, ...BUILTIN_SLASH_CATALOG.filter(command => ["fork", "branch", "rewind"].includes(command.name))];
-  const names = new Set(local.map(command => command.name));
-  return [...local.map(command => localizeSlashCommand(command, zh)), ...projected.filter(command => !names.has(normalizedSlashName(command.name)))];
+  const localNames = new Set(local.map(command => command.name));
+  const projected = manifest === undefined ? visibleSlashCatalog(zh) : [
+    ...local.map(command => localizeSlashCommand(command, zh)),
+    ...mergeSlashCatalogWithManifest(manifest, zh).filter(command => !localNames.has(normalizedSlashName(command.name))),
+  ];
+  return kind === "agent" ? projected : projected.filter(command => command.source === "prompt-template" || CHAT_SLASH_COMMANDS.has(command.name));
 }
 
 function scoreCommand(command: StudioSlashCommand, needle: string): number {

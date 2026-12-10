@@ -1,0 +1,11 @@
+.chat-project-dialog { width: min(440px, calc(100vw - 32px)); max-height: 85vh; padding: 20px; border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--surface); }
+.chat-project-dialog::backdrop { background: rgb(0 0 0 / 34%); }
+.chat-project-dialog header, .chat-project-dialog footer, .chat-project-dialog label { display: flex; align-items: center; gap: 10px; }
+.chat-project-dialog h2 { font-size: 16px; margin: 0; }
+.chat-project-dialog p { color: var(--text-2); margin: 12px 0; overflow-wrap: anywhere; }
+.chat-project-dialog fieldset { display: grid; gap: 4px; border: 0; padding: 0; max-height: 42vh; overflow: auto; }
+.chat-project-dialog label { cursor: pointer; padding: 10px; border: 1px solid var(--border); border-radius: 6px; }
+.chat-project-dialog label:has(:checked) { border-color: var(--accent); background: var(--accent-softer); }
+.chat-project-dialog label span { min-width: 0; overflow-wrap: anywhere; }
+.chat-project-dialog small { display: block; margin-top: 3px; color: var(--text-3); }
+.chat-project-dialog footer { margin-top: 18px; justify-content: flex-end; }

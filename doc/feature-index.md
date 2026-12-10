@@ -173,6 +173,7 @@ Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为
 
 | 功能 | 入口 | 说明 |
 |---|---|---|
+| 纯对话一级分区、草稿与项目分叉 | `sidebar/AppSidebar.tsx`、`conversationWorkspace/{model,store,Workspace,Header,Tabs}`、`workbench/{AppShell,chatSession,ContinueChatDialog}`、`dock/{model,store}` | 本机 Chat 与「项目与对话」同级；新建、历史、上下文卡与单向分叉见 [Chat 模式方案](chat-mode-plan.md) |
 | 无限画布 / Canvas 项目 | Renderer `canvas/`（`jobs.ts` 恢复与收集、`useCanvasJobs.ts` 轮询）、`preview/canvasPreview.ts`、媒体页 `MediaPage.tsx`；Host `packages/studio-host/src/{canvas-projects,workspace-registry}.ts`；Desktop `host-factory.ts`、`host-composition.ts`；契约 `studio-protocol/src/contracts/canvas.ts`（共享任务状态与归属合并） | 项目使用隐藏的 managed workspace 和专用会话；节点引用产物库，保存结果后释放已完成的媒体任务。用法见 [无限画布](../docs/canvas.md)。 |
 | 光效（关／柔和／标准／绚丽） | `apps/renderer/src/styles/light.css`；`lux/{lightLevel,activity}.ts`、`LuxOrbit.tsx`（Composer）、`LuxAmbient.tsx`、`LuxSpotlight.tsx`（AppShell）；设置 `settings/LocalSettings.tsx` 外观；分级 `perf/tiers.css`；定调页 `apps/renderer/light-lab.html` | `data-light` 以层集合写在 `<html>`；只叠加光不改底样式：复用 `--shadow-menu/modal`、零特异性卡片回退、独立光节点；L2 起全部移除，L1 静止循环，高对比/强制色关闭；有壁纸时不画环境光 |
 | 窗口配色与焦点 | `apps/renderer/src/dock/windowTint.ts`、`WindowFrame.tsx`、`dock.css`；`conversationWorkspace/{Header,Tabs,Workspace}.tsx`、`drag.ts`、`workspace.css`；`dock/DockDragPreview.tsx` | 对话按稳定的打开顺序取色，工具及其实例按类型取色；标题栏保留底色，当前窗口以同色边线与轻微外发光表示焦点；顶部窗口标签、浮窗内工具标签和拖动预览共用色调，深浅主题与真实／预览共用外壳 |
@@ -209,6 +210,7 @@ Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为
 
 | 功能 | 入口 | 命令 / query |
 |---|---|---|
+| Chat 类型切换、系统提示词与跨会话引用 | `conversation/ConversationEmpty.tsx`、`workbench/{WorkbenchCanvas,draftSession}`、`composer/{ChatSystemPromptControl,draftStore,sessionReference,SessionReferences}`、`preview/{fixtures,conversationFixtures}` | `session.create`、`history.locate`、`session.transcript.readPage` |
 | 通用标注 | `annotations/{Annotations,AnnotationDialog,AnnotationSourceView}.tsx`、`preview/annotationsPreview.ts`；Dock `annotations` 面板；Runtime `services/annotation-service.ts` | 每次关闭后打开均居中浮窗并聚焦压暗背景，拖动后解除遮罩；已打开时仅聚焦现有窗口；复用上下文查看器的停靠、置顶、缩放与最小化；`annotations.capture/prepare`；来源导航、行/选区/全文批注、定位/编辑/撤销、未完成草稿恢复与过期确认；只插入主 Composer；`artifacts.saveText/text.read` 保存重开快照 |
 | 对话窗 | `apps/renderer/src/conversation/ConversationPane.tsx` | 订阅 conversation 事件 |
 | Mermaid 图表浮窗 | `diagrams/{MermaidFigure,DiagramViewer,DiagramDockInstances}.tsx`、`diagramWindows.ts`；`conversation/{LazyMermaid,markdown}.tsx`；预览 `preview/mermaidPreview.ts`、`ContentGallerySamples.tsx` | 正文展开为 Dock 实例，复用严格 SVG 和有界渲染队列；原尺寸、适应窗口、滚轮缩放、拖动平移、源码切换。生命周期独立于虚拟消息行；布局只保存源码，SVG/Blob 为瞬时资源。Pin 沿用独立系统窗口；新会话与布局预设不复制图表身份。开发验收入口 `diagram-harness.html` |
@@ -273,6 +275,7 @@ Time Travel：`history/TimeTravel{Activation,Dialog,Pane}.tsx`、`history/useTim
 
 | 功能 | Host / Desktop | Runtime overlay |
 |---|---|---|
+| 本机托管 Chat、冷恢复与 Chat → Agent | `studio-protocol/contracts/session-kind.ts`、`studio-host/{workspace-registry,session-catalog}`、Desktop `{host-factory,host-composition,session-commands,runtime-session,single-runtime-worker}` | `host/{bootstrap,session-recreate}`、`services/{mode-control-service,fork-service}`、`state-projector.ts`；CLI、SDK、Provider 接缝按 `scripts/omp-seam.mjs` 分组 |
 | 侧栏会话排序、分页外运行项和回合结束标记 | `sidebar/{AppSidebar,useSidebarActivity,expandMemory}`；常驻标题由 Desktop `runtime-session.ts` 投影，项目草稿经 `session-commands.ts` 解析 | 历史活动由 Host 复用审批记录扫描；文件修改时间独立用于去重 |
 | 创建 / 恢复 / 删除 | `apps/desktop/src/session-commands.ts` | `services/session-control-service.ts` |
 | 目录扫描 | `studio-host/src/session-catalog.ts` | — |

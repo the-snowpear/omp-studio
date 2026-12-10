@@ -1,3 +1,5 @@
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
+import { createDraftId } from "../composer/draftStore";
 import { useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { SessionTitleMark } from "../history/SessionTitleMark";
 import { useI18n } from "../i18n";
@@ -135,12 +137,29 @@ export function ToolWindowTabs({ workspace, documentId }: { workspace: Conversat
 export function WindowTabAdd({ workspace }: { workspace: ConversationWorkspaceStore }) {
   const { layout, store, preferences } = useDock();
   const text = useText();
+  const owner = workspace.documentFor(workspace.getSnapshot().activeViewId);
+  const catalog = workspace.catalog(owner?.ref.targetId ?? null);
+  const chatAvailable = !owner?.ref.targetId && (workspace.demo || !!catalog?.chatWorkspaceId);
   const windowed = layout.floats.filter(group => !isConversationPanelId(group.id)).flatMap(group => group.panels);
   const pick = (panel: PanelId) => {
     // A locked layout keeps every tool where it is, so the tool opens there instead.
     if (!preferences.locked) store.dispatch({ type: "move", panels: [panel], target: { region: "float", rect: workspace.nextWindowRect(TOOL_WINDOW) } });
     store.dispatch({ type: "open", panel });
   };
+  const openProjectWindow = () => {
+    const workspaceId = owner?.ref.workspaceId === CHAT_WORKSPACE_ID
+      ? owner.ref.agentWorkspaceId ?? catalog?.workspaces[0]?.workspaceId
+      : owner?.ref.workspaceId;
+    workspace.open({ targetId: owner?.ref.targetId ?? null, workspaceId, sessionKind: "agent", draftId: createDraftId() }, "float", workspace.nextWindowRect());
+  };
   return <DockToolsButton className="cw-tab-add" label={text("新建标签", "New tab")} exclude={windowed} onPick={pick}
-    leading={close => <><MenuItem icon="message" kbd={formatShortcut(SHORTCUTS.newChat)} onClick={() => { close(); workspace.openNewWindow(); }}>{text("新建对话", "New conversation")}</MenuItem><div className="menu-sep" /></>} />;
+    leading={close => <>
+      <MenuItem icon="message" kbd={formatShortcut(SHORTCUTS.newChat)} onClick={() => { close(); openProjectWindow(); }}>
+        {text("新建项目对话", "New project conversation")}
+      </MenuItem>
+      {chatAvailable && <MenuItem icon="message" onClick={() => { close(); workspace.shellBridge.getSnapshot()?.sidebar.chrome.onNewPureChat?.(); }}>
+        {text("新建纯对话", "New chat")}
+      </MenuItem>}
+      <div className="menu-sep" />
+    </>} />;
 }

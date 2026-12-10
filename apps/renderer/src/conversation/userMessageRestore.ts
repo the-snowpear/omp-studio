@@ -1,7 +1,8 @@
 import type { RichTextPart } from "@omp-studio/studio-protocol";
+import { needsChipSpacer } from "../composer/editorDom";
 import { snapshotFromRichText } from "../composer/richTextAdapter";
 import { defaultImageChipLabel, displayDocFromSerializedText, snapshotFromDoc } from "../composer/serialize";
-import { newChipId, type ComposerSnapshot } from "../composer/types";
+import { newChipId, type ComposerNode, type ComposerSnapshot } from "../composer/types";
 
 export function snapshotFromEditorFill(fill: UserMessageEditorFill, sessionId: string | undefined, zh: boolean): ComposerSnapshot {
   const doc = fill.richText?.length
@@ -14,7 +15,9 @@ export function snapshotFromEditorFill(fill: UserMessageEditorFill, sessionId: s
   for (const [index, image] of (fill.images ?? []).entries()) {
     if (!nodes.some(node => node.type === "chip" && node.chip.image === image)) nodes.push({ type: "chip", chip: { id: newChipId(), kind: "image", label: defaultImageChipLabel(index + 1, zh), image } });
   }
-  return snapshotFromDoc({ nodes });
+  const editable = nodes.flatMap<ComposerNode>((node, index) =>
+    needsChipSpacer(node, nodes[index + 1]) ? [node, { type: "text", value: " " }] : [node]);
+  return snapshotFromDoc({ nodes: editable });
 }
 
 type UserMessageRestoreDisableInput = {

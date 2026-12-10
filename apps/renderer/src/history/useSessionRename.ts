@@ -1,3 +1,4 @@
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { useRef } from "react";
 import { useOwnerRef, useOwnerState, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
 import type { Dispatch, SetStateAction } from "react";
@@ -22,10 +23,11 @@ interface useSessionRenameInput {
   refreshHistoryAfterTitle: (workspaceId?: WorkspaceId) => Promise<SessionHistoryReadModel | undefined>;
   patchSessionHistoryMetadata: (sessionId: SessionId, patch: SessionHistoryMetadataPatch) => void;
   setShellNotice: Dispatch<SetStateAction<{ text: string; icon: IconName; } | null>>;
+  renameChat: (sessionId: SessionId, title: string) => Promise<string>;
   ensureWorkspaceActive: (workspaceId?: WorkspaceId) => Promise<void>;
 }
 
-export function useSessionRename({ renameTargetSessionId, selected, renameTargetWorkspaceId, threadTitle, workspaceActionQueue, snapshot, can, client, refreshHistoryAfterTitle, patchSessionHistoryMetadata, setShellNotice, ensureWorkspaceActive }: useSessionRenameInput) {
+export function useSessionRename({ renameTargetSessionId, selected, renameTargetWorkspaceId, threadTitle, workspaceActionQueue, snapshot, can, client, refreshHistoryAfterTitle, patchSessionHistoryMetadata, setShellNotice, ensureWorkspaceActive, renameChat }: useSessionRenameInput) {
   const { resolvedLanguage } = useI18n();
   const { scope, isCurrent } = useSessionLifetime();
   const zhRef = useRef(resolvedLanguage === "zh");
@@ -60,6 +62,14 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
         const targetSessionId = context?.sessionId ?? renameTargetSessionId;
         const targetThreadId = context?.threadId ?? selected?.threadId;
         const targetWorkspaceId = context?.workspaceId ?? renameTargetWorkspaceId;
+        if (targetWorkspaceId === CHAT_WORKSPACE_ID && targetSessionId) {
+          const title = await renameChat(targetSessionId, next);
+          if (!isCurrent()) return;
+          patchSessionHistoryMetadata(targetSessionId, { title });
+          await refreshHistoryAfterTitle(targetWorkspaceId);
+          setRenameOpen(false);
+          return;
+        }
         if (!generate && targetSessionId && snapshot?.sessionId && can("session.history.rename")) {
           const handle = await client.command("session.history.rename", { sessionId: snapshot.sessionId, targetSessionId, title: next });
           const outcome = await waitReceipt<{ result: { targetSessionId: string; title: string } }>(client, handle.requestId);

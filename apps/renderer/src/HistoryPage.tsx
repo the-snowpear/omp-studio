@@ -1,3 +1,5 @@
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
+import { AppSelect } from "./AppSelect";
 import { timeTravelPreview } from "./preview/timeTravelPreview";
 import { CopySessionMenuItem, type SessionIdentity } from "./composer/SessionReferences";
 import { useExecutionTarget } from "./workspaces/ExecutionTargets";
@@ -226,7 +228,8 @@ function PreviewHistRow({
           <SessionTitleMark row={previewSessionTitle(row.id,row.title)} title={row.title} />{row.title}
         </span>
         <span className="h-sub">
-          <span>{row.project} · {row.branch}</span>
+          <span className={row.sessionKind === "chat" ? "chip blue xs" : "chip gray xs"}>{row.sessionKind === "chat" ? t("pureChat.group") : "Agent"}</span>
+          <span>{[row.project, row.branch].filter(Boolean).join(" · ")}</span>
           <span>{row.time}</span>
           <span>{row.model}</span>
           <span>{t("history.filesCount", { count: row.files })}</span>
@@ -290,6 +293,7 @@ function HostHistRow({
           <SessionTitleMark row={titleRow} title={title} />{title}
         </span>
         <span className="h-sub">
+          <span className={entry.sessionKind === "chat" ? "chip blue xs" : "chip gray xs"}>{entry.sessionKind === "chat" ? t("pureChat.group") : "Agent"}</span>
           <span>{t("history.messagesCount", { count: entry.messageCount })}</span>
           <span>{formatHostTime(entry.lastActiveAt, t, zh)}</span>
           {entry.summary ? <span>{entry.summary}</span> : null}
@@ -320,7 +324,7 @@ export function HistoryPage({
   nativeContext,
   client, onImportedOpen, onNativeResume, onImported,
   workspaceId,
-  workspaceName,
+  workspaceName, groups, onGroupChange, onOpenPreviewThread,
   history,
   active = true,
   archiveRevision = 0,
@@ -335,6 +339,9 @@ export function HistoryPage({
   sessionWillStop,
   onRenameSession, onPinSession,
 }: {
+  groups?: readonly { id: string; name: string }[];
+  onGroupChange?: (id: string) => void;
+  onOpenPreviewThread?: (id: string) => void;
   nativeContext?: NativeHistoryContext;
   client?: StudioClient;
   workspaceId?: WorkspaceId | undefined;
@@ -364,6 +371,7 @@ export function HistoryPage({
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const [workspaceTab,setWorkspaceTab] = useState<"catalog"|"archive"|"transfer">("catalog");
+  const [kindFilter, setKindFilter] = useState("all");
   const [query, setQuery] = useState("");
   const [statusTab, setStatusTab] = useState<StatusTab>("all");
   const [notice, show, dismissNotice] = useNotice();
@@ -372,7 +380,7 @@ export function HistoryPage({
   const [localPreviewDeletes, setLocalPreviewDeletes] = useState<ReadonlySet<string>>(() => new Set());
   const [previewRename, setPreviewRename] = useState<{ id: string; title: string }>();
   const [leases, setLeases] = useState<Record<string, boolean | null>>({});
-  const canMetadata = preview || !!(nativeContext?.available && nativeContext.sessionId && nativeContext.capabilities?.capabilities.some(row => row.id === "session.history.rename" && row.grade !== "unavailable"));
+  const canMetadata = preview || workspaceId === CHAT_WORKSPACE_ID || !!(nativeContext?.available && nativeContext.sessionId && nativeContext.capabilities?.capabilities.some(row => row.id === "session.history.rename" && row.grade !== "unavailable"));
   /** 哪个行的「⋮」菜单打开：id + 触发按钮 rect（菜单用 portal 定位到 body）。 */
   const [menu, setMenu] = useState<{ id: string; rect: { top: number; left: number; width: number; bottom: number } | null } | null>(null);
   const [deleteFor, setDeleteFor] = useState<DeleteRequest | null>(null);
@@ -466,16 +474,19 @@ export function HistoryPage({
   const previewRows = useMemo(
     () => getPreviewHistory(zh).map(row => ({ ...row, ...previewMetadata[row.id] })).sort((a,b) => Number(!!b.pinned)-Number(!!a.pinned))
       .filter((row) => !localPreviewDeletes.has(row.id) && !deletedPreviewSessionIds?.has(row.id))
+      .filter(row => !groups || !workspaceId || row.project === groups.find(group => group.id === workspaceId)?.name)
+      .filter(row => kindFilter === "all" || (row.sessionKind ?? "agent") === kindFilter)
       .filter((row) => `${row.title} ${row.project} ${row.branch}`.toLowerCase().includes(q))
       .filter((row) => matchesStatusTab(row.status, statusTab)),
-    [q, statusTab, previewMetadata, localPreviewDeletes, deletedPreviewSessionIds, zh],
+    [q, statusTab, previewMetadata, localPreviewDeletes, deletedPreviewSessionIds, zh, groups, workspaceId, kindFilter],
   );
   const hostHistory = statusTab === "archived" && client ? archivedHistory.model : history;
   const hostRows = useMemo(
     () => (hostHistory && deletedSessions ? withoutDeletedSessions(hostHistory, deletedSessions).entries : hostHistory?.entries ?? [])
+      .filter(entry => kindFilter === "all" || (entry.sessionKind ?? "agent") === kindFilter)
       .filter((entry) => `${hostHistoryTitle(entry, t("conversation.untitledSession"))} ${entry.summary ?? ""}`.toLowerCase().includes(q))
       .filter((entry) => matchesStatusTab(entry.status, statusTab)),
-    [hostHistory, deletedSessions, q, statusTab, t],
+    [hostHistory, deletedSessions, q, statusTab, t, kindFilter],
   );
   const selectableRows: readonly BatchRow[] = useMemo(() => {
     if (!archiveVisible) return [];
@@ -606,13 +617,30 @@ export function HistoryPage({
 <div className="hist-layout">
       <section className="history-catalog" aria-labelledby="histHeading">
         <header className="history-catalog-heading">
-          <div className="history-catalog-title"><h2 id="histHeading">{zh ? "项目会话" : "Project sessions"}</h2><span className="history-catalog-count">{t("history.conversationsCount", { count: rows.length })}</span></div>
+          <div className="history-catalog-title"><h2 id="histHeading">{workspaceId === CHAT_WORKSPACE_ID ? t("pureChat.group") : zh ? "项目会话" : "Project sessions"}</h2><span className="history-catalog-count">{t("history.conversationsCount", { count: rows.length })}</span></div>
           <div className="history-catalog-actions">
             <ResumeScopePane key={nativeContext?.sessionId ?? "no-live-session"} client={client} context={nativeContext} onOpen={onNativeResume} onPreviewOpen={() => onRoute("workbench")} />
             <SessionImportPanel client={client ?? null} onOpen={onImportedOpen ?? (() => {})} {...(onImported ? { onImported } : {})} onPreviewOpen={() => onRoute("workbench")} />
           </div>
         </header>
         <div className="hist-toolbar">
+          {groups && <>
+            <AppSelect aria-label={zh ? "历史工作区" : "History workspace"} value={workspaceId} placeholder={zh ? "工作区" : "Workspace"}
+              onChange={event => { onGroupChange?.(event.target.value); setKindFilter("all"); }}>
+              {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+            </AppSelect>
+            <AppSelect aria-label={t("chatComposer.sessionType")} value={kindFilter} onChange={event => {
+              const kind = event.target.value;
+              setKindFilter(kind);
+              if (kind === "chat") onGroupChange?.(CHAT_WORKSPACE_ID);
+              if (kind === "agent" && workspaceId === CHAT_WORKSPACE_ID) {
+                const project = groups.find(group => group.id !== CHAT_WORKSPACE_ID);
+                if (project) onGroupChange?.(project.id);
+              }
+            }}>
+              <option value="all">{zh ? "全部类型" : "All types"}</option><option value="agent">Agent</option><option value="chat">{t("pureChat.group")}</option>
+            </AppSelect>
+          </>}
           <label className="sr-only" htmlFor="histSearch">{t("history.searchLabel")}</label>
           <input
             className="input hist-search"
@@ -689,11 +717,11 @@ export function HistoryPage({
                 key={row.id}
                 row={row}
                 selection={selectionFor(row.id)}
-                onOpen={() => onRoute("workbench")}
+                onOpen={() => row.threadId && onOpenPreviewThread ? onOpenPreviewThread(row.threadId) : onRoute("workbench")}
                 onAct={(kind) => {
                   if (kind === "resume") {
                     if (marks) show(t("history.demoResumeToast", { title: row.title }), "refresh");
-                    onRoute("workbench");
+                    if (row.threadId && onOpenPreviewThread) onOpenPreviewThread(row.threadId); else onRoute("workbench");
                     return;
                   }
                   if (kind === "unarchive") {

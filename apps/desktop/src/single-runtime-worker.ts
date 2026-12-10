@@ -5,7 +5,7 @@
  * profile, and stopping retires the controller, process and connection together.
  */
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
 import { stripVTControlCharacters } from "node:util";
 import type { RuntimeInstaller } from "@omp-studio/runtime-installer";
@@ -18,6 +18,7 @@ import {
   POSIX_PROCESS_GROUP_SPAWN_OPTIONS,
   PosixProcessGroupContainment,
   StudioBridgeClient,
+  StudioHostError,
   StudioRuntimeSessionController,
   buildProcessProbeArgs,
   createBridgeBootstrap,
@@ -26,6 +27,7 @@ import {
   type RuntimeContainmentPort,
   type RuntimePublication,
 } from "@omp-studio/studio-host";
+import { compareRuntimeVersions } from "./runtime-install.js";
 import { timeTravelService } from "./time-travel-service.js";
 import { registerPerformanceController } from "./desktop-performance.js";
 import type { EnvironmentId, OperatorCommandManifest, RuntimeEpoch, RuntimeId, SessionBinding, StudioHelloResponse, ThreadId, WorkspaceId } from "@omp-studio/studio-protocol";
@@ -335,6 +337,13 @@ export function createSingleDesktopRuntimeSessionPort({
       return undefined;
     }
 
+    const chat = startup.sessionKind === "chat";
+    if (chat && (compareRuntimeVersions(installed.manifest.runtimeVersion, "19.4.3-studio.8") ?? -1) < 0) {
+      throw new StudioHostError("CAPABILITY_UNAVAILABLE", desktopText(
+        "请安装支持纯对话的 Studio Runtime。", "Install a Studio Runtime that supports Chat.",
+      ));
+    }
+
     const launchGeneration = ++generation;
     const stage = (name: string): void => {
       const now = performance.now();
@@ -393,7 +402,7 @@ export function createSingleDesktopRuntimeSessionPort({
       endpoint: bridgeBootstrap.endpoint,
       token: bridgeBootstrap.token,
       locale: getDesktopLanguage,
-      onTimeTravelCapture: async (request) => {
+      ...(chat ? {} : { onTimeTravelCapture: async (request) => {
         const active = controller?.publication()?.snapshot;
         if (!active || active.sessionId !== request.sessionId) throw new Error("Session changed before the snapshot was saved");
         try {
@@ -402,7 +411,7 @@ export function createSingleDesktopRuntimeSessionPort({
           log?.write("warn", "time-travel.capture.failed", errorDetail(error));
           throw new Error("Could not save the workspace snapshot; see Host diagnostics");
         }
-      },
+      } }),
       ...(options.supportedProtocolVersions === undefined
         ? {}
         : { supportedProtocolVersions: options.supportedProtocolVersions }),
@@ -432,11 +441,25 @@ export function createSingleDesktopRuntimeSessionPort({
     bridge = client;
     unsubscribeLanguage = onDesktopLanguageChange(locale => client.setLocale(locale));
     let output: ReturnType<typeof attachRuntimeOutput> | undefined;
+    let promptFile: string | undefined;
 
     try {
       signal.throwIfAborted();
-      if (options.memoryCredentials) memoryBroker = await startMemoryCredentialBroker(options.memoryCredentials, bridgeBootstrap.token);
+      if (!chat && options.memoryCredentials) memoryBroker = await startMemoryCredentialBroker(options.memoryCredentials, bridgeBootstrap.token);
       const extra = ["--cwd", selected.cwd];
+      if (chat) {
+        extra.push("--studio-chat");
+        const prompt = resumeSessionId === undefined ? startup.chatSystemPrompt : undefined;
+        if (prompt) {
+          extra.push("--studio-chat-system-prompt-mode", prompt.mode);
+          if (prompt.mode === "custom") {
+            // The Bridge directory already has a current-user-only ACL on Windows.
+            promptFile = `${bridgeBootstrap.tokenFile}.chat-prompt`;
+            await writeFile(promptFile, prompt.text!, { encoding: "utf8", flag: "wx", mode: 0o600 });
+            extra.push("--studio-chat-system-prompt-file", promptFile);
+          }
+        }
+      }
       if (initialNoContextFiles) extra.push("--no-context-files");
       if (resumeModel !== undefined) extra.push("--model", resumeModel);
       if (resumeSessionId !== undefined) {
@@ -607,6 +630,7 @@ export function createSingleDesktopRuntimeSessionPort({
       throw error;
     } finally {
       output?.discardStartupTail();
+      if (promptFile !== undefined) await rm(promptFile, { force: true });
     }
   }
 

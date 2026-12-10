@@ -3,6 +3,7 @@
  * Renderer display only — never sent through Host / Studio Bridge.
  */
 
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { PLATFORM } from "../platform";
 import { isZh } from "../i18n";
 import { demoPath } from "./demoPaths";
@@ -149,6 +150,7 @@ export type PreviewTest = {
 export type PreviewHistoryStatus = "running" | "completed" | "failed" | "archived";
 
 export type PreviewHistoryRow = {
+  sessionKind?: "chat" | "agent";
   id: string;
   threadId?: string;
   title: string;
@@ -195,6 +197,8 @@ export type PreviewSideAgent = {
 };
 
 
+const previewChatTitles = new Map<string, string>();
+export function renamePreviewChat(id: string, title: string) { previewChatTitles.set(id, title); }
 const previewForkThreads = new Map<string, { projectId: string; messages: number }>();
 export function registerPreviewForkThread(id: string, projectId: string, messages: number) { previewForkThreads.set(id, { projectId, messages }); }
 
@@ -243,6 +247,21 @@ export function getPreviewProjects(zh = isZh()): PreviewProject[] {
     ...[...previewForkThreads].filter(([, fork]) => fork.projectId === project.id).reverse().map(([id, fork]): PreviewThread => ({ id, title: zh ? "分叉会话" : "Forked session", time: zh ? "刚刚" : "just now", msgs: fork.messages, status: "idle" })),
     ...project.threads,
   ] }));
+}
+
+export function getPreviewChatProject(zh: boolean): PreviewProject {
+  const project: PreviewProject = {
+    id: CHAT_WORKSPACE_ID, name: zh ? "纯对话" : "Chat", path: "", branch: "", worktree: null,
+    dirty: 0, insertions: 0, deletions: 0, running: false, attention: false, preview: "stopped",
+    threads: [
+      ...[...previewForkThreads].filter(([, fork]) => fork.projectId === CHAT_WORKSPACE_ID).map(([id, fork]): PreviewThread => ({
+        id, title: zh ? "分叉会话" : "Forked chat", time: zh ? "刚刚" : "just now", msgs: fork.messages, status: "idle",
+      })),
+      { id: "chat-writing", title: zh ? "给读书会写一封邀请信" : "An invitation to the book club", time: "18m", msgs: 2, status: "idle" },
+      { id: "chat-ideas", title: zh ? "周末工作坊的主题" : "Themes for a weekend workshop", time: "2h", msgs: 2, status: "idle" },
+    ],
+  };
+  return { ...project, threads: project.threads.map(thread => ({ ...thread, title: previewChatTitles.get(thread.id) ?? thread.title })) };
 }
 
 export const PREVIEW_PROJECTS: PreviewProject[] = getPreviewProjects();
@@ -612,6 +631,10 @@ export function getPreviewHistory(zh = isZh()): PreviewHistoryRow[] {
     { id: "ph3", threadId: "t2", title: "Audit and fix OSS repository issues", project: "omp-web", branch: "main", time: "2h ago", model: "claude-sonnet-4.5", status: "completed", files: 9, cost: c("8.14"), forkedFrom: null, checkpoints: 3, pinned: false },
     { id: "ph4", threadId: "t16", title: zh ? "选择 gemini3.6flash 随意发送消息后报错…" : "Error after selecting gemini3.6flash and sending a test message…", project: "omp-web", branch: "main", time: "4d ago", model: "gemini-3.6-flash", status: "failed", files: 0, cost: c("0.42"), forkedFrom: null, checkpoints: 0, pinned: false },
     { id: "ph5", threadId: "t4", title: zh ? "修复 Git Bash 路径未找到问题" : "Fix Git Bash path not found issue", project: "omp-web", branch: "main", time: "4d ago", model: "gpt-5.2-codex", status: "completed", files: 2, cost: c("1.08"), forkedFrom: null, checkpoints: 2, pinned: false },
+    ...getPreviewChatProject(zh).threads.map((thread): PreviewHistoryRow => ({
+      id: thread.id, threadId: thread.id, sessionKind: "chat", title: thread.title, project: zh ? "纯对话" : "Chat", branch: "",
+      time: thread.time, model: "gpt-5.2", status: "completed", files: 0, cost: c("0.02"), forkedFrom: null, checkpoints: 0, pinned: false,
+    })),
     { id: "ph6", threadId: "t5", title: zh ? "重构 session 存储层 (session)" : "Refactor session storage layer (session)", project: "omp-web", branch: "refactor/session-db", time: "6d ago", model: "claude-sonnet-4.5", status: "archived", files: 21, cost: c("22.90"), forkedFrom: null, checkpoints: 9, pinned: false },
     { id: "ph7", title: zh ? "对比 v0.8.0 → v0.8.1 变更清单" : "Compare v0.8.0 → v0.8.1 changelog", project: "pi-web (upstream)", branch: "v0.8.1", time: "7d ago", model: "gpt-5.2-codex", status: "archived", files: 3, cost: c("1.40"), forkedFrom: null, checkpoints: 4, pinned: false },
   ];
@@ -688,11 +711,12 @@ export function getPreviewSideAgents(zh = isZh()): PreviewSideAgent[] {
 export const PREVIEW_SIDE_AGENTS: PreviewSideAgent[] = getPreviewSideAgents();
 
 export function findPreviewProject(id: string, zh = isZh()): PreviewProject | undefined {
+  if (id === CHAT_WORKSPACE_ID) return getPreviewChatProject(zh);
   return getPreviewProjects(zh).find((project) => project.id === id);
 }
 
 export function findPreviewThread(id: string, zh = isZh()): { project: PreviewProject; thread: PreviewThread } | undefined {
-  for (const project of getPreviewProjects(zh)) {
+  for (const project of [...getPreviewProjects(zh), getPreviewChatProject(zh)]) {
     const thread = project.threads.find((entry) => entry.id === id);
     if (thread) return { project, thread };
   }

@@ -293,11 +293,12 @@ export async function runStudioHostMode(
 	);
 
 	try {
-		await hydratePersistedStudioAgents(AgentRegistry.global(), sessionFileOf(slot));
+		if (!slot.isChatMode) await hydratePersistedStudioAgents(AgentRegistry.global(), sessionFileOf(slot));
 		await runtime.services.commands.refresh();
 		// A headless Studio worker has no InteractiveMode to apply this default.
 		// Revivals, resumes, handoffs and sessions with an explicit mode keep their state.
 		if (
+			!slot.isChatMode &&
 			dependencies.freshSession &&
 			!(process.stdin.isTTY && process.stdout.isTTY) &&
 			cfgPlanEnabled.get(slot.settings) &&

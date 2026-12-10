@@ -7,7 +7,7 @@ import { gzipSync } from "node:zlib";
 import { test } from "node:test";
 
 import type { HostCatalogEntry, HostSessionCatalogProvider } from "@omp-studio/host-client-api";
-import type { CommandRequestId } from "@omp-studio/client-contract";
+import { CHAT_WORKSPACE_ID, type CommandRequestId, type WorkspaceId } from "@omp-studio/client-contract";
 import { threadIdFor } from "@omp-studio/host-client-api";
 import { ArtifactLibrary, CommandLedger, StudioRuntimeSessionController, SessionDeleteServiceError, type StudioBridgeClient, type StudioSessionArchiveService, type StudioSessionDeleteService } from "@omp-studio/studio-host";
 import type { DesktopRuntimeSession, DesktopSessionSwitchIntent } from "../src/host-composition.js";
@@ -630,4 +630,39 @@ test("deleteWorkspaceSessions reports CAPABILITY_UNAVAILABLE when no delete fact
     () => commands.deleteWorkspaceSessions!("/tmp/never"),
     { code: "CAPABILITY_UNAVAILABLE" },
   );
+});
+
+test("Chat → Agent fork resolves the project privately and keeps the source bound", async () => {
+  const workspaceId = "target-project" as WorkspaceId;
+  const cwd = "C:/projects/target";
+  const snapshot = { sessionId: "source-chat", sessionKind: "chat", runtimeEpoch: 1, stateVersion: 3 };
+  const result: SessionForkResult = {
+    forked: true, mode: "head", sourceSessionId: "source-chat", newSessionId: "agent-clone",
+    hasMessages: true, keptItemIds: ["message-1"],
+  };
+  const requests: StudioRequest[] = [];
+  const session = { hello: () => ({}), controller: {
+    publication: () => ({ snapshot }),
+    invoke: async (request: StudioRequest) => {
+      requests.push(request);
+      return { status: "completed", result };
+    },
+  } } as unknown as DesktopRuntimeSession;
+  const sessionRef = { current: session };
+  const commands = createDesktopSemanticCommands({
+    ...baseOptions,
+    sessionRef,
+    resolveForkWorkspace: async id => id === workspaceId ? cwd : undefined,
+    stageForkSecretTransfer: async () => assert.fail("Chat-to-project forks require project authorization"),
+    synchronizeSessionIdentity: async () => assert.fail("Fork must keep the Chat source bound"),
+  });
+  assert.deepEqual(await commands.invoke!({
+    kind: "session.fork", mode: "head", targetWorkspaceId: workspaceId, targetSessionKind: "agent",
+  }, "new-agent" as CommandRequestId), { ...result, snapshot, newWorkspaceId: workspaceId });
+  assert.deepEqual(requests.map(request => request.operation), [{ kind: "session.fork", mode: "head", studioTargetCwd: cwd }]);
+  assert.equal(sessionRef.current, session);
+  await assert.rejects(async () => commands.invoke!({
+    kind: "session.fork", mode: "head", targetWorkspaceId: CHAT_WORKSPACE_ID, targetSessionKind: "agent",
+  }, "managed-target" as CommandRequestId), { code: "INVALID_ARGUMENT" });
+  assert.equal(requests.length, 1);
 });

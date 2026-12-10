@@ -1131,7 +1131,7 @@ index 915ff8dbd0..04acd1a33b 100644
  	try {
  		const context = tanNameContext(work, session.messages);
 diff --git a/packages/coding-agent/src/modes/interactive-mode.ts b/packages/coding-agent/src/modes/interactive-mode.ts
-index a34278f785..bfdf80f426 100644
+index a34278f785..d93dac340b 100644
 --- a/packages/coding-agent/src/modes/interactive-mode.ts
 +++ b/packages/coding-agent/src/modes/interactive-mode.ts
 @@ -1,3 +1,11 @@
@@ -1325,6 +1325,15 @@ index a34278f785..bfdf80f426 100644
  		if (this.loopModeEnabled) {
  			this.disableLoopMode();
  			return undefined;
+@@ -4444,7 +4530,7 @@ export class InteractiveMode implements InteractiveModeContext {
+ 
+ 	/** Enter plan mode when `plan.defaultOnStartup` applies (launch and `/new`). */
+ 	async #applyPlanModeDefault(): Promise<void> {
+-		if (shouldEnterPlanModeOnStartup(this.sessionManager, this.session.settings)) {
++		if (!this.session.isChatMode && shouldEnterPlanModeOnStartup(this.sessionManager, this.session.settings)) {
+ 			await this.#enterPlanMode();
+ 		}
+ 	}
 @@ -5286,6 +5372,33 @@ export class InteractiveMode implements InteractiveModeContext {
  	}
  

@@ -26,6 +26,7 @@ import { useI18n } from "../i18n";
 import { useViewedSessionTelemetry, type ViewedSessionTelemetryState } from "../telemetry/useViewedSessionTelemetry";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { getPreviewProjects, findPreviewProject, findPreviewThread } from "../preview/fixtures";
+import { previewChatInspector } from "../preview/chatModePreview";
 import { PreviewContextPanel, PreviewContextTrigger, PreviewTokenTrigger } from "../preview/surfaces";
 import { usableCapabilityManifest } from "../deck/interactionGate";
 import { sidebarProjectOrder } from "../sidebar/projectOrder";
@@ -61,12 +62,12 @@ function formatTelemetryExact(value: number): string {
   return Number.isFinite(value) ? Math.round(value).toLocaleString("en-US") : "—";
 }
 
-function RealContextTrigger({ telemetry }: { telemetry: SessionTelemetrySnapshot | null }) {
+function RealContextTrigger({ telemetry }: { telemetry: Pick<SessionTelemetrySnapshot, "context"> | null }) {
   const percent = telemetry?.context?.percent;
   return <><span className="ctx-ring" style={{ ["--p" as string]: percent ?? 0 }} aria-hidden="true" data-tip={percent === undefined ? "Context" : `Context ${Math.round(percent)}%`} /><span className="t-item"><b>{percent === undefined ? "—" : `${Math.round(percent)}%`}</b></span></>;
 }
 
-function RealContextPanel({ telemetry, view }: { telemetry: SessionTelemetrySnapshot | null; view: ViewedSessionTelemetryState | undefined }) {
+function RealContextPanel({ telemetry, view }: { telemetry: Pick<SessionTelemetrySnapshot, "context" | "unavailableReason"> | null; view: ViewedSessionTelemetryState | undefined }) {
   const { t: tr } = useI18n();
   const contextParts: ReadonlyArray<{ key: keyof NonNullable<SessionTelemetrySnapshot["context"]>; label: string; color: string }> = [
     { key: "systemPromptTokens", label: tr("shell.systemPrompt"), color: "#8a919c" },
@@ -138,7 +139,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
     () => sidebarProjectOrder(state.model.workspaces),
     [state.model.workspaces],
   );
-  const realGit = useGitSummary(client, preview ? undefined : realActiveWorkspace?.workspaceId);
+  const realGit = useGitSummary(client, preview || chrome.pureChat ? undefined : realActiveWorkspace?.workspaceId);
   const crumbProject = preview
     ? (previewProject?.name ?? "omp-web")
     : (realActiveWorkspace?.name ?? t("conversation.noProjectSelected"));
@@ -179,8 +180,12 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
   };
 
   const openTokenCounter = () => run(() => { onRoute("workbench"); dock.store.dispatch({ type: "open", panel: "token-counter" }); });
+  const chatPreview = useMemo(() => preview && chrome.pureChat
+    ? previewChatInspector(chrome.previewThreadId, conversation?.document.ref.chatSystemPrompt, zh).telemetry : undefined,
+  [preview, chrome.pureChat, chrome.previewThreadId, conversation?.document.ref.chatSystemPrompt, zh]);
+  const contextTelemetry = chatPreview ?? telemetry;
   const contextPanel = <>
-    {preview ? <PreviewContextPanel /> : <RealContextPanel telemetry={telemetry} view={viewedTelemetry} />}
+    {preview && !chrome.pureChat ? <PreviewContextPanel /> : <RealContextPanel telemetry={contextTelemetry} view={viewedTelemetry} />}
     <footer className="telemetry-footer"><button type="button" onClick={() => run(() => { setSlashUiIntent("context-viewer", window); onRoute("workbench"); })}><Icon name="layers" extra="sm" /><span>{t("palette.openContext")}</span><Icon name="arrow-r" extra="sm" /></button></footer>
   </>;
   const topbarRef = useCompactTopbar(conversationWorkspace?.titleRow);
@@ -195,6 +200,9 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
   /** From a window title row, actions that land in the main window (its panels and pages) bring it forward first. */
   const inMainWindow = (action: () => void, workbench = true) => () => { revealMainWindow(); if (workbench && state.route !== "workbench") onRoute("workbench"); action(); };
   /** Project and branch menus, shared by the top bar breadcrumb and (in window mode) each window's title row. */
+  const continueMenu = (close: () => void) => chrome.pureChat && chrome.sessionCopyIdentity ? <MenuItem icon="fork" onClick={() => {
+    close(); chrome.onContinueInProject?.(preview ? chrome.previewThreadId : chrome.sessionCopyIdentity!.sessionId, crumbThread);
+  }}>{t("pureChat.continue")}</MenuItem> : null;
   const projectMenu = (finish: (action: () => void) => void, fromWindow = false) => <>
     <div className="menu-label">{t("shell.switchProject")}</div>
     {preview ? getPreviewProjects(zh).map((project) => (
@@ -275,7 +283,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
     }}>
       {windowed ? null : <div className="tb-left">
         <nav className="tb-crumb" aria-label={t("shell.currentLocation")}>
-          <CrumbMenu
+          {chrome.pureChat ? <span className="chip blue"><Icon name="message" extra="sm" />Chat</span> : <><CrumbMenu
             id="project"
             openId={openMenu}
             onToggle={setOpenMenu}
@@ -296,7 +304,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
           >
             <Icon name="branch" extra="sm" />
             <span className="crumb-label crumb-branch-label" data-tip={crumbBranch}>{crumbBranch}</span>
-          </CrumbMenu>
+          </CrumbMenu></>}
           <span className="crumb-sep" aria-hidden="true">›</span>
           <CrumbMenu
             id="thread"
@@ -315,11 +323,12 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
                   reason={sessionActionReason}
                   onRename={() => run(chrome.onRenameThread)}
                   onFork={() => run(chrome.onForkThread)}
-                  onHandoff={() => run(chrome.onHandoffThread)}
+                  onHandoff={chrome.pureChat ? undefined : () => run(chrome.onHandoffThread)}
                   onCompact={() => run(chrome.onCompactThread)}
                   onExport={() => run(chrome.onExportThread)}
                   onHistory={() => run(() => onRoute("history"))}
                 />
+                {continueMenu(() => setOpenMenu(null))}
                 <CopySessionMenuItem identity={chrome.sessionCopyIdentity} onClose={() => setOpenMenu(null)} />
                 <MenuItem
                   icon="archive"
@@ -356,22 +365,22 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
           disabled={!forkLive || forkBusy}
           onClick={() => run(chrome.onForkThread)}
         ><Icon name="fork" /></button>
-        <button
+        {!chrome.pureChat && <button
           className="icon-btn"
           data-tip={sessionLive && !liveSnapshot?.isCompacting ? t("shell.tipHandoffThread") : sessionActionReason}
           aria-label={t("shell.handoffThread")}
           disabled={!sessionLive || liveSnapshot?.isCompacting}
           onClick={() => run(chrome.onHandoffThread)}
-        ><Icon name="handoff" /></button>
+        ><Icon name="handoff" /></button>}
       </div>}
-      <button className="icon-btn lg" data-tip={t("nav.agentHub")} aria-label="Agent Hub" onClick={() => onRoute("agent-hub")}><Icon name="bot" extra="lg" /></button>
+      {!chrome.pureChat && <button className="icon-btn lg" data-tip={t("nav.agentHub")} aria-label="Agent Hub" onClick={() => onRoute("agent-hub")}><Icon name="bot" extra="lg" /></button>}
       <button className="icon-btn" data-tip={t("nav.history")} aria-label={t("nav.history")} onClick={() => onRoute("history")}><Icon name="history" /></button>
       <div className="tb-right">
         <div className="tb-overflow" onMouseDown={event => event.stopPropagation()}>
           <button type="button" className="icon-btn" aria-label={t("common.more")} data-tip={t("common.more")} aria-haspopup="menu" aria-expanded={openMenu === "overflow" || openMenu === "overflow-tokens" || openMenu === "overflow-context"} onClick={() => setOpenMenu(openMenu?.startsWith("overflow") ? null : "overflow")}><Icon name="more" /></button>
           {openMenu?.startsWith("overflow") ? createPortal(
             <div className={`menu title-menu-popover tb-overflow-menu${openMenu === "overflow-tokens" ? " tok-pop" : openMenu === "overflow-context" ? " telemetry-pop ctx-pop" : ""}`} role={openMenu === "overflow" ? "menu" : "dialog"} aria-label={openMenu === "overflow-tokens" ? t("shell.tokenUsageDetails") : openMenu === "overflow-context" ? t("shell.contextCompositionDetails") : t("common.more")} onMouseDown={event => event.stopPropagation()}>
-              {openMenu === "overflow-tokens" ? <TokenUsagePanel telemetry={telemetry} view={viewedTelemetry} onClose={() => setOpenMenu(null)} onOpenCounter={openTokenCounter} /> : openMenu === "overflow-context" ? contextPanel : <>
+              {openMenu === "overflow-tokens" ? <TokenUsagePanel telemetry={telemetry} previewTelemetry={chatPreview} view={viewedTelemetry} onClose={() => setOpenMenu(null)} onOpenCounter={openTokenCounter} /> : openMenu === "overflow-context" ? contextPanel : <>
                 <MenuItem icon="bot" onClick={() => run(() => onRoute("agent-hub"))}>{t("nav.agentHub")}</MenuItem>
                 <MenuItem icon="history" onClick={() => run(() => onRoute("history"))}>{t("nav.history")}</MenuItem>
                 <MenuItem icon="terminal" onClick={() => run(onOpenTerminal)}>{t("nav.terminal")}</MenuItem>
@@ -405,9 +414,9 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
             align="end"
             triggerClassName="t-group"
             popoverClassName="telemetry-pop tok-pop"
-            panel={<TokenUsagePanel telemetry={telemetry} view={viewedTelemetry} onClose={() => setOpenMenu(null)} onOpenCounter={openTokenCounter} />}
+            panel={<TokenUsagePanel telemetry={telemetry} previewTelemetry={chatPreview} view={viewedTelemetry} onClose={() => setOpenMenu(null)} onOpenCounter={openTokenCounter} />}
           >
-            {preview ? <PreviewTokenTrigger /> : <RealTokenTrigger telemetry={telemetry} />}
+            {preview && !chatPreview ? <PreviewTokenTrigger /> : <RealTokenTrigger telemetry={chatPreview ?? telemetry} />}
           </AnchoredPop>
           <span className="t-sep" aria-hidden="true" />
           <AnchoredPop
@@ -421,7 +430,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
             popoverClassName="telemetry-pop ctx-pop"
             panel={contextPanel}
           >
-            {preview ? <PreviewContextTrigger /> : <RealContextTrigger telemetry={telemetry} />}
+            {preview && !chrome.pureChat ? <PreviewContextTrigger /> : <RealContextTrigger telemetry={contextTelemetry} />}
           </AnchoredPop>
           <span className="t-sep" aria-hidden="true" />
           {chrome.compactPending === true || liveSnapshot?.isCompacting === true ? (
@@ -488,7 +497,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
         <button className="icon-btn" data-tip={t("nav.home")} onClick={() => onRoute("home")}><Icon name="home" /></button>
       </div>
     </header>
-    <ConversationFloatingHeader title={crumbThread} titleRow={titleRow}
+    <ConversationFloatingHeader chat={!!chrome.pureChat} title={crumbThread} titleRow={titleRow}
       timeTravel={<TimeTravelEntry client={client ?? undefined} onOpen={() => { revealMainWindow(); onRoute("history"); }} />}
       source={{ project: crumbProject, branch: crumbBranch, path: preview ? previewProject?.path : realActiveWorkspace?.root, connection: executionTarget.id === null ? undefined : executionTarget.name }}
       status={floatingStatus} onDetailsChange={setFloatingDetails}
@@ -497,14 +506,15 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
       sessionMenu={close => {
         const finish = (action: () => void) => { close(); run(action); };
         return <><ThreadActionMenuItems live={!preview && sessionLive} busy={sessionBusy} forkBusy={forkBusy} forkLive={forkLive} compacting={liveSnapshot?.isCompacting === true} compactPending={chrome.compactPending} reason={preview ? t("common.unavailableInPreview") : sessionActionReason}
-          onRename={() => finish(chrome.onRenameThread)} onFork={() => finish(chrome.onForkThread)} onHandoff={() => finish(chrome.onHandoffThread)} onCompact={() => finish(chrome.onCompactThread)} onExport={() => finish(chrome.onExportThread)} onHistory={() => finish(() => { revealMainWindow(); onRoute("history"); })} />
+          onRename={() => finish(chrome.onRenameThread)} onFork={() => finish(chrome.onForkThread)} onHandoff={chrome.pureChat ? undefined : () => finish(chrome.onHandoffThread)} onCompact={() => finish(chrome.onCompactThread)} onExport={() => finish(chrome.onExportThread)} onHistory={() => finish(() => { revealMainWindow(); onRoute("history"); })} />
+          {continueMenu(close)}
           <CopySessionMenuItem identity={chrome.sessionCopyIdentity} onClose={close} />
           {chrome.compactPending || liveSnapshot?.isCompacting ? <MenuItem icon="x" disabled={preview || !sessionLive} onClick={() => finish(chrome.onCancelCompact)}>{t("common.cancel")}</MenuItem> : null}
           <MenuItem icon="archive" disabled={preview ? chrome.hiddenPreviewThreads.has(chrome.previewThreadId) : chrome.archiveTarget === undefined} onClick={() => { if (preview) finish(() => chrome.onArchivePreviewThread(chrome.previewThreadId)); else if (chrome.archiveTarget) finish(() => chrome.onArchiveThread(chrome.archiveTarget!)); }}>{t("history.archiveSession")}</MenuItem>
           {windowed ? <><div className="menu-sep" /><ConversationWidthMenu onSelect={close} onOpenSettings={() => { close(); revealMainWindow(); setSettingsIntent("appearance", "conversation.width"); onRoute("settings"); }} /></> : null}
         </>;
       }}
-      tokenPanel={close => <TokenUsagePanel telemetry={telemetry} view={viewedTelemetry} onClose={close} onOpenCounter={() => { close(); openTokenCounter(); }} />}
+      tokenPanel={close => <TokenUsagePanel telemetry={telemetry} previewTelemetry={chatPreview} view={viewedTelemetry} onClose={close} onOpenCounter={() => { close(); openTokenCounter(); }} />}
       contextPanel={contextPanel} onOpenTokenCounter={openTokenCounter} />
     </>
   );

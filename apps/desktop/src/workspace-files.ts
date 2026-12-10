@@ -64,7 +64,7 @@ async function assertMutableTarget(root: string, path: string): Promise<string> 
 export function createWorkspaceFileService({ registry }: { readonly registry: WorkspaceRegistry }): HostWorkspaceFileService {
   const storedRoot = (workspaceId: WorkspaceId): string => {
     const workspace = registry.get(workspaceId);
-    if (workspace === undefined) throw new Error("unknown workspace id");
+    if (workspace === undefined || workspace.managed === "chat") throw new Error("unknown workspace id");
     return workspace.canonicalPath;
   };
 

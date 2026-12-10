@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRef } from "react";
-import type { StudioClient } from "@omp-studio/client-contract";
+import { CHAT_WORKSPACE_ID, type StudioClient } from "@omp-studio/client-contract";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 
 import { ChipComposer, type ChipComposerHandle } from "./ChipComposer";
@@ -1313,4 +1313,38 @@ describe("dragging capsules", () => {
     fireEvent.pointerUp(window, { clientX: 60, clientY: 20 });
     expect(editor.querySelector(".cm-chip")?.getAttribute("title")).toBe(row.dataset.file);
   });
+});
+
+it("keeps Chat mention scopes and the long-paste actions compatible with a tool-free session", async () => {
+  const ref = createRef<ChipComposerHandle>();
+  render(<I18nProvider forcedLanguage="en"><InputPreferencesContext.Provider value={{ ...DEFAULT_INPUT_PREFERENCES, "paste.largeMenuThreshold": 2 }}>
+    <ChipComposer ref={ref} sessionKind="chat" secrets={false} importAttachment={vi.fn()} />
+  </InputPreferencesContext.Provider></I18nProvider>);
+  act(() => ref.current!.openMention("@"));
+  expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Files", "Models", "Chat", "Secrets"]);
+  act(() => ref.current!.clear());
+  const editor = editorOf();
+  editor.focus();
+  fireEvent.paste(editor, { clipboardData: { files: [], getData: (type: string) => type === "text/plain" ? "one\ntwo\nthree" : "" } });
+  const inline = await screen.findByRole("button", { name: /Attach as inline text/ });
+  expect(screen.queryByRole("button", { name: /Save as session file/ })).toBeNull();
+  fireEvent.click(inline);
+  await waitFor(() => expect(ref.current!.getSnapshot().text).toContain("one"));
+});
+
+it("attaches a local Chat PDF and video as absolute file mentions", async () => {
+  const files = [new File(["document"], "a report.pdf"), new File(["video"], "clip.mp4", { type: "video/mp4" })];
+  const resolveDroppedPaths = vi.fn(async (_workspace: string, paths: readonly string[]) => paths.map((path, index) => ({
+    ok: true, kind: "file", scope: "absolute", path, name: files[index]!.name,
+  })));
+  Object.assign(globalThis, { ompStudioChrome: {
+    getPathForFile: (file: File) => "D:/Notes/" + file.name,
+    resolveDroppedPaths,
+  } });
+  const ref = createRef<ChipComposerHandle>();
+  render(<ChipComposer ref={ref} sessionKind="chat" secrets={false} workspaceId={CHAT_WORKSPACE_ID} />);
+  fireEvent.paste(editorOf(), { clipboardData: { files, getData: () => "" } });
+  await waitFor(() => expect(ref.current!.getSnapshot().text).toContain("@D:/Notes/clip.mp4"));
+  expect(ref.current!.getSnapshot().text).toContain('@"D:/Notes/a report.pdf"');
+  expect(resolveDroppedPaths).toHaveBeenCalledWith(CHAT_WORKSPACE_ID, ["D:/Notes/a report.pdf", "D:/Notes/clip.mp4"]);
 });

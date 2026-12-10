@@ -1,4 +1,4 @@
-import type { RichText, RichTextAtom, RichTextPart } from "@omp-studio/studio-protocol";
+import type { ChatSystemPromptConfig, RichText, RichTextAtom, RichTextPart, SessionKind } from "@omp-studio/studio-protocol";
 import type { DraftSessionPreset } from "../conversationWorkspace/model";
 import { flattenRichText, localizedAtomChipLabel } from "./richTextAdapter";
 import { sessionReferenceLabel } from "./sessionReference";
@@ -17,6 +17,8 @@ export type ComposerDraftRecord = {
   readonly titlePreview?: string | undefined;
   readonly preset?: DraftSessionPreset | undefined;
   readonly noContextFiles?: boolean | undefined;
+  readonly sessionKind?: SessionKind | undefined;
+  readonly chatSystemPrompt?: ChatSystemPromptConfig | undefined;
   readonly updatedAt: number;
 };
 
@@ -116,6 +118,11 @@ export function hasPersistableDraft(snapshot: ComposerSnapshot | undefined): boo
   return snapshot !== undefined && !snapshotIsEmpty(sanitizeDraftSnapshot(snapshot));
 }
 
+/** A new Chat may have useful settings before the user types a message. */
+export function hasDraftChatSettings(record: Pick<ComposerDraftRecord, "kind" | "chatSystemPrompt">): boolean {
+  return record.kind === "new-chat" && record.chatSystemPrompt !== undefined && record.chatSystemPrompt.mode !== "default";
+}
+
 export function draftTitlePreview(text: string): string | undefined {
   const normalized = text.replace(/\s+/gu, " ").trim();
   if (!normalized) return undefined;
@@ -130,7 +137,7 @@ export function sanitizeForPersistence(
   blobIdForImage: (image: PromptImage) => string | undefined = cachedImageBlobId,
 ): PersistedDraftRecord | undefined {
   const snapshot = sanitizeDraftSnapshot(record.snapshot);
-  if (snapshotIsEmpty(snapshot)) return undefined;
+  if (snapshotIsEmpty(snapshot) && !hasDraftChatSettings(record)) return undefined;
   const blobIds = new Set<string>();
   const nodes: SerializedComposerDoc["nodes"][number][] = [];
   for (const node of snapshot.doc.nodes) {
@@ -193,7 +200,7 @@ export function restorePersistedSnapshot(
 
 function rebuildPersistedRecord(record: PersistedDraftRecord): PersistedDraftRecord | undefined {
   const snapshot = restorePersistedSnapshot(record, new Map(), true, true);
-  if (snapshotIsEmpty(snapshot)) return undefined;
+  if (snapshotIsEmpty(snapshot) && !hasDraftChatSettings(record)) return undefined;
   const byId = new Map(record.doc.nodes.flatMap(node => node.type === "chip" ? [[node.chip.id, node.chip] as const] : []));
   const nodes: SerializedComposerDoc["nodes"] = snapshot.doc.nodes.map(node => {
     if (node.type === "text") return node;

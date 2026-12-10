@@ -1,9 +1,25 @@
 import type { DockPinMode, DockRect, DockScope } from "../dock/types";
-import type { ApprovalMode, SessionThinkingSelector } from "@omp-studio/studio-protocol";
+import type { ApprovalMode, ChatSystemPromptConfig, SessionKind, SessionThinkingSelector } from "@omp-studio/studio-protocol";
 import type { ConversationSnapLayout, SnapTemplate } from "./snap";
 export type WorkspaceRoute = "home" | "workbench" | "canvas" | "history" | "agent-hub" | "capabilities" | "model-config" | "settings" | "diagnostics" | "media" | "evaluation" | "statistics";
-export type ConversationRef = { targetId: string | null; workspaceId?: string | undefined; sessionId?: string | undefined; draftId?: string | undefined; threadId?: string | undefined; historyId?: string | undefined; previewThreadId?: string | undefined; previewProjectId?: string | undefined; noContextFiles?: boolean | undefined };
+export type ConversationRef = {
+  targetId: string | null;
+  workspaceId?: string | undefined;
+  sessionId?: string | undefined;
+  draftId?: string | undefined;
+  threadId?: string | undefined;
+  historyId?: string | undefined;
+  previewThreadId?: string | undefined;
+  previewProjectId?: string | undefined;
+  noContextFiles?: boolean | undefined;
+  sessionKind?: SessionKind | undefined;
+  chatSystemPrompt?: ChatSystemPromptConfig | undefined;
+  /** The project to return to when a Chat draft switches back to Agent. */
+  agentWorkspaceId?: string | undefined;
+};
 export type DraftSessionPreset = {
+  sessionKind?: SessionKind;
+  chatSystemPrompt?: ChatSystemPromptConfig;
   model?: { selector: string; roleId: string | null };
   thinking?: SessionThinkingSelector;
   approvalMode?: ApprovalMode;

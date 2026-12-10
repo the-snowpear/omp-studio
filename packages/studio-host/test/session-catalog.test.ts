@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
-import { appendFile, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { CHAT_SYSTEM_PROMPT_MAX_BYTES, CHAT_WORKSPACE_ID } from "@omp-studio/studio-protocol";
 import {
   defaultOmpSessionsRoot,
   scanSessionCatalog,
+  StudioSessionArchiveReader,
+  StudioSessionArchiveService,
+  StudioSessionDeleteService,
   SESSION_PIN_ID_MAX_CHARS,
   SESSION_PINS_MAX_BYTES,
   SESSION_PINS_MAX_ENTRIES,
@@ -531,4 +535,42 @@ test("catalog caches old untitled sessions and empty shells while refreshing act
     syncBuiltinESMExports();
     await fsPromises.rm(root, { recursive: true, force: true });
   }
+});
+
+test("a Chat with a long custom prompt can be located, archived, read and deleted", async t => {
+  const root = await mkdtemp(join(tmpdir(), "omp-studio-chat-catalog-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = join(root, "chat", "work");
+  const sessionsRoot = join(root, "sessions");
+  const archiveRoot = join(root, "archive");
+  await mkdir(cwd, { recursive: true });
+  await mkdir(sessionsRoot);
+  const sessionId = "chat-long-prompt";
+  const transcript = join(sessionsRoot, sessionId + ".jsonl");
+  await writeFile(transcript, [
+    { type: "session", id: sessionId, version: 3, cwd, studioOrigin: "studio-host", studioSessionKind: "chat",
+      studioChatSystemPrompt: { mode: "custom", text: "\u0001".repeat(CHAT_SYSTEM_PROMPT_MAX_BYTES) } },
+    { type: "message", id: "m1", parentId: null, message: { role: "user", content: "hello" } },
+  ].map(record => JSON.stringify(record)).join("\n") + "\n");
+  const settings = { sessionsRoot, archiveRoot, allowedCwd: cwd };
+  const workspaces = [{ workspaceId: CHAT_WORKSPACE_ID, canonicalPath: cwd }];
+  const located = await scanSessionCatalog({ sessionsRoot, archiveRoot,
+    locate: { sessionId: "chat-long", allowPrefix: true, workspaces },
+  });
+  assert.deepEqual(located.sessions.map(row => [row.sessionId, row.workspaceId, row.sessionKind]), [
+    [sessionId, CHAT_WORKSPACE_ID, "chat"],
+  ]);
+  assert.equal("chatSystemPrompt" in located.sessions[0]!, false);
+
+  const archive = new StudioSessionArchiveService(settings);
+  await archive.archive(sessionId, { skipWriteGrace: true });
+  await assert.rejects(() => lstat(transcript), { code: "ENOENT" });
+  const reader = new StudioSessionArchiveReader(settings);
+  const page = await reader.readPage({ sessionId });
+  assert.equal(page.items.length, 1);
+  assert.equal(page.items[0]?.kind, "message");
+  assert.equal((await scanSessionCatalog(settings)).sessions[0]?.sessionKind, "chat");
+
+  await new StudioSessionDeleteService(settings).delete(sessionId, { archivedOnly: true });
+  assert.deepEqual((await scanSessionCatalog(settings)).sessions, []);
 });

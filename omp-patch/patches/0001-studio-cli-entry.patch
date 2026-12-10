@@ -140,19 +140,29 @@ index 3775ff16e9..87c6f48946 100644
  	join?: string;
  	models?: string[];
 diff --git a/packages/coding-agent/src/cli/flag-tables.ts b/packages/coding-agent/src/cli/flag-tables.ts
-index 0fb432d288..94b92529f8 100644
+index 0fb432d288..cd7a12c642 100644
 --- a/packages/coding-agent/src/cli/flag-tables.ts
 +++ b/packages/coding-agent/src/cli/flag-tables.ts
-@@ -39,6 +39,8 @@ export interface OptionalFlagConfig {
+@@ -39,6 +39,10 @@ export interface OptionalFlagConfig {
  /** Plain string flags and the `Args` field each sets. */
  const STRING_FIELDS = {
  	"--cwd": "cwd",
 +	"--bridge-endpoint": "bridgeEndpoint",
 +	"--bridge-token-file": "bridgeTokenFile",
++	"--studio-chat-system-prompt-mode": "studioChatSystemPromptMode",
++	"--studio-chat-system-prompt-file": "studioChatSystemPromptFile",
  	"--fork": "fork",
  	"--provider": "provider",
  	"--model": "model",
-@@ -170,7 +172,7 @@ function oneOf<K extends "mode" | "approvalMode">(field: K, values: readonly Non
+@@ -88,6 +92,7 @@ const BOOLEAN_FIELDS = {
+ 	"--from-codex": "fromCodex",
+ 	"--no-session": "noSession",
+ 	"--no-tools": "noTools",
++	"--studio-chat": "studioChat",
+ 	"--no-lsp": "noLsp",
+ 	"--no-pty": "noPty",
+ 	"--no-judge": "noJudge",
+@@ -170,7 +175,7 @@ function oneOf<K extends "mode" | "approvalMode">(field: K, values: readonly Non
  	};
  }
  
@@ -161,7 +171,7 @@ index 0fb432d288..94b92529f8 100644
  // Mirrors `APPROVAL_MODES` in ../tools/approval, which reaches pi-utils at runtime.
  const APPROVAL_MODES: readonly ApprovalMode[] = ["always-ask", "always-ask-cached", "write", "yolo"];
  
-@@ -195,6 +197,14 @@ function parseCostUsd(value: string, flag: string): number {
+@@ -195,6 +200,14 @@ function parseCostUsd(value: string, flag: string): number {
  	);
  }
  
@@ -176,7 +186,7 @@ index 0fb432d288..94b92529f8 100644
  /** Setters for string-valued flags: a flag consumes a value iff it is here or in {@link OPTIONAL_FLAGS}. */
  export const STRING_SETTERS: Record<string, StringSetter> = {
  	...settersFor(STRING_FIELDS, field => assign(field, value => value)),
-@@ -202,6 +212,7 @@ export const STRING_SETTERS: Record<string, StringSetter> = {
+@@ -202,6 +215,7 @@ export const STRING_SETTERS: Record<string, StringSetter> = {
  		(result[field] ??= []).push(value);
  	}),
  	"--mode": oneOf("mode", MODES),
@@ -652,7 +662,7 @@ index e2e8ef02ff..1a1c715064 100644
  	}
  }
 diff --git a/packages/coding-agent/src/main.ts b/packages/coding-agent/src/main.ts
-index 11d7c2b669..9e25f3f6b7 100644
+index 11d7c2b669..e5b725586a 100644
 --- a/packages/coding-agent/src/main.ts
 +++ b/packages/coding-agent/src/main.ts
 @@ -1,3 +1,5 @@
@@ -665,7 +675,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  import { resolvePrewalkTarget } from "./session/prewalk-target";
  import type * as ForeignSessionImport from "./session/foreign-session-import";
  import type { ForeignSessionInfo, ForeignSessionSource, ForeignSessionStore } from "./session/foreign-session-store";
-+import { STUDIO_HOST_SESSION_ORIGIN } from "./session/session-entries";
++import { STUDIO_HOST_SESSION_ORIGIN, type StudioChatSystemPromptConfig } from "./session/session-entries";
  import {
  	findSessionContinuation,
  	type PickerListing,
@@ -791,7 +801,39 @@ index 11d7c2b669..9e25f3f6b7 100644
  /**
   * Keep the scoped model list in step with live settings: scope-input edits re-resolve a settings-derived
   * scope (an explicit `--models` stays pinned), and a `disabledProviders` edit re-resolves after the catalog
-@@ -1313,6 +1368,7 @@ export async function createSessionManager(
+@@ -1295,6 +1350,31 @@ function validateSessionPersistenceArgs(parsed: Pick<Args, "continue" | "noSessi
+ 	if (parsed.continue) throw new SessionResolutionError("--continue requires session persistence");
+ }
+ 
++async function readStudioChatPrompt(parsed: Args): Promise<StudioChatSystemPromptConfig | undefined> {
++	if (!parsed.studioChat) return undefined;
++	const mode = parsed.studioChatSystemPromptMode ?? "default";
++	const promptFile = parsed.studioChatSystemPromptFile;
++	if (mode === "custom" && promptFile) {
++		let text: string;
++		try {
++			text = (await fsSync.promises.readFile(promptFile, "utf8")).trim();
++			await fsSync.promises.unlink(promptFile);
++		} catch {
++			throw new SessionResolutionError(
++				runtimeText("无法读取纯对话系统提示词。", "The Chat system prompt could not be read."),
++			);
++		}
++		if (text && Buffer.byteLength(text, "utf8") <= 32 * 1024) return { mode, text };
++	}
++	if ((mode === "default" || mode === "none") && !promptFile) return { mode };
++	throw new SessionResolutionError(
++		runtimeText(
++			"纯对话系统提示词配置无效。自定义提示词最多 32 KiB。",
++			"Invalid Chat system prompt. Custom prompts must be at most 32 KiB.",
++		),
++	);
++}
++
+ /**
+  * Resolves CLI session flags into an existing, forked, in-memory, new (named by `--session-id`), or cancelled
+  * session manager.
+@@ -1313,6 +1393,7 @@ export async function createSessionManager(
  ): Promise<SessionManager | undefined> {
  	await normalizeSessionIdArg(parsed, cwd);
  	const { sessionDir, sessionId } = parsed;
@@ -799,7 +841,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  	if (parsed.fork) {
  		if (parsed.noSession) throw new SessionResolutionError("--fork requires session persistence");
  		const forkSource = parsed.fork;
-@@ -1323,6 +1379,7 @@ export async function createSessionManager(
+@@ -1323,6 +1404,7 @@ export async function createSessionManager(
  			return await SessionManager.forkFrom(match?.session.path ?? forkSource, cwd, sessionDir, undefined, {
  				repairInterruptedTail: true,
  				sessionId,
@@ -807,7 +849,19 @@ index 11d7c2b669..9e25f3f6b7 100644
  			});
  		} catch (err) {
  			if (!(err instanceof ForkSourceNotFoundError)) throw err;
-@@ -1357,12 +1414,20 @@ export async function createSessionManager(
+@@ -1333,7 +1415,10 @@ export async function createSessionManager(
+ 	normalizeContinueSessionArgs(parsed);
+ 	if (parsed.noSession) {
+ 		if (options.nativeFlagOwnership !== "preliminary") validateSessionPersistenceArgs(parsed);
+-		return SessionManager.inMemory(undefined, undefined, { sessionId });
++		return SessionManager.inMemory(undefined, undefined, {
++			sessionId,
++			studioChatSystemPrompt: await readStudioChatPrompt(parsed),
++		});
+ 	}
+ 
+ 	if (typeof parsed.resume === "string") {
+@@ -1357,12 +1442,20 @@ export async function createSessionManager(
  		const target = await resolveResumeTarget(sessionArg, cwd, sessionDir);
  		if (!target) throw sessionNotFound(sessionArg);
  		if (target.continuation) options.onSessionContinuation?.(target.continuation);
@@ -829,12 +883,18 @@ index 11d7c2b669..9e25f3f6b7 100644
  				onSessionContinuation: options.onSessionContinuation,
  			}),
  			sessionDir,
-@@ -1379,17 +1444,18 @@ export async function createSessionManager(
+@@ -1374,22 +1467,26 @@ export async function createSessionManager(
+ 		return manager;
+ 	}
+ 	// A named session is new: it never auto-resumes.
++	const studioChatSystemPrompt = await readStudioChatPrompt(parsed);
+ 	if (sessionDir || sessionId !== undefined) {
+ 		return SessionManager.create(
  			cwd,
  			sessionDir ?? (await SessionManager.getDefaultSessionDirAsync(cwd)),
  			undefined,
 -			{ sessionId },
-+			{ sessionId, studioOrigin },
++			{ sessionId, studioOrigin, studioChatSystemPrompt },
  		);
  	}
  	// Auto-resume behaves like --continue (marking it, so the session's model/thinking are restored);
@@ -847,11 +907,129 @@ index 11d7c2b669..9e25f3f6b7 100644
  	}
 -	return undefined;
 +	// Default Studio startup creates the manager here so its first header carries the origin marker.
-+	return studioOrigin ? SessionManager.create(cwd, parsed.sessionDir, undefined, { studioOrigin }) : undefined;
++	return studioOrigin
++		? SessionManager.create(cwd, parsed.sessionDir, undefined, { studioOrigin, studioChatSystemPrompt })
++		: undefined;
  }
  
  /**
-@@ -1737,6 +1803,7 @@ export interface RunRootCommandDependencies {
+@@ -1493,51 +1590,61 @@ export async function buildSessionOptions(
+ 		autoApprove: parsed.autoApprove ?? false,
+ 		scopedModelsFromSettings: parsed.models === undefined,
+ 	};
++	const isChat = sessionManager?.getHeader()?.studioSessionKind === "chat";
++	if (parsed.studioChat && !isChat) {
++		throw new SessionResolutionError(runtimeText("此会话不属于纯对话。", "This session is not a Chat session."));
++	}
+ 	const restoringSession = Boolean(parsed.continue || parsed.resume || isForeignSessionImport(parsed));
+ 	if (parsed.serviceTier !== undefined) {
+ 		options.openAIServiceTier = serviceTierSettingToTier(parsed.serviceTier) ?? null;
+ 	}
+ 	const cliDirs = parsed.addDir ?? [];
+ 	const settingsDirs = cfgWorkspaceAdditionalDirectories.get(activeSettings);
+-	if (cliDirs.length > 0 || settingsDirs.length > 0) {
++	if (!isChat && (cliDirs.length > 0 || settingsDirs.length > 0)) {
+ 		options.additionalDirectories = [...new Set([...cliDirs, ...settingsDirs])];
+ 	}
+ 	if (parsed.maxTime !== undefined) {
+ 		options.deadline = Date.now() + parsed.maxTime * 1000;
+ 	}
+ 
+-	// Explicit prompt inputs win over discovered SYSTEM_TEMPLATE.md/SYSTEM.md.
+-	if (parsed.systemPrompt !== undefined && parsed.systemPromptTemplate !== undefined) {
+-		throw new Error("--system-prompt and --system-prompt-template cannot be combined");
++	if (!isChat) {
++		// Explicit prompt inputs win over discovered SYSTEM_TEMPLATE.md/SYSTEM.md.
++		if (parsed.systemPrompt !== undefined && parsed.systemPromptTemplate !== undefined) {
++			throw new Error("--system-prompt and --system-prompt-template cannot be combined");
++		}
++		const cwd = options.cwd ?? getProjectDir();
++		const discoveredOverride =
++			parsed.systemPrompt === undefined && parsed.systemPromptTemplate === undefined
++				? await discoverSystemPromptOverride(cwd)
++				: undefined;
++		const systemPromptSource =
++			parsed.systemPrompt ?? (discoveredOverride?.kind === "text" ? discoveredOverride.path : undefined);
++		const templatePath =
++			parsed.systemPromptTemplate ?? (discoveredOverride?.kind === "template" ? discoveredOverride.path : undefined);
++		const appendPromptSource =
++			parsed.appendSystemPrompt ??
++			findConfigFile("APPEND_SYSTEM.md", { user: false }) ??
++			findConfigFile("APPEND_SYSTEM.md", { user: true });
++		const titleSystemPromptSource = discoverTitleSystemPromptFile(cwd);
++		const [resolvedSystemPrompt, resolvedAppendPrompt, titleSystemPrompt, resolvedSystemPromptTemplate] =
++			await Promise.all([
++				discoveredOverride?.kind === "text"
++					? Promise.resolve(discoveredOverride.content)
++					: resolvePromptInput(systemPromptSource, "system prompt"),
++				resolvePromptInput(appendPromptSource, "append system prompt"),
++				resolvePromptInput(titleSystemPromptSource, "title system prompt"),
++				// Discovered templates arrive pre-loaded; only explicit CLI paths hit the strict file loader.
++				discoveredOverride?.kind === "template" && parsed.systemPromptTemplate === undefined
++					? Promise.resolve(discoveredOverride.content)
++					: templatePath === undefined
++						? Promise.resolve(undefined)
++						: loadSystemPromptTemplateFile(templatePath),
++			]);
++		applyResolvedSystemPromptInputs(options, resolvedSystemPrompt, resolvedAppendPrompt);
++		if (resolvedSystemPromptTemplate !== undefined) options.systemPromptTemplate = resolvedSystemPromptTemplate;
++		// First-input titling and replan-driven title refresh both read this one field.
++		if (titleSystemPrompt) options.titleSystemPrompt = titleSystemPrompt;
+ 	}
+-	const cwd = options.cwd;
+-	const discoveredOverride =
+-		parsed.systemPrompt === undefined && parsed.systemPromptTemplate === undefined
+-			? await discoverSystemPromptOverride(cwd)
+-			: undefined;
+-	const systemPromptSource =
+-		parsed.systemPrompt ?? (discoveredOverride?.kind === "text" ? discoveredOverride.path : undefined);
+-	const templatePath =
+-		parsed.systemPromptTemplate ?? (discoveredOverride?.kind === "template" ? discoveredOverride.path : undefined);
+-	const appendPromptSource =
+-		parsed.appendSystemPrompt ??
+-		findConfigFile("APPEND_SYSTEM.md", { user: false }) ??
+-		findConfigFile("APPEND_SYSTEM.md", { user: true });
+-	const titleSystemPromptSource = discoverTitleSystemPromptFile(cwd);
+-	const [resolvedSystemPrompt, resolvedAppendPrompt, titleSystemPrompt, resolvedSystemPromptTemplate] =
+-		await Promise.all([
+-			discoveredOverride?.kind === "text"
+-				? Promise.resolve(discoveredOverride.content)
+-				: resolvePromptInput(systemPromptSource, "system prompt"),
+-			resolvePromptInput(appendPromptSource, "append system prompt"),
+-			resolvePromptInput(titleSystemPromptSource, "title system prompt"),
+-			// Discovered templates arrive pre-loaded; only explicit CLI paths hit the strict file loader.
+-			discoveredOverride?.kind === "template" && parsed.systemPromptTemplate === undefined
+-				? Promise.resolve(discoveredOverride.content)
+-				: templatePath === undefined
+-					? Promise.resolve(undefined)
+-					: loadSystemPromptTemplateFile(templatePath),
+-		]);
+ 
+ 	if (sessionManager) options.sessionManager = sessionManager;
+ 	const agentName = parsed.agentName?.trim();
+@@ -1696,11 +1803,16 @@ export async function buildSessionOptions(
+ 	}
+ 
+ 	applyStartupScopedModels(options, parsed, scopedModels, activeSettings, restoringSession);
+-
+-	applyResolvedSystemPromptInputs(options, resolvedSystemPrompt, resolvedAppendPrompt);
+-	if (resolvedSystemPromptTemplate !== undefined) options.systemPromptTemplate = resolvedSystemPromptTemplate;
+-	// First-input titling and replan-driven title refresh both read this one field.
+-	if (titleSystemPrompt) options.titleSystemPrompt = titleSystemPrompt;
++	if (isChat) {
++		options.disableExtensionDiscovery = true;
++		options.enableLsp = false;
++		options.chatModelUnsupportedMessage = () =>
++			runtimeText(
++				"此模型需要工具，请选择支持纯对话的模型。",
++				"This model requires tools. Choose a model that supports Chat.",
++			);
++		return options;
++	}
+ 
+ 	if (parsed.noTools) {
+ 		// `--tools` is the whole tool surface (no MCP, extensions, custom tools, memory, auto-learn or
+@@ -1737,6 +1849,7 @@ export interface RunRootCommandDependencies {
  	discoverAuthStorage?: typeof discoverAuthStorage;
  	selectSession?: SessionPicker;
  	runAcpMode?: RunAcpMode;
@@ -859,10 +1037,17 @@ index 11d7c2b669..9e25f3f6b7 100644
  	createForeignSessionStore?: (source: ForeignSessionSource) => ForeignSessionStore;
  	settings?: Settings;
  	forceSetupWizard?: boolean;
-@@ -1799,6 +1866,10 @@ export async function runRootCommand(
+@@ -1799,17 +1912,30 @@ export async function runRootCommand(
  			registerDebugSignal();
  		}
  		const mode = parsedArgs.mode || "text";
++		if (
++			((parsedArgs.studioChat || parsedArgs.studioChatSystemPromptMode || parsedArgs.studioChatSystemPromptFile) &&
++				mode !== "studio-host") ||
++			(!parsedArgs.studioChat && (parsedArgs.studioChatSystemPromptMode || parsedArgs.studioChatSystemPromptFile))
++		) {
++			exitWithError(runtimeText("纯对话启动参数仅用于 Studio 纯对话。", "Chat launch options require Studio Chat."));
++		}
 +		if (mode === "studio-host" && parsedArgs.print) {
 +			process.stderr.write(`${chalk.red("Error: --print is not supported in studio-host mode")}\n`);
 +			process.exit(1);
@@ -870,7 +1055,24 @@ index 11d7c2b669..9e25f3f6b7 100644
  		// RPC owns stdin. Claim its singleton stream before plugin/extension discovery can load an in-process consumer.
  		const rpcInput = isRpcMode(mode) ? claimRpcInput() : undefined;
  
-@@ -1826,16 +1897,18 @@ export async function runRootCommand(
+ 		const home = os.homedir();
+-		const pluginPreloadPromise = parsedArgs.pluginDirs?.length
+-			? logger.time("injectPluginDirRoots", injectPluginDirRoots, home, parsedArgs.pluginDirs, getProjectDir())
+-			: logger.time("preloadPluginRoots", preloadPluginRoots, home, getProjectDir());
++		const pluginPreloadPromise = parsedArgs.studioChat
++			? Promise.resolve()
++			: parsedArgs.pluginDirs?.length
++				? logger.time("injectPluginDirRoots", injectPluginDirRoots, home, parsedArgs.pluginDirs, getProjectDir())
++				: logger.time("preloadPluginRoots", preloadPluginRoots, home, getProjectDir());
+ 		pluginPreloadPromise.catch(() => {});
+ 
+ 		// Trusted files load as exact module paths, never as package roots with implicitly discovered siblings.
+-		if (!parsedArgs.trustedExtensions?.length) {
++		if (!parsedArgs.studioChat && !parsedArgs.trustedExtensions?.length) {
+ 			// CLI extension packages expose their sub-trees to discovery; explicit roots stay
+ 			// authorized under `--no-extensions`.
+ 			injectOmpExtensionCliRoots(
+@@ -1826,16 +1952,18 @@ export async function runRootCommand(
  		let cwd = getProjectDir();
  		// Classified before opening storage so database connections pick the right busy timeout.
  		const isProtocolMode = isRpcMode(mode) || mode === "acp";
@@ -892,7 +1094,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  		// Before session resolution, so a usage error leaves no forked/imported transcript behind.
  		validateGoalLaunch(parsedArgs, isInteractive);
  		validateRestoreLaunch(parsedArgs, isInteractive);
-@@ -1862,7 +1935,10 @@ export async function runRootCommand(
+@@ -1862,7 +1990,10 @@ export async function runRootCommand(
  				"discoverAuthStorage",
  				deps.discoverAuthStorage ?? discoverAuthStorage,
  				undefined,
@@ -904,20 +1106,25 @@ index 11d7c2b669..9e25f3f6b7 100644
  			);
  		} catch (error) {
  			const message = await describeAuthBrokerStartupError(error);
-@@ -1870,6 +1946,12 @@ export async function runRootCommand(
+@@ -1870,6 +2001,17 @@ export async function runRootCommand(
  			exitWithError(`Error: ${message}`);
  		}
  
 +		if (isStudioHost) {
 +			applyStudioDefaults(settingsInstance);
-+			const stopMemoryCredential = await bindStudioHindsightCredential(settingsInstance, parsedArgs.bridgeTokenFile);
-+			postmortem.register("studio-memory-credential", stopMemoryCredential);
++			if (!parsedArgs.studioChat) {
++				const stopMemoryCredential = await bindStudioHindsightCredential(
++					settingsInstance,
++					parsedArgs.bridgeTokenFile,
++				);
++				postmortem.register("studio-memory-credential", stopMemoryCredential);
++			}
 +		}
 +
  		// Runtime overrides (not persisted). `--auto-approve`/`--yolo` without `--approval-mode` sets yolo so
  		// setup-time checks see it too.
  		const approvalMode = parsedArgs.approvalMode || (parsedArgs.autoApprove ? "yolo" : undefined);
-@@ -2052,6 +2134,9 @@ export async function runRootCommand(
+@@ -2052,6 +2194,9 @@ export async function runRootCommand(
  					),
  		);
  		const autoResumed = !explicitSessionSelection && parsedArgs.continue === true;
@@ -927,7 +1134,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  
  		/** Moves startup into a resumed session's recorded project, re-resolving its settings-derived scope. */
  		const adoptResumedProject = async (manager: SessionManager, recordedCwd: string | undefined) => {
-@@ -2181,7 +2266,8 @@ export async function runRootCommand(
+@@ -2181,7 +2326,8 @@ export async function runRootCommand(
  				hasUI: isInteractive || mode === "rpc-ui",
  				allowSessionModelFallback: isInteractive,
  				settingsApproval: isInteractive,
@@ -937,7 +1144,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  				autoTitle: isInteractive,
  				deferHintCompression: isInteractive,
  				settings: settingsInstance,
-@@ -2279,7 +2365,7 @@ export async function runRootCommand(
+@@ -2279,7 +2425,7 @@ export async function runRootCommand(
  
  		// Extension flags resolve before the session exists, so a bad `@file` leaves no junk session and
  		// `@file` classification is extension-aware; the result is reused via `preloadedExtensions`.
@@ -946,7 +1153,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  			// Top-level only: subagents, `/tan` forks, and worker threads never inherit the bridge.
  			startupTopLevelExtensions = sessionOptions.topLevelExtensions = [
  				...(sessionOptions.topLevelExtensions ?? []),
-@@ -2293,6 +2379,7 @@ export async function runRootCommand(
+@@ -2293,6 +2439,7 @@ export async function runRootCommand(
  		// carry extension flags, `--tools` must validate extension tools, or a restored transcript needs renderers.
  		const deferStartupSafeExtensions =
  			isInteractive &&
@@ -954,7 +1161,16 @@ index 11d7c2b669..9e25f3f6b7 100644
  			parsedArgs.unrecognizedFlags.length === 0 &&
  			!parsedArgs.tools?.length &&
  			!(parsedArgs.continue || parsedArgs.resume || parsedArgs.fork || parsedArgs.restore || foreignSource);
-@@ -2515,9 +2602,9 @@ export async function runRootCommand(
+@@ -2438,7 +2585,7 @@ export async function runRootCommand(
+ 			startDeferredInteractiveWork,
+ 		} = createdSession;
+ 		// Long-lived hosts join the agent mesh; an RPC client (e.g. a web UI) stands in for the user.
+-		if (isInteractive || isRpcMode(mode)) {
++		if (!session.isChatMode && (isInteractive || isRpcMode(mode))) {
+ 			session.addDisposer(bindAgentMesh(sessionOptions.cwd ?? getProjectDir(), settingsInstance, session));
+ 		}
+ 		if (!isInteractive) session.validateRetryFallbackChains();
+@@ -2515,9 +2662,9 @@ export async function runRootCommand(
  		}
  		// Interactive-only warmup runs after the live composer has had time to handle input; first-turn
  		// dependencies (deferred extensions and MCP) also start on demand.
@@ -966,7 +1182,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  				void resolveStartupChangelogForDisplay({
  					mode: cfgStartupChangelogMode.get(settingsInstance),
  					currentVersion: VERSION,
-@@ -2643,40 +2730,94 @@ export async function runRootCommand(
+@@ -2643,40 +2790,94 @@ export async function runRootCommand(
  			try {
  				stopStartupWatchdog();
  				logger.endTiming();

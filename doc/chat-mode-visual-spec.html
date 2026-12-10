@@ -1,0 +1,2555 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
+<title>OMP Studio — Chat 模式（Issue #94）交互视觉原型</title>
+<style>
+  /* ============================================================
+     OMP Studio Design Tokens (aligned with apps/renderer/src/styles/tokens.css)
+     ============================================================ */
+  :root {
+    --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+    --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono",
+      Menlo, Monaco, Consolas, "Courier New", monospace;
+
+    --fs-11: 11px;
+    --fs-12: 12px;
+    --fs-14: 14px;
+    --fs-16: 16px;
+    --fs-18: 18px;
+    --fs-22: 22px;
+
+    --fw-regular: 400;
+    --fw-medium: 500;
+    --fw-semibold: 600;
+
+    --r-4: 6px;
+    --r-6: 9px;
+    --r-8: 12px;
+    --r-10: 16px;
+    --r-full: 999px;
+
+    --dur-tactile: 80ms;
+    --dur-fast: 120ms;
+    --dur: 180ms;
+    --dur-slow: 250ms;
+    --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+    --ease-out: cubic-bezier(0.16, 0.84, 0.44, 1);
+    --ease-nav: cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  :root, :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #fbfbfc;
+    --bg-inset: #f4f5f7;
+    --surface: #ffffff;
+    --surface-2: #f2f2f5;
+    --surface-3: #e8e8ec;
+    --surface-hover: rgba(20, 20, 30, 0.045);
+    --surface-active: rgba(20, 20, 30, 0.085);
+    --border: rgba(15, 18, 25, 0.09);
+    --border-strong: rgba(15, 18, 25, 0.16);
+    --border-float: rgba(15, 18, 25, 0.14);
+
+    --text: #1d2129;
+    --text-2: #4e5560;
+    --text-3: #646b77;
+    --text-faint: #848b97;
+    --text-on-accent: #ffffff;
+
+    --accent: #6e56cf;
+    --accent-hover: #5f48c0;
+    --accent-soft: rgba(110, 86, 207, 0.11);
+    --accent-softer: rgba(110, 86, 207, 0.06);
+    --accent-border: rgba(110, 86, 207, 0.34);
+
+    --chat-tint: #0d8a72;
+    --chat-tint-soft: rgba(13, 138, 114, 0.11);
+    --chat-tint-border: rgba(13, 138, 114, 0.34);
+
+    --user-bubble-bg: #eee9ff;
+    --user-bubble-text: #1d2129;
+
+    --green: #137a52;
+    --green-soft: rgba(19, 122, 82, 0.12);
+    --amber: #8f5a05;
+    --amber-soft: rgba(143, 90, 5, 0.12);
+    --red: #c0272c;
+    --red-soft: rgba(192, 39, 44, 0.1);
+    --blue: #1f6ba3;
+    --blue-soft: rgba(31, 107, 163, 0.12);
+
+    --ctx-messages: #6e56cf;
+    --ctx-tools: #d97706;
+    --ctx-instructions: #1f6ba3;
+    --ctx-system: #0d8a72;
+
+    --backdrop: rgba(15, 17, 26, 0.42);
+    --shadow-app: 0 24px 64px rgba(15, 18, 25, 0.14), 0 2px 10px rgba(15, 18, 25, 0.06);
+    --shadow-float: 0 12px 32px rgba(15, 18, 25, 0.12), 0 1px 4px rgba(15, 18, 25, 0.06);
+    --shadow-modal: 0 24px 60px rgba(15, 18, 25, 0.2), 0 2px 8px rgba(15, 18, 25, 0.08);
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #121519;
+    --bg-inset: #0e1013;
+    --surface: #1a1b1f;
+    --surface-2: #222329;
+    --surface-3: #2b2c33;
+    --surface-hover: rgba(235, 235, 245, 0.055);
+    --surface-active: rgba(235, 235, 245, 0.11);
+    --border: rgba(255, 255, 255, 0.085);
+    --border-strong: rgba(255, 255, 255, 0.15);
+    --border-float: rgba(255, 255, 255, 0.16);
+
+    --text: #e7e8eb;
+    --text-2: #a7abb4;
+    --text-3: #8b909a;
+    --text-faint: #6c717c;
+    --text-on-accent: #121316;
+
+    --accent: #9e8cfc;
+    --accent-hover: #b0a2ff;
+    --accent-soft: rgba(158, 140, 252, 0.15);
+    --accent-softer: rgba(158, 140, 252, 0.08);
+    --accent-border: rgba(158, 140, 252, 0.42);
+
+    --chat-tint: #34c3a4;
+    --chat-tint-soft: rgba(52, 195, 164, 0.14);
+    --chat-tint-border: rgba(52, 195, 164, 0.4);
+
+    --user-bubble-bg: #2a2444;
+    --user-bubble-text: #eef0f5;
+
+    --green: #46b983;
+    --green-soft: rgba(70, 185, 131, 0.15);
+    --amber: #e0a23c;
+    --amber-soft: rgba(224, 162, 60, 0.15);
+    --red: #f06568;
+    --red-soft: rgba(240, 101, 104, 0.14);
+    --blue: #5da9e0;
+    --blue-soft: rgba(93, 169, 224, 0.15);
+
+    --ctx-messages: #9e8cfc;
+    --ctx-tools: #e0a23c;
+    --ctx-instructions: #5da9e0;
+    --ctx-system: #34c3a4;
+
+    --backdrop: rgba(4, 5, 9, 0.64);
+    --shadow-app: 0 28px 72px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.07);
+    --shadow-float: 0 16px 38px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    --shadow-modal: 0 28px 68px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.1);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    font-family: var(--font-ui);
+    font-size: var(--fs-14);
+    color: var(--text);
+    background: var(--bg-inset);
+    -webkit-font-smoothing: antialiased;
+    accent-color: var(--accent);
+  }
+
+  button {
+    font: inherit;
+    color: inherit;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  button:focus-visible, [tabindex]:focus-visible, textarea:focus-visible, input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  svg.ic {
+    width: 15px;
+    height: 15px;
+    stroke: currentColor;
+    fill: none;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex-shrink: 0;
+  }
+  svg.ic.sm { width: 13px; height: 13px; }
+  svg.ic.lg { width: 18px; height: 18px; }
+
+  /* ============================================================
+     Spec Outer Frame (Controls Bar + Stage)
+     ============================================================ */
+  .spec-page {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  .spec-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+
+  .spec-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--fs-12);
+    font-weight: var(--fw-semibold);
+    color: var(--text);
+  }
+  .spec-badge {
+    font-size: var(--fs-11);
+    font-weight: var(--fw-medium);
+    padding: 2px 7px;
+    border-radius: var(--r-full);
+    background: var(--chat-tint-soft);
+    color: var(--chat-tint);
+    border: 1px solid var(--chat-tint-border);
+  }
+
+  .spec-scenes {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    border-radius: var(--r-6);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .spec-scene-btn {
+    padding: 5px 10px;
+    border-radius: var(--r-4);
+    font-size: var(--fs-12);
+    font-weight: var(--fw-medium);
+    color: var(--text-2);
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    position: relative;
+  }
+  .spec-scene-btn:hover { color: var(--text); background: var(--surface-hover); }
+  .spec-scene-btn[aria-selected="true"] {
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), inset 0 0 0 1px var(--border-strong);
+  }
+
+  .spec-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .spec-ctrl-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: var(--r-4);
+    font-size: var(--fs-12);
+    color: var(--text-2);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  }
+  .spec-ctrl-btn:hover { color: var(--text); background: var(--surface-3); }
+
+  .spec-stage {
+    flex: 1;
+    min-height: 0;
+    padding: 16px 20px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: hidden;
+  }
+
+  .spec-hint-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: var(--fs-12);
+    color: var(--text-2);
+    padding: 0 2px;
+    flex-shrink: 0;
+  }
+  .spec-hint-strip strong { color: var(--text); font-weight: var(--fw-semibold); }
+  .spec-hint-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .hint-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: var(--r-full);
+    font-size: var(--fs-11);
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    transition: background var(--dur-fast) var(--ease);
+  }
+  .hint-chip:hover { background: var(--accent-softer); }
+
+  /* ============================================================
+     Simulated OMP Studio Desktop Window
+     ============================================================ */
+  .studio-window {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    background: var(--bg);
+    border-radius: var(--r-10);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-app);
+    overflow: hidden;
+    position: relative;
+  }
+
+  /* 1. Left 56px NavRail */
+  .nav-rail {
+    width: 56px;
+    flex-shrink: 0;
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 10px 0 12px;
+    gap: 8px;
+  }
+  .rail-well {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+  .rail-sep {
+    width: 24px;
+    height: 1px;
+    background: var(--border);
+    margin: 2px 0;
+  }
+  .rail-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    display: grid;
+    place-items: center;
+    color: var(--text-3);
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  }
+  .rail-btn:hover { background: var(--surface-hover); color: var(--text); }
+  .rail-btn.active {
+    background: var(--surface);
+    color: var(--accent);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08), inset 0 0 0 1px var(--border-strong);
+  }
+  .rail-spacer { flex: 1; }
+  .rail-avatar {
+    width: 30px;
+    height: 30px;
+    border-radius: var(--r-full);
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-border);
+    display: grid;
+    place-items: center;
+    font-size: var(--fs-12);
+    font-weight: var(--fw-semibold);
+  }
+
+  /* 2. Sidebar (272px) */
+  .sidebar {
+    width: 272px;
+    flex-shrink: 0;
+    background: var(--bg);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .sidebar.is-hidden { display: none; }
+
+  .sb-top {
+    height: 44px;
+    padding: 0 10px 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .sb-logo {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--accent);
+    color: var(--text-on-accent);
+    display: grid;
+    place-items: center;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .sb-brand-name {
+    font-size: var(--fs-14);
+    font-weight: var(--fw-semibold);
+    flex: 1;
+  }
+  .icon-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: var(--r-4);
+    display: grid;
+    place-items: center;
+    color: var(--text-3);
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  }
+  .icon-btn:hover { background: var(--surface-hover); color: var(--text); }
+
+  .sb-actions {
+    padding: 10px 10px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .action-row {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: var(--r-6);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--fs-12);
+    font-weight: var(--fw-medium);
+    color: var(--text);
+    transition: background var(--dur-fast) var(--ease);
+  }
+  .action-row.primary {
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+  }
+  .action-row.primary:hover { background: var(--surface-2); }
+  .action-row.secondary { color: var(--text-2); }
+  .action-row.secondary:hover { background: var(--surface-hover); color: var(--text); }
+  .action-row .meta {
+    margin-left: auto;
+    font-size: var(--fs-11);
+    color: var(--text-3);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .sb-projects {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .sb-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px 4px 14px;
+    font-size: var(--fs-11);
+    font-weight: var(--fw-semibold);
+    color: var(--text-3);
+    letter-spacing: 0.02em;
+  }
+  #sbChatToggle { font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; }
+  #sbChatRows[hidden] { display: none; }
+  .sb-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  /* Project & Pinned Chat Group */
+  .sb-group { display: flex; flex-direction: column; gap: 1px; }
+  .sb-group-head {
+    height: 30px;
+    padding: 0 6px 0 8px;
+    border-radius: var(--r-4);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--fs-12);
+    font-weight: var(--fw-medium);
+    color: var(--text-2);
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    position: relative;
+  }
+  .sb-group-head:hover { background: var(--surface-hover); color: var(--text); }
+  .sb-group-head.is-chat-group {
+    color: var(--text);
+  }
+  .sb-group-head.is-chat-group .grp-ic {
+    color: var(--chat-tint);
+  }
+  .sb-group-head .grp-name {
+    flex: 1;
+    text-align: left;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .sb-group-head .grp-plus {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    display: grid;
+    place-items: center;
+    color: var(--text-3);
+    opacity: 0.72;
+  }
+  .sb-group-head:hover .grp-plus { opacity: 1; }
+  .sb-group-head .grp-plus:hover { background: var(--surface-active); color: var(--text); }
+  .sb-group-divider {
+    height: 1px;
+    background: var(--border);
+    margin: 5px 8px;
+  }
+
+  .thread-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding-left: 14px;
+  }
+  .thread-row {
+    height: 30px;
+    padding: 0 6px 0 8px;
+    border-radius: var(--r-4);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--fs-12);
+    color: var(--text-2);
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+    cursor: pointer;
+    position: relative;
+  }
+  .thread-row:hover { background: var(--surface-hover); color: var(--text); }
+  .thread-row.active {
+    background: var(--surface-active);
+    color: var(--text);
+    font-weight: var(--fw-medium);
+  }
+  .thread-row .t-ic { color: var(--text-3); }
+  .thread-row.is-chat .t-ic { color: var(--chat-tint); }
+  .thread-row .t-title {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .thread-row .t-meta {
+    font-size: var(--fs-11);
+    color: var(--text-faint);
+    flex-shrink: 0;
+  }
+  .thread-row .t-draft {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: var(--r-full);
+    background: var(--surface-3);
+    color: var(--text-2);
+  }
+  .thread-row .t-more {
+    display: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 4px;
+    place-items: center;
+    color: var(--text-3);
+  }
+  .thread-row:hover .t-meta { display: none; }
+  .thread-row:hover .t-more { display: grid; }
+  .thread-row .t-more:hover { background: var(--surface-active); color: var(--text); }
+
+  .sb-empty-projects {
+    padding: 12px 10px;
+    margin: 4px 4px;
+    border-radius: var(--r-6);
+    border: 1px dashed var(--border-strong);
+    font-size: var(--fs-11);
+    color: var(--text-3);
+    text-align: center;
+    line-height: 1.5;
+  }
+  .sb-ssh-banner {
+    margin: 4px 4px 6px;
+    padding: 8px 10px;
+    border-radius: var(--r-6);
+    background: var(--amber-soft);
+    border: 1px solid rgba(143, 90, 5, 0.22);
+    color: var(--amber);
+    font-size: var(--fs-11);
+    line-height: 1.45;
+    display: flex;
+    gap: 6px;
+    align-items: flex-start;
+  }
+
+  /* Sidebar Explorer (Bottom Dock Card — Auto-hides on Chat!) */
+  .sb-explorer {
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+    display: flex;
+    flex-direction: column;
+    height: 178px;
+    flex-shrink: 0;
+    overflow: hidden;
+    transition: height var(--dur-slow) var(--ease-nav), opacity var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  }
+  .sb-explorer.is-auto-hidden {
+    height: 0;
+    opacity: 0;
+    border-top-color: transparent;
+    pointer-events: none;
+  }
+  .sb-explorer-head {
+    height: 30px;
+    padding: 0 10px 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--fs-11);
+    font-weight: var(--fw-semibold);
+    color: var(--text-3);
+  }
+  .sb-file-list {
+    padding: 0 8px 8px;
+    font-size: var(--fs-12);
+    color: var(--text-2);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    overflow-y: auto;
+  }
+  .sb-file {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 5px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .sb-file:hover { background: var(--surface-hover); color: var(--text); }
+  .sb-file.indent { padding-left: 22px; }
+  .sb-file .git-m { margin-left: auto; font-family: var(--font-mono); font-size: 10px; color: var(--amber); }
+
+  /* 3. Main Area (Topbar + Canvas + Right Rail) */
+  .main-area {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+    position: relative;
+  }
+
+  .topbar {
+    height: 44px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    background: var(--surface);
+  }
+  .breadcrumb {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-12);
+    color: var(--text-2);
+    min-width: 0;
+    flex: 1;
+  }
+  .crumb-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--r-full);
+    font-size: var(--fs-11);
+    font-weight: var(--fw-medium);
+  }
+  .crumb-pill.chat {
+    background: var(--chat-tint-soft);
+    color: var(--chat-tint);
+    border: 1px solid var(--chat-tint-border);
+  }
+  .crumb-pill.agent {
+    background: var(--surface-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+  }
+  .crumb-branch {
+    font-family: var(--font-mono);
+    font-size: var(--fs-11);
+    color: var(--text-3);
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .crumb-sep { color: var(--text-faint); }
+  .crumb-title {
+    color: var(--text);
+    font-weight: var(--fw-medium);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .tb-btn {
+    height: 28px;
+    padding: 0 9px;
+    border-radius: var(--r-4);
+    font-size: var(--fs-12);
+    color: var(--text-2);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+  }
+  .tb-btn:hover { background: var(--surface-hover); color: var(--text); }
+  .tb-btn.accent-subtle {
+    color: var(--accent);
+    background: var(--accent-softer);
+    border: 1px solid var(--accent-border);
+  }
+  .tb-btn.accent-subtle:hover { background: var(--accent-soft); }
+
+  /* Workspace Canvas */
+  .canvas-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .convo-column {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+
+  .convo-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 20px 28px 18px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .convo-doc {
+    width: min(100%, 720px);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  /* ============================================================
+     Empty State + Classic GPT Upper-Center [ Agent | Chat ] Switcher
+     ============================================================ */
+  .empty-stage {
+    width: min(100%, 660px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 12px;
+    gap: 24px;
+  }
+
+  .mode-switcher {
+    display: inline-grid;
+    grid-template-columns: 1fr 1fr;
+    padding: 4px;
+    border-radius: 13px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.03);
+    gap: 4px;
+  }
+  .mode-tab {
+    position: relative;
+    height: 36px;
+    padding: 0 18px;
+    border-radius: 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    font-size: var(--fs-14);
+    font-weight: var(--fw-medium);
+    color: var(--text-2);
+    border: 1px solid transparent;
+    transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+      border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+  }
+  .mode-tab:hover:not(:disabled) { color: var(--text); }
+  .mode-tab[aria-selected="true"] {
+    background: var(--surface);
+    color: var(--text);
+    border-color: var(--border-strong);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  }
+  .mode-tab[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: 2px;
+    border-bottom: 2px solid var(--accent);
+    border-radius: 2px;
+  }
+  .mode-tab[data-kind="chat"][aria-selected="true"]::after {
+    border-bottom-color: var(--chat-tint);
+  }
+  .mode-tab[data-kind="chat"][aria-selected="true"] .ic { color: var(--chat-tint); }
+  .mode-tab[data-kind="agent"][aria-selected="true"] .ic { color: var(--accent); }
+  .mode-tab:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .mode-tab-sub {
+    font-size: var(--fs-11);
+    color: var(--text-3);
+    font-weight: var(--fw-regular);
+  }
+
+  .empty-hero {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .empty-glyph {
+    width: 44px;
+    height: 44px;
+    border-radius: 13px;
+    display: grid;
+    place-items: center;
+    font-family: var(--font-mono);
+    font-size: 20px;
+    font-weight: 600;
+    margin-bottom: 4px;
+  }
+  .empty-glyph.chat {
+    background: var(--chat-tint-soft);
+    color: var(--chat-tint);
+    border: 1px solid var(--chat-tint-border);
+  }
+  .empty-glyph.agent {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent-border);
+  }
+  .empty-hero h1 {
+    margin: 0;
+    font-size: var(--fs-22);
+    font-weight: var(--fw-semibold);
+    letter-spacing: -0.02em;
+  }
+  .empty-hero p {
+    margin: 0;
+    font-size: var(--fs-12);
+    color: var(--text-3);
+    max-width: 460px;
+    line-height: 1.55;
+  }
+
+  .empty-context-banner {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: var(--r-full);
+    font-size: var(--fs-12);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-2);
+  }
+  .empty-context-banner.warn {
+    background: var(--amber-soft);
+    border-color: rgba(143, 90, 5, 0.25);
+    color: var(--amber);
+  }
+  .empty-context-banner .link-btn {
+    color: var(--accent);
+    font-weight: var(--fw-medium);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .empty-recents {
+    width: 100%;
+    max-width: 520px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .empty-recents-title {
+    font-size: var(--fs-11);
+    color: var(--text-3);
+    padding: 0 4px;
+  }
+  .recent-card {
+    padding: 9px 12px;
+    border-radius: var(--r-8);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: var(--fs-12);
+    text-align: left;
+    transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+  }
+  .recent-card:hover { background: var(--surface-2); border-color: var(--border-strong); }
+  .recent-card .rc-title { flex: 1; color: var(--text); font-weight: var(--fw-medium); }
+  .recent-card .rc-time { font-size: var(--fs-11); color: var(--text-faint); }
+
+  /* ============================================================
+     Conversation Transcript Messages
+     ============================================================ */
+  .msg-user-wrap {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .msg-user {
+    max-width: 82%;
+    padding: 10px 14px;
+    border-radius: 14px 14px 4px 14px;
+    background: var(--user-bubble-bg);
+    color: var(--user-bubble-text);
+    font-size: var(--fs-14);
+    line-height: 1.55;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .inline-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: var(--r-4);
+    font-size: var(--fs-12);
+    font-weight: var(--fw-medium);
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border-strong);
+  }
+  .inline-chip.session-ref {
+    background: var(--chat-tint-soft);
+    color: var(--chat-tint);
+    border-color: var(--chat-tint-border);
+  }
+  .inline-chip.img-chip {
+    background: var(--blue-soft);
+    color: var(--blue);
+    border-color: rgba(31, 107, 163, 0.28);
+  }
+
+  .msg-assistant {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: var(--fs-14);
+    line-height: 1.65;
+    color: var(--text);
+  }
+  .msg-assistant p { margin: 0; }
+  .msg-assistant ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+  .msg-meta-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: var(--fs-11);
+    color: var(--text-3);
+  }
+  .zero-tool-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border-radius: var(--r-full);
+    background: var(--green-soft);
+    color: var(--green);
+    font-family: var(--font-mono);
+    font-size: 10px;
+  }
+
+  .tool-card {
+    border: 1px solid var(--border);
+    border-radius: var(--r-8);
+    background: var(--bg);
+    overflow: hidden;
+  }
+  .tool-card-head {
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--fs-12);
+    color: var(--text-2);
+  }
+  .tool-card-head code {
+    font-family: var(--font-mono);
+    font-size: var(--fs-11);
+    color: var(--chat-tint);
+    background: var(--chat-tint-soft);
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+  .tool-card-body {
+    border-top: 1px solid var(--border);
+    padding: 8px 12px;
+    font-family: var(--font-mono);
+    font-size: var(--fs-11);
+    color: var(--text-3);
+    background: var(--surface-2);
+    line-height: 1.5;
+  }
+
+  /* ============================================================
+     Right Floating Tool Rail (Minimal Collapsed Context Ring vs Full Agent Rail)
+     ============================================================ */
+  .convo-rail {
+    position: absolute;
+    top: 14px;
+    right: 14px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 8px;
+    z-index: 5;
+    pointer-events: none;
+  }
+  .convo-rail > * { pointer-events: auto; }
+
+  /* Minimal Collapsed Context Icon Card (Chat default!) */
+  .rail-ring-btn {
+    width: 44px;
+    height: 44px;
+    border-radius: 14px;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-float);
+    display: grid;
+    place-items: center;
+    position: relative;
+    transition: transform var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+  }
+  .rail-ring-btn:hover {
+    border-color: var(--accent-border);
+    transform: translateY(-1px);
+  }
+  .rail-ring-svg {
+    width: 32px;
+    height: 32px;
+    transform: rotate(-90deg);
+  }
+  .rail-ring-pct {
+    position: absolute;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-weight: var(--fw-semibold);
+    color: var(--text);
+  }
+
+  /* Expanded Context Card Popover */
+  .rail-card {
+    width: 248px;
+    border-radius: var(--r-10);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-float);
+    overflow: hidden;
+    font-size: var(--fs-12);
+  }
+  .rail-card-head {
+    padding: 8px 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    font-size: var(--fs-11);
+    font-weight: var(--fw-semibold);
+    color: var(--text-2);
+  }
+  .rail-card-body {
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ctx-summary {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .ctx-summary strong {
+    font-size: 19px;
+    font-weight: var(--fw-medium);
+    font-variant-numeric: tabular-nums;
+  }
+  .ctx-meter {
+    height: 4px;
+    border-radius: var(--r-full);
+    background: var(--surface-3);
+    display: flex;
+    overflow: hidden;
+  }
+  .ctx-row {
+    display: grid;
+    grid-template-columns: 8px 1fr auto;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--fs-11);
+    color: var(--text-2);
+  }
+  .ctx-dot { width: 7px; height: 7px; border-radius: 2px; }
+  .ctx-val { font-family: var(--font-mono); color: var(--text-3); }
+  .ctx-val.zero { color: var(--green); font-weight: var(--fw-semibold); }
+  .ctx-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-top: 6px;
+    border-top: 1px solid var(--border);
+  }
+  .mini-pill-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--r-4);
+    font-size: var(--fs-11);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--text-2);
+  }
+  .mini-pill-btn:hover { background: var(--surface-3); color: var(--text); }
+
+  .rail-mini-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 224px;
+  }
+  .rail-compact-row {
+    padding: 8px 11px;
+    border-radius: var(--r-8);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: var(--fs-11);
+    color: var(--text-2);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.05);
+  }
+
+  /* ============================================================
+     Composer
+     ============================================================ */
+  .composer-wrap {
+    padding: 0 24px 16px;
+    display: flex;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .composer-box {
+    width: min(100%, 720px);
+    border-radius: var(--r-10);
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.04);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: border-color var(--dur-fast) var(--ease);
+  }
+  .composer-box:focus-within { border-color: var(--accent-border); }
+
+  .composer-chips-tray {
+    padding: 8px 12px 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .composer-chips-tray:empty { display: none; }
+
+  .composer-input {
+    width: 100%;
+    min-height: 54px;
+    max-height: 120px;
+    resize: none;
+    border: 0;
+    background: transparent;
+    padding: 12px 14px 6px;
+    font: inherit;
+    font-size: var(--fs-14);
+    color: var(--text);
+    line-height: 1.5;
+    outline: none;
+  }
+  .composer-input::placeholder { color: var(--text-faint); }
+
+  .composer-bar {
+    padding: 6px 10px 8px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .cb-pill {
+    height: 27px;
+    padding: 0 9px;
+    border-radius: var(--r-4);
+    font-size: var(--fs-12);
+    color: var(--text-2);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: transparent;
+    border: 1px solid transparent;
+    transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+  }
+  .cb-pill:hover { background: var(--surface-hover); color: var(--text); }
+  .cb-pill.subtle-bordered {
+    background: var(--surface);
+    border-color: var(--border);
+  }
+  .cb-pill.sys-prompt {
+    background: var(--chat-tint-soft);
+    color: var(--chat-tint);
+    border-color: var(--chat-tint-border);
+  }
+  .cb-pill.sys-prompt.is-locked {
+    background: var(--surface-2);
+    color: var(--text-2);
+    border-color: var(--border);
+  }
+  .cb-spacer { flex: 1; }
+  .send-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--text-on-accent);
+    display: grid;
+    place-items: center;
+    transition: background var(--dur-fast) var(--ease);
+  }
+  .send-btn:hover { background: var(--accent-hover); }
+  .send-btn.chat-send { background: var(--chat-tint); color: #ffffff; }
+
+  /* ============================================================
+     Secondary Pages (HomePage & HistoryPage Preview Scene)
+     ============================================================ */
+  .secondary-page {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    overflow: hidden;
+  }
+  .page-head {
+    height: 44px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-shrink: 0;
+  }
+  .page-tab {
+    font-size: var(--fs-12);
+    font-weight: var(--fw-medium);
+    color: var(--text-3);
+    padding: 12px 4px;
+    border-bottom: 2px solid transparent;
+  }
+  .page-tab.active { color: var(--text); border-bottom-color: var(--accent); }
+  .page-scroll {
+    flex: 1;
+    overflow-y: auto;
+    padding: 28px 32px;
+  }
+  .page-inner {
+    width: min(100%, 840px);
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .home-actions-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .home-card {
+    padding: 16px;
+    border-radius: var(--r-10);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    text-align: left;
+    transition: border-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+  }
+  .home-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+  .home-card.is-chat-cta {
+    border-color: var(--chat-tint-border);
+    background: linear-gradient(180deg, var(--chat-tint-soft) 0%, var(--surface) 60%);
+  }
+  .home-card h3 { margin: 0; font-size: var(--fs-14); font-weight: var(--fw-semibold); }
+  .home-card p { margin: 0; font-size: var(--fs-12); color: var(--text-3); line-height: 1.45; }
+
+  .history-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .filter-pills {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: var(--r-6);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    gap: 2px;
+  }
+  .filter-pill {
+    padding: 4px 12px;
+    border-radius: var(--r-4);
+    font-size: var(--fs-12);
+    color: var(--text-2);
+  }
+  .filter-pill.active {
+    background: var(--surface);
+    color: var(--text);
+    font-weight: var(--fw-medium);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+  .history-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--border);
+    border-radius: var(--r-10);
+    background: var(--surface);
+    overflow: hidden;
+  }
+  .history-item {
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .history-item:last-child { border-bottom: 0; }
+  .history-item:hover { background: var(--surface-hover); }
+  .kind-tag {
+    font-size: 10px;
+    font-weight: var(--fw-semibold);
+    padding: 2px 7px;
+    border-radius: var(--r-full);
+    flex-shrink: 0;
+  }
+  .kind-tag.chat { background: var(--chat-tint-soft); color: var(--chat-tint); }
+  .kind-tag.agent { background: var(--accent-soft); color: var(--accent); }
+
+  /* ============================================================
+     Context Menu Popover & Native <dialog> Modals
+     ============================================================ */
+  .ctx-menu {
+    position: fixed;
+    min-width: 210px;
+    padding: 5px;
+    border-radius: var(--r-8);
+    background: var(--surface);
+    border: 1px solid var(--border-float);
+    box-shadow: var(--shadow-float);
+    z-index: 50;
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .ctx-menu.open { display: flex; }
+  .ctx-menu-item {
+    height: 30px;
+    padding: 0 10px;
+    border-radius: var(--r-4);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--fs-12);
+    color: var(--text);
+    text-align: left;
+  }
+  .ctx-menu-item:hover { background: var(--surface-hover); }
+  .ctx-menu-item.danger { color: var(--red); }
+  .ctx-menu-sep { height: 1px; background: var(--border); margin: 3px 6px; }
+
+  dialog {
+    padding: 0;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-10);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-modal);
+    width: min(480px, calc(100vw - 32px));
+    max-height: calc(100vh - 48px);
+    overflow: hidden;
+  }
+  dialog:modal { overscroll-behavior: contain; }
+  dialog::backdrop {
+    background: var(--backdrop);
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+  .dlg-head {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .dlg-head h1 { margin: 0; font-size: var(--fs-16); font-weight: var(--fw-semibold); }
+  .dlg-body {
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .dlg-textarea {
+    width: 100%;
+    min-height: 112px;
+    padding: 10px 12px;
+    border-radius: var(--r-6);
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--fs-12);
+    line-height: 1.55;
+    resize: vertical;
+  }
+  .dlg-textarea:read-only {
+    background: var(--surface-2);
+    color: var(--text-2);
+  }
+  .dlg-foot {
+    padding: 12px 18px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .btn {
+    height: 32px;
+    padding: 0 14px;
+    border-radius: var(--r-6);
+    font-size: var(--fs-12);
+    font-weight: var(--fw-medium);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .btn.ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+  .btn.ghost:hover { background: var(--surface-3); }
+  .btn.primary { background: var(--accent); color: var(--text-on-accent); }
+  .btn.primary:hover { background: var(--accent-hover); }
+
+  .toast {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%) translateY(16px);
+    padding: 8px 14px;
+    border-radius: var(--r-full);
+    background: var(--text);
+    color: var(--surface);
+    font-size: var(--fs-12);
+    font-weight: var(--fw-medium);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease-out);
+    z-index: 80;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<div class="spec-page">
+  <!-- Spec Prototype Control Bar -->
+  <header class="spec-bar">
+    <div class="spec-title">
+      <span>OMP Studio</span>
+      <span class="spec-badge">Issue #94 · Chat 模式原型</span>
+    </div>
+
+    <div class="spec-scenes" role="tablist" aria-label="原型场景切换" id="sceneTabs">
+      <button type="button" class="spec-scene-btn" role="tab" aria-selected="true" data-scene="new-draft">1. 新建空白页 (Agent↔Chat)</button>
+      <button type="button" class="spec-scene-btn" role="tab" aria-selected="false" data-scene="active-chat">2. 进行中 Chat &amp; 最小上下文卡</button>
+      <button type="button" class="spec-scene-btn" role="tab" aria-selected="false" data-scene="agent-ref-chat">3. Agent 引用 Chat</button>
+      <button type="button" class="spec-scene-btn" role="tab" aria-selected="false" data-scene="home-history">4. 首页 &amp; 历史页</button>
+      <button type="button" class="spec-scene-btn" role="tab" aria-selected="false" data-scene="edge-states">5. 零项目 / SSH 边界</button>
+    </div>
+
+    <div class="spec-controls">
+      <button type="button" class="spec-ctrl-btn" id="btnLang" aria-label="切换语言">中 / EN</button>
+      <button type="button" class="spec-ctrl-btn" id="btnTheme" aria-label="切换主题">浅色 / 深色</button>
+    </div>
+  </header>
+
+  <main class="spec-stage">
+    <div class="spec-hint-strip" id="hintStrip"></div>
+
+    <!-- Simulated OMP Studio App Shell -->
+    <div class="studio-window" id="studioWindow">
+      <!-- Left 56px NavRail -->
+      <nav class="nav-rail" aria-label="主导航">
+        <div class="rail-well">
+          <button type="button" class="rail-btn active" id="navWorkbench" title="工作台">
+            <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M9 12h12"/></svg>
+          </button>
+          <button type="button" class="rail-btn" title="无限画布">
+            <svg class="ic" viewBox="0 0 24 24"><circle cx="7" cy="7" r="3"/><circle cx="17" cy="17" r="3"/><path d="M9.5 8.5 14.5 15.5"/></svg>
+          </button>
+        </div>
+        <div class="rail-sep"></div>
+        <button type="button" class="rail-btn" id="navHome" title="首页">
+          <svg class="ic" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+        </button>
+        <button type="button" class="rail-btn" id="navHistory" title="会话历史">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+        </button>
+        <button type="button" class="rail-btn" title="能力中心">
+          <svg class="ic" viewBox="0 0 24 24"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12 20 7.5M12 12v9M12 12 4 7.5"/></svg>
+        </button>
+        <button type="button" class="rail-btn" title="模型配置">
+          <svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg>
+        </button>
+        <div class="rail-spacer"></div>
+        <button type="button" class="rail-avatar" title="用户">S</button>
+      </nav>
+
+      <!-- Left Sidebar (Workbench Mode) -->
+      <aside class="sidebar" id="appSidebar" aria-label="侧栏"></aside>
+
+      <!-- Main Content Container -->
+      <section class="main-area" id="mainArea" aria-label="主工作区"></section>
+    </div>
+  </main>
+</div>
+
+<!-- Right-Click Context Menu for Chat Rows -->
+<div class="ctx-menu" id="chatRowMenu" role="menu" aria-label="纯对话操作">
+  <button type="button" class="ctx-menu-item" role="menuitem" data-act="copy-id">
+    <svg class="ic sm" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+    <span data-i18n="menuCopyId">复制会话 ID</span>
+  </button>
+  <button type="button" class="ctx-menu-item" role="menuitem" data-act="fork-project">
+    <svg class="ic sm" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+    <span data-i18n="menuForkProject">在项目中继续（转为 Agent）…</span>
+  </button>
+  <button type="button" class="ctx-menu-item" role="menuitem" data-act="rename">
+    <svg class="ic sm" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+    <span data-i18n="menuRename">重命名</span>
+  </button>
+  <div class="ctx-menu-sep"></div>
+  <button type="button" class="ctx-menu-item" role="menuitem" data-act="archive">
+    <svg class="ic sm" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9"/><path d="M10 13h4"/></svg>
+    <span data-i18n="menuArchive">归档会话</span>
+  </button>
+  <button type="button" class="ctx-menu-item danger" role="menuitem" data-act="delete">
+    <svg class="ic sm" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M6 6l1 14h10l1-14"/></svg>
+    <span data-i18n="menuDelete">删除会话</span>
+  </button>
+</div>
+
+<!-- Native <dialog> for System Prompt Editor / Read-Only Viewer -->
+<dialog id="sysPromptDialog" closedby="any" aria-labelledby="sysDlgTitle">
+  <div class="dlg-head">
+    <h1 id="sysDlgTitle">系统提示词</h1>
+    <button type="button" class="icon-btn" id="sysDlgClose" aria-label="关闭">✕</button>
+  </div>
+  <div class="dlg-body" id="sysDlgBody"></div>
+  <div class="dlg-foot" id="sysDlgFoot"></div>
+</dialog>
+
+<!-- Native <dialog> for "Continue in Project (Fork to Agent)" -->
+<dialog id="forkProjectDialog" closedby="any" aria-labelledby="forkDlgTitle">
+  <div class="dlg-head">
+    <h1 id="forkDlgTitle">在项目中继续（转为 Agent）</h1>
+    <button type="button" class="icon-btn" id="forkDlgClose" aria-label="关闭">✕</button>
+  </div>
+  <div class="dlg-body">
+    <p style="margin:0;font-size:12px;color:var(--text-2);line-height:1.55;">
+      将当前纯对话上下文分叉到指定代码项目下，开启全新的 <strong>Agent 会话</strong>（加载该项目工具与环境），原纯对话记录保持不变。
+    </p>
+    <div style="display:flex;flex-direction:column;gap:6px;" id="forkProjectList"></div>
+  </div>
+  <div class="dlg-foot">
+    <button type="button" class="btn ghost" id="forkDlgCancel">取消</button>
+    <button type="button" class="btn primary" id="forkDlgConfirm">分叉并进入项目</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+(() => {
+  const DEFAULT_CHAT_SYS_PROMPT =
+    "You are a helpful conversational assistant in a tool-free chat session. You do not have access to local files, a shell, or external tools unless the user explicitly attaches content to the message. Answer directly and concisely.";
+
+  const state = {
+    lang: "zh",
+    theme: "light",
+    scene: "new-draft",
+    // Scene 1 interactive draft state
+    chatExpanded: true,
+    draftKind: "chat", // "chat" | "agent"
+    draftText: "",
+    draftSysMode: "default", // "default" | "custom" | "none"
+    draftSysCustom: "你是一位严谨的技术文档审校编辑，请用简洁中文指出逻辑漏洞并给出改写建议。",
+    // Scene 2 interactive state
+    contextCardExpanded: false,
+    // Scene 3 interactive state
+    agentComposerHasPastedChat: true,
+    // Scene 4 sub-view
+    secondaryTab: "home", // "home" | "history"
+    historyFilter: "all", // "all" | "agent" | "chat"
+    // Scene 5 edge toggle
+    edgeMode: "zero-projects", // "zero-projects" | "ssh-remote"
+    selectedForkProject: "omp-studio",
+  };
+
+  const I18N = {
+    zh: {
+      chatGroup: "纯对话",
+      projectsTitle: "项目与对话",
+      newChat: "新建对话",
+      skills: "Skills",
+      explorer: "文件资源管理器",
+      tabAgent: "Agent",
+      tabAgentSub: "项目代理",
+      tabChat: "Chat",
+      tabChatSub: "纯对话",
+      sysDefault: "系统提示词 · 默认",
+      sysCustom: "系统提示词 · 自定义",
+      sysNone: "系统提示词 · 空",
+      sysLockedCustom: "系统提示词 · 自定义 (只读)",
+      forkInProject: "在项目中继续…",
+      placeholderChat: "输入纯对话消息… 支持拖入文件 / 图片、@路径、@chat: 引用",
+      placeholderAgent: "描述你在 omp-studio 中想完成的任务… 支持 @文件、@chat: 引用纯对话",
+      homeStartChat: "开始纯对话",
+      homeStartChatDesc: "无需选择代码仓库，零工具 Schema、极速启动，适合问答、写作与头脑风暴。",
+      homeOpenFolder: "打开本地文件夹",
+      homeOpenFolderDesc: "绑定本地代码仓库，启用文件编辑、终端、Git 与子代理能力。",
+      homeResume: "继续最近对话",
+      homeResumeDesc: "在会话历史中检索、筛选并恢复 Agent 或纯对话记录。",
+    },
+    en: {
+      chatGroup: "Chat",
+      projectsTitle: "Projects & Chats",
+      newChat: "New Conversation",
+      skills: "Skills",
+      explorer: "Explorer",
+      tabAgent: "Agent",
+      tabAgentSub: "Workspace",
+      tabChat: "Chat",
+      tabChatSub: "Tool-free",
+      sysDefault: "System Prompt · Default",
+      sysCustom: "System Prompt · Custom",
+      sysNone: "System Prompt · None",
+      sysLockedCustom: "System Prompt · Custom (Read-only)",
+      forkInProject: "Continue in Project…",
+      placeholderChat: "Message in tool-free Chat… Drop files/images, @path, @chat: references",
+      placeholderAgent: "Describe a task in omp-studio… Supports @files and @chat: references",
+      homeStartChat: "Start Pure Chat",
+      homeStartChatDesc: "No code folder required. Zero tool schema, fast startup for Q&A, writing & brainstorming.",
+      homeOpenFolder: "Open Local Folder",
+      homeOpenFolderDesc: "Attach a local repository with full file editing, terminal, Git, and subagents.",
+      homeResume: "Resume Recent",
+      homeResumeDesc: "Browse, filter, and resume past Agent or Chat sessions.",
+    },
+  };
+
+  const t = (k) => I18N[state.lang][k] || k;
+  const $ = (sel, root = document) => root.querySelector(sel);
+
+  let toastTimer;
+  function showToast(msg) {
+    const el = $("#toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+  }
+
+  /* Fallback outside-click close for browsers lacking closedby="any" */
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    const outside = (e, dlg) => {
+      const r = dlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    for (const dlg of document.querySelectorAll('dialog[closedby="any"]')) {
+      let downOutside = false;
+      dlg.addEventListener("pointerdown", (e) => { downOutside = outside(e, dlg); });
+      dlg.addEventListener("pointerup", (e) => { if (downOutside && outside(e, dlg)) dlg.close(); });
+    }
+  }
+
+  function renderHintStrip() {
+    const el = $("#hintStrip");
+    if (state.scene === "new-draft") {
+      el.innerHTML = `
+        <div><strong>场景 1 · 新建空白页：</strong>点击居中偏上的 <code>Agent | Chat</code> 切换栏，观察左侧文件树自动隐藏/还原、右侧工具卡切为最小折叠 Context 环、以及 Composer 审批/模式 ↔ 系统提示词胶囊的实时变化。</div>
+        <div class="spec-hint-actions">
+          <button type="button" class="hint-chip" id="hintFlipMode">切换 Agent ↔ Chat</button>
+          <button type="button" class="hint-chip" id="hintOpenSys">编辑系统提示词</button>
+        </div>`;
+      $("#hintFlipMode").onclick = () => { state.draftKind = state.draftKind === "chat" ? "agent" : "chat"; render(); };
+      $("#hintOpenSys").onclick = () => { state.draftKind = "chat"; render(); openSystemPromptDialog(false); };
+    } else if (state.scene === "active-chat") {
+      el.innerHTML = `
+        <div><strong>场景 2 · 进行中 Chat：</strong>右侧仅留最小折叠 <code>ContextCard</code>（点击展开看 <code>Tools = 0</code>）；右键侧栏任意纯对话行可测试「复制会话 ID」与「在项目中继续」。</div>
+        <div class="spec-hint-actions">
+          <button type="button" class="hint-chip" id="hintToggleCtx">${state.contextCardExpanded ? "收起上下文卡" : "展开上下文卡"}</button>
+          <button type="button" class="hint-chip" id="hintOpenFork">演示「在项目中继续」</button>
+        </div>`;
+      $("#hintToggleCtx").onclick = () => { state.contextCardExpanded = !state.contextCardExpanded; render(); };
+      $("#hintOpenFork").onclick = () => openForkProjectDialog();
+    } else if (state.scene === "agent-ref-chat") {
+      el.innerHTML = `
+        <div><strong>场景 3 · Agent 引用 Chat：</strong>右键 Chat 复制 ID 后粘贴到 Agent 输入框（或拖入侧栏行），解析为会话胶囊并支持上游 <code>read session://&lt;chat-id&gt;</code> 原生读取。</div>
+        <div class="spec-hint-actions">
+          <button type="button" class="hint-chip" id="hintPasteId">模拟粘贴 Chat ID (chat-9f2a)</button>
+        </div>`;
+      $("#hintPasteId").onclick = () => {
+        state.agentComposerHasPastedChat = true;
+        render();
+        showToast("已解析 Chat 会话 ID → session://chat-9f2a（架构头脑风暴：缓存策略）");
+      };
+    } else if (state.scene === "home-history") {
+      el.innerHTML = `
+        <div><strong>场景 4 · 首页 &amp; 历史页：</strong>首页新增「开始纯对话」快捷卡片；历史页支持查看「纯对话」分组并按 <code>全部 / Agent / 纯对话</code> 筛选。</div>
+        <div class="spec-hint-actions">
+          <button type="button" class="hint-chip" id="hintGoHome">查看首页</button>
+          <button type="button" class="hint-chip" id="hintGoHist">查看历史页</button>
+        </div>`;
+      $("#hintGoHome").onclick = () => { state.secondaryTab = "home"; render(); };
+      $("#hintGoHist").onclick = () => { state.secondaryTab = "history"; render(); };
+    } else {
+      el.innerHTML = `
+        <div><strong>场景 5 · 边界态校验：</strong>切换检验「零项目冷启动（开箱即聊）」与「SSH 远端 Host（一期暂不支持、诚实降级提示）」。</div>
+        <div class="spec-hint-actions">
+          <button type="button" class="hint-chip" id="hintZeroProj">零项目冷启动</button>
+          <button type="button" class="hint-chip" id="hintSsh">SSH 远端 Host</button>
+        </div>`;
+      $("#hintZeroProj").onclick = () => { state.edgeMode = "zero-projects"; state.draftKind = "chat"; render(); };
+      $("#hintSsh").onclick = () => { state.edgeMode = "ssh-remote"; state.draftKind = "agent"; render(); };
+    }
+  }
+
+  function renderSidebar() {
+    const sb = $("#appSidebar");
+    if (state.scene === "home-history") {
+      sb.classList.add("is-hidden");
+      return;
+    }
+    sb.classList.remove("is-hidden");
+
+    const isZeroProj = state.scene === "edge-states" && state.edgeMode === "zero-projects";
+    const isSsh = state.scene === "edge-states" && state.edgeMode === "ssh-remote";
+    const isChatFocused =
+      (state.scene === "new-draft" && state.draftKind === "chat") ||
+      state.scene === "active-chat" ||
+      (isZeroProj && state.draftKind === "chat");
+
+    const chatRowsHtml = isSsh
+      ? `<div class="sb-ssh-banner">
+           <svg class="ic sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
+           <span>当前为 SSH 远端目标（prod-box），一期暂不支持纯对话，切回本机即可使用。</span>
+         </div>`
+      : `<section aria-label="${t("chatGroup")}">
+           <div class="sb-section-head">
+             <button type="button" id="sbChatToggle" aria-expanded="${state.chatExpanded}" aria-controls="sbChatRows">
+               ${t("chatGroup")} <span aria-hidden="true">${state.chatExpanded ? "⌄" : "›"}</span>
+             </button>
+             <button type="button" class="icon-btn" id="sbNewChatDirect" title="新建纯对话">
+               <svg class="ic sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+             </button>
+           </div>
+           <div class="thread-list" id="sbChatRows" ${state.chatExpanded ? "" : "hidden"}>
+             ${state.scene === "new-draft" && state.draftKind === "chat" && state.draftText.trim()
+               ? `<div class="thread-row is-chat active"><svg class="ic sm t-ic" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.8A8 8 0 1 1 21 12z"/></svg><span class="t-title">${escapeHtml(state.draftText.trim().slice(0, 22))}</span><span class="t-draft">草稿</span></div>`
+               : ""}
+             <div class="thread-row is-chat ${state.scene === "active-chat" ? "active" : ""}" data-chat-row="chat-9f2a">
+               <svg class="ic sm t-ic" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.8A8 8 0 1 1 21 12z"/></svg>
+               <span class="t-title">架构头脑风暴：缓存策略</span>
+               <span class="t-meta">12m</span>
+               <button type="button" class="t-more" data-menu-chat="chat-9f2a" aria-label="对话操作">⋯</button>
+             </div>
+             <div class="thread-row is-chat" data-chat-row="chat-3c10">
+               <svg class="ic sm t-ic" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.8A8 8 0 1 1 21 12z"/></svg>
+               <span class="t-title">周报与英文邮件润色</span>
+               <span class="t-meta">2h</span>
+               <button type="button" class="t-more" data-menu-chat="chat-3c10" aria-label="对话操作">⋯</button>
+             </div>
+           </div>
+         </div>
+         <div class="sb-group-divider"></section>`;
+
+    const projectsHtml = isZeroProj
+      ? `<div class="sb-empty-projects">尚未添加本地代码项目。<br/>可直接使用上方「纯对话」开聊，或点击 + 打开代码目录。</div>`
+      : `<div class="sb-group">
+           <div class="sb-group-head">
+             <svg class="ic sm" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+             <span class="grp-name">${isSsh ? "ssh://prod-box/omp-studio" : "omp-studio"}</span>
+             <button type="button" class="grp-plus" id="sbNewAgentDirect" title="在项目中新建 Agent 对话">
+               <svg class="ic sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+             </button>
+           </div>
+           <div class="thread-list">
+             <div class="thread-row ${state.scene === "agent-ref-chat" ? "active" : ""}" id="sbAgentRow">
+               <svg class="ic sm t-ic" viewBox="0 0 24 24"><path d="M4 17 10 11 4 5M12 19h8"/></svg>
+               <span class="t-title">实现缓存层落地与单测</span>
+               <span class="t-meta">刚刚</span>
+             </div>
+             <div class="thread-row">
+               <svg class="ic sm t-ic" viewBox="0 0 24 24"><path d="M4 17 10 11 4 5M12 19h8"/></svg>
+               <span class="t-title">修复 Windows 终端右键菜单</span>
+               <span class="t-meta">昨天</span>
+             </div>
+           </div>
+         </div>
+         <div class="sb-group" style="margin-top:4px;">
+           <div class="sb-group-head">
+             <svg class="ic sm" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+             <span class="grp-name">esp32-firmware</span>
+           </div>
+         </div>`;
+
+    sb.innerHTML = `
+      <div class="sb-top">
+        <div class="sb-logo">π</div>
+        <span class="sb-brand-name">OMP Studio</span>
+        <button type="button" class="icon-btn" title="搜索 (Ctrl+K)">
+          <svg class="ic sm" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        </button>
+      </div>
+      <div class="sb-actions">
+        <button type="button" class="action-row primary" id="sbBtnNewConvo">
+          <svg class="ic sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+          <span>${t("newChat")}</span>
+        </button>
+        <button type="button" class="action-row secondary">
+          <svg class="ic sm" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5z"/><path d="m3 12 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>
+          <span>${t("skills")}</span>
+          <span class="meta">12 ›</span>
+        </button>
+      </div>
+      <div class="sb-projects"><div class="sb-scroll">
+        ${chatRowsHtml}
+        <section aria-label="${t("projectsTitle")}"><div class="sb-section-head">
+          <span>${t("projectsTitle")}</span>
+          <button type="button" class="icon-btn" title="添加项目"><svg class="ic sm" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        </div>
+          ${projectsHtml}
+        </section></div>
+      </div>
+      <div class="sb-explorer ${isChatFocused || isZeroProj ? "is-auto-hidden" : ""}" aria-hidden="${isChatFocused || isZeroProj}">
+        <div class="sb-explorer-head">
+          <span>${t("explorer")} · omp-studio</span>
+          <span style="font-weight:400;color:var(--text-faint)">main</span>
+        </div>
+        <div class="sb-file-list">
+          <div class="sb-file"><svg class="ic sm" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>apps/renderer/src</div>
+          <div class="sb-file indent"><svg class="ic sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/></svg>AppSidebar.tsx<span class="git-m">M</span></div>
+          <div class="sb-file indent"><svg class="ic sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/></svg>ConversationEmpty.tsx<span class="git-m">M</span></div>
+          <div class="sb-file indent"><svg class="ic sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/></svg>sessionReference.ts</div>
+        </div>
+      </div>
+    `;
+
+    const bind = (id, fn) => { const node = $(id, sb); if (node) node.onclick = fn; };
+    bind("#sbBtnNewConvo", () => { state.scene = "new-draft"; render(); });
+    bind("#sbChatToggle", () => { state.chatExpanded = !state.chatExpanded; render(); });
+    bind("#sbNewChatDirect", () => { state.chatExpanded = true; state.scene = "new-draft"; state.draftKind = "chat"; render(); });
+    bind("#sbNewAgentDirect", () => { state.scene = "new-draft"; state.draftKind = "agent"; render(); });
+    bind("#sbAgentRow", () => { state.scene = "agent-ref-chat"; render(); });
+
+    sb.querySelectorAll("[data-chat-row]").forEach((row) => {
+      row.addEventListener("click", (e) => {
+        if (e.target.closest("[data-menu-chat]")) return;
+        state.scene = "active-chat";
+        render();
+      });
+      row.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        openChatRowMenu(e.clientX, e.clientY);
+      });
+    });
+    sb.querySelectorAll("[data-menu-chat]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const r = btn.getBoundingClientRect();
+        openChatRowMenu(r.right + 4, r.bottom + 4);
+      });
+    });
+  }
+
+  function renderMainArea() {
+    const main = $("#mainArea");
+    $("#navWorkbench").classList.toggle("active", state.scene !== "home-history");
+    $("#navHome").classList.toggle("active", state.scene === "home-history" && state.secondaryTab === "home");
+    $("#navHistory").classList.toggle("active", state.scene === "home-history" && state.secondaryTab === "history");
+
+    if (state.scene === "home-history") {
+      renderSecondaryPage(main);
+      return;
+    }
+
+    const isZeroProj = state.scene === "edge-states" && state.edgeMode === "zero-projects";
+    const isSsh = state.scene === "edge-states" && state.edgeMode === "ssh-remote";
+    const isNew = state.scene === "new-draft" || state.scene === "edge-states";
+    const isChat =
+      (isNew && state.draftKind === "chat" && !isSsh) ||
+      state.scene === "active-chat";
+
+    // Topbar
+    const crumbHtml = isChat
+      ? `<span class="crumb-pill chat">
+           <svg class="ic sm" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.8A8 8 0 1 1 21 12z"/></svg>
+           ${t("chatGroup")}
+         </span>
+         <span class="crumb-sep">›</span>
+         <span class="crumb-title">${state.scene === "active-chat" ? "架构头脑风暴：缓存策略" : "新纯对话"}</span>`
+      : `<span class="crumb-pill agent">
+           <svg class="ic sm" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+           ${isZeroProj ? "未选择项目" : isSsh ? "prod-box · omp-studio" : "omp-studio"}
+         </span>
+         ${isZeroProj ? "" : `<span class="crumb-sep">›</span><span class="crumb-branch">⎇ main</span>`}
+         <span class="crumb-sep">›</span>
+         <span class="crumb-title">${state.scene === "agent-ref-chat" ? "实现缓存层落地与单测" : "新对话"}</span>`;
+
+    const topActionsHtml = isChat
+      ? `${state.scene === "active-chat"
+          ? `<button type="button" class="tb-btn accent-subtle" id="tbForkProject">
+               <svg class="ic sm" viewBox="0 0 24 24"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>
+               ${t("forkInProject")}
+             </button>
+             <button type="button" class="tb-btn" id="tbCopyId">复制 ID</button>`
+          : ""}
+         <button type="button" class="tb-btn" title="导出对话">导出</button>`
+      : `<button type="button" class="tb-btn">Fork</button>
+         <button type="button" class="tb-btn">Handoff</button>
+         <button type="button" class="tb-btn">Agent Hub</button>`;
+
+    // Right Rail
+    const railHtml = isChat
+      ? renderChatMinimalContextRail(state.scene === "active-chat")
+      : `<div class="convo-rail">
+           <div class="rail-mini-stack">
+             <div class="rail-compact-row"><span><strong>Environment</strong> · main</span><span style="color:var(--green)">● 就绪</span></div>
+             <div class="rail-compact-row"><span>Context</span><span style="font-family:var(--font-mono)">18% · Tools 14k</span></div>
+             <div class="rail-compact-row"><span>Git · 2 已修改</span><span style="font-family:var(--font-mono);color:var(--green)">+42 -8</span></div>
+             <div class="rail-compact-row"><span>Agents</span><span>0 运行中</span></div>
+           </div>
+         </div>`;
+
+    // Main Transcript or Empty Stage
+    let centerHtml = "";
+    if (isNew) {
+      const switcherHtml = `
+        <div class="mode-switcher" role="tablist" aria-label="会话类型切换" id="emptyModeSwitcher">
+          <button type="button" class="mode-tab" role="tab" data-kind="agent" aria-selected="${!isChat}">
+            <svg class="ic sm" viewBox="0 0 24 24"><path d="M4 17 10 11 4 5M12 19h8"/></svg>
+            <span>${t("tabAgent")}</span>
+            <span class="mode-tab-sub">${t("tabAgentSub")}</span>
+          </button>
+          <button type="button" class="mode-tab" role="tab" data-kind="chat" aria-selected="${isChat}" ${isSsh ? "disabled title='SSH 远端暂不支持纯对话'" : ""}>
+            <svg class="ic sm" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.8A8 8 0 1 1 21 12z"/></svg>
+            <span>${t("tabChat")}</span>
+            <span class="mode-tab-sub">${t("tabChatSub")}</span>
+          </button>
+        </div>`;
+
+      const heroHtml = isChat
+        ? `<div class="empty-hero">
+             <div class="empty-glyph chat">
+               <svg class="ic lg" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.8A8 8 0 1 1 21 12z"/></svg>
+             </div>
+             <h1>晚上好，开始一段纯对话</h1>
+             <p>无工具 Schema 注入、不加载项目上下文，专注问答、写作、翻译与头脑风暴。仍支持拖入本地文件 / 图片与 <code>@</code> 引用。</p>
+           </div>
+           <div class="empty-recents">
+             <div class="empty-recents-title">最近纯对话</div>
+             <button type="button" class="recent-card" id="openRecentChat">
+               <svg class="ic sm" style="color:var(--chat-tint)" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.8A8 8 0 1 1 21 12z"/></svg>
+               <span class="rc-title">架构头脑风暴：缓存策略</span>
+               <span class="rc-time">12 分钟前</span>
+             </button>
+             <button type="button" class="recent-card">
+               <svg class="ic sm" style="color:var(--chat-tint)" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.8A8 8 0 1 1 21 12z"/></svg>
+               <span class="rc-title">周报与英文邮件润色</span>
+               <span class="rc-time">2 小时前</span>
+             </button>
+           </div>`
+        : `<div class="empty-hero">
+             <div class="empty-glyph agent">π</div>
+             <h1>晚上好，准备在项目中协作</h1>
+             <p>完整编码 Agent：具备文件读写、终端、Git、子代理与审批能力。</p>
+             ${isZeroProj
+               ? `<div class="empty-context-banner warn">
+                    <span>当前未打开本地代码项目，Agent 模式需先绑定目录</span>
+                    <button type="button" class="link-btn" id="pickFolderMock">选择本地文件夹</button>
+                  </div>`
+               : isSsh
+                 ? `<div class="empty-context-banner warn">SSH 远端目标（prod-box）：一期仅支持 Agent 会话，Chat 选项卡已禁用。</div>`
+                 : `<div class="empty-context-banner">工作区：<strong>omp-studio</strong> · <code>main</code> · Runtime 就绪</div>`}
+           </div>`;
+
+      centerHtml = `<div class="empty-stage">${switcherHtml}${heroHtml}</div>`;
+    } else if (state.scene === "active-chat") {
+      centerHtml = `
+        <div class="convo-doc">
+          <div class="msg-user-wrap">
+            <div class="msg-user">
+              <div class="chip-row">
+                <span class="inline-chip">
+                  <svg class="ic sm" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/></svg>
+                  @设计评审纪要.pdf
+                </span>
+                <span class="inline-chip img-chip">图1 · 架构草图.png</span>
+              </div>
+              <span>帮我对比这份评审纪要里的两套缓存失效方案，给出一页高管摘要，不需要改任何代码。</span>
+            </div>
+          </div>
+          <div class="msg-assistant">
+            <div class="msg-meta-bar">
+              <strong>Claude Sonnet 4.6</strong>
+              <span class="zero-tool-pill">tools omitted · 0 schema tokens</span>
+              <span>思考：中</span>
+            </div>
+            <p>基于你附带的 <code>设计评审纪要.pdf</code> 与架构草图，两套方案的核心权衡如下：</p>
+            <ul>
+              <li><strong>方案 A（事件驱动主动失效）</strong>：写入延迟增加约 4ms，但读一致性最强，适合强校验的配置类数据。</li>
+              <li><strong>方案 B（短 TTL + 版本号校验）</strong>：实现零侵入、无消息队列运维成本，在 30 秒弱一致窗口内可削减 82% 回源压力。</li>
+            </ul>
+            <p>如果决定把方案 B 落到 <code>omp-studio</code> 仓库，可以直接点右上角「在项目中继续」把这份讨论分叉为 Agent 会话。</p>
+          </div>
+        </div>`;
+    } else if (state.scene === "agent-ref-chat") {
+      centerHtml = `
+        <div class="convo-doc">
+          <div class="msg-user-wrap">
+            <div class="msg-user">
+              <div class="chip-row">
+                <span class="inline-chip session-ref">
+                  <svg class="ic sm" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.8A8 8 0 1 1 21 12z"/></svg>
+                  架构头脑风暴：缓存策略 · chat-9f2a
+                </span>
+              </div>
+              <span>按照我们刚才在纯对话里定下的方案 B，在 <code>packages/studio-host</code> 实现版本号缓存校验并补齐单测。</span>
+            </div>
+          </div>
+          <div class="tool-card">
+            <div class="tool-card-head">
+              <svg class="ic sm" style="color:var(--green)" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+              <strong>Read</strong>
+              <code>session://chat-9f2a</code>
+              <span style="margin-left:auto;font-size:11px;color:var(--text-3)">已原生读取 4 轮对话</span>
+            </div>
+            <div class="tool-card-body"># 架构头脑风暴：缓存策略 (chat-9f2a)<br/>## Turn 2 · Assistant<br/>方案 B（短 TTL + 版本号校验）：实现零侵入，30s 窗口内削减 82% 回源…</div>
+          </div>
+          <div class="msg-assistant">
+            <p>已通过 <code>session://chat-9f2a</code> 读取你的纯对话结论，接下来我将定位 <code>session-catalog.ts</code> 的缓存键结构并补充版本号失效逻辑。</p>
+          </div>
+        </div>`;
+    }
+
+    // Composer Bar
+    const sysLabel =
+      state.scene === "active-chat"
+        ? t("sysLockedCustom")
+        : state.draftSysMode === "default"
+          ? t("sysDefault")
+          : state.draftSysMode === "custom"
+            ? t("sysCustom")
+            : t("sysNone");
+
+    const composerLeftControls = isChat
+      ? `<button type="button" class="cb-pill sys-prompt ${state.scene === "active-chat" ? "is-locked" : ""}" id="btnSysPrompt">
+           <svg class="ic sm" viewBox="0 0 24 24">${
+             state.scene === "active-chat"
+               ? '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>'
+               : '<path d="M4 6h16M4 12h10M4 18h14"/>'
+           }</svg>
+           <span>${sysLabel}</span>
+         </button>`
+      : `<button type="button" class="cb-pill subtle-bordered">
+           <svg class="ic sm" viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.5 9.4 8 11 4.5-1.6 8-6 8-11V5z"/></svg>
+           <span>Workspace</span>
+         </button>
+         <button type="button" class="cb-pill subtle-bordered">
+           <svg class="ic sm" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3"/></svg>
+           <span>模式</span>
+         </button>`;
+
+    const composerTrayHtml =
+      state.scene === "agent-ref-chat" && state.agentComposerHasPastedChat
+        ? `<span class="inline-chip session-ref">
+             <svg class="ic sm" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.8A8 8 0 1 1 21 12z"/></svg>
+             架构头脑风暴：缓存策略 · chat-9f2a
+             <button type="button" id="removeRefChip" style="margin-left:3px;color:inherit;" aria-label="移除">×</button>
+           </span>`
+        : "";
+
+    main.innerHTML = `
+      <div class="topbar">
+        <div class="breadcrumb">${crumbHtml}</div>
+        <div class="topbar-actions">${topActionsHtml}</div>
+      </div>
+      <div class="canvas-body">
+        <div class="convo-column">
+          <div class="convo-scroll">${centerHtml}</div>
+          <div class="composer-wrap">
+            <div class="composer-box">
+              <div class="composer-chips-tray">${composerTrayHtml}</div>
+              <textarea class="composer-input" id="composerInput" placeholder="${isChat ? t("placeholderChat") : t("placeholderAgent")}">${escapeHtml(isNew ? state.draftText : "")}</textarea>
+              <div class="composer-bar">
+                <button type="button" class="icon-btn" title="添加文件 / 图片" id="btnAttach"><svg class="ic sm" viewBox="0 0 24 24"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg></button>
+                <button type="button" class="icon-btn" title="@ 引用（文件 / @chat: / @m: / @s:）" id="btnMention">@</button>
+                <button type="button" class="icon-btn" title="/ 斜杠命令" id="btnSlash">/</button>
+                ${composerLeftControls}
+                <div class="cb-spacer"></div>
+                <button type="button" class="cb-pill subtle-bordered">
+                  <span>Claude Sonnet 4.6</span>
+                  <span style="color:var(--text-3)">· 思考 中</span>
+                </button>
+                <button type="button" class="send-btn ${isChat ? "chat-send" : ""}" id="btnSend" aria-label="发送">
+                  <svg class="ic sm" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        ${railHtml}
+      </div>
+    `;
+
+    // Wire interactive handlers
+    const switcher = $("#emptyModeSwitcher", main);
+    if (switcher) {
+      const tabs = [...switcher.querySelectorAll('[role="tab"]')];
+      tabs.forEach((tab) => {
+        tab.addEventListener("click", () => {
+          if (tab.disabled) return;
+          state.draftKind = tab.dataset.kind;
+          render();
+        });
+        tab.addEventListener("keydown", (e) => {
+          if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+            e.preventDefault();
+            const next = tabs.find((x) => x !== tab && !x.disabled);
+            if (next) {
+              state.draftKind = next.dataset.kind;
+              render();
+              $(`#emptyModeSwitcher [data-kind="${state.draftKind}"]`)?.focus();
+            }
+          }
+        });
+      });
+    }
+
+    const input = $("#composerInput", main);
+    if (input && isNew) {
+      input.addEventListener("input", () => {
+        state.draftText = input.value;
+        renderSidebar();
+      });
+    }
+
+    const btnSys = $("#btnSysPrompt", main);
+    if (btnSys) btnSys.onclick = () => openSystemPromptDialog(state.scene === "active-chat");
+
+    const btnSend = $("#btnSend", main);
+    if (btnSend) {
+      btnSend.onclick = () => {
+        if (isNew && isChat) {
+          state.scene = "active-chat";
+          state.draftText = "";
+          render();
+          showToast("已创建纯对话会话（sessionKind = chat，零工具 Schema，系统提示词已锁定）");
+        } else if (isZeroProj && !isChat) {
+          showToast("请先选择本地代码文件夹，或切到 Chat 标签直接开聊");
+        } else {
+          showToast("消息已发送");
+        }
+      };
+    }
+
+    $("#openRecentChat", main)?.addEventListener("click", () => { state.scene = "active-chat"; render(); });
+    $("#tbForkProject", main)?.addEventListener("click", openForkProjectDialog);
+    $("#tbCopyId", main)?.addEventListener("click", () => showToast("已复制会话 ID：chat-9f2a（可直接在 Agent 输入框粘贴引用）"));
+    $("#pickFolderMock", main)?.addEventListener("click", () => {
+      state.scene = "new-draft";
+      state.draftKind = "agent";
+      render();
+      showToast("已模拟打开项目 omp-studio");
+    });
+    $("#removeRefChip", main)?.addEventListener("click", () => {
+      state.agentComposerHasPastedChat = false;
+      render();
+    });
+    $("#btnAttach", main)?.addEventListener("click", () => showToast(isChat ? "Chat 支持加入本地文本/PDF/图片/视频（由 OMP 自动读取注入上下文，无需工具）" : "选择工作区或本机文件加入对话"));
+    $("#btnMention", main)?.addEventListener("click", () => showToast(isChat ? "Chat 保留 @<绝对路径>、@m: 模型、@s: 秘密、@chat: 摘录引用" : "Agent 支持 @工作区文件、@chat: 引用纯对话、@git:、@m:、@s:"));
+
+    const ringBtn = $("#ctxRingToggle", main);
+    if (ringBtn) ringBtn.onclick = () => { state.contextCardExpanded = !state.contextCardExpanded; render(); };
+    const ctxCollapse = $("#ctxCollapseBtn", main);
+    if (ctxCollapse) ctxCollapse.onclick = () => { state.contextCardExpanded = false; render(); };
+  }
+
+  function renderChatMinimalContextRail(hasMessages) {
+    const pct = hasMessages ? 2 : 0;
+    const dash = hasMessages ? "12 100" : "1 100";
+    if (!state.contextCardExpanded) {
+      return `
+        <div class="convo-rail">
+          <button type="button" class="rail-ring-btn" id="ctxRingToggle" title="上下文用量（最小折叠态 · 仅保留 Context，点击展开）" aria-expanded="false">
+            <svg class="rail-ring-svg" viewBox="0 0 36 36">
+              <circle cx="18" cy="18" r="14" fill="none" stroke="var(--surface-3)" stroke-width="3.2"/>
+              <circle cx="18" cy="18" r="14" fill="none" stroke="var(--ctx-messages)" stroke-width="3.2" stroke-dasharray="${dash}" stroke-linecap="round"/>
+            </svg>
+            <span class="rail-ring-pct">${pct}%</span>
+          </button>
+        </div>`;
+    }
+    return `
+      <div class="convo-rail">
+        <div class="rail-card">
+          <div class="rail-card-head">
+            <span>上下文 · 纯对话</span>
+            <button type="button" class="icon-btn" id="ctxCollapseBtn" title="收起到最小环">
+              <svg class="ic sm" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
+            </button>
+          </div>
+          <div class="rail-card-body">
+            <div class="ctx-summary">
+              <strong>${pct}<span style="font-size:13px">%</span></strong>
+              <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-3)">${hasMessages ? "2.9k" : "0.05k"} / 200k</span>
+            </div>
+            <div class="ctx-meter">
+              <i style="width:${hasMessages ? 18 : 1}%;background:var(--ctx-messages)"></i>
+              <i style="width:2%;background:var(--ctx-system)"></i>
+            </div>
+            <div class="ctx-row"><span class="ctx-dot" style="background:var(--ctx-messages)"></span><span>消息正文与附件</span><span class="ctx-val">${hasMessages ? "2,840" : "0"}</span></div>
+            <div class="ctx-row"><span class="ctx-dot" style="background:var(--ctx-tools)"></span><span>工具 Schema</span><span class="ctx-val zero">0 (已省 ~14k)</span></div>
+            <div class="ctx-row"><span class="ctx-dot" style="background:var(--ctx-instructions)"></span><span>项目上下文 / Skills</span><span class="ctx-val zero">0</span></div>
+            <div class="ctx-row"><span class="ctx-dot" style="background:var(--ctx-system)"></span><span>系统提示词</span><span class="ctx-val">48</span></div>
+            <div class="ctx-footer">
+              <span style="font-size:11px;color:var(--text-3)">剩余 98.5%</span>
+              <button type="button" class="mini-pill-btn" onclick="alert('触发手动压缩 /compact')">立即压缩</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderSecondaryPage(main) {
+    const isHome = state.secondaryTab === "home";
+    const items = [
+      { kind: "chat", title: "架构头脑风暴：缓存策略", space: "纯对话", time: "12 分钟前", id: "chat-9f2a" },
+      { kind: "agent", title: "实现缓存层落地与单测", space: "omp-studio", time: "25 分钟前", id: "agt-81b4" },
+      { kind: "chat", title: "周报与英文邮件润色", space: "纯对话", time: "2 小时前", id: "chat-3c10" },
+      { kind: "agent", title: "修复 Windows 终端右键菜单", space: "omp-studio", time: "昨天", id: "agt-44e2" },
+    ].filter((x) => state.historyFilter === "all" || x.kind === state.historyFilter);
+
+    main.innerHTML = `
+      <div class="secondary-page">
+        <div class="page-head">
+          <button type="button" class="page-tab" id="ptWorkbench">工作台</button>
+          <button type="button" class="page-tab ${isHome ? "active" : ""}" id="ptHome">首页</button>
+          <button type="button" class="page-tab ${!isHome ? "active" : ""}" id="ptHistory">会话历史</button>
+          <button type="button" class="page-tab">能力中心</button>
+          <button type="button" class="page-tab">模型配置</button>
+          <button type="button" class="page-tab">设置</button>
+        </div>
+        <div class="page-scroll">
+          <div class="page-inner">
+            ${isHome
+              ? `<div style="display:flex;align-items:baseline;justify-content:space-between;">
+                   <h2 style="margin:0;font-size:20px;">晚上好，Snowpear</h2>
+                   <span style="font-size:12px;color:var(--text-3)">本机 Host 已就绪</span>
+                 </div>
+                 <div class="home-actions-grid">
+                   <button type="button" class="home-card is-chat-cta" id="homeCtaChat">
+                     <svg class="ic lg" style="color:var(--chat-tint)" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1.1-4.8A8 8 0 1 1 21 12z"/></svg>
+                     <h3>${t("homeStartChat")}</h3>
+                     <p>${t("homeStartChatDesc")}</p>
+                   </button>
+                   <button type="button" class="home-card" id="homeCtaFolder">
+                     <svg class="ic lg" style="color:var(--accent)" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+                     <h3>${t("homeOpenFolder")}</h3>
+                     <p>${t("homeOpenFolderDesc")}</p>
+                   </button>
+                   <button type="button" class="home-card" id="homeCtaHistory">
+                     <svg class="ic lg" style="color:var(--text-2)" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+                     <h3>${t("homeResume")}</h3>
+                     <p>${t("homeResumeDesc")}</p>
+                   </button>
+                 </div>`
+              : `<div class="history-toolbar">
+                   <h2 style="margin:0;font-size:18px;">会话历史</h2>
+                   <div class="filter-pills">
+                     <button type="button" class="filter-pill ${state.historyFilter === "all" ? "active" : ""}" data-hf="all">全部 (4)</button>
+                     <button type="button" class="filter-pill ${state.historyFilter === "chat" ? "active" : ""}" data-hf="chat">纯对话 (2)</button>
+                     <button type="button" class="filter-pill ${state.historyFilter === "agent" ? "active" : ""}" data-hf="agent">Agent (2)</button>
+                   </div>
+                 </div>
+                 <div class="history-list">
+                   ${items.map((it) => `
+                     <div class="history-item">
+                       <span class="kind-tag ${it.kind}">${it.kind === "chat" ? "纯对话" : "Agent"}</span>
+                       <div style="flex:1;min-width:0;">
+                         <div style="font-weight:500;font-size:13px;">${it.title}</div>
+                         <div style="font-size:11px;color:var(--text-3);font-family:var(--font-mono)">${it.space} · ${it.id}</div>
+                       </div>
+                       <span style="font-size:11px;color:var(--text-faint)">${it.time}</span>
+                       <button type="button" class="mini-pill-btn" data-open-hist="${it.kind}">打开</button>
+                     </div>`).join("")}
+                 </div>`}
+          </div>
+        </div>
+      </div>`;
+
+    $("#ptWorkbench", main).onclick = () => { state.scene = "new-draft"; render(); };
+    $("#ptHome", main).onclick = () => { state.secondaryTab = "home"; render(); };
+    $("#ptHistory", main).onclick = () => { state.secondaryTab = "history"; render(); };
+    $("#homeCtaChat", main)?.addEventListener("click", () => { state.scene = "new-draft"; state.draftKind = "chat"; render(); });
+    $("#homeCtaFolder", main)?.addEventListener("click", () => { state.scene = "new-draft"; state.draftKind = "agent"; render(); });
+    $("#homeCtaHistory", main)?.addEventListener("click", () => { state.secondaryTab = "history"; render(); });
+    main.querySelectorAll("[data-hf]").forEach((btn) => {
+      btn.onclick = () => { state.historyFilter = btn.dataset.hf; render(); };
+    });
+    main.querySelectorAll("[data-open-hist]").forEach((btn) => {
+      btn.onclick = () => {
+        state.scene = btn.dataset.openHist === "chat" ? "active-chat" : "agent-ref-chat";
+        render();
+      };
+    });
+  }
+
+  /* Context Menu for Chat Rows */
+  const rowMenu = $("#chatRowMenu");
+  function openChatRowMenu(x, y) {
+    const left = Math.min(x, window.innerWidth - 224);
+    const top = Math.min(y, window.innerHeight - 190);
+    rowMenu.style.left = `${left}px`;
+    rowMenu.style.top = `${top}px`;
+    rowMenu.classList.add("open");
+  }
+  function closeChatRowMenu() { rowMenu.classList.remove("open"); }
+  document.addEventListener("click", (e) => { if (!rowMenu.contains(e.target)) closeChatRowMenu(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeChatRowMenu(); });
+  rowMenu.querySelectorAll("[data-act]").forEach((btn) => {
+    btn.onclick = () => {
+      const act = btn.dataset.act;
+      closeChatRowMenu();
+      if (act === "copy-id") showToast("已复制会话 ID：chat-9f2a（可在 Agent 输入框直接粘贴解析）");
+      else if (act === "fork-project") openForkProjectDialog();
+      else if (act === "rename") showToast("已触发行内重命名");
+      else if (act === "archive") showToast("已归档该纯对话会话");
+      else if (act === "delete") showToast("已打开删除确认弹窗");
+    };
+  });
+
+  /* System Prompt Dialog */
+  const sysDlg = $("#sysPromptDialog");
+  $("#sysDlgClose").onclick = () => sysDlg.close();
+  function openSystemPromptDialog(readonly) {
+    $("#sysDlgTitle").textContent = readonly ? "系统提示词（已锁定 · 只读）" : "设置纯对话系统提示词";
+    const body = $("#sysDlgBody");
+    const foot = $("#sysDlgFoot");
+
+    if (readonly) {
+      body.innerHTML = `
+        <p style="margin:0;font-size:12px;color:var(--text-3);line-height:1.5;">
+          首条消息发送后系统提示词已锁定以保护 Prompt Cache。你可以复制正文，或以此提示词直接新建一条纯对话。
+        </p>
+        <textarea class="dlg-textarea" readonly>${escapeHtml(state.draftSysCustom)}</textarea>`;
+      foot.innerHTML = `
+        <button type="button" class="btn ghost" id="sysCopyBtn">复制提示词</button>
+        <button type="button" class="btn primary" id="sysNewWithBtn">以此提示词新建纯对话</button>`;
+      $("#sysCopyBtn").onclick = () => { sysDlg.close(); showToast("已复制系统提示词"); };
+      $("#sysNewWithBtn").onclick = () => {
+        sysDlg.close();
+        state.scene = "new-draft";
+        state.draftKind = "chat";
+        state.draftSysMode = "custom";
+        render();
+        showToast("已携带该系统提示词打开新纯对话草稿");
+      };
+    } else {
+      let tempMode = state.draftSysMode;
+      let tempText = state.draftSysCustom;
+      const paint = () => {
+        body.innerHTML = `
+          <div class="filter-pills" style="align-self:flex-start;">
+            <button type="button" class="filter-pill ${tempMode === "default" ? "active" : ""}" data-sm="default">默认极简</button>
+            <button type="button" class="filter-pill ${tempMode === "custom" ? "active" : ""}" data-sm="custom">自定义</button>
+            <button type="button" class="filter-pill ${tempMode === "none" ? "active" : ""}" data-sm="none">清空（裸模型）</button>
+          </div>
+          <textarea class="dlg-textarea" id="sysInputBox" ${tempMode !== "custom" ? "readonly" : ""} placeholder="输入自定义系统提示词…">${escapeHtml(
+            tempMode === "default" ? DEFAULT_CHAT_SYS_PROMPT : tempMode === "custom" ? tempText : "（空：请求将不附带任何 system prompt，零额外 token）"
+          )}</textarea>`;
+        body.querySelectorAll("[data-sm]").forEach((b) => {
+          b.onclick = () => { tempMode = b.dataset.sm; paint(); };
+        });
+        const ta = $("#sysInputBox", body);
+        if (tempMode === "custom") ta.addEventListener("input", () => { tempText = ta.value; });
+      };
+      paint();
+      foot.innerHTML = `
+        <button type="button" class="btn ghost" id="sysCancelBtn">取消</button>
+        <button type="button" class="btn primary" id="sysSaveBtn">保存草稿设置</button>`;
+      $("#sysCancelBtn").onclick = () => sysDlg.close();
+      $("#sysSaveBtn").onclick = () => {
+        state.draftSysMode = tempMode;
+        if (tempMode === "custom") state.draftSysCustom = tempText.trim() || DEFAULT_CHAT_SYS_PROMPT;
+        sysDlg.close();
+        render();
+        showToast("已更新草稿系统提示词（发出首条消息后锁定）");
+      };
+    }
+    sysDlg.showModal();
+  }
+
+  /* Fork to Project Dialog */
+  const forkDlg = $("#forkProjectDialog");
+  $("#forkDlgClose").onclick = () => forkDlg.close();
+  $("#forkDlgCancel").onclick = () => forkDlg.close();
+  function openForkProjectDialog() {
+    const projects = [
+      { id: "omp-studio", path: "D:\\Project\\omp-studio", branch: "main" },
+      { id: "esp32-firmware", path: "D:\\Project\\esp32-firmware", branch: "feat/ble" },
+    ];
+    const list = $("#forkProjectList");
+    const paint = () => {
+      list.innerHTML = projects.map((p) => `
+        <button type="button" class="recent-card" data-fp="${p.id}" style="${state.selectedForkProject === p.id ? "border-color:var(--accent);background:var(--accent-softer);" : ""}">
+          <svg class="ic sm" style="color:var(--accent)" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <div style="flex:1;">
+            <div class="rc-title">${p.id}</div>
+            <div style="font-size:11px;color:var(--text-3);font-family:var(--font-mono)">${p.path} · ${p.branch}</div>
+          </div>
+          ${state.selectedForkProject === p.id ? '<span style="color:var(--accent);font-weight:600">✓</span>' : ""}
+        </button>`).join("");
+      list.querySelectorAll("[data-fp]").forEach((b) => {
+        b.onclick = () => { state.selectedForkProject = b.dataset.fp; paint(); };
+      });
+    };
+    paint();
+    $("#forkDlgConfirm").onclick = () => {
+      forkDlg.close();
+      state.scene = "agent-ref-chat";
+      render();
+      showToast(`已分叉到项目 ${state.selectedForkProject} 并开启 Agent 会话`);
+    };
+    forkDlg.showModal();
+  }
+
+  /* Global Spec Controls */
+  $("#sceneTabs").querySelectorAll('[role="tab"]').forEach((tab) => {
+    tab.onclick = () => {
+      state.scene = tab.dataset.scene;
+      $("#sceneTabs").querySelectorAll('[role="tab"]').forEach((x) => x.setAttribute("aria-selected", String(x === tab)));
+      render();
+    };
+  });
+  $("#navWorkbench").onclick = () => { state.scene = "new-draft"; syncSpecTab(); render(); };
+  $("#navHome").onclick = () => { state.scene = "home-history"; state.secondaryTab = "home"; syncSpecTab(); render(); };
+  $("#navHistory").onclick = () => { state.scene = "home-history"; state.secondaryTab = "history"; syncSpecTab(); render(); };
+  $("#btnTheme").onclick = () => {
+    state.theme = state.theme === "light" ? "dark" : "light";
+    document.documentElement.dataset.theme = state.theme;
+  };
+  $("#btnLang").onclick = () => {
+    state.lang = state.lang === "zh" ? "en" : "zh";
+    render();
+  };
+
+  function syncSpecTab() {
+    $("#sceneTabs").querySelectorAll('[role="tab"]').forEach((x) => x.setAttribute("aria-selected", String(x.dataset.scene === state.scene)));
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function render() {
+    syncSpecTab();
+    renderHintStrip();
+    renderSidebar();
+    renderMainArea();
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

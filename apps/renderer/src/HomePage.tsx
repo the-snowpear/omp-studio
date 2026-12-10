@@ -855,6 +855,7 @@ export function HomePage({
   workspaces,
   client,
   onPickFolder,
+  onNewPureChat,
   onOpenWorkspace,
   onRoute,
 }: {
@@ -864,6 +865,7 @@ export function HomePage({
   history?: SessionHistoryReadModel;
   workspaces?: WorkspaceListReadModel;
   client?: StudioClient;
+  onNewPureChat?: () => void;
   onPickFolder?: () => void;
   onOpenWorkspace?: (workspaceId: string) => void;
   onRoute: (route: PageRoute) => void;
@@ -965,6 +967,7 @@ export function HomePage({
               setInstallMessage(t("home.clonePending"));
             }}
           ><Icon name="branch" extra="sm" />{t("home.cloneRepo")}</button>
+          {onNewPureChat && <button className="btn outline" onClick={() => onNewPureChat()}><Icon name="message" extra="sm" />{t("pureChat.start")}</button>}
           <button className="btn outline" onClick={() => onRoute("history")}><Icon name="history" extra="sm" />{t("home.resumeRecentChat")}</button>
           <button className="btn outline" disabled data-tip={t("home.tempWorkspace")}><Icon name="flask" extra="sm" />{t("home.tempWorkspace")}</button>
         </div>

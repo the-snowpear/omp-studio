@@ -1,6 +1,7 @@
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { LayoutMemory } from "../settings/appSettings";
 import { isZh, pickLocale } from "../i18n";
-import { dynamicViewDescriptors, preserveDynamicViews, applyBrowserPagePreset, applyInstancePreset, builtInPresets, clampFloat, createDefaultLayout, dockReducer, instancePresetLayout, locatePanel, moveConflicts, newConversationLayout, normalizeLayout, removePanels, resolveOpenIn } from "./model";
+import { dynamicViewDescriptors, preserveDynamicViews, applyBrowserPagePreset, applyInstancePreset, builtInPresets, clampFloat, createChatLayout, createDefaultLayout, dockReducer, instancePresetLayout, locatePanel, moveConflicts, newConversationLayout, normalizeLayout, removePanels, resolveOpenIn } from "./model";
 import { projectConversationPanel } from "./conversationPanels";
 import { workbenchBounds } from "./workbenchGeometry";
 import { pinWorkspace, pinsForScope, putPin, readPins, subtractPinPanels, withPins } from "./pins";
@@ -713,6 +714,7 @@ export class DockStore {
   }
 
   private startingLayout(scope: DockScope, inherit = false): DockLayout {
+    if (scope.project === CHAT_WORKSPACE_ID) return createChatLayout();
     if (inherit && this.state.preferences.inherit) {
       const recent = this.state.recent.get(dockProjectKey(scope));
       if (recent) return instancePresetLayout(recent.layout);

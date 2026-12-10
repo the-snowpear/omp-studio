@@ -30,6 +30,7 @@ import type {
   CanvasDocument,
   CanvasProject,
   CanvasRunBinding,
+  ChatSystemPromptConfig,
   MediaRequest,
   BtwSnapshot,
   CapabilityManifest,
@@ -45,6 +46,7 @@ import type {
   SessionEditorImage,
   SessionForkMode,
   SessionForkResult,
+  SessionKind,
   SessionRewindExecuteInput,
   SessionRewindUndoInput,
   SessionRewindResult,
@@ -540,7 +542,12 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
    * tree; not a new session (`session.create` / `/new`).
    */
   "session.clearContext": EmptyInput;
-  "session.fork": { readonly mode?: SessionForkMode; readonly targetId?: string };
+  "session.fork": {
+    readonly mode?: SessionForkMode;
+    readonly targetId?: string;
+    readonly targetWorkspaceId?: WorkspaceId;
+    readonly targetSessionKind?: SessionKind;
+  };
   "session.rewind.execute": SessionRewindExecuteInput;
   "session.rewind.undo": SessionRewindUndoInput;
   /**
@@ -640,8 +647,10 @@ interface CoreCommandInputMap {
    * `force: true` stops the live process and launches a new one.
    */
   "runtime.ensure": { readonly force?: boolean };
-  /** Start a fresh Runtime session in the active workspace, optionally applying staged draft preferences atomically. */
+  /** Start a fresh project Agent session or a local Chat session with staged draft preferences. */
   "session.create": {
+    readonly sessionKind?: SessionKind;
+    readonly chatSystemPrompt?: ChatSystemPromptConfig;
     readonly noContextFiles?: boolean;
     readonly model?: string;
     readonly preset?: string;
@@ -981,6 +990,8 @@ export interface ContinueTurnOutcome {
 }
 
 export interface SessionForkOutcome extends SessionForkResult {
+  /** Present for a Chat fork into a code project. */
+  readonly newWorkspaceId?: WorkspaceId;
   readonly snapshot: OperatorStateSnapshot;
 }
 

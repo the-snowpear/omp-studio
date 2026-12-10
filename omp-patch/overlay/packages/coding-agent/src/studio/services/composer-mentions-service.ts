@@ -1,4 +1,7 @@
+import { isAbsolute } from "node:path";
 import { UnifiedMentionEngine } from "../../autocomplete/mentions/engine";
+import { FilesMentionSource } from "../../autocomplete/mentions/sources/files";
+import { HistoryMentions } from "../../autocomplete/mentions/sources/sessions";
 import type { AgentSession } from "../../session/agent-session";
 import type { ComposerMentionCategory, ComposerMentionResult } from "../generated/contracts/composer-mentions";
 
@@ -6,10 +9,18 @@ import type { ComposerMentionCategory, ComposerMentionResult } from "../generate
 export class StudioComposerMentions {
 	readonly #engine: UnifiedMentionEngine;
 	#pending: AbortController | undefined;
-	constructor(session: AgentSession) {
+	constructor(private readonly session: AgentSession) {
+		const getBasePath = () => session.sessionManager.getCwd();
+		const getCurrentSessionId = () => session.sessionId;
+		const history = session.isChatMode
+			? new HistoryMentions({ getCwd: getBasePath, getCurrentSessionId })
+			: undefined;
 		this.#engine = new UnifiedMentionEngine({
-			getBasePath: () => session.sessionManager.getCwd(),
-			getCurrentSessionId: () => session.sessionId,
+			getBasePath,
+			getCurrentSessionId,
+			sources: history
+				? [new FilesMentionSource({ getBasePath }), Object.assign(history, { id: "chat" as const, label: "Chat" })]
+				: undefined,
 		});
 	}
 	dispose(): void {
@@ -17,6 +28,11 @@ export class StudioComposerMentions {
 	}
 	async read(query: string, scope?: ComposerMentionCategory): Promise<ComposerMentionResult> {
 		this.#pending?.abort();
+		if (this.session.isChatMode) {
+			const absolutePath = isAbsolute(query.trimStart().replace(/^["']/, ""));
+			if (scope === "files" && !absolutePath) return { items: [] };
+			scope ??= absolutePath ? "files" : "chat";
+		}
 		const pending = new AbortController();
 		this.#pending = pending;
 		const text = `@${query}`;

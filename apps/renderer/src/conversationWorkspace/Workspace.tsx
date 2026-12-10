@@ -180,6 +180,8 @@ const WorkspaceContents = memo(function WorkspaceContents({ client, renderDocume
   </WorkspaceContext.Provider></WindowFocusContext.Provider></WorkspaceShellProvider>;
 });
 
+const CHAT_PANELS = WORKBENCH_PANELS.filter(panel => panel.chatCompatible);
+
 type DocumentHostProps = { viewId?: string | undefined; state: ConversationWorkspaceLayout; enabled: boolean; record: ConversationDocument; client: StudioClient; store: ConversationWorkspaceStore; hosts: DocumentHosts; dock: DockStore; tabAdd: HTMLElement | null; renderDocument: (client: StudioClient) => ReactNode };
 type DocumentResources = { host: ConversationHost; localDock: DockStore };
 
@@ -234,7 +236,7 @@ function ConversationDocumentHost(props: DocumentHostProps) {
 
 function ConversationDocumentBody({ state, enabled, record, viewId, client: initialClient, store, hosts, tabAdd, renderDocument, host, localDock }: DocumentHostProps & DocumentResources) {
   const memoryKey = conversationDocumentMemoryKey(record);
-  const ownerKey = JSON.stringify([store.demo, record.ref.targetId, memoryKey]);
+  const ownerKey = JSON.stringify([store.demo, record.ref.targetId, memoryKey, record.ref.sessionKind === "chat"]);
   const terminalStore = useTerminalStore();
   const { resolvedLanguage } = useI18n();
   const zhRef = useRef(resolvedLanguage === "zh");
@@ -292,10 +294,11 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
       activate: () => store.manager.activate(id),
     };
   }, [store, hosts, record.id, view?.id]);
-  const definitions = useMemo<readonly PanelDefinition[]>(() => !view || !content ? WORKBENCH_PANELS : [...WORKBENCH_PANELS, {
+  const panels = record.ref.sessionKind === "chat" ? CHAT_PANELS : WORKBENCH_PANELS;
+  const definitions = useMemo<readonly PanelDefinition[]>(() => !view || !content ? panels : [...panels, {
     id: conversationPanelId(view.id), title: record.title, icon: "message", initialHeight: 400, minHeight: 280, content,
     close: { run: () => store.close(view.id), label: resolvedLanguage === "zh" ? `关闭 ${record.title}` : `Close ${record.title}`, tip: resolvedLanguage === "zh" ? "关闭对话视图" : "Close conversation view" },
-  }], [view?.id, content, record.title, store, resolvedLanguage]);
+  }], [panels, view?.id, content, record.title, store, resolvedLanguage]);
   const releaseClient = useRef(new Map<StudioClient, ReturnType<typeof setTimeout>>());
   useLayoutEffect(() => {
     clearTimeout(releaseClient.current.get(client));

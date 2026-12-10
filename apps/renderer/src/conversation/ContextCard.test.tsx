@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { SessionId, SessionTelemetrySnapshot } from "@omp-studio/studio-protocol";
 import { ContextCard, ContextDockCard } from "./ContextCard";
+import { previewChatInspector } from "../preview/chatModePreview";
 import { PREVIEW_CONTEXT_CARD } from "../preview/contextCardPreview";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 
@@ -85,4 +86,14 @@ describe("ContextDockCard data sources", () => {
       window.history.replaceState(null, "", "/");
     }
   });
+});
+
+it("shows only the supplied prompt and chat messages in a preview Chat's context", () => {
+  const writing = previewChatInspector("chat-writing", undefined, false);
+  expect(writing.context).toMatchObject({ systemToolsTokens: 0, skillsTokens: 0, systemContextTokens: 0 });
+  expect(writing.rows.get("user-messages")?.[0]?.preview).toContain("book club");
+  expect(writing.index.usedTokens).toBe(writing.context.usedTokens);
+  const blank = previewChatInspector("t0", { mode: "none" }, true);
+  expect(blank.index.usedTokens).toBe(0);
+  expect(blank.rows.size).toBe(0);
 });

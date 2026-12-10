@@ -1,5 +1,5 @@
 import type { CommandInput, CommandResult, GitLabQuery, QueryInput, QueryResult } from "@omp-studio/client-contract";
-import type { ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
+import type { ModelServicesCommandResultMap, SessionKind } from "@omp-studio/studio-protocol";
 import type { ManagedSkillSourceRegistry } from "./managed-skill-provenance.js";
 import type { ModelAdaptationInput, ModelAdaptationResult, ModelCatalogRefreshResult } from "@omp-studio/client-contract";
 /**
@@ -357,6 +357,7 @@ export type HostInvokeOutcome =
 
 /** One session-history row as supplied by the Host-side catalog provider. */
 export interface HostCatalogEntry {
+  readonly sessionKind?: SessionKind;
   readonly waitingForApproval?: boolean;
   readonly lastTurnError?: boolean;
   /** Opaque OMP session identity; the facade derives all public ids from it deterministically. */
