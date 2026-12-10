@@ -1,5 +1,5 @@
 import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range, type Rect, type VirtualizerOptions, type VirtualItem } from "@tanstack/react-virtual";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { knownRowHeight, lastKnownRowHeightContext, rememberRowHeightContext, rememberRowHeight, rowHeightEstimate, type RowHeightContext } from "./rowHeightCache";
 import { TYPOGRAPHY_BEFORE_CHANGE, TYPOGRAPHY_CHANGE } from "../settings/typography";
 import { conversationIsFollowing, conversationScrollIdentity, isConversationReflowing, observeConversationReflow, type ConversationReflowObserver } from "./conversationReflow";
@@ -58,47 +58,26 @@ export function conversationRange(range: Range, anchorIndex = -1): number[] {
   return Array.from({ length: Math.max(0, end - start + 1) }, (_, offset) => start + offset);
 }
 
-function precedingSiblings(host: Element): Element[] {
-  const siblings: Element[] = [];
-  for (let node = host.previousElementSibling; node; node = node.previousElementSibling) siblings.push(node);
-  return siblings;
-}
-
-type Reveal = { key: string; finish: (mounted: boolean) => void };
-export type RevealVirtualRow = (index: number, finish: Reveal["finish"]) => void;
-
 export const ConversationVirtualList = memo(function ConversationVirtualList({
   scrollerRef,
   itemKeys,
   renderItem,
   revealRef,
   rowHeightPanelKey,
-  initialReadingOffset,
 }: {
   scrollerRef?: RefObject<HTMLElement | null>;
   itemKeys: readonly string[];
   renderItem: (index: number) => ReactNode;
-  revealRef?: RefObject<RevealVirtualRow | null>;
+  revealRef?: RefObject<((index: number, mounted: () => void) => void) | null>;
   rowHeightPanelKey?: string;
-  initialReadingOffset?: number | undefined;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
   const enabled = scrollerRef !== undefined;
-  // The panel keeps its geometry. Only the active document owns a pending
-  // reveal or measured rows, even when two documents use the same row IDs.
-  const column = useRef<RowHeightContext | undefined>(undefined);
-  const scope = useMemo(() => {
-    const context = column.current ?? lastKnownRowHeightContext(rowHeightPanelKey);
-    return {
-      panel: rowHeightPanelKey,
-      context: { width: context?.width ?? 0, typography: context?.typography ?? "", panel: rowHeightPanelKey ?? "" },
-      pending: null as Reveal | null,
-    };
-  }, [rowHeightPanelKey]);
-  const committedScope = useRef(scope);
-  const virtualKeys = useMemo(() => itemKeys.map(key => JSON.stringify([rowHeightPanelKey, key])), [itemKeys, rowHeightPanelKey]);
-  const getItemKey = useCallback((index: number) => virtualKeys[index]!, [virtualKeys]);
+  const keysRef = useRef(itemKeys);
+  keysRef.current = itemKeys;
+  const mountedRows = useRef(new Map<string, HTMLElement>());
+  const heightContext = useRef<RowHeightContext>(lastKnownRowHeightContext(rowHeightPanelKey) ?? { width: 0, typography: "", panel: rowHeightPanelKey ?? "" });
   const [overscan, setOverscan] = useState(INITIAL_OVERSCAN);
   useEffect(() => {
     let frame = requestAnimationFrame(() => {
@@ -106,14 +85,15 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
     });
     return () => cancelAnimationFrame(frame);
   }, []);
-  const [anchor, setAnchor] = useState<{ scope: typeof scope; key: string } | null>(null);
-  const [reveal, setReveal] = useState<Reveal | null>(null);
+  const contextInitialized = useRef(false);
+  const [anchorKey, setAnchorKey] = useState<string | null>(null);
+  const [revealKey, setRevealKey] = useState<string | null>(null);
+  const revealPending = useRef<(() => void) | null>(null);
   const reflow = useRef<ConversationReflowObserver | null>(null);
-  const revealKey = reveal !== null && reveal === scope.pending ? reveal.key : null;
-  const pinnedKey = revealKey ?? (anchor?.scope === scope ? anchor.key : null);
+  const pinnedKey = revealKey ?? anchorKey;
   const anchorIndex = pinnedKey === null ? -1 : itemKeys.indexOf(pinnedKey);
   const rangeExtractor = useCallback((range: Range) => conversationRange(range, anchorIndex), [anchorIndex]);
-  const marginSiblings = useRef<Element[]>([]);
+  const marginRowCount = useRef(-1);
   /** Offset from the scroller's scroll origin to the top of the list. Measured
    *  against the scroller itself rather than via `offsetTop`, whose reference is
    *  whichever ancestor happens to be positioned. */
@@ -122,28 +102,28 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
     if (host === null || scroller === null || scroller === undefined) return;
     const bounds = host.getBoundingClientRect();
     const next = bounds.top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    marginSiblings.current = precedingSiblings(host);
+    marginRowCount.current = keysRef.current.length;
     setScrollMargin((current) => Math.abs(current - next) < 0.5 ? current : next);
     return bounds.width;
   }, [scrollerRef]);
   const virtualizer = useVirtualizer<HTMLElement, HTMLElement>({
     count: itemKeys.length,
     getScrollElement: () => scrollerRef?.current ?? null,
-    getItemKey,
+    getItemKey: (index) => itemKeys[index]!,
     // 行高记忆（rowHeightCache）：重挂时未测量的行拿上次量到的真实高度当估高，
     // 首次布局就接近最终值，压掉「估高 → 实测 → 贴底」的修正链。
-    estimateSize: (index: number) => rowHeightEstimate(itemKeys[index], scope.context),
+    estimateSize: (index: number) => rowHeightEstimate(keysRef.current[index], heightContext.current),
     rangeExtractor,
     measureElement: (element, entry) => {
       const key = element.dataset.rowKey;
       // A remounted row already has an observed height for this column and font.
       // Its new observer will correct it if its content has changed.
       if (!entry) {
-        const known = knownRowHeight(key, scope.context);
+        const known = knownRowHeight(key, heightContext.current);
         if (known !== undefined) return known;
       }
       const height = entry?.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height;
-      if (key !== undefined && scope.context.width > 0) rememberRowHeight(key, height, scope.context);
+      if (key !== undefined && contextInitialized.current) rememberRowHeight(key, height, heightContext.current);
       return height;
     },
     overscan,
@@ -159,127 +139,104 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
     // 而 padding 的两端在同一次提交里等量增减、净变化为零。
     useAnimationFrameWithResizeObserver: true,
   });
-  let visible = capVirtualItems(virtualizer.getVirtualItems());
-  let incomingOffset: number | undefined;
-  if (enabled && committedScope.current !== scope) {
-    // The outgoing pixel offset may point into the middle of the new document.
-    // Build this commit's window from its own estimated tail or saved position.
-    const viewport = virtualizer.scrollRect?.height ?? virtualizer.options.initialRect.height;
-    const bottom = Math.max(0, virtualizer.getTotalSize() + scrollMargin - viewport);
-    incomingOffset = Math.min(initialReadingOffset ?? bottom, bottom);
-    const first = virtualizer.getVirtualItemForOffset(incomingOffset);
-    const last = virtualizer.getVirtualItemForOffset(incomingOffset + viewport);
-    if (first && last) {
-      const range = { startIndex: first.index, endIndex: last.index, count: itemKeys.length, overscan };
-      visible = conversationRange(range).map(index => virtualizer.measurementsCache[index]!);
-    }
-  }
   // TanStack's measurement compensation must not race either the unique tail
   // writer or our detached-reader block anchor during a reflow transaction.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => {
     const scroller = scrollerRef?.current;
-    return committedScope.current === scope && scroller != null && !conversationIsFollowing(scroller) && !isConversationReflowing(scroller)
+    return scroller != null && !conversationIsFollowing(scroller) && !isConversationReflowing(scroller)
       && item.end <= scroller.scrollTop && virtualizer.scrollDirection !== "backward";
   };
   useLayoutEffect(() => {
-    // Publish the new offset only once React commits this document. The
-    // existing scroll owner performs the real DOM write and reports its result.
-    if (incomingOffset !== undefined) {
-      virtualizer.scrollOffset = incomingOffset;
-      virtualizer.scrollAdjustments = 0;
-    }
-    committedScope.current = scope;
-    setAnchor(null);
-    setReveal(null);
-    rememberRowHeightContext(scope.context);
-    return () => { scope.pending?.finish(false); scope.pending = null; };
-  }, [scope]);
-  useLayoutEffect(() => {
-    // TanStack retains heights after rows unmount. Only the bounded external
-    // cache should retain measurements for previous documents and pages.
-    const live = new Set(virtualKeys);
-    for (const key of virtualizer.itemSizeCache.keys()) {
-      if (!live.has(String(key))) virtualizer.itemSizeCache.delete(key);
-    }
-  }, [virtualizer, virtualKeys]);
-  useLayoutEffect(() => {
     if (!revealRef) return;
-    revealRef.current = (index, finish) => {
-      scope.pending?.finish(false);
-      if (!enabled) { finish(true); return; }
-      const key = itemKeys[index];
-      if (key === undefined) { finish(false); return; }
-      scope.pending = { key, finish };
-      setReveal(scope.pending);
-      // Approach once. The pinned row supplies the exact position next frame,
-      // without leaving a scrollToIndex retry attached to an obsolete index.
-      const offset = virtualizer.getOffsetForIndex(index, "start");
-      if (offset) scrollerRef?.current?.scrollTo?.({ top: offset[0], behavior: "auto" });
+    revealRef.current = (index, mounted) => {
+      if (!enabled) { mounted(); return; }
+      revealPending.current = mounted;
+      setRevealKey(keysRef.current[index]!);
+      virtualizer.scrollToIndex(index, { align: "start" });
     };
     return () => { revealRef.current = null; };
-  }, [enabled, itemKeys, revealRef, scope, scrollerRef, virtualizer]);
+  }, [enabled, revealRef, virtualizer]);
   useLayoutEffect(() => {
-    if (!reveal || scope.pending !== reveal) return;
-    const finish = (mounted: boolean) => {
-      if (scope.pending !== reveal) return;
-      scope.pending = null;
-      reveal.finish(mounted);
-      setReveal(null);
-    };
-    if (anchorIndex < 0) { finish(false); return; }
-    const frame = requestAnimationFrame(() => finish(true));
+    if (revealKey === null || revealPending.current === null) return;
+    const mounted = revealPending.current;
+    const frame = requestAnimationFrame(() => {
+      revealPending.current = null;
+      mounted();
+      // The callback applies an exact anchor offset or centers a tool. End the
+      // index-alignment retry so it cannot snap that position back to the row top.
+      const scroller = scrollerRef?.current;
+      if (scroller) virtualizer.scrollToOffset(scroller.scrollTop, { align: "start" });
+      setRevealKey(null);
+    });
     return () => cancelAnimationFrame(frame);
-  }, [anchorIndex, reveal, scope]);
+  }, [revealKey, scrollerRef, virtualizer]);
+  /** Record on mount and on TanStack's existing row observer; do not create a
+   * second per-row observer. Keep a bounded mounted-node registry for reflows. */
+  const measureRow = useCallback((el: HTMLElement | null) => {
+    if (el !== null && el.isConnected) {
+      const index = Number(el.dataset.index);
+      const key = el.dataset.rowKey;
+      if (key !== undefined && keysRef.current[index] === key) {
+        mountedRows.current.set(key, el);
+      }
+    } else {
+      for (const [key, node] of mountedRows.current) if (!node.isConnected) mountedRows.current.delete(key);
+    }
+    virtualizer.measureElement(el);
+  }, [virtualizer]);
   useLayoutEffect(() => {
     const host = hostRef.current; const scroller = scrollerRef?.current;
     if (!enabled || host === null || scroller == null) return;
     const observer = observeConversationReflow({
       scroller, host, beforeEvent: TYPOGRAPHY_BEFORE_CHANGE, changeEvent: TYPOGRAPHY_CHANGE,
-      measureMargin, pinRow: key => setAnchor(key === null ? null : { scope: committedScope.current, key }),
+      measureMargin, pinRow: setAnchorKey,
       measure: (width) => {
         const ownerDoc = host.ownerDocument ?? document;
         const ownerWin = ownerDoc.defaultView ?? window;
         const style = ownerWin.getComputedStyle(host);
         const root = ownerWin.getComputedStyle(ownerDoc.documentElement);
-        const active = committedScope.current;
-        const initial = active.context.width === 0;
-        active.context = {
+        heightContext.current = {
           width,
-          panel: active.panel ?? `${scroller.className}:${conversationScrollIdentity(scroller)}`,
+          panel: rowHeightPanelKey ?? `${scroller.className}:${conversationScrollIdentity(scroller)}`,
           typography: [style.fontFamily, style.fontSize, style.lineHeight,
             root.getPropertyValue("--font-output"), root.getPropertyValue("--font-output-code"),
             root.getPropertyValue("--output-font-scale"), root.getPropertyValue("--ui-font-scale")].join("|"),
         };
-        column.current = active.context;
-        rememberRowHeightContext(active.context);
+        rememberRowHeightContext(heightContext.current);
         // The first render precedes hostRef, so seed cross-mount estimates once
         // its real context is known. Never repeat this reset during reflow.
-        if (initial && width > 0 && conversationIsFollowing(scroller) && !isConversationReflowing(scroller)) virtualizer.measure();
+        if (!contextInitialized.current && width > 0) {
+          contextInitialized.current = true;
+          if (conversationIsFollowing(scroller) && !isConversationReflowing(scroller)) virtualizer.measure();
+        }
         // Retain offscreen measurements even in a new width bucket. Resetting
         // the prefix can move the range thousands of rows away from the anchor.
         // Only the mounted bounded window is remeasured at its actual width.
-        for (const row of virtualizer.elementsCache.values()) {
-          if (row.isConnected) virtualizer.measureElement(row);
+        for (const [key, row] of mountedRows.current) {
+          if (!row.isConnected) mountedRows.current.delete(key);
+          else measureRow(row);
         }
       },
     });
     reflow.current = observer;
     return () => { reflow.current = null; observer.dispose(); };
-  }, [enabled, scrollerRef, virtualizer, measureMargin]);
+  }, [enabled, scrollerRef, virtualizer, measureMargin, measureRow, rowHeightPanelKey]);
   // Padding and the pinned range can commit after the synchronous change event.
   // Restore again before paint, but only while the same transaction is active.
   useLayoutEffect(() => {
+    for (const [key, row] of mountedRows.current) if (!row.isConnected) mountedRows.current.delete(key);
     reflow.current?.afterCommit();
   });
-  // Row count alone cannot move the list start. ResizeObserver handles size
-  // changes; catch banners inserted or removed in this commit as well.
-  useLayoutEffect(() => {
-    if (!enabled || !hostRef.current) return;
-    const siblings = precedingSiblings(hostRef.current);
-    const previous = marginSiblings.current;
-    if (siblings.length !== previous.length || siblings.some((node, i) => node !== previous[i])) measureMargin();
-  }, [enabled, itemKeys, measureMargin]);
-  if (!enabled) return <>{itemKeys.map((_, index) => <div key={virtualKeys[index]}>{renderItem(index)}</div>)}</>;
+  // `scrollMargin` 取决于列表上方每个兄弟（banner、notice、「加载更早」按钮）的高度。
+  // 原实现无依赖、每次渲染都重测（两次 rect + 一次 scrollTop = 三次强制同步布局读）：
+  // 流式期间每帧渲染 → 每秒上百次布局读 → RecalcStyle/Layout 风暴（实测 ~200 次/秒），
+  // 既把主线程压死在原生布局上（点击迟滞、minimap 卡顿），又让原生分配高水位持续上涨
+  // （长审查会话吃到 GB 级内存）。下方 ResizeObserver 已观察 host / scroller / parent，
+  // 任何上方兄弟高度变化都会触发回调重测 margin；此处只需挂载时定初值、并在行集
+  // 变化（结构重挂）时补一次。
+  useLayoutEffect(() => { if (enabled && marginRowCount.current !== itemKeys.length) measureMargin(); }, [enabled, measureMargin, itemKeys.length]);
+  const visible = capVirtualItems(virtualizer.getVirtualItems());
+  if (!enabled) return <>{itemKeys.map((key, index) => <div key={key}>{renderItem(index)}</div>)}</>;
   // A newly opened/animated panel can be mounted before it has a non-zero
   // viewport. Render only a small tail until measurement arrives; never mount
   // the full long transcript as a fallback. `hostRef` stays attached here so
@@ -287,7 +244,7 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
   if (visible.length === 0 && itemKeys.length > 0) {
     const requested = revealKey === null ? -1 : itemKeys.indexOf(revealKey);
     const start = requested < 0 ? Math.max(0, itemKeys.length - UNMEASURED_TAIL_ROWS) : Math.max(0, requested - overscan);
-    return <div ref={hostRef} className="convo-virtual-list">{itemKeys.slice(start, start + UNMEASURED_TAIL_ROWS).map((key, offset) => <div key={virtualKeys[start + offset]} ref={virtualizer.measureElement} data-index={start + offset} data-row-key={key} className="convo-virtual-row">{renderItem(start + offset)}</div>)}</div>;
+    return <div ref={hostRef} className="convo-virtual-list">{itemKeys.slice(start, start + UNMEASURED_TAIL_ROWS).map((key, offset) => <div key={key} ref={measureRow} data-index={start + offset} data-row-key={key} className="convo-virtual-row">{renderItem(start + offset)}</div>)}</div>;
   }
   /**
    * 挂载的行走**普通流**，未挂载的头尾由容器 padding 占位——不是绝对定位 + 容器高度。
@@ -317,9 +274,9 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
       {visible.map((item) => (
         <div
           key={item.key}
-          ref={virtualizer.measureElement}
+          ref={measureRow}
           data-index={item.index}
-          data-row-key={itemKeys[item.index]}
+          data-row-key={String(item.key)}
           className="convo-virtual-row"
         >
           {renderItem(item.index)}

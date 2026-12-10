@@ -215,8 +215,7 @@ export function ConversationPane({
   const canFade = painted.current !== null && !reducedMotion;
   const hasBody = !standby && !showWelcome && displayRows.length > 0;
   const cached = hasBody && state.hydrateStatus === "resyncing";
-  const savedAnchor = readingAnchor(readingMemory?.reading, state.identity?.sessionId);
-  const restoreAnchor = !!savedAnchor;
+  const restoreAnchor = !!readingAnchor(readingMemory?.reading, state.identity?.sessionId);
   // 派生自 props 的状态：在 render 内 dispatch（React 官方许可的模式），让新阶段与
   // 新快照落进同一次提交——否则总有一帧画着「上一阶段该画的东西」，那一帧就是硬切。
   if (switchKey !== switchState.key) {
@@ -387,7 +386,6 @@ export function ConversationPane({
           scrollerRef={scrollerRef}
           rows={displayRows}
           stateScopeKey={switchKey}
-          initialReadingOffset={savedAnchor?.scrollTop}
           rowHeightPanelKey={JSON.stringify([execution.id, conversation?.document.ref.workspaceId, demo ? previewThreadId : identityKey,
             conversation?.view?.placement === "main" ? "main" : conversation?.view?.id ?? "standalone"])}
           {...(state.identity?.sessionId === undefined ? {} : { sessionId: state.identity.sessionId })}

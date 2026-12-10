@@ -17,7 +17,7 @@ import {
 import { PlanCreatedCard, type PlanCreatedLink } from "../deck/PlanCreatedCard";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CONVERSATION_REVEAL, revealMountedConversationItem, type ConversationRevealRequest } from "./conversationReveal";
-import { ConversationVirtualList, type RevealVirtualRow } from "./ConversationVirtualList";
+import { ConversationVirtualList } from "./ConversationVirtualList";
 import { usePreviewMode } from "../preview/PreviewContext";
 
 /** One rendered transcript item plus the inputs it was built from. */
@@ -262,7 +262,6 @@ export function ConvoTranscript({
   rows,
   stateScopeKey = "",
   rowHeightPanelKey,
-  initialReadingOffset,
   sessionId,
   demo,
   onRestore,
@@ -282,7 +281,6 @@ export function ConvoTranscript({
   /** UI disclosure state belongs to one conversation, independently of virtual row mounts. */
   stateScopeKey?: string;
   rowHeightPanelKey?: string;
-  initialReadingOffset?: number | undefined;
   sessionId?: string;
   demo?: boolean;
   onRestore?: (requestId: string) => void;
@@ -339,7 +337,7 @@ export function ConvoTranscript({
     return result;
   }, [planLink, structureToken]);
   const visualItems = useMemo(() => renderItems(rows), [shapeToken]);
-  const revealRef = useRef<RevealVirtualRow | null>(null);
+  const revealRef = useRef<((index: number, mounted: () => void) => void) | null>(null);
   const revealData = useRef({ rows, visualItems });
   revealData.current = { rows, visualItems };
   // The parent attaches its scroller ref after child layout effects. Register
@@ -357,10 +355,7 @@ export function ConvoTranscript({
       const row = current.rows[rowIndex];
       const index = current.visualItems.findIndex(item => item.kind === "row" ? item.index === rowIndex : item.start <= rowIndex && item.end >= rowIndex);
       if (row === undefined || index < 0 || revealRef.current === null) { request.finish(false); return; }
-      revealRef.current(index, mounted => {
-        if (mounted) revealMountedConversationItem(scroller, { ...request, itemId: timelineRowKey(row) });
-        else request.finish(false);
-      });
+      revealRef.current(index, () => revealMountedConversationItem(scroller, { ...request, itemId: timelineRowKey(row) }));
     };
     scroller.addEventListener(CONVERSATION_REVEAL, reveal);
     return () => scroller.removeEventListener(CONVERSATION_REVEAL, reveal);
@@ -540,8 +535,8 @@ export function ConvoTranscript({
         </div>
       ) : null}
       <ConversationVirtualList
+        key={rowHeightPanelKey}
         {...(rowHeightPanelKey === undefined ? {} : { rowHeightPanelKey })}
-        initialReadingOffset={initialReadingOffset}
         revealRef={revealRef}
         {...(scrollerRef === undefined || demo ? {} : { scrollerRef })}
         itemKeys={itemKeys}
