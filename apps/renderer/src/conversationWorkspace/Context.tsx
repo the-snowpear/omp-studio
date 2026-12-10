@@ -23,12 +23,15 @@ export const ConversationViewContext = createContext<{
   root: HTMLElement;
   surface: Document;
   header: { title: HTMLElement; actions: HTMLElement };
+  /** Logical owner can advance within one document when its known workspace changes. */
+  ownerKey?: string;
+  memoryKey?: string;
 } | null>(null);
 export const useConversationView = () => useContext(ConversationViewContext);
 export const useConversationWorkspace = () => useContext(WorkspaceContext);
 const noSubscribe = () => () => {};
 export function useConversationLayoutLocked(workspace: ConversationWorkspaceStore, documentId?: string) {
-  const store = documentId ? workspace.hosts.get(documentId).tools?.store : undefined;
+  const store = documentId ? workspace.hosts.existing(documentId)?.tools?.store : undefined;
   return useSyncExternalStore(store?.subscribe ?? noSubscribe, () => store?.getSnapshot().preferences.locked ?? false);
 }
 /** No conversation in the main area: the top bar lists conversation tabs and each window shows its own breadcrumb. */
@@ -42,11 +45,17 @@ export function useAllWindowed() {
 export function SharedSurface({ region, children }: { region: SharedRegion; children: ReactNode }) {
   const workspace = useConversationWorkspace(), view = useConversationView();
   const ready = useContext(ShellReadinessContext);
-  const host = useMemo(() => document.createElement("div"), []);
-  host.className = `cw-shared-content cw-shared-${region}`;
-  if (view) host.dataset.conversationOwner = view.document.id;
-  host.inert = !ready && ["conversationTitle", "right", "bottom"].includes(region);
-  host.setAttribute("aria-busy", String(!ready));
+  const host = useMemo(() => {
+    const node = document.createElement("div");
+    node.className = `cw-shared-content cw-shared-${region}`;
+    return node;
+  }, [region]);
+  const owner = view?.document.id;
+  useLayoutEffect(() => { if (owner !== undefined) host.dataset.conversationOwner = owner; }, [host, owner]);
+  useLayoutEffect(() => {
+    host.inert = !ready && ["conversationTitle", "right", "bottom"].includes(region);
+    host.setAttribute("aria-busy", String(!ready));
+  }, [host, ready, region]);
   const slot = workspace?.slots[region];
   const workbenchRegion = ["sidebar", "conversationTitle", "right", "bottom", "bottomReveal"].includes(region);
   const presented = view?.active && !(workbenchRegion && view.document.page);

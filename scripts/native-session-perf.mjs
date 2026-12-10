@@ -60,7 +60,7 @@ await writeFile(join(profile, "bootstrap.cjs"), [
 ].join("\n"), { flag: "wx" });
 await writeFile(join(profile, "package.json"), JSON.stringify({ name: "omp-native-perf", version: "0.1.0", main: "bootstrap.cjs" }), { flag: "wx" });
 bundlePreload();
-const report = { version: 1, status: "running", smoke, startedAtUnixMs: Date.now(),
+const report = { version: 2, status: "running", smoke, startedAtUnixMs: Date.now(),
   source: { revision: execFileSync("git", ["rev-parse", "HEAD"], { cwd: appRoot, encoding: "utf8", windowsHide: true }).trim(),
     dirty: Boolean(execFileSync("git", ["status", "--porcelain"], { cwd: appRoot, encoding: "utf8", windowsHide: true }).trim()) },
   build: `${env.OMP_RENDERER_DEV_URL ? "development" : "production"}-renderer/development-electron-shell`, modelCalls: 0,
@@ -106,7 +106,7 @@ async function select(index, { wait = true, tail = !process.env.OMP_NATIVE_PERF_
     button.click();
     const dispatchMs = performance.now() - start;
     await new Promise(resolve => setTimeout(resolve, 0));
-    return { dispatchMs, nextTaskMs: performance.now() - start };
+    return { inputMs: start, dispatchMs, nextTaskMs: performance.now() - start };
   }, title);
   if (wait) {
     await page.waitForFunction(({ title, tail }) => {
@@ -116,7 +116,7 @@ async function select(index, { wait = true, tail = !process.env.OMP_NATIVE_PERF_
     }, { title, tail }, { timeout: 30_000, polling: 30 });
   }
   const result = await page.evaluate(() => ({ atUnixMs: Date.now(), readyMs: performance.now() - window.__nativeSwitchStart,
-    counters: window.ompSessionPerf.snapshot(true).counters, recording: window.ompSessionPerf.snapshot() }));
+    counters: window.ompSessionPerf.snapshot(true).counters }));
   return { index, waitedForReady: wait, ...timing, ...result };
 }
 async function runPhase(name, operation) {
@@ -161,8 +161,15 @@ try {
   });
   await page.reload();
   await page.getByRole("button", { name: /Open local folder|打开本地文件夹/i }).first().click();
-  await page.getByRole("button", { name: "Workbench", exact: true }).first().click();
-  await page.waitForFunction(() => document.querySelector("#projectList .thread")?.checkVisibility() === true && !document.querySelector("#projectList")?.closest("[inert]"), undefined, { timeout: 30_000 });
+  // Opening a project can already navigate to its workbench and remove the
+  // home-page button. Wait for the visible directory or the navigation action.
+  await page.waitForFunction(() => {
+    if (document.querySelector("#projectList .thread")?.checkVisibility() && !document.querySelector("#projectList")?.closest("[inert]")) return true;
+    const nav = [...document.querySelectorAll('button[data-route="workbench"], button[aria-label="Workbench"]')]
+      .find(button => button.checkVisibility() && !button.closest("[inert]"));
+    if (nav && nav.getAttribute("aria-current") !== "page") nav.click();
+    return false;
+  }, undefined, { timeout: 30_000, polling: 200 });
   await page.evaluate(() => {
     for (const button of document.querySelectorAll("#projectList button")) if (/Expand|展开/.test(button.textContent ?? "")) button.click();
   });
@@ -192,9 +199,8 @@ try {
         categories: [
           "devtools.timeline",
           "blink.user_timing",
-          "disabled-by-default-devtools.timeline",
-          "disabled-by-default-devtools.timeline.stack",
           "disabled-by-default-v8.cpu_profiler",
+          ...(process.argv.includes("--style-invalidations") ? ["disabled-by-default-devtools.timeline.invalidationTracking", "disabled-by-default-devtools.timeline.stack"] : []),
         ].join(","),
         transferMode: "ReturnAsStream",
       });
@@ -212,10 +218,14 @@ try {
   if (trace && cdp) {
     const completed = new Promise(resolve => cdp.once("Tracing.tracingComplete", resolve));
     await cdp.send("Tracing.end"); const { stream } = await completed;
-    let content = "", done = false;
-    while (!done) { const chunk = await cdp.send("IO.read", { handle: stream }); content += chunk.data; done = chunk.eof; }
+    const destination = join(output, "renderer-switch.trace.json");
+    let done = false;
+    while (!done) {
+      const chunk = await cdp.send("IO.read", { handle: stream });
+      await appendFile(destination, chunk.data, chunk.base64Encoded ? "base64" : "utf8");
+      done = chunk.eof;
+    }
     await cdp.send("IO.close", { handle: stream });
-    await writeFile(join(output, "renderer-switch.trace.json"), content);
   }
   if (!smoke || verifyReading) {
     await runPhase("rapid-switching", async entry => {
@@ -250,26 +260,30 @@ try {
     const composer = page.locator(".cw-main-conversation #composerInput");
     const draft = "Offline draft 组合输入";
     await composer.fill(draft);
+    const focusedEditor = await composer.elementHandle();
     await select(1);
     if (await composer.textContent() === draft) throw new Error("Draft leaked into another conversation");
+    const focusedInNext = await focusedEditor.evaluate(node => node.isConnected && node === node.ownerDocument.activeElement);
     await select(0, { tail: false });
     await page.waitForFunction(value => document.querySelector(".cw-main-conversation #composerInput")?.textContent === value, draft);
     report.draftRestored = true;
-    report.readingRestoration.actual = await page.evaluate(anchor => {
+    report.focusRetained = focusedInNext && await focusedEditor.evaluate(node => node.isConnected && node === node.ownerDocument.activeElement);
+    await focusedEditor.dispose();
+    if (!report.focusRetained) throw new Error("Switching displaced the focused composer");
+    const restored = await page.waitForFunction(({ anchor, tolerance }) => {
       const scroller = document.querySelector(".cw-main-conversation .convo-scroll");
       const row = [...scroller.querySelectorAll("[data-item-id]")].find(row => row.dataset.itemId === anchor.itemId);
-      return { found: !!row, offset: row ? row.getBoundingClientRect().top - scroller.getBoundingClientRect().top : null, scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight };
-    }, anchor);
-    await page.waitForFunction(anchor => {
-      const scroller = document.querySelector(".cw-main-conversation .convo-scroll");
-      const row = [...scroller.querySelectorAll("[data-item-id]")].find(row => row.dataset.itemId === anchor.itemId);
-      return row && Math.abs(row.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset) <= 3;
-    }, anchor, { timeout: 5000 });
+      if (!row) return false;
+      const offset = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+      return Math.abs(offset - anchor.offset) <= tolerance && { offset, scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight };
+    }, { anchor, tolerance: report.readingRestoration.tolerancePx }, { timeout: 5000 });
+    report.readingRestoration.actual = await restored.jsonValue();
+    await restored.dispose();
     report.readingRestoration.passed = true;
   }
   report.recording = await page.evaluate(() => window.ompSessionPerf.snapshot(true));
   report.finalCounters = await page.evaluate(() => window.ompSessionPerf.snapshot(true).counters);
-  if (report.finalCounters["engines.active"] !== 1 || report.finalCounters["real.mountedDocuments"] !== 1 || report.finalCounters["real.detachedNodes"] !== 0) throw new Error("Native residency regression: expected one mounted engine and no detached conversation nodes");
+  if (report.finalCounters["engines.active"] !== 1 || report.finalCounters["stores.active"] !== 1 || report.finalCounters["real.mountedDocuments"] !== 1 || report.finalCounters["real.detachedNodes"] !== 0) throw new Error("Native residency regression: expected one engine, one store, one mounted document and no detached conversation nodes");
   await page.screenshot({ path: join(output, "native-final.png"), timeout: 5000 }).catch(error => {
     report.warnings.push({ kind: "final-screenshot", message: String(error).slice(0, 300) });
   });

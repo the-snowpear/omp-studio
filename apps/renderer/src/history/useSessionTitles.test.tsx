@@ -11,6 +11,7 @@ import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { useSessionTitles } from "./useSessionTitles";
 import { SessionTitleMark } from "./SessionTitleMark";
 import { previewSessionTitle } from "../preview/sessionTitlePreview";
+import { acquireProjectReads, bindProjectReads } from "../conversationWorkspace/projectReads";
 afterEach(() => {
   cleanup();
   localStorage.clear();
@@ -167,6 +168,27 @@ it("coalesces concurrent sidebar and topbar title inspections and serves cached 
   mounted.rerender(<PreviewModeProvider switchEnabled><Harness viewed="s-2" /></PreviewModeProvider>);
   await screen.findByText("2:Two");
   expect(command).toHaveBeenCalledTimes(1);
+});
+
+it("reuses title metadata after a temporary conversation client is replaced", async () => {
+  const root = { subscribe: () => () => {} } as unknown as StudioClient;
+  const shared = acquireProjectReads(root, "workspace" as never);
+  const first = {
+    command: vi.fn(async () => ({ requestId: "title" })),
+    getState: () => ({ commands: { title: { status: "completed", result: { result: { rows: [{ sessionId: "s", title: "Saved title", state: "available" }] } } } } }),
+  } as unknown as StudioClient;
+  const second = { command: vi.fn() } as unknown as StudioClient;
+  bindProjectReads(first, shared.reads); bindProjectReads(second, shared.reads);
+  const view = (client: StudioClient) => <PreviewModeProvider switchEnabled><Panel client={client} id="s" /></PreviewModeProvider>;
+  const mounted = render(view(first));
+  try {
+    await screen.findByText("Saved title");
+    mounted.rerender(view(second));
+    await waitFor(() => expect(screen.getByText("Saved title")).toBeTruthy());
+    expect(first.command).toHaveBeenCalledOnce(); expect(second.command).not.toHaveBeenCalled();
+  } finally {
+    mounted.unmount(); vi.useFakeTimers(); shared.release(); await vi.runAllTimersAsync(); vi.useRealTimers();
+  }
 });
 
 it("shows the sidebar and topbar title metadata when their combined batch exceeds the Runtime limit", async () => {

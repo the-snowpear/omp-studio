@@ -9,6 +9,124 @@ function target() {
   return { bootstrap: vi.fn(async () => structuredClone(contractFixtures.bootstrap)), subscribe: vi.fn(() => () => {}), query: vi.fn(), command: vi.fn(), close: vi.fn(), transportLost: vi.fn() } as unknown as StudioClient & { bootstrap: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> };
 }
 describe("conversation resource lifetime", () => {
+  it("shares readonly manifests by project and hash while keeping live Runtime manifests private", async () => {
+    vi.useFakeTimers();
+    const root = target(), shared = acquireProjectReads(root, "workspace" as never);
+    const clients: StudioClient[] = [];
+    const make = (hash: string, live = false) => {
+      const owned = target();
+      const initial = structuredClone(contractFixtures.bootstrap);
+      const { snapshot: _snapshot, ...readonly } = initial;
+      owned.bootstrap.mockResolvedValue(live ? initial : { ...readonly, commandManifestHash: hash, capabilityManifest: { ...initial.capabilityManifest, hash } });
+      vi.mocked(owned.query).mockImplementation(async name => name === "capabilities.get" ? { ...initial.capabilityManifest, hash } as never : { hash, commands: [] } as never);
+      const client = createConversationClient(async () => ({ client: owned, owned: true, project: shared.reads }));
+      clients.push(client);
+      return { client, owned };
+    };
+    try {
+      const a = make("same"), b = make("same"), changed = make("new"), live = make("same", true);
+      for (const name of ["capabilities.get", "commands.getManifest"] as const) {
+        const first = await a.client.query(name, {});
+        expect(await b.client.query(name, {})).toBe(first);
+        expect(await changed.client.query(name, {})).not.toBe(first);
+        expect(await live.client.query(name, {})).not.toBe(first);
+      }
+      expect(b.owned.query).not.toHaveBeenCalled();
+      expect(changed.owned.query).toHaveBeenCalledTimes(2);
+      expect(live.owned.query).toHaveBeenCalledTimes(2);
+    } finally { await Promise.all(clients.map(client => client.close())); shared.release(); await vi.runAllTimersAsync(); vi.useRealTimers(); }
+  });
+  it("reads the known archive concurrently with opening the view and keeps other sessions on their own context", async () => {
+    vi.useFakeTimers();
+    const root = target(), reader = target(), view = target();
+    const page = contractFixtures.queryResponses["session.transcript.readPage"];
+    if (!page.ok) throw new Error("fixture");
+    Object.assign(root, { openContext: vi.fn(async () => reader) });
+    vi.mocked(reader.query).mockResolvedValue(page.result as never);
+    vi.mocked(view.query).mockResolvedValue(page.result as never);
+    const opened = Promise.withResolvers<{ client: StudioClient; owned: boolean }>();
+    const open = vi.fn(() => opened.promise);
+    const client = createConversationClient(open, true, undefined, false, { target: root, workspaceId: "workspace" as never, sessionId: page.result.sessionId });
+    try {
+      const first = client.query("session.transcript.readPage", { sessionId: page.result.sessionId });
+      await expect(first).resolves.toEqual(page.result);
+      expect(open).toHaveBeenCalledOnce(); expect(reader.query).toHaveBeenCalledOnce();
+      const other = client.query("session.transcript.readPage", { sessionId: "elsewhere" as never });
+      await Promise.resolve();
+      expect(reader.query).toHaveBeenCalledOnce(); expect(view.query).not.toHaveBeenCalled();
+      opened.resolve({ client: view, owned: true });
+      await other;
+      expect(view.query).toHaveBeenCalledWith("session.transcript.readPage", { sessionId: "elsewhere" });
+    } finally { opened.resolve({ client: view, owned: true }); await client.close(); await vi.runAllTimersAsync(); vi.useRealTimers(); }
+  });
+
+  it("closing before either context opens cancels the late archive read and releases both clients", async () => {
+    vi.useFakeTimers();
+    const root = target(), reader = target(), view = target();
+    const projectOpening = Promise.withResolvers<StudioClient>(), viewOpening = Promise.withResolvers<{ client: StudioClient; owned: boolean }>();
+    Object.assign(root, { openContext: vi.fn(() => projectOpening.promise) });
+    const client = createConversationClient(() => viewOpening.promise, true, undefined, false, { target: root, workspaceId: "workspace" as never, sessionId: "session" as never });
+    const page = client.query("session.transcript.readPage", { sessionId: "session" as never });
+    const rejected = expect(page).rejects.toThrow("closed");
+    await client.close();
+    projectOpening.resolve(reader); viewOpening.resolve({ client: view, owned: true });
+    await rejected; await vi.runAllTimersAsync();
+    expect(reader.query).not.toHaveBeenCalled();
+    expect(reader.close).toHaveBeenCalledOnce(); expect(view.close).toHaveBeenCalledOnce();
+    vi.useRealTimers();
+  });
+
+  it("holds native title inspections until the body is presented and cancels them on close", async () => {
+    vi.useFakeTimers();
+    const view = target();
+    vi.mocked(view.command).mockResolvedValue({ requestId: "title" } as never);
+    const client = createConversationClient(async () => ({ client: view, owned: true }), true);
+    const title = client.command("session.titles.inspect", { sessionId: "session", targetSessionIds: ["session"] });
+    await Promise.resolve(); expect(view.command).not.toHaveBeenCalled();
+    conversationBodyReady(client); await vi.runAllTimersAsync(); await title;
+    expect(view.command).toHaveBeenCalledOnce(); await client.close();
+    const closed = createConversationClient(async () => ({ client: view, owned: false }), true);
+    const abandoned = closed.command("session.titles.inspect", { sessionId: "session", targetSessionIds: ["session"] });
+    const rejected = expect(abandoned).rejects.toThrow("closed");
+    await closed.close(); await rejected;
+    expect(view.command).toHaveBeenCalledOnce(); vi.useRealTimers();
+  });
+  it.each([false, true])("invalidates only the command target when a receipt precedes acknowledgement: %s", async early => {
+    vi.useFakeTimers();
+    const root = target(), owned = target();
+    const shared = acquireProjectReads(root, "workspace" as never);
+    const fixture = contractFixtures.queryResponses["session.transcript.readPage"];
+    if (!fixture.ok) throw new Error("fixture");
+    const sessionId = fixture.result.sessionId;
+    const requestId = "archive-request";
+    let emit!: Parameters<StudioClient["subscribe"]>[1];
+    let commands = {};
+    Object.assign(owned, { getState: () => ({ commands }) });
+    vi.mocked(owned.subscribe).mockImplementation((_scope, listener) => { emit = listener; return () => {}; });
+    owned.bootstrap.mockResolvedValue({ ...contractFixtures.bootstrap, selected: { sessionId, threadId: "thread" } });
+    const receipt = { requestId, status: "completed", commandName: "session.archive", result: {} };
+    const finish = () => {
+      commands = { [requestId]: receipt };
+      emit({ kind: "command.receipt", authorityEpoch: 1, receipt } as never);
+    };
+    vi.mocked(owned.command).mockImplementation(async () => {
+      if (early) finish();
+      return { requestId } as never;
+    });
+    const client = createConversationClient(async () => ({ client: owned, owned: true, project: shared.reads }), true);
+    try {
+      await client.bootstrap();
+      shared.reads.savePage(fixture.result);
+      const unrelated = shared.reads.savePage({ ...fixture.result, sessionId: "other" as never });
+      await client.command("session.archive", { threadId: "thread" as never });
+      if (!early) finish();
+      expect(shared.reads.page(sessionId)).toBeUndefined();
+      expect(shared.reads.page("other" as never)).toBe(unrelated);
+    } finally {
+      await client.close(); shared.release(); await vi.runAllTimersAsync(); vi.useRealTimers();
+    }
+  });
+
   it("shares connection usage before a project is selected or a draft context opens", async () => {
     vi.useFakeTimers();
     const root = target();

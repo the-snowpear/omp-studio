@@ -1,4 +1,5 @@
-import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useConversationOwner } from "../conversationWorkspace/SessionSurface";
 import type { OpaqueCursor, SessionHistoryEntry, SessionHistoryMatch, SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { ToastHost } from "../ToastHost";
 import { SurfaceProvider, useSurfaceDocument } from "../dock/SurfaceContext";
@@ -121,10 +122,16 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
   const workspaceStore = view?.store;
   const target = useExecutionTarget();
   const registry = useExecutionTargets();
-  const legacy = useRef(onOpenLegacy);
-  legacy.current = onOpenLegacy;
+  const owner = useConversationOwner();
+  const lifetime = useMemo(() => ({ active: true }), [owner]);
   const copyNumber = useRef(0);
   const [notice, setNotice] = useState<{ document: Document; sequence: number; outcome: ClipboardOutcome }>();
+  useLayoutEffect(() => {
+    lifetime.active = true;
+    copyNumber.current++;
+    setNotice(undefined);
+    return () => { lifetime.active = false; copyNumber.current++; };
+  }, [lifetime]);
   const actions = useMemo<SessionReferenceActions>(() => {
     const connected = (targetId: string | null) => targetId === null ||
       target.inventory.statuses.some(status => status.id === targetId && status.state === "connected");
@@ -134,7 +141,7 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
         const sequence = ++copyNumber.current;
         const outcome = await writeSessionId(document, identity.sessionId);
         if (outcome.code === "copied") lastCopy.set(preview, identity);
-        if (showToast && copyNumber.current === sequence) setNotice({ document, sequence, outcome });
+        if (showToast && lifetime.active && copyNumber.current === sequence) setNotice({ document, sequence, outcome });
         return outcome;
       },
       copiedIdentity(sessionId) {
@@ -190,6 +197,7 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
         }
       },
       async open(requestedId, source) {
+        if (!lifetime.active) return;
         const sessionId = source.sessionId ?? requestedId;
         if (preview) {
           if (!workspaceStore || !source.previewThreadId || !findPreviewThread(source.previewThreadId, resolvedLanguage === "zh")) throw unavailable();
@@ -202,6 +210,7 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
         }
         if (!connected(source.targetId)) throw unavailable();
         const root = await registry.readyClient(source.targetId);
+        if (!lifetime.active) return;
         if (workspaceStore) {
           const viewId = workspaceStore.openFromDirectory({
             targetId: source.targetId, workspaceId: source.workspaceId, sessionId,
@@ -214,7 +223,7 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
         const result = await root.query("history.list", { workspaceId: source.workspaceId, sessionId: sessionId as SessionId, limit: 1 });
         const entry = result.entries.find(entry => entry.sessionId === sessionId);
         if (!entry) throw unavailable();
-        legacy.current(entry, source.workspaceId);
+        if (lifetime.active) onOpenLegacy(entry, source.workspaceId);
       },
       environmentName: id => id === null ? t("sessionReference.local") :
         target.inventory.profiles.find(profile => profile.id === id)?.name ?? t("sessionReference.remote"),
@@ -224,7 +233,7 @@ export function SessionReferencesProvider({ workspaceId, onOpenLegacy, children 
         : connected(source.targetId),
       previewTitle: (source, zh) => source.previewThreadId ? findPreviewThread(source.previewThreadId, zh)?.thread.title : undefined,
     };
-  }, [preview, registry, resolvedLanguage, t, target, workspaceStore, workspaceId]);
+  }, [preview, registry, resolvedLanguage, t, target, workspaceStore, workspaceId, lifetime, onOpenLegacy]);
 
   return <SessionReferenceContext.Provider value={actions}>
     {children}

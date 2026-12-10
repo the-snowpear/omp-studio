@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
 
 import type {
   CommandInput,
@@ -448,16 +449,17 @@ export function ComposerModelPicker({
   /** Increment to open the model menu from `/model`. */
   openNonce?: number;
 }) {
-  const [menu, setMenu] = useState<MenuKind>("none");
-  const [menuRefresh, setMenuRefresh] = useState(0);
-  const [realData, setRealData] = useState<ModelConfigReadModel | null>(null);
-  const [loadError, setLoadError] = useState<unknown>(null);
-  const [loading, setLoading] = useState(false);
-  const [previewPick, setPreviewPick] = useState<ComposerPick | null>(null);
+  const { scope, isCurrent } = useSessionLifetime();
+  const [menu, setMenu] = useOwnerState<MenuKind>(scope, "none");
+  const [menuRefresh, setMenuRefresh] = useOwnerState(scope, 0);
+  const [realData, setRealData] = useOwnerState<ModelConfigReadModel | null>(scope, null);
+  const [loadError, setLoadError] = useOwnerState<unknown>(scope, null);
+  const [loading, setLoading] = useOwnerState(scope, false);
+  const [previewPick, setPreviewPick] = useOwnerState<ComposerPick | null>(scope, null);
   // Task 子代理模式：菜单内切换，激活后列表选择的是会话级 Task 模型而非会话模型。
-  const [taskPicking, setTaskPicking] = useState(false);
-  const [previewTaskPick, setPreviewTaskPick] = useState<ComposerPick | null>(null);
-  const [selecting, setSelecting] = useState(false);
+  const [taskPicking, setTaskPicking] = useOwnerState(scope, false);
+  const [previewTaskPick, setPreviewTaskPick] = useOwnerState<ComposerPick | null>(scope, null);
+  const [selecting, setSelecting] = useOwnerState(scope, false);
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const previewData = useMemo(() => preview ? createPreviewModelConfig(zh) : null, [preview, zh]);
@@ -494,7 +496,7 @@ export function ComposerModelPicker({
     client
       .query("models.get", {})
       .then((next) => {
-        if (cancelled) return;
+        if (cancelled || !isCurrent()) return;
         providerIconStore(false).remember(next.providers);
         setRealData(next);
         setLoadError(next.unavailableReason ?? null);
@@ -509,7 +511,7 @@ export function ComposerModelPicker({
     return () => {
       cancelled = true;
     };
-  }, [menuRefresh, preview, client, refreshKey]);
+  }, [scope, menuRefresh, preview, client, refreshKey]);
 
   // 预览：无显式选择时默认跟随 default 角色（退而求其次第一个有模型的角色）。
   useEffect(() => {
@@ -517,7 +519,7 @@ export function ComposerModelPicker({
     const fallback = data.roles.find((role) => role.id === "default" && role.primary)
       ?? data.roles.find((role) => role.primary);
     if (fallback) setPreviewPick(pickWith(fallback.id, fallback.primary, fallback.thinking));
-  }, [preview, data, previewPick]);
+  }, [scope, preview, data, previewPick]);
 
   // 预览数据换源后选择失效则回到默认。
   useEffect(() => {

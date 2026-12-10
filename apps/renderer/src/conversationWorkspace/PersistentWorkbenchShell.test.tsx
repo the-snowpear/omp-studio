@@ -108,9 +108,12 @@ it("keeps shell DOM in place when an existing conversation becomes an immediatel
   workspace.flush();
   await mount(h.client);
   await waitFor(() => expect(document.querySelector(".ce-row-title")?.textContent).toBe(entry.title));
-  const before = shellNodes(), previous = mainDocument();
+  const before = shellNodes(), previous = mainDocument(), previousEditor = editorOf();
+  const previousDocumentId = previous.dataset.conversationDocument;
   fireEvent.click(document.querySelector(".new-convo-btn")!);
-  expect(mainDocument()).not.toBe(previous);
+  expect(mainDocument()).toBe(previous);
+  expect(editorOf()).toBe(previousEditor);
+  await waitFor(() => expect(mainDocument().dataset.conversationDocument).not.toBe(previousDocumentId));
   expectSameShell(before);
   expect(document.querySelector(".ce-row-title")?.textContent).toBe(entry.title);
   const model = screen.getByRole("button", { name: "Select Model" });
@@ -247,6 +250,26 @@ it.each(["session.thinking.set", "permissions.mode.set"])("retries %s on the cre
     ? ["session.create", "session.thinking.set", "session.thinking.set", "permissions.mode.set", "core.prompt"]
     : ["session.create", "session.thinking.set", "permissions.mode.set", "permissions.mode.set", "core.prompt"]);
   expect(screen.getByRole("button", { name: "Permission Mode: Review" })).toBeTruthy();
+});
+
+it("does not continue a pending first send or replace the selected draft after switching conversations", async () => {
+  const creating = Promise.withResolvers<void>();
+  const h = host(creating.promise);
+  const entry = seedHistory(h);
+  await mount(h.client);
+  const editor = typeDraft("first send waiting for its own session");
+  fireEvent.keyDown(editor, { key: "Enter" });
+  await waitFor(() => expect(h.calls.filter(call => call.name === "session.create")).toHaveLength(1));
+  fireEvent.click([...document.querySelectorAll<HTMLElement>("#projectList .thread")].find(row => row.textContent?.includes(entry.title))!);
+  await waitFor(() => expect(document.querySelector(".ce-row-title")?.textContent).toBe(entry.title));
+  expect(editorOf()).toBe(editor);
+  const selectedDocument = mainDocument().dataset.conversationDocument;
+  typeDraft("draft belonging to the selected conversation");
+  await act(async () => { creating.resolve(); });
+  expect(mainDocument().dataset.conversationDocument).toBe(selectedDocument);
+  expect(editor.textContent).toBe("draft belonging to the selected conversation");
+  expect(h.calls.some(call => ["core.prompt", "core.followUp", "core.steer"].includes(call.name))).toBe(false);
+  expect(screen.queryByText("Conversation owner released")).toBeNull();
 });
 
 it("keeps the real editor and draft mounted through a preview round trip", async () => {

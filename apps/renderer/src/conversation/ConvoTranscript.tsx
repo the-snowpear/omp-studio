@@ -262,6 +262,7 @@ export function ConvoTranscript({
   scrollerRef,
   rows,
   stateScopeKey = "",
+  rowHeightPanelKey,
   sessionId,
   demo,
   onRestore,
@@ -284,6 +285,7 @@ export function ConvoTranscript({
   rows: readonly TimelineRow[];
   /** UI disclosure state belongs to one conversation, independently of virtual row mounts. */
   stateScopeKey?: string;
+  rowHeightPanelKey?: string;
   sessionId?: string;
   demo?: boolean;
   onRestore?: (requestId: string) => void;
@@ -343,6 +345,8 @@ export function ConvoTranscript({
   const revealRef = useRef<((index: number, mounted: () => void) => void) | null>(null);
   const revealData = useRef({ rows, visualItems });
   revealData.current = { rows, visualItems };
+  // The parent attaches its scroller ref after child layout effects. Register
+  // once React has committed that ref and before the next reveal animation frame.
   useEffect(() => {
     const scroller = scrollerRef?.current;
     if (!scroller) return;
@@ -540,6 +544,8 @@ export function ConvoTranscript({
         </div>
       ) : null}
       <ConversationVirtualList
+        key={rowHeightPanelKey}
+        {...(rowHeightPanelKey === undefined ? {} : { rowHeightPanelKey })}
         revealRef={revealRef}
         {...(scrollerRef === undefined || demo ? {} : { scrollerRef })}
         itemKeys={itemKeys}

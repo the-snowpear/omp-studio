@@ -235,6 +235,7 @@
 }
 .app-rail.is-collapsed::after { opacity: 0; }
 .app-rail-clip {
+  contain: layout style;
   width: 100%;
   height: 100%;
   overflow: clip;

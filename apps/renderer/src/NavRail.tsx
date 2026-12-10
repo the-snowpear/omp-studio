@@ -83,7 +83,7 @@ export function AppNavRail({
   /* Cached border line. Reading it per pointermove would force layout on every
      mouse move; it only moves on resize and during the slide (see below). */
   const lineRef = useRef({ x: 0, top: 0, bottom: 0 });
-  const firstMotion = useRef(true);
+  const lastCollapsed = useRef(collapsed);
   const activeIndex = NAV_RAIL_ITEMS.findIndex((item) => item.route === activeRoute);
   const activeInGroup = NAV_RAIL_ITEMS[activeIndex]?.group === "workbench";
   const topRef = useRef<HTMLDivElement>(null);
@@ -99,6 +99,8 @@ export function AppNavRail({
     const box = rail.getBoundingClientRect();
     lineRef.current = { x: box.right, top: box.top, bottom: box.bottom };
   }, []);
+  const motion = useRef({ measureLine, onLayoutShift });
+  useLayoutEffect(() => { motion.current = { measureLine, onLayoutShift }; }, [measureLine, onLayoutShift]);
 
   const toggle = () => {
     setHandleNear(false);
@@ -110,28 +112,26 @@ export function AppNavRail({
      the slot's own size alone (exactly this case) is invisible to their
      ResizeObserver, so the shell has to be re-measured while the rail moves. */
   useEffect(() => {
-    measureLine();
-    if (firstMotion.current) {
-      firstMotion.current = false;
-      return;
-    }
+    if (lastCollapsed.current === collapsed) return;
+    lastCollapsed.current = collapsed;
+    motion.current.measureLine();
     const rail = railRef.current;
     const duration = rail === null ? MOTION_MS.slow : transitionMs(rail);
     /* Reduced-motion tiers collapse the duration to ~0: nothing to follow, just
        re-measure once so the panels land on the new layout. */
     if (duration < INSTANT_MS) {
-      onLayoutShift?.();
+      motion.current.onLayoutShift?.();
       return;
     }
     const total = duration + MOTION_MS.fast + MOTION_SLACK_MS * 2;
     const start = performance.now();
     let frame = requestAnimationFrame(function step() {
-      measureLine();
-      onLayoutShift?.();
+      motion.current.measureLine();
+      motion.current.onLayoutShift?.();
       if (performance.now() - start < total) frame = requestAnimationFrame(step);
     });
     return () => cancelAnimationFrame(frame);
-  }, [collapsed, measureLine, onLayoutShift]);
+  }, [collapsed]);
 
   useEffect(() => {
     const observer = new ResizeObserver(measureLine);

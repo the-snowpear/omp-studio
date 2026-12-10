@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionId, StudioClient } from "@omp-studio/client-contract";
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
+import { getConnectionCached, readConnectionCached } from "../conversationWorkspace/projectReads";
 
 /**
  * 落盘记录只补 live 缺的度量，不改 live 的身份/状态：Agent 停靠（park）后 runtime
@@ -52,17 +53,17 @@ export function usePersistedSessionAgents(input: {
   readonly liveAgents: readonly StudioAgentSnapshot[] | undefined;
 }): PersistedSessionAgentsResult {
   const idle = input.preview || input.client === null || input.sessionId === undefined;
-  const [persisted, setPersisted] = useState<readonly StudioAgentSnapshot[]>([]);
-  const [ready, setReady] = useState(idle);
-  const [seenSessionId, setSeenSessionId] = useState(input.sessionId);
+  const cached = !idle ? getConnectionCached<{ agents: readonly StudioAgentSnapshot[] }>(input.client!, "session.agents.list", { sessionId: input.sessionId }) : undefined;
+  const [persisted, setPersisted] = useState<readonly StudioAgentSnapshot[]>(cached?.agents ?? []);
+  const [ready, setReady] = useState(idle || !!cached);
+  const [seen, setSeen] = useState({ sessionId: input.sessionId, client: input.client, preview: input.preview });
   const clientRef = useRef(input.client);
   clientRef.current = input.client;
-  if (seenSessionId !== input.sessionId) {
-    setSeenSessionId(input.sessionId);
-    setPersisted([]);
-    setReady(input.preview || input.client === null || input.sessionId === undefined);
+  if (seen.sessionId !== input.sessionId || seen.client !== input.client || seen.preview !== input.preview) {
+    setSeen({ sessionId: input.sessionId, client: input.client, preview: input.preview });
+    setPersisted(cached?.agents ?? []);
+    setReady(idle || !!cached);
   }
-  const hasClient = input.client !== null;
   useEffect(() => {
     const client = clientRef.current;
     if (input.preview || client === null || input.sessionId === undefined) {
@@ -71,9 +72,8 @@ export function usePersistedSessionAgents(input: {
       return;
     }
     let cancelled = false;
-    setReady(false);
-    void client
-      .query("session.agents.list", { sessionId: input.sessionId as SessionId })
+    setReady(!!getConnectionCached(client, "session.agents.list", { sessionId: input.sessionId }));
+    void readConnectionCached(client, "session.agents.list", { sessionId: input.sessionId }, () => client.query("session.agents.list", { sessionId: input.sessionId as SessionId }))
       .then((result) => {
         if (!cancelled) setPersisted(result.agents);
       })
@@ -86,7 +86,7 @@ export function usePersistedSessionAgents(input: {
     return () => {
       cancelled = true;
     };
-  }, [input.preview, input.sessionId, hasClient]);
+  }, [input.preview, input.sessionId, input.client]);
   const liveForView = input.liveSessionId === input.sessionId ? input.liveAgents : undefined;
   const agents = useMemo(() => mergeAgentRosters(liveForView, persisted), [liveForView, persisted]);
   return { agents, ready };

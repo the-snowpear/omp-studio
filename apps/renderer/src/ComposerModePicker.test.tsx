@@ -1,8 +1,9 @@
 import { selectOption } from "./test/selectOption";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ComposerModePicker } from "./ComposerModePicker";
 import { I18nProvider } from "./i18n";
+import { ConversationViewContext } from "./conversationWorkspace/Context";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class {
@@ -27,6 +28,27 @@ function mount(preview = false) {
 }
 
 describe("Composer migration controls", () => {
+  it("keeps the tools trigger mounted and abandons a pending mode change on document switch", async () => {
+    let finish!: (ok: boolean) => void;
+    const onRun = vi.fn(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    const tree = (ownerKey: string) => <I18nProvider forcedLanguage="en">
+      <ConversationViewContext.Provider value={{ ownerKey } as never}>
+        <ComposerModePicker preview={false} snapshot={{ activeMode: "plan" } as never} can={() => true} busy={false}
+          disabled={false} keyword={null} onKeywordChange={() => {}} onRun={onRun} />
+      </ConversationViewContext.Provider>
+    </I18nProvider>;
+    const view = render(tree("A"));
+    const trigger = view.container.querySelector<HTMLButtonElement>(".approval-pill-wrap > button")!;
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Vibe/ }));
+    expect(onRun).toHaveBeenCalledWith("mode.plan.exit", { discardDraft: true });
+    view.rerender(tree("B"));
+    expect(view.container.querySelector(".approval-pill-wrap > button")).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => { finish(true); });
+    expect(onRun).toHaveBeenCalledTimes(1);
+  });
+
   it("submits a structured until condition and requires non-empty command text", () => {
     const onRun = mount();
     selectOption(screen.getByRole("combobox", { name: "循环继续条件" }), "until");

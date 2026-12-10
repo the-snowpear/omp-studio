@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useSessionLifetime, useOwnerState, useOwnerRef } from "../conversationWorkspace/SessionSurface";
+import { useEffect, useRef } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { QueueTakeback, SessionQueueItem, SessionQueueSnapshot } from "@omp-studio/studio-protocol";
 import { waitReceipt, hostErrorMessage } from "../hostError";
@@ -22,10 +23,11 @@ export async function queueTakebackSnapshot(value:QueueTakeback):Promise<Compose
 
 /** Authoritative Runtime queue. No send retry and no Renderer-owned flush loop. */
 export function RuntimeQueue({client,sessionId,available,hasDraft,onRecover,running=false,pending=0}:{client:StudioClient;sessionId:string|undefined;available:boolean;hasDraft:()=>boolean;onRecover:(snapshot:ComposerSnapshot,sessionId:string)=>void;running?:boolean;pending?:number}){
+  const { scope } = useSessionLifetime();
  const {resolvedLanguage}=useI18n();const zh=resolvedLanguage==="zh";
- const [offset,setOffset]=useState(0);
- const [snapshot,setSnapshot]=useState<SessionQueueSnapshot>();const [error,setError]=useState("");const [busy,setBusy]=useState(false);const [review,setReview]=useState<SessionQueueItem>();const [recovered,setRecovered]=useState<{value:QueueTakeback;sessionId:string}>();const epoch=useRef(0);const locked=useRef(false);const delivered=useRef(new Set<string>());
- const reading=useRef(false);const queuedRead=useRef<(()=>void)|undefined>(undefined);
+ const [offset,setOffset]=useOwnerState(scope, 0);
+ const [snapshot,setSnapshot]=useOwnerState<SessionQueueSnapshot>(scope);const [error,setError]=useOwnerState(scope, "");const [busy,setBusy]=useOwnerState(scope, false);const [review,setReview]=useOwnerState<SessionQueueItem>(scope);const [recovered,setRecovered]=useOwnerState<{value:QueueTakeback;sessionId:string}>(scope);const epoch=useRef(0);const locked=useOwnerRef(scope, false);const delivered=useOwnerRef(scope, new Set<string>());
+ const reading=useOwnerRef(scope, false);const queuedRead=useOwnerRef<(()=>void)|undefined>(scope, undefined);
  useEffect(()=>{epoch.current++;setSnapshot(undefined);setReview(undefined);setError("");return()=>{epoch.current++;};},[client,sessionId,available,offset]);
  useEffect(()=>{const generation=epoch.current;let active=true;let timer:ReturnType<typeof setTimeout> | undefined;let total=pending;
   const poll=async()=>{
@@ -48,7 +50,7 @@ export function RuntimeQueue({client,sessionId,available,hasDraft,onRecover,runn
   const visible=()=>{clearTimeout(timer);if(!document.hidden)void poll();};document.addEventListener("visibilitychange",visible);
   void poll();return()=>{active=false;clearTimeout(timer);if(queuedRead.current===poll)queuedRead.current=undefined;document.removeEventListener("visibilitychange",visible);};
  },[client,sessionId,available,offset,running,pending]);
- useEffect(()=>setOffset(0),[sessionId]);
+ useEffect(()=>setOffset(0),[scope, sessionId]);
  const restore=async(value:QueueTakeback,owner:string,generation:number)=>{
   const key=owner+":"+value.recoveryId;
   if(!value.recoveryId||!delivered.current.has(key)){

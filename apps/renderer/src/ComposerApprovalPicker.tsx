@@ -6,7 +6,8 @@
  * 流式 / 压缩中：胶囊仍可点，Runtime 把选择记到下一轮用户对话，本轮工具仍用原档。
  */
 
-import { useState, type MouseEvent as ReactMouseEvent } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
+import { useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
 
 import type { ApprovalMode } from "@omp-studio/studio-protocol";
 
@@ -84,7 +85,8 @@ export function ComposerApprovalPicker({
 }) {
   const { t, resolvedLanguage } = useI18n();
   const { marks } = usePreviewMode();
-  const [open, setOpen] = useState(false);
+  const { scope } = useSessionLifetime();
+  const [open, setOpen] = useOwnerState(scope, false);
   const label = APPROVAL_MODE_LABELS[mode];
 
   const select = (next: ApprovalMode) => {

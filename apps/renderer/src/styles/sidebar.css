@@ -160,6 +160,8 @@
    平分剩余空间，造成操作组与收起按钮之间的大空隙，这里清零让两者紧贴。 */
 .sb-head-actions + .icon-btn { margin-left: 0; }
 
+/* Conversation row menus are portaled to the surface document. */
+#projectList { contain: layout style; }
 .sb-scroll {
   flex: 1;
   min-height: 0;

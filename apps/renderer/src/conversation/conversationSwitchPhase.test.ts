@@ -3,7 +3,6 @@ import {
   IDLE_CONVERSATION_SWITCH,
   SWITCH_LEAVE_MS,
   SWITCH_REVEAL_MS,
-  SWITCH_WARM_REVEAL_MS,
   nextConversationSwitch,
   switchPhaseMs,
   switchVeilLeaving,
@@ -13,9 +12,9 @@ import {
 function toSession(
   state: ConversationSwitchState,
   key: string,
-  { paintable = false, canFade = true, warm = false }: { paintable?: boolean; canFade?: boolean; warm?: boolean } = {},
+  { paintable = false, canFade = true }: { paintable?: boolean; canFade?: boolean } = {},
 ): ConversationSwitchState {
-  return nextConversationSwitch(state, { type: "identity", key, paintable, canFade, warm });
+  return nextConversationSwitch(state, { type: "identity", key, paintable, canFade });
 }
 
 function elapse(state: ConversationSwitchState, paintable: boolean): ConversationSwitchState {
@@ -73,14 +72,13 @@ describe("conversationSwitchPhase", () => {
     });
   });
 
-  it("bypasses fade-out and uses fast reveal when switching to a warm cached transcript", () => {
-    const settling = toSession(IDLE_CONVERSATION_SWITCH, "b", { canFade: true, paintable: true, warm: true });
-    expect(settling).toMatchObject({ phase: "settling", key: "b", veil: false, warm: true });
-    const revealing = settle(settling);
-    expect(revealing).toMatchObject({ phase: "revealing", key: "b", veil: false, warm: true });
-    expect(switchPhaseMs(revealing.phase, false, revealing.warm)).toBe(SWITCH_WARM_REVEAL_MS);
-    expect(switchPhaseMs(revealing.phase, true, revealing.warm)).toBe(0);
-    expect(elapse(revealing, true)).toMatchObject({ phase: "idle", key: "b", veil: false, warm: false });
+  it("interrupts a cold wait with cached text and hides it only for an outstanding anchor", () => {
+    const waiting = elapse(toSession(IDLE_CONVERSATION_SWITCH, "cold"), false);
+    const cached = { type: "cached", key: "warm", restoreAnchor: false } as const;
+    expect(nextConversationSwitch(waiting, cached)).toMatchObject({ phase: "idle", key: "warm", veil: false });
+    const restoring = nextConversationSwitch(waiting, { ...cached, restoreAnchor: true });
+    expect(restoring).toMatchObject({ phase: "settling", key: "warm", veil: false });
+    expect(settle(restoring)).toMatchObject({ phase: "idle", key: "warm", veil: false });
   });
 
   it("keeps one running fade-out when the target changes mid-fade", () => {

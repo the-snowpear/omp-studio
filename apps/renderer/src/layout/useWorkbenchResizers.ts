@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useLayoutEffect, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useDockEngine } from "../dock/DockContext";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
 import { CONVERSATION_MIN_WIDTH, panelSize, SIDE_PANEL_LIMITS } from "./workbenchLayout";
@@ -17,16 +17,16 @@ function panelResizeBounds(handle: HTMLElement) {
 export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomHeight, onResizeBottom }: { sideOpen: boolean; panelWidth: number; onResizePanel(width: number): void; bottomOpen: boolean; onBottomOpenChange(open: boolean): void; bottomHeight: number; onResizeBottom(height: number): void }) {
   const dock = useDockEngine();
   const [bottomResizing, setBottomResizing] = useState(false);
-  const panelResizerRef = useRef<HTMLDivElement>(null);
+  const [panelHandle, panelResizerRef] = useState<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
-    const handle = panelResizerRef.current;
+    const handle = panelHandle;
     if (!handle || !sideOpen) return;
     const { root, area } = panelResizeBounds(handle);
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => { panelResizeBounds(handle); });
     observer?.observe(root);
     if (area !== root) observer?.observe(area);
     return () => observer?.disconnect();
-  }, [sideOpen, panelWidth]);
+  }, [panelHandle, sideOpen, panelWidth]);
   // 右侧面板拖拽调宽：照左栏 sidebar-resizer 的模式，pointer capture 期间直接写
   // 元素宽度与 --panel-w（收起动画的 margin 偏移量依赖该变量），松手后提交 state。
   // 上限取当前工具区的可用宽度，给主对话保留最小阅读宽度。

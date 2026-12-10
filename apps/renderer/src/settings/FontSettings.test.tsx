@@ -6,7 +6,7 @@ import { PREVIEW_APP_SETTINGS } from "../preview/settingsPreview";
 import { selectOption } from "../test/selectOption";
 import { __resetAppSettingsForTests, getAppSettings, useAppSettings } from "./appSettings";
 import { FontSettings } from "./FontSettings";
-import { applyTypography } from "./typography";
+import { applyTypography, TYPOGRAPHY_CHANGE } from "./typography";
 
 function Harness({ preview = false }: { preview?: boolean }) {
   const real = useAppSettings();
@@ -26,6 +26,25 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); __resetAppSettingsForTests(null); });
 
 describe("font preferences", () => {
+  it("does not rewrite unchanged variables or reflow conversations for terminal-only edits", () => {
+    const settings = getAppSettings();
+    applyTypography(settings);
+    const write = vi.spyOn(document.documentElement.style, "setProperty");
+    const changed = vi.fn();
+    window.addEventListener(TYPOGRAPHY_CHANGE, changed);
+    try {
+      applyTypography({ ...settings });
+      expect(write).not.toHaveBeenCalled();
+      applyTypography({ ...settings, terminalFontSize: settings.terminalFontSize + 1 });
+      expect(write).toHaveBeenCalledExactlyOnceWith("--terminal-font-size", `${settings.terminalFontSize + 1}px`);
+      expect(changed).not.toHaveBeenCalled();
+      applyTypography({ ...settings, outputFontSize: settings.outputFontSize + 1 });
+      expect(changed).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener(TYPOGRAPHY_CHANGE, changed);
+      write.mockRestore();
+    }
+  });
   it("saves a custom Chinese font and independent sizes, restores them, and resets one group", () => {
     render(<Harness />);
     selectOption(screen.getByRole("combobox", { name: "界面 · 字体" }), "自定义名称…");

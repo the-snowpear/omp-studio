@@ -58,7 +58,8 @@ export type ConversationReflowAnchor = {
   readonly blockPath: readonly number[];
   readonly scrollTop: number;
 };
-const BLOCK = "p,li,pre,blockquote,table,h1,h2,h3,h4,h5,h6,.md-code,.tool-card,.think-card,.ev-head";
+const BLOCK = "p,pre,table,h1,h2,h3,h4,h5,h6,.ev-head";
+const BLOCK_CONTAINER = "li,blockquote,.md-code,.tl-card";
 
 function childAtViewport(parent: Element, top: number, bottom: number): HTMLElement | null {
   const children = parent.children;
@@ -87,23 +88,16 @@ function pathTo(row: HTMLElement, block: HTMLElement): number[] {
   return path.reverse();
 }
 function visibleBlock(row: HTMLElement, top: number, bottom: number): HTMLElement {
-  const rect = row.getBoundingClientRect();
-  const x = rect.left + Math.min(64, rect.width / 2);
-  const hit = row.ownerDocument.elementFromPoint?.(x, Math.min(bottom - 1, top + 12));
-  if (hit && row.contains(hit)) {
-    const block = hit.closest<HTMLElement>(BLOCK);
-    if (block && row.contains(block)) return block;
-  }
-  // Whitespace between blocks (or no hit-testing, e.g. jsdom). Descend only
-  // along the visible branch; never querySelectorAll the whole markdown tree.
-  let node = row;
-  for (let depth = 0; depth < 8; depth++) {
+  // Follow normal-flow boxes, including the next block when the top falls in a
+  // gap. Hit testing would force Chromium to build its PrePaint tree here.
+  let node = row; let container: HTMLElement | null = null;
+  for (;;) {
     const child = childAtViewport(node, top, bottom);
-    if (child === null) break;
+    if (child === null) return container ?? node;
     node = child;
-    if (node.matches(BLOCK)) break;
+    if (node.matches(BLOCK)) return node;
+    if (node.matches(BLOCK_CONTAINER)) container = node;
   }
-  return node;
 }
 export function captureConversationReflowAnchor(scroller: HTMLElement, host: HTMLElement): ConversationReflowAnchor | null {
   const viewport = scroller.getBoundingClientRect();
@@ -142,7 +136,6 @@ export function restoreConversationReflowAnchor(scroller: HTMLElement, host: HTM
 }
 
 type StableLayout = {
-  readonly width: number;
   readonly owner: ScrollOwner | undefined;
   readonly following: boolean;
   readonly anchor: ConversationReflowAnchor | null;
@@ -158,30 +151,44 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
   host: HTMLElement;
   beforeEvent: string;
   changeEvent: string;
-  measureMargin: () => void;
+  measureMargin: () => number | undefined;
   measure: (width: number) => void;
   pinRow: (key: string | null) => void;
 }): ConversationReflowObserver {
   let stable: StableLayout | null = null;
   let pending: PendingReflow | null = null;
-  let width = host.getBoundingClientRect().width;
-  let settleFrame = 0; let snapshotFrame = 0; let watchdogFrame = 0;
+  let width: number | undefined;
+  let measuredOwner: ScrollOwner | undefined;
+  const ownerWin = host.ownerDocument.defaultView ?? window;
+  let settleFrame = 0; let snapshotFrame = 0; let snapshotTask = 0; let watchdogFrame = 0;
   let disposed = false;
-  const readStable = () => {
-    const following = conversationIsFollowing(scroller);
-    stable = { width, owner: owners.get(scroller), following, anchor: following ? null : captureConversationReflowAnchor(scroller, host) };
+  const measureAt = (nextWidth: number) => {
+    width = nextWidth;
+    measuredOwner = owners.get(scroller);
+    measure(nextWidth);
+  };
+  const readStable = (following = conversationIsFollowing(scroller)) => {
+    stable = { owner: owners.get(scroller), following, anchor: following ? null : captureConversationReflowAnchor(scroller, host) };
   };
   const snapshot = () => {
-    snapshotFrame = 0;
+    snapshotTask = 0;
     if (disposed || pending !== null) return;
-    const nextWidth = host.getBoundingClientRect().width;
-    // A scroll event can precede RO delivery during native resize. Do not
-    // overwrite the old-layout snapshot with positions from the new width.
-    if (Math.abs(nextWidth - width) >= 0.5) return;
-    readStable();
+    const following = conversationIsFollowing(scroller);
+    const nextWidth = following && width !== undefined ? width : host.getBoundingClientRect().width;
+    // A queued scroll snapshot can beat RO during native resize. The previous
+    // anchor still describes the old width; restore it before replacing it.
+    if (width !== undefined && Math.abs(nextWidth - width) >= 0.5) { applyChange(nextWidth); return; }
+    if (width === undefined || measuredOwner !== owners.get(scroller)) measureAt(nextWidth);
+    readStable(following);
   };
   const scheduleSnapshot = () => {
-    if (!snapshotFrame && !disposed) snapshotFrame = requestAnimationFrame(snapshot);
+    if (snapshotFrame || snapshotTask || disposed) return;
+    // rAF runs before paint. Yield to the window's next task before sampling
+    // the resting reader; an explicit `before` still captures synchronously.
+    snapshotFrame = ownerWin.requestAnimationFrame(() => {
+      snapshotFrame = 0;
+      snapshotTask = ownerWin.setTimeout(snapshot, 0);
+    });
   };
   const cancel = () => {
     cancelAnimationFrame(settleFrame); settleFrame = 0;
@@ -209,8 +216,12 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
     if (pending === null) return;
     if (pending.saved.owner !== owners.get(scroller)) { intent(); return; }
     const anchor = pending.saved.anchor;
+    const previousTop = scroller.scrollTop;
     if (anchor !== null) restoreConversationReflowAnchor(scroller, host, anchor);
     pending.expectedTop = scroller.scrollTop;
+    // A correction can mount different rows, whose measurements arrive next
+    // frame. Release only once the reader's position has actually settled.
+    if (Math.abs(pending.expectedTop - previousTop) > 0.5) pending.remaining = 2;
   };
   const settle = () => {
     settleFrame = 0;
@@ -236,27 +247,31 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
     pinRow(saved.anchor.rowKey);
   };
   const before = () => {
-    const actualWidth = host.getBoundingClientRect().width;
-    if (pending === null && Math.abs(actualWidth - width) < 0.5) readStable();
+    if (pending === null && (stable === null || width === undefined || Math.abs(host.getBoundingClientRect().width - width) < 0.5)) readStable();
     begin(stable);
     if (pending !== null && !watchdogFrame && !settleFrame) watchdogFrame = requestAnimationFrame(watchdog);
   };
-  const changed = () => {
+  const applyChange = (nextWidth: number) => {
     cancelAnimationFrame(watchdogFrame); watchdogFrame = 0;
     begin(stable);
-    width = host.getBoundingClientRect().width;
     measureMargin();
-    measure(width);
+    measureAt(nextWidth);
     restore();
     if (pending !== null) {
       pending.remaining = 2;
       if (!settleFrame) settleFrame = requestAnimationFrame(settle);
     } else scheduleSnapshot();
   };
-  const resized = () => {
-    const actualWidth = host.getBoundingClientRect().width;
-    if (Math.abs(actualWidth - width) >= 0.5) changed();
-    else { measureMargin(); scheduleSnapshot(); }
+  const changed = () => applyChange(host.getBoundingClientRect().width);
+  const resized = (entries: ResizeObserverEntry[]) => {
+    const entry = entries.find(entry => entry.target === host);
+    if (entry) {
+      const nextWidth = entry.borderBoxSize?.[0]?.inlineSize ?? entry.contentRect.width;
+      if (width !== undefined && Math.abs(nextWidth - width) >= 0.5) { applyChange(nextWidth); return; }
+      if (width === undefined) measureAt(nextWidth);
+    }
+    measureMargin();
+    scheduleSnapshot();
   };
   const wheel = (event: WheelEvent) => { if (event.deltaY !== 0) intent(); };
   const key = (event: KeyboardEvent) => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) intent(); };
@@ -266,8 +281,6 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
     if (pending !== null && Math.abs(scroller.scrollTop - pending.expectedTop) > 1) intent();
     scheduleSnapshot();
   };
-  const reset = () => { intent(); width = host.getBoundingClientRect().width; measure(width); };
-  const ownerWin = host.ownerDocument?.defaultView ?? window;
   window.addEventListener(CONVERSATION_LAYOUT_BEFORE_CHANGE, before);
   window.addEventListener(CONVERSATION_LAYOUT_CHANGE, changed);
   window.addEventListener(beforeEvent, before);
@@ -278,7 +291,7 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
     ownerWin.addEventListener(beforeEvent, before);
     ownerWin.addEventListener(changeEvent, changed);
   }
-  scroller.addEventListener(SCROLL_RESET, reset);
+  scroller.addEventListener(SCROLL_RESET, intent);
   scroller.addEventListener(SCROLL_INTENT, intent);
   scroller.addEventListener("wheel", wheel, { passive: true });
   scroller.addEventListener("keydown", key);
@@ -287,18 +300,21 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
   scroller.addEventListener("scroll", scroll, { passive: true });
   const ResizeObserverCtor = (ownerWin as Window & { ResizeObserver?: typeof ResizeObserver }).ResizeObserver ?? globalThis.ResizeObserver;
   const observer = typeof ResizeObserverCtor === "function" ? new ResizeObserverCtor(resized) : null;
-  observer?.observe(host);
+  observer?.observe(host, { box: "border-box" });
   observer?.observe(scroller);
   if (host.parentElement !== null) observer?.observe(host.parentElement);
-  measure(width);
-  readStable();
+  // Seed heights while the first rows are still mounted. The existing margin
+  // measurement already has their column width; only the reader snapshot waits.
+  const initialWidth = measureMargin();
+  if (initialWidth !== undefined) measureAt(initialWidth);
   scheduleSnapshot();
   return {
     afterCommit: () => { restore(); },
     dispose: () => {
       disposed = true;
       cancel();
-      cancelAnimationFrame(snapshotFrame);
+      ownerWin.cancelAnimationFrame(snapshotFrame);
+      ownerWin.clearTimeout(snapshotTask);
       observer?.disconnect();
       window.removeEventListener(CONVERSATION_LAYOUT_BEFORE_CHANGE, before);
       window.removeEventListener(CONVERSATION_LAYOUT_CHANGE, changed);
@@ -310,7 +326,7 @@ export function observeConversationReflow({ scroller, host, beforeEvent, changeE
         ownerWin.removeEventListener(beforeEvent, before);
         ownerWin.removeEventListener(changeEvent, changed);
       }
-      scroller.removeEventListener(SCROLL_RESET, reset);
+      scroller.removeEventListener(SCROLL_RESET, intent);
       scroller.removeEventListener(SCROLL_INTENT, intent);
       scroller.removeEventListener("wheel", wheel);
       scroller.removeEventListener("keydown", key);

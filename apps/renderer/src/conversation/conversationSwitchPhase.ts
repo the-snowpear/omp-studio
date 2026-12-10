@@ -25,9 +25,6 @@ export const SWITCH_LEAVE_MS = MOTION_MS.fast;
 export const SWITCH_SETTLE_FRAMES = 2;
 /** 新 transcript 淡入（与骨架淡出重叠）的时长：一整块表面到场（--dur-slower）。 */
 export const SWITCH_REVEAL_MS = MOTION_MS.slower;
-/** 热切换（数据已在内存）的稳定帧数与显现时长：跳过离场等待，用 --dur-fast 快速落定。 */
-export const SWITCH_WARM_SETTLE_FRAMES = 1;
-export const SWITCH_WARM_REVEAL_MS = MOTION_MS.fast;
 
 export type ConversationSwitchPhase = "idle" | "leaving" | "waiting" | "settling" | "revealing";
 
@@ -44,8 +41,10 @@ export type ConversationSwitchState = {
 };
 
 export type ConversationSwitchEvent =
-  /** 会话键变了。`paintable`：新会话此刻已有可画内容；`canFade`：上一屏还留着，可以淡出；`warm`：热缓存直切。 */
-  | { readonly type: "identity"; readonly key: string; readonly paintable: boolean; readonly canFade: boolean; readonly warm?: boolean }
+  /** 冷会话切换。`canFade` 表示上一屏还留着，可以淡出。 */
+  | { readonly type: "identity"; readonly key: string; readonly paintable: boolean; readonly canFade: boolean }
+  /** 缓存正文已可画。只有离底阅读位置需要先在隐藏状态恢复。 */
+  | { readonly type: "cached"; readonly key: string; readonly restoreAnchor: boolean }
   /** 会话键变了，但屏上的面没变（欢迎页 → 欢迎页，如 session.create 回执把
    *  identity 从 null 换成新会话）：只换 key，不重跑淡出/淡入，否则同一块
    *  欢迎页会自己闪一遍。阶段与骨架保持原样，由既有事件继续推进。 */
@@ -63,9 +62,9 @@ export type ConversationSwitchEvent =
 export const IDLE_CONVERSATION_SWITCH: ConversationSwitchState = { phase: "idle", key: "", seq: 0, veil: false };
 
 /** 阶段时长；`null` 表示阶段由外部事件推进（`waiting` 等 IPC，`settling` 等两帧，`idle` 是终态）。 */
-export function switchPhaseMs(phase: ConversationSwitchPhase, reducedMotion = false, warm = false): number | null {
+export function switchPhaseMs(phase: ConversationSwitchPhase, reducedMotion = false): number | null {
   if (phase === "leaving") return reducedMotion ? 0 : SWITCH_LEAVE_MS;
-  if (phase === "revealing") return reducedMotion ? 0 : (warm ? SWITCH_WARM_REVEAL_MS : SWITCH_REVEAL_MS);
+  if (phase === "revealing") return reducedMotion ? 0 : SWITCH_REVEAL_MS;
   return null;
 }
 
@@ -78,6 +77,9 @@ export function nextConversationSwitch(
   state: ConversationSwitchState,
   event: ConversationSwitchEvent,
 ): ConversationSwitchState {
+  if (event.type === "cached") {
+    return { phase: event.restoreAnchor ? "settling" : "idle", key: event.key, seq: state.seq + 1, veil: false, warm: event.restoreAnchor };
+  }
   if (event.type === "adopt") {
     if (event.key === state.key) return state;
     return { ...state, key: event.key };
@@ -90,11 +92,8 @@ export function nextConversationSwitch(
     // 新正文还不可见时换目标：有现成内容就重新稳定两帧；没有就回同一片骨架等待。
     if (state.phase === "settling") {
       return event.paintable
-        ? { ...state, key: event.key, seq: state.seq + 1, ...(event.warm ? { warm: true } : { warm: false }) }
+        ? { ...state, key: event.key, seq: state.seq + 1, warm: false }
         : { phase: "waiting", key: event.key, seq: state.seq + 1, veil: true, warm: false };
-    }
-    if (event.warm && event.paintable) {
-      return { phase: "settling", key: event.key, seq: state.seq + 1, veil: false, warm: true };
     }
     // 淡出进行中：保留正在跑的那个定时器（不动 seq），否则每次改目标都会重新
     // 计时，上一屏迟迟淡不完。
@@ -120,7 +119,8 @@ export function nextConversationSwitch(
   }
   if (event.type === "settled") {
     if (event.seq !== state.seq || state.phase !== "settling") return state;
-    return { phase: "revealing", key: state.key, seq: state.seq + 1, veil: state.veil, ...(state.warm ? { warm: true } : {}) };
+    if (state.warm) return { phase: "idle", key: state.key, seq: state.seq + 1, veil: false };
+    return { phase: "revealing", key: state.key, seq: state.seq + 1, veil: state.veil };
   }
   if (event.seq !== state.seq) return state;
   if (state.phase === "leaving") {

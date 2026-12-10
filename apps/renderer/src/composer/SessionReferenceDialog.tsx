@@ -193,7 +193,7 @@ export function SessionReferenceDialog({ reference, initialSources, nativeAvaila
             <span>{t("sessionReference." + message.role)}</span>
             {message.truncated ? <span className="session-reference-muted">{t("sessionReference.truncated")}</span> : null}
           </div>
-          <div className="session-reference-excerpt-text"><MarkdownText text={message.text} staticPreview /></div>
+          <div className="session-reference-excerpt-text"><MarkdownText text={message.text} historical staticPreview /></div>
         </div>;
         return editable ? <label key={index} className={"session-reference-row" + (checked ? " is-selected" : "")}>
           <input type="checkbox" checked={checked} aria-label={t("sessionReference.selectExcerpt", { index: index + 1 })}

@@ -58,9 +58,6 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
   const surface = event.currentTarget.ownerDocument;
   const canvas = surface.querySelector<HTMLElement>("[data-conversation-canvas]");
   if (!canvas) return;
-  const box = canvas.getBoundingClientRect(), bounds = workbenchBounds(surface) ?? box;
-  if (!bounds.width || !bounds.height) return;
-  store.setGeometry(bounds, box);
   const view = !source ? undefined : "viewId" in source ? store.getSnapshot().views.find(view => view.id === source.viewId) : store.viewFor(source.ref);
   if (view?.placement === "native" && !capsule) { store.focus(view.id); return; }
   const record = view ? store.documentFor(view.id)! : undefined;
@@ -79,18 +76,27 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
   const sourceId = moving?.id ?? "pending-conversation";
   const bodyFrame = moving ? surface.querySelector<HTMLElement>(`[data-conversation-view="${moving.id}"]`) : null;
   const frame = bodyFrame?.closest<HTMLElement>("[data-dock-card]") ?? bodyFrame;
-  const measured = frame?.getBoundingClientRect();
-  const sourceRect = measured?.width ? measured : moving?.placement === "float" ? { ...moving.rect, x: moving.rect.x + bounds.x, y: moving.rect.y + bounds.y } : box;
-  const width = Math.min(bounds.width, Math.max(MIN_VIEW.width, moving?.rect.width ?? 760));
-  const height = Math.min(bounds.height, Math.max(MIN_VIEW.height, moving?.rect.height ?? 600));
   const detached = !moving || moving.placement === "main" || moving.placement === "docked" || moving.maximized || store.snapCell(moving.id) !== undefined;
-  const fromDirectory = !!event.currentTarget.closest("#projectList");
+  const directoryElement = event.currentTarget.closest("#projectList");
+  const fromDirectory = !!directoryElement;
   const pointerGrab = fromDirectory || !!capsule;
-  const grabX = pointerGrab ? Math.min(120, width / 2) : Math.max(0, Math.min(1, (event.clientX - sourceRect.x) / sourceRect.width)) * width;
-  const grabY = pointerGrab ? 14 : Math.max(0, Math.min(28, event.clientY - sourceRect.y));
-  const rect = detached || pointerGrab ? { x: event.clientX - bounds.x - grabX, y: event.clientY - bounds.y - grabY, width, height } : { x: sourceRect.x - bounds.x, y: sourceRect.y - bounds.y, width, height };
-  const directory = event.currentTarget.closest("#projectList")?.getBoundingClientRect();
-  const checkpoint = store.windows.checkpoint();
+  let directory: DOMRect | undefined;
+  let checkpoint: ReturnType<typeof store.windows.checkpoint>;
+  const geometry = () => {
+    const box = canvas.getBoundingClientRect(), bounds = workbenchBounds(surface) ?? box;
+    if (!bounds.width || !bounds.height) return null;
+    store.setGeometry(bounds, box);
+    const measured = frame?.getBoundingClientRect();
+    const sourceRect = measured?.width ? measured : moving?.placement === "float" ? { ...moving.rect, x: moving.rect.x + bounds.x, y: moving.rect.y + bounds.y } : box;
+    const width = Math.min(bounds.width, Math.max(MIN_VIEW.width, moving?.rect.width ?? 760));
+    const height = Math.min(bounds.height, Math.max(MIN_VIEW.height, moving?.rect.height ?? 600));
+    const grabX = pointerGrab ? Math.min(120, width / 2) : Math.max(0, Math.min(1, (event.clientX - sourceRect.x) / sourceRect.width)) * width;
+    const grabY = pointerGrab ? 14 : Math.max(0, Math.min(28, event.clientY - sourceRect.y));
+    const rect = detached || pointerGrab ? { x: event.clientX - bounds.x - grabX, y: event.clientY - bounds.y - grabY, width, height } : { x: sourceRect.x - bounds.x, y: sourceRect.y - bounds.y, width, height };
+    directory = directoryElement?.getBoundingClientRect();
+    checkpoint = store.windows.checkpoint();
+    return { rect, bounds, sourceRect };
+  };
   const documentId = record?.id ?? (source && "ref" in source ? store.getSnapshot().documents.find(document => conversationKey(document.ref) === conversationKey(source.ref))?.id : undefined);
   const content: NonNullable<DragPreview["conversation"]> = { title, documentId, sourceElement: frame ?? undefined, attach: record && moving ? slots => store.hosts.preview(record.id, slots) : undefined, loadingLabel: zh ? "正在打开对话…" : "Opening conversation…" };
   let started = false, target: ConversationSnapTarget | null = null;
@@ -103,7 +109,7 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
   const finishCapsule = () => { composer?.hideCaret(); capsule?.element.classList.remove("is-drag-origin"); };
   /** Outside every input box while the window cannot open: the capsule stays and says why. */
   const stuck = () => (locked ? captions.locked : !source ? captions.unknown : captions.cancel);
-  const gesture = beginWindowDrag(event, { rect, bounds, sourceRect, hosts: tools.hosts, layout: tools.store.getSnapshot().layout,
+  const gesture = beginWindowDrag(event, { geometry, hosts: tools.hosts, layout: tools.store.getSnapshot().layout,
     conversation: content, panel, fromCapsule: !!capsule,
     valid: () => {
       const state = store.getSnapshot(), current = moving ? state.views.find(value => value.id === moving.id) : undefined;

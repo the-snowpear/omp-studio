@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { createContext, memo, useCallback, useContext, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { AppBackgroundLayer } from "../background/AppBackgroundLayer";
 import { BackgroundProvider } from "../background/BackgroundProvider";
 import { SessionReferencesProvider } from "../composer/SessionReferences";
@@ -59,7 +59,7 @@ export function WorkspaceShellProvider({ store, preview, children }: { store: Co
 
 function ActiveShellContext({ binding, children }: { binding: WorkbenchShellBinding; children: ReactNode }) {
   return <ConversationViewContext.Provider value={binding.viewContext}><SurfaceProvider document={document}>
-    <ExecutionTargetScope id={binding.executionTargetId} memoryKey={binding.documentId} onSelect={binding.onSelectTarget}>
+    <ExecutionTargetScope id={binding.executionTargetId} memoryKey={binding.viewContext.memoryKey ?? binding.documentId} onSelect={binding.onSelectTarget}>
       <DockEngineBridge engine={binding.dockEngine}><DockMetersBridge value={binding.dockMeters}>
         <SessionReferencesProvider {...binding.sessionReferences}>{children}</SessionReferencesProvider>
       </DockMetersBridge></DockEngineBridge>
@@ -67,18 +67,33 @@ function ActiveShellContext({ binding, children }: { binding: WorkbenchShellBind
   </SurfaceProvider></ConversationViewContext.Provider>;
 }
 
-/** Slot wrappers and their DOM retain identity when the active document changes. */
+const Navigation = memo(function Navigation() {
+  const { store, railAvatarRef, toggleRail } = useContext(Context)!;
+  const nav = useSyncExternalStore(store.shellBridge.subscribe, store.shellBridge.getNavigation);
+  return nav && <AppNavRail {...nav} avatarRef={railAvatarRef} onToggleCollapsed={toggleRail} />;
+});
+
+const Background = memo(function Background() {
+  const { store } = useContext(Context)!;
+  const props = useSyncExternalStore(store.shellBridge.subscribe, store.shellBridge.getBackground);
+  return props && <AppBackgroundLayer {...props} />;
+});
+
+const DocumentChrome = memo(function DocumentChrome({ region }: { region: "title" | "sidebar" }) {
+  const { store, footerAvatarRef, footerRef } = useContext(Context)!;
+  const binding = useSyncExternalStore(store.shellBridge.subscribe, () => store.shellBridge.getRegionSnapshot(region));
+  return binding && <ActiveShellContext binding={binding}>
+    {region === "title" ? <Titlebar {...binding.titlebar} /> : <AppSidebar {...binding.sidebar} renderFilesPanels={false} avatarRef={footerAvatarRef} footerBoxRef={footerRef} />}
+  </ActiveShellContext>;
+});
+
+/** Ownership is used by document-scoped DOM lookups, even for shared chrome. */
 export function WorkbenchShellRegion({ region }: { region: "background" | "title" | "navigation" | "sidebar" }) {
   const shell = useContext(Context);
   if (!shell) throw new Error("WorkspaceShellProvider is required");
-  const { store, railAvatarRef, footerAvatarRef, footerRef, toggleRail } = shell;
-  const binding = useSyncExternalStore(store.shellBridge.subscribe, store.shellBridge.getSnapshot);
-  return <div className={`cw-shared-content cw-shared-${region}`} data-conversation-owner={binding?.documentId}>
-    {binding && region === "background" ? <AppBackgroundLayer route={binding.route} theme={binding.theme} /> : null}
-    {binding && region !== "background" ? <ActiveShellContext binding={binding}>
-      {region === "title" ? <Titlebar {...binding.titlebar} /> : null}
-      {region === "navigation" ? <AppNavRail {...binding.nav} avatarRef={railAvatarRef} onToggleCollapsed={toggleRail} /> : null}
-      {region === "sidebar" ? <AppSidebar {...binding.sidebar} renderFilesPanels={false} avatarRef={footerAvatarRef} footerBoxRef={footerRef} /> : null}
-    </ActiveShellContext> : null}
+  const { shellBridge } = shell.store;
+  const owner = useSyncExternalStore(shellBridge.subscribe, shellBridge.getOwner);
+  return <div className={`cw-shared-content cw-shared-${region}`} data-conversation-owner={owner}>
+    {region === "navigation" ? <Navigation /> : region === "background" ? <Background /> : <DocumentChrome region={region} />}
   </div>;
 }

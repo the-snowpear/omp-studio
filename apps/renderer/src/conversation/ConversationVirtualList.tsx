@@ -1,12 +1,36 @@
-import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem } from "@tanstack/react-virtual";
-import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { rememberRowHeight, rowHeightEstimate, type RowHeightContext } from "./rowHeightCache";
+import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range, type Rect, type VirtualizerOptions, type VirtualItem } from "@tanstack/react-virtual";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { knownRowHeight, lastKnownRowHeightContext, rememberRowHeightContext, rememberRowHeight, rowHeightEstimate, type RowHeightContext } from "./rowHeightCache";
 import { TYPOGRAPHY_BEFORE_CHANGE, TYPOGRAPHY_CHANGE } from "../settings/typography";
 import { conversationIsFollowing, conversationScrollIdentity, isConversationReflowing, observeConversationReflow, type ConversationReflowObserver } from "./conversationReflow";
 
 export const MAX_MOUNTED_CONVERSATION_ROWS = 120;
 export const CONVERSATION_OVERSCAN = 6;
-const UNMEASURED_TAIL_ROWS = 20;
+const UNMEASURED_TAIL_ROWS = 8;
+const INITIAL_OVERSCAN = 2;
+
+// The scroll element survives a document change. Reuse its last observed box
+// while the first batch of rows commits, including in a native float window.
+const viewportRects = new WeakMap<HTMLElement, Rect>();
+const observeViewport: VirtualizerOptions<HTMLElement, HTMLElement>["observeElementRect"] = (instance, notify) => {
+  const element = instance.scrollElement;
+  const Observer = element?.ownerDocument.defaultView?.ResizeObserver;
+  if (!element || !Observer) return observeElementRect(instance, notify);
+  let previous = viewportRects.get(element);
+  if (previous) notify(previous);
+  const observer = new Observer(([entry]) => {
+    if (!entry) return;
+    const box = entry.borderBoxSize?.[0];
+    const width = Math.round(box?.inlineSize ?? entry.contentRect.width);
+    const height = Math.round(box?.blockSize ?? entry.contentRect.height);
+    if (previous?.width === width && previous.height === height) return;
+    previous = { width, height };
+    viewportRects.set(element, previous);
+    notify(previous);
+  });
+  observer.observe(element, { box: "border-box" });
+  return () => observer.disconnect();
+};
 
 /** The transcript is anchored at the bottom, so when the virtualizer hands back
  *  more rows than we are willing to mount, the ones worth keeping are the last
@@ -39,11 +63,13 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
   itemKeys,
   renderItem,
   revealRef,
+  rowHeightPanelKey,
 }: {
   scrollerRef?: RefObject<HTMLElement | null>;
   itemKeys: readonly string[];
   renderItem: (index: number) => ReactNode;
   revealRef?: RefObject<((index: number, mounted: () => void) => void) | null>;
+  rowHeightPanelKey?: string;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -51,7 +77,14 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
   const keysRef = useRef(itemKeys);
   keysRef.current = itemKeys;
   const mountedRows = useRef(new Map<string, HTMLElement>());
-  const heightContext = useRef<RowHeightContext>({ width: 0, typography: "", panel: "" });
+  const heightContext = useRef<RowHeightContext>(lastKnownRowHeightContext(rowHeightPanelKey) ?? { width: 0, typography: "", panel: rowHeightPanelKey ?? "" });
+  const [overscan, setOverscan] = useState(INITIAL_OVERSCAN);
+  useEffect(() => {
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setOverscan(CONVERSATION_OVERSCAN));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const contextInitialized = useRef(false);
   const [anchorKey, setAnchorKey] = useState<string | null>(null);
   const [revealKey, setRevealKey] = useState<string | null>(null);
@@ -60,14 +93,18 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
   const pinnedKey = revealKey ?? anchorKey;
   const anchorIndex = pinnedKey === null ? -1 : itemKeys.indexOf(pinnedKey);
   const rangeExtractor = useCallback((range: Range) => conversationRange(range, anchorIndex), [anchorIndex]);
+  const marginRowCount = useRef(-1);
   /** Offset from the scroller's scroll origin to the top of the list. Measured
    *  against the scroller itself rather than via `offsetTop`, whose reference is
    *  whichever ancestor happens to be positioned. */
   const measureMargin = useCallback(() => {
     const host = hostRef.current; const scroller = scrollerRef?.current;
     if (host === null || scroller === null || scroller === undefined) return;
-    const next = host.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    const bounds = host.getBoundingClientRect();
+    const next = bounds.top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    marginRowCount.current = keysRef.current.length;
     setScrollMargin((current) => Math.abs(current - next) < 0.5 ? current : next);
+    return bounds.width;
   }, [scrollerRef]);
   const virtualizer = useVirtualizer<HTMLElement, HTMLElement>({
     count: itemKeys.length,
@@ -78,13 +115,20 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
     estimateSize: (index: number) => rowHeightEstimate(keysRef.current[index], heightContext.current),
     rangeExtractor,
     measureElement: (element, entry) => {
-      const height = entry?.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height;
       const key = element.dataset.rowKey;
-      if (key !== undefined) rememberRowHeight(key, height, heightContext.current);
+      // A remounted row already has an observed height for this column and font.
+      // Its new observer will correct it if its content has changed.
+      if (!entry) {
+        const known = knownRowHeight(key, heightContext.current);
+        if (known !== undefined) return known;
+      }
+      const height = entry?.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height;
+      if (key !== undefined && contextInitialized.current) rememberRowHeight(key, height, heightContext.current);
       return height;
     },
-    overscan: CONVERSATION_OVERSCAN,
+    overscan,
     enabled,
+    observeElementRect: observeViewport,
     // The first render can happen before ResizeObserver has reported the
     // scroller (and jsdom never reports one). Seed a viewport so the list does
     // not flash empty; real measurements replace it immediately.
@@ -134,11 +178,6 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
       const key = el.dataset.rowKey;
       if (key !== undefined && keysRef.current[index] === key) {
         mountedRows.current.set(key, el);
-        const height = el.getBoundingClientRect().height;
-        if (height > 0) {
-          rememberRowHeight(key, height, heightContext.current);
-          virtualizer.resizeItem(index, height);
-        }
       }
     } else {
       for (const [key, node] of mountedRows.current) if (!node.isConnected) mountedRows.current.delete(key);
@@ -158,11 +197,12 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
         const root = ownerWin.getComputedStyle(ownerDoc.documentElement);
         heightContext.current = {
           width,
-          panel: `${scroller.className}:${conversationScrollIdentity(scroller)}`,
+          panel: rowHeightPanelKey ?? `${scroller.className}:${conversationScrollIdentity(scroller)}`,
           typography: [style.fontFamily, style.fontSize, style.lineHeight,
             root.getPropertyValue("--font-output"), root.getPropertyValue("--font-output-code"),
             root.getPropertyValue("--output-font-scale"), root.getPropertyValue("--ui-font-scale")].join("|"),
         };
+        rememberRowHeightContext(heightContext.current);
         // The first render precedes hostRef, so seed cross-mount estimates once
         // its real context is known. Never repeat this reset during reflow.
         if (!contextInitialized.current && width > 0) {
@@ -180,7 +220,7 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
     });
     reflow.current = observer;
     return () => { reflow.current = null; observer.dispose(); };
-  }, [enabled, scrollerRef, virtualizer, measureMargin, measureRow]);
+  }, [enabled, scrollerRef, virtualizer, measureMargin, measureRow, rowHeightPanelKey]);
   // Padding and the pinned range can commit after the synchronous change event.
   // Restore again before paint, but only while the same transaction is active.
   useLayoutEffect(() => {
@@ -194,7 +234,7 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
   // （长审查会话吃到 GB 级内存）。下方 ResizeObserver 已观察 host / scroller / parent，
   // 任何上方兄弟高度变化都会触发回调重测 margin；此处只需挂载时定初值、并在行集
   // 变化（结构重挂）时补一次。
-  useLayoutEffect(() => { if (enabled) measureMargin(); }, [enabled, measureMargin, itemKeys.length]);
+  useLayoutEffect(() => { if (enabled && marginRowCount.current !== itemKeys.length) measureMargin(); }, [enabled, measureMargin, itemKeys.length]);
   const visible = capVirtualItems(virtualizer.getVirtualItems());
   if (!enabled) return <>{itemKeys.map((key, index) => <div key={key}>{renderItem(index)}</div>)}</>;
   // A newly opened/animated panel can be mounted before it has a non-zero
@@ -203,7 +243,7 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
   // the margin effect can still measure and observe.
   if (visible.length === 0 && itemKeys.length > 0) {
     const requested = revealKey === null ? -1 : itemKeys.indexOf(revealKey);
-    const start = requested < 0 ? Math.max(0, itemKeys.length - UNMEASURED_TAIL_ROWS) : Math.max(0, requested - CONVERSATION_OVERSCAN);
+    const start = requested < 0 ? Math.max(0, itemKeys.length - UNMEASURED_TAIL_ROWS) : Math.max(0, requested - overscan);
     return <div ref={hostRef} className="convo-virtual-list">{itemKeys.slice(start, start + UNMEASURED_TAIL_ROWS).map((key, offset) => <div key={key} ref={measureRow} data-index={start + offset} data-row-key={key} className="convo-virtual-row">{renderItem(start + offset)}</div>)}</div>;
   }
   /**

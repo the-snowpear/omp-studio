@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useSessionLifetime, useOwnerState, useOwnerRef } from "../conversationWorkspace/SessionSurface";
+import { useEffect, useRef } from "react";
 import type { RichTextPart } from "@omp-studio/studio-protocol";
 import { UserMessageBody } from "../conversation/UserMessageBody";
 type RichQueueEntry = RuntimeQueueEntry & { richText?: readonly RichTextPart[]; sessionId?: string };
@@ -35,27 +36,28 @@ export function RuntimeQueueBar({
   running: boolean;
   showDemo?: boolean;
 }) {
+  const { scope } = useSessionLifetime();
   const { preview, marks } = usePreviewMode();
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const zhRef = useRef(zh);
+  const zhRef = useOwnerRef(scope, zh);
   zhRef.current = zh;
-  const prevZhRef = useRef(zh);
-  const [result, setResult] = useState<RuntimeQueueResult>({
+  const prevZhRef = useOwnerRef(scope, zh);
+  const [result, setResult] = useOwnerState<RuntimeQueueResult>(scope, {
     entries: [],
     total: 0,
     truncated: false,
   });
-  const [editing, setEditing] = useState<{
+  const [editing, setEditing] = useOwnerState<{
     entry: RuntimeQueueEntry;
     text: string;
-  }>();
-  const [error, setError] = useState("");
-  const [refreshFailed, setRefreshFailed] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(false);
+  }>(scope);
+  const [error, setError] = useOwnerState(scope, "");
+  const [refreshFailed, setRefreshFailed] = useOwnerState(scope, false);
+  const [busy, setBusy] = useOwnerState(scope, false);
+  const [open, setOpen] = useOwnerState(scope, false);
   const host = useRef<HTMLDivElement>(null);
-  const [focusEntry, setFocusEntry] = useState<string>();
+  const [focusEntry, setFocusEntry] = useOwnerState<string>(scope);
   useEffect(() => {
     if (!focusEntry) return;
     const row = [
@@ -63,11 +65,11 @@ export function RuntimeQueueBar({
     ].find((node) => node.dataset.queueId === focusEntry);
     row?.scrollIntoView?.({ block: "nearest" });
     setFocusEntry(undefined);
-  }, [result, focusEntry]);
+  }, [scope, result, focusEntry]);
   const epoch = useRef(0);
-  const locked = useRef(false);
-  const dirtyRef = useRef(false);
-  const refreshRef = useRef<(() => void) | undefined>(undefined);
+  const locked = useOwnerRef(scope, false);
+  const dirtyRef = useOwnerRef(scope, false);
+  const refreshRef = useOwnerRef<(() => void) | undefined>(scope, undefined);
   const can = (kind: string) =>
     preview ||
     !!(
@@ -136,7 +138,7 @@ export function RuntimeQueueBar({
         text: current.text,
       };
     });
-  }, [preview, showDemo, zh]);
+  }, [scope, preview, showDemo, zh]);
   useEffect(() => {
     if (preview || !supported) {
       refreshRef.current = undefined;
@@ -192,7 +194,7 @@ export function RuntimeQueueBar({
     if (preview || !supported || !showRefreshIssue || running || pending > 0 || hasCompaction) return;
     const retry = setInterval(() => refreshRef.current?.(), 1500);
     return () => clearInterval(retry);
-  }, [preview, supported, showRefreshIssue, running, pending, hasCompaction]);
+  }, [scope, preview, supported, showRefreshIssue, running, pending, hasCompaction]);
   async function act(
     kind:
       | "session.queue.edit"

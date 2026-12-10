@@ -1,14 +1,15 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { DictationSession, dictationDesktopApi, type DictationSessionOptions } from "./dictationSession";
 import { useSurfaceDocument, surfaceWindow } from "../dock/SurfaceContext";
 
-export function useDictation(options: DictationSessionOptions) {
+export function useDictation(owner: object, options: DictationSessionOptions) {
   const document = useSurfaceDocument(), window = surfaceWindow(document);
   const api = useRef(window.ompStudioChrome);
-  const [session] = useState(() => new DictationSession(options, { api: () => dictationDesktopApi(api.current) }));
+  const session = useMemo(() => new DictationSession(options, { api: () => dictationDesktopApi(api.current) }), [owner]);
   const view = useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   useLayoutEffect(() => { session.setOptions(options); });
-  useEffect(() => { api.current = window.ompStudioChrome; session.connect(); return () => session.disconnect(); }, [session, window]);
+  useLayoutEffect(() => () => session.disconnect(), [session, window]);
+  useEffect(() => { api.current = window.ompStudioChrome; session.connect(); }, [session, window]);
   useEffect(() => { void session.inspect(); }, [session, options.client, options.sessionId, options.available, options.remote]);
   useEffect(() => {
     const hide = () => { if (document.hidden) void session.interrupt(); else void session.refreshRecovery(); };

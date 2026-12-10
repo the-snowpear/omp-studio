@@ -1,8 +1,16 @@
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { useDeferredValue, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RuntimeEpoch, SessionId } from "@omp-studio/studio-protocol";
+import type { StudioClient } from "@omp-studio/client-contract";
 import { ConversationPane } from "./ConversationPane";
-import { SWITCH_LEAVE_MS, SWITCH_REVEAL_MS, SWITCH_SETTLE_FRAMES, SWITCH_WARM_REVEAL_MS, SWITCH_WARM_SETTLE_FRAMES } from "./conversationSwitchPhase";
+import { SWITCH_LEAVE_MS, SWITCH_REVEAL_MS, SWITCH_SETTLE_FRAMES } from "./conversationSwitchPhase";
+import { conversationScrollIdentity } from "./conversationReflow";
+import { CONVERSATION_REVEAL, type ConversationRevealRequest } from "./conversationReveal";
+import type { ConversationReadingMemory } from "./useConversationReading";
+import { ConversationViewContext } from "../conversationWorkspace/Context";
+import { ConversationWorkspaceStore } from "../conversationWorkspace/store";
+import { ExecutionTargetScope, ExecutionTargets, useExecutionTarget } from "../workspaces/ExecutionTargets";
 import type { ConversationSnapshot } from "./conversationEngine";
 import { resetConversation, type HydrateStatus, type TimelineRow } from "./conversationViewModel";
 
@@ -65,7 +73,7 @@ describe("ConversationPane session switch", () => {
     expect(view.queryByText("Retry cancelled")).toBeNull();
   });
 
-  it("uses the current motion tier after the retained conversation changes preference", () => {
+  it("reveals warm switches at either motion tier in the incoming commit", () => {
     vi.useFakeTimers();
     const root = document.documentElement;
     const previous = root.getAttribute("data-perf-tier");
@@ -75,20 +83,12 @@ describe("ConversationPane session switch", () => {
       const phase = () => view.container.querySelector(".convo-body")?.getAttribute("data-phase");
       root.setAttribute("data-perf-tier", "L1");
       view.rerender(pane(snapshot("b", "ready", [userRow("reduced")] )));
-      expect(phase()).toBe("settling");
-      settleLayout();
-      act(() => { vi.advanceTimersByTime(0); });
       expect(phase()).toBe("idle");
+      expect(view.container.querySelector(".convo-body")?.textContent).toContain("reduced");
       root.removeAttribute("data-perf-tier");
       view.rerender(pane(snapshot("c", "ready", [userRow("normal")] )));
-      expect(phase()).toBe("settling");
-      expect(view.container.querySelector(".convo-body")?.getAttribute("data-warm")).toBe("true");
-      act(() => { vi.advanceTimersByTime(SWITCH_WARM_SETTLE_FRAMES * 20); });
-      expect(phase()).toBe("revealing");
-      act(() => { vi.advanceTimersByTime(0); });
-      expect(phase()).toBe("revealing");
-      act(() => { vi.advanceTimersByTime(SWITCH_WARM_REVEAL_MS); });
       expect(phase()).toBe("idle");
+      expect(view.container.querySelector(".convo-body")?.textContent).toContain("normal");
     } finally {
       if (previous === null) root.removeAttribute("data-perf-tier");
       else root.setAttribute("data-perf-tier", previous);
@@ -99,12 +99,39 @@ describe("ConversationPane session switch", () => {
     vi.useFakeTimers();
     const view = render(pane(snapshot("cached", "resyncing", [userRow("Cached transcript")])));
     const body = view.container.querySelector(".convo-body");
-    expect(body?.getAttribute("data-phase")).toBe("settling");
-    expect(body?.getAttribute("data-warm")).toBe("true");
     expect(view.container.querySelector(".convo-veil")).toBeNull();
-    act(() => { vi.advanceTimersByTime(SWITCH_WARM_SETTLE_FRAMES * 20); });
-    expect(body?.getAttribute("data-phase")).toBe("revealing");
+    expect(body?.getAttribute("data-phase")).toBe("idle");
     expect(body?.textContent).toContain("Cached transcript");
+  });
+
+  it("positions a cached document before revealing it when two workspaces share a session ID", async () => {
+    const workspace = new ConversationWorkspaceStore(null), client = {} as StudioClient;
+    const memory: ConversationReadingMemory = { reading: { following: false, rows: 1, conversationSessionId: "same",
+      anchor: { itemId: "Second-item", offset: -12, scrollTop: 320, scrollHeight: 900 } } };
+    function DocumentPane({ id }: { id: string }) {
+      const execution = useExecutionTarget();
+      if (id === "second" && !execution.memory.has("conversation-reading")) execution.memory.set("conversation-reading", memory);
+      const record = { id, title: id, ref: { targetId: null, workspaceId: id, sessionId: "same" } };
+      const context = { document: record, view: undefined, active: true, visible: true, root: document.body, surface: document,
+        header: { title: document.body, actions: document.body }, store: workspace };
+      return <ConversationViewContext.Provider value={context}>{pane(snapshot("same", "resyncing", [userRow(id === "first" ? "First" : "Second")]))}</ConversationViewContext.Provider>;
+    }
+    const tree = (id: string) => <ExecutionTargets client={client}>{() => <ExecutionTargetScope id={null} memoryKey={id}><DocumentPane id={id} /></ExecutionTargetScope>}</ExecutionTargets>;
+    const mounted = render(tree("first"));
+    const scroller = mounted.container.querySelector<HTMLElement>(".convo-scroll")!;
+    const request = Promise.withResolvers<ConversationRevealRequest>();
+    scroller.addEventListener(CONVERSATION_REVEAL, event => {
+      event.preventDefault(); event.stopImmediatePropagation();
+      request.resolve((event as CustomEvent<ConversationRevealRequest>).detail);
+    }, { once: true, capture: true });
+    mounted.rerender(tree("second"));
+    const body = mounted.container.querySelector<HTMLElement>(".convo-body")!;
+    expect(body.textContent).toContain("Second");
+    expect(body.dataset.phase).toBe("settling");
+    const anchor = await request.promise;
+    expect(anchor).toMatchObject({ itemId: "Second-item", offset: -12 });
+    await act(async () => anchor.finish(true));
+    expect(body.dataset.phase).toBe("idle");
   });
 
   it("cross-dissolves through a switch instead of hard-cutting to a placeholder", () => {
@@ -179,6 +206,28 @@ describe("ConversationPane session switch", () => {
     }
     // 同一个骨架 DOM 节点全程没被重建，所以 shimmer 不会跟着每次点击重新起跳。
     expect(view.container.querySelector(".convo-veil")).toBe(first);
+  });
+
+  it("lands on the final body and scroll identity after ten selections spaced 50 ms apart", async () => {
+    vi.useFakeTimers();
+    const snapshots = Array.from({ length: 10 }, (_, index) => snapshot(`burst-${index}`, "ready", [userRow(`Body ${index}`)]));
+    function Burst() {
+      const [selected, setSelected] = useState(0);
+      const body = useDeferredValue(selected);
+      return <>{snapshots.map((_, index) => <button key={index} aria-pressed={selected === index} onClick={() => setSelected(index)}>Session {index}</button>)}{pane(snapshots[body]!)}</>;
+    }
+    const view = render(<Burst />);
+    const position = armScroller(view);
+    for (let index = 0; index < 10; index++) {
+      fireEvent.click(view.getByRole("button", { name: `Session ${index}` }));
+      expect(view.getByRole("button", { name: `Session ${index}` }).getAttribute("aria-pressed")).toBe("true");
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(SWITCH_REVEAL_MS + 40); });
+    expect(view.container.querySelector(".convo-body")?.textContent).toContain("Body 9");
+    expect(view.container.querySelector(".convo-body")?.textContent).not.toContain("Body 8");
+    expect(conversationScrollIdentity(view.container.querySelector<HTMLElement>(".convo-scroll")!)).toBe("burst-9:1:");
+    expect(position.scrollTop).toBe(2000);
   });
 
   it("covers a same-session reload that clears its rows", () => {

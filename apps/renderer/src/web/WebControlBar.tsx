@@ -107,6 +107,12 @@ export function WebControlBar({ holder, demo, busy, onTakeControl, manageOpen, o
       ? zh ? `${holder.name} 正在控制；此设备只读` : `${holder.name} has control; this device is read-only`
       : zh ? "当前没有设备控制工作台" : "No device controls the workbench right now";
   const floating = point !== null;
+  useLayoutEffect(() => {
+    const root = bar.current?.parentElement;
+    if (!root || root.id !== "root" || floating) return;
+    root.classList.add("web-strip-docked");
+    return () => root.classList.remove("web-strip-docked");
+  }, [floating]);
   const primary = holder.kind !== "self" || Boolean(authorizationUrl);
 
   return <aside ref={bar} className={`web-access-strip${floating ? " is-floating" : ""}${dragging ? " is-dragging" : ""}`}

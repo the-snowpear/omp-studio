@@ -1,4 +1,5 @@
-import { useEffect, useImperativeHandle, useRef, useState, type ComponentProps, type CSSProperties, type Ref } from "react";
+import { useSessionLifetime, useOwnerState, useOwnerRef } from "../conversationWorkspace/SessionSurface";
+import { useEffect, useImperativeHandle, useRef, type ComponentProps, type CSSProperties, type Ref } from "react";
 import type { CommandInput } from "@omp-studio/client-contract";
 import type { ScheduledPromptsOperation, ScheduledPromptsReadModel, ScheduledPromptsResultMap, ScheduledPromptWhen } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../AppSelect";
@@ -47,24 +48,25 @@ function previewDeadline(kind: "duration" | "clock" | "reset", value: string): n
 }
 
 export function ScheduledPromptsBar({ client, sessionId, capabilities, available, pending, running, showDemo = true, ref, openRequest }: ScheduledPromptsBarProps) {
+  const { scope } = useSessionLifetime();
   const { preview, marks } = usePreviewMode();
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const locale = useRef(zh);
   locale.current = zh;
-  const [model, setModel] = useState<ScheduledPromptsReadModel>({ sessionId: "", prompts: [] });
-  const [open, setOpen] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [kind, setKind] = useState<"duration" | "clock" | "reset">("duration");
-  const [duration, setDuration] = useState("10m");
-  const [clock, setClock] = useState("09:00");
-  const [text, setText] = useState("");
-  const [now, setNow] = useState(Date.now);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>();
+  const [model, setModel] = useOwnerState<ScheduledPromptsReadModel>(scope, { sessionId: "", prompts: [] });
+  const [open, setOpen] = useOwnerState(scope, false);
+  const [adding, setAdding] = useOwnerState(scope, false);
+  const [kind, setKind] = useOwnerState<"duration" | "clock" | "reset">(scope, "duration");
+  const [duration, setDuration] = useOwnerState(scope, "10m");
+  const [clock, setClock] = useOwnerState(scope, "09:00");
+  const [text, setText] = useOwnerState(scope, "");
+  const [now, setNow] = useOwnerState(scope, Date.now);
+  const [busy, setBusy] = useOwnerState(scope, false);
+  const [error, setError] = useOwnerState<unknown>(scope);
   const epoch = useRef(0);
-  const lock = useRef(false);
-  const requested = useRef<ScheduledPromptsBarProps["openRequest"]>(undefined);
+  const lock = useOwnerRef(scope, false);
+  const requested = useOwnerRef<ScheduledPromptsBarProps["openRequest"]>(scope, undefined);
   const promptInput = useRef<HTMLTextAreaElement>(null);
   const can = (id: string) => preview || !!(available && sessionId && capabilities?.capabilities.some(row => row.id === id && row.grade !== "unavailable"));
   const supported = can("session.schedule.list");
@@ -85,7 +87,7 @@ export function ScheduledPromptsBar({ client, sessionId, capabilities, available
     return () => { epoch.current++; };
   }, [client, sessionId, preview, showDemo]);
 
-  const previousZh = useRef(zh);
+  const previousZh = useOwnerRef(scope, zh);
   useEffect(() => {
     const oldZh = previousZh.current;
     previousZh.current = zh;
@@ -96,7 +98,7 @@ export function ScheduledPromptsBar({ client, sessionId, capabilities, available
       const index = before.findIndex(item => item.id === row.id && item.text === row.text);
       return index < 0 ? row : { ...row, text: after[index]!.text };
     }) }));
-  }, [preview, zh]);
+  }, [scope, preview, zh]);
 
   useEffect(() => {
     if (preview || !supported) return;
@@ -121,15 +123,15 @@ export function ScheduledPromptsBar({ client, sessionId, capabilities, available
     if (!hasPrompts) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [hasPrompts]);
+  }, [scope, hasPrompts]);
 
   useEffect(() => {
     if (!(supported || preview) || !openRequest || requested.current === openRequest) return;
     requested.current = openRequest;
     if (openRequest.view === "add" && can("session.schedule.add")) setAdding(true);
     else setOpen(true);
-  }, [openRequest, supported, preview]);
-  useEffect(() => { if (adding) promptInput.current?.focus(); }, [adding]);
+  }, [scope, openRequest, supported, preview]);
+  useEffect(() => { if (adding) promptInput.current?.focus(); }, [scope, adding]);
 
   async function act(action: ScheduledPromptAction): Promise<boolean> {
     if (lock.current || !can(action.kind)) return false;

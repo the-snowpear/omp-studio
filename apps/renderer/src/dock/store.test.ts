@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { builtInPresets, createDefaultLayout, locatePanel } from "./model";
 import { DockStore, dockProjectKey } from "./store";
 import type { DockScope } from "./types";
+import { WorkbenchWindows } from "./windows";
 
 class MemoryStorage implements Storage {
   readonly data = new Map<string, string>();
@@ -368,6 +369,24 @@ describe("dock persistence and session scope", () => {
 });
 
 describe("dock presets and preview", () => {
+  it("rebinds a view's document and scope without publishing the previous conversation's tool layout", () => {
+    const store = new DockStore(null), windows = new WorkbenchWindows();
+    store.updatePreferences({ inherit: false });
+    const releaseFirst = store.bindWindows(windows, "document-a", "A", { scope: a, preview: false });
+    store.dispatch({ type: "move", panels: ["git"], target: { region: "float" } });
+    const original = windows.getSnapshot().records.find(record => record.content.kind === "tools")!;
+    expect(original.content.documentId).toBe("document-a");
+    releaseFirst();
+    const published: string[][] = [];
+    const stop = windows.subscribe(() => published.push(windows.getSnapshot().records.filter(record => record.content.kind === "tools").map(record => record.content.documentId)));
+    const releaseNext = store.bindWindows(windows, "document-b", "B", { scope: b, preview: false });
+    expect(store.getSnapshot().scope).toEqual(b);
+    expect(store.getSnapshot().layout.floats).toHaveLength(0);
+    expect(windows.get(original.id)?.content.documentId).toBe("document-a");
+    expect(published.flat()).not.toContain("document-b");
+    releaseNext(); stop(); store.dispose();
+  });
+
   it("saves, renames and updates custom templates without implicitly modifying them", () => {
     const { store, storage } = setup();
     openGit(store);

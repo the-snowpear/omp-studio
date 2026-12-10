@@ -1,4 +1,4 @@
-import { conversationDockScope, conversationKey, conversationVisible, type ConversationDocument, type ConversationRef, type ConversationView, type ConversationWorkspaceLayout, type Rect } from "./model";
+import { conversationDockScope, conversationDocumentMemoryKey, conversationKey, conversationVisible, type ConversationDocument, type ConversationRef, type ConversationView, type ConversationWorkspaceLayout, type MountedConversationView, type Rect } from "./model";
 import { conversationPanelId, type DockPinMode, type DockTarget } from "../dock/types";
 import type { SessionHistoryEntry, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { ProjectHistoryStore } from "../sidebar/useProjectHistories";
@@ -64,6 +64,7 @@ export class ConversationWorkspaceStore {
   private pendingDock = new Map<string, DockTarget>();
   private closedDocuments = new Set<string>();
   private restoredDraftDocuments = new Set<string>();
+  private retainedToolViews = new Map<string, string>();
   private metadata = initial();
   private state: ConversationWorkspaceLayout;
   private listeners = new Set<() => void>();
@@ -120,6 +121,13 @@ export class ConversationWorkspaceStore {
       return ownerId;
     };
     this.manager.subscribe(() => {
+      const records = this.manager.getSnapshot().records;
+      const views = new Set(records.filter(record => record.content.kind === "conversation").map(record => record.id));
+      const tools = new Set(records.filter(record => record.content.kind === "tools").map(record => record.content.documentId));
+      for (const view of this.state.views) {
+        if (!views.has(view.id) && tools.has(view.documentId)) this.retainedToolViews.set(view.documentId, view.id);
+      }
+      for (const documentId of this.retainedToolViews.keys()) if (!tools.has(documentId)) this.retainedToolViews.delete(documentId);
       this.pruneClosedDocuments();
       this.publish();
     });
@@ -140,6 +148,21 @@ export class ConversationWorkspaceStore {
     return { ...this.metadata, views: layout.records.filter(record => record.content.kind === "conversation").map(asView), snap: layout.snap, snapAssistCell: layout.assist };
   }
   getSnapshot = () => this.state;
+  /** Stable UI lifetimes, including documents retained only by independent tools. */
+  mountedViews(): MountedConversationView[] {
+    const documents = new Map(this.state.documents.map(document => [document.id, document]));
+    const viewed = new Set(this.state.views.map(view => view.documentId));
+    const views = this.state.views.flatMap(view => {
+      const document = documents.get(view.documentId);
+      return document ? [{ key: `view:${view.id}`, document, view }] : [];
+    });
+    const tools = new Set(this.manager.getSnapshot().records.filter(record => record.content.kind === "tools").map(record => record.content.documentId));
+    return [...views, ...[...tools].flatMap(id => {
+      const document = documents.get(id);
+      const retained = this.retainedToolViews.get(id);
+      return document && !viewed.has(id) ? [{ key: retained ? `view:${retained}` : `tools:${id}`, document }] : [];
+    })];
+  }
   /** Keep lightweight identity/draft memory, not a mounted application per past selection. */
   mountedDocuments() {
     const referenced = new Set(this.manager.getSnapshot().records.map(record => record.content.documentId));
@@ -148,7 +171,7 @@ export class ConversationWorkspaceStore {
   getDiagnostics(deep = false) {
     const referenced = new Set(this.manager.getSnapshot().records.map(record => record.content.documentId));
     return { documents: this.state.documents.length, mountedDocuments: this.mountedDocuments().length, views: this.state.views.length,
-      unreferencedDocuments: this.state.documents.filter(document => !referenced.has(document.id)).length,
+      unreferencedDocuments: this.state.documents.filter(document => !referenced.has(document.id)).length, retainedToolOwners: this.retainedToolViews.size,
       listeners: this.listeners.size, ...this.hosts.getDiagnostics(deep) };
   }
   enablePersistence() { this.persistenceEnabled = true; }
@@ -201,7 +224,7 @@ export class ConversationWorkspaceStore {
     if (this.demo || !this.persistenceEnabled) return;
     const windowLayout = this.manager.getSnapshot();
     const open = new Set(windowLayout.records.map(record => record.content.documentId));
-    const documents = this.metadata.documents.filter(doc => open.has(doc.id)).map(({ page, pagePhase, route, ...doc }) => {
+    const documents = this.metadata.documents.filter(doc => open.has(doc.id)).map(({ page, pagePhase, route, initialWorkspaceId, ...doc }) => {
       const ref = { ...doc.ref };
       const persistentDraft = ref.draftId !== undefined && (this.draftPresence(ref.targetId, ref.draftId)
         || (this.restoredDraftDocuments.has(doc.id) && !sessionComposerDraftBook(ref.targetId, false).hydrated));
@@ -293,7 +316,7 @@ export class ConversationWorkspaceStore {
     const prev = this.geometry;
     const changed = prev.workbench.x !== workbench.x || prev.workbench.y !== workbench.y || prev.workbench.width !== workbench.width || prev.workbench.height !== workbench.height
       || prev.canvas.x !== canvas.x || prev.canvas.y !== canvas.y || prev.canvas.width !== canvas.width || prev.canvas.height !== canvas.height;
-    this.manager.geometry = { workbench, canvas };
+    if (changed) this.manager.geometry = { workbench, canvas };
     if (this.legacyCoordinates && canvas.width && canvas.height) {
       this.legacyCoordinates = false;
       this.metadata = { ...this.metadata, coordinateVersion: 1 };
@@ -392,13 +415,15 @@ export class ConversationWorkspaceStore {
       if (existing) {
         if (title !== undefined) this.manager.patch(existing.id, { title: document.title });
         if (placement === "float" && existing.placement === "main") this.float(existing.id, rect);
-        this.focus(existing.id);
+        if (placement === "current" && existing.placement === "main" && existing.id === this.state.activeViewId && !existing.minimized) this.activate(existing.id);
+        else this.focus(existing.id);
         this.publish();
         return existing.id;
       }
       // A minimized view is not "current": reusing it would swap out a conversation the user only put away.
       const current = this.state.views.find(view => view.id === this.state.activeViewId && !view.minimized);
       if (placement === "current" && current) {
+        this.hosts.captureViewReading(current.id);
         this.manager.patch(current.id, { content: { kind: "conversation", documentId: document.id }, title: document.title, minimized: false });
         this.activate(current.id);
         this.publish();
@@ -415,8 +440,15 @@ export class ConversationWorkspaceStore {
     const current = this.metadata.documents.find(doc => doc.id === id);
     if (!current || !documentPatchChanged(current, patch)) return;
     this.batch(() => {
-      this.metadata = { ...this.metadata, documents: this.metadata.documents.map(doc => doc.id === id ? { ...doc, ...patch } : doc) };
+      const next = { ...current, ...patch };
+      if (patch.ref && current.initialWorkspaceId === undefined && current.ref.workspaceId !== undefined && current.ref.workspaceId !== patch.ref.workspaceId) {
+        next.initialWorkspaceId = current.ref.workspaceId;
+      }
       const view = this.state.views.find(view => view.documentId === id);
+      if (view && patch.ref && (next.ref.targetId !== current.ref.targetId || conversationDocumentMemoryKey(next) !== conversationDocumentMemoryKey(current))) {
+        this.hosts.captureViewReading(view.id);
+      }
+      this.metadata = { ...this.metadata, documents: this.metadata.documents.map(doc => doc.id === id ? next : doc) };
       if (view && patch.title !== undefined) this.manager.patch(view.id, { title: patch.title });
       this.publish();
     });
@@ -425,7 +457,10 @@ export class ConversationWorkspaceStore {
     this.pendingDock.delete(id);
     const record = this.manager.get(id);
     if (record) {
-      if (record.content.kind === "conversation") this.closedDocuments.add(record.content.documentId);
+      if (record.content.kind === "conversation") {
+        this.hosts.captureViewReading(id);
+        this.closedDocuments.add(record.content.documentId);
+      }
       this.hosts.existing(record.content.documentId)?.tools?.store.removeConversationPanel(id);
     }
     this.manager.remove(id); this.pruneClosedDocuments(); this.settleActive();
@@ -457,7 +492,10 @@ export class ConversationWorkspaceStore {
     const record = this.manager.get(id);
     if (record?.placement === "docked") this.hosts.existing(record.content.documentId)?.tools?.store.removeConversationPanel(id);
     this.manager.transaction(() => {
-      for (const record of this.manager.getSnapshot().records) if (record.placement === "main" && record.id !== id) this.manager.remove(record.id);
+      for (const record of this.manager.getSnapshot().records) if (record.placement === "main" && record.id !== id) {
+        this.hosts.captureViewReading(record.id);
+        this.manager.remove(record.id);
+      }
       this.manager.float(id);
       this.manager.patch(id, { placement: "main", pin: "none" });
     });
@@ -467,6 +505,7 @@ export class ConversationWorkspaceStore {
     this.manager.setPin(id, pin);
   }
   setWindow(id: string, patch: Partial<Pick<ConversationView, "rect" | "nativeRect" | "minimized" | "maximized">>) {
+    if (patch.minimized) this.hosts.captureViewReading(id);
     this.manager.transaction(() => {
       if (patch.rect) this.manager.float(id, patch.rect);
       if (patch.minimized) this.manager.minimize(id);

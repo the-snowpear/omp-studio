@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { isInaccessible } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ClientContextScope, ClientTransport, SessionId } from "@omp-studio/client-contract";
+import type { ClientContextScope, ClientTransport, QueryInput, SessionId } from "@omp-studio/client-contract";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import { App } from "../App";
@@ -13,6 +13,7 @@ import { WORKSPACE_STORAGE_KEY } from "./store";
 import { dragPreview } from "../dock/dragPreview";
 import { createDefaultLayout, dockReducer } from "../dock/model";
 import { __resetComposerDraftBooksForTests } from "../composer/draftStore";
+import { collectRendererResources } from "../rendererResources";
 
 // Keep the real shell, dock hosts and Composer; page bodies and PTY contents
 // are outside these window flows and have their own suites.
@@ -25,7 +26,7 @@ vi.mock("../TerminalPane", () => ({ TerminalPane: () => null }));
 vi.setConfig({ testTimeout: 15_000 });
 
 afterEach(() => { cleanup(); __resetComposerDraftBooksForTests(); localStorage.clear(); window.history.replaceState(null, "", "/"); __resetAppSettingsForTests(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-function client(options: { delayContext?: Promise<void>; bootstrap?: () => void; openContext?: (scope: ClientContextScope) => void; openProjectContext?: () => void; reportActiveProject?: boolean; reportContextSession?: boolean; historyCount?: number } = {}) {
+function client(options: { delayContext?: Promise<void>; delayTranscript?: Promise<void>; bootstrap?: () => void; openContext?: (scope: ClientContextScope) => void; openProjectContext?: () => void; reportActiveProject?: boolean; reportContextSession?: boolean; historyCount?: number } = {}) {
   const workspaceId = contractFixtures.bootstrap.residents!.residents[0]!.workspaceId;
   const transport: ClientTransport = {
     openContext: async scope => { if (scope.sessionId) options.openContext?.(scope); else options.openProjectContext?.(); return { ...transport, bootstrap: async () => {
@@ -42,6 +43,10 @@ function client(options: { delayContext?: Promise<void>; bootstrap?: () => void;
     bootstrap: async () => { options.bootstrap?.(); const value = structuredClone(contractFixtures.bootstrap); return { ...value, selected: { ...value.selected, workspaceId } }; },
     query: async request => {
       const response = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as any;
+      if (request.queryName === "session.transcript.readPage") {
+        if (options.delayTranscript) await options.delayTranscript;
+        response.result.sessionId = (request.input as QueryInput<"session.transcript.readPage">).sessionId;
+      }
       if (request.queryName === "projects.list") response.result.workspaces = [{ workspaceId, name: "First project", active: true, lastOpenedAt: "2026-11-04T00:00:00.000Z" }, { workspaceId: "ws-second", name: "Second project", active: false, lastOpenedAt: "2026-11-04T00:00:00.000Z" }];
       // The desktop Host also names the active project; the shared fixture omits it.
       if (request.queryName === "projects.list" && options.reportActiveProject) response.result.activeWorkspaceId = workspaceId;
@@ -63,7 +68,7 @@ function client(options: { delayContext?: Promise<void>; bootstrap?: () => void;
   };
   return new StudioClientImpl(transport);
 }
-async function mount(preview = false, input = client()) {
+async function mount(preview = false, input = client(), workbenchResizes?: Set<() => void>) {
   window.history.replaceState(null, "", preview ? "?preview=1&marks=off" : "/");
   localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
@@ -80,7 +85,17 @@ async function mount(preview = false, input = client()) {
   __resetAppSettingsForTests(JSON.stringify({ language: "en", restoreLastSession: false, startupPage: "workbench" }));
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("PointerEvent", MouseEvent);
-  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("ResizeObserver", class {
+    deliver?: () => void;
+    constructor(readonly notify: ResizeObserverCallback) {}
+    observe(target: Element) {
+      if (!workbenchResizes || !target.matches(".adaptive-workbench")) return;
+      this.deliver = () => this.notify([{ target, contentRect: target.getBoundingClientRect() } as ResizeObserverEntry], this as unknown as ResizeObserver);
+      workbenchResizes.add(this.deliver);
+    }
+    unobserve() {}
+    disconnect() { if (this.deliver) workbenchResizes?.delete(this.deliver); }
+  });
   // JSDOM has no hit testing; each flow can supply its own elements under the pointer.
   Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [] });
   vi.stubGlobal("URL", class extends URL {
@@ -117,6 +132,7 @@ describe("conversation windows", () => {
     fireEvent.keyDown(editor, { key: "o", code: "KeyO", ctrlKey: true, shiftKey: true });
     await waitFor(() => expect(floating.querySelector<HTMLElement>(".cw-document")?.dataset.conversationDocument).not.toBe(originalDocument));
     await waitFor(() => expect(floating.querySelector("[contenteditable=true]")).not.toBeNull());
+    expect(floating.querySelector("[contenteditable=true]")).toBe(editor);
     expect(document.querySelectorAll(".dock-conversation-window")).toHaveLength(windowCount);
     expect([floating.style.left, floating.style.top, floating.style.width, floating.style.height]).toEqual(position);
     expect(floating.querySelector("[contenteditable=true]")!.textContent).toBe("");
@@ -415,6 +431,7 @@ describe("conversation windows", () => {
     expect(openContext).toHaveBeenCalledTimes(initialContextCount);
   });
   it.each([false, true])("keeps dragging a tool card when the window preview replaces its source with a compact rail (preview=%s)", async preview => {
+    const resizes = new Set<() => void>();
     vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function(this: Element) {
       return this.matches(".adaptive-workbench") ? this.closest(".dock-layout-preview") ? 694 : 1392 : 0;
     });
@@ -436,7 +453,7 @@ describe("conversation windows", () => {
       return [this.getBoundingClientRect()] as unknown as DOMRectList;
     });
     const bootstrap = vi.fn();
-    await mount(preview, client({ bootstrap }));
+    await mount(preview, client({ bootstrap }), resizes);
     fireEvent.click(screen.getByRole("button", { name: /^Conversation tools$/ }));
     await waitFor(() => expect(document.querySelector(".dock-rail-expanded")).not.toBeNull());
     Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [] });
@@ -449,7 +466,7 @@ describe("conversation windows", () => {
       fireEvent.pointerDown(source, { button: 0, clientX: 1450, clientY: 146 });
       fireEvent.pointerMove(window, { clientX: 350, clientY: 440 });
       await waitFor(() => expect(document.querySelector(".dock-layout-preview .cw-document")).toBe(body));
-      fireEvent.resize(window);
+      act(() => { for (const deliver of resizes) deliver(); });
       await waitFor(() => expect(document.querySelector(".dock-rail-compact")).not.toBeNull());
       expect(source.isConnected).toBe(false);
       const beforeMove = dragPreview.snapshot();
@@ -461,7 +478,7 @@ describe("conversation windows", () => {
       if (cancel) fireEvent.keyDown(window, { key: "Escape" });
       else fireEvent.pointerUp(window, { clientX: 352, clientY: 442 });
       await waitFor(() => expect(dragPreview.snapshot()).toBeNull());
-      fireEvent.resize(window);
+      act(() => { for (const deliver of resizes) deliver(); });
       await waitFor(() => expect(body.closest(cancel ? ".cw-main-conversation" : ".cw-snap-surface .dock-conversation-window")).not.toBeNull());
       if (cancel) await waitFor(() => expect(document.querySelector(".dock-rail-expanded")).not.toBeNull());
       else expect(document.querySelector('.cw-snap-surface [data-dock-float] [data-dock-slot="environment"]')).not.toBeNull();
@@ -622,6 +639,7 @@ describe("conversation windows", () => {
     fireEvent.keyDown(window, { key: "Escape" });
   });
   it.each([false, true])("restores the expanded rail before hit-testing a drag from the right sidebar (preview=%s)", async preview => {
+    const resizes = new Set<() => void>();
     vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function(this: Element) {
       return this.matches(".adaptive-workbench") ? this.closest(".dock-layout-preview") ? 694 : 1392 : 0;
     });
@@ -646,7 +664,7 @@ describe("conversation windows", () => {
     vi.spyOn(HTMLElement.prototype, "getClientRects").mockImplementation(function(this: HTMLElement) {
       return [this.getBoundingClientRect()] as unknown as DOMRectList;
     });
-    await mount(preview);
+    await mount(preview, client(), resizes);
     fireEvent.click(screen.getByRole("button", { name: /^Conversation tools$/ }));
     await waitFor(() => expect(document.querySelector(".dock-rail-expanded")).not.toBeNull());
     Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: (x: number, y: number) => {
@@ -676,7 +694,7 @@ describe("conversation windows", () => {
         expect(document.querySelector(".dock-layout-preview")).not.toBeNull();
       }
       // The borrowed conversation is narrower; deliver its pending layout measurement.
-      fireEvent.resize(window);
+      act(() => { for (const deliver of resizes) deliver(); });
       await waitFor(() => expect(document.querySelector(".dock-rail-compact")).not.toBeNull());
       for (const x of [1650, 1651, 1650, 1651]) {
         const previous = dragPreview.snapshot();
@@ -700,16 +718,25 @@ describe("conversation windows", () => {
     const body = document.querySelector(".cw-main-conversation .cw-document")!;
     drag(document.querySelector(".topbar")!);
     await waitFor(() => expect(document.querySelector(".dock-drag-preview")).toBeNull());
-    const first = body.closest(".dock-conversation-window");
+    const first = body.closest<HTMLElement>(".dock-conversation-window")!;
+    const firstEditor = first.querySelector<HTMLElement>("[contenteditable=true]")!;
+    firstEditor.focus(); firstEditor.textContent = "First window draft"; fireEvent.input(firstEditor);
     const rowTitle = preview ? "Audit and fix OSS" : "Second conversation";
     const row = () => [...document.querySelectorAll("#projectList .thread")].find(element => element.textContent?.includes(rowTitle))!;
     fireEvent.click(row());
     await waitFor(() => expect(document.querySelectorAll(".dock-conversation-window")).toHaveLength(2));
     await waitFor(() => expect(document.querySelector(".cw-content-loading")).toBeNull());
-    expect(first?.querySelector(".cw-document")).toBe(body);
+    expect(first.querySelector(".cw-document")).toBe(body);
+    const second = [...document.querySelectorAll<HTMLElement>(".dock-conversation-window")].find(element => element !== first)!;
+    const secondEditor = second.querySelector<HTMLElement>("[contenteditable=true]")!;
+    secondEditor.focus(); secondEditor.textContent = "Second window draft"; fireEvent.input(secondEditor);
+    fireEvent.pointerDown(firstEditor); firstEditor.focus();
     const owners = [...document.querySelectorAll<HTMLElement>(".dock-conversation-window .cw-document")].map(element => element.dataset.conversationDocument);
     fireEvent.click(row());
     expect(document.querySelectorAll(".dock-conversation-window")).toHaveLength(2);
+    expect(second.contains(document.activeElement)).toBe(true);
+    expect(firstEditor.textContent).toBe("First window draft");
+    expect(secondEditor.textContent).toBe("Second window draft");
     expect([...document.querySelectorAll<HTMLElement>(".dock-conversation-window .cw-document")].map(element => element.dataset.conversationDocument)).toEqual(owners);
     expect(document.querySelectorAll("#sidebar, #sidePanel, #bottomPanel, .bp-reveal")).toHaveLength(4);
   });
@@ -727,10 +754,9 @@ describe("conversation windows", () => {
     expect(editor.textContent).toBe("空白工作区保留草稿");
   });
   it("keeps the shell and cached directory present during delayed context loading without reconnecting on focus", async () => {
-    let finish!: () => void;
-    const delayContext = new Promise<void>(resolve => { finish = resolve; });
+    const context = Promise.withResolvers<void>(), archive = Promise.withResolvers<void>();
     const bootstrap = vi.fn(), openContext = vi.fn();
-    await mount(false, client({ delayContext, bootstrap, openContext }));
+    await mount(false, client({ delayContext: context.promise, delayTranscript: archive.promise, bootstrap, openContext }));
     await waitFor(() => expect([...document.querySelectorAll("#projectList .thread")].some(row => row.textContent?.includes("Second conversation"))).toBe(true));
     const main = document.querySelector<HTMLElement>(".cw-main-conversation")!;
     const rows = document.querySelectorAll("#projectList .thread").length;
@@ -742,9 +768,13 @@ describe("conversation windows", () => {
     expect(document.querySelector(".dock-conversation-window .cw-content-loading")).not.toBeNull();
     expect(document.querySelector(".dock-conversation-window .topbar")).toBeNull();
     expect(screen.queryByText("Requesting bootstrap…")).toBeNull();
-    finish();
-    await waitFor(() => expect(document.querySelector(".cw-content-loading")).toBeNull());
     const floating = document.querySelector<HTMLElement>(".dock-conversation-window")!;
+    await act(async () => archive.resolve());
+    await waitFor(() => expect(floating.querySelector(".convo-body")?.textContent).toContain("world"));
+    expect(floating.querySelector(".cw-content-loading")).toBeNull();
+    expect(floating.querySelector("#appRoot")?.getAttribute("aria-busy")).toBe("true");
+    await act(async () => context.resolve());
+    await waitFor(() => expect(floating.querySelector("#appRoot")?.getAttribute("aria-busy")).toBe("false"));
     const calls = bootstrap.mock.calls.length;
     for (let index = 0; index < 3; index++) { fireEvent.pointerDown(main); fireEvent.pointerDown(floating); }
     drag(floating.querySelector(".dock-float-titlebar")!, true);
@@ -843,12 +873,23 @@ describe("conversation windows", () => {
     expect(document.querySelector<HTMLElement>(".cw-shared-bottom")?.dataset.conversationOwner).toBe(ownedDocument);
     const tool = document.querySelector<HTMLElement>("[data-dock-float]")!;
     expect(Number(tool.style.zIndex)).toBeGreaterThan(Math.max(...[...document.querySelectorAll<HTMLElement>(".dock-conversation-window")].map(frame => Number(frame.style.zIndex))));
+    const engineCount = collectRendererResources()["engines.active"]!;
     fireEvent.click(within(floating).getByRole("button", { name: "Close conversation view" }));
     await waitFor(() => expect(floating.isConnected).toBe(false));
     await waitFor(() => expect(tool.isConnected).toBe(true));
+    const remainingEditors = [...document.querySelectorAll("[contenteditable=true]")];
+    const retainedOwner = () => [...document.querySelectorAll<HTMLElement>(".cw-document")].find(node => node.dataset.conversationDocument === ownedDocument);
+    expect(retainedOwner()?.isConnected).toBe(true);
+    expect(retainedOwner()?.querySelector("[contenteditable=true]")).toBeNull();
+    await waitFor(() => expect(collectRendererResources()["engines.active"]).toBe(engineCount - 1));
+    await waitFor(() => expect(window.ompSessionPerf.snapshot(true).counters["real.detachedNodes"]).toBe(0));
     fireEvent.pointerDown(tool);
     expect(document.querySelector<HTMLElement>(".cw-shared-conversationTitle")?.dataset.conversationOwner).toBe(ownedDocument);
     expect(document.querySelector<HTMLElement>(".cw-shared-right")?.dataset.conversationOwner).toBe(ownedDocument);
+    fireEvent.click(within(tool).getByRole("button", { name: "Hide window group" }));
+    await waitFor(() => expect(retainedOwner()).toBeUndefined());
+    for (const editor of remainingEditors) expect(editor.isConnected).toBe(true);
+    expect(window.ompSessionPerf.snapshot(true).counters["real.detachedNodes"]).toBe(0);
   }, 10_000);
   it("expands, collapses and re-expands the active project from its sidebar row", async () => {
     // Regression: the toggle routed a collapsed project through selectProject,
@@ -1119,12 +1160,16 @@ describe("conversation windows", () => {
     drag([...document.querySelectorAll<HTMLElement>("#projectList .thread")].find(row => !row.classList.contains("active") && !row.textContent?.includes("pi-web updates"))!);
     await waitFor(() => expect(document.querySelectorAll(".dock-conversation-window")).toHaveLength(2));
     const second = [...document.querySelectorAll<HTMLElement>(".dock-conversation-window")].find(frame => frame !== first)!;
+    const closedEditor = second.querySelector<HTMLElement>("[contenteditable=true]")!;
+    const engines = collectRendererResources()["engines.active"] ?? 0;
     fireEvent.pointerDown(first);
     fireEvent.pointerDown(second);
     fireEvent.pointerEnter(main);
     expect(document.querySelector<HTMLElement>(".cw-shared-right")?.dataset.conversationOwner).toBe(second.querySelector<HTMLElement>(".cw-document")!.dataset.conversationDocument);
     fireEvent.click(within(second).getByRole("button", { name: "Close conversation view" }));
     await waitFor(() => expect(document.querySelector<HTMLElement>(".cw-shared-right")?.dataset.conversationOwner).toBe(owner));
+    await waitFor(() => expect(closedEditor.isConnected).toBe(false));
+    await waitFor(() => expect(collectRendererResources()["engines.active"] ?? 0).toBeLessThan(engines));
     fireEvent.click(within(first).getByRole("button", { name: "Minimize window" }));
     await waitFor(() => expect(document.querySelector<HTMLElement>(".cw-shared-right")?.dataset.conversationOwner).toBe(mainOwner));
     expect(document.querySelectorAll("#sidebar, #sidePanel, #bottomPanel, .bp-reveal")).toHaveLength(4);
@@ -1188,7 +1233,7 @@ describe("conversation windows", () => {
   it("keeps the tabs usable while a new conversation window is still loading", async () => {
     let finish!: () => void;
     const delayContext = new Promise<void>(resolve => { finish = resolve; });
-    await mount(false, client({ delayContext }));
+    await mount(false, client({ delayContext, delayTranscript: delayContext }));
     await waitFor(() => expect([...document.querySelectorAll("#projectList .thread")].some(row => row.textContent?.includes("Second conversation"))).toBe(true));
     drag(document.querySelector(".topbar")!);
     await waitFor(() => expect(windows()).toHaveLength(1));

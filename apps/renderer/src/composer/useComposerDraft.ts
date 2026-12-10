@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useLayoutEffect } from "react";
+import { useOwnerRef } from "../conversationWorkspace/SessionSurface";
 import { snapshotIsEmpty } from "./serialize";
 import type { ComposerSnapshot } from "./types";
 
 const DRAFT_PUBLISH_MS = 140;
+const standalone = {};
 
 /** Only empty/content, image and capsule boundaries need an immediate render. */
 function draftStatus(snapshot: ComposerSnapshot): number {
@@ -16,19 +18,20 @@ export function useComposerDraft(
   initial: ComposerSnapshot,
   onPublish: (snapshot: ComposerSnapshot) => void,
   onDeferredPublish = onPublish,
+  scope: object = standalone,
 ) {
-  const draftLive = useRef(initial);
-  const publishedStatus = useRef<number | undefined>(undefined);
+  const draftLive = useOwnerRef(scope, initial);
+  const publishedStatus = useOwnerRef<number | undefined>(scope, undefined);
   if (publishedStatus.current === undefined) publishedStatus.current = draftStatus(initial);
-  const publishTo = useRef({ immediate: onPublish, deferred: onDeferredPublish });
+  const publishTo = useOwnerRef(scope, { immediate: onPublish, deferred: onDeferredPublish });
   publishTo.current = { immediate: onPublish, deferred: onDeferredPublish };
-  const timer = useRef(0);
+  const timer = useOwnerRef(scope, 0);
 
   const cancel = useCallback(() => {
     if (timer.current === 0) return;
     window.clearTimeout(timer.current);
     timer.current = 0;
-  }, []);
+  }, [timer]);
 
   const publishDraft = useCallback((next: ComposerSnapshot, immediate = false) => {
     draftLive.current = next;
@@ -44,10 +47,10 @@ export function useComposerDraft(
       publishedStatus.current = status;
       publishTo.current.deferred(draftLive.current);
     }, DRAFT_PUBLISH_MS);
-  }, [cancel]);
+  }, [cancel, draftLive, publishedStatus, publishTo, timer]);
 
   const commitDraft = useCallback((next: ComposerSnapshot) => publishDraft(next, true), [publishDraft]);
-  useEffect(() => cancel, [cancel]);
+  useLayoutEffect(() => cancel, [cancel]);
 
   return { draftLive, publishDraft, commitDraft };
 }

@@ -73,7 +73,9 @@ try {
         workingSetBytes = $process.WorkingSet64; privateCommitBytes = $process.PrivateMemorySize64;
         privateWorkingSetBytes = $privateWorkingSets[[int]$row.ProcessId]; cpuTotalMs = $cpu }
     }
-    $writer.WriteLine((@{ type = 'sample'; atMs = $watch.ElapsedMilliseconds; roles = $groups; processes = $processes } | ConvertTo-Json -Compress -Depth 5))
+    # Reuse the process inventory above. Only a count leaves the sampler.
+    $builds = @($rows | Where-Object { $_.Name -eq 'node.exe' -and $_.CommandLine -match '(vitest\.mjs|typescript[/\\]bin[/\\]tsc|vite\.js.+build|scripts[/\\]check\.mjs)' })
+    $writer.WriteLine((@{ type = 'sample'; atMs = $watch.ElapsedMilliseconds; roles = $groups; processes = $processes; buildOrTestProcesses = $builds.Count } | ConvertTo-Json -Compress -Depth 5))
     $writer.Flush()
     Start-Sleep -Seconds $IntervalSeconds
   }

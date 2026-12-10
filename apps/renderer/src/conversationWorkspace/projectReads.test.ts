@@ -1,9 +1,62 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { ClientEvent, ConversationTranscriptReadPage, SessionId, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
-import { acquireProjectReads, bindProjectReads, DisplayCache, invalidateProjectHistoryReads, WARM_SESSION_BUDGET } from "./projectReads";
+import { acquireProjectReads, bindProjectReads, DisplayCache, getConnectionCached, invalidateProjectHistoryReads, prefetchConversationPage, readConnectionCached, WARM_SESSION_BUDGET } from "./projectReads";
 
 afterEach(() => vi.useRealTimers());
+
+it("shares display DTOs across temporary clients while isolating workspace, session, locale, target and authority", async () => {
+  vi.useFakeTimers();
+  const root = { subscribe: () => () => {} } as unknown as StudioClient;
+  const a = acquireProjectReads(root, "one" as WorkspaceId), b = acquireProjectReads(root, "two" as WorkspaceId);
+  const other = acquireProjectReads({ subscribe: () => () => {} } as unknown as StudioClient, "one" as WorkspaceId);
+  const first = {} as StudioClient, replacement = {} as StudioClient, secondProject = {} as StudioClient, otherTarget = {} as StudioClient;
+  bindProjectReads(first, a.reads); bindProjectReads(replacement, a.reads); bindProjectReads(secondProject, b.reads); bindProjectReads(otherTarget, other.reads);
+  const scope = { sessionId: "session", locale: "zh" }, load = vi.fn(async () => ({ title: "display" }));
+  try {
+    const original = await readConnectionCached(first, "session.titles.inspect", scope, load);
+    expect(await readConnectionCached(replacement, "session.titles.inspect", scope, load)).toBe(original);
+    expect(load).toHaveBeenCalledOnce();
+    expect(getConnectionCached(secondProject, "session.titles.inspect", scope)).toBeUndefined();
+    expect(getConnectionCached(otherTarget, "session.titles.inspect", scope)).toBeUndefined();
+    expect(getConnectionCached(replacement, "session.titles.inspect", { ...scope, sessionId: "other" })).toBeUndefined();
+    expect(getConnectionCached(replacement, "session.titles.inspect", { ...scope, locale: "en" })).toBeUndefined();
+    a.reads.observe({ kind: "runtime.changed", authorityEpoch: 1 } as ClientEvent);
+    const stale = Promise.withResolvers<object>();
+    const pending = readConnectionCached(first, "session.agents.list", scope, () => stale.promise);
+    a.reads.observe({ kind: "runtime.changed", authorityEpoch: 2 } as ClientEvent);
+    stale.resolve({ title: "old authority" }); await pending;
+    expect(getConnectionCached(first, "session.agents.list", scope)).toBeUndefined();
+    expect(getConnectionCached(first, "session.titles.inspect", scope)).toBeUndefined();
+  } finally { a.release(); b.release(); other.release(); await vi.runAllTimersAsync(); }
+});
+
+it("pointer prefetch skips cached or foreground work, cancels queued work and discards late results", async () => {
+  vi.useFakeTimers();
+  const fixture = contractFixtures.queryResponses["session.transcript.readPage"];
+  if (!fixture.ok) throw new Error("fixture");
+  const pending = Promise.withResolvers<object>();
+  const query = vi.fn(() => pending.promise);
+  const root = { subscribe: () => () => {}, openContext: async () => ({ query, close: async () => {}, subscribe: () => () => {} }) } as unknown as StudioClient;
+  const workspace = "workspace" as WorkspaceId, session = fixture.result.sessionId;
+  const shared = acquireProjectReads(root, workspace);
+  const cancelled = new AbortController();
+  prefetchConversationPage(root, workspace, session, cancelled.signal); cancelled.abort();
+  await vi.advanceTimersByTimeAsync(1); expect(query).not.toHaveBeenCalled();
+  shared.reads.owner.foreground++;
+  prefetchConversationPage(root, workspace, session, new AbortController().signal);
+  await vi.advanceTimersByTimeAsync(1); expect(query).not.toHaveBeenCalled();
+  shared.reads.owner.foreground--;
+  const late = new AbortController();
+  prefetchConversationPage(root, workspace, session, late.signal);
+  await vi.advanceTimersByTimeAsync(1); expect(query).toHaveBeenCalledOnce();
+  late.abort(); pending.resolve({ status: "ready", page: fixture.result });
+  await vi.advanceTimersByTimeAsync(1); expect(shared.reads.page(session)).toBeUndefined();
+  const cached = shared.reads.savePage(fixture.result);
+  prefetchConversationPage(root, workspace, session, new AbortController().signal);
+  await vi.advanceTimersByTimeAsync(1); expect(query).toHaveBeenCalledOnce(); expect(shared.reads.page(session)).toBe(cached);
+  shared.release(); await vi.runAllTimersAsync();
+});
 
 it("a configuration write prevents an older read from replacing the new settings", async () => {
   vi.useFakeTimers();
@@ -84,6 +137,57 @@ it("display cache evicts by bytes and age without retaining a mounted owner", ()
   expect(cache.get("a")).toBeUndefined(); expect(cache.bytes).toBeLessThanOrEqual(40);
   cache.set("large", "x".repeat(100), 1000); expect(cache.get("large")).toBeUndefined();
   vi.advanceTimersByTime(1001); expect(cache.bytes).toBe(0);
+});
+
+it("a prompt receipt evicts only the written session and preserves other warm pages", () => {
+  vi.useFakeTimers();
+  const target = { subscribe: () => () => {} } as unknown as StudioClient;
+  const current = acquireProjectReads(target, "one" as WorkspaceId);
+  const otherProject = acquireProjectReads(target, "two" as WorkspaceId);
+  const fixture = contractFixtures.queryResponses["session.transcript.readPage"];
+  if (!fixture.ok) throw new Error("fixture");
+  const a = "session-a" as SessionId, b = "session-b" as SessionId;
+  const written = current.reads.savePage({ ...fixture.result, sessionId: a });
+  const warm = current.reads.savePage({ ...fixture.result, sessionId: b });
+  const separate = otherProject.reads.savePage({ ...fixture.result, sessionId: b });
+
+  current.reads.observe({ kind: "command.receipt", authorityEpoch: 1, receipt: {
+    status: "completed", commandName: "core.prompt", result: { sessionId: a },
+  } } as ClientEvent);
+  expect(current.reads.page(a)).toBeUndefined();
+  expect(current.reads.page(b)).toBe(warm);
+  expect(otherProject.reads.page(b)).toBe(separate);
+
+  current.reads.savePage(written);
+  current.reads.observe({ kind: "command.receipt", authorityEpoch: 1, receipt: {
+    status: "completed", commandName: "session.archive", result: {},
+  } } as ClientEvent, a);
+  expect(current.reads.page(a)).toBeUndefined();
+  expect(current.reads.page(b)).toBe(warm);
+
+  current.reads.observe({ kind: "resync.required", authorityEpoch: 1 } as ClientEvent);
+  expect(current.reads.page(b)).toBeUndefined();
+  expect(otherProject.reads.page(b)).toBeUndefined();
+  current.release(); otherProject.release(); vi.runAllTimers();
+});
+
+it("keeps an in-flight archive warm through sidebar refreshes and discards it after a transcript write", async () => {
+  vi.useFakeTimers();
+  const fixture = contractFixtures.queryResponses["session.transcript.readPage"];
+  if (!fixture.ok) throw new Error("fixture");
+  const shared = acquireProjectReads({ subscribe: () => () => {} } as unknown as StudioClient, "workspace" as WorkspaceId);
+  const { sessionId } = fixture.result;
+  for (const write of [false, true]) {
+    const response = Promise.withResolvers<typeof fixture.result>();
+    const page = shared.reads.readFirstPage(sessionId, () => response.promise);
+    shared.reads.invalidate("history.list");
+    shared.reads.invalidate("git.");
+    if (write) shared.reads.invalidatePage(sessionId);
+    response.resolve(fixture.result);
+    const received = await page;
+    expect(shared.reads.page(sessionId)).toBe(write ? undefined : received);
+  }
+  shared.release(); vi.runAllTimers();
 });
 
 it("idle warming reads up to WARM_SESSION_BUDGET recent pages and is cancelled on project release", async () => {

@@ -8,6 +8,47 @@ import { PanelHosts } from "../dock/hosts";
 const a = { targetId: null, workspaceId: "a", sessionId: "chat-a" };
 const b = { targetId: "ssh-b", workspaceId: "b", sessionId: "chat-b" };
 describe("conversation workspace", () => {
+  it("captures the displayed reading position before a selection reaches the window and sidebar", () => {
+    const store = new ConversationWorkspaceStore(null), view = store.open(a), first = store.documentFor(view)!;
+    store.hosts.bindView(view, first.id);
+    const captures: string[] = [];
+    const stop = store.hosts.onBeforeDetach(first.id, () => { captures.push(store.manager.get(view)!.content.documentId); });
+    let capturedBeforePublication = false;
+    const off = store.subscribe(() => { capturedBeforePublication = captures.length > 0; });
+    store.openFromDirectory(b);
+    expect(capturedBeforePublication).toBe(true);
+    expect(captures).toEqual([first.id]);
+    store.hosts.bindView(view, store.documentFor(view)!.id);
+    expect(captures).toHaveLength(1);
+    stop(); off();
+  });
+
+  it("keeps the mounted view key across main selection, float, dock and new draft", () => {
+    const store = new ConversationWorkspaceStore(null);
+    const view = store.open(a), first = store.mountedViews()[0]!;
+    store.openFromDirectory({ ...a, sessionId: "next" });
+    const selected = store.mountedViews()[0]!;
+    expect(selected.key).toBe(first.key);
+    expect(selected.document.id).not.toBe(first.document.id);
+    store.float(view);
+    expect(store.mountedViews()[0]?.key).toBe(first.key);
+    const second = store.open(b, "float"), incoming = store.mountedViews().find(entry => entry.view?.id === second)!;
+    store.dock(second);
+    expect(store.mountedViews().find(entry => entry.view?.placement === "main")?.key).toBe(incoming.key);
+    store.startDraftInView(second);
+    expect(store.mountedViews().find(entry => entry.view?.placement === "main")?.key).toBe(incoming.key);
+  });
+
+  it("keeps only an independent tool owner after its document loses a conversation view", () => {
+    const store = new ConversationWorkspaceStore(null);
+    const view = store.open(a), document = store.documentFor(view)!;
+    store.manager.register({ id: "tool", content: { kind: "tools", documentId: document.id, groupId: "tool" }, title: "Tool", minimum: { width: 280, height: 200 }, placement: "float", pin: "application", rect: { x: 0, y: 0, width: 400, height: 400 }, minimized: false, maximized: false });
+    store.open({ ...a, sessionId: "next" });
+    expect(store.mountedViews().find(entry => entry.document.id === document.id)).toMatchObject({ key: `tools:${document.id}` });
+    expect(store.mountedViews().find(entry => entry.document.id === document.id)?.view).toBeUndefined();
+    store.manager.remove("tool");
+    expect(store.mountedViews().find(entry => entry.document.id === document.id)).toBeUndefined();
+  });
   it.each(["float", "snap", "native"])("starts a draft in the source window and preserves its geometry (%s)", kind => {
     const store = new ConversationWorkspaceStore(null), dock = new DockStore(null);
     store.setGeometry({ x: 0, y: 0, width: 1600, height: 1000 }, { x: 100, y: 80, width: 1400, height: 900 });
@@ -64,11 +105,15 @@ describe("conversation workspace", () => {
     const second = store.open(b, "float"), secondDoc = store.documentFor(second)!;
     store.setWindow(second, { minimized: true });
     store.manager.register({ id: "owned-tool", content: { kind: "tools", documentId: firstDoc.id, groupId: "tool" }, title: "Tool", minimum: { width: 280, height: 200 }, placement: "float", pin: "application", rect: { x: 0, y: 0, width: 400, height: 400 }, minimized: false, maximized: false });
+    const firstKey = store.mountedViews().find(entry => entry.document.id === firstDoc.id)!.key;
     store.close(first);
     expect(store.mountedDocuments()).toContain(firstDoc);
     expect(store.mountedDocuments()).toContain(secondDoc);
+    expect(store.mountedViews().find(entry => entry.document.id === firstDoc.id)).toEqual({ key: firstKey, document: firstDoc });
+    expect(store.getDiagnostics().retainedToolOwners).toBe(1);
     store.manager.remove("owned-tool");
     expect(store.mountedDocuments()).not.toContain(firstDoc);
+    expect(store.getDiagnostics().retainedToolOwners).toBe(0);
   });
   it("opens sidebar selections in new windows once windowed, keeping existing documents and partitions", () => {
     const store = new ConversationWorkspaceStore(null);

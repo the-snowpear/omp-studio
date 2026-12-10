@@ -281,6 +281,7 @@
 .convo-wrap:has(> .dock-rail-compact) > .notice-anchor.is-float { right: calc(var(--sp-10) + 48px); }
 .convo-wrap:has(> .dock-rail-expanded) > .notice-anchor.is-float { right: calc(var(--dock-rail-w, 320px) + var(--sp-12) + var(--sp-8)); }
 .convo-scroll {
+  contain: layout style;
   flex: 1;
   overflow-y: auto;
   /* Hydrate/session switches position at the latest item before paint. Keep
@@ -4847,9 +4848,16 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   color: hsl(var(--magic-hue, 200) 90% var(--magic-lightness, 68%));
 }
 .composer-bar {
+  --cmp-bar-inset: var(--sp-8);
+  --cmp-icon-width: 24px;
   display: flex; flex-wrap: nowrap; align-items: center; gap: var(--sp-4);
-  padding: var(--sp-4) var(--sp-8) var(--sp-8);
+  padding: var(--sp-4) var(--cmp-bar-inset) var(--sp-8);
   min-width: 0;
+}
+.cmp-bar-metrics {
+  position: absolute; visibility: hidden; pointer-events: none;
+  width: var(--cmp-icon-width); height: 0; padding-inline: var(--cmp-bar-inset);
+  margin-inline: var(--sp-8); column-gap: var(--sp-4);
 }
 .composer-bar .cb-group { display: flex; align-items: center; gap: var(--sp-2); flex: none; }
 .composer-bar .pill-btn {
@@ -5112,20 +5120,26 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 
 /* Composer 根据真实内容碰撞依次收紧：左侧入口与模式胶囊收进加号，
    然后缩短模型 / 思考；最窄时权限仍独立可点。工具栏始终保持一行。
-   data-measuring 只在同步测量期间恢复胶囊自然宽度，避免 flex 裁切掩盖碰撞。 */
-.composer-bar[data-measuring="true"] .mode-chip { flex: none; }
-.composer-bar[data-collapse]:not([data-collapse="full"]) :is(.cb-shortcuts, .cmp-mode-cluster) { display: none; }
+   隐藏的标签和入口保留自然宽度，碰撞检测可一次读完各档位的尺寸。 */
+.composer-bar[data-collapse] { position: relative; }
+.composer-bar[data-collapse] .mode-chip { flex: none; }
+.composer-bar[data-collapse]:not([data-collapse="full"]) :is(.cb-shortcuts, .cmp-mode-cluster) {
+  position: absolute; inset-inline-end: 0; width: max-content; visibility: hidden;
+}
 .composer-bar[data-collapse]:not([data-collapse="full"]) .cmp-tools-wrap { order: -1; }
 .composer-bar:is([data-collapse="compact"], [data-collapse="minimal"]) .cmp-pill-wrap .cmp-responsive-pill,
 .composer-bar[data-collapse="minimal"] .approval-pill-wrap > .cmp-responsive-pill {
-  width: 24px;
+  width: var(--cmp-icon-width);
   padding-inline: 0;
   justify-content: center;
-  gap: 0;
+  column-gap: 0;
   position: relative;
 }
 .composer-bar:is([data-collapse="compact"], [data-collapse="minimal"]) .cmp-pill-wrap :is(.cmp-pill-label, .cmp-pill-caret),
-.composer-bar[data-collapse="minimal"] .approval-pill-wrap > .cmp-responsive-pill .cmp-pill-label { display: none; }
+.composer-bar[data-collapse="minimal"] .approval-pill-wrap > .cmp-responsive-pill .cmp-pill-label {
+  position: absolute; visibility: hidden; inset-inline-end: 0;
+}
+.composer-bar .cmp-pill-label { width: max-content; }
 .composer-bar:is([data-collapse="compact"], [data-collapse="minimal"]) .cmp-compact-icon { display: block; }
 .composer-bar:is([data-collapse="compact"], [data-collapse="minimal"]) .cmp-task-dot {
   position: absolute;
@@ -5137,7 +5151,9 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   gap: var(--sp-2);
   padding-inline: var(--sp-4);
 }
-.composer-bar[data-collapse]:not([data-collapse="full"]) .queue-edit .qe-label { display: none; }
+.composer-bar[data-collapse]:not([data-collapse="full"]) .queue-edit .qe-label {
+  position: absolute; visibility: hidden; width: max-content;
+}
 .cmp-menu {
   position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 41;
   min-width: 250px; padding: var(--sp-4);
@@ -7992,7 +8008,8 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
    layout containment，令 .convo-wrap 变成 position:fixed 后代的包含块，Composer
    选单的点击遮罩与图片灯箱就不再贴住视口（点侧栏/topbar 关不掉菜单）。 */
 .convo-wrap[data-reading-column][data-reading-narrow] > .composer-region > .composer .composer-bar {
-  padding-inline: var(--sp-4);
+  --cmp-bar-inset: var(--sp-4);
+  padding-inline: var(--cmp-bar-inset);
 }
 .convo-wrap[data-reading-column][data-reading-narrow] > .composer-region > .ctx-strip {
   max-width: 100%;
@@ -8196,7 +8213,8 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   padding-block: 1px 3px;
 }
 .convo-wrap[data-reading-column][data-reading-short="tight"]:not([data-reading-narrow]) > .composer-region > .composer .composer-bar {
-  padding-inline: var(--sp-6);
+  --cmp-bar-inset: var(--sp-6);
+  padding-inline: var(--cmp-bar-inset);
 }
 .convo-wrap[data-reading-column][data-reading-short="tight"] > .composer-region > .composer .send-btn {
   width: 24px;

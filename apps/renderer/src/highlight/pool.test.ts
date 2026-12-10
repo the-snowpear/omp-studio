@@ -31,6 +31,9 @@ describe("bounded highlight workers", () => {
     pool.request("js", "const a = 1", { priority: () => "overscan", result });
     expect(workers).toHaveLength(1); expect(workers[0]!.requests).toHaveLength(1);
     a.cancel(); workers[0]!.reply(); expect(result).toHaveBeenCalledTimes(1);
+    expect(pool.peek("js", "const a = 1")).toEqual({ ok: true, tokens: [{ type: "text", value: "const a = 1" }] });
+    expect(pool.peek("js", "const a = 1", true)).toBeUndefined();
+    expect(pool.peek("css", "const a = 1")).toBeUndefined();
     pool.request("js", "const a = 1", { priority: () => "visible", result }); await Promise.resolve();
     expect(result).toHaveBeenCalledTimes(2); expect(workers[0]!.requests).toHaveLength(1);
     pool.request("js", "const b = 1", { priority: () => "visible", result });

@@ -2,6 +2,7 @@ import { ConversationActionNoticeHost } from "./conversation/ConversationActionN
 import { FileCloseDialog } from "./files/FileCloseDialog";
 import { revealWorkbenchAfterPaint } from "./bootSplash";
 import { ConversationWorkspace } from "./conversationWorkspace/Workspace";
+import { useOwnerRef, useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
 import { initializeConversationClient, resyncConversationClient } from "./conversationWorkspace/client";
 import { isDraftInteractiveReady } from "./conversationWorkspace/model";
 import { ShellReadinessContext, useConversationView } from "./conversationWorkspace/Context";
@@ -17,7 +18,7 @@ import { RemoteScopeNotice } from "./workspaces/RemoteScopeNotice";
 import { modelConfigHasUnsavedChanges } from "./models/modelConfigState";
 import { EMBED_SET_ROUTE_EVENT, WEBSITE_EMBED_SOURCE, consumePendingEmbedRoute, isEmbedMode, postEmbedMessage, setCurrentEmbedRoute } from "./embed/websiteEmbed";
 import { conversationViewLeases } from "./conversation/conversationViews";
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConversationWidthProvider } from "./settings/ConversationWidthContext";
 import type { SessionHistoryEntry, SessionHistoryReadModel, StudioClient, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { type ClientState } from "@omp-studio/client";
@@ -31,7 +32,7 @@ import "./agents/agents.css";
 import { PreviewModeProvider, usePreviewMode } from "./preview/PreviewContext";
 import { getAppSettings, writeLastRoute } from "./settings/appSettings";
 import { OnboardingHost } from "./onboarding/OnboardingHost";
-import { type ClientStateSource, type Route } from "./workbench/types";
+import { type Action, type ClientStateSource, type Route, type ViewState } from "./workbench/types";
 import { asError, initialRouteFromSettings, notifyFromEvent, reduce, unavailableBootstrap } from "./workbench/shellState";
 import { Titlebar } from "./workbench/Titlebar";
 import { AppShell } from "./workbench/AppShell";
@@ -68,6 +69,7 @@ function LegacyWorkbench({ client }: { client: StudioClient }) {
 }
 
 function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
+  const { scope } = useSessionLifetime();
   const mdi = useConversationView();
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -78,8 +80,8 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   const client = inputClient as ClientStateSource;
   const executionTarget = useExecutionTarget();
   const connectionStatus = executionTarget.inventory.statuses.find(status => status.id === executionTarget.id)?.state;
-  const connectionRevision = useRef(executionTarget.syncRevision);
-  const previousConnectionStatus = useRef(connectionStatus);
+  const connectionRevision = useOwnerRef(scope, executionTarget.syncRevision);
+  const previousConnectionStatus = useOwnerRef(scope, connectionStatus);
   useEffect(() => {
     if (!mdi || mdi.store.demo || executionTarget.id === null) return;
     const previousStatus = previousConnectionStatus.current;
@@ -94,15 +96,16 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
       void resyncConversationClient(client).catch(() => {});
     }
   }, [client, executionTarget.id, executionTarget.syncRevision, connectionStatus]);
-  const [committedModelScope, setCommittedModelScope] = useState<string | null>(null);
-  const [projectsSettled, setProjectsSettled] = useState(false);
-  const [state, dispatch] = useReducer(reduce, undefined, () => {
+  const [committedModelScope, setCommittedModelScope] = useOwnerState<string | null>(scope, null);
+  const [projectsSettled, setProjectsSettled] = useOwnerState(scope, false);
+  const [state, setState] = useOwnerState<ViewState>(scope, () => {
     const cached = mdi?.store.catalog(executionTarget.id);
     const workspaceId = mdi?.document.ref.workspaceId ?? cached?.activeWorkspaceId;
     const workspaces = cached && workspaceId ? { ...cached, activeWorkspaceId: workspaceId as WorkspaceId, workspaces: cached.workspaces.map(workspace => ({ ...workspace, active: workspace.workspaceId === workspaceId })) } : cached;
     const history = mdi && workspaceId ? mdi.store.history(executionTarget.id).getSnapshot()[workspaceId]?.model : undefined;
     return { loading: true, model: { ...(workspaces ? { workspaces } : {}), ...(history ? { history } : {}) }, events: [], route: "workbench" as const };
   });
+  const dispatch = useCallback((action: Action) => setState(current => reduce(current, action)), [setState]);
   useEffect(() => { if (state.model.workspaces && mdi) mdi.store.rememberCatalog(executionTarget.id, state.model.workspaces); }, [state.model.workspaces, mdi?.store, executionTarget.id]);
   const [targetRoute, setTargetRoute] = useTargetMemory<Route>("route", initialRouteFromSettings);
   const route = mdi?.document.route ?? targetRoute;
@@ -153,8 +156,8 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
     setRoute(next);
     return true;
   }, [embed, setRoute]);
-  const changeHistory = useCallback((history: SessionHistoryReadModel) => dispatch({ type: "model", model: { history } }), []);
-  const changeWorkspaces = useCallback((workspaces: WorkspaceListReadModel) => dispatch({ type: "model", model: { workspaces } }), []);
+  const changeHistory = useCallback((history: SessionHistoryReadModel) => dispatch({ type: "model", model: { history } }), [dispatch]);
+  const changeWorkspaces = useCallback((workspaces: WorkspaceListReadModel) => dispatch({ type: "model", model: { workspaces } }), [dispatch]);
   const selectHistory = useCallback((entry: SessionHistoryEntry) => { if (navigate("workbench")) setSelectedHistoryId(entry.historyId); }, [setSelectedHistoryId, navigate]);
   const newThread = useCallback(() => setSelectedHistoryId(null), [setSelectedHistoryId]);
   const modelLoader = useMemo(() => createShellModelLoader(client, { coalesce: true }), [client]);
@@ -267,7 +270,7 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
 
   /* 启动时恢复最近会话：仅冷启动一次性尝试——无驻留 Runtime 会话、
      用户尚未选择过会话时，选中最近活跃的历史会话。 */
-  const sessionRestoreTried = useRef(false);
+  const sessionRestoreTried = useOwnerRef(scope, false);
   useEffect(() => {
     if (sessionRestoreTried.current || state.loading || runtimeStatus === "connecting") return;
     if (mdi?.document.ref.draftId && mdi.document.ref.draftId !== "initial") return;

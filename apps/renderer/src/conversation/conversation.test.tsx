@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { collectRendererResources } from "../rendererResources";
 import type { ConversationOpenResult, RuntimeEpoch, SessionId } from "@omp-studio/studio-protocol";
 import type { ConversationClient } from "./conversationHost";
 import { activeConversationEngineCount, createConversationEngine } from "./conversationEngine";
@@ -33,6 +34,54 @@ describe("createConversationEngine", () => {
     expect(engine.getSnapshot().state.hydrateStatus).toBe("ready"); expect(engine.getSnapshot().rows).toEqual([]);
     expect(engine.getSnapshot().state.rootBranchNav).toEqual({ total: 1, latestLeafId: "user" });
     expect(query).toHaveBeenCalledTimes(2); engine.dispose();
+  });
+
+  it("applies live events received while a large page yields, and cancels work on reload or disposal", async () => {
+    const large = { ...opened, page: { ...page, items: Array.from({ length: 100 }, (_, i) => ({ ...page.items[0], itemId: String(i) })) } };
+    let resume!: () => void;
+    const yieldTask = vi.fn(() => new Promise<void>(resolve => { resume = resolve; }));
+    vi.stubGlobal("scheduler", { yield: yieldTask });
+    let listener: ((event: never) => void) | undefined;
+    let next = large;
+    const source: ConversationClient = {
+      query: vi.fn(async () => next) as unknown as ConversationClient["query"],
+      subscribe: (_scope, fn) => { listener = fn as (event: never) => void; return () => {}; },
+    };
+    const engine = createConversationEngine({ preview: false, client: source, identity: { sessionId, runtimeEpoch: epoch }, canRead: true, runtimeConnected: true, previewItems: [] });
+    try {
+      engine.start();
+      await vi.waitFor(() => expect(yieldTask).toHaveBeenCalledTimes(1));
+      expect(engine.getSnapshot().rows).toHaveLength(0);
+      listener?.({ kind: "conversation.changed", sessionId, streamSeq: 1, update: {
+        kind: "conversation.message.completed", sessionId, turnId: "turn", messageId: "tail", item: { ...page.items[0], itemId: "tail" },
+      } } as never);
+      yieldTask.mockImplementation(() => Promise.resolve());
+      resume();
+      await vi.waitFor(() => expect(engine.getSnapshot().state.items.at(-1)?.itemId).toBe("tail"));
+      expect(engine.getSnapshot().rows).toHaveLength(101);
+
+      yieldTask.mockImplementation(() => new Promise<void>(resolve => { resume = resolve; }));
+      const beforeReload = yieldTask.mock.calls.length;
+      const stale = engine.reload();
+      await vi.waitFor(() => expect(yieldTask.mock.calls.length).toBeGreaterThan(beforeReload));
+      next = { ...large, page: { ...page, items: [{ ...page.items[0], itemId: "replacement" }] } };
+      await engine.reload();
+      resume();
+      await stale;
+      expect(engine.getSnapshot().state.items.map(item => item.itemId)).toEqual(["replacement"]);
+
+      next = large;
+      const beforeDispose = yieldTask.mock.calls.length;
+      const pending = engine.reload();
+      await vi.waitFor(() => expect(yieldTask.mock.calls.length).toBeGreaterThan(beforeDispose));
+      engine.dispose();
+      resume();
+      await pending;
+      expect(engine.getSnapshot().rows).toEqual([]);
+    } finally {
+      engine.dispose();
+      vi.unstubAllGlobals();
+    }
   });
 
   it("falls back to the archive when live open is unavailable", async () => {
@@ -183,9 +232,14 @@ describe("createConversationEngine dispose (W03)", () => {
 
   it("is idempotent and decrements the active-engine count exactly once", () => {
     const base = activeConversationEngineCount();
+    const before = collectRendererResources();
     const engine = createConversationEngine({ preview: false, client: null, identity: { sessionId }, canRead: true, runtimeConnected: false, previewItems: [] });
+    expect(collectRendererResources()).toEqual(before);
+    expect(activeConversationEngineCount()).toBe(base);
+    engine.start();
     expect(activeConversationEngineCount()).toBe(base + 1);
     engine.dispose(); engine.dispose(); engine.dispose();
+    expect(collectRendererResources()).toEqual(before);
     expect(activeConversationEngineCount()).toBe(base);
     expect(engine.getSnapshot().rows).toEqual([]);
   });

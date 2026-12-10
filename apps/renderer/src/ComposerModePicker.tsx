@@ -13,6 +13,7 @@
  */
 
 import { AppSelect } from "./AppSelect";
+import { useOwnerRef, useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
 
 import type { CommandInput, CommandName } from "@omp-studio/client-contract";
@@ -143,16 +144,17 @@ export function ComposerModePicker({
   onCapsulesChange?: (hasCapsules: boolean) => void;
 }) {
   const hasComposerActions = composerActions !== undefined;
+  const { scope, isCurrent } = useSessionLifetime();
   const [collapsed, setCollapsed] = useState(false);
   const collapsedRef = useRef(false);
   const unifiedTools = hasComposerActions && collapsed;
-  const [open, setOpen] = useState(false);
-  const [section, setSection] = useState<MenuSection>("all");
-  const [togglesOpen, setTogglesOpen] = useState(false);
+  const [open, setOpen] = useOwnerState(scope, false);
+  const [section, setSection] = useOwnerState<MenuSection>(scope, "all");
+  const [togglesOpen, setTogglesOpen] = useOwnerState(scope, false);
   const [flyoutSide, setFlyoutSide] = useState<"right" | "left">("right");
-  const [local, setLocal] = useState<PreviewLayer3>(PREVIEW_OFF);
+  const [local, setLocal] = useOwnerState<PreviewLayer3>(scope, PREVIEW_OFF);
   /** Overlay while streaming: snapshot.activeMode lags or Host is blocked by resync. */
-  const [optimistic, setOptimistic] = useState<SessionMode | null | undefined>(undefined);
+  const [optimistic, setOptimistic] = useOwnerState<SessionMode | null | undefined>(scope, undefined);
   const menuRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -171,7 +173,7 @@ export function ComposerModePicker({
     const observer = new MutationObserver(sync);
     observer.observe(bar, { attributes: true, attributeFilter: ["data-collapse"] });
     return () => observer.disconnect();
-  }, [hasComposerActions]);
+  }, [hasComposerActions, scope]);
   const [menuHeight, setMenuHeight] = useState(380);
   const [menuInset, setMenuInset] = useState(0);
   useLayoutEffect(() => {
@@ -199,11 +201,11 @@ export function ComposerModePicker({
       collapseObserver?.disconnect();
     };
   }, [open, section, unifiedTools]);
-  const flyoutTimer = useRef<number | undefined>(undefined);
-  const hostFailedRef = useRef(false);
-  const wasStreamingRef = useRef(false);
+  const flyoutTimer = useOwnerRef<number | undefined>(scope, undefined);
+  const hostFailedRef = useOwnerRef(scope, false);
+  const wasStreamingRef = useOwnerRef(scope, false);
 
-  useEffect(() => () => window.clearTimeout(flyoutTimer.current), []);
+  useEffect(() => () => window.clearTimeout(flyoutTimer.current), [flyoutTimer]);
   useEffect(() => {
     if (openNonce <= 0) return;
     const grouped = hasComposerActions && collapsedRef.current;
@@ -233,7 +235,7 @@ export function ComposerModePicker({
     const target = snapshot?.prewalk?.target;
     if (preview || !target) return;
     setLocal((current) => (current.prewalkTarget.trim() ? current : { ...current, prewalkTarget: target }));
-  }, [preview, snapshot?.prewalk?.target]);
+  }, [scope, preview, snapshot?.prewalk?.target]);
   useEffect(() => {
     if (preview) return;
     const condition = snapshot?.loop?.condition;
@@ -242,7 +244,7 @@ export function ComposerModePicker({
       loopConditionMode: condition === undefined ? "none" : condition.until ? "until" : "while",
       loopConditionCommand: condition?.command ?? "",
     }));
-  }, [preview, snapshot?.sessionId, snapshot?.loop?.condition?.command, snapshot?.loop?.condition?.until]);
+  }, [scope, preview, snapshot?.sessionId, snapshot?.loop?.condition?.command, snapshot?.loop?.condition?.until]);
   useLayoutEffect(() => {
     if (!togglesOpen) return;
     const rect = menuRef.current?.getBoundingClientRect();
@@ -298,6 +300,7 @@ export function ComposerModePicker({
       if (committed === "plan" && !(await onRun("mode.plan.exit", { discardDraft: true }))) return;
       if (committed === "goal" && !(await onRun("goal.drop", {}))) return;
       if (committed === "vibe" && !(await onRun("mode.vibe.exit", {}))) return;
+      if (!isCurrent()) return;
       if (optimistic === "plan") await onRun("mode.plan.enter", {});
       else if (optimistic === "vibe") await onRun("mode.vibe.enter", {});
       else await onRun("goal.create", { objective: DEFAULT_GOAL_OBJECTIVE });
@@ -352,7 +355,7 @@ export function ComposerModePicker({
         ok = await exitSession();
       } else {
         if (session !== null) ok = await exitSession();
-        if (ok) ok = await enterSession(next);
+        if (ok && isCurrent()) ok = await enterSession(next);
       }
       hostFailedRef.current = !ok;
     })();

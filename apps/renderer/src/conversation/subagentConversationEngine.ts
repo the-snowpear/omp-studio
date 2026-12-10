@@ -23,10 +23,9 @@ let activeEngines = 0;
 export function activeSubagentConversationEngineCount(): number { return activeEngines; }
 const OPEN_BUFFER_MAX_BYTES = 2 * 1024 * 1024;
 export function createSubagentConversationEngine(input: SubagentConversationEngineInput): SubagentConversationEngine {
-  activeEngines += 1;
   const parentSessionId = input.parentSessionId ?? input.liveSessionId;
   const initialSessionId = parentSessionId ?? ("unavailable" as SessionId);
-  const store = new ConversationStore({ target: { sessionId: initialSessionId, ...(input.target === null ? {} : { agentId: input.target.agentId }) }, identity: parentSessionId === undefined ? null : { sessionId: parentSessionId }, generation: generation++ });
+  const store = new ConversationStore({ target: { sessionId: initialSessionId, ...(input.target === null ? {} : { agentId: input.target.agentId }) }, identity: parentSessionId === undefined ? null : { sessionId: parentSessionId }, generation: generation++ }, "on-start");
   const listeners = new Set<() => void>(); let disposed = false; let started = false; let loadingOlder = false; let token = 0;
   let active = false;
   let connected = input.runtimeConnected;
@@ -36,8 +35,7 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
   function stopPreviewStream(): void { previewTimers.forEach(clearTimeout); previewTimers = []; }
   let snapshot: SubagentConversationSnapshot = { ...store.getSnapshot(), demo: input.preview, loadingOlder, identityKey: identityKey(store.getSnapshot().state.identity) };
   const offStore = store.subscribe(() => publish());
-  const unregisterDiagnostics = registerRendererResource("engines", () => ({ rows: snapshot.rows.length, listeners: listeners.size,
-    openBufferEvents: buffered.length, openBufferBytes: bufferedBytes }));
+  let unregisterDiagnostics: (() => void) | undefined;
   function publish(): void { if (disposed) return; const value = store.getSnapshot(); snapshot = { ...value, demo: input.preview, loadingOlder, identityKey: identityKey(value.state.identity) }; for (const listener of listeners) listener(); }
   function applyLiveEvent(event: Extract<ClientEvent, { kind: "conversation.changed" }>): void {
     if (event.streamSeq <= watermark) return;
@@ -66,6 +64,7 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
   async function hydrate(resyncing = false): Promise<void> {
     if (disposed || !active) return;
     const current = ++token; loadingOlder = false; buffered = []; bufferedBytes = 0; bufferOverflowed = false; conversationSessionId = undefined; watermark = 0;
+    const isCurrent = () => !disposed && current === token;
     if (input.target === null) { store.setUnavailable(isZh() ? "没有可读取的子 Agent 对话。" : "No subagent conversation available."); return; }
     store.setLoading(resyncing);
     if (input.preview) {
@@ -86,7 +85,10 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
       if (connected && input.liveSessionId === parentSessionId) {
         liveTarget = target;
         const opened = await source.open(target, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
-        if (disposed || current !== token) return; const resolvedSessionId = opened.target.conversationSessionId; conversationSessionId = resolvedSessionId; store.resolveTarget(resolvedSessionId, opened.page.runtimeEpoch);
+        const work = store.preparePage(opened.page, isCurrent);
+        if (work) await work;
+        if (!isCurrent()) return;
+        const resolvedSessionId = opened.target.conversationSessionId; conversationSessionId = resolvedSessionId; store.resolveTarget(resolvedSessionId, opened.page.runtimeEpoch);
         watermark = opened.live.watermark;
         if (opened.live.status === "resyncRequired") {
           store.hydrate(opened.page, [], watermark);
@@ -99,21 +101,32 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
         for (const event of queued) if (event.sessionId === conversationSessionId) applyLiveEvent(event);
       } else {
         const page = await source.readArchive(parentSessionId, input.target.agentId, undefined, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
-        if (disposed || current !== token) return; conversationSessionId = page.sessionId; store.resolveTarget(page.sessionId); store.hydrate(page);
+        const work = store.preparePage(page, isCurrent);
+        if (work) await work;
+        if (!isCurrent()) return;
+        conversationSessionId = page.sessionId; store.resolveTarget(page.sessionId); store.hydrate(page);
       }
     } catch (cause) {
       if (disposed || current !== token) return;
       liveTarget = undefined;
       try {
         const page = await source.readArchive(parentSessionId, input.target.agentId, undefined, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
-        if (disposed || current !== token) return; conversationSessionId = page.sessionId; store.resolveTarget(page.sessionId); store.hydrate(page);
+        const work = store.preparePage(page, isCurrent);
+        if (work) await work;
+        if (!isCurrent()) return;
+        conversationSessionId = page.sessionId; store.resolveTarget(page.sessionId); store.hydrate(page);
       } catch (fallback) { if (!disposed && current === token) store.setError(asClientError(fallback ?? cause)); }
     }
   }
   async function loadOlder(): Promise<void> {
     if (disposed || !active || loadingOlder || input.client === null || input.target === null || parentSessionId === undefined) return;
     const cursor = store.getOlderCursor(); if (cursor === undefined) return; loadingOlder = true; publish(); const current = token; const source = createConversationSource(input.client);
-    try { const page = liveTarget !== undefined && connected ? await source.readLiveOlder(liveTarget, cursor, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) : await source.readArchive(parentSessionId, input.target.agentId, cursor, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT); if (!disposed && current === token) store.prepend(page); }
+    try {
+      const page = liveTarget !== undefined && connected ? await source.readLiveOlder(liveTarget, cursor, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT) : await source.readArchive(parentSessionId, input.target.agentId, cursor, CONVERSATION_LIMITS.TRANSCRIPT_LIMIT_DEFAULT);
+      const work = store.preparePage(page, () => !disposed && current === token);
+      if (work) await work;
+      if (!disposed && current === token) store.prepend(page);
+    }
     catch (cause) { if (disposed || current !== token) return; const error = asClientError(cause); if (isStaleCursorError(error)) await hydrate(true); else store.setError(error); }
     finally { if (!disposed && current === token) { loadingOlder = false; publish(); } }
   }
@@ -126,6 +139,12 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
     unsubscribe?.(); unsubscribe = undefined;
     buffered = []; bufferedBytes = 0; loadingOlder = false;
     if (!active) return;
+    if (!wasStarted) {
+      activeEngines++;
+      store.start();
+      unregisterDiagnostics = registerRendererResource("engines", () => ({ rows: snapshot.rows.length, listeners: listeners.size,
+        openBufferEvents: buffered.length, openBufferBytes: bufferedBytes }));
+    }
     started = true;
     if (!input.preview && input.client !== null && connected) unsubscribe = createConversationSource(input.client).subscribe(onEvent);
     // Offline leaves the already-read conversation visible. A cold historical
@@ -141,7 +160,7 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
     // the store's empty one so a retained engine cannot hold the child transcript.
     dispose() {
       if (disposed) return; disposed = true; token += 1;
-      unregisterDiagnostics();
+      unregisterDiagnostics?.();
       stopPreviewStream();
       unsubscribe?.(); unsubscribe = undefined; offStore(); listeners.clear();
       store.dispose();
@@ -149,7 +168,7 @@ export function createSubagentConversationEngine(input: SubagentConversationEngi
       snapshot = { ...value, demo: input.preview, loadingOlder: false, identityKey: identityKey(value.state.identity) };
       buffered = []; bufferedBytes = 0; bufferOverflowed = false; loadingOlder = false;
       liveTarget = undefined; conversationSessionId = undefined; watermark = 0;
-      activeEngines -= 1;
+      if (started) activeEngines--;
     },
     loadOlder,
     reload: () => hydrate(true),

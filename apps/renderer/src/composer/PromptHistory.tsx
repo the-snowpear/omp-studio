@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type KeyboardEvent, type RefObject } from "react";
+import { useOwnerRef, useOwnerState, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
 import { createPortal } from "react-dom";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { PromptHistoryItem, PromptHistoryScope } from "@omp-studio/studio-protocol";
@@ -54,34 +55,35 @@ export function PromptHistoryButton({ client, sessionId, ownSession, available, 
   /* Only demo prompts depend on language; real prompts stay as typed. */
   const previewLanguage = preview ? resolvedLanguage : undefined;
   const ready = preview || (available && !!client && !!sessionId);
-  const [open, setOpen] = useState(false);
-  const [scope, setScope] = useState<PromptHistoryScope>("workspace");
-  const [query, setQuery] = useState("");
-  const [debounced, setDebounced] = useState("");
-  const [limit, setLimit] = useState(PAGE);
-  const [items, setItems] = useState<PromptHistoryItem[]>();
-  const [truncated, setTruncated] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [active, setActive] = useState(0);
-  const [bodies, setBodies] = useState<Readonly<Record<string, Body | "loading" | { error: string }>>>({});
-  const bodyCache = useRef(bodies);
+  const { scope: owner, isCurrent } = useSessionLifetime();
+  const [open, setOpen] = useOwnerState(owner, false);
+  const [scope, setScope] = useOwnerState<PromptHistoryScope>(owner, "workspace");
+  const [query, setQuery] = useOwnerState(owner, "");
+  const [debounced, setDebounced] = useOwnerState(owner, "");
+  const [limit, setLimit] = useOwnerState(owner, PAGE);
+  const [items, setItems] = useOwnerState<PromptHistoryItem[]>(owner);
+  const [truncated, setTruncated] = useOwnerState(owner, false);
+  const [loading, setLoading] = useOwnerState(owner, false);
+  const [error, setError] = useOwnerState(owner, "");
+  const [active, setActive] = useOwnerState(owner, 0);
+  const [bodies, setBodies] = useOwnerState<Readonly<Record<string, Body | "loading" | { error: string }>>>(owner, {});
+  const bodyCache = useOwnerRef(owner, bodies);
   bodyCache.current = bodies;
-  const [bodyEpoch, setBodyEpoch] = useState(0);
-  const [confirmDelete, setConfirmDelete] = useState<string>();
-  const [now, setNow] = useState(() => Date.now());
+  const [bodyEpoch, setBodyEpoch] = useOwnerState(owner, 0);
+  const [confirmDelete, setConfirmDelete] = useOwnerState<string>(owner);
+  const [now, setNow] = useOwnerState(owner, Date.now);
   const root = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const generation = useRef(0);
+  const generation = useOwnerRef(owner, 0);
   const effectiveScope: PromptHistoryScope = scope === "session" && !ownSession && !preview ? "workspace" : scope;
   const keyOf = (item: PromptHistoryItem) => `${effectiveScope}:${item.id}:${item.revision}`;
 
   const close = useCallback(() => {
     setOpen(false); setBodies({}); setConfirmDelete(undefined); setError(""); setLimit(PAGE); setActive(0);
     generation.current += 1;
-  }, []);
+  }, [owner]);
 
   /* A different session or data source is a different store. */
   useEffect(() => { close(); return () => { generation.current += 1; }; }, [close, client, sessionId, preview]);
@@ -89,7 +91,7 @@ export function PromptHistoryButton({ client, sessionId, ownSession, available, 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebounced(query), 180);
     return () => window.clearTimeout(timer);
-  }, [query, window]);
+  }, [owner, query, window]);
   useEffect(() => { setActive(0); setConfirmDelete(undefined); }, [effectiveScope, debounced, limit]);
 
   const reload = useCallback(async (keepError = false) => {
@@ -109,7 +111,7 @@ export function PromptHistoryButton({ client, sessionId, ownSession, available, 
     } finally {
       if (epoch === generation.current) { setLoading(false); setNow(Date.now()); }
     }
-  }, [open, ready, preview, effectiveScope, debounced, previewLanguage, client, sessionId, limit]);
+  }, [owner, open, ready, preview, effectiveScope, debounced, previewLanguage, client, sessionId, limit]);
   useEffect(() => { void reload(); }, [reload]);
 
   /* Placement follows the Dictation panel: above the anchor, inside the window. */
@@ -158,12 +160,12 @@ export function PromptHistoryButton({ client, sessionId, ownSession, available, 
       if (epoch === generation.current) setBodies(map => ({ ...map, [key]: { error: hostErrorMessage(cause, translate.current("正文读取失败", "Could not read the prompt")) } }));
       return undefined;
     }
-  }, [effectiveScope, preview, previewLanguage, client, sessionId]);
+  }, [owner, effectiveScope, preview, previewLanguage, client, sessionId]);
 
   const insert = async (item: PromptHistoryItem, acceptTruncated = false) => {
     const epoch = generation.current;
     const body = await readBody(item);
-    if (!body || epoch !== generation.current) return;
+    if (!body || !isCurrent() || epoch !== generation.current) return;
     if (body.truncated && !acceptTruncated) { setActive(items?.indexOf(item) ?? 0); return; }
     composerRef.current?.insertHistoryText(body.prompt);
     close();
@@ -180,7 +182,7 @@ export function PromptHistoryButton({ client, sessionId, ownSession, available, 
       await waitReceipt(client!, handle.requestId);
       if (epoch === generation.current) setItems(rows => rows?.filter(row => !(row.id === item.id && row.revision === item.revision)));
     } catch (cause) {
-      if (epoch !== generation.current) return;
+      if (!isCurrent() || epoch !== generation.current) return;
       setError(hostErrorMessage(cause, translate.current("删除失败：该条记录可能已更新，列表已刷新", "Delete failed: the entry may have changed, so the list was refreshed")));
       void reload(true);
     }

@@ -20,7 +20,14 @@ export type ConversationView = {
   nativeRect?: Rect;
   restoreSnap?: { template: SnapTemplate; cell: number } | undefined;
 };
-export type ConversationDocument = { id: string; ref: ConversationRef; title: string; projectName?: string | undefined; route?: WorkspaceRoute | undefined; page?: boolean; pagePhase?: "in" | "out"; toolsTransferred?: boolean };
+export type ConversationDocument = { id: string; ref: ConversationRef; title: string; projectName?: string | undefined; route?: WorkspaceRoute | undefined; page?: boolean; pagePhase?: "in" | "out"; toolsTransferred?: boolean; initialWorkspaceId?: string };
+/** The original project adopts the unbound draft's slot. Moved documents keep one slot per other project. */
+export function conversationDocumentMemoryKey(document: ConversationDocument): string {
+  return document.initialWorkspaceId === undefined || document.ref.workspaceId === document.initialWorkspaceId
+    ? document.id : JSON.stringify([document.id, document.ref.workspaceId]);
+}
+/** The view owns mounted UI; the document owns its conversation and draft data. */
+export type MountedConversationView = { key: string; document: ConversationDocument; view?: ConversationView };
 export type ConversationWorkspaceLayout = {
   version: 4; coordinateVersion: 0 | 1; views: ConversationView[]; documents: ConversationDocument[];
   snap: ConversationSnapLayout | null; snapAssistCell: number | null;

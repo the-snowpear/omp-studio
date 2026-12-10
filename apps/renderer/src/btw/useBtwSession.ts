@@ -111,8 +111,6 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
   clientRef.current = input.client;
   const snapshotRef = useRef(input.snapshot);
   snapshotRef.current = input.snapshot;
-  const onBranchedRef = useRef(input.onBranched);
-  onBranchedRef.current = input.onBranched;
   const tRef = useRef(t);
   tRef.current = t;
   const pendingRef = useRef(false);
@@ -172,6 +170,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
     setStartedAt(null); setBranchedId(null); setError(undefined); setNotice(undefined);
   }, []);
   useEffect(() => {
+    pendingRef.current = false; setPending(false);
     newTopic(); setTopics([]); setInjectionStates({}); setBranchToken(null); setTokenEphemeralId(null); setDemoSnapshot(undefined); demoHistory.current = createBtwPreviewHistory(zhRef.current); setNewTopicDraft(false); void refreshHistory(false);
     return () => { selectionGeneration.current++; };
   }, [input.client, input.sessionId, input.preview]);
@@ -386,8 +385,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
         if (generation === selectionGeneration.current) setError(hostErrorMessage(cause, zhRef.current ? "BTW 提问失败" : "Failed to ask BTW"));
         return false;
       } finally {
-        pendingRef.current = false;
-        setPending(false);
+        if (generation === selectionGeneration.current) { pendingRef.current = false; setPending(false); }
       }
     },
     [dispatch, input.canCommand, input.preview, input.client, input.prepareTarget, input.sessionId, input.targetActive, selectedTopicId, historyAvailable, snapshot, turns, question, questionImages, startedAt, marks],
@@ -410,13 +408,15 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
     if (pendingRef.current) return;
     const id = expectedRoundRef.current ?? live?.ephemeralId;
     if (id === undefined) return;
+    const generation = selectionGeneration.current;
     pendingRef.current = true; setPending(true);
     try {
       await dispatch("btw.abort", { ephemeralId: id });
+      if (generation !== selectionGeneration.current) return;
       setError(undefined);
     } catch (cause) {
-      setError(hostErrorMessage(cause, zhRef.current ? "中止失败" : "Failed to abort"));
-    } finally { pendingRef.current = false; setPending(false); }
+      if (generation === selectionGeneration.current) setError(hostErrorMessage(cause, zhRef.current ? "中止失败" : "Failed to abort"));
+    } finally { if (generation === selectionGeneration.current) { pendingRef.current = false; setPending(false); } }
   }, [dispatch, input.preview, live, question, questionImages, selectedTopicId, marks]);
 
   const branch = useCallback(async () => {
@@ -425,10 +425,13 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
       return;
     }
     if (activeToken === null || pendingRef.current) return;
+    const generation = selectionGeneration.current;
+    const onBranched = input.onBranched;
     pendingRef.current = true;
     setPending(true);
     try {
       const outcome = await dispatch<BtwBranchOutcome>("btw.branch", { branchToken: activeToken });
+      if (generation !== selectionGeneration.current) return;
       if (!outcome.branched) {
         setError(outcome.reason ?? (zhRef.current ? "Runtime 拒绝了分支" : "Runtime rejected the branch"));
         return;
@@ -439,27 +442,28 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
       setNotice(zhRef.current ? "已分支为新会话" : "Branched into a new session");
       if (outcome.newSessionId !== undefined) {
         try {
-          await onBranchedRef.current?.(outcome.newSessionId);
+          await onBranched?.(outcome.newSessionId);
         } catch {
           // Selection is best-effort; the Runtime already created the session.
         }
       }
     } catch (cause) {
-      setError(hostErrorMessage(cause, zhRef.current ? "分支失败" : "Failed to branch"));
+      if (generation === selectionGeneration.current) setError(hostErrorMessage(cause, zhRef.current ? "分支失败" : "Failed to branch"));
     } finally {
-      pendingRef.current = false;
-      setPending(false);
+      if (generation === selectionGeneration.current) { pendingRef.current = false; setPending(false); }
     }
-  }, [activeToken, dispatch, input.preview, roundId, marks]);
+  }, [activeToken, dispatch, input.preview, input.onBranched, roundId, marks]);
 
   const copy = useCallback(async () => {
+    const generation = selectionGeneration.current;
     const text = snapshot?.text.trim() ? snapshot.copy ?? snapshot.text : [...turns].reverse().find(turn => turn.answer.trim())?.answer ?? "";
     if (text.length === 0) return;
     try {
       await navigator.clipboard.writeText(text);
+      if (generation !== selectionGeneration.current) return;
       setNotice(zhRef.current ? "已复制答案" : "Answer copied");
     } catch {
-      setError(zhRef.current ? "剪贴板不可用" : "Clipboard unavailable");
+      if (generation === selectionGeneration.current) setError(zhRef.current ? "剪贴板不可用" : "Clipboard unavailable");
     }
   }, [snapshot?.copy, snapshot?.text, turns]);
 
@@ -470,6 +474,7 @@ export function useBtwSession(input: BtwSessionInput): BtwSessionApi {
     try {
       if (!input.preview) {
         await input.prepareTarget?.();
+        if (generation !== selectionGeneration.current) return;
         if (!input.client || !input.sessionId) throw new Error("BTW target unavailable");
         const handle = await input.client.command("btw.inject", { sessionId: input.sessionId, injectId: id });
         await waitReceipt(input.client, handle.requestId);

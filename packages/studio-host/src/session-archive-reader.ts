@@ -385,19 +385,22 @@ export class StudioSessionArchiveReader {
     // assistant/tool shell is more useful than a page that starts midway
     // through the tool chain. Mirrors the online transcript service.
     let page = pageOf();
-    if (Buffer.byteLength(JSON.stringify(page), "utf8") > CONVERSATION_LIMITS.PAGE_MAX_BYTES) {
+    let oversized = exceedsPageByteLimit(page);
+    if (oversized) {
       for (const maxPayloadBytes of PAGE_PAYLOAD_BYTE_STEPS) {
         pageItems = pageItems.map((item) => shrinkItem(item, maxPayloadBytes));
         page = pageOf();
-        if (Buffer.byteLength(JSON.stringify(page), "utf8") <= CONVERSATION_LIMITS.PAGE_MAX_BYTES) break;
+        oversized = exceedsPageByteLimit(page);
+        if (!oversized) break;
       }
     }
-    while (Buffer.byteLength(JSON.stringify(page), "utf8") > CONVERSATION_LIMITS.PAGE_MAX_BYTES && pageItems.length > 1) {
+    while (oversized && pageItems.length > 1) {
       pageItems = pageItems.slice(1);
       hasMoreBefore = true;
       page = pageOf();
+      oversized = exceedsPageByteLimit(page);
     }
-    if (Buffer.byteLength(JSON.stringify(page), "utf8") > CONVERSATION_LIMITS.PAGE_MAX_BYTES && pageItems.length === 1) {
+    if (oversized && pageItems.length === 1) {
       pageItems = [shrinkItem(pageItems[0]!, PAGE_PAYLOAD_BYTE_STEPS.at(-1)!)];
       page = pageOf();
     }
@@ -533,7 +536,11 @@ export class StudioSessionArchiveReader {
   }
 
   async #assertParentWorkspace(parentFile: string, sessionId: string): Promise<void> {
-    const header = await readHeader(parentFile, Math.min(this.#maxSessionBytes, 64 * 1024), this.#maxSessionBytes);
+    const indexed = this.#index.headers.get(parentFile);
+    const currentVersion = await readFileVersion(parentFile, this.#maxSessionBytes);
+    const header = indexed !== undefined && indexed.version === currentVersion
+      ? indexed
+      : await readHeader(parentFile, Math.min(this.#maxSessionBytes, 64 * 1024), this.#maxSessionBytes);
     if (header === undefined || header.id !== sessionId) {
       throw new SessionArchiveError("SESSION_CORRUPT", "Session header is missing or invalid");
     }
@@ -677,6 +684,7 @@ export class StudioSessionArchiveReader {
       const header = await readHeader(path, Math.min(this.#maxSessionBytes, 64 * 1024), this.#maxSessionBytes);
       if (header?.id === sessionId) {
         this.#index.versions.set(path, header.version);
+        this.#index.headers.set(path, header);
         return path;
       }
       // A file was replaced in place. Rebuild once so the new identity is visible.
@@ -1297,6 +1305,27 @@ async function readFileVersion(path: string, maxSessionBytes: number): Promise<F
 
 function fileVersion(stat: { dev: number | bigint; ino: number | bigint; size: number | bigint; mtimeMs: number | bigint }): FileVersion {
   return `${String(stat.dev)}:${String(stat.ino)}:${String(stat.size)}:${String(stat.mtimeMs)}`;
+}
+
+/** Upper bound includes UTF-8 and JSON escaping, without scanning string contents. */
+function estimateJsonBytes(value: unknown): number {
+  if (typeof value === "string") return value.length * 6 + 2;
+  if (value === null || typeof value !== "object") return 24;
+  let bytes = 2;
+  if (Array.isArray(value)) {
+    for (const entry of value) bytes += estimateJsonBytes(entry) + 1;
+  } else {
+    for (const key of Object.keys(value)) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) bytes += key.length * 6 + 4 + estimateJsonBytes(entry);
+    }
+  }
+  return bytes;
+}
+
+function exceedsPageByteLimit(page: SessionArchiveTranscriptPage): boolean {
+  if (estimateJsonBytes(page) <= CONVERSATION_LIMITS.PAGE_MAX_BYTES * 0.75) return false;
+  return Buffer.byteLength(JSON.stringify(page), "utf8") > CONVERSATION_LIMITS.PAGE_MAX_BYTES;
 }
 
 function samePaths(left: readonly string[], right: readonly string[]): boolean {

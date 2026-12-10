@@ -1,7 +1,8 @@
 import { usePreviewMode } from "../preview/PreviewContext";
 import { PREVIEW_DICTATION_PREPARATION } from "../preview/dictationPreview";
 import { useSurfaceDocument, surfaceWindow } from "../dock/SurfaceContext";
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { useOwnerRef, useOwnerState, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
 import { createPortal } from "react-dom";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { useI18n } from "../i18n";
@@ -47,19 +48,22 @@ export function DictationControl({ client, sessionId, draftId, label = "Composer
   const t = (cn: string, en: string) => zh ? cn : en;
   const target = useExecutionTarget();
   const { settings } = useAppSettings();
-  const { session, view } = useDictation({
+  const { scope, isCurrent } = useSessionLifetime();
+  const enableRequest = useOwnerRef<AbortController | null>(scope, null);
+  useLayoutEffect(() => () => enableRequest.current?.abort(), [enableRequest]);
+  const { session, view } = useDictation(scope, {
     ...(client ? { client } : {}), ...(sessionId ? { sessionId } : {}), draftId, label,
     available, visible, remote: !!target.id, zh, deviceId: settings.dictationDeviceId,
     editor: () => composerRef.current, ...(ensureSession ? { ensureSession } : {}), ...(onSubmit ? { onSubmit } : {}),
   });
   const { preview, marks } = usePreviewMode();
   const preparation = preview && view.phase === "preparing" ? PREVIEW_DICTATION_PREPARATION : view.capture?.progress;
-  const [menu, setMenu] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const [localError, setLocalError] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [panelDismissed, setPanelDismissed] = useState(false);
+  const [menu, setMenu] = useOwnerState(scope, false);
+  const [elapsed, setElapsed] = useOwnerState(scope, 0);
+  const [saving, setSaving] = useOwnerState(scope, false);
+  const [localError, setLocalError] = useOwnerState(scope, "");
+  const [copied, setCopied] = useOwnerState(scope, false);
+  const [panelDismissed, setPanelDismissed] = useOwnerState(scope, false);
   const root = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const apiAvailable = !!dictationDesktopApi(window.ompStudioChrome);
@@ -120,14 +124,16 @@ export function DictationControl({ client, sessionId, draftId, label = "Composer
     if (!client || saving) return;
     setSaving(true); setLocalError("");
     const controller = new AbortController();
+    enableRequest.current = controller;
     try {
       const owner = ensureSession ? await ensureSession(controller.signal) : sessionId;
+      if (!isCurrent()) return;
       if (!owner) throw new Error(t("请先打开一个会话。", "Open a conversation first."));
       const handle = await client.command("preferences.features.set", { sessionId: owner, key: "stt.enabled", value: true, scope: "global" });
       await waitReceipt(client, handle.requestId, 30000);
-      await session.inspect();
+      if (isCurrent()) await session.inspect();
     } catch (cause) { setLocalError(hostErrorMessage(cause, t("无法启用听写", "Could not enable dictation"))); }
-    finally { setSaving(false); }
+    finally { enableRequest.current = null; setSaving(false); }
   };
   const press = () => {
     setLocalError("");

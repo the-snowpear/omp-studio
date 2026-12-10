@@ -4,6 +4,10 @@ import { beforeConversationLayoutChange, afterConversationLayoutChange } from ".
 import { fitWorkbench, type LayoutPanel, type WorkbenchLayout, type WorkbenchPreferences } from "./workbenchLayout";
 
 const measurements = new WeakMap<HTMLElement, () => void>();
+type Geometry = { width: number; height: number; composerHeight: number };
+type RootMeasurement = { geometry?: Geometry; layout?: WorkbenchLayout };
+const rootMeasurements = new WeakMap<HTMLElement, RootMeasurement>();
+const observedSizes = new WeakMap<Element, { width: number; height: number }>();
 /** A drag restores a borrowed body and needs its responsive regions immediately. */
 export function measureWorkbenchLayout(root: HTMLElement | null) {
   if (root) measurements.get(root)?.();
@@ -16,13 +20,15 @@ function visibilityOf(layout: WorkbenchLayout): LayoutVisibility {
 function sameVisibility(a: LayoutVisibility, b: LayoutVisibility): boolean {
   return a.sidebarShown === b.sidebarShown && a.sideShown === b.sideShown && a.bottomVisible === b.bottomVisible && a.bottomOpen === b.bottomOpen && a.overlay === b.overlay && a.railMode === b.railMode;
 }
+function initialGeometry(window: Window): Geometry {
+  return { width: window.innerWidth, height: window.innerHeight - 80, composerHeight: 160 };
+}
 
 export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean) {
   const { document, window } = useConversationDom();
-  const rootRef = useRef<HTMLDivElement>(null);
+  const [root, rootRef] = useState<HTMLDivElement | null>(null);
   const [priority, setPriority] = useState<LayoutPanel | null>(null);
-  const [visibility, setVisibility] = useState<LayoutVisibility>(() => visibilityOf(fitWorkbench(prefs, { width: window.innerWidth, height: window.innerHeight - 80, composerHeight: 160 })));
-  const lastLayout = useRef<WorkbenchLayout | undefined>(undefined);
+  const [visibility, setVisibility] = useState<LayoutVisibility>(() => visibilityOf(fitWorkbench(prefs, initialGeometry(window))));
   const priorityRef = useRef(priority);
   priorityRef.current = priority;
   const wasActive = useRef(active);
@@ -31,7 +37,6 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
       wasActive.current = active;
       priorityRef.current = null;
       setPriority(null);
-      lastLayout.current = undefined;
     }
   }, [active]);
   /* `priorityRef` is written synchronously here: one gesture can reach the same
@@ -70,58 +75,104 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
   }, []);
 
   useLayoutEffect(() => {
-    const root = rootRef.current;
     if (!root || !active) return;
+    const cache = rootMeasurements.get(root) ?? {};
+    rootMeasurements.set(root, cache);
     let frame = 0;
-    const sync = () => {
+    const apply = (geometry: Geometry) => {
+      const previous = cache.layout;
+      const layout = fitWorkbench(prefs, geometry, priorityRef.current, previous);
+      const visibilityChanged = !previous || !sameVisibility(layout, previous);
+      const properties = [
+        ["--sidebar-w", "sidebarWidth", "#sbResizer"], ["--panel-w", "panelWidth", "#spResizer"],
+        ["--bottom-panel-h", "bottomHeight", "#bpResizer"], ["--dock-rail-w", "railWidth", null],
+      ] as const;
+      const changes = properties.filter(([name, field]) => {
+        const current = root.style.getPropertyValue(name);
+        // A drag owns its inline width until pointerup commits the preference.
+        return (!current || previous?.[field] !== layout[field]) && current !== `${layout[field]}px`;
+      });
+      if (changes.length || visibilityChanged) beforeConversationLayoutChange();
+      for (const [name, field] of changes) root.style.setProperty(name, `${layout[field]}px`);
+      for (const [, field, selector] of properties) {
+        const resizer = selector && root.querySelector(selector);
+        const value = String(Math.round(layout[field]));
+        if (resizer && !root.ownerDocument.body.classList.contains("is-resizing") && resizer.getAttribute("aria-valuenow") !== value) resizer.setAttribute("aria-valuenow", value);
+      }
+      cache.layout = layout;
+      const next = visibilityOf(layout);
+      setVisibility(current => sameVisibility(current, next) ? current : next);
+      if (changes.length || visibilityChanged) afterConversationLayoutChange();
+    };
+    const measure = (force = false) => {
       frame = 0;
       const workbench = root.querySelector<HTMLElement>("#workbench");
       const composer = root.querySelector<HTMLElement>(".composer-region");
       const rect = root.getBoundingClientRect();
-      const contentTop = workbench?.getBoundingClientRect().top ?? rect.top + 44;
-      const layout = fitWorkbench(prefs, {
-        width: root.clientWidth,
-        height: Math.max(0, rect.bottom - contentTop),
-        composerHeight: composer?.offsetHeight ?? 160,
-      }, priorityRef.current, lastLayout.current);
-      const previous = lastLayout.current;
-      const geometryChanged = !root.style.getPropertyValue("--sidebar-w") || !previous || layout.sidebarWidth !== previous.sidebarWidth || layout.panelWidth !== previous.panelWidth || layout.railWidth !== previous.railWidth || layout.bottomHeight !== previous.bottomHeight || !sameVisibility(layout, previous);
-      if (!geometryChanged) return;
-      beforeConversationLayoutChange();
-      root.style.setProperty("--sidebar-w", `${layout.sidebarWidth}px`);
-      root.style.setProperty("--panel-w", `${layout.panelWidth}px`);
-      root.style.setProperty("--dock-rail-w", `${layout.railWidth}px`);
-      root.style.setProperty("--bottom-panel-h", `${layout.bottomHeight}px`);
-      root.querySelector("#sbResizer")?.setAttribute("aria-valuenow", String(Math.round(layout.sidebarWidth)));
-      root.querySelector("#spResizer")?.setAttribute("aria-valuenow", String(Math.round(layout.panelWidth)));
-      root.querySelector("#bpResizer")?.setAttribute("aria-valuenow", String(Math.round(layout.bottomHeight)));
-      lastLayout.current = layout;
-      const next = visibilityOf(layout);
-      setVisibility(current => sameVisibility(current, next) ? current : next);
-      afterConversationLayoutChange();
+      const width = (!force && observedSizes.get(root)?.width) || rect.width;
+      if (!width) return;
+      // A drag can restore the original host before its ResizeObserver fires.
+      // The following visit to the same narrow preview must still be a change.
+      if (force) observedSizes.set(root, { width, height: rect.height });
+      const geometry = {
+        width, height: Math.max(0, rect.bottom - (workbench?.getBoundingClientRect().top ?? rect.top + 44)),
+        composerHeight: composer ? ((!force && observedSizes.get(composer)?.height) || composer.offsetHeight) : 160,
+      };
+      cache.geometry = geometry;
+      apply(geometry);
     };
     const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(sync);
+      if (!frame) frame = window.requestAnimationFrame(() => measure());
     };
-    measurements.set(root, () => { cancelAnimationFrame(frame); sync(); });
-    sync();
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
-    observer?.observe(root);
-    const composer = root.querySelector(".composer-region");
-    const topbar = root.querySelector(".topbar");
-    if (composer) observer?.observe(composer);
-    if (topbar) observer?.observe(topbar);
-    window.addEventListener("resize", schedule);
+    const Observer = root.ownerDocument.defaultView?.ResizeObserver ?? globalThis.ResizeObserver;
+    const observer = Observer && new Observer(entries => {
+      for (const entry of entries) {
+        const box = entry.borderBoxSize?.[0];
+        const width = box?.inlineSize ?? entry.contentRect.width;
+        const height = box?.blockSize ?? entry.contentRect.height;
+        const previous = observedSizes.get(entry.target);
+        if (previous?.width === width && previous.height === height) continue;
+        observedSizes.set(entry.target, { width, height });
+        schedule();
+      }
+    });
+    measurements.set(root, () => { window.cancelAnimationFrame(frame); measure(true); });
+    if (cache.geometry) apply(cache.geometry);
+    else {
+      const initial = visibilityOf(fitWorkbench(prefs, initialGeometry(window), priorityRef.current));
+      setVisibility(current => sameVisibility(current, initial) ? current : initial);
+      schedule();
+    }
+    observer?.observe(root, { box: "border-box" });
+    let regions: Element[] = [];
+    // The canvas or composer can appear after the shell (bootstrap/empty MDI).
+    // Watch only their parent slots; transcript row mutations stay outside it.
+    const structure = new MutationObserver(() => observeRegions());
+    function observeRegions() {
+      const next = [...root!.querySelectorAll("#workbench, .composer-region, .topbar")];
+      if (next.length === regions.length && next.every((node, index) => node === regions[index])) return;
+      for (const node of regions) if (!next.includes(node)) observer?.unobserve(node);
+      for (const node of next) if (!regions.includes(node)) observer?.observe(node, { box: "border-box" });
+      if (regions.length) schedule();
+      regions = next;
+      structure.disconnect();
+      structure.observe(root!.querySelector(".main-col") ?? root!, { childList: true });
+      const wrap = root!.querySelector(".convo-wrap");
+      if (wrap) structure.observe(wrap, { childList: true });
+    }
+    structure.observe(root.querySelector(".main-col") ?? root, { childList: true });
+    observeRegions();
+    if (!observer) window.addEventListener("resize", schedule);
     return () => {
-      if (frame) cancelAnimationFrame(frame);
+      if (frame) window.cancelAnimationFrame(frame);
       observer?.disconnect();
+      structure.disconnect();
       measurements.delete(root);
-      window.removeEventListener("resize", schedule);
+      if (!observer) window.removeEventListener("resize", schedule);
     };
-  }, [active, prefs.collapsed, prefs.sidebarWidth, prefs.sideOpen, prefs.panelWidth, prefs.bottomVisible, prefs.bottomOpen, prefs.bottomHeight, prefs.railMode, prefs.railWidth, priority]);
+  }, [root, active, prefs.collapsed, prefs.sidebarWidth, prefs.sideOpen, prefs.panelWidth, prefs.bottomVisible, prefs.bottomOpen, prefs.bottomHeight, prefs.railMode, prefs.railWidth, priority]);
   const previousVisibility = useRef(visibility);
   useLayoutEffect(() => {
-    const root = rootRef.current;
     const previous = previousVisibility.current;
     previousVisibility.current = visibility;
     if (!root || !active) return;
@@ -135,9 +186,8 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
         document.querySelector<HTMLElement>(trigger)?.focus({ preventScroll: true });
       }
     }
-  }, [active, visibility]);
+  }, [root, active, visibility]);
   useLayoutEffect(() => {
-    const root = rootRef.current;
     const panel = visibility.overlay;
     if (!root || !active || !panel) return;
     const drawerSelector = panel === "sidebar" ? "#sidebar" : panel === "side" ? "#sidePanel" : "#bottomPanel";
@@ -185,6 +235,6 @@ export function useWorkbenchLayout(prefs: WorkbenchPreferences, active: boolean)
       window.removeEventListener("keydown", key, true);
       if (previousFocus?.isConnected && !previousFocus.closest("[inert]")) previousFocus.focus({ preventScroll: true });
     };
-  }, [active, visibility.overlay, dismissOverlay]);
+  }, [root, active, visibility.overlay, dismissOverlay]);
   return { ...visibility, rootRef, focusPanel, releaseFocus, dismissOverlay };
 }

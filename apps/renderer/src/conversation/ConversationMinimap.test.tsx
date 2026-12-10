@@ -246,6 +246,16 @@ function injectGeometry(container: HTMLElement, geometry: Geometry): void {
   });
 }
 
+/** Minimap geometry is intentionally read after the transcript's first commit. */
+async function paintMinimap(): Promise<void> {
+  await act(async () => {
+    if (vi.isFakeTimers()) {
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersByTime(1);
+    } else await new Promise<void>(resolve => { requestAnimationFrame(() => setTimeout(resolve, 0)); });
+  });
+}
+
 function stubScrollerScroll(): ReturnType<typeof vi.fn> {
   const scroller = screen.getByTestId("scroller");
   const scrollTo = vi.fn((arg?: ScrollToOptions | number) => {
@@ -264,11 +274,31 @@ describe("ConversationMinimap 组件", () => {
     vi.restoreAllMocks();
   });
 
-  it("渲染带类型的圆点按钮，点击跳转到对应行", () => {
+  it("defers new-row geometry past the first frame and still handles scroll immediately", async () => {
+    vi.useFakeTimers();
+    try {
+      const view = render(<Harness rows={ROWS} />);
+      injectGeometry(view.container, { scrollHeight: 500, clientHeight: 250, rowHeight: 100 });
+      await paintMinimap();
+      const scroller = screen.getByTestId("scroller");
+      const read = vi.spyOn(scroller, "scrollHeight", "get");
+      view.rerender(<Harness rows={ROWS.slice(1)} />);
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(read).not.toHaveBeenCalled();
+      fireEvent.scroll(scroller);
+      expect(read).toHaveBeenCalled();
+      read.mockClear();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(read).toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("渲染带类型的圆点按钮，点击跳转到对应行", async () => {
     const view = render(<Harness rows={ROWS} />);
     injectGeometry(view.container, { scrollHeight: 500, clientHeight: 250, rowHeight: 100 });
-    // 重渲染触发测量 effect（几何注入发生在首次挂载之后）
+    // 重渲染安排绘后测量（几何注入发生在首次挂载之后）。
     view.rerender(<Harness rows={[...ROWS]} />);
+    await paintMinimap();
 
     const userMark = screen.getByRole("button", { name: "#1 用户消息" });
     const assistantRunMark = screen.getByRole("button", { name: "#2 错误" });
@@ -284,26 +314,29 @@ describe("ConversationMinimap 组件", () => {
     expect(row!.classList.contains("mm-flash")).toBe(true);
   });
 
-  it("无溢出时隐藏视口条，有溢出时按比例定位", () => {
+  it("无溢出时隐藏视口条，有溢出时按比例定位", async () => {
     const view = render(<Harness rows={ROWS} />);
     injectGeometry(view.container, { scrollHeight: 200, clientHeight: 300, rowHeight: 100 });
     view.rerender(<Harness rows={[...ROWS]} />);
+    await paintMinimap();
     expect((view.container.querySelector("#mmViewport") as HTMLElement).style.display).toBe("none");
 
     cleanup();
     const second = render(<Harness rows={ROWS} />);
     injectGeometry(second.container, { scrollHeight: 500, clientHeight: 250, rowHeight: 100 });
     second.rerender(<Harness rows={[...ROWS]} />);
+    await paintMinimap();
     const viewport = second.container.querySelector<HTMLElement>("#mmViewport");
     expect(viewport).not.toBeNull();
     expect(viewport!.style.display).not.toBe("none");
     expect(viewport!.style.height).toBe("18px");
   });
 
-  it("筛选菜单：仅显示错误与关键节点，并支持跳到下一个错误", () => {
+  it("筛选菜单：仅显示错误与关键节点，并支持跳到下一个错误", async () => {
     const view = render(<Harness rows={ROWS} />);
     injectGeometry(view.container, { scrollHeight: 500, clientHeight: 250, rowHeight: 100 });
     view.rerender(<Harness rows={[...ROWS]} />);
+    await paintMinimap();
 
     fireEvent.click(screen.getByRole("button", { name: "筛选事件" }));
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "仅显示错误与关键节点" }));
@@ -322,10 +355,11 @@ describe("ConversationMinimap 组件", () => {
     expect(scrollTo).toHaveBeenCalledWith({ behavior: "smooth", top: 25 });
   });
 
-  it("悬浮圆点显示简化预览", () => {
+  it("悬浮圆点显示简化预览", async () => {
     const view = render(<Harness rows={ROWS} />);
     injectGeometry(view.container, { scrollHeight: 500, clientHeight: 250, rowHeight: 100 });
     view.rerender(<Harness rows={[...ROWS]} />);
+    await paintMinimap();
 
     fireEvent.mouseEnter(screen.getByRole("button", { name: "#1 用户消息" }));
     expect(screen.getByText("#01 · 用户消息")).toBeDefined();
@@ -339,6 +373,7 @@ describe("ConversationMinimap 组件", () => {
     const view = render(<Harness rows={ROWS} />);
     injectGeometry(view.container, { scrollHeight: 1000, clientHeight: 200, rowHeight: 100 });
     view.rerender(<Harness rows={[...ROWS]} />);
+    await paintMinimap();
     const scroller = screen.getByTestId("scroller");
     const track = view.container.querySelector<HTMLElement>("#mmTrack")!;
     const viewport = view.container.querySelector<HTMLElement>("#mmViewport")!;
@@ -385,6 +420,7 @@ describe("ConversationMinimap 组件", () => {
       const view = render(<Harness rows={ROWS} />);
       injectGeometry(view.container, { scrollHeight: 500, clientHeight: 250, rowHeight: 100 });
       view.rerender(<Harness rows={[...ROWS]} />);
+      await paintMinimap();
       const mark = () => screen.getByRole("button", { name: "#1 用户消息" }).style.top;
       const measured = mark();
       expect(measured).not.toBe("");
@@ -425,10 +461,11 @@ describe("回归：筛选 / 预览 / 失败分类", () => {
   });
 
   /** 只在真的换了活跃点时才重写轨道：命中同一圆点不应触发整条轨道的遍历。 */
-  it("活跃点未变时同步不遍历轨道", () => {
+  it("活跃点未变时同步不遍历轨道", async () => {
     const view = render(<Harness rows={ROWS} />);
     injectGeometry(view.container, { scrollHeight: 500, clientHeight: 250, rowHeight: 100 });
     view.rerender(<Harness rows={[...ROWS]} />);
+    await paintMinimap();
     const track = view.container.querySelector<HTMLElement>("#mmTrack")!;
     const inner = track.querySelectorAll.bind(track);
     let walks = 0;
@@ -438,7 +475,7 @@ describe("回归：筛选 / 预览 / 失败分类", () => {
     }) as HTMLElement["querySelectorAll"];
 
     const scroller = screen.getByTestId("scroller");
-    // 先确认初始同步已经把活跃点写进 DOM（挂载后的 layout effect 已跑过）。
+    // 先确认绘后测量已经把活跃点写进 DOM。
     act(() => { fireEvent.scroll(scroller); });
     expect(view.container.querySelector(".mm-mark.active")).not.toBeNull();
     // 位置没变：再滚两次都不该再遍历整条轨道。
@@ -448,18 +485,20 @@ describe("回归：筛选 / 预览 / 失败分类", () => {
     expect(walks).toBe(0);
   });
 
-  it("筛选切走再切回后活跃圆点仍然高亮", () => {
+  it("筛选切走再切回后活跃圆点仍然高亮", async () => {
     // 圆点集合变化会让 React 重渲染整条轨道，命令式写入的 .active 会被抹掉；
     // 若不重新应用，属性与 class 会分叉，屏幕上没有任何圆点高亮。
     const view = render(<Harness rows={ROWS} />);
     injectGeometry(view.container, { scrollHeight: 500, clientHeight: 250, rowHeight: 100 });
     view.rerender(<Harness rows={[...ROWS]} />);
+    await paintMinimap();
     act(() => { fireEvent.scroll(screen.getByTestId("scroller")); });
     expect(view.container.querySelector(".mm-mark.active")).not.toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "筛选事件" }));
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "仅显示错误与关键节点" }));
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "显示全部节点" }));
+    await paintMinimap();
 
     const active = view.container.querySelector(".mm-mark.active");
     expect(active).not.toBeNull();
@@ -467,11 +506,12 @@ describe("回归：筛选 / 预览 / 失败分类", () => {
     expect(view.container.querySelectorAll('[aria-current="true"]')).toHaveLength(1);
   });
 
-  it("键盘从一个圆点移到下一个，预览不会被前一个的隐藏定时器关掉", () => {
+  it("键盘从一个圆点移到下一个，预览不会被前一个的隐藏定时器关掉", async () => {
     vi.useFakeTimers();
     const view = render(<Harness rows={ROWS} />);
     injectGeometry(view.container, { scrollHeight: 500, clientHeight: 250, rowHeight: 100 });
     view.rerender(<Harness rows={[...ROWS]} />);
+    await paintMinimap();
     const dots = screen.getAllByRole("button", { name: /^#\d+ / });
 
     act(() => { dots[0]!.focus(); });
@@ -482,12 +522,13 @@ describe("回归：筛选 / 预览 / 失败分类", () => {
     expect(screen.queryByText(/^#02 /)).not.toBeNull();
   });
 
-  it("会关闭菜单的菜单项把焦点还给筛选按钮", () => {
+  it("会关闭菜单的菜单项把焦点还给筛选按钮", async () => {
     // 焦点留在被卸载的菜单项上会掉到 <body>，下一次 Tab 从页面顶部重来。
     // 开关项（menuitemcheckbox）故意不关菜单，因此不在本用例范围。
     const view = render(<Harness rows={ROWS} />);
     injectGeometry(view.container, { scrollHeight: 500, clientHeight: 250, rowHeight: 100 });
     view.rerender(<Harness rows={[...ROWS]} />);
+    await paintMinimap();
     const filter = screen.getByRole("button", { name: "筛选事件" });
     stubScrollerScroll();
     fireEvent.click(filter);
@@ -530,10 +571,11 @@ describe("回归：筛选 / 预览 / 失败分类", () => {
     expect(deriveMinimapMarks(rows).map((entry) => entry.type)).toEqual(["bash", "user", "file"]);
   });
 
-  it("滚轮落在轨道上时滚动对话", () => {
+  it("滚轮落在轨道上时滚动对话", async () => {
     const view = render(<Harness rows={ROWS} />);
     injectGeometry(view.container, { scrollHeight: 1000, clientHeight: 200, rowHeight: 100 });
     view.rerender(<Harness rows={[...ROWS]} />);
+    await paintMinimap();
     const scroller = screen.getByTestId("scroller");
     let currentTop = 200;
     Object.defineProperty(scroller, "scrollTop", { configurable: true, get: () => currentTop, set: (value: number) => { currentTop = value; } });
@@ -549,10 +591,11 @@ describe("回归：筛选 / 预览 / 失败分类", () => {
 describe("回归：轨道键盘导航", () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-  it("整条轨道只有一个 Tab 停靠点，方向键在圆点间移动", () => {
+  it("整条轨道只有一个 Tab 停靠点，方向键在圆点间移动", async () => {
     const view = render(<Harness rows={ROWS} />);
     injectGeometry(view.container, { scrollHeight: 500, clientHeight: 250, rowHeight: 100 });
     view.rerender(<Harness rows={[...ROWS]} />);
+    await paintMinimap();
     const dots = screen.getAllByRole("button", { name: /^#\d+ / });
     expect(dots.filter((dot) => dot.getAttribute("tabindex") === "0")).toHaveLength(1);
 

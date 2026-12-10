@@ -17,6 +17,7 @@ const ORIGIN_FRESH_MS = 1500;
 const transitions = new WeakMap<HTMLElement, {
   pending: (() => void) | null;
   active: ViewTransition | null;
+  theme: string;
 }>();
 
 /** The last thing the user pressed in each document: a pointer position, or `null` for a key. */
@@ -72,13 +73,15 @@ function revealOrigin(document: Document, view: Window): { x: number; y: number 
  * attribute write.
  */
 export function applyTheme(root: HTMLElement, theme: string): void {
-  const state = transitions.get(root) ?? { pending: null, active: null };
-  transitions.set(root, state);
+  const state = transitions.get(root) ?? { pending: null, active: null, theme };
+  if (state.pending && state.theme === theme) return;
   // A swap still waiting for this window's snapshot lands first.
   state.pending?.();
   const document = root.ownerDocument;
   watchPresses(document);
   if (root.getAttribute("data-theme") === theme) return;
+  state.theme = theme;
+  transitions.set(root, state);
   const view = document.defaultView;
   let applied = false;
   const apply = () => {

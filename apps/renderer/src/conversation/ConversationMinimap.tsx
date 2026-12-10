@@ -560,14 +560,15 @@ export function ConversationMinimap({
     const track = trackRef.current;
     if (!scroller || !viewport || !track) return;
     const cache = viewportWriteRef.current;
-    const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+    const { scrollHeight, clientHeight, scrollTop } = scroller;
+    const maxScroll = Math.max(0, scrollHeight - clientHeight);
     const range = Math.max(0, track.clientHeight - TOOLS_RESERVE_PX);
     const maxValue = Math.round(maxScroll);
     if (cache.max !== maxValue) {
       cache.max = maxValue;
       viewport.setAttribute("aria-valuemax", String(maxValue));
     }
-    const nowValue = Math.round(Math.min(maxScroll, Math.max(0, scroller.scrollTop)));
+    const nowValue = Math.round(Math.min(maxScroll, Math.max(0, scrollTop)));
     if (cache.now !== nowValue) {
       cache.now = nowValue;
       viewport.setAttribute("aria-valuenow", String(nowValue));
@@ -581,9 +582,9 @@ export function ConversationMinimap({
     /* 量化到 0.5px：浮点量每帧都会变，逐位比较等于「每次都写」，反而丢掉缓存的意义。 */
     const quantize = (value: number): number => Math.round(value * 2) / 2;
     const viewportH = quantize(range > 0
-      ? Math.min(range, Math.max(MIN_VIEWPORT_H, (scroller.clientHeight / scroller.scrollHeight) * range))
+      ? Math.min(range, Math.max(MIN_VIEWPORT_H, (clientHeight / scrollHeight) * range))
       : MIN_VIEWPORT_H);
-    const progress = Math.min(1, Math.max(0, scroller.scrollTop / maxScroll));
+    const progress = Math.min(1, Math.max(0, scrollTop / maxScroll));
     const top = quantize(range > viewportH ? progress * (range - viewportH) : 0);
     if (cache.height !== viewportH) {
       cache.height = viewportH;
@@ -768,36 +769,36 @@ export function ConversationMinimap({
 
   /** 内容变化只更新视口条并申请受闸门控制的测量/活跃点同步。 */
   const syncAll = useCallback(() => {
-    requestMeasure();
+    if (!requestMeasure()) syncActiveMark();
     syncViewport();
-  }, [requestMeasure, syncViewport]);
+  }, [requestMeasure, syncActiveMark, syncViewport]);
 
   const frameRef = useRef<number | null>(null);
+  const taskRef = useRef<number | null>(null);
   const scheduleSync = useCallback(() => {
-    if (typeof requestAnimationFrame !== "function") {
-      syncAll();
-      return;
-    }
-    if (frameRef.current !== null) return;
+    if (frameRef.current !== null || taskRef.current !== null) return;
     frameRef.current = requestAnimationFrame(() => {
       frameRef.current = null;
-      syncAll();
+      // Rows and ResizeObserver can both request the first sync. Yield past
+      // this paint for either source; input handlers still update immediately.
+      taskRef.current = window.setTimeout(() => {
+        taskRef.current = null;
+        syncAll();
+      }, 0);
     });
   }, [syncAll]);
 
-  useEffect(
-    () => () => {
-      if (frameRef.current !== null && typeof cancelAnimationFrame === "function") {
-        cancelAnimationFrame(frameRef.current);
-      }
-    },
-    [],
-  );
+  useLayoutEffect(() => () => {
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    if (taskRef.current !== null) window.clearTimeout(taskRef.current);
+    frameRef.current = null;
+    taskRef.current = null;
+  }, [scheduleSync]);
 
-  /* 行变化：同步测一次（`requestMeasure` 自带「未变则跳过」与限频两道闸门）。 */
-  useLayoutEffect(() => {
-    syncAll();
-  }, [rows, syncAll]);
+  /* Defer subtree measurement until the transcript has committed its first frame. */
+  useEffect(() => {
+    scheduleSync();
+  }, [rows, scheduleSync]);
 
   /* 内容高度变化（流式增长、工具展开、窗口缩放）：RO 只建一次，回调按帧合并。 */
   useLayoutEffect(() => {
@@ -852,13 +853,12 @@ export function ConversationMinimap({
       }, STREAM_SYNC_INTERVAL_MS - elapsed);
     };
     scroller.addEventListener("scroll", onScroll, { passive: true });
-    const frame = typeof requestAnimationFrame === "function" ? requestAnimationFrame(onScroll) : null;
+    scheduleSync();
     return () => {
       scroller.removeEventListener("scroll", onScroll);
       if (trailing !== null) window.clearTimeout(trailing);
-      if (frame !== null && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
     };
-  }, [requestMeasure, syncActiveMark, syncViewport, scrollerRef]);
+  }, [requestMeasure, scheduleSync, syncActiveMark, syncViewport, scrollerRef]);
 
   const filtered = useMemo(
     () => (keyOnly ? marks.filter((mark) => KEY_TYPES.includes(mark.type)) : marks),
@@ -878,9 +878,9 @@ export function ConversationMinimap({
    * 不挂在「每次提交」上：那会在流式期间每帧多出几次布局读，而这几类重渲染
    * 本身不会抹掉命令式写入的 class。
    */
-  useLayoutEffect(() => {
-    syncActiveMark();
-  }, [visible, syncActiveMark]);
+  useEffect(() => {
+    scheduleSync();
+  }, [visible, scheduleSync]);
 
   const jumpTo = useCallback(
     (itemId: string) => {
@@ -1461,9 +1461,9 @@ function applyActiveMark(track: HTMLElement, activeId: string | null): HTMLEleme
     const active = el.dataset.markId === activeId;
     el.classList.toggle("active", active);
     if (active) {
-      el.setAttribute("aria-current", "true");
+      if (el.getAttribute("aria-current") !== "true") el.setAttribute("aria-current", "true");
       activeEl = el;
-    } else {
+    } else if (el.hasAttribute("aria-current")) {
       el.removeAttribute("aria-current");
     }
   }
