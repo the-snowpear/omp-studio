@@ -71,21 +71,23 @@
    `none` in the flat UI. Specificity (0,3,0)/(0,4,0) so they win over the
    theme blocks in tokens.css whatever the source order. */
 :root:root[data-light~="std"] {
+  --border-menu: rgba(15, 18, 25, 0.08);
   --shadow-menu:
     inset 0 1px 0 var(--lux-rim),
-    0 2px 6px -2px var(--lux-shade),
-    0 12px 32px -10px var(--lux-shade-deep);
+    0 1px 2px rgba(15, 18, 25, 0.04),
+    0 4px 12px -2px rgba(15, 18, 25, 0.07),
+    0 16px 36px -8px rgba(15, 18, 25, 0.12);
   --shadow-modal:
     inset 0 1px 0 var(--lux-rim),
     0 4px 14px -4px var(--lux-shade),
     0 28px 72px -18px var(--lux-shade-deep);
 }
 :root:root[data-light~="std"][data-theme="dark"] {
+  --border-menu: rgba(255, 255, 255, 0.1);
   --shadow-menu:
     inset 0 1px 0 var(--lux-rim),
-    0 2px 6px -2px var(--lux-shade),
-    0 14px 36px -10px var(--lux-shade-deep),
-    0 0 calc(40px * var(--lux-k)) -16px color-mix(in srgb, var(--lux-glow) calc(40% * var(--lux-k)), transparent);
+    0 2px 6px -1px rgba(0, 0, 0, 0.36),
+    0 16px 40px -8px rgba(0, 0, 0, 0.56);
   --shadow-modal:
     inset 0 1px 0 var(--lux-rim),
     0 4px 14px -4px var(--lux-shade),

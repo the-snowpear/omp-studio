@@ -38,6 +38,7 @@
    the software path. Kill the effect layers, keep the layout and colours. */
 :root[data-perf-tier~="L2"] {
   --bd-blur: 0px;
+  --border-menu: var(--border-float);
   --shadow-menu: none;
   --shadow-modal: none;
   --shadow-pop: none;

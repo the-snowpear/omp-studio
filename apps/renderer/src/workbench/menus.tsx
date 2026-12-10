@@ -306,7 +306,7 @@ export function ThreadActionMenuItems({ live, forkLive = live, busy, compacting,
       >{t("shell.handoffThread")}</MenuItem>
       <div className="menu-sep" />
       <MenuItem
-        icon="minimize"
+        icon="compact"
         disabled={!live || compacting || compactPending}
         {...(live && !compacting && !compactPending ? {} : { title: live ? t("common.loading") : reason })}
         onClick={onCompact}

@@ -322,7 +322,9 @@
      tokens for `data-light~="std"`); `none` here is the "off" picture. */
   --shadow-menu: none;
   --shadow-modal: none;
-  --border-float: #9b958c;
+  --border-float: #b4bac4;
+  --border-menu: var(--border-float);
+  --menu-sep: rgba(15, 18, 25, 0.06);
 
   --scrollbar: rgba(20, 20, 30, 0.18);
   --scrollbar-hover: rgba(20, 20, 30, 0.32);
@@ -475,6 +477,8 @@
   --shadow-menu: none;
   --shadow-modal: none;
   --border-float: #46505f;
+  --border-menu: var(--border-float);
+  --menu-sep: rgba(255, 255, 255, 0.07);
 
   --scrollbar: rgba(235, 235, 245, 0.16);
   --scrollbar-hover: rgba(235, 235, 245, 0.3);

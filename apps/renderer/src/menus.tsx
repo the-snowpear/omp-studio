@@ -40,7 +40,7 @@ export function MenuItem({ icon, leading, children, hint, kbd, disabled, title, 
       aria-current={current ? "true" : undefined}
       onClick={onClick}
     >
-      {leading ?? (icon ? <Icon name={icon} extra="sm" /> : null)}
+      {leading ?? (icon ? <Icon name={icon} /> : null)}
       <span>{children}</span>
       {hint ? <span className="hint">{hint}</span> : null}
       {kbd ? <span className="kbd" aria-hidden="true">{kbd}</span> : null}
@@ -139,7 +139,7 @@ export function OpenWithZone({ openers, disabled, reason, onPick }: {
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        <Icon name="external" extra="sm" />
+        <Icon name="external" />
         <span>{t("shell.fileOpenWith")}</span>
         <Icon name={side === "right" ? "chevron-r" : "chevron-l"} extra="sm" />
       </button>

@@ -183,7 +183,7 @@
   position: absolute;
   min-width: 240px;
   background: var(--surface);
-  border: 1px solid var(--border-float);
+  border: 1px solid var(--border-menu);
   border-radius: var(--r-8);
   box-shadow: var(--shadow-menu);
   padding: var(--sp-6);
@@ -193,20 +193,30 @@
 .menu-item {
   display: flex;
   align-items: center;
-  gap: var(--sp-8);
+  gap: var(--sp-10);
   width: 100%;
-  padding: 6px var(--sp-8);
-  border-radius: var(--r-6);
-  font-size: var(--fs-12);
-  color: var(--text-2);
+  min-height: 32px;
+  padding: 6px var(--sp-10);
+  border-radius: var(--r-4);
+  font-size: calc(13px * var(--ui-font-scale));
+  line-height: 1.35;
+  color: var(--text);
   text-align: left;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.menu-item > .icon:first-child {
+  color: var(--text-2);
+  stroke-width: 1.5;
+  transition: color var(--dur-fast) var(--ease);
 }
 .menu-item:hover { background: var(--surface-hover); color: var(--text); }
+.menu-item:hover > .icon:first-child { color: var(--text); }
 .menu-item:disabled {
-  opacity: 0.45;
+  opacity: 0.42;
   cursor: not-allowed;
 }
-.menu-item:disabled:hover { background: transparent; color: var(--text-2); }
+.menu-item:disabled:hover { background: transparent; color: var(--text); }
+.menu-item:disabled:hover > .icon:first-child { color: var(--text-2); }
 .menu-item[aria-current="true"] { color: var(--text); background: var(--surface-hover); }
 .menu-item .kbd, .menu-item .hint {
   margin-left: auto;
@@ -214,8 +224,10 @@
   font-size: var(--fs-11);
 }
 .menu-item.danger { color: var(--red); }
+.menu-item.danger > .icon:first-child { color: var(--red); }
 .menu-item.danger:hover { background: var(--red-soft); }
-.menu-sep { height: 1px; background: var(--border); margin: var(--sp-6) var(--sp-4); }
+.menu-item.danger:hover > .icon:first-child { color: var(--red); }
+.menu-sep { height: 1px; background: var(--menu-sep); margin: var(--sp-6) calc(-1 * var(--sp-6)); }
 .menu-label {
   padding: var(--sp-4) var(--sp-8);
   font-size: var(--fs-11);
