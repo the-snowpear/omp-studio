@@ -1,0 +1,262 @@
+{
+  "method": "Windows x64 official Setup main process, preload, Host and renderer. Shared Electron 43.8.8, offline synthetic session archives, no Runtime or model calls. Time from sidebar click to idle conversation body containing the target session's final message. Playwright polls readiness every 30 ms. All waited switches included.",
+  "order": [
+    "v0.2.15",
+    "v0.2.16",
+    "v0.2.16",
+    "v0.2.15"
+  ],
+  "fixture": {
+    "sessions": 24,
+    "messagesPerSession": 160,
+    "coldSwitchesPerRun": 12,
+    "alternatingWarmSwitchesPerRun": 24
+  },
+  "aggregation": "Pool observations by version; P50 is the median and P95 is the nearest rank (ceil(0.95 * n)).",
+  "runs": [
+    {
+      "run": "run-zM229d",
+      "tag": "v0.2.15",
+      "setupSHA256": "b11ef1cd78fa8b4d2c5259022328797cd19de5985fb092886f84fb378435eaf5",
+      "detectedBuildOrTestSamples": {
+        "cold": {
+          "detected": 0,
+          "total": 11
+        },
+        "warm": {
+          "detected": 13,
+          "total": 13
+        }
+      },
+      "coldReadyMs": [
+        916.8,
+        813.9,
+        765.7,
+        743.5,
+        729.8,
+        1049.3,
+        962.3,
+        1245.5,
+        1159.1,
+        1006.2,
+        984.3,
+        980.8
+      ],
+      "warmReadyMs": [
+        763.8,
+        998.7,
+        676.7,
+        474.2,
+        385.3,
+        418.3,
+        483.7,
+        431.1,
+        468.3,
+        433.9,
+        460.1,
+        481.1,
+        455.2,
+        458.1,
+        496.5,
+        499.6,
+        483.1,
+        387.8,
+        414.1,
+        397.7,
+        436.1,
+        462.9,
+        467.9,
+        520.8
+      ]
+    },
+    {
+      "run": "run-I8mt94",
+      "tag": "v0.2.16",
+      "setupSHA256": "71fbf27d0079bae011e259406fd8196bd7902a2c58242c10b5c4808177d6b776",
+      "detectedBuildOrTestSamples": {
+        "cold": {
+          "detected": 7,
+          "total": 7
+        },
+        "warm": {
+          "detected": 8,
+          "total": 8
+        }
+      },
+      "coldReadyMs": [
+        179.7,
+        168.3,
+        177.2,
+        159.3,
+        183,
+        583.2,
+        563,
+        648.2,
+        601,
+        615.2,
+        575.2,
+        597.4
+      ],
+      "warmReadyMs": [
+        548.9,
+        562.1,
+        196.3,
+        202.1,
+        186.2,
+        171.1,
+        194.4,
+        164.8,
+        185.8,
+        215.4,
+        199.2,
+        211.9,
+        243.9,
+        203.5,
+        182.5,
+        219.5,
+        224.8,
+        195.7,
+        219.5,
+        211.4,
+        217.9,
+        200.6,
+        212.9,
+        220.3
+      ]
+    },
+    {
+      "run": "run-PGnK1R",
+      "tag": "v0.2.16",
+      "setupSHA256": "71fbf27d0079bae011e259406fd8196bd7902a2c58242c10b5c4808177d6b776",
+      "detectedBuildOrTestSamples": {
+        "cold": {
+          "detected": 7,
+          "total": 7
+        },
+        "warm": {
+          "detected": 8,
+          "total": 8
+        }
+      },
+      "coldReadyMs": [
+        264,
+        335.4,
+        297.5,
+        287.9,
+        278.8,
+        686.4,
+        651,
+        628.9,
+        623.3,
+        614,
+        589.1,
+        570.6
+      ],
+      "warmReadyMs": [
+        540.8,
+        569.6,
+        183.9,
+        173.9,
+        166.5,
+        191.7,
+        166.4,
+        143,
+        138.5,
+        175.3,
+        145.5,
+        165.6,
+        176.1,
+        142.3,
+        230.2,
+        207.5,
+        184.7,
+        186.5,
+        145.9,
+        171.6,
+        142.8,
+        140.5,
+        139.9,
+        175.9
+      ]
+    },
+    {
+      "run": "run-pZN8FU",
+      "tag": "v0.2.15",
+      "setupSHA256": "b11ef1cd78fa8b4d2c5259022328797cd19de5985fb092886f84fb378435eaf5",
+      "detectedBuildOrTestSamples": {
+        "cold": {
+          "detected": 9,
+          "total": 9
+        },
+        "warm": {
+          "detected": 12,
+          "total": 12
+        }
+      },
+      "coldReadyMs": [
+        1190.4,
+        1272.2,
+        932.1,
+        522.4,
+        660.8,
+        1002.3,
+        880.5,
+        930.5,
+        934.8,
+        860.7,
+        900.2,
+        911.1
+      ],
+      "warmReadyMs": [
+        754.4,
+        932.7,
+        592.3,
+        597.9,
+        596.6,
+        545.5,
+        542,
+        519.7,
+        500.5,
+        567.8,
+        530.4,
+        591.9,
+        578.8,
+        628.3,
+        542.5,
+        527,
+        559.9,
+        488.8,
+        527,
+        554.4,
+        557.9,
+        515.2,
+        604,
+        508
+      ]
+    }
+  ],
+  "machine": {
+    "platform": "win32",
+    "release": "10.0.26300",
+    "logicalCores": 32,
+    "cpu": "13th Gen Intel(R) Core(TM) i9-13900HX",
+    "physicalMemoryBytes": 34081607680,
+    "viewport": {
+      "width": 1280,
+      "height": 802,
+      "devicePixelRatio": 1.5
+    }
+  },
+  "summary": {
+    "v0.2.15": {
+      "coldMedianMs": 931.3,
+      "warmMedianMs": 517.45,
+      "warmP95Ms": 763.8
+    },
+    "v0.2.16": {
+      "coldMedianMs": 572.9,
+      "warmMedianMs": 189.1,
+      "warmP95Ms": 548.9
+    }
+  }
+}
