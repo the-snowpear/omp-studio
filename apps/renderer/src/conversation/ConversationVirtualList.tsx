@@ -73,12 +73,14 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
   renderItem,
   revealRef,
   rowHeightPanelKey,
+  initialReadingOffset,
 }: {
   scrollerRef?: RefObject<HTMLElement | null>;
   itemKeys: readonly string[];
   renderItem: (index: number) => ReactNode;
   revealRef?: RefObject<RevealVirtualRow | null>;
   rowHeightPanelKey?: string;
+  initialReadingOffset?: number | undefined;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
@@ -157,6 +159,21 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
     // 而 padding 的两端在同一次提交里等量增减、净变化为零。
     useAnimationFrameWithResizeObserver: true,
   });
+  let visible = capVirtualItems(virtualizer.getVirtualItems());
+  let incomingOffset: number | undefined;
+  if (enabled && committedScope.current !== scope) {
+    // The outgoing pixel offset may point into the middle of the new document.
+    // Build this commit's window from its own estimated tail or saved position.
+    const viewport = virtualizer.scrollRect?.height ?? virtualizer.options.initialRect.height;
+    const bottom = Math.max(0, virtualizer.getTotalSize() + scrollMargin - viewport);
+    incomingOffset = Math.min(initialReadingOffset ?? bottom, bottom);
+    const first = virtualizer.getVirtualItemForOffset(incomingOffset);
+    const last = virtualizer.getVirtualItemForOffset(incomingOffset + viewport);
+    if (first && last) {
+      const range = { startIndex: first.index, endIndex: last.index, count: itemKeys.length, overscan };
+      visible = conversationRange(range).map(index => virtualizer.measurementsCache[index]!);
+    }
+  }
   // TanStack's measurement compensation must not race either the unique tail
   // writer or our detached-reader block anchor during a reflow transaction.
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item) => {
@@ -165,6 +182,12 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
       && item.end <= scroller.scrollTop && virtualizer.scrollDirection !== "backward";
   };
   useLayoutEffect(() => {
+    // Publish the new offset only once React commits this document. The
+    // existing scroll owner performs the real DOM write and reports its result.
+    if (incomingOffset !== undefined) {
+      virtualizer.scrollOffset = incomingOffset;
+      virtualizer.scrollAdjustments = 0;
+    }
     committedScope.current = scope;
     setAnchor(null);
     setReveal(null);
@@ -256,7 +279,6 @@ export const ConversationVirtualList = memo(function ConversationVirtualList({
     const previous = marginSiblings.current;
     if (siblings.length !== previous.length || siblings.some((node, i) => node !== previous[i])) measureMargin();
   }, [enabled, itemKeys, measureMargin]);
-  const visible = capVirtualItems(virtualizer.getVirtualItems());
   if (!enabled) return <>{itemKeys.map((_, index) => <div key={virtualKeys[index]}>{renderItem(index)}</div>)}</>;
   // A newly opened/animated panel can be mounted before it has a non-zero
   // viewport. Render only a small tail until measurement arrives; never mount

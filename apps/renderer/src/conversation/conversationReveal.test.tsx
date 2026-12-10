@@ -90,6 +90,11 @@ it("reuses the list while cancelling a pending jump and isolating same-ID height
   view.rerender(surface("jump-b", "tall"));
   await expect(pending).resolves.toBe(false);
   expect(scroller.querySelector(".convo-virtual-list")).toBe(list);
+  expect(list?.querySelector('[data-item-id="shared-79"]')).not.toBeNull();
+  // Restore the top of A, then explicitly open B at the same reading offset.
+  const top = (panel: string, text: string) => <ConvoTranscript rows={rows(text)} scrollerRef={ref} rowHeightPanelKey={panel} initialReadingOffset={0} />;
+  view.rerender(top("jump-a", "short"));
+  view.rerender(top("jump-b", "tall"));
   expect(knownRowHeight(key, lastKnownRowHeightContext("jump-a"))).toBe(80);
   expect(knownRowHeight(key, lastKnownRowHeightContext("jump-b"))).toBe(200);
   await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => resolve())); });
