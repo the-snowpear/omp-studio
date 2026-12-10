@@ -2,9 +2,9 @@
 import { randomUUID } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import { RuntimeInstaller, writeJsonAtomic } from "@omp-studio/runtime-installer";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { redactText, type HostRuntimeDisconnect, type HostRuntimeUnavailable } from "@omp-studio/host-client-api";
-import { FileSessionLeaseStore, relativeWorkspacePath, sweepStaleSockets, type SessionLease, type SessionLeaseStore } from "@omp-studio/studio-host";
+import { FileSessionLeaseStore, relativeWorkspacePath, sameWorkspacePath, sweepStaleSockets, type SessionLease, type SessionLeaseStore } from "@omp-studio/studio-host";
 import { observeForgeUpdates } from "./forge-updates.js";
 import { IsolatedForwarder } from "./interaction-host.js";
 import type { ApprovalMode, CommandLedgerEntry, OperatorStateSnapshot, RequestId, StudioForkGrantPackage, WorkspaceId } from "@omp-studio/studio-protocol";
@@ -13,7 +13,7 @@ import type { DesktopResidentsChange, DesktopRuntimeSession, DesktopRuntimeSessi
 import { UpdateRestartBlockedError, updateRestartBlockerForSnapshot } from "./update-restart.js";
 import { desktopText } from "./desktop-language-shared.js";
 import type { RuntimeSessionLaunchOptions, SingleRuntimeWorkerPort, DesktopRuntimeSessionPortOptions } from "./runtime-session-types.js";
-import { checkRuntimeSessionLaunchOptions, runtimeSocketDirectory, waitForStartup, errorDetail, unavailableFacts, classifyLaunchFailure } from "./runtime-session-shared.js";
+import { SessionWorkspaceConflictError, checkRuntimeSessionLaunchOptions, runtimeSocketDirectory, waitForStartup, errorDetail, unavailableFacts, classifyLaunchFailure } from "./runtime-session-shared.js";
 import { createSingleDesktopRuntimeSessionPort } from "./single-runtime-worker.js";
 
 export type { RuntimeSessionLaunchOptions, SingleRuntimeWorkerPort, DesktopRuntimeSessionPortOptions } from "./runtime-session-types.js";
@@ -410,6 +410,27 @@ export function createDesktopRuntimeSessionPort(
     }
   };
 
+  const workspaceName = (target: { workspaceId: string; cwd: string }): string =>
+    options.workspaces?.get(target.workspaceId)?.name ?? (basename(target.cwd) || target.workspaceId);
+
+  const alignResidentWorkspace = (resident: ResidentRuntime, target: { workspaceId: string; cwd: string }): void => {
+    if (!sameWorkspacePath(resident.workspace.cwd, target.cwd)) {
+      throw new SessionWorkspaceConflictError(workspaceName(resident.workspace));
+    }
+    if (resident.workspace.workspaceId === target.workspaceId && resident.workspace.cwd === target.cwd) return;
+    resident.workspace = target;
+    if (activeSessionId === resident.sessionId) adoptWorkspace(target);
+    emitResidents();
+  };
+
+  const restoreWorkspace = (saved: { workspaceId: string; cwd: string }): { workspaceId: string; cwd: string } | undefined => {
+    if (!options.workspaces) return saved;
+    const current = options.workspaces.get(saved.workspaceId)
+      ?? options.workspaces.list().find(row => sameWorkspacePath(row.canonicalPath, saved.cwd));
+    // Never re-register a removed project as a side effect of an old restart intent.
+    return current && !current.unavailable ? { workspaceId: current.workspaceId, cwd: current.canonicalPath } : undefined;
+  };
+
   const rememberUnavailable = (facts: HostRuntimeUnavailable | undefined): void => {
     lastUnavailable = facts;
   };
@@ -429,8 +450,13 @@ export function createDesktopRuntimeSessionPort(
   const updateRestartBlocker = (): string | undefined => {
     for (const resident of residents.values()) {
       if (resident.session.hello() === undefined) continue;
-      const blocker = updateRestartBlockerForSnapshot(resident.session.controller.publication()?.snapshot);
-      if (blocker) return blocker;
+      const snapshot = resident.session.controller.publication()?.snapshot;
+      const blocker = updateRestartBlockerForSnapshot(snapshot);
+      if (blocker) {
+        const project = workspaceName(resident.workspace);
+        const session = snapshot?.sessionTitle?.trim() || resident.sessionId;
+        return desktopText(`项目“${project}”中的会话“${session}”：${blocker}`, `Session “${session}” in project “${project}”: ${blocker}`);
+      }
     }
     return undefined;
   };
@@ -711,7 +737,7 @@ export function createDesktopRuntimeSessionPort(
     const existing = residents.get(sessionId);
     if (existing !== undefined) {
       if (existing.session.hello() !== undefined && existing.session.controller.publication()?.snapshot?.sessionId === sessionId) {
-        if (resumeWorkspace && resumeWorkspace.workspaceId !== existing.workspace.workspaceId) throw new Error(desktopText("会话已在另一个工作区运行", "Session is already running in another workspace"));
+        if (resumeWorkspace) alignResidentWorkspace(existing, resumeWorkspace);
         if (model !== undefined) throw new Error("This session is already active; change its model using the model picker");
         // Resuming a Session of another project follows its Worker: the active
         // workspace moves with the selection so later `fresh` launches and
@@ -894,26 +920,48 @@ export function createDesktopRuntimeSessionPort(
         await rebindResidentIdentity(resident);
       });
     },
-    openContextSession(target, intent) {
+    openContextSession(target, intent, input) {
       const key = intent.sessionId ? `session:${intent.sessionId}` : `fresh:${randomUUID()}`;
       return runScoped(key, async () => {
         const id = intent.kind === "resume" ? intent.sessionId : undefined;
         const execution = intent.kind === "resume" ? intent.resumeWorkspace ?? target : target;
         const resident = id === undefined ? undefined : residents.get(id);
-        if (resident && !resident.stopping && resident.session.hello()) {
-          if (resident.workspace.workspaceId !== execution.workspaceId) throw new Error("Session belongs to another workspace");
-          return resident.session;
+        const allowRelocation = intent.kind === "resume" && intent.allowRelocation === true;
+        if (resident) {
+          if (!resident.stopping && resident.session.hello()) {
+            alignResidentWorkspace(resident, execution);
+            if (!input?.force) return resident.session;
+          } else if (!allowRelocation && !sameWorkspacePath(resident.workspace.cwd, execution.cwd)) {
+            throw new SessionWorkspaceConflictError(workspaceName(resident.workspace));
+          }
         }
-        if (resident) await stopResident(resident);
-        return launchWorker({
-          resumeSessionId: id,
-          launchWorkspace: execution,
-          model: intent.model,
-          noContextFiles: intent.kind === "fresh" ? intent.noContextFiles : undefined,
-          background: true,
-          allowRelocation: intent.kind === "resume" ? intent.allowRelocation : undefined,
-          startup: intent.kind === "fresh" ? { ...(intent.preset === undefined ? {} : { preset: intent.preset }), ...(intent.sessionId === undefined ? {} : { sessionId: intent.sessionId }) } : {},
-        });
+        const wasActive = resident !== undefined && resident.sessionId === activeSessionId;
+        const endBatch = wasActive ? batchResidentPublications() : undefined;
+        try {
+          if (resident) {
+            if (wasActive) sessionSink?.(undefined);
+            await stopResident(resident);
+          }
+          const session = await launchWorker({
+            resumeSessionId: id,
+            launchWorkspace: execution,
+            model: intent.model,
+            noContextFiles: intent.kind === "fresh" ? intent.noContextFiles : undefined,
+            background: true,
+            allowRelocation: intent.kind === "resume" ? intent.allowRelocation : undefined,
+            startup: intent.kind === "fresh" ? { ...(intent.preset === undefined ? {} : { preset: intent.preset }), ...(intent.sessionId === undefined ? {} : { sessionId: intent.sessionId }) } : {},
+          });
+          if (wasActive) {
+            if (session) {
+              adoptWorkspace(execution);
+              setActiveSession(session.controller.publication()!.snapshot.sessionId);
+            }
+            sessionSink?.(session);
+          }
+          return session;
+        } finally {
+          endBatch?.();
+        }
       });
     },
     evaluationSession(sessionId) { return residents.get(sessionId)?.session; },
@@ -954,7 +1002,9 @@ export function createDesktopRuntimeSessionPort(
           try {
             for (const resident of restore.residents) {
               try {
-                const restored = await launchWorker({ resumeSessionId: resident.sessionId, launchWorkspace: resident.workspace });
+                const currentWorkspace = restoreWorkspace(resident.workspace);
+                if (!currentWorkspace) throw new Error(desktopText("恢复会话所属的项目已移除或不可用", "The saved session's project was removed or is unavailable"));
+                const restored = await launchWorker({ resumeSessionId: resident.sessionId, launchWorkspace: currentWorkspace });
                 if (!restored) throw new Error("Unable to resume session after update");
               } catch (error) {
                 failed.push(resident);
@@ -1195,7 +1245,7 @@ export function createDesktopRuntimeSessionPort(
           return undefined;
         }
         for (const resident of residents.values()) {
-          if (resident.workspace.cwd === next.cwd) resident.workspace = next;
+          if (sameWorkspacePath(resident.workspace.cwd, next.cwd)) resident.workspace = next;
         }
         adoptWorkspace(next);
         const resident = residentsOfWorkspace(next.workspaceId).find(

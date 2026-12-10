@@ -9,6 +9,19 @@ import type { RuntimeUnavailableCode } from "@omp-studio/client-contract";
 import { desktopText } from "./desktop-language-shared.js";
 import type { RuntimeSessionLaunchOptions } from "./runtime-session-types.js";
 
+/** A view selected the wrong project; the resident Runtime itself is still usable. */
+export class SessionWorkspaceConflictError extends Error {
+  readonly code = "INVALID_ARGUMENT";
+
+  constructor(projectName: string) {
+    super(desktopText(
+      `此会话正在项目“${projectName}”中运行。请从侧栏的该项目重新打开会话，无需重装 Runtime。`,
+      `This session is running in project “${projectName}”. Reopen it from that project in the sidebar; reinstalling Runtime is not needed.`,
+    ));
+    this.name = "SessionWorkspaceConflictError";
+  }
+}
+
 /** Validate at the launch boundary; values are forwarded as separate argv elements, never shell text. */
 export function checkRuntimeSessionLaunchOptions(input: RuntimeSessionLaunchOptions): void {
   if (input.preset !== undefined && (typeof input.preset !== "string" || input.preset.length > 128 || !/^[a-zA-Z][\w-]*$/u.test(input.preset)))

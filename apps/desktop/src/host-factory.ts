@@ -558,7 +558,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
   // Runtime 进程由 Host 生命周期管理；Worker 的停驻/唤醒由 OMP Runtime
   // 内部 AgentLifecycleManager 负责。桌面层不因空闲或容量淘汰 Runtime，
   // 避免后台切换时把 Worker 内存维护表现成 Bridge 断开。
-  const runtimeSession = createDesktopRuntimeSessionPort({ log: hostLog, ...(options.onPtyInputWait ? { onPtyInputWait: options.onPtyInputWait } : {}), ...(options?.managedBrowser ? { managedBrowser: true } : {}), ...(options?.memoryCredentials ? { memoryCredentials: options.memoryCredentials } : {}) });
+  const runtimeSession = createDesktopRuntimeSessionPort({ log: hostLog, workspaces: registry, ...(options.onPtyInputWait ? { onPtyInputWait: options.onPtyInputWait } : {}), ...(options?.managedBrowser ? { managedBrowser: true } : {}), ...(options?.memoryCredentials ? { memoryCredentials: options.memoryCredentials } : {}) });
   const gitProcessRunner = new HostProcessRunner();
   const gitWriteQueue = new GitWriteQueue();
   const git = createDesktopGitService({

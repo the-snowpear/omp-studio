@@ -154,6 +154,7 @@ import { createDesktopSemanticCommands, createWorkspaceSessionCatalog } from "./
 import type { DesktopHostComposition, DesktopRuntimeStatus } from "./types.js";
 import { UpdateRestartBlockedError, updateRestartBlockerForSnapshot } from "./update-restart.js";
 import { DesktopRuntimeStartup } from "./runtime-startup.js";
+import { SessionWorkspaceConflictError } from "./runtime-session-shared.js";
 
 /** Default Runtime resolution preference for the P1 managed slice. */
 const DEFAULT_RUNTIME_PREFERENCE: RuntimePreference = { kind: "managed" };
@@ -243,7 +244,7 @@ export interface DesktopRuntimeSessionPort {
   /** Main-only, one-shot secret handoff staged before the public fork receipt. */
   stageForkSecretTransfer?(source: DesktopRuntimeSession, newSessionId: string): Promise<void>;
   discardForkSecretTransfer?(sessionId: string): void;
-  openContextSession?(workspace: { workspaceId: string; cwd: string }, intent: DesktopSessionSwitchIntent): Promise<DesktopRuntimeSession | undefined>;
+  openContextSession?(workspace: { workspaceId: string; cwd: string }, intent: DesktopSessionSwitchIntent, options?: { readonly force?: boolean }): Promise<DesktopRuntimeSession | undefined>;
   /** True when switching the active view keeps sibling Runtime Workers resident. */
   readonly supportsConcurrentSessions?: boolean;
   openEvaluation?(workspace: { workspaceId: string; cwd: string }): Promise<DesktopRuntimeSession | undefined>;
@@ -638,8 +639,10 @@ async function ensureInstalledRuntimeNow(
         return undefined;
       }
     } catch (error) {
-      rememberUnavailable(context.lastUnavailable, undefined, port, unavailableFromError(error));
-      rememberDisconnect(context.lastDisconnect, port);
+      if (!(error instanceof SessionWorkspaceConflictError)) {
+        rememberUnavailable(context.lastUnavailable, undefined, port, unavailableFromError(error));
+        rememberDisconnect(context.lastDisconnect, port);
+      }
       throw error;
     }
   }
@@ -1194,7 +1197,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
     }
     connectionChanges.publish(undefined);
   };
-  const open = async (intent: Parameters<NonNullable<DesktopRuntimeSessionPort["openContextSession"]>>[1]) => {
+  const open = async (intent: DesktopSessionSwitchIntent, input?: { readonly force?: boolean }) => {
     startup.assertOpen();
     const selected = workspace.current;
     if (!selected) throw new Error(desktopText("请先选择项目", "Choose a project first"));
@@ -1206,7 +1209,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
     if (generation !== startup.generation) throw new Error(desktopText("会话启动期间切换了项目", "Project changed while opening the session"));
     root.runtimeTouched.current = true;
     try {
-      const session = await pool.openContextSession!(target, intent);
+      const session = await pool.openContextSession!(target, intent, input);
       if (startup.closing) throw new Error("desktop host composition is closed");
       if (generation !== startup.generation) throw new Error(desktopText("会话启动期间切换了项目", "Project changed while opening the session"));
       if (!session) throw new Error(pool.lastUnavailable?.()?.reason ?? "Runtime did not become ready");
@@ -1220,7 +1223,9 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
       return session;
     } catch (error) {
       if (!startup.closing) {
-        context.lastUnavailable.current = pool.lastUnavailable?.() ?? unavailableFromError(error);
+        if (!(error instanceof SessionWorkspaceConflictError)) {
+          context.lastUnavailable.current = pool.lastUnavailable?.() ?? unavailableFromError(error);
+        }
         connectionChanges.publish(undefined);
       }
       throw error;
@@ -1251,7 +1256,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
     bindSession: { current: bind },
     runtimeSession: { ...pool,
       switchSession: open,
-      ensure: () => open(wanted ? { kind: "resume", sessionId: wanted } : { kind: "fresh" }),
+      ensure: input => open(wanted ? { kind: "resume", sessionId: wanted } : { kind: "fresh" }, input),
     },
     seams: { ...root.seams,
       getActiveWorkspace: () => workspace.current,
