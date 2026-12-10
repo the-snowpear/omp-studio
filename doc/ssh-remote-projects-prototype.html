@@ -1,0 +1,2347 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-lang="zh">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>OMP Studio — SSH 远程项目 高保真产品原型与交互规范</title>
+<style>
+/* ==========================================================================
+   OMP Studio Design Tokens (Exact parity with apps/renderer/src/styles/tokens.css)
+   + Dedicated Remote Host Identity Channel (Decoupled from Brand Accent & Task Status)
+   ========================================================================== */
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono",
+    Menlo, Monaco, Consolas, "Courier New", monospace;
+
+  --fs-11: 11px;
+  --fs-12: 12px;
+  --fs-14: 14px;
+  --fs-16: 16px;
+  --fs-18: 18px;
+  --fs-22: 22px;
+
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  --r-4: 6px;
+  --r-6: 9px;
+  --r-8: 12px;
+  --r-10: 16px;
+  --r-full: 999px;
+
+  --sp-2: 2px;
+  --sp-4: 4px;
+  --sp-6: 6px;
+  --sp-8: 8px;
+  --sp-10: 10px;
+  --sp-12: 12px;
+  --sp-14: 14px;
+  --sp-16: 16px;
+  --sp-20: 20px;
+  --sp-24: 24px;
+
+  --topbar-h: 44px;
+  --sidebar-w: 276px;
+  --tap-min: 24px;
+
+  /* Motion tokens (aligned with styles/tokens.css & styles/motion.css) */
+  --dur-tactile: 80ms;
+  --dur-fast: 120ms;
+  --dur: 180ms;
+  --dur-slow: 250ms;
+  --dur-slower: 320ms;
+  --loop-spin: 800ms;
+  --loop-pulse: 1400ms;
+  --loop-drift: 2400ms;
+  --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --ease-out: cubic-bezier(0.16, 0.84, 0.44, 1);
+  --ease-nav: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-loop: cubic-bezier(0.42, 0, 0.58, 1);
+  --shift-xs: 4px;
+  --shift-sm: 8px;
+
+  --z-base: 1;
+  --z-topbar: 20;
+  --z-panel: 30;
+  --z-menu: 60;
+  --z-float: 70;
+  --z-modal: 80;
+  --z-toast: 100;
+}
+
+:root, :root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #fbfbfc;
+  --bg-inset: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #f2f2f5;
+  --surface-3: #e8e8ec;
+  --surface-hover: rgba(20, 20, 30, 0.045);
+  --surface-active: rgba(20, 20, 30, 0.085);
+
+  --border: rgba(15, 18, 25, 0.09);
+  --border-strong: rgba(15, 18, 25, 0.16);
+  --border-float: #9b958c;
+
+  --text: #1d2129;
+  --text-2: #4e5560;
+  --text-3: #5c636e;
+  --text-faint: #6d7480;
+  --text-on-accent: #ffffff;
+  --glyph-faint: #8b929d;
+
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-soft: rgba(37, 99, 235, 0.1);
+  --accent-softer: rgba(37, 99, 235, 0.06);
+  --accent-border: rgba(37, 99, 235, 0.35);
+
+  /* Dedicated Remote Identity channel: Teal-Cyan Slate (WCAG AA >= 5.1:1 on surface) */
+  --remote-ink: #0e6f87;
+  --remote-soft: rgba(14, 111, 135, 0.10);
+  --remote-softer: rgba(14, 111, 135, 0.055);
+  --remote-border: rgba(14, 111, 135, 0.28);
+  --remote-rail: rgba(14, 111, 135, 0.34);
+
+  /* Deterministic Host Swatch Accents (secondary differentiator alongside text alias) */
+  --host-c1: #0e7490;
+  --host-c2: #2563eb;
+  --host-c3: #b45309;
+  --host-c4: #be185d;
+
+  --green: #137a52;
+  --green-soft: rgba(19, 122, 82, 0.12);
+  --green-border: rgba(19, 122, 82, 0.3);
+  --amber: #8f5a05;
+  --amber-soft: rgba(143, 90, 5, 0.12);
+  --amber-border: rgba(143, 90, 5, 0.34);
+  --red: #c0272c;
+  --red-soft: rgba(192, 39, 44, 0.10);
+  --red-border: rgba(192, 39, 44, 0.32);
+  --blue: #1f6ba3;
+  --blue-soft: rgba(31, 107, 163, 0.12);
+  --blue-border: rgba(31, 107, 163, 0.32);
+
+  --code-bg: #f4f4f7;
+  --backdrop: rgba(15, 17, 26, 0.44);
+  --shadow-float: 0 14px 36px rgba(15, 18, 25, 0.14), 0 2px 6px rgba(15, 18, 25, 0.06);
+  --shadow-modal: 0 24px 64px rgba(15, 18, 25, 0.20), 0 2px 10px rgba(15, 18, 25, 0.08);
+  --user-bubble: #eee9ff;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #121519;
+  --bg-inset: #0e1013;
+  --surface: #1a1b1f;
+  --surface-2: #222329;
+  --surface-3: #2b2c33;
+  --surface-hover: rgba(235, 235, 245, 0.055);
+  --surface-active: rgba(235, 235, 245, 0.10);
+
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-float: #46505f;
+
+  --text: #e7e8eb;
+  --text-2: #a7abb4;
+  --text-3: #8b909a;
+  --text-faint: #7c828c;
+  --text-on-accent: #121316;
+  --glyph-faint: #676b74;
+
+  --accent: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-soft: rgba(96, 165, 250, 0.14);
+  --accent-softer: rgba(96, 165, 250, 0.08);
+  --accent-border: rgba(96, 165, 250, 0.42);
+
+  --remote-ink: #38bdf8;
+  --remote-soft: rgba(56, 189, 248, 0.13);
+  --remote-softer: rgba(56, 189, 248, 0.07);
+  --remote-border: rgba(56, 189, 248, 0.34);
+  --remote-rail: rgba(56, 189, 248, 0.38);
+
+  --host-c1: #38bdf8;
+  --host-c2: #60a5fa;
+  --host-c3: #fbbf24;
+  --host-c4: #f472b6;
+
+  --green: #46b983;
+  --green-soft: rgba(70, 185, 131, 0.15);
+  --green-border: rgba(70, 185, 131, 0.36);
+  --amber: #e0a23c;
+  --amber-soft: rgba(224, 162, 60, 0.15);
+  --amber-border: rgba(224, 162, 60, 0.38);
+  --red: #f06568;
+  --red-soft: rgba(240, 101, 104, 0.14);
+  --red-border: rgba(240, 101, 104, 0.38);
+  --blue: #5da9e0;
+  --blue-soft: rgba(93, 169, 224, 0.15);
+  --blue-border: rgba(93, 169, 224, 0.36);
+
+  --code-bg: #141519;
+  --backdrop: rgba(0, 0, 0, 0.62);
+  --shadow-float: 0 16px 40px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.3);
+  --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.62), 0 2px 10px rgba(0, 0, 0, 0.36);
+  --user-bubble: rgba(158, 140, 252, 0.16);
+}
+
+/* ==========================================================================
+   Motion Keyframes & Centralized Reduced-Motion Policy (OMP Studio L1 Spec)
+   ========================================================================== */
+@keyframes omp-spin { to { rotate: 360deg; } }
+@keyframes omp-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.38; } }
+@keyframes omp-ping { from { opacity: 0.65; scale: 0.7; } to { opacity: 0; scale: 2.1; } }
+@keyframes omp-sweep { from { translate: -100% 0; } to { translate: 100% 0; } }
+@keyframes omp-pop-in { from { opacity: 0; translate: 0 -4px; scale: 0.97; } }
+@keyframes omp-sheet-in { from { opacity: 0; translate: 0 8px; scale: 0.985; } }
+@keyframes omp-rise-in { from { opacity: 0; translate: 0 4px; } }
+
+:root[data-perf-tier~="L1"] *,
+:root[data-perf-tier~="L1"] *::before,
+:root[data-perf-tier~="L1"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+  scroll-behavior: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    scroll-behavior: auto !important;
+  }
+}
+/* Static fallbacks under L1 / Reduced Motion: never invisible or misleading */
+:root[data-perf-tier~="L1"] .anim-pulse,
+:root[data-perf-tier~="L1"] .dot-pulse { opacity: 1 !important; }
+:root[data-perf-tier~="L1"] .anim-spin { animation: none !important; }
+:root[data-perf-tier~="L1"] .anim-ping::after { animation: none !important; opacity: 0.45; scale: 1.35; }
+:root[data-perf-tier~="L1"] .progress-bar.is-sweep > span {
+  animation: none !important;
+  translate: 0 0 !important;
+  width: 100% !important;
+  background: repeating-linear-gradient(135deg, var(--remote-ink) 0 8px, color-mix(in srgb, var(--remote-ink) 35%, transparent) 8px 16px) !important;
+}
+
+/* ==========================================================================
+   Base Reset & Helpers
+   ========================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text); font: 400 var(--fs-12)/1.5 var(--font-ui); -webkit-font-smoothing: antialiased; }
+button, input, select { font: inherit; color: inherit; }
+button { border: 0; background: transparent; padding: 0; cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+button:focus-visible, input:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+code, .mono { font-family: var(--font-mono); }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); border: 0; }
+.svg-ico { display: inline-block; width: 15px; height: 15px; flex: none; vertical-align: middle; }
+.svg-ico.sm { width: 13px; height: 13px; }
+.svg-ico.xs { width: 11px; height: 11px; }
+.svg-ico.lg { width: 18px; height: 18px; }
+
+.spinner {
+  display: inline-block; width: 13px; height: 13px; flex: none;
+  border: 1.8px solid color-mix(in srgb, currentColor 26%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: omp-spin var(--loop-spin) linear infinite;
+}
+:root[data-perf-tier~="L1"] .spinner {
+  border-style: dashed;
+  border-color: currentColor;
+}
+
+/* Shared Buttons */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 30px; padding: 0 12px; border-radius: var(--r-6);
+  font-size: var(--fs-12); font-weight: var(--fw-medium); white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.btn.sm { height: 26px; padding: 0 9px; font-size: var(--fs-11); border-radius: var(--r-4); }
+.btn.outline { background: var(--surface); border: 1px solid var(--border-strong); color: var(--text); }
+.btn.outline:hover:not(:disabled) { background: var(--surface-hover); border-color: color-mix(in srgb, var(--text-3) 45%, var(--border-strong)); }
+.btn.ghost { color: var(--text-2); }
+.btn.ghost:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.btn.primary { background: var(--accent); color: var(--text-on-accent); border: 1px solid transparent; }
+.btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.btn.remote-primary { background: var(--remote-ink); color: #ffffff; border: 1px solid transparent; }
+:root[data-theme="dark"] .btn.remote-primary { color: #091318; }
+.btn.remote-primary:hover:not(:disabled) { filter: brightness(1.08); }
+.btn.danger-outline { background: var(--surface); border: 1px solid var(--red-border); color: var(--red); }
+.btn.danger-outline:hover:not(:disabled) { background: var(--red-soft); }
+.btn:disabled { opacity: 0.48; }
+
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: var(--r-4); color: var(--text-2);
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.icon-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.icon-btn:disabled { opacity: 0.4; }
+
+/* ==========================================================================
+   Prototype Top Review Bar (Meta Chrome) & View Switching
+   ========================================================================== */
+.proto-shell { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+.proto-bar {
+  flex: none; display: flex; align-items: center; gap: 12px;
+  padding: 0 14px; height: 46px;
+  background: var(--surface); border-bottom: 1px solid var(--border-strong);
+  z-index: 50; overflow-x: auto;
+}
+.proto-brand {
+  display: flex; align-items: center; gap: 8px; flex: none; padding-right: 10px;
+  border-right: 1px solid var(--border);
+}
+.proto-logo {
+  width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center;
+  background: linear-gradient(135deg, var(--accent), var(--remote-ink)); color: #fff;
+  font-weight: 700; font-size: 11px; letter-spacing: -0.02em;
+}
+.proto-brand-text { display: flex; flex-direction: column; line-height: 1.18; }
+.proto-brand-text strong { font-size: 12px; font-weight: 600; }
+.proto-brand-text span { font-size: 10px; color: var(--text-3); }
+
+.proto-nav { display: flex; align-items: center; gap: 3px; flex: none; }
+.proto-tab {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px;
+  border-radius: var(--r-6); font-size: 12px; font-weight: 500; color: var(--text-2);
+  white-space: nowrap; transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.proto-tab:hover { background: var(--surface-hover); color: var(--text); }
+.proto-tab.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.proto-tab .num {
+  display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--surface-2); color: var(--text-3); font-size: 10px; font-weight: 600;
+}
+.proto-tab.is-active .num { background: var(--accent); color: var(--text-on-accent); }
+
+.proto-controls { display: flex; align-items: center; gap: 6px; margin-left: auto; flex: none; }
+.seg-mini {
+  display: inline-flex; padding: 2px; border-radius: var(--r-6);
+  background: var(--surface-2); border: 1px solid var(--border);
+}
+.seg-mini button {
+  height: 24px; padding: 0 8px; border-radius: 5px; font-size: 11px; font-weight: 500;
+  color: var(--text-3); white-space: nowrap;
+}
+.seg-mini button.is-on {
+  background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+}
+
+.proto-body { flex: 1; min-height: 0; position: relative; overflow: hidden; display: flex; flex-direction: column; }
+.proto-view { display: none; flex: 1; min-height: 0; overflow: hidden; }
+.proto-view.is-active { display: flex; flex-direction: column; }
+.proto-view.is-scroll { overflow-y: auto; display: none; }
+.proto-view.is-scroll.is-active { display: block; }
+
+/* Scenario Ribbon under Review Bar (View 1) */
+.scenario-ribbon {
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 14px;
+  background: var(--surface-2); border-bottom: 1px solid var(--border);
+  overflow-x: auto; scrollbar-width: thin;
+}
+.ribbon-group { display: flex; align-items: center; gap: 5px; flex: none; }
+.ribbon-label { font-size: 11px; font-weight: 600; color: var(--text-3); white-space: nowrap; }
+.sc-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px;
+  border-radius: var(--r-full); border: 1px solid var(--border-strong); background: var(--surface);
+  color: var(--text-2); font-size: 11px; font-weight: 500; white-space: nowrap;
+  transition: all var(--dur-fast) var(--ease);
+}
+.sc-pill:hover { border-color: var(--remote-border); color: var(--text); }
+.sc-pill.is-active { background: var(--remote-ink); border-color: var(--remote-ink); color: #fff; }
+:root[data-theme="dark"] .sc-pill.is-active { color: #091318; }
+.sc-pill .sc-id { font-family: var(--font-mono); font-size: 10px; opacity: 0.78; }
+.ribbon-sep { width: 1px; height: 18px; background: var(--border-strong); flex: none; margin: 0 4px; }
+.state-select {
+  height: 24px; padding: 0 8px; border-radius: var(--r-4); border: 1px solid var(--border-strong);
+  background: var(--surface); color: var(--text); font-size: 11px;
+}
+
+/* Workbench Viewport Stage */
+.wb-stage {
+  flex: 1; min-height: 0; display: flex; justify-content: center; align-items: stretch;
+  padding: 12px; background: color-mix(in srgb, var(--surface-2) 65%, var(--bg));
+  overflow: auto;
+}
+.wb-frame {
+  width: 100%; height: 100%; min-height: 540px;
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--bg); border: 1px solid var(--border-strong); border-radius: 12px;
+  box-shadow: var(--shadow-float); position: relative;
+  transition: max-width var(--dur-slow) var(--ease-out);
+  container-type: inline-size; container-name: workbench-frame;
+}
+.wb-frame[data-width="medium"] { max-width: 860px; }
+.wb-frame[data-width="narrow"] { max-width: 560px; }
+
+/* Window Chrome Titlebar */
+.app-titlebar {
+  flex: none; height: 32px; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 12px; background: var(--bg-inset); border-bottom: 1px solid var(--border);
+  font-size: 11px; color: var(--text-3); user-select: none;
+}
+.mac-dots { display: flex; gap: 6px; }
+.mac-dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--surface-3); border: 1px solid var(--border-strong); display: block; }
+.titlebar-center { display: flex; align-items: center; gap: 8px; font-weight: 500; color: var(--text-2); }
+.titlebar-meta { display: flex; align-items: center; gap: 6px; }
+
+/* ==========================================================================
+   OMP Studio Real Workbench Shell (Sidebar + Main + Tabs + Composer + Terminal)
+   ========================================================================== */
+.app-shell { flex: 1; min-height: 0; display: flex; overflow: hidden; position: relative; }
+
+/* Sidebar */
+.sidebar {
+  width: var(--sidebar-w); flex: none; display: flex; flex-direction: column;
+  min-height: 0; background: var(--bg-inset); border-right: 1px solid var(--border);
+  position: relative; z-index: 10;
+}
+@container workbench-frame (max-width: 680px) {
+  .sidebar { width: 212px; }
+}
+@container workbench-frame (max-width: 580px) {
+  .sidebar { display: none; }
+  .sidebar.is-drawer-open {
+    display: flex; position: absolute; inset: 0 auto 0 0; width: 256px;
+    box-shadow: var(--shadow-modal); z-index: 45;
+  }
+}
+.sb-top {
+  display: flex; align-items: center; gap: 6px; padding: 8px 10px 4px; flex: none;
+}
+.sb-brand { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; font-weight: 600; font-size: 13px; }
+.sb-brand-ico {
+  width: 20px; height: 20px; border-radius: 6px; background: var(--accent-soft);
+  color: var(--accent); display: grid; place-items: center; font-weight: 700; font-size: 11px;
+}
+.sb-actions { padding: 4px 8px 6px; display: grid; gap: 2px; flex: none; }
+.sb-action-row {
+  display: flex; align-items: center; gap: 8px; height: 29px; padding: 0 8px;
+  border-radius: var(--r-6); color: var(--text-2); font-size: 12px; font-weight: 500; text-align: left;
+}
+.sb-action-row:hover { background: var(--surface-hover); color: var(--text); }
+.sb-section { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sb-section-head {
+  display: flex; align-items: center; gap: 6px; padding: 6px 12px 4px;
+  font-size: 11px; font-weight: 600; color: var(--text-3); letter-spacing: 0.03em;
+  user-select: none; position: relative;
+}
+.sb-section-head h2 { margin: 0; font-size: inherit; font-weight: inherit; }
+.sb-plus-wrap { margin-left: auto; position: relative; }
+.sb-plus-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  height: 22px; padding: 0 6px; border-radius: var(--r-4);
+  color: var(--text-2); border: 1px solid transparent;
+  transition: all var(--dur-fast) var(--ease);
+}
+.sb-plus-btn:hover, .sb-plus-btn[aria-expanded="true"] {
+  background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border);
+}
+.sb-plus-btn .plus-hint { font-size: 10.5px; font-weight: 500; }
+
+.sb-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 6px 10px; }
+
+/* Sidebar Project Group & Remote Identity Anchor */
+.proj-group { margin-bottom: 4px; }
+.proj-head-row {
+  display: flex; align-items: center; gap: 2px; border-radius: var(--r-6);
+  padding-right: 4px;
+}
+.proj-head-row:hover, .proj-head-row:focus-within { background: var(--surface-hover); }
+.proj-head-row.is-active { background: var(--surface-2); }
+.proj-head-btn {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px;
+  padding: 5px 6px 5px 7px; text-align: left; border-radius: var(--r-6);
+}
+.proj-icon-wrap { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: none; color: var(--text-3); }
+.proj-group.is-remote .proj-icon-wrap { color: var(--remote-ink); }
+.proj-group.is-remote[data-conn="degraded"] .proj-icon-wrap,
+.proj-group.is-remote[data-conn="recovering"] .proj-icon-wrap { color: var(--amber); }
+.proj-group.is-remote[data-conn="failed"] .proj-icon-wrap { color: var(--red); }
+.proj-group.is-remote[data-conn="disconnected"] .proj-icon-wrap,
+.proj-group.is-remote[data-conn="unconnected"] .proj-icon-wrap { color: var(--text-faint); }
+.proj-title-stack { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.proj-name-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.proj-name { font-size: 12px; font-weight: 600; color: var(--text); }
+.proj-sub-path { font-size: 10px; font-family: var(--font-mono); color: var(--text-faint); }
+
+/* Quiet Host Anchor Tag (Inline on Project Row, Clickable for Inspector) */
+.host-chip {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 118px; min-width: 0;
+  height: 19px; padding: 0 6px; border-radius: var(--r-4);
+  border: 1px solid var(--remote-border); background: var(--remote-softer);
+  color: var(--remote-ink); font-size: 10.5px; font-weight: 500;
+  transition: all var(--dur-fast) var(--ease); flex: none;
+}
+.host-chip:hover { background: var(--remote-soft); border-color: var(--remote-ink); }
+.host-chip .h-swatch { width: 5px; height: 5px; border-radius: 50%; flex: none; }
+.host-chip .h-alias { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.host-chip[data-conn="connected"] { border-color: var(--border-strong); background: var(--surface-2); color: var(--text-2); }
+.host-chip[data-conn="connected"]:hover { border-color: var(--remote-border); background: var(--remote-softer); color: var(--remote-ink); }
+.host-chip[data-conn="first-connect"],
+.host-chip[data-conn="preparing"],
+.host-chip[data-conn="synchronizing"] { border-color: var(--blue-border); background: var(--blue-soft); color: var(--blue); }
+.host-chip[data-conn="awaiting-approval"],
+.host-chip[data-conn="degraded"],
+.host-chip[data-conn="recovering"] { border-color: var(--amber-border); background: var(--amber-soft); color: var(--amber); }
+.host-chip[data-conn="failed"] { border-color: var(--red-border); background: var(--red-soft); color: var(--red); }
+.host-chip[data-conn="disconnected"],
+.host-chip[data-conn="unconnected"] { border-color: var(--border-strong); border-style: dashed; background: var(--surface); color: var(--text-3); }
+
+/* Nested Session List with Left Structural Remote Guide Rail (Zero Repetition!) */
+.proj-threads { position: relative; padding-left: 10px; margin-top: 2px; }
+.proj-group.is-remote .proj-threads::before {
+  content: ""; position: absolute; left: 14px; top: 3px; bottom: 5px; width: 2px;
+  border-radius: 2px; background: var(--remote-rail);
+}
+.proj-group.is-remote[data-conn="degraded"] .proj-threads::before,
+.proj-group.is-remote[data-conn="recovering"] .proj-threads::before {
+  background: repeating-linear-gradient(180deg, var(--amber) 0 4px, transparent 4px 7px);
+}
+.proj-group.is-remote[data-conn="failed"] .proj-threads::before {
+  background: var(--red);
+}
+.proj-group.is-remote[data-conn="disconnected"] .proj-threads::before,
+.proj-group.is-remote[data-conn="unconnected"] .proj-threads::before {
+  background: repeating-linear-gradient(180deg, var(--glyph-faint) 0 3px, transparent 3px 6px);
+}
+
+.thread-btn {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0;
+  padding: 5px 8px 5px 12px; border-radius: var(--r-6); text-align: left;
+  color: var(--text-2); font-size: 12px; transition: background var(--dur-fast) var(--ease);
+}
+.thread-btn:hover { background: var(--surface-hover); color: var(--text); }
+.thread-btn.is-active { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
+.thread-title { flex: 1; min-width: 0; }
+.thread-trailing {
+  flex: none; font-size: 10.5px; color: var(--text-faint);
+  display: inline-flex; align-items: center; gap: 4px;
+}
+.agent-badge {
+  display: inline-flex; align-items: center; gap: 3px; height: 17px; padding: 0 5px;
+  border-radius: var(--r-4); font-size: 10px; font-weight: 500; white-space: nowrap;
+}
+.agent-badge.running { background: var(--green-soft); color: var(--green); }
+.agent-badge.waiting { background: var(--amber-soft); color: var(--amber); }
+.agent-badge.error { background: var(--red-soft); color: var(--red); }
+.agent-badge.unconfirmed { background: var(--surface-2); border: 1px dashed var(--amber-border); color: var(--amber); }
+.agent-badge.draft { background: var(--surface-2); color: var(--text-3); }
+
+/* Sidebar Bottom File Tree Snippet */
+.sb-files {
+  flex: none; max-height: 158px; border-top: 1px solid var(--border);
+  display: flex; flex-direction: column; background: var(--bg-inset);
+}
+.sb-files-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  padding: 6px 12px 4px; font-size: 10.5px; font-weight: 600; color: var(--text-3);
+}
+.sb-files-scope {
+  font-family: var(--font-mono); font-size: 10px; font-weight: 500;
+  color: var(--remote-ink); max-width: 140px;
+}
+.sb-files-list { overflow-y: auto; padding: 2px 8px 6px; font-size: 11.5px; color: var(--text-2); }
+.file-row { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 5px; }
+.file-row:hover { background: var(--surface-hover); }
+.file-row .git-m { margin-left: auto; font-family: var(--font-mono); font-size: 10px; font-weight: 600; color: var(--amber); }
+.file-row .git-a { margin-left: auto; font-family: var(--font-mono); font-size: 10px; font-weight: 600; color: var(--green); }
+
+/* ==========================================================================
+   Main Column: Window Tab Bar, Topbar, Inline Connection Banner, Chat, Composer
+   ========================================================================== */
+.main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); position: relative; }
+
+/* Window Tabs Strip (Multi-Host Sessions) */
+.cw-tab-strip {
+  flex: none; height: 38px; display: flex; align-items: center; gap: 4px;
+  padding: 0 8px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+  overflow-x: auto; scrollbar-width: none;
+}
+.cw-tab-strip::-webkit-scrollbar { display: none; }
+.cw-tab {
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  height: 29px; min-width: 96px; max-width: 245px; padding: 0 8px;
+  border-radius: var(--r-6); border: 1px solid transparent; color: var(--text-3);
+  background: transparent; font-size: 11.5px; font-weight: 500; flex: 0 1 auto;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.cw-tab:hover { background: var(--surface-hover); color: var(--text-2); }
+.cw-tab.is-active { background: var(--surface); border-color: var(--border-strong); color: var(--text); }
+.cw-tab.is-remote::before {
+  content: ""; position: absolute; top: 0; left: 10px; right: 10px; height: 2px;
+  border-radius: 0 0 2px 2px; background: var(--tab-host-color, var(--remote-ink));
+  opacity: 0.55;
+}
+.cw-tab.is-remote.is-active::before { opacity: 1; }
+.cw-tab-host {
+  display: inline-flex; align-items: center; gap: 3px; max-width: 82px;
+  height: 17px; padding: 0 5px; border-radius: 4px;
+  font-size: 10px; font-weight: 600; flex: none;
+  background: var(--remote-softer); color: var(--remote-ink); border: 1px solid var(--remote-border);
+}
+.cw-tab-host[data-conn="connected"] { background: var(--surface-2); color: var(--text-2); border-color: var(--border); }
+.cw-tab-host[data-conn="recovering"], .cw-tab-host[data-conn="degraded"] { background: var(--amber-soft); color: var(--amber); border-color: var(--amber-border); }
+.cw-tab-host[data-conn="failed"] { background: var(--red-soft); color: var(--red); border-color: var(--red-border); }
+.cw-tab-host[data-conn="disconnected"] { background: var(--surface); color: var(--text-3); border: 1px dashed var(--border-strong); }
+.cw-tab-host[data-conn="synchronizing"] { background: var(--blue-soft); color: var(--blue); border-color: var(--blue-border); }
+.cw-tab-title { flex: 1; min-width: 0; }
+.tab-agent-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.tab-agent-dot.running { background: var(--green); animation: omp-pulse var(--loop-pulse) var(--ease-loop) infinite; }
+.tab-agent-dot.waiting { background: var(--amber); }
+.tab-agent-dot.unconfirmed { background: transparent; border: 1.5px solid var(--amber); }
+.tab-agent-dot.error { background: var(--red); }
+
+/* Main Topbar Breadcrumb with Split Environment-Project Anchor */
+.topbar {
+  flex: none; height: var(--topbar-h); display: flex; align-items: center; gap: 6px;
+  padding: 0 12px; background: var(--bg); border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+.tb-drawer-btn { display: none; }
+@container workbench-frame (max-width: 580px) {
+  .tb-drawer-btn { display: inline-flex; }
+}
+.tb-crumb { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.crumb-sep { color: var(--glyph-faint); flex: none; user-select: none; }
+
+/* Split Environment-Project Anchor (Core Identity Widget) */
+.env-anchor {
+  display: inline-flex; align-items: center; max-width: 340px; min-width: 0;
+  height: 27px; border-radius: var(--r-6); border: 1px solid var(--border-strong);
+  background: var(--surface); overflow: hidden; flex: 0 1 auto;
+}
+.env-anchor.is-remote { border-color: var(--remote-border); }
+.env-anchor[data-conn="degraded"],
+.env-anchor[data-conn="recovering"],
+.env-anchor[data-conn="awaiting-approval"] { border-color: var(--amber-border); }
+.env-anchor[data-conn="failed"] { border-color: var(--red-border); }
+.env-anchor[data-conn="synchronizing"],
+.env-anchor[data-conn="preparing"],
+.env-anchor[data-conn="first-connect"] { border-color: var(--blue-border); }
+.env-anchor[data-conn="disconnected"] { border-style: dashed; border-color: var(--border-strong); }
+
+.env-host-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 100%; padding: 0 8px;
+  background: var(--remote-softer); color: var(--remote-ink); font-size: 11.5px; font-weight: 600;
+  max-width: 175px; min-width: 0; border-right: 1px solid var(--border);
+  transition: background var(--dur-fast) var(--ease);
+}
+.env-host-btn:hover { background: var(--remote-soft); }
+.env-anchor[data-conn="connected"] .env-host-btn { background: var(--remote-softer); color: var(--remote-ink); }
+.env-anchor[data-conn="degraded"] .env-host-btn,
+.env-anchor[data-conn="recovering"] .env-host-btn,
+.env-anchor[data-conn="awaiting-approval"] .env-host-btn { background: var(--amber-soft); color: var(--amber); }
+.env-anchor[data-conn="failed"] .env-host-btn { background: var(--red-soft); color: var(--red); }
+.env-anchor[data-conn="synchronizing"] .env-host-btn,
+.env-anchor[data-conn="preparing"] .env-host-btn,
+.env-anchor[data-conn="first-connect"] .env-host-btn { background: var(--blue-soft); color: var(--blue); }
+.env-anchor[data-conn="disconnected"] .env-host-btn { background: var(--surface-2); color: var(--text-3); }
+.env-host-state-pill {
+  font-size: 10px; font-weight: 500; padding: 1px 4px; border-radius: 4px;
+  background: color-mix(in srgb, currentColor 13%, transparent); flex: none;
+}
+.env-proj-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 100%; padding: 0 8px;
+  color: var(--text); font-size: 12px; font-weight: 600; min-width: 0; flex: 0 1 auto;
+}
+.env-proj-btn:hover { background: var(--surface-hover); }
+.crumb-btn {
+  display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 6px;
+  border-radius: var(--r-4); color: var(--text-2); font-size: 12px; min-width: 0; flex: 0 1 auto;
+}
+.crumb-btn:hover { background: var(--surface-hover); color: var(--text); }
+.crumb-thread { color: var(--text); font-weight: 500; max-width: 240px; }
+.tb-right { display: flex; align-items: center; gap: 6px; flex: none; }
+.tb-agent-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 8px;
+  border-radius: var(--r-full); font-size: 11px; font-weight: 500;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text-2);
+  white-space: nowrap;
+}
+.tb-agent-pill.running { border-color: var(--green-border); background: var(--green-soft); color: var(--green); }
+.tb-agent-pill.waiting { border-color: var(--amber-border); background: var(--amber-soft); color: var(--amber); }
+.tb-agent-pill.unconfirmed { border: 1px dashed var(--amber-border); background: var(--surface); color: var(--amber); }
+.tb-agent-pill.error { border-color: var(--red-border); background: var(--red-soft); color: var(--red); }
+
+/* Narrow-Window Degradation Priority: Hide Branch & Telemetry First; NEVER drop Host Identity! */
+@container workbench-frame (max-width: 760px) {
+  .tb-branch-wrap, .tb-branch-sep, .tb-telemetry-chip { display: none; }
+}
+@container workbench-frame (max-width: 600px) {
+  .env-proj-btn .proj-crumb-txt { max-width: 76px; }
+  .env-host-btn { max-width: 132px; }
+  .crumb-thread { max-width: 110px; }
+}
+@container workbench-frame (max-width: 520px) {
+  .env-proj-btn { display: none; }
+  .env-host-btn { border-right: 0; max-width: 148px; }
+}
+
+/* Contextual Inline Connection Status Banner (Docked under Topbar; Never Floating over Input) */
+.conn-banner {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  padding: 8px 14px; font-size: 12px; line-height: 1.45;
+  border-bottom: 1px solid var(--border); animation: omp-rise-in var(--dur) var(--ease-out);
+}
+.conn-banner.tone-warn { background: var(--amber-soft); border-bottom-color: var(--amber-border); color: var(--text); }
+.conn-banner.tone-info { background: var(--blue-soft); border-bottom-color: var(--blue-border); color: var(--text); }
+.conn-banner.tone-err { background: var(--red-soft); border-bottom-color: var(--red-border); color: var(--text); }
+.conn-banner.tone-neutral { background: var(--surface-2); border-bottom-color: var(--border-strong); color: var(--text-2); }
+.conn-banner-ico { flex: none; display: inline-flex; align-items: center; }
+.conn-banner.tone-warn .conn-banner-ico { color: var(--amber); }
+.conn-banner.tone-info .conn-banner-ico { color: var(--blue); }
+.conn-banner.tone-err .conn-banner-ico { color: var(--red); }
+.conn-banner-body { flex: 1; min-width: 200px; }
+.conn-banner-title { font-weight: 600; color: var(--text); display: inline; margin-right: 6px; }
+.conn-banner-meta { display: block; margin-top: 2px; font-size: 11px; color: var(--text-2); }
+.conn-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
+.retry-meter {
+  display: inline-flex; align-items: center; gap: 6px; margin-left: 8px;
+  font-family: var(--font-mono); font-size: 10.5px; color: var(--amber);
+}
+
+/* Secondary Non-Nagging Notice Strip (Unconfirmed Op / Host Restarted) */
+.unconfirmed-strip {
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 14px;
+  background: var(--surface); border-bottom: 1px solid var(--border);
+  font-size: 11.5px; color: var(--text-2);
+}
+.unconfirmed-strip strong { color: var(--text); }
+.unconfirmed-strip .strip-actions { margin-left: auto; display: flex; gap: 6px; flex: none; }
+
+/* Multi-Window Split Canvas (Scenario 8) */
+.windowed-canvas {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px; padding: 10px; overflow: auto; background: var(--surface-2);
+}
+@container workbench-frame (max-width: 720px) {
+  .windowed-canvas { grid-template-columns: 1fr; }
+}
+.float-win {
+  display: flex; flex-direction: column; min-height: 290px;
+  background: var(--bg); border: 1px solid var(--border-strong); border-radius: var(--r-8);
+  overflow: hidden; box-shadow: 0 4px 16px rgba(15, 18, 25, 0.08);
+}
+.float-win.is-focused { border-color: var(--accent-border); box-shadow: 0 0 0 1px var(--accent-soft), 0 8px 24px rgba(15, 18, 25, 0.12); }
+.float-win-head {
+  display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+  background: var(--surface); border-bottom: 1px solid var(--border); min-width: 0;
+}
+.float-win-body { flex: 1; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+
+/* Conversation Transcript */
+.chat-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+.chat-inner { max-width: 720px; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.msg-user {
+  align-self: flex-end; max-width: 82%; padding: 9px 13px; border-radius: 12px 12px 4px 12px;
+  background: var(--user-bubble); color: var(--text); font-size: 13px; line-height: 1.55;
+}
+.msg-assistant { display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.6; color: var(--text); }
+.tool-card {
+  border: 1px solid var(--border); border-radius: var(--r-6); background: var(--surface);
+  overflow: hidden; font-size: 11.5px;
+}
+.tool-card-head {
+  display: flex; align-items: center; gap: 7px; padding: 6px 10px;
+  background: var(--surface-2); border-bottom: 1px solid var(--border); color: var(--text-2);
+}
+.tool-card-head code { font-size: 11px; color: var(--text); }
+.tool-card-exec-tag {
+  margin-left: auto; font-size: 10px; font-family: var(--font-mono); padding: 1px 6px;
+  border-radius: 4px; background: var(--remote-softer); color: var(--remote-ink);
+}
+.tool-card-body { padding: 8px 10px; font-family: var(--font-mono); font-size: 11px; color: var(--text-2); white-space: pre-wrap; }
+.unconfirmed-op-card {
+  border: 1px dashed var(--amber-border); background: color-mix(in srgb, var(--amber-soft) 50%, var(--surface));
+  border-radius: var(--r-6); padding: 8px 11px; display: flex; align-items: flex-start; gap: 8px;
+  font-size: 11.5px; color: var(--text-2);
+}
+.unconfirmed-op-card strong { color: var(--amber); }
+
+/* Composer + Context Strip */
+.composer-dock { flex: none; padding: 8px 16px 12px; border-top: 1px solid var(--border); background: var(--bg); }
+.composer-wrap { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; }
+.ctx-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-3); }
+.ctx-pill {
+  display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
+  border-radius: var(--r-4); border: 1px solid var(--border); background: var(--surface);
+  color: var(--text-2); font-size: 11px; max-width: 100%;
+}
+.ctx-pill.is-remote { border-color: var(--remote-border); background: var(--remote-softer); color: var(--remote-ink); }
+.ctx-pill.is-readonly { opacity: 0.85; }
+.composer-box {
+  border: 1px solid var(--border-strong); border-radius: var(--r-8); background: var(--surface);
+  padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+  transition: border-color var(--dur-fast) var(--ease);
+}
+.composer-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.composer-input {
+  width: 100%; border: 0; background: transparent; resize: none; outline: none;
+  font-size: 13px; color: var(--text); line-height: 1.5; min-height: 36px;
+}
+.composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.composer-guard {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text-3);
+}
+.composer-guard.is-blocked { color: var(--amber); }
+.composer-guard.is-err { color: var(--red); }
+
+/* Remote Terminal Mini Strip */
+.term-strip {
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 14px;
+  background: var(--surface-2); border-top: 1px solid var(--border);
+  font-family: var(--font-mono); font-size: 11px; color: var(--text-2);
+}
+.term-badge {
+  padding: 1px 6px; border-radius: 4px; font-size: 10px; font-weight: 600;
+  background: var(--remote-softer); color: var(--remote-ink); border: 1px solid var(--remote-border);
+}
+.term-badge.is-local { background: var(--surface); color: var(--text-3); border-color: var(--border-strong); }
+.term-badge.is-dead { background: var(--red-soft); color: var(--red); border-color: var(--red-border); }
+
+/* ==========================================================================
+   Project Source Launcher Popover (Anchored to Sidebar +) & Host Inspector Popover
+   ========================================================================== */
+.popover-backdrop { position: absolute; inset: 0; z-index: 5; }
+.launcher-pop {
+  position: absolute; top: 30px; left: 8px; width: 288px; max-width: calc(100vw - 24px);
+  background: var(--surface); border: 1px solid var(--border-float); border-radius: var(--r-8);
+  box-shadow: var(--shadow-float); padding: 8px; z-index: 52;
+  animation: omp-pop-in var(--dur-fast) var(--ease-out);
+}
+.launcher-head { padding: 4px 6px 6px; font-size: 11px; font-weight: 600; color: var(--text-3); }
+.launcher-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.launcher-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+  padding: 9px; border-radius: var(--r-6); border: 1px solid var(--border-strong);
+  background: var(--bg); text-align: left; transition: all var(--dur-fast) var(--ease);
+}
+.launcher-card:hover { border-color: var(--accent); background: var(--accent-softer); }
+.launcher-card.is-remote:hover { border-color: var(--remote-ink); background: var(--remote-softer); }
+.launcher-card-ico {
+  width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center;
+  background: var(--surface-2); color: var(--text-2);
+}
+.launcher-card.is-remote .launcher-card-ico { background: var(--remote-soft); color: var(--remote-ink); }
+.launcher-card strong { font-size: 12px; font-weight: 600; color: var(--text); }
+.launcher-card small { font-size: 10.5px; color: var(--text-3); line-height: 1.35; }
+.launcher-quick { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--border); }
+.launcher-quick-title { font-size: 10.5px; font-weight: 600; color: var(--text-3); padding: 0 6px 4px; }
+.launcher-host-row {
+  display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 7px;
+  border-radius: var(--r-4); text-align: left; font-size: 11.5px; color: var(--text);
+}
+.launcher-host-row:hover { background: var(--surface-hover); }
+.launcher-host-row small { margin-left: auto; font-size: 10.5px; color: var(--text-3); }
+
+/* Host Inspector Popover (Click/Keyboard/Touch Friendly — Never Hover-Only, Zero Secrets) */
+.inspector-pop {
+  position: absolute; top: 44px; left: 12px; width: 344px; max-width: calc(100% - 24px);
+  background: var(--surface); border: 1px solid var(--border-float); border-radius: var(--r-8);
+  box-shadow: var(--shadow-float); z-index: 55; overflow: hidden;
+  animation: omp-pop-in var(--dur-fast) var(--ease-out);
+}
+.insp-head {
+  display: flex; align-items: flex-start; gap: 9px; padding: 12px 14px;
+  background: var(--surface-2); border-bottom: 1px solid var(--border);
+}
+.insp-head-txt { flex: 1; min-width: 0; }
+.insp-head-txt strong { display: block; font-size: 13px; overflow-wrap: anywhere; }
+.insp-head-txt span { display: inline-flex; align-items: center; gap: 5px; margin-top: 3px; font-size: 11px; }
+.insp-dl {
+  display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 6px 10px;
+  margin: 0; padding: 11px 14px; font-size: 11.5px;
+}
+.insp-dl dt { color: var(--text-3); }
+.insp-dl dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.insp-dl dd code { font-size: 11px; background: var(--surface-2); padding: 1px 4px; border-radius: 4px; }
+.insp-security-note {
+  display: flex; align-items: center; gap: 6px; padding: 7px 14px;
+  background: var(--surface-2); border-top: 1px solid var(--border); font-size: 10.5px; color: var(--text-3);
+}
+.insp-actions {
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px;
+  border-top: 1px solid var(--border); background: var(--surface);
+}
+
+/* ==========================================================================
+   Unified Split-Pane SSH Remote Project Sheet (No Modal Hopping!)
+   ========================================================================== */
+.sheet-overlay {
+  position: absolute; inset: 0; z-index: 65; background: var(--backdrop);
+  backdrop-filter: blur(2px); display: grid; place-items: center; padding: 16px;
+}
+.ssh-sheet {
+  width: min(820px, 100%); max-height: min(620px, calc(100% - 12px));
+  display: flex; flex-direction: column; overflow: hidden;
+  background: var(--surface); border: 1px solid var(--border-float); border-radius: var(--r-10);
+  box-shadow: var(--shadow-modal); animation: omp-sheet-in var(--dur) var(--ease-out);
+}
+.sheet-head {
+  flex: none; display: flex; align-items: center; gap: 10px; padding: 13px 16px;
+  border-bottom: 1px solid var(--border); background: var(--surface);
+}
+.sheet-head-ico {
+  width: 32px; height: 32px; border-radius: var(--r-6); display: grid; place-items: center;
+  background: var(--remote-soft); color: var(--remote-ink); border: 1px solid var(--remote-border); flex: none;
+}
+.sheet-head-title { flex: 1; min-width: 0; }
+.sheet-head-title h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.sheet-head-title p { margin: 1px 0 0; font-size: 11.5px; color: var(--text-3); }
+.sheet-step-pills { display: flex; align-items: center; gap: 4px; flex: none; }
+.step-chip {
+  display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 8px;
+  border-radius: var(--r-full); font-size: 11px; color: var(--text-3); background: var(--surface-2);
+}
+.step-chip.is-current { background: var(--remote-soft); color: var(--remote-ink); font-weight: 600; }
+.step-chip.is-done { background: var(--green-soft); color: var(--green); }
+
+.sheet-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 236px minmax(0, 1fr); overflow: hidden; }
+@media (max-width: 720px) {
+  .sheet-body { grid-template-columns: 1fr; }
+  .sheet-rail { max-height: 150px; border-right: 0 !important; border-bottom: 1px solid var(--border); }
+}
+@container workbench-frame (max-width: 680px) {
+  .sheet-body { grid-template-columns: 1fr; }
+  .sheet-rail { max-height: 140px; border-right: 0 !important; border-bottom: 1px solid var(--border); }
+  .sheet-step-pills { display: none; }
+}
+.sheet-rail {
+  display: flex; flex-direction: column; min-height: 0; overflow-y: auto;
+  border-right: 1px solid var(--border); background: var(--bg-inset); padding: 10px;
+  gap: 6px;
+}
+.rail-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px; font-size: 11px; font-weight: 600; color: var(--text-3); }
+.rail-host {
+  display: flex; flex-direction: column; gap: 3px; width: 100%; padding: 8px 9px;
+  border-radius: var(--r-6); border: 1px solid transparent; text-align: left;
+  transition: all var(--dur-fast) var(--ease);
+}
+.rail-host:hover { background: var(--surface-hover); }
+.rail-host.is-selected { background: var(--remote-softer); border-color: var(--remote-border); }
+.rail-host-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rail-host-top strong { flex: 1; min-width: 0; font-size: 12px; font-weight: 600; }
+.rail-host-meta { font-size: 10.5px; color: var(--text-3); display: flex; align-items: center; gap: 5px; }
+.rail-empty {
+  padding: 16px 10px; border-radius: var(--r-6); border: 1px dashed var(--border-strong);
+  text-align: center; color: var(--text-3); font-size: 11.5px; line-height: 1.55;
+}
+
+.sheet-stage { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 14px 18px; gap: 12px; }
+.stage-identity-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px;
+  border-radius: var(--r-6); background: var(--surface-2); border: 1px solid var(--border);
+  font-size: 11.5px;
+}
+.stage-tag { padding: 1px 6px; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); font-size: 10.5px; color: var(--text-2); }
+
+/* Form Inputs & Segmented Controls */
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.form-grid.is-host { grid-template-columns: minmax(0, 1fr) 86px; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field-lbl { display: flex; justify-content: space-between; font-size: 11.5px; font-weight: 500; color: var(--text-2); }
+.field-lbl small { color: var(--text-faint); font-weight: 400; }
+.f-input {
+  height: 32px; padding: 0 10px; border-radius: var(--r-6); border: 1px solid var(--border-strong);
+  background: var(--bg-inset); color: var(--text); font-size: 12px; width: 100%;
+}
+.f-input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); background: var(--surface); }
+.f-input.is-error { border-color: var(--red); background: color-mix(in srgb, var(--red-soft) 35%, var(--surface)); }
+.f-input:disabled { opacity: 0.55; }
+.seg-control {
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 3px;
+  border-radius: var(--r-6); background: var(--surface-2); border: 1px solid var(--border); gap: 3px;
+}
+.seg-control button {
+  height: 27px; border-radius: 5px; font-size: 11.5px; font-weight: 500; color: var(--text-3);
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+}
+.seg-control button[aria-checked="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,0.06); border: 1px solid var(--border); }
+
+/* Preparation Fact Table & Progress Card */
+.fact-box {
+  border: 1px solid var(--border); border-radius: var(--r-8); background: var(--surface-2); overflow: hidden;
+}
+.fact-row {
+  display: grid; grid-template-columns: 82px minmax(0, 1fr); gap: 8px; padding: 8px 12px;
+  font-size: 11.5px; border-top: 1px solid var(--border);
+}
+.fact-row:first-child { border-top: 0; }
+.fact-row dt { color: var(--text-3); }
+.fact-row dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.prep-card {
+  border: 1px solid var(--border-strong); border-radius: var(--r-8); padding: 13px 14px;
+  background: var(--surface-2); display: flex; flex-direction: column; gap: 9px;
+}
+.progress-bar { position: relative; height: 6px; border-radius: var(--r-full); background: var(--surface-3); overflow: hidden; }
+.progress-bar > span { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--remote-ink); transition: width var(--dur-slow) var(--ease-out); }
+.progress-bar.is-sweep > span { width: 100%; background: linear-gradient(90deg, transparent, var(--remote-ink) 35%, var(--remote-ink) 65%, transparent); animation: omp-sweep var(--loop-drift) var(--ease-loop) infinite; }
+.stage-dots { display: flex; gap: 4px; }
+.stage-dots i { flex: 1; height: 3px; border-radius: 2px; background: var(--surface-3); display: block; }
+.stage-dots i.done { background: var(--remote-ink); }
+.stage-dots i.cur { background: var(--accent); }
+
+/* Directory Browser */
+.path-bar { display: flex; gap: 6px; }
+.dir-list {
+  border: 1px solid var(--border); border-radius: var(--r-6); background: var(--bg-inset);
+  max-height: 185px; min-height: 120px; overflow-y: auto; padding: 4px;
+}
+.dir-item {
+  display: flex; align-items: center; gap: 7px; width: 100%; padding: 6px 8px;
+  border-radius: 5px; font-size: 12px; color: var(--text); text-align: left;
+}
+.dir-item:hover { background: var(--surface-hover); }
+.dir-item.is-restricted { color: var(--text-3); }
+.dir-item .dir-tag { margin-left: auto; font-size: 10px; color: var(--text-faint); }
+.dir-empty-msg { padding: 24px 12px; text-align: center; color: var(--text-3); font-size: 12px; }
+
+/* Inline Alert & Binding Footer */
+.inline-alert {
+  display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; border-radius: var(--r-6);
+  font-size: 11.5px; line-height: 1.5;
+}
+.inline-alert.err { background: var(--red-soft); border: 1px solid var(--red-border); color: var(--text); }
+.inline-alert.err .al-ico { color: var(--red); }
+.inline-alert.warn { background: var(--amber-soft); border: 1px solid var(--amber-border); color: var(--text); }
+.inline-alert.warn .al-ico { color: var(--amber); }
+.inline-alert.info { background: var(--remote-softer); border: 1px solid var(--remote-border); color: var(--text-2); }
+.inline-alert.info .al-ico { color: var(--remote-ink); }
+
+.sheet-foot {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+  padding: 11px 16px; border-top: 1px solid var(--border); background: var(--surface-2);
+}
+.binding-summary {
+  flex: 1; min-width: 220px; display: flex; align-items: center; gap: 7px;
+  font-size: 11.5px; color: var(--text-2); line-height: 1.4;
+}
+.binding-summary strong { color: var(--remote-ink); }
+.binding-summary code { font-size: 11px; color: var(--text); background: var(--surface); padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border); }
+.sheet-foot-btns { display: flex; gap: 8px; margin-left: auto; }
+
+/* Toast */
+.toast-host { position: fixed; bottom: 18px; left: 50%; translate: -50% 0; z-index: 120; pointer-events: none; }
+.toast-msg {
+  pointer-events: auto; display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 14px; border-radius: var(--r-8); background: var(--surface);
+  border: 1px solid var(--border-float); box-shadow: var(--shadow-float);
+  font-size: 12px; color: var(--text); animation: omp-rise-in var(--dur) var(--ease-out);
+}
+
+/* ==========================================================================
+   Views 2, 3, 4: Spec Gallery, 10-State Matrix, Component Matrix & Design Spec
+   ========================================================================== */
+.doc-container { max-width: 1260px; margin: 0 auto; padding: 24px 24px 64px; display: flex; flex-direction: column; gap: 32px; }
+.sec-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--border-strong); }
+.sec-head h2 { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.015em; }
+.sec-head span { font-size: 12px; color: var(--text-3); }
+
+.spec-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.spec-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 960px) { .spec-grid-2, .spec-grid-3 { grid-template-columns: 1fr; } }
+
+.spec-card {
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--r-8);
+  overflow: hidden; display: flex; flex-direction: column;
+}
+.spec-card-head {
+  padding: 10px 14px; background: var(--surface-2); border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.spec-card-head strong { font-size: 12.5px; font-weight: 600; }
+.spec-card-head .tag { font-family: var(--font-mono); font-size: 10.5px; color: var(--text-3); }
+.spec-card-body { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+
+/* Simulated Narrow Frame inside Gallery */
+.sim-frame {
+  border: 1px solid var(--border-strong); border-radius: var(--r-8); background: var(--bg);
+  overflow: hidden; margin: 0 auto; width: 100%;
+}
+.sim-frame.w-540 { max-width: 540px; }
+.sim-frame.w-410 { max-width: 410px; }
+
+/* State Matrix Table */
+.matrix-wrap { overflow-x: auto; border: 1px solid var(--border-strong); border-radius: var(--r-8); background: var(--surface); }
+.matrix-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.matrix-table th, .matrix-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); text-align: left; vertical-align: middle; }
+.matrix-table th { background: var(--surface-2); font-size: 11px; font-weight: 600; color: var(--text-2); white-space: nowrap; }
+.matrix-table tr:last-child td { border-bottom: 0; }
+.matrix-table td:last-child, .matrix-table th:last-child { border-right: 0; }
+.comp-label { font-weight: 600; color: var(--text); white-space: nowrap; }
+.comp-sub { display: block; font-size: 10.5px; font-weight: 400; color: var(--text-3); margin-top: 2px; }
+
+/* Force-Visualized Interactive States for Matrix */
+.st-hover-host { background: var(--remote-soft) !important; border-color: var(--remote-ink) !important; color: var(--remote-ink) !important; }
+.st-focus-ring { outline: 2px solid var(--accent) !important; outline-offset: 2px !important; }
+.st-hover-btn { background: var(--surface-hover) !important; border-color: var(--text-3) !important; }
+.st-hover-row { background: var(--surface-hover) !important; }
+
+/* Decision & Motion Cards */
+.decision-card {
+  padding: 16px 18px; border-radius: var(--r-8); border: 1px solid var(--border-strong);
+  background: var(--surface); display: flex; flex-direction: column; gap: 8px;
+}
+.decision-card h3 { margin: 0; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.decision-card p { margin: 0; font-size: 12.5px; color: var(--text-2); line-height: 1.65; }
+.decision-pill {
+  display: inline-flex; padding: 1px 7px; border-radius: var(--r-full);
+  background: var(--remote-softer); color: var(--remote-ink); border: 1px solid var(--remote-border);
+  font-size: 10.5px; font-weight: 600;
+}
+.motion-demo-box {
+  display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px;
+  border-radius: var(--r-6); background: var(--surface-2); border: 1px solid var(--border);
+  font-size: 11px;
+}
+.ping-dot {
+  position: relative; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); display: inline-block;
+}
+.ping-dot::after {
+  content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 1.5px solid var(--amber);
+  animation: omp-ping var(--loop-pulse) var(--ease-out) infinite;
+}
+  /* ========================================================================
+     Prototype content layer: semantic state, flow documentation and responsive
+     review surfaces. The workbench rules above stay in parity with Studio.
+     ======================================================================== */
+  .status-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+  .status-mark.is-spin { animation: omp-spin var(--loop-spin) linear infinite; }
+  .status-mark.is-ping { position: relative; }
+  .status-mark.is-ping::after { content: ""; position: absolute; inset: -3px; border: 1px solid currentColor; border-radius: 50%; animation: omp-ping var(--loop-pulse) var(--ease-out) infinite; }
+  .status-copy { min-width: 0; }
+  .status-copy strong { display: block; font-size: 12px; font-weight: 600; color: var(--text); }
+  .status-copy span { display: block; margin-top: 2px; font-size: 11px; color: var(--text-2); }
+  .tone-remote { color: var(--remote-ink); }
+  .tone-info { color: var(--blue); }
+  .tone-warn { color: var(--amber); }
+  .tone-err { color: var(--red); }
+  .tone-neutral { color: var(--text-3); }
+  .project-host-line { display: flex; align-items: center; gap: 5px; min-width: 0; margin-top: 1px; }
+  .project-host-line .host-dot { width: 5px; height: 5px; border-radius: 50%; flex: none; background: var(--host-color, var(--remote-ink)); }
+  .project-host-line .host-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--remote-ink); font-size: 10px; }
+  .project-host-line .host-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-faint); font-family: var(--font-mono); font-size: 9.5px; }
+  .project-host-line.is-local .host-name { color: var(--text-3); }
+  .project-host-line.is-local .host-dot { background: var(--text-faint); }
+  .project-count { margin-left: auto; color: var(--text-faint); font-size: 10px; font-family: var(--font-mono); }
+  .sb-empty { margin: 7px 6px; padding: 14px 10px; border: 1px dashed var(--border-strong); border-radius: var(--r-6); color: var(--text-3); line-height: 1.55; text-align: center; }
+  .sb-empty strong { display: block; color: var(--text-2); font-size: 11px; margin-bottom: 3px; }
+  .sb-empty span { display: block; font-size: 10.5px; }
+  .project-menu-btn { opacity: 0; flex: none; }
+  .proj-head-row:hover .project-menu-btn, .proj-head-row:focus-within .project-menu-btn { opacity: 1; }
+  .host-state-inline { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+  .host-state-inline .status-mark { width: 13px; height: 13px; }
+  .env-host-btn .status-mark { width: 13px; height: 13px; }
+  .env-host-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .env-path { max-width: 190px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-family: var(--font-mono); font-size: 10px; }
+  .topbar .icon-btn { flex: none; }
+  .banner-status-line { display: inline-flex; align-items: center; gap: 6px; }
+  .banner-status-line .status-mark { width: 15px; height: 15px; }
+  .banner-progress { flex-basis: 100%; height: 3px; margin-top: -2px; border-radius: 99px; background: color-mix(in srgb, currentColor 16%, transparent); overflow: hidden; }
+  .banner-progress span { display: block; height: 100%; width: 48%; border-radius: inherit; background: currentColor; animation: omp-sweep var(--loop-drift) var(--ease-loop) infinite; }
+  .content-title { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+  .content-title h2 { margin: 0; font-size: 14px; font-weight: 600; }
+  .content-title span { color: var(--text-3); font-size: 11px; }
+  .conversation-note { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-6); background: var(--surface-2); color: var(--text-2); font-size: 11.5px; line-height: 1.5; }
+  .conversation-note strong { color: var(--text); }
+  .conversation-note .status-mark { width: 15px; height: 15px; margin-top: 1px; }
+  .msg-meta { color: var(--text-faint); font-size: 10px; }
+  .tool-card-body .output-ok { color: var(--green); }
+  .tool-card-body .output-muted { color: var(--text-faint); }
+  .composer-box.is-disabled { opacity: .72; background: var(--surface-2); }
+  .composer-box.is-disabled .composer-input { cursor: not-allowed; }
+  .sheet-kicker { display: flex; align-items: center; gap: 6px; color: var(--text-3); font-size: 11px; }
+  .sheet-kicker .status-mark { width: 14px; height: 14px; }
+  .sheet-stage h4 { margin: 0; font-size: 14px; font-weight: 600; }
+  .sheet-stage .stage-lead { margin: -6px 0 0; color: var(--text-2); font-size: 11.5px; line-height: 1.55; }
+  .stage-section { display: flex; flex-direction: column; gap: 8px; }
+  .stage-section + .stage-section { margin-top: 2px; }
+  .stage-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+  .stage-actions .hint { color: var(--text-3); font-size: 10.5px; }
+  .auth-card { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-6); background: var(--surface-2); }
+  .auth-card strong { display: block; font-size: 11.5px; font-weight: 600; }
+  .auth-card p { margin: 3px 0 0; color: var(--text-2); font-size: 11px; line-height: 1.5; }
+  .auth-card code { color: var(--text); font-family: var(--font-mono); }
+  .new-host-form { display: flex; flex-direction: column; gap: 10px; }
+  .new-host-form .form-grid:last-child { grid-template-columns: 1fr 1fr; }
+  .field-error { color: var(--red); font-size: 10.5px; line-height: 1.35; }
+  .field-hint { color: var(--text-faint); font-size: 10.5px; line-height: 1.35; }
+  .path-bar .f-input { flex: 1; min-width: 0; font-family: var(--font-mono); }
+  .dir-toolbar { display: flex; align-items: center; gap: 6px; }
+  .dir-toolbar .path-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); color: var(--text-2); font-size: 11px; }
+  .dir-item .dir-icon { color: var(--remote-ink); }
+  .dir-item.is-selected { background: var(--remote-softer); outline: 1px solid var(--remote-border); }
+  .dir-item.is-selected .dir-icon { color: var(--remote-ink); }
+  .dir-item .dir-chevron { margin-left: auto; color: var(--text-faint); }
+  .binding-preview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+  .binding-cell { min-width: 0; padding: 9px 10px; border-radius: var(--r-6); background: var(--surface-2); border: 1px solid var(--border); }
+  .binding-cell span { display: block; color: var(--text-3); font-size: 10px; }
+  .binding-cell strong, .binding-cell code { display: block; overflow-wrap: anywhere; margin-top: 3px; color: var(--text); font-size: 11.5px; }
+  .binding-cell code { font-family: var(--font-mono); }
+  .failure-detail { padding: 9px 10px; border-left: 3px solid var(--red); background: var(--red-soft); color: var(--text-2); font-size: 11px; line-height: 1.5; }
+  .failure-detail strong { display: block; margin-bottom: 3px; color: var(--red); }
+  .sheet-foot .cancel-note { color: var(--text-3); font-size: 10.5px; }
+  .gallery-hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(280px, .85fr); gap: 20px; align-items: end; }
+  .gallery-hero h1 { margin: 0; max-width: 720px; font-size: clamp(24px, 3vw, 38px); line-height: 1.12; letter-spacing: -.035em; }
+  .gallery-hero p { max-width: 660px; margin: 12px 0 0; color: var(--text-2); font-size: 13px; line-height: 1.7; }
+  .gallery-hero-aside { padding: 14px; border: 1px solid var(--remote-border); border-radius: var(--r-8); background: var(--remote-softer); }
+  .gallery-hero-aside strong { display: block; color: var(--remote-ink); font-size: 12px; }
+  .gallery-hero-aside p { margin: 5px 0 0; font-size: 11px; line-height: 1.55; }
+  .gallery-flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+  .flow-step { position: relative; min-height: 94px; padding: 12px; border: 1px solid var(--border-strong); border-radius: var(--r-8); background: var(--surface); }
+  .flow-step:not(:last-child)::after { content: ""; position: absolute; top: 27px; right: -9px; width: 10px; border-top: 1px solid var(--remote-border); }
+  .flow-step .flow-num { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--remote-soft); color: var(--remote-ink); font-size: 10px; font-weight: 700; }
+  .flow-step strong { display: block; margin-top: 8px; font-size: 12px; }
+  .flow-step span { display: block; margin-top: 3px; color: var(--text-3); font-size: 10.5px; line-height: 1.45; }
+  .gallery-frame-body { padding: 12px; background: var(--surface-2); }
+  .gallery-host-card { display: flex; align-items: center; gap: 9px; padding: 9px; border: 1px solid var(--remote-border); border-radius: var(--r-6); background: var(--surface); }
+  .gallery-host-card .host-glyph { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px; background: var(--remote-soft); color: var(--remote-ink); }
+  .gallery-host-card strong { display: block; font-size: 12px; }
+  .gallery-host-card span { display: block; max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; color: var(--text-3); font-family: var(--font-mono); font-size: 10px; }
+  .gallery-host-card .state-chip { margin-left: auto; }
+  .state-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--text-2); font-size: 10px; white-space: nowrap; }
+  .state-chip.remote { color: var(--remote-ink); border-color: var(--remote-border); background: var(--remote-softer); }
+  .state-chip.warn { color: var(--amber); border-color: var(--amber-border); background: var(--amber-soft); }
+  .state-chip.err { color: var(--red); border-color: var(--red-border); background: var(--red-soft); }
+  .state-chip.info { color: var(--blue); border-color: var(--blue-border); background: var(--blue-soft); }
+  .gallery-note { margin: 0; color: var(--text-2); font-size: 11.5px; line-height: 1.65; }
+  .matrix-table .state-cell { min-width: 180px; }
+  .matrix-table .state-cell strong { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+  .matrix-table .state-cell small { display: block; margin-top: 3px; color: var(--text-3); line-height: 1.45; }
+  .matrix-table .state-cell .status-mark { width: 14px; height: 14px; }
+  .component-swatch { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; }
+  .component-swatch .swatch-box { display: inline-flex; align-items: center; justify-content: center; min-width: 90px; height: 26px; padding: 0 7px; border: 1px solid var(--border-strong); border-radius: var(--r-6); background: var(--surface); color: var(--text-2); font-size: 10.5px; }
+  .component-swatch .swatch-box.hover { border-color: var(--remote-ink); background: var(--remote-soft); color: var(--remote-ink); }
+  .component-swatch .swatch-box.focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .component-swatch .swatch-box.disabled { opacity: .45; }
+  .component-swatch .swatch-box.busy { color: var(--blue); }
+  .component-swatch .swatch-box.error { border-color: var(--red-border); background: var(--red-soft); color: var(--red); }
+  .decision-list { display: grid; gap: 8px; margin: 0; padding-left: 18px; color: var(--text-2); font-size: 12px; line-height: 1.65; }
+  .motion-track { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .motion-track .motion-item { display: inline-flex; align-items: center; gap: 5px; padding: 5px 7px; border-radius: 5px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); font-size: 10.5px; }
+  .motion-track .motion-arrow { color: var(--text-faint); }
+  .kbd { display: inline-flex; align-items: center; min-width: 21px; height: 19px; justify-content: center; padding: 0 5px; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px; background: var(--surface-2); color: var(--text-2); font-family: var(--font-mono); font-size: 10px; }
+  .sr-announcer { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  @media (max-width: 820px) {
+    .gallery-hero { grid-template-columns: 1fr; }
+    .gallery-flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .flow-step:not(:last-child)::after { display: none; }
+  }
+  @media (max-width: 560px) {
+    .proto-bar { gap: 8px; padding-inline: 9px; }
+    .proto-brand-text span { display: none; }
+    .proto-controls { margin-left: 0; }
+    .proto-tab { padding-inline: 8px; }
+    .proto-tab .num { display: none; }
+    .gallery-flow { grid-template-columns: 1fr; }
+    .binding-preview { grid-template-columns: 1fr; }
+    .form-grid, .form-grid.is-host, .new-host-form .form-grid:last-child { grid-template-columns: 1fr; }
+    .sheet-foot { align-items: stretch; }
+    .sheet-foot-btns { width: 100%; margin-left: 0; }
+    .sheet-foot-btns .btn { flex: 1; }
+    .sheet-foot .binding-summary { min-width: 0; width: 100%; }
+    .sheet-stage { padding: 12px; }
+  }
+</style>
+</head>
+
+<body>
+<div class="proto-shell">
+  <div id="srAnnouncer" class="sr-announcer" aria-live="polite"></div>
+  <!-- Top Review Chrome -->
+  <header class="proto-bar" role="banner">
+    <div class="proto-brand">
+      <div class="proto-logo" aria-hidden="true">OS</div>
+      <div class="proto-brand-text">
+        <strong data-i18n="brandTitle">OMP Studio · SSH 远程项目</strong>
+        <span data-i18n="brandSub">高保真交互原型 &amp; 视觉设计规范 · Issue #57</span>
+      </div>
+    </div>
+
+    <nav class="proto-nav" role="tablist" aria-label="原型视图">
+      <button type="button" class="proto-tab is-active" role="tab" aria-selected="true" data-view="workbench">
+        <span class="num">1</span><span data-i18n="tabWorkbench">交互工作台</span>
+      </button>
+      <button type="button" class="proto-tab" role="tab" aria-selected="false" data-view="gallery">
+        <span class="num">2</span><span data-i18n="tabGallery">场景与窄窗画廊</span>
+      </button>
+      <button type="button" class="proto-tab" role="tab" aria-selected="false" data-view="matrix">
+        <span class="num">3</span><span data-i18n="tabMatrix">状态机与组件矩阵</span>
+      </button>
+      <button type="button" class="proto-tab" role="tab" aria-selected="false" data-view="spec">
+        <span class="num">4</span><span data-i18n="tabSpec">设计决策与动效规范</span>
+      </button>
+    </nav>
+
+    <div class="proto-controls">
+      <div class="seg-mini" role="group" aria-label="Theme">
+        <button type="button" id="btnThemeLight" class="is-on" data-i18n="themeLight">浅色</button>
+        <button type="button" id="btnThemeDark" data-i18n="themeDark">深色</button>
+      </div>
+      <div class="seg-mini" role="group" aria-label="Language">
+        <button type="button" id="btnLangZh" class="is-on">中文</button>
+        <button type="button" id="btnLangEn">EN</button>
+      </div>
+      <div class="seg-mini" role="group" aria-label="Motion">
+        <button type="button" id="btnMotionStd" class="is-on" data-i18n="motionStd">标准动效</button>
+        <button type="button" id="btnMotionL1" data-i18n="motionL1">减弱动效 L1</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="proto-body">
+    <!-- ==================== VIEW 1: INTERACTIVE WORKBENCH ==================== -->
+    <section id="view-workbench" class="proto-view is-active" aria-label="Interactive Workbench">
+      <!-- 12 Preset Scenarios & Live Controls -->
+      <div class="scenario-ribbon">
+        <div class="ribbon-group">
+          <span class="ribbon-label" data-i18n="ribbonScenarios">12 探索场景</span>
+          <div id="scenarioPills" class="ribbon-group"></div>
+        </div>
+        <span class="ribbon-sep"></span>
+        <div class="ribbon-group">
+          <label class="ribbon-label" for="selConnState" data-i18n="ribbonConn">SSH 状态</label>
+          <select id="selConnState" class="state-select"></select>
+        </div>
+        <div class="ribbon-group">
+          <label class="ribbon-label" for="selAgentState" data-i18n="ribbonAgent">Agent 状态</label>
+          <select id="selAgentState" class="state-select"></select>
+        </div>
+        <span class="ribbon-sep"></span>
+        <div class="ribbon-group">
+          <div class="seg-mini" role="group" aria-label="Layout mode">
+            <button type="button" id="btnModeDocked" class="is-on" data-i18n="modeDocked">标准视图</button>
+            <button type="button" id="btnModeWindowed" data-i18n="modeWindowed">多主机浮窗</button>
+          </div>
+          <div class="seg-mini" role="group" aria-label="Window width">
+            <button type="button" id="btnWFull" class="is-on">100%</button>
+            <button type="button" id="btnWMed">860px</button>
+            <button type="button" id="btnWNarrow">560px</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Workbench Frame Stage -->
+      <div class="wb-stage">
+        <div id="wbFrame" class="wb-frame" data-width="full">
+          <!-- Desktop Titlebar -->
+          <div class="app-titlebar">
+            <div class="mac-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+            <div class="titlebar-center" id="titlebarCenter">OMP Studio</div>
+            <div class="titlebar-meta" id="titlebarMeta"></div>
+          </div>
+
+          <!-- Workbench Shell -->
+          <div class="app-shell">
+            <!-- Left Sidebar -->
+            <aside id="sidebar" class="sidebar" aria-label="项目与对话">
+              <div class="sb-top">
+                <div class="sb-brand">
+                  <span class="sb-brand-ico" aria-hidden="true">O</span>
+                  <span class="ellipsis">OMP Studio</span>
+                </div>
+                <button type="button" class="icon-btn" id="btnCloseDrawer" style="display:none" aria-label="关闭侧栏"></button>
+              </div>
+              <div class="sb-actions">
+                <button type="button" class="sb-action-row" id="btnSbNewChat"></button>
+                <button type="button" class="sb-action-row" id="btnSbOpenSshDirect"></button>
+              </div>
+              <section class="sb-section" aria-labelledby="sbProjHeading">
+                <div class="sb-section-head">
+                  <h2 id="sbProjHeading" data-i18n="projectsAndChats">项目与对话</h2>
+                  <div class="sb-plus-wrap">
+                    <button type="button" class="sb-plus-btn" id="btnAddProject" aria-haspopup="menu" aria-expanded="false"></button>
+                    <div id="launcherPopover" class="launcher-pop" role="dialog" aria-label="新建或打开项目" hidden></div>
+                  </div>
+                </div>
+                <div class="sb-scroll" id="sidebarProjects"></div>
+              </section>
+              <section class="sb-files" id="sidebarFiles" aria-label="项目文件"></section>
+            </aside>
+
+            <!-- Main Workspace Column -->
+            <div class="main-col" id="mainCol">
+              <div class="cw-tab-strip" id="windowTabs" role="tablist" aria-label="窗口标签"></div>
+              <header class="topbar" id="topbar"></header>
+              <div id="hostInspector" class="inspector-pop" role="dialog" aria-label="远程主机详情" hidden></div>
+              <div id="connBannerSlot"></div>
+              <div id="secondaryNoticeSlot"></div>
+              <div id="mainContent" style="flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden"></div>
+              <div id="composerDock" class="composer-dock"></div>
+              <div id="termStrip" class="term-strip"></div>
+            </div>
+
+            <!-- Backdrop for popovers -->
+            <div id="popoverBackdrop" class="popover-backdrop" hidden></div>
+
+            <!-- Unified Split-Pane SSH Remote Project Sheet Overlay -->
+            <div id="sshSheetOverlay" class="sheet-overlay" role="dialog" aria-modal="true" aria-labelledby="sshSheetTitle" hidden></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: SCENARIOS & NARROW GALLERY ==================== -->
+    <section id="view-gallery" class="proto-view is-scroll" aria-label="Scenarios and Responsive Gallery">
+      <div class="doc-container" id="galleryMount"></div>
+    </section>
+
+    <!-- ==================== VIEW 3: 10 STATES & COMPONENT MATRIX ==================== -->
+    <section id="view-matrix" class="proto-view is-scroll" aria-label="Connection States and Component Matrix">
+      <div class="doc-container" id="matrixMount"></div>
+    </section>
+
+    <!-- ==================== VIEW 4: DESIGN DECISIONS & MOTION SPEC ==================== -->
+    <section id="view-spec" class="proto-view is-scroll" aria-label="Design Rationale and Motion Specification">
+      <div class="doc-container" id="specMount"></div>
+    </section>
+  </main>
+</div>
+
+<div class="toast-host" id="toastHost" aria-live="polite"></div>
+
+<script>
+(() => {
+"use strict";
+
+const ICONS = {
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>',
+  folderOpen: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3V7z"/><path d="M3 10h18l-1.5 8a2 2 0 0 1-2 1.5H6.5a2 2 0 0 1-2-1.5L3 10z"/>',
+  remoteFolder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v3"/><path d="M3 7v10a2 2 0 0 0 2 2h6"/><circle cx="17.5" cy="16.5" r="3"/><path d="M17.5 13.5v-1.5M14.5 16.5H13"/>',
+  server: '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><circle cx="7" cy="7" r="0.8" fill="currentColor"/><circle cx="7" cy="17" r="0.8" fill="currentColor"/>',
+  laptop: '<rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/>',
+  branch: '<circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="8" r="2.2"/><path d="M6 8.2v7.6M18 10.2c0 3.8-4 4.8-12 4.8"/>',
+  terminal: '<path d="m5 8 5 4-5 4M12 16h7"/>',
+  chat: '<path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8z"/>',
+  key: '<circle cx="8" cy="15" r="3.5"/><path d="M10.8 12.2 19 4m-3 3 2 2m-4.5-1.5 2 2"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  shield: '<path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3z"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a13 13 0 0 1 0 18M12 3a13 13 0 0 0 0 18"/>',
+  chevronR: '<path d="m9 6 6 6-6 6"/>',
+  chevronD: '<path d="m6 9 6 6 6-6"/>',
+  arrowUp: '<path d="M12 19V5m-6 6 6-6 6 6"/>',
+  send: '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4 20-7z"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4m0-4h.01"/>',
+  file: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/>',
+  /* Distinct Shape-Coded Connection Health Icons (Never Rely on Color Alone!) */
+  stUnconnected: '<circle cx="12" cy="12" r="7" stroke-dasharray="3 3"/>',
+  stConnect: '<path d="M12 3a9 9 0 0 1 9 9"/><path d="M21 12a9 9 0 0 1-9 9" stroke-dasharray="3 3"/>',
+  stApprove: '<path d="M12 3 21 12l-9 9-9-9 9-9z"/><path d="M12 8.5v4m0 3h.01"/>',
+  stPrepare: '<path d="M12 3v12m-4-4 4 4 4-4"/><path d="M5 19h14"/>',
+  stConnected: '<path d="M10 13a4 4 0 0 0 5.66 0l2.12-2.12a4 4 0 0 0-5.66-5.66L10.8 6.5"/><path d="M14 11a4 4 0 0 0-5.66 0L6.22 13.1a4 4 0 0 0 5.66 5.66l1.3-1.3"/>',
+  stDegraded: '<path d="M4 18v-2M9 18v-5M14 18v-8M19 18v-3" stroke-dasharray="2 2"/><path d="M17 5l4 4m0-4-4 4"/>',
+  stRecover: '<path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4"/>',
+  stSync: '<path d="M4 9h14l-3-3M20 15H6l3 3"/>',
+  stFailed: '<path d="M12 4 3 19h18L12 4z"/><path d="M12 10v4m0 3h.01"/>',
+  stDisconnected: '<path d="m3 3 18 18"/><path d="M10.5 10.5 6.2 14.8a3.8 3.8 0 0 0 5.4 5.4l2.2-2.2"/><path d="M13.5 13.5l4.3-4.3a3.8 3.8 0 0 0-5.4-5.4L10.2 6"/>'
+};
+
+function ico(name, cls = "sm") {
+  return `<svg class="svg-ico ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.info}</svg>`;
+}
+
+function clone(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function announce(message) {
+  const node = document.getElementById("srAnnouncer");
+  if (node) node.textContent = message;
+}
+
+function currentCopy(key, fallback = "") {
+  const value = I18N[state.lang]?.[key];
+  return value ?? I18N.zh[key] ?? fallback;
+}
+
+function stateInfo(connState = state.connState) {
+  return currentCopy("connStates", {})[connState] || I18N.zh.connStates[connState] || I18N.zh.connStates.connected;
+}
+
+function stateLabel(stateKey) {
+  return stateInfo(stateKey)?.label || stateKey;
+}
+
+function agentLabel(agentState = state.agentState) {
+  return currentCopy("agentStates", {})[agentState] || I18N.zh.agentStates[agentState] || agentState;
+}
+
+function hostById(id) {
+  return state.hosts.find((host) => host.id === id) || null;
+}
+
+function projectById(id) {
+  return state.projects.find((project) => project.id === id) || null;
+}
+
+function selectedProject() {
+  return projectById(state.selectedProjectId) || state.projects[0] || null;
+}
+
+function selectedHost() {
+  return hostById(selectedProject()?.hostId) || null;
+}
+
+function hostShortName(host) {
+  return host?.alias || currentCopy("localLabel", "This computer");
+}
+
+function stateToneClass(info) {
+  return info?.tone === "remote" ? "tone-remote" : `tone-${info?.tone || "neutral"}`;
+}
+
+function statusMark(connState, cls = "sm") {
+  const info = stateInfo(connState);
+  const spin = info.spin && !state.reducedMotion ? " is-spin" : "";
+  const ping = info.ping && !state.reducedMotion ? " is-ping" : "";
+  return `<span class="status-mark ${stateToneClass(info)}${spin}${ping}" title="${escapeHtml(info.label)}">${ico(info.icon, cls)}</span>`;
+}
+
+function stateChip(connState) {
+  const info = stateInfo(connState);
+  const tone = info.tone === "remote" ? "remote" : info.tone === "err" ? "err" : info.tone === "warn" ? "warn" : info.tone === "info" ? "info" : "";
+  return `<span class="state-chip ${tone}">${statusMark(connState, "xs")}<span>${escapeHtml(info.short)}</span></span>`;
+}
+
+function projectTitle(project) {
+  const sessionCount = project.sessions?.length || 0;
+  return `<div class="proj-name-line"><span class="proj-name ellipsis">${escapeHtml(project.name)}</span><span class="project-count">${sessionCount}</span></div>${projectHostLine(project)}`;
+}
+
+function projectHostLine(project) {
+  const host = hostById(project.hostId);
+  if (!host) {
+    return `<div class="project-host-line is-local"><span class="host-dot"></span><span class="host-name">${escapeHtml(currentCopy("localLabel", "This computer"))}</span><span class="host-path">${escapeHtml(project.path)}</span></div>`;
+  }
+  return `<div class="project-host-line" style="--host-color:${host.swatch}"><span class="host-dot"></span><span class="host-name">${escapeHtml(host.alias)}</span><span class="host-path">${escapeHtml(project.path)}</span></div>`;
+}
+
+function selectedSession() {
+  const project = selectedProject();
+  return project?.sessions?.find((session) => session.id === state.selectedSessionId) || project?.sessions?.[0] || null;
+}
+
+function setSelectedProject(projectId, sessionId) {
+  const project = projectById(projectId);
+  if (!project) return;
+  state.selectedProjectId = projectId;
+  state.selectedSessionId = sessionId || project.sessions?.[0]?.id || null;
+  project.expanded = true;
+  state.hostInspectorId = null;
+  renderWorkbench();
+}
+
+function toast(message, tone = "info") {
+  const host = document.getElementById("toastHost");
+  if (!host) return;
+  host.innerHTML = `<div class="toast-msg">${statusMark(tone === "err" ? "failed" : tone === "warn" ? "degraded" : "connected", "sm")}<span>${escapeHtml(message)}</span></div>`;
+  window.clearTimeout(state.toastTimer);
+  state.toastTimer = window.setTimeout(() => { host.innerHTML = ""; }, 3200);
+}
+
+/* ========================================================================
+   2. Bilingual I18n Dictionary (Chinese Primary + Full English Parity)
+   ======================================================================== */
+const I18N = {
+  zh: {
+    brandTitle: "OMP Studio · SSH 远程项目",
+    brandSub: "高保真交互原型 & 视觉设计规范 · Issue #57",
+    tabWorkbench: "交互工作台",
+    tabGallery: "场景与窄窗画廊",
+    tabMatrix: "状态机与组件矩阵",
+    tabSpec: "设计决策与动效规范",
+    themeLight: "浅色", themeDark: "深色",
+    motionStd: "标准动效", motionL1: "减弱动效 L1",
+    ribbonScenarios: "12 探索场景", ribbonConn: "SSH 状态", ribbonAgent: "Agent 状态",
+    modeDocked: "标准视图", modeWindowed: "多主机浮窗",
+    projectsAndChats: "项目与对话",
+    newChat: "新对话",
+    openRemoteDirect: "通过 SSH 打开远程项目…",
+    addProjectTip: "新建或打开项目",
+    addProjectShort: "打开",
+    launcherHead: "选择项目来源",
+    localCardTitle: "本机文件夹",
+    localCardSub: "在此计算机选择目录",
+    sshCardTitle: "SSH 远程项目",
+    sshCardSub: "选择或新建远程主机",
+    quickSavedHosts: "快速选择已保存 SSH 主机",
+    noSavedHostsHint: "尚未保存 SSH 主机，点击上方卡片立即新建。",
+    localLabel: "此计算机",
+    filesTitle: "项目文件",
+    composerPlaceholder: "输入消息……（支持 @ 提及当前环境文件；断线时草稿自动保留）",
+    send: "发送",
+    draftSaved: "草稿已保留",
+    noFallbackGuard: "不会回落到本机执行",
+    agentStates: {
+      idle: "空闲",
+      running: "Agent 运行中",
+      waiting: "等待用户审批",
+      unconfirmed: "远端任务状态待确认",
+      error: "上轮出错"
+    },
+    connStates: {
+      unconnected: { label: "尚未连接", short: "未连接", tone: "neutral", icon: "stUnconnected", spin: false },
+      "first-connect": { label: "首次连接", short: "首次连接", tone: "info", icon: "stConnect", spin: true },
+      "awaiting-approval": { label: "等待确认环境准备", short: "待确认", tone: "warn", icon: "stApprove", spin: false, ping: true },
+      preparing: { label: "准备远程环境中", short: "准备环境", tone: "info", icon: "stPrepare", spin: false },
+      connected: { label: "已连接", short: "已连接", tone: "remote", icon: "stConnected", spin: false },
+      degraded: { label: "响应迟缓", short: "响应迟缓", tone: "warn", icon: "stDegraded", spin: false },
+      recovering: { label: "自动恢复中", short: "恢复中", tone: "warn", icon: "stRecover", spin: true },
+      synchronizing: { label: "状态同步中", short: "同步中", tone: "info", icon: "stSync", spin: true },
+      failed: { label: "连接 / 恢复失败", short: "连接失败", tone: "err", icon: "stFailed", spin: false },
+      disconnected: { label: "已主动断开", short: "已断开", tone: "neutral", icon: "stDisconnected", spin: false }
+    },
+    scenarios: [
+      { id: "S1", name: "首次无配置打开" },
+      { id: "S2", name: "选主机开目录" },
+      { id: "S3", name: "新建→准备→打开" },
+      { id: "S4", name: "认证/环境/路径失败" },
+      { id: "S5", name: "取消保留现场" },
+      { id: "S6", name: "多主机同名项目" },
+      { id: "S7", name: "单项目多会话" },
+      { id: "S8", name: "多主机标签浮窗" },
+      { id: "S9", name: "意外断线自动恢复" },
+      { id: "S10", name: "恢复失败手动决策" },
+      { id: "S11", name: "主动断开只读查看" },
+      { id: "S12", name: "长名长路径窄窗" }
+    ]
+  },
+  en: {
+    brandTitle: "OMP Studio · SSH Remote Projects",
+    brandSub: "High-Fidelity Interactive Prototype & Design Spec · Issue #57",
+    tabWorkbench: "Interactive Workbench",
+    tabGallery: "Scenarios & Narrow Gallery",
+    tabMatrix: "States & Component Matrix",
+    tabSpec: "Design Rationale & Motion",
+    themeLight: "Light", themeDark: "Dark",
+    motionStd: "Motion On", motionL1: "Reduced L1",
+    ribbonScenarios: "12 Scenarios", ribbonConn: "SSH State", ribbonAgent: "Agent State",
+    modeDocked: "Docked View", modeWindowed: "Multi-Host Windows",
+    projectsAndChats: "Projects & Chats",
+    newChat: "New chat",
+    openRemoteDirect: "Open remote project via SSH…",
+    addProjectTip: "Create or open project",
+    addProjectShort: "Open",
+    launcherHead: "Choose project source",
+    localCardTitle: "Local folder",
+    localCardSub: "Pick folder on this computer",
+    sshCardTitle: "SSH remote project",
+    sshCardSub: "Pick or add a remote host",
+    quickSavedHosts: "Quick-open saved SSH hosts",
+    noSavedHostsHint: "No saved SSH hosts yet. Choose SSH remote project above to add one.",
+    localLabel: "This computer",
+    filesTitle: "Project files",
+    composerPlaceholder: "Type a message… (@ mentions files in bound target; draft preserved if offline)",
+    send: "Send",
+    draftSaved: "Draft preserved",
+    noFallbackGuard: "Never falls back to local",
+    agentStates: {
+      idle: "Idle",
+      running: "Agent running",
+      waiting: "Awaiting approval",
+      unconfirmed: "Remote task unconfirmed",
+      error: "Last turn failed"
+    },
+    connStates: {
+      unconnected: { label: "Not connected", short: "Idle", tone: "neutral", icon: "stUnconnected", spin: false },
+      "first-connect": { label: "First-time connecting", short: "Connecting", tone: "info", icon: "stConnect", spin: true },
+      "awaiting-approval": { label: "Awaiting setup approval", short: "Approve setup", tone: "warn", icon: "stApprove", spin: false, ping: true },
+      preparing: { label: "Preparing remote env", short: "Preparing", tone: "info", icon: "stPrepare", spin: false },
+      connected: { label: "Connected", short: "Connected", tone: "remote", icon: "stConnected", spin: false },
+      degraded: { label: "Slow response", short: "Degraded", tone: "warn", icon: "stDegraded", spin: false },
+      recovering: { label: "Auto-recovering", short: "Recovering", tone: "warn", icon: "stRecover", spin: true },
+      synchronizing: { label: "Syncing state", short: "Syncing", tone: "info", icon: "stSync", spin: true },
+      failed: { label: "Connection / recovery failed", short: "Failed", tone: "err", icon: "stFailed", spin: false },
+      disconnected: { label: "Disconnected by user", short: "Disconnected", tone: "neutral", icon: "stDisconnected", spin: false }
+    },
+    scenarios: [
+      { id: "S1", name: "First-time (0 hosts)" },
+      { id: "S2", name: "Pick host & dir" },
+      { id: "S3", name: "Add → Setup → Open" },
+      { id: "S4", name: "Auth/Env/Dir failure" },
+      { id: "S5", name: "Cancel preserves state" },
+      { id: "S6", name: "Same-name across hosts" },
+      { id: "S7", name: "Multi-session project" },
+      { id: "S8", name: "Multi-host tabs/wins" },
+      { id: "S9", name: "Auto-recovering drop" },
+      { id: "S10", name: "Recovery failed" },
+      { id: "S11", name: "Manual disconnect" },
+      { id: "S12", name: "Long names & narrow" }
+    ]
+  }
+};
+
+/* ==========================================================================
+   3. Realistic Domain State (Hosts, Projects, Multi-Sessions, Remote FS)
+   ========================================================================== */
+const INITIAL_HOSTS = [
+  {
+    id: "h-prod-gpu",
+    alias: "prod-gpu-01",
+    host: "10.24.8.41",
+    user: "ops",
+    port: 22,
+    os: "Linux x64 (Ubuntu 24.04)",
+    authMode: "agent",
+    egress: "remote-first",
+    installRoot: "~/.local/share/omp-studio/remote",
+    swatch: "var(--host-c1)",
+    state: "connected",
+    attempt: 0,
+    maxAttempts: 5,
+    lastError: "",
+    failKind: "timeout",
+    prepared: true
+  },
+  {
+    id: "h-eu-stage",
+    alias: "eu-staging-api",
+    host: "staging-eu.internal",
+    user: "dev",
+    port: 2222,
+    os: "Linux arm64 (Debian 12)",
+    authMode: "agent",
+    egress: "remote-only",
+    installRoot: "~/.local/share/omp-studio/remote",
+    swatch: "var(--host-c2)",
+    state: "connected",
+    attempt: 0,
+    maxAttempts: 5,
+    lastError: "",
+    failKind: "timeout",
+    prepared: true
+  },
+  {
+    id: "h-win-build",
+    alias: "win-build-box",
+    host: "192.168.50.19",
+    user: "builder",
+    port: 22,
+    os: "Windows x64 (Server 2022)",
+    authMode: "password",
+    egress: "local-only",
+    installRoot: "%LOCALAPPDATA%\\omp-studio\\remote",
+    swatch: "var(--host-c3)",
+    state: "unconnected",
+    attempt: 0,
+    maxAttempts: 5,
+    lastError: "",
+    failKind: "timeout",
+    prepared: false
+  },
+  {
+    id: "h-long-node",
+    alias: "prod-ml-inference-cluster-ap-northeast-1-node04.internal",
+    host: "ml-apne1-04.corp.internal",
+    user: "deploy-bot",
+    port: 22022,
+    os: "Linux x64 (Rocky 9)",
+    authMode: "agent",
+    egress: "remote-first",
+    installRoot: "~/.local/share/omp-studio/remote",
+    swatch: "var(--host-c4)",
+    state: "connected",
+    attempt: 0,
+    maxAttempts: 5,
+    lastError: "",
+    failKind: "timeout",
+    prepared: true
+  }
+];
+
+const INITIAL_PROJECTS = [
+  {
+    id: "p-local-billing",
+    name: "billing-api",
+    hostId: null,
+    path: "D:\\Project\\billing-api",
+    branch: "main",
+    expanded: false,
+    files: ["src/invoice.ts", "src/tax.ts", "package.json"],
+    sessions: [
+      { id: "s-loc-1", titleZh: "本地单测：修复小数精度舍入", titleEn: "Local unit tests: fix decimal rounding", agent: "idle", time: "18m", hasDraft: false }
+    ]
+  },
+  {
+    id: "p-prod-billing",
+    name: "billing-api",
+    hostId: "h-prod-gpu",
+    path: "/srv/apps/billing-api",
+    branch: "release/2.14",
+    expanded: true,
+    files: ["src/settlement/worker.ts", "src/grpc/ledger.proto", "deploy/systemd.service", "tests/replay.spec.ts"],
+    sessions: [
+      { id: "s-p1", titleZh: "排查 GPU 结算队列延迟飙升", titleEn: "Investigate settlement queue latency spike", agent: "running", time: "2m", hasDraft: false },
+      { id: "s-p2", titleZh: "审批：切换批处理重试上限配置", titleEn: "Approval: adjust batch retry ceiling", agent: "waiting", time: "6m", hasDraft: false },
+      { id: "s-p3", titleZh: "对比 2.13 与 2.14 账本对账差异", titleEn: "Diff ledger reconciliation 2.13 vs 2.14", agent: "idle", time: "1h", hasDraft: true },
+      { id: "s-p4", titleZh: "回放昨夜 Kafka 分区积压日志", titleEn: "Replay overnight Kafka partition lag logs", agent: "error", time: "3h", hasDraft: false },
+      { id: "s-p5", titleZh: "清理过期临时快照脚本", titleEn: "Clean up stale snapshot scripts", agent: "idle", time: "1d", hasDraft: false }
+    ]
+  },
+  {
+    id: "p-stage-billing",
+    name: "billing-api",
+    hostId: "h-eu-stage",
+    path: "/opt/eu-stage/services/billing-api",
+    branch: "feat/sepa-v2",
+    expanded: true,
+    files: ["src/sepa/iban.ts", "src/sepa/validator.ts", "migrations/042_sepa.sql"],
+    sessions: [
+      { id: "s-e1", titleZh: "验证欧盟 SEPA 回调验签逻辑", titleEn: "Verify EU SEPA webhook signature check", agent: "running", time: "4m", hasDraft: false },
+      { id: "s-e2", titleZh: "生成灰度发布回滚清单", titleEn: "Draft canary rollback checklist", agent: "idle", time: "42m", hasDraft: false }
+    ]
+  },
+  {
+    id: "p-long-core",
+    name: "billing-settlement-core-v3",
+    hostId: "h-long-node",
+    path: "/srv/workspaces/enterprise-platform/services/billing-settlement-v3/packages/core",
+    branch: "feat/multi-region-failover-2026",
+    expanded: false,
+    files: ["src/failover/coordinator.ts", "src/metrics/otel.ts"],
+    sessions: [
+      { id: "s-l1", titleZh: "长主机名与跨区容灾健康探针配置验证", titleEn: "Verify multi-region health probe failover config", agent: "waiting", time: "11m", hasDraft: false }
+    ]
+  }
+];
+
+const REMOTE_FS = {
+  "/": ["srv", "opt", "home", "root"],
+  "/srv": ["apps", "workspaces"],
+  "/srv/apps": ["billing-api", "search-indexer", "realtime-gateway"],
+  "/srv/apps/billing-api": ["src", "deploy", "tests"],
+  "/srv/apps/search-indexer": ["crates", "configs"],
+  "/srv/apps/realtime-gateway": [],
+  "/srv/workspaces": ["enterprise-platform"],
+  "/srv/workspaces/enterprise-platform": ["services"],
+  "/srv/workspaces/enterprise-platform/services": ["billing-settlement-v3"],
+  "/opt": ["eu-stage", "omp-tools"],
+  "/opt/eu-stage": ["services"],
+  "/opt/eu-stage/services": ["billing-api", "auth-proxy"],
+  "/home": ["dev", "ops"],
+  "/home/dev": ["experiments", "dotfiles"],
+  "/home/ops": ["runbooks"],
+  "/root": "DENIED"
+};
+
+const PREP_STAGES = [
+  { key: "download", zh: "下载签名运行包", en: "Downloading signed runtime bundle", pct: 32, mb: "15.6 / 48.5 MB" },
+  { key: "upload", zh: "经 SSH 校验并上传文件", en: "Uploading & verifying checksum via SSH", pct: 64, mb: "31.0 / 48.5 MB" },
+  { key: "install", zh: "解压并安装私有 Node 与 Host", en: "Installing private Node & Studio Host", pct: 82, mb: "SHA-256 verified" },
+  { key: "verify", zh: "自检远端 Runtime 与激活通道", en: "Verifying remote Runtime & activating attach IPC", pct: 96, mb: "Linux x64 glibc 2.39" }
+];
+
+/* ========================================================================
+   4. Prototype state and rendering
+   ======================================================================== */
+const state = {
+  lang: "zh",
+  theme: "light",
+  reducedMotion: false,
+  width: "full",
+  mode: "docked",
+  scenario: "S2",
+  connState: "connected",
+  agentState: "running",
+  hosts: clone(INITIAL_HOSTS),
+  projects: clone(INITIAL_PROJECTS),
+  selectedProjectId: "p-prod-billing",
+  selectedSessionId: "s-p1",
+  hostInspectorId: null,
+  sheet: null,
+  sheetMode: "select-host",
+  sheetStep: 1,
+  sheetHostId: "h-prod-gpu",
+  sheetPath: "/srv/apps",
+  newHost: { alias: "", host: "", user: "", port: "22" },
+  draft: "",
+  toastTimer: 0,
+  previousFocus: null
+};
+
+const UI = {
+  zh: {
+    local: "此计算机", newChat: "新对话", openRemote: "通过 SSH 打开远程项目…", launcher: "选择项目来源",
+    localSub: "在此计算机选择目录", remote: "SSH 远程项目", remoteSub: "选择或新建远程主机", saved: "已保存的 SSH 主机",
+    emptyHosts: "尚未保存 SSH 主机。选择 SSH 远程项目开始添加。", projects: "项目与对话", files: "项目文件",
+    send: "发送", draft: "草稿已保留", guard: "不会回落到本机执行", noContent: "当前没有可展示的对话内容。",
+    open: "打开项目", cancel: "取消", next: "继续", back: "返回", addHost: "新建 SSH 连接", selectDir: "选择远端目录",
+    chooseHost: "选择远程主机", binding: "项目绑定确认", connect: "连接", confirm: "确认并打开", close: "关闭", retry: "手动重连",
+    inspect: "查看主机详情", disconnect: "主动断开", continueRead: "继续查看已有内容", errorTitle: "连接未完成",
+    savedInput: "已保留当前选择与草稿。不会创建半成品项目。", busy: "连接与任务状态分开显示。断线不会自动重发未确认操作。",
+    remotePath: "远端目录", projectName: "项目名称", branch: "分支", session: "会话", host: "主机", status: "状态",
+    localProject: "本机项目", remoteProject: "远程项目", connection: "SSH 连接", details: "连接详情", user: "用户", address: "地址",
+    port: "端口", auth: "认证方式", runtime: "远程运行环境", prepared: "环境已准备", notPrepared: "需要准备环境",
+    prepare: "准备远程环境", authentication: "认证与连接", newConnection: "新建连接", alias: "连接别名",
+    setupIntro: "先连接并确认远程环境，再选择绝对目录。任何一步取消都不会创建本地项目。",
+    firstConnect: "首次连接将验证主机指纹，并准备 Studio 运行环境。", approval: "需要确认远程环境准备",
+    approvalText: "OMP Studio 将在远端安装隔离的 Runtime 与 Host，不会读取或显示私钥内容。", preparing: "正在准备远程环境",
+    preparingText: "下载、校验并安装远程运行组件。此时项目尚未打开。", choosePath: "选择目录",
+    choosePathText: "只显示当前账号可以访问的远端绝对目录。", selected: "已选择",
+    bindText: "文件、Git、终端、Runtime 与 Agent 将全部在这台主机执行。", failedAuth: "认证失败",
+    failedEnv: "环境准备失败", failedDir: "目录不可访问", retryText: "请检查认证方式或网络后重试。已保存的选择仍然保留。",
+    cancelText: "取消不会断开其他项目，也不会丢失当前会话或草稿。", reconnectText: "连接已断开，但远端任务状态仍需确认。不会自动重发操作。",
+    syncText: "SSH 已恢复，正在同步项目快照；同步完成前暂不允许写入。", unconfirmedText: "断线前的操作没有收到最终确认。请查看远端结果后再决定下一步。",
+    noHosts: "没有可用的保存连接", newHostHint: "使用系统 SSH 配置、密钥、agent 或密码认证。", saveAndConnect: "保存并连接",
+    hostRequired: "请输入连接别名、主机地址和用户名。", pathRequired: "请选择一个远端目录。", cannotOpen: "当前目录不可访问。请选择其他目录。",
+    rootDenied: "当前账号无法访问此目录。", home: "主目录", parent: "上一级", selectedHost: "已选主机", finalCheck: "打开前确认",
+    closeInspector: "关闭详情", viewOnly: "只读查看", connectionOnly: "连接状态", agentOnly: "Agent 任务", stateMatrix: "状态矩阵",
+    componentMatrix: "组件状态矩阵", rationale: "核心设计决策", motion: "动效与减弱动效", flow: "完整打开流程", responsive: "响应式与长期使用",
+    noSecrets: "不显示密码、私钥、令牌或认证内容", hostIdentity: "主机身份贯穿项目、会话与窗口标签",
+    distinction: "连接状态与 Agent 状态始终分开，避免把连通误读为任务成功。", keyboard: "键盘：Tab 聚焦，Enter 选择，Esc 关闭当前浮层。",
+    recovery: "恢复失败时保留内容并给出手动重连入口。", narrow: "窄窗口优先保留主机身份，依次隐藏分支、统计和项目名次级信息。"
+  },
+  en: {
+    local: "This computer", newChat: "New chat", openRemote: "Open remote project via SSH…", launcher: "Choose project source",
+    localSub: "Pick a folder on this computer", remote: "SSH remote project", remoteSub: "Pick or add a remote host", saved: "Saved SSH hosts",
+    emptyHosts: "No saved SSH hosts yet. Choose SSH remote project to add one.", projects: "Projects & chats", files: "Project files",
+    send: "Send", draft: "Draft preserved", guard: "Never falls back to local", noContent: "There is no conversation content to show yet.",
+    open: "Open project", cancel: "Cancel", next: "Continue", back: "Back", addHost: "New SSH connection", selectDir: "Select remote directory",
+    chooseHost: "Choose remote host", binding: "Confirm project binding", connect: "Connect", confirm: "Confirm & open", close: "Close", retry: "Reconnect manually",
+    inspect: "Inspect host", disconnect: "Disconnect", continueRead: "Continue viewing existing content", errorTitle: "Connection not completed",
+    savedInput: "Your choices and draft are preserved. No partial project was created.", busy: "Connection and task status are separate. Unconfirmed operations are not retried automatically.",
+    remotePath: "Remote directory", projectName: "Project", branch: "Branch", session: "Session", host: "Host", status: "Status",
+    localProject: "Local project", remoteProject: "Remote project", connection: "SSH connection", details: "Connection details", user: "User", address: "Address",
+    port: "Port", auth: "Authentication", runtime: "Remote runtime", prepared: "Environment ready", notPrepared: "Setup required", prepare: "Prepare remote environment",
+    authentication: "Authentication & connection", newConnection: "New connection", alias: "Connection alias", setupIntro: "Connect and confirm the remote environment, then choose an absolute directory. Canceling at any step creates no local project.",
+    firstConnect: "The first connection verifies the host fingerprint and prepares the Studio runtime.", approval: "Confirm remote environment setup", approvalText: "OMP Studio installs an isolated Runtime and Host remotely. Private key contents are never shown.", preparing: "Preparing remote environment",
+    preparingText: "Downloading, verifying and installing remote runtime components. The project is not open yet.", choosePath: "Choose directory", choosePathText: "Only absolute directories accessible to this account are shown.", selected: "Selected",
+    bindText: "Files, Git, terminal, Runtime and Agent all execute on this host.", failedAuth: "Authentication failed", failedEnv: "Environment setup failed", failedDir: "Directory unavailable", retryText: "Check authentication or network and try again. Your selections remain saved.",
+    cancelText: "Canceling does not disconnect other projects or discard the current session or draft.", reconnectText: "The connection dropped, but the remote task outcome is still unconfirmed. Operations are not retried automatically.", syncText: "SSH is back. Project state is syncing; writes stay disabled until sync completes.", unconfirmedText: "The operation before the drop has no final confirmation. Inspect the remote result before continuing.",
+    noHosts: "No saved connections available", newHostHint: "Use the system SSH config, key, agent or password authentication.", saveAndConnect: "Save & connect", hostRequired: "Enter an alias, host address and user.", pathRequired: "Choose a remote directory.", cannotOpen: "This directory is not accessible. Choose another one.", rootDenied: "This account cannot access this directory.", home: "Home", parent: "Parent", selectedHost: "Selected host", finalCheck: "Confirm before opening", closeInspector: "Close details", viewOnly: "Read-only view", connectionOnly: "Connection", agentOnly: "Agent task", stateMatrix: "State matrix", componentMatrix: "Component states", rationale: "Core design decisions", motion: "Motion & reduced motion", flow: "Complete open flow", responsive: "Responsive long-term use", noSecrets: "Passwords, private keys, tokens and auth contents stay hidden", hostIdentity: "Host identity persists across projects, sessions and window tabs", distinction: "Connection and Agent state stay separate so reachability never implies task success.", keyboard: "Keyboard: Tab to focus, Enter to choose, Esc to close the current layer.", recovery: "Recovery failure keeps content visible and offers manual reconnect.", narrow: "Narrow windows keep host identity first, then hide branch, telemetry and secondary project details."
+  }
+};
+
+function ui(key) { return UI[state.lang]?.[key] || UI.zh[key] || key; }
+function cloneState(value) { return JSON.parse(JSON.stringify(value)); }
+function hostById(id) { return state.hosts.find(item => item.id === id) || null; }
+function projectById(id) { return state.projects.find(item => item.id === id) || null; }
+function selectedProject() { return projectById(state.selectedProjectId) || state.projects[0] || null; }
+function selectedHost() { return hostById(selectedProject()?.hostId); }
+function selectedSession() { const p = selectedProject(); return p?.sessions.find(item => item.id === state.selectedSessionId) || p?.sessions[0] || null; }
+function toneClass(info) { return info?.tone === "remote" ? "tone-remote" : `tone-${info?.tone || "neutral"}`; }
+function markFor(key, size = "sm") { const info = stateInfo(key); const motion = !state.reducedMotion && info.spin ? " is-spin" : ""; const ping = !state.reducedMotion && info.ping ? " is-ping" : ""; return `<span class="status-mark ${toneClass(info)}${motion}${ping}">${ico(info.icon, size)}</span>`; }
+function stateChipFor(key) { const info = stateInfo(key); const tone = info.tone === "remote" ? "remote" : info.tone === "err" ? "err" : info.tone === "warn" ? "warn" : info.tone === "info" ? "info" : ""; return `<span class="state-chip ${tone}">${markFor(key, "xs")}<span>${escapeHtml(info.short)}</span></span>`; }
+function sessionTitle(session) { return state.lang === "zh" ? session.titleZh : session.titleEn; }
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+
+function focusFirst(selector = ".ssh-sheet button, .ssh-sheet input") { window.requestAnimationFrame(() => { const target = document.querySelector(selector); target?.focus(); }); }
+
+function lookupCopy(key) {
+  const value = I18N[state.lang]?.[key];
+  return value ?? I18N.zh[key] ?? key;
+}
+
+function renderProjectSidebar() {
+  const projects = state.projects.map(project => {
+    const host = hostById(project.hostId);
+    const effectiveState = host && project.id === state.selectedProjectId ? state.connState : host?.state;
+    const isActive = project.id === state.selectedProjectId;
+    const rows = project.expanded ? project.sessions.map(session => {
+      const title = sessionTitle(session);
+      const badge = session.agent === "running" ? `<span class="agent-badge running">${escapeHtml(state.lang === "zh" ? "运行中" : "Running")}</span>` : session.agent === "waiting" ? `<span class="agent-badge waiting">${escapeHtml(state.lang === "zh" ? "待审批" : "Approval")}</span>` : session.agent === "error" ? `<span class="agent-badge error">${escapeHtml(state.lang === "zh" ? "出错" : "Error")}</span>` : session.hasDraft ? `<span class="agent-badge draft">${escapeHtml(state.lang === "zh" ? "草稿" : "Draft")}</span>` : "";
+      return `<button type="button" class="thread-btn${session.id === state.selectedSessionId && isActive ? " is-active" : ""}" data-action="select-session" data-project-id="${project.id}" data-session-id="${session.id}" aria-current="${session.id === state.selectedSessionId && isActive ? "page" : "false"}"><span class="thread-title ellipsis">${escapeHtml(title)}</span><span class="thread-trailing">${badge}<span>${escapeHtml(session.time)}</span></span></button>`;
+    }).join("") : "";
+    return `<div class="proj-group${host ? " is-remote" : ""}" data-conn="${effectiveState || "connected"}"><div class="proj-head-row${isActive ? " is-active" : ""}"><button type="button" class="proj-head-btn" data-action="select-project" data-project-id="${project.id}" aria-current="${isActive ? "page" : "false"}"><span class="proj-icon-wrap">${ico(host ? "remoteFolder" : "folder", "sm")}</span><span class="proj-title-stack">${projectTitle(project)}</span></button><button type="button" class="icon-btn project-menu-btn" data-action="project-menu" data-project-id="${project.id}" aria-label="${escapeHtml(state.lang === "zh" ? "项目菜单" : "Project menu")}">${ico("chevronD", "xs")}</button></div><div class="proj-threads">${rows}</div></div>`;
+  }).join("");
+  return projects || `<div class="sb-empty"><strong>${escapeHtml(state.lang === "zh" ? "还没有项目" : "No projects yet")}</strong><span>${escapeHtml(state.lang === "zh" ? "从上方打开本机或 SSH 远程项目。" : "Open a local or SSH remote project above.")}</span></div>`;
+}
+
+function renderSidebar() {
+  const sidebar = document.getElementById("sidebarProjects");
+  if (sidebar) sidebar.innerHTML = renderProjectSidebar();
+  const title = document.getElementById("sbProjHeading");
+  if (title) title.textContent = ui("projects");
+  const actions = document.getElementById("btnSbNewChat");
+  if (actions) actions.innerHTML = `${ico("plus", "sm")}<span>${escapeHtml(ui("newChat"))}</span>`;
+  const remote = document.getElementById("btnSbOpenSshDirect");
+  if (remote) remote.innerHTML = `${ico("remoteFolder", "sm")}<span>${escapeHtml(ui("openRemote"))}</span>`;
+  const add = document.getElementById("btnAddProject");
+  if (add) { add.innerHTML = `${ico("plus", "sm")}<span class="plus-hint">${escapeHtml(ui("open"))}</span>`; add.title = ui("launcher"); }
+  renderFiles();
+}
+
+function renderFiles() {
+  const target = document.getElementById("sidebarFiles");
+  const project = selectedProject();
+  if (!target || !project) return;
+  const host = hostById(project.hostId);
+  target.innerHTML = `<div class="sb-files-head"><span>${escapeHtml(ui("files"))}</span><span class="sb-files-scope ellipsis">${escapeHtml(host ? project.path : ui("local"))}</span></div><div class="sb-files-list">${project.files.map(file => `<div class="file-row"><span>${ico(file.endsWith(".ts") ? "file" : "folder", "xs")}</span><span class="ellipsis">${escapeHtml(file)}</span>${file.includes("worker") || file.includes("validator") ? `<span class="git-m">M</span>` : file.includes("package") ? `<span class="git-a">A</span>` : ""}</div>`).join("")}</div>`;
+}
+
+function renderWindowTabs() {
+  const target = document.getElementById("windowTabs");
+  if (!target) return;
+  const tabs = state.projects.slice(0, 4).map(project => {
+    const host = hostById(project.hostId);
+    const active = project.id === state.selectedProjectId;
+    const connKey = active && host ? state.connState : host?.state;
+    return `<button type="button" class="cw-tab${active ? " is-active" : ""}${host ? " is-remote" : ""}" style="--tab-host-color:${host?.swatch || "var(--text-faint)"}" data-action="select-project" data-project-id="${project.id}" aria-selected="${active}"><span class="cw-tab-title ellipsis">${escapeHtml(project.name)}</span>${host ? `<span class="cw-tab-host ellipsis" data-conn="${connKey}"><span class="host-dot" style="background:${host.swatch}"></span>${escapeHtml(host.alias)}</span>` : `<span class="cw-tab-host" data-conn="connected">${escapeHtml(ui("local"))}</span>`}${active && state.agentState === "running" ? `<span class="tab-agent-dot running" title="${escapeHtml(state.lang === "zh" ? "Agent 运行中" : "Agent running")}"></span>` : ""}</button>`;
+  }).join("");
+  target.innerHTML = tabs;
+}
+
+function renderTopbar() {
+  const target = document.getElementById("topbar");
+  const project = selectedProject();
+  const remote = hostById(project?.hostId);
+  const effective = remote && project.id === state.selectedProjectId ? state.connState : remote?.state || "connected";
+  const info = stateInfo(effective);
+  if (!target || !project) return;
+  target.innerHTML = `<button type="button" class="icon-btn tb-drawer-btn" data-action="drawer" aria-label="${escapeHtml(state.lang === "zh" ? "打开项目与对话" : "Open projects and chats")}">${ico("menu", "sm")}</button><div class="tb-crumb"><div class="env-anchor${remote ? " is-remote" : ""}" data-conn="${effective}"><button type="button" class="env-host-btn" data-action="inspect-host" data-host-id="${remote?.id || ""}" ${remote ? "" : "disabled"} aria-label="${escapeHtml(remote ? `${ui("host")}: ${remote.alias}` : ui("local"))}">${remote ? markFor(effective, "xs") : ico("laptop", "xs")}<span class="env-host-label ellipsis">${escapeHtml(remote?.alias || ui("local"))}</span>${remote ? `<span class="env-host-state-pill">${escapeHtml(info.short)}</span>` : ""}</button><button type="button" class="env-proj-btn" data-action="select-project" data-project-id="${project.id}" title="${escapeHtml(project.path)}"><span class="proj-crumb-txt ellipsis">${escapeHtml(project.name)}</span></button></div><span class="crumb-sep">/</span><button type="button" class="crumb-btn crumb-thread ellipsis" data-action="select-session">${escapeHtml(sessionTitle(selectedSession()))}</button><span class="tb-branch-sep crumb-sep">/</span><span class="crumb-btn tb-branch-wrap ellipsis">${escapeHtml(project.branch)}</span></div><div class="tb-right"><span class="tb-agent-pill ${state.agentState}">${state.agentState === "running" ? `<span class="tab-agent-dot running"></span>` : state.agentState === "waiting" ? markFor("awaiting-approval", "xs") : state.agentState === "unconfirmed" ? markFor("degraded", "xs") : ""}${escapeHtml(agentLabel(state.agentState))}</span></div>`;
+}
+
+function bannerForState() {
+  const key = state.connState;
+  const info = stateInfo(key);
+  if (key === "connected") return "";
+  const action = key === "failed" ? `<button type="button" class="btn outline" data-action="retry">${ico("arrowUp", "xs")}${escapeHtml(ui("retry"))}</button>` : key === "disconnected" ? `<button type="button" class="btn outline" data-action="reconnect">${ico("stConnect", "xs")}${escapeHtml(ui("connect"))}</button>` : key === "awaiting-approval" ? `<button type="button" class="btn remote-primary" data-action="approve-setup">${ico("check", "xs")}${escapeHtml(ui("prepare"))}</button>` : key === "recovering" ? `<button type="button" class="btn ghost" data-action="show-recovery">${escapeHtml(ui("continueRead"))}</button>` : `<button type="button" class="btn ghost" data-action="cancel-connect">${escapeHtml(ui("cancel"))}</button>`;
+  let title = info.label;
+  let detail = key === "recovering" ? ui("reconnectText") : key === "synchronizing" ? ui("syncText") : key === "disconnected" ? ui("reconnectText") : key === "failed" ? ui("retryText") : key === "awaiting-approval" ? ui("approvalText") : key === "preparing" ? ui("preparingText") : ui("firstConnect");
+  return `<div class="conn-banner tone-${info.tone === "remote" ? "info" : info.tone}"><span class="conn-banner-ico">${markFor(key, "lg")}</span><div class="conn-banner-body"><span class="conn-banner-title">${escapeHtml(title)}</span><span class="conn-banner-meta">${escapeHtml(detail)}</span></div><div class="conn-banner-actions">${action}</div>${["first-connect", "preparing", "recovering", "synchronizing"].includes(key) ? `<div class="banner-progress"><span></span></div>` : ""}</div>`;
+}
+
+function renderNotices() {
+  const banner = document.getElementById("connBannerSlot");
+  const secondary = document.getElementById("secondaryNoticeSlot");
+  if (banner) banner.innerHTML = bannerForState();
+  if (secondary) secondary.innerHTML = state.agentState === "unconfirmed" ? `<div class="unconfirmed-strip"><span class="tone-warn">${markFor("degraded", "sm")}</span><span><strong>${escapeHtml(state.lang === "zh" ? "远端任务状态待确认" : "Remote task unconfirmed")}</strong> · ${escapeHtml(ui("unconfirmedText"))}</span><span class="strip-actions"><button type="button" class="btn sm outline" data-action="ack-unconfirmed">${escapeHtml(state.lang === "zh" ? "我知道了" : "Got it")}</button></span></div>` : "";
+}
+
+function renderMainContent() {
+  const target = document.getElementById("mainContent");
+  const project = selectedProject();
+  const remote = hostById(project.hostId);
+  const session = selectedSession();
+  const connKey = remote ? state.connState : "connected";
+  if (!target || !project || !session) return;
+  const readonly = ["disconnected", "failed", "recovering"].includes(connKey);
+  const isUnconfirmed = state.agentState === "unconfirmed";
+  const transcript = remote && connKey === "connected" ? `<div class="msg-user">${escapeHtml(state.lang === "zh" ? "请确认远端结算队列的延迟原因，并先不要修改生产配置。" : "Find the cause of the remote settlement queue latency, without changing production config yet.")}</div><div class="msg-assistant"><p>${escapeHtml(state.lang === "zh" ? "我会先读取远端指标和最近的 worker 日志，再给出不会改动文件的判断。" : "I will inspect remote metrics and recent worker logs first, then report a no-write diagnosis.")}</p><div class="tool-card"><div class="tool-card-head">${ico("terminal", "xs")}<code>ssh · remote shell</code><span class="tool-card-exec-tag">${escapeHtml(remote.alias)}</span></div><div class="tool-card-body"><span class="output-ok">$ pwd</span>\n${escapeHtml(project.path)}\n<span class="output-ok">$ git status --short</span>\n M src/settlement/worker.ts\n<span class="output-muted">remote task continues independently of this connection</span></div></div></div>` : `<div class="conversation-note"><span class="status-mark ${toneClass(stateInfo(connKey))}">${ico(stateInfo(connKey).icon, "sm")}</span><div><strong>${escapeHtml(readonly ? (state.lang === "zh" ? "当前内容保留，可继续查看" : "Existing content remains available") : ui("noContent"))}</strong><br><span>${escapeHtml(readonly ? ui("reconnectText") : ui("busy"))}</span></div></div>`;
+  target.innerHTML = `<div class="chat-scroll"><div class="chat-inner"><div class="content-title"><h2>${escapeHtml(sessionTitle(session))}</h2><span>${escapeHtml(project.name)} · ${escapeHtml(project.branch)}</span></div>${isUnconfirmed ? `<div class="conversation-note"><span class="status-mark tone-warn">${ico("stDegraded", "sm")}</span><div><strong>${escapeHtml(state.lang === "zh" ? "SSH 连接与 Agent 任务状态已分开" : "SSH connection and Agent task are separate")}</strong><br><span>${escapeHtml(ui("unconfirmedText"))}</span></div></div>` : ""}${transcript}</div></div>`;
+}
+
+function renderComposer() {
+  const target = document.getElementById("composerDock");
+  const project = selectedProject();
+  const remote = hostById(project?.hostId);
+  const connKey = remote ? state.connState : "connected";
+  const disabled = !remote ? false : ["unconnected", "first-connect", "awaiting-approval", "preparing", "recovering", "failed", "disconnected", "synchronizing"].includes(connKey);
+  const placeholder = state.lang === "zh" ? "输入消息……（@ 提及当前环境文件；断线时草稿自动保留）" : "Type a message… (@ mentions bound files; draft is preserved offline)";
+  target.innerHTML = `<div class="composer-wrap"><div class="ctx-strip"><span class="ctx-pill ${remote ? "is-remote" : ""}">${remote ? markFor(connKey, "xs") : ico("laptop", "xs")}<span class="ellipsis">${escapeHtml(remote?.alias || ui("local"))}</span></span><span class="ctx-pill"><span class="ellipsis">${escapeHtml(project.path)}</span></span>${state.draft ? `<span class="ctx-pill is-readonly">${ico("file", "xs")}${escapeHtml(ui("draft"))}</span>` : ""}</div><div class="composer-box${disabled ? " is-disabled" : ""}"><textarea class="composer-input" id="composerInput" aria-label="${escapeHtml(state.lang === "zh" ? "消息" : "Message")}" placeholder="${escapeHtml(placeholder)}" ${disabled ? "disabled" : ""}>${escapeHtml(state.draft)}</textarea><div class="composer-foot"><span class="composer-guard${disabled ? " is-blocked" : ""}">${disabled ? markFor(connKey, "xs") : ico("shield", "xs")}<span>${escapeHtml(disabled ? stateInfo(connKey).label : ui("guard"))}</span></span><button type="button" class="btn primary" data-action="send" ${disabled ? "disabled" : ""}>${ico("send", "xs")}${escapeHtml(ui("send"))}</button></div></div></div>`;
+}
+
+function renderTerminal() {
+  const target = document.getElementById("termStrip");
+  const project = selectedProject();
+  const remote = hostById(project?.hostId);
+  const connKey = remote ? state.connState : "connected";
+  const status = remote ? stateInfo(connKey).short : ui("local");
+  target.innerHTML = `<span>${ico("terminal", "xs")}</span><span class="term-badge${remote ? "" : " is-local"}${["failed", "disconnected"].includes(connKey) ? " is-dead" : ""}">${remote ? escapeHtml(remote.alias) : escapeHtml(ui("local"))}</span><span class="ellipsis">${escapeHtml(project?.path || "")}</span><span class="term-badge${["failed", "disconnected"].includes(connKey) ? " is-dead" : ""}">${escapeHtml(status)}</span><span style="margin-left:auto">${escapeHtml(remote ? `${remote.user}@${remote.host}:${remote.port}` : (state.lang === "zh" ? "本机 Shell" : "Local shell"))}</span>`;
+}
+
+function renderWorkbench() {
+  const root = document.getElementById("view-workbench");
+  if (!root) return;
+  root.querySelector(".scenario-ribbon")?.remove();
+  root.insertAdjacentHTML("afterbegin", renderScenarioRibbon());
+  const frame = document.getElementById("wbFrame");
+  if (frame) { frame.dataset.width = state.width; frame.dataset.mode = state.mode; }
+  document.documentElement.dataset.theme = state.theme;
+  document.documentElement.dataset.perfTier = state.reducedMotion ? "L1" : "L0";
+  renderSidebar();
+  renderWindowTabs();
+  renderTopbar();
+  renderNotices();
+  renderMainContent();
+  renderComposer();
+  renderTerminal();
+  renderLauncher();
+  renderInspector();
+  renderSheet();
+  updateReviewChrome();
+}
+
+function updateReviewChrome() {
+  document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+  $$('[data-i18n]').forEach(node => {
+    const key = node.dataset.i18n;
+    const value = key === "projectsAndChats" ? ui("projects") : key === "newChat" ? ui("newChat") : I18N[state.lang]?.[key];
+    if (value) node.textContent = value;
+  });
+  const title = document.querySelector("title");
+  if (title) title.textContent = state.lang === "zh" ? "OMP Studio — SSH 远程项目高保真交互原型" : "OMP Studio — SSH remote projects interactive prototype";
+  const light = document.getElementById("btnThemeLight");
+  const dark = document.getElementById("btnThemeDark");
+  const zh = document.getElementById("btnLangZh");
+  const en = document.getElementById("btnLangEn");
+  const standard = document.getElementById("btnMotionStd");
+  const l1 = document.getElementById("btnMotionL1");
+  light?.classList.toggle("is-on", state.theme === "light"); dark?.classList.toggle("is-on", state.theme === "dark");
+  zh?.classList.toggle("is-on", state.lang === "zh"); en?.classList.toggle("is-on", state.lang === "en");
+  standard?.classList.toggle("is-on", !state.reducedMotion); l1?.classList.toggle("is-on", state.reducedMotion);
+}
+
+function renderLauncher() {
+  const pop = document.getElementById("launcherPopover");
+  if (!pop || pop.hidden) return;
+  const saved = state.hosts.map(remote => `<button type="button" class="launcher-host-row" data-action="open-saved-host" data-host-id="${remote.id}">${markFor(remote.state, "xs")}<span class="ellipsis">${escapeHtml(remote.alias)}</span><small>${escapeHtml(remote.host)}:${remote.port}</small></button>`).join("");
+  pop.innerHTML = `<div class="launcher-head">${escapeHtml(ui("launcher"))}</div><div class="launcher-cards"><button type="button" class="launcher-card" data-action="open-local"><span class="launcher-card-ico">${ico("laptop", "lg")}</span><strong>${escapeHtml(ui("localProject"))}</strong><small>${escapeHtml(ui("localSub"))}</small></button><button type="button" class="launcher-card is-remote" data-action="open-remote"><span class="launcher-card-ico">${ico("remoteFolder", "lg")}</span><strong>${escapeHtml(ui("remote"))}</strong><small>${escapeHtml(ui("remoteSub"))}</small></button></div><div class="launcher-quick"><div class="launcher-quick-title">${escapeHtml(ui("saved"))}</div>${saved || `<div class="sb-empty">${escapeHtml(ui("emptyHosts"))}</div>`}</div>`;
+}
+
+function renderInspector() {
+  const pop = document.getElementById("hostInspector");
+  if (!pop) return;
+  if (!state.hostInspectorId) { pop.hidden = true; pop.innerHTML = ""; return; }
+  const remote = hostById(state.hostInspectorId);
+  if (!remote) return;
+  const info = stateInfo(remote.id === selectedHost()?.id ? state.connState : remote.state);
+  pop.hidden = false;
+  pop.innerHTML = `<div class="insp-head"><span class="sheet-head-ico">${ico("server", "lg")}</span><div class="insp-head-txt"><strong>${escapeHtml(remote.alias)}</strong><span class="${toneClass(info)}">${markFor(remote.id === selectedHost()?.id ? state.connState : remote.state, "xs")}${escapeHtml(info.label)}</span></div><button type="button" class="icon-btn" data-action="close-inspector" aria-label="${escapeHtml(ui("closeInspector"))}">${ico("x", "sm")}</button></div><dl class="insp-dl"><dt>${escapeHtml(ui("address"))}</dt><dd><code>${escapeHtml(remote.host)}</code></dd><dt>${escapeHtml(ui("user"))}</dt><dd><code>${escapeHtml(remote.user)}</code></dd><dt>${escapeHtml(ui("port"))}</dt><dd><code>${remote.port}</code></dd><dt>${escapeHtml(ui("auth"))}</dt><dd>${escapeHtml(remote.authMode)}</dd><dt>${escapeHtml(ui("runtime"))}</dt><dd>${escapeHtml(remote.os)}</dd></dl><div class="insp-security-note">${ico("lock", "xs")}${escapeHtml(ui("noSecrets"))}</div><div class="insp-actions"><button type="button" class="btn outline" data-action="inspect-open">${ico("folder", "xs")}${escapeHtml(ui("open"))}</button><button type="button" class="btn ghost" data-action="disconnect-host">${ico("stDisconnected", "xs")}${escapeHtml(ui("disconnect"))}</button></div>`;
+}
+
+function renderScenarioRibbon() {
+  const scenarios = state.lang === "zh" ? I18N.zh.scenarios : I18N.en.scenarios;
+  const pills = scenarios.map(item => `<button type="button" class="sc-pill${state.scenario === item.id ? " is-active" : ""}" data-action="scenario" data-scenario="${item.id}" aria-pressed="${state.scenario === item.id}"><span class="sc-id">${item.id}</span>${escapeHtml(item.name)}</button>`).join("");
+  const connOptions = Object.keys(I18N.zh.connStates).map(key => `<option value="${key}"${state.connState === key ? " selected" : ""}>${escapeHtml(stateInfo(key).label)}</option>`).join("");
+  const agentLabels = state.lang === "zh" ? { idle: "空闲", running: "Agent 运行中", waiting: "等待用户审批", unconfirmed: "远端任务状态待确认", error: "上轮出错" } : { idle: "Idle", running: "Agent running", waiting: "Awaiting approval", unconfirmed: "Remote task unconfirmed", error: "Last turn failed" };
+  const agentOptions = Object.entries(agentLabels).map(([key, label]) => `<option value="${key}"${state.agentState === key ? " selected" : ""}>${label}</option>`).join("");
+  return `<div class="scenario-ribbon"><div class="ribbon-group"><span class="ribbon-label">${state.lang === "zh" ? "12 探索场景" : "12 scenarios"}</span><div id="scenarioPills" class="ribbon-group">${pills}</div></div><span class="ribbon-sep"></span><div class="ribbon-group"><label class="ribbon-label" for="selConnState">${state.lang === "zh" ? "SSH 状态" : "SSH state"}</label><select id="selConnState" class="state-select">${connOptions}</select></div><div class="ribbon-group"><label class="ribbon-label" for="selAgentState">${state.lang === "zh" ? "Agent 状态" : "Agent state"}</label><select id="selAgentState" class="state-select">${agentOptions}</select></div><span class="ribbon-sep"></span><div class="ribbon-group"><div class="seg-mini" role="group" aria-label="${state.lang === "zh" ? "布局模式" : "Layout mode"}"><button type="button" class="${state.mode === "docked" ? "is-on" : ""}" data-action="mode" data-mode="docked">${state.lang === "zh" ? "标准视图" : "Docked view"}</button><button type="button" class="${state.mode === "windowed" ? "is-on" : ""}" data-action="mode" data-mode="windowed">${state.lang === "zh" ? "多主机浮窗" : "Multi-host windows"}</button></div><div class="seg-mini" role="group" aria-label="${state.lang === "zh" ? "工作台宽度" : "Workbench width"}">${[["full", "100%"], ["medium", "860px"], ["narrow", "560px"]].map(([key, label]) => `<button type="button" class="${state.width === key ? "is-on" : ""}" data-action="width" data-width="${key}">${label}</button>`).join("")}</div></div></div>`;
+}
+
+function stepHeader(title, subtitle) {
+  const steps = [[1, ui("chooseHost")], [2, ui("selectDir")], [3, ui("binding")]];
+  return `<div class="sheet-head"><span class="sheet-head-ico">${ico("remoteFolder", "lg")}</span><div class="sheet-head-title"><h3 id="sshSheetTitle">${escapeHtml(title)}</h3><p>${escapeHtml(subtitle)}</p></div><div class="sheet-step-pills">${steps.map(([num, label]) => `<span class="step-chip${state.sheetStep === num ? " is-current" : state.sheetStep > num ? " is-done" : ""}">${state.sheetStep > num ? ico("check", "xs") : num} ${escapeHtml(label)}</span>`).join("")}</div><button type="button" class="icon-btn" data-action="close-sheet" aria-label="${escapeHtml(ui("close"))}">${ico("x", "sm")}</button></div>`;
+}
+
+function renderHostChoiceStage() {
+  const hasHosts = state.hosts.length > 0;
+  const hostCards = hasHosts ? state.hosts.map(remote => hostButtonMarkup(remote, remote.id === state.sheetHostId)).join("") : `<div class="rail-empty">${escapeHtml(ui("noHosts"))}<br>${escapeHtml(ui("emptyHosts"))}</div>`;
+  const remote = hostById(state.sheetHostId);
+  return `<div class="sheet-body"><aside class="sheet-rail"><div class="rail-head"><span>${escapeHtml(ui("saved"))}</span><button type="button" class="btn sm ghost" data-action="new-host">${ico("plus", "xs")}${escapeHtml(ui("newConnection"))}</button></div>${hostCards}</aside><div class="sheet-stage"><div class="sheet-kicker">${markFor(remote?.state || "unconnected", "sm")}<span>${escapeHtml(ui("authentication"))}</span></div><h4>${escapeHtml(remote ? ui("chooseHost") : ui("newConnection"))}</h4><p class="stage-lead">${escapeHtml(ui("setupIntro"))}</p>${remote ? `<div class="auth-card"><strong>${escapeHtml(remote.alias)} · ${escapeHtml(remote.user)}@${escapeHtml(remote.host)}:${remote.port}</strong><p>${escapeHtml(remote.authMode)} · ${escapeHtml(remote.os)} · ${escapeHtml(remote.prepared ? ui("prepared") : ui("notPrepared"))}</p></div><div class="inline-alert info"><span class="al-ico">${ico("lock", "sm")}</span><span>${escapeHtml(ui("firstConnect"))}<br>${escapeHtml(ui("noSecrets"))}</span></div>` : renderNewHostForm()}<div class="stage-actions">${remote ? `<button type="button" class="btn remote-primary" data-action="connect-host">${ico("stConnect", "xs")}${escapeHtml(ui("connect"))}</button>` : `<button type="button" class="btn remote-primary" data-action="save-host">${ico("key", "xs")}${escapeHtml(ui("saveAndConnect"))}</button>`}<button type="button" class="btn ghost" data-action="close-sheet">${escapeHtml(ui("cancel"))}</button><span class="hint">${escapeHtml(ui("cancelText"))}</span></div></div></div>`;
+}
+
+function renderNewHostForm() {
+  return `<div class="new-host-form"><div class="form-grid"><label class="field"><span class="field-lbl">${escapeHtml(ui("alias"))}<small>${escapeHtml(state.lang === "zh" ? "仅用于识别" : "For recognition only")}</small></span><input class="f-input" data-field="alias" value="${escapeHtml(state.newHost.alias)}" autocomplete="off" placeholder="${escapeHtml(state.lang === "zh" ? "例如：GPU 生产机" : "e.g. production GPU")}" /></label><label class="field"><span class="field-lbl">${escapeHtml(ui("user"))}</span><input class="f-input" data-field="user" value="${escapeHtml(state.newHost.user)}" autocomplete="username" placeholder="${escapeHtml(state.lang === "zh" ? "例如：ops" : "e.g. ops")}" /></label></div><div class="form-grid is-host"><label class="field"><span class="field-lbl">${escapeHtml(ui("address"))}</span><input class="f-input" data-field="host" value="${escapeHtml(state.newHost.host)}" autocomplete="off" placeholder="server.example.com" /></label><label class="field"><span class="field-lbl">${escapeHtml(ui("port"))}</span><input class="f-input" data-field="port" value="${escapeHtml(state.newHost.port)}" inputmode="numeric" /></label></div><div class="seg-control" role="radiogroup" aria-label="${escapeHtml(ui("auth"))}"><button type="button" aria-checked="true">${ico("key", "xs")}SSH agent / key</button><button type="button" aria-checked="false">${ico("lock", "xs")}${escapeHtml(state.lang === "zh" ? "密码" : "Password")}</button></div><span class="field-hint">${escapeHtml(ui("newHostHint"))}</span></div>`;
+}
+
+function hostButtonMarkup(remote, selected = false) {
+  const effective = remote.id === selectedHost()?.id ? state.connState : remote.state;
+  const item = stateInfo(effective);
+  return `<button type="button" class="rail-host${selected ? " is-selected" : ""}" data-action="choose-host" data-host-id="${escapeHtml(remote.id)}" aria-pressed="${selected}"><span class="rail-host-top">${markFor(effective, "sm")}<strong class="ellipsis">${escapeHtml(remote.alias)}</strong>${stateChipFor(effective)}</span><span class="rail-host-meta"><span class="ellipsis">${escapeHtml(remote.user)}@${escapeHtml(remote.host)}:${remote.port}</span></span></button>`;
+}
+
+function renderDirectoryStage() {
+  const remote = hostById(state.sheetHostId);
+  const path = state.sheetPath || "/";
+  const entries = REMOTE_FS[path] === "DENIED" ? [] : (REMOTE_FS[path] || []);
+  const isDenied = REMOTE_FS[path] === "DENIED";
+  const items = entries.length ? entries.map(name => { const next = path === "/" ? `/${name}` : `${path}/${name}`; return `<button type="button" class="dir-item" data-action="browse-dir" data-path="${escapeHtml(next)}"><span class="dir-icon">${ico("folder", "sm")}</span><span class="ellipsis">${escapeHtml(name)}</span><span class="dir-chevron">${ico("chevronR", "xs")}</span></button>`; }).join("") : `<div class="dir-empty-msg">${escapeHtml(isDenied ? ui("rootDenied") : ui("cannotOpen"))}</div>`;
+  const parent = path === "/" ? "/" : path.split("/").slice(0, -1).join("/") || "/";
+  return `<div class="sheet-body"><aside class="sheet-rail"><div class="rail-head"><span>${escapeHtml(ui("selectedHost"))}</span><button type="button" class="btn sm ghost" data-action="sheet-back">${ico("chevronR", "xs")}${escapeHtml(ui("back"))}</button></div>${remote ? hostButtonMarkup(remote, true) : ""}<div class="auth-card"><strong>${escapeHtml(remote?.alias || "")}</strong><p>${escapeHtml(remote ? `${remote.user}@${remote.host}:${remote.port}` : "")}</p></div></aside><div class="sheet-stage"><div class="sheet-kicker">${markFor("connected", "sm")}<span>${escapeHtml(ui("selectDir"))}</span></div><h4>${escapeHtml(ui("choosePath"))}</h4><p class="stage-lead">${escapeHtml(ui("choosePathText"))}</p><div class="dir-toolbar"><button type="button" class="btn sm outline" data-action="browse-dir" data-path="${escapeHtml(parent)}">${ico("arrowUp", "xs")}${escapeHtml(ui("parent"))}</button><span class="path-label">${escapeHtml(path)}</span></div><div class="dir-list">${items}</div><div class="path-bar"><input class="f-input" data-field="path" value="${escapeHtml(path)}" aria-label="${escapeHtml(ui("remotePath"))}" /><button type="button" class="btn outline" data-action="set-path">${escapeHtml(state.lang === "zh" ? "前往" : "Go")}</button></div>${isDenied ? `<div class="inline-alert err"><span class="al-ico">${ico("stFailed", "sm")}</span><span><strong>${escapeHtml(ui("failedDir"))}</strong><br>${escapeHtml(ui("rootDenied"))}</span></div>` : ""}<div class="stage-actions"><button type="button" class="btn remote-primary" data-action="directory-next" ${isDenied || !path.startsWith("/") ? "disabled" : ""}>${ico("check", "xs")}${escapeHtml(ui("next"))}</button><button type="button" class="btn ghost" data-action="close-sheet">${escapeHtml(ui("cancel"))}</button></div></div></div>`;
+}
+
+function renderPrepStage() {
+  const remote = hostById(state.sheetHostId);
+  const prep = PREP_STAGES[2];
+  return `<div class="sheet-body"><aside class="sheet-rail"><div class="rail-head"><span>${escapeHtml(ui("connection"))}</span></div>${remote ? hostButtonMarkup(remote, true) : ""}<div class="stage-dots"><i class="done"></i><i class="cur"></i><i></i><i></i></div></aside><div class="sheet-stage"><div class="sheet-kicker">${markFor("preparing", "sm")}<span>${escapeHtml(ui("runtime"))}</span></div><h4>${escapeHtml(ui("preparing"))}</h4><p class="stage-lead">${escapeHtml(ui("preparingText"))}</p><div class="prep-card"><div class="status-copy"><strong>${escapeHtml(state.lang === "zh" ? prep.zh : prep.en)}</strong><span>${escapeHtml(prep.mb)}</span></div><div class="progress-bar is-sweep"><span></span></div><div class="stage-dots"><i class="done"></i><i class="done"></i><i class="cur"></i><i></i></div></div><div class="fact-box"><dl class="fact-row"><dt>${escapeHtml(ui("host"))}</dt><dd>${escapeHtml(remote?.alias || "")}</dd></dl><dl class="fact-row"><dt>${escapeHtml(ui("runtime"))}</dt><dd>${escapeHtml(remote?.os || "Linux x64")}</dd></dl><dl class="fact-row"><dt>${escapeHtml(ui("status"))}</dt><dd>${escapeHtml(ui("notPrepared"))}</dd></dl></div><div class="inline-alert info"><span class="al-ico">${ico("shield", "sm")}</span><span>${escapeHtml(ui("approvalText"))}</span></div><div class="stage-actions"><button type="button" class="btn ghost" data-action="cancel-sheet">${escapeHtml(ui("cancel"))}</button><span class="hint">${escapeHtml(ui("cancelText"))}</span></div></div></div>`;
+}
+
+function renderBindingStage() {
+  const remote = hostById(state.sheetHostId);
+  const projectName = state.sheetPath.split("/").filter(Boolean).at(-1) || (state.lang === "zh" ? "远程项目" : "Remote project");
+  return `<div class="sheet-body"><aside class="sheet-rail"><div class="rail-head"><span>${escapeHtml(ui("finalCheck"))}</span></div>${remote ? hostButtonMarkup(remote, true) : ""}<div class="binding-cell"><span>${escapeHtml(ui("remotePath"))}</span><code>${escapeHtml(state.sheetPath)}</code></div></aside><div class="sheet-stage"><div class="sheet-kicker">${markFor("connected", "sm")}<span>${escapeHtml(ui("binding"))}</span></div><h4>${escapeHtml(ui("finalCheck"))}</h4><p class="stage-lead">${escapeHtml(ui("bindText"))}</p><div class="binding-preview"><div class="binding-cell"><span>${escapeHtml(ui("host"))}</span><strong>${escapeHtml(remote?.alias || "")}</strong><code>${escapeHtml(remote ? `${remote.user}@${remote.host}:${remote.port}` : "")}</code></div><div class="binding-cell"><span>${escapeHtml(ui("remotePath"))}</span><code>${escapeHtml(state.sheetPath)}</code><strong>${escapeHtml(projectName)}</strong></div></div><div class="inline-alert info"><span class="al-ico">${ico("shield", "sm")}</span><span>${escapeHtml(ui("noFallbackGuard"))}<br>${escapeHtml(ui("busy"))}</span></div><div class="stage-actions"><button type="button" class="btn remote-primary" data-action="confirm-open">${ico("check", "xs")}${escapeHtml(ui("confirm"))}</button><button type="button" class="btn ghost" data-action="sheet-back">${escapeHtml(ui("back"))}</button><button type="button" class="btn ghost" data-action="close-sheet">${escapeHtml(ui("cancel"))}</button></div></div></div>`;
+}
+
+function renderSheet() {
+  const overlay = document.getElementById("sshSheetOverlay");
+  if (!overlay) return;
+  if (!state.sheet) { overlay.hidden = true; overlay.innerHTML = ""; return; }
+  overlay.hidden = false;
+  let body = state.sheetStep === 1 ? renderHostChoiceStage() : state.sheetStep === 2 ? renderDirectoryStage() : state.sheetStep === 3 ? renderBindingStage() : renderPrepStage();
+  const title = state.sheetStep === 1 ? ui("openRemote") : state.sheetStep === 2 ? ui("selectDir") : state.sheetStep === 3 ? ui("binding") : ui("preparing");
+  const subtitle = state.sheetStep === 4 ? ui("preparingText") : ui("setupIntro");
+  overlay.innerHTML = `<div class="ssh-sheet">${stepHeader(title, subtitle)}${body}${state.sheetStep === 4 ? "" : `<div class="sheet-foot"><div class="binding-summary">${markFor("connected", "sm")}<span>${escapeHtml(ui("savedInput"))}</span></div><div class="sheet-foot-btns"><button type="button" class="btn ghost" data-action="close-sheet">${escapeHtml(ui("cancel"))}</button></div></div>`}</div>`;
+  if (state.sheetStep === 1) focusFirst(".ssh-sheet .rail-host, .ssh-sheet input");
+}
+
+function renderGallery() {
+  const target = document.getElementById("galleryMount");
+  if (!target) return;
+  const sameName = state.projects.filter(item => item.name === "billing-api");
+  const narrowHost = hostById("h-long-node");
+  target.innerHTML = `<div class="gallery-hero"><div><div class="decision-pill">${escapeHtml(state.lang === "zh" ? "Issue #57 · 长期使用体验" : "Issue #57 · Long-term use")}</div><h1>${escapeHtml(state.lang === "zh" ? "从项目入口开始，始终知道任务在哪台机器上运行。" : "Start from the project entry and always know where the work runs.")}</h1><p>${escapeHtml(ui("hostIdentity"))} ${escapeHtml(ui("distinction"))}</p></div><div class="gallery-hero-aside"><strong>${escapeHtml(state.lang === "zh" ? "设计原则" : "Design principle")}</strong><p>${escapeHtml(ui("noSecrets"))}. ${escapeHtml(ui("keyboard"))}</p></div></div><section><div class="sec-head"><h2>${escapeHtml(ui("flow"))}</h2><span>${escapeHtml(state.lang === "zh" ? "不依赖隐藏的执行位置" : "No hidden execution-target prerequisite")}</span></div><div class="gallery-flow"><div class="flow-step"><span class="flow-num">1</span><strong>${escapeHtml(state.lang === "zh" ? "项目入口" : "Project entry")}</strong><span>${escapeHtml(state.lang === "zh" ? "本机文件夹与 SSH 远程项目并列呈现" : "Local folder and SSH remote project are peers")}</span></div><div class="flow-step"><span class="flow-num">2</span><strong>${escapeHtml(ui("chooseHost"))}</strong><span>${escapeHtml(state.lang === "zh" ? "选择已保存主机或新建连接" : "Pick a saved host or add a connection")}</span></div><div class="flow-step"><span class="flow-num">3</span><strong>${escapeHtml(ui("selectDir"))}</strong><span>${escapeHtml(state.lang === "zh" ? "浏览远端绝对目录并验证权限" : "Browse absolute paths and verify access")}</span></div><div class="flow-step"><span class="flow-num">4</span><strong>${escapeHtml(ui("binding"))}</strong><span>${escapeHtml(state.lang === "zh" ? "确认主机、目录与执行边界" : "Confirm host, path and execution boundary")}</span></div></div></section><section><div class="sec-head"><h2>${escapeHtml(state.lang === "zh" ? "多主机、多项目与多会话" : "Multiple hosts, projects and sessions")}</h2><span>${escapeHtml(state.lang === "zh" ? "同名项目不再混淆" : "Same-name projects stay distinct")}</span></div><div class="spec-grid-2"><article class="spec-card"><div class="spec-card-head"><strong>${escapeHtml(state.lang === "zh" ? "侧栏身份层级" : "Sidebar identity hierarchy")}</strong><span class="tag">project → host → path → session</span></div><div class="spec-card-body">${sameName.map(item => { const remote = hostById(item.hostId); return `<div class="gallery-host-card"><span class="host-glyph">${ico(remote ? "remoteFolder" : "folder", "sm")}</span><div><strong>${escapeHtml(item.name)}</strong><span>${escapeHtml(remote?.alias || ui("local"))} · ${escapeHtml(item.path)}</span></div><span class="state-chip ${remote ? "remote" : ""}">${remote ? escapeHtml(stateInfo(remote.id === state.selectedProjectId ? state.connState : remote.state).short) : escapeHtml(ui("local"))}</span></div>`; }).join("")}<p class="gallery-note">${escapeHtml(state.lang === "zh" ? "项目行只展示一次主机身份；会话行承载 Agent 状态，不重复主机长名。" : "The project row carries host identity once; session rows carry Agent status without repeating the long host name.")}</p></div></article><article class="spec-card"><div class="spec-card-head"><strong>${escapeHtml(state.lang === "zh" ? "长文本与窄窗口" : "Long text and narrow windows")}</strong><span class="tag">390px / 560px workbench</span></div><div class="spec-card-body"><div class="sim-frame w-410"><div class="gallery-frame-body"><div class="gallery-host-card"><span class="host-glyph">${ico("server", "sm")}</span><div><strong class="ellipsis">${escapeHtml(narrowHost.alias)}</strong><span>${escapeHtml(narrowHost.user)}@${escapeHtml(narrowHost.host)}:${narrowHost.port}</span></div>${stateChipFor("connected")}</div><div class="conversation-note" style="margin-top:8px"><span class="status-mark tone-remote">${ico("remoteFolder", "sm")}</span><div><strong>${escapeHtml(narrowHost.alias)}</strong><br><code class="ellipsis">${escapeHtml("/srv/workspaces/enterprise-platform/services/billing-settlement-v3/packages/core")}</code></div></div></div></div><p class="gallery-note">${escapeHtml(ui("narrow"))}</p></div></article></div></section><section><div class="sec-head"><h2>${escapeHtml(state.lang === "zh" ? "关键异常场景" : "Critical exception scenarios")}</h2><span>${escapeHtml(state.lang === "zh" ? "每个异常都有下一步" : "Every exception has a next step")}</span></div><div class="spec-grid-3">${["failed", "recovering", "disconnected"].map(key => `<article class="decision-card"><h3>${markFor(key, "sm")} ${escapeHtml(stateInfo(key).label)}</h3><p>${escapeHtml(key === "failed" ? ui("retryText") : key === "recovering" ? ui("reconnectText") : ui("continueRead"))}</p><div class="motion-demo-box">${stateChipFor(key)}<span>${escapeHtml(key === "failed" ? ui("retry") : key === "disconnected" ? ui("connect") : ui("continueRead"))}</span></div></article>`).join("")}</div></section>`;
+}
+
+function renderMatrix() {
+  const target = document.getElementById("matrixMount");
+  if (!target) return;
+  const keys = ["unconnected", "first-connect", "awaiting-approval", "preparing", "connected", "degraded", "recovering", "synchronizing", "failed", "disconnected"];
+  const descriptions = {
+    unconnected: ["项目可见，写入禁用", "Project remains visible; writes disabled"],
+    "first-connect": ["首次认证与指纹确认", "First authentication and fingerprint check"],
+    "awaiting-approval": ["等待用户允许准备环境", "Waiting for setup approval"],
+    preparing: ["下载、上传、安装、验证", "Download, upload, install, verify"],
+    connected: ["文件、Git、终端可用", "Files, Git and terminal available"],
+    degraded: ["保留操作入口，提示延迟", "Keep context, explain latency"],
+    recovering: ["内容保留，自动恢复进行中", "Content stays visible during recovery"],
+    synchronizing: ["连接恢复，快照仍在同步", "Connection back; snapshot still syncing"],
+    failed: ["不创建项目，提供手动重连", "No project created; offer reconnect"],
+    disconnected: ["只读查看，不误导任务已停止", "Read-only view; task may continue"]
+  };
+  const rows = keys.map(key => { const item = stateInfo(key); const [zh, en] = descriptions[key]; return `<tr><td class="state-cell"><strong>${markFor(key, "sm")} ${escapeHtml(item.label)}</strong><small>${escapeHtml(state.lang === "zh" ? zh : en)}</small></td><td>${stateChipFor(key)}</td><td>${escapeHtml(state.lang === "zh" ? (key === "failed" ? ui("retry") : key === "disconnected" ? ui("continueRead") : key === "connected" ? ui("open") : ui("busy")) : (key === "failed" ? ui("retry") : key === "disconnected" ? ui("continueRead") : key === "connected" ? ui("open") : ui("busy")))}</td></tr>`; }).join("");
+  const componentRows = [["主机身份标签", "host-chip"], ["项目上下文条", "env-anchor"], ["连接横幅", "conn-banner"], ["Composer 防护", "composer-guard"], ["窗口标签", "cw-tab-host"]].map(([name, cls]) => `<tr><td class="comp-label">${escapeHtml(name)}<span class="comp-sub">.${cls}</span></td><td><div class="component-swatch"><span class="swatch-box">default</span><span class="swatch-box hover">hover</span><span class="swatch-box focus">focus</span></div></td><td><div class="component-swatch"><span class="swatch-box disabled">disabled</span><span class="swatch-box busy">busy</span><span class="swatch-box error">error</span></div></td></tr>`).join("");
+  target.innerHTML = `<div class="sec-head"><h2>${escapeHtml(ui("stateMatrix"))}</h2><span>${escapeHtml(ui("connectionOnly"))} ≠ ${escapeHtml(ui("agentOnly"))}</span></div><div class="matrix-wrap"><table class="matrix-table"><thead><tr><th>${escapeHtml(ui("status"))}</th><th>${escapeHtml(state.lang === "zh" ? "视觉标记" : "Visual marker")}</th><th>${escapeHtml(state.lang === "zh" ? "用户下一步" : "Next user step")}</th></tr></thead><tbody>${rows}</tbody></table></div><div class="sec-head"><h2>${escapeHtml(ui("componentMatrix"))}</h2><span>${escapeHtml(state.lang === "zh" ? "颜色、形状、文本三路表达" : "Color, shape and text")}</span></div><div class="matrix-wrap"><table class="matrix-table"><thead><tr><th>${escapeHtml(state.lang === "zh" ? "组件" : "Component")}</th><th>${escapeHtml(state.lang === "zh" ? "默认 / 悬停 / 聚焦" : "Default / hover / focus")}</th><th>${escapeHtml(state.lang === "zh" ? "禁用 / 忙碌 / 错误" : "Disabled / busy / error")}</th></tr></thead><tbody>${componentRows}</tbody></table></div>`;
+}
+
+function renderSpec() {
+  const target = document.getElementById("specMount");
+  if (!target) return;
+  target.innerHTML = `<div class="sec-head"><h2>${escapeHtml(ui("rationale"))}</h2><span>OMP Studio · SSH remote project</span></div><div class="spec-grid-2"><article class="decision-card"><h3>${ico("remoteFolder", "sm")} ${escapeHtml(state.lang === "zh" ? "项目来源前置" : "Project source first")}</h3><p>${escapeHtml(state.lang === "zh" ? "入口从执行位置附近迁移到项目区域。本机文件夹与 SSH 远程项目是同级选择，不要求用户理解隐藏的执行环境。" : "The entry moves into the project area. Local folder and SSH remote project are peers, so users do not need to understand a hidden execution target first.")}</p></article><article class="decision-card"><h3>${ico("server", "sm")} ${escapeHtml(state.lang === "zh" ? "身份一次展示，持续可见" : "Identity once, persistent")}</h3><p>${escapeHtml(ui("hostIdentity"))} ${escapeHtml(state.lang === "zh" ? "侧栏、窗口标签、顶栏和终端使用不同密度的同一身份，不让长主机名反复抢占内容。" : "Sidebar, window tabs, top bar and terminal use different densities of the same identity without repeating a long hostname everywhere.")}</p></article><article class="decision-card"><h3>${ico("shield", "sm")} ${escapeHtml(state.lang === "zh" ? "不默认重发" : "No automatic replay")}</h3><p>${escapeHtml(ui("distinction"))} ${escapeHtml(ui("unconfirmedText"))}</p></article><article class="decision-card"><h3>${ico("lock", "sm")} ${escapeHtml(state.lang === "zh" ? "安全信息不隐藏" : "Safety information stays visible")}</h3><p>${escapeHtml(ui("noSecrets"))}. ${escapeHtml(state.lang === "zh" ? "认证方式与执行边界可见，但敏感凭据内容永不展示。" : "Authentication method and execution boundary remain visible, while credential contents never appear.")}</p></article></div><div class="sec-head"><h2>${escapeHtml(ui("motion"))}</h2><span>${escapeHtml(ui("keyboard"))}</span></div><div class="spec-grid-2"><article class="spec-card"><div class="spec-card-head"><strong>${escapeHtml(state.lang === "zh" ? "动效表达状态" : "Motion communicates state")}</strong><span class="tag">120–320ms / 2.4s loop</span></div><div class="spec-card-body"><div class="motion-track"><span class="motion-item">${markFor("first-connect", "xs")} ${escapeHtml(state.lang === "zh" ? "连接中" : "Connecting")}</span><span class="motion-arrow">→</span><span class="motion-item">${markFor("awaiting-approval", "xs")} ${escapeHtml(state.lang === "zh" ? "待确认" : "Approval")}</span><span class="motion-arrow">→</span><span class="motion-item">${markFor("preparing", "xs")} ${escapeHtml(state.lang === "zh" ? "准备环境" : "Preparing")}</span><span class="motion-arrow">→</span><span class="motion-item">${markFor("connected", "xs")} ${escapeHtml(state.lang === "zh" ? "已连接" : "Connected")}</span></div><p class="gallery-note">${escapeHtml(state.lang === "zh" ? "旋转只用于进行中的连接工作；恢复、待确认与迟缓使用形状与文字。减弱动效时保留静态图标、进度和完整内容。" : "Rotation is reserved for active connection work. Recovery, approval and latency use shape and text. Reduced motion keeps static icons, progress and all content.")}</p></div></article><article class="spec-card"><div class="spec-card-head"><strong>${escapeHtml(state.lang === "zh" ? "键盘与触屏" : "Keyboard and touch")}</strong><span class="tag">44px targets / visible focus</span></div><div class="spec-card-body"><ul class="decision-list"><li>${escapeHtml(ui("keyboard"))}</li><li>${escapeHtml(state.lang === "zh" ? "每个图标按钮都有可访问名称，状态不只依赖颜色。" : "Every icon button has an accessible name; status never relies on color alone.")}</li><li>${escapeHtml(state.lang === "zh" ? "Sheet 打开后焦点进入内部，关闭后回到触发按钮。" : "The sheet receives focus on open and returns focus to its trigger on close.")}</li><li>${escapeHtml(state.lang === "zh" ? "触屏可用的按钮和列表项最小高度为 44px 的交互区域。" : "Touch-friendly controls and list items preserve a 44px interaction area.")}</li></ul></div></article></div><div class="sec-head"><h2>${escapeHtml(ui("responsive"))}</h2><span>1440 · 1024 · 768 · 390</span></div><div class="spec-grid-3"><article class="decision-card"><h3>1440px</h3><p>${escapeHtml(state.lang === "zh" ? "侧栏、主内容、窗口标签与远程终端同时可见。" : "Sidebar, main content, window tabs and remote terminal are visible together.")}</p></article><article class="decision-card"><h3>768px</h3><p>${escapeHtml(state.lang === "zh" ? "侧栏收窄，主机身份保留；分支和 telemetry 让位。" : "Sidebar narrows and host identity remains; branch and telemetry yield space.")}</p></article><article class="decision-card"><h3>390px</h3><p>${escapeHtml(state.lang === "zh" ? "项目侧栏变为抽屉，顶栏保留主机标签，Sheet 变为单列。" : "Projects become a drawer, the top bar keeps host identity, and the sheet becomes one column.")}</p></article></div>`;
+}
+
+function renderDocumentation() {
+  renderGallery();
+  renderMatrix();
+  renderSpec();
+}
+
+function closeSheet() {
+  if (!state.sheet) return;
+  state.sheet = null;
+  state.sheetStep = 1;
+  state.sheetMode = "select-host";
+  state.previousFocus?.focus?.();
+  state.previousFocus = null;
+  renderWorkbench();
+}
+
+function openSheet(mode = "select-host", hostId = "h-prod-gpu") {
+  state.previousFocus = document.activeElement;
+  state.sheet = true;
+  state.sheetMode = mode;
+  state.sheetStep = 1;
+  state.sheetHostId = hostId || state.hosts[0]?.id || null;
+  state.sheetPath = "/srv/apps";
+  state.newHost = { alias: "", host: "", user: "", port: "22" };
+  renderWorkbench();
+}
+
+function applyScenario(id) {
+  state.scenario = id;
+  const map = { S1: ["unconnected", "idle"], S2: ["connected", "running"], S3: ["preparing", "idle"], S4: ["failed", "error"], S5: ["awaiting-approval", "idle"], S6: ["connected", "running"], S7: ["connected", "waiting"], S8: ["connected", "running"], S9: ["recovering", "running"], S10: ["failed", "unconfirmed"], S11: ["disconnected", "idle"], S12: ["connected", "waiting"] };
+  const [connKey, agentKey] = map[id] || map.S2;
+  state.connState = connKey;
+  state.agentState = agentKey;
+  if (id === "S1") state.hosts = [];
+  else if (!state.hosts.length) state.hosts = clone(INITIAL_HOSTS);
+  if (id === "S6") state.selectedProjectId = "p-stage-billing";
+  if (id === "S7") state.selectedProjectId = "p-prod-billing";
+  if (id === "S8") state.mode = "windowed";
+  if (id === "S12") state.width = "narrow";
+  const selected = selectedProject();
+  state.selectedSessionId = selected?.sessions[0]?.id || null;
+  renderWorkbench();
+  announce(state.lang === "zh" ? `已切换到${I18N.zh.scenarios.find(item => item.id === id)?.name || id}` : `Scenario ${id} selected`);
+}
+
+function handleAction(action, element) {
+  const projectId = element.dataset.projectId;
+  switch (action) {
+    case "scenario": applyScenario(element.dataset.scenario); break;
+    case "select-project": state.selectedProjectId = projectId; state.selectedSessionId = projectById(projectId)?.sessions[0]?.id; state.hostInspectorId = null; renderWorkbench(); break;
+    case "select-session": state.selectedProjectId = projectId || state.selectedProjectId; state.selectedSessionId = element.dataset.sessionId || selectedProject()?.sessions[0]?.id; renderWorkbench(); break;
+    case "drawer": document.getElementById("sidebar")?.classList.toggle("is-drawer-open"); break;
+    case "project-menu": toast(state.lang === "zh" ? "项目菜单原型：移动、移除和查看绑定详情" : "Project menu prototype: move, remove and inspect binding"); break;
+    case "inspect-host": state.hostInspectorId = element.dataset.hostId || selectedHost()?.id; renderInspector(); break;
+    case "close-inspector": state.hostInspectorId = null; renderInspector(); break;
+    case "inspect-open": openSheet("select-host", state.hostInspectorId); break;
+    case "disconnect-host": state.connState = "disconnected"; state.agentState = "unconfirmed"; state.hostInspectorId = null; renderWorkbench(); break;
+    case "retry": state.connState = "recovering"; renderWorkbench(); window.setTimeout(() => { if (state.connState === "recovering") { state.connState = "connected"; state.agentState = "unconfirmed"; renderWorkbench(); toast(state.lang === "zh" ? "SSH 已恢复，远端任务仍待确认" : "SSH recovered; remote task remains unconfirmed", "warn"); } }, 1500); break;
+    case "reconnect": state.connState = "first-connect"; renderWorkbench(); window.setTimeout(() => { if (state.connState === "first-connect") { state.connState = "synchronizing"; renderWorkbench(); window.setTimeout(() => { state.connState = "connected"; renderWorkbench(); }, 1200); } }, 1000); break;
+    case "show-recovery": toast(ui("reconnectText"), "warn"); break;
+    case "ack-unconfirmed": state.agentState = "idle"; renderWorkbench(); break;
+    case "approve-setup": state.sheetStep = 4; renderSheet(); break;
+    case "cancel-connect": state.connState = "disconnected"; renderWorkbench(); break;
+    case "mode": state.mode = element.dataset.mode; renderWorkbench(); break;
+    case "width": state.width = element.dataset.width; renderWorkbench(); break;
+    case "open-local": closeLauncher(); toast(state.lang === "zh" ? "本机目录选择器已打开（原型）" : "Local folder picker opened (prototype)"); break;
+    case "open-remote": closeLauncher(); openSheet(); break;
+    case "open-saved-host": closeLauncher(); openSheet("select-host", element.dataset.hostId); break;
+    case "new-host": state.sheetMode = "new-host"; state.sheetHostId = null; renderSheet(); focusFirst(".ssh-sheet input"); break;
+    case "choose-host": state.sheetHostId = element.dataset.hostId; state.sheetMode = "select-host"; renderSheet(); break;
+    case "connect-host": { const remote = hostById(state.sheetHostId); if (!remote) return; if (!remote.prepared) { state.connState = "awaiting-approval"; renderSheet(); } else { state.connState = "connected"; state.sheetStep = 2; renderSheet(); } break; }
+    case "save-host": { const form = state.newHost; if (!form.alias.trim() || !form.host.trim() || !form.user.trim()) { toast(ui("hostRequired"), "err"); return; } const id = `h-custom-${Date.now()}`; const remote = { id, alias: form.alias.trim(), host: form.host.trim(), user: form.user.trim(), port: Number(form.port) || 22, os: "Linux x64", authMode: "SSH agent / key", swatch: "var(--host-c4)", state: "first-connect", prepared: false }; state.hosts.unshift(remote); state.sheetHostId = id; state.connState = "first-connect"; state.sheetMode = "select-host"; renderSheet(); window.setTimeout(() => { if (state.sheetHostId === id && state.sheetStep === 1) { state.connState = "awaiting-approval"; renderSheet(); } }, 850); break; }
+    case "browse-dir": state.sheetPath = element.dataset.path || "/"; renderSheet(); break;
+    case "set-path": { const input = document.querySelector('[data-field="path"]'); const value = input?.value.trim() || "/"; state.sheetPath = value.startsWith("/") ? value : `/${value}`; renderSheet(); break; }
+    case "directory-next": state.sheetStep = 3; renderSheet(); break;
+    case "sheet-back": if (state.sheetStep > 1) { state.sheetStep -= 1; renderSheet(); } break;
+    case "confirm-open": { const remote = hostById(state.sheetHostId); const name = state.sheetPath.split("/").filter(Boolean).at(-1) || "remote-project"; const id = `p-${Date.now()}`; const sessionId = `s-${Date.now()}`; state.projects.unshift({ id, name, hostId: remote.id, path: state.sheetPath, branch: "—", files: [".omp", "README.md"], expanded: true, sessions: [{ id: sessionId, titleZh: `${name}：新建会话`, titleEn: `${name}: new session`, agent: "idle", time: "now", hasDraft: false }] }); state.selectedProjectId = id; state.selectedSessionId = sessionId; state.connState = "connected"; state.agentState = "idle"; closeSheet(); toast(state.lang === "zh" ? `已打开 ${remote.alias} · ${state.sheetPath}` : `Opened ${remote.alias} · ${state.sheetPath}`); break; }
+    case "close-sheet": closeSheet(); break;
+    case "send": { state.draft = ""; state.agentState = "running"; renderWorkbench(); toast(state.lang === "zh" ? "消息已发送到远端 Agent" : "Message sent to remote Agent"); break; }
+  }
+}
+
+function closeLauncher() { const pop = document.getElementById("launcherPopover"); if (pop) { pop.hidden = true; pop.innerHTML = ""; } document.getElementById("popoverBackdrop")?.setAttribute("hidden", ""); }
+
+function bindEvents() {
+  document.addEventListener("click", event => {
+    const actionNode = event.target.closest("[data-action]");
+    if (actionNode) { event.preventDefault(); handleAction(actionNode.dataset.action, actionNode); return; }
+    if (event.target.id === "popoverBackdrop") closeLauncher();
+  });
+  document.addEventListener("input", event => { const field = event.target.dataset.field; if (field && Object.hasOwn(state.newHost, field)) state.newHost[field] = event.target.value; if (event.target.id === "composerInput") state.draft = event.target.value; });
+  document.addEventListener("change", event => { if (event.target.id === "selConnState") { state.connState = event.target.value; renderWorkbench(); } if (event.target.id === "selAgentState") { state.agentState = event.target.value; renderWorkbench(); } });
+  document.getElementById("btnAddProject")?.addEventListener("click", event => { event.stopPropagation(); const pop = document.getElementById("launcherPopover"); pop.hidden = !pop.hidden; if (!pop.hidden) { document.getElementById("popoverBackdrop")?.removeAttribute("hidden"); renderLauncher(); } else closeLauncher(); });
+  document.getElementById("btnSbNewChat")?.addEventListener("click", () => { const project = selectedProject(); const id = `s-${Date.now()}`; project.sessions.unshift({ id, titleZh: "新对话", titleEn: "New chat", agent: "idle", time: "now", hasDraft: false }); state.selectedSessionId = id; renderWorkbench(); });
+  document.getElementById("btnSbOpenSshDirect")?.addEventListener("click", () => openSheet());
+  document.getElementById("btnThemeLight")?.addEventListener("click", () => { state.theme = "light"; renderWorkbench(); });
+  document.getElementById("btnThemeDark")?.addEventListener("click", () => { state.theme = "dark"; renderWorkbench(); });
+  document.getElementById("btnLangZh")?.addEventListener("click", () => { state.lang = "zh"; renderAll(); });
+  document.getElementById("btnLangEn")?.addEventListener("click", () => { state.lang = "en"; renderAll(); });
+  document.getElementById("btnMotionStd")?.addEventListener("click", () => { state.reducedMotion = false; renderAll(); });
+  document.getElementById("btnMotionL1")?.addEventListener("click", () => { state.reducedMotion = true; renderAll(); });
+  $$(".proto-tab").forEach(tab => tab.addEventListener("click", () => { $$(".proto-tab").forEach(item => { item.classList.toggle("is-active", item === tab); item.setAttribute("aria-selected", item === tab); }); $$(".proto-view").forEach(view => view.classList.toggle("is-active", view.id === `view-${tab.dataset.view}`)); if (tab.dataset.view !== "workbench") renderDocumentation(); }));
+  document.addEventListener("keydown", event => { if (event.key === "Escape") { if (state.sheet) closeSheet(); else { state.hostInspectorId = null; closeLauncher(); renderInspector(); } } if (state.sheet && event.key === "Tab") { const sheet = document.querySelector(".ssh-sheet"); const focusables = $$('button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled])', sheet); if (!focusables.length) return; const index = focusables.indexOf(document.activeElement); if (event.shiftKey && index <= 0) { event.preventDefault(); focusables.at(-1).focus(); } else if (!event.shiftKey && index === focusables.length - 1) { event.preventDefault(); focusables[0].focus(); } } });
+}
+
+function renderAll() { renderWorkbench(); renderDocumentation(); }
+
+bindEvents();
+renderAll();
+})();
+</script>
+</body>
+</html>

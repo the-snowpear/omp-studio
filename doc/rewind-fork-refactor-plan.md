@@ -1,6 +1,6 @@
 # 对话「回退」与「分叉」全链路重构计划
 
-> **状态**：已确认设计并落盘，供编排器（Orchestrator）按阶段分派执行。  
+> **状态**：已确认设计并落盘，供编排器（Orchestrator）按阶段分派执行。
 > **视觉与交互参考稿**：[`doc/rewind-fork-visual-spec.html`](rewind-fork-visual-spec.html)（含浅/深双主题、中/英双语、单窗/多窗 MDI 态、流式态及全量弹窗与交互演示）。
 
 ---

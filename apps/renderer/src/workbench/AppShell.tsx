@@ -1512,7 +1512,12 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       Calls without a workspace retain the legacy global/history-page refresh. */
   const refreshHistoryModels = useCallback(async (workspaceId?: WorkspaceId): Promise<SessionHistoryReadModel | undefined> => {
     if (workspaceId !== undefined) {
-      const refreshed = await sessionWait(() => refreshProjectHistory(workspaceId));
+      let refreshed: SessionHistoryReadModel | undefined;
+      try {
+        refreshed = await sessionWait(() => refreshProjectHistory(workspaceId));
+      } catch {
+        return undefined;
+      }
       const active = state.model.workspaces?.workspaces.find((workspace) => workspace.active);
       if (refreshed !== undefined && active?.workspaceId === workspaceId) onHistoryChange(refreshed);
       return refreshed;

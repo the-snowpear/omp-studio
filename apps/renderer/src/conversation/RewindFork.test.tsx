@@ -257,9 +257,9 @@ describe("full application fork routing", () => {
     await waitFor(() => expect(host.calls.some(call => call.kind === "context" && (call.input as { sessionId?: string }).sessionId === "fork-1")).toBe(true));
     const draft = sessionComposerDraftBook(null, false).get("fork-1")!;
     expect(draftAtOpen?.images).toEqual([REWIND_SVG]);
-    // writeDoc adds one editing spacer after the final image chip on mount.
-    // Every prewritten node and atom identity must otherwise remain exact.
-    expect(draft.doc.nodes).toEqual([...draftAtOpen!.doc.nodes, { type: "text", value: " " }]);
+    // The reconstructed document already carries its terminal editing spacer;
+    // remounting the Composer must preserve it without adding a duplicate.
+    expect(draft.doc.nodes).toEqual(draftAtOpen!.doc.nodes);
     expect(draft.images).toEqual([REWIND_SVG]); expect(host.sessions.get("fork-1")!.page().items).toHaveLength(0);
     expect(host.calls.filter(call => call.name === "history.list").some(call => (call.input as { workspaceId?: string }).workspaceId === REWIND_WORKSPACE_ID)).toBe(true);
     const nodes = draft.doc.nodes;

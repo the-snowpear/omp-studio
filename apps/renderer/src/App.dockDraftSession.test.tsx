@@ -369,8 +369,10 @@ describe("Composer draft persistence through desktop restart", () => {
     const book = sessionComposerDraftBook(null, false);
     const firstId = book.getNewChatsSnapshot()[0]!.key;
     expect(firstId).toMatch(/^[0-9a-f-]{36}$/u);
+    const firstDocumentId = document.querySelector<HTMLElement>(".cw-main-conversation .cw-document")?.dataset.conversationDocument;
     fireEvent.click(document.querySelector<HTMLButtonElement>(".new-convo-btn")!);
-    await waitFor(() => expect(activeEditor()).not.toBe(first));
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".cw-main-conversation .cw-document")?.dataset.conversationDocument).not.toBe(firstDocumentId));
+    expect(activeEditor()).toBe(first);
     typeDraft(activeEditor(), "Second isolated draft");
     const secondId = book.getNewChatsSnapshot().find(draft => draft.key !== firstId)!.key;
     expect(secondId).not.toBe(firstId);
@@ -639,9 +641,11 @@ describe("Composer draft persistence through desktop restart", () => {
       const book = sessionComposerDraftBook(null, false);
       expect(book.hydrated).toBe(false);
       const priorEditor = activeEditor();
+      const priorDocumentId = document.querySelector<HTMLElement>(".cw-main-conversation .cw-document")?.dataset.conversationDocument;
       const row = await sidebarRow("Lifecycle B");
       fireEvent.click(row.querySelector("button")!);
-      await waitFor(() => expect(activeEditor()).not.toBe(priorEditor));
+      await waitFor(() => expect(document.querySelector<HTMLElement>(".cw-main-conversation .cw-document")?.dataset.conversationDocument).not.toBe(priorDocumentId));
+      expect(activeEditor()).toBe(priorEditor);
       expect(activeEditor().textContent).toBe("");
       expect(book.getRescueEntries()).toEqual([]);
       await act(async () => pending.resolve([draft, session]));
