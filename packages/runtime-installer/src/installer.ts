@@ -176,7 +176,7 @@ export class RuntimeInstaller {
           trustedKeys: this.#trustedKeys,
           ...(this.#signatureVerifier ? { signatureVerifier: this.#signatureVerifier } : {}),
         });
-        if (installed.manifest.runtimeVersion === manifest.runtimeVersion) {
+        if (installed.manifest.runtimeVersion === manifest.runtimeVersion && installed.manifest.platform === manifest.platform) {
           await restoreExecutableMode(installedDirectory, installed.manifest);
           // An installation boundary: the bytes were just verified in full, so
           // any recorded evidence is at best redundant and at worst stale.
@@ -210,6 +210,7 @@ export class RuntimeInstaller {
           ...(this.#signatureVerifier ? { signatureVerifier: this.#signatureVerifier } : {}),
         });
         if (verified.manifest.runtimeVersion !== manifest.runtimeVersion) throw new Error("Artifact version changed during installation");
+        if (verified.manifest.platform !== manifest.platform) throw new Error("Artifact platform changed during installation");
         await restoreExecutableMode(directory, verified.manifest);
       },
     });

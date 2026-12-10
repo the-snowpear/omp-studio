@@ -466,18 +466,14 @@ export interface SeedManagedRuntimeBackend {
     isArtifactRejected(directory: string): Promise<boolean>;
     pruneQuarantined(): Promise<string[]>;
   };
-  install(directory: string): Promise<RuntimeInstallationManifest>;
+  install(directory: string, options?: RuntimeInstallOptions): Promise<RuntimeInstallationManifest>;
   activate(version: string, options?: ActivateOptions): Promise<unknown>;
 }
 
 /**
- * Copy the shipped/located signed artifact into the Host installer root
- * when nothing is current or the bundle is newer. Preserve newer independent
- * updates and an explicit rollback from this bundle (or a newer version).
- * Compatibility is still decided by the resolver's protocol/capability probe.
- * Does not start a Runtime session. When the
- * artifact already is that versions folder, install is a no-op and this
- * only activates.
+ * Copy the local signed artifact when there is no current Runtime for this
+ * platform or the bundle is newer. Preserve newer updates and explicit
+ * rollbacks on the same platform. This does not start a Runtime session.
  */
 export async function seedManagedRuntimeFromArtifact(options: {
   readonly backend: SeedManagedRuntimeBackend;
@@ -495,16 +491,17 @@ export async function seedManagedRuntimeFromArtifact(options: {
     Promise.resolve().then(() => options.backend.installer.currentManifest()).catch(() => undefined),
     locate({ platform: options.platform, channel }),
   ]);
-  if (artifactDirectory === undefined) return current === undefined ? "skipped" : "already-installed";
+  const matchingCurrent = current?.manifest.platform === options.platform ? current : undefined;
+  if (artifactDirectory === undefined) return matchingCurrent === undefined ? "skipped" : "already-installed";
   const locatedManifest = await readArtifactManifest(artifactDirectory);
   if (locatedManifest !== undefined && locatedManifest.channel !== channel) {
     throw new Error(`Managed Runtime artifact channel mismatch: expected ${channel}`);
   }
-  if (current !== undefined) {
+  if (matchingCurrent !== undefined) {
     const available = locatedManifest?.runtimeVersion;
-    const previous = current.record.previousRuntimeVersion;
-    if (available === undefined || current.manifest.channel !== channel ||
-      (compareRuntimeVersions(available, current.manifest.runtimeVersion) ?? 0) <= 0 ||
+    const previous = matchingCurrent.record.previousRuntimeVersion;
+    if (available === undefined || matchingCurrent.manifest.channel !== channel ||
+      (compareRuntimeVersions(available, matchingCurrent.manifest.runtimeVersion) ?? 0) <= 0 ||
       (previous !== undefined && (compareRuntimeVersions(previous, available) ?? -1) >= 0)) {
       return "already-installed";
     }
@@ -512,7 +509,10 @@ export async function seedManagedRuntimeFromArtifact(options: {
   // Startup must not copy and run the same rejected bundled bytes on every
   // launch. Explicit installation does not consult this record and can retry.
   if (await options.backend.installer.isArtifactRejected(artifactDirectory)) return "skipped";
-  const manifest = await options.backend.install(artifactDirectory);
+  // Cold startup can repair a referenced version from a migrated profile
+  // before this Host starts any Runtime workers.
+  const migrating = current !== undefined && matchingCurrent === undefined;
+  const manifest = await options.backend.install(artifactDirectory, migrating ? { allowReferencedRepair: true } : undefined);
   if (manifest.channel !== channel) {
     throw new Error(`Managed Runtime artifact channel mismatch: expected ${channel}`);
   }

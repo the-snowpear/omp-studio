@@ -14,8 +14,9 @@
  * machine.
  */
 
+import { renameSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 export const MAC_ARCH = "arm64";
 export const MAC_TARGET_PLATFORM = `darwin-${MAC_ARCH}`;
@@ -59,6 +60,26 @@ export function macDmgFileName(version, arch = MAC_ARCH) {
 /** Update payload: the signed .app, zipped by ditto so symlinks and signature xattrs survive. */
 export function macUpdateZipFileName(version, arch = MAC_ARCH) {
   return `${macArtifactBaseName(version, arch)}.zip`;
+}
+
+/** Require this build's artifacts before replacing or archiving a previous build. */
+export function finalizeMacBuildOutput({ outputDirectory, version, arch, artifactPaths }) {
+  const dmg = resolve(outputDirectory, macDmgFileName(version, arch));
+  if (!artifactPaths.some((path) => resolve(path) === dmg)) {
+    throw new Error(`electron-builder did not produce ${dmg} in this build.`);
+  }
+  const unpackedDirectory = join(outputDirectory, macUnpackedDirectory(arch));
+  // electron-builder omits the x64 suffix for its default architecture.
+  const builtDirectory = arch === "x64" ? join(outputDirectory, "mac") : unpackedDirectory;
+  const builtApp = join(builtDirectory, MAC_APP_BUNDLE);
+  if (!statSync(builtApp, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`electron-builder did not produce ${builtApp}.`);
+  }
+  if (builtDirectory !== unpackedDirectory) {
+    rmSync(unpackedDirectory, { recursive: true, force: true });
+    renameSync(builtDirectory, unpackedDirectory);
+  }
+  return join(unpackedDirectory, MAC_APP_BUNDLE);
 }
 
 /**

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { finished } from "node:stream/promises";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { auditMacOutput } from "./audit-mac.mjs";
 import { MAC_USAGE_DESCRIPTIONS, MAC_USAGE_DESCRIPTIONS_ZH, buildPlist, infoPlistStrings } from "./mac-bundle.mjs";
@@ -83,12 +85,18 @@ async function bundle(arch = "arm64", { omitWebHost = false } = {}) {
 
 const EXECUTABLES = /[\\/](omp|spawn-helper|OMP Studio)$/u;
 
-function harness(app, { fail, modeOf } = {}) {
+function harness(app, { fail, modeOf, dmgApp = app, zipApp = app } = {}) {
   const calls = [];
   const exec = (file, args) => {
     calls.push([file, ...args].join(" "));
     if (fail?.(file, args)) throw new Error(`${file} ${args.join(" ")} failed with exit 1`);
-    if (file === "/usr/bin/ditto" && args[0] === "-x") cpSync(app, join(args[3], "OMP Studio.app"), { recursive: true });
+    if (file === "/usr/bin/hdiutil" && args[0] === "attach") {
+      cpSync(dmgApp, join(args[args.indexOf("-mountpoint") + 1], "OMP Studio.app"), { recursive: true });
+    }
+    if (file === "/usr/bin/hdiutil" && args[0] === "detach") {
+      rmSync(join(args[1], "OMP Studio.app"), { recursive: true, force: true });
+    }
+    if (file === "/usr/bin/ditto" && args[0] === "-x") cpSync(zipApp, join(args[3], "OMP Studio.app"), { recursive: true });
     if (file === "/usr/bin/codesign" && args[0] === "-dv") return "Identifier=com.ompstudio.desktop\nSignature=adhoc\n";
     return "";
   };
@@ -114,7 +122,7 @@ test("a complete ad hoc bundle passes every check", async () => {
   assert.ok(calls.some((call) => call.startsWith("/usr/bin/codesign --verify --strict ") && call.endsWith(`${RUNTIME}${app.includes("\\") ? "\\" : "/"}omp`)));
   assert.ok(calls.some((call) => call.startsWith("/usr/bin/hdiutil verify ")));
   assert.ok(calls.some((call) => call.startsWith("/usr/bin/ditto -x -k ")));
-  assert.equal(calls.filter((call) => call.startsWith("/usr/bin/codesign --verify --deep --strict")).length, 2, "the app and the copy restored from the zip");
+  assert.equal(calls.filter((call) => call.startsWith("/usr/bin/codesign --verify --deep --strict")).length, 3, "the app, the app in the DMG and the copy restored from the ZIP");
 });
 
 test("a complete darwin-x64 bundle passes with arch x64", async () => {
@@ -122,6 +130,38 @@ test("a complete darwin-x64 bundle passes with arch x64", async () => {
   const report = await auditMacOutput(out, { ...harness(app).options, arch: "x64" });
   assert.equal(report.appPath, app);
   assert.ok(report.notes.some((note) => note.includes("node-pty x64")), report.notes.join("\n"));
+});
+
+test("an Intel audit checks the architecture inside both the DMG and ZIP", async (t) => {
+  const intel = await bundle("x64");
+  const silicon = await bundle("arm64");
+  t.after(() => { for (const { out } of [intel, silicon]) rmSync(out, { recursive: true, force: true }); });
+
+  const dmg = harness(intel.app, { dmgApp: silicon.app });
+  await assert.rejects(() => auditMacOutput(intel.out, { ...dmg.options, arch: "x64" }), /omp-mac-dmg-.*expected a darwin-x64 executable, found arm64/u);
+  assert.ok(dmg.calls.some((call) => call.startsWith("/usr/bin/hdiutil detach ")));
+
+  const zip = harness(intel.app, { zipApp: silicon.app });
+  await assert.rejects(() => auditMacOutput(intel.out, { ...zip.options, arch: "x64" }), /omp-mac-zip-.*expected a darwin-x64 executable, found arm64/u);
+
+  write(join(silicon.contents, "MacOS", "OMP Studio"), machO("x64"));
+  await assert.rejects(() => auditMacOutput(intel.out, { ...zip.options, arch: "x64" }), /Runtime platform darwin-arm64 does not match target darwin-x64/u);
+});
+
+test("standalone audit normalizes explicit architecture values and rejects an empty override", (t) => {
+  const out = mkdtempSync(join(tmpdir(), "omp-audit-cli-"));
+  t.after(() => rmSync(out, { recursive: true, force: true }));
+  const cli = fileURLToPath(new URL("./audit-mac.mjs", import.meta.url));
+  const run = (arch) => spawnSync(process.execPath, [cli], {
+    env: { ...process.env, OMP_PACK_OUTPUT_DIR: out, OMP_TARGET_PLATFORM: "darwin", OMP_TARGET_ARCH: arch },
+    encoding: "utf8",
+  });
+  const normalized = run(" X64 ");
+  assert.equal(normalized.status, 1);
+  assert.match(normalized.stderr, /OMP Studio\.app is missing under .*mac-x64/u);
+  const empty = run("");
+  assert.equal(empty.status, 1);
+  assert.match(empty.stderr, /Unsupported target platform: darwin-/u);
 });
 
 test("a bundle without the shared web-host fails", async () => {
@@ -164,7 +204,7 @@ test("a failing code signature verification fails, for the app and for the zip r
   const brokenZip = harness(app, { fail: (file, args) => file === "/usr/bin/codesign" && args.includes("--deep") && args.at(-1).includes("omp-mac-zip-") }).options;
   await assert.rejects(() => auditMacOutput(out, brokenZip), /codesign/u);
   const lostBits = harness(app, { modeOf: (path) => (path.includes("omp-mac-zip-") ? 0o100644 : EXECUTABLES.test(path) ? 0o100755 : 0o100644) }).options;
-  await assert.rejects(() => auditMacOutput(out, lostBits), /execute bits/u);
+  await assert.rejects(() => auditMacOutput(out, lostBits), /must be mode 0755/u);
 });
 
 test("a private key anywhere in the bundle fails", async () => {

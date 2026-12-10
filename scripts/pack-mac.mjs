@@ -17,18 +17,17 @@
  * configuration is derived from it in scripts/mac-bundle.mjs.
  */
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import process from "node:process";
 
 import { auditMacOutput, defaultMacOutputDirectory, desktopVersion } from "./audit-mac.mjs";
 import {
-  MAC_APP_BUNDLE,
   MAC_USAGE_DESCRIPTIONS_ZH,
   MAC_ICONSET,
-  macUnpackedDirectory,
   deriveMacBuilderConfig,
+  finalizeMacBuildOutput,
   infoPlistStrings,
   macSignOptions,
   macUpdateZipFileName,
@@ -150,19 +149,9 @@ async function main() {
   console.log("[pack:mac] electron-builder (.app, ad hoc signature, .dmg)...");
   prepareSigningEnvironment();
   const { Arch, Platform, build } = require("electron-builder");
-  await build({ projectDir: repositoryRoot, targets: Platform.MAC.createTarget(["dmg"], macArch === "x64" ? Arch.x64 : Arch.arm64), config, publish: "never" });
-  // electron-builder's default arch is x64, so an x64 build lands in plain
-  // "mac/" (getArchSuffix); arm64 gets "mac-arm64/". Normalize to the
-  // macUnpackedDirectory contract the audit and docs expect.
-  const builderUnpackedDirectory = join(outputDirectory, "mac");
-  const unpackedDirectory = join(outputDirectory, macUnpackedDirectory(macArch));
-  if (macArch === "x64" && builderUnpackedDirectory !== unpackedDirectory && existsSync(builderUnpackedDirectory)) {
-    rmSync(unpackedDirectory, { recursive: true, force: true });
-    renameSync(builderUnpackedDirectory, unpackedDirectory);
-  }
-
+  const artifactPaths = await build({ projectDir: repositoryRoot, targets: Platform.MAC.createTarget(["dmg"], Arch[macArch]), config, publish: "never" });
   const version = desktopVersion();
-  const appPath = join(outputDirectory, macUnpackedDirectory(macArch), MAC_APP_BUNDLE);
+  const appPath = finalizeMacBuildOutput({ outputDirectory, version, arch: macArch, artifactPaths });
   const zipPath = join(outputDirectory, macUpdateZipFileName(version, macArch));
   console.log("[pack:mac] Update zip (ditto keeps symlinks and signature xattrs)...");
   rmSync(zipPath, { force: true });

@@ -18,7 +18,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -28,6 +28,7 @@ import { assertPublicRuntimeKeys, findPrivateKeyFiles } from "./audit-installer.
 import {
   MAC_APP_BUNDLE,
   MAC_APP_ID,
+  MAC_ARCH,
   MAC_CATEGORY,
   MAC_EXECUTABLE,
   MAC_MINIMUM_SYSTEM_VERSION,
@@ -40,7 +41,7 @@ import {
   parsePlist,
 } from "./mac-bundle.mjs";
 import { REPOSITORY_ROOT, SERIES_JSON_PATH, VENDOR_CODING_AGENT_PACKAGE_JSON, deriveRuntimeVersion } from "./runtime-artifact.mjs";
-import { assertExecutableTarget, assertRuntimeManifestPlatform, machOArchitecture } from "./target-platform.mjs";
+import { assertExecutableTarget, assertRuntimeManifestPlatform, machOArchitecture, resolveTargetPlatform } from "./target-platform.mjs";
 
 const require = createRequire(import.meta.url);
 
@@ -88,6 +89,21 @@ async function verifyPackedRuntime(directory, keysDirectory) {
 function requireFile(path, what) {
   if (!existsSync(path) || !statSync(path).isFile()) throw new Error(`${what} is missing: ${path}`);
   return path;
+}
+
+function assertBundleExecutableTarget(appPath, targetPlatform) {
+  const executable = requireFile(join(appPath, "Contents", "MacOS", MAC_EXECUTABLE), "Main executable");
+  assertExecutableTarget(executable, targetPlatform);
+}
+
+function requireTargetRuntime(directory, targetPlatform, runtimeVersion, modeOf) {
+  const omp = requireFile(join(directory, "omp"), "Runtime executable");
+  const manifest = JSON.parse(readFileSync(requireFile(join(directory, "runtime-manifest.json"), "Runtime manifest"), "utf8"));
+  assertRuntimeManifestPlatform(manifest, targetPlatform, runtimeVersion);
+  assertExecutableTarget(omp, targetPlatform);
+  const mode = modeOf(omp) & 0o777;
+  if (mode !== 0o755) throw new Error(`${omp} must be mode 0755, found 0${mode.toString(8)}`);
+  return omp;
 }
 
 function formatSize(bytes) {
@@ -151,8 +167,7 @@ export async function auditMacOutput(outputDir = defaultMacOutputDirectory(), op
   }
   notes.push(`Info.plist ${MAC_APP_ID} ${version}, macOS ${MAC_MINIMUM_SYSTEM_VERSION}+, purpose strings (en, zh_CN)`);
 
-  const mainExecutable = requireFile(join(contents, "MacOS", MAC_EXECUTABLE), "Main executable");
-  if (machOArchitecture(readFileSync(mainExecutable)) !== arch) throw new Error(`${mainExecutable} is not a ${arch} executable`);
+  assertBundleExecutableTarget(appPath, targetPlatform);
 
   const rendererHtml = readFileSync(requireFile(join(resources, "renderer", "dist", "index.html"), "Renderer extraResources"), "utf8");
   if (!rendererHtml.includes("Content-Security-Policy")) throw new Error("Packaged renderer index.html has no Content-Security-Policy meta tag.");
@@ -184,11 +199,7 @@ export async function auditMacOutput(outputDir = defaultMacOutputDirectory(), op
     throw new Error(`The app must ship exactly Runtime ${runtimeVersion}; found ${versionDirs.map((entry) => entry.name).join(", ") || "(none)"}`);
   }
   const runtimeDirectory = join(versionsRoot, runtimeVersion);
-  const omp = requireFile(join(runtimeDirectory, "omp"), "Runtime executable");
-  const manifest = JSON.parse(readFileSync(requireFile(join(runtimeDirectory, "runtime-manifest.json"), "Runtime manifest"), "utf8"));
-  assertRuntimeManifestPlatform(manifest, targetPlatform, runtimeVersion);
-  assertExecutableTarget(omp, targetPlatform);
-  if ((modeOf(omp) & 0o777) !== 0o755) throw new Error(`${omp} must be mode 0755, found 0${(modeOf(omp) & 0o777).toString(8)}`);
+  const omp = requireTargetRuntime(runtimeDirectory, targetPlatform, runtimeVersion, modeOf);
   const keysDirectory = join(resources, "runtime-keys");
   assertPublicRuntimeKeys(keysDirectory);
   await verifyRuntime(runtimeDirectory, keysDirectory);
@@ -224,20 +235,35 @@ export async function auditMacOutput(outputDir = defaultMacOutputDirectory(), op
     const size = statSync(artifact).size;
     if (size > MAC_MAX_ARTIFACT_BYTES) throw new Error(`${artifact} is ${formatSize(size)}; a Runtime artifact cache probably leaked into the bundle`);
   }
-  exec("/usr/bin/hdiutil", ["verify", dmgPath]);
+  const auditArchivedApp = (directory) => {
+    const archivedApp = join(directory, MAC_APP_BUNDLE);
+    assertBundleExecutableTarget(archivedApp, targetPlatform);
+    const archivedRuntime = join(archivedApp, "Contents", "Resources", "runtime", "versions", runtimeVersion);
+    requireTargetRuntime(archivedRuntime, targetPlatform, runtimeVersion, modeOf);
+    exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", archivedApp]);
+  };
 
-  const restored = mkdtempSync(join(options.tmpRoot ?? tmpdir(), "omp-mac-zip-"));
+  const scratch = realpathSync(options.tmpRoot ?? tmpdir());
+  exec("/usr/bin/hdiutil", ["verify", dmgPath]);
+  const mountPoint = mkdtempSync(join(scratch, "omp-mac-dmg-"));
+  let mounted = false;
+  try {
+    exec("/usr/bin/hdiutil", ["attach", "-readonly", "-nobrowse", "-mountpoint", mountPoint, dmgPath]);
+    mounted = true;
+    auditArchivedApp(mountPoint);
+  } finally {
+    if (mounted) exec("/usr/bin/hdiutil", ["detach", mountPoint]);
+    if (existsSync(mountPoint)) rmdirSync(mountPoint);
+  }
+
+  const restored = mkdtempSync(join(scratch, "omp-mac-zip-"));
   try {
     exec("/usr/bin/ditto", ["-x", "-k", zipPath, restored]);
-    const restoredApp = join(restored, MAC_APP_BUNDLE);
-    if (!existsSync(restoredApp)) throw new Error(`The update zip does not contain ${MAC_APP_BUNDLE} at its root`);
-    exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", restoredApp]);
-    const restoredOmp = join(restoredApp, "Contents", "Resources", "runtime", "versions", runtimeVersion, "omp");
-    if ((modeOf(restoredOmp) & 0o777) !== 0o755) throw new Error("The update zip lost the Runtime's execute bits");
+    auditArchivedApp(restored);
   } finally {
     rmSync(restored, { recursive: true, force: true });
   }
-  notes.push(`dmg ${formatSize(statSync(dmgPath).size)}, update zip ${formatSize(statSync(zipPath).size)} (restores and verifies)`);
+  notes.push(`dmg ${formatSize(statSync(dmgPath).size)}, update zip ${formatSize(statSync(zipPath).size)} (both bundles verified)`);
 
   return { appPath, dmgPath, zipPath, notes };
 }
@@ -245,8 +271,13 @@ export async function auditMacOutput(outputDir = defaultMacOutputDirectory(), op
 const invoked = process.argv[1];
 if (invoked !== undefined && fileURLToPath(import.meta.url).toLowerCase() === invoked.toLowerCase()) {
   try {
-    const arch = process.env.OMP_TARGET_ARCH ?? (process.platform === "darwin" && process.arch === "x64" ? "x64" : undefined);
-    const report = await auditMacOutput(defaultMacOutputDirectory(), arch ? { arch } : {});
+    const target = resolveTargetPlatform(process.env, {
+      platform: "darwin",
+      arch: process.platform === "darwin" ? process.arch : MAC_ARCH,
+    });
+    const [os, arch] = target.split("-");
+    if (os !== "darwin") throw new Error(`pack:mac:audit audits a macOS app; target is ${target}.`);
+    const report = await auditMacOutput(defaultMacOutputDirectory(), { arch });
     console.log(`macOS audit passed: ${report.appPath}`);
     for (const line of report.notes) console.log(`  ${line}`);
   } catch (error) {
