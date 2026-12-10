@@ -3,7 +3,7 @@ import type { BrowserWindow, IpcMain, Rectangle, WebContents } from "electron";
 import { FLOAT_WINDOW_CHANNELS as CHANNELS, type FloatWindowControl, type FloatWindowEvent, type FloatWindowPrepare, type FloatWindowTicket } from "./floating-windows-shared.js";
 import { isExternalWebLink, isTrustedRendererUrl, secureWebPreferences } from "./security.js";
 
-type Entry = { key: string; url: string; input: FloatWindowPrepare; window?: BrowserWindow; closing: boolean; rehomeRequested?: boolean };
+type Entry = { key: string; url: string; input: FloatWindowPrepare; window?: BrowserWindow; closing: boolean; openerGone?: boolean; rehomeRequested?: boolean };
 export function visibleWindowBounds(rect: Rectangle, areas: readonly Rectangle[]): Rectangle {
   if (areas.length === 0) {
     return {
@@ -115,7 +115,9 @@ export function registerFloatingWindows(options: {
     });
     child.on("closed", () => {
       if (boundsTimer !== undefined) { clearTimeout(boundsTimer); boundsTimer = undefined; }
-      entries.delete(entry.key); options.onClosed?.(contents); refreshThrottle(); send({ key: entry.key, id: entry.input.id, kind: "closed" });
+      entries.delete(entry.key); options.onClosed?.(contents); refreshThrottle();
+      if (entry.openerGone) return;
+      send({ key: entry.key, id: entry.input.id, kind: "closed" });
       if (options.restoreMainOnLastClose && !options.isQuitting() && !hasWindows() && !parent.isDestroyed() && !parent.isVisible()) showMain();
     });
   };
@@ -126,6 +128,11 @@ export function registerFloatingWindows(options: {
     refreshThrottle();
   };
   parent.webContents.on("did-navigate", closeWindows);
+  const openerGone = () => {
+    for (const entry of entries.values()) entry.openerGone = true;
+    closeWindows();
+  };
+  parent.webContents.on("render-process-gone", openerGone);
   parent.webContents.once("destroyed", closeWindows);
 
   ipcMain.handle(CHANNELS.control, (event, input: FloatWindowControl) => {
@@ -153,6 +160,7 @@ export function registerFloatingWindows(options: {
     dispose() {
       parent.webContents.removeListener("did-create-window", didCreate);
       parent.webContents.removeListener("did-navigate", closeWindows);
+      parent.webContents.removeListener("render-process-gone", openerGone);
       parent.webContents.removeListener("destroyed", closeWindows);
       closeWindows();
       ipcMain.removeHandler(CHANNELS.prepare); ipcMain.removeHandler(CHANNELS.control);

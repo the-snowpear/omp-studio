@@ -98,6 +98,12 @@ function blocksAt(source: string, from: number, cuts: readonly number[]): string
   return blocks;
 }
 
+// V8 slices can keep an entire previous frame alive. Copy only text kept across
+// checkpoints, by UTF-16 code unit so even unpaired surrogates survive unchanged.
+function detachSource(text: string): string {
+  return text.split("").join("");
+}
+
 /**
  * 增量扫描：把不可变的已完成块与可变的流式尾部分开。
  *
@@ -154,7 +160,7 @@ export function scanStreamingMarkdown(source: string, previous?: StreamingMarkdo
         openFence = {
           start: offset,
           contentStart: offset + raw.length,
-          language: /^[\w+#.-]+/.exec(info)?.[0] ?? "",
+          language: detachSource(/^[\w+#.-]+/.exec(info)?.[0] ?? ""),
         };
       } else if (token.marker === fence.marker && token.size >= fence.size) {
         fence = null;
@@ -180,7 +186,7 @@ export function scanStreamingMarkdown(source: string, previous?: StreamingMarkdo
   const checkpoint: Checkpoint = candidate === undefined
     ? base
     : { at: candidate.at, fence: candidate.fence, openFence: candidate.openFence };
-  const promoted = blocksAt(source, baseFrozenAt, promotedCuts);
+  const promoted = blocksAt(source, baseFrozenAt, promotedCuts).map(detachSource);
   const frozen = promoted.length === 0 ? baseFrozen : [...baseFrozen, ...promoted];
   const frozenAt = promotedCuts.at(-1) ?? baseFrozenAt;
   const pendingCuts = cuts.slice(promoteCount);

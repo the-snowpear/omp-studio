@@ -1,6 +1,6 @@
 {
   "name": "@omp-studio/client-contract",
-  "version": "0.2.15",
+  "version": "0.2.16",
   "private": true,
   "type": "module",
   "main": "./dist/src/index.js",
@@ -20,6 +20,6 @@
   },
   "dependencies": {
     "@noble/hashes": "2.3.0",
-    "@omp-studio/studio-protocol": "0.2.15"
+    "@omp-studio/studio-protocol": "0.2.16"
   }
 }

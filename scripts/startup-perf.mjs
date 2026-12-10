@@ -13,7 +13,8 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const reportPath = resolve(process.env.PERF_REPORT ?? "outputs/perf/workbench.json");
 const output = resolve(process.env.PERF_OUTPUT ?? "outputs/perf/workbench-production");
-const runs = Number(process.env.PERF_RUNS ?? 10);
+const measureRosterHeap = process.argv.includes("--roster-heap");
+const runs = Number(process.env.PERF_RUNS ?? (measureRosterHeap ? 1 : 10));
 const renderer = join(root, "apps/renderer");
 const identity = {
   commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
@@ -60,7 +61,18 @@ for (let run = 0; run < runs; run++) {
     const stream = await page.evaluate(() => window.ompWorkbenchPerf.deltas(180));
     const after = await metrics();
     const surface = await page.evaluate(() => ({ readyMs: window.ompWorkbenchPerf.readyMs, resources: performance.getEntriesByType("resource").map(entry => entry.name), text: document.querySelector("#appRoot")?.textContent?.length ?? 0 }));
-    samples.push({ launchToShellMs, readyMs: surface.readyMs, ...stream,
+    let rosterHeapDelta;
+    if (measureRosterHeap) {
+      const rosterHeap = async () => {
+        await page.evaluate(() => window.ompWorkbenchPerf.rosterSnapshots(512));
+        await cdp.send("HeapProfiler.collectGarbage");
+        return (await cdp.send("Runtime.getHeapUsage")).usedSize;
+      };
+      const warmHeap = await rosterHeap();
+      rosterHeapDelta = await rosterHeap() - warmHeap;
+      console.log(`Retained heap after 512 further roster updates: ${(rosterHeapDelta / 1048576).toFixed(2)} MiB`);
+    }
+    samples.push({ launchToShellMs, readyMs: surface.readyMs, ...stream, rosterHeapDelta,
       scriptMs: (after.ScriptDuration - before.ScriptDuration) * 1000,
       layoutMs: (after.LayoutDuration - before.LayoutDuration) * 1000,
       heapBytes: after.JSHeapUsedSize, domNodes: after.Nodes });
@@ -75,7 +87,8 @@ let manifest;
 try { manifest = JSON.parse(await readFile(join(output, ".vite/manifest.json"), "utf8")); } catch {}
 const report = { identity, samples, median: Object.fromEntries(["launchToShellMs", "readyMs", "scriptMs", "layoutMs", "heapBytes", "p95Ms"].map(key => [key, median(key)])), modules, assetSizes, manifest, errors,
   limitations: ["Synthetic full-App fixture, not actual Host/Runtime startup", "Cursor-only deltas isolate shell work; use perf:streaming for transcript rendering", "Fresh Electron userData per sample, operating-system file cache is not cleared"],
-  passed: errors.length === 0 && samples.every(sample => !sample.resyncRequired && sample.cursor === "780") };
+  passed: errors.length === 0 && samples.every(sample => !sample.resyncRequired && sample.cursor === "780"
+    && (!measureRosterHeap || sample.rosterHeapDelta < 4 * 1048576)) };
 await mkdir(dirname(reportPath), { recursive: true });
 await writeFile(reportPath, JSON.stringify(report, null, 2) + "\n");
 console.log(JSON.stringify({ reportPath, median: report.median, passed: report.passed }));

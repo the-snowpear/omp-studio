@@ -95,6 +95,7 @@ import { CONVERSATION_VIEW_CHANNEL } from "./conversation-views.js";
 import { registerChromeProfileIpc } from "./chrome-profile.js";
 import { resolveProfilePersistRoot } from "./chrome-profile-store.js";
 import { registerPayloadHealthIpc } from "./payload-health.js";
+import { createRendererRecovery } from "./renderer-recovery.js";
 import { registerChromeAppUpdateIpc } from "./chrome-app-update.js";
 import { registerChromeUpdatesIpc } from "./chrome-updates.js";
 import { UpdateCoordinator } from "./update-coordinator.js";
@@ -693,7 +694,7 @@ export async function main(): Promise<void> {
 
   const sendShellAction = (action: DesktopShellAction): void => {
     const win = rendererWindow;
-    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed() || win.webContents.isCrashed()) return;
     win.webContents.send(CHROME_SHELL_ACTION_CHANNEL, action);
   };
 
@@ -790,7 +791,7 @@ export async function main(): Promise<void> {
     // `dispose` removes handlers before Host shutdown on app quit.
     let hasVisibleFloatingWindow = false;
     const syncBackgroundThrottling = (): void => {
-      if (window.webContents.isDestroyed()) return;
+      if (window.webContents.isDestroyed() || window.webContents.isCrashed()) return;
       const hasActiveAttention = latestAttention !== null && (
         latestAttention.runningCount > 0
         || latestAttention.waitingCount > 0
@@ -857,7 +858,6 @@ export async function main(): Promise<void> {
       logWindowStage("window-load");
       void payloadHealth.didFinishLoad().catch((error) => console.error("[omp-studio] payload health persistence failed", error));
     });
-    window.webContents.once("render-process-gone", () => payloadHealth.failed());
     const ipc = registerDesktopIpc({ facade: context.transport, isTrustedSender });
     const webAccess = registerWebAccessIpc({ connection: () => hostFactory.connection(), isTrustedSender });
     const mobile = registerMobileAccessIpc({
@@ -1012,9 +1012,6 @@ export async function main(): Promise<void> {
     window.on("minimize", refreshWindowVisibility);
     window.on("restore", refreshWindowVisibility);
     window.webContents.on("did-start-navigation", cancelRemoteNavigation);
-    window.webContents.on("render-process-gone", cancelRemotePreparation);
-    window.webContents.on("render-process-gone", retainDictation);
-    window.webContents.on("render-process-gone", releaseBrowserObservation);
     window.webContents.on("destroyed", releaseBrowserObservation);
     window.webContents.on("destroyed", cancelRemotePreparation);
     ipcMain.handle(CONVERSATION_VIEW_CHANNEL, async ({ sender }, input: unknown) =>
@@ -1305,12 +1302,41 @@ export async function main(): Promise<void> {
       if (event.level !== "warning" && event.level !== "error") return;
       console.error(`[omp-studio] renderer console ${event.sourceId}:${event.lineNumber}: ${event.message}`);
     });
-    loadRendererTarget(window, target);
+    const windowId = window.id;
+    const recovery = createRendererRecovery({
+      active: () => !context.isQuitting() && !window.isDestroyed() && !window.webContents.isDestroyed(),
+      visible: () => window.isVisible() && !window.isMinimized(),
+      load: () => loadRendererTarget(window, target),
+      loaded: syncBackgroundThrottling,
+      askReload: async () => {
+        const result = await dialog.showMessageBox(window, {
+          type: "warning", title: desktopText("恢复 OMP Studio 窗口", "Recover OMP Studio window"),
+          message: desktopText("工作台暂时无法显示。要重新加载窗口吗？", "The workbench could not be displayed. Reload the window?"),
+          detail: desktopText("重新加载窗口会重新连接后台会话。选择“稍后”后，可重新打开窗口再试。", "Reloading reconnects to your background sessions. Choose Later to try again when you reopen the window."),
+          buttons: [desktopText("重新加载", "Reload"), desktopText("稍后", "Later")], defaultId: 0, cancelId: 1, noLink: true,
+        });
+        return result.response === 0;
+      },
+      log: (level, message) => hostFactory.log.write(level, "desktop.renderer", `windowId=${windowId} ${message}`),
+    });
+    const rendererGone = (_event: Electron.Event, details: Electron.RenderProcessGoneDetails) => {
+      payloadHealth.failed();
+      cancelRemotePreparation();
+      retainDictation();
+      releaseBrowserObservation();
+      recovery.gone(details.reason, details.exitCode);
+    };
+    const offerRecovery = () => { void recovery.opened(); };
+    window.webContents.on("render-process-gone", rendererGone);
+    window.on("show", offerRecovery);
+    window.on("restore", offerRecovery);
+    void recovery.start();
     return {
       show: () => {
         if (windowSurface.isMinimized()) windowSurface.restore();
         if (!windowSurface.isVisible()) windowSurface.show();
         windowSurface.focus();
+        offerRecovery();
       },
       focus: () => {
         if (windowSurface.isMinimized()) windowSurface.restore();
@@ -1320,6 +1346,10 @@ export async function main(): Promise<void> {
         windowSurface.close();
       },
       dispose: () => {
+        recovery.dispose();
+        window.webContents.removeListener("render-process-gone", rendererGone);
+        window.removeListener("show", offerRecovery);
+        window.removeListener("restore", offerRecovery);
         clearTimeout(gpuStatusFallback);
         floatingWindows.dispose();
         screen.removeListener("display-removed", onDisplayRemoved);
@@ -1355,9 +1385,6 @@ export async function main(): Promise<void> {
         window.removeListener("minimize", refreshWindowVisibility);
         window.removeListener("restore", refreshWindowVisibility);
         window.webContents.removeListener("did-start-navigation", cancelRemoteNavigation);
-        window.webContents.removeListener("render-process-gone", cancelRemotePreparation);
-        window.webContents.removeListener("render-process-gone", retainDictation);
-        window.webContents.removeListener("render-process-gone", releaseBrowserObservation);
         window.webContents.removeListener("destroyed", releaseBrowserObservation);
         window.webContents.removeListener("destroyed", cancelRemotePreparation);
         disposeProfile();

@@ -465,7 +465,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     setCommandDismissed(true);
   };
 
-  const emit = (): ComposerSnapshot => {
+  const emit = (notifyChange = true): ComposerSnapshot => {
     dictationEditorRef.current?.noteEdit();
     invalidatePrediction();
     const editor = editorRef.current;
@@ -524,7 +524,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         if (!live.has(id)) imagesRef.current.delete(id);
       }
     }
-    onChange?.(snapshot);
+    if (notifyChange) onChange?.(snapshot);
     return snapshot;
   };
 
@@ -1033,7 +1033,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     imagesRef.current.clear();
     writeDoc(editor, (ownerDraft ?? emptySnapshot()).doc, imagesRef.current, zh);
     refreshSessionChips(editor);
-    emit();
+    emit(false);
   }, [ownerKey]);
 
   useImperativeHandle(ref, () => guardedComposerHandle({

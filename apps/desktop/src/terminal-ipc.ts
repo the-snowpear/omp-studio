@@ -104,10 +104,8 @@ export function registerTerminalIpc(options: TerminalIpcOptions): TerminalIpcHan
   });
   if (options.shared) ipc.handle("omp-studio:shared-terminals:list", async ({ sender }) => {
     assertTrusted(sender);
-    if (!sharedSenders.has(sender)) {
-      sharedSenders.add(sender);
-      sender.once("destroyed", () => { sharedSenders.delete(sender); });
-    }
+    track(sender);
+    sharedSenders.add(sender);
     const rows = await (await bindShared()).call<import("./web/terminals.js").SharedTerminal[]>("terminals.list");
     const current = new Set(rows.map(row => row.id));
     for (const id of sharedIds) if (!current.has(id)) sharedIds.delete(id);
@@ -128,6 +126,7 @@ export function registerTerminalIpc(options: TerminalIpcOptions): TerminalIpcHan
       teardown(): void {
         if (tracked.get(sender.id) !== document) return;
         tracked.delete(sender.id);
+        sharedSenders.delete(sender);
         for (const event of ["destroyed", "did-navigate", "render-process-gone"] as const) sender.off(event, document.teardown);
         options.manager.disposeWindow(sender.id);
         options.remote?.disposeWindow(sender.id);

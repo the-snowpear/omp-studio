@@ -115,7 +115,8 @@ import { AgentDetailPanel } from "../agents/AgentDetailPanel";
 import { getPreviewDockAgents } from "../preview/agentDockPreview";
 import { nextSubagentBtwIntent, sharedSubagentViewBook, subagentViewKey } from "../conversation/subagentViewState";
 import { agentPresentation } from "../agents/agentPresentation";
-import { collectAgents, collectLatestPlanDocument, SESSION_CHANGE_LAST_ID, sessionTaskProgress, type SubagentHubTarget } from "../conversation/toolMeta";
+import { agentDockActions } from "../agents/agentDockActions";
+import { collectAgents, collectLatestPlanDocument, SESSION_CHANGE_LAST_ID, sessionTaskProgress } from "../conversation/toolMeta";
 import { TaskProgressDock } from "../conversation/TaskProgressDock";
 import { SessionChanges } from "../conversation/SessionChanges";
 import { ChangesDockMeter } from "../conversation/ChangesDockMeter";
@@ -620,12 +621,10 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const inspectTarget = recentAgent?.scope === agentScope && recentAgentPanel && locatePanel(agentDockLayout, recentAgentPanel) ? recentAgent.target : null;
   const dockAgents = useMemo(() => preview ? getPreviewDockAgents(zh) : rosterAgents ?? [], [preview, preview ? zh : false, rosterAgents]);
   const openedAgentIds = Object.entries(agentDockLayout.agentPanels).filter(([id, descriptor]) => descriptor.scope === agentScope && locatePanel(agentDockLayout, id as PanelId)).map(([, descriptor]) => descriptor.target.agentId);
-  const openAgentDetail = useCallback((target: SubagentHubTarget) => {
-    const agent = dockAgents.find(item => item.agentId === target.agentId);
-    dock.store.dispatch({ type: "agent-open", panel: agentPanelId(agentScope, target.agentId), descriptor: { scope: agentScope, target: { ...target,
-      ...(agent?.resolvedModel === undefined ? {} : { resolvedModel: agent.resolvedModel }),
-      ...(agentParentSessionId === undefined ? {} : { parentSessionId: agentParentSessionId }) } } });
-  }, [agentScope, agentParentSessionId, dock.store, dockAgents]);
+  const { openAgentDetail, openAgentFromCatalog } = useMemo(
+    () => agentDockActions(dock.store, agentScope, agentParentSessionId, dockAgents),
+    [dock.store, agentScope, agentParentSessionId, dockAgents],
+  );
   /** The deck's BTW action opens the agent's tab on its BTW page; the serial lets a repeat request re-apply. */
   const [agentBtwIntent, setAgentBtwIntent] = useOwnerState<{ scope: string; agentId: string; serial: number } | null>(scope, null);
   const connection = state.clientState?.connection;
@@ -701,10 +700,6 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     composerInputRef.current?.focus();
   }, [scope, onRoute]);
   const agentRosterSource = preview ? "live" : selectedSessionId !== undefined && snapshot?.sessionId !== undefined && selectedSessionId !== snapshot.sessionId ? "history" : !runtimeConnected || connection?.resyncRequired ? "offline" : "live";
-  const openAgentFromCatalog = useCallback((agentId: string) => {
-    const agent = dockAgents.find(item => item.agentId === agentId);
-    openAgentDetail({ agentId, ...(agent?.displayName === undefined ? {} : { displayName: agent.displayName }), ...(agent?.assignment === undefined ? {} : { task: agent.assignment }) });
-  }, [dockAgents, openAgentDetail]);
   useLayoutEffect(() => {
     const zh = resolvedLanguage === "zh";
     dock.setAgentCatalog({ scope: agentScope, open: openAgentFromCatalog, entries: dockAgents.filter(agent => agent.kind !== "main").map(agent => {

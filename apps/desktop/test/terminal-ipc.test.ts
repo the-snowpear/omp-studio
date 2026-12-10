@@ -30,6 +30,7 @@ import {
 import type { TerminalBatchTimers } from "../src/terminal-batch.js";
 import { TMUX_IPC_CHANNELS } from "../src/tmux/tmux-shared.js";
 import type { TmuxControlManager } from "../src/tmux/manager.js";
+import type { SharedHostConnection } from "../src/web/client.js";
 
 /** Manual clock: the manager batches output, so tests decide when a window ends. */
 class ManualTimers implements TerminalBatchTimers {
@@ -239,6 +240,28 @@ describe("resolveDefaultShell", () => {
 });
 
 describe("registerTerminalIpc", () => {
+  test("a shared PTY keeps serving other documents while a crashed subscriber reconnects", async () => {
+    const ipc = makeIpc(), sender = makeSender(1), sibling = makeSender(2);
+    let publish!: (event: { kind: string; id: string; data: string }) => void;
+    const calls: string[] = [];
+    const connection = {
+      onEvent(listener: typeof publish) { publish = listener; return () => {}; },
+      async call(method: string) { calls.push(method); return [{ id: "pty" }]; },
+    };
+    const bridge = registerTerminalIpc({ ipcMain: ipc, isTrustedSender: () => true,
+      manager: new TerminalSessionManager({ spawner: makeSpawner([]) }), shared: async () => connection as unknown as SharedHostConnection });
+    const listen = (sender: TerminalSender) => ipc.handlers.get("omp-studio:shared-terminals:list")!({ sender });
+    await listen(sender); await listen(sibling);
+    sender.fireOnce("render-process-gone");
+    const data = { kind: "terminal.data", id: "pty", data: "a" };
+    publish(data);
+    assert.equal(sender.sent.length, 0); assert.equal(sibling.sent.length, 1);
+    await listen(sender);
+    publish(data);
+    assert.equal(sender.sent.length, 1); assert.equal(sibling.sent.length, 2);
+    assert.deepEqual(calls, ["terminals.list", "terminals.list", "terminals.list"]);
+    bridge.dispose();
+  });
   test("registers the shell, recording and tmux inbound channels", () => {
     const { ipc, handle } = register();
     assert.deepEqual(

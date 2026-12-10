@@ -522,7 +522,14 @@ export class ConversationStore {
       next[index] = merged;
       this.items = next;
     }
-    const bounded = pageItems(this.items, this.maxRows, this.maxBytes); this.items = bounded.items; if (bounded.trimmed) this.hasMoreBefore = true; this.markStructureChanged(); this.trimAncillary();
+    this.trimHistory();
+    this.markStructureChanged();
+    this.trimAncillary();
+  }
+  private trimHistory(): void {
+    const bounded = pageItems(this.items, this.maxRows, this.maxBytes);
+    this.items = bounded.items;
+    if (bounded.trimmed) this.hasMoreBefore = true;
   }
   private finishResync(): void {
     if (!this.resyncRequired) return;
@@ -555,6 +562,7 @@ export class ConversationStore {
     // before the abort is real history, and dropping its live entry without
     // folding leaves the persisted row rendering that call as `missing`.
     if (turnTools.length > 0) {
+      let historyGrew = false;
       const byMessage = new Map<string, LiveTool[]>();
       for (const tool of turnTools) { const list = byMessage.get(tool.messageId) ?? []; list.push(tool); byMessage.set(tool.messageId, list); }
       this.items = this.items.map((item) => {
@@ -566,8 +574,11 @@ export class ConversationStore {
           type: "toolCall" as const, toolCallId: tool.toolCallId, toolName: tool.toolName, parentToolCallId: tool.parentToolCallId,
           ...(tool.arguments === undefined ? {} : { arguments: tool.arguments }),
         }));
-        return results.length === 0 && nestedCalls.length === 0 ? item : { ...item, content: [...item.content, ...nestedCalls, ...results] };
+        if (results.length === 0 && nestedCalls.length === 0) return item;
+        historyGrew = true;
+        return { ...item, content: [...item.content, ...nestedCalls, ...results] };
       });
+      if (historyGrew) this.trimHistory();
     }
     for (const [id, tool] of this.liveTools) {
       if (tool.turnId !== turnId) continue;

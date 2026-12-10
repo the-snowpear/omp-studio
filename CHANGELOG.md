@@ -7,10 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.16] - 2026-12-10
+
 ### Added
 
-- macOS 本地打包可在 Intel Mac 上原生构建 darwin-x64 应用、dmg 与更新 zip（`npm run pack:mac` 按宿主原生架构产出，交叉构建仍被拒绝；仅限本机从源码打包，暂未纳入官方发布资产）；Apple Silicon 的 arm64 产物不变。
-  The local macOS pack can now build a native darwin-x64 app, dmg and update zip on an Intel Mac (`npm run pack:mac` follows the native host arch, cross-builds remain refused; local source packaging only, not yet included in official release assets); arm64 output on Apple Silicon is unchanged.
+- Composer 未发送草稿支持重启恢复，侧栏标记有草稿的会话；支持的附件与引用独立保存，不持久化临时秘密值和进程内引用。
+  Restore unsent Composer drafts after restart and show draft indicators in the sidebar; persist supported attachments/references separately, but not ephemeral secrets or process-only references.
+- 新增会话引用、活动中心与生成速度图表，便于定位相关会话、查看后台活动和检查请求/生成过程。
+  Add session references, an Activity Center and generation-speed charts for locating conversations, reviewing background activity and inspecting request/generation intervals.
+- 兼容 Runtime 支持对话回退与撤销、已保存分支导航，以及不打断原会话的分叉；文件恢复仅针对 Runtime 跟踪且通过安全检查的变更。
+  Add compatible-Runtime rewind/undo, saved-branch navigation and forks that leave the source conversation running; file restoration is limited to safe, Runtime-tracked changes.
+- 终端新增可配置的右键菜单，支持剪贴板操作、全选、清屏与终端 URL；保留 TUI 鼠标上报的普通右键行为。
+  Add a configurable terminal context menu for clipboard actions, select all, clear and terminal URLs while preserving ordinary right-click for TUI mouse reporting.
+- macOS 本地源码打包可在 Intel Mac 上原生构建 darwin-x64 应用、DMG 与更新 ZIP；交叉构建仍被拒绝，官方发布仍仅提供 Apple Silicon。
+  Build local darwin-x64 apps, DMGs and update ZIPs natively from source on Intel Macs; cross-builds remain refused and official downloads remain Apple Silicon only.
+
+### Changed
+
+- 改进对话切换时的工作台状态、草稿与阅读位置保留；大型对话记录分段准备，不承诺固定提速比例。
+  Better preserve workbench state, drafts and reading position across conversation switches; prepare large transcripts in stages without claiming a fixed speedup.
+- Runtime patchset 更新至 `19.4.3-studio.6`；恢复时优先尝试复用现有 Bridge，并限制自动恢复与启动错误摘要。
+  Update the Runtime patchset to `19.4.3-studio.6`; recovery prefers an existing Bridge where possible and bounds automatic retries and startup error summaries.
+
+### Fixed
+
+- 修复分支回退/分叉、会话切换和过期读取可能导致的旧内容或错误工作区状态；保留来源会话流式任务。
+  Fix stale content or workspace state around branch rewind/fork, conversation switching and delayed reads; preserve streaming work in the source conversation.
+- 修复同名技能的身份混淆，并改进 Runtime 启动失败诊断与桌面活动提醒。
+  Prevent same-named skills from being confused and improve Runtime startup diagnostics and desktop activity notifications.
 
 ## [0.2.15] - 2026-12-08
 
@@ -880,7 +904,8 @@ Agent 改代码改嗨了、或者聊到第五轮发现方向歪了，以前想�
 
 - 初始正式版本发布，提供 OMP Studio 桌面工作台、Session 管理、审批模式与工具链集成。
 
-[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.15...HEAD
+[Unreleased]: https://github.com/the-snowpear/omp-studio/compare/v0.2.16...HEAD
+[0.2.16]: https://github.com/the-snowpear/omp-studio/compare/v0.2.15...v0.2.16
 [0.2.15]: https://github.com/the-snowpear/omp-studio/compare/v0.2.14...v0.2.15
 [0.2.10]: https://github.com/the-snowpear/omp-studio/compare/v0.2.9...v0.2.10
 [0.2.9]: https://github.com/the-snowpear/omp-studio/compare/v0.2.8...v0.2.9
