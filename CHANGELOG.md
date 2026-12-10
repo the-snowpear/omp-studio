@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.16] - 2026-12-10
+## [0.2.16] - 2026-12-11
 
 ### Added
 
@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Better preserve workbench state, drafts and reading position across conversation switches; prepare large transcripts in stages without claiming a fixed speedup.
 - Runtime patchset 更新至 `19.4.3-studio.6`；恢复时优先尝试复用现有 Bridge，并限制自动恢复与启动错误摘要。
   Update the Runtime patchset to `19.4.3-studio.6`; recovery prefers an existing Bridge where possible and bounds automatic retries and startup error summaries.
+- 更多 Runtime 设置现在有简体中文名称、说明和选项。切换语言时保留正在编辑的设置。
+  More Runtime settings now have Simplified Chinese names, descriptions and options. Switching languages preserves edits in progress.
 
 ### Fixed
 
@@ -35,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Fix stale content or workspace state around branch rewind/fork, conversation switching and delayed reads; preserve streaming work in the source conversation.
 - 修复同名技能的身份混淆，并改进 Runtime 启动失败诊断与桌面活动提醒。
   Prevent same-named skills from being confused and improve Runtime startup diagnostics and desktop activity notifications.
+- 修复长回复流式显示和切换会话时旧内容持续占用内存的问题。桌面工作台崩溃后会尝试重新加载窗口并连接原有后台会话，多次失败后可手动重试。
+  Release memory held by earlier renders during long replies and conversation switches. If the desktop workbench crashes, Studio tries to reload the window and reconnect to existing background sessions, then offers a manual retry if recovery keeps failing.
 
 ## [0.2.15] - 2026-12-08
 

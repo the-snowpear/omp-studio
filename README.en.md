@@ -50,7 +50,7 @@
 </p>
 
 > [!NOTE]
-> **0.2.16 · December 10, 2026** — Restart-recoverable Composer drafts, rewind and non-destructive forks, session references, an Activity Center, generation-speed charts and a terminal context menu; improved conversation switching and Runtime recovery. Bundled Runtime: `19.4.3-studio.6`. [Release notes](docs/releases/v0.2.16.md)
+> **0.2.16 · December 11, 2026** — Restore Composer drafts after restart, rewind or fork conversations, reference other sessions, and track activity and generation speed. This release also adds a terminal context menu and improves conversation switching, Runtime recovery and desktop window crash recovery. Bundled Runtime `19.4.3-studio.6`. [Release notes](docs/releases/v0.2.16.md)
 >
 > Screenshots use this version’s app components with isolated demo data. Accounts, model names and usage figures are examples. Bring your own model accounts; no provider keys are bundled.
 
