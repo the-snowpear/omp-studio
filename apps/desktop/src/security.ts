@@ -204,16 +204,16 @@ export function installNavigationGuards(
  * origin, which handed an XSS in the renderer the whole Electron permission
  * surface (device access, geolocation, MIDI, display capture, …).
  *
- * Evidence for the grants (grep over `apps/renderer/src`, 2026-10-30):
+ * Evidence for the grants (call sites in `apps/renderer/src`):
  * - `media` — microphone for Live audio / voice capture
  *   (`media/liveCapture.ts`, `media/AudioCapturePane.tsx` `getUserMedia({ audio })`).
  * - `local-fonts` — system font picker (`settings/typography.ts` `queryLocalFonts()`).
  * - `clipboard-sanitized-write` — `navigator.clipboard.writeText` copy actions
  *   across the workbench (paths, ids, transcripts).
+ * - `clipboard-read` — terminal context-menu and shortcut paste
+ *   (`terminalInteractions.ts` `navigator.clipboard.readText()`).
  *
  * Deliberately denied, with the reason the product does not need them:
- * - `clipboard-read` — nothing calls `navigator.clipboard.readText()`; paste
- *   arrives through DOM paste events, which need no permission.
  * - `notifications` — notifications are raised by Main (`chrome-notify.ts`)
  *   over a chrome IPC channel, never by a renderer `Notification` object.
  * - `fullscreen` / `pointerLock` — the window is driven by Main
@@ -230,6 +230,7 @@ export const RENDERER_PERMISSION_MATRIX: Readonly<Record<string, boolean>> = Obj
   media: true,
   "local-fonts": true,
   "clipboard-sanitized-write": true,
+  "clipboard-read": true,
 });
 
 /**

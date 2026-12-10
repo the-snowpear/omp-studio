@@ -657,6 +657,7 @@ describe("navigation and new-window policy", () => {
     };
     assert.equal(decide("file:///C:/app/index.html"), true);
     assert.equal(decide("file:///C:/app/index.html#/conversation"), true);
+    assert.equal(decide("file:///C:/app/index.html?dockHost=terminal", "clipboard-read"), true);
     assert.equal(decide("omp-artifact://library/report.html"), false);
     assert.equal(decide("https://evil.example/"), false);
     assert.equal(decide(undefined), false);
@@ -664,6 +665,10 @@ describe("navigation and new-window policy", () => {
     let granted = false;
     dev(undefined, "media", (value) => { granted = value; }, { requestingUrl: "http://localhost:5173/index.html" });
     assert.equal(granted, true);
+    dev(undefined, "clipboard-read", (value) => { granted = value; }, { requestingUrl: "http://localhost:5173/index.html" });
+    assert.equal(granted, true);
+    dev(undefined, "clipboard-read", (value) => { granted = value; }, { requestingUrl: "http://localhost:5174/index.html" });
+    assert.equal(granted, false);
   });
 
   test("permissions are granted one by one, never as a wildcard", () => {
@@ -677,9 +682,9 @@ describe("navigation and new-window policy", () => {
     assert.equal(decide("media"), true, "microphone for Live/voice capture");
     assert.equal(decide("local-fonts"), true, "settings reads system font families");
     assert.equal(decide("clipboard-sanitized-write"), true, "copy actions use navigator.clipboard.writeText");
+    assert.equal(decide("clipboard-read"), true, "terminal paste uses navigator.clipboard.readText");
     // Not used: denied instead of inherited from Electron's default.
     for (const permission of [
-      "clipboard-read",
       "notifications",
       "fullscreen",
       "pointerLock",
@@ -702,7 +707,7 @@ describe("navigation and new-window policy", () => {
     }
     // Every grant in the matrix is exercised above: a new entry has to bring
     // its own call site and its own assertion.
-    assert.deepEqual(Object.keys(RENDERER_PERMISSION_MATRIX).sort(), ["clipboard-sanitized-write", "local-fonts", "media"]);
+    assert.deepEqual(Object.keys(RENDERER_PERMISSION_MATRIX).sort(), ["clipboard-read", "clipboard-sanitized-write", "local-fonts", "media"]);
   });
 
   test("permissions are denied for untrusted documents even when allow-listed", () => {
@@ -725,6 +730,7 @@ describe("navigation and new-window policy", () => {
     ]) {
       assert.equal(decide("media", url), false, `media must be denied for ${url}`);
       assert.equal(decide("clipboard-sanitized-write", url), false, `clipboard must be denied for ${url}`);
+      assert.equal(decide("clipboard-read", url), false, `clipboard read must be denied for ${url}`);
     }
     assert.equal(isRendererPermissionAllowed("media", "file:///C:/app/index.html", "file:///C:/app/index.html"), true);
     assert.equal(isRendererPermissionAllowed("media", "file:///C:/app/index.html", "file:///C:/app/other.html"), false);
@@ -737,6 +743,12 @@ describe("navigation and new-window policy", () => {
       check(undefined, permission, origin, details);
     assert.equal(ask("media", "file://"), true);
     assert.equal(ask("clipboard-sanitized-write", "file://"), true);
+    assert.equal(ask("clipboard-read", "file://"), true);
+    assert.equal(ask("clipboard-read", "file://", { requestingUrl: entry }), true);
+    for (const url of ["file:///C:/app/other.html", "https://evil.example/", "omp-artifact://library/report.html", "omp-graphics://viewer/index.html"]) {
+      assert.equal(ask("clipboard-read", "file://", { requestingUrl: url }), false);
+      assert.equal(ask("clipboard-read", url), false);
+    }
     assert.equal(ask("media", "file://", { requestingUrl: entry }), true);
     assert.equal(ask("media", "file://", { requestingUrl: "file:///C:/app/other.html" }), false);
     assert.equal(ask("geolocation", "file://"), false);
@@ -746,6 +758,9 @@ describe("navigation and new-window policy", () => {
 
     const dev = createPermissionCheckHandler("http://localhost:5173");
     assert.equal(dev(undefined, "media", "http://localhost:5173"), true);
+    assert.equal(dev(undefined, "clipboard-read", "http://localhost:5173"), true);
+    assert.equal(dev(undefined, "clipboard-read", "http://evil.example"), false);
+    assert.equal(dev(undefined, "clipboard-read", "http://localhost:5173", { requestingUrl: "https://evil.example/" }), false);
     assert.equal(dev(undefined, "media", "http://evil.example"), false);
     assert.equal(dev(undefined, "usb", "http://localhost:5173"), false);
   });

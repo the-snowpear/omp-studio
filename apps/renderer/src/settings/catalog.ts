@@ -87,6 +87,7 @@ const localKeys: Array<[string, ActiveSettingsGroup, string, string?]> = [
   ["context.extended", "context", "settings.runtime.extendedContext", "extendedContext"], ["context.async", "context", "settings.runtime.asyncCompaction", "compaction.asyncEnabled"],
   ["context.order", "context", "settings.runtime.methodOrder", "compaction.methodOrder"], ["context.notes", "context", "settings.runtime.notesContext", "compaction.experimentalContextManagement"],
   ["edit.repair", "files", "settings.runtime.autoRepair", "edit.autoRepair.enabled"], ["plan.autosave", "tasks", "settings.runtime.planAutosave", "plan.autosave"],
+  ["terminal.rightClick", "files", "settings.terminal.rightClickBehavior", "terminalRightClickBehavior right click context menu copy paste terminal 右键 复制 粘贴 上下文菜单 集成终端"],
   ["plan.autosaveDir", "tasks", "settings.runtime.planAutosaveDir", "plan.autosaveDir"],
   ["modelRoles.judge", "models", "runtimeUpgrade.judgeModel", "modelRoles.judge"],
   ["images.questionTimeoutMs", "models", "runtimeUpgrade.timeout", "images.questionTimeoutMs"],

@@ -26,6 +26,7 @@ export type NotifyPolicy = "smart" | "unfocused" | "always";
 export type LongTaskThresholdMinutes = 3 | 5 | 10 | 15;
 /** Explorer 文件图标着色：`cat` 按类型着色，`tri` 全灰阶只留敏感文件警示。 */
 export type FileTypePalette = "cat" | "tri";
+export type TerminalRightClickBehavior = "menu" | "copyPaste";
 export type WebControlPosition = { readonly x: number; readonly y: number };
 
 export const CONVERSATION_WIDTH_MODES: readonly ConversationWidthMode[] = ["standard", "wide", "full", "custom"];
@@ -48,6 +49,7 @@ export interface AppSettings {
   readonly uiFontSize: number;
   readonly terminalFontFamily: string;
   readonly terminalFontSize: number;
+  readonly terminalRightClickBehavior: TerminalRightClickBehavior;
   readonly terminalTmuxCloseAction: "ask" | "hide" | "kill";
   readonly outputFontFamily: string;
   readonly outputFontSize: number;
@@ -104,6 +106,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   uiFontSize: 14,
   terminalFontFamily: "",
   terminalFontSize: 12,
+  terminalRightClickBehavior: "menu",
   terminalTmuxCloseAction: "ask",
   outputFontFamily: "",
   outputFontSize: 14,
@@ -200,6 +203,7 @@ function parseStoredSettings(raw: string | null): AppSettings {
       uiFontSize: fontSize(value.uiFontSize, 12, 20, 14),
       terminalFontFamily: typeof value.terminalFontFamily === "string" ? value.terminalFontFamily : "",
       terminalFontSize: fontSize(value.terminalFontSize, 8, 32, 12),
+      terminalRightClickBehavior: pick(value.terminalRightClickBehavior, ["menu", "copyPaste"] as const) ?? DEFAULT_APP_SETTINGS.terminalRightClickBehavior,
       terminalTmuxCloseAction: pick(value.terminalTmuxCloseAction, ["ask", "hide", "kill"] as const) ?? "ask",
       outputFontFamily: typeof value.outputFontFamily === "string" ? value.outputFontFamily : "",
       outputFontSize: fontSize(value.outputFontSize, 8, 32, 14),

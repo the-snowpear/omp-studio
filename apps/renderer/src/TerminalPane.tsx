@@ -6,7 +6,7 @@ import { useTerminalSessions, type TerminalSessions, type TerminalSession as Ses
 import { TerminalGraphicView } from "./TerminalGraphicView";
 import { TerminalRecordingControls } from "./recordings/TerminalRecordingControls";
 import { useSurfaceDocument } from "./dock/SurfaceContext";
-import { BrowserLinkMenu } from "./browser/browserLinks";
+import { useTerminalSurfaceMenu } from "./TerminalContextMenu";
 import { registerTerminalBrowserLinks } from "./browser/terminalBrowserLinks";
 import { useTmuxPanel } from "./tmux/TmuxPanel";
 /**
@@ -194,11 +194,18 @@ function XtermScreen({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const hoveredLink = useRef<string | null>(null);
-  const [linkMenu, setLinkMenu] = useState<{ url: string; x: number; y: number }>();
   const document = useSurfaceDocument();
   const { settings } = useAppSettings();
   const controlling = useHostControl();
   const writable = session.targetId !== null || !api.persistent || controlling;
+  const { onContextMenu, bindTerminal, menu } = useTerminalSurfaceMenu({
+    getTerminal: () => hosts.get(session.id)?.term,
+    hoveredLink,
+    behavior: settings.terminalRightClickBehavior,
+    writable,
+    ended: session.status === "ended",
+    visible: active,
+  });
 
   useEffect(() => {
     const node = containerRef.current;
@@ -236,6 +243,7 @@ function XtermScreen({
 
     host.term.options.disableStdin = session.status === "ended" || !writable;
     host.term.options.cursorBlink = session.status !== "ended" && writable;
+    const unbindShortcuts = bindTerminal(host.term);
     const links = registerTerminalBrowserLinks(host.term, url => { hoveredLink.current = url; });
     const observer = new MutationObserver(() => applyTheme(host.term));
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
@@ -243,8 +251,9 @@ function XtermScreen({
     return () => {
       observer.disconnect();
       links.dispose();
+      unbindShortcuts();
     };
-  }, [api, hosts, store, session.id, session.status, document, writable]);
+  }, [api, hosts, store, session.id, session.status, document, writable, bindTerminal]);
 
   useEffect(() => {
     const host = hosts.get(session.id);
@@ -288,7 +297,7 @@ function XtermScreen({
     };
   }, [active, api, hosts, session.id, writable]);
 
-  return <><div className="term-xterm" ref={containerRef} hidden={!active} onContextMenu={event => { if (hoveredLink.current) { event.preventDefault(); setLinkMenu({ url: hoveredLink.current, x: event.clientX, y: event.clientY }); } }} />{linkMenu ? <BrowserLinkMenu url={linkMenu.url} point={linkMenu} onClose={() => setLinkMenu(undefined)} /> : null}</>;
+  return <><div className="term-xterm" ref={containerRef} hidden={!active} onContextMenu={onContextMenu} />{menu}</>;
 }
 
 function termParentMissing(term: Terminal, node: HTMLDivElement): boolean {

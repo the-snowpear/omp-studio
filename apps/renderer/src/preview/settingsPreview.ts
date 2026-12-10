@@ -37,6 +37,7 @@ export const PREVIEW_APP_SETTINGS: AppSettings = {
   uiFontSize: 14,
   terminalFontFamily: "Cascadia Code",
   terminalFontSize: 13,
+  terminalRightClickBehavior: "menu",
   terminalTmuxCloseAction: "ask",
   outputFontFamily: "",
   outputFontSize: 15,
