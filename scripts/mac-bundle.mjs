@@ -1,5 +1,5 @@
 /**
- * macOS (darwin-arm64) packaging policy, shared by pack-mac, audit-mac and
+ * macOS (darwin-<arch>) packaging policy, shared by pack-mac, audit-mac and
  * their tests.
  *
  * The electron-builder configuration is derived in code from
@@ -14,11 +14,29 @@
  * machine.
  */
 
+import { renameSync, rmSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
-export const MAC_TARGET_PLATFORM = "darwin-arm64";
 export const MAC_ARCH = "arm64";
+export const MAC_TARGET_PLATFORM = `darwin-${MAC_ARCH}`;
+export const MAC_ARCHES = Object.freeze(["arm64", "x64"]);
+
+/** Only the two macOS architectures pack:mac can target; anything else is a typo, not a new platform. */
+export function assertMacArch(arch = MAC_ARCH) {
+  if (!MAC_ARCHES.includes(arch)) throw new Error(`Unsupported macOS arch: ${arch} (expected arm64 or x64)`);
+  return arch;
+}
+
+export function macTargetPlatform(arch = MAC_ARCH) {
+  return `darwin-${assertMacArch(arch)}`;
+}
+
+/** electron-builder's unpacked app directory for a build, relative to the output directory. */
+export function macUnpackedDirectory(arch = MAC_ARCH) {
+  return `mac-${assertMacArch(arch)}`;
+}
+
 export const MAC_APP_ID = "com.ompstudio.desktop";
 export const MAC_PRODUCT_NAME = "OMP Studio";
 export const MAC_APP_BUNDLE = `${MAC_PRODUCT_NAME}.app`;
@@ -27,21 +45,41 @@ export const MAC_EXECUTABLE = MAC_PRODUCT_NAME;
 export const MAC_MINIMUM_SYSTEM_VERSION = "13.0";
 export const MAC_CATEGORY = "public.app-category.developer-tools";
 export const ADHOC_IDENTITY = "-";
-/** electron-builder's unpacked app directory for an arm64 build, relative to the output directory. */
-export const MAC_UNPACKED_DIRECTORY = "mac-arm64";
+/** Default (arm64) unpacked directory; prefer macUnpackedDirectory(arch) for new callers. */
+export const MAC_UNPACKED_DIRECTORY = macUnpackedDirectory();
 
-export function macArtifactBaseName(version) {
-  return `OMP-Studio-${version}-macos-${MAC_ARCH}`;
+export function macArtifactBaseName(version, arch = MAC_ARCH) {
+  return `OMP-Studio-${version}-macos-${assertMacArch(arch)}`;
 }
 
 /** First install: drag to /Applications. Not part of the update catalog. */
-export function macDmgFileName(version) {
-  return `${macArtifactBaseName(version)}.dmg`;
+export function macDmgFileName(version, arch = MAC_ARCH) {
+  return `${macArtifactBaseName(version, arch)}.dmg`;
 }
 
 /** Update payload: the signed .app, zipped by ditto so symlinks and signature xattrs survive. */
-export function macUpdateZipFileName(version) {
-  return `${macArtifactBaseName(version)}.zip`;
+export function macUpdateZipFileName(version, arch = MAC_ARCH) {
+  return `${macArtifactBaseName(version, arch)}.zip`;
+}
+
+/** Require this build's artifacts before replacing or archiving a previous build. */
+export function finalizeMacBuildOutput({ outputDirectory, version, arch, artifactPaths }) {
+  const dmg = resolve(outputDirectory, macDmgFileName(version, arch));
+  if (!artifactPaths.some((path) => resolve(path) === dmg)) {
+    throw new Error(`electron-builder did not produce ${dmg} in this build.`);
+  }
+  const unpackedDirectory = join(outputDirectory, macUnpackedDirectory(arch));
+  // electron-builder omits the x64 suffix for its default architecture.
+  const builtDirectory = arch === "x64" ? join(outputDirectory, "mac") : unpackedDirectory;
+  const builtApp = join(builtDirectory, MAC_APP_BUNDLE);
+  if (!statSync(builtApp, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`electron-builder did not produce ${builtApp}.`);
+  }
+  if (builtDirectory !== unpackedDirectory) {
+    rmSync(unpackedDirectory, { recursive: true, force: true });
+    renameSync(builtDirectory, unpackedDirectory);
+  }
+  return join(unpackedDirectory, MAC_APP_BUNDLE);
 }
 
 /**
@@ -84,14 +122,20 @@ export function infoPlistStrings(table) {
   return `${Object.entries(table).map(([key, value]) => `${stringsLiteral(key)} = ${stringsLiteral(value)};`).join("\n")}\n`;
 }
 
-/** Windows-only native payloads that must not ride along in the macOS bundle. */
-export const MAC_FILE_EXCLUSIONS = Object.freeze([
-  "!**/node-pty/prebuilds/win32-*/**",
-  "!**/node-pty/prebuilds/darwin-x64/**",
-  "!**/node-pty/third_party/**",
-  "!**/node-pty/deps/**",
-  "!**/*.pdb",
-]);
+/** Native payloads that must not ride along in the macOS bundle: Windows prebuilds and the other macOS arch's node-pty prebuilds. */
+export function macFileExclusions(arch = MAC_ARCH) {
+  const foreignPlatforms = MAC_ARCHES.filter((other) => other !== assertMacArch(arch)).map((other) => `darwin-${other}`);
+  return Object.freeze([
+    "!**/node-pty/prebuilds/win32-*/**",
+    ...foreignPlatforms.map((platform) => `!**/node-pty/prebuilds/${platform}/**`),
+    "!**/node-pty/third_party/**",
+    "!**/node-pty/deps/**",
+    "!**/*.pdb",
+  ]);
+}
+
+/** Default-arch (arm64) exclusions; prefer macFileExclusions(arch) for new callers. */
+export const MAC_FILE_EXCLUSIONS = macFileExclusions();
 
 const WINDOWS_ONLY_KEYS = Object.freeze(["win", "nsis", "extraFiles", "artifactName", "publish", "forceCodeSigning"]);
 
@@ -102,18 +146,19 @@ function isWindowsIcon(pattern) {
 
 /**
  * @param {Record<string, any>} base   parsed packaging/electron-builder.yml
- * @param {{ outputDirectory: string, iconPath: string, localizedResourcesDirectory: string, sign: unknown }} options
+ * @param {{ outputDirectory: string, iconPath: string, localizedResourcesDirectory: string, sign: unknown, arch?: string }} options
  */
 export function deriveMacBuilderConfig(base, options) {
   if (!Array.isArray(base.extraFiles) || base.extraFiles.length === 0) {
     throw new Error("electron-builder.yml no longer lists the Runtime payload under extraFiles; update deriveMacBuilderConfig");
   }
+  const arch = assertMacArch(options.arch);
   const shared = Object.fromEntries(Object.entries(base).filter(([key]) => !WINDOWS_ONLY_KEYS.includes(key)));
   const artifactName = "OMP-Studio-${version}-macos-${arch}.${ext}";
   return {
     ...shared,
     directories: { ...base.directories, output: options.outputDirectory },
-    files: [...base.files, ...MAC_FILE_EXCLUSIONS],
+    files: [...base.files, ...macFileExclusions(arch)],
     asarUnpack: base.asarUnpack.filter((pattern) => !isWindowsIcon(pattern)),
     extraResources: [
       ...base.extraResources.filter((entry) => !isWindowsIcon(entry)),
@@ -125,7 +170,7 @@ export function deriveMacBuilderConfig(base, options) {
       { from: join(options.localizedResourcesDirectory, "zh_CN.lproj"), to: "zh_CN.lproj", filter: ["InfoPlist.strings"] },
     ],
     mac: {
-      target: [{ target: "dmg", arch: [MAC_ARCH] }],
+      target: [{ target: "dmg", arch: [arch] }],
       icon: options.iconPath,
       category: MAC_CATEGORY,
       minimumSystemVersion: MAC_MINIMUM_SYSTEM_VERSION,

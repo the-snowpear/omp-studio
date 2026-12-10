@@ -1,5 +1,5 @@
 /**
- * macOS pack pipeline for OMP Studio (darwin-arm64, ad hoc signed).
+ * macOS pack pipeline for OMP Studio (native darwin-arm64 or darwin-x64, ad hoc signed).
  *
  *   npm run pack:mac
  *
@@ -10,7 +10,7 @@
  * (scripts/audit-mac.mjs).
  *
  * Flags (as pack:win):
- *   --skip-host   reuse packages/runtime-installer/dist/artifacts/darwin-arm64
+ *   --skip-host   reuse packages/runtime-installer/dist/artifacts/darwin-<arch>
  *   --skip-build  skip `npm run build` (the preload is still bundled)
  *
  * packaging/electron-builder.yml is read, never written: the macOS
@@ -24,12 +24,10 @@ import process from "node:process";
 
 import { auditMacOutput, defaultMacOutputDirectory, desktopVersion } from "./audit-mac.mjs";
 import {
-  MAC_APP_BUNDLE,
-  MAC_ICONSET,
-  MAC_TARGET_PLATFORM,
-  MAC_UNPACKED_DIRECTORY,
   MAC_USAGE_DESCRIPTIONS_ZH,
+  MAC_ICONSET,
   deriveMacBuilderConfig,
+  finalizeMacBuildOutput,
   infoPlistStrings,
   macSignOptions,
   macUpdateZipFileName,
@@ -38,7 +36,7 @@ import {
 } from "./mac-bundle.mjs";
 import { npmInvocation, repositoryRoot, run } from "./omp-tooling.mjs";
 import { bundlePreload } from "./preload-bundle.mjs";
-import { assertNativeTargetBuild } from "./target-platform.mjs";
+import { assertNativeTargetBuild, resolveTargetPlatform, runtimeOsOf } from "./target-platform.mjs";
 import { assertLockedElectronVersion } from "./release-cache.mjs";
 
 const require = createRequire(import.meta.url);
@@ -48,8 +46,8 @@ function hasFlag(name) {
 }
 
 /** node-pty's npm tarball has shipped spawn-helper without its execute bit; every terminal then fails. */
-function makeNodePtyHelpersExecutable() {
-  for (const rel of [join("prebuilds", "darwin-arm64", "spawn-helper"), join("build", "Release", "spawn-helper")]) {
+function makeNodePtyHelpersExecutable(targetPlatform) {
+  for (const rel of [join("prebuilds", targetPlatform, "spawn-helper"), join("build", "Release", "spawn-helper")]) {
     const path = join(repositoryRoot, "node_modules", "node-pty", rel);
     if (existsSync(path)) chmodSync(path, 0o755);
   }
@@ -86,10 +84,12 @@ function prepareSigningEnvironment() {
 }
 
 async function main() {
-  if (process.platform !== "darwin" || process.arch !== "arm64") {
-    throw new Error("pack:mac builds the darwin-arm64 app on an Apple Silicon Mac.");
+  const targetPlatform = resolveTargetPlatform();
+  if (runtimeOsOf(targetPlatform) !== "darwin") {
+    throw new Error(`pack:mac builds a macOS app; target is ${targetPlatform}.`);
   }
-  assertNativeTargetBuild(MAC_TARGET_PLATFORM);
+  const macArch = targetPlatform.slice("darwin-".length);
+  assertNativeTargetBuild(targetPlatform);
   assertLockedElectronVersion();
 
   const skipHost = hasFlag("--skip-host") || process.env.OMP_PACK_SKIP_HOST === "1";
@@ -98,8 +98,8 @@ async function main() {
   const env = {
     ...process.env,
     OMP_TARGET_PLATFORM: "darwin",
-    OMP_TARGET_ARCH: "arm64",
-    OMP_INSTALLER_ARTIFACT_PLATFORM: MAC_TARGET_PLATFORM,
+    OMP_TARGET_ARCH: macArch,
+    OMP_INSTALLER_ARTIFACT_PLATFORM: targetPlatform,
   };
 
   if (!skipHost) {
@@ -127,7 +127,7 @@ async function main() {
   console.log("[pack:mac] Staging the signed Runtime and its public keys...");
   run(npm.command, [...npm.prefix, "run", "pack:mac:prepare"], { env });
 
-  makeNodePtyHelpersExecutable();
+  makeNodePtyHelpersExecutable(targetPlatform);
   console.log("[pack:mac] Rendering icon.icns and localized purpose strings...");
   const outputDirectory = defaultMacOutputDirectory();
   const { iconPath, localizedResourcesDirectory } = stageBuildResources(join(repositoryRoot, "outputs", "installer-mac-resources"));
@@ -137,6 +137,7 @@ async function main() {
   const entitlements = join(repositoryRoot, "packaging", "mac", "entitlements.mac.plist");
   const entitlementsInherit = join(repositoryRoot, "packaging", "mac", "entitlements.mac.inherit.plist");
   const config = deriveMacBuilderConfig(base, {
+    arch: macArch,
     outputDirectory,
     iconPath,
     localizedResourcesDirectory,
@@ -148,16 +149,15 @@ async function main() {
   console.log("[pack:mac] electron-builder (.app, ad hoc signature, .dmg)...");
   prepareSigningEnvironment();
   const { Arch, Platform, build } = require("electron-builder");
-  await build({ projectDir: repositoryRoot, targets: Platform.MAC.createTarget(["dmg"], Arch.arm64), config, publish: "never" });
-
+  const artifactPaths = await build({ projectDir: repositoryRoot, targets: Platform.MAC.createTarget(["dmg"], Arch[macArch]), config, publish: "never" });
   const version = desktopVersion();
-  const appPath = join(outputDirectory, MAC_UNPACKED_DIRECTORY, MAC_APP_BUNDLE);
-  const zipPath = join(outputDirectory, macUpdateZipFileName(version));
+  const appPath = finalizeMacBuildOutput({ outputDirectory, version, arch: macArch, artifactPaths });
+  const zipPath = join(outputDirectory, macUpdateZipFileName(version, macArch));
   console.log("[pack:mac] Update zip (ditto keeps symlinks and signature xattrs)...");
   rmSync(zipPath, { force: true });
   run("/usr/bin/ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", appPath, zipPath]);
 
-  const report = await auditMacOutput(outputDirectory, { version });
+  const report = await auditMacOutput(outputDirectory, { version, arch: macArch });
   console.log(`[pack:mac] Audit passed: ${report.appPath}`);
   for (const line of report.notes) console.log(`[pack:mac]   ${line}`);
 }

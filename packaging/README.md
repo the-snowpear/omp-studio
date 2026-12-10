@@ -87,20 +87,27 @@ AppImage 使用 `packaging/linux/AppRun`，保持 Chromium 沙箱启用；它不
 
 发布流程和完整产物表见 [releasing.md](../docs/releasing.md)。
 
-## macOS（darwin-arm64，ad hoc 签名）
+## macOS（darwin-arm64 / darwin-x64，ad hoc 签名）
 
-在 Apple Silicon Mac 上，从仓库根目录：
+在与目标架构一致的原生 Mac 上（arm64 包用 Apple Silicon、x64 包用 Intel Mac 且 Node 为原生 x64、不是 Rosetta 转译），从仓库根目录配置本地开发签名并打包：
 
 ```bash
-npm run pack:mac                  # 已有签名 Runtime 工件时：npm run pack:mac -- --skip-host
+npm run omp:keys                  # 首次生成本机开发密钥，之后复用
+keys="$HOME/Library/Application Support/omp-studio/keys"
+export OMP_RUNTIME_SIGNING_KEY="$keys/signing-private.pem"
+export OMP_RUNTIME_TRUSTED_PUBLIC_KEY="$keys/trusted-public.pem"
+export OMP_RUNTIME_SIGNING_KEY_ID="$(tr -d '[:space:]' < "$keys/key-id.txt")"
+npm run pack:mac                  # 已有同一密钥签名的 Runtime 工件时可加 -- --skip-host
 npm run pack:mac:audit            # 单独重跑审计
 ```
 
-前置同 `omp:build:host`（Xcode Command Line Tools、Rust、Bun ≥ 1.4.4、原生 arm64 Node），另用到系统自带的 `sips`、`iconutil`、`ditto`、`hdiutil`、`codesign`。产物在 `outputs/installer-mac/`（gitignore）：
+若用 `--skip-host` 复用官方签名的 Runtime，保持默认发布公钥，不设置上面的本机密钥环境变量。私钥只用于签名，不进入安装包。
 
-- `mac-arm64/OMP Studio.app`：ad hoc 签名的 bundle，审计对象。
-- `OMP-Studio-<ver>-macos-arm64.dmg`：首装用，拖进「应用程序」。
-- `OMP-Studio-<ver>-macos-arm64.zip`：整包更新载荷。用 `ditto` 打包，符号链接和签名 xattr 都能保留。
+前置同 `omp:build:host`（Xcode Command Line Tools、Rust、Bun ≥ 1.4.4、与目标一致的原生 Node），另用到系统自带的 `sips`、`iconutil`、`ditto`、`hdiutil`、`codesign`。`pack:mac` 按宿主原生架构（或 `OMP_TARGET_PLATFORM`/`OMP_TARGET_ARCH`，二者必须与宿主一致，交叉构建会被 `assertNativeTargetBuild` 拒绝）生成对应架构：arm64 产物在 `mac-arm64/`、`OMP-Studio-<ver>-macos-arm64.*`，x64 产物在 `mac-x64/`、`OMP-Studio-<ver>-macos-x64.*`。产物在 `outputs/installer-mac/`（gitignore）：
+
+- `mac-arm64/OMP Studio.app`（或 `mac-x64/OMP Studio.app`）：ad hoc 签名的 bundle，审计对象。
+- `OMP-Studio-<ver>-macos-arm64.dmg`（或 `-macos-x64.dmg`）：首装用，拖进「应用程序」。
+- `OMP-Studio-<ver>-macos-arm64.zip`（或 `-macos-x64.zip`）：整包更新载荷。用 `ditto` 打包，符号链接和签名 xattr 都能保留。
 
 要点：
 
@@ -110,14 +117,15 @@ npm run pack:mac:audit            # 单独重跑审计
 - **隐私用途字符串**：`Info.plist` 写明麦克风、本地网络、Apple 事件、文稿 / 桌面 / 下载、可移除宗卷与网络宗卷的用途，中文放在 `zh_CN.lproj/InfoPlist.strings`。缺了麦克风说明，首次录音时 TCC 会直接结束进程。
 - **首次打开**：ad hoc 包没有公证。macOS 15 起要到“系统设置 › 隐私与安全性”点“仍要打开”，或执行 `xattr -dr com.apple.quarantine "/Applications/OMP Studio.app"`。首启会把 Runtime 从包内复制到 `~/Library/Application Support/omp-studio/runtimes/`，并清除副本继承的 quarantine 标记（`apps/desktop/src/platform/quarantine.ts`）；包本身不动。
 - **ad hoc 的代价**：每次更新后签名身份都会变，麦克风、文件夹、本地网络授权会重新询问，钥匙串也会再次请求授权。换成 Developer ID 签名并公证后，这些都会解决。
+- **Intel 原生构建**：没有 arm64→x86_64 的 Mach-O 翻译，x64 包必须在 Intel Mac（原生 x64 Node/Bun/Rust 工具链）上原生构建：同一套 `pack:mac` 会按 `OMP_TARGET_ARCH=x64` 选 Electron x64 发行、node-pty 的 `darwin-x64` 预编译与签名的 darwin-x64 Runtime，`audit-mac` 按目标架构复验（`OMP_TARGET_ARCH=x64 npm run pack:mac:audit`）。在 Apple Silicon 上以 Rosetta x64 Node 跑构建会被 `assertNativeTargetBuild` 拒绝——它会打出转译工具链产物、架构与签名都不可信。在 arm64 机器上临时后处理已有 arm64 包的实验工具不在本流水线内，正式 Intel 发行以原生构建为准。
 
 `scripts/audit-mac.mjs` 任一项不满足即失败：
 
 - Info.plist 键齐全；
 - `Contents/` 只含标准条目；
 - renderer 与 CSP、入口、preload、托盘模板图都在；
-- 恰好一个 Runtime：arm64、`0755`，签名与 checksums 复验通过；
+- 恰好一个 Runtime：与目标架构一致的 Mach-O（arm64 或 x64）、`0755`，清单平台（`darwin-arm64`/`darwin-x64`）与签名、checksums 复验通过；
 - 只有公钥；
 - node-pty 的 `spawn-helper` 可执行，且不带 Windows 预编译；
 - `codesign --verify --deep --strict` 和 `hdiutil verify` 通过；
-- update zip 用 `ditto -x` 解出后，签名再验一次也通过。
+- DMG 只读挂载、ZIP 用 `ditto -x` 解包后，内部应用及 Runtime 的架构也与目标一致，Runtime 保持 `0755`，应用签名复验通过。

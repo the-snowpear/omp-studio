@@ -1,16 +1,23 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import {
   ADHOC_IDENTITY,
+  MAC_APP_BUNDLE,
   MAC_FILE_EXCLUSIONS,
   MAC_USAGE_DESCRIPTIONS,
   MAC_USAGE_DESCRIPTIONS_ZH,
   deriveMacBuilderConfig,
+  finalizeMacBuildOutput,
   infoPlistStrings,
   macDmgFileName,
+  assertMacArch,
+  macTargetPlatform,
+  macUnpackedDirectory,
+  macFileExclusions,
   macSignOptions,
   macUpdateZipFileName,
   parseBuilderYaml,
@@ -69,6 +76,46 @@ test("mac settings: arm64 dmg, ad hoc identity through the custom signer, macOS 
 test("artifact names follow the macos-arm64 release naming", () => {
   assert.equal(macDmgFileName("0.1.7"), "OMP-Studio-0.1.7-macos-arm64.dmg");
   assert.equal(macUpdateZipFileName("0.1.7"), "OMP-Studio-0.1.7-macos-arm64.zip");
+});
+
+test("x64 keeps the arm64 default and parameterises target, names and unpacked directory", () => {
+  const base = parseBuilderYaml(readFileSync(ymlPath, "utf8"));
+  const x64 = deriveMacBuilderConfig(base, { ...options, arch: "x64" });
+  assert.deepEqual(x64.mac.target, [{ target: "dmg", arch: ["x64"] }]);
+  assert.equal(macDmgFileName("0.1.7", "x64"), "OMP-Studio-0.1.7-macos-x64.dmg");
+  assert.equal(macUpdateZipFileName("0.1.7", "x64"), "OMP-Studio-0.1.7-macos-x64.zip");
+  assert.equal(macTargetPlatform("x64"), "darwin-x64");
+  assert.equal(macUnpackedDirectory("x64"), "mac-x64");
+  assert.equal(macUnpackedDirectory(), "mac-arm64");
+  assert.equal(macDmgFileName("0.1.7"), "OMP-Studio-0.1.7-macos-arm64.dmg");
+  assert.throws(() => assertMacArch("ppc"), /Unsupported macOS arch/u);
+  assert.throws(() => deriveMacBuilderConfig(base, { ...options, arch: "ppc" }), /Unsupported macOS arch/u);
+  assert.ok(x64.files.includes("!**/node-pty/prebuilds/darwin-arm64/**"), x64.files.join("\n"));
+  assert.ok(!x64.files.includes("!**/node-pty/prebuilds/darwin-x64/**"), x64.files.join("\n"));
+  assert.ok(macFileExclusions().includes("!**/node-pty/prebuilds/darwin-x64/**"));
+});
+
+test("a cancelled Intel build cannot repackage previous outputs", (t) => {
+  const outputDirectory = mkdtempSync(join(tmpdir(), "omp-mac-output-"));
+  t.after(() => rmSync(outputDirectory, { recursive: true, force: true }));
+  const version = "0.1.7";
+  const arch = "x64";
+  const previousApp = join(outputDirectory, "mac-x64", MAC_APP_BUNDLE);
+  const dmg = join(outputDirectory, macDmgFileName(version, arch));
+  mkdirSync(previousApp, { recursive: true });
+  writeFileSync(join(previousApp, "content"), "old application");
+  writeFileSync(dmg, "old image");
+
+  assert.throws(() => finalizeMacBuildOutput({ outputDirectory, version, arch, artifactPaths: [] }), /did not produce .*\.dmg in this build/u);
+  assert.equal(readFileSync(join(previousApp, "content"), "utf8"), "old application");
+  assert.equal(readFileSync(dmg, "utf8"), "old image");
+
+  const builtApp = join(outputDirectory, "mac", MAC_APP_BUNDLE);
+  mkdirSync(builtApp, { recursive: true });
+  writeFileSync(join(builtApp, "content"), "new application");
+  writeFileSync(dmg, "new image");
+  assert.equal(finalizeMacBuildOutput({ outputDirectory, version, arch, artifactPaths: [dmg] }), previousApp);
+  assert.equal(readFileSync(join(previousApp, "content"), "utf8"), "new application");
 });
 
 test("the signer never touches the Runtime payload and keeps the hardened runtime off for ad hoc", () => {

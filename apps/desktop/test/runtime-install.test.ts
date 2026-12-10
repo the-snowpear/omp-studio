@@ -49,10 +49,12 @@ async function writeArtifact(
   version: string,
   channel: "stable" | "canary" = "stable",
   content = `omp-${version}`,
+  platform = "win32-x64",
 ): Promise<string> {
   const directory = join(parent, version);
+  const entrypoint = platform.startsWith("win32-") ? "omp.exe" : "omp";
   await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, "omp.exe"), content);
+  await writeFile(join(directory, entrypoint), content);
   const manifest = `${JSON.stringify({
     runtimeVersion: version,
     upstreamVersion: "0.0.0",
@@ -62,15 +64,15 @@ async function writeArtifact(
     profile: "limited",
     capabilityHash: "capability-fixture",
     commandManifestHash: "command-fixture",
-    platform: "win32-x64",
-    entrypoint: "omp.exe",
+    platform,
+    entrypoint,
     channel,
   })}\n`;
   await writeFile(join(directory, "runtime-manifest.json"), manifest);
   const checksums = `${JSON.stringify({
     algorithm: "sha256",
     files: {
-      "omp.exe": createHash("sha256").update(content).digest("hex"),
+      [entrypoint]: createHash("sha256").update(content).digest("hex"),
       "runtime-manifest.json": createHash("sha256").update(manifest).digest("hex"),
     },
   })}\n`;
@@ -715,6 +717,37 @@ test("startup upgrades an older Runtime but preserves equal/newer versions and r
         } else assert.deepEqual(await installer.current(), before);
       }
     }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("startup replaces a same-version Runtime carried over from Apple Silicon to Intel", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-seed-platform-"));
+  try {
+    const version = "19.4.3-studio.1";
+    const arm64 = await writeArtifact(join(root, "arm64"), version, "stable", "Apple Silicon Runtime", "darwin-arm64");
+    const intelRoot = join(root, "x64");
+    await writeArtifact(intelRoot, version, "stable", "Intel Runtime", "darwin-x64");
+    const installer = new RuntimeInstaller(join(root, "installed"), {
+      trustedKeys: { "test-key": trustedPublicKey },
+      isRuntimeReferenced: candidate => candidate === version,
+    });
+    await installer.install(arm64);
+    await installer.activate(version, { selfCheck: passingSelfCheck });
+
+    const seed = () => seedManagedRuntimeFromArtifact({
+      backend: { installer, install: (directory, options) => installer.install(directory, options), activate: (candidate, options) => installer.activate(candidate, options) },
+      platform: "darwin-x64",
+      hasTrustedKey: true,
+      locateArtifact: createManagedArtifactLocator({ artifactRoot: intelRoot }),
+      activateOptions: { selfCheck: passingSelfCheck },
+    });
+    assert.equal(await seed(), "seeded");
+    const current = await installer.currentManifest();
+    assert.ok(current);
+    assert.equal(current.manifest.platform, "darwin-x64");
+    assert.equal(current.manifest.runtimeVersion, version);
+    assert.equal(await readFile(current.entrypointPath, "utf8"), "Intel Runtime");
+    assert.equal(await seed(), "already-installed");
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

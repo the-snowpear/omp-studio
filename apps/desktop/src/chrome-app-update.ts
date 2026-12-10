@@ -91,12 +91,14 @@ export function findWindowsInstallerAsset(
   };
 }
 
-/** The macOS first-install download: the arm64 dmg (the update zip is for the in-app updater). */
+/** The first-install DMG must match the desktop's CPU; never link an update ZIP. */
 export function findMacInstallerAsset(
   assets: readonly GitHubReleaseAsset[] = [],
+  arch: string = process.arch,
 ): { name: string; downloadUrl: string; size?: number | undefined } | undefined {
+  const suffix = `-macos-${arch}.dmg`;
   const dmg = assets.find((asset) =>
-    typeof asset.name === "string" && typeof asset.browser_download_url === "string" && /-macos-arm64\.dmg$/iu.test(asset.name));
+    typeof asset.name === "string" && typeof asset.browser_download_url === "string" && asset.name.toLowerCase().endsWith(suffix));
   if (dmg === undefined) return undefined;
   return {
     name: dmg.name!,
@@ -107,7 +109,7 @@ export function findMacInstallerAsset(
 
 export function findInstallerAsset(assets: readonly GitHubReleaseAsset[] = [], platform: NodeJS.Platform = process.platform, arch: string = process.arch) {
   if (platform === "win32") return findWindowsInstallerAsset(assets);
-  if (platform === "darwin") return findMacInstallerAsset(assets);
+  if (platform === "darwin") return findMacInstallerAsset(assets, arch);
   if (platform === "linux") {
     const asset = assets.find(asset => typeof asset.name === "string" && typeof asset.browser_download_url === "string" && asset.name.startsWith("OMP-Studio-") && asset.name.endsWith(`-linux-${arch}.AppImage`));
     if (asset) return { name: asset.name!, downloadUrl: asset.browser_download_url!, ...(typeof asset.size === "number" ? { size: asset.size } : {}) };
@@ -119,6 +121,7 @@ export async function checkGitHubReleaseUpdate(options: {
   readonly repo?: string | undefined;
   readonly currentVersion: string;
   readonly platform?: NodeJS.Platform | undefined;
+  readonly arch?: string | undefined;
   readonly fetcher?: ((url: string, init?: RequestInit) => Promise<Response>) | undefined;
   readonly timeoutMs?: number | undefined;
 }): Promise<AppUpdateInfo> {
@@ -154,7 +157,7 @@ export async function checkGitHubReleaseUpdate(options: {
 
     const latestVersion = data.tag_name.replace(/^v/iu, "").trim();
     const hasUpdate = compareSemver(latestVersion, options.currentVersion) > 0;
-    const asset = findInstallerAsset(data.assets ?? [], options.platform);
+    const asset = findInstallerAsset(data.assets ?? [], options.platform, options.arch);
 
     return {
       available: hasUpdate,

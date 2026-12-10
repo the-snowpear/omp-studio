@@ -44,11 +44,13 @@ test("builder container-specific architecture names match the signed Linux downl
 });
 
 test("packaging errors remain failures after electron-builder temporary-file cleanup", () => {
-  for (const [script, error] of [["pack-linux.mjs", /Build the linux-x64 Runtime on a native linux-x64 runner/u], ["pack-mac.mjs", /pack:mac builds the darwin-arm64 app/u]]) {
+  for (const [script, error] of [["pack-linux.mjs", /Build the linux-x64 Runtime on a native linux-x64 runner/u], ["pack-mac.mjs", new RegExp(`Unsupported target platform: ${process.platform}-ia32`, "u")]]) {
     const entry = new URL(`./${script}`, import.meta.url);
     const bootstrap = `import { createRequire } from "node:module";
       const require = createRequire(${JSON.stringify(entry.href)});
       await new (require("temp-file").TmpDir)().getTempFile();
+      delete process.env.OMP_TARGET_PLATFORM;
+      delete process.env.OMP_TARGET_ARCH;
       Object.defineProperty(process, "arch", { value: "ia32" });`;
     const result = spawnSync(process.execPath, ["--import", `data:text/javascript,${encodeURIComponent(bootstrap)}`, fileURLToPath(entry), "--skip-host", "--skip-build"], { encoding: "utf8", timeout: 30_000 });
     assert.match(result.stderr, error);
