@@ -18,9 +18,9 @@ export const PREVIEW_WSL_DISTROS: import("../../../desktop/src/remote/shared").W
   { name: "Debian", version: 2, running: false, isDefault: false },
 ];
 export const PREVIEW_SSH_TARGETS = [
-  { id: "demo-linux", name: "dev-linux", platform: "linux" as const },
-  { id: "demo-windows", name: "build-windows", platform: "win32" as const },
-  { id: "demo-mac", name: "studio-mac", platform: "darwin" as const },
+  { id: "demo-linux", name: "dev-linux", host: "prod-01.internal", user: "dev", port: 22, platform: "linux" as const, arch: "x64", lastDirectory: "/srv/prod-api" },
+  { id: "demo-windows", name: "build-windows", host: "win-ci.internal", user: "builder", port: 2222, platform: "win32" as const, arch: "x64", lastDirectory: "C:/src/omp-runner" },
+  { id: "demo-mac", name: "studio-mac", host: "mac-studio.local", user: "alex", port: 22, platform: "darwin" as const, arch: "arm64", lastDirectory: "/Users/alex/work" },
 ];
 
 export const PREVIEW_DESKTOP_RECOVERY = { version: "0.1.4" } as const;
@@ -54,6 +54,20 @@ export type PreviewThread = {
   unread?: number;
 };
 
+export type PreviewProjectRemote = {
+  kind: "ssh" | "wsl";
+  targetId: string;
+  name: string;
+  host: string;
+  user?: string;
+  port?: number;
+  distro?: string;
+  platform: "linux" | "win32" | "darwin";
+  arch?: string;
+  state: "connected" | "recovering" | "disconnected";
+  message?: string;
+};
+
 export type PreviewProject = {
   id: string;
   name: string;
@@ -67,6 +81,7 @@ export type PreviewProject = {
   attention: boolean;
   preview: "running" | "stopped" | "building";
   pinned?: boolean;
+  remote?: PreviewProjectRemote;
   threads: PreviewThread[];
 };
 
@@ -237,6 +252,54 @@ export function getPreviewProjects(zh = isZh()): PreviewProject[] {
         { id: "t7", title: zh ? "Mermaid 渲染优化与全屏缩放拖拽" : "Mermaid rendering optimization and fullscreen zoom & pan", time: "18m ago", msgs: 63, status: "running", hasSub: true, unread: 2 },
         { id: "t8", title: zh ? "DirectoryPicker IDE 风格目录选择器" : "DirectoryPicker IDE-style directory picker", time: "3d ago", msgs: 41, status: "idle" },
       ],
+    },
+    {
+      id: "p4", name: "prod-api", path: "/srv/prod-api",
+      branch: "release/2.4", worktree: null, dirty: 2, insertions: 84, deletions: 19, running: false,
+      attention: false, preview: "running",
+      remote: {
+        kind: "ssh",
+        targetId: "demo-linux",
+        name: "dev-linux",
+        host: "prod-01.internal",
+        user: "dev",
+        port: 22,
+        platform: "linux",
+        arch: "x64",
+        state: "connected",
+      },
+      threads: [
+        { id: "t17", title: zh ? "排查远端 gRPC 连接池超时告警" : "Investigate remote gRPC pool timeout alert", time: "14m ago", msgs: 18, status: "idle", recentlyEnded: true },
+        { id: "t18", title: zh ? "更新容器健康检查探针阈值" : "Tune container health probe thresholds", time: "2d ago", msgs: 9, status: "idle" },
+      ],
+    },
+    {
+      id: "p5", name: "ml-worker", path: "/home/dev/ml-worker",
+      branch: "main", worktree: null, dirty: 0, insertions: 0, deletions: 0, running: false,
+      attention: false, preview: "stopped",
+      remote: {
+        kind: "wsl",
+        targetId: "wsl:Ubuntu-24.04",
+        name: "Ubuntu-24.04",
+        host: "Ubuntu-24.04",
+        distro: "Ubuntu-24.04",
+        platform: "linux",
+        arch: "x64",
+        state: "connected",
+      },
+      threads: [
+        { id: "t19", title: zh ? "WSL 环境下验证 CUDA 推理吞吐" : "Verify CUDA inference throughput in WSL", time: "1d ago", msgs: 11, status: "idle" },
+      ],
+    },
+    {
+      id: "p6", name: "omp-runner", path: "C:/src/omp-runner",
+      branch: "main", worktree: null, dirty: 0, insertions: 0, deletions: 0, running: false,
+      attention: false, preview: "stopped",
+      remote: {
+        kind: "ssh", targetId: "demo-windows", name: "build-windows", host: "win-ci.internal",
+        user: "builder", port: 2222, platform: "win32", arch: "x64", state: "recovering",
+      },
+      threads: [],
     },
   ];
   return projects.map(project => ({ ...project, threads: [

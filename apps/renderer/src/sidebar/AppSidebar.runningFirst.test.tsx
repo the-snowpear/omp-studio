@@ -85,7 +85,7 @@ function renderHistory(entries: ReturnType<typeof entryOf>[], phases: Record<str
     skillsOpen: false,
     explorerOpen: false,
     projectListExpanded: true,
-    expandedProjects: new Set([String(workspaceId)]),
+    expandedProjects: new Set([`local:${workspaceId}`]),
     projectHistories: {
       [String(workspaceId)]: {
         status: "ready",

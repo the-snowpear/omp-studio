@@ -6,6 +6,8 @@ import { revealMainWindow } from "../dock/SurfaceContext";
 import { useDockEngine } from "../dock/DockContext";
 import { DockRailToggle } from "../dock/DockRegions";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
+import { RemoteHostPill } from "../workspaces/RemoteHostPill";
+import { buildRemoteHostBadge } from "../workspaces/remoteHostBadge";
 import { useSessionTitles } from "../history/useSessionTitles";
 import { SessionTitleMark } from "../history/SessionTitleMark";
 import { previewSessionTitle } from "../preview/sessionTitlePreview";
@@ -133,6 +135,40 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
   const previewHit = findPreviewThread(chrome.previewThreadId, zh);
   const realActiveWorkspace = state.model.workspaces?.workspaces.find(workspace => workspace.workspaceId === conversation?.document.ref.workspaceId)
     ?? state.model.workspaces?.workspaces.find(workspace => workspace.active);
+  const remoteBadge = useMemo(() => {
+    if (preview) {
+      const remote = previewProject?.remote;
+      if (!remote) return undefined;
+      return buildRemoteHostBadge(
+        {
+          id: remote.targetId,
+          kind: remote.kind,
+          distro: remote.distro,
+          name: remote.name,
+          host: remote.host,
+          user: remote.user,
+          port: remote.port,
+          platform: remote.platform,
+          arch: remote.arch,
+        },
+        { id: remote.targetId, state: remote.state, platform: remote.platform, arch: remote.arch, message: remote.message },
+        zh,
+        { isPreview: true },
+      );
+    }
+    if (executionTarget.id === null) return undefined;
+    const profile = executionTarget.inventory.profiles.find((item) => item.id === executionTarget.id);
+    const status = executionTarget.inventory.statuses.find((item) => item.id === executionTarget.id);
+    if (!profile) {
+      return buildRemoteHostBadge(
+        { id: executionTarget.id, kind: executionTarget.kind === "wsl" ? "wsl" : "ssh", name: executionTarget.name, host: executionTarget.name },
+        status,
+        zh,
+        { ...(executionTarget.syncError ? { syncError: executionTarget.syncError } : {}) },
+      );
+    }
+    return buildRemoteHostBadge(profile, status, zh, { ...(executionTarget.syncError ? { syncError: executionTarget.syncError } : {}) });
+  }, [preview, previewProject?.remote, executionTarget.id, executionTarget.kind, executionTarget.name, executionTarget.inventory, executionTarget.syncError, zh]);
   // 与侧栏项目树同一顺序，避免「切换项目」菜单在每次切换后重排。
   const switchProjectOptions = useMemo(
     () => sidebarProjectOrder(state.model.workspaces),
@@ -161,9 +197,13 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
 
   useEffect(() => {
     if (openMenu === null) return;
-    const close = () => setOpenMenu(null);
+    const close = (event: MouseEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.(".crumb-popover, .crumb-menu, .tb-overflow-menu, .telemetry-pop, .tb-overflow")) return;
+      setOpenMenu(null);
+    };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
+      if (event.key === "Escape") setOpenMenu(null);
     };
     window.addEventListener("mousedown", close);
     window.addEventListener("keydown", onKey);
@@ -200,16 +240,49 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
     {preview ? getPreviewProjects(zh).map((project) => (
       <MenuItem
         key={project.id}
-        icon="folder-open"
+        icon={project.remote ? (project.remote.kind === "wsl" ? "layers" : "server") : "folder-open"}
         current={project.id === chrome.previewProjectId}
         hint={project.id === chrome.previewProjectId ? t("shell.current") : project.branch}
         onClick={() => finish(() => chrome.onSelectPreviewProject(project.id))}
       >
-        {project.name}
+        <span>{project.name}</span>
+        {project.remote ? (
+          <RemoteHostPill
+            size="compact"
+            className="menu-item-remote-pill"
+            badge={buildRemoteHostBadge(
+              {
+                id: project.remote.targetId,
+                kind: project.remote.kind,
+                distro: project.remote.distro,
+                name: project.remote.name,
+                host: project.remote.host,
+                user: project.remote.user,
+                port: project.remote.port,
+                platform: project.remote.platform,
+                arch: project.remote.arch,
+              },
+              { id: project.remote.targetId, state: project.remote.state, platform: project.remote.platform, arch: project.remote.arch, message: project.remote.message },
+              zh,
+              { isPreview: true },
+            )}
+          />
+        ) : null}
       </MenuItem>
     )) : (
       <>
-        {switchProjectOptions.map((workspace) => (
+        {chrome.unifiedProjects && chrome.onOpenUnifiedProject ? chrome.unifiedProjects.map((item) => (
+          <MenuItem
+            key={item.key}
+            icon={item.targetKind === "ssh" ? "server" : item.targetKind === "wsl" ? "layers" : "folder-open"}
+            current={item.active}
+            {...(item.active ? { hint: t("shell.current") } : {})}
+            onClick={() => finish(() => chrome.onOpenUnifiedProject!(item))}
+          >
+            <span>{item.name}</span>
+            {item.badge ? <RemoteHostPill badge={item.badge} size="compact" className="menu-item-remote-pill" /> : null}
+          </MenuItem>
+        )) : switchProjectOptions.map((workspace) => (
           <MenuItem
             key={workspace.workspaceId}
             icon="folder-open"
@@ -220,11 +293,13 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
             {workspace.name}
           </MenuItem>
         ))}
-        {!switchProjectOptions.length ? (
+        {!(chrome.unifiedProjects ? chrome.unifiedProjects.length : switchProjectOptions.length) ? (
           <MenuItem icon="folder-open" disabled title={t("shell.noProjects")}>{t("shell.noProjects")}</MenuItem>
         ) : null}
       </>
     )}
+    <div className="menu-sep" />
+    <MenuItem icon="plus" onClick={() => finish(chrome.onCreateProject)}>{t("shell.newProject")}</MenuItem>
     <div className="menu-sep" />
     <MenuItem
       icon="external"
@@ -275,10 +350,12 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
     }}>
       {windowed ? null : <div className="tb-left">
         <nav className="tb-crumb" aria-label={t("shell.currentLocation")}>
+          {remoteBadge ? <RemoteHostPill badge={remoteBadge} interactive onOpenPopover={() => setOpenMenu(null)} /> : null}
           <CrumbMenu
             id="project"
             openId={openMenu}
             onToggle={setOpenMenu}
+            label={crumbProject}
             tip={t("shell.project")}
             menu={projectMenu(run)}
           >
@@ -291,6 +368,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
             id="branch"
             openId={openMenu}
             onToggle={setOpenMenu}
+            label={crumbBranch}
             tip={t("shell.branch")}
             menu={branchMenu(run)}
           >
@@ -364,8 +442,8 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
           onClick={() => run(chrome.onHandoffThread)}
         ><Icon name="handoff" /></button>
       </div>}
-      <button className="icon-btn lg" data-tip={t("nav.agentHub")} aria-label="Agent Hub" onClick={() => onRoute("agent-hub")}><Icon name="bot" extra="lg" /></button>
-      <button className="icon-btn" data-tip={t("nav.history")} aria-label={t("nav.history")} onClick={() => onRoute("history")}><Icon name="history" /></button>
+      <button className="icon-btn lg tb-secondary-action" data-tip={t("nav.agentHub")} aria-label="Agent Hub" onClick={() => onRoute("agent-hub")}><Icon name="bot" extra="lg" /></button>
+      <button className="icon-btn tb-secondary-action" data-tip={t("nav.history")} aria-label={t("nav.history")} onClick={() => onRoute("history")}><Icon name="history" /></button>
       <div className="tb-right">
         <div className="tb-overflow" onMouseDown={event => event.stopPropagation()}>
           <button type="button" className="icon-btn" aria-label={t("common.more")} data-tip={t("common.more")} aria-haspopup="menu" aria-expanded={openMenu === "overflow" || openMenu === "overflow-tokens" || openMenu === "overflow-context"} onClick={() => setOpenMenu(openMenu?.startsWith("overflow") ? null : "overflow")}><Icon name="more" /></button>
@@ -490,7 +568,8 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
     </header>
     <ConversationFloatingHeader title={crumbThread} titleRow={titleRow}
       timeTravel={<TimeTravelEntry client={client ?? undefined} onOpen={() => { revealMainWindow(); onRoute("history"); }} />}
-      source={{ project: crumbProject, branch: crumbBranch, path: preview ? previewProject?.path : realActiveWorkspace?.root, connection: executionTarget.id === null ? undefined : executionTarget.name }}
+      source={{ project: crumbProject, branch: crumbBranch, path: preview ? previewProject?.path : realActiveWorkspace?.root, connection: preview ? previewProject?.remote?.name : (executionTarget.id === null ? undefined : executionTarget.name) }}
+      remoteBadge={remoteBadge}
       status={floatingStatus} onDetailsChange={setFloatingDetails}
       windowed={windowed} projectMenu={close => projectMenu(action => { close(); run(action); }, true)} branchMenu={close => branchMenu(action => { close(); run(action); }, true)}
       threadActions={{ disabled: preview || !sessionLive || !!liveSnapshot?.isCompacting, forkDisabled: !forkLive || forkBusy, reason: preview ? t("common.unavailableInPreview") : sessionActionReason, onFork: () => run(chrome.onForkThread), onHandoff: () => run(chrome.onHandoffThread) }}

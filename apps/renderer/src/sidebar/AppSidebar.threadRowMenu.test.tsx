@@ -64,7 +64,7 @@ function baseChrome() {
     skillsOpen: false,
     explorerOpen: false,
     projectListExpanded: true,
-    expandedProjects: new Set([String(workspaceId)]),
+    expandedProjects: new Set([`local:${workspaceId}`]),
     provisionalThreads: [],
     activeProvisionalSessionId: undefined,
     theme: "light",

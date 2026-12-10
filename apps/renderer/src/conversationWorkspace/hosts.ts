@@ -2,6 +2,7 @@ import type { SessionTitleRow } from "@omp-studio/studio-protocol";
 import type { PanelHosts } from "../dock/hosts";
 import type { DockStore } from "../dock/store";
 import type { PanelDefinition } from "../dock/types";
+import type { RemoteHostBadgeInfo } from "../workspaces/remoteHostBadge";
 
 type Part = "element" | "title" | "actions";
 export type ConversationHost = {
@@ -11,7 +12,12 @@ export type ConversationHost = {
 };
 export type ConversationHostSlots = Record<Part, HTMLElement>;
 /** What a conversation's tab shows. The conversation publishes it; it is never persisted. */
-export type ConversationTabInfo = { title: string; titleRow: SessionTitleRow | undefined; status: { tone: "running" | "waiting" | "error"; label: string } | undefined };
+export type ConversationTabInfo = {
+  title: string;
+  titleRow: SessionTitleRow | undefined;
+  status: { tone: "running" | "waiting" | "error"; label: string } | undefined;
+  remoteBadge?: RemoteHostBadgeInfo | undefined;
+};
 /** What a tool window's tab shows, published by the dock that owns the window. */
 export type ToolTabInfo = { windowId: string; title: string; mark: PanelDefinition; count: number; closeTip: string; focus: () => void; close: () => void };
 
@@ -20,6 +26,12 @@ const NON_SCROLLABLE_TAGS = new Set(["SPAN", "CODE", "A", "I", "B", "EM", "STRON
 function sameConversationTab(a: ConversationTabInfo | undefined, b: ConversationTabInfo): boolean {
   if (!a || a.title !== b.title) return false;
   if ((a.status?.tone ?? "") !== (b.status?.tone ?? "") || (a.status?.label ?? "") !== (b.status?.label ?? "")) return false;
+  if (
+    (a.remoteBadge?.targetId ?? "") !== (b.remoteBadge?.targetId ?? "")
+    || (a.remoteBadge?.name ?? "") !== (b.remoteBadge?.name ?? "")
+    || (a.remoteBadge?.tone ?? "") !== (b.remoteBadge?.tone ?? "")
+    || (a.remoteBadge?.tooltip ?? "") !== (b.remoteBadge?.tooltip ?? "")
+  ) return false;
   if (a.titleRow === b.titleRow) return true;
   if (!a.titleRow || !b.titleRow || a.titleRow.state !== b.titleRow.state) return false;
   if (a.titleRow.state !== "available" || b.titleRow.state !== "available") return true;

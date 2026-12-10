@@ -102,11 +102,15 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
     const cached = mdi?.store.catalog(executionTarget.id);
     const workspaceId = mdi?.document.ref.workspaceId ?? cached?.activeWorkspaceId;
     const workspaces = cached && workspaceId ? { ...cached, activeWorkspaceId: workspaceId as WorkspaceId, workspaces: cached.workspaces.map(workspace => ({ ...workspace, active: workspace.workspaceId === workspaceId })) } : cached;
-    const history = mdi && workspaceId ? mdi.store.history(executionTarget.id).getSnapshot()[workspaceId]?.model : undefined;
+    const history = mdi && workspaceId ? mdi.store.history(executionTarget.id).getProject(workspaceId as WorkspaceId)?.model : undefined;
     return { loading: true, model: { ...(workspaces ? { workspaces } : {}), ...(history ? { history } : {}) }, events: [], route: "workbench" as const };
   });
   const dispatch = useCallback((action: Action) => setState(current => reduce(current, action)), [setState]);
-  useEffect(() => { if (state.model.workspaces && mdi) mdi.store.rememberCatalog(executionTarget.id, state.model.workspaces); }, [state.model.workspaces, mdi?.store, executionTarget.id]);
+  useEffect(() => {
+    if (!state.model.workspaces) return;
+    if (mdi) mdi.store.rememberCatalog(executionTarget.id, state.model.workspaces);
+    executionTarget.reportCatalog(executionTarget.id, state.model.workspaces);
+  }, [state.model.workspaces, mdi?.store, executionTarget.id, executionTarget.reportCatalog]);
   const [targetRoute, setTargetRoute] = useTargetMemory<Route>("route", initialRouteFromSettings);
   const route = mdi?.document.route ?? targetRoute;
   const setRoute = useCallback((next: Route) => {
@@ -327,7 +331,7 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   );
   return (
     <>
-        <RemoteScopeNotice />
+        <RemoteScopeNotice route={route} />
         <ShellReadinessContext.Provider value={!state.loading || draftInteractiveReady}>{body}</ShellReadinessContext.Provider>
         {(!mdi || mdi.active) ? <OnboardingHost /> : null}
     </>

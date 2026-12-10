@@ -397,6 +397,11 @@ img.profile-edit-avatar-img { display: block; }
 }
 .avatar-crop-foot { justify-content: space-between; }
 
+.home-projects-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+}
 .proj-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
@@ -428,7 +433,8 @@ img.profile-edit-avatar-img { display: block; }
 .proj-card .pc-name { font-weight: var(--fw-semibold); font-size: var(--fs-14); display: flex; align-items: center; gap: var(--sp-8); }
 .proj-card .pc-icon { width: 20px; height: 20px; border-radius: 5px; flex: none; object-fit: contain; }
 .proj-card .pc-path { display: block; font-family: var(--font-mono); font-size: var(--fs-11); color: var(--text-3); margin: 2px 0 var(--sp-10); }
-.proj-card .pc-flags { display: flex; flex-wrap: wrap; gap: var(--sp-6); }
+.proj-card .pc-flags { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-6); }
+.proj-card[aria-busy="true"] { cursor: progress; }
 .proj-card .pc-foot {
   display: flex; align-items: center; gap: var(--sp-8);
   margin-top: var(--sp-10); padding-top: var(--sp-10);

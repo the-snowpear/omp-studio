@@ -1,13 +1,14 @@
 import { readFile, mkdir, writeFile, rename } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, posix, win32 } from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import type { ClientEvent } from "@omp-studio/client-contract";
+import { isDeepStrictEqual } from "node:util";
+import type { ClientEvent, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { attachRemote, deployRemote, probeRemote, type RemoteEnvironment, type RemoteInstallation } from "./deploy.js";
 import { assertDistroName, listWslDistributions } from "./wsl.js";
 import { targetNoun } from "./shared.js";
-import { sshArguments } from "./platform.js";
-import type { RemoteConnectionProfile, RemoteConnectionStatus, RemoteCredentials, RemoteDirectoryList, RemoteInventory } from "./shared.js";
+import { sshArguments, stripInlineSshPassword } from "./platform.js";
+import type { RemoteConnectionProfile, RemoteConnectionStatus, RemoteCredentials, RemoteDirectoryList, RemoteInventory, RemoteWorkspaceBookmark } from "./shared.js";
 import type { SshRemoteTransport } from "./transport.js";
 import { createPasswordAuthentication, type SshAuthentication } from "./authentication.js";
 import { connectionCancelled, connectionFailure, RemoteConnectionError } from "./errors.js";
@@ -15,10 +16,60 @@ import { RemoteRequestTimeout, type RemoteAttachment } from "./wire.js";
 import type { PreparationProgress } from "./environment-installer.js";
 import { desktopText } from "../desktop-language-shared.js";
 
+interface StoredRemoteConnectionProfile extends RemoteConnectionProfile {
+  localProxyNeedsUpdate?: true;
+}
+
+function proxyCredentialsMessage(): string {
+  return desktopText("本机代理地址不能包含认证信息，请改用系统代理后重新保存连接", "Local proxy addresses cannot contain credentials. Switch to the system proxy and save this connection again.");
+}
+function hasProxyCredentials(proxy: URL | null): boolean {
+  return Boolean(proxy?.username || proxy?.password);
+}
+
 function wslProfile(distro: string, previous?: RemoteConnectionProfile): RemoteConnectionProfile {
-  return { kind: "wsl", id: "wsl-" + distro, name: distro, host: distro, distro, networkMode: "remote-first",
-    ...(previous?.installationApproved ? { installationApproved: true } : {}), ...(previous?.lastDirectory ? { lastDirectory: previous.lastDirectory } : {}),
-    ...(previous?.platform ? { platform: previous.platform } : {}), ...(previous?.arch ? { arch: previous.arch } : {}) };
+  return { kind: "wsl", id: "wsl-" + distro, name: distro, host: distro, distro, networkMode: "remote-first", workspaces: [],
+    ...(previous?.installationApproved === true ? { installationApproved: true } : {}),
+    ...(typeof previous?.lastDirectory === "string" && previous.lastDirectory ? { lastDirectory: previous.lastDirectory } : {}),
+    ...(typeof previous?.platform === "string" ? { platform: previous.platform } : {}),
+    ...(typeof previous?.arch === "string" ? { arch: previous.arch } : {}) };
+}
+function readSshProfile(value: RemoteConnectionProfile): RemoteConnectionProfile {
+  const { kind, id, name, host, user, port, platform, arch, authMode, installRoot, networkMode, localProxyUrl, installationApproved, lastDirectory } = value;
+  if (typeof id !== "string" || !id || typeof host !== "string") throw new Error("Invalid saved SSH connection");
+  const destination = stripInlineSshPassword(host);
+  const profile: RemoteConnectionProfile = {
+    id, name: typeof name === "string" && name.trim() ? name.replaceAll(host, destination) : destination, host: destination,
+    ...(kind === "ssh" ? { kind } : {}),
+    ...(typeof user === "string" ? { user } : {}),
+    ...(typeof port === "number" ? { port } : {}),
+    ...(typeof platform === "string" ? { platform } : {}),
+    ...(typeof arch === "string" ? { arch } : {}),
+    ...(typeof authMode === "string" ? { authMode } : {}),
+    ...(typeof installRoot === "string" ? { installRoot } : {}),
+    ...(typeof networkMode === "string" ? { networkMode } : {}),
+    ...(typeof localProxyUrl === "string" ? { localProxyUrl } : {}),
+    ...(typeof installationApproved === "boolean" ? { installationApproved } : {}),
+    ...(typeof lastDirectory === "string" ? { lastDirectory } : {}),
+  };
+  sshArguments(profile);
+  return profile;
+}
+function bookmarkText(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0 && !value.includes("\0");
+}
+function readWorkspaces(value: unknown): RemoteWorkspaceBookmark[] {
+  if (!Array.isArray(value)) return [];
+  const workspaces = new Map<string, RemoteWorkspaceBookmark>();
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const { workspaceId, name, root, lastOpenedAt } = item as Record<string, unknown>;
+    if (!bookmarkText(workspaceId) || !bookmarkText(name) || !bookmarkText(root) || workspaces.has(workspaceId)) continue;
+    if (!posix.isAbsolute(root) && !win32.isAbsolute(root)) continue;
+    const opened = typeof lastOpenedAt === "string" && Number.isFinite(Date.parse(lastOpenedAt));
+    workspaces.set(workspaceId, { workspaceId, name, root, ...(opened ? { lastOpenedAt } : {}) });
+  }
+  return [...workspaces.values()];
 }
 function wslDisconnected(): string {
   return desktopText("WSL 已断开。发行版空闲后可能停止，未完成的任务会中断。", "WSL disconnected. The distribution may stop when idle and interrupt unfinished tasks.");
@@ -42,7 +93,7 @@ export interface RemoteMaintenance {
 const backend = { probeRemote, deployRemote, attachRemote, createPasswordAuthentication };
 
 export class RemoteConnectionManager {
-  readonly #profiles = new Map<string, RemoteConnectionProfile>();
+  readonly #profiles = new Map<string, StoredRemoteConnectionProfile>();
   readonly #status = new Map<string, RemoteConnectionStatus>();
   readonly #prepared = new Map<string, PreparedRemote>();
   readonly #live = new Map<string, LiveRemote>();
@@ -65,7 +116,15 @@ export class RemoteConnectionManager {
   constructor(readonly path: string, readonly bundleDirectory: string, readonly services = backend, readonly helperDirectory = join(dirname(bundleDirectory), "ssh-askpass"), readonly recovery = REMOTE_RECOVERY_POLICY, readonly options: RemoteManagerOptions = {}) {}
   onChanged(listener: () => void): () => void { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
   onEvent(listener: (value: { id: string; generation: number; event: ClientEvent }) => void): () => void { this.#events.add(listener); return () => { this.#events.delete(listener); }; }
-  async list(): Promise<RemoteInventory> { await this.#load(); return { profiles: [...this.#profiles.values()], statuses: [...this.#status.values()], activeId: this.activeId }; }
+  async list(): Promise<RemoteInventory> {
+    await this.#load();
+    const statuses = [...this.#status.values()].map(status =>
+      status.state === "failed" && this.#profiles.get(status.id)?.localProxyNeedsUpdate
+        ? { ...status, message: proxyCredentialsMessage() }
+        : status
+    );
+    return { profiles: [...this.#profiles.values()], statuses, activeId: this.activeId };
+  }
 
   async ensureWsl(distro: string): Promise<RemoteConnectionProfile> {
     assertDistroName(distro);
@@ -77,6 +136,11 @@ export class RemoteConnectionManager {
   }
   async save(input: Omit<RemoteConnectionProfile, "id"> & { id?: string }): Promise<RemoteConnectionProfile> {
     await this.#load();
+    if (input.localProxyUrl) {
+      const proxy = URL.parse(input.localProxyUrl);
+      if (hasProxyCredentials(proxy)) throw new Error(proxyCredentialsMessage());
+      if (!proxy || !["http:", "https:", "socks5:", "socks5h:"].includes(proxy.protocol)) throw new Error(desktopText("不支持的本机代理类型", "Unsupported local proxy type"));
+    }
     if (input.kind === "wsl") {
       assertDistroName(input.distro);
       const profile = wslProfile(input.distro);
@@ -91,7 +155,6 @@ export class RemoteConnectionManager {
     sshArguments(input);
     if (!input.name?.trim() || input.name.length > 80) throw new Error("Connection name is required");
     if (input.networkMode && !["remote-first", "remote-only", "local-only"].includes(input.networkMode)) throw new Error("Unsupported network mode");
-    if (input.localProxyUrl && !["http:", "https:", "socks5:", "socks5h:"].includes(new URL(input.localProxyUrl).protocol)) throw new Error(desktopText("不支持的本机代理类型", "Unsupported local proxy type"));
     if (input.authMode !== undefined && input.authMode !== "agent" && input.authMode !== "password") throw new Error("Unsupported SSH authentication method");
     if (input.authMode === "password" && !input.user?.trim()) throw new Error(desktopText("账密连接需要填写用户名", "Username is required for password authentication"));
     if (input.user?.trim() && input.host.includes("@")) throw new Error(desktopText("使用独立用户名字段时，主机中请勿重复填写 user@", "Do not include user@ in Host when using the separate Username field"));
@@ -101,7 +164,17 @@ export class RemoteConnectionManager {
     if (this.#live.has(id) || this.#connecting.has(id) || this.#disconnecting.has(id) || this.#wanted.has(id) || this.activeId === id) throw new Error("Switch away and disconnect before editing this connection");
     const old = this.#profiles.get(id);
     const sameTarget = old?.host === input.host && old?.user === input.user?.trim() && old?.port === input.port && old?.installRoot === input.installRoot;
-    const profile: RemoteConnectionProfile = { id, name: input.name.trim(), host: input.host, authMode: input.authMode ?? "agent", networkMode: input.networkMode ?? "remote-first", ...(input.user ? { user: input.user.trim() } : {}), ...(input.port ? { port: input.port } : {}), ...(input.installRoot ? { installRoot: input.installRoot } : {}), ...(input.localProxyUrl ? { localProxyUrl: input.localProxyUrl } : {}), ...(sameTarget && old?.installationApproved ? { installationApproved: true } : {}), ...(old?.lastDirectory ? { lastDirectory: old.lastDirectory } : {}), ...(sameTarget && old?.platform ? { platform: old.platform, ...(old.arch ? { arch: old.arch } : {}) } : {}) };
+    const profile: RemoteConnectionProfile = {
+      id, name: input.name.trim(), host: input.host, authMode: input.authMode ?? "agent", networkMode: input.networkMode ?? "remote-first",
+      ...(input.user ? { user: input.user.trim() } : {}),
+      ...(input.port ? { port: input.port } : {}),
+      ...(input.installRoot ? { installRoot: input.installRoot } : {}),
+      ...(input.localProxyUrl ? { localProxyUrl: input.localProxyUrl } : {}),
+      ...(sameTarget && old?.lastDirectory ? { lastDirectory: old.lastDirectory } : {}),
+      ...(sameTarget && old?.installationApproved ? { installationApproved: true } : {}),
+      ...(sameTarget && old?.platform ? { platform: old.platform, ...(old.arch ? { arch: old.arch } : {}) } : {}),
+      workspaces: sameTarget ? old?.workspaces ?? [] : [],
+    };
     this.#profiles.set(id, profile);
     this.#prepared.delete(id);
     this.#budgets.delete(id);
@@ -151,6 +224,7 @@ export class RemoteConnectionManager {
     const run = Promise.resolve().then(async () => {
       try {
         controller.signal.throwIfAborted();
+        if (profile.localProxyNeedsUpdate) throw new RemoteConnectionError("configuration", proxyCredentialsMessage());
         let authentication = this.#authentication.get(id);
         if (profile.authMode === "password" && !authentication) {
           if (automatic || !credentials || typeof credentials.password !== "string") throw new RemoteConnectionError("authentication", desktopText("请在应用内重新输入 SSH 密码", "Please re-enter your SSH password in the app"));
@@ -354,6 +428,30 @@ export class RemoteConnectionManager {
   authentication(id: string): SshAuthentication | undefined { return this.#authentication.get(id); }
   approveDeployment(id: string): void { const approve = this.#approvals.get(id); if (!approve) throw new Error(desktopText("没有等待确认的远端安装", "No remote installation awaiting confirmation")); approve(); }
   async rememberDirectory(id: string, path: string): Promise<void> { this.profile(id).lastDirectory = path; await this.#flush(); }
+  async syncWorkspaces(id: string, model: WorkspaceListReadModel): Promise<void> {
+    const profile = this.profile(id);
+    const workspaces: RemoteWorkspaceBookmark[] = [];
+    for (const { workspaceId, name, root, lastOpenedAt } of model.workspaces) {
+      if (root) workspaces.push({ workspaceId, name, root, ...(lastOpenedAt ? { lastOpenedAt } : {}) });
+    }
+    await this.#replaceWorkspaces(profile, workspaces);
+  }
+  async forgetWorkspace(id: string, workspaceId: string): Promise<void> {
+    await this.#load();
+    const profile = this.profile(id);
+    await this.#replaceWorkspaces(profile, (profile.workspaces ?? []).filter(workspace => workspace.workspaceId !== workspaceId));
+  }
+  async #replaceWorkspaces(profile: RemoteConnectionProfile, workspaces: RemoteWorkspaceBookmark[]): Promise<void> {
+    const previous = profile.workspaces ?? [];
+    if (JSON.stringify(previous) === JSON.stringify(workspaces)) return;
+    profile.workspaces = workspaces;
+    try { await this.#flush(); }
+    catch (error) {
+      if (profile.workspaces === workspaces) profile.workspaces = previous;
+      throw error;
+    }
+    this.#changed();
+  }
   async #clearAuthentication(id: string): Promise<void> {
     const authentication = this.#authentication.get(id);
     this.#authentication.delete(id);
@@ -397,7 +495,7 @@ export class RemoteConnectionManager {
     if (!remote || this.#status.get(id)?.state !== "connected") throw new Error(desktopText(`${targetNoun(this.#profiles.get(id))} 已断开或正在恢复，请等待同步完成`, `${targetNoun(this.#profiles.get(id))} is disconnected or recovering; wait for sync to finish`));
     return remote;
   }
-  profile(id: string): RemoteConnectionProfile { const profile = this.#profiles.get(id); if (!profile) throw new Error("Unknown SSH connection"); return profile; }
+  profile(id: string): StoredRemoteConnectionProfile { const profile = this.#profiles.get(id); if (!profile) throw new Error("Unknown SSH connection"); return profile; }
   directories(id: string, path?: string): Promise<RemoteDirectoryList> { return this.get(id).transport.peer.request("directories", path ? { path } : {}); }
 
   async close(): Promise<void> {
@@ -423,13 +521,28 @@ export class RemoteConnectionManager {
   #load(): Promise<void> {
     return this.#loaded ??= (async () => {
       const text = await readFile(this.path, "utf8").catch(error => { if (error.code === "ENOENT") return "[]"; throw error; });
-      const values = JSON.parse(text) as RemoteConnectionProfile[];
-      for (let value of values) {
-        if (value.kind === "wsl") { assertDistroName(value.distro); value = wslProfile(value.distro, value); }
-        else sshArguments(value);
-        this.#profiles.set(value.id, value);
-        this.#status.set(value.id, { id: value.id, state: "disconnected" });
+      const values = JSON.parse(text) as StoredRemoteConnectionProfile[];
+      for (const value of values) {
+        if (!value || typeof value !== "object") continue;
+        let profile: StoredRemoteConnectionProfile;
+        try {
+          if (value.kind === "wsl") {
+            assertDistroName(value.distro);
+            profile = wslProfile(value.distro, value);
+          } else {
+            profile = readSshProfile(value);
+          }
+        } catch { continue; }
+        profile.workspaces = readWorkspaces(value.workspaces);
+        const hasCredentials = typeof value.localProxyUrl === "string" && hasProxyCredentials(URL.parse(value.localProxyUrl));
+        if (hasCredentials || value.localProxyNeedsUpdate === true) {
+          delete profile.localProxyUrl;
+          profile.localProxyNeedsUpdate = true;
+        }
+        this.#profiles.set(profile.id, profile);
+        this.#status.set(profile.id, { id: profile.id, state: profile.localProxyNeedsUpdate ? "failed" : "disconnected" });
       }
+      if (!isDeepStrictEqual(values, [...this.#profiles.values()])) await this.#flush();
     })();
   }
   #flush(): Promise<void> {

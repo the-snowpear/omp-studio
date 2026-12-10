@@ -34,7 +34,7 @@ import { PreviewFileTree } from "../preview/surfaces";
 import { usableCapabilityManifest } from "../deck/interactionGate";
 import { ThreadSpin } from "./ThreadSpin";
 import { ThreadTrailingSlot } from "./ThreadTrailingSlot";
-import { resolveThreadTrailingState, trailingHoverMode } from "./threadTrailing";
+import { relativeThreadTime, resolveThreadTrailingState, trailingHoverMode } from "./threadTrailing";
 import { sessionComposerDraftBook, type NewChatDraftSummary } from "../composer/draftStore";
 import { useSidebarActivity } from "./useSidebarActivity";
 import { residentForSession, residentRowsOf, threadRunningFromLive } from "./threadRunning";
@@ -50,23 +50,16 @@ import { snapshotFrom } from "../workbench/shellState";
 import { AppMenu, ThreadActionMenuItems, ThreadRowMenu } from "../workbench/menus";
 import { CopySessionMenuItem } from "../composer/SessionReferences";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
+import { RemoteHostPill } from "../workspaces/RemoteHostPill";
+import { buildRemoteHostBadge } from "../workspaces/remoteHostBadge";
+import { unifiedProjectKey, type UnifiedProjectItem } from "../workspaces/unifiedProjects";
 import { previewSessionId } from "../preview/fixtures";
-import { PROJECT_THREADS_INITIAL } from "../workbench/sessionSelection";
+import { PROJECT_THREADS_INITIAL, PROJECT_THREADS_QUERY_MAX } from "../workbench/sessionSelection";
+import { TargetProjectHistory, type SidebarHistoryTargets } from "./TargetProjectHistory";
 import { fileManagerName } from "../platformCopy";
 import type { SelectedProject } from "../workbench/sessionSelection";
 
 const noSelectionSubscription = () => () => {};
-
-function relativeTime(iso: string, zh: boolean): string {
-  const then = Date.parse(iso);
-  if (!Number.isFinite(then)) return "";
-  const seconds = Math.max(0, Math.round((Date.now() - then) / 1000));
-  if (seconds < 60) return zh ? "刚刚" : "just now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
-  if (seconds < 86400 * 7) return `${Math.floor(seconds / 86400)}d`;
-  return new Date(then).toLocaleDateString();
-}
 
 /** 左栏底部用户区（rail 收起时的回退位置）用的 Runtime 状态文案与语气。 */
 function runtimeStatusLabel(runtime: ClientBootstrap["runtime"] | undefined, t: (k: string) => string): { text: string; tone: "ok" | "warn" | "err" } {
@@ -77,7 +70,7 @@ function runtimeStatusLabel(runtime: ClientBootstrap["runtime"] | undefined, t: 
   return { text: formatRuntimeStatusLabel(status, t), tone: "err" };
 }
 
-export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDialog, ompMenuAnchorRef, railCollapsed = false, avatarRef, footerBoxRef, renderFilesPanels = true }: { renderFilesPanels?: boolean; state: ViewState; chrome: ShellChrome; client: StudioClient; onRoute: (route: Route) => void; onOpenAppUpdateDialog: () => void; ompMenuAnchorRef?: RefObject<HTMLButtonElement | null>; /** 左栏（rail）收起时，用户/环境入口回到侧栏底部。 */ railCollapsed?: boolean; /** 底栏里的头像圆本身：壳要量它，才能在收起/展开时把头像交接到位。 */ avatarRef?: RefObject<HTMLElement | null>; /** 底栏盒子本身：壳要用它的底边换算头像落点，这里用它盯实时高度。 */ footerBoxRef?: RefObject<HTMLElement | null> }) {
+export function AppSidebar({ state, chrome, client, historyTargets, onRoute, onOpenAppUpdateDialog, ompMenuAnchorRef, railCollapsed = false, avatarRef, footerBoxRef, renderFilesPanels = true }: { renderFilesPanels?: boolean; state: ViewState; chrome: ShellChrome; client: StudioClient; historyTargets?: SidebarHistoryTargets; onRoute: (route: Route) => void; onOpenAppUpdateDialog: () => void; ompMenuAnchorRef?: RefObject<HTMLButtonElement | null>; /** 左栏（rail）收起时，用户/环境入口回到侧栏底部。 */ railCollapsed?: boolean; /** 底栏里的头像圆本身：壳要量它，才能在收起/展开时把头像交接到位。 */ avatarRef?: RefObject<HTMLElement | null>; /** 底栏盒子本身：壳要用它的底边换算头像落点，这里用它盯实时高度。 */ footerBoxRef?: RefObject<HTMLElement | null> }) {
   const { document, window } = useConversationDom();
   const mdi = useConversationView();
   const { t, resolvedLanguage } = useI18n();
@@ -185,6 +178,34 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
     () => sidebarProjectOrder(state.model.workspaces),
     [state.model.workspaces],
   );
+  const currentTargetBadge = useMemo(() => {
+    if (preview || executionTarget.id === null) return undefined;
+    const profile = executionTarget.inventory.profiles.find((item) => item.id === executionTarget.id);
+    const status = executionTarget.inventory.statuses.find((item) => item.id === executionTarget.id);
+    return buildRemoteHostBadge(
+      profile ?? { id: executionTarget.id, kind: executionTarget.kind === "wsl" ? "wsl" : "ssh", name: executionTarget.name, host: executionTarget.name },
+      status,
+      zh,
+      { ...(executionTarget.syncError ? { syncError: executionTarget.syncError } : {}) },
+    );
+  }, [preview, executionTarget.id, executionTarget.kind, executionTarget.name, executionTarget.inventory, executionTarget.syncError, zh]);
+  const effectiveUnifiedProjects = useMemo<readonly UnifiedProjectItem[]>(() => {
+    if (chrome.unifiedProjects !== undefined) return chrome.unifiedProjects;
+    return sidebarProjects.map((workspace) => ({
+      key: unifiedProjectKey(executionTarget.id, workspace.workspaceId),
+      targetId: executionTarget.id,
+      targetKind: executionTarget.kind,
+      workspaceId: workspace.workspaceId,
+      name: workspace.name,
+      root: workspace.root ?? "",
+      active: chrome.selectedProject?.id === workspace.workspaceId,
+      live: true,
+      ...(currentTargetBadge ? { badge: currentTargetBadge } : {}),
+    }));
+  }, [chrome.unifiedProjects, sidebarProjects, executionTarget.id, executionTarget.kind, chrome.selectedProject?.id, currentTargetBadge]);
+  const currentExpanded = useMemo(() => new Set(sidebarProjects.filter(workspace =>
+    chrome.expandedProjects.has(unifiedProjectKey(executionTarget.id, workspace.workspaceId)),
+  ).map(workspace => workspace.workspaceId)), [chrome.expandedProjects, executionTarget.id, sidebarProjects]);
   const liveSnapshot = snapshotFrom(state);
   const liveSnapshotTitle = liveSnapshot?.sessionTitle !== undefined
     && (liveSnapshot.sessionTitleSource === "user" || !isPlaceholderSessionTitle(liveSnapshot.sessionTitle))
@@ -200,13 +221,13 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
     };
     for (const thread of chrome.provisionalThreads) {
       if (thread.documentId === thread.sessionId) continue;
-      if (chrome.expandedProjects.has(String(thread.workspaceId))) {
+      if (currentExpanded.has(thread.workspaceId)) {
         pushTarget(thread.sessionId, thread.title);
       }
     }
     for (const workspace of sidebarProjects) {
-      if (!chrome.expandedProjects.has(workspace.workspaceId)) continue;
-      const limit = chrome.projectThreadLimits[workspace.workspaceId] ?? PROJECT_THREADS_INITIAL;
+      if (!currentExpanded.has(workspace.workspaceId)) continue;
+      const limit = chrome.projectThreadLimits[unifiedProjectKey(executionTarget.id, workspace.workspaceId)] ?? PROJECT_THREADS_INITIAL;
       const entries = (chrome.projectHistories?.[workspace.workspaceId]?.model?.entries ?? []).slice(0, limit);
       for (const entry of entries) pushTarget(entry.sessionId, entry.title);
     }
@@ -216,7 +237,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
       }
     }
     return targets;
-  }, [chrome.expandedProjects, chrome.projectHistories, chrome.projectThreadLimits, chrome.provisionalThreads, chrome.selectedProject?.id, liveSnapshot?.sessionId, liveSnapshotTitle, sidebarProjects]);
+  }, [chrome.projectHistories, chrome.projectThreadLimits, chrome.provisionalThreads, chrome.selectedProject?.id, currentExpanded, executionTarget.id, liveSnapshot?.sessionId, liveSnapshotTitle, sidebarProjects]);
   const titleMetadata = useSessionTitles(client,{sessionId:liveSnapshot?.sessionId,available:runtime?.status === "connected",capabilities:usableCapabilityManifest(state.model.capabilities,state.clientState?.connection.capabilityManifest,state.bootstrap?.capabilityManifest)},titleTargets,state.route === "workbench");
   // 会话行 ⋯ 菜单：同一时刻至多一个弹层；Escape / 点外部关闭。
   const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
@@ -251,6 +272,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
       contextPoint={openRowMenuId === projectMenuId ? rowMenuPoint : null}
       menu={<>
         <div className="menu-label">{project.name}</div>
+        {!previewProject && chrome.selectedProject?.id !== project.id ? <MenuItem icon="folder-open" onClick={() => runRowAction(() => chrome.onSelectProject(project))}>{t("shell.openRemoteProject")}</MenuItem> : null}
         <MenuItem icon="plus" onClick={() => runRowAction(() => chrome.onStartChatInProject(project))}>{t("shell.newChatInProject")}</MenuItem>
         <div className="menu-sep" />
         <MenuItem icon="external" disabled={shellReason !== undefined} title={shellReason} onClick={() => runRowAction(() => chrome.onOpenProjectInEditor(project))}>{t("shell.openInEditor")}</MenuItem>
@@ -307,7 +329,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
     ...(liveSnapshot?.lastTurnOutcome === undefined ? {} : { snapshotLastTurnOutcome: liveSnapshot.lastTurnOutcome }),
     ...(persistedLastTurnError === undefined ? {} : { persistedLastTurnError }),
   });
-  const activity = useSidebarActivity(client, residentRows, chrome.projectHistories, chrome.expandedProjects, preview);
+  const activity = useSidebarActivity(client, residentRows, chrome.projectHistories, currentExpanded, preview);
   const isRecentlyCompleted = (id?: SessionId) => id !== undefined && activity.ended.has(id);
   const ompConnected = runtime?.status === "connected";
   const ompVersion = runtime?.runtimeVersion ?? (preview ? "v0.82.1" : "—");
@@ -587,6 +609,27 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                       <span className="tw-chev"><Icon name={open ? "chevron-d" : "chevron-r"} extra="sm" /></span>
                     </span>
                     <span className="p-name">{project.name}</span>
+                    {project.remote ? (
+                      <RemoteHostPill
+                        size="compact"
+                        badge={buildRemoteHostBadge(
+                          {
+                            id: project.remote.targetId,
+                            kind: project.remote.kind,
+                            distro: project.remote.distro,
+                            name: project.remote.name,
+                            host: project.remote.host,
+                            user: project.remote.user,
+                            port: project.remote.port,
+                            platform: project.remote.platform,
+                            arch: project.remote.arch,
+                          },
+                          { id: project.remote.targetId, state: project.remote.state, platform: project.remote.platform, arch: project.remote.arch, message: project.remote.message },
+                          zh,
+                          { isPreview: true },
+                        )}
+                      />
+                    ) : null}
                     <span className="project-flags">
                       {project.running ? <span className="dot green pulse" aria-hidden="true" /> : null}
                       {project.dirty > 0 ? <span className="muted tiny">{project.dirty}</span> : null}
@@ -686,25 +729,95 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                 })() : null}
               </div>
             );
-          }) : sidebarProjects.length ? (
-            sidebarProjects.map((workspace) => {
-              const open = chrome.expandedProjects?.has(workspace.workspaceId)
-                ?? (chrome.selectedProject?.id === workspace.workspaceId && chrome.projectListExpanded);
+          }) : effectiveUnifiedProjects.length ? (
+            effectiveUnifiedProjects.map((item) => {
+              const sameTarget = item.targetId === executionTarget.id;
+              const workspaceId = item.workspaceId;
+              const status = executionTarget.inventory.statuses.find(entry => entry.id === item.targetId);
+              const connected = item.targetId === null || status?.state === "connected";
+              const currentWorkspace = sameTarget ? sidebarProjects.find(row => row.workspaceId === workspaceId) : undefined;
+              const open = chrome.expandedProjects.has(item.key);
+              const limit = chrome.projectThreadLimits[item.key] ?? PROJECT_THREADS_INITIAL;
+              const connectingThis = chrome.connectingProjectKey === item.key;
+              if (!sameTarget || !connected || (!currentWorkspace && historyTargets)) {
+                const projectMenuId = `target-project:${item.key}`;
+                const toggle = () => historyTargets?.toggle(item);
+                return (
+                  <div className="project" key={item.key}>
+                    <div className="project-head-row" onContextMenu={(event) => openRowMenuAtCursor(event, projectMenuId)}>
+                      <button
+                        className="project-head"
+                        type="button"
+                        aria-expanded={open}
+                        aria-current={item.active ? "page" : undefined}
+                        onClick={toggle}
+                      >
+                        <span className="tw">
+                          <span className="tw-folder">
+                            {connectingThis
+                              ? <span className="spinner" aria-hidden="true" />
+                              : <Icon name={item.targetKind === "wsl" ? "layers" : item.targetKind === "ssh" ? "server" : open ? "folder-open" : "folder"} extra="sm" />}
+                          </span>
+                          <span className="tw-chev"><Icon name={open ? "chevron-d" : "chevron-r"} extra="sm" /></span>
+                        </span>
+                        <span className="p-name ellipsis">{item.name}</span>
+                        {item.badge ? <RemoteHostPill badge={item.badge} size="compact" /> : null}
+                      </button>
+                      <span className="p-actions">
+                        <ThreadRowMenu
+                          id={projectMenuId}
+                          openId={openRowMenuId}
+                          onToggle={setOpenRowMenuId}
+                          contextPoint={openRowMenuId === projectMenuId ? rowMenuPoint : null}
+                          menu={
+                            <>
+                              <MenuItem icon="folder-open" onClick={() => runRowAction(() => chrome.onOpenUnifiedProject?.(item))}>
+                                {connected ? t("shell.openRemoteProject") : t("shell.connectAndOpenProject")}
+                              </MenuItem>
+                              <MenuItem icon="plus" onClick={() => runRowAction(() => chrome.onOpenUnifiedProject?.(item, { newChat: true }))}>
+                                {t("shell.newChatInProject")}
+                              </MenuItem>
+                              <MenuItem icon={open ? "chevron-u" : "chevron-d"} onClick={() => runRowAction(toggle)}>{open ? t("common.collapse") : t("common.expand")}</MenuItem>
+                              {item.targetId !== null && chrome.onForgetRemoteProject ? (
+                                <>
+                                  <div className="menu-sep" />
+                                  <MenuItem icon="trash" danger onClick={() => runRowAction(() => chrome.onForgetRemoteProject?.(item))}>
+                                    {t("shell.removeRemoteBookmark")}
+                                  </MenuItem>
+                                </>
+                              ) : null}
+                            </>
+                          }
+                        />
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          data-tip={t("shell.newChatInProject")}
+                          aria-label={t("shell.newChatInProject")}
+                          disabled={connectingThis}
+                          onClick={() => chrome.onOpenUnifiedProject?.(item, { newChat: true })}
+                        >
+                          <Icon name="plus" extra="sm" />
+                        </button>
+                      </span>
+                    </div>
+                    {open && historyTargets ? <TargetProjectHistory item={item} status={status} limit={limit} targets={historyTargets} /> : null}
+                  </div>
+                );
+              }
+              const workspace = currentWorkspace ?? { workspaceId, name: item.name, root: item.root, active: item.active };
               const workspaceResidents = residentRows?.filter((resident) => resident.workspaceId === workspace.workspaceId) ?? [];
               const runningCount = workspaceResidents.filter((resident) => resident.phase === "running" || resident.phase === "compacting").length;
               const waitingCount = workspaceResidents.filter((resident) => resident.phase === "waiting").length;
               return (
-                <div className="project" key={workspace.workspaceId}>
+                <div className="project" key={item.key}>
                   <div className="project-head-row" onContextMenu={(event) => openRowMenuAtCursor(event, `project:${workspace.workspaceId}`)}>
                     <button
                       className="project-head"
                       type="button"
                       aria-expanded={open}
                       aria-current={chrome.selectedProject?.id === workspace.workspaceId ? "page" : undefined}
-                      onClick={() => {
-                        if (chrome.selectedProject?.id !== workspace.workspaceId) chrome.onSelectProject({ id: workspace.workspaceId, name: workspace.name });
-                        else chrome.onToggleProject({ id: workspace.workspaceId, name: workspace.name });
-                      }}
+                      onClick={() => chrome.onToggleProject({ id: workspace.workspaceId, name: workspace.name })}
                     >
                       {/* 左侧图标位：默认文件夹（展开 folder-open / 收起 folder），
                           悬停整行时换为折叠箭头（chevron-d / chevron-r） */}
@@ -713,6 +826,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                         <span className="tw-chev"><Icon name={open ? "chevron-d" : "chevron-r"} extra="sm" /></span>
                       </span>
                       <span className="p-name ellipsis">{workspace.name}</span>
+                      {item.badge ? <RemoteHostPill badge={item.badge} size="compact" /> : null}
                       <span className="project-flags">
                         {runningCount > 0 ? <span className="chip green xs" aria-label={zh ? `运行 ${runningCount}` : `${runningCount} running`}>{runningCount}</span> : null}
                         {waitingCount > 0 ? <span className="chip amber xs" aria-label={zh ? `等待 ${waitingCount}` : `${waitingCount} waiting`}>{waitingCount}</span> : null}
@@ -725,8 +839,8 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                     </span>
                   </div>
                   {open ? (() => {
-                    const limit = chrome.projectThreadLimits[workspace.workspaceId] ?? PROJECT_THREADS_INITIAL;
-                    const historyState = chrome.projectHistories?.[workspace.workspaceId];
+                    const cached = chrome.projectHistories?.[workspace.workspaceId];
+                    const historyState = item.targetId === null || cached?.generation === (status?.generation ?? 0) ? cached : undefined;
                     const page = historyState?.model?.entries ?? [];
                     const entries = [...page, ...activity.extra.filter(row => row.workspaceId === workspace.workspaceId && row.entry.sessionId && !projectHasSession(page, row.entry.sessionId)).map(row => row.entry)];
                     const total = historyState?.model?.total ?? 0;
@@ -854,7 +968,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                         const running = entryRunning(entry);
                         const errored = !wait && !running && threadErrorForSession(entry.sessionId, entry.lastTurnError);
                         const completed = !wait && !running && !errored && isRecentlyCompleted(entry.sessionId);
-                        const trailing = resolveThreadTrailingState({ wait, running, completed, hasDraft: draftPresence.has(entry.sessionId ?? ""), timeLabel: relativeTime(entry.lastActiveAt, zh) });
+                        const trailing = resolveThreadTrailingState({ wait, running, completed, hasDraft: draftPresence.has(entry.sessionId ?? ""), timeLabel: relativeThreadTime(entry.lastActiveAt, zh) });
                         return (
                         <div
                           className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
@@ -931,15 +1045,18 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                         </div>
                         );
                       })}
-                      {remaining > 0 ? (
-                        <button type="button" className="load-more" onClick={() => chrome.onLoadMoreThreads(workspace.workspaceId)}>
+                      {remaining > 0 && limit < PROJECT_THREADS_QUERY_MAX && historyState?.status !== "error" ? (
+                        <button type="button" className="load-more" disabled={historyState?.status === "loading"} onClick={() => chrome.onLoadMoreThreads(workspace.workspaceId)}>
                           <Icon name="chevron-d" extra="sm" />
                           <span>{t("common.expand")}</span>
                           <span className="lm-count">{`+${remaining}`}</span>
                         </button>
                       ) : null}
                       {(historyState === undefined || historyState.status === "loading") && !rows.length && !total ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("common.loading")}</p></div> : null}
-                      {historyState?.status === "error" && !rows.length && !total ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{historyState.error ?? t("history.catalogUnavailable")}</p></div> : null}
+                      {historyState?.status === "error" ? <div className="sb-history-feedback" role="alert">
+                        {item.targetId === null ? historyState.error ?? t("history.catalogUnavailable") : t("history.catalogUnavailable")}
+                        <button type="button" className="btn small outline" onClick={() => chrome.onLoadProjectHistory(workspace.workspaceId)}>{t("common.retry")}</button>
+                      </div> : null}
                       {historyState !== undefined && historyState.status === "ready" && !rows.length && !total ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("home.noRecentSessions")}</p></div> : null}
                     </>);
                   })() : null}

@@ -47,7 +47,7 @@ function baseChrome(extra: Record<string, unknown> = {}) {
     skillsOpen: false,
     explorerOpen: false,
     projectListExpanded: true,
-    expandedProjects: new Set([String(workspaceId), String(otherWorkspaceId)]),
+    expandedProjects: new Set([`local:${workspaceId}`, `local:${otherWorkspaceId}`]),
     provisionalThreads: [],
     activeProvisionalSessionId: undefined,
     theme: "light",

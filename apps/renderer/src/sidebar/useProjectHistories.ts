@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type {
   SessionHistoryEntry,
   SessionId,
@@ -8,6 +8,7 @@ import type {
 } from "@omp-studio/client-contract";
 import { invalidateProjectHistoryReads } from "../conversationWorkspace/projectReads";
 import { sessionHistoryCacheWithPatch, type SessionHistoryMetadataPatch } from "../workbench/historyMetadataSync";
+import { unifiedProjectKey } from "../workspaces/unifiedProjects";
 
 export const PROJECT_HISTORY_INITIAL_LIMIT = 6;
 export const PROJECT_HISTORY_PAGE_SIZE = 10;
@@ -16,6 +17,7 @@ export const PROJECT_HISTORY_QUERY_MAX = 200;
 export type ProjectHistoryState = {
   readonly status: "loading" | "ready" | "error";
   readonly requestedLimit: number;
+  readonly generation?: number | undefined;
   readonly model?: SessionHistoryReadModel;
   readonly error?: string;
 };
@@ -57,16 +59,37 @@ export function projectHistoryEntries(
 }
 
 type HistoryClient = Pick<StudioClient, "query">;
+type HistorySource = HistoryClient | (() => Promise<HistoryClient>);
+type HistoryRequest = {
+  readonly generation: number | undefined;
+  readonly limit: number;
+  result?: Promise<SessionHistoryReadModel | undefined>;
+};
 
 export class ProjectHistoryStore {
-  cache: ProjectHistoryCache = {};
+  private cache: ProjectHistoryCache = {};
+  private projectedCache: ProjectHistoryCache = {};
+  private projectedSource: ProjectHistoryCache | undefined;
   deletedSessions: ReadonlySet<string> = new Set();
-  requests: Record<string, number> = {};
-  epoch = 0;
+  private requests = new Map<string, HistoryRequest>();
   private listeners = new Set<() => void>();
+
+  constructor(readonly targetId: string | null = null) {}
+
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
-  getSnapshot = () => this.cache;
-  setCache = (action: ProjectHistoryCache | ((previous: ProjectHistoryCache) => ProjectHistoryCache)) => {
+  getProject = (workspaceId: WorkspaceId) => this.cache[unifiedProjectKey(this.targetId, workspaceId)];
+
+  /** Current-target consumers such as activity notifications already scope by workspace. */
+  getWorkspaceSnapshot = (): ProjectHistoryCache => {
+    if (this.projectedSource !== this.cache) {
+      this.projectedSource = this.cache;
+      const prefixLength = unifiedProjectKey(this.targetId, "").length;
+      this.projectedCache = Object.fromEntries(Object.entries(this.cache).map(([key, state]) => [key.slice(prefixLength), state]));
+    }
+    return this.projectedCache;
+  };
+
+  private setCache = (action: ProjectHistoryCache | ((previous: ProjectHistoryCache) => ProjectHistoryCache)) => {
     const next = typeof action === "function" ? action(this.cache) : action;
     if (next === this.cache) return;
     this.cache = next;
@@ -97,10 +120,63 @@ export class ProjectHistoryStore {
       key, state.model ? { ...state, model: withoutDeletedSessions(state.model, deleted) } : state,
     ])));
   };
+
+  load = async (
+    workspaceId: WorkspaceId,
+    source: HistorySource,
+    requestedLimit = PROJECT_HISTORY_INITIAL_LIMIT,
+    { force = false, generation }: { force?: boolean; generation?: number | undefined } = {},
+  ): Promise<SessionHistoryReadModel | undefined> => {
+    const key = unifiedProjectKey(this.targetId, workspaceId);
+    const limit = Math.min(PROJECT_HISTORY_QUERY_MAX, Math.max(1, Math.floor(requestedLimit)));
+    const current = this.cache[key];
+    const pending = this.requests.get(key);
+    if (!force && pending?.result && pending.generation === generation && pending.limit >= limit) return pending.result;
+    if (!force && current?.status === "ready" && current.generation === generation && current.requestedLimit >= limit) return current.model;
+
+    const request: HistoryRequest = { generation, limit };
+    this.requests.set(key, request);
+    const retained = current?.generation === generation ? current?.model : undefined;
+    const loading: ProjectHistoryState = { status: "loading", requestedLimit: limit, generation, ...(retained ? { model: retained } : {}) };
+    this.setCache(previous => ({ ...previous, [key]: loading }));
+    request.result = (async () => {
+      try {
+        const client = typeof source === "function" ? await source() : source;
+        if (this.requests.get(key) !== request) return undefined;
+        if (force) invalidateProjectHistoryReads(client as Pick<StudioClient, "query" | "subscribe">, workspaceId);
+        const result = await client.query("history.list", { workspaceId, limit, status: "active" });
+        if (this.requests.get(key) !== request) return undefined;
+        const model = withoutDeletedSessions(result, this.deletedSessions);
+        this.setCache(previous => ({ ...previous, [key]: { ...loading, status: "ready", model } }));
+        return model;
+      } catch (cause) {
+        if (this.requests.get(key) !== request) return undefined;
+        const error = this.targetId === null && cause instanceof Error ? cause.message : undefined;
+        this.setCache(previous => ({ ...previous, [key]: { ...previous[key]!, status: "error", ...(error ? { error } : {}) } }));
+        return undefined;
+      } finally {
+        if (this.requests.get(key) === request) this.requests.delete(key);
+      }
+    })();
+    return request.result;
+  };
+
+  clear = (workspaceId?: WorkspaceId): void => {
+    if (workspaceId === undefined) {
+      this.requests.clear();
+      this.setCache({});
+      return;
+    }
+    const key = unifiedProjectKey(this.targetId, workspaceId);
+    this.requests.delete(key);
+    const { [key]: _removed, ...remaining } = this.cache;
+    this.setCache(remaining);
+  };
 }
 
 /**
- * Per-workspace active-history cache for the sidebar.
+ * Active history scoped to the current target. Other targets can load their
+ * buckets through the same store even when their conversation view is closed.
  *
  * A project is queried only when its row is expanded. Each request updates
  * only its own cache key, so expanding A and B concurrently cannot replace
@@ -111,15 +187,16 @@ export function useProjectHistories({
   client,
   preview,
   shared,
+  generation,
 }: {
   readonly client: HistoryClient;
   readonly preview: boolean;
   readonly shared?: ProjectHistoryStore | undefined;
+  readonly generation?: number | undefined;
 }): {
   readonly cache: ProjectHistoryCache;
   readonly load: (workspaceId: WorkspaceId, limit?: number) => Promise<SessionHistoryReadModel | undefined>;
   readonly refresh: (workspaceId: WorkspaceId) => Promise<SessionHistoryReadModel | undefined>;
-  readonly loadMore: (workspaceId: WorkspaceId) => Promise<SessionHistoryReadModel | undefined>;
   readonly patchSession: (sessionId: SessionId, patch: SessionHistoryMetadataPatch) => void;
   readonly deletedSessions: ReadonlySet<string>;
   readonly evictSessions: (entries: readonly SessionHistoryEntry[]) => void;
@@ -128,104 +205,26 @@ export function useProjectHistories({
 } {
   const [own] = useState(() => new ProjectHistoryStore());
   const store = shared ?? own;
-  const cache = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const setCache = store.setCache;
-  const cacheRef = useMemo(() => ({ get current() { return store.cache; }, set current(value: ProjectHistoryCache) { store.cache = value; } }), [store]);
-  const requestRef = useMemo(() => ({ get current() { return store.requests; }, set current(value: Record<string, number>) { store.requests = value; } }), [store]);
+  const cache = useSyncExternalStore(store.subscribe, store.getWorkspaceSnapshot);
   const previousPreviewRef = useRef(preview);
 
   useEffect(() => {
     if (previousPreviewRef.current === preview) return;
     previousPreviewRef.current = preview;
-    store.epoch += 1;
-    cacheRef.current = {};
-    requestRef.current = {};
-    setCache({});
+    store.clear();
   }, [preview, store]);
 
   const load = useCallback(async (
     workspaceId: WorkspaceId,
     requestedLimit = PROJECT_HISTORY_INITIAL_LIMIT,
     force = false,
-  ) => {
-    if (preview) return undefined;
-    const key = String(workspaceId);
-    const limit = Math.min(PROJECT_HISTORY_QUERY_MAX, Math.max(1, Math.floor(requestedLimit)));
-    const current = cacheRef.current[key];
-    if (!force && current?.status === "ready" && current.requestedLimit >= limit && current.model !== undefined) {
-      return current.model;
-    }
-    if (force) {
-      invalidateProjectHistoryReads(client as Pick<StudioClient, "query" | "subscribe">, workspaceId);
-    }
-    const requestEpoch = store.epoch;
-    const requestId = (requestRef.current[key] ?? 0) + 1;
-    requestRef.current = { ...requestRef.current, [key]: requestId };
-    setCache((previous) => ({
-      ...previous,
-      [key]: {
-        status: "loading",
-        requestedLimit: limit,
-        ...(previous[key]?.model === undefined ? {} : { model: previous[key].model }),
-      },
-    }));
-    try {
-      const result = await client.query("history.list", {
-        workspaceId,
-        limit,
-        status: "active",
-      });
-      if (store.epoch !== requestEpoch || requestRef.current[key] !== requestId) return undefined;
-      const model = withoutDeletedSessions(result, store.deletedSessions);
-      setCache((previous) => ({
-        ...previous,
-        [key]: { status: "ready", requestedLimit: limit, model },
-      }));
-      return model;
-    } catch (cause) {
-      if (store.epoch !== requestEpoch || requestRef.current[key] !== requestId) return undefined;
-      const error = cause instanceof Error && cause.message ? cause.message : "history.list failed";
-      setCache((previous) => ({
-        ...previous,
-        [key]: {
-          status: "error",
-          requestedLimit: limit,
-          ...(previous[key]?.model === undefined ? {} : { model: previous[key].model }),
-          error,
-        },
-      }));
-      return undefined;
-    }
-  }, [client, preview, store]);
+  ) => preview ? undefined : store.load(workspaceId, client, requestedLimit, { force, generation }), [client, generation, preview, store]);
 
   const refresh = useCallback(async (workspaceId: WorkspaceId) => {
     if (preview) return undefined;
-    const current = cacheRef.current[String(workspaceId)];
+    const current = store.getProject(workspaceId);
     return await load(workspaceId, current?.requestedLimit ?? PROJECT_HISTORY_INITIAL_LIMIT, true);
-  }, [load, preview]);
+  }, [load, preview, store]);
 
-  const loadMore = useCallback(async (workspaceId: WorkspaceId) => {
-    if (preview) return undefined;
-    const current = cacheRef.current[String(workspaceId)];
-    const next = (current?.requestedLimit ?? PROJECT_HISTORY_INITIAL_LIMIT) + PROJECT_HISTORY_PAGE_SIZE;
-    return await load(workspaceId, next);
-  }, [load, preview]);
-
-  const clear = useCallback((workspaceId?: WorkspaceId) => {
-    if (workspaceId === undefined) {
-      store.epoch += 1;
-      cacheRef.current = {};
-      requestRef.current = {};
-      setCache({});
-      return;
-    }
-    const key = String(workspaceId);
-    requestRef.current = { ...requestRef.current, [key]: (requestRef.current[key] ?? 0) + 1 };
-    const next = { ...cacheRef.current };
-    delete next[key];
-    cacheRef.current = next;
-    setCache(next);
-  }, [store]);
-
-  return { cache, load, refresh, loadMore, patchSession: store.patchSession, deletedSessions: store.deletedSessions, evictSessions: store.evictSessions, removeSessions: store.removeSessions, clear };
+  return { cache, load, refresh, patchSession: store.patchSession, deletedSessions: store.deletedSessions, evictSessions: store.evictSessions, removeSessions: store.removeSessions, clear: store.clear };
 }

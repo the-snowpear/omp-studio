@@ -2,10 +2,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { isInaccessible } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ClientContextScope, ClientTransport, QueryInput, SessionId } from "@omp-studio/client-contract";
+import type { RemoteConnectionStatus, RemoteInventory } from "../../../desktop/src/remote/shared";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import { App } from "../App";
-import { __resetAppSettingsForTests } from "../settings/appSettings";
+import { __resetAppSettingsForTests, updateAppSettings } from "../settings/appSettings";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "../settings/startupNotice";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { PREVIEW_PROJECTS } from "../preview/fixtures";
@@ -14,6 +15,7 @@ import { dragPreview } from "../dock/dragPreview";
 import { createDefaultLayout, dockReducer } from "../dock/model";
 import { __resetComposerDraftBooksForTests } from "../composer/draftStore";
 import { collectRendererResources } from "../rendererResources";
+import { unifiedProjectKey } from "../workspaces/unifiedProjects";
 
 // Keep the real shell, dock hosts and Composer; page bodies and PTY contents
 // are outside these window flows and have their own suites.
@@ -68,8 +70,8 @@ function client(options: { delayContext?: Promise<void>; delayTranscript?: Promi
   };
   return new StudioClientImpl(transport);
 }
-async function mount(preview = false, input = client(), workbenchResizes?: Set<() => void>) {
-  window.history.replaceState(null, "", preview ? "?preview=1&marks=off" : "/");
+async function mount(preview = false, input = client(), workbenchResizes?: Set<() => void>, previewMarks = false) {
+  window.history.replaceState(null, "", preview ? (previewMarks ? "?preview=1" : "?preview=1&marks=off") : "/");
   localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
   // Window flows start from an existing tabbed workspace; factory defaults
@@ -108,6 +110,64 @@ async function mount(preview = false, input = client(), workbenchResizes?: Set<(
   await waitFor(() => expect(document.querySelectorAll("#workbench")).toHaveLength(1));
   await waitFor(() => expect(document.querySelector('.cw-document [aria-busy="true"]#appRoot')).toBeNull());
 }
+
+function remoteProjectHistories() {
+  const workspaceId = contractFixtures.bootstrap.residents!.residents[0]!.workspaceId;
+  const ssh = "sidebar-ssh";
+  const wsl = "wsl:sidebar-test";
+  const profiles: RemoteInventory["profiles"] = [
+    { id: ssh, kind: "ssh", name: "SSH server", host: "build.example", workspaces: [{ workspaceId, name: "SSH project", root: "/srv/project" }] },
+    { id: wsl, kind: "wsl", name: "Test distro", host: "test-ubuntu", distro: "test-ubuntu", workspaces: [{ workspaceId, name: "WSL project", root: "/home/project" }] },
+  ];
+  const statuses: RemoteConnectionStatus[] = [
+    { id: ssh, state: "connected", generation: 1 },
+    { id: wsl, state: "disconnected", generation: 1 },
+  ];
+  const contexts = new Map<string, ClientContextScope>();
+  let connectAttempts = 0;
+  const connect = vi.fn(async (id: string) => {
+    if (++connectAttempts === 1) throw new Error("test-secret-that-must-not-be-shown");
+    const status = statuses.find(row => row.id === id)!;
+    status.state = "connected";
+    status.generation = 2;
+  });
+  const openContext = vi.fn(async (id: string, scope: ClientContextScope) => {
+    const key = `${id}/${contexts.size}`;
+    contexts.set(key, scope);
+    return key;
+  });
+  const query = vi.fn(async (id: string, request: Parameters<ClientTransport["query"]>[0]) => {
+    const response = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as any;
+    const project = profiles.find(row => row.id === id)!.workspaces![0]!;
+    if (request.queryName === "projects.list") response.result = { activeWorkspaceId: workspaceId, workspaces: [{ ...project, active: true, lastOpenedAt: "2026-11-04T00:00:00.000Z" }] };
+    if (request.queryName === "history.list") {
+      const { limit = 6 } = request.input as QueryInput<"history.list">;
+      const prefix = id === ssh ? "SSH" : "WSL";
+      const [example] = response.result.entries;
+      response.result = { total: 8, entries: Array.from({ length: Math.min(limit, 8) }, (_, i) => ({
+        ...example, title: `${prefix} conversation ${i + 1}`, sessionId: `${prefix}-session-${i + 1}`,
+        historyId: `${prefix}-history-${i + 1}`, threadId: `${prefix}-thread-${i + 1}`,
+      })) };
+    }
+    if (request.queryName === "session.transcript.readPage") response.result.sessionId = (request.input as QueryInput<"session.transcript.readPage">).sessionId;
+    return response;
+  });
+  const select = vi.fn(async () => {});
+  vi.stubGlobal("ompStudioRemote", {
+    list: async () => structuredClone({ profiles, statuses }), connect, select, openContext, query,
+    onChanged: () => () => {}, onEvent: () => () => {}, closeContext: async () => {},
+    bootstrap: async (_id: string, context?: string) => {
+      const value = structuredClone(contractFixtures.bootstrap);
+      const sessionId = context ? contexts.get(context)?.sessionId : undefined;
+      return { ...value, selected: { ...value.selected, workspaceId, ...(sessionId ? { sessionId } : {}) } };
+    },
+  });
+  return { ssh, wsl, workspaceId, connect, query, select, openContext };
+}
+
+function sidebarProject(name: string) {
+  return [...document.querySelectorAll<HTMLElement>("#projectList .project-head")].find(row => row.querySelector(".p-name")?.textContent === name)!;
+}
 function drag(element: Element, cancel = false) {
   const canvas = document.querySelector<HTMLElement>("[data-conversation-canvas]")!;
   vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 40, 1100, 800));
@@ -117,6 +177,94 @@ function drag(element: Element, cancel = false) {
   else fireEvent.pointerUp(window, { clientX: 550, clientY: 200 });
 }
 describe("conversation windows", () => {
+  it("cross-target sidebar expands and pages local and SSH history independently without navigating, then opens the SSH session", async () => {
+    const remote = remoteProjectHistories();
+    const openLocalContext = vi.fn();
+    localStorage.setItem("omp.sidebar.expandedProjects", JSON.stringify({ expandedProjects: [remote.workspaceId] }));
+    await mount(false, client({ reportActiveProject: true, openContext: openLocalContext }));
+    await waitFor(() => expect(sidebarProject("First project")?.getAttribute("aria-expanded")).toBe("true"));
+    const localRow = () => sidebarProject("First project").closest<HTMLElement>(".project")!;
+    await within(localRow()).findByText("Second conversation");
+    const owner = document.querySelector(".cw-main-conversation [data-conversation-document]");
+    await waitFor(() => expect(sidebarProject("SSH project")).toBeDefined());
+    fireEvent.click(sidebarProject("SSH project"));
+    const ssh = sidebarProject("SSH project").closest<HTMLElement>(".project")!;
+    await within(ssh).findByText("SSH conversation 6");
+    expect(within(ssh).queryByText("SSH conversation 7")).toBeNull();
+    expect(sidebarProject("First project").getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector(".cw-main-conversation [data-conversation-document]")).toBe(owner);
+    expect(remote.select).not.toHaveBeenCalled();
+    expect(remote.openContext).not.toHaveBeenCalled();
+
+    fireEvent.click(ssh.querySelector(".load-more")!);
+    await within(ssh).findByText("SSH conversation 8");
+    expect(remote.query).toHaveBeenCalledWith(remote.ssh, expect.objectContaining({ queryName: "history.list", input: { workspaceId: remote.workspaceId, limit: 16, status: "active" } }), undefined);
+    expect(JSON.parse(localStorage.getItem("omp.sidebar.expandedProjects")!).expandedProjects).toEqual([
+      unifiedProjectKey(null, remote.workspaceId), unifiedProjectKey(remote.ssh, remote.workspaceId),
+    ]);
+    fireEvent.click(within(ssh).getByText("SSH conversation 8"));
+    await waitFor(() => expect(remote.openContext).toHaveBeenCalledWith(remote.ssh, { workspaceId: remote.workspaceId, sessionId: "SSH-session-8" }));
+    expect(sidebarProject("SSH project").getAttribute("aria-expanded")).toBe("true");
+
+    fireEvent.click(await within(localRow()).findByText("Second conversation"));
+    await waitFor(() => expect(openLocalContext).toHaveBeenCalledWith({ workspaceId: remote.workspaceId, sessionId: "second-session" }));
+    expect(remote.select).not.toHaveBeenCalled();
+  });
+
+  it("cross-target sidebar retries WSL history connection in place and keeps expansion and draft through language changes", async () => {
+    const remote = remoteProjectHistories();
+    await mount(false, client({ reportActiveProject: true }));
+    const editor = document.querySelector<HTMLElement>(".cw-main-conversation [contenteditable=true]")!;
+    editor.textContent = "keep my local draft";
+    fireEvent.input(editor);
+    await waitFor(() => expect(sidebarProject("WSL project")).toBeDefined());
+    fireEvent.click(sidebarProject("WSL project"));
+    const wslRow = () => sidebarProject("WSL project").closest<HTMLElement>(".project")!;
+    const connectButton = () => wslRow().querySelector<HTMLButtonElement>(".sb-remote-offline-row")!;
+    await act(async () => { updateAppSettings({ language: "zh" }); });
+    expect(connectButton().textContent).toContain("点击连接以查看历史会话");
+    expect(remote.connect).not.toHaveBeenCalled();
+    fireEvent.click(connectButton());
+    await within(wslRow()).findByText("无法连接到 Test distro。请重试连接以查看历史会话。");
+    expect(document.body.textContent).not.toContain("test-secret-that-must-not-be-shown");
+    expect(remote.query.mock.calls.some(([id, request]) => id === remote.wsl && request.queryName === "history.list")).toBe(false);
+    await act(async () => { updateAppSettings({ language: "en" }); });
+    expect(connectButton().textContent).toContain("Connect to view conversation history");
+    await act(async () => { updateAppSettings({ language: "zh" }); });
+    expect(connectButton().textContent).toContain("点击连接以查看历史会话");
+    expect(sidebarProject("WSL project").getAttribute("aria-expanded")).toBe("true");
+    expect(editor.textContent).toBe("keep my local draft");
+
+    fireEvent.click(connectButton());
+    await within(wslRow()).findByText("WSL conversation 1");
+    expect(remote.connect).toHaveBeenCalledTimes(2);
+    expect(remote.connect).toHaveBeenNthCalledWith(1, remote.wsl, undefined);
+    expect(remote.connect).toHaveBeenNthCalledWith(2, remote.wsl, undefined);
+    expect(remote.select).not.toHaveBeenCalled();
+    expect(remote.openContext).not.toHaveBeenCalled();
+    expect(document.querySelector(".cw-main-conversation [contenteditable=true]")).toBe(editor);
+    expect(editor.textContent).toBe("keep my local draft");
+
+    fireEvent.click(within(wslRow()).getByText("WSL conversation 1"));
+    await waitFor(() => expect(remote.openContext).toHaveBeenCalledWith(remote.wsl, { workspaceId: remote.workspaceId, sessionId: "WSL-session-1" }));
+  });
+
+  it.each([true, false])("cross-target sidebar switches to preview project history without touching real expansion (marks=%s)", async marks => {
+    const remote = remoteProjectHistories();
+    const saved = JSON.stringify({ expandedProjects: [unifiedProjectKey(remote.ssh, remote.workspaceId)] });
+    localStorage.setItem("omp.sidebar.expandedProjects", saved);
+    await mount(true, client(), undefined, marks);
+    fireEvent.click(sidebarProject("prod-api"));
+    await within(sidebarProject("prod-api").closest<HTMLElement>(".project")!).findByText("Investigate remote gRPC pool timeout alert");
+    fireEvent.click(sidebarProject("ml-worker"));
+    await within(sidebarProject("ml-worker").closest<HTMLElement>(".project")!).findByText("Verify CUDA inference throughput in WSL");
+    expect(document.documentElement.dataset.previewMarks).toBe(marks ? "on" : "off");
+    expect(sidebarProject("SSH project")).toBeUndefined();
+    expect(remote.query).not.toHaveBeenCalled();
+    expect(remote.connect).not.toHaveBeenCalled();
+    expect(localStorage.getItem("omp.sidebar.expandedProjects")).toBe(saved);
+  });
+
   it.each([false, true])("starts a new conversation in the focused window and retains its original draft (preview=%s)", async preview => {
     await mount(preview);
     const originalRow = document.querySelector<HTMLElement>("#projectList .thread:not(.active)")!;

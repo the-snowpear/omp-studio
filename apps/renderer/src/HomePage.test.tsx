@@ -27,6 +27,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.useRealTimers();
+  window.history.replaceState(null, "", "/");
   window.localStorage.removeItem(PREVIEW_MODE_STORAGE_KEY);
   __resetOperatorProfileForTests(null);
 });
@@ -45,7 +46,7 @@ function domRect(left: number, top: number, width: number, height: number): DOMR
   };
 }
 
-import { I18nProvider } from "./i18n";
+import { I18nProvider, type AppLanguage } from "./i18n";
 
 function renderHome(options: {
   preview?: boolean;
@@ -102,6 +103,42 @@ describe("HomePage identity", () => {
     expect(screen.getByRole("heading", { level: 1, name: /，Ada$/ })).toBeTruthy();
     expect(document.querySelectorAll(".home-avatar").length).toBe(1);
   });
+});
+
+it("keeps preview projects and the profile draft while switching the home language", () => {
+  window.history.replaceState(null, "", "?preview=1");
+  const onOpenPreviewProject = vi.fn();
+  const onOpenUnifiedProject = vi.fn();
+  const view = (language: AppLanguage) => (
+    <I18nProvider forcedLanguage={language}>
+      <PreviewModeProvider>
+        <HomePage onOpenPreviewProject={onOpenPreviewProject} onOpenUnifiedProject={onOpenUnifiedProject} onRoute={vi.fn()} />
+      </PreviewModeProvider>
+    </I18nProvider>
+  );
+  const { rerender } = render(view("zh"));
+  const sshProject = screen.getByRole("button", { name: /prod-api/ });
+  expect(sshProject.querySelector("[data-remote-kind=ssh]")?.textContent).toBe("dev-linux");
+  expect(screen.getByRole("button", { name: /ml-worker/ }).querySelector("[data-remote-kind=wsl]")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: /最近项目.*演示/ })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "编辑用户名和头像" }));
+  const input = screen.getByLabelText<HTMLInputElement>("用户名");
+  fireEvent.change(input, { target: { value: "Unfinished name" } });
+
+  rerender(view("en"));
+  expect(screen.getByRole("heading", { name: /Recent Projects.*Demo/ })).toBeTruthy();
+  expect(screen.getByLabelText("Username")).toBe(input);
+  expect(input.value).toBe("Unfinished name");
+  window.history.replaceState(null, "", "?preview=1&marks=off");
+  rerender(view("zh"));
+  expect(screen.getByRole("heading", { name: "最近项目" })).toBeTruthy();
+  expect(screen.getByLabelText("用户名")).toBe(input);
+  expect(input.value).toBe("Unfinished name");
+  fireEvent.click(screen.getByRole("button", { name: "取消" }));
+  expect(screen.getByRole("button", { name: /prod-api/ })).toBe(sshProject);
+  fireEvent.click(sshProject);
+  expect(onOpenPreviewProject).toHaveBeenCalledWith("p4");
+  expect(onOpenUnifiedProject).not.toHaveBeenCalled();
 });
 
 describe("HomePage Token usage chart", () => {

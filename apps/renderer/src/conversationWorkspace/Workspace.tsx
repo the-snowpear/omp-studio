@@ -20,6 +20,7 @@ import { WORKBENCH_PANELS } from "../panels/registry";
 import { PreviewSurface, usePreviewMode } from "../preview/PreviewContext";
 import { useTerminalStore } from "../terminalSessions";
 import { ExecutionTargetScope, useExecutionTargets } from "../workspaces/ExecutionTargets";
+import { RemoteHostPill } from "../workspaces/RemoteHostPill";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { ConversationViewContext, WorkspaceContext, useConversationLayoutLocked, type SharedRegion } from "./Context";
@@ -194,6 +195,7 @@ function MinimizedConversationCapsule({ view, store, hosts, locked }: { view: Co
   const title = tabInfo?.title || store.documentFor(view.id)?.title;
   return (
     <MinimizedCapsule owner={store} capsuleId={view.id} locked={locked} onClick={() => store.focus(view.id)}>
+      {tabInfo?.remoteBadge ? <RemoteHostPill badge={tabInfo.remoteBadge} size="compact" className="dock-capsule-pill" /> : null}
       <Icon name="message" extra="sm" />
       <span className="dock-capsule-title">{title}</span>
       {tabInfo?.status ? <span className={`cw-window-status ${tabInfo.status.tone}`} aria-label={tabInfo.status.label}><span className="dot" /></span> : null}
@@ -308,13 +310,16 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
   }, [client, record.id, terminalStore]);
   const targetSelection = useRef(0);
   useLayoutEffect(() => () => { targetSelection.current++; }, [ownerKey, enabled, viewId]);
-  const onSelectTarget = async (targetId: string | null) => {
+  const onSelectTarget = async (targetId: string | null, workspaceId?: WorkspaceId) => {
     const selection = ++targetSelection.current;
     const target = await registryRef.current.readyClient(targetId);
     if (selection !== targetSelection.current) return;
-    const bootstrap = await target.bootstrap();
+    const selectedWorkspaceId = workspaceId ?? (await target.bootstrap()).selected?.workspaceId;
     if (selection !== targetSelection.current || (view && store.getSnapshot().views.find(current => current.id === view.id)?.documentId !== record.id)) return;
-    store.open({ targetId, ...(bootstrap.selected?.workspaceId ? { workspaceId: bootstrap.selected.workspaceId } : {}), draftId: crypto.randomUUID() });
+    store.batch(() => {
+      if (view) store.activate(view.id);
+      store.open({ targetId, ...(selectedWorkspaceId ? { workspaceId: selectedWorkspaceId } : {}), draftId: crypto.randomUUID() });
+    });
   };
   const context = { store, document: record, view, active, visible, root: host.element, surface, header: { title: host.title, actions: host.actions }, ownerKey, memoryKey };
   return createPortal(<WindowOwnerContext.Provider value={record.id}><ConversationViewContext.Provider value={context}><SurfaceProvider document={surface}>
