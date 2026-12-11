@@ -1,4 +1,6 @@
 import { expect, test, spyOn } from "bun:test";
+import { AuthStorage } from "@oh-my-pi/pi-ai";
+import { createAuthStorageSettingsSync } from "../src/session/auth-broker-config";
 import { orderedSettings } from "../src/config/all-settings";
 import { lookup } from "../src/config/registry";
 import { Settings } from "../src/config/settings";
@@ -175,5 +177,44 @@ test("Computer session disable stops native work before applying the preference"
 		expect(lookup("computer.enabled")!.get(settings)).toBe(false);
 	} finally {
 		stop.mockRestore();
+	}
+});
+
+test("provider usage, predictions, memory tags, relay browser and diagnostics round-trip through the settings registry", async () => {
+	const { service, execute } = fixture();
+	for (const [id, value] of Object.entries({
+		"usage.refreshInterval": "off",
+		"composer.predictionTimeoutMs": 30000,
+		"hindsight.conversationTags": ["project"],
+		"browser.relayBrowser": "chrome",
+		"dev.perfSampling": true,
+		"providers.anthropic.dumpRefusals": true,
+	})) {
+		const original = service.read().items.find(item => item.id === id)!;
+		expect(original, id).toBeDefined();
+		await execute(write(id, value));
+		expect(service.read().items.find(item => item.id === id)?.effectiveValue).toEqual(value);
+		await execute(clear(id));
+		expect(service.read().items.find(item => item.id === id)?.effectiveValue).toEqual(original.effectiveValue);
+	}
+});
+
+test("usage polling follows Studio scope changes on the running credential store", async () => {
+	const { settings, execute } = fixture();
+	const auth = await AuthStorage.create(":memory:");
+	const interval = spyOn(auth.usage, "setRefreshInterval");
+	const sync = createAuthStorageSettingsSync(settings, auth);
+	try {
+		expect(interval).toHaveBeenLastCalledWith(300000);
+		await execute(write("usage.refreshInterval", "1m", "global"));
+		expect(interval).toHaveBeenLastCalledWith(60000);
+		await execute(write("usage.refreshInterval", "off"));
+		expect(interval).toHaveBeenLastCalledWith(null);
+		await execute(clear("usage.refreshInterval"));
+		expect(interval).toHaveBeenLastCalledWith(60000);
+	} finally {
+		sync.stop();
+		interval.mockRestore();
+		auth.close();
 	}
 });

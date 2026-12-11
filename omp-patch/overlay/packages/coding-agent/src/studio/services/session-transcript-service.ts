@@ -1,5 +1,7 @@
+import { jobResultOf } from "../../session/transcript/tool-execution";
 import { isIdleCompactionMarkerInfo, IDLE_COMPACTION_MARKER_MESSAGE_TYPE } from "../../session/compaction/labels";
 import { stepSummariesFromUsage } from "../../step-summary/step-summarizer";
+import { turnLatencyFromMessage } from "../generated/contracts/conversation";
 import { compactionMetadata } from "./conversation-metadata";
 import { StudioDomainError } from "../domain-error";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
@@ -293,10 +295,19 @@ function mapCompactionEntry(entry: SessionEntry & { type: "compaction" }): Conve
 
 function projectEntry({ entry, role }: IndexedConversationItem): ConversationItem | undefined {
 	if (entry.type === "custom_message") {
-		if (entry.customType === IDLE_COMPACTION_MARKER_MESSAGE_TYPE && isIdleCompactionMarkerInfo(entry.details) && typeof entry.content === "string") return {
-			kind: "compaction", itemId: entry.id, parentId: entry.parentId, createdAt: entry.timestamp, summary: sanitizePublicText(entry.content, 2048).text,
-			...compactionMetadata(entry.details.method, entry.details.trigger === "cold-resume"),
-		};
+		if (
+			entry.customType === IDLE_COMPACTION_MARKER_MESSAGE_TYPE &&
+			isIdleCompactionMarkerInfo(entry.details) &&
+			typeof entry.content === "string"
+		)
+			return {
+				kind: "compaction",
+				itemId: entry.id,
+				parentId: entry.parentId,
+				createdAt: entry.timestamp,
+				summary: sanitizePublicText(entry.content, 2048).text,
+				...compactionMetadata(entry.details.method, entry.details.trigger === "cold-resume"),
+			};
 		const blocks = typeof entry.content === "string" ? [{ type: "text", text: entry.content }] : entry.content;
 		const content =
 			role === "advisor"
@@ -488,8 +499,14 @@ function indexConversationBranch(entries: readonly SessionEntry[]): IndexedConve
 	const itemOwners = new Map<string, IndexedConversationItem>();
 	for (const entry of entries) {
 		let item: IndexedConversationItem | undefined;
-		if (entry.type === "custom_message" && entry.customType === IDLE_COMPACTION_MARKER_MESSAGE_TYPE &&
-			isIdleCompactionMarkerInfo(entry.details) && entry.parentId && itemOwners.get(entry.parentId)?.kind === "compaction") continue;
+		if (
+			entry.type === "custom_message" &&
+			entry.customType === IDLE_COMPACTION_MARKER_MESSAGE_TYPE &&
+			isIdleCompactionMarkerInfo(entry.details) &&
+			entry.parentId &&
+			itemOwners.get(entry.parentId)?.kind === "compaction"
+		)
+			continue;
 		const message = entry.type === "message" ? asRecord(entry.message) : undefined;
 		if (entry.type === "message" && message?.role === "toolResult") {
 			const rawId = typeof message.toolCallId === "string" ? message.toolCallId : "";
@@ -531,6 +548,7 @@ function indexConversationBranch(entries: readonly SessionEntry[]): IndexedConve
 function projectToolResult(
 	entry: ToolResultEntry,
 	resolveToolResult?: StudioToolResultResolver,
+	settled?: ReadonlyMap<string, ReturnType<typeof jobResultOf>>,
 ): Extract<ConversationContentBlock, { type: "toolResult" }> {
 	const original = mapToolResultMessage(asRecord(entry.message) ?? {}, undefined, `tool:${entry.id}`);
 	const candidate = resolveToolResult?.(original.toolCallId);
@@ -539,8 +557,21 @@ function projectToolResult(
 	// A provider may reuse a tool-call id in a later turn. Only the same
 	// native job may replace this persisted background result.
 	const live = typeof originalJob === "string" && originalJob === candidateJob ? candidate : undefined;
-	const mapped = live ?? original;
-	if (!live) {
+	const final = typeof originalJob === "string" ? settled?.get(original.toolCallId + "\0" + originalJob) : undefined;
+	const recorded =
+		final &&
+		mapToolResultMessage(
+			{
+				...final.result,
+				isError: final.result.isError || asRecord(asRecord(final.result.details)?.async)?.state === "failed",
+				toolCallId: final.toolCallId,
+				toolName: final.toolName,
+			},
+			final.toolName,
+			original.toolCallId,
+		);
+	const mapped = recorded ?? live ?? original;
+	if (!recorded && !live) {
 		const data = asRecord(mapped.data),
 			async = asRecord(data?.async);
 		if (data && async?.state === "running")
@@ -557,9 +588,22 @@ function projectConversationWindow(
 	allEntries: readonly SessionEntry[] = entries,
 ): ConversationItem[] {
 	const items: ConversationItem[] = [];
+	const settled = new Map<string, ReturnType<typeof jobResultOf>>();
+	for (const entry of allEntries) {
+		const frame = jobResultOf(entry);
+		const jobId = asRecord(asRecord(frame?.result.details)?.async)?.jobId;
+		if (frame && typeof jobId === "string") settled.set(frame.toolCallId + "\0" + jobId, frame);
+	}
 	const summaries = stepSummariesFromUsage(entries, allEntries, text => text);
-	const markers = new Map(entries.flatMap(entry => entry.type === "custom_message" && entry.customType === IDLE_COMPACTION_MARKER_MESSAGE_TYPE && isIdleCompactionMarkerInfo(entry.details)
-		? [[entry.parentId, entry.details] as const] : []));
+	const markers = new Map(
+		entries.flatMap(entry =>
+			entry.type === "custom_message" &&
+			entry.customType === IDLE_COMPACTION_MARKER_MESSAGE_TYPE &&
+			isIdleCompactionMarkerInfo(entry.details)
+				? [[entry.parentId, entry.details] as const]
+				: [],
+		),
+	);
 	const modelMentions = readModelMentions(entries);
 	const mentions = new Map(modelMentions.map(mention => [mention.agent, mention.selector]));
 	const resolver = buildWireReferenceResolver(
@@ -569,7 +613,7 @@ function projectConversationWindow(
 	for (const indexed of window) {
 		const { entry } = indexed;
 		if (entry.type === "message" && asRecord(entry.message)?.role === "toolResult") {
-			const mapped = projectToolResult(entry, resolveToolResult);
+			const mapped = projectToolResult(entry, resolveToolResult, settled);
 			items.push({
 				kind: "message",
 				itemId: entry.id,
@@ -602,6 +646,8 @@ function projectConversationWindow(
 			if (marker) Object.assign(item, compactionMetadata(marker.method, marker.trigger === "cold-resume"));
 		}
 		if (item.kind === "message" && entry.type === "message" && entry.message.role === "assistant") {
+			const latency = turnLatencyFromMessage(entry.message);
+			if (latency) item.turnLatency = latency;
 			const caption = summaries.get(entry.message.timestamp);
 			if (caption) item.stepSummary = sanitizePublicText(caption, 1024).text;
 		}
@@ -611,7 +657,7 @@ function projectConversationWindow(
 				content: [
 					...item.content,
 					...indexed.toolResults.map(result => ({
-						...projectToolResult(result.entry, resolveToolResult),
+						...projectToolResult(result.entry, resolveToolResult, settled),
 						toolCallId: result.toolCallId,
 					})),
 				],

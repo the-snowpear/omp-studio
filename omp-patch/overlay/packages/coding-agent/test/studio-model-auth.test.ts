@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, test, spyOn, vi } from "bun:te
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { AuthStorage } from "@oh-my-pi/pi-ai";
+import { AuthStorage, type AssistantMessage, type Model } from "@oh-my-pi/pi-ai";
+import { streamGoogleInteractions } from "@oh-my-pi/pi-ai/providers/google-interactions";
+import { getBundledModels } from "@oh-my-pi/pi-catalog/models";
 import { loginRiskWarning, providerPauseReason, setUnpausedProviders } from "@oh-my-pi/pi-ai/oauth";
 import * as catalogAuth from "@oh-my-pi/pi-catalog/compat/auth";
 import { Settings } from "../src/config/settings";
@@ -263,4 +265,90 @@ describe("Studio native model authentication", () => {
 			auth.close();
 		}
 	});
+});
+
+test("Google's stored grant, live per-user-quota refusals and scheduled retirements reach the native login list", async () => {
+	const provider = "google-ai-ultra";
+	const model = getBundledModels(provider)[0] as Model<"google-interactions">;
+	const auth = await AuthStorage.create(":memory:");
+	const messages: AssistantMessage[] = [];
+	const service = new StudioModelAuthService({
+		sessionId: "owner",
+		messages,
+		modelRegistry: { authStorage: auth },
+	} as unknown as AgentSession);
+	const current = async () => (await service.list("owner")).providers[0]!;
+	const credential = {
+		type: "oauth" as const,
+		accountId: "member",
+		access: "fixture-access",
+		refresh: "fixture-refresh",
+		expires: Date.now() + 3600000,
+	};
+	try {
+		const rows = (await service.list("owner")).providers;
+		expect(rows[0]).toMatchObject({
+			id: provider,
+			loginVariant: provider,
+			authStatus: "unauthenticated",
+			deviceBoundDays: 7,
+			revokeSupported: true,
+		});
+		expect(rows.find(row => row.id === "opencode-zen")?.name).toBe("OpenCode Console");
+		expect(rows.find(row => row.id === "umans")?.name).toBe("Umans AI");
+		for (const [id, sunsetDate] of [
+			["yolo-auto", "2026-12-18T00:00:00.000Z"],
+			["inception", "2026-12-29T00:00:00.000Z"],
+		]) {
+			expect(rows.find(row => row.id === id)?.deprecation).toEqual({
+				sunsetDate,
+				status: Date.now() >= Date.parse(sunsetDate) ? "sunset" : "sunsetting",
+			});
+		}
+		await auth.credentials.upsert(provider, { ...credential, scope: "openid email" });
+		expect(await current()).toMatchObject({ authenticated: true, authStatus: "plan-not-enabled" });
+		await auth.credentials.upsert(provider, {
+			...credential,
+			access: "new-access",
+			refresh: "new-grant",
+			expires: credential.expires + 1000,
+			scope: catalogAuth.authPolicyFor(provider)!.requiredScope,
+		});
+		const id = auth.credentials.list(provider)[0]!.id;
+		expect(await current()).toMatchObject({ authStatus: "active" });
+		for (const [status, detail, authStatus] of [
+			[403, "The caller does not have permission", "ineligible"],
+			[403, "The OAuth client is not authorized to use this API.", "login-disabled"],
+			[429, "You've reached your monthly Google AI Ultra allowance in third-party apps.", "quota-exhausted"],
+		] as const) {
+			let requests = 0;
+			const result = await streamGoogleInteractions(
+				model,
+				{ messages: [{ role: "user", content: "test", timestamp: Date.now() }] },
+				{
+					apiKey: "fixture",
+					fetch: async () => {
+						requests++;
+						return Response.json(
+							{ error: { code: status, message: detail } },
+							{ status, headers: status === 429 ? { "retry-after": "259200" } : {} },
+						);
+					},
+				},
+			).result();
+			expect(requests).toBe(1);
+			messages.push({ ...result, credentialId: id });
+			const projection = await current();
+			expect(projection).toMatchObject({ authenticated: true, authStatus });
+			if (authStatus === "ineligible") expect(projection.upgradeUrl).toBe("https://ai.dev/ultra");
+			if (authStatus === "quota-exhausted") {
+				expect(Date.parse(projection.quotaExhausted!.resetAt!)).toBeGreaterThan(Date.now() + 2 * 86400000);
+				expect(projection.quotaExhausted?.fallbackHints).toEqual(["Gemini API Key", "Antigravity"]);
+			}
+			expect(JSON.stringify(projection)).not.toContain("fixture-access");
+		}
+	} finally {
+		service.dispose();
+		auth.close();
+	}
 });

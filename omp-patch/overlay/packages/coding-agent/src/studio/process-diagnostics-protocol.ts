@@ -19,6 +19,22 @@ export function validateProcessDiagnosticsOperation(value: unknown): asserts val
 	const operation = value as Partial<ProcessDiagnosticsOperation>;
 	if (!isProcessDiagnosticsKind(operation.kind) || !operation.sessionId || typeof operation.sessionId !== "string")
 		throw invalid();
+	if (operation.kind === "diagnostics.perf.read" || operation.kind === "diagnostics.perf.export") {
+		if (
+			operation.days !== undefined &&
+			(!Number.isSafeInteger(operation.days) || operation.days < 1 || operation.days > 30)
+		)
+			throw Error(runtimeText("性能报告支持 1 至 30 天。", "Performance reports cover 1 to 30 days."));
+		if (operation.kind === "diagnostics.perf.export" && operation.anonymize !== true)
+			throw Error(runtimeText("性能报告仅支持脱敏导出。", "Performance exports require anonymization."));
+		return;
+	}
+	if (
+		operation.kind === "diagnostics.request.abortAndRetry" &&
+		operation.agentId !== undefined &&
+		(typeof operation.agentId !== "string" || !operation.agentId)
+	)
+		throw Error(runtimeText("请选择有效的代理。", "Select a valid agent."));
 	if (operation.kind !== "diagnostics.debug.capture") return;
 	const capture = operation.capture;
 	if (

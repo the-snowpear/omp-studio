@@ -260,7 +260,7 @@ test("startup and recovery reject invalid model selectors before switching Runti
   assert.equal(switches, 0);
 });
 
-test("diagnostic capture promotes the connected Runtime's private output into Artifact library", async () => {
+for (const kind of ["memory", "perf"] as const) test(`diagnostic ${kind} promotes only the connected Runtime's private output into Artifact library`, async () => {
   const profile = await mkdtemp(join(tmpdir(), "omp-debug-artifact-"));
   try {
     const library = new ArtifactLibrary({ profileDirectory: profile });
@@ -269,9 +269,9 @@ test("diagnostic capture promotes the connected Runtime's private output into Ar
     const output = join(root, "outputs", createHash("sha256").update(sessionId).digest("hex"));
     await mkdir(output, { recursive: true });
     const id = randomUUID();
-    const body = JSON.stringify({ memory: { rss: 2048 } });
+    const body = JSON.stringify(kind === "perf" ? { days: 2, sampleCount: 3 } : { memory: { rss: 2048 } });
     await writeFile(join(output, id + ".bin"), body);
-    const asset = { artifactId: id, name: "memory.json", kind: "export", mimeType: "application/json",
+    const asset = { artifactId: id, name: kind + ".json", kind: "export", mimeType: "application/json",
       bytes: Buffer.byteLength(body), sha256: createHash("sha256").update(body).digest("hex") };
     const snapshot = { sessionId, runtimeEpoch: 1, stateVersion: 1 };
     const session = {
@@ -280,7 +280,7 @@ test("diagnostic capture promotes the connected Runtime's private output into Ar
         publication: () => ({ snapshot }),
         invoke: async ({ operation }: { operation: { kind: string } }) => ({
           status: "completed",
-          result: operation.kind === "diagnostics.debug.capture" ? { id, asset, kind: "memory", capturedAt: 1 }
+          result: operation.kind === "diagnostics.debug.capture" || operation.kind === "diagnostics.perf.export" ? { id, asset, kind, capturedAt: 1 }
             : { platform: process.platform, captures: ["memory"] },
         }),
       },
@@ -288,7 +288,8 @@ test("diagnostic capture promotes the connected Runtime's private output into Ar
     const invoke = createDesktopSemanticCommands({ ...baseOptions,
       sessionRef: { current: session }, mediaFiles: new RuntimeMediaFiles(library),
     }).invoke!;
-    const result = await invoke({ kind: "diagnostics.debug.capture", sessionId, capture: { kind: "memory" } }, "capture" as CommandRequestId);
+    const operation = kind === "perf" ? { kind: "diagnostics.perf.export", sessionId, anonymize: true } as const : { kind: "diagnostics.debug.capture", sessionId, capture: {kind} } as const;
+    const result = await invoke(operation, "capture" as CommandRequestId);
     const promoted = (result as { result: { asset: { artifactId: string } } }).result.asset;
     assert.notEqual(promoted.artifactId, id);
     const stored = await library.resolve(promoted.artifactId);
@@ -297,7 +298,7 @@ test("diagnostic capture promotes the connected Runtime's private output into Ar
     const disconnected = createDesktopSemanticCommands({ ...baseOptions, sessionRef: { current: session } }).invoke!;
     const status = await disconnected({ kind: "diagnostics.debug.status", sessionId }, "status" as CommandRequestId);
     assert.deepEqual((status as { result: unknown }).result, { platform: process.platform, captures: [], unavailableReason: "artifact-channel" });
-    await assert.rejects(async () => disconnected({ kind: "diagnostics.debug.capture", sessionId, capture: { kind: "memory" } }, "blocked" as CommandRequestId));
+    await assert.rejects(async () => disconnected(operation, "blocked" as CommandRequestId));
   } finally {
     await rm(profile, { recursive: true, force: true });
   }

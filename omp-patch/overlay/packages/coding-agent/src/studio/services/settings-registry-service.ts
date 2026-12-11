@@ -78,6 +78,13 @@ export class StudioSettingsRegistryService {
 		) as SettingsRegistryValue;
 		const effective = this.#atLaunch.get(id) ?? configured;
 		const options = ui?.options;
+		const warning =
+			id === "providers.anthropic.dumpRefusals"
+				? runtimeText(
+						"本地日志可能包含私密请求和回复，分享前请检查内容。",
+						"Local logs may contain private requests and replies. Review the contents before sharing.",
+					)
+				: ui?.warning;
 		return {
 			id,
 			type: setting.type,
@@ -85,7 +92,7 @@ export class StudioSettingsRegistryService {
 			...(ui?.group ? { group: ui.group } : {}),
 			label: ui?.label ?? id,
 			description: ui?.description ?? "",
-			...(ui?.warning ? { warning: ui.warning } : {}),
+			...(warning ? { warning } : {}),
 			defaultValue: secret ? null : (structuredClone(setting.default ?? null) as SettingsRegistryValue),
 			...(setting.enumValues ? { values: [...setting.enumValues] } : {}),
 			...(Array.isArray(options) ? { options: options.map(option => ({ ...option })) } : {}),

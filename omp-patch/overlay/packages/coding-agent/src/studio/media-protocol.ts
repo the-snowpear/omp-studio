@@ -1,3 +1,6 @@
+import type { MediaModelChoice } from "./generated/contracts/media";
+export type { MediaModelChoice } from "./generated/contracts/media";
+
 export type MediaKind = "image" | "video" | "transcription" | "speech";
 export type MediaRequest =
 	| {
@@ -46,16 +49,6 @@ export type MediaRequest =
 			bitRate?: number;
 			instructions?: string;
 	  };
-export interface MediaModelChoice {
-	selector: string;
-	name: string;
-	kind: MediaKind;
-	api: string;
-	local: boolean;
-	parameters: string[];
-	formats?: string[];
-	voices?: Array<{ id: string; label: string }>;
-}
 export interface MediaJob {
 	id: string;
 	sessionId: string;

@@ -126,3 +126,25 @@ describe("search credentials match native CLI auth", () => {
 		expect(refreshes).toEqual(["sofya", "sofya"]);
 	});
 });
+
+test("Google AI Ultra is an OAuth-only grounding credential", async () => {
+	const { auth, service } = await setup();
+	const provider = "google-ai-ultra";
+	await auth.credentials.upsert(provider, {
+		type: "oauth",
+		accountId: "member",
+		access: "fixture-token",
+		refresh: "fixture-refresh",
+		expires: Date.now() + 3600000,
+	});
+	const response = await service.execute({
+		kind: "search.credentials.list",
+		sessionId: "chat",
+		providers: [provider],
+	});
+	expect(response).toMatchObject({ providers: [{ provider, configured: true, source: "oauth", apiKeyLogin: false }] });
+	expect(JSON.stringify(response)).not.toContain("fixture-token");
+	await expect(
+		service.execute({ kind: "search.credentials.set", sessionId: "chat", provider, apiKey: "key" }),
+	).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+});

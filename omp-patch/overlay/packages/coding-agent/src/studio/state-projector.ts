@@ -8,6 +8,7 @@ import {
 	StudioGenerationSpeedCollector,
 } from "./generation-speed";
 import * as AIError from "@oh-my-pi/pi-ai/error";
+import { requestStall, watchRequestStall } from "./services/request-diagnostics-service";
 import { readStudioPtyInputWaits } from "./services/job-inspect";
 import { readSessionCapabilities } from "./services/composer-mentions-service";
 import { MENTIONABLE_PRELUDES } from "../eval/mentionable-preludes";
@@ -127,6 +128,7 @@ export class StudioStateProjector {
 	#unsubscribeMemoryCredential: () => void = () => {};
 	#unsubscribeCapabilities: () => void = () => {};
 	#unsubscribeSessionTitle: () => void = () => {};
+	#unsubscribeRequests: () => void = () => {};
 	#unsubscribeScheduledPrompts: () => void = () => {};
 	readonly #unsubscribeSessionChange: () => void;
 	readonly #unsubscribeConversation: () => void;
@@ -305,6 +307,15 @@ export class StudioStateProjector {
 				runtime.session.scheduledPrompts?.subscribe(() => this.commitStateChange()) ?? (() => {});
 		};
 		bindScheduledPrompts();
+		const bindRequests = () => {
+			this.#unsubscribeRequests();
+			const residency = runtime.workerResidency?.() ?? "active";
+			this.#unsubscribeRequests =
+				residency === "active" || residency === "sleeping"
+					? watchRequestStall(runtime.session.requests, () => this.#scheduleStateCommit())
+					: () => {};
+		};
+		bindRequests();
 		this.#unsubscribeSessionChange =
 			typeof runtime.session.registerSessionChangeCallback === "function"
 				? runtime.session.registerSessionChangeCallback(() => {
@@ -316,6 +327,7 @@ export class StudioStateProjector {
 						bindCapabilities();
 						bindSessionTitle();
 						bindScheduledPrompts();
+						bindRequests();
 						this.commitStateChange();
 					})
 				: () => {};
@@ -334,6 +346,7 @@ export class StudioStateProjector {
 				bindCapabilities();
 				bindSessionTitle();
 				bindScheduledPrompts();
+				bindRequests();
 				this.commitStateChange();
 			}) ?? (() => {});
 	}
@@ -364,6 +377,7 @@ export class StudioStateProjector {
 		) {
 			return cloneSnapshot({
 				...this.#committedSnapshot,
+				requestStall: undefined,
 				workerResidency,
 				workerGeneration,
 				stateVersion: this.stateVersion,
@@ -412,6 +426,7 @@ export class StudioStateProjector {
 			...(sessionTitle === undefined ? {} : { sessionTitle }),
 			...(sessionManager?.titleSource === undefined ? {} : { sessionTitleSource: sessionManager.titleSource }),
 			isStreaming: this.#runtime.session.isStreaming,
+			requestStall: requestStall(this.#runtime.session.requests?.live, rootAgentId),
 			sessionCapabilities: readSessionCapabilities(this.#runtime.session),
 			isCompacting: this.#runtime.session.isCompacting,
 			...(this.#hintJobs.size
@@ -880,6 +895,7 @@ export class StudioStateProjector {
 		this.#unsubscribeCapabilities();
 		this.#unsubscribeSessionTitle();
 		this.#unsubscribeScheduledPrompts();
+		this.#unsubscribeRequests();
 		this.#unsubscribeSessionChange();
 		this.#unsubscribeConversation();
 		this.#unsubscribeWorker();

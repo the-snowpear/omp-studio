@@ -1,11 +1,13 @@
-import { LoginCancelledError } from "@oh-my-pi/pi-ai/error";
+import type { AssistantMessage, GooglePlanRefusal, StoredAuthCredential, UsageReport } from "@oh-my-pi/pi-ai";
+import { resolveUsedFraction } from "@oh-my-pi/pi-ai/usage";
+import { LoginCancelledError, OAuthError } from "@oh-my-pi/pi-ai/error";
 import {
 	getOAuthCredentialProvider,
 	getOAuthProviders,
 	loginRiskWarning,
 	providerPauseReason,
 } from "@oh-my-pi/pi-ai/oauth";
-import { authPolicyFor, authProviders } from "@oh-my-pi/pi-catalog/compat/auth";
+import { authPolicyFor, authProviders, providerAccessOff } from "@oh-my-pi/pi-catalog/compat/auth";
 import { cfgAuthUnpausedProviders } from "../../config/model-settings";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import type { AgentSession } from "../../session/agent-session";
@@ -18,14 +20,112 @@ import {
 	type ModelAuthProvidersResult,
 	type ModelServicesOperation,
 } from "../model-services-protocol";
+import type { ModelAuthProvider } from "../generated/contracts/model-services";
+import { runtimeText } from "../locale";
+import type { StudioAccountStatusService } from "./account-status-service";
 import type { StudioInteractionGateway } from "./interaction-port";
 import { SessionControlError } from "./session-control-service";
+
+const GOOGLE_PLAN = "google-ai-ultra";
+
+/** A more recent quota measurement or a successful request supersedes an earlier refusal. */
+function googlePlanState(
+	credential: StoredAuthCredential | undefined,
+	last: AssistantMessage | undefined,
+	report: UsageReport | undefined,
+	paused: boolean,
+): Pick<ModelAuthProvider, "authStatus" | "authStatusMessage" | "upgradeUrl" | "quotaExhausted"> {
+	let refusal: GooglePlanRefusal | undefined = last?.googlePlanRefusal;
+	if (refusal?.status === "quota-exhausted" && refusal.resetAt !== undefined && refusal.resetAt <= Date.now())
+		refusal = undefined;
+	if (report && report.fetchedAt >= (last?.timestamp ?? 0) && (!refusal || refusal.status === "quota-exhausted")) {
+		const allowance = report.limits.filter(limit => (limit.scope.windowId ?? limit.window?.id) === "allowance");
+		const spent = allowance.find(
+			limit =>
+				(limit.status === "exhausted" || (resolveUsedFraction(limit) ?? 0) >= 1) &&
+				(limit.window?.resetsAt === undefined || limit.window.resetsAt > Date.now()),
+		);
+		if (spent) refusal = { status: "quota-exhausted", resetAt: spent.window?.resetsAt };
+		else if (allowance.length > 0) refusal = undefined;
+	}
+	if (paused || refusal?.status === "login-disabled")
+		return {
+			authStatus: "login-disabled",
+			authStatusMessage: runtimeText("Google 已暂停 OMP 登录。", "Google has disabled sign-in for OMP."),
+		};
+	if (!credential || credential.credential.type !== "oauth") return { authStatus: "unauthenticated" };
+	if (providerAccessOff(GOOGLE_PLAN, credential.credential.scope) || refusal?.status === "plan-not-enabled")
+		return {
+			authStatus: "plan-not-enabled",
+			authStatusMessage: runtimeText(
+				"账户已连接。再次登录可授权使用 Google AI Ultra 计划。",
+				"The account is connected. Sign in again to enable your Google AI Ultra plan.",
+			),
+		};
+	if (refusal?.status === "ineligible")
+		return {
+			authStatus: "ineligible",
+			authStatusMessage: runtimeText(
+				"此账户需要有效的 Google AI Ultra 订阅。",
+				"This account requires an active Google AI Ultra subscription.",
+			),
+			upgradeUrl: "https://ai.dev/ultra",
+		};
+	if (refusal?.status === "quota-exhausted")
+		return {
+			authStatus: "quota-exhausted",
+			authStatusMessage: runtimeText(
+				"所有计划模型共享的月度额度已用尽。可切换到 Gemini API Key 或 Antigravity。",
+				"All plan models share the exhausted monthly allowance. Switch to a Gemini API key or Antigravity.",
+			),
+			quotaExhausted: {
+				...(refusal.resetAt === undefined ? {} : { resetAt: new Date(refusal.resetAt).toISOString() }),
+				fallbackHints: ["Gemini API Key", "Antigravity"],
+			},
+		};
+	return { authStatus: "active" };
+}
 
 /** Native AuthStorage login, including prompt-first warnings, through the existing secret/challenge Deck. */
 export class StudioModelAuthService {
 	interaction?: StudioInteractionGateway;
 	#inFlight = new Map<string, { abort: AbortController; commandId: string }>();
-	constructor(readonly session: AgentSession) {}
+	#lastGoogleSignIn = 0;
+	#googleLoginDisabled = false;
+	constructor(
+		readonly session: AgentSession,
+		private readonly accounts?: StudioAccountStatusService,
+	) {}
+
+	#googlePolicy(rows: StoredAuthCredential[], paused: boolean) {
+		const sticky = this.session.modelRegistry.authStorage.sessions?.sticky?.(GOOGLE_PLAN, this.session.sessionId);
+		const credential =
+			rows.find(row => row.id === sticky?.credentialId) ?? rows.find(row => row.credential.type === "oauth");
+		const messages =
+			this.session.messages?.filter(
+				(message): message is AssistantMessage =>
+					message.role === "assistant" &&
+					message.provider === GOOGLE_PLAN &&
+					message.timestamp >= this.#lastGoogleSignIn,
+			) ?? [];
+		const succeeded = (message: AssistantMessage) =>
+			message.stopReason !== "error" && message.stopReason !== "aborted";
+		// A subsequent plan response, including an account-specific refusal, supersedes a client-wide disable.
+		const client = messages.findLast(message => succeeded(message) || message.googlePlanRefusal !== undefined);
+		const last = messages.findLast(
+			message =>
+				message.credentialId === credential?.id &&
+				(succeeded(message) ||
+					(message.googlePlanRefusal && message.googlePlanRefusal.status !== "login-disabled")),
+		);
+		const report = credential && this.accounts?.googlePlanReport(credential.id);
+		return googlePlanState(
+			credential,
+			last,
+			report,
+			paused || this.#googleLoginDisabled || client?.googlePlanRefusal?.status === "login-disabled",
+		);
+	}
 
 	/** A device/browser login can wait on the provider without a pending Deck input; its worker must stay resident. */
 	isBusy(): boolean {
@@ -49,33 +149,56 @@ export class StudioModelAuthService {
 		}
 		return {
 			sessionId,
-			providers: providers.map(provider => {
-				const storageProvider = getOAuthCredentialProvider(provider.id);
-				const warning = loginRiskWarning(provider.id);
-				const pauseReason = providerPauseReason(provider.id);
-				return {
-					id: provider.id,
-					credentialProvider: storageProvider,
-					...(provider.id === "anthropic-long-lived"
-						? { loginVariant: "anthropic-year" as const }
-						: provider.id === "otari"
-							? { loginVariant: "otari-region" as const }
+			providers: providers
+				.map(provider => {
+					const storageProvider = getOAuthCredentialProvider(provider.id);
+					const policy = authPolicyFor(provider.id);
+					const rows = auth.credentials.list(storageProvider);
+					const warning = loginRiskWarning(provider.id);
+					const pauseReason = providerPauseReason(provider.id);
+					return {
+						id: provider.id,
+						credentialProvider: storageProvider,
+						...(policy?.disabledFrom === undefined
+							? {}
+							: {
+									deprecation: {
+										status: Date.now() >= policy.disabledFrom ? ("sunset" as const) : ("sunsetting" as const),
+										sunsetDate: new Date(policy.disabledFrom).toISOString(),
+									},
+								}),
+						...(provider.id === GOOGLE_PLAN
+							? {
+									priority: 1,
+									loginVariant: GOOGLE_PLAN,
+									...(policy?.deviceBound ? { deviceBoundDays: 7 } : {}),
+									revokeSupported: !!policy?.signOut,
+									...this.#googlePolicy(rows, pauseReason !== undefined),
+								}
 							: {}),
-					loginBehavior: storageProvider === "kiro" ? ("add-account" as const) : ("replace" as const),
-					name: provider.name,
-					available: provider.available && pauseReason === undefined,
-					paused: pauseReason !== undefined,
-					...(pauseReason === undefined ? {} : { pauseReason }),
-					authenticated: auth.keys.source(storageProvider) !== undefined,
-					kind: authPolicyFor(provider.id)?.login?.kind === "api-key" ? ("api-key" as const) : ("oauth" as const),
-					credentials: toLogoutAccounts(storageProvider, auth.credentials.list(storageProvider)).map(row => ({
-						id: row.credentialId,
-						label: sanitizeText(row.label),
-						type: row.type,
-					})),
-					...(warning ? { warning } : {}),
-				};
-			}),
+						...(provider.id === "anthropic-long-lived"
+							? { loginVariant: "anthropic-year" as const }
+							: provider.id === "otari"
+								? { loginVariant: "otari-region" as const }
+								: {}),
+						loginBehavior: storageProvider === "kiro" ? ("add-account" as const) : ("replace" as const),
+						name: provider.name,
+						available: provider.available && pauseReason === undefined,
+						paused: pauseReason !== undefined,
+						...(pauseReason === undefined ? {} : { pauseReason }),
+						authenticated:
+							auth.keys.source(storageProvider) !== undefined ||
+							(provider.id === GOOGLE_PLAN && rows.some(row => row.credential.type === "oauth")),
+						kind: policy?.login?.kind === "api-key" ? ("api-key" as const) : ("oauth" as const),
+						credentials: toLogoutAccounts(storageProvider, rows).map(row => ({
+							id: row.credentialId,
+							label: sanitizeText(row.label),
+							type: row.type,
+						})),
+						...(warning ? { warning } : {}),
+					};
+				})
+				.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0)),
 		};
 	}
 
@@ -139,6 +262,10 @@ export class StudioModelAuthService {
 			});
 			this.#check(sessionId);
 			abort.signal.throwIfAborted();
+			if (providerId === GOOGLE_PLAN) {
+				this.#lastGoogleSignIn = Date.now();
+				this.#googleLoginDisabled = false;
+			}
 			await this.session.modelRegistry.refreshProvider(getOAuthCredentialProvider(providerId), "online");
 			abort.signal.throwIfAborted();
 			await this.session.refreshScopedModels();
@@ -157,6 +284,17 @@ export class StudioModelAuthService {
 						undefined,
 					cancelled: true,
 				};
+			if (
+				providerId === GOOGLE_PLAN &&
+				error instanceof OAuthError &&
+				(error.code === "unauthorized_client" || error.code === "disabled_client")
+			) {
+				this.#googleLoginDisabled = true;
+				throw new SessionControlError(
+					"COMMAND_BLOCKED",
+					runtimeText("Google 已停用 OMP 的登录客户端。", "Google has disabled OMP's sign-in client."),
+				);
+			}
 			throw error;
 		} finally {
 			if (interaction.pending()?.request.commandId === commandId) interaction.cancel("Login completed");

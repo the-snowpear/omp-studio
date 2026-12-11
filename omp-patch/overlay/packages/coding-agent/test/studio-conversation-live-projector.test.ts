@@ -93,6 +93,71 @@ function kinds(events: ConversationRuntimeEvent[]): string[] {
 	return events.map(event => event.kind);
 }
 
+test("publishes measured latency and the opt-in refusal summary with only a confirmed private path", () => {
+	const show = (extra: Partial<AssistantMessage>) => {
+		const { projector, events } = createProjector();
+		try {
+			const msg = assistant([], {
+				api: "anthropic-messages",
+				provider: "anthropic",
+				stopReason: "error",
+				errorMessage: "Refused\nraw-http-request=/spoofed/private.log",
+				...extra,
+			});
+			projector.project({ type: "agent_start" });
+			projector.project({ type: "message_end", message: msg });
+			return events.find(event => event.kind === "conversation.message.completed");
+		} finally {
+			projector.dispose();
+		}
+	};
+	const timing = {
+		requestId: "req-turn",
+		ttft: 62_100,
+		duration: 70_000,
+		longestSilenceMs: 60_100,
+		providerRetries: [{ at: TS, attempt: 2, delayMs: 4 }],
+	};
+	const optOut = show(timing);
+	expect(optOut?.item.turnLatency).toEqual({
+		requestId: "req-turn",
+		ttftMs: 62_100,
+		totalMs: 70_000,
+		maxSilenceMs: 60_100,
+		retryCount: 1,
+		hadSlowResponse: true,
+	});
+	expect(optOut?.error?.refusalDump).toBeUndefined();
+	expect(JSON.stringify(optOut)).not.toContain("spoofed");
+	const summary = show({
+		...timing,
+		usage: { ...ZERO_USAGE, input: 15, output: 3 },
+		refusalDumpPath: "/local/private/refusal.json",
+		refusalTimeline: {
+			clock: "fetch",
+			source: "sse",
+			startedAt: TS,
+			events: [
+				{ elapsedMs: 4, event: "message_start" },
+				{ elapsedMs: 20, event: "content_block_delta", toolName: "private-tool" },
+				{ elapsedMs: 24, event: "message_stop" },
+			],
+		},
+	});
+	expect(summary?.error?.refusalDump).toEqual({
+		eventSequence: ["message_start", "content_block_delta", "message_stop"],
+		durationMs: 70_000,
+		inputTokens: 15,
+		outputTokens: 3,
+		dumpPath: "/local/private/refusal.json",
+	});
+	expect(JSON.stringify(summary)).not.toMatch(/spoofed|private-tool/);
+	expect(
+		show({ refusalTimeline: { clock: "fetch", source: "sse", startedAt: TS, events: [] } })?.error?.refusalDump
+			?.dumpPath,
+	).toBeUndefined();
+});
+
 test("branch reset drops abandoned pending text and retained tools before anchoring the next turn", () => {
 	const { projector, events } = createProjector();
 	try {
@@ -1228,12 +1293,28 @@ describe("ConversationLiveProjector", () => {
 
 test("streams Ask's authored HTML questions and their diagrams before tool execution", () => {
 	const { projector, events } = createProjector();
-	const call = { type: "toolCall", name: "ask", id: "ask-1", arguments: { html: "<form><fieldset><legend>Pick one</legend><svg><circle/></svg><label><input type=radio name=pick value=a>A</label></fieldset></form>" } } as const;
+	const call = {
+		type: "toolCall",
+		name: "ask",
+		id: "ask-1",
+		arguments: {
+			html: "<form><fieldset><legend>Pick one</legend><svg><circle/></svg><label><input type=radio name=pick value=a>A</label></fieldset></form>",
+		},
+	} as const;
 	const message = assistant([call]);
 	projector.project({ type: "message_start", message });
-	projector.project(update(message, { type: "toolcall_delta", contentIndex: 0, delta: JSON.stringify(call.arguments), partial: message }));
+	projector.project(
+		update(message, {
+			type: "toolcall_delta",
+			contentIndex: 0,
+			delta: JSON.stringify(call.arguments),
+			partial: message,
+		}),
+	);
 	projector.project(update(message, { type: "toolcall_end", contentIndex: 0, toolCall: call, partial: message }));
-	const previews = events.flatMap(event => event.kind === "conversation.tool.updated" && event.askPreview ? [event.askPreview] : []);
+	const previews = events.flatMap(event =>
+		event.kind === "conversation.tool.updated" && event.askPreview ? [event.askPreview] : [],
+	);
 	expect(previews.at(-1)?.questions[0]).toMatchObject({ id: "field:0", options: ["A"] });
 	expect(previews.at(-1)?.questions[0]?.svgFigures?.[0]).toContain("<circle");
 	projector.dispose();
@@ -1244,8 +1325,16 @@ test("retry exhaustion updates the original error row with skipped fallback mode
 	const message = assistant([], { stopReason: "error", errorMessage: "quota exhausted" });
 	projector.project({ type: "message_start", message });
 	projector.project({ type: "message_end", message });
-	projector.project({ type: "auto_retry_end", attempt: 2, success: false, finalError: "Retry exhausted", skippedFallbackModels: [{ model: "native/small", reason: "context-window", contextWindow: 2048 }] });
-	const errors = events.flatMap(event => event.kind === "conversation.message.completed" && event.error ? [event] : []);
+	projector.project({
+		type: "auto_retry_end",
+		attempt: 2,
+		success: false,
+		finalError: "Retry exhausted",
+		skippedFallbackModels: [{ model: "native/small", reason: "context-window", contextWindow: 2048 }],
+	});
+	const errors = events.flatMap(event =>
+		event.kind === "conversation.message.completed" && event.error ? [event] : [],
+	);
 	expect(new Set(errors.map(event => event.messageId)).size).toBe(1);
 	expect(errors.at(-1)?.error?.skippedFallbackModels?.[0]?.contextWindow).toBe(2048);
 	expect(events.some(event => event.kind === "conversation.notice" && event.level === "error")).toBe(false);
@@ -1259,14 +1348,23 @@ test("tool image updates retain intrinsic dimensions and source order before too
 	projector.project({ type: "tool_execution_start", toolCallId: call.id, toolName: call.name, args: {} });
 	const png = (w: number, h: number) => {
 		const header = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010802000000", "hex");
-		header.writeUInt32BE(w, 16); header.writeUInt32BE(h, 20);
+		header.writeUInt32BE(w, 16);
+		header.writeUInt32BE(h, 20);
 		return { type: "image" as const, mimeType: "image/png", data: header.toString("base64") };
 	};
-	projector.project({ type: "tool_execution_update", toolCallId: call.id, toolName: call.name, args: {},
-		partialResult: { content: [png(320, 200), png(160, 100)], details: {} } });
+	projector.project({
+		type: "tool_execution_update",
+		toolCallId: call.id,
+		toolName: call.name,
+		args: {},
+		partialResult: { content: [png(320, 200), png(160, 100)], details: {} },
+	});
 	projector.flush();
 	expect(events.findLast(event => event.kind === "conversation.tool.updated")).toMatchObject({
-		images: [{ width: 320, height: 200 }, { width: 160, height: 100 }],
+		images: [
+			{ width: 320, height: 200 },
+			{ width: 160, height: 100 },
+		],
 	});
 	projector.dispose();
 });
@@ -1275,15 +1373,37 @@ test("a late step caption updates its original assistant row", async () => {
 	const ready = Promise.withResolvers<string>();
 	const events: ConversationRuntimeEvent[] = [];
 	let nextId = 0;
-	const projector = new ConversationLiveProjector({ sessionId: "caption", runtimeEpoch: 1, reserveMessageId: () => "m" + ++nextId, captionStep: () => ready.promise });
+	const projector = new ConversationLiveProjector({
+		sessionId: "caption",
+		runtimeEpoch: 1,
+		reserveMessageId: () => "m" + ++nextId,
+		captionStep: () => ready.promise,
+	});
 	projector.onEvent(event => events.push(event));
 	const tool = { type: "toolCall" as const, id: "test", name: "read", arguments: {} };
 	const step = assistant([tool]);
 	projector.project({ type: "message_start", message: step });
 	projector.project({ type: "message_end", message: step });
-	projector.project({ type: "turn_end", message: step, toolResults: [{ role: "toolResult", toolCallId: tool.id, toolName: tool.name, content: [{ type: "text", text: "ok" }], isError: false, timestamp: TS }] });
+	projector.project({
+		type: "turn_end",
+		message: step,
+		toolResults: [
+			{
+				role: "toolResult",
+				toolCallId: tool.id,
+				toolName: tool.name,
+				content: [{ type: "text", text: "ok" }],
+				isError: false,
+				timestamp: TS,
+			},
+		],
+	});
 	ready.resolve("Checked the file");
 	await ready.promise;
-	expect(events.at(-1)).toMatchObject({ kind: "conversation.message.completed", messageId: "m1", item: { itemId: "m1", stepSummary: "Checked the file" } });
+	expect(events.at(-1)).toMatchObject({
+		kind: "conversation.message.completed",
+		messageId: "m1",
+		item: { itemId: "m1", stepSummary: "Checked the file" },
+	});
 	projector.dispose();
 });

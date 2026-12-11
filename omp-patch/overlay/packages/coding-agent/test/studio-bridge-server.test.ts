@@ -510,6 +510,7 @@ describe("WP-011 Studio Bridge runtime server", () => {
 				sessionId: "session-test",
 				workerResidency: "active",
 				workerGeneration: 0,
+				sessionCapabilities: { browser: { active: false }, computer: { active: false } },
 				isStreaming: false,
 				isCompacting: false,
 				waitingForApproval: false,

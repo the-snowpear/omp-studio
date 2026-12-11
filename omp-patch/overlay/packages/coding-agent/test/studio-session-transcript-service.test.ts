@@ -68,6 +68,32 @@ function serviceFor(manager: SessionManager, runtimeEpoch = 3) {
 }
 
 describe("StudioSessionTranscriptService", () => {
+	test("restores durable latency and retry annotations when replaying a completed reply", async () => {
+		const manager = SessionManager.inMemory();
+		try {
+			manager.appendMessage({
+				...assistantMessage([{ type: "text", text: "Slow reply" }]),
+				requestId: "req-persisted",
+				ttft: 5,
+				duration: 80_000,
+				longestSilenceMs: 61_000,
+				providerRetries: [{ at: 100, attempt: 1, delayMs: 4 }],
+			});
+			const items = projectConversationBranch(manager.getBranch());
+			expect(items[0]).toMatchObject({
+				turnLatency: {
+					requestId: "req-persisted",
+					ttftMs: 5,
+					totalMs: 80_000,
+					maxSilenceMs: 61_000,
+					retryCount: 1,
+					hadSlowResponse: true,
+				},
+			});
+		} finally {
+			await manager.close();
+		}
+	});
 	test("a later background job cannot replace an older result with a reused tool-call id", async () => {
 		const manager = SessionManager.inMemory();
 		try {
@@ -827,10 +853,32 @@ describe("StudioSessionTranscriptService turn-boundary pagination", () => {
 test("a persisted step caption belongs to its assistant, and a cold-compaction marker joins the real entry", () => {
 	const timestamp = new Date().toISOString();
 	const entries = [
-		{ type: "message", id: "step", parentId: null, timestamp, message: assistantMessage([{ type: "text", text: "Working" }]) },
-		{ type: "model_usage", id: "caption", parentId: "step", purpose: "step-summary", completion: { reply: "Summary: Read the file." }, timestamp },
+		{
+			type: "message",
+			id: "step",
+			parentId: null,
+			timestamp,
+			message: assistantMessage([{ type: "text", text: "Working" }]),
+		},
+		{
+			type: "model_usage",
+			id: "caption",
+			parentId: "step",
+			purpose: "step-summary",
+			completion: { reply: "Summary: Read the file." },
+			timestamp,
+		},
 		{ type: "compaction", id: "compact", parentId: "step", summary: "Prior work", method: "spotlight", timestamp },
-		{ type: "custom_message", id: "marker", parentId: "compact", customType: "idle-compaction-marker", display: true, content: "Spotlight compacted", details: { method: "spotlight", trigger: "cold-resume", tokensBefore: 220000 }, timestamp },
+		{
+			type: "custom_message",
+			id: "marker",
+			parentId: "compact",
+			customType: "idle-compaction-marker",
+			display: true,
+			content: "Spotlight compacted",
+			details: { method: "spotlight", trigger: "cold-resume", tokensBefore: 220000 },
+			timestamp,
+		},
 	] as Parameters<typeof projectConversationBranch>[0];
 	const items = projectConversationBranch(entries);
 	expect(items).toHaveLength(2);

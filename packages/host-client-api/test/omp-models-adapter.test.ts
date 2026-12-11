@@ -1857,7 +1857,8 @@ describe("web search config", () => {
       assert.equal(byId.get("brave")?.loginId, "brave");
       assert.equal(byId.get("brave")?.apiKeyId, "brave");
       assert.equal(byId.get("codex")?.loginId, "openai-codex");
-      assert.equal(byId.get("gemini")?.loginId, "google-gemini-cli");
+      assert.equal(byId.get("gemini")?.loginId, "google-ai-ultra");
+      assert.ok(byId.get("gemini")?.credentialProviders?.includes("google-gemini-cli"));
       assert.equal(byId.get("firecrawl")?.loginId, "firecrawl");
       assert.equal(byId.get("firecrawl")?.apiKeyId, "firecrawl");
       assert.equal(byId.get("tavily")?.loginId, "tavily");
@@ -1964,4 +1965,67 @@ test("provider saves preserve comments, unknown fields, CRLF and stored credenti
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("custom request bodies and root image budgets survive a provider edit and support explicit clearing", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "omp-extra-body-models-"));
+  const service = createOmpModelsService({ agentDir: directory });
+  try {
+    const provider = { id: "image-gateway", name: "Image gateway", api: "openai-completions", auth: { type: "none" as const } };
+    const extraBody = { image_options: { mode: "native", dimensions: [1920, 1080] } };
+    await service.upsertProvider({ ...provider, models: [{ id: "generate", kind: "image", extraBody }], modelOverrides: { preset: { extraBody: { style: "natural" } } } });
+    const written = await service.writeModelsYml({ fallbackImageCountBudget: "off" });
+    const read = await service.get();
+    assert.equal(read.fallbackImageCountBudget, "off");
+    assert.deepEqual(read.providers[0]?.models[0]?.extraBody, extraBody);
+    assert.deepEqual(read.providers[0]?.modelOverrides?.preset?.extraBody, { style: "natural" });
+    await service.upsertProvider({ ...provider, models: [{ id: "generate", kind: "image" }] });
+    assert.deepEqual((await service.get()).providers[0]?.models[0]?.extraBody, extraBody);
+    await service.upsertProvider({ ...provider, models: [{ id: "generate", kind: "image", extraBody: {} }] });
+    assert.equal((await service.get()).providers[0]?.models[0]?.extraBody, undefined);
+    await service.writeModelsYml({ fallbackImageCountBudget: 4 });
+    assert.equal((await service.get()).fallbackImageCountBudget, 4);
+    await assert.rejects(async () => service.writeModelsYml({ fallbackImageCountBudget: 0 }), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(async () => service.upsertProvider({ ...provider, models: [{ id: "generate", extraBody: { text: "z".repeat(65537) } }] }), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(async () => service.writeModelsYml({ fallbackImageCountBudget: null, expectedHash: written.contentHash! }), { code: "STATE_VERSION_CONFLICT" });
+    await service.writeModelsYml({ fallbackImageCountBudget: null });
+    assert.equal((await service.get()).fallbackImageCountBudget, undefined);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("provider choice and Exa mode round-trip without rewriting the existing search chain", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "omp-search-options-"));
+  try {
+    const service = createOmpModelsService({ agentDir: directory });
+    const initial = (await service.get()).webSearch;
+    assert.equal(initial.providerChoice, false);
+    assert.equal(initial.advanced.exa?.searchMode, "lite");
+    await service.setWebSearch({ providerChoice: true, exa: { searchMode: "full" } });
+    const changed = (await service.get()).webSearch;
+    assert.equal(changed.providerChoice, true);
+    assert.equal(changed.advanced.exa?.searchMode, "full");
+    assert.deepEqual(changed.routing, initial.routing);
+    await service.setWebSearch({ providerChoice: false, exa: { searchMode: "lite" } });
+    const reset = (await service.get()).webSearch;
+    assert.equal(reset.providerChoice, false);
+    assert.equal(reset.advanced.exa?.searchMode, "lite");
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+
+test("native names and scheduled disable dates reach configured and runtime-only providers", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "omp-provider-labels-"));
+  try {
+    await writeFile(join(directory, "models.yml"), "providers:\n  umans: {}\n  inception: {}\n");
+    const service = createOmpModelsService({ agentDir: directory });
+    const config = await service.get();
+    assert.equal(config.loginProviders[0]?.id, "google-ai-ultra");
+    assert.equal(config.providers.find(row => row.id === "umans")?.name, "Umans AI");
+    assert.equal(config.providers.find(row => row.id === "inception")?.deprecation?.sunsetDate, "2026-12-29T00:00:00.000Z");
+    const ids = ["opencode-zen", "yolo-auto"];
+    const result = withRuntimeModels(config, { sessionId: "s", version: "v", truncated: false, total: ids.length, models: ids.map(provider => ({ id: "model", provider, selector: provider + "/model", api: "openai-completions", kind: "chat", name: "model", reasoning: false, image: false, source: "registry" })) });
+    assert.equal(result.providers.find(row => row.id === "opencode-zen")?.name, "OpenCode Console");
+    assert.equal(result.providers.find(row => row.id === "yolo-auto")?.deprecation?.sunsetDate, "2026-12-18T00:00:00.000Z");
+    await assert.rejects(async () => service.logout({ providerId: "google-ai-ultra" }), { code: "CAPABILITY_UNAVAILABLE" });
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

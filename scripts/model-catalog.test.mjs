@@ -33,3 +33,13 @@ test("checked-in catalog and bundled module reproduce from the fixed OMP source 
   assert.ok(catalog.nativeProviders?.some(provider => provider.id === "kimi-code-global"));
   assert.equal(new Set(catalog.entries.map(row => row.key)).size, catalog.entries.length);
 });
+
+test("catalog maps only observed intelligence scores and differentiates unknown and free rates", () => {
+  const base = { api: "openai-completions", cost: { input: 0, output: 0 } };
+  const catalog = buildModelCatalog({ cursor: {
+    free: { ...base, id: "free", int: 0, pricingStatus: "free" },
+    missing: { ...base, id: "missing", int: null },
+    priced: { ...base, id: "priced", int: 45, cost: { input: 1, output: 2 } },
+  } }, "pin");
+  assert.deepEqual(catalog.entries.map(row => [row.intelligenceScore, row.pricingStatus]), [[0, "free"], [undefined, "unknown"], [45, "known"]]);
+});

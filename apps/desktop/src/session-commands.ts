@@ -130,6 +130,11 @@ export function fencesOnStateVersion(kind: StudioOperation["kind"]): boolean {
 function toCatalogEntry(entry: SessionCatalogEntry): HostCatalogEntry {
   return {
     sessionId: entry.sessionId,
+    ...(entry.parentSessionId && { parentSessionId: entry.parentSessionId }),
+    ...(entry.rootSessionId && { rootSessionId: entry.rootSessionId }),
+    ...(entry.forkPointId && { forkPointId: entry.forkPointId }),
+    ...(entry.branchCount !== undefined && { branchCount: entry.branchCount }),
+    ...(entry.branches && { branches: entry.branches }),
     modifiedAt: entry.modifiedAt,
     ...(entry.lastActivityAt && { lastActivityAt: entry.lastActivityAt }),
     ...(entry.waitingForApproval && { waitingForApproval: true }),
@@ -574,7 +579,7 @@ export function createDesktopSemanticCommands(options: {
       if (snapshot === undefined || hello === undefined) {
         throw missingRuntime("Runtime snapshot is unavailable");
       }
-      if (operation.kind === "diagnostics.debug.capture" && (!mediaDirectory || !options.mediaFiles)) {
+      if ((operation.kind === "diagnostics.debug.capture" || operation.kind === "diagnostics.perf.export") && (!mediaDirectory || !options.mediaFiles)) {
         throw missingRuntime(desktopText("此连接无法保存诊断产物", "This connection cannot save diagnostic artifacts"));
       }
       if (operation.kind === "worktrees.session.resume.prepare") {
@@ -587,12 +592,17 @@ export function createDesktopSemanticCommands(options: {
         if (executionWorkspaceId && !cwd) throw new StudioHostError("INVALID_ARGUMENT", desktopText("未知的执行工作区", "Unknown execution workspace"));
         operation = { ...rest, ...(executionWorkspaceId ? { executionWorkspaceId } : {}), ...(cwd ? { executionCwd: cwd } : {}) };
       }
+      if (operation.kind === "session.move" && !options.registerImportedWorkspace) {
+        throw new StudioHostError("CAPABILITY_UNAVAILABLE", desktopText("无法登记目标工作区", "Destination workspace registration is unavailable"));
+      }
       if (operation.kind === "session.import.execute") {
         if (!options.registerImportedWorkspace) throw new StudioHostError("CAPABILITY_UNAVAILABLE", "Workspace import registration is unavailable");
-        const { fallbackWorkspaceId, fallbackCwd: _privatePath, ...rest } = operation;
+        const { fallbackWorkspaceId, targetWorkspaceId, fallbackCwd: _privatePath, ...rest } = operation;
+        const targetCwd = targetWorkspaceId ? await options.resolveImportWorkspace?.(targetWorkspaceId) : rest.targetCwd;
+        if (targetWorkspaceId && !targetCwd) throw new StudioHostError("INVALID_ARGUMENT", desktopText("未知的目标工作区", "Unknown target workspace"));
         const cwd = fallbackWorkspaceId ? await options.resolveImportWorkspace?.(fallbackWorkspaceId) : undefined;
         if (fallbackWorkspaceId && !cwd) throw new StudioHostError("INVALID_ARGUMENT", "Unknown import workspace");
-        operation = { ...rest, ...(cwd ? { fallbackCwd: cwd } : {}) };
+        operation = { ...rest, ...(targetCwd ? { targetCwd } : {}), ...(cwd ? { fallbackCwd: cwd } : {}) };
       }
       const grants: Array<{ artifactId: string; transferId: string }> = [];
       if (operation.kind === "session.portability.prepare") {
@@ -619,7 +629,7 @@ export function createDesktopSemanticCommands(options: {
         type: "studio.request",
         requestId: requestId as unknown as RequestId,
         runtimeEpoch: snapshot.runtimeEpoch,
-        ...(fencesOnStateVersion(operation.kind) ? { expectedStateVersion: snapshot.stateVersion } : {}),
+        ...(fencesOnStateVersion(operation.kind) && !(operation.kind === "session.rewind.execute" && operation.stopInFlight) ? { expectedStateVersion: snapshot.stateVersion } : {}),
         operation,
       }).catch(async cause => {
         if (mediaDirectory && grants.length) await options.mediaFiles?.releaseInputs(mediaDirectory, grants);
@@ -646,6 +656,12 @@ export function createDesktopSemanticCommands(options: {
         await options.synchronizeSessionIdentity?.(session);
       }
       const latest = session.controller.publication()?.snapshot ?? snapshot;
+      if (operation.kind === "session.move") {
+        const result = receipt.result as import("@omp-studio/studio-protocol").SessionPortabilityResultMap["session.move"];
+        const workspaceId = await options.registerImportedWorkspace!(result.cwd);
+        await options.synchronizeSessionIdentity?.(session, { workspaceId, cwd: result.cwd });
+        return { snapshot: latest, result };
+      }
       if (operation.kind === "session.import.execute") {
         const imported = receipt.result as { imported?: unknown; sessionId?: unknown; cwd?: unknown };
         if (imported?.imported !== true || typeof imported.sessionId !== "string" || typeof imported.cwd !== "string")
@@ -707,7 +723,7 @@ export function createDesktopSemanticCommands(options: {
         const status = receipt.result as ProcessDiagnosticsStatus;
         return { snapshot: latest, result: { ...status, captures: [], unavailableReason: "artifact-channel" } };
       }
-      if (operation.kind === "diagnostics.debug.capture") {
+      if (operation.kind === "diagnostics.debug.capture" || operation.kind === "diagnostics.perf.export") {
         const { id, asset, ...capture } = receipt.result as ProcessCaptureResult;
         const record = await options.mediaFiles!.promote(mediaDirectory!, operation.sessionId, mediaWorkspaceId, id, asset);
         return { snapshot: latest, result: { ...capture, id, asset: { ...asset, artifactId: record.artifactId } } };

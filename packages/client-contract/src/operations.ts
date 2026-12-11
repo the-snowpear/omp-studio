@@ -1,3 +1,4 @@
+import type { AgentMcpAccess, AgentCacheRetention } from "./read-models.js";
 import type { RuntimeViewOperation, RuntimeViewResultMap, FormSubmitValue, InteractionForm, ModelServicesCommandInputMap, ModelServicesCommandResultMap } from "@omp-studio/studio-protocol";
 import type { TimeTravelSettings, TimeTravelTimeline, TimeTravelRestorePreview, TimeTravelRestoreInput, TimeTravelRestoreResult } from "./time-travel.js";
 type RuntimeViewQueryMap = {
@@ -446,6 +447,9 @@ export interface AgentDefinitionUpsertInput {
   readonly blocking?: boolean | null;
   readonly structured?: boolean | null;
   readonly autoloadSkills?: ReadonlyArray<string> | null;
+  /** Omit to preserve a current declaration. Null restores inheritance. */
+  readonly mcpServers?: AgentMcpAccess | null;
+  readonly skillsAllowlist?: readonly string[] | null;
   readonly readSummarize?: boolean | null;
   readonly prewalk?: boolean | string | null;
   readonly advisor?: boolean | string | null;
@@ -460,6 +464,11 @@ export interface AgentDefinitionDeleteInput {
 
 /** Persist `task.disabledAgents` / `task.agentModelOverrides` / `task.agentPrewalk` / `task.agentAdvisor`. */
 export interface AgentDefinitionConfigureInput {
+  readonly mcpOverride?: AgentMcpAccess | null;
+  readonly cacheRetention?: AgentCacheRetention | null;
+  /** Task-wide settings, independent of the selected agent. Null restores the native default. */
+  readonly maxIdleAgents?: number | null;
+  readonly pendingJobs?: "handoff" | "block" | null;
   readonly name: string;
   readonly disabled?: boolean;
   readonly overrideModel?: string | null;
@@ -713,6 +722,9 @@ interface CoreCommandInputMap {
   "models.provider.setEnabled": ModelProviderSetEnabledInput;
   /** Replace models.yml from the source editor. Redacted apiKey values keep the previous secret. */
   "models.yml.write": {
+    readonly fallbackImageCountBudget: number | "off" | null;
+    readonly expectedHash?: string;
+  } | {
     readonly text: string;
     readonly expectedHash?: string;
     /** When the form above is dirty, overlay this provider onto the parsed YAML before write. */

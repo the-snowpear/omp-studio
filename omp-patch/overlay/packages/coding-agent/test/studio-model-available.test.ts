@@ -568,6 +568,13 @@ test("native Judge kinds, complete rates and thinking survive projection without
 	expect(result.pricing?.longContext?.inputThreshold).toBe(1000);
 	expect(result.pricing?.timeBased?.effectiveRates?.[0]?.input).toBe(2);
 	expect(result.discovery).toMatchObject({ source: "cache", stale: true });
+	const unpriced = getBundledModel("cursor", "composer-1")!;
+	expect(projectAvailableRuntimeModel(unpriced).pricingStatus).toBe("unknown");
+	expect(projectAvailableRuntimeModel(unpriced).intelligenceScore).toBeUndefined();
+	const scored = getBundledModel("google", "gemini-3.5-flash-lite")!;
+	expect(typeof scored.int).toBe("number");
+	expect(projectAvailableRuntimeModel(scored).intelligenceScore).toBe(scored.int ?? undefined);
+	expect(projectAvailableRuntimeModel({ ...unpriced, pricingStatus: "free" }).pricingStatus).toBe("free");
 	expect(JSON.stringify(result)).not.toContain("secret");
 	expect(result).not.toHaveProperty("headers");
 	expect(result).not.toHaveProperty("resolveHeaders");

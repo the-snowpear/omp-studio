@@ -14,6 +14,8 @@ import {
   type ConversationRootBranchNav,
   type ConversationItem,
   type JsonValue,
+  workTapeResultDetails,
+  turnLatencyFromMessage,
   type OpaqueCursor,
   type SessionId,
 } from "@omp-studio/studio-protocol";
@@ -234,6 +236,7 @@ type ProjectionState = {
 };
 
 type CachedProjection = {
+  readonly entryCount: number;
   readonly leafId: string | null;
   /** 折叠过的分支（按引用），用来判断新分支是否只是它的追加。 */
   readonly branch: readonly ArchiveEntry[];
@@ -869,15 +872,18 @@ export class StudioSessionArchiveReader {
     const cached = this.#projectionCache.get(path);
     const reusable =
       cached !== undefined && cached.leafId === snapshot.branchLeafId && isBranchPrefix(cached.branch, branch);
-    if (reusable && cached.branch.length === branch.length) return cached.state.items;
+    const captionStart = reusable ? cached.entryCount : 0;
+    if (reusable && cached.branch.length === branch.length && snapshot.entries.length === captionStart) return cached.state.items;
     const state = reusable ? { items: [...cached.state.items], toolOwners: new Map(cached.state.toolOwners), modelMentions: new Map(cached.state.modelMentions) } : createProjectionState();
     const from = reusable ? cached.branch.length : 0;
     if (!reusable || from < branch.length) await foldBranch(state, branch, from, signal);
+    applyArchiveStepSummaries(state.items, branch, snapshot.entries, captionStart);
+    applyArchiveJobResults(state.items, snapshot.entries, captionStart);
     this.#projectionCache.delete(path);
     // A projection retains the parsed branch. Do not let it smuggle an
     // oversized, deliberately uncached snapshot back into long-lived memory.
     if (this.#snapshotCache.get(path)?.snapshot === snapshot) {
-      this.#projectionCache.set(path, { leafId: snapshot.branchLeafId, branch, state });
+      this.#projectionCache.set(path, { leafId: snapshot.branchLeafId, entryCount: snapshot.entries.length, branch, state });
       const retained = this.#snapshotCache.get(path)!;
       this.#budget.retain(retained, retained.weight, true, () => this.#dropCachedSnapshot(path));
     }
@@ -1639,6 +1645,56 @@ function isBranchPrefix(previous: readonly ArchiveEntry[], next: readonly Archiv
   return true;
 }
 
+function applyArchiveJobResults(items: ConversationItem[], entries: readonly ArchiveEntry[], start: number): void {
+  const finals = new Map<string, Record<string, unknown>>();
+  for (let i = start; i < entries.length; i++) {
+    const entry = entries[i]!;
+    if (entry.type !== "custom" || entry.customType !== "job_result" || !isRecord(entry.data)) continue;
+    const { toolCallId, toolName, result } = entry.data;
+    if (typeof toolCallId !== "string" || typeof toolName !== "string" || !isRecord(result) || !isRecord(result.details) || !isRecord(result.details.async)) continue;
+    const { jobId, state } = result.details.async;
+    if (typeof jobId === "string") finals.set(toolCallId + "\0" + jobId, { ...result, toolName, toolCallId, isError: result.isError === true || state === "failed" });
+  }
+  if (!finals.size) return;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    if (item.kind !== "message") continue;
+    let changed = false;
+    const content = item.content.map(block => {
+      if (block.type !== "toolResult" || !isRecord(block.data) || !isRecord(block.data.async)) return block;
+      const final = finals.get(block.toolCallId + "\0" + block.data.async.jobId);
+      if (!final) return block;
+      changed = true;
+      return projectToolResult(final, block.toolCallId);
+    });
+    if (changed) items[i] = { ...item, content };
+  }
+}
+
+function applyArchiveStepSummaries(items: ConversationItem[], branch: readonly ArchiveEntry[], entries: readonly ArchiveEntry[], start: number): void {
+  const captions = new Map<string, string>();
+  for (let i = start; i < entries.length; i++) {
+    const entry = entries[i]!;
+    if (entry.type !== "model_usage" || entry.purpose !== "step-summary" || entry.stopReason === "error" || entry.stopReason === "aborted" ||
+        !entry.parentId || !isRecord(entry.completion) || typeof entry.completion.reply !== "string") continue;
+    const line = entry.completion.reply.trim().split(/\r?\n/u, 1)[0]?.trim();
+    if (line) captions.set(entry.parentId, sanitizeText(line, 1024).text);
+  }
+  if (!captions.size) return;
+  const summaries = new Map<string, string>();
+  let owner: string | undefined;
+  for (const entry of branch) {
+    if (entry.type === "message" && isRecord(entry.message) && entry.message.role === "assistant") owner = entry.id;
+    const caption = captions.get(entry.id);
+    if (owner && caption) summaries.set(owner, caption);
+  }
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    const stepSummary = summaries.get(item.itemId);
+    if (stepSummary && item.kind === "message") items[i] = { ...item, stepSummary };
+  }
+}
+
 function createProjectionState(): ProjectionState {
   return { items: [], toolOwners: new Map<string, number>(), modelMentions: new Map<string, string>() };
 }
@@ -1695,6 +1751,17 @@ async function foldBranch(state: ProjectionState, branch: readonly ArchiveEntry[
         continue;
       }
     }
+    if (entry.type === "custom_message" && entry.customType === "idle-compaction-marker" && isRecord(entry.details)) {
+      const metadata = archiveCompactionMetadata(entry.details.method, entry.details.trigger === "cold-resume");
+      const previous = items.at(-1);
+      if (previous?.kind === "compaction" && previous.itemId === entry.parentId) {
+        items[items.length - 1] = { ...previous, ...metadata };
+      } else if (typeof entry.content === "string") {
+        items.push({ kind: "compaction", itemId: entry.id, parentId: entry.parentId,
+          createdAt: typeof entry.timestamp === "string" ? entry.timestamp : new Date(0).toISOString(), summary: sanitizeText(entry.content, 2048).text, ...metadata });
+      }
+      continue;
+    }
     const projected = projectEntry(entry);
     if (projected === undefined) continue;
     if (projected.kind === "message" && projected.content.length === 0) continue;
@@ -1731,9 +1798,15 @@ function publicArchiveConversationRole(
     message.customType !== "async-result" &&
     !message.customType.startsWith("irc:")
   ) {
-    return message.customType === "advisor" ? "advisor" : "extension";
+    return message.customType === "advisor" ? "advisor" : message.customType === "agy-assistant-attachments" ? "assistant" : "extension";
   }
   return undefined;
+}
+
+function archiveCompactionMetadata(method: unknown, cold?: boolean): Pick<Extract<ConversationItem, { kind: "compaction" }>, "method" | "nativeMethod" | "cold"> {
+  const marker = cold === undefined ? {} : { cold };
+  if (method === "spotlight" || method === "shake" || method === "handoff" || method === "idle") return { ...marker, method };
+  return typeof method === "string" && method ? { ...marker, method: "normal", nativeMethod: method } : marker;
 }
 
 function projectEntry(entry: ArchiveEntry): ConversationItem | undefined {
@@ -1760,12 +1833,14 @@ function projectEntry(entry: ArchiveEntry): ConversationItem | undefined {
     if (isHarnessInjectedUserMessage(message)) return undefined;
     const role = publicArchiveConversationRole(message.role, message);
     if (role === undefined) return undefined;
+    const turnLatency = role === "assistant" ? turnLatencyFromMessage(message) : undefined;
     return {
       kind: "message",
       itemId: entry.id,
       parentId: entry.parentId,
       createdAt,
       role,
+      ...(turnLatency ? { turnLatency } : {}),
       content: role === "advisor" ? projectAdvisorContent(message.details, message.content) : projectContent(message.content, `tool:${entry.id}`),
       ...(message.role === "custom" && message.excludeFromContext === true ? { excludeFromContext: true } : {}),
       ...(message.role === "custom" && message.customType === "async-notify" ? { asyncNotify: true } : {}),
@@ -1774,6 +1849,7 @@ function projectEntry(entry: ArchiveEntry): ConversationItem | undefined {
   if (entry.type === "compaction" && typeof entry.summary === "string" && entry.summary.trim().length > 0) {
     return {
       kind: "compaction",
+      ...archiveCompactionMetadata(entry.method),
       itemId: entry.id,
       parentId: entry.parentId,
       createdAt,
@@ -1864,7 +1940,7 @@ function projectToolResult(
     }
   }
   const output = sanitizeText(outputs.join("\n"), CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
-  const details = projectBoundedJson(message.details);
+  const details = projectBoundedJson(workTapeResultDetails(message.details));
   const rawId = typeof message.toolCallId === "string" ? message.toolCallId : "";
   const publicId = publicConversationToolCallId(rawId, fallbackToolCallId);
   const nameSource = typeof message.toolName === "string" ? message.toolName : undefined;

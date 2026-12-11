@@ -1,4 +1,10 @@
-import type { StreamingAskPreview, TurnLatencyMeta, SkippedFallbackModel } from "./generated/contracts/conversation";
+import type { WorkTapeDetails } from "./generated/contracts/work-tape";
+import type {
+	StreamingAskPreview,
+	TurnLatencyMeta,
+	SkippedFallbackModel,
+	RefusalDumpSummary,
+} from "./generated/contracts/conversation";
 export class StudioConversationError extends Error {
 	constructor(message: string) {
 		super(message);
@@ -89,6 +95,7 @@ export type ConversationItem = ConversationMessageItem | ConversationCompactionI
 export type ConversationMessageError = {
 	message: string;
 	skippedFallbackModels?: readonly SkippedFallbackModel[];
+	refusalDump?: RefusalDumpSummary;
 	source?: "provider" | "agentLoop";
 	/** Provider HTTP status when the failure came from a request. */
 	status?: number;
@@ -198,7 +205,7 @@ export type ConversationRuntimeEvent =
 			arguments?: JsonValue;
 			startedAt: string;
 	  }
-	| {
+	| (WorkTapeDetails & {
 			kind: "conversation.tool.updated";
 			askPreview?: StreamingAskPreview;
 			images?: readonly ConversationToolImage[];
@@ -212,7 +219,7 @@ export type ConversationRuntimeEvent =
 			truncated?: boolean;
 			/** Latest MCP progress notification of the call. */
 			progress?: ConversationToolProgress;
-	  }
+	  })
 	| {
 			kind: "conversation.tool.completed";
 			sessionId: string;

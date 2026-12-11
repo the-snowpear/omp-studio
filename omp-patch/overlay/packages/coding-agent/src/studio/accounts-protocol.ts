@@ -31,6 +31,8 @@ export interface AccountResetPolicy {
 	source: "env" | "runtime" | "overlay" | "project" | "global" | "default";
 }
 export interface AccountQuotaWindow {
+	equivalentListPriceUsd?: number;
+	googleSearchGrounding?: boolean;
 	amount?: AccountUsageAmount;
 	resetWindow?: AccountResetPolicy["window"];
 	id: string;
@@ -68,6 +70,8 @@ export interface AccountRoutingPolicy {
 	reclaimAbovePct?: number;
 }
 export interface StudioAccountStatus {
+	equivalentListPriceUsd?: number;
+	googleSearchGrounding?: boolean;
 	policy?: AccountRoutingPolicy;
 	subscriptionPlan?: string;
 	fastEligibility?: { model: string; tier: "priority" | "ultrafast"; state: "eligible" | "unavailable" | "unknown" };

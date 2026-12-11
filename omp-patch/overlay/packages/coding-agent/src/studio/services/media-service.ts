@@ -100,11 +100,12 @@ export function describeMediaModel(model: Model): MediaModelChoice | undefined {
 		return {
 			...base,
 			kind: "image",
+			...(model.api === "openai-images" ? { extraBodySupported: true } : {}),
 			parameters: [
 				"prompt",
 				"inputArtifacts",
 				"aspectRatio",
-				"imageSize",
+				...(model.api === "antigravity-acp" ? [] : ["imageSize"]),
 				...(["openai-responses", "openai-codex-responses"].includes(model.api) ? [] : ["count"]),
 			],
 		};

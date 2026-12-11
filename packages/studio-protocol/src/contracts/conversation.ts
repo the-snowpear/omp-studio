@@ -70,6 +70,26 @@ export interface TurnLatencyMeta {
   readonly hadSlowResponse?: boolean;
 }
 
+/** Read the timings persisted by OMP. Older session formats can omit any of them. */
+export function turnLatencyFromMessage(message: {
+  requestId?: unknown; ttft?: unknown; duration?: unknown; longestSilenceMs?: unknown; providerRetries?: unknown;
+}): TurnLatencyMeta | undefined {
+  const requestId = typeof message.requestId === "string" ? message.requestId : undefined;
+  const ttftMs = typeof message.ttft === "number" ? message.ttft : undefined;
+  const totalMs = typeof message.duration === "number" ? message.duration : undefined;
+  const maxSilenceMs = typeof message.longestSilenceMs === "number" ? message.longestSilenceMs : undefined;
+  const retryCount = Array.isArray(message.providerRetries) ? message.providerRetries.length : undefined;
+  if (!requestId && ttftMs === undefined && totalMs === undefined && maxSilenceMs === undefined && !retryCount) return undefined;
+  return {
+    ...(requestId === undefined ? {} : { requestId }),
+    ...(ttftMs === undefined ? {} : { ttftMs }),
+    ...(totalMs === undefined ? {} : { totalMs }),
+    ...(maxSilenceMs === undefined ? {} : { maxSilenceMs }),
+    ...(retryCount === undefined ? {} : { retryCount }),
+    hadSlowResponse: (ttftMs ?? 0) >= 60_000 || (maxSilenceMs ?? 0) >= 60_000 || Boolean(retryCount),
+  };
+}
+
 export interface SkippedFallbackModel {
   readonly model: string;
   readonly reason: string;

@@ -161,6 +161,10 @@ function modelCompatNode(model: ModelRequestOptions, previous: unknown): Record<
     if (model[key] === undefined) delete compat[key];
     else compat[key] = model[key];
   }
+  if (model.extraBody !== undefined) {
+    if (model.extraBody && typeof model.extraBody === "object" && !Array.isArray(model.extraBody) && Object.keys(model.extraBody).length === 0) delete compat.extraBody;
+    else compat.extraBody = model.extraBody;
+  }
   return compat;
 }
 

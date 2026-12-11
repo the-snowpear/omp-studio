@@ -1,7 +1,7 @@
 import type { ModelRequestOptions } from "./model-request-options.js";
 import type { ModelThinkingConfig } from "./model-thinking.js";
 import type { ManagedSkillProvenanceView } from "@omp-studio/studio-protocol";
-import type { ProviderEngineDetection, RuntimeModelDiscovery, RuntimeModelPricingStatus, RuntimeModelThinking } from "@omp-studio/studio-protocol";
+import type { ModelAuthProviderSummary, ProviderEngineDetection, RuntimeModelDiscovery, RuntimeModelPricingStatus, RuntimeModelThinking } from "@omp-studio/studio-protocol";
 import type { ModelParameterValues, ModelParameterSources, ModelCatalogStatus } from "./model-adaptation.js";
 /**
  * Public read models for the P0 surface: environment, capability, diagnostic,
@@ -598,6 +598,7 @@ export interface ModelCatalogEntry extends ModelExecutionMetadata, ModelRequestO
 
 /** One configured or discovered provider on the model-config page. */
 export interface ModelProviderRecord {
+  readonly deprecation?: ModelAuthProviderSummary["deprecation"];
   readonly id: string;
   readonly name: string;
   readonly source: ModelProviderSource;
@@ -1053,6 +1054,9 @@ export type AgentThinkingLevel =
   | "max"
   | "auto";
 
+export type AgentMcpAccess = readonly string[] | "none" | "*";
+export type AgentCacheRetention = "auto" | "short" | "long" | "none";
+
 export interface AgentDefinitionRecord {
   readonly name: string;
   readonly description: string;
@@ -1066,6 +1070,10 @@ export interface AgentDefinitionRecord {
   readonly blocking?: boolean;
   readonly structured?: boolean;
   readonly autoloadSkills?: ReadonlyArray<string>;
+  readonly mcpServers?: AgentMcpAccess;
+  readonly skillsAllowlist?: readonly string[];
+  readonly mcpOverride?: AgentMcpAccess;
+  readonly cacheRetention?: AgentCacheRetention;
   readonly readSummarize?: boolean;
   /** `true` = default prewalk target; string = custom model pattern. */
   readonly prewalk?: boolean | string;
@@ -1095,6 +1103,9 @@ export interface AgentDefinitionRecord {
  * Not the Runtime loaded set.
  */
 export interface AgentDefinitionsReadModel {
+  /** Task-wide policies shared by all agent definitions. */
+  readonly maxIdleAgents?: number;
+  readonly pendingJobs?: "handoff" | "block";
   readonly agents: ReadonlyArray<AgentDefinitionRecord>;
   /** Pre-redacted collision / parse notes. Never paths. */
   readonly warnings: ReadonlyArray<string>;
