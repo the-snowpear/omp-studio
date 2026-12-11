@@ -15,7 +15,7 @@ export interface RuntimeSessionLaunchOptions {
 }
 
 export interface DesktopChatWorkspace {
-  /** Stable private cwd, usable as a read scope before registration. */
+  /** Registered canonical cwd, or the private directory path before registration. */
   readonly cwd: string;
   /** Create and register the directory only when starting a Chat Worker. */
   ensure(): Promise<string>;

@@ -433,6 +433,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   optimisticPromptRef.current = optimisticPrompt;
   const composerBarRef = useComposerCollisionCollapse();
   const dock = useDockEngine();
+  const hasBottomGroups = useSyncExternalStore(dock.store.subscribe, () => dock.store.getSnapshot().layout.bottom.groups.length > 0);
   const agentDockLayout = useAgentDockLayout();
   const { bottomResizing, panelResizerRef, onPanelResizePointerDown, onPanelResizeKeyDown, onBottomResizePointerDown, onBottomResizeKeyDown } = useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomHeight, onResizeBottom });
   const [composerError, setComposerError] = useOwnerState<string | undefined>(scope, undefined);
@@ -2424,6 +2425,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         : Promise.resolve([]);
       if (pureChat) {
         if (scope === "chat") return await history;
+        // ChipComposer handles named secrets over the session's private metadata channel.
         if (scope) return [];
         return await sessionWait(() => loadAbsoluteFileMentions(search, async path => (await client.query("fs.list", { path })).entries));
       }
@@ -2660,6 +2662,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     onChangeSessionKind?.(kind);
   };
   const secretsSessionId = pureChat ? composerOwner : snapshot?.sessionId;
+  const secrets = useMemo(() => !preview && runtimeConnected && executionMatches && secretsSessionId
+    ? { client, sessionId: secretsSessionId } : null, [preview, runtimeConnected, executionMatches, secretsSessionId, client]);
   const addressee = !pureChat && composerAgentAddress(draft, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []);
   const stopTurn = async () => {
     if (preview || !abortAllowed) return;
@@ -3276,9 +3280,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   importAttachment: (name: string, data: string, options?: { onProgress?: (percent: number) => void; signal?: AbortSignal }) =>
                     importComposerAttachment(client, composerOwner, name, data, options),
                 } : {})}
-                secrets={!preview && runtimeConnected && executionMatches && secretsSessionId ? { client, sessionId: secretsSessionId } : null}
+                secrets={secrets}
                 {...(!pureChat || composerOwner ? {
-                  prepareSecrets: async () => ({ client, sessionId: await sessionWait(() => prepareComposerSession(new AbortController().signal)) }),
+                  prepareSecrets: async (signal = new AbortController().signal) => ({ client, sessionId: await sessionWait(() => prepareComposerSession(signal)) }),
                 } : {})}
                 prediction={{client,sessionId:snapshot?.sessionId,available:runtimeConnected&&executionMatches&&can("prediction.prepare"),nextMessageAvailable:can("composer.predictions")}}
                 ref={composerInputRef}
@@ -3393,7 +3397,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   </span>
                 ) : null}
                 {pureChat ? <>
-                  <ChatSystemPromptControl config={chatSystemPrompt ?? (preview ? previewChatSystemPrompt(previewThreadId) : undefined)} locked={!isNewConversation || composerSubmitted || selectedSessionId !== undefined}
+                  <ChatSystemPromptControl config={chatSystemPrompt ?? (preview ? previewChatSystemPrompt(previewThreadId, zh) : undefined)} locked={!isNewConversation || composerSubmitted || selectedSessionId !== undefined}
                     disabled={sessionCreating || sending} onChange={onChangeChatSystemPrompt} onNewChat={onNewPureChat} />
                   {preview || (can("session.speed.get") && can("session.speed.set")) ? <ComposerSpeedControl
                     toolbar previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} client={client}
@@ -3548,7 +3552,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
             </div>
           </div>
           </> : null}
-          <SharedSurface region="bottomReveal"><button
+          {(!pureChat || hasBottomGroups) && <SharedSurface region="bottomReveal"><button
             ref={setBottomReveal}
             className="icon-btn small bp-reveal"
             data-tip={bottomVisible ? t("shell.collapseBottomBar") : t("shell.expandBottomBar")}
@@ -3559,7 +3563,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
             onClick={() => onBottomVisibleChange(toggleBottomBarVisible({ visible: bottomVisible, open: bottomOpen }).visible)}
           >
             <Icon name="panel-bottom" extra="sm" />
-          </button></SharedSurface>
+          </button></SharedSurface>}
         </div>
         <SharedSurface region="right">
         <aside className={`side-panel${sideOpen ? " open" : ""}`} id="sidePanel" inert={!sideOpen} aria-label={t("shell.rightPanel")}>

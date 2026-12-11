@@ -19,6 +19,8 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
   const workspaceId = fixture.residents!.residents[0]!.workspaceId;
   const calls: Array<{ name: string; input: any; sessionId?: string; activeSessionId?: string }> = [];
   const secretPasteSessions: string[] = [];
+  const secretMetaReads: QueryInput<"secrets.listMeta">[] = [];
+  let namedSecrets: readonly string[] | undefined;
   let contextReady: Promise<void> | undefined;
   let bootstrapReady: Promise<void> | undefined;
   let history: SessionHistoryReadModel = { entries: [], total: 0 };
@@ -75,6 +77,15 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
       openContext: async next => { await contextReady; return transport(next); },
       subscribe: (_scope, listener) => { listeners.add(listener); return () => listeners.delete(listener); },
       query: async request => {
+        if (request.queryName === "secrets.listMeta" && namedSecrets) {
+          const input = request.input as QueryInput<"secrets.listMeta">;
+          expect(input.sessionId).toBe(current.snapshot?.sessionId);
+          secretMetaReads.push(input);
+          return { ok: true, queryName: request.queryName, result: {
+            optedIn: input.optIn === true, vaultAvailable: true,
+            entries: namedSecrets.map(id => ({ id, createdAt: 1, updatedAt: 1 })),
+          } };
+        }
         if (request.queryName === "secrets.detectPaste") {
           const { sessionId } = request.input as QueryInput<"secrets.detectPaste">;
           expect(sessionId).toBe(current.snapshot?.sessionId);
@@ -129,6 +140,10 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
           current = { ...current, snapshot: active, stateVersion: active.stateVersion };
           emit({ kind: "snapshot", snapshot: active });
         }
+        if (request.commandName === "operator.invoke") {
+          const { commandId, arguments: title } = request.input as CommandInput<"operator.invoke">;
+          if (commandId === "builtin.rename") result = { snapshot: { ...current.snapshot!, sessionTitle: title } };
+        }
         if (request.commandName === "core.prompt") {
           const sessionId = current.snapshot!.sessionId, turnId = `turn:${messages.length}`;
           const streaming = (value: boolean) => {
@@ -159,7 +174,8 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
   const client = new StudioClientImpl(transport());
   clients.push(client);
   return {
-    client, calls, workspaceId, secretPasteSessions,
+    client, calls, workspaceId, secretPasteSessions, secretMetaReads,
+    setNamedSecrets: (ids: readonly string[]) => { namedSecrets = ids; },
     delayContext: (pending: Promise<void>) => { contextReady = pending; },
     delayBootstrap: (pending: Promise<void>) => { bootstrapReady = pending; },
     setHistory: (next: SessionHistoryReadModel) => { history = next; },

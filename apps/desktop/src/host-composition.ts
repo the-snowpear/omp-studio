@@ -816,15 +816,25 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
   const projectAdapters = projectAdapterFactories(context.backend, seams);
   const sessionRef = context.sessionRef;
   const workspaceCatalog = seams.catalog ?? createWorkspaceSessionCatalog(() => context.workspaceCwd.current);
-  const chatCwd = seams.chatWorkspace?.cwd;
-  const isChatContext = () => chatCwd !== undefined && context.workspaceCwd.current === chatCwd;
+  const chatWorkspace = seams.chatWorkspace;
+  const isChatContext = () => chatWorkspace !== undefined && (
+    context.selectedWorkspace.current?.workspaceId === CHAT_WORKSPACE_ID ||
+    sessionRef.current?.controller.publication()?.snapshot.sessionKind === "chat"
+  );
   const workspaceId = () => isChatContext() ? CHAT_WORKSPACE_ID : context.selectedWorkspace.current?.workspaceId;
   const projectCwd = () => isChatContext() ? undefined : context.workspaceCwd.current;
-  const chatCatalog = chatCwd === undefined ? undefined : createWorkspaceSessionCatalog(() => chatCwd);
+  const chatCatalog = chatWorkspace === undefined ? undefined : createWorkspaceSessionCatalog(() => chatWorkspace.cwd);
   const catalog: HostSessionCatalogProvider = chatCatalog === undefined ? workspaceCatalog : {
     ...workspaceCatalog,
-    list: input => input?.workspaceId === undefined && isChatContext() ? chatCatalog.list() : workspaceCatalog.list(input),
-    resolveThreadId: async threadId => isChatContext() ? chatCatalog.resolveThreadId!(threadId) : workspaceCatalog.resolveThreadId?.(threadId),
+    async list(input) {
+      if (input?.workspaceId !== undefined || !isChatContext()) return await workspaceCatalog.list(input);
+      return (await chatCatalog.list()).map(entry => ({ ...entry, sessionKind: "chat" as const }));
+    },
+    async resolveThread(threadId) {
+      if (!isChatContext()) return await workspaceCatalog.resolveThread?.(threadId);
+      const match = await chatCatalog.resolveThread!(threadId);
+      return match && { ...match, sessionKind: "chat" };
+    },
   };
   const residents: HostResidentsService = seams.residents ?? {
     list: () =>
@@ -950,13 +960,13 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
     createDesktopSemanticCommands({
       mediaFiles: runtimeMediaFilesForLibrary(artifactLibraryForProfile(context.profileDirectory)),
       mediaWorkspaceId: workspaceId,
-      ...(chatCwd === undefined ? {} : { chatWorkspace: {
-        cwd: chatCwd,
+      ...(chatWorkspace === undefined ? {} : { chatWorkspace: {
+        get cwd() { return chatWorkspace.cwd; },
         resolveThreadId: async threadId => {
           if (isChatContext()) return undefined;
           const resident = context.runtimeSession?.listResidents?.().residents.find(row =>
             row.workspaceId === CHAT_WORKSPACE_ID && threadIdFor(row.sessionId) === threadId);
-          return resident?.sessionId ?? await chatCatalog!.resolveThreadId!(threadId);
+          return resident?.sessionId ?? (await chatCatalog!.resolveThread!(threadId))?.sessionId;
         },
       } }),
       ...(seams.resolveForkWorkspace ? { resolveForkWorkspace: seams.resolveForkWorkspace } : {}),
@@ -964,15 +974,11 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       ...(seams.registerImportedWorkspace ? { registerImportedWorkspace: seams.registerImportedWorkspace } : {}),
       sessionRef,
       catalog,
-      resolveResidentSessionId: (threadId) => {
-        const residents = context.runtimeSession?.listResidents?.().residents;
-        if (residents !== undefined) {
-          const match = residents.find((r) =>
-            r.workspaceId === workspaceId() && threadIdFor(r.sessionId) === threadId,
-          );
-          if (match !== undefined) return match.sessionId;
-        }
-        return undefined;
+      resolveResidentSession: (threadId) => {
+        const id = workspaceId();
+        return context.runtimeSession?.listResidents?.().residents.find(row =>
+          row.workspaceId === id && threadIdFor(row.sessionId) === threadId,
+        );
       },
       archive: currentArchiveService,
       deleteService: currentDeleteService,
@@ -1246,8 +1252,10 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
       if (startup.closing) throw new Error("desktop host composition is closed");
       if (generation !== startup.generation) throw new Error(desktopText("会话启动期间切换了项目", "Project changed while opening the session"));
       if (!session) throw new Error(pool.lastUnavailable?.()?.reason ?? "Runtime did not become ready");
-      workspace.current = target;
-      context.workspaceCwd.current = target.cwd;
+      workspace.current = target.workspaceId === CHAT_WORKSPACE_ID && root.seams.chatWorkspace
+        ? { ...target, cwd: root.seams.chatWorkspace.cwd }
+        : target;
+      context.workspaceCwd.current = workspace.current.cwd;
       context.lastUnavailable.current = undefined;
       clearDisconnect(context.lastDisconnect);
       bind(session);
@@ -1436,8 +1444,8 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
       if (!this.#facadeContext.startup.canPublish || this.#shutdownStarted) return;
       this.#sessionRef.current = session;
       const context = this.#facadeContext;
-      if (session !== undefined && context.seams.chatWorkspace) {
-        context.workspaceCwd.current = session.controller.publication()?.snapshot.sessionKind === "chat"
+      if (context.seams.chatWorkspace) {
+        context.workspaceCwd.current = session?.controller.publication()?.snapshot.sessionKind === "chat"
           ? context.seams.chatWorkspace.cwd
           : context.selectedWorkspace.current?.cwd ?? context.seams.getWorkspaceCwd?.();
       }

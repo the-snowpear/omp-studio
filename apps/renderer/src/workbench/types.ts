@@ -116,7 +116,7 @@ export type ShellChrome = {
   onDeleteProvisionalThread: (thread: ProvisionalProjectThread) => void;
   onDeletePreviewThread: (threadId: string) => void;
   /** 顶栏「对话选项」：打开重命名对话框（builtin.rename，标题持久化到会话槽）。 */
-  onRenameThread: () => void;
+  onRenameThread: (target?: { sessionId: SessionId; workspaceId: WorkspaceId; title: string }) => void;
   /** 顶栏「对话选项」：Fork 当前会话（session.fork，Runtime 身份切换）。 */
   onForkThread: () => void;
   /** 顶栏「对话选项」：后台生成会话交接摘要。 */

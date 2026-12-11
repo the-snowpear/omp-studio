@@ -11,7 +11,8 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
-import { lstat, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import fsPromises, { lstat, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import type { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -732,7 +733,11 @@ test("Chat launches a custom prompt by private file and resumes by session ID", 
   const launches: string[][] = [];
   let stagedFile: string | undefined;
   let stagedPrompt: string | undefined;
+  let cleanupAttempts = 0;
+  let cleanupFailures = 1;
+  const cleanupWarnings: (string | undefined)[] = [];
   const port = createDesktopRuntimeSessionPort({
+    log: { write: (_level, event, detail) => { if (event === "runtime.chat-prompt.cleanup") cleanupWarnings.push(detail); } },
     chatWorkspace: { cwd, ensure: async () => { await mkdir(cwd, { recursive: true }); return cwd; } },
     windowsAcl: {
       secureDirectory: async () => undefined,
@@ -749,17 +754,37 @@ test("Chat launches a custom prompt by private file and resumes by session ID", 
     }) as unknown as typeof spawn,
   });
   t.after(() => port.stop());
-  await port.start(context(profile, installed));
-  await assert.rejects(() => lstat(cwd), { code: "ENOENT" });
-  await assert.rejects(() => port.switchSession!({
+  const remove = fsPromises.rm;
+  const removePrompt = t.mock.method(fsPromises, "rm", async (...args: Parameters<typeof remove>) => {
+    if (args[0] === stagedFile) {
+      cleanupAttempts++;
+      if (cleanupFailures-- > 0) throw Object.assign(new Error("Locked prompt file"), { code: "EPERM" });
+    }
+    await remove(...args);
+  });
+  syncBuiltinESMExports();
+  const freshChat = () => port.switchSession!({
     kind: "fresh", sessionKind: "chat", chatSystemPrompt: { mode: "custom", text: "\n" + prompt + " " },
-  }), /stop after reading launch arguments/);
-  await assert.rejects(() => port.openContextSession!({ workspaceId: CHAT_WORKSPACE_ID, cwd }, {
-    kind: "resume", sessionId: "saved-chat",
-  }), /stop after reading launch arguments/);
+  });
+  try {
+    await port.start(context(profile, installed));
+    await assert.rejects(() => lstat(cwd), { code: "ENOENT" });
+    await assert.rejects(freshChat, /stop after reading launch arguments/);
+    assert.ok(stagedFile);
+    await assert.rejects(() => lstat(stagedFile!), { code: "ENOENT" });
+    assert.equal(cleanupAttempts, 2);
+    await assert.rejects(() => port.openContextSession!({ workspaceId: CHAT_WORKSPACE_ID, cwd }, {
+      kind: "resume", sessionId: "saved-chat",
+    }), /stop after reading launch arguments/);
+    cleanupFailures = Infinity;
+    await assert.rejects(freshChat, /stop after reading launch arguments/);
+    assert.equal(cleanupAttempts, 5);
+    assert.deepEqual(cleanupWarnings, ["EPERM"]);
+  } finally {
+    removePrompt.mock.restore();
+    syncBuiltinESMExports();
+  }
   assert.equal(stagedPrompt, prompt);
-  assert.ok(stagedFile);
-  await assert.rejects(() => lstat(stagedFile!), { code: "ENOENT" });
   const [fresh, resume] = launches;
   assert.ok(fresh);
   assert.ok(fresh.includes("--studio-chat"));

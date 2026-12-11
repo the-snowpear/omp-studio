@@ -38,7 +38,7 @@ const UPSTREAM_COMMIT = "95ebe3e61da61c2d6e1bfaee8e95f604db5312f0";
  * refuses to sign an artifact whose probed identity disagrees with the series,
  * so a stale value here fails the build (see `scripts/build-omp-host.mjs`).
  */
-const PATCHSET_VERSION = "studio.8";
+const PATCHSET_VERSION = "studio.9";
 
 /** Reads and interrupts must not wait for `core.prompt` to finish. Prompt holds
  *  `#dispatchQueue` for the whole turn, including 503 auto-retry backoff. */

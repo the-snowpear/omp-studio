@@ -6,6 +6,8 @@
  * 预览模式不写入，避免演示 fixture 污染真实工作区记忆。
  */
 
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
+
 const EXPANDED_PROJECTS_KEY = "omp.sidebar.expandedProjects";
 const EXPLORER_EXPANSION_KEY = "omp.sidebar.explorerExpansion";
 
@@ -53,17 +55,21 @@ export function readExpandedProjects(): ExpandedProjectsMemory {
   const raw = readStorage(EXPANDED_PROJECTS_KEY);
   if (raw === null) return { restored: false };
   try {
-    const ids = stringArray((JSON.parse(raw) as Record<string, unknown>).expandedProjects, MAX_PROJECTS);
+    const stored = JSON.parse(raw) as Record<string, unknown>;
+    const ids = stringArray(stored.expandedProjects, MAX_PROJECTS);
     if (ids === undefined) return { restored: false };
-    return { restored: true, ids: new Set(ids) };
+    const expanded = new Set(ids);
+    // Older saved lists have no explicit Chat expansion preference.
+    if (stored.chatExpanded !== false) expanded.add(CHAT_WORKSPACE_ID);
+    return { restored: true, ids: expanded };
   } catch {
     return { restored: false };
   }
 }
 
 export function writeExpandedProjects(ids: ReadonlySet<string>): void {
-  const expandedProjects = [...ids].slice(0, MAX_PROJECTS);
-  writeStorage(EXPANDED_PROJECTS_KEY, JSON.stringify({ expandedProjects }));
+  const expandedProjects = [...ids].filter(id => id !== CHAT_WORKSPACE_ID).slice(0, MAX_PROJECTS);
+  writeStorage(EXPANDED_PROJECTS_KEY, JSON.stringify({ expandedProjects, chatExpanded: ids.has(CHAT_WORKSPACE_ID) }));
 }
 
 /** 读取一个工作区记忆的 Explorer 展开目录路径（工作区相对路径）。 */
@@ -110,7 +116,7 @@ export function __resetExpandMemoryForTests(): void {
 /** The sidebar follows the active conversation document. Its project list belongs to the target. */
 export class SidebarProjectList {
   readonly memory = readExpandedProjects();
-  private state = { expanded: this.memory.restored ? this.memory.ids : new Set<string>() as ReadonlySet<string>, limits: {} as Record<string, number> };
+  private state = { expanded: this.memory.restored ? this.memory.ids : new Set<string>([CHAT_WORKSPACE_ID]) as ReadonlySet<string>, limits: {} as Record<string, number> };
   private listeners = new Set<() => void>();
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   snapshot = () => this.state;

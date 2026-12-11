@@ -366,7 +366,9 @@ export class ConversationWorkspaceStore {
   }
   /** A new draft window that keeps the owner's project and connection (the active conversation by default). */
   openNewWindow(owner = this.state.documents.find(doc => doc.id === this.state.activeDocumentId), options?: { noContextFiles?: boolean }) {
-    return this.open({ targetId: owner?.ref.targetId ?? null, workspaceId: owner?.ref.workspaceId, previewProjectId: owner?.ref.previewProjectId, draftId: createDraftId(), ...(options?.noContextFiles ? { noContextFiles: true } : {}) }, "float", this.nextWindowRect());
+    return this.open({ targetId: owner?.ref.targetId ?? null, workspaceId: owner?.ref.workspaceId, previewProjectId: owner?.ref.previewProjectId,
+      sessionKind: owner?.ref.sessionKind, agentWorkspaceId: owner?.ref.agentWorkspaceId,
+      draftId: createDraftId(), ...(options?.noContextFiles ? { noContextFiles: true } : {}) }, "float", this.nextWindowRect());
   }
   /** /new changes this view's conversation, retaining its window and workspace tools. */
   startDraftInView(viewId: string, transfer?: (previousDocumentId: string, documentId: string) => void, title?: string, options?: { noContextFiles?: boolean }): string {
@@ -374,7 +376,7 @@ export class ConversationWorkspaceStore {
       const owner = this.documentFor(viewId)!;
       const tools = this.hosts.existing(owner.id)?.tools?.store;
       const ref: ConversationRef = { targetId: owner.ref.targetId, workspaceId: owner.ref.workspaceId ?? tools?.getSnapshot().scope.project ?? undefined,
-        draftId: createDraftId(), ...(options?.noContextFiles ? { noContextFiles: true } : {}), ...(this.demo ? { previewProjectId: owner.ref.previewProjectId } : {}) };
+        sessionKind: owner.ref.sessionKind, agentWorkspaceId: owner.ref.agentWorkspaceId, draftId: createDraftId(), ...(options?.noContextFiles ? { noContextFiles: true } : {}), ...(this.demo ? { previewProjectId: owner.ref.previewProjectId } : {}) };
       tools?.prepareDraft(conversationDockScope(ref, ref.draftId!, this.demo), tools.newDraftLayout());
       this.updateDocument(owner.id, { toolsTransferred: true });
       this.activate(viewId);

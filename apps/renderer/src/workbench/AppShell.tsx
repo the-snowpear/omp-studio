@@ -1616,7 +1616,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   });
   const renameTargetSessionId = selected?.sessionId ?? snapshot?.sessionId;
   const renameTargetResidentWorkspaceId = residentForSession(residentModel, renameTargetSessionId)?.workspaceId;
-  const renameTargetWorkspaceId = workspaceForSession({
+  const renameTargetWorkspaceId = pureChat ? CHAT_WORKSPACE_ID : workspaceForSession({
     ...(renameTargetSessionId === undefined ? {} : { sessionId: renameTargetSessionId }),
     ...(renameTargetResidentWorkspaceId === undefined
       ? {}
@@ -2311,7 +2311,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   }, [mdi?.active, mdi?.document.ref, state.loading, previewMode.preview, chatAvailable, state.model.workspaces, snapshot?.sessionId]);
 
   const startNewChat = useCallback((noContextFiles?: boolean) => {
-    if (!noContextFiles && chatAvailable && (pureChat || !previewMode.preview && !state.model.workspaces?.workspaces.length)) {
+    if (!noContextFiles && chatAvailable && !pureChat && !previewMode.preview && !state.model.workspaces?.workspaces.length) {
       newPureChat();
       return;
     }
@@ -2321,11 +2321,12 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         mdi.store.openFromDirectory({ targetId: executionTarget.id, workspaceId, sessionKind: "agent", draftId: createDraftId(), noContextFiles });
         return;
       }
-      if (reuseEmptyDraft(executionTarget.id, mdi.document.ref.workspaceId, noContextFiles)) return;
+      if (pureChat) expandProject(CHAT_WORKSPACE_ID);
+      if (reuseEmptyDraft(executionTarget.id, mdi.document.ref.workspaceId, noContextFiles, pureChat ? "chat" : "agent")) return;
       const options = noContextFiles ? { noContextFiles: true } : undefined;
       if (mdi.view) {
-        const pinnedTerminal = dock.store.getSnapshot().layout.floats.some(group => group.pin && group.panels.includes("terminal"));
-        mdi.store.startDraftInView(mdi.view.id, pinnedTerminal ? undefined : (from, to) => terminalStore.transferConversation(from, to), t("menu.newThread"), options);
+        const transferTerminal = !pureChat && !dock.store.getSnapshot().layout.floats.some(group => group.pin && group.panels.includes("terminal"));
+        mdi.store.startDraftInView(mdi.view.id, transferTerminal ? (from, to) => terminalStore.transferConversation(from, to) : undefined, t("menu.newThread"), options);
       } else mdi.store.openNewWindow(mdi.document, options);
       return;
     }
@@ -2345,7 +2346,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       refreshSessionTitles();
       return created;
     }));
-  }, [client, go, navigationGate, onNewThread, previewMode.preview, runSessionCreate, refreshSessionTitles, workspaceActionQueue, beginDockDraft, selectedProject?.id, state.model.workspaces?.activeWorkspaceId, mdi?.store, mdi?.view?.id, mdi?.document.id, dock.store, terminalStore, t, reuseEmptyDraft, executionTarget.id, newPureChat, chatAvailable, pureChat, state.model.workspaces]);
+  }, [client, go, navigationGate, onNewThread, previewMode.preview, runSessionCreate, refreshSessionTitles, workspaceActionQueue, beginDockDraft, selectedProject?.id, state.model.workspaces?.activeWorkspaceId, mdi?.store, mdi?.view?.id, mdi?.document.id, dock.store, terminalStore, t, reuseEmptyDraft, executionTarget.id, newPureChat, chatAvailable, pureChat, state.model.workspaces, expandProject]);
 
   const applySlashUi = (ui: SlashNativeUi, args?: string): void => {
     if (ui === "settings") { go("settings"); return; }
@@ -3480,10 +3481,9 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     onDeleteThread: (entry, workspaceId) => requestSidebarDelete({ kind: "real", entry, workspaceId }),
     onDeleteProvisionalThread: thread => requestSidebarDelete({ kind: "provisional", thread }),
     onDeletePreviewThread: threadId => requestSidebarDelete({ kind: "preview", threadId }),
-    // 显式无参包装：防止未来被直接挂到 onClick 时把事件对象当成 initialTitle/target。
-    onRenameThread: () => {
+    onRenameThread: (target) => {
       if (previewMode.preview && pureChat) previewRenameId.current = previewThreadId;
-      openRenameDialog();
+      openRenameDialog(target?.title, target);
     },
     onForkThread: forkThread,
     onHandoffThread: handoffThread,
@@ -3640,8 +3640,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const browserChatId = previewMode.preview ? chrome.previewThreadId : (canvasSessionId as string | undefined) ?? snapshot?.sessionId;
   const browserReveal = useLiveBrowserReopen({
     client,
-    sessionId: browserChatId,
-    available: hubRuntimeConnected && state.clientState?.connection.resyncRequired !== true,
+    sessionId: pureChat ? undefined : browserChatId,
+    available: !pureChat && hubRuntimeConnected && state.clientState?.connection.resyncRequired !== true,
     capabilities,
     agentBusy: snapshot?.isStreaming === true,
   });
@@ -3781,7 +3781,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   useLayoutEffect(focusPendingComposer);
   return (
     <AnnotationsProvider client={client} workspaceId={hubWorkspaceId} sessionId={viewedSessionId} runtimeSessionId={snapshot?.sessionId} onInsert={insertPreparedPrompt} ownerKey={mdi?.ownerKey}>
-    <BrowserRevealProvider value={browserReveal}>
+    <BrowserRevealProvider value={pureChat ? null : browserReveal}>
     <SessionReferencesProvider {...sessionReferences}>
     <StandaloneBackground mdi={mdi !== null} preview={previewMode.preview} theme={theme}>
     <div className="app" id="appRoot" aria-busy={state.loading}>

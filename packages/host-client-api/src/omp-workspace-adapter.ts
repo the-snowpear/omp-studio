@@ -37,8 +37,10 @@ export interface OmpWorkspaceAdapterOptions {
   readonly registry: WorkspaceRegistry;
   /** Open the system directory picker; `undefined` = user cancelled. */
   readonly pickDirectory: () => Promise<string | undefined>;
-  /** Desktop uses this to restart the Runtime under the new workspace cwd. */
+  /** Desktop binds the active view to the selected workspace. */
   readonly onActivated?: (workspace: StoredWorkspace) => Promise<void>;
+  /** Reports whether the active Runtime is bound to this workspace. */
+  readonly isRuntimeBound?: (workspaceId: WorkspaceId) => boolean;
   readonly onDeactivated?: () => Promise<void>;
   /**
    * Bulk-delete every session recorded under a working directory, used when a
@@ -135,13 +137,12 @@ export function createOmpWorkspaceService(options: OmpWorkspaceAdapterOptions): 
     },
 
     async open(input: { readonly workspaceId: WorkspaceId }): Promise<WorkspaceListReadModel> {
-      // Re-opening the already-active workspace just refreshes the
-      // timestamp; it must not restart the Runtime (the desktop wires
-      // onActivated to a stop+start rebind).
       if (options.registry.get(input.workspaceId)?.managed) throw new Error(hostText("项目记录已不存在", "Project record no longer exists"));
       const wasActive = options.registry.activeWorkspaceId === input.workspaceId;
       const stored = await options.registry.touch(input.workspaceId, now());
-      if (!wasActive) {
+      // A managed session may be selected while the registry still points to
+      // this project. Rebind whenever its Worker is not the active one.
+      if (!wasActive || options.isRuntimeBound?.(input.workspaceId) === false) {
         await activate(stored);
       }
       return model();

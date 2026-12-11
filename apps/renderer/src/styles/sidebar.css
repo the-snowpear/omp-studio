@@ -187,7 +187,7 @@
 .sb-chat-toggle:hover, .sb-chat-toggle:focus-visible { color: var(--text); }
 #chatSection { margin-bottom: var(--sp-6); }
 #chatSection .thread { padding-inline-start: var(--sp-8); }
-#chatSection .sb-head-actions { opacity: 1; }
+#projectList .sb-head-actions { opacity: 1; }
 .sb-chat-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-4); }
 
 /* ---------- 项目块 ---------- */

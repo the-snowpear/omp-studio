@@ -1,8 +1,8 @@
-import { isAbsolute } from "node:path";
 import { UnifiedMentionEngine } from "../../autocomplete/mentions/engine";
 import { FilesMentionSource } from "../../autocomplete/mentions/sources/files";
 import { HistoryMentions } from "../../autocomplete/mentions/sources/sessions";
 import type { AgentSession } from "../../session/agent-session";
+import { isAbsoluteFileMentionPath } from "../../utils/file-mentions";
 import type { ComposerMentionCategory, ComposerMentionResult } from "../generated/contracts/composer-mentions";
 
 /** One native search engine per session keeps source caches warm across keystrokes. */
@@ -29,7 +29,8 @@ export class StudioComposerMentions {
 	async read(query: string, scope?: ComposerMentionCategory): Promise<ComposerMentionResult> {
 		this.#pending?.abort();
 		if (this.session.isChatMode) {
-			const absolutePath = isAbsolute(query.trimStart().replace(/^["']/, ""));
+			const filePath = query.trimStart().replace(/^["']/, "");
+			const absolutePath = isAbsoluteFileMentionPath(filePath);
 			if (scope === "files" && !absolutePath) return { items: [] };
 			scope ??= absolutePath ? "files" : "chat";
 		}

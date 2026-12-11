@@ -638,7 +638,9 @@ export function HistoryPage({
                 if (project) onGroupChange?.(project.id);
               }
             }}>
-              <option value="all">{zh ? "全部类型" : "All types"}</option><option value="agent">Agent</option><option value="chat">{t("pureChat.group")}</option>
+              <option value="all">{zh ? "当前工作区全部会话" : "All in this workspace"}</option>
+              <option value="agent">Agent</option>
+              <option value="chat">{t("pureChat.group")}</option>
             </AppSelect>
           </>}
           <label className="sr-only" htmlFor="histSearch">{t("history.searchLabel")}</label>

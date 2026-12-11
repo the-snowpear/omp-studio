@@ -415,7 +415,7 @@ export function createLocalSessionMentionSearch(client: StudioClient, zh: boolea
 
 type AbsoluteFileEntry = Pick<SystemEntry, "name" | "path" | "type" | "denied">;
 
-/** Only inspect the directory the user typed in the absolute @path token. */
+/** Only inspect the directory the user typed in the absolute or home-relative @path token. */
 export async function loadAbsoluteFileMentions(query: string, list: (path: string) => Promise<readonly AbsoluteFileEntry[]>): Promise<MentionCandidate[]> {
   const path = query.trim().replace(/^["']|["']$/gu, "");
   const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));

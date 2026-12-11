@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 
 import {
   __resetExpandMemoryForTests,
@@ -24,6 +25,13 @@ describe("readExpandedProjects", () => {
     if (memory.restored) {
       expect([...memory.ids].sort()).toEqual(["ws-a", "ws-b"]);
     }
+  });
+
+  it("opens Chat when upgrading an older sidebar and remembers when the user collapses it", () => {
+    localStorage.setItem("omp.sidebar.expandedProjects", JSON.stringify({ expandedProjects: ["ws-a"] }));
+    expect(readExpandedProjects()).toEqual({ restored: true, ids: new Set(["ws-a", CHAT_WORKSPACE_ID]) });
+    writeExpandedProjects(new Set(["ws-a"]));
+    expect(readExpandedProjects()).toEqual({ restored: true, ids: new Set(["ws-a"]) });
   });
 
   it("treats an empty written set as valid memory (all collapsed)", () => {

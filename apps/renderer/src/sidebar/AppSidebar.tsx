@@ -745,7 +745,12 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                             contextPoint={openRowMenuId === `provisional:${String(thread.sessionId)}` ? rowMenuPoint : null}
                             menu={
                               <>
-                                <ThreadActionMenuItems
+                                {chat ? <>
+                                  <MenuItem icon="pencil" onClick={() => runRowAction(() => chrome.onRenameThread({
+                                    sessionId: thread.sessionId, workspaceId: thread.workspaceId, title: transientTitle,
+                                  }))}>{t("conversation.renameThread")}</MenuItem>
+                                  <MenuItem icon="fork" onClick={() => runRowAction(() => chrome.onContinueInProject?.(thread.sessionId, transientTitle))}>{t("pureChat.continue")}</MenuItem>
+                                </> : <ThreadActionMenuItems
                                   live={sessionLive && chrome.activeProvisionalSessionId === thread.sessionId}
                                   busy={sessionBusy}
                                   forkBusy={forkBusy}
@@ -758,7 +763,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                                   onCompact={() => runRowAction(chrome.onCompactThread)}
                                   onExport={() => runRowAction(chrome.onExportThread)}
                                   onHistory={() => runRowAction(() => onRoute("history"))}
-                                />
+                                />}
                                 <CopySessionMenuItem identity={{
                                   sessionId: thread.sessionId,
                                   source: { targetId: executionTarget.id, workspaceId: thread.workspaceId, workspaceName: workspace.name, title: transientTitle },

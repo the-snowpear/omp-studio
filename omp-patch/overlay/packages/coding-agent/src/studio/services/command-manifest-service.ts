@@ -97,7 +97,8 @@ export class StudioCommandManifestService {
 			setSlashCommands: (commands: FileSlashCommand[]) => this.session.setSlashCommands?.(commands),
 			sessionManager: this.session.sessionManager,
 		};
-		for (const command of await buildAvailableSlashCommands(availableSession)) {
+		const loadFileCommands = this.session.isChatMode ? async () => [] : undefined;
+		for (const command of await buildAvailableSlashCommands(availableSession, loadFileCommands)) {
 			if (command.source === "builtin") continue;
 			commands.push({
 				id: `${manifestSource(command.source)}.${command.name}`,

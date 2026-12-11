@@ -33,7 +33,7 @@ import {
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import type { ComposerChip, ComposerNode, ComposerSnapshot, MentionCandidate, PromptImage } from "./types";
-import type { PredictionResult, RichTextAtom, RichTextPart, SecretAtom, SessionKind } from "@omp-studio/studio-protocol";
+import type { NamedSecretMeta, PredictionResult, RichTextAtom, RichTextPart, SecretAtom, SessionKind } from "@omp-studio/studio-protocol";
 import { emptySnapshot, newChipId } from "./types";
 import { defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc, snapshotIsEmpty, parseFramedReferences, parseSessionText, hasSerializedReference } from "./serialize";
 import { fileToPromptImage, fileToBase64, textToBase64, imagePreviewUrl, isImageFile, isVideoFile } from "./ingest";
@@ -131,8 +131,8 @@ type Props = {
   ownerDraft?: ComposerSnapshot;
   /** false disables detection; null protects a cold draft without borrowing an ambient session. */
   secrets?: SecretsChannel | false | null;
-  /** Connect this draft only when a paste needs session-owned secret registration. */
-  prepareSecrets?: () => Promise<SecretsChannel>;
+  /** Connect a session on demand for secret actions. */
+  prepareSecrets?: (signal?: AbortSignal) => Promise<SecretsChannel>;
   importAttachment?: (
     name: string,
     data: string,
@@ -321,6 +321,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const document = useSurfaceDocument(), window = surfaceWindow(document);
   const executionTarget = useExecutionTarget();
   const secretChannel = useSecretsChannel(secrets, dropTarget?.sessionId, workspaceId);
+  const prepareSecretsRef = useRef(prepareSecrets);
+  prepareSecretsRef.current = prepareSecrets;
   const secretScopeRef = useRef({ channel: secretChannel, version: 0 });
   if (secretScopeRef.current.channel?.sessionId !== secretChannel?.sessionId
     || secretScopeRef.current.channel?.client !== secretChannel?.client) {
@@ -458,6 +460,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const [preview, setPreview] = useState<(ImagePreviewSubject & { id: string }) | null>(null);
   const [annotatingId, setAnnotatingId] = useState<string | null>(null);
   const [mention, setMention] = useState<{ trigger: "@" | "^"; query: string } | null>(null);
+  const [secretMentionConnectionFailed, setSecretMentionConnectionFailed] = useState(false);
   const [candidates, setCandidates] = useState<MentionCandidate[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [slashSource, setSlashSource] = useState("");
@@ -1188,26 +1191,39 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     },
   }, () => committedOwner.current === ownerToken));
 
+  const namedSecretSearch = mention?.trigger === "@" && mentionScope(mention.query) === "secrets"
+    ? mentionSearch(mention.query).toLowerCase() : undefined;
+  const connectForNamedSecrets = namedSecretSearch !== undefined && pureChat && !previewMode && !secretChannel
+    && !!dropTarget?.sessionId && !!prepareSecrets;
   useEffect(() => {
-    if (mention?.trigger === "@" && mention.query.startsWith("s:")) {
-      let cancelled = false;
-      const needle = mention.query.slice(2).toLowerCase();
-      if (previewMode) {
-        setCandidates(previewNamedSecrets()
-          .filter(row => row.id.toLowerCase().includes(needle))
-          .slice(0, 12)
-          .map(row => ({ kind: "secret", category: "secrets", id: `secret:${row.id}`, name: row.id, label: `@s:${row.id}`, detail: zh ? "命名秘密" : "Named secret" })));
-        setActiveIndex(0);
-        return () => { cancelled = true; };
-      }
-      setCandidates([]);
-      if (secretChannel) void secretChannel.client.query("secrets.listMeta", { sessionId: secretChannel.sessionId, optIn: true }).then(result => {
-        if (cancelled) return;
-        setCandidates(result.entries.filter(row => row.id.toLowerCase().includes(needle)).slice(0, 12).map(row => ({ kind: "secret", category: "secrets", id: `secret:${row.id}`, name: row.id, label: `@s:${row.id}`, detail: zh ? "命名秘密" : "Named secret" })));
-        setActiveIndex(0);
-      }).catch(() => {});
-      return () => { cancelled = true; };
-    }
+    if (!connectForNamedSecrets) return;
+    const connection = new AbortController();
+    setSecretMentionConnectionFailed(false);
+    void prepareSecretsRef.current?.(connection.signal).catch(() => {
+      if (!connection.signal.aborted) setSecretMentionConnectionFailed(true);
+    });
+    return () => connection.abort();
+  }, [connectForNamedSecrets, dropTarget?.sessionId, ownerToken]);
+
+  useEffect(() => {
+    if (namedSecretSearch === undefined) return;
+    const show = (rows: readonly NamedSecretMeta[]) => {
+      setCandidates(rows.filter(row => row.id.toLowerCase().includes(namedSecretSearch)).slice(0, 12)
+        .map(row => ({ kind: "secret", category: "secrets", id: `secret:${row.id}`, name: row.id, label: `@s:${row.id}`, detail: zh ? "命名秘密" : "Named secret" })));
+      setActiveIndex(0);
+    };
+    if (previewMode) { show(previewNamedSecrets()); return; }
+    setCandidates([]);
+    if (!secretChannel) return;
+    let cancelled = false;
+    void secretChannel.client.query("secrets.listMeta", { sessionId: secretChannel.sessionId, optIn: true }).then(result => {
+      if (!cancelled) show(result.entries);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [namedSecretSearch, secretChannel, previewMode, zh]);
+
+  useEffect(() => {
+    if (namedSecretSearch !== undefined) return;
     if (!mention || loadMentions === undefined) {
       setCandidates([]);
       return;
@@ -1221,7 +1237,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     return () => {
       cancelled = true;
     };
-  }, [mention, loadMentions, secretChannel, previewMode, zh]);
+  }, [mention, loadMentions, namedSecretSearch]);
 
   const changeMentionScope = (scope: import("@omp-studio/studio-protocol").ComposerMentionCategory | undefined) => {
     const editor = editorRef.current;
@@ -2338,7 +2354,9 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
           {...(() => {
             const scope = mention.trigger === "^" ? "models" : mentionScope(mention.query);
             if (scope === "secrets" && !previewMode && !secretChannel) {
-              return { emptyHint: zh ? "请先连接活动会话，再按 @s: 引用命名秘密。" : "Connect an active session to reference named secrets with @s:." };
+              return { emptyHint: connectForNamedSecrets && !secretMentionConnectionFailed
+                ? t("common.loading")
+                : zh ? "请先连接活动会话，再用 @s: 引用命名秘密。" : "Connect an active session to reference named secrets with @s:." };
             }
             if (pureChat && !scope && !mention.query) return { emptyHint: t("chatComposer.mentionAbsolutePath") };
             if ((scope === "vcs" || scope === "mcp" || scope === "ssh") && !previewMode && mentionCatalogAvailable === false) {

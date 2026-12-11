@@ -43,7 +43,7 @@ function ConversationWindowTitle({ chat, title, titleRow, source, status, window
   const statusDot = status ? <span className={`cw-window-status ${status.tone}`} role="status" aria-label={status.label} data-tip={status.label}><span className="dot" /></span> : null;
   if (windowed) return <>
     <nav className="cw-window-crumb" aria-label={text("对话位置", "Conversation location")}>
-      {chat ? <span className="chip blue">Chat</span> : <><DockPopupButton className="cw-crumb-button cw-crumb-project" label={text("项目", "Project")} icon="folder-open" triggerContent={<>
+      {chat ? <span className="chip blue">{t("pureChat.group")}</span> : <><DockPopupButton className="cw-crumb-button cw-crumb-project" label={text("项目", "Project")} icon="folder-open" triggerContent={<>
         <Icon name={source.connection ? "server" : "folder-open"} extra="sm" />
         <span className="cw-crumb-label" data-tip={sourceLabel}>{source.project}{source.connection ? ` · ${source.connection}` : ""}</span>
         <Icon name="chevron-d" extra="sm cw-crumb-chevron" />
@@ -63,7 +63,7 @@ function ConversationWindowTitle({ chat, title, titleRow, source, status, window
   </>;
   return <>
     {titleMenu}
-    {chat ? <span className="chip blue">Chat</span> : <span className="cw-window-source" data-tip={sourceLabel}>
+    {chat ? <span className="chip blue">{t("pureChat.group")}</span> : <span className="cw-window-source" data-tip={sourceLabel}>
       <DockPopupButton className="cw-window-source-menu" label={text("对话来源", "Conversation source")} icon="folder" popupRole="dialog" triggerContent={<><Icon name={source.connection ? "server" : "folder"} extra="sm" /><span>{source.project}{source.connection ? ` · ${source.connection}` : ""}</span></>}>
         {() => <dl className="cw-source-details"><dt>{text("项目", "Project")}</dt><dd>{source.project}</dd><dt>{text("连接", "Connection")}</dt><dd>{source.connection ?? text("此计算机", "This computer")}</dd><dt>{text("分支", "Branch")}</dt><dd>{source.branch}</dd>{source.path ? <><dt>{text("路径", "Path")}</dt><dd>{source.path}</dd></> : null}</dl>}
       </DockPopupButton>

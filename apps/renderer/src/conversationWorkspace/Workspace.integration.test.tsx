@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { isInaccessible } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ClientContextScope, ClientTransport, QueryInput, SessionId } from "@omp-studio/client-contract";
+import { CHAT_WORKSPACE_ID, type ClientContextScope, type ClientTransport, type QueryInput, type SessionId } from "@omp-studio/client-contract";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import { App } from "../App";
@@ -26,7 +26,7 @@ vi.mock("../TerminalPane", () => ({ TerminalPane: () => null }));
 vi.setConfig({ testTimeout: 15_000 });
 
 afterEach(() => { cleanup(); __resetComposerDraftBooksForTests(); localStorage.clear(); window.history.replaceState(null, "", "/"); __resetAppSettingsForTests(null); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
-function client(options: { delayContext?: Promise<void>; delayTranscript?: Promise<void>; bootstrap?: () => void; openContext?: (scope: ClientContextScope) => void; openProjectContext?: () => void; reportActiveProject?: boolean; reportContextSession?: boolean; historyCount?: number } = {}) {
+function client(options: { delayContext?: Promise<void>; delayTranscript?: Promise<void>; bootstrap?: () => void; openContext?: (scope: ClientContextScope) => void; openProjectContext?: () => void; reportActiveProject?: boolean; reportContextSession?: boolean; historyCount?: number; chatHistory?: boolean } = {}) {
   const workspaceId = contractFixtures.bootstrap.residents!.residents[0]!.workspaceId;
   const transport: ClientTransport = {
     openContext: async scope => { if (scope.sessionId) options.openContext?.(scope); else options.openProjectContext?.(); return { ...transport, bootstrap: async () => {
@@ -50,9 +50,13 @@ function client(options: { delayContext?: Promise<void>; delayTranscript?: Promi
       if (request.queryName === "projects.list") response.result.workspaces = [{ workspaceId, name: "First project", active: true, lastOpenedAt: "2026-11-04T00:00:00.000Z" }, { workspaceId: "ws-second", name: "Second project", active: false, lastOpenedAt: "2026-11-04T00:00:00.000Z" }];
       // The desktop Host also names the active project; the shared fixture omits it.
       if (request.queryName === "projects.list" && options.reportActiveProject) response.result.activeWorkspaceId = workspaceId;
+      if (request.queryName === "projects.list" && options.chatHistory) response.result.chatWorkspaceId = CHAT_WORKSPACE_ID;
       if (request.queryName === "history.list") {
         const base = response.result.entries.slice(0, 1)[0] as object;
-        if (options.historyCount === undefined) {
+        if (options.chatHistory && (request.input as QueryInput<"history.list">).workspaceId === CHAT_WORKSPACE_ID) {
+          response.result.entries = [{ ...base, sessionId: "pure-chat", threadId: "pure-chat-thread", historyId: "pure-chat-history", sessionKind: "chat", title: "First pure chat" }];
+          response.result.total = 1;
+        } else if (options.historyCount === undefined) {
           response.result.entries = [base].flatMap((entry: object) => [{ ...entry, sessionId: "second-session", historyId: "second-history", title: "Second conversation" }, { ...entry, sessionId: "third-session", historyId: "third-history", title: "Third conversation" }]);
         } else {
           // N entries so the sidebar list hits its default limit and renders the
@@ -117,9 +121,18 @@ function drag(element: Element, cancel = false) {
   else fireEvent.pointerUp(window, { clientX: 550, clientY: 200 });
 }
 describe("conversation windows", () => {
-  it.each([false, true])("starts a new conversation in the focused window and retains its original draft (preview=%s)", async preview => {
-    await mount(preview);
-    const originalRow = document.querySelector<HTMLElement>("#projectList .thread:not(.active)")!;
+  it.each([
+    { preview: false, chat: false },
+    { preview: false, chat: true },
+    { preview: true, chat: true },
+  ])("starts a new conversation in the focused window and retains its original draft (preview=$preview, chat=$chat)", async ({ preview, chat }) => {
+    await mount(preview, client({ chatHistory: chat && !preview }));
+    const originalRow = await waitFor(() => {
+      const row = document.querySelector<HTMLElement>("#projectList .thread:not(.active)");
+      expect(row).not.toBeNull();
+      expect(Boolean(row?.closest("#chatSection"))).toBe(chat);
+      return row!;
+    });
     const originalTitle = originalRow.querySelector(".t-scroll")!.textContent;
     drag(originalRow);
     await waitFor(() => expect(document.querySelector(".dock-conversation-window [contenteditable=true]")).not.toBeNull());
@@ -136,6 +149,7 @@ describe("conversation windows", () => {
     expect(document.querySelectorAll(".dock-conversation-window")).toHaveLength(windowCount);
     expect([floating.style.left, floating.style.top, floating.style.width, floating.style.height]).toEqual(position);
     expect(floating.querySelector("[contenteditable=true]")!.textContent).toBe("");
+    expect(Boolean(floating.querySelector(".chat-prompt-chip"))).toBe(chat);
     const row = [...document.querySelectorAll<HTMLElement>("#projectList .thread")].find(item => item.querySelector(".t-scroll")?.textContent === originalTitle)!;
     fireEvent.click(row);
     await waitFor(() => {

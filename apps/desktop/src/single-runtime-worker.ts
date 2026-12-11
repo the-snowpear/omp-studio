@@ -7,6 +7,7 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { StringDecoder } from "node:string_decoder";
+import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import type { RuntimeInstaller } from "@omp-studio/runtime-installer";
 import { join, resolve } from "node:path";
@@ -630,7 +631,7 @@ export function createSingleDesktopRuntimeSessionPort({
       throw error;
     } finally {
       output?.discardStartupTail();
-      if (promptFile !== undefined) await rm(promptFile, { force: true });
+      if (promptFile !== undefined) await removeChatPrompt(promptFile, log);
     }
   }
 
@@ -684,6 +685,23 @@ export function createSingleDesktopRuntimeSessionPort({
       sessionSink = listener;
     },
   };
+}
+
+async function removeChatPrompt(path: string, log: HostLog | undefined): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rm(path, { force: true });
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt < 2 && (code === "EBUSY" || code === "EPERM" || code === "EACCES")) {
+        await delay(50 * (attempt + 1));
+        continue;
+      }
+      log?.write("warn", "runtime.chat-prompt.cleanup", code ?? "unknown");
+      return;
+    }
+  }
 }
 
 const MAX_RUNTIME_LOG_LINE_CHARS = 16_384;

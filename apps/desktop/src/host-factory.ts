@@ -559,7 +559,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
   const chatRoot = join(stateRoot, "chat");
   const chatCwd = join(chatRoot, "work");
   const chatWorkspace = {
-    cwd: chatCwd,
+    get cwd() { return registry.get(CHAT_WORKSPACE_ID)?.canonicalPath ?? chatCwd; },
     async ensure() {
       await ensureRegistry();
       await mkdir(chatRoot, { recursive: true, mode: 0o700 });
@@ -637,10 +637,15 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
   });
   const workspaceCwd: { current: string | undefined } = { current: undefined };
   // Accepted Runtime workspace bindings also move Main's local chrome cwd.
-  const innerWorkspaces = createOmpWorkspaceService({
+  const workspaces = createOmpWorkspaceService({
     registry,
     chatWorkspaceId: CHAT_WORKSPACE_ID,
     pickDirectory,
+    isRuntimeBound: workspaceId => {
+      if (activeComposition?.status !== "ready") return false;
+      const { activeSessionId, residents } = runtimeSession.listResidents!();
+      return residents.some(row => row.sessionId === activeSessionId && row.workspaceId === workspaceId);
+    },
     onActivated: async (stored) => {
       workspaceCwd.current = stored.canonicalPath;
       await activeComposition?.rebindWorkspace({
@@ -662,30 +667,6 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
       await activeComposition.moveWorkspace(registry, id, destination);
     },
   });
-  const workspaces = {
-    list: () => innerWorkspaces.list(),
-    pick: (input?: { readonly name?: string }) => innerWorkspaces.pick(input),
-    openPath: (input: { readonly path: string }) => innerWorkspaces.openPath!(input),
-    forgetUnavailable: () => innerWorkspaces.forgetUnavailable!(),
-    remove: innerWorkspaces.remove!,
-    move: innerWorkspaces.move!,
-    async open(input: { readonly workspaceId: WorkspaceId }) {
-      const alreadyActive = registry.activeWorkspaceId === input.workspaceId;
-      const runtimeBound = activeComposition?.status === "ready";
-      const model = await innerWorkspaces.open(input);
-      if (alreadyActive && !runtimeBound) {
-        const stored = registry.get(input.workspaceId);
-        if (stored !== undefined) {
-          workspaceCwd.current = stored.canonicalPath;
-          await activeComposition?.rebindWorkspace({
-            workspaceId: stored.workspaceId,
-            cwd: stored.canonicalPath,
-          }, { launchIfMissing: false });
-        }
-      }
-      return model;
-    },
-  };
   const facade: DesktopFacadeSeams = {
     chatWorkspace,
     async resolveForkWorkspace(workspaceId) {
@@ -738,7 +719,7 @@ export function createProductionHostFactory(options: ProductionHostOptions = {})
       () => workspaceCwd.current,
       async (workspaceId) => {
         await ensureRegistry();
-        if (workspaceId === CHAT_WORKSPACE_ID) return registry.get(workspaceId)?.canonicalPath ?? chatCwd;
+        if (workspaceId === CHAT_WORKSPACE_ID) return chatWorkspace.cwd;
         return registry.get(workspaceId)?.canonicalPath;
       },
       async () => { await ensureRegistry(); return registry.list().filter(entry => entry.managed !== "canvas"); },

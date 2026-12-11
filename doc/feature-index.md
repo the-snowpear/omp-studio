@@ -173,7 +173,7 @@ Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为
 
 | 功能 | 入口 | 说明 |
 |---|---|---|
-| 纯对话一级分区、草稿与项目分叉 | `sidebar/AppSidebar.tsx`、`conversationWorkspace/{model,store,Workspace,Header,Tabs}`、`workbench/{AppShell,chatSession,ContinueChatDialog}`、`dock/{model,store}` | 本机 Chat 与「项目与对话」同级；新建、历史、上下文卡与单向分叉见 [Chat 模式方案](chat-mode-plan.md) |
+| 纯对话一级分区、草稿与项目分叉 | `sidebar/{AppSidebar,expandMemory}`、`conversationWorkspace/{model,store,Workspace,Header,Tabs}`、`workbench/{AppShell,chatSession,ContinueChatDialog}`、`dock/{model,store}` | 本机 Chat 与「项目与对话」同级。历史目录读取见 Host `session-header-prefix.ts`、`session-catalog.ts`，冷恢复和工作树归属见 Desktop `session-commands.ts`、`host-composition.ts`。[Chat 模式方案](chat-mode-plan.md) |
 | 无限画布 / Canvas 项目 | Renderer `canvas/`（`jobs.ts` 恢复与收集、`useCanvasJobs.ts` 轮询）、`preview/canvasPreview.ts`、媒体页 `MediaPage.tsx`；Host `packages/studio-host/src/{canvas-projects,workspace-registry}.ts`；Desktop `host-factory.ts`、`host-composition.ts`；契约 `studio-protocol/src/contracts/canvas.ts`（共享任务状态与归属合并） | 项目使用隐藏的 managed workspace 和专用会话；节点引用产物库，保存结果后释放已完成的媒体任务。用法见 [无限画布](../docs/canvas.md)。 |
 | 光效（关／柔和／标准／绚丽） | `apps/renderer/src/styles/light.css`；`lux/{lightLevel,activity}.ts`、`LuxOrbit.tsx`（Composer）、`LuxAmbient.tsx`、`LuxSpotlight.tsx`（AppShell）；设置 `settings/LocalSettings.tsx` 外观；分级 `perf/tiers.css`；定调页 `apps/renderer/light-lab.html` | `data-light` 以层集合写在 `<html>`；只叠加光不改底样式：复用 `--shadow-menu/modal`、零特异性卡片回退、独立光节点；L2 起全部移除，L1 静止循环，高对比/强制色关闭；有壁纸时不画环境光 |
 | 窗口配色与焦点 | `apps/renderer/src/dock/windowTint.ts`、`WindowFrame.tsx`、`dock.css`；`conversationWorkspace/{Header,Tabs,Workspace}.tsx`、`drag.ts`、`workspace.css`；`dock/DockDragPreview.tsx` | 对话按稳定的打开顺序取色，工具及其实例按类型取色；标题栏保留底色，当前窗口以同色边线与轻微外发光表示焦点；顶部窗口标签、浮窗内工具标签和拖动预览共用色调，深浅主题与真实／预览共用外壳 |

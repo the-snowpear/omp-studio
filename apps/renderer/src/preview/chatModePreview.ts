@@ -10,7 +10,7 @@ export function previewChatInspector(threadId: string | undefined, config: ChatS
       bytes: new TextEncoder().encode(text).length, preview: text });
     rows.set(category, entries);
   };
-  const prompt = config ?? previewChatSystemPrompt(threadId);
+  const prompt = config ?? previewChatSystemPrompt(threadId, zh);
   if (prompt?.mode !== "none") add("system-prompt", zh ? "系统提示词" : "System prompt", prompt?.text ?? DEFAULT_CHAT_SYSTEM_PROMPT);
   for (const item of threadId && threadId !== "t0" ? getPreviewConversationTree(threadId, zh).page().items : []) {
     if (item.kind !== "message" || item.role !== "assistant" && item.role !== "user") continue;

@@ -283,7 +283,7 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
     }}>
       {windowed ? null : <div className="tb-left">
         <nav className="tb-crumb" aria-label={t("shell.currentLocation")}>
-          {chrome.pureChat ? <span className="chip blue"><Icon name="message" extra="sm" />Chat</span> : <><CrumbMenu
+          {chrome.pureChat ? <span className="chip blue"><Icon name="message" extra="sm" />{t("pureChat.group")}</span> : <><CrumbMenu
             id="project"
             openId={openMenu}
             onToggle={setOpenMenu}
@@ -381,18 +381,20 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
           {openMenu?.startsWith("overflow") ? createPortal(
             <div className={`menu title-menu-popover tb-overflow-menu${openMenu === "overflow-tokens" ? " tok-pop" : openMenu === "overflow-context" ? " telemetry-pop ctx-pop" : ""}`} role={openMenu === "overflow" ? "menu" : "dialog"} aria-label={openMenu === "overflow-tokens" ? t("shell.tokenUsageDetails") : openMenu === "overflow-context" ? t("shell.contextCompositionDetails") : t("common.more")} onMouseDown={event => event.stopPropagation()}>
               {openMenu === "overflow-tokens" ? <TokenUsagePanel telemetry={telemetry} previewTelemetry={chatPreview} view={viewedTelemetry} onClose={() => setOpenMenu(null)} onOpenCounter={openTokenCounter} /> : openMenu === "overflow-context" ? contextPanel : <>
-                <MenuItem icon="bot" onClick={() => run(() => onRoute("agent-hub"))}>{t("nav.agentHub")}</MenuItem>
+                {!chrome.pureChat && <MenuItem icon="bot" onClick={() => run(() => onRoute("agent-hub"))}>{t("nav.agentHub")}</MenuItem>}
                 <MenuItem icon="history" onClick={() => run(() => onRoute("history"))}>{t("nav.history")}</MenuItem>
-                <MenuItem icon="terminal" onClick={() => run(onOpenTerminal)}>{t("nav.terminal")}</MenuItem>
-                {browserReveal && browserReveal.pageCount > 0 ? (
-                  <MenuItem icon="globe" onClick={() => run(browserReveal.open)}>
-                    {zh
-                      ? (browserReveal.visible ? "定位实时浏览器" : "重新打开浏览器")
-                      : (browserReveal.visible ? "Focus live browser" : "Reopen browser")}
-                  </MenuItem>
-                ) : null}
-                <MenuItem icon="diff" onClick={() => run(onOpenChanges)}>Changes</MenuItem>
-                <MenuItem icon="branch" onClick={() => run(onOpenGit)}>Git</MenuItem>
+                {!chrome.pureChat && <>
+                  <MenuItem icon="terminal" onClick={() => run(onOpenTerminal)}>{t("nav.terminal")}</MenuItem>
+                  {browserReveal && browserReveal.pageCount > 0 ? (
+                    <MenuItem icon="globe" onClick={() => run(browserReveal.open)}>
+                      {zh
+                        ? (browserReveal.visible ? "定位实时浏览器" : "重新打开浏览器")
+                        : (browserReveal.visible ? "Focus live browser" : "Reopen browser")}
+                    </MenuItem>
+                  ) : null}
+                  <MenuItem icon="diff" onClick={() => run(onOpenChanges)}>Changes</MenuItem>
+                  <MenuItem icon="branch" onClick={() => run(onOpenGit)}>Git</MenuItem>
+                </>}
                 <div className="menu-sep" />
                 <MenuItem onClick={() => setOpenMenu("overflow-tokens")}>{t("shell.tokenUsageDetails")}</MenuItem>
                 <MenuItem onClick={() => setOpenMenu("overflow-context")}>{t("shell.contextCompositionDetails")}</MenuItem>

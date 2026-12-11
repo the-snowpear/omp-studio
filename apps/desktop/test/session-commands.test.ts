@@ -231,7 +231,7 @@ test("a zero-message clone hidden from history stays addressable for explicit re
       () => [{ workspaceId: "workspace", canonicalPath: cwd, name: "Project", lastOpenedAt: T0 }]);
     assert.deepEqual(await catalog.list(), []);
     assert.deepEqual((await catalog.locate!("clone")).map(row => [row.workspaceId, row.entry.sessionId]), [["workspace", "clone"]]);
-    assert.equal(await catalog.resolveThreadId!(threadIdFor("clone")), "clone");
+    assert.equal((await catalog.resolveThread!(threadIdFor("clone")))?.sessionId, "clone");
     const sourceSnapshot = { sessionId: "source", runtimeEpoch: 1, stateVersion: 1, isStreaming: true };
     const source = { hello: () => ({}), controller: { publication: () => ({ snapshot: sourceSnapshot }) } } as unknown as DesktopRuntimeSession;
     const clone = { hello: () => ({}), controller: { publication: () => ({ snapshot: { ...sourceSnapshot, sessionId: "clone", isStreaming: false } }) } } as unknown as DesktopRuntimeSession;
@@ -451,6 +451,38 @@ test("missing execution cwd is an explicit selection requirement, never register
   await assert.rejects(async () => commands.resume!({ threadId: threadIdFor("missing") as ThreadId }), { code: "INVALID_ARGUMENT" });
   assert.equal(registrations, 0);
   assert.equal(switched, 0);
+});
+
+test("worktree preparation refuses a persisted Chat even when its recorded directory is gone", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-chat-worktree-"));
+  const previous = process.env.OMP_AGENT_DIR;
+  process.env.OMP_AGENT_DIR = root;
+  try {
+    const sessions = join(root, "sessions");
+    await mkdir(sessions);
+    const recordedCwd = join(root, "removed-chat-work");
+    const targetSessionId = "persisted-chat";
+    await writeFile(join(sessions, `${targetSessionId}.jsonl`), JSON.stringify({
+      type: "session", id: targetSessionId, cwd: recordedCwd, studioSessionKind: "chat", studioOrigin: "studio-host",
+    }) + "\n");
+    const result = { requestedSessionId: "source", targetSessionId, recordedCwd, executionCwd: join(root, "project") };
+    const session = { hello: () => ({}), controller: {
+      publication: () => ({ snapshot: { sessionId: "active", runtimeEpoch: 1, stateVersion: 1 } }),
+      invoke: async () => ({ status: "completed", result }),
+    } } as unknown as DesktopRuntimeSession;
+    const commands = createDesktopSemanticCommands({
+      ...baseOptions, sessionRef: { current: session },
+      registerImportedWorkspace: async () => assert.fail("must not register a project for Chat"),
+      switchSession: async () => assert.fail("must not launch Chat in a code project"),
+    });
+    await assert.rejects(async () => commands.invoke!({
+      kind: "worktrees.session.resume.prepare", sessionId: "active", targetSessionId: "source", scope: "repo",
+    }, "prepare" as CommandRequestId), { code: "INVALID_ARGUMENT" });
+    await assert.rejects(async () => commands.resume({ threadId: threadIdFor(targetSessionId) }), { code: "INVALID_ARGUMENT" });
+  } finally {
+    if (previous === undefined) delete process.env.OMP_AGENT_DIR; else process.env.OMP_AGENT_DIR = previous;
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("a new resume preparation that needs a workspace invalidates both aliases of the previous selection", async () => {

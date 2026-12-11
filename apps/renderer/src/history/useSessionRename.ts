@@ -57,6 +57,14 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
     void workspaceActionQueue.enqueue(async () => {
       if (!isCurrent()) return;
       const zh = zhRef.current;
+      const finishRename = (title: string) => {
+        if (!isCurrent()) return;
+        setShellNotice({
+          text: zhRef.current ? `已重命名为「${title}」` : `Renamed to "${title}"`,
+          icon: "check",
+        });
+        setRenameOpen(false);
+      };
       try {
         const context = renameContextRef.current;
         const targetSessionId = context?.sessionId ?? renameTargetSessionId;
@@ -67,7 +75,7 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
           if (!isCurrent()) return;
           patchSessionHistoryMetadata(targetSessionId, { title });
           await refreshHistoryAfterTitle(targetWorkspaceId);
-          setRenameOpen(false);
+          finishRename(title);
           return;
         }
         if (!generate && targetSessionId && snapshot?.sessionId && can("session.history.rename")) {
@@ -75,11 +83,7 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
           const outcome = await waitReceipt<{ result: { targetSessionId: string; title: string } }>(client, handle.requestId);
           patchSessionHistoryMetadata(targetSessionId, { title: outcome.result.title });
           await refreshHistoryAfterTitle(targetWorkspaceId);
-          setShellNotice({
-            text: zh ? `已重命名为「${outcome.result.title}」` : `Renamed to "${outcome.result.title}"`,
-            icon: "check",
-          });
-          setRenameOpen(false);
+          finishRename(outcome.result.title);
           return;
         }
         let renamedSessionId = targetSessionId;
@@ -121,11 +125,7 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
           throw new Error(zh ? "重命名回执或历史记录未确认目标标题" : "Rename receipt or history did not confirm the target title");
         }
         if (renamedSessionId !== undefined) patchSessionHistoryMetadata(renamedSessionId, { title: confirmedTitle });
-        setShellNotice({
-          text: zh ? `已重命名为「${confirmedTitle}」` : `Renamed to "${confirmedTitle}"`,
-          icon: "check",
-        });
-        setRenameOpen(false);
+        finishRename(confirmedTitle);
       } catch (error) {
         setRenameError(hostErrorMessage(error, zh ? "重命名失败" : "Rename failed"));
       } finally {

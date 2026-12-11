@@ -662,7 +662,7 @@ index e2e8ef02ff..1a1c715064 100644
  	}
  }
 diff --git a/packages/coding-agent/src/main.ts b/packages/coding-agent/src/main.ts
-index 11d7c2b669..e5b725586a 100644
+index 11d7c2b669..fe847963ce 100644
 --- a/packages/coding-agent/src/main.ts
 +++ b/packages/coding-agent/src/main.ts
 @@ -1,3 +1,5 @@
@@ -801,47 +801,59 @@ index 11d7c2b669..e5b725586a 100644
  /**
   * Keep the scoped model list in step with live settings: scope-input edits re-resolve a settings-derived
   * scope (an explicit `--models` stays pinned), and a `disabledProviders` edit re-resolves after the catalog
-@@ -1295,6 +1350,31 @@ function validateSessionPersistenceArgs(parsed: Pick<Args, "continue" | "noSessi
+@@ -1295,6 +1350,37 @@ function validateSessionPersistenceArgs(parsed: Pick<Args, "continue" | "noSessi
  	if (parsed.continue) throw new SessionResolutionError("--continue requires session persistence");
  }
  
 +async function readStudioChatPrompt(parsed: Args): Promise<StudioChatSystemPromptConfig | undefined> {
-+	if (!parsed.studioChat) return undefined;
 +	const mode = parsed.studioChatSystemPromptMode ?? "default";
 +	const promptFile = parsed.studioChatSystemPromptFile;
-+	if (mode === "custom" && promptFile) {
-+		let text: string;
-+		try {
-+			text = (await fsSync.promises.readFile(promptFile, "utf8")).trim();
-+			await fsSync.promises.unlink(promptFile);
-+		} catch {
++	try {
++		if (!parsed.studioChat && !parsed.studioChatSystemPromptMode && !promptFile) return undefined;
++		if (!parsed.studioChat || parsed.mode !== "studio-host") {
 +			throw new SessionResolutionError(
-+				runtimeText("无法读取纯对话系统提示词。", "The Chat system prompt could not be read."),
++				runtimeText("纯对话启动参数仅用于 Studio 纯对话。", "Chat launch options require Studio Chat."),
 +			);
 +		}
-+		if (text && Buffer.byteLength(text, "utf8") <= 32 * 1024) return { mode, text };
++		if ((mode === "default" || mode === "none") && !promptFile) return { mode };
++		if (mode === "custom" && promptFile) {
++			const content = await fsSync.promises.readFile(promptFile, "utf8").catch(() => {
++				throw new SessionResolutionError(
++					runtimeText("无法读取纯对话系统提示词。", "The Chat system prompt could not be read."),
++				);
++			});
++			const text = content.trim();
++			if (text && Buffer.byteLength(text, "utf8") <= 32 * 1024) return { mode, text };
++		}
++		throw new SessionResolutionError(
++			runtimeText(
++				"纯对话系统提示词配置无效。自定义提示词最多 32 KiB。",
++				"Invalid Chat system prompt. Custom prompts must be at most 32 KiB.",
++			),
++		);
++	} finally {
++		if (promptFile) await fsSync.promises.unlink(promptFile).catch(() => {});
 +	}
-+	if ((mode === "default" || mode === "none") && !promptFile) return { mode };
-+	throw new SessionResolutionError(
-+		runtimeText(
-+			"纯对话系统提示词配置无效。自定义提示词最多 32 KiB。",
-+			"Invalid Chat system prompt. Custom prompts must be at most 32 KiB.",
-+		),
-+	);
 +}
 +
  /**
   * Resolves CLI session flags into an existing, forked, in-memory, new (named by `--session-id`), or cancelled
   * session manager.
-@@ -1313,6 +1393,7 @@ export async function createSessionManager(
+@@ -1309,10 +1395,13 @@ export async function createSessionManager(
+ 	options: {
+ 		nativeFlagOwnership?: "preliminary" | "resolved";
+ 		onSessionContinuation?: (continuation: SessionContinuation) => void;
++		studioChatSystemPrompt?: StudioChatSystemPromptConfig;
+ 	} = {},
  ): Promise<SessionManager | undefined> {
++	const studioChatSystemPrompt = options.studioChatSystemPrompt ?? (await readStudioChatPrompt(parsed));
  	await normalizeSessionIdArg(parsed, cwd);
  	const { sessionDir, sessionId } = parsed;
 +	const studioOrigin = parsed.mode === "studio-host" ? STUDIO_HOST_SESSION_ORIGIN : undefined;
  	if (parsed.fork) {
  		if (parsed.noSession) throw new SessionResolutionError("--fork requires session persistence");
  		const forkSource = parsed.fork;
-@@ -1323,6 +1404,7 @@ export async function createSessionManager(
+@@ -1323,6 +1412,7 @@ export async function createSessionManager(
  			return await SessionManager.forkFrom(match?.session.path ?? forkSource, cwd, sessionDir, undefined, {
  				repairInterruptedTail: true,
  				sessionId,
@@ -849,19 +861,19 @@ index 11d7c2b669..e5b725586a 100644
  			});
  		} catch (err) {
  			if (!(err instanceof ForkSourceNotFoundError)) throw err;
-@@ -1333,7 +1415,10 @@ export async function createSessionManager(
+@@ -1333,7 +1423,10 @@ export async function createSessionManager(
  	normalizeContinueSessionArgs(parsed);
  	if (parsed.noSession) {
  		if (options.nativeFlagOwnership !== "preliminary") validateSessionPersistenceArgs(parsed);
 -		return SessionManager.inMemory(undefined, undefined, { sessionId });
 +		return SessionManager.inMemory(undefined, undefined, {
 +			sessionId,
-+			studioChatSystemPrompt: await readStudioChatPrompt(parsed),
++			studioChatSystemPrompt,
 +		});
  	}
  
  	if (typeof parsed.resume === "string") {
-@@ -1357,12 +1442,20 @@ export async function createSessionManager(
+@@ -1357,12 +1450,20 @@ export async function createSessionManager(
  		const target = await resolveResumeTarget(sessionArg, cwd, sessionDir);
  		if (!target) throw sessionNotFound(sessionArg);
  		if (target.continuation) options.onSessionContinuation?.(target.continuation);
@@ -883,13 +895,7 @@ index 11d7c2b669..e5b725586a 100644
  				onSessionContinuation: options.onSessionContinuation,
  			}),
  			sessionDir,
-@@ -1374,22 +1467,26 @@ export async function createSessionManager(
- 		return manager;
- 	}
- 	// A named session is new: it never auto-resumes.
-+	const studioChatSystemPrompt = await readStudioChatPrompt(parsed);
- 	if (sessionDir || sessionId !== undefined) {
- 		return SessionManager.create(
+@@ -1379,17 +1480,20 @@ export async function createSessionManager(
  			cwd,
  			sessionDir ?? (await SessionManager.getDefaultSessionDirAsync(cwd)),
  			undefined,
@@ -913,7 +919,7 @@ index 11d7c2b669..e5b725586a 100644
  }
  
  /**
-@@ -1493,51 +1590,61 @@ export async function buildSessionOptions(
+@@ -1493,51 +1597,61 @@ export async function buildSessionOptions(
  		autoApprove: parsed.autoApprove ?? false,
  		scopedModelsFromSettings: parsed.models === undefined,
  	};
@@ -1007,7 +1013,7 @@ index 11d7c2b669..e5b725586a 100644
  
  	if (sessionManager) options.sessionManager = sessionManager;
  	const agentName = parsed.agentName?.trim();
-@@ -1696,11 +1803,16 @@ export async function buildSessionOptions(
+@@ -1696,11 +1810,16 @@ export async function buildSessionOptions(
  	}
  
  	applyStartupScopedModels(options, parsed, scopedModels, activeSettings, restoringSession);
@@ -1029,7 +1035,7 @@ index 11d7c2b669..e5b725586a 100644
  
  	if (parsed.noTools) {
  		// `--tools` is the whole tool surface (no MCP, extensions, custom tools, memory, auto-learn or
-@@ -1737,6 +1849,7 @@ export interface RunRootCommandDependencies {
+@@ -1737,6 +1856,7 @@ export interface RunRootCommandDependencies {
  	discoverAuthStorage?: typeof discoverAuthStorage;
  	selectSession?: SessionPicker;
  	runAcpMode?: RunAcpMode;
@@ -1037,17 +1043,11 @@ index 11d7c2b669..e5b725586a 100644
  	createForeignSessionStore?: (source: ForeignSessionSource) => ForeignSessionStore;
  	settings?: Settings;
  	forceSetupWizard?: boolean;
-@@ -1799,17 +1912,30 @@ export async function runRootCommand(
+@@ -1799,17 +1919,24 @@ export async function runRootCommand(
  			registerDebugSignal();
  		}
  		const mode = parsedArgs.mode || "text";
-+		if (
-+			((parsedArgs.studioChat || parsedArgs.studioChatSystemPromptMode || parsedArgs.studioChatSystemPromptFile) &&
-+				mode !== "studio-host") ||
-+			(!parsedArgs.studioChat && (parsedArgs.studioChatSystemPromptMode || parsedArgs.studioChatSystemPromptFile))
-+		) {
-+			exitWithError(runtimeText("纯对话启动参数仅用于 Studio 纯对话。", "Chat launch options require Studio Chat."));
-+		}
++		const studioChatSystemPrompt = await exitOnSessionResolutionError(() => readStudioChatPrompt(parsedArgs));
 +		if (mode === "studio-host" && parsedArgs.print) {
 +			process.stderr.write(`${chalk.red("Error: --print is not supported in studio-host mode")}\n`);
 +			process.exit(1);
@@ -1072,7 +1072,7 @@ index 11d7c2b669..e5b725586a 100644
  			// CLI extension packages expose their sub-trees to discovery; explicit roots stay
  			// authorized under `--no-extensions`.
  			injectOmpExtensionCliRoots(
-@@ -1826,16 +1952,18 @@ export async function runRootCommand(
+@@ -1826,16 +1953,18 @@ export async function runRootCommand(
  		let cwd = getProjectDir();
  		// Classified before opening storage so database connections pick the right busy timeout.
  		const isProtocolMode = isRpcMode(mode) || mode === "acp";
@@ -1094,7 +1094,7 @@ index 11d7c2b669..e5b725586a 100644
  		// Before session resolution, so a usage error leaves no forked/imported transcript behind.
  		validateGoalLaunch(parsedArgs, isInteractive);
  		validateRestoreLaunch(parsedArgs, isInteractive);
-@@ -1862,7 +1990,10 @@ export async function runRootCommand(
+@@ -1862,7 +1991,10 @@ export async function runRootCommand(
  				"discoverAuthStorage",
  				deps.discoverAuthStorage ?? discoverAuthStorage,
  				undefined,
@@ -1106,7 +1106,7 @@ index 11d7c2b669..e5b725586a 100644
  			);
  		} catch (error) {
  			const message = await describeAuthBrokerStartupError(error);
-@@ -1870,6 +2001,17 @@ export async function runRootCommand(
+@@ -1870,6 +2002,17 @@ export async function runRootCommand(
  			exitWithError(`Error: ${message}`);
  		}
  
@@ -1124,7 +1124,12 @@ index 11d7c2b669..e5b725586a 100644
  		// Runtime overrides (not persisted). `--auto-approve`/`--yolo` without `--approval-mode` sets yolo so
  		// setup-time checks see it too.
  		const approvalMode = parsedArgs.approvalMode || (parsedArgs.autoApprove ? "yolo" : undefined);
-@@ -2052,6 +2194,9 @@ export async function runRootCommand(
+@@ -2048,10 +2191,14 @@ export async function runRootCommand(
+ 						{
+ 							nativeFlagOwnership: "preliminary",
+ 							onSessionContinuation: continuation => resumedContinuations.push(continuation),
++							studioChatSystemPrompt,
+ 						},
  					),
  		);
  		const autoResumed = !explicitSessionSelection && parsedArgs.continue === true;
@@ -1134,7 +1139,7 @@ index 11d7c2b669..e5b725586a 100644
  
  		/** Moves startup into a resumed session's recorded project, re-resolving its settings-derived scope. */
  		const adoptResumedProject = async (manager: SessionManager, recordedCwd: string | undefined) => {
-@@ -2181,7 +2326,8 @@ export async function runRootCommand(
+@@ -2181,7 +2328,8 @@ export async function runRootCommand(
  				hasUI: isInteractive || mode === "rpc-ui",
  				allowSessionModelFallback: isInteractive,
  				settingsApproval: isInteractive,
@@ -1144,7 +1149,7 @@ index 11d7c2b669..e5b725586a 100644
  				autoTitle: isInteractive,
  				deferHintCompression: isInteractive,
  				settings: settingsInstance,
-@@ -2279,7 +2425,7 @@ export async function runRootCommand(
+@@ -2279,7 +2427,7 @@ export async function runRootCommand(
  
  		// Extension flags resolve before the session exists, so a bad `@file` leaves no junk session and
  		// `@file` classification is extension-aware; the result is reused via `preloadedExtensions`.
@@ -1153,7 +1158,7 @@ index 11d7c2b669..e5b725586a 100644
  			// Top-level only: subagents, `/tan` forks, and worker threads never inherit the bridge.
  			startupTopLevelExtensions = sessionOptions.topLevelExtensions = [
  				...(sessionOptions.topLevelExtensions ?? []),
-@@ -2293,6 +2439,7 @@ export async function runRootCommand(
+@@ -2293,6 +2441,7 @@ export async function runRootCommand(
  		// carry extension flags, `--tools` must validate extension tools, or a restored transcript needs renderers.
  		const deferStartupSafeExtensions =
  			isInteractive &&
@@ -1161,7 +1166,7 @@ index 11d7c2b669..e5b725586a 100644
  			parsedArgs.unrecognizedFlags.length === 0 &&
  			!parsedArgs.tools?.length &&
  			!(parsedArgs.continue || parsedArgs.resume || parsedArgs.fork || parsedArgs.restore || foreignSource);
-@@ -2438,7 +2585,7 @@ export async function runRootCommand(
+@@ -2438,7 +2587,7 @@ export async function runRootCommand(
  			startDeferredInteractiveWork,
  		} = createdSession;
  		// Long-lived hosts join the agent mesh; an RPC client (e.g. a web UI) stands in for the user.
@@ -1170,7 +1175,7 @@ index 11d7c2b669..e5b725586a 100644
  			session.addDisposer(bindAgentMesh(sessionOptions.cwd ?? getProjectDir(), settingsInstance, session));
  		}
  		if (!isInteractive) session.validateRetryFallbackChains();
-@@ -2515,9 +2662,9 @@ export async function runRootCommand(
+@@ -2515,9 +2664,9 @@ export async function runRootCommand(
  		}
  		// Interactive-only warmup runs after the live composer has had time to handle input; first-turn
  		// dependencies (deferred extensions and MCP) also start on demand.
@@ -1182,7 +1187,7 @@ index 11d7c2b669..e5b725586a 100644
  				void resolveStartupChangelogForDisplay({
  					mode: cfgStartupChangelogMode.get(settingsInstance),
  					currentVersion: VERSION,
-@@ -2643,40 +2790,94 @@ export async function runRootCommand(
+@@ -2643,40 +2792,94 @@ export async function runRootCommand(
  			try {
  				stopStartupWatchdog();
  				logger.endTiming();

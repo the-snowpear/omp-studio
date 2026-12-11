@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { SessionKind } from "@omp-studio/studio-protocol";
 
-import { readSessionHeaderPrefix, SESSION_HEADER_PREFIX_BYTES } from "./session-header-prefix.js";
+import { MAX_SESSION_HEADER_BYTES, readSessionHeaderPrefix, SESSION_HEADER_PREFIX_BYTES } from "./session-header-prefix.js";
 import { sameWorkspacePath, workspacePathKey } from "./workspace-path.js";
 
 const STUDIO_SESSION_ORIGIN = "studio-host";
@@ -432,6 +432,18 @@ async function readSessionHeader(
   maxSessionBytes: number,
 ): Promise<ParsedHeader | undefined> {
   const text = await readSessionHeaderPrefix(file, byteLimit, maxSessionBytes);
+  const header = parseCatalogPrefix(text);
+  // A complete Chat header can fill the prefix and push the first message out
+  // of view. Only retry a full prefix that would otherwise look like an empty chat.
+  const longLimit = Math.min(MAX_SESSION_HEADER_BYTES, maxSessionBytes);
+  if (header?.sessionKind === "chat" && !header.hasConversationMessage &&
+      byteLimit === SESSION_HEADER_PREFIX_BYTES && byteLimit < longLimit && Buffer.byteLength(text) >= byteLimit) {
+    return parseCatalogPrefix(await readSessionHeaderPrefix(file, longLimit, maxSessionBytes));
+  }
+  return header;
+}
+
+function parseCatalogPrefix(text: string): ParsedHeader | undefined {
   let titleSlot: string | undefined;
   let headerTitle: string | undefined;
   let latestTitleChange: string | undefined;

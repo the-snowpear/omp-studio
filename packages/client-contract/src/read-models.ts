@@ -303,7 +303,6 @@ export interface RecentThread {
  */
 export interface WorkspaceRecord {
   readonly workspaceId: WorkspaceId;
-  readonly sessionKind?: SessionKind;
   /** Basename only; the display name. */
   readonly name: string;
   /** Canonical workspace root for display. Absent on older Hosts. */

@@ -465,8 +465,10 @@ export function previewTailInterrupted(threadId: string | undefined): boolean {
   return threadId !== undefined && PREVIEW_INTERRUPTED_THREADS.has(threadId);
 }
 
-export function previewChatSystemPrompt(threadId: string | undefined): ChatSystemPromptConfig | undefined {
-  if (threadId === "chat-writing") return { mode: "custom", text: "Write with warmth and precision. Use plain language and match the reader’s level of detail." };
+export function previewChatSystemPrompt(threadId: string | undefined, zh: boolean): ChatSystemPromptConfig | undefined {
+  if (threadId === "chat-writing") return { mode: "custom", text: zh
+    ? "用亲切、准确的语气写作。语言要浅显易懂，细节详略以读者的需求为准。"
+    : "Write with warmth and precision. Use plain language and match the reader’s level of detail." };
   if (threadId === "chat-ideas") return { mode: "none" };
   return undefined;
 }
