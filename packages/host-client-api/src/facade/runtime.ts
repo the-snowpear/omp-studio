@@ -48,6 +48,27 @@ import { clientError, unavailableError, isThreadCommandInput, type FacadeContext
 import { disconnectDiagnostic, readDisconnect, readUnavailable, unavailableDiagnostic } from "./runtime-diagnostics.js";
 import { RuntimeEvents } from "./runtime-events.js";
 
+const OPTIONAL_OPERATION_CAPABILITIES: Readonly<Partial<Record<QueryName | CommandName, string>>> = {
+  "extensions.layers.get": "extensions.layers.get",
+  "extensions.layers.set": "extensions.layers.set",
+  "session.move": "session.move",
+  "secrets.session.list": "secrets.session.list",
+  "secrets.session.remove": "secrets.session.remove",
+  "session.handoff.local.prepare": "session.handoff.local",
+  "session.handoff.local.commit": "session.handoff.local",
+  "loop.draftHold": "loop.draftHold",
+  "tan.list": "tan.live",
+  "tan.get": "tan.live",
+  "tan.followUp": "tan.live",
+  "tan.abort": "tan.live",
+  "session.tree.graph": "session.tree.graph",
+  "session.tree.compare": "session.tree.graph",
+  "diagnostics.request.read": "diagnostics.request.read",
+  "diagnostics.request.abortAndRetry": "diagnostics.request.read",
+  "diagnostics.perf.read": "diagnostics.perf.read",
+  "diagnostics.perf.export": "diagnostics.perf.read",
+};
+
 const RUNTIME_VIEW_QUERIES: ReadonlySet<QueryName> = new Set([
   "tan.list", "tan.get", "loop.draftHold", "session.tree.graph", "session.tree.compare", "diagnostics.request.read",
   "composer.mentions.read", "composer.attachment.import",
@@ -143,6 +164,8 @@ export class RuntimeFacade {
       }
       return { ok: true, queryName: request.queryName, result: preferences };
     }
+    const optionalCapability = OPTIONAL_OPERATION_CAPABILITIES[request.queryName];
+    if (optionalCapability) await this.requireRuntimeCapability(optionalCapability);
     if (RUNTIME_VIEW_QUERIES.has(request.queryName)) return this.#readRuntimeView(request);
     if (isSensitiveOperationKind(request.queryName) || isWorkbenchQueryKind(request.queryName)) {
       const session = this.runtimeSession();
@@ -182,7 +205,7 @@ export class RuntimeFacade {
         const snapshot = this.currentSnapshotRef();
         if (!snapshot) throw unavailableError("Computer workspace requires a connected Runtime");
         if (snapshot.sessionId !== operation.sessionId) throw clientError("INVALID_ARGUMENT", "Computer session is not active in this context");
-        await this.requireComputerCapability(request.queryName);
+        await this.requireRuntimeCapability(request.queryName);
         const runtime = this.#context.options.runtime;
         const session = this.runtimeSession();
         const readComputer = runtime?.readComputer?.bind(runtime) ?? session?.readComputer?.bind(session);
@@ -470,10 +493,10 @@ export class RuntimeFacade {
     this.#events.syncRuntimeEvents();
   }
 
-  async requireComputerCapability(kind: string): Promise<void> {
+  async requireRuntimeCapability(kind: string): Promise<void> {
     const manifest = await this.queryCapabilities();
     if (!manifest.capabilities.some(capability => capability.id === kind && capability.grade !== "unavailable")) {
-      throw clientError("CAPABILITY_UNAVAILABLE", kind + " is not supported by this Runtime");
+      throw clientError("CAPABILITY_UNAVAILABLE", hostText(`当前 Runtime 不支持 ${kind}，请升级 Runtime。`, `This Runtime does not support ${kind}. Upgrade the Runtime to use it.`));
     }
   }
 
@@ -792,7 +815,9 @@ export class RuntimeFacade {
     const service = this.#context.options.commands;
     if (service?.invoke === undefined) throw clientError("CAPABILITY_UNAVAILABLE", `${request.commandName} is not available on this Host`);
     if (!this.hasSnapshot()) throw unavailableError(`${request.commandName} requires a Runtime snapshot`);
-    if (isComputerWorkspaceCommand(request.commandName)) await this.requireComputerCapability(request.commandName);
+    const optionalCapability = OPTIONAL_OPERATION_CAPABILITIES[request.commandName];
+    if (optionalCapability) await this.requireRuntimeCapability(optionalCapability);
+    if (isComputerWorkspaceCommand(request.commandName)) await this.requireRuntimeCapability(request.commandName);
     const input = request.input as { text?: string; richText?: unknown };
     const snapshot = this.currentSnapshotRef();
     const hasRichAtoms = Array.isArray(input.richText) && input.richText.some(part => typeof part !== "string");

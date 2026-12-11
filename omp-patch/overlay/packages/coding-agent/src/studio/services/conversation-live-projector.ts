@@ -1,3 +1,6 @@
+import { compactionMetadata } from "./conversation-metadata";
+import { IDLE_COMPACTION_MARKER_MESSAGE_TYPE, isIdleCompactionMarkerInfo, type IdleCompactionMarkerInfo } from "../../session/compaction/labels";
+import { streamingAskPreview } from "./form-presentation";
 import { buildWireReferenceResolver } from "../../atoms/session-refs";
 import type { ModelMention } from "../../session/model-mention-syntax";
 import { projectBodyAtoms } from "./session-transcript-service";
@@ -19,6 +22,7 @@ import {
 	type ConversationRole,
 	type ConversationRuntimeEvent,
 	type ConversationToolProgress,
+	type ConversationToolImage,
 } from "../conversation-protocol";
 import {
 	projectAdvisorContent,
@@ -66,6 +70,8 @@ export interface ConversationLiveProjectorOptions {
 	allocateEntryId?: () => string;
 	reserveCompactionId?: () => string;
 	releaseCompactionId?: (id: string) => void;
+	captionStep?: (event: Extract<AgentSessionEvent, { type: "turn_end" }>, messageId: string) => Promise<string | undefined>;
+	persistedCompactionMethod?: (entryId: string) => string | undefined;
 	lookupPersistedCompactionId?: (input: { summary: string }) => string | undefined;
 	clock?: ConversationLiveClock;
 	coalesceIntervalMs?: number;
@@ -88,6 +94,8 @@ type PendingDelta = {
 /** Buffered tool output: the full text lives in `#toolOutput`, so a pending
  *  entry only records which tool is dirty and whether it hit its cap. */
 type PendingToolOutput = {
+	images?: ConversationToolImage[];
+	ask?: { html: string; partial: boolean };
 	presentation?: "reply";
 	replies?: readonly string[];
 	turnId: string;
@@ -117,6 +125,7 @@ function mcpProgressOf(details: unknown): ConversationToolProgress | undefined {
 }
 
 type SentToolOutput = {
+	images?: ConversationToolImage[];
 	replies?: readonly string[];
 	text: string;
 	truncated: boolean;
@@ -213,6 +222,7 @@ function toolText(result: unknown): {
 	text: string;
 	isError: boolean;
 	data?: import("../conversation-protocol").JsonValue;
+	images?: ConversationToolImage[];
 	truncated?: boolean;
 } {
 	if (result instanceof Error) return { text: result.message, isError: true };
@@ -222,7 +232,7 @@ function toolText(result: unknown): {
 	const record = result as Record<string, unknown>;
 	const isError = record.isError === true;
 	const details = projectToolMedia(record.content, record.details);
-	const extra = details.data === undefined ? {} : { data: details.data };
+	const extra = { ...(details.data === undefined ? {} : { data: details.data }), ...(details.images ? { images: details.images } : {}) };
 	const truncated = details?.truncated === true ? { truncated: true } : {};
 	if (Array.isArray(record.content)) {
 		const texts: string[] = [];
@@ -261,6 +271,8 @@ export class ConversationLiveProjector {
 	readonly #clock: ConversationLiveClock;
 	readonly #listeners = new Set<LiveListener>();
 	readonly #pending = new Map<string, PendingDelta>();
+		#captionTarget?: { timestamp: number; event: Extract<ConversationRuntimeEvent, { kind: "conversation.message.completed" }> };
+	#lastFailure?: Extract<ConversationRuntimeEvent, { kind: "conversation.message.completed" }>;
 	readonly #toolPending = new Map<string, PendingToolOutput>();
 	readonly #openMessages = new Map<string, OpenMessage>();
 	readonly #completedMessageIds = new Set<string>();
@@ -288,6 +300,7 @@ export class ConversationLiveProjector {
 	#lastItemId: string | null = null;
 	#lastAssistantId: string | undefined;
 	#openAssistantId: string | undefined;
+	#compactionMarker?: IdleCompactionMarkerInfo;
 	#openCompactionId: string | undefined;
 	#unsubscribe: (() => void) | undefined;
 	#unsubscribeNested: (() => void) | undefined;
@@ -425,6 +438,7 @@ export class ConversationLiveProjector {
 				this.#onAgentEnd();
 				return;
 			case "message_start":
+				if (event.message.role === "user" || event.message.role === "assistant") this.#lastFailure = undefined;
 				this.#onMessageStart(event.message, event.studioEntryId);
 				return;
 			case "message_update":
@@ -433,6 +447,16 @@ export class ConversationLiveProjector {
 			case "message_end":
 				this.#onMessageEnd(event.message, event.studioEntryId);
 				return;
+			case "turn_end": {
+				const target = this.#captionTarget;
+				this.#captionTarget = undefined;
+				if (!target || event.message.role !== "assistant" || target.timestamp !== event.message.timestamp || !event.toolResults.length || !this.#options.captionStep) return;
+				const generation = this.#generation;
+				void this.#options.captionStep(event, target.event.messageId).then(summary => {
+					if (summary && !this.#disposed && this.#generation === generation) this.#emit({ ...target.event, item: { ...target.event.item, stepSummary: sanitizePublicText(summary, 1024).text } });
+				}).catch(() => {});
+				return;
+			}
 			case "tool_execution_start":
 				this.#onToolStart(event);
 				return;
@@ -464,7 +488,14 @@ export class ConversationLiveProjector {
 				// retry-end is an activity-control notice, hidden by the Renderer.
 				// Keep terminal provider failures separate so their cause stays visible.
 				if (!event.success && event.finalError && event.finalError !== "Retry cancelled") {
-					this.#emitNotice("error", withoutRawHttpPointer(event.finalError), "retry-error");
+					const message = sanitizePublicText(withoutRawHttpPointer(event.finalError), CONVERSATION_LIMITS.NOTICE_MESSAGE_MAX_CHARS).text;
+					const failure = this.#lastFailure;
+					if (failure?.error) {
+						if (failure.error.message !== message || event.skippedFallbackModels?.length) {
+							this.#emit({ ...failure, error: { ...failure.error, message,
+								...(event.skippedFallbackModels?.length ? { skippedFallbackModels: event.skippedFallbackModels.slice(0, 64) } : {}) } });
+						}
+					} else this.#emitNotice("error", message, "retry-error");
 				}
 				return;
 			case "notice":
@@ -508,6 +539,19 @@ export class ConversationLiveProjector {
 	}
 
 	#onMessageStart(message: AgentMessage, entryId?: string): void {
+		if (message.role === "custom" && message.customType === IDLE_COMPACTION_MARKER_MESSAGE_TYPE && isIdleCompactionMarkerInfo(message.details)) {
+			if (this.#openCompactionId !== undefined) this.#compactionMarker = message.details;
+			else {
+				const id = entryId ?? this.#options.reserveCustomMessageId?.({ customType: message.customType, timestamp: message.timestamp }) ?? crypto.randomUUID();
+				this.#emit({ kind: "conversation.compaction.completed", sessionId: this.#sessionId, aborted: false, item: {
+					kind: "compaction", itemId: id, parentId: this.#lastItemId, createdAt: createdAtOf(message, this.#clock.nowIso()),
+					summary: sanitizePublicText(typeof message.content === "string" ? message.content : "", 2048).text,
+					...compactionMetadata(message.details.method, message.details.trigger === "cold-resume"),
+				} });
+				this.#lastItemId = id;
+			}
+			return;
+		}
 		if (isHarnessInjectedUserMessage(message)) return;
 		const role = publicConversationRole(message.role, message);
 		if (role === undefined) {
@@ -611,6 +655,14 @@ export class ConversationLiveProjector {
 		}
 		if (stream.type === "toolcall_start" || stream.type === "toolcall_delta") {
 			const call = message.content[stream.contentIndex];
+			if (call?.type === "toolCall" && call.name === "ask") {
+				const raw = getStreamingPartialJson(call) ?? (open.rawReplyArgs.get(call.id) ?? "") + (stream.type === "toolcall_delta" ? stream.delta : "");
+				if (raw.length <= 128 * 1024) {
+					open.rawReplyArgs.set(call.id, raw);
+					const args = decodeStreamedToolArgs(raw, { rawInput: false, fullArgs: call.arguments, streamingStringKeys: ["html"] });
+					this.#queueAsk(open, call, args.html, true);
+				}
+			}
 			if (call?.type === "toolCall" && call.name === "write" && isReplyWrite(call.name, call.arguments) !== false) {
 				// Worker events omit provider-local Symbols. Their native deltas rebuild
 				// the same buffer, so a lagging provider parse cannot stall out:// prose.
@@ -629,6 +681,7 @@ export class ConversationLiveProjector {
 		}
 		if (stream.type === "toolcall_end") {
 			open.rawReplyArgs.delete(stream.toolCall.id);
+			if (stream.toolCall.name === "ask") this.#queueAsk(open, stream.toolCall, stream.toolCall.arguments.html, false);
 			this.#publishReplyWrite(open, stream.toolCall);
 			this.#recordToolCall(open, stream.toolCall);
 			this.#emitToolStarted({
@@ -639,6 +692,15 @@ export class ConversationLiveProjector {
 				args: stream.toolCall.arguments,
 			});
 		}
+	}
+
+	#queueAsk(open: OpenMessage, call: ToolCall, html: unknown, partial: boolean): void {
+		if (typeof html !== "string" || !html) return;
+		const id = publicToolCallId(call.id, "").id;
+		if (!id) return;
+		if (!this.#toolOwners.has(id)) this.#emitToolStarted({ messageId: open.messageId, turnId: open.turnId, toolCallId: id, toolName: call.name, args: {} });
+		this.#rememberBoundedMap(this.#toolPending, id, { turnId: open.turnId, truncated: false, ask: { html: html.slice(0, 64 * 1024), partial } });
+		this.#scheduleCoalesce();
 	}
 
 	#publishReplyWrite(open: OpenMessage, call: ToolCall): void {
@@ -668,6 +730,7 @@ export class ConversationLiveProjector {
 	}
 
 	#onMessageEnd(message: AgentMessage, entryId?: string): void {
+		if (message.role === "custom" && message.customType === IDLE_COMPACTION_MARKER_MESSAGE_TYPE) return;
 		if (isHarnessInjectedUserMessage(message)) return;
 		const role = publicConversationRole(message.role, message);
 		if (role === undefined) {
@@ -756,10 +819,12 @@ export class ConversationLiveProjector {
 		const progress = mcpProgressOf(partial?.details);
 		const nativeReplies = toolResultReplies(extracted.data);
 		const replies = nativeReplies.length ? nativeReplies : undefined;
-		if (sanitized.text.length === 0 && !truncated && progress === undefined && replies === undefined) return;
+		if (sanitized.text.length === 0 && !truncated && progress === undefined && replies === undefined && !extracted.images) return;
 		const previous = this.#toolOutput.get(toolCallId);
 		const pending = this.#toolPending.get(toolCallId);
 		const sent = this.#toolSent.get(toolCallId);
+		const priorImages = pending?.images ?? sent?.images;
+		const imagesChanged = extracted.images && (priorImages?.length !== extracted.images.length || extracted.images.some((image, i) => priorImages?.[i]?.data !== image.data));
 		const priorReplies = pending?.replies ?? sent?.replies;
 		const sameReplies =
 			replies === undefined ||
@@ -768,7 +833,7 @@ export class ConversationLiveProjector {
 				replies.every((text, index) => text === priorReplies[index]));
 		if (
 			progress === undefined &&
-			sameReplies &&
+			sameReplies && !imagesChanged &&
 			previous === sanitized.text &&
 			(!truncated || pending?.truncated === true || sent?.truncated === true)
 		)
@@ -783,6 +848,7 @@ export class ConversationLiveProjector {
 		// whatever the client is still missing.
 		this.#rememberBoundedMap(this.#toolPending, toolCallId, {
 			turnId: background?.turnId ?? pending?.turnId ?? this.#ensureTurnId(),
+			images: imagesChanged ? extracted.images : pending?.images,
 			truncated: truncated || pending?.truncated === true,
 			...((replies ?? pending?.replies) ? { replies: replies ?? pending?.replies } : {}),
 			...((progress ?? pending?.progress) === undefined ? {} : { progress: progress ?? pending?.progress }),
@@ -878,6 +944,8 @@ export class ConversationLiveProjector {
 		event: Extract<AgentSessionEvent, { type: "auto_compaction_end" | "manual_compaction_end" }>,
 	): void {
 		this.#flushPending();
+		const marker = this.#compactionMarker;
+		this.#compactionMarker = undefined;
 		const aborted = event.aborted === true;
 		if (aborted || event.skipped || event.result === undefined || event.result.summary.length === 0) {
 			this.#releaseOpenCompaction();
@@ -902,6 +970,7 @@ export class ConversationLiveProjector {
 			aborted: false,
 			item: {
 				kind: "compaction",
+				...compactionMetadata(marker?.method ?? this.#options.persistedCompactionMethod?.(itemId) ?? ("action" in event ? event.action : undefined), marker ? marker.trigger === "cold-resume" : undefined),
 				itemId,
 				parentId: this.#lastItemId,
 				createdAt: this.#clock.nowIso(),
@@ -930,6 +999,7 @@ export class ConversationLiveProjector {
 	}
 
 	#releaseOpenCompaction(): void {
+		this.#compactionMarker = undefined;
 		if (this.#openCompactionId === undefined) return;
 		this.#options.releaseCompactionId?.(this.#openCompactionId);
 		this.#openCompactionId = undefined;
@@ -1139,14 +1209,18 @@ export class ConversationLiveProjector {
 		open.blocks.clear();
 		open.toolCalls.clear();
 		this.#rememberCompletedMessage(open);
-		this.#emit({
+		const completed: Extract<ConversationRuntimeEvent, { kind: "conversation.message.completed" }> = {
 			kind: "conversation.message.completed",
 			sessionId: this.#sessionId,
 			turnId: open.turnId,
 			messageId: open.messageId,
 			item,
 			...(error === undefined ? {} : { error }),
-		});
+		};
+		if (this.#options.captionStep && message?.role === "assistant" && !error && message.stopReason !== "aborted" && message.content.some(block => block.type === "toolCall"))
+			this.#captionTarget = { timestamp: message.timestamp, event: completed };
+		if (error) this.#lastFailure = completed;
+		this.#emit(completed);
 	}
 
 	#rememberCompletedMessage(open: OpenMessage): void {
@@ -1266,7 +1340,7 @@ export class ConversationLiveProjector {
 			!truncatedChanged &&
 			pending.progress === undefined &&
 			pending.replies === undefined &&
-			pending.presentation === undefined
+			pending.presentation === undefined && pending.ask === undefined && pending.images === undefined
 		)
 			return;
 		const updated: Extract<ConversationRuntimeEvent, { kind: "conversation.tool.updated" }> = {
@@ -1277,6 +1351,8 @@ export class ConversationLiveProjector {
 			// A progress-only update carries no text; `append` of nothing keeps the client's output.
 			updateMode: append || output.length === 0 ? "append" : "replace",
 		};
+		if (pending.images) updated.images = pending.images;
+		if (pending.ask) updated.askPreview = streamingAskPreview(pending.ask.html, pending.ask.partial);
 		if (output.length > 0) updated.output = output;
 		if (truncatedChanged) updated.truncated = true;
 		if (pending.progress !== undefined) updated.progress = pending.progress;
@@ -1284,6 +1360,7 @@ export class ConversationLiveProjector {
 		if (pending.replies) updated.replies = pending.replies;
 		this.#rememberBoundedMap(this.#toolSent, toolCallId, {
 			text: full,
+			images: pending.images ?? sent?.images,
 			...((pending.replies ?? sent?.replies) ? { replies: pending.replies ?? sent?.replies } : {}),
 			truncated: sent?.truncated === true || pending.truncated,
 		});
@@ -1334,6 +1411,8 @@ export class ConversationLiveProjector {
 	}
 
 	#clearLiveState(): void {
+		this.#captionTarget = undefined;
+		this.#lastFailure = undefined;
 		this.#clearCoalesceTimer();
 		this.#pending.clear();
 		this.#toolPending.clear();

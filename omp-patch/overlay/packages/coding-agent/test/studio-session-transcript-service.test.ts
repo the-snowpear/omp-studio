@@ -823,3 +823,17 @@ describe("StudioSessionTranscriptService turn-boundary pagination", () => {
 		expect([...older.items, ...latest.items].map(item => item.itemId)).toEqual(expectedIds);
 	});
 });
+
+test("a persisted step caption belongs to its assistant, and a cold-compaction marker joins the real entry", () => {
+	const timestamp = new Date().toISOString();
+	const entries = [
+		{ type: "message", id: "step", parentId: null, timestamp, message: assistantMessage([{ type: "text", text: "Working" }]) },
+		{ type: "model_usage", id: "caption", parentId: "step", purpose: "step-summary", completion: { reply: "Summary: Read the file." }, timestamp },
+		{ type: "compaction", id: "compact", parentId: "step", summary: "Prior work", method: "spotlight", timestamp },
+		{ type: "custom_message", id: "marker", parentId: "compact", customType: "idle-compaction-marker", display: true, content: "Spotlight compacted", details: { method: "spotlight", trigger: "cold-resume", tokensBefore: 220000 }, timestamp },
+	] as Parameters<typeof projectConversationBranch>[0];
+	const items = projectConversationBranch(entries);
+	expect(items).toHaveLength(2);
+	expect(items[0]).toMatchObject({ itemId: "step", stepSummary: "Read the file" });
+	expect(items[1]).toMatchObject({ itemId: "compact", method: "spotlight", cold: true });
+});

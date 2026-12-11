@@ -1,3 +1,6 @@
+import { isIdleCompactionMarkerInfo, IDLE_COMPACTION_MARKER_MESSAGE_TYPE } from "../../session/compaction/labels";
+import { stepSummariesFromUsage } from "../../step-summary/step-summarizer";
+import { compactionMetadata } from "./conversation-metadata";
 import { StudioDomainError } from "../domain-error";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
 import type { SessionManager } from "../../session/session-manager";
@@ -268,6 +271,7 @@ function mapCompactionEntry(entry: SessionEntry & { type: "compaction" }): Conve
 	const summary = sanitizePublicText(entry.summary, CONVERSATION_LIMITS.COMPACTION_SUMMARY_MAX_BYTES);
 	const item: ConversationItem = {
 		kind: "compaction",
+		...compactionMetadata(entry.method),
 		itemId: entry.id,
 		parentId: entry.parentId,
 		createdAt:
@@ -289,6 +293,10 @@ function mapCompactionEntry(entry: SessionEntry & { type: "compaction" }): Conve
 
 function projectEntry({ entry, role }: IndexedConversationItem): ConversationItem | undefined {
 	if (entry.type === "custom_message") {
+		if (entry.customType === IDLE_COMPACTION_MARKER_MESSAGE_TYPE && isIdleCompactionMarkerInfo(entry.details) && typeof entry.content === "string") return {
+			kind: "compaction", itemId: entry.id, parentId: entry.parentId, createdAt: entry.timestamp, summary: sanitizePublicText(entry.content, 2048).text,
+			...compactionMetadata(entry.details.method, entry.details.trigger === "cold-resume"),
+		};
 		const blocks = typeof entry.content === "string" ? [{ type: "text", text: entry.content }] : entry.content;
 		const content =
 			role === "advisor"
@@ -480,6 +488,8 @@ function indexConversationBranch(entries: readonly SessionEntry[]): IndexedConve
 	const itemOwners = new Map<string, IndexedConversationItem>();
 	for (const entry of entries) {
 		let item: IndexedConversationItem | undefined;
+		if (entry.type === "custom_message" && entry.customType === IDLE_COMPACTION_MARKER_MESSAGE_TYPE &&
+			isIdleCompactionMarkerInfo(entry.details) && entry.parentId && itemOwners.get(entry.parentId)?.kind === "compaction") continue;
 		const message = entry.type === "message" ? asRecord(entry.message) : undefined;
 		if (entry.type === "message" && message?.role === "toolResult") {
 			const rawId = typeof message.toolCallId === "string" ? message.toolCallId : "";
@@ -544,8 +554,12 @@ function projectConversationWindow(
 	entries: readonly SessionEntry[],
 	resolveToolResult?: StudioToolResultResolver,
 	sessionId = "",
+	allEntries: readonly SessionEntry[] = entries,
 ): ConversationItem[] {
 	const items: ConversationItem[] = [];
+	const summaries = stepSummariesFromUsage(entries, allEntries, text => text);
+	const markers = new Map(entries.flatMap(entry => entry.type === "custom_message" && entry.customType === IDLE_COMPACTION_MARKER_MESSAGE_TYPE && isIdleCompactionMarkerInfo(entry.details)
+		? [[entry.parentId, entry.details] as const] : []));
 	const modelMentions = readModelMentions(entries);
 	const mentions = new Map(modelMentions.map(mention => [mention.agent, mention.selector]));
 	const resolver = buildWireReferenceResolver(
@@ -582,6 +596,14 @@ function projectConversationWindow(
 			}
 		} catch {
 			continue;
+		}
+		if (item.kind === "compaction") {
+			const marker = markers.get(item.itemId);
+			if (marker) Object.assign(item, compactionMetadata(marker.method, marker.trigger === "cold-resume"));
+		}
+		if (item.kind === "message" && entry.type === "message" && entry.message.role === "assistant") {
+			const caption = summaries.get(entry.message.timestamp);
+			if (caption) item.stepSummary = sanitizePublicText(caption, 1024).text;
 		}
 		if (item.kind === "message" && indexed.toolResults.length > 0) {
 			item = {
@@ -853,6 +875,7 @@ export function readConversationTranscriptPage(
 		source.branch,
 		source.toolResult,
 		source.sessionId,
+		source.entries ?? source.branch,
 	);
 	const navigation = projectRuntimeBranchNavigation(source.entries ?? source.branch, source.branchLeafId || null);
 	items = items.map(item =>

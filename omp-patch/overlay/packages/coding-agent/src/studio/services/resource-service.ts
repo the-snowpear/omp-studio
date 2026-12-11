@@ -7,6 +7,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { runtimeText } from "../locale";
 import { MrProtocolHandler } from "../../internal-urls/mr-protocol";
+import { ProcProtocolHandler } from "../../internal-urls/proc-protocol";
 import { isGitlabHostSegment } from "../../utils/gitlab";
 import { resolveDefaultGitlabProjectMemoized } from "../../tools/glab-mr";
 import {
@@ -121,6 +122,7 @@ export class StudioResourceService {
 			mr: new MrProtocolHandler(),
 			git: new GitProtocolHandler(),
 			session: new SessionProtocolHandler(),
+			proc: new ProcProtocolHandler(),
 		};
 		const legacyId = /^artifact:\/\/(\d+)$/.exec(operation.uri)?.[1];
 		const uri = legacyId === undefined ? operation.uri : spillUrl(legacyId);

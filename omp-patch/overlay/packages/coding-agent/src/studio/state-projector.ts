@@ -9,6 +9,8 @@ import {
 } from "./generation-speed";
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import { readStudioPtyInputWaits } from "./services/job-inspect";
+import { readSessionCapabilities } from "./services/composer-mentions-service";
+import { MENTIONABLE_PRELUDES } from "../eval/mentionable-preludes";
 import { sessionWaitingForApproval } from "./services/pending-approvals";
 import { onAgentMeshRosterChanged } from "../irc/mesh";
 import { onDownloadActivity } from "../downloads/activity";
@@ -102,6 +104,7 @@ function truncatePlanBody(body: string): string {
 
 export class StudioStateProjector {
 	#unsubscribeEvaluations: (() => void) | undefined;
+	#unsubscribeTan: (() => void) | undefined;
 	readonly #runtime: StudioHostRuntime;
 	readonly #pauseService: StudioPauseService;
 	readonly #loopService: StudioLoopService;
@@ -122,6 +125,7 @@ export class StudioStateProjector {
 	readonly #unsubscribeAgents: () => void;
 	#unsubscribeJobs: () => void = () => {};
 	#unsubscribeMemoryCredential: () => void = () => {};
+	#unsubscribeCapabilities: () => void = () => {};
 	#unsubscribeSessionTitle: () => void = () => {};
 	#unsubscribeScheduledPrompts: () => void = () => {};
 	readonly #unsubscribeSessionChange: () => void;
@@ -259,6 +263,21 @@ export class StudioStateProjector {
 				: () => {};
 		};
 		bindMemoryCredential();
+		const bindCapabilities = (): void => {
+			this.#unsubscribeCapabilities();
+			const tools = runtime.session.studioToolSession;
+			const commit = () => this.#scheduleStateCommit();
+			const listeners = tools
+				? [
+						...MENTIONABLE_PRELUDES.map(prelude => prelude.setting.listen(tools.settings, commit)),
+						tools.mcpManager?.addToolsChangedListener(commit),
+					]
+				: [];
+			this.#unsubscribeCapabilities = () => {
+				for (const unsubscribe of listeners) unsubscribe?.();
+			};
+		};
+		bindCapabilities();
 		this.#unsubscribeJobs = () => unsubscribeJobManager();
 		let boundTitleManager: SessionTitlePort | undefined;
 		const bindSessionTitle = (): void => {
@@ -294,6 +313,7 @@ export class StudioStateProjector {
 						this.refreshTelemetry();
 						bindJobManager();
 						bindMemoryCredential();
+						bindCapabilities();
 						bindSessionTitle();
 						bindScheduledPrompts();
 						this.commitStateChange();
@@ -302,12 +322,16 @@ export class StudioStateProjector {
 		this.#unsubscribeEvaluations = runtime.services.workbench?.evaluations?.subscribe((id, revision) =>
 			this.#emitEvent({ kind: "evaluation.changed", id, revision }),
 		);
+		this.#unsubscribeTan = runtime.services.tan?.onChange?.((sessionId, tan) =>
+			this.#emitEvent({ kind: "tan.changed", sessionId, tan }),
+		);
 		this.#unsubscribeConversation =
 			runtime.services.conversation?.onEvent(event => this.#emitConversation(event)) ?? (() => {});
 		this.#unsubscribeWorker =
 			runtime.onWorkerStateChange?.(() => {
 				bindJobManager();
 				bindMemoryCredential();
+				bindCapabilities();
 				bindSessionTitle();
 				bindScheduledPrompts();
 				this.commitStateChange();
@@ -388,6 +412,7 @@ export class StudioStateProjector {
 			...(sessionTitle === undefined ? {} : { sessionTitle }),
 			...(sessionManager?.titleSource === undefined ? {} : { sessionTitleSource: sessionManager.titleSource }),
 			isStreaming: this.#runtime.session.isStreaming,
+			sessionCapabilities: readSessionCapabilities(this.#runtime.session),
 			isCompacting: this.#runtime.session.isCompacting,
 			...(this.#hintJobs.size
 				? {
@@ -837,6 +862,7 @@ export class StudioStateProjector {
 		this.#stateCommitTimer = undefined;
 		this.#stateCommitQueued = false;
 		this.#unsubscribeEvaluations?.();
+		this.#unsubscribeTan?.();
 		clearInterval(this.#pauseRefresh);
 		if (this.#telemetryTimer !== undefined) clearTimeout(this.#telemetryTimer);
 		this.#telemetryTimer = undefined;
@@ -851,6 +877,7 @@ export class StudioStateProjector {
 		this.#unsubscribeAgents();
 		this.#unsubscribeJobs();
 		this.#unsubscribeMemoryCredential();
+		this.#unsubscribeCapabilities();
 		this.#unsubscribeSessionTitle();
 		this.#unsubscribeScheduledPrompts();
 		this.#unsubscribeSessionChange();

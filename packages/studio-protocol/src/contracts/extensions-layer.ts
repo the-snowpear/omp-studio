@@ -1,5 +1,5 @@
 export type ExtensionLayerSource = "builtin" | "user" | "project" | "plugin";
-export type ExtensionConfigLayer = "default" | "global" | "project" | "env" | "policy";
+export type ExtensionConfigLayer = "default" | "global" | "project" | "env" | "overlay" | "policy";
 
 export interface ExtensionLayerEntry {
   readonly id: string;
@@ -9,7 +9,7 @@ export interface ExtensionLayerEntry {
   readonly enabled: boolean;
   readonly locked: boolean;
   readonly lockedByLayer?: ExtensionConfigLayer;
-  readonly lockReason?: "disabled-by-global" | "disabled-by-project" | "enabled-by-project" | "policy-locked";
+  readonly lockReason?: "disabled-by-global" | "disabled-by-project" | "enabled-by-project" | "enabled-by-global" | "policy-locked";
   readonly globalState: "default" | "enabled" | "disabled";
   readonly projectState: "default" | "enabled" | "disabled";
 }
@@ -26,7 +26,7 @@ export interface ExtensionLayersMutationResult {
 }
 
 export type ExtensionLayerOperation =
-  | { kind: "extensions.layers.get"; sessionId?: string }
+  | { kind: "extensions.layers.get"; sessionId?: string; scope?: "global" | "project" }
   | { kind: "extensions.layers.set"; sessionId?: string; id: string; enabled: boolean; scope: "global" | "project" };
 
 export interface ExtensionLayerResultMap {

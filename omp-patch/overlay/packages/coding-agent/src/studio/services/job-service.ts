@@ -20,6 +20,8 @@ import type { TaskStepState } from "../../task/task-details";
 import type { JobActionsView } from "../job-actions-protocol";
 import { nativeJobTaskRecord, projectJobActions } from "./job-actions";
 import type { JobWidgetView } from "../runtime-features-protocol";
+import { cleanJobText, liveJobStream } from "./job-output";
+import { nativeShellStreams } from "../../tools/shell-steps";
 
 const MAX_ID_LENGTH = 512;
 const DEFAULT_LIST_LIMIT = 100;
@@ -54,6 +56,7 @@ export interface StudioJobSnapshot {
 	/** When the run settled; a finished job's duration is frozen at this instant. */
 	completedAt?: string;
 	summary?: string;
+	latestLine?: string;
 	/** Full command line of a job that spawned a process (the label is cut short). */
 	command?: string;
 	/** A running task's own completion estimate, 0–100. */
@@ -310,6 +313,19 @@ export class StudioJobService {
 		const generation = this.#observe(job);
 		const status: StudioJobStatus = job.status === "running" && job.queued === true ? "queued" : job.status;
 		const summary = (job.resultText ?? job.errorText ?? "").trim();
+		let latestLine: string | undefined;
+		if (job.type === "bash" || job.type === "eval") {
+			const own = job.progressText;
+			const streams = job.process?.streams;
+			const live = streams && liveJobStream(own, job.process?.outputModified?.(), nativeShellStreams(streams));
+			const text = live?.tail() ?? job.resultTail?.fragment ?? job.resultTail?.lines.at(-1) ?? own;
+			if (text)
+				latestLine = cleanJobText(text.slice(-4096))
+					.trimEnd()
+					.split(/[\r\n]/u)
+					.at(-1)
+					?.slice(0, 512);
+		}
 		const command = job.process?.command;
 		const widget = this.#widget(job);
 		const actions = projectJobActions(job);
@@ -320,6 +336,7 @@ export class StudioJobService {
 			...(job.agentId !== undefined ? { agentId: job.agentId } : {}),
 			type: job.type,
 			label: job.intent ?? job.label,
+			...(latestLine ? { latestLine } : {}),
 			...(this.#jobs.widgetCaption?.(job) ? { caption: this.#jobs.widgetCaption(job) } : {}),
 			status,
 			startedAt: new Date(job.startTime).toISOString(),

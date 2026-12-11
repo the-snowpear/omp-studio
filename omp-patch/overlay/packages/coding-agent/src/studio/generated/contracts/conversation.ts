@@ -194,6 +194,8 @@ export type ConversationCompactionItem = {
 	summary: string;
 	method?: "spotlight" | "shake" | "normal" | "handoff" | "idle";
 	cold?: boolean;
+	/** Exact upstream method when the grouped method is normal. */
+	nativeMethod?: string;
 	shortSummary?: string;
 	warning?: string;
 };
@@ -353,6 +355,14 @@ export const CONVERSATION_PUBLIC_ITEM_KINDS = ["message", "compaction", "resetBo
  * - There is no `replacesLiveId`. Downstream must not correlate by text.
  */
 /** MCP `notifications/progress`: `progress` of an optional `total`, with an optional phase message. */
+export interface ConversationToolImage {
+	readonly type: "image";
+	readonly mimeType: string;
+	readonly data: string;
+	readonly width?: number;
+	readonly height?: number;
+}
+
 export interface ConversationToolProgress {
 	progress: number;
 	total?: number;
@@ -408,6 +418,7 @@ export type ConversationRuntimeEvent =
 	| {
 			kind: "conversation.tool.updated";
 			askPreview?: StreamingAskPreview;
+			images?: readonly ConversationToolImage[];
 			presentation?: "reply";
 			replies?: readonly string[];
 			sessionId: SessionId;

@@ -1225,3 +1225,65 @@ describe("ConversationLiveProjector", () => {
 		expect(events.some(event => event.kind === "conversation.tool.updated")).toBe(false);
 	});
 });
+
+test("streams Ask's authored HTML questions and their diagrams before tool execution", () => {
+	const { projector, events } = createProjector();
+	const call = { type: "toolCall", name: "ask", id: "ask-1", arguments: { html: "<form><fieldset><legend>Pick one</legend><svg><circle/></svg><label><input type=radio name=pick value=a>A</label></fieldset></form>" } } as const;
+	const message = assistant([call]);
+	projector.project({ type: "message_start", message });
+	projector.project(update(message, { type: "toolcall_delta", contentIndex: 0, delta: JSON.stringify(call.arguments), partial: message }));
+	projector.project(update(message, { type: "toolcall_end", contentIndex: 0, toolCall: call, partial: message }));
+	const previews = events.flatMap(event => event.kind === "conversation.tool.updated" && event.askPreview ? [event.askPreview] : []);
+	expect(previews.at(-1)?.questions[0]).toMatchObject({ id: "field:0", options: ["A"] });
+	expect(previews.at(-1)?.questions[0]?.svgFigures?.[0]).toContain("<circle");
+	projector.dispose();
+});
+
+test("retry exhaustion updates the original error row with skipped fallback models", () => {
+	const { projector, events } = createProjector();
+	const message = assistant([], { stopReason: "error", errorMessage: "quota exhausted" });
+	projector.project({ type: "message_start", message });
+	projector.project({ type: "message_end", message });
+	projector.project({ type: "auto_retry_end", attempt: 2, success: false, finalError: "Retry exhausted", skippedFallbackModels: [{ model: "native/small", reason: "context-window", contextWindow: 2048 }] });
+	const errors = events.flatMap(event => event.kind === "conversation.message.completed" && event.error ? [event] : []);
+	expect(new Set(errors.map(event => event.messageId)).size).toBe(1);
+	expect(errors.at(-1)?.error?.skippedFallbackModels?.[0]?.contextWindow).toBe(2048);
+	expect(events.some(event => event.kind === "conversation.notice" && event.level === "error")).toBe(false);
+	projector.dispose();
+});
+
+test("tool image updates retain intrinsic dimensions and source order before tool completion", () => {
+	const { projector, events } = createProjector();
+	const call = { type: "toolCall" as const, id: "pictures", name: "read", arguments: {} };
+	projector.project({ type: "message_start", message: assistant([call]) });
+	projector.project({ type: "tool_execution_start", toolCallId: call.id, toolName: call.name, args: {} });
+	const png = (w: number, h: number) => {
+		const header = Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010802000000", "hex");
+		header.writeUInt32BE(w, 16); header.writeUInt32BE(h, 20);
+		return { type: "image" as const, mimeType: "image/png", data: header.toString("base64") };
+	};
+	projector.project({ type: "tool_execution_update", toolCallId: call.id, toolName: call.name, args: {},
+		partialResult: { content: [png(320, 200), png(160, 100)], details: {} } });
+	projector.flush();
+	expect(events.findLast(event => event.kind === "conversation.tool.updated")).toMatchObject({
+		images: [{ width: 320, height: 200 }, { width: 160, height: 100 }],
+	});
+	projector.dispose();
+});
+
+test("a late step caption updates its original assistant row", async () => {
+	const ready = Promise.withResolvers<string>();
+	const events: ConversationRuntimeEvent[] = [];
+	let nextId = 0;
+	const projector = new ConversationLiveProjector({ sessionId: "caption", runtimeEpoch: 1, reserveMessageId: () => "m" + ++nextId, captionStep: () => ready.promise });
+	projector.onEvent(event => events.push(event));
+	const tool = { type: "toolCall" as const, id: "test", name: "read", arguments: {} };
+	const step = assistant([tool]);
+	projector.project({ type: "message_start", message: step });
+	projector.project({ type: "message_end", message: step });
+	projector.project({ type: "turn_end", message: step, toolResults: [{ role: "toolResult", toolCallId: tool.id, toolName: tool.name, content: [{ type: "text", text: "ok" }], isError: false, timestamp: TS }] });
+	ready.resolve("Checked the file");
+	await ready.promise;
+	expect(events.at(-1)).toMatchObject({ kind: "conversation.message.completed", messageId: "m1", item: { itemId: "m1", stepSummary: "Checked the file" } });
+	projector.dispose();
+});

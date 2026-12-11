@@ -41,6 +41,7 @@ async function fixture(encrypted = true) {
 			return Promise.resolve(encrypted ? store : { encrypted: false });
 		},
 		registerNamedSecret: registry.register.bind(registry),
+		removeEphemeralSecret: registry.removeEphemeral.bind(registry),
 		activateNamedSecret: async (id: string) => {
 			const secret = store.get(id);
 			if (secret !== undefined) await registry.register(id, secret);
@@ -91,6 +92,40 @@ test("paste is registered inside Runtime and returns value-free atoms without op
 		expect(f.registry.obfuscator?.getNamedSecrets()[0]?.value).toBe(value);
 		const meta = await f.invoke({ kind: "secrets.listMeta", sessionId: "session-a" });
 		expect(meta).toEqual({ optedIn: false, vaultAvailable: false, entries: [] });
+		expect(f.reads()).toBe(0);
+	} finally {
+		await f.close();
+	}
+});
+
+test("removing a numbered session secret leaves other grants usable even while protection is off", async () => {
+	const f = await fixture();
+	try {
+		const register = (value: string) => f.invoke({ kind: "secrets.register", sessionId: "session-a", value });
+		await register(value);
+		await register("second test-only secret");
+		await f.registry.register("saved", "user-authorized saved secret");
+		cfgSecretsEnabled.override(f.session.settings, "off");
+		await f.registry.reconfigure();
+		expect(await f.invoke({ kind: "secrets.session.list", sessionId: "session-a" })).toEqual({
+			items: [
+				{ n: 1, ref: "#1" },
+				{ n: 2, ref: "#2" },
+			],
+		});
+		expect(await f.invoke({ kind: "secrets.session.remove", sessionId: "session-a", ref: "#1" })).toEqual({
+			removed: true,
+			ref: "#1",
+		});
+		expect(f.registry.obfuscator?.getNamedSecrets().map(entry => entry.value)).toEqual([
+			"second test-only secret",
+			"user-authorized saved secret",
+		]);
+		expect(await f.invoke({ kind: "secrets.session.remove", sessionId: "session-a", ref: 2 })).toEqual({
+			removed: true,
+			ref: "#2",
+		});
+		expect(await f.invoke({ kind: "secrets.session.list", sessionId: "session-a" })).toEqual({ items: [] });
 		expect(f.reads()).toBe(0);
 	} finally {
 		await f.close();

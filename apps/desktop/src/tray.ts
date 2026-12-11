@@ -102,16 +102,16 @@ export function trayStrings(locale: string, platform: NodeJS.Platform = process.
 }
 
 export function trayStatusTone(attention: DesktopAttentionSnapshot): TrayStatusTone {
-  if (attention.waitingCount + attention.ptyWaitCount > 0) return "waiting";
+  if (attention.waitingCount > 0) return "waiting";
   if (attention.errorCount > 0) return "error";
-  if (attention.runningCount + attention.backgroundJobCount > 0) return "running";
+  if (attention.runningCount > 0) return "running";
   return "idle";
 }
 
 export function formatTrayTooltip(locale: string, attention: DesktopAttentionSnapshot): string {
   const zh = isZh(locale);
-  const waiting = attention.waitingCount + attention.ptyWaitCount;
-  const running = attention.runningCount + attention.backgroundJobCount;
+  const waiting = attention.waitingCount;
+  const running = attention.runningCount;
   const parts: string[] = [];
   if (waiting > 0) parts.push(zh ? `${waiting} 项待处理` : `${waiting} waiting`);
   if (attention.errorCount > 0) parts.push(zh ? `${attention.errorCount} 项出错` : `${attention.errorCount} error`);
@@ -203,7 +203,7 @@ function sessionPriority(session: DesktopAttentionSession): number {
 }
 
 function topTraySessions(sessions: readonly DesktopAttentionSession[]): DesktopAttentionSession[] {
-  return [...sessions]
+  return sessions.filter(session => session.waitKind !== "pty")
     .sort((a, b) => sessionPriority(a) - sessionPriority(b))
     .slice(0, MAX_TRAY_SESSIONS);
 }
@@ -230,8 +230,8 @@ export function buildDynamicTrayMenuTemplate(options: {
   const { attention, prefs } = options;
   const items: MenuItemTemplate[] = [];
 
-  const waiting = attention.waitingCount + attention.ptyWaitCount;
-  const running = attention.runningCount + attention.backgroundJobCount;
+  const waiting = attention.waitingCount;
+  const running = attention.runningCount;
   const summaryParts: string[] = [];
   if (waiting > 0) summaryParts.push(zh ? `待处理 ${waiting}` : `Waiting ${waiting}`);
   if (attention.errorCount > 0) summaryParts.push(zh ? `出错 ${attention.errorCount}` : `Errors ${attention.errorCount}`);
@@ -344,7 +344,7 @@ export function createAppTray(options: {
     if (tray.isDestroyed()) return;
     const tooltip = formatTrayTooltip(activeLocale, activeAttention);
     const tone = trayStatusTone(activeAttention);
-    const waitingTotal = activeAttention.waitingCount + activeAttention.ptyWaitCount;
+    const waitingTotal = activeAttention.waitingCount;
     const macTitle = platform === "darwin"
       ? waitingTotal > 0 ? String(waitingTotal) : activeAttention.errorCount > 0 ? "!" : ""
       : "";
@@ -358,7 +358,7 @@ export function createAppTray(options: {
       sessions: activePrefs.trayShowSessions
         ? topTraySessions(activeAttention.sessions).map((s) => `${s.sessionId}:${s.phase}:${s.waitKind ?? ""}:${s.title}:${s.workspaceName ?? ""}`)
         : [],
-      counts: [activeAttention.runningCount, activeAttention.waitingCount, activeAttention.errorCount, activeAttention.backgroundJobCount, activeAttention.ptyWaitCount],
+      counts: [activeAttention.runningCount, activeAttention.waitingCount, activeAttention.errorCount],
     });
     if (!force && fingerprint === lastRenderFingerprint) return;
     lastRenderFingerprint = fingerprint;

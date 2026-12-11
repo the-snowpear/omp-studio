@@ -1,3 +1,4 @@
+import type { WorkTapeDetails } from "./work-tape.js";
 import type { AgentId, OpaqueCursor, RuntimeEpoch, SessionId } from "./ids.js";
 
 /**
@@ -119,6 +120,8 @@ export type ConversationCompactionItem = {
   summary: string;
   method?: "spotlight" | "shake" | "normal" | "handoff" | "idle";
   cold?: boolean;
+  /** Exact upstream method when the grouped method is normal. */
+  nativeMethod?: string;
   shortSummary?: string;
   warning?: string;
 };
@@ -370,6 +373,14 @@ export function conversationRedactKey(key: string): boolean {
  * - There is no `replacesLiveId`. Downstream must not correlate by text.
  */
 /** MCP `notifications/progress`: `progress` of an optional `total`, with an optional phase message. */
+export interface ConversationToolImage {
+	readonly type: "image";
+	readonly mimeType: string;
+	readonly data: string;
+	readonly width?: number;
+	readonly height?: number;
+}
+
 export interface ConversationToolProgress {
   progress: number;
   total?: number;
@@ -422,9 +433,10 @@ export type ConversationRuntimeEvent =
       arguments?: JsonValue;
       startedAt: string;
     }
-  | {
+  | (WorkTapeDetails & {
       kind: "conversation.tool.updated";
       askPreview?: StreamingAskPreview;
+      images?: readonly ConversationToolImage[];
       presentation?: "reply";
       replies?: readonly string[];
       sessionId: SessionId;
@@ -435,7 +447,7 @@ export type ConversationRuntimeEvent =
       truncated?: boolean;
       /** Latest MCP progress notification of the call. */
       progress?: ConversationToolProgress;
-    }
+    })
   | {
       kind: "conversation.tool.completed";
       sessionId: SessionId;

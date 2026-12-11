@@ -115,7 +115,7 @@ export const GUI_SECOND_BATCH_SETTINGS = {
 	"edit.mode": {
 		type: "enum",
 		values: ["apply_patch", "hashline", "patch", "replace", "sloppy", "magic", "none"],
-		default: "hashline",
+		default: "sloppy",
 		zh: "编辑模式",
 		en: "Edit mode",
 		note: "模型专属规则或环境变量可能改变实际使用的模式。",

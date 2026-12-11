@@ -12,6 +12,7 @@ import * as path from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
 import { describe, test } from "node:test";
 
+import { EMPTY_ATTENTION_SNAPSHOT } from "../src/chrome-notify-shared.js";
 import { resolveTrayIconPath } from "../src/app-icon.js";
 
 import {
@@ -24,6 +25,8 @@ import {
   trayHintShown,
   trayMenuTemplate,
   trayStrings,
+  trayStatusTone,
+  formatTrayTooltip,
   type MenuLike,
   type MenuItemTemplate,
   type NativeImageLike,
@@ -361,4 +364,11 @@ test("the macOS menu bar uses the template image, packaged or in development; Wi
   assert.equal(resolveTrayIconPath({ appPath: "/repo/apps/desktop", platform: "darwin", exists: (file) => file === development }), development);
   const windowsIcon = path.join("C:/app/resources/app.asar", "..", "icon.ico");
   assert.equal(resolveTrayIconPath({ appPath: "C:/app/resources/app.asar", platform: "win32", exists: (file) => file === windowsIcon }), windowsIcon);
+});
+
+test("the tray counts agents while ordinary background jobs and PTY waits are active", () => {
+  const jobs = { ...EMPTY_ATTENTION_SNAPSHOT, backgroundJobCount: 4, ptyWaitCount: 2 };
+  assert.equal(trayStatusTone(jobs), "idle");
+  assert.equal(formatTrayTooltip("en", jobs), "OMP Studio");
+  assert.equal(formatTrayTooltip("en", { ...jobs, runningCount: 2 }), "OMP Studio · 2 running");
 });

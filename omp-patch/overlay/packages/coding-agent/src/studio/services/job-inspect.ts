@@ -5,7 +5,7 @@ import { shortenHomePath } from "./conversation-sanitizer";
 import { SessionControlError } from "./session-control-service";
 import { projectJobActions } from "./job-actions";
 import { taskJobProgress } from "./job-service";
-import { cleanJobText, outputTail } from "./job-output";
+import { cleanJobText, liveJobStream, outputTail } from "./job-output";
 import type { StudioOperatorStateSnapshot } from "../bridge-protocol";
 import { runtimeText } from "../locale";
 export * from "./job-output";
@@ -23,19 +23,32 @@ export async function inspectStudioJob(
 	if (inspection === undefined) {
 		throw new SessionControlError("INVALID_ARGUMENT", `Job "${jobId}" is not in this session's job tree`);
 	}
-	let job = session.asyncJobManager?.getJob(jobId);
+	const job = session.asyncJobManager?.getJob(jobId);
+	const ownerSessionId = session.sessionId;
+	const refresh = async (selected?: string) => {
+		if (!job) return;
+		await refreshWorkerJobStreams(job, selected);
+		const updated = session.inspectAsyncJob(jobId);
+		if (
+			!updated ||
+			session.sessionId !== ownerSessionId ||
+			session.asyncJobManager?.getJob(jobId)?.generation !== job.generation
+		)
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("作业已变更，请刷新后重试。", "The job changed. Refresh and try again."),
+			);
+		inspection = updated;
+	};
 	if (job) {
-		await refreshWorkerJobStreams(job, streamId);
-		inspection = session.inspectAsyncJob(jobId);
-		if (inspection === undefined) {
-			throw new SessionControlError("INVALID_ARGUMENT", `Job "${jobId}" is not in this session's job tree`);
-		}
-		job = session.asyncJobManager?.getJob(jobId);
+		await refresh(streamId === "out" ? undefined : streamId);
 	}
 	if (job) session.asyncJobManager?.widgets?.requestCaption(job);
 	const caption = job && session.asyncJobManager?.widgets?.caption(job);
-	const stream = streamId ? inspection.streams?.find(row => row.id === streamId) : undefined;
-	if (streamId && !stream)
+	const selectedId = streamId ?? liveJobStream(inspection.output, inspection.outputModified, inspection.streams)?.id;
+	if (!streamId && selectedId) await refresh(selectedId);
+	const stream = inspection.streams?.find(row => row.id === selectedId);
+	if (streamId && streamId !== "out" && !stream)
 		throw new SessionControlError("INVALID_ARGUMENT", "This output stream is no longer available");
 	const rawOutput = stream ? stream.tail() : inspection.output;
 	const output = rawOutput === undefined ? "" : outputTail(cleanJobText(shortenHomePath(rawOutput)));
@@ -66,6 +79,7 @@ export async function inspectStudioJob(
 				}
 			: {}),
 		...(stream ? { selectedStreamId: stream.id, binary: rawOutput === undefined } : {}),
+		...(streamId === "out" ? { selectedStreamId: "out" } : {}),
 		...(job?.intent ? { purpose: cleanJobText(job.intent) } : {}),
 		...(caption ? { caption: cleanJobText(caption) } : {}),
 		...(command ? { command } : {}),

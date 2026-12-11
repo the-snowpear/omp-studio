@@ -127,6 +127,7 @@ type ContractType_STUDIO_RUNTIME_SETTING_KEYS = readonly [
 	"input.confirmClear",
 	"input.confirmExit",
 	"input.confirmInterrupt",
+	"input.continueShortcuts",
 	"paste.largeMenuThreshold",
 ];
 
@@ -141,7 +142,15 @@ type ContractType_STUDIO_RUNTIME_UNEXPECTED_STOP_MODELS = readonly [
 	"lfm2-1.2b",
 ];
 
-type ContractType_STUDIO_RUNTIME_COMPACTION_METHODS = readonly ["remote", "snapcompact", "handoff", "soft", "shake"];
+type ContractType_STUDIO_RUNTIME_COMPACTION_METHODS = readonly [
+	"remote",
+	"snapcompact",
+	"handoff",
+	"soft",
+	"shake",
+	"spotlight",
+	"smolscan",
+];
 
 type ContractType_STUDIO_RUNTIME_CODE_MODES = readonly ["off", "on", "auto"];
 

@@ -1,3 +1,4 @@
+import { nativeFormAnswer } from "./services/form-presentation";
 import * as crypto from "node:crypto";
 import type { ImageContent } from "@oh-my-pi/pi-ai";
 import type { ToolCallContext } from "@oh-my-pi/pi-agent-core";
@@ -276,7 +277,7 @@ export class StudioRemoteExtensionUiContext implements ExtensionUIContext, Appro
 			dialogOptions,
 		);
 		if (answered?.timedOut) dialogOptions?.onTimeout?.();
-		return answered;
+		return answered && nativeFormAnswer(answered);
 	};
 
 	declinableFormDialog = async (
@@ -304,7 +305,7 @@ export class StudioRemoteExtensionUiContext implements ExtensionUIContext, Appro
 				dialogOptions,
 			);
 			if (typeof answered !== "string" && (answered.timedOut || answered.abandoned)) return "cancel";
-			return answered;
+			return typeof answered === "string" ? answered : nativeFormAnswer(answered);
 		} catch (error) {
 			if (dialogOptions?.signal?.aborted) return "cancel";
 			throw error;
@@ -539,3 +540,5 @@ export function createStudioRemoteUiFactory(gateway: StudioUiGateway): ToolUiFac
 			toolCall?.toolCalls[toolCall.index]?.id,
 		);
 }
+
+

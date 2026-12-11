@@ -137,6 +137,35 @@ function fixture(options: { confirm?: boolean; confirmationGate?: StudioJobConfi
 }
 
 describe("StudioJobService job tree and widgets", () => {
+	test("follows redirected output, pins an explicit source and resumes the primary output when it flows", async () => {
+		let modified = 0;
+		const redirected = {
+			id: "file:1",
+			kind: "file",
+			producer: "build",
+			consumer: "build.log",
+			bytes: 10,
+			open: true,
+			modified: Date.now(),
+			tail: () => "compiled module",
+		};
+		const session = {
+			sessionId: "s",
+			inspectAsyncJob: () => ({ pids: [], output: "starting", outputModified: modified, streams: [redirected] }),
+		} as unknown as AgentSession;
+		expect((await inspectStudioJob(session, "build")).output).toBe("compiled module");
+		expect((await inspectStudioJob(session, "build", "out")).output).toBe("starting");
+		modified = Date.now();
+		expect((await inspectStudioJob(session, "build", "file:1")).output).toBe("compiled module");
+		expect((await inspectStudioJob(session, "build")).output).toBe("starting");
+		await expect(inspectStudioJob(session, "build", "file:2")).rejects.toThrow();
+	});
+
+	test("lists only the latest terminal-clean line of a running shell job", () => {
+		const { service, jobs } = fixture();
+		jobs.set("build", job("build", { type: "bash", progressText: "start\n\x1b[32mcompiled\x1b[0m\n" }));
+		expect(service.list({ callerAgentId: "Main" })[0]?.latestLine).toBe("compiled");
+	});
 	test("lists only observed widgets without authoring until an inspector shows the job", async () => {
 		let authored = 0;
 		const widgets = new JobWidgets({

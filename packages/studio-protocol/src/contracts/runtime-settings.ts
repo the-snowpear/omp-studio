@@ -38,6 +38,7 @@ export const STUDIO_RUNTIME_SETTING_KEYS = [
   "input.confirmClear",
   "input.confirmExit",
   "input.confirmInterrupt",
+  "input.continueShortcuts",
   "paste.largeMenuThreshold",
 ] as const;
 
@@ -62,6 +63,8 @@ export const STUDIO_RUNTIME_COMPACTION_METHODS = [
   "handoff",
   "soft",
   "shake",
+  "spotlight",
+  "smolscan",
 ] as const;
 export type StudioRuntimeCompactionMethod = (typeof STUDIO_RUNTIME_COMPACTION_METHODS)[number];
 

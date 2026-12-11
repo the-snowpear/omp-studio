@@ -13,13 +13,14 @@ test("cold preferences merge project overrides and ignore invalid values or dama
     const project = join(directory, "project");
     await mkdir(join(project, ".omp"), { recursive: true });
     await writeFile(join(directory, "config.yml"), "input:\n  confirmClear: confirm\n  confirmExit: double\ntools.approvalKeys: strict\n");
-    await writeFile(join(project, ".omp/config.yml"), "input:\n  confirmClear: off\n  confirmExit: broken\n  confirmInterrupt: true\npaste.largeMenuThreshold: -1\n");
+    await writeFile(join(project, ".omp/config.yml"), "input:\n  confirmClear: off\n  confirmExit: broken\n  confirmInterrupt: true\n  continueShortcuts: []\npaste.largeMenuThreshold: -1\n");
     assert.deepEqual(await readInputPreferences(project), {
-      "input.confirmClear": "off", "input.confirmExit": "double", "input.confirmInterrupt": true,
+      "input.confirmClear": "off", "input.confirmExit": "double", "input.confirmInterrupt": true, "input.continueShortcuts": [],
       "tools.approvalKeys": "strict", "paste.largeMenuThreshold": 100,
     });
     await writeFile(join(project, ".omp/config.yml"), "input: [broken");
     assert.equal((await readInputPreferences(project))["input.confirmClear"], "confirm");
+    assert.deepEqual((await readInputPreferences(project))["input.continueShortcuts"], [".", "c"]);
   } finally {
     if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = previous;

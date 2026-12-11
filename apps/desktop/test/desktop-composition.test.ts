@@ -35,10 +35,11 @@ import {
   type SessionId,
   type StateVersion,
   type StudioEventEnvelope,
+  type AgentId,
   type StudioHelloResponse,
 } from "@omp-studio/studio-protocol";
 import type { HostModelsService, HostRuntimeHelloView } from "@omp-studio/host-client-api";
-import type { RuntimeProbePort, StudioBtwForward, StudioComputerForward, StudioConversationForward, StudioRuntimeSessionController, StudioTelemetryForward } from "@omp-studio/studio-host";
+import type { RuntimeProbePort, StudioTanForward, StudioBtwForward, StudioComputerForward, StudioConversationForward, StudioRuntimeSessionController, StudioTelemetryForward } from "@omp-studio/studio-host";
 
 import {
   createDesktopHostComposition,
@@ -641,6 +642,7 @@ for (const scoped of [false, true]) test(`${scoped ? "scoped" : "root"} view for
       controller.onConversationResync = listener => listen("resync", listener);
       controller.onTelemetryEvent = listener => listen("telemetry", listener);
       controller.onBtwEvent = listener => listen("btw", listener);
+      controller.onTanEvent = listener => listen("tan", listener);
       controller.onComputerEvent = listener => listen("computer", listener);
       return { session, bus, emit() {
         snapshot = { ...snapshot, stateVersion: (Number(snapshot.stateVersion) + 1) as StateVersion };
@@ -656,6 +658,10 @@ for (const scoped of [false, true]) test(`${scoped ? "scoped" : "root"} view for
           sessionId, capturedAt: T0, tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0, cost: 0 }, context: null,
         } }) } satisfies StudioTelemetryForward);
         bus.emit("btw", { envelope: envelope({ kind: "btw.changed", snapshot: { ephemeralId: "btw-1", status: "running", text: "answer" } }) } satisfies StudioBtwForward);
+        bus.emit("tan", { sessionId, envelope: envelope({ kind: "tan.changed", sessionId, tan: {
+          tanId: "tan-1", name: "Review", agentId: "task-1" as AgentId, status: "running", work: "Review changes",
+          startedAt: T0, followUps: [], canFollowUp: true,
+        } }) } satisfies StudioTanForward);
         bus.emit("computer", { envelope: {
           type: "computer.event", runtimeEpoch: snapshot.runtimeEpoch, stateVersion: snapshot.stateVersion, occurredAt: T0,
           event: { kind: "reset", sessionId, revision: Number(snapshot.stateVersion) },
@@ -677,7 +683,7 @@ for (const scoped of [false, true]) test(`${scoped ? "scoped" : "root"} view for
     });
     try {
       const transport = scoped ? await composition.transport.openContext!({ workspaceId: "workspace-streams" as WorkspaceId, sessionId: "streams-first" as SessionId }) : composition.transport;
-      const kinds = ["snapshot", "conversation.changed", "telemetry.changed", "btw.changed", "computer.changed", "resync.required"];
+      const kinds = ["snapshot", "conversation.changed", "telemetry.changed", "btw.changed", "tan.changed", "computer.changed", "resync.required"];
       const seen: string[] = [];
       transport.subscribe({ scope: "all" }, event => { if (kinds.includes(event.kind)) seen.push(event.kind); });
       first.emit();

@@ -1203,6 +1203,15 @@ export async function main(): Promise<void> {
           return distro ? wslLinuxPath(distro, path) : path;
         },
         listFileOpeners,
+        async pickDirectory(sender) {
+          const owner = BrowserWindow.fromWebContents(sender as WebContents);
+          const options: Electron.OpenDialogOptions = {
+            title: desktopText("选择会话工作目录", "Choose a Session Working Directory"),
+            properties: ["openDirectory"],
+          };
+          const picked = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
+          return picked.canceled ? undefined : picked.filePaths[0];
+        },
         async pickPlanSavePath(cwd) {
           const picked = await dialog.showSaveDialog({
             title: desktopText("保存计划", "Save Plan"),

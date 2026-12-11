@@ -1,3 +1,7 @@
+import type { ExtensionFormDialogResult } from "../../extensibility/extensions/types";
+import type { FormSubmitValue } from "../form-protocol";
+import type { StreamingAskPreview } from "../generated/contracts/conversation";
+import { parseHtmlForm, spansText } from "../../tools/html-form/parse";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parseImageMetadata } from "@oh-my-pi/pi-utils";
@@ -206,4 +210,41 @@ export async function presentHtmlForm(
 		);
 	}
 	return presentation;
+}
+
+export function nativeFormAnswer({ images, ...answer }: FormSubmitValue): ExtensionFormDialogResult {
+	return images ? { ...answer, images: new Map(Object.entries(images)) } : answer;
+}
+
+/** Preview incomplete authored markup without loading linked images or executing form actions. */
+export function streamingAskPreview(html: string, partial: boolean): StreamingAskPreview | undefined {
+	if (!html) return undefined;
+	const form = parseHtmlForm(html.slice(0, 64 * 1024));
+	const captions = fieldQuestions(form);
+	const questions: StreamingAskPreview["questions"][number][] = [];
+	const figures = (blocks: readonly FormBlock[]) => blocks.flatMap(block =>
+		block.kind === "svg" && block.markup.length <= 8192 ? [block.markup] : []).slice(0, 2);
+	const ids = new Map(form.fields.map((field, index) => [field, "field:" + index]));
+	for (const section of form.sections) {
+		const svgFigures = figures(section.blocks);
+		let first = true;
+		for (const block of section.blocks) {
+			if (block.kind !== "field") continue;
+			const field = block.field;
+			const prompt = (captions.get(field) || spansText(field.label) || field.name).slice(0, 2048);
+			questions.push({ id: ids.get(field)!, prompt,
+				...(field.kind === "choice" ? { options: field.options.slice(0, 32).map(option => spansText(option.label).slice(0, 512)) } : {}),
+				...(first && svgFigures.length ? { svgFigures } : {}),
+			});
+			first = false;
+			if (questions.length === 32) return { partial, questions };
+		}
+	}
+	for (const [i, card] of form.cards.entries()) {
+		if (questions.length >= 32) break;
+		const svgFigures = figures(card.blocks);
+		questions.push({ id: "card:" + i, prompt: cardQuestion(card).slice(0, 2048), options: [card.yes, card.no], ...(svgFigures.length ? { svgFigures } : {}) });
+	}
+	const title = form.sections.map(section => spansText(section.title)).find(Boolean)?.slice(0, 512);
+	return questions.length || title ? { partial, questions, ...(title ? { title } : {}) } : undefined;
 }

@@ -241,7 +241,7 @@ export interface DesktopRuntimeSessionPort {
   /** Synchronous read-only borrow within the requested workspace. */
   connectedSessionForWorkspace?(workspaceId: string): DesktopRuntimeSession | undefined;
   /** Await legacy in-process fork/branch identity adoption and transfer the writer lease. */
-  synchronizeSessionIdentity?(session: DesktopRuntimeSession): Promise<void>;
+  synchronizeSessionIdentity?(session: DesktopRuntimeSession, movedTo?: { workspaceId: string; cwd: string }): Promise<void>;
   /** Main-only, one-shot secret handoff staged before the public fork receipt. */
   stageForkSecretTransfer?(source: DesktopRuntimeSession, newSessionId: string): Promise<void>;
   discardForkSecretTransfer?(sessionId: string): void;
@@ -973,7 +973,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
         discardForkSecretTransfer: sessionId => context.runtimeSession!.discardForkSecretTransfer!(sessionId),
       }),
       ...(context.runtimeSession?.synchronizeSessionIdentity === undefined ? {} : {
-        synchronizeSessionIdentity: session => context.runtimeSession!.synchronizeSessionIdentity!(session),
+        synchronizeSessionIdentity: (session, movedTo) => context.runtimeSession!.synchronizeSessionIdentity!(session, movedTo),
       }),
       ...(context.runtimeSession?.switchSession === undefined
         ? {}

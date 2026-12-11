@@ -275,6 +275,9 @@ export function createOmpStudioChromeApi(ipcRenderer: IpcRendererLike, webUtils?
         paths,
       }) as Promise<ReadonlyArray<ResolvedDroppedPath>>;
     },
+    pickDirectory(): Promise<string | undefined> {
+      return ipcRenderer.invoke(WORKSPACE_SHELL_IPC_CHANNELS.pickDirectory) as Promise<string | undefined>;
+    },
     pickPlanSavePath(input: { workspaceId: string }): Promise<PlanSavePathPickResult> {
       return ipcRenderer.invoke(WORKSPACE_SHELL_IPC_CHANNELS.pickPlanSavePath, input) as Promise<PlanSavePathPickResult>;
     },

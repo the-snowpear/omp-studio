@@ -1,3 +1,4 @@
+import type { StreamingAskPreview, TurnLatencyMeta, SkippedFallbackModel } from "./generated/contracts/conversation";
 export class StudioConversationError extends Error {
 	constructor(message: string) {
 		super(message);
@@ -9,6 +10,14 @@ export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 export type ConversationRole = "user" | "assistant" | "system" | "extension" | "advisor";
 /** MCP `notifications/progress`: `progress` of an optional `total`, with an optional phase message. */
+export interface ConversationToolImage {
+	readonly type: "image";
+	readonly mimeType: string;
+	readonly data: string;
+	readonly width?: number;
+	readonly height?: number;
+}
+
 export interface ConversationToolProgress {
 	progress: number;
 	total?: number;
@@ -45,6 +54,8 @@ export type ConversationMessageItem = {
 	content: readonly ConversationContentBlock[];
 	excludeFromContext?: boolean;
 	asyncNotify?: boolean;
+	stepSummary?: string;
+	turnLatency?: TurnLatencyMeta;
 	branchNav?: { readonly index: number; readonly total: number; readonly siblingLeaves: readonly string[] };
 };
 
@@ -54,6 +65,9 @@ export type ConversationCompactionItem = {
 	parentId: string | null;
 	createdAt: string;
 	summary: string;
+	method?: "spotlight" | "shake" | "normal" | "handoff" | "idle";
+	nativeMethod?: string;
+	cold?: boolean;
 	shortSummary?: string;
 	warning?: string;
 };
@@ -74,6 +88,7 @@ export type ConversationItem = ConversationMessageItem | ConversationCompactionI
  */
 export type ConversationMessageError = {
 	message: string;
+	skippedFallbackModels?: readonly SkippedFallbackModel[];
 	source?: "provider" | "agentLoop";
 	/** Provider HTTP status when the failure came from a request. */
 	status?: number;
@@ -185,6 +200,8 @@ export type ConversationRuntimeEvent =
 	  }
 	| {
 			kind: "conversation.tool.updated";
+			askPreview?: StreamingAskPreview;
+			images?: readonly ConversationToolImage[];
 			presentation?: "reply";
 			replies?: readonly string[];
 			sessionId: string;

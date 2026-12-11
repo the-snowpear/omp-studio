@@ -55,7 +55,7 @@ import { cfgTaskAgentServiceTierOverrides, cfgTaskEnableEffort, cfgTaskMaxEffort
 import { cfgImagesQuestionTimeoutMs } from "../../tools/settings";
 import { cfgSecretsEnabled } from "../../secrets/settings";
 import { cfgToolsApprovalKeys } from "../../tools/settings";
-import { cfgConfirmClear, cfgConfirmExit, cfgConfirmInterrupt, cfgPasteLargeMenuThreshold } from "../../modes/settings";
+import { cfgConfirmClear, cfgConfirmExit, cfgConfirmInterrupt, cfgContinueShortcuts, cfgPasteLargeMenuThreshold } from "../../modes/settings";
 import { isServiceTierInheritSettingValue } from "../../config/service-tier";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { cfgSteeringMode, cfgFollowUpMode, cfgInterruptMode } from "../../modes/settings";
@@ -250,6 +250,7 @@ const RUNTIME_SETTING_HANDLES = {
 	"input.confirmClear": cfgConfirmClear,
 	"input.confirmExit": cfgConfirmExit,
 	"input.confirmInterrupt": cfgConfirmInterrupt,
+	"input.continueShortcuts": cfgContinueShortcuts,
 	"paste.largeMenuThreshold": cfgPasteLargeMenuThreshold,
 };
 type SettingValue<K extends keyof typeof RUNTIME_SETTING_HANDLES> = DefinitionValue<
@@ -291,6 +292,7 @@ export const STUDIO_RUNTIME_SETTING_KEYS = [
 		"input.confirmClear",
 		"input.confirmExit",
 		"input.confirmInterrupt",
+		"input.continueShortcuts",
 		"paste.largeMenuThreshold",
 	] as const),
 ];
@@ -329,6 +331,7 @@ export interface StudioRuntimeSettingsSnapshot extends Required<GuiSettingsSnaps
 	"input.confirmClear": SettingValue<"input.confirmClear">;
 	"input.confirmExit": SettingValue<"input.confirmExit">;
 	"input.confirmInterrupt": SettingValue<"input.confirmInterrupt">;
+	"input.continueShortcuts": SettingValue<"input.continueShortcuts">;
 	"paste.largeMenuThreshold": number;
 }
 
@@ -376,6 +379,8 @@ export function isStudioRuntimeSettingValue(
 	switch (key) {
 		case "modelRoles.judge":
 			return typeof value === "string" && value.length <= 4096 && !/[\u0000-\u001f]/u.test(value);
+		case "input.continueShortcuts":
+			return Array.isArray(value) && value.every(key => key === "." || key === "c");
 		case "input.confirmInterrupt":
 		case "edit.autoRepair.enabled":
 		case "extendedContext":
@@ -557,6 +562,7 @@ export class StudioRuntimeSettingsService {
 			"input.confirmClear": cfgConfirmClear.get(this.session.settings),
 			"input.confirmExit": cfgConfirmExit.get(this.session.settings),
 			"input.confirmInterrupt": cfgConfirmInterrupt.get(this.session.settings),
+			"input.continueShortcuts": cfgContinueShortcuts.get(this.session.settings),
 			"paste.largeMenuThreshold": cfgPasteLargeMenuThreshold.get(this.session.settings),
 		};
 	}
