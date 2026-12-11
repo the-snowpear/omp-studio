@@ -91,6 +91,33 @@ function pageItems(items: readonly ConversationItem[], maxRows: number, maxBytes
   return { items: items.slice(start), trimmed: start > 0 };
 }
 
+function isPendingBackgroundResult(result: LiveTool["result"]): boolean {
+  const state = backgroundToolState(result);
+  return state === "running" || state === "unknown";
+}
+
+function foldMessageTools(item: ConversationMessageItem, tools: readonly LiveTool[]): ConversationMessageItem {
+  const remainingResults = new Map<string, NonNullable<LiveTool["result"]>>();
+  for (const tool of tools) if (tool.result) remainingResults.set(tool.toolCallId, tool.result);
+  const callIds = new Set<string>();
+  let replacedPlaceholder = false;
+  const content = item.content.map(block => {
+    if (block.type === "toolCall") callIds.add(block.toolCallId);
+    if (block.type !== "toolResult") return block;
+    const result = remainingResults.get(block.toolCallId);
+    remainingResults.delete(block.toolCallId);
+    if (!result || !isPendingBackgroundResult(block) || isPendingBackgroundResult(result)) return block;
+    replacedPlaceholder = true;
+    return result;
+  });
+  const nestedCalls = tools.filter(tool => tool.parentToolCallId && !callIds.has(tool.toolCallId)).map(tool => ({
+    type: "toolCall" as const, toolCallId: tool.toolCallId, toolName: tool.toolName, parentToolCallId: tool.parentToolCallId,
+    ...(tool.arguments === undefined ? {} : { arguments: tool.arguments }),
+  }));
+  if (!replacedPlaceholder && nestedCalls.length === 0 && remainingResults.size === 0) return item;
+  return { ...item, content: [...content, ...nestedCalls, ...remainingResults.values()] };
+}
+
 export class ConversationStore {
   private published = 0;
   private unregisterDiagnostics: (() => void) | undefined;
@@ -461,10 +488,29 @@ export class ConversationStore {
         break;
       }
       case "conversation.tool.completed": {
-        const tool = this.toolForEvent(update.toolCallId, update.turnId); if (tool !== undefined) {
-          this.setLiveTool(update.toolCallId, { ...tool, result: update.result, ...(update.result.output === undefined ? {} : { output: update.result.output }), status: toolResultStatus(update.result) });
-          this.markRowChanged(tool.messageId);
+        const tool = this.toolForEvent(update.toolCallId, update.turnId);
+        if (!tool) break;
+        let result = update.result;
+        const pending = isPendingBackgroundResult(result);
+        // Status-only background completions keep the last output displayed by the card.
+        if (!pending && result.output === undefined && tool.output !== undefined && isPendingBackgroundResult(tool.result)) {
+          result = { ...result, output: tool.output, ...(tool.truncated ? { truncated: true } : {}) };
         }
+        const updatedTool = { ...tool, result, ...(result.output === undefined ? {} : { output: result.output }), status: toolResultStatus(result) };
+        if (pending || this.openTurnItems.get(tool.messageId) === tool.turnId
+          || (this.liveMessages.has(tool.messageId) && !this.hasItem(tool.messageId))) {
+          this.setLiveTool(tool.toolCallId, updatedTool);
+        } else {
+          // A background job can finish after its owning turn closed. Fold it now
+          // so the terminal output belongs to the same budget as the rest of the message.
+          const owner = this.items.find(item => item.itemId === tool.messageId);
+          if (owner?.kind === "message") {
+            const merged = foldMessageTools(owner, [updatedTool]);
+            if (merged !== owner) this.upsertItem(merged);
+          }
+          this.deleteLiveTool(tool.toolCallId);
+        }
+        this.markRowChanged(tool.messageId);
         break;
       }
       case "conversation.turn.completed":
@@ -496,7 +542,7 @@ export class ConversationStore {
       const call = item.content.find(block => block.type === "toolCall" && block.toolCallId === toolCallId);
       if (!call || call.type !== "toolCall") continue;
       const result = item.content.find(block => block.type === "toolResult" && block.toolCallId === toolCallId);
-      if (!result || result.type !== "toolResult" || !["running", "unknown"].includes(backgroundToolState(result) ?? "")) return;
+      if (!result || result.type !== "toolResult" || !isPendingBackgroundResult(result)) return;
       return { toolCallId, messageId: item.itemId, turnId, toolName: call.toolName, result, status: "running" };
     }
     return undefined;
@@ -562,23 +608,17 @@ export class ConversationStore {
     // before the abort is real history, and dropping its live entry without
     // folding leaves the persisted row rendering that call as `missing`.
     if (turnTools.length > 0) {
-      let historyGrew = false;
+      let historyChanged = false;
       const byMessage = new Map<string, LiveTool[]>();
       for (const tool of turnTools) { const list = byMessage.get(tool.messageId) ?? []; list.push(tool); byMessage.set(tool.messageId, list); }
       this.items = this.items.map((item) => {
-        if (item.kind !== "message") return item; const tools = byMessage.get(item.itemId); if (tools === undefined) return item;
-        const resultIds = new Set(item.content.filter((block) => block.type === "toolResult").map((block) => block.toolCallId));
-        const results = tools.flatMap((tool) => tool.result !== undefined && !resultIds.has(tool.toolCallId) ? [tool.result] : []);
-        const callIds = new Set(item.content.filter(block => block.type === "toolCall").map(block => block.toolCallId));
-        const nestedCalls = tools.filter(tool => tool.parentToolCallId && !callIds.has(tool.toolCallId)).map(tool => ({
-          type: "toolCall" as const, toolCallId: tool.toolCallId, toolName: tool.toolName, parentToolCallId: tool.parentToolCallId,
-          ...(tool.arguments === undefined ? {} : { arguments: tool.arguments }),
-        }));
-        if (results.length === 0 && nestedCalls.length === 0) return item;
-        historyGrew = true;
-        return { ...item, content: [...item.content, ...nestedCalls, ...results] };
+        const tools = byMessage.get(item.itemId);
+        if (item.kind !== "message" || !tools) return item;
+        const merged = foldMessageTools(item, tools);
+        if (merged !== item) historyChanged = true;
+        return merged;
       });
-      if (historyGrew) this.trimHistory();
+      if (historyChanged) this.trimHistory();
     }
     for (const [id, tool] of this.liveTools) {
       if (tool.turnId !== turnId) continue;
