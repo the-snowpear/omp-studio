@@ -223,6 +223,48 @@ it.each([['fork', 'session-fork'], ['branch', 'user-message-branch'], ['rewind',
   expect(onNativeUi).toHaveBeenCalledWith(ui, undefined); expect(command).not.toHaveBeenCalled(); expect(onTyped).not.toHaveBeenCalled();
 });
 
+it("offers startup modes only for a draft without Runtime evidence, not for an identified empty manifest", () => {
+  const neutral = { ...manifest([]), upstreamCommit: "" };
+  const modes = composerSlashCatalog(neutral, true, true);
+  for (const name of ["vibe", "plan", "goal"]) {
+    expect(composerSlashExecute(snapshotFromText(`/${name}`), modes, true)?.command.name).toBe(name);
+    expect(composerSlashExecute(snapshotFromText(`/${name}`), composerSlashCatalog(manifest([]), true, true), true)).toBeUndefined();
+  }
+  expect(modes.some(row => row.name === "delete")).toBe(false);
+});
+
+it.each(["model", "settings", "help"])("opens the local /%s surface in a cold draft without starting a Runtime", async name => {
+  for (const evidence of [undefined, { ...manifest([]), upstreamCommit: "" }]) {
+    const plan = composerSlashExecute(snapshotFromText(`/${name}`), composerSlashCatalog(evidence, false, true), false);
+    expect(plan?.command.select).toBe("native-ui");
+    const prepareSession = vi.fn(), onNativeUi = vi.fn();
+    await executeSlashCommand(plan!.command, "", { preview: false, zh: false, fromUnboundDraft: true, prepareSession, onNativeUi } as unknown as SlashExecution);
+    expect(onNativeUi).toHaveBeenCalledOnce();
+    expect(prepareSession).not.toHaveBeenCalled();
+  }
+});
+
+it.each(["show", "drop", "pause", "resume", "budget off"])("does not allocate a session for /goal %s when no goal exists", async args => {
+  const plan = composerSlashExecute(snapshotFromText(`/goal ${args}`), composerSlashCatalog({ ...manifest([]), upstreamCommit: "" }, false, true), false)!;
+  const prepareSession = vi.fn(), onBindError = vi.fn();
+  expect(await executeSlashCommand(plan.command, plan.args, { preview: false, zh: false, fromUnboundDraft: true, prepareSession, onBindError } as unknown as SlashExecution)).toBe(false);
+  expect(prepareSession).not.toHaveBeenCalled();
+  expect(onBindError).toHaveBeenCalledOnce();
+});
+
+it("does not enter a provisional mode when the newly attached Runtime blocks it", async () => {
+  const cold = composerSlashCatalog({ ...manifest([]), upstreamCommit: "" }, false, true).find(row => row.name === "vibe")!;
+  const onTyped = vi.fn(), onUnavailable = vi.fn();
+  const query = vi.fn(async (name: string) => name === "capabilities.get"
+    ? { capabilities: [{ id: "mode.vibe.enter", grade: "stable" }] }
+    : manifest([entry({ id: "builtin.vibe", name: "vibe", availability: "blocked" })]));
+  const ok = await executeSlashCommand(cold, "", { client: { query }, fromUnboundDraft: true, preview: false, zh: false,
+    prepareSession: async () => "new-session", onTyped, onUnavailable } as unknown as SlashExecution);
+  expect(ok).toBe(false);
+  expect(onUnavailable).toHaveBeenCalledOnce();
+  expect(onTyped).not.toHaveBeenCalled();
+});
+
 it("opens session files even when the Runtime advertises no local command", () => {
   const catalog = composerSlashCatalog(manifest([entry()]), true);
   expect(catalog.map(command => command.name)).toEqual(["local", "fork", "rewind", "branch", "test"]);

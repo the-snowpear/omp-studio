@@ -12,8 +12,9 @@
  * Runtime 把选择记到下一轮用户对话，当前请求和自动重试仍用原模型。
  */
 
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
+import { connectionDisplaySource, getConnectionCached, rememberConnectionDisplay } from "./conversationWorkspace/projectReads";
 
 import type {
   CommandInput,
@@ -25,7 +26,8 @@ import type {
 } from "@omp-studio/client-contract";
 import { SESSION_THINKING_SELECTORS, clampRoleThinking, roleThinkingControl } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot, StudioSpeed } from "@omp-studio/studio-protocol";
-import type { DraftSessionPreset } from "./conversationWorkspace/model";
+import { useConversationView } from "./conversationWorkspace/Context";
+import { isUnboundDraftRef, type DraftSessionPreset } from "./conversationWorkspace/model";
 
 import { Icon, type IconName } from "./icons";
 import { useI18n } from "./i18n";
@@ -40,8 +42,33 @@ import { resolveModelSelector } from "./models/modelSelector";
 
 type MenuKind = "none" | "model" | "thinking";
 
+const DRAFT_CATALOG = "models.picker.configured";
+const DRAFT_CATALOG_TTL = 5 * 60_000;
+
+/** Share only configured selectors and their role display metadata, never credentials or a verified roster. */
+function configuredPickerCatalog(data: ModelConfigReadModel) {
+  const unverified = data.availability?.status === "unverified";
+  const roleTargets = new Set(data.roles.map(role => role.primary));
+  const runnerKinds = new Map(data.availableModels.flatMap(model => model.kind && model.kind !== "chat" ? [[model.selector, model.kind] as const] : []));
+  const providers = data.providers.flatMap(({ id: provider, name, local, enabled, models }) => {
+    // Keep names and kinds for configured roles, but don't offer registry-only rows as a model list.
+    const configured = models.flatMap(model => {
+      const listed = unverified || model.source === "custom";
+      if (!listed && !roleTargets.has(model.selector)) return [];
+      const kind = runnerKinds.get(model.selector) ?? model.kind;
+      return [{ provider, id: model.id, selector: model.selector, name: model.name, listed,
+        ...(kind && { kind }), image: false, tools: false, reasoning: false }];
+    });
+    return configured.length ? [{ id: provider, name, local, enabled, models: configured }] : [];
+  });
+  const roles: readonly ModelRoleRecord[] = data.roles.map(({ issue: _runtimeIssue, ...role }) => role);
+  return { configuredOnly: true, providers, roles, availableModels: [], availability: { status: "unverified", source: "none" } } as const;
+}
+type DraftPickerCatalog = ReturnType<typeof configuredPickerCatalog>;
+type PickerCatalog = ModelConfigReadModel | DraftPickerCatalog;
+
 /** Configured models can be selected on an unbound draft, pending Runtime verification. */
-function pickableModels(data: ModelConfigReadModel | null, allowConfigured: boolean): readonly ModelPickerCandidate[] {
+function pickableModels(data: PickerCatalog | null, allowConfigured: boolean): readonly ModelPickerCandidate[] {
   if (!data) return [];
   if (!allowConfigured || data.availability?.status !== "unverified") return data.availableModels;
   return data.providers.filter(provider => provider.enabled).flatMap(provider =>
@@ -141,7 +168,7 @@ export function ComposerModelMenu({
   allowConfigured = false,
   onClose,
 }: {
-  data: ModelConfigReadModel | null;
+  data: PickerCatalog | null;
   loading: boolean;
   loadError: string | null;
   preview: boolean;
@@ -204,10 +231,14 @@ export function ComposerModelMenu({
     });
   }, [data, bySelector]);
   /* Chat picker: Judge, speech, image and other role runners stay in their roles. */
-  const groups = useMemo(
-    () => (data ? groupModelsByProvider(models.filter(model => (model.kind ?? "chat") === "chat"), data.providers) : []),
-    [data, models],
-  );
+  const groups = useMemo(() => {
+    if (!data) return [];
+    if (!("configuredOnly" in data)) return groupModelsByProvider(models.filter(model => (model.kind ?? "chat") === "chat"), data.providers);
+    if (!allowConfigured) return [];
+    return data.providers.filter(provider => provider.enabled).map(({ id, name, local, models }) => ({
+      providerId: id, providerName: name, local, models: models.filter(model => model.listed && (model.kind ?? "chat") === "chat"),
+    })).filter(group => group.models.length);
+  }, [data, models, allowConfigured]);
 
   const [search, setSearch] = useState("");
   const [scope, setScope] = useState<string | undefined>();
@@ -290,12 +321,11 @@ export function ComposerModelMenu({
               {inheritOption.selected ? <Icon name="check" extra="sm" /> : null}
             </button>
           ) : null}
+          {loadError && <div className="cmp-empty cmp-error" role="status">{loadError}</div>}
           {loading && !data ? (
             <div className="cmp-empty">{t("composer.loadingModels")}</div>
-          ) : loadError && rolesWithModel.length === 0 ? (
-            <div className="cmp-empty cmp-error">{loadError}</div>
           ) : rolesWithModel.length === 0 ? (
-            <div className="cmp-empty">{t("composer.noRoleWithModel")}</div>
+            !loadError && <div className="cmp-empty">{t("composer.noRoleWithModel")}</div>
           ) : (
             rolesWithModel.map((role) => {
               const on = isRoleSelected(role);
@@ -385,7 +415,7 @@ export function ComposerModelMenu({
                         onClick={() => onChooseModel(parsedSelector?.model.selector === model.selector ? search.trim() : model.selector, effort)}
                       >
                         <ModelPickCopy model={model} />
-                        <ModelPickCaps model={model} />
+                        {data && !("configuredOnly" in data) && <ModelPickCaps model={model} />}
                         {on ? <Icon name="check" extra="sm" /> : null}
                       </button>
                     );
@@ -418,6 +448,7 @@ export function ComposerModelPicker({
   previewSpeed,
   onPreviewSpeedChange,
   client,
+  workspaceId,
   refreshKey = "",
   snapshot,
   can,
@@ -433,6 +464,7 @@ export function ComposerModelPicker({
   previewSpeed?: StudioSpeed;
   onPreviewSpeedChange?: (speed: StudioSpeed) => void;
   client: StudioClient;
+  workspaceId?: string | undefined;
   /** 会话/对话标识：切换时重取数据，菜单关闭状态也保持 pill 新鲜。 */
   refreshKey?: string;
   /** 已有会话展示 Runtime 真值；未绑定草稿只读展示配置中的默认角色。 */
@@ -452,18 +484,29 @@ export function ComposerModelPicker({
   const { scope, isCurrent } = useSessionLifetime();
   const [menu, setMenu] = useOwnerState<MenuKind>(scope, "none");
   const [menuRefresh, setMenuRefresh] = useOwnerState(scope, 0);
-  const [realData, setRealData] = useOwnerState<ModelConfigReadModel | null>(scope, null);
-  const [loadError, setLoadError] = useOwnerState<unknown>(scope, null);
-  const [loading, setLoading] = useOwnerState(scope, false);
+  const { t, resolvedLanguage } = useI18n();
+  const displaySource = connectionDisplaySource(preview ? undefined : client);
+  const generation = useSyncExternalStore(displaySource.subscribe, displaySource.getSnapshot);
+  const subject = snapshot?.sessionId ?? refreshKey;
+  const draftLocale = snapshot ? undefined : resolvedLanguage;
+  const readScope = useMemo(() => ({}), [scope, client, displaySource, generation, workspaceId, preview, subject, snapshot?.runtimeId, snapshot?.runtimeEpoch]);
+  const [realData, setRealData] = useOwnerState<ModelConfigReadModel | null>(readScope, null);
+  const [loadError, setLoadError] = useOwnerState<unknown>(readScope, null);
+  const [loading, setLoading] = useOwnerState(readScope, false);
   const [previewPick, setPreviewPick] = useOwnerState<ComposerPick | null>(scope, null);
   // Task 子代理模式：菜单内切换，激活后列表选择的是会话级 Task 模型而非会话模型。
   const [taskPicking, setTaskPicking] = useOwnerState(scope, false);
   const [previewTaskPick, setPreviewTaskPick] = useOwnerState<ComposerPick | null>(scope, null);
   const [selecting, setSelecting] = useOwnerState(scope, false);
-  const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
+  const language = useMemo(() => ({ locale: resolvedLanguage }), [resolvedLanguage]);
+  const languageRef = useRef(language);
+  languageRef.current = language;
   const previewData = useMemo(() => preview ? createPreviewModelConfig(zh) : null, [preview, zh]);
-  const data = preview ? previewData : realData;
+  const view = useConversationView();
+  const coldDraft = draftEditable && !snapshot && (!view || isUnboundDraftRef(view.document.ref));
+  const data = preview ? previewData : realData ?? (coldDraft && workspaceId
+    ? getConnectionCached<DraftPickerCatalog>(client, DRAFT_CATALOG, { workspaceId, locale: resolvedLanguage }) ?? null : null);
   useEffect(() => {
     if (previewData) providerIconStore(true).remember(previewData.providers);
   }, [previewData]);
@@ -493,25 +536,35 @@ export function ComposerModelPicker({
       };
     }
     setLoading(true);
-    client
-      .query("models.get", {})
-      .then((next) => {
-        if (cancelled || !isCurrent()) return;
-        providerIconStore(false).remember(next.providers);
-        setRealData(next);
-        setLoadError(next.unavailableReason ?? null);
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return;
-        setLoadError(error);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    setLoadError(null);
+    const requestedLanguage = languageRef.current;
+    const read = client.query("models.get", {});
+    const releaseDisplay = workspaceId ? rememberConnectionDisplay(client, DRAFT_CATALOG, { workspaceId, locale: requestedLanguage.locale }, read,
+      next => !cancelled && isCurrent() && requestedLanguage === languageRef.current ? configuredPickerCatalog(next) : undefined,
+      DRAFT_CATALOG_TTL) : undefined;
+    const finishRead = () => {
+      if (cancelled || !isCurrent()) return false;
+      if (generation !== displaySource.getSnapshot()) return false; // The subscription schedules its replacement.
+      if (requestedLanguage !== languageRef.current) {
+        setMenuRefresh(value => value + 1);
+        return false;
+      }
+      setLoading(false);
+      return true;
+    };
+    read.then(next => {
+      if (!finishRead()) return;
+      providerIconStore(false).remember(next.providers);
+      setRealData(next);
+      setLoadError(next.unavailableReason ?? null);
+    }).catch((error: unknown) => {
+      if (finishRead()) setLoadError(error);
+    });
     return () => {
       cancelled = true;
+      releaseDisplay?.();
     };
-  }, [scope, menuRefresh, preview, client, refreshKey]);
+  }, [readScope, menuRefresh, refreshKey, draftLocale]);
 
   // 预览：无显式选择时默认跟随 default 角色（退而求其次第一个有模型的角色）。
   useEffect(() => {
@@ -578,14 +631,16 @@ export function ComposerModelPicker({
     : null;
 
   const selectedModel = pick ? bySelector.get(pick.selector) : undefined;
+  // Cached role labels do not attest to the new session's supported effort levels.
+  const thinkingModel = data && "configuredOnly" in data ? undefined : selectedModel;
   const thinking = useMemo(() => {
-    const control = roleThinkingControl(selectedModel);
+    const control = roleThinkingControl(thinkingModel);
     return {
       items: MODEL_THINKING.filter((item) => control.ids.includes(item.id)),
       disabled: control.disabled,
-      value: clampRoleThinking(pick?.thinking, selectedModel) || "off",
+      value: clampRoleThinking(pick?.thinking, thinkingModel) || "off",
     };
-  }, [selectedModel, pick]);
+  }, [thinkingModel, pick]);
 
   const modelLabel = pick
     ? selectedModel?.name ?? modelShortName(pick.selector)
@@ -626,7 +681,7 @@ export function ComposerModelPicker({
     closeAll();
     if (!modelReady || draftBusy) return;
     if (draftEditable) {
-      const model = bySelector.get(role.primary);
+      const model = realData ? bySelector.get(role.primary) : undefined;
       const raw = role.thinking === "auto"
         ? (model?.reasoning === false ? undefined : "auto")
         : clampRoleThinking(role.thinking, model);
@@ -651,7 +706,7 @@ export function ComposerModelPicker({
     closeAll();
     if (!modelReady || draftBusy) return;
     if (draftEditable) {
-      const model = bySelector.get(selector);
+      const model = realData ? bySelector.get(selector) : undefined;
       const base = effort ?? (model ? pick?.thinking : undefined);
       const clamped = base === "auto"
         ? (model?.reasoning === false ? undefined : "auto")

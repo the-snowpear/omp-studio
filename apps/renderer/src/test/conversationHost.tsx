@@ -3,6 +3,7 @@ import { expect, vi } from "vitest";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { ClientBootstrap, ClientContextScope, ClientEvent, ClientTransport, CommandInput, ConversationMessageItem, ModelConfigReadModel, QueryInput, SessionHistoryReadModel, WorkspaceListReadModel } from "@omp-studio/client-contract";
+import type { OperatorCommandManifest } from "@omp-studio/studio-protocol";
 import { App } from "../App";
 import { __resetAppSettingsForTests } from "../settings/appSettings";
 import { STARTUP_NOTICE_ID, STARTUP_NOTICE_STORAGE_KEY } from "../settings/startupNotice";
@@ -14,7 +15,7 @@ export async function closeConversationTestClients() {
   for (const client of clients.splice(0)) await client.close();
 }
 
-export function host(createReady?: Promise<void>, atomicPreset = true) {
+export function host(createReady?: Promise<void>, atomicPreset = true, coldManifest?: OperatorCommandManifest) {
   const fixture = structuredClone(contractFixtures.bootstrap);
   const workspaceId = fixture.residents!.residents[0]!.workspaceId;
   const calls: Array<{ name: string; input: any; sessionId?: string; activeSessionId?: string }> = [];
@@ -24,6 +25,7 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
   let history: SessionHistoryReadModel = { entries: [], total: 0 };
   let workspaces: WorkspaceListReadModel = { workspaces: [], activeWorkspaceId: workspaceId };
   let failCommand: string | undefined;
+  let beforeModeReceipt: ((rebind: (sessionId: string) => void) => Promise<void> | void) | undefined;
   const modelsResponse = contractFixtures.queryResponses["models.get"];
   if (!modelsResponse.ok) throw new Error("models fixture");
   const models: ModelConfigReadModel = {
@@ -33,7 +35,7 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
   };
   const manifest = { ...fixture.capabilityManifest, capabilities: [
     ...fixture.capabilityManifest.capabilities,
-    { id: "session.model.set", grade: "stable" as const, version: 1, evidence: "test" },
+    ...["session.model.set", "mode.plan.enter", "mode.vibe.enter", "goal.create"].map(id => ({ id, grade: "stable" as const, version: 1, evidence: "test" })),
   ] };
   let fresh = 0;
   function transport(scope?: ClientContextScope): ClientTransport {
@@ -51,8 +53,8 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
       const value = { ...event, authorityEpoch: fixture.authority.authorityEpoch, cursor: String(++cursor), occurredAt: new Date().toISOString() } as ClientEvent;
       for (const listener of listeners) listener(value);
     };
-    const publishModel = (model = selector, preset?: CommandInput<"session.create">) => {
-      const sessionId = current.snapshot?.sessionId ?? scope?.sessionId ?? `chosen-session-${++fresh}`;
+    const publishModel = (model = selector, preset?: CommandInput<"session.create">, rebindTo?: string) => {
+      const sessionId = rebindTo ?? current.snapshot?.sessionId ?? scope?.sessionId ?? `chosen-session-${++fresh}`;
       const snapshot = { ...fixture.snapshot!, sessionId: sessionId as never, runtimeId: `runtime:${sessionId}` as never,
         stateVersion: ((current.snapshot?.stateVersion ?? 0) + 1) as never,
         model: {
@@ -86,6 +88,10 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
         if (request.queryName === "capabilities.get") return { ok: true, queryName: request.queryName, result: current.capabilityManifest };
         if (request.queryName === "models.get") return { ok: true, queryName: request.queryName, result: models };
         const response = structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[request.queryName]) as any;
+        if (request.queryName === "commands.getManifest") {
+          if (!current.snapshot) response.result = coldManifest ?? { ...response.result, upstreamCommit: "", commands: [] };
+          else response.result.commands.push(...["vibe", "plan", "goal"].map(name => ({ ...response.result.commands[0], name, id: `builtin.${name}` })));
+        }
         if (request.queryName === "history.list") response.result = history;
         if (request.queryName === "projects.list") response.result = workspaces;
         if (request.queryName === "conversation.open") {
@@ -101,6 +107,9 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
       command: async request => {
         calls.push({ name: request.commandName, input: request.input, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}), ...(current.snapshot ? { activeSessionId: current.snapshot.sessionId } : {}) });
         if (request.commandName === "session.create") await createReady;
+        if (["mode.vibe.enter", "mode.plan.enter", "goal.create"].includes(request.commandName)) {
+          await beforeModeReceipt?.(id => { publishModel(selector, undefined, id); });
+        }
         if (failCommand === request.commandName) {
           failCommand = undefined;
           emit({ kind: "command.receipt", receipt: { requestId: request.requestId, commandName: request.commandName, status: "failed", error: { code: "INVALID_ARGUMENT", message: "Could not apply preference" }, observedAt: new Date().toISOString() } });
@@ -164,6 +173,7 @@ export function host(createReady?: Promise<void>, atomicPreset = true) {
     delayBootstrap: (pending: Promise<void>) => { bootstrapReady = pending; },
     setHistory: (next: SessionHistoryReadModel) => { history = next; },
     setWorkspaces: (next: WorkspaceListReadModel) => { workspaces = next; },
+    onBeforeModeReceipt: (work: NonNullable<typeof beforeModeReceipt>) => { beforeModeReceipt = work; },
     failNextCommand: (name: string) => { failCommand = name; },
   };
 }

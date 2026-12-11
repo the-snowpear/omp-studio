@@ -84,6 +84,9 @@ export function bindConnectionReads(client: StudioClient, target: StudioClient):
 }
 type CacheScope = { workspaceId?: string | undefined; sessionId?: string | undefined; locale?: string | undefined; key?: unknown };
 function cacheOwner(client: object): ConnectionReads | undefined { return bindings.get(client as ReadClient)?.owner ?? targets.get(client as StudioClient); }
+const unboundDisplay = { getSnapshot: () => 0, subscribe: (_listener: () => void) => () => {} };
+/** One authority observer per connection, shared by all mounted model pickers. */
+export function connectionDisplaySource(client?: object) { return (client && cacheOwner(client)?.displaySource) || unboundDisplay; }
 function connectionKey(owner: ConnectionReads, client: object, name: string, scope: CacheScope): string {
   return `${scope.workspaceId ?? bindings.get(client as ReadClient)?.workspaceId ?? ""}\0${name}\0${JSON.stringify([owner.authorityEpoch, scope.sessionId, scope.locale, scope.key])}`;
 }
@@ -91,6 +94,29 @@ function connectionKey(owner: ConnectionReads, client: object, name: string, sco
 export function getConnectionCached<T>(client: object, name: string, scope: CacheScope): T | undefined {
   const owner = cacheOwner(client);
   return owner?.metadata.get(connectionKey(owner, client, name, scope)) as T | undefined;
+}
+/** Cache only a projection of an independent view read; the caller still receives its own result. */
+export function rememberConnectionDisplay<T>(client: object, name: string, scope: { workspaceId: string; locale: Locale }, read: Promise<T>, project: (value: T) => unknown, ttl: number): (() => void) | undefined {
+  const owner = cacheOwner(client);
+  if (!owner) return;
+  // The first read can start before bootstrap announces this connection's epoch.
+  // Invalidation clears pending; a newer read of this slot also supersedes this one.
+  const slot = `${scope.workspaceId}\0${name}\0display:${scope.locale}`;
+  owner.retainRoot();
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    if (owner.pending.get(slot) === task) owner.pending.delete(slot);
+    owner.releaseRoot();
+  };
+  const task = read.then(value => {
+    if (owner.pending.get(slot) !== task || cacheOwner(client) !== owner) return;
+    const display = project(value);
+    if (display !== undefined) owner.metadata.set(connectionKey(owner, client, name, scope), display, ttl);
+  }).catch(() => {}).finally(release);
+  owner.pending.set(slot, task);
+  return release;
 }
 export function invalidateConnectionCached(client: object, workspaceId: string, prefix: string): void {
   const owner = cacheOwner(client);
@@ -182,7 +208,17 @@ class ConnectionReads {
   readonly pending = new Map<string, Promise<unknown>>();
   readonly usage = new Map<Locale, { model: TokenUsageReadModel; expires: number }>();
   readonly usagePending = new Map<Locale, Promise<TokenUsageReadModel>>();
-  #usageEpoch = 0;
+  /** Connection lifetime, separate from ordinary project metadata invalidations. */
+  generation = 0;
+  readonly #displayListeners = new Set<() => void>();
+  readonly displaySource = {
+    getSnapshot: () => this.generation,
+    subscribe: (listener: () => void) => {
+      this.#displayListeners.add(listener);
+      this.retainRoot();
+      return () => { this.#displayListeners.delete(listener); this.releaseRoot(); };
+    },
+  };
   foreground = 0;
   background: Promise<unknown> = Promise.resolve();
   prefetchSupported = true;
@@ -207,10 +243,12 @@ class ConnectionReads {
     }));
   }
   releaseRoot() {
-    if (this.usagePending.size || this.pending.size || [...this.projects.values()].some(project => project.users > 0)) return;
+    if (this.#displayListeners.size || this.usagePending.size || this.pending.size || [...this.projects.values()].some(project => project.users > 0)) return;
     clearTimeout(this.#rootTimer);
     this.#rootTimer = setTimeout(() => {
       this.#offRoot?.(); this.#offRoot = undefined;
+      // A replacement authority cannot be observed while the connection has no listeners.
+      this.invalidateMetadata();
       this.#unregister?.(); this.#unregister = undefined;
     }, 30_000);
   }
@@ -218,7 +256,8 @@ class ConnectionReads {
   invalidate() {
     this.invalidateMetadata(); this.pages.clear();
     for (const project of this.projects.values()) project.discardPendingPages();
-    this.#usageEpoch++; this.usage.clear(); this.usagePending.clear();
+    this.generation++; this.usage.clear(); this.usagePending.clear();
+    for (const listener of this.#displayListeners) listener();
   }
   observeAuthority(event: ClientEvent) {
     const authority = String(event.authorityEpoch);
@@ -231,10 +270,10 @@ class ConnectionReads {
     if (cached && cached.expires > Date.now()) return Promise.resolve(cached.model);
     const pending = this.usagePending.get(locale);
     if (pending) return pending;
-    const epoch = this.#usageEpoch;
+    const epoch = this.generation;
     this.retainRoot();
     const task = this.target.query("usage.get", {}).then(model => {
-      if (epoch === this.#usageEpoch) this.usage.set(locale, { model, expires: Date.now() + USAGE_TTL_MS });
+      if (epoch === this.generation) this.usage.set(locale, { model, expires: Date.now() + USAGE_TTL_MS });
       return model;
     }).finally(() => {
       if (this.usagePending.get(locale) === task) this.usagePending.delete(locale);
