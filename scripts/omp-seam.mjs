@@ -158,6 +158,8 @@ export const SEAM_GROUPS = Object.freeze([
 		file: "0003-studio-modes-and-pause.patch",
 		title: "Interactive mode, pause screen, mode slash commands, job manager",
 		paths: [
+			"packages/coding-agent/test/rpc-queued-message.test.ts",
+			"packages/coding-agent/test/fixtures/queued-message-rpc-agent.ts",
 			"packages/coding-agent/src/async/job-manager.ts",
 			"packages/coding-agent/src/job-widgets/registry.ts",
 			"packages/coding-agent/src/job-widgets/types.ts",

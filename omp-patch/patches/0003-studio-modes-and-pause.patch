@@ -2321,6 +2321,42 @@ index 9ed0a203cc..92ff82a49b 100644
  			await repo.git("config", "filter.asset.required", "true");
  			const wide = (text: string) => Buffer.concat([Buffer.from(text), Buffer.from([0xff])]);
  			await repo.seed({
+diff --git a/packages/coding-agent/test/fixtures/queued-message-rpc-agent.ts b/packages/coding-agent/test/fixtures/queued-message-rpc-agent.ts
+index 00539cd8f3..980de04d78 100644
+--- a/packages/coding-agent/test/fixtures/queued-message-rpc-agent.ts
++++ b/packages/coding-agent/test/fixtures/queued-message-rpc-agent.ts
+@@ -1,3 +1,4 @@
++import { readFileSync } from "node:fs";
+ import * as path from "node:path";
+ import { setTimeout as delay } from "node:timers/promises";
+ import { Agent } from "@oh-my-pi/pi-agent-core";
+@@ -51,10 +52,7 @@ const firstCall: Record<string, MockHandler> = {
+ 		return held;
+ 	},
+ };
+-const mock = createMockModel({
+-	responses: [firstCall[Bun.env.QUEUED_RPC_SCRIPT ?? ""] ?? started],
+-	handler: { content: ["Handled queued request"] },
+-});
++const mock = createMockModel({ handler: { content: ["Handled queued request"] } });
+ const agent = new Agent({
+ 	getApiKey: () => "test-key",
+ 	initialState: { model: getBundledModel("anthropic", "claude-sonnet-4-5")!, systemPrompt: ["Test"], tools: [] },
+@@ -82,5 +80,14 @@ const session = new AgentSession({
+ 	],
+ 	skillsSettings: { enableSkillCommands: true },
+ });
++// The shared v2 test process starts each case with a real new_session. Only the offline model's script is reset.
++const scriptFile = Bun.env.QUEUED_RPC_SCRIPT_FILE;
++function resetModelScript(): void {
++	const selected = scriptFile ? readFileSync(scriptFile, "utf8") : Bun.env.QUEUED_RPC_SCRIPT;
++	mock.reset();
++	mock.push(firstCall[selected ?? ""] ?? started);
++}
++resetModelScript();
++if (scriptFile) session.registerSessionChangeCallback(resetModelScript);
+ jobs?.register("bash", "wake the run", ({ signal }) => delay(600_000, "job finished", { signal }), { ownerId: "Main" });
+ await runRpcMode(session);
 diff --git a/packages/coding-agent/test/fixtures/runtime-service-worker.ts b/packages/coding-agent/test/fixtures/runtime-service-worker.ts
 index 303e90dbbb..4b7ea2a3bf 100644
 --- a/packages/coding-agent/test/fixtures/runtime-service-worker.ts
@@ -2568,6 +2604,121 @@ index 907fcc5a91..3979816c23 100644
  		expect(codex.items).toEqual([]);
  		expect(codex.notes).toHaveLength(1);
  		expect(codex.notes[0]).toContain("docs");
+diff --git a/packages/coding-agent/test/rpc-queued-message.test.ts b/packages/coding-agent/test/rpc-queued-message.test.ts
+index 326c9b332d..52ac816b0b 100644
+--- a/packages/coding-agent/test/rpc-queued-message.test.ts
++++ b/packages/coding-agent/test/rpc-queued-message.test.ts
+@@ -1,4 +1,4 @@
+-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
++import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+ import * as fs from "node:fs/promises";
+ import * as os from "node:os";
+ import * as path from "node:path";
+@@ -16,31 +16,63 @@ import { rejectionOf } from "./helpers/rejection";
+ describe("RPC queued-message editing", () => {
+ 	let client: RpcClient;
+ 	let directory: string;
++	let sharedDirectory: string;
++	let shared: RpcClient;
++	let sharedStarted = false;
++	const unsubscribeAfterTest: Array<() => void> = [];
+ 
+-	/** Selects the fixture's first model call (QUEUED_RPC_SCRIPT). */
++	/** Selects the fixture's first model call in each fresh conversation. */
+ 	type FirstCallScript = "hold" | "until-steer" | "internal-steer" | "live-steer" | "paused-job";
+-	function createClient(script?: FirstCallScript): RpcClient {
++	function createClient(cwd: string, script?: FirstCallScript): RpcClient {
+ 		return new RpcClient({
+ 			command: [process.execPath, path.join(import.meta.dir, "fixtures", "queued-message-rpc-agent.ts")],
+-			cwd: directory,
+-			env: { PI_CODING_AGENT_DIR: directory, PI_NO_TITLE: "1", QUEUED_RPC_SCRIPT: script ?? "" },
++			cwd,
++			env: {
++				PI_CODING_AGENT_DIR: cwd,
++				PI_NO_TITLE: "1",
++				...(script ? { QUEUED_RPC_SCRIPT: script } : { QUEUED_RPC_SCRIPT_FILE: path.join(cwd, "scenario") }),
++			},
+ 		});
+ 	}
+ 
++	beforeAll(async () => {
++		sharedDirectory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rpc-shared-"));
++		shared = createClient(sharedDirectory);
++	});
++
++	afterAll(async () => {
++		try {
++			await shared?.stop();
++		} finally {
++			if (sharedDirectory) await removeWithRetries(sharedDirectory);
++		}
++	});
++
+ 	beforeEach(async () => {
+ 		directory = await fs.mkdtemp(path.join(os.tmpdir(), "omp-rpc-queued-"));
+-		client = createClient();
++		client = shared;
+ 	});
+ 
+ 	afterEach(async () => {
+-		await client?.stop();
++		for (const unsubscribe of unsubscribeAfterTest.splice(0)) unsubscribe();
++		if (client !== shared) await client.stop();
+ 		await removeWithRetries(directory);
+ 	});
+ 
++	/** Reuse the negotiated v2 pipe. Each case gets a fresh native session, including the first process launch. */
++	async function startSession(script: FirstCallScript = "hold"): Promise<void> {
++		await fs.writeFile(path.join(sharedDirectory, "scenario"), script);
++		if (!sharedStarted) {
++			await shared.start();
++			sharedStarted = true;
++			return;
++		}
++		if ((await shared.newSession()).cancelled) throw new Error("Fixture refused a new session");
++	}
++
+ 	/** Wait past the loop's initial steering poll so edits target an in-flight turn. */
+ 	async function startStreamingTurn(script: FirstCallScript = "hold"): Promise<string> {
+-		client = createClient(script);
+-		await client.start();
++		await startSession(script);
+ 		const turnStarted = Promise.withResolvers<void>();
+ 		const unsubscribe = client.onEvent(event => {
+ 			if (event.type === "turn_start") turnStarted.resolve();
+@@ -101,7 +133,7 @@ describe("RPC queued-message editing", () => {
+ 	}, 30_000);
+ 
+ 	test("clear publishes settlement when a background job was holding a paused run open", async () => {
+-		client = createClient("paused-job");
++		client = createClient(directory, "paused-job");
+ 		await client.start();
+ 		await client.promptAndWait("finish this turn");
+ 		expect((await client.getState()).isSettled).toBe(false);
+@@ -452,9 +484,8 @@ describe("RPC queued-message editing", () => {
+ 		}, 30_000);
+ 
+ 		test("resume interrupts a run with nothing queued and continues it, and refuses an empty session", async () => {
+-			await client.start();
++			await startSession();
+ 			expect(await rejectionOf(client.resume())).toMatchObject({ command: "resume", message: "Nothing to resume" });
+-			await client.stop();
+ 
+ 			await startStreamingTurn();
+ 			await client.resume();
+@@ -478,8 +509,10 @@ describe("RPC queued-message editing", () => {
+ 				arrival.resolve();
+ 				arrival = Promise.withResolvers<void>();
+ 			};
+-			client.onPromptResult(record);
+-			client.onSessionSettled(() => record({ type: "session_settled" }));
++			unsubscribeAfterTest.push(
++				client.onPromptResult(record),
++				client.onSessionSettled(() => record({ type: "session_settled" })),
++			);
+ 			const isResultOf = (id: string) => (frame: Frame) => frame.type === "prompt_result" && frame.id === id;
+ 			return {
+ 				resultsOf: (id: string) => frames.filter(isResultOf(id)),
 diff --git a/packages/coding-agent/test/thread/runtime-service.test.ts b/packages/coding-agent/test/thread/runtime-service.test.ts
 index 839fe57f34..3d0d0d0db7 100644
 --- a/packages/coding-agent/test/thread/runtime-service.test.ts
