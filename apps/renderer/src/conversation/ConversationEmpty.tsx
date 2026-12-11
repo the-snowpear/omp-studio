@@ -1,11 +1,11 @@
-import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import type { SessionHistoryEntry, SessionHistoryReadModel, StudioClient, TokenUsageReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { SessionKind } from "@omp-studio/studio-protocol";
 import { getPreviewChatProject } from "../preview/fixtures";
 import { getCachedUsage, readCachedUsage } from "../conversationWorkspace/projectReads";
 import { Icon } from "../icons";
-import { MOTION_MS, MOTION_SLACK_MS, motionReduced } from "../motion";
+import { MOTION_EASE, MOTION_MS, MOTION_SLACK_MS, motionReduced } from "../motion";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useOperatorProfile } from "../settings/operatorProfile";
@@ -49,6 +49,9 @@ type ConversationEmptyProps = {
   canChangeKind?: boolean;
   onChangeSessionKind?: ((kind: SessionKind) => void) | undefined;
   onChooseAgentWorkspace?: (() => void) | undefined;
+  /** The draft page draws one shared watermark that morphs between kinds;
+      each page then leaves an empty slot where its own mark would be. */
+  sharedMark?: boolean;
 };
 
 export function ConversationEmpty(props: ConversationEmptyProps) {
@@ -76,11 +79,12 @@ export function ConversationEmpty(props: ConversationEmptyProps) {
         regrowing. */}
     <div role="tabpanel" id={panelId} aria-labelledby={panelId + "-" + sessionKind}
       className="cw-stage" data-dir={swap.dir}>
+      <MorphMark kind={sessionKind} />
       {layers.map(layer => <div key={layer.key} className="cw-layer"
         data-state={layer.leaving ? "leave" : "enter"}
         data-swap={swap.gen > 0 ? "" : undefined}
         aria-hidden={layer.leaving || undefined} inert={layer.leaving || undefined}>
-        <WelcomeFor {...props} kind={layer.kind} />
+        <WelcomeFor {...props} kind={layer.kind} sharedMark />
       </div>)}
     </div>
   </div>;
@@ -174,6 +178,55 @@ function PiMark() {
   </svg>;
 }
 
+/* One outline, two shapes. Both are written as the same fourteen cubic
+   segments (a zero-length segment stands in where one shape has a corner the
+   other lacks), so CSS can interpolate `d` between them: the π's crossbar
+   underside drops to become the bubble's floor, its right leg shortens into
+   the tail and its left leg folds away. Colour and line joins travel with it. */
+const MARK_PATHS = {
+  agent: "M20 20 C113.67 20 207.33 20 301 20 C301 39.67 301 59.33 301 79 C277.67 79 254.33 79 231 79 C231 79 231 79 231 79 C231 79 231 79 231 79 C231 149 231 219 231 289 C211.67 289 192.33 289 173 289 C173 219 173 149 173 79 C154 79 135 79 116 79 C116 125.67 116 172.33 116 219 C96.67 219 77.33 219 58 219 C58 172.33 58 125.67 58 79 C45.33 79 32.67 79 20 79 C20 59.33 20 39.67 20 20 Z",
+  chat: "M64 20 C128.33 20 192.67 20 257 20 C286.33 20 301 34.67 301 64 C301 101 301 138 301 175 C301 204.33 286.33 219 257 219 C248.33 219 239.67 219 231 219 C231 239.67 231 260.33 231 281 C231 281 231 281 231 281 C211.67 260.33 192.33 239.67 173 219 C154 219 135 219 116 219 C116 219 116 219 116 219 C98.67 219 81.33 219 64 219 C34.67 219 20 204.33 20 175 C20 138 20 101 20 64 C20 34.67 34.67 20 64 20 Z",
+} as const;
+
+function MorphMark({ kind }: { kind: SessionKind }) {
+  const svg = useRef<SVGSVGElement>(null);
+  const shown = useRef(kind);
+  useEffect(() => {
+    if (shown.current === kind) return;
+    shown.current = kind;
+    const node = svg.current;
+    if (!node || motionReduced() || typeof node.animate !== "function") return;
+    // A small turn and dip while the outline reshapes, so the change reads as
+    // one object transforming rather than two drawings swapping.
+    const turn = kind === "chat" ? "-6deg" : "6deg";
+    node.animate([
+      { rotate: "0deg", scale: "1" },
+      { rotate: turn, scale: "0.92", offset: 0.42 },
+      { rotate: "0deg", scale: "1" },
+    ], { duration: MOTION_MS.hero, easing: MOTION_EASE.emphasis });
+  }, [kind]);
+  return <div className="cw-mark" data-kind={kind} aria-hidden="true">
+    <svg ref={svg} className="ce-pi cw-mark-svg" viewBox="0 0 321 309">
+      <defs>
+        <linearGradient id="markStroke" gradientUnits="userSpaceOnUse" x1="0" y1="20" x2="0" y2="285">
+          <stop className="cw-mark-stop" offset="0" stopOpacity=".95" />
+          <stop className="cw-mark-stop" offset=".5" stopOpacity=".75" />
+          <stop className="cw-mark-stop" offset="1" stopOpacity=".55" />
+        </linearGradient>
+      </defs>
+      {/* The CSS `d` property (not the attribute) is what transitions. */}
+      <path className="cw-mark-outline" d={MARK_PATHS[kind]} style={{ ["d" as string]: `path("${MARK_PATHS[kind]}")` }} />
+      <path className="cw-mark-bar" d="M82 94 H239" pathLength={1} />
+      <path className="cw-mark-bar" d="M82 150 H186" pathLength={1} />
+    </svg>
+  </div>;
+}
+
+/** Holds the watermark's place in a page when the shared MorphMark draws it. */
+function MarkSlot() {
+  return <div className="ce-pi ce-mark-slot" aria-hidden="true" />;
+}
+
 function ChatMark() {
   return <svg className="ce-pi ce-mark ce-anim" style={{ ["--beat" as string]: 0 }} viewBox="0 0 321 309" aria-hidden="true">
     <defs>
@@ -200,6 +253,7 @@ function ChatWelcome({
   onSelectPreviewThread,
   onOpenHistory,
   runtimeConnected,
+  sharedMark,
 }: ConversationEmptyProps) {
   const { t, resolvedLanguage } = useI18n();
   const { preview, marks } = usePreviewMode();
@@ -236,7 +290,7 @@ function ChatWelcome({
 
   return <div className="convo-empty" data-kind="chat" role="region" aria-labelledby={headingId}>
     <div className="ce-hero">
-      <ChatMark />
+      {sharedMark ? <MarkSlot /> : <ChatMark />}
       <h1 id={headingId} className="ce-greet ce-anim" style={beat(3)}>{t("chatComposer.chatWelcome")}</h1>
       <p className="ce-sub ce-anim" style={beat(4)}>{t("chatComposer.chatDescription")}</p>
     </div>
@@ -262,13 +316,13 @@ function ChatWelcome({
 }
 
 /** Agent picked, but no project folder yet: the same page, asking for one. */
-function AgentSetupWelcome({ onChooseAgentWorkspace, runtimeConnected }: ConversationEmptyProps) {
+function AgentSetupWelcome({ onChooseAgentWorkspace, runtimeConnected, sharedMark }: ConversationEmptyProps) {
   const { t } = useI18n();
   const { preview } = usePreviewMode();
   const headingId = useId();
   return <div className="convo-empty" data-kind="agent" role="region" aria-labelledby={headingId}>
     <div className="ce-hero">
-      <PiMark />
+      {sharedMark ? <MarkSlot /> : <PiMark />}
       <h1 id={headingId} className="ce-greet ce-anim" style={beat(3)}>{t("chatComposer.agentWelcome")}</h1>
       <p className="ce-sub ce-anim" style={beat(4)}>{t("chatComposer.agentDescription")}</p>
     </div>
@@ -297,6 +351,7 @@ function AgentWelcome({
   onSelectPreviewThread,
   onOpenHistory,
   runtimeConnected = true,
+  sharedMark,
 }: ConversationEmptyProps) {
   const { t, resolvedLanguage } = useI18n();
   const effectiveProjectName = projectName ?? t("conversation.noProjectSelected");
@@ -377,7 +432,7 @@ function AgentWelcome({
   return (
     <div className="convo-empty" data-kind="agent" role="region" aria-labelledby="ceGreet">
       <div className="ce-hero">
-        <PiMark />
+        {sharedMark ? <MarkSlot /> : <PiMark />}
         <h1 className="ce-greet ce-anim" style={{ ["--beat" as string]: 3 }} id="ceGreet">{greet}</h1>
         <p className="ce-sub ce-anim" style={{ ["--beat" as string]: 4 }}>
           {preview && marks
