@@ -213,7 +213,7 @@ export function ComposerSpeedControl({
     event.currentTarget.open = false;
     event.currentTarget.querySelector("summary")?.focus();
   }}>
-    <summary className="icon-btn small" aria-label={title}
+    <summary className="icon-btn small" data-marker="none" aria-label={title}
       data-tip={speed ? title + " · " + labels[speed.selected] : title}>
       <Icon name={speed?.selected === "slow" ? "clock" : "zap"} extra="sm" />
     </summary>

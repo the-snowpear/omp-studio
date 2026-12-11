@@ -185,6 +185,14 @@
   cursor: pointer;
 }
 .sb-chat-toggle:hover, .sb-chat-toggle:focus-visible { color: var(--text); }
+/* One chevron that turns, rather than two icons that swap. */
+.sb-chat-toggle .sb-chat-chev {
+  color: var(--text-faint);
+  transition: rotate var(--dur-slow) var(--ease-nav), color var(--dur-fast) var(--ease);
+}
+.sb-chat-toggle[aria-expanded="true"] .sb-chat-chev { rotate: 90deg; }
+.sb-chat-toggle:hover .sb-chat-chev { color: var(--text-3); }
+#chatSectionRows:not([hidden]) { animation: var(--motion-unfold); }
 #chatSection { margin-bottom: var(--sp-6); }
 #chatSection .thread { padding-inline-start: var(--sp-8); }
 #projectList .sb-head-actions { opacity: 1; }

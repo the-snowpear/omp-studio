@@ -974,7 +974,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
               <h2 id="chatSectionTitle"><button className="sb-chat-toggle" type="button"
                 aria-expanded={chrome.expandedProjects.has(CHAT_WORKSPACE_ID)} aria-controls="chatSectionRows"
                 onClick={() => chrome.onToggleProject({ id: CHAT_WORKSPACE_ID, name: t("pureChat.group") })}>
-                {t("pureChat.group")}<Icon name={chrome.expandedProjects.has(CHAT_WORKSPACE_ID) ? "chevron-d" : "chevron-r"} extra="sm" />
+                <span>{t("pureChat.group")}</span><Icon name="chevron-r" extra="sm sb-chat-chev" />
               </button></h2>
               <div className="sb-head-actions"><button type="button" className="icon-btn" aria-label={t("pureChat.start")}
                 data-tip={t("pureChat.start")} onClick={() => chrome.onNewPureChat?.()}><Icon name="plus" extra="sm" /></button></div>

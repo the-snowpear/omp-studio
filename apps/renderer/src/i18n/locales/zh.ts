@@ -3,7 +3,7 @@ type DeepString<T> = { readonly [K in keyof T]: T[K] extends string ? string : D
 
 const zhRaw = {
   chatComposer: chatComposerZh,
-  pureChat: { updateHost: "请更新本机 Host 以打开此纯对话会话。", group: "纯对话", start: "开始纯对话", continue: "在项目中继续…" },
+  pureChat: { updateHost: "请更新本机 Host 以打开此纯对话会话。", group: "纯对话", start: "开始纯对话", continue: "在项目中继续…", continueHint: "选择一个项目，这段对话会作为新的 Agent 会话在其中继续。", continueSource: "当前对话", noProjects: "先打开一个本地项目，再把对话转到项目里继续。", forkFailed: "分叉失败" },
   conversationTree: {
     reasons: { unsafe_path: "无法安全恢复此路径", history_gap: "文件修改历史不完整", binary_or_too_large: "未记录二进制或超大文件快照", too_large: "文件超过 8 MiB", binary: "二进制文件没有可恢复文本", unreadable: "无法读取文件" },
     rewind: "回退到此消息", forkUser: "从此消息前分叉新会话", forkAssistant: "从此回复分叉新会话", forkHead: "Fork 当前对话",

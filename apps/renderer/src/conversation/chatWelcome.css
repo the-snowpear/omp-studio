@@ -1,158 +1,289 @@
-.chat-welcome {
-  width: min(100%, 32rem);
-  margin-inline: auto;
-  padding-block: var(--sp-16) var(--sp-32);
-  display: grid;
-  justify-items: center;
-  gap: var(--sp-24);
-  text-align: center;
-  animation: var(--motion-reveal);
+/* ============================================================
+   新会话欢迎区：Agent / Chat 类型切换 + 纯对话欢迎页
+   ------------------------------------------------------------
+   纯对话页不另起一套样式，直接用 Agent 欢迎页（.convo-empty，见
+   workbench.css）的骨架：同一尺寸、同一位置的巨型描边水印，同一字号的
+   标题与副标题，同一种扁平的「最近」列表。两页只差三处：水印的图形
+   （π ↔ 对话气泡）、类型色（品牌紫 ↔ 蓝），以及标题下面那一块内容。
+
+   切换时每个部分各走各的路线（全部时长、曲线取自 tokens.css / motion.css）：
+   - 切换器：滑块平移到新的一格（--dur-slow，--ease-nav），文字和图标颜色
+     随之渐变。
+   - 画布光晕：注册过的颜色 --ce-glow 在紫与蓝之间过渡，背景不会闪一下。
+   - 水印：两张图叠在同一个格子里原地交叉淡化，新图从 0.96 轻轻放大到位，
+     不左右移动（它是背景，移动会显得晃）。
+   - 标题、副标题、下方内容：旧的一块朝被点 tab 的反方向退出（--dur-fast，
+     --ease-in），新的一块从被点的那一侧滑入，按拍子依次到位。
+   - 页面高度：新旧两页叠在同一个格子里，旧页退场期间不会塌陷；欢迎区
+     顶端对齐，切换器因此始终停在同一位置，不会上下跳。
+   ============================================================ */
+
+.conversation-draft-welcome,
+.convo-empty[data-kind] {
+  --kind: var(--accent);
+  --kind-soft: var(--accent-softer);
+}
+.conversation-draft-welcome[data-kind="chat"],
+.convo-empty[data-kind="chat"] {
+  --kind: var(--blue);
+  --kind-soft: var(--blue-soft);
 }
 
-.chat-welcome-switch {
-  display: inline-grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--sp-4);
-  padding: var(--sp-4);
-  max-width: 100%;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--r-8);
+/* ---------- 画布：光晕颜色可过渡 ---------- */
+
+@property --ce-glow {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: rgba(124, 92, 240, 0.06);
+}
+:root .convo-wrap.is-empty > .convo-scroll {
+  --ce-glow: rgba(124, 92, 240, 0.06);
+  background: radial-gradient(620px 340px at 50% 16%, var(--ce-glow), transparent 72%);
+  transition: --ce-glow var(--dur-slower) var(--ease);
+}
+:root[data-theme="dark"] .convo-wrap.is-empty.is-empty > .convo-scroll {
+  --ce-glow: rgba(124, 92, 240, 0.1);
+  background: radial-gradient(620px 340px at 50% 16%, var(--ce-glow), transparent 72%);
+}
+:root .convo-wrap.is-empty > .convo-scroll:has([data-welcome-kind="chat"]) {
+  --ce-glow: color-mix(in srgb, var(--blue) 8%, transparent);
+}
+:root[data-theme="dark"] .convo-wrap.is-empty > .convo-scroll:has([data-welcome-kind="chat"]) {
+  --ce-glow: color-mix(in srgb, var(--blue) 12%, transparent);
 }
 
-.chat-welcome-switch > button {
-  min-width: 0;
-  min-height: 40px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  gap: var(--sp-6);
-  padding-inline: var(--sp-12);
-  border: 1px solid transparent;
-  border-radius: var(--r-6);
-  background: transparent;
-  color: var(--text-2);
-  font-size: var(--fs-14);
-  font-weight: var(--fw-semibold);
-  cursor: pointer;
-  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+/* 有切换器时欢迎区改为顶端对齐：两页高度不同，垂直居中会让切换器随
+   内容高度上下跳。顶部留白取一个随窗口高度变化、但有上下限的值，
+   在常见窗口里和原来居中时的位置差不多。 */
+.convo-wrap.is-empty .convo-doc:has(.conversation-draft-welcome) {
+  margin-block: clamp(var(--sp-8), 5vh, var(--sp-32)) auto;
 }
 
-.chat-welcome-switch > button:hover { color: var(--text); }
-.chat-welcome-switch > button[aria-selected="true"] {
-  background: var(--surface);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-.chat-welcome-switch > button[data-kind="chat"][aria-selected="true"] > .ic { color: var(--blue); }
-.chat-welcome-switch > button[aria-disabled="true"] { color: var(--text-faint); cursor: default; }
-.chat-welcome-switch small { color: var(--text-3); font-size: var(--fs-11); font-weight: var(--fw-regular); }
-
-.chat-welcome-panel {
-  width: 100%;
-  display: grid;
-  justify-items: center;
-  gap: var(--sp-16);
-}
-
-.chat-welcome-hero,
-.chat-welcome-project {
-  display: grid;
-  justify-items: center;
-  gap: var(--sp-8);
-}
-
-.chat-welcome-glyph {
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-  color: var(--text-2);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--r-8);
-  font: var(--fw-semibold) var(--fs-22) / 1 var(--font-mono);
-}
-
-.chat-welcome-hero[data-kind="chat"] .chat-welcome-glyph {
-  color: var(--blue);
-  background: var(--blue-soft);
-}
-.chat-welcome-glyph > .ic { width: 23px; height: 23px; }
-
-.chat-welcome-hero > h1 {
-  margin: 0;
-  font-size: var(--fs-22);
-  font-weight: var(--fw-semibold);
-  line-height: 1.25;
-}
-
-.chat-welcome-hero > p,
-.chat-welcome-project > p,
-.chat-welcome-note {
-  margin: 0;
-  max-width: 37ch;
-  color: var(--text-2);
-  font-size: var(--fs-14);
-  line-height: 1.55;
-  text-wrap: pretty;
-}
-
-.chat-welcome-note { color: var(--text-3); font-size: var(--fs-12); }
-
-.chat-welcome-recents {
-  width: min(100%, 27rem);
-  display: grid;
-  gap: var(--sp-6);
-  margin-top: var(--sp-8);
-}
-
-.chat-welcome-recents > header,
-.chat-welcome-recents h2 {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-8);
-}
-
-.chat-welcome-recents > header { justify-content: space-between; }
-.chat-welcome-recents h2 { margin: 0; font-size: var(--fs-12); color: var(--text-2); }
-
-.chat-welcome-recent {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-8);
-  min-width: 0;
-  min-height: 38px;
-  padding-inline: var(--sp-10);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-6);
-  color: var(--text-2);
-  cursor: pointer;
-  text-align: left;
-  font-size: var(--fs-12);
-  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
-}
-
-.chat-welcome-recent:hover { background: var(--surface-2); border-color: var(--border-strong); }
-.chat-welcome-recent > .ic:first-child { color: var(--blue); }
-.chat-welcome-recent > span {
-  min-width: 0;
-  flex: 1;
-  color: var(--text);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.chat-welcome-recent > time { color: var(--text-3); font-size: var(--fs-11); }
-.chat-welcome :is(button, a):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+/* ---------- 外框 ---------- */
 
 .conversation-draft-welcome {
   display: grid;
   justify-items: center;
-  gap: var(--sp-8);
-  padding-block-start: var(--sp-8);
+  gap: var(--sp-6);
 }
-.conversation-draft-welcome > [role="tabpanel"] { width: 100%; min-width: 0; }
-.conversation-draft-welcome .chat-welcome-note { margin-inline: auto; text-align: center; }
-.conversation-draft-welcome .chat-welcome-switch > button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.conversation-draft-welcome > .cw-stage { width: 100%; min-width: 0; }
+
+/* 一行说明：Host 不支持纯对话 / Runtime 未连接。 */
+.ce-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  margin: 0 auto var(--sp-20);
+  padding: var(--sp-4) var(--sp-10);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+}
+.ce-note .icon { flex: none; width: 12px; height: 12px; color: var(--text-3); }
+.ce-note .dot { flex: none; }
+.conversation-draft-welcome > .ce-note { margin-block-end: 0; animation: var(--motion-reveal); }
+
+/* ---------- 分段切换器 ---------- */
+
+.chat-welcome-switch {
+  --seg-pad: 3px;
+  position: relative;
+  z-index: 1;
+  isolation: isolate;
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 100%;
+  padding: var(--seg-pad);
+  background: color-mix(in srgb, var(--surface-2) 80%, transparent);
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  --enter-y: calc(var(--shift-sm) * -1);
+  animation: omp-enter var(--dur-hero) var(--ease-out) backwards;
+}
+/* 滑块：一块白底胶囊在两格之间平移；描边颜色跟着类型色走。 */
+.chat-welcome-switch::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset-block: var(--seg-pad);
+  inset-inline-start: var(--seg-pad);
+  width: calc(50% - var(--seg-pad));
+  border-radius: var(--r-full);
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--kind) 30%, var(--border-strong)),
+    0 1px 2px color-mix(in srgb, var(--kind) 12%, transparent);
+  transition:
+    translate var(--dur-slow) var(--ease-nav),
+    box-shadow var(--dur-slow) var(--ease);
+}
+.chat-welcome-switch[data-active="chat"]::before { translate: 100% 0; }
+.chat-welcome-switch[data-active="chat"]:dir(rtl)::before { translate: -100% 0; }
+
+.chat-welcome-switch > button {
+  min-width: 0;
+  min-height: 32px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--sp-6);
+  padding-inline: var(--sp-14) var(--sp-16);
+  border: 0;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-slow) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+.chat-welcome-switch > button > .icon { transition: color var(--dur-slow) var(--ease); }
+.chat-welcome-switch > button > span { transition: scale var(--dur-tactile) var(--ease); }
+.chat-welcome-switch > button:hover { color: var(--text); }
+.chat-welcome-switch > button:active > span { scale: 0.97; }
+.chat-welcome-switch > button[aria-selected="true"] { color: var(--text); }
+.chat-welcome-switch > button[data-kind="agent"][aria-selected="true"] > .icon { color: var(--accent); }
+.chat-welcome-switch > button[data-kind="chat"][aria-selected="true"] > .icon { color: var(--blue); }
+.chat-welcome-switch > button[aria-disabled="true"] { color: var(--text-faint); cursor: not-allowed; }
+.chat-welcome-switch small {
+  color: var(--text-faint);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-regular);
+  transition: color var(--dur-slow) var(--ease);
+}
+.chat-welcome-switch > button[aria-selected="true"] small { color: var(--text-3); }
+/* 键盘焦点：一圈柔和的圆角光环，不用方形的 outline。 */
+.chat-welcome-switch > button:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--kind) 40%, transparent);
+}
+
+/* ---------- 切换舞台：新旧两页叠放在同一格 ---------- */
+
+.cw-stage { display: grid; }
+.cw-layer { grid-area: 1 / 1; min-width: 0; }
+/* 朝 Chat（右侧）切：旧页往左退，新页从右侧进；朝 Agent 切则反过来。 */
+.cw-stage[data-dir="fwd"] { --cw-in: var(--shift-md); --cw-out: calc(var(--shift-sm) * -1); }
+.cw-stage[data-dir="back"] { --cw-in: calc(var(--shift-md) * -1); --cw-out: var(--shift-sm); }
+.cw-stage[data-dir="fwd"]:dir(rtl) { --cw-in: calc(var(--shift-md) * -1); --cw-out: var(--shift-sm); }
+.cw-stage[data-dir="back"]:dir(rtl) { --cw-in: var(--shift-md); --cw-out: calc(var(--shift-sm) * -1); }
+
+/* 退场：文字块快速淡出并让开；水印原地慢一点淡出，与新水印交叉。 */
+.cw-layer[data-state="leave"] { pointer-events: none; }
+.cw-layer[data-state="leave"] :is(.ce-anim, .ce-heat-board) {
+  --exit-x: var(--cw-out);
+  --exit-y: 0px;
+  animation: omp-exit var(--dur-fast) var(--ease-in) forwards;
+}
+.cw-layer[data-state="leave"] .ce-mark {
+  --exit-x: 0px;
+  animation: omp-exit var(--dur-slow) var(--ease) forwards;
+}
+
+/* 入场（切换后）：比首次进入页面更紧凑——旧页让开一个触感拍之后开始，
+   每拍只隔半个 --stagger。 */
+.cw-layer[data-state="enter"][data-swap] .ce-anim {
+  --enter-x: var(--cw-in);
+  --enter-y: 0px;
+  animation: omp-enter var(--dur-slower) var(--ease-out) backwards;
+  animation-delay: calc(var(--dur-tactile) + var(--beat, 0) * var(--stagger) / 2);
+}
+.cw-layer[data-state="enter"][data-swap] .ce-mark {
+  --bloom-from: 0.96;
+  animation: omp-bloom-in var(--dur-slower) var(--ease-out) backwards;
+  animation-delay: 0s;
+}
+/* 热力图：网格与月份随第一拍淡入，格子沿对角线铺开，但整体快一倍；
+   扫光只在第一次进入页面时播放。 */
+.cw-layer[data-state="enter"][data-swap] :is(.ce-heat-months, .ce-heat-days, .ce-heat-cells) {
+  animation-duration: var(--dur-slow);
+  animation-delay: calc(var(--dur-tactile) + var(--stagger) * 3);
+}
+.cw-layer[data-state="enter"][data-swap] .ce-hc {
+  animation-duration: var(--dur-slower);
+  animation-delay: calc(var(--dur-tactile) + var(--stagger) * (3 + var(--cw) / 8 + var(--cd) / 16));
+}
+.cw-layer[data-state="enter"][data-swap] .ce-hc:nth-child(n+61),
+.cw-layer[data-state="enter"][data-swap] .ce-hc.is-future { animation: none; }
+.cw-layer[data-state="enter"][data-swap] .ce-heat-cells::after { animation: none; }
+
+/* ---------- 纯对话页：与 Agent 页同骨架，只换类型色 ---------- */
+
+.ce-chat-glyph {
+  fill: none;
+  stroke: url(#chatStroke);
+  stroke-width: 12;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  opacity: 0.94;
+}
+.convo-empty[data-kind] .ce-sub {
+  max-width: 34rem;
+  text-wrap: balance;
+}
+.convo-empty[data-kind] .ce-history {
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.convo-empty[data-kind="chat"] .ce-history:hover,
+.convo-empty[data-kind="chat"] .ce-history:focus-visible {
+  color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 8%, transparent);
+}
+.convo-empty[data-kind] .ce-history:focus-visible,
+.convo-empty[data-kind] .ce-row:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--kind) 35%, transparent);
+}
+.convo-empty[data-kind="chat"] .ce-row { transition: background var(--dur-fast) var(--ease); }
+.convo-empty[data-kind="chat"] .ce-row .dot.blue { opacity: 0.7; transition: opacity var(--dur-fast) var(--ease); }
+.convo-empty[data-kind="chat"] .ce-row:hover .dot.blue,
+.convo-empty[data-kind="chat"] .ce-row:focus-visible .dot.blue { opacity: 1; }
+.convo-empty[data-kind="chat"] .ce-recent-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+}
+.convo-empty[data-kind="chat"] .ce-row-meta { font-variant-numeric: tabular-nums; }
+
+/* ---------- Agent 未选项目：同一页面，下方换成选择文件夹 ---------- */
+
+.ce-setup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-10);
+  width: min(100%, 26rem);
+  margin: 0 auto;
+  padding: var(--sp-20) var(--sp-24);
+  border: 1px dashed color-mix(in srgb, var(--accent) 30%, var(--border-strong));
+  border-radius: var(--r-12);
+  background: color-mix(in srgb, var(--accent) 3%, var(--surface));
+}
+.ce-setup-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--r-8);
+  color: var(--accent);
+  background: var(--accent-softer);
+}
+.ce-setup-icon .icon { width: 17px; height: 17px; }
+.ce-setup p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+.ce-setup .btn { margin-top: var(--sp-4); }
+
+/* ---------- 输入区跟着切换 ----------
+   Agent 的项目条在输入框上方，切回 Agent 时从输入框后面升起，而不是
+   一下子冒出来。 */
+.composer-region > .ctx-strip {
+  --enter-y: var(--shift-sm);
+  animation: omp-enter var(--dur-slow) var(--ease-out) backwards;
+}
