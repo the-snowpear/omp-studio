@@ -2373,11 +2373,82 @@ index 99b312a3e6..4d3b550054 100644
  		session: entry.toolSession,
  		parentToolCallId: entry.parentToolCallId,
  		signal: entry.signal,
+diff --git a/packages/coding-agent/src/extensibility/extensions/agent-run.ts b/packages/coding-agent/src/extensibility/extensions/agent-run.ts
+index 33492c77f7..fb8b05051f 100644
+--- a/packages/coding-agent/src/extensibility/extensions/agent-run.ts
++++ b/packages/coding-agent/src/extensibility/extensions/agent-run.ts
+@@ -116,7 +116,10 @@ export async function startExtensionAgent(
+ 			suppressBreadcrumb: true,
+ 		});
+ 		// Marks the transcript as one driven elsewhere, for a scan after a restart (it never gets a `session_init`).
+-		transcript.appendCustomEntry(EXTENSION_AGENT_ENTRY, { agent });
++		transcript.appendCustomEntry(EXTENSION_AGENT_ENTRY, {
++			agent,
++			extension: { ...host.extension, steer: !!spec.onMessage, followUp: !!spec.onFollowUp },
++		});
+ 		// A new session file is written lazily, at its first assistant message; readers need it now.
+ 		try {
+ 			await transcript.ensureOnDisk();
+@@ -146,7 +149,11 @@ export async function startExtensionAgent(
+ 			sessionStorage: sessionFile ? customSessionStorage(storage) : undefined,
+ 			status: "running",
+ 			activity: description,
+-			history: { agent, resolvedModel: model },
++			history: {
++				agent,
++				resolvedModel: model,
++				extension: { ...host.extension, steer: !!spec.onMessage, followUp: !!spec.onFollowUp },
++			},
+ 			runsElsewhere: true,
+ 		},
+ 		null,
+@@ -500,7 +507,12 @@ export async function startExtensionAgent(
+ 		if (wasIdle) registry.setStatus(id, "running", ref);
+ 		try {
+ 			// A held `<id>` job id gets a `-N` suffix, which `agentRunOf` maps back to this agent.
+-			turnJobId = manager.register("task", description ?? id, body, { id, ownerId, agentId: id });
++			turnJobId = manager.register("task", description ?? id, body, {
++				id,
++				ownerId,
++				agentId: id,
++				extension: host.extension ?? {},
++			});
+ 		} catch (error) {
+ 			if (wasIdle) {
+ 				phase = "idle";
+diff --git a/packages/coding-agent/src/extensibility/extensions/async-jobs.ts b/packages/coding-agent/src/extensibility/extensions/async-jobs.ts
+index cc43c191a9..12b4d62ffb 100644
+--- a/packages/coding-agent/src/extensibility/extensions/async-jobs.ts
++++ b/packages/coding-agent/src/extensibility/extensions/async-jobs.ts
+@@ -19,6 +19,7 @@ import type { ExtensionAsyncJobRunContext } from "./types";
+ 
+ /** Where an extension job registers and whom it delivers to. */
+ export interface ExtensionJobHost {
++	extension?: { id?: string; name?: string };
+ 	manager: Pick<AsyncJobManagerApi, "register">;
+ 	/** Agent that owns the job: waits on it, receives its result, may cancel it. */
+ 	ownerId: string;
+@@ -109,6 +110,7 @@ export function startExtensionJob(
+ 	const body: AsyncJobRun = ({ jobId, signal, reportProgress }) =>
+ 		capExtensionJobOutcome(() => run(extensionJobRunContext(jobId, signal, reportProgress)), cap);
+ 	return host.manager.register("extension", extensionJobText(label), body, {
++		extension: host.extension,
+ 		ownerId: host.ownerId,
+ 		intent: options?.intent ? extensionJobText(options.intent) : undefined,
+ 	});
 diff --git a/packages/coding-agent/src/extensibility/extensions/runner.ts b/packages/coding-agent/src/extensibility/extensions/runner.ts
-index aa08de170f..e9f436d732 100644
+index aa08de170f..365a243694 100644
 --- a/packages/coding-agent/src/extensibility/extensions/runner.ts
 +++ b/packages/coding-agent/src/extensibility/extensions/runner.ts
-@@ -593,6 +593,12 @@ interface DeliveryTurn {
+@@ -1,6 +1,7 @@
+ /**
+  * Extension runner - executes extensions and manages their lifecycle.
+  */
++import { basename as extensionBasename } from "node:path";
+ import { AsyncLocalStorage } from "node:async_hooks";
+ import {
+ 	type AgentMessage,
+@@ -593,6 +594,12 @@ interface DeliveryTurn {
  }
  
  /** A todo list on its way to a backend: what the session committed, for which backend and session. */
@@ -2390,7 +2461,7 @@ index aa08de170f..e9f436d732 100644
  interface TodoBackendList {
  	backend: string;
  	sessionId: string;
-@@ -643,12 +649,29 @@ export class ExtensionRunner {
+@@ -643,12 +650,29 @@ export class ExtensionRunner {
  	#toolApprovalPreviewWaiter?: (toolCallId: string) => Promise<void>;
  	/** Grant keys (see `sessionApprovalScope`) approved "for this session", each prefixed by the session it covers. */
  	#sessionApprovals = new Set<string>();
@@ -2422,7 +2493,7 @@ index aa08de170f..e9f436d732 100644
  	#trackUserWait?: UserWaitTracker;
  	#errorListeners: Set<ExtensionErrorListener> = new Set();
  	#getModel: () => Model | undefined = () => undefined;
-@@ -711,6 +734,7 @@ export class ExtensionRunner {
+@@ -711,6 +735,7 @@ export class ExtensionRunner {
  	#sessionStartEvent: RunnerEmitEvent | undefined;
  	/** The newest todo list not yet handed to its backend; see {@link syncTodoBackend}. */
  	#todoPending: TodoBackendList | undefined;
@@ -2430,7 +2501,7 @@ index aa08de170f..e9f436d732 100644
  	/** Tail of the todo backend calls, which run one at a time. Never rejects. */
  	#todoCalls: Promise<void> = Promise.resolve();
  	/** A delivery is queued and has not started: a list set meanwhile goes out with it. */
-@@ -1026,6 +1050,35 @@ export class ExtensionRunner {
+@@ -1026,6 +1051,35 @@ export class ExtensionRunner {
  		return this.#toolCallPreflight?.judge?.(purpose, settingsOverride);
  	}
  
@@ -2466,7 +2537,25 @@ index aa08de170f..e9f436d732 100644
  	initialize(
  		actions: ExtensionActions,
  		contextActions: ExtensionContextActions,
-@@ -1785,8 +1838,8 @@ export class ExtensionRunner {
+@@ -1313,7 +1367,7 @@ export class ExtensionRunner {
+ 			this.#fileFallbackDisposers.push(
+ 				addFileWriteFallback(async req => {
+ 					if (this.#suspendedExtensions.has(ext)) return false;
+-					const ctx = this.createContext();
++					const ctx = this.createContext(undefined, undefined, this.agent, ext);
+ 					ctx.ui = this.#uiForOwner(this.#uiContext, ext.resolvedPath);
+ 					for (const handler of ext.fileWriteFallbackHandlers) {
+ 						try {
+@@ -1333,7 +1387,7 @@ export class ExtensionRunner {
+ 			this.#fileFallbackDisposers.push(
+ 				addFileDeleteFallback(async req => {
+ 					if (this.#suspendedExtensions.has(ext)) return false;
+-					const ctx = this.createContext();
++					const ctx = this.createContext(undefined, undefined, this.agent, ext);
+ 					ctx.ui = this.#uiForOwner(this.#uiContext, ext.resolvedPath);
+ 					for (const handler of ext.fileDeleteFallbackHandlers) {
+ 						try {
+@@ -1785,8 +1839,8 @@ export class ExtensionRunner {
  	}
  
  	/** Link schemes claimed with `registerLinkScheme`; none while `extensionRenderers.assistantText` is off. */
@@ -2477,7 +2566,7 @@ index aa08de170f..e9f436d732 100644
  		const owners = new Map<string, Extension>();
  		for (const ext of this.#drawingExtensions()) {
  			for (const scheme of ext.linkSchemes) {
-@@ -1805,6 +1858,10 @@ export class ExtensionRunner {
+@@ -1805,6 +1859,10 @@ export class ExtensionRunner {
  		return [...owners.keys()];
  	}
  
@@ -2488,7 +2577,7 @@ index aa08de170f..e9f436d732 100644
  	/** Todo backends by id. When extensions reuse an id, the first one loaded keeps it. */
  	getTodoBackends(): Map<string, { extension: Extension; definition: TodoBackendDefinition }> {
  		const backends = new Map<string, { extension: Extension; definition: TodoBackendDefinition }>();
-@@ -1825,6 +1882,7 @@ export class ExtensionRunner {
+@@ -1825,6 +1883,7 @@ export class ExtensionRunner {
  	syncTodoBackend(backend: string, phases: TodoPhase[]): void {
  		if (this.#todoClosed) return;
  		this.#todoPending = { backend, phases, sessionId: this.sessionManager.getSessionId() };
@@ -2496,7 +2585,7 @@ index aa08de170f..e9f436d732 100644
  		if (this.#sessionStartEvent) this.#queueTodoBackendCall();
  	}
  
-@@ -1992,6 +2050,7 @@ export class ExtensionRunner {
+@@ -1992,6 +2051,7 @@ export class ExtensionRunner {
  		if (!pending || pending.sessionId !== this.sessionManager.getSessionId()) return;
  		const owner = this.getTodoBackends().get(pending.backend);
  		if (!owner) {
@@ -2504,7 +2593,7 @@ index aa08de170f..e9f436d732 100644
  			if (this.#reportedTodoBackend === pending.backend) return;
  			this.#reportedTodoBackend = pending.backend;
  			this.emitError({
-@@ -2011,8 +2070,11 @@ export class ExtensionRunner {
+@@ -2011,8 +2071,11 @@ export class ExtensionRunner {
  			(sent === "none"
  				? pending.phases.length === 0
  				: sent?.extension === extension && sent.definition === definition && Bun.deepEquals(sent.list, pending))
@@ -2517,7 +2606,7 @@ index aa08de170f..e9f436d732 100644
  		this.#todoSent = undefined;
  		const taken = await this.#runHandlerWithTimeout(
  			async (event, ctx) => {
-@@ -2027,6 +2089,8 @@ export class ExtensionRunner {
+@@ -2027,6 +2090,8 @@ export class ExtensionRunner {
  			this.#todoGivenUp.signal,
  		);
  		if (taken) this.#todoSent = { list: pending, extension, definition };
@@ -2526,7 +2615,7 @@ index aa08de170f..e9f436d732 100644
  	}
  
  	/** Report, once per id, the extensions whose registration of the selected id loses to `owner`. */
-@@ -2055,8 +2119,8 @@ export class ExtensionRunner {
+@@ -2055,8 +2120,8 @@ export class ExtensionRunner {
  	 * Like a command or shortcut, a click is the user's own action, and its handler may open a
  	 * dialog: it runs without the event-handler timeout. A failure is reported, not thrown.
  	 */
@@ -2537,6 +2626,119 @@ index aa08de170f..e9f436d732 100644
  		const colon = url.indexOf(":");
  		if (colon <= 0) return false;
  		const scheme = url.slice(0, colon).toLowerCase();
+@@ -2157,6 +2222,7 @@ export class ExtensionRunner {
+ 			onUpdate?: AgentToolUpdateCallback;
+ 		},
+ 		agent: ExtensionAgentIdentity = this.agent,
++		owner: Extension | string | undefined = delegation?.extensionPath,
+ 	): ExtensionContext {
+ 		const getModel = model ? () => model : this.#getModel;
+ 		const runEphemeralTurn = this.#runEphemeralTurnFn;
+@@ -2166,16 +2232,7 @@ export class ExtensionRunner {
+ 		};
+ 		const getSessionModes = () => this.#sessionModes;
+ 		const getSkills = () => this.#skillsView();
+-		const jobManager = this.#asyncJobs?.manager;
+-		const agentAccess = this.#asyncJobs?.agents;
+-		// Jobs and agents belong to this runner's session agent, the only owner here with a delivery sink:
+-		// an advisor-scoped `agent` would strand them where nothing waits, delivers, or cancels.
+-		const jobHost = jobManager && {
+-			manager: jobManager,
+-			ownerId: this.agent.id,
+-			settings: this.settings,
+-			sessionManager: this.sessionManager,
+-		};
++
+ 		return {
+ 			ui: delegation?.extensionPath ? this.#uiForPath(delegation.extensionPath) : this.#uiContext,
+ 			mode: this.#mode,
+@@ -2245,24 +2302,7 @@ export class ExtensionRunner {
+ 					}
+ 				: undefined,
+ 			startLive: this.#startLiveFn,
+-			startAsyncJob: jobHost ? (label, run, options) => startExtensionJob(jobHost, label, run, options) : undefined,
+-			startAgent:
+-				jobHost && agentAccess
+-					? (spec, run) =>
+-							startExtensionAgent(
+-								{
+-									...jobHost,
+-									...agentAccess,
+-									cwd: this.cwd,
+-									onTeardown: close => {
+-										this.#agentTeardowns.add(close);
+-										return () => this.#agentTeardowns.delete(close);
+-									},
+-								},
+-								spec,
+-								run,
+-							)
+-					: undefined,
++			...this.#backgroundOperations(owner),
+ 			localProtocolOptions: this.localProtocolOptions,
+ 			memory: this.#getMemoryFn?.(),
+ 			// A getter, not a value: `createHandlerContext` scopes a handler via `Object.create(ctx)`, and
+@@ -2328,11 +2368,51 @@ export class ExtensionRunner {
+ 		for (const dispose of this.#fileFallbackDisposers.splice(0)) dispose();
+ 	}
+ 
++	#backgroundOperations(owner?: Extension | string): Pick<ExtensionContext, "startAsyncJob" | "startAgent"> {
++		const manager = this.#asyncJobs?.manager;
++		const agentAccess = this.#asyncJobs?.agents;
++		const ext =
++			typeof owner === "string"
++				? this.getLoadedExtensions().find(item => item.path === owner || item.resolvedPath === owner)
++				: owner;
++		const path = ext?.resolvedPath ?? (typeof owner === "string" ? owner : undefined);
++		const jobHost = manager && {
++			manager,
++			// The runner's agent owns the delivery sink, including for tools delegated by an advisor.
++			ownerId: this.agent.id,
++			settings: this.settings,
++			sessionManager: this.sessionManager,
++			extension: path
++				? { id: `extension-${Bun.hash(path).toString(16)}`, name: ext?.label || extensionBasename(path) }
++				: undefined,
++		};
++		return {
++			startAsyncJob: jobHost ? (label, run, options) => startExtensionJob(jobHost, label, run, options) : undefined,
++			startAgent:
++				jobHost && agentAccess
++					? (spec, run) =>
++							startExtensionAgent(
++								{
++									...jobHost,
++									...agentAccess,
++									cwd: this.cwd,
++									onTeardown: close => {
++										this.#agentTeardowns.add(close);
++										return () => this.#agentTeardowns.delete(close);
++									},
++								},
++								spec,
++								run,
++							)
++					: undefined,
++		};
++	}
++
+ 	/** Build the context for a command or shortcut, attributing widgets when it has an extension owner. */
+ 	createCommandContext(extensionPath?: string): ExtensionCommandContext {
+ 		const getSkills = () => this.#skillsView();
+ 		return {
+-			...this.createContext(),
++			...this.createContext(undefined, undefined, this.agent, extensionPath),
+ 			// The spread copied a snapshot; keep the list live across `reload()`.
+ 			get skills() {
+ 				return getSkills();
+@@ -2396,6 +2476,7 @@ export class ExtensionRunner {
+ 									? budget
+ 									: undefined,
+ 							);
++							Object.assign(handlerContext, this.#backgroundOperations(ext));
+ 							result = await this.#toolRegistrationScope.run(registrationScope, () =>
+ 								handler(event, handlerContext),
+ 							);
 diff --git a/packages/coding-agent/src/extensibility/extensions/types.ts b/packages/coding-agent/src/extensibility/extensions/types.ts
 index cbd55d4ed8..88be89bbdd 100644
 --- a/packages/coding-agent/src/extensibility/extensions/types.ts
@@ -5337,7 +5539,7 @@ index b4ba0e1aeb..a345d03d0e 100644
  
  /** Whether `cdpUrl` names this machine; a browser behind any other endpoint may be on another OS. */
 diff --git a/packages/coding-agent/src/tools/browser/relay/native-host-manifest.ts b/packages/coding-agent/src/tools/browser/relay/native-host-manifest.ts
-index afca9b9bc3..eba6bc2e6b 100644
+index afca9b9bc3..69a32212b2 100644
 --- a/packages/coding-agent/src/tools/browser/relay/native-host-manifest.ts
 +++ b/packages/coding-agent/src/tools/browser/relay/native-host-manifest.ts
 @@ -82,7 +82,11 @@ function manifestPaths(platform: NodeJS.Platform, options: RelayNativeHostOption
@@ -5353,7 +5555,23 @@ index afca9b9bc3..eba6bc2e6b 100644
  	const argv = [...command, "browser-relay", "native-host"];
  	const vars = LAUNCHER_ENV.flatMap(name => {
  		const value = env[name];
-@@ -116,7 +120,7 @@ async function writeLauncher(
+@@ -98,6 +102,15 @@ function launcherText(platform: NodeJS.Platform, command: readonly string[], env
+ 	return `@echo off\r\nsetlocal DisableDelayedExpansion\r\n${sets}${line}\r\nexit /b %errorlevel%\r\n`;
+ }
+ 
++/** Check the installed command while retaining the environment pinned by its installer. */
++export function matchesRelayNativeHostLauncher(
++	script: string,
++	platform: NodeJS.Platform,
++	command: readonly string[],
++): boolean {
++	return script === relayNativeHostLauncherText(platform, command, parseLauncherEnv(script, platform));
++}
++
+ /**
+  * Write the launcher exporting `options.env`'s {@link LAUNCHER_ENV} values. With `keepEnv`, values already in the
+  * launcher survive unless `options.env` sets them: a startup refresh may run from an omp without the user's profile.
+@@ -116,7 +129,7 @@ async function writeLauncher(
  		});
  	const current = pickLauncherEnv(options.env ?? process.env);
  	const env = keepEnv && prior !== null ? { ...parseLauncherEnv(prior, platform), ...current } : current;

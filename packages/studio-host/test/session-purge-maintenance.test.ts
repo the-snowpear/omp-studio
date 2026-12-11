@@ -84,6 +84,7 @@ test("an older or different pinned Runtime is never launched with the private pu
   assert.equal(supportsSessionPurgeMaintenance(supported), true);
   assert.equal(supportsSessionPurgeMaintenance({ ...supported, upstreamVersion: "19.2.1", upstreamCommit: "b55cd1bb664d8ab46ddc77f2a34eb47555dbf1ac" }), true);
   assert.equal(supportsSessionPurgeMaintenance({ ...supported, upstreamVersion: "19.4.3", upstreamCommit: "95ebe3e61da61c2d6e1bfaee8e95f604db5312f0", patchsetVersion: "studio.19" }), true);
+  assert.equal(supportsSessionPurgeMaintenance({ ...supported, upstreamVersion: "19.5.0", upstreamCommit: "a5f826f1852f60006122faf97da8a784dee50396" }), true);
   let launches = 0;
   for (const manifest of [
     { ...supported, upstreamVersion: "18.19.0" },

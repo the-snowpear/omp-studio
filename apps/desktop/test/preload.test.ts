@@ -537,6 +537,7 @@ describe("createOmpStudioChromeApi: fixed named surface, frozen object", () => {
       "openProjectDirectory",
       "openProjectInEditor",
       "openUrl",
+      "pickDirectory",
       "pickPlanSavePath",
       "reportPayloadHealth",
       "reportPerformanceSample",

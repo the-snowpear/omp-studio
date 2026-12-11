@@ -1,5 +1,5 @@
 diff --git a/packages/coding-agent/src/async/job-manager.ts b/packages/coding-agent/src/async/job-manager.ts
-index a7021b4ebf..218257fb17 100644
+index a7021b4ebf..5e2488a941 100644
 --- a/packages/coding-agent/src/async/job-manager.ts
 +++ b/packages/coding-agent/src/async/job-manager.ts
 @@ -111,6 +111,16 @@ export class AsyncJobError extends Error {
@@ -19,7 +19,15 @@ index a7021b4ebf..218257fb17 100644
  	/** Images recovered from command output, independent of text truncation. */
  	images?: ImageContent[];
  	/** Tool output metadata needed when a completion is delivered or recovered later. */
-@@ -261,6 +271,8 @@ export interface AsyncJob {
+@@ -158,6 +168,7 @@ export interface EvictedJob {
+ }
+ 
+ export interface AsyncJob {
++	extension?: { id?: string; name?: string };
+ 	readonly generation: number;
+ 	origin?: AsyncJobOrigin;
+ 	holdsRun?: boolean;
+@@ -261,6 +272,8 @@ export interface AsyncJob {
  export interface AsyncJobProcess {
  	/** Stable PID of a lone external eligible for service adoption, never a pipeline stage. */
  	readonly adoptablePid?: number;
@@ -28,7 +36,15 @@ index a7021b4ebf..218257fb17 100644
  	/** Full command line; the job label is cut to 120 characters. */
  	readonly command: string;
  	/** Directory the command started in. */
-@@ -728,6 +740,10 @@ export class AsyncJobManager implements AsyncJobManagerApi {
+@@ -382,6 +395,7 @@ export interface AsyncJobReapResult {
+ }
+ 
+ export interface AsyncJobRegisterOptions {
++	extension?: { id?: string; name?: string };
+ 	/** Inherit the executing launcher's live owner on the registry thread, including a concurrent handoff. */
+ 	parentJob?: Pick<AsyncJob, "id" | "generation">;
+ 	origin?: AsyncJobOrigin;
+@@ -728,6 +742,10 @@ export class AsyncJobManager implements AsyncJobManagerApi {
  		return Math.max(1, Math.floor(value ?? DEFAULT_MAX_RUNNING_JOBS));
  	}
  
@@ -39,6 +55,14 @@ index a7021b4ebf..218257fb17 100644
  	/** True when the running-job count has reached the configured cap. */
  	get atCapacity(): boolean {
  		return this.availableSlots === 0;
+@@ -810,6 +828,7 @@ export class AsyncJobManager implements AsyncJobManagerApi {
+ 			generation: this.#nextGeneration++,
+ 			status: "running",
+ 			startTime,
++			...(options?.extension ? { extension: options.extension } : {}),
+ 			origin: options?.origin ?? (type === "bash" ? "command" : type === "eval" ? "eval" : undefined),
+ 			holdsRun: options?.holdsRun,
+ 			deadlineAt: options?.deadlineAt,
 diff --git a/packages/coding-agent/src/commit/selective/apply.ts b/packages/coding-agent/src/commit/selective/apply.ts
 index 1dcc5002bd..99b7bc9b1a 100644
 --- a/packages/coding-agent/src/commit/selective/apply.ts
@@ -1126,7 +1150,7 @@ index fd35b72257..f340b77eb0 100644
  		this.#abort = abort;
  		const source: PredictionSource = {
 diff --git a/packages/coding-agent/src/modes/controllers/tan-command-controller.ts b/packages/coding-agent/src/modes/controllers/tan-command-controller.ts
-index 3adf55ab80..5f49155372 100644
+index 3adf55ab80..c8880e1efb 100644
 --- a/packages/coding-agent/src/modes/controllers/tan-command-controller.ts
 +++ b/packages/coding-agent/src/modes/controllers/tan-command-controller.ts
 @@ -84,7 +84,7 @@ function tanNameFromTitle(title: string): string | undefined {
@@ -1138,6 +1162,15 @@ index 3adf55ab80..5f49155372 100644
  	const timeout = AbortSignal.timeout(TAN_NAME_TIMEOUT_MS);
  	try {
  		const context = tanNameContext(work, session.messages);
+@@ -101,7 +101,7 @@ async function generateTanName(session: AgentSession, work: string): Promise<str
+  * Publish a finished tan's report as its `<id>.md` in `dir`, which `agent://<id>` serves as a
+  * subagent's output; `false` when the write failed or the tan was cancelled during it.
+  */
+-async function publishTanReport(dir: string, id: string, report: string, signal: AbortSignal): Promise<boolean> {
++export async function publishTanReport(dir: string, id: string, report: string, signal: AbortSignal): Promise<boolean> {
+ 	const file = path.join(dir, `${id}.md`);
+ 	try {
+ 		// A message output has no sidecar; an orphan `<id>.json` left beside it would
 diff --git a/packages/coding-agent/src/modes/interactive-mode.ts b/packages/coding-agent/src/modes/interactive-mode.ts
 index 9c4a236908..ee1aa18986 100644
 --- a/packages/coding-agent/src/modes/interactive-mode.ts
@@ -1684,6 +1717,19 @@ index 77f65857ca..5fe05b3ead 100644
 +	pause(): { pauseEpoch: number };
 +	resume(epoch: number): { heldMs: number };
 +}
+diff --git a/packages/coding-agent/src/modes/view-model/status-line/host.ts b/packages/coding-agent/src/modes/view-model/status-line/host.ts
+index 82cf74169f..bc52c02b3c 100644
+--- a/packages/coding-agent/src/modes/view-model/status-line/host.ts
++++ b/packages/coding-agent/src/modes/view-model/status-line/host.ts
+@@ -67,6 +67,8 @@ export interface PromptCacheStatus {
+ 	ttlMs?: number;
+ 	/** When the entry lapses: its lifetime after the last touch, or later while a keepalive holds it. Undefined with `ttlMs`. */
+ 	expiresAt?: number;
++	/** The provider currently holds this entry through a confirmed cache renewal. */
++	keepaliveActive?: boolean;
+ 	/** Prompt tokens of the request that wrote or last read the entry: what a warm cache serves. */
+ 	cachedTokens: number;
+ 	/** Estimated prompt tokens of the next request. */
 diff --git a/packages/coding-agent/src/slash-commands/builtin-commit.ts b/packages/coding-agent/src/slash-commands/builtin-commit.ts
 index 15bb997b47..8a1d1d60ee 100644
 --- a/packages/coding-agent/src/slash-commands/builtin-commit.ts
@@ -1781,7 +1827,7 @@ index 0027ab7ef7..db7e53dd93 100644
  	}
  }
 diff --git a/packages/coding-agent/src/thread/services/async-jobs-protocol.ts b/packages/coding-agent/src/thread/services/async-jobs-protocol.ts
-index 5a4919dd1f..0b844e6a30 100644
+index 5a4919dd1f..2743ec00db 100644
 --- a/packages/coding-agent/src/thread/services/async-jobs-protocol.ts
 +++ b/packages/coding-agent/src/thread/services/async-jobs-protocol.ts
 @@ -1,3 +1,4 @@
@@ -1789,7 +1835,15 @@ index 5a4919dd1f..0b844e6a30 100644
  /**
   * Wire protocol of the root `AsyncJobManager` a subagent worker reaches by
   * reference (kind `"async-job-manager"`).
-@@ -89,13 +90,34 @@ export interface JobFeedSource {
+@@ -40,6 +41,7 @@ export const ASYNC_JOB_MANAGER_KIND = "async-job-manager";
+ 
+ /** Cloneable projection of one job row. */
+ export interface AsyncJobWire {
++	readonly extension?: AsyncJob["extension"];
+ 	readonly generation: number;
+ 	readonly origin?: AsyncJob["origin"];
+ 	readonly holdsRun?: boolean;
+@@ -89,13 +91,34 @@ export interface JobFeedSource {
  
  /** What changed in a worker-registered job's process and widget inputs. */
  export interface JobFeedDelta {
@@ -1824,8 +1878,16 @@ index 5a4919dd1f..0b844e6a30 100644
  	readonly process?: { readonly command: string; readonly cwd: string; readonly adoptablePid?: number };
  	/** Present when the job offers widget inputs; their brief at registration. */
  	readonly brief?: JobWidgetBrief;
+@@ -110,6 +133,7 @@ export interface WireOutputSet {
+ 
+ /** Registration options as they cross: live inputs replaced by {@link WireJobFeed}. */
+ export interface WireRegisterOptions {
++	readonly extension?: AsyncJob["extension"];
+ 	readonly parentJob?: Pick<AsyncJob, "id" | "generation">;
+ 	readonly origin?: AsyncJob["origin"];
+ 	readonly holdsRun?: boolean;
 diff --git a/packages/coding-agent/src/thread/services/async-jobs-remote.ts b/packages/coding-agent/src/thread/services/async-jobs-remote.ts
-index 07f274cbfc..2e0b2fb145 100644
+index 07f274cbfc..acedfdb01b 100644
 --- a/packages/coding-agent/src/thread/services/async-jobs-remote.ts
 +++ b/packages/coding-agent/src/thread/services/async-jobs-remote.ts
 @@ -37,6 +37,7 @@ import { TailCursorStore } from "../../async/wait-output";
@@ -1881,8 +1943,32 @@ index 07f274cbfc..2e0b2fb145 100644
  	}
  }
  
+@@ -103,6 +124,7 @@ class WorkerJobFeed {
+ export class RemoteAsyncJob implements AsyncJob {
+ 	readonly generation: number;
+ 	readonly origin?: AsyncJob["origin"];
++	readonly extension?: AsyncJob["extension"];
+ 	readonly holdsRun?: boolean;
+ 	readonly deadlineAt?: number;
+ 	readonly quietEligible?: boolean;
+@@ -140,6 +162,7 @@ export class RemoteAsyncJob implements AsyncJob {
+ 		this.startTime = wire.startTime;
+ 		this.generation = wire.generation;
+ 		this.origin = wire.origin;
++		this.extension = wire.extension;
+ 		this.holdsRun = wire.holdsRun;
+ 		this.deadlineAt = wire.deadlineAt;
+ 		this.quietEligible = wire.quietEligible;
+@@ -358,6 +381,7 @@ export class RemoteAsyncJobManager
+ 			intent: options?.intent,
+ 			feed: feed?.wire(),
+ 			origin: options?.origin,
++			extension: options?.extension,
+ 			holdsRun: options?.holdsRun,
+ 			deadlineAt: options?.deadlineAt,
+ 			quietEligible: options?.quietEligible,
 diff --git a/packages/coding-agent/src/thread/services/async-jobs.ts b/packages/coding-agent/src/thread/services/async-jobs.ts
-index 553babb1c3..5479ac9052 100644
+index 553babb1c3..93d943e838 100644
 --- a/packages/coding-agent/src/thread/services/async-jobs.ts
 +++ b/packages/coding-agent/src/thread/services/async-jobs.ts
 @@ -1,3 +1,5 @@
@@ -2006,6 +2092,22 @@ index 553babb1c3..5479ac9052 100644
  		if (delta.brief) this.#brief = delta.brief;
  		for (const source of delta.sources ?? []) {
  			let mirror = this.#sources.get(source.id);
+@@ -140,6 +208,7 @@ export function toJobWire(job: AsyncJob): AsyncJobWire {
+ 	return {
+ 		generation: job.generation,
+ 		origin: job.origin,
++		extension: job.extension,
+ 		holdsRun: job.holdsRun,
+ 		deadlineAt: job.deadlineAt,
+ 		quietEligible: job.quietEligible,
+@@ -191,6 +260,7 @@ function mainRegisterOptions(options: WireRegisterOptions | undefined, feed: Job
+ 	const result: AsyncJobRegisterOptions = {
+ 		parentJob: options?.parentJob,
+ 		origin: options?.origin,
++		extension: options?.extension,
+ 		holdsRun: options?.holdsRun,
+ 		deadlineAt: options?.deadlineAt,
+ 		quietEligible: options?.quietEligible,
 diff --git a/packages/coding-agent/src/ui/overlays/panels/pause-screen.tsx b/packages/coding-agent/src/ui/overlays/panels/pause-screen.tsx
 index 9fb6773f1b..7370ab045a 100644
 --- a/packages/coding-agent/src/ui/overlays/panels/pause-screen.tsx

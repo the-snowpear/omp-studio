@@ -1,5 +1,5 @@
 import { projectWorkTape, workTapeResultDetails, type WorkTapeDetails } from "../generated/contracts/work-tape";
-import { isRecord, parseImageMetadata } from "@oh-my-pi/pi-utils";
+import { parseImageMetadata } from "@oh-my-pi/pi-utils";
 import { CONVERSATION_LIMITS, type ConversationToolImage, type JsonValue } from "../conversation-protocol";
 import { sanitizeJsonValue, utf8ByteLength } from "./conversation-sanitizer";
 
