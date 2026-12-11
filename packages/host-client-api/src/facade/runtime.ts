@@ -1,4 +1,5 @@
 import { isHostLocaleZh } from "../locale.js";
+import { readInputPreferences } from "../input-preferences.js";
 import type { RuntimeReadScope } from "../shared-environment-reads.js";
 import { MODEL_SERVICES_COMMAND_KINDS } from "@omp-studio/studio-protocol";
 import { randomUUID } from "node:crypto";
@@ -31,6 +32,8 @@ import type {
   OperatorCommandManifest,
   OperatorStateSnapshot,
   RuntimeInstallationManifest,
+  SessionBranchGraph,
+  SessionRewindTargetOptions,
 } from "@omp-studio/studio-protocol";
 import type { StudioOperation } from "@omp-studio/studio-protocol";
 import { StudioHostError } from "@omp-studio/studio-host";
@@ -68,6 +71,19 @@ const OPTIONAL_OPERATION_CAPABILITIES: Readonly<Partial<Record<QueryName | Comma
   "diagnostics.perf.read": "diagnostics.perf.read",
   "diagnostics.perf.export": "diagnostics.perf.read",
 };
+
+const REWIND_OPTIONS = ["granularity", "blockIndex", "toolCallId", "stopInFlight", "summarizeBranch", "summaryInstructions", "reopenAsk"] as const satisfies readonly (keyof SessionRewindTargetOptions)[];
+
+function optionalCapabilityFor(name: QueryName | CommandName, input: object): string | undefined {
+  if ((name === "session.rewind.preview" || name === "session.rewind.execute") && REWIND_OPTIONS.some(key => key in input)) {
+    return "session.rewind.fineGrained";
+  }
+  if (name.startsWith("session.import.") && (("source" in input && input.source === "agy") || "scope" in input ||
+      "targetWorkspaceId" in input || "targetCwd" in input || "triggerTurn" in input)) {
+    return "session.import.agy";
+  }
+  return OPTIONAL_OPERATION_CAPABILITIES[name];
+}
 
 const RUNTIME_VIEW_QUERIES: ReadonlySet<QueryName> = new Set([
   "tan.list", "tan.get", "loop.draftHold", "session.tree.graph", "session.tree.compare", "diagnostics.request.read",
@@ -164,15 +180,23 @@ export class RuntimeFacade {
       }
       return { ok: true, queryName: request.queryName, result: preferences };
     }
-    const optionalCapability = OPTIONAL_OPERATION_CAPABILITIES[request.queryName];
+    if (request.queryName === "loop.draftHold") {
+      if (await this.hasRuntimeCapability("loop.draftHold")) return this.#readRuntimeView(request);
+      return { ok: true, queryName: request.queryName, result: { holding: false } };
+    }
+    const optionalCapability = optionalCapabilityFor(request.queryName, request.input);
     if (optionalCapability) await this.requireRuntimeCapability(optionalCapability);
     if (RUNTIME_VIEW_QUERIES.has(request.queryName)) return this.#readRuntimeView(request);
-    if (isSensitiveOperationKind(request.queryName) || isWorkbenchQueryKind(request.queryName)) {
+    const sensitive = isSensitiveOperationKind(request.queryName);
+    if (sensitive || isWorkbenchQueryKind(request.queryName)) {
       const session = this.runtimeSession();
       const snapshot = this.currentSnapshotRef();
       if (!session || !snapshot) {
-        throw unavailableError(hostText("此操作需要连接 Runtime", "This operation requires a connected Runtime"));
+        throw unavailableError(sensitive ? hostText("秘密保护需要连接 Runtime", "Secret protection requires a connected Runtime") :
+          hostText("此操作需要连接 Runtime", "This operation requires a connected Runtime"));
       }
+      const unavailable = () => unavailableError(sensitive ? hostText("秘密操作不可用", "Secret operation unavailable") :
+        hostText("Runtime 操作不可用", "Runtime operation unavailable"));
       // A query response is private to its caller: no command registry, event bus,
       // diagnostics payload, or broadcast snapshot ever owns this input.
       try {
@@ -186,14 +210,14 @@ export class RuntimeFacade {
           if (receipt.error && receipt.error.code !== "INTERNAL_ERROR") {
             throw new StudioHostError(receipt.error.code, receipt.error.message);
           }
-          throw unavailableError(hostText("Runtime 操作不可用", "Runtime operation unavailable"));
+          throw unavailable();
         }
         return { ok: true, queryName: request.queryName, result: receipt.result } as ClientQueryResponse;
       } catch (error) {
         if (isClientError(error) || (error instanceof StudioHostError && error.code !== "INTERNAL_ERROR")) {
           throw toClientError(error);
         }
-        throw unavailableError(hostText("Runtime 操作不可用", "Runtime operation unavailable"));
+        throw unavailable();
       }
     }
     switch (request.queryName) {
@@ -303,7 +327,29 @@ export class RuntimeFacade {
     const session = this.runtimeSession();
     if (!session) throw unavailableError("Runtime view requires a connected Runtime");
     const result = await session.readRuntimeView({ ...request.input, kind: request.queryName } as RuntimeViewOperation);
+    if (request.queryName === "session.tree.graph") {
+      return { ok: true, queryName: request.queryName, result: await this.#includeCatalogForks(result as SessionBranchGraph) };
+    }
     return { ok: true, queryName: request.queryName, result } as ClientQueryResponse;
+  }
+
+  async #includeCatalogForks(graph: SessionBranchGraph): Promise<SessionBranchGraph> {
+    if (!graph.nodes.length) return graph;
+    const known = new Set(graph.nodes.flatMap(node => node.forkedSessionIds ?? []));
+    const hidden = this.#context.options.evaluations?.sessionIds();
+    const additions = new Map<string, string[]>();
+    for (const row of await this.#context.options.catalog.list()) {
+      if (row.parentSessionId !== graph.sessionId || !row.forkPointId || known.has(row.sessionId) || hidden?.has(row.sessionId)) continue;
+      const children = additions.get(row.forkPointId) ?? [];
+      children.push(row.sessionId);
+      additions.set(row.forkPointId, children);
+      known.add(row.sessionId);
+    }
+    if (!additions.size) return graph;
+    return { ...graph, nodes: graph.nodes.map(node => {
+      const added = additions.get(node.id);
+      return added ? { ...node, branchCount: node.branchCount + added.length, forkedSessionIds: [...(node.forkedSessionIds ?? []), ...added] } : node;
+    }) };
   }
 
   /**
@@ -493,9 +539,13 @@ export class RuntimeFacade {
     this.#events.syncRuntimeEvents();
   }
 
-  async requireRuntimeCapability(kind: string): Promise<void> {
+  private async hasRuntimeCapability(kind: string): Promise<boolean> {
     const manifest = await this.queryCapabilities();
-    if (!manifest.capabilities.some(capability => capability.id === kind && capability.grade !== "unavailable")) {
+    return manifest.capabilities.some(capability => capability.id === kind && capability.grade !== "unavailable");
+  }
+
+  async requireRuntimeCapability(kind: string): Promise<void> {
+    if (!await this.hasRuntimeCapability(kind)) {
       throw clientError("CAPABILITY_UNAVAILABLE", hostText(`当前 Runtime 不支持 ${kind}，请升级 Runtime。`, `This Runtime does not support ${kind}. Upgrade the Runtime to use it.`));
     }
   }
@@ -815,7 +865,7 @@ export class RuntimeFacade {
     const service = this.#context.options.commands;
     if (service?.invoke === undefined) throw clientError("CAPABILITY_UNAVAILABLE", `${request.commandName} is not available on this Host`);
     if (!this.hasSnapshot()) throw unavailableError(`${request.commandName} requires a Runtime snapshot`);
-    const optionalCapability = OPTIONAL_OPERATION_CAPABILITIES[request.commandName];
+    const optionalCapability = optionalCapabilityFor(request.commandName, request.input);
     if (optionalCapability) await this.requireRuntimeCapability(optionalCapability);
     if (isComputerWorkspaceCommand(request.commandName)) await this.requireRuntimeCapability(request.commandName);
     const input = request.input as { text?: string; richText?: unknown };
@@ -839,4 +889,3 @@ export class RuntimeFacade {
     } : undefined);
   }
 }
-import { readInputPreferences } from "../input-preferences.js";

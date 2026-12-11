@@ -17,8 +17,12 @@ import { StudioDomainError } from "../domain-error";
  * completions.
  */
 import * as path from "node:path";
-import type { AssistantMessage, Model } from "@oh-my-pi/pi-ai";
-import { Snowflake } from "@oh-my-pi/pi-utils";
+import type { AssistantMessage, ImageContent, Model } from "@oh-my-pi/pi-ai";
+import type { AgentSessionHandle } from "../../session/agent-session-handle";
+import type { TanSessionView } from "../generated/contracts/tan";
+import type { StudioAgentUsage } from "../generated/contracts/agents-jobs";
+import { prompt, Snowflake } from "@oh-my-pi/pi-utils";
+import { runtimeText } from "../locale";
 import type { ModelRegistry } from "../../config/model-registry";
 import type { Settings } from "../../config/settings";
 import type { CustomTool } from "../../extensibility/custom-tools/types";
@@ -85,6 +89,28 @@ export interface StudioTanStartResult {
 	jobId: string;
 	agentId: string;
 	status: "running";
+	tan: TanSessionView;
+}
+
+interface TanRecord {
+	owner: string;
+	view: TanSessionView;
+	ready: boolean;
+	followUp?: AbortController;
+}
+
+function turnUsage(messages: readonly { role: string }[], elapsed: number): StudioAgentUsage | undefined {
+	const replies = messages.filter(
+		(message): message is AssistantMessage => message.role === "assistant" && "usage" in message,
+	);
+	if (!replies.length) return undefined;
+	return {
+		tokens: replies.reduce((n, message) => n + message.usage.totalTokens, 0),
+		cost: replies.reduce((n, message) => n + message.usage.cost.total, 0),
+		requests: replies.length,
+		tools: replies.reduce((n, message) => n + message.content.filter(block => block.type === "toolCall").length, 0),
+		durationMs: elapsed,
+	};
 }
 
 /**
@@ -207,7 +233,7 @@ export interface StudioTanJobManagerPort {
 		type: "task",
 		label: string,
 		run: (ctx: StudioTanJobRunContext) => Promise<string>,
-		options: { ownerId: string; agentId: string },
+		options: { ownerId: string; agentId: string; request: string },
 	): string;
 }
 
@@ -220,7 +246,7 @@ export interface StudioTanDeliverInput {
  * Presentation-neutral dispatch notice. The wiring decides how to surface
  * it (breadcrumb, bridge event, ...). Receives no paths or provider ids.
  */
-export type StudioTanDeliveryPort = (input: StudioTanDeliverInput) => void | Promise<void>;
+export type StudioTanDeliveryPort = (input: StudioTanDeliverInput) => string | void | Promise<string | void>;
 
 /**
  * Best-effort reverse-order cleanup callbacks. Each callback must be
@@ -235,6 +261,11 @@ export interface StudioTanCleanupPorts {
 }
 
 export interface StudioTanPorts {
+	restore?: () => readonly TanSessionView[];
+	save?: (view: TanSessionView) => void;
+	canResume?: (agentId: string) => boolean;
+	resume?: (agentId: string) => Promise<AgentSessionHandle>;
+	park?: (agentId: string) => Promise<void>;
 	nameFor?: (work: string) => Promise<string>;
 	parent: StudioTanParentContext;
 	fork: StudioTanForkPort;
@@ -265,6 +296,9 @@ export interface StudioTanPorts {
 export class StudioTanService {
 	readonly #ports: StudioTanPorts;
 	readonly #started = new Map<string, StudioTanJobView>();
+	readonly #records = new Map<string, TanRecord>();
+	#loadedOwner?: string;
+	readonly #listeners = new Set<(sessionId: string, tan: TanSessionView) => void>();
 	#preparing = false;
 
 	constructor(ports: StudioTanPorts) {
@@ -275,7 +309,7 @@ export class StudioTanService {
 	 * Start a background TAN for `work`. Returns only the opaque running
 	 * handle; the terminal outcome lives in the async job manager.
 	 */
-	async start(work: string): Promise<StudioTanStartResult> {
+	async start(work: string, name?: string): Promise<StudioTanStartResult> {
 		const trimmedWork = work.trim();
 		if (!trimmedWork) {
 			throw new StudioTanError("INVALID_ARGUMENT", "TAN work must not be empty");
@@ -288,6 +322,7 @@ export class StudioTanService {
 		}
 
 		const parent = this.#ports.parent;
+		const owner = parent.parentLocalSessionId;
 		if (parent.isStreaming) {
 			throw new StudioTanError("BUSY_STREAMING", "Cannot start a TAN while the parent session is streaming");
 		}
@@ -303,15 +338,16 @@ export class StudioTanService {
 		const cloneId = `Tan-${Snowflake.next()}`;
 		const cloneFile = path.join(parent.sessionDir, `${cloneId}.jsonl`);
 		const label = `/tan ${previewWork(trimmedWork)}`;
+		const artifactsDir = parent.artifactsDir;
 		const localProtocolOptions: LocalProtocolOptions = {
-			getArtifactsDir: () => parent.artifactsDir,
-			getSessionId: () => parent.parentLocalSessionId,
+			getArtifactsDir: () => artifactsDir,
+			getSessionId: () => owner,
 		};
 
 		let jobId: string | undefined;
 		let created: StudioTanCreatedAgent | undefined;
 		try {
-			const displayName = (await this.#ports.nameFor?.(trimmedWork)) ?? "tan";
+			const displayName = name?.trim() || (await this.#ports.nameFor?.(trimmedWork)) || "tan";
 			const cloneManager = await this.#ports.fork({
 				parentFile: parent.parentFile,
 				cwd: parent.cwd,
@@ -353,16 +389,42 @@ export class StudioTanService {
 			if (!adopted) {
 				throw new Error("TAN agent adoption failed");
 			}
+			if (owner !== parent.parentLocalSessionId)
+				throw new StudioTanError(
+					"COMMAND_BLOCKED",
+					runtimeText("旁路所属会话已切换。", "The tangent parent session changed."),
+				);
+			const record: TanRecord = {
+				owner,
+				ready: false,
+				view: {
+					tanId: cloneId,
+					agentId: cloneId as TanSessionView["agentId"],
+					name: displayName,
+					work: trimmedWork,
+					status: "running",
+					startedAt: new Date().toISOString(),
+					followUps: [],
+					canFollowUp: false,
+				},
+			};
+			this.#records.set(cloneId, record);
 			jobId = this.#ports.jobManager.register(
 				"task",
 				label,
-				ctx => this.#run(cloneId, session, cloneManager, trimmedWork, parent, ctx),
-				{ ownerId: parent.ownerId, agentId: cloneId },
+				ctx => this.#run(cloneId, session, cloneManager, trimmedWork, parent, ctx, record),
+				{ ownerId: parent.ownerId, agentId: cloneId, request: trimmedWork },
 			);
 			this.#started.set(jobId, { jobId, agentId: cloneId, status: "running" });
-			await this.#ports.deliver({ jobId, work: trimmedWork });
-			return { jobId, agentId: cloneId, status: "running" };
+			const parentMessageId = await this.#ports.deliver({ jobId, work: trimmedWork });
+			record.ready = true;
+			this.#update(record, {
+				jobId: jobId as TanSessionView["jobId"],
+				...(parentMessageId ? { parentMessageId } : {}),
+			});
+			return { jobId, agentId: cloneId, status: "running", tan: record.view };
 		} catch (error) {
+			this.#records.delete(cloneId);
 			if (jobId !== undefined) this.#started.delete(jobId);
 			await this.#rollback(jobId, created, cloneId, cloneFile);
 			if (error instanceof StudioTanError) throw error;
@@ -383,6 +445,182 @@ export class StudioTanService {
 		return [...this.#started.values()].map(view => ({ ...view }));
 	}
 
+	onChange(listener: (sessionId: string, tan: TanSessionView) => void): () => void {
+		this.#listeners.add(listener);
+		return () => this.#listeners.delete(listener);
+	}
+
+	views(sessionId: string): TanSessionView[] {
+		this.#restore(sessionId);
+		return [...this.#records.values()]
+			.filter(record => record.ready && record.owner === sessionId)
+			.map(record => this.#currentView(record));
+	}
+
+	view(sessionId: string, id: string): TanSessionView {
+		return this.#currentView(this.#owned(sessionId, id));
+	}
+
+	#currentView(record: TanRecord): TanSessionView {
+		const { view } = record;
+		if (view.canFollowUp && (!this.#ports.resume || this.#ports.canResume?.(view.agentId) === false))
+			return { ...view, canFollowUp: false };
+		return view;
+	}
+
+	#owned(sessionId: string, id: string): TanRecord {
+		this.#restore(sessionId);
+		const record = this.#records.get(id);
+		if (!record?.ready || record.owner !== sessionId)
+			throw new StudioTanError(
+				"INVALID_ARGUMENT",
+				runtimeText("此旁路不属于当前会话。", "Tangent is not in this session."),
+			);
+		return record;
+	}
+
+	#restore(owner: string): void {
+		if (owner !== this.#ports.parent.parentLocalSessionId)
+			throw new StudioTanError("COMMAND_BLOCKED", runtimeText("父会话已切换。", "The parent session changed."));
+		if (this.#loadedOwner === owner) return;
+		this.#loadedOwner = owner;
+		const latest = new Map(this.#ports.restore?.().map(view => [view.tanId, view]));
+		for (const [id, saved] of latest) {
+			if (this.#records.has(id)) continue;
+			const interrupted = saved.status === "running" || saved.followUps.some(entry => entry.status === "running");
+			const view: TanSessionView = interrupted
+				? {
+						...saved,
+						status: saved.status === "running" ? "aborted" : saved.status,
+						canFollowUp: saved.status === "parked",
+						followUps: saved.followUps.map(entry =>
+							entry.status === "running"
+								? {
+										...entry,
+										status: "failed",
+										completedAt: new Date().toISOString(),
+										error: runtimeText("旁路追问已中断。", "Tangent follow-up interrupted."),
+									}
+								: entry,
+						),
+					}
+				: saved.status === "completed" && this.#ports.canResume?.(id)
+					? { ...saved, status: "parked", canFollowUp: true }
+					: saved;
+			this.#records.set(id, { owner, view, ready: true });
+		}
+	}
+
+	#update(record: TanRecord, patch: Partial<TanSessionView>): void {
+		record.view = { ...record.view, ...patch };
+		if (record.ready && record.owner === this.#ports.parent.parentLocalSessionId) {
+			if (!("activity" in patch) || patch.status) this.#ports.save?.(record.view);
+			for (const listener of this.#listeners) listener(record.owner, record.view);
+		}
+	}
+
+	followUp(
+		sessionId: string,
+		id: string,
+		text: string,
+		images?: readonly ImageContent[],
+	): { tan: TanSessionView; followUpId: string } {
+		const record = this.#owned(sessionId, id);
+		if (!this.#currentView(record).canFollowUp || record.followUp || !this.#ports.resume)
+			throw new StudioTanError(
+				"COMMAND_BLOCKED",
+				runtimeText("此旁路当前无法接受追问。", "This tangent cannot accept a follow-up now."),
+			);
+		const followUpId = String(Snowflake.next());
+		const controller = new AbortController();
+		const entry = { id: followUpId, prompt: text, startedAt: new Date().toISOString(), status: "running" as const };
+		record.followUp = controller;
+		this.#update(record, { canFollowUp: false, followUps: [...record.view.followUps, entry] });
+		void this.#runFollowUp(record, followUpId, text, images, controller);
+		return { tan: record.view, followUpId };
+	}
+
+	async #runFollowUp(
+		record: TanRecord,
+		id: string,
+		text: string,
+		images: readonly ImageContent[] | undefined,
+		controller: AbortController,
+	): Promise<void> {
+		const started = Date.now();
+		let reply: string | undefined;
+		let usage: StudioAgentUsage | undefined;
+		let error: string | undefined;
+		let resumed = false;
+		try {
+			const child = await this.#ports.resume!(record.view.agentId);
+			resumed = true;
+			controller.signal.throwIfAborted();
+			const before = child.messages.length;
+			const abort = () => {
+				void child.abort().catch(() => {});
+			};
+			controller.signal.addEventListener("abort", abort, { once: true });
+			try {
+				if (
+					!(await child.prompt(text, {
+						attribution: "user",
+						throwOnDrop: true,
+						...(images?.length ? { images: [...images] } : {}),
+					}))
+				)
+					throw new Error(runtimeText("旁路未接受本次追问。", "The tangent did not accept the follow-up."));
+				controller.signal.throwIfAborted();
+				const messages = child.messages.slice(before);
+				const assistant = messages.findLast((message): message is AssistantMessage => message.role === "assistant");
+				if (!assistant || assistant.stopReason === "error" || assistant.stopReason === "aborted")
+					throw new Error(
+						assistant?.errorMessage ?? runtimeText("旁路没有返回答复。", "The tangent did not return a reply."),
+					);
+				reply = extractAssistantText(assistant);
+				usage = turnUsage(messages, Date.now() - started);
+			} finally {
+				controller.signal.removeEventListener("abort", abort);
+			}
+		} catch (cause) {
+			error = cause instanceof Error ? cause.message : String(cause);
+		} finally {
+			try {
+				if (resumed) await this.#ports.park?.(record.view.agentId);
+			} catch (cause) {
+				error ??= cause instanceof Error ? cause.message : String(cause);
+			}
+			if (controller.signal.aborted) error = runtimeText("旁路追问已取消。", "Tangent follow-up cancelled.");
+			record.followUp = undefined;
+			this.#update(record, {
+				canFollowUp: record.view.status === "parked",
+				followUps: record.view.followUps.map(entry =>
+					entry.id === id
+						? {
+								...entry,
+								status: error ? "failed" : "completed",
+								reply,
+								usage,
+								error,
+								completedAt: new Date().toISOString(),
+							}
+						: entry,
+				),
+			});
+		}
+	}
+
+	async abort(sessionId: string, id: string): Promise<{ tan: TanSessionView }> {
+		const record = this.#owned(sessionId, id);
+		if (record.followUp) record.followUp.abort();
+		else if (record.view.status === "running" && record.view.jobId)
+			await this.#ports.cleanup.cancelJob(record.view.jobId);
+		else
+			throw new StudioTanError("COMMAND_BLOCKED", runtimeText("此旁路当前未运行。", "This tangent is not running."));
+		this.#update(record, { status: "aborted", canFollowUp: false, completedAt: new Date().toISOString() });
+		return { tan: record.view };
+	}
+
 	/**
 	 * Body of the registered `task` job: run the isolated clone headlessly,
 	 * then park the agent ref (or leave an aborted tombstone on cancel).
@@ -394,8 +632,11 @@ export class StudioTanService {
 		work: string,
 		parent: StudioTanParentContext,
 		ctx: StudioTanJobRunContext,
+		record: TanRecord,
 	): Promise<string> {
-		const view = this.#started.get(ctx.jobId);
+		const before = clone.messages?.length ?? 0;
+		const started = Date.now();
+		let interrupted = false;
 		try {
 			if (ctx.signal.aborted) throw new Error("Aborted before execution");
 			clone.sessionManager?.appendSessionInit?.({
@@ -415,7 +656,11 @@ export class StudioTanService {
 			const injectContextSwitch = () => {
 				clone.agent.appendMessage({
 					role: "developer",
-					content: tanContextSwitchPrompt,
+					content: prompt.render(tanContextSwitchPrompt, {
+						name: record.view.name,
+						todoTool: false,
+						waitTool: parent.toolNames.includes("wait"),
+					}),
 					attribution: "agent",
 					timestamp: Date.now(),
 				});
@@ -424,6 +669,7 @@ export class StudioTanService {
 			// history; re-inject after every successful compaction so the fork
 			// boundary survives summarization.
 			const unsubscribeCompaction = clone.subscribe(event => {
+				if (event.type === "tool_execution_start") this.#update(record, { activity: event.toolName });
 				if (event.type === "auto_compaction_end" && event.result && !event.aborted) {
 					injectContextSwitch();
 				}
@@ -436,18 +682,40 @@ export class StudioTanService {
 				injectContextSwitch();
 				await clone.prompt(work, { attribution: "user" });
 				await clone.waitForIdle();
-				const text = extractAssistantText(clone.getLastAssistantMessage()) || "(no output)";
-				if (view) view.status = "completed";
+				const assistant = clone.getLastAssistantMessage();
+				interrupted = assistant?.stopReason === "aborted";
+				if (!ctx.signal.aborted && (assistant?.stopReason === "error" || interrupted))
+					throw new Error(assistant?.errorMessage ?? runtimeText("旁路未能完成。", "The tangent did not finish."));
+				const text = extractAssistantText(assistant) || "(no output)";
+				const view = this.#started.get(ctx.jobId);
+				if (view) view.status = ctx.signal.aborted ? "cancelled" : "completed";
+				const durationMs = Date.now() - started;
+				this.#update(record, {
+					status: ctx.signal.aborted ? "aborted" : "completed",
+					report: text,
+					durationMs,
+					activity: undefined,
+					completedAt: new Date().toISOString(),
+					usage: turnUsage(clone.messages?.slice(before) ?? [], durationMs),
+				});
 				return text;
 			} finally {
 				unsubscribeCompaction();
 				ctx.signal.removeEventListener("abort", abortClone);
 			}
 		} catch (error) {
-			if (view) view.status = ctx.signal.aborted ? "cancelled" : "failed";
+			const view = this.#started.get(ctx.jobId);
+			if (view) view.status = ctx.signal.aborted || interrupted ? "cancelled" : "failed";
+			this.#update(record, {
+				status: ctx.signal.aborted || interrupted ? "aborted" : "failed",
+				error: String(error),
+				activity: undefined,
+				completedAt: new Date().toISOString(),
+				durationMs: Date.now() - started,
+			});
 			throw error;
 		} finally {
-			if (ctx.signal.aborted) {
+			if (ctx.signal.aborted || interrupted) {
 				// An aborted tan is terminal — leave the tombstone, let the
 				// job manager's dispose path unregister it.
 				this.#ports.registry.setStatus(agentId, "aborted");
@@ -459,6 +727,8 @@ export class StudioTanService {
 				this.#ports.registry.setStatus(agentId, "parked");
 				await clone.dispose();
 				this.#ports.registry.detachSession(agentId);
+				if (record.view.status === "completed")
+					this.#update(record, { status: "parked", canFollowUp: !!this.#ports.resume });
 			}
 		}
 	}

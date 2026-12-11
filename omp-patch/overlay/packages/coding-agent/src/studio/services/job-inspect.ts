@@ -1,3 +1,4 @@
+import { projectWorkTape } from "../generated/contracts/work-tape";
 import type { AgentSession } from "../../session/agent-session";
 import { refreshWorkerJobStreams } from "../../thread/services/async-jobs";
 import type { JobInspection } from "../runtime-features-protocol";
@@ -56,6 +57,7 @@ export async function inspectStudioJob(
 	const actions = job ? projectJobActions(job, true) : undefined;
 	const taskSteps = job ? taskJobProgress(job).taskSteps : undefined;
 	return {
+		...projectWorkTape(job?.latestDetails),
 		jobId,
 		waitingForInput: job?.status === "running" && job.latestDetails?.pty?.waiting === true,
 		...(job?.latestDetails?.pty

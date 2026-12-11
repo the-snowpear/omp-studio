@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { parseHtmlForm } from "@oh-my-pi/pi-coding-agent/tools/html-form/parse";
-import { presentHtmlForm } from "@oh-my-pi/pi-coding-agent/studio/services/form-presentation";
+import { nativeFormAnswer, presentHtmlForm } from "@oh-my-pi/pi-coding-agent/studio/services/form-presentation";
 import type {
 	StudioInteractionRequiredEvent,
 	StudioInteractionResolvedEvent,
 } from "@oh-my-pi/pi-coding-agent/studio/bridge-protocol";
 import { StudioRuntimeCommandArbiter } from "@oh-my-pi/pi-coding-agent/studio/command-arbiter";
 import {
+	formResultFromValue,
 	StudioInteractionError,
 	StudioInteractionGateway,
 	StudioRemoteInteractionPort,
@@ -527,4 +528,28 @@ describe("Studio native form interaction port", () => {
 		expect(opened.some(event => event.request.kind === "form")).toBe(false);
 		expect(port.pending()).toBeUndefined();
 	});
+});
+
+test("a field, Other answer and skipped card retain their own pasted images through the native form result", async () => {
+	const form = await presentHtmlForm(
+		parseHtmlForm(
+			'<form><input name="note"><input type="radio" name="choice" value="a">A<input type="radio" name="choice" value="b">B<booldeck><card name="later">Postpone?</card></booldeck></form>',
+		),
+		{ cwd: ".", acceptImages: true },
+	);
+	const image = { type: "image", mimeType: "image/png", data: "YQ==" } as const;
+	const result = nativeFormAnswer(
+		formResultFromValue(
+			{
+				data: { note: "[Image #1]", choice: "Other [Image #1]" },
+				images: { note: [image], choice: [image] },
+				notes: [{ name: "later", option: "Skip", text: "[Image #1]", images: [image] }],
+			},
+			form,
+		),
+	);
+	expect(result.images?.get("note")).toEqual([image]);
+	expect(result.images?.get("choice")).toEqual([image]);
+	expect(result.notes).toMatchObject([{ name: "later", option: "Skip", images: [image] }]);
+	expect(result.data).not.toHaveProperty("later");
 });

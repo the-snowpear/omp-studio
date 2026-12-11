@@ -100,6 +100,67 @@ function makeRegistry() {
 	};
 }
 
+test("routes extension-agent messages through its operator mailbox and keeps terminal provenance", async () => {
+	const { service, registry, irc } = makeHub();
+	registry.register(
+		makeRef("Ext", {
+			runsElsewhere: true,
+			parentId: "Main",
+			history: { extension: { id: "example", name: "Example", steer: true, followUp: false } },
+		}),
+	);
+	const sent: string[] = [];
+	irc.irc.send = async message => {
+		sent.push(`${message.from}:${message.to}:${message.body}`);
+		return { to: message.to, outcome: "injected" };
+	};
+	let agent = service.get("Ext");
+	expect(agent).toMatchObject({
+		source: "extension",
+		extensionName: "Example",
+		capabilities: { canSteer: true, canFollowUp: false, canRevive: false },
+	});
+	await service.send({
+		agentId: "Ext",
+		expectedGeneration: agent.generation,
+		mode: "steer",
+		text: "recheck",
+		callerAgentId: "Main",
+	});
+	await expect(
+		service.send({
+			agentId: "Ext",
+			expectedGeneration: agent.generation,
+			mode: "followUp",
+			text: "more",
+			callerAgentId: "Main",
+		}),
+	).rejects.toMatchObject({ code: "DELIVERY_FAILED" });
+	expect(sent).toEqual(["@user:Ext:recheck"]);
+	registry.setStatus("Ext", "idle");
+	agent = service.get("Ext");
+	await expect(
+		service.send({
+			agentId: "Ext",
+			expectedGeneration: agent.generation,
+			mode: "followUp",
+			text: "more",
+			callerAgentId: "Main",
+		}),
+	).rejects.toThrow();
+	registry.setStatus("Ext", "parked");
+	const parked = { agentId: "Ext", expectedGeneration: agent.generation, callerAgentId: "Main" };
+	await expect(service.kill(parked)).rejects.toMatchObject({ code: "AGENT_TERMINAL" });
+	await expect(service.revive(parked)).rejects.toMatchObject({ code: "NOT_REVIVABLE" });
+	registry.remove("Ext");
+	expect(service.get("Ext")).toMatchObject({
+		source: "extension",
+		extensionId: "example",
+		capabilities: { canKill: false },
+	});
+	service.dispose();
+});
+
 function makeLifecycle(registry: ReturnType<typeof makeRegistry>, options: { failEnsureLive?: boolean } = {}) {
 	const calls: string[] = [];
 	const lifecycle: StudioAgentLifecyclePort = {

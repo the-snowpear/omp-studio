@@ -8,6 +8,8 @@ import { WORKBENCH_OPERATION_KINDS } from "./workbench-protocol";
 
 export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	"timeTravel.capture",
+	"session.rewind.fineGrained",
+	"session.handoff.local",
 	...COMPUTER_WORKSPACE_QUERY_KINDS,
 	...CONTEXT_VIEW_KINDS,
 	...RUNTIME_VIEW_KINDS,
@@ -17,6 +19,7 @@ export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	"composer.predictions",
 	...WORKBENCH_OPERATION_KINDS,
 	...UPGRADE_OPERATION_KINDS,
+	"session.import.agy",
 	"runtime.pause",
 	"runtime.resume",
 	"runtime.snapshot",
@@ -61,6 +64,7 @@ export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	"btw.abort",
 	"btw.branch",
 	"tan.start",
+	"tan.live",
 	"omfg.generate",
 	"omfg.amend",
 	"omfg.commit",

@@ -13,7 +13,7 @@ export type UpgradeOperation =
 	| { kind: "btw.history.read"; topicId: string }
 	| { kind: "btw.followUp"; topicId: string; question: string; images?: BtwImage[] }
 	| { kind: "session.models.mentions" }
-	| { kind: "session.import.list"; source: ForeignSource }
+	| { kind: "session.import.list"; source: ForeignSource; scope?: "project" | "all" }
 	| { kind: "session.import.preview"; source: ForeignSource; sourceId: string }
 	| {
 			kind: "session.import.execute";
@@ -21,6 +21,9 @@ export type UpgradeOperation =
 			sourceId: string;
 			fallbackCwd?: string;
 			fallbackWorkspaceId?: string;
+			targetCwd?: string;
+			targetWorkspaceId?: string;
+			triggerTurn?: false;
 	  }
 	| { kind: "runtime.auth.get"; provider: RuntimeAuthProvider }
 	| { kind: "runtime.auth.set"; provider: RuntimeAuthProvider; apiKey: string }
@@ -66,6 +69,9 @@ export interface ForeignSessionSummary {
 	directoryName: string;
 	cwdExists: boolean;
 	modifiedAt: string;
+	matchesCurrentProject?: boolean;
+	model?: string;
+	thinkingLevel?: string;
 	messageCount?: number;
 	firstMessage?: string;
 }
@@ -120,9 +126,17 @@ export function validateUpgradeOperation(value: unknown): asserts value is Upgra
 		"btw.followUp": ["topicId", "question", "images"],
 		"btw.images.resolve": ["text"],
 		"session.models.mentions": [],
-		"session.import.list": ["source"],
+		"session.import.list": ["source", "scope"],
 		"session.import.preview": ["source", "sourceId"],
-		"session.import.execute": ["source", "sourceId", "fallbackCwd", "fallbackWorkspaceId"],
+		"session.import.execute": [
+			"source",
+			"sourceId",
+			"fallbackCwd",
+			"fallbackWorkspaceId",
+			"targetCwd",
+			"targetWorkspaceId",
+			"triggerTurn",
+		],
 		"runtime.auth.get": ["provider"],
 		"runtime.auth.set": ["provider", "apiKey"],
 		"runtime.auth.remove": ["provider"],
@@ -131,7 +145,23 @@ export function validateUpgradeOperation(value: unknown): asserts value is Upgra
 		throw new Error("Unknown Runtime operation field");
 	for (const key of fields[op.kind as UpgradeOperation["kind"]]) {
 		if (key === "images") continue;
-		if ((key === "fallbackCwd" || key === "fallbackWorkspaceId") && op[key] === undefined) continue;
+		if (key === "scope") {
+			if (op.scope !== undefined && op.scope !== "project" && op.scope !== "all")
+				throw new Error("Invalid import scope");
+			continue;
+		}
+		if (key === "triggerTurn") {
+			if (op.triggerTurn !== undefined && op.triggerTurn !== false) throw new Error("Import cannot start a turn");
+			continue;
+		}
+		if (
+			(key === "fallbackCwd" ||
+				key === "fallbackWorkspaceId" ||
+				key === "targetCwd" ||
+				key === "targetWorkspaceId") &&
+			op[key] === undefined
+		)
+			continue;
 		const text = op[key];
 		const limit =
 			key === "question"
@@ -140,7 +170,7 @@ export function validateUpgradeOperation(value: unknown): asserts value is Upgra
 					? 65536
 					: key === "apiKey"
 						? 16384
-						: key === "fallbackCwd"
+						: key === "fallbackCwd" || key === "targetCwd"
 							? 4096
 							: 512;
 		if (typeof text !== "string" || !text.trim() || text.length > limit || text.includes("\0"))

@@ -117,3 +117,5 @@ export * from "./contracts/managed-skills.js";
 export * from "./contracts/tan.js";
 export * from "./contracts/session-tree.js";
 export * from "./contracts/extensions-layer.js";
+
+export * from "./contracts/work-tape.js";

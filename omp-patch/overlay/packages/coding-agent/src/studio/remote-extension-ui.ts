@@ -540,5 +540,3 @@ export function createStudioRemoteUiFactory(gateway: StudioUiGateway): ToolUiFac
 			toolCall?.toolCalls[toolCall.index]?.id,
 		);
 }
-
-

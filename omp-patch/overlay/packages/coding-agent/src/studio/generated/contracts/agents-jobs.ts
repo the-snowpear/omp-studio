@@ -53,6 +53,8 @@ export interface ExternalSourceCapabilities {
 }
 
 export interface StudioAgentSnapshot {
+	/** Shared task input recorded at the subagent's session_init. */
+	sharedContext?: string;
 	retry?: SubagentRetryState;
 	source?: "native" | "extension";
 	extensionId?: string;
@@ -123,6 +125,7 @@ export const SUBAGENT_SLASH_COMMAND_KINDS = [
 	"changelog",
 	"computer",
 	"context",
+	"debug",
 	"dirs",
 	"dump",
 	"extended-context",

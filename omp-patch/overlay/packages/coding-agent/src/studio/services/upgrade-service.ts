@@ -1,6 +1,8 @@
+import { isHarnessInjectedUserMessage } from "./conversation-visibility";
+import { runtimeText } from "../locale";
 import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
 import * as path from "node:path";
-import { directoryExists } from "@oh-my-pi/pi-utils";
+import { directoryExists, normalizePathForComparison } from "@oh-my-pi/pi-utils";
 import type { AgentSession } from "../../session/agent-session";
 import { createForeignSessionStore, persistForeignSession } from "../../session/foreign-session-import";
 import type { ForeignSessionInfo } from "../../session/foreign-session-store";
@@ -16,6 +18,7 @@ export class StudioUpgradeService {
 	constructor(
 		readonly session: AgentSession,
 		readonly btw: StudioBtwService,
+		readonly foreignStore = createForeignSessionStore,
 	) {}
 	async execute(operation: UpgradeOperation): Promise<unknown> {
 		switch (operation.kind) {
@@ -96,15 +99,17 @@ export class StudioUpgradeService {
 				}
 			}
 			case "session.import.list": {
-				const store = createForeignSessionStore(operation.source);
+				const store = this.foreignStore(operation.source);
+				const here = normalizePathForComparison(this.session.sessionManager.getCwd());
 				const sessions = (await store.list())
+					.filter(info => operation.scope === "all" || normalizePathForComparison(info.cwd) === here)
 					.sort((a, b) => b.modified.getTime() - a.modified.getTime())
 					.slice(0, 200);
 				return { sessions: await Promise.all(sessions.map(session => this.#summary(session))) };
 			}
 			case "session.import.preview":
 			case "session.import.execute": {
-				const store = createForeignSessionStore(operation.source);
+				const store = this.foreignStore(operation.source);
 				const matches = (await store.list()).filter(session => session.id === operation.sourceId);
 				if (matches.length !== 1)
 					throw new SessionControlError(
@@ -119,7 +124,11 @@ export class StudioUpgradeService {
 						.flatMap(entry => {
 							if (entry.type !== "message") return [];
 							const message = entry.message;
-							if (message.role !== "user" && message.role !== "assistant") return [];
+							if (
+								(message.role !== "user" && message.role !== "assistant") ||
+								isHarnessInjectedUserMessage(message)
+							)
+								return [];
 							const body =
 								typeof message.content === "string"
 									? message.content
@@ -128,9 +137,13 @@ export class StudioUpgradeService {
 						})
 						.join("\n\n")
 						.slice(0, 32768);
-					return { session: await this.#summary(info), preview: text };
+					const branch = converted.getBranch();
+					const model = branch.findLast(entry => entry.type === "model_change")?.model;
+					const thinking = branch.findLast(entry => entry.type === "thinking_level_change")?.thinkingLevel;
+					return { session: { ...(await this.#summary(info)), model, thinkingLevel: thinking }, preview: text };
 				}
 				if (
+					!operation.targetCwd &&
 					!(await directoryExists(info.cwd)) &&
 					(!operation.fallbackCwd || !(await directoryExists(operation.fallbackCwd)))
 				)
@@ -138,10 +151,19 @@ export class StudioUpgradeService {
 						"INVALID_ARGUMENT",
 						"The source working directory is missing; select an existing workspace",
 					);
+				if (
+					operation.targetCwd &&
+					(!path.isAbsolute(operation.targetCwd) || !(await directoryExists(operation.targetCwd)))
+				)
+					throw new SessionControlError(
+						"INVALID_ARGUMENT",
+						runtimeText("请选择已存在的绝对目录。", "Choose an existing absolute import directory."),
+					);
 				// Retry dedupe lives in the dispatcher's receipt cache (keyed by
 				// requestId / idempotencyKey); each dispatch gets a fresh
 				// commandId, so a per-command table here could never hit.
 				const imported = await persistForeignSession(store, info, {
+					targetCwd: operation.targetCwd,
 					...(operation.fallbackCwd ? { fallbackCwd: operation.fallbackCwd } : {}),
 					suppressBreadcrumb: true,
 				});
@@ -159,6 +181,8 @@ export class StudioUpgradeService {
 			sourceId: info.id,
 			title: (info.title ?? info.firstMessage ?? info.id).slice(0, 512),
 			directoryName: path.basename(info.cwd),
+			matchesCurrentProject:
+				normalizePathForComparison(info.cwd) === normalizePathForComparison(this.session.sessionManager.getCwd()),
 			cwdExists: await directoryExists(info.cwd),
 			modifiedAt: info.modified.toISOString(),
 			...(info.messageCount === undefined ? {} : { messageCount: info.messageCount }),

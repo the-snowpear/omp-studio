@@ -1,3 +1,4 @@
+import type { WorkTapeDetails } from "./work-tape.js";
 /**
  * OMP 18.11–18.12 Runtime features surfaced to Studio: remembered approvals,
  * job inspection and widgets, and MCP re-authorization.
@@ -36,7 +37,7 @@ export interface JobOutputStream {
   modified: number;
 }
 /** Upstream `AsyncJobInspection` for one job. */
-export interface JobInspection {
+export interface JobInspection extends WorkTapeDetails {
   streams?: JobOutputStream[];
   selectedStreamId?: string;
   binary?: boolean;

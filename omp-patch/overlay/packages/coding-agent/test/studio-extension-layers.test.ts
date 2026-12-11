@@ -23,15 +23,32 @@ test("a project can re-enable a globally disabled extension without changing its
 		await fs.writeFile(projectFile, "# keep project preferences\ndisabledExtensions: [skill:local]\n");
 		const settings = await Settings.loadIsolated({ cwd, agentDir });
 		const session = { settings, sessionId: "active", sessionManager: { getCwd: () => cwd } } as AgentSession;
-		const service = new StudioExtensionLayers(session, async (_cwd, disabled) => [{
-			id, name: "demo", displayName: "Demo", kind: "skill", path: cwd, raw: {},
-			source: { provider: "native", providerName: "Native", level: "user" },
-			state: disabled?.includes(id) ? "disabled" : "active",
-		} satisfies Extension]);
-		expect((await service.read("project")).items[0]).toMatchObject({ enabled: false, locked: false, globalState: "disabled" });
+		const service = new StudioExtensionLayers(session, async (_cwd, disabled) => [
+			{
+				id,
+				name: "demo",
+				displayName: "Demo",
+				kind: "skill",
+				path: cwd,
+				raw: {},
+				source: { provider: "native", providerName: "Native", level: "user" },
+				state: disabled?.includes(id) ? "disabled" : "active",
+			} satisfies Extension,
+		]);
+		expect((await service.read("project")).items[0]).toMatchObject({
+			enabled: false,
+			locked: false,
+			globalState: "disabled",
+		});
 		await service.execute({ kind: "extensions.layers.set", id, enabled: true, scope: "project" });
-		expect((await service.read("global")).items[0]).toMatchObject({ enabled: true, lockedByLayer: "project", lockReason: "enabled-by-project" });
-		await expect(service.execute({ kind: "extensions.layers.set", id, enabled: false, scope: "global" })).rejects.toThrow();
+		expect((await service.read("global")).items[0]).toMatchObject({
+			enabled: true,
+			lockedByLayer: "project",
+			lockReason: "enabled-by-project",
+		});
+		await expect(
+			service.execute({ kind: "extensions.layers.set", id, enabled: false, scope: "global" }),
+		).rejects.toThrow();
 		expect(await fs.readFile(path.join(agentDir, "config.yml"), "utf8")).toBe(globalConfig);
 		const written = await fs.readFile(projectFile, "utf8");
 		expect(written).toContain("# keep project preferences");

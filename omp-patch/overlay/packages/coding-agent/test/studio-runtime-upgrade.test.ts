@@ -5,6 +5,8 @@ import * as path from "node:path";
 import type { AssistantMessage } from "@oh-my-pi/pi-ai";
 import { StudioBtwService, type StudioBtwSessionPort } from "@oh-my-pi/pi-coding-agent/studio/services/btw-service";
 import { BtwHistoryStore } from "@oh-my-pi/pi-coding-agent/session/btw-history";
+import { AgySessionStore } from "../src/session/agy-session-store";
+import { persistForeignSession } from "../src/session/foreign-session-import";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent/session/session-manager";
 import { StudioUpgradeService } from "@oh-my-pi/pi-coding-agent/studio/services/upgrade-service";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
@@ -250,4 +252,69 @@ test("upgrade wire rejects unknown authentication providers and unsafe import pa
 			fallbackCwd: "bad\0path",
 		}),
 	).toThrow();
+});
+
+test("Antigravity project filtering and import retain assistant media without starting a turn", async () => {
+	const root = await directory();
+	const cwd = path.join(root, "source");
+	const target = path.join(root, "target");
+	await fs.mkdir(cwd);
+	await fs.mkdir(target);
+	const agy = path.join(root, "agy");
+	const id = "99195086-3d87-4ce8-902d-20c3337ad91c";
+	const logs = path.join(agy, "brain", id, ".system_generated", "logs");
+	const image = path.join(logs, "media", "step_1_media_0.png");
+	const data = Buffer.from(
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=",
+		"base64",
+	);
+	await fs.mkdir(path.dirname(image), { recursive: true });
+	await fs.writeFile(image, data);
+	await Bun.write(
+		path.join(agy, "history.jsonl"),
+		JSON.stringify({ display: "explain", timestamp: Date.now(), workspace: cwd, conversationId: id }) + "\n",
+	);
+	await Bun.write(
+		path.join(logs, "transcript_full.jsonl"),
+		[
+			{ step_index: 0, type: "USER_INPUT", source: "USER_EXPLICIT", status: "DONE", content: "explain" },
+			{
+				step_index: 1,
+				type: "PLANNER_RESPONSE",
+				source: "MODEL",
+				status: "DONE",
+				content: "diagram",
+				thinking: "plan",
+				media: [{ mime_type: "image/png", uri: Bun.pathToFileURL(image).href }],
+			},
+		]
+			.map(step => JSON.stringify(step))
+			.join("\n") + "\n",
+	);
+	const store = new AgySessionStore(agy);
+	const { service: btw, calls } = setup(root);
+	const service = new StudioUpgradeService(
+		{ sessionManager: { getCwd: () => target } } as AgentSession,
+		btw,
+		() => store,
+	);
+	expect(await service.execute({ kind: "session.import.list", source: "agy" })).toEqual({ sessions: [] });
+	expect(await service.execute({ kind: "session.import.list", source: "agy", scope: "all" })).toMatchObject({
+		sessions: [{ sourceId: id, matchesCurrentProject: false }],
+	});
+	const info = (await store.list())[0]!;
+	const persisted = await persistForeignSession(store, info, {
+		targetCwd: target,
+		sessionDir: path.join(root, "sessions"),
+		suppressBreadcrumb: true,
+	});
+	expect(persisted.getCwd()).toBe(target);
+	const attachment = persisted
+		.getBranch()
+		.find(entry => entry.type === "custom_message" && entry.customType === "agy-assistant-attachments");
+	expect(attachment).toMatchObject({
+		excludeFromContext: true,
+		content: [{ type: "image", mimeType: "image/png", data: data.toString("base64") }],
+	});
+	expect(calls).toHaveLength(0);
 });

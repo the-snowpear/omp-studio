@@ -286,8 +286,12 @@ export class StudioBridgeDispatcher {
 			})();
 			return;
 		}
-		if (isRuntimeViewKind(operation.kind)) {
-			void this.runtime.services.workbench.views.execute(operation as RuntimeViewOperation).then(
+		if (operation.kind === "diagnostics.perf.read" || isRuntimeViewKind(operation.kind)) {
+			const read =
+				operation.kind === "diagnostics.perf.read"
+					? this.runtime.services.workbench.execute(operation)
+					: this.runtime.services.workbench.views.execute(operation as RuntimeViewOperation);
+			void Promise.resolve(read).then(
 				result => {
 					send(`view:${request.requestId}`, {
 						type: "studio.receipt",
@@ -391,7 +395,11 @@ export class StudioBridgeDispatcher {
 					stateVersion: this.projector.stateVersion,
 					status: "accepted",
 				});
-				if (["session.clearContext", "session.tree.navigate"].includes(operation.kind))
+				if (
+					["session.clearContext", "session.tree.navigate", "session.handoff.local.commit"].includes(
+						operation.kind,
+					)
+				)
 					await Promise.all([
 						this.runtime.services.btw.settle(),
 						this.runtime.services.workbench.agentBtw.settle(),
@@ -434,7 +442,7 @@ export class StudioBridgeDispatcher {
 				this.projector.recordTerminalReceipt(completed);
 				send(`receipt-completed:${commandId}`, completed);
 				if (
-					operation.kind === "session.tree.navigate" &&
+					(operation.kind === "session.tree.navigate" || operation.kind === "session.rewind.execute") &&
 					isRecord(result) &&
 					result.askReanswerCommitted === true &&
 					result.cancelled !== true &&
@@ -463,9 +471,26 @@ export class StudioBridgeDispatcher {
 		}
 	}
 
+	async #withLoopPrompt(text: string, submit: () => Promise<{ started: boolean }>): Promise<{ started: boolean }> {
+		const loop = this.runtime.services.loop;
+		const held = !this.runtime.session.isStreaming && loop.state() !== undefined ? loop.holdPrompt() : undefined;
+		try {
+			const result = await submit();
+			if (result.started) held?.capture(text);
+			return result;
+		} finally {
+			held?.release();
+		}
+	}
+
 	async #executeOperation(operation: StudioRequest["operation"], commandId: string): Promise<unknown> {
 		if (isModelServicesKind(operation.kind))
 			return this.runtime.services.workbench.executeModelServices(operation as ModelServicesOperation);
+		if (operation.kind === "richText.submit" && operation.mode === "prompt")
+			return this.#withLoopPrompt(
+				operation.text,
+				() => this.runtime.services.workbench.execute(operation) as Promise<{ started: boolean }>,
+			);
 		if (isWorkbenchOperationKind(operation.kind))
 			return this.runtime.services.workbench.execute(operation as WorkbenchOperation);
 		if (isUpgradeOperationKind(operation.kind))
@@ -484,7 +509,7 @@ export class StudioBridgeDispatcher {
 			case "session.fork":
 				return this.runtime.services.fork.fork(operation);
 			case "session.rewind.execute":
-				return this.runtime.services.rewind.execute(operation);
+				return this.runtime.services.rewind.execute(operation, commandId);
 			case "session.rewind.undo":
 				return this.runtime.services.rewind.undo(operation);
 			case "session.handoff":
@@ -715,21 +740,13 @@ export class StudioBridgeDispatcher {
 				return this.runtime.services.fastPrewalk.disarm();
 			case "session.prewalk.restart":
 				return await this.runtime.services.fastPrewalk.restart();
-			case "core.prompt": {
-				const checkInput = captureStudioSessionInput(this.runtime.session);
-				const loop = this.runtime.services.loop;
-				const held =
-					!this.runtime.session.isStreaming && loop.state() !== undefined ? loop.holdPrompt() : undefined;
-				try {
+			case "core.prompt":
+				return this.#withLoopPrompt(operation.text, async () => {
+					const checkInput = captureStudioSessionInput(this.runtime.session);
 					const { preludes } = await expandSkillPrompts(this.runtime.session, operation.text);
 					checkInput();
-					const result = await this.#sessionControl.prompt(operation.text, operation.images, preludes);
-					if (result.started) held?.capture(operation.text);
-					return result;
-				} finally {
-					held?.release();
-				}
-			}
+					return this.#sessionControl.prompt(operation.text, operation.images, preludes);
+				});
 			case "core.steer": {
 				const checkInput = captureStudioSessionInput(this.runtime.session);
 				const { preludes } = await expandSkillPrompts(this.runtime.session, operation.text);
@@ -864,6 +881,7 @@ export class StudioBridgeDispatcher {
 			[
 				"session.clearContext",
 				"session.handoff",
+				"session.handoff.local.commit",
 				"session.tree.navigate",
 				"session.rewind.execute",
 				"session.rewind.undo",
@@ -915,7 +933,7 @@ export class StudioBridgeDispatcher {
 		if (operation.kind !== "tan.start") {
 			throw new StudioRuntimeCommandError("COMMAND_BLOCKED", "TAN operation is not registered");
 		}
-		return await this.runtime.services.tan.start(operation.work);
+		return await this.runtime.services.tan.start(operation.work, operation.name);
 	}
 
 	async #executeAgentOperation(operation: StudioRequest["operation"]): Promise<unknown> {

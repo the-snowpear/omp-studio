@@ -532,3 +532,26 @@ test("catalog caches old untitled sessions and empty shells while refreshing act
     await fsPromises.rm(root, { recursive: true, force: true });
   }
 });
+
+test("catalog follows native fork origins and updates sibling leaves after append", async () => {
+  const root = await mkdtemp(join(tmpdir(), "studio-lineage-"));
+  try {
+    const source = join(root, "source.jsonl"), child = join(root, "fork.jsonl");
+    const user = (id: string, parentId: string | null, content: string) => ({ type: "message", id, parentId, timestamp: "2026-11-01T00:00:00Z", message: { role: "user", content } });
+    const encode = (rows: unknown[]) => rows.map(row => JSON.stringify(row)).join("\n") + "\n";
+    await writeFile(source, encode([{ type: "session", id: "root", cwd: root, studioOrigin: "studio-host" }, user("u", null, "Original prompt"), user("a", "u", "First branch")]));
+    await writeFile(child, encode([{ type: "session", id: "fork", cwd: root, studioOrigin: "studio-host", branchOf: "root", forkedAt: "u", parentSession: source }, user("u", null, "Original prompt"), user("b", "u", "Other choice")]));
+    const list = async () => (await scanSessionCatalog({ sessionsRoot: root })).sessions;
+    const initial = await list();
+    assert.equal(initial.find(row => row.sessionId === "root")?.branchCount, 1);
+    assert.equal(initial.find(row => row.sessionId === "fork")?.parentSessionId, "root");
+    assert.equal(initial.find(row => row.sessionId === "fork")?.forkPointId, "u");
+    assert.equal(initial.find(row => row.sessionId === "root")?.branches?.find(row => row.sessionId === "fork")?.firstPrompt, "Other choice");
+    await appendFile(source, encode([user("c", "u", "Another branch")]));
+    const updated = await list();
+    const family = updated.find(row => row.sessionId === "root")!;
+    assert.equal(family.branchCount, 2);
+    assert.ok(family.branches?.some(row => row.leafId === "a" && row.firstPrompt === "First branch"));
+    assert.ok(!JSON.stringify(updated).includes(source));
+  } finally { await fsPromises.rm(root, { recursive: true, force: true }); }
+});

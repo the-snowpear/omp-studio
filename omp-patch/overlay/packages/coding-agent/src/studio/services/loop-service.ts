@@ -235,7 +235,8 @@ export class StudioLoopService {
 	scheduleNext(): boolean {
 		this.#assertUsable();
 		this.#cancelTimer();
-		if (!this.#enabled || this.#paused || this.#prompt === undefined || this.#promptHolds > 0 || this.#draftHolding) return false;
+		if (!this.#enabled || this.#paused || this.#prompt === undefined || this.#promptHolds > 0 || this.#draftHolding)
+			return false;
 		if (this.#iterationInFlight) {
 			this.#rescheduleRequested = true;
 			return true;

@@ -237,6 +237,17 @@ export class HistoryFacade {
     const sessionId = entry.sessionId as SessionId;
     return {
       historyId: historyIdFor(entry.sessionId),
+      ...(entry.parentSessionId && { parentSessionId: entry.parentSessionId as SessionId }),
+      ...(entry.rootSessionId && { rootSessionId: entry.rootSessionId as SessionId }),
+      ...(entry.forkPointId && { forkPointId: entry.forkPointId }),
+      ...(entry.branchCount !== undefined && { branchCount: entry.branchCount }),
+      ...(entry.branches && { branches: entry.branches.map(({ sessionId: branchSession, ...branch }) => ({
+        ...branch,
+        ...(branchSession !== undefined && { sessionId: branchSession as SessionId }),
+        isActive: branch.leafId ? branch.isActive : branchSession === this.#context.runtime.currentSnapshotRef()?.sessionId,
+        firstPrompt: sanitizeDisplayText(branch.firstPrompt, 240) ?? "",
+        lastActiveAt: branch.lastActiveAt || entry.lastActivityAt || entry.modifiedAt,
+      })) }),
       threadId: threadIdFor(entry.sessionId),
       environmentId: environmentIdFor(this.#context.options.authority.authorityId),
       ...(entry.sessionId.length === 0 ? {} : { sessionId }),

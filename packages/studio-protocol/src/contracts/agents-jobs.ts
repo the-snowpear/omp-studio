@@ -57,6 +57,8 @@ export interface ExternalSourceCapabilities {
 }
 
 export interface StudioAgentSnapshot {
+  /** Shared task input recorded at the subagent's session_init. */
+  sharedContext?: string;
   retry?: SubagentRetryState;
   source?: "native" | "extension";
   extensionId?: string;
@@ -111,7 +113,7 @@ export interface StudioAgentSnapshot {
 /** Mirror of the native focused-subagent command names; Runtime owns argument checks. */
 export const SUBAGENT_SLASH_COMMAND_KINDS = [
   "btw", "copy", "effort", "export", "jobs", "model", "retry", "switch", "usage",
-  "advisor", "changelog", "computer", "context", "dirs", "dump", "extended-context",
+  "advisor", "changelog", "computer", "context", "debug", "dirs", "dump", "extended-context",
   "fast", "memory", "rename", "sampling", "session", "share", "skillful", "slow",
   "stats", "todo", "tools", "trace", "ultrafast",
 ] as const;

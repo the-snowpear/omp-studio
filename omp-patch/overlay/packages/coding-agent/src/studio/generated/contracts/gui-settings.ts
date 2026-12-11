@@ -470,7 +470,7 @@ type ContractType_GUI_SETTING_DEFINITIONS = {
 	readonly "edit.mode": {
 		readonly type: "enum";
 		readonly values: readonly ["apply_patch", "hashline", "patch", "replace", "sloppy", "magic", "none"];
-		readonly default: "hashline";
+		readonly default: "sloppy";
 		readonly zh: "编辑模式";
 		readonly en: "Edit mode";
 		readonly note: "模型专属规则或环境变量可能改变实际使用的模式。";

@@ -21,7 +21,7 @@ import {
 	type RelayInstallLocations,
 } from "../../../tools/browser/relay/installs";
 import {
-	relayNativeHostLauncherText,
+	matchesRelayNativeHostLauncher,
 	type RelayNativeHostOptions,
 } from "../../../tools/browser/relay/native-host-manifest";
 import { relayCdpClientsOf, requestRelayRestart } from "../../../tools/browser/relay/probe";
@@ -503,7 +503,8 @@ export class ChromeRelayPlatformProbe {
 			.catch(() => null);
 		const launcherExists = launcherText !== null;
 		const launcherValid =
-			launcherText === relayNativeHostLauncherText(platform, this.environment.command ?? resolveCliEntryCmd());
+			launcherText !== null &&
+			matchesRelayNativeHostLauncher(launcherText, platform, this.environment.command ?? resolveCliEntryCmd());
 
 		const expectedOrigins = new Set(extensionIds.map(id => `chrome-extension://${id}/`));
 		const manifests: ChromeRelayNativeHostManifestRow[] = [];

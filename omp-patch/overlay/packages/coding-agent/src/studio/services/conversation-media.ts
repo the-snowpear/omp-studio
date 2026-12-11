@@ -1,3 +1,4 @@
+import { projectWorkTape, workTapeResultDetails, type WorkTapeDetails } from "../generated/contracts/work-tape";
 import { isRecord, parseImageMetadata } from "@oh-my-pi/pi-utils";
 import { CONVERSATION_LIMITS, type ConversationToolImage, type JsonValue } from "../conversation-protocol";
 import { sanitizeJsonValue, utf8ByteLength } from "./conversation-sanitizer";
@@ -6,7 +7,10 @@ const MEDIA_BUDGET = 192 * 1024;
 const MIME_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 
 /** Preserve bounded native image blocks for both live and persisted projections. */
-export function projectToolMedia(content: unknown, rawDetails: unknown): { data?: JsonValue; images?: ConversationToolImage[]; truncated: boolean } {
+export function projectToolMedia(
+	content: unknown,
+	rawDetails: unknown,
+): { data?: JsonValue; images?: ConversationToolImage[]; workTape?: WorkTapeDetails; truncated: boolean } {
 	const media: JsonValue[] = [];
 	const images: ConversationToolImage[] = [];
 	let bytes = 0;
@@ -48,8 +52,12 @@ export function projectToolMedia(content: unknown, rawDetails: unknown): { data?
 				continue;
 			}
 			const sizeInfo = parseImageMetadata(Buffer.from(data, "base64"));
-			const image = { type: "image" as const, mimeType, data,
-				...(sizeInfo ? { width: sizeInfo.width, height: sizeInfo.height } : {}) };
+			const image = {
+				type: "image" as const,
+				mimeType,
+				data,
+				...(sizeInfo ? { width: sizeInfo.width, height: sizeInfo.height } : {}),
+			};
 			const size = utf8ByteLength(JSON.stringify(image));
 			if (media.length >= 8 || bytes + size > MEDIA_BUDGET) {
 				omitted++;
@@ -59,16 +67,14 @@ export function projectToolMedia(content: unknown, rawDetails: unknown): { data?
 			images.push(image);
 			bytes += size;
 		}
-	// The opaque native trace stays in the Runtime. The viewport reads semantic
-	// rows on demand instead of copying the multi-megabyte journal into every event.
-	if (isRecord(rawDetails) && isRecord(rawDetails.trace) && rawDetails.trace.v === 1) {
-		const { trace: _trace, ...rest } = rawDetails;
-		rawDetails = { ...rest, hasExecutionTrace: true };
-	}
+	const tape = projectWorkTape(rawDetails);
+	const workTape = Object.keys(tape).length ? tape : undefined;
+	rawDetails = workTapeResultDetails(rawDetails, tape);
 	const details = sanitizeJsonValue(rawDetails, { maxBytes: CONVERSATION_LIMITS.JSON_VALUE_MAX_BYTES - bytes - 1024 });
 	if (media.length === 0 && omitted === 0)
 		return {
 			...(details.value === undefined ? {} : { data: details.value }),
+			...(workTape ? { workTape } : {}),
 			truncated: rawDetails !== undefined && details.truncated,
 		};
 	const source = details.value;
@@ -80,5 +86,10 @@ export function projectToolMedia(content: unknown, rawDetails: unknown): { data?
 				: { details: source };
 	data.media = media;
 	if (omitted > 0) data.mediaOmitted = omitted;
-	return { data, ...(images.length ? { images } : {}), truncated: omitted > 0 || (rawDetails !== undefined && details.truncated) };
+	return {
+		data,
+		...(workTape ? { workTape } : {}),
+		...(images.length ? { images } : {}),
+		truncated: omitted > 0 || (rawDetails !== undefined && details.truncated),
+	};
 }

@@ -362,6 +362,7 @@ test("Ask re-answer resets and publishes its receipt before an immediate resumed
 	const navigate = spyOn(f.runtime.services.tree, "navigate").mockResolvedValue({
 		cancelled: false,
 		askReanswerCommitted: true,
+		leafId: "new-leaf",
 	});
 	const resume = spyOn(f.runtime.services.tree, "resumeAfterReanswer").mockImplementation(() => {
 		expect(f.serviceCalls).toContain("reset:new-leaf");

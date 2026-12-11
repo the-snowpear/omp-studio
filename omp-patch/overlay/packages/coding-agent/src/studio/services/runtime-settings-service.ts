@@ -55,7 +55,13 @@ import { cfgTaskAgentServiceTierOverrides, cfgTaskEnableEffort, cfgTaskMaxEffort
 import { cfgImagesQuestionTimeoutMs } from "../../tools/settings";
 import { cfgSecretsEnabled } from "../../secrets/settings";
 import { cfgToolsApprovalKeys } from "../../tools/settings";
-import { cfgConfirmClear, cfgConfirmExit, cfgConfirmInterrupt, cfgContinueShortcuts, cfgPasteLargeMenuThreshold } from "../../modes/settings";
+import {
+	cfgConfirmClear,
+	cfgConfirmExit,
+	cfgConfirmInterrupt,
+	cfgContinueShortcuts,
+	cfgPasteLargeMenuThreshold,
+} from "../../modes/settings";
 import { isServiceTierInheritSettingValue } from "../../config/service-tier";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { cfgSteeringMode, cfgFollowUpMode, cfgInterruptMode } from "../../modes/settings";

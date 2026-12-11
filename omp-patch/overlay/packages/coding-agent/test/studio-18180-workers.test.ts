@@ -129,7 +129,7 @@ test("nine concurrent Studio agents reach native workers and retain conversation
 					return response({
 						name: "bash",
 						id: "studio-shell",
-						args: { command: "printf '你好\\n'; printf '\\377\\376\\n'", async: true },
+						args: { command: "printf '你好\\n'; (sleep 3; printf '\\377\\376\\n') &" },
 					});
 			} else if (
 				index === 8 &&
@@ -270,7 +270,9 @@ test("nine concurrent Studio agents reach native workers and retain conversation
 		await waitFor(
 			() => jobs.getAllJobs().some(job => job.type === "bash" && job.status === "completed"),
 			"worker background shell completion",
+			() => jobs.getAllJobs().map(({ id, type, status, ownerId }) => ({ id, type, status, ownerId })),
 		);
+		expect(jobs.getAllJobs().find(job => job.type === "bash")?.ownerId).toBe("studio-child-8");
 		expect(turns.get(8)).toBe(1);
 		agentPauseGate.resume();
 		await waitFor(
@@ -303,7 +305,6 @@ test("nine concurrent Studio agents reach native workers and retain conversation
 		const result = await pending[8]!;
 		expect(result.error).toBeUndefined();
 		expect(result.output).toBe("done 8");
-		expect(jobs.getAllJobs().find(job => job.type === "bash")?.ownerId).toBe("studio-child-8");
 		expect(cost.spent).toBeGreaterThan(0);
 		const audio = new StudioLiveAudioService(root);
 		try {

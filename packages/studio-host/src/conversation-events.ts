@@ -294,7 +294,15 @@ export class ConversationEventFanout {
         const key = `tool-updated:${event.toolCallId}`;
         const existing = session.events.get(key)?.envelope.event;
         const previous = existing?.kind === "conversation.tool.updated" ? existing : undefined;
-        const isolatedEvent = cloneNonPrimitiveFields(event);
+        const isolatedEvent = cloneNonPrimitiveFields({
+          ...(previous?.images ? { images: previous.images } : {}),
+          ...(previous?.askPreview ? { askPreview: previous.askPreview } : {}),
+          ...(previous?.programChain ? { programChain: previous.programChain, ...(previous.activeStep ? { activeStep: previous.activeStep } : {}) } : {}),
+          ...(previous?.evalHelpers && !event.evalHelpers ? { evalHelpers: previous.evalHelpers,
+            ...(previous.waitingPhase ? { waitingPhase: previous.waitingPhase } : {}), ...(previous.waitingAgentIds ? { waitingAgentIds: previous.waitingAgentIds } : {}) } : {}),
+          ...(previous?.changedFilesCount !== undefined ? { changedFilesCount: previous.changedFilesCount, ...(previous.changesOmitted !== undefined ? { changesOmitted: previous.changesOmitted } : {}) } : {}),
+          ...event,
+        });
         const presentation = isolatedEvent.presentation ?? (previous?.presentation !== undefined ? structuredClone(previous.presentation) : undefined);
         const progress = isolatedEvent.progress ?? (previous?.progress !== undefined ? structuredClone(previous.progress) : undefined);
         const replies = isolatedEvent.replies ?? (previous?.replies !== undefined ? structuredClone(previous.replies) : undefined);

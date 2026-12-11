@@ -335,18 +335,10 @@ export class StudioForkGrantsService {
 					ids.add(grant.id);
 					if (grant.n !== undefined) numbers.set(grant.n, grant.id);
 				}
-				for (const grant of payload.grants) {
+				await this.session.inheritForkSecrets(payload.grants, () => {
 					pending.checkOwner();
 					if (this.now() >= payload.expiresAt) throw forkGrantFailure();
-					await this.session.registerNamedSecret(grant.id, grant.value, {
-						ephemeral: grant.ephemeral,
-						n: grant.n,
-						checkOwner: () => {
-							pending.checkOwner();
-							if (this.now() >= payload.expiresAt) throw forkGrantFailure();
-						},
-					});
-				}
+				});
 				pending.checkOwner();
 				return { imported: true };
 			}

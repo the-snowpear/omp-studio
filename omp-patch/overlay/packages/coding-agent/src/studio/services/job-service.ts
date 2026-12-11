@@ -20,6 +20,7 @@ import type { TaskStepState } from "../../task/task-details";
 import type { JobActionsView } from "../job-actions-protocol";
 import { nativeJobTaskRecord, projectJobActions } from "./job-actions";
 import type { JobWidgetView } from "../runtime-features-protocol";
+import { projectWorkTape, type WorkTapeDetails } from "../generated/contracts/work-tape";
 import { cleanJobText, liveJobStream } from "./job-output";
 import { nativeShellStreams } from "../../tools/shell-steps";
 
@@ -43,7 +44,10 @@ const MAX_RETAINED_WIDGETS = MAX_LIST_LIMIT + RECENT_SETTLED_LIMIT;
 
 export type StudioJobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
-export interface StudioJobSnapshot {
+export interface StudioJobSnapshot extends Pick<WorkTapeDetails, "activeStep" | "programChain" | "changedFilesCount"> {
+	source?: "native" | "extension";
+	extensionId?: string;
+	extensionName?: string;
 	caption?: string;
 	jobId: string;
 	generation: number;
@@ -79,6 +83,7 @@ export interface StudioJobAgentLink {
 
 /** Stage and completion estimate a running task job reports for its subagent (upstream `snapshotJobs`). */
 export function taskJobProgress(job: AsyncJob): {
+	retry?: import("../generated/contracts/agents-jobs").SubagentRetryState;
 	stage?: string;
 	completionPercent?: number;
 	taskSteps?: TaskStepState;
@@ -87,8 +92,19 @@ export function taskJobProgress(job: AsyncJob): {
 	const record = nativeJobTaskRecord(job);
 	const stage = typeof record?.stage === "string" ? record.stage.trim().slice(0, 240) : "";
 	const percent = record?.completionPercent;
+	const retry = record?.retryState as import("../../task/task-details").AgentProgress["retryState"];
 	const taskSteps = record?.taskSteps;
 	return {
+		...(job.status === "running" && retry
+			? {
+					retry: {
+						attempt: retry.attempt,
+						maxAttempts: retry.maxAttempts,
+						nextRetryAt: retry.startedAtMs + retry.delayMs,
+						errorSummary: retry.errorMessage,
+					},
+				}
+			: {}),
 		...(stage ? { stage } : {}),
 		...(job.status === "running" && typeof percent === "number" && Number.isFinite(percent)
 			? { completionPercent: Math.min(100, Math.max(0, percent)) }
@@ -332,6 +348,9 @@ export class StudioJobService {
 		return {
 			jobId: job.id,
 			generation,
+			source: job.type === "extension" || job.extension ? "extension" : "native",
+			...(job.extension?.id ? { extensionId: job.extension.id } : {}),
+			...(job.extension?.name ? { extensionName: job.extension.name } : {}),
 			...(job.ownerId !== undefined ? { ownerAgentId: job.ownerId } : {}),
 			...(job.agentId !== undefined ? { agentId: job.agentId } : {}),
 			type: job.type,
@@ -348,6 +367,7 @@ export class StudioJobService {
 				: {}),
 			...(command ? { command: command.length > 4096 ? `${command.slice(0, 4096)}…` : command } : {}),
 			...taskJobProgress(job),
+			...projectWorkTape(job.latestDetails),
 			...(actions ? { actions } : {}),
 			...(widget ? { widget } : {}),
 		};

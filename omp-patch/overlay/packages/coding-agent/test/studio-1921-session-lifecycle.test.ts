@@ -149,14 +149,19 @@ test("inspecting one background stream reads only that native stream and preserv
 			],
 		}),
 	} as unknown as AgentSession;
-	const own = await inspectStudioJob(session, "job");
+	const own = await inspectStudioJob(session, "job", "out");
 	expect(own.output).toBe("own output");
 	expect(reads).toEqual([]);
+	const latest = await inspectStudioJob(session, "job");
+	expect(latest.selectedStreamId).toBe("file:2");
+	expect(latest.output).toBe("redirected output");
+	const pipe = await inspectStudioJob(session, "job", "pipe:1");
+	expect(pipe.output).toBe("pipe output");
 	const file = await inspectStudioJob(session, "job", "file:2");
 	expect(file.output).toBe("redirected output");
 	expect(file.selectedStreamId).toBe("file:2");
 	expect(file.streams).toHaveLength(2);
-	expect(reads).toEqual(["file"]);
+	expect(reads).toEqual(["file", "pipe", "file"]);
 });
 
 test("a running worker receives model and effort changes on its native session handle", async () => {

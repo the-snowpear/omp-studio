@@ -222,8 +222,8 @@ export function streamingAskPreview(html: string, partial: boolean): StreamingAs
 	const form = parseHtmlForm(html.slice(0, 64 * 1024));
 	const captions = fieldQuestions(form);
 	const questions: StreamingAskPreview["questions"][number][] = [];
-	const figures = (blocks: readonly FormBlock[]) => blocks.flatMap(block =>
-		block.kind === "svg" && block.markup.length <= 8192 ? [block.markup] : []).slice(0, 2);
+	const figures = (blocks: readonly FormBlock[]) =>
+		blocks.flatMap(block => (block.kind === "svg" && block.markup.length <= 8192 ? [block.markup] : [])).slice(0, 2);
 	const ids = new Map(form.fields.map((field, index) => [field, "field:" + index]));
 	for (const section of form.sections) {
 		const svgFigures = figures(section.blocks);
@@ -232,8 +232,12 @@ export function streamingAskPreview(html: string, partial: boolean): StreamingAs
 			if (block.kind !== "field") continue;
 			const field = block.field;
 			const prompt = (captions.get(field) || spansText(field.label) || field.name).slice(0, 2048);
-			questions.push({ id: ids.get(field)!, prompt,
-				...(field.kind === "choice" ? { options: field.options.slice(0, 32).map(option => spansText(option.label).slice(0, 512)) } : {}),
+			questions.push({
+				id: ids.get(field)!,
+				prompt,
+				...(field.kind === "choice"
+					? { options: field.options.slice(0, 32).map(option => spansText(option.label).slice(0, 512)) }
+					: {}),
 				...(first && svgFigures.length ? { svgFigures } : {}),
 			});
 			first = false;
@@ -243,8 +247,16 @@ export function streamingAskPreview(html: string, partial: boolean): StreamingAs
 	for (const [i, card] of form.cards.entries()) {
 		if (questions.length >= 32) break;
 		const svgFigures = figures(card.blocks);
-		questions.push({ id: "card:" + i, prompt: cardQuestion(card).slice(0, 2048), options: [card.yes, card.no], ...(svgFigures.length ? { svgFigures } : {}) });
+		questions.push({
+			id: "card:" + i,
+			prompt: cardQuestion(card).slice(0, 2048),
+			options: [card.yes, card.no],
+			...(svgFigures.length ? { svgFigures } : {}),
+		});
 	}
-	const title = form.sections.map(section => spansText(section.title)).find(Boolean)?.slice(0, 512);
+	const title = form.sections
+		.map(section => spansText(section.title))
+		.find(Boolean)
+		?.slice(0, 512);
 	return questions.length || title ? { partial, questions, ...(title ? { title } : {}) } : undefined;
 }

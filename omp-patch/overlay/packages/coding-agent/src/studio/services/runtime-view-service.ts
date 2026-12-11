@@ -1,5 +1,7 @@
+import { projectWorkTape } from "../generated/contracts/work-tape";
 import type { ChromeRelayHostOperation } from "../chrome-relay-host-protocol";
 import { isArchiveQueryKind, type ArchiveQueryOperation } from "../archive-protocol";
+import { readSessionBranchGraph, compareSessionBranches } from "./session-tree-view";
 import { StudioArchiveService } from "./archive-service";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import { isShellTrace, type ShellTrace } from "@oh-my-pi/pi-wire/shell-trace";
@@ -30,6 +32,7 @@ import {
 	type ModelServicesQueryInputMap,
 } from "../model-services-protocol";
 import type { StudioLiveAudioService } from "./live-audio-service";
+import { readRequestDiagnostics } from "./request-diagnostics-service";
 import { ownedStudioAgent } from "./owned-sessions";
 import { SessionControlError } from "./session-control-service";
 import { studioLinkTarget } from "./extension-links-service";
@@ -59,6 +62,7 @@ export class StudioRuntimeViews {
 	) => Promise<unknown>;
 	promptHistoryReader?: (operation: PromptHistoryQueryOperation) => unknown;
 	formReader?: (interactionId: string, leaseGeneration: number) => { form: InteractionForm };
+	tan?: import("./tan-service").StudioTanService;
 	modelServicesReader?: (
 		operation: Extract<ModelServicesOperation, { kind: keyof ModelServicesQueryInputMap }>,
 	) => Promise<unknown>;
@@ -77,6 +81,7 @@ export class StudioRuntimeViews {
 		this.cancelClose();
 		this.#recordedShell = undefined;
 	}
+	draftHold?: (holding: boolean) => { holding: boolean };
 	cancelClose(): void {
 		this.#closeAttempt?.abort();
 		this.#closeAttempt = undefined;
@@ -97,6 +102,17 @@ export class StudioRuntimeViews {
 		}
 	}
 	async execute(operation: RuntimeViewOperation): Promise<unknown> {
+		if (operation.kind === "tan.list" || operation.kind === "tan.get") {
+			if (!this.tan) throw new SessionControlError("CAPABILITY_UNAVAILABLE", "Tangent service is unavailable");
+			return operation.kind === "tan.list"
+				? { items: this.tan.views(operation.sessionId) }
+				: { tan: this.tan.view(operation.sessionId, operation.tanId) };
+		}
+		if (operation.kind === "diagnostics.request.read") {
+			if (operation.sessionId !== this.session.sessionManager.getSessionId())
+				throw new SessionControlError("COMMAND_BLOCKED", "The request diagnostics session changed");
+			return readRequestDiagnostics(this.session, operation);
+		}
 		if (operation.sessionId !== this.session.sessionId)
 			throw new SessionControlError("COMMAND_BLOCKED", "The Runtime view belongs to another session");
 		if (isArchiveQueryKind(operation.kind))
@@ -158,8 +174,15 @@ export class StudioRuntimeViews {
 					};
 				return browser.webMcpList(operation.sessionId, operation.pageId, operation.options);
 			}
+			case "loop.draftHold":
+				if (!this.draftHold) throw new SessionControlError("CAPABILITY_UNAVAILABLE", "Loop control is unavailable");
+				return this.draftHold(operation.holding);
 			case "session.cache.get":
 				return { cache: this.session.getPromptCacheStatus() ?? null };
+			case "session.tree.graph":
+				return readSessionBranchGraph(this.session.sessionManager);
+			case "session.tree.compare":
+				return compareSessionBranches(this.session.sessionManager, operation.forkPointId, operation.branchLeafIds);
 			case "session.rewind.preview":
 				if (!this.rewindReader) throw new SessionControlError("CAPABILITY_UNAVAILABLE", "Rewind is unavailable");
 				return this.rewindReader(operation);
@@ -220,6 +243,7 @@ export class StudioRuntimeViews {
 					available: true,
 					presentation: {
 						...presentation,
+						...projectWorkTape({ trace }, operation.preferences?.cursor),
 						...(outputInspection?.streams ? { streams: outputInspection.streams } : {}),
 						...(outputInspection?.selectedStreamId
 							? {

@@ -213,15 +213,73 @@ export function formResultFromValue(value: unknown, form: InteractionForm, aband
 	const notes: FormOptionNote[] = [];
 	let imageCount = 0;
 	let imageBytes = 0;
+	function readImages(raw: unknown) {
+		if (raw === undefined) return undefined;
+		if (!form.acceptImages)
+			throw new StudioInteractionError(
+				"INVALID_ARGUMENT",
+				runtimeText("此表单不接受图片", "This form does not accept images"),
+			);
+		try {
+			validateAskImages(raw);
+		} catch (error) {
+			throw new StudioInteractionError("INVALID_ARGUMENT", error instanceof Error ? error.message : String(error));
+		}
+		imageCount += raw.length;
+		imageBytes += raw.reduce((sum, image) => sum + image.data.length, 0);
+		if (imageCount > 8 || imageBytes > 512 * 1024)
+			throw new StudioInteractionError(
+				"INVALID_ARGUMENT",
+				runtimeText("表单附件超出大小限制", "Form attachments exceed the response budget"),
+			);
+		return raw;
+	}
+	const images: NonNullable<FormSubmitValue["images"]> = Object.create(null);
+	if (value.images !== undefined) {
+		if (!isRecord(value.images))
+			throw new StudioInteractionError("INVALID_ARGUMENT", runtimeText("表单图片格式无效", "Invalid form images"));
+		for (const [name, raw] of Object.entries(value.images)) {
+			const answer = data[name];
+			const fields = byName.get(name) ?? [];
+			const acceptsFieldImages = fields.some(
+				field =>
+					field.kind === "text" ||
+					(field.other &&
+						(typeof answer === "string" || Array.isArray(answer)) &&
+						(Array.isArray(answer) ? answer : [answer]).some(
+							pick => !field.options.some(option => option.value === pick),
+						)),
+			);
+			if (!acceptsFieldImages || !Object.hasOwn(data, name))
+				throw new StudioInteractionError(
+					"INVALID_ARGUMENT",
+					runtimeText("图片必须对应自由文本答案", "Form images require a free-text answer"),
+				);
+			const accepted = readImages(raw);
+			if (accepted?.length) images[name] = accepted;
+		}
+	}
 	if (Array.isArray(value.notes)) {
 		for (const note of value.notes) {
-			if (
-				!isRecord(note) ||
-				typeof note.name !== "string" ||
-				typeof note.value !== "string" ||
-				typeof note.text !== "string"
-			)
+			if (!isRecord(note) || typeof note.name !== "string" || typeof note.text !== "string") continue;
+			const card = cards.get(note.name);
+			const text = note.text.trim();
+			if (card && (note.value === undefined || typeof note.value === "boolean")) {
+				const picked = Object.hasOwn(data, card.name) ? data[card.name] : undefined;
+				if (picked !== note.value) continue;
+				const attachments = readImages(note.images);
+				if (text || attachments?.length)
+					notes.push({
+						name: card.name,
+						question: card.question,
+						option: picked === undefined ? "Skip" : picked ? card.yes : card.no,
+						...(note.value === undefined ? {} : { value: note.value }),
+						text,
+						...(attachments?.length ? { images: attachments } : {}),
+					});
 				continue;
+			}
+			if (typeof note.value !== "string") continue;
 			const fields = byName.get(note.name) ?? [];
 			const matchesOption = (option: ChoiceOption) =>
 				!option.disabled &&
@@ -237,40 +295,23 @@ export function formResultFromValue(value: unknown, form: InteractionForm, aband
 			if (field?.kind !== "choice") continue;
 			const option = field.options.find(matchesOption)!;
 			const picked = data[field.name];
-			if (
-				(fields.length === 1 && !(Array.isArray(picked) ? picked.includes(note.value) : picked === note.value)) ||
-				!note.text.trim()
-			)
+			if (fields.length === 1 && !(Array.isArray(picked) ? picked.includes(note.value) : picked === note.value))
 				continue;
-			const images = note.images;
-			if (images !== undefined) {
-				if (!form.acceptImages)
-					throw new StudioInteractionError("INVALID_ARGUMENT", "This form does not accept images");
-				try {
-					validateAskImages(images);
-				} catch (error) {
-					throw new StudioInteractionError(
-						"INVALID_ARGUMENT",
-						error instanceof Error ? error.message : String(error),
-					);
-				}
-				imageCount += images.length;
-				imageBytes += images.reduce((sum, image) => sum + image.data.length, 0);
-				if (imageCount > 8 || imageBytes > 512 * 1024)
-					throw new StudioInteractionError("INVALID_ARGUMENT", "Form attachments exceed the response budget");
-			}
-			notes.push({
-				name: field.name,
-				question: field.question,
-				option: spansText(option.label).replace(/\s+/g, " ").trim() || option.value,
-				value: option.value,
-				text: note.text.trim(),
-				...(images?.length ? { images } : {}),
-			});
+			const attachments = readImages(note.images);
+			if (text || attachments?.length)
+				notes.push({
+					name: field.name,
+					question: field.question,
+					option: spansText(option.label).replace(/\s+/g, " ").trim() || option.value,
+					value: option.value,
+					text,
+					...(attachments?.length ? { images: attachments } : {}),
+				});
 		}
 	}
 	return {
 		data,
+		...(Object.keys(images).length ? { images } : {}),
 		...(notes.length ? { notes } : {}),
 		...(timedOut ? { timedOut: true } : {}),
 		...(abandoned ? { abandoned: true } : {}),

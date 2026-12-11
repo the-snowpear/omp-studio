@@ -10,7 +10,11 @@ import { cfgDisabledExtensionList, cfgDisabledExtensions, cfgEnabledExtensions }
 import { loadAllExtensions } from "../../modes/components/extensions/state-manager";
 import type { AgentSession } from "../../session/agent-session";
 import { writeFileAtomically } from "../../utils/atomic-file";
-import type { ExtensionLayerEntry, ExtensionLayerOperation, ExtensionLayersReadResult } from "../generated/contracts/extensions-layer";
+import type {
+	ExtensionLayerEntry,
+	ExtensionLayerOperation,
+	ExtensionLayersReadResult,
+} from "../generated/contracts/extensions-layer";
 import { runtimeText } from "../locale";
 import { SessionControlError } from "./session-control-service";
 
@@ -29,14 +33,24 @@ function layerState(layer: RawSettings, id: string): ExtensionLayerEntry["global
 export async function setProjectExtension(cwd: string, id: string, enabled: boolean): Promise<void> {
 	const config = path.join(getProjectAgentDir(cwd), "config.yml");
 	await fs.mkdir(path.dirname(config), { recursive: true });
-	const file = await fs.realpath(config).catch(error => { if (!isEnoent(error)) throw error; return config; });
+	const file = await fs.realpath(config).catch(error => {
+		if (!isEnoent(error)) throw error;
+		return config;
+	});
 	await withFileLock(file, async () => {
-		const source = await fs.readFile(file, "utf8").catch(error => { if (!isEnoent(error)) throw error; return ""; });
+		const source = await fs.readFile(file, "utf8").catch(error => {
+			if (!isEnoent(error)) throw error;
+			return "";
+		});
 		const data: unknown = source.trim() ? YAML.parse(source) : {};
 		if (!isRecord(data)) throw new Error(runtimeText("项目配置必须是映射。", "Project config must be a mapping."));
-		for (const [key, add] of [["disabledExtensions", !enabled], ["enabledExtensions", enabled]] as const) {
+		for (const [key, add] of [
+			["disabledExtensions", !enabled],
+			["enabledExtensions", enabled],
+		] as const) {
 			const list = data[key];
-			if (list != null && !Array.isArray(list)) throw new Error(runtimeText("扩展配置必须是列表。", "Extension settings must be lists."));
+			if (list != null && !Array.isArray(list))
+				throw new Error(runtimeText("扩展配置必须是列表。", "Extension settings must be lists."));
 			if (add) data[key] = [...new Set([...(list ?? []), id])];
 			else if (Array.isArray(list) && list.includes(id)) {
 				const rest = list.filter(other => other !== id);
@@ -50,7 +64,10 @@ export async function setProjectExtension(cwd: string, id: string, enabled: bool
 }
 
 export class StudioExtensionLayers {
-	constructor(readonly session: AgentSession, readonly discover = loadAllExtensions) {}
+	constructor(
+		readonly session: AgentSession,
+		readonly discover = loadAllExtensions,
+	) {}
 
 	async read(scope: Scope): Promise<ExtensionLayersReadResult> {
 		const { settings, sessionManager } = this.session;
@@ -60,7 +77,8 @@ export class StudioExtensionLayers {
 		const project = settings.getProjectSettings();
 		const overlay = settings.mirrorState().configOverlay;
 		const replacement = settings.listReplacedBy(cfgDisabledExtensionList);
-		const overridden = settings.hasRuntimeOverride(cfgDisabledExtensionList) || settings.hasRuntimeOverride(cfgEnabledExtensions);
+		const overridden =
+			settings.hasRuntimeOverride(cfgDisabledExtensionList) || settings.hasRuntimeOverride(cfgEnabledExtensions);
 		const items: ExtensionLayerEntry[] = [];
 		for (const ext of extensions) {
 			// MCP servers are controlled by their native mcp.json entry.
@@ -74,14 +92,24 @@ export class StudioExtensionLayers {
 			else if (scope === "global" && (projectState !== "default" || replacement === "project")) {
 				lockedByLayer = "project";
 				lockReason = projectState === "disabled" ? "disabled-by-project" : "enabled-by-project";
-			} else if (scope === "project" && globalState === "enabled" && cfgEnabledExtensions.get(settings).includes(ext.id)) {
+			} else if (
+				scope === "project" &&
+				globalState === "enabled" &&
+				cfgEnabledExtensions.get(settings).includes(ext.id)
+			) {
 				lockedByLayer = "global";
 				lockReason = "enabled-by-global";
 			}
 			items.push({
-				id: ext.id, name: ext.displayName, description: ext.description,
-				source: extensionSource(ext), enabled: ext.state === "active", globalState, projectState,
-				locked: !!lockedByLayer, ...(lockedByLayer && { lockedByLayer, lockReason: lockReason ?? "policy-locked" }),
+				id: ext.id,
+				name: ext.displayName,
+				description: ext.description,
+				source: extensionSource(ext),
+				enabled: ext.state === "active",
+				globalState,
+				projectState,
+				locked: !!lockedByLayer,
+				...(lockedByLayer && { lockedByLayer, lockReason: lockReason ?? "policy-locked" }),
 			});
 		}
 		return { items, activeScope: scope, projectAvailable: !!sessionManager.getCwd() };
@@ -100,8 +128,13 @@ export class StudioExtensionLayers {
 		}
 		if (op.kind === "extensions.layers.get") return current;
 		const entry = current.items.find(item => item.id === op.id);
-		if (!entry) throw new SessionControlError("INVALID_ARGUMENT", runtimeText("找不到扩展。", "Extension not found."));
-		if (entry.locked) throw new SessionControlError("COMMAND_BLOCKED", runtimeText("此扩展受其他配置层控制。", "Another configuration layer controls this extension."));
+		if (!entry)
+			throw new SessionControlError("INVALID_ARGUMENT", runtimeText("找不到扩展。", "Extension not found."));
+		if (entry.locked)
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("此扩展受其他配置层控制。", "Another configuration layer controls this extension."),
+			);
 		const settings = this.session.settings;
 		if (scope === "project") {
 			await setProjectExtension(cwd, op.id, op.enabled);
@@ -112,7 +145,11 @@ export class StudioExtensionLayers {
 			await settings.flush();
 		}
 		const updated = (await this.read(scope)).items.find(item => item.id === op.id);
-		if (!updated || updated.enabled !== op.enabled) throw new SessionControlError("COMMAND_BLOCKED", runtimeText("扩展状态已更改，请刷新。", "Extension state changed. Refresh the list."));
+		if (!updated || updated.enabled !== op.enabled)
+			throw new SessionControlError(
+				"COMMAND_BLOCKED",
+				runtimeText("扩展状态已更改，请刷新。", "Extension state changed. Refresh the list."),
+			);
 		return { entry: updated, scope };
 	}
 }

@@ -1,9 +1,11 @@
+import type { SessionEditorRestore } from "../generated/contracts/commands";
 import { StudioDomainError } from "../domain-error";
 import { expandModelMentionTags, type ModelMention } from "../../session/model-mention-syntax";
 import { parseHtmlForm } from "../../tools/html-form/parse";
 import type { AgentToolResult } from "@oh-my-pi/pi-agent-core";
 import type { AgentSession } from "../../session/agent-session";
 import type { SessionTreeNode } from "../../session/session-entries";
+import { nativeFormAnswer } from "./form-presentation";
 import { createAskFormResult, recoverAskHtml } from "../../tools/ask";
 import { isRecord } from "@oh-my-pi/pi-utils";
 import type { AskToolDetails } from "../../tools/details/ask";
@@ -107,8 +109,17 @@ export class StudioTreeService {
 			customInstructions?: string;
 			exactLeaf?: boolean;
 			restoreRoot?: boolean;
+			keepPart?: number;
+			reopenAsk?: boolean;
 		},
-	): Promise<unknown> {
+	): Promise<
+		SessionEditorRestore & {
+			cancelled: boolean;
+			aborted?: boolean;
+			askReanswerCommitted?: boolean;
+			leafId: string | null;
+		}
+	> {
 		if (this.session.isStreaming) throw new StudioTreeError("BUSY_STREAMING", "Runtime is streaming");
 		if (this.session.isCompacting) throw new StudioTreeError("BUSY_COMPACTING", "Runtime is compacting");
 		this.cancelReanswer();
@@ -122,11 +133,13 @@ export class StudioTreeService {
 			await persistActiveLeaf(manager);
 			return { cancelled: false, leafId: null };
 		}
-		if (!input.exactLeaf && !input.restoreRoot) this.#assertAskReanswerAvailable(targetId);
+		const allowAskReopen = (input.reopenAsk ?? true) && !input.exactLeaf && !input.restoreRoot;
+		if (allowAskReopen) this.#assertAskReanswerAvailable(targetId);
 		let result = await this.session.navigateTree(targetId, {
 			summarize: input.summarize,
 			customInstructions: input.customInstructions,
-			allowAskReopen: !input.exactLeaf && !input.restoreRoot,
+			allowAskReopen,
+			keepPart: input.keepPart,
 			exactLeaf: input.exactLeaf,
 			restoreRoot: input.restoreRoot,
 			requireIdle: true,
@@ -259,7 +272,11 @@ export class StudioTreeService {
 		signal.throwIfAborted();
 		const form = parseHtmlForm(html);
 		const timeoutMs = this.session.getPlanModeState?.()?.enabled ? undefined : askTimeoutMs(this.session.settings);
-		const presentation = await presentHtmlForm(form, { cwd: this.session.sessionManager.getCwd(), signal });
+		const presentation = await presentHtmlForm(form, {
+			cwd: this.session.sessionManager.getCwd(),
+			signal,
+			acceptImages: true,
+		});
 		assertCurrent();
 		signal.throwIfAborted();
 		const answered = await this.interaction!.form({
@@ -269,6 +286,6 @@ export class StudioTreeService {
 			signal,
 			...(timeoutMs === undefined ? {} : { timeoutMs }),
 		});
-		return answered === undefined ? undefined : createAskFormResult(form, answered);
+		return answered === undefined ? undefined : createAskFormResult(form, nativeFormAnswer(answered));
 	}
 }

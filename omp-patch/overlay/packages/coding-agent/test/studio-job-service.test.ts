@@ -3,6 +3,7 @@ import type { AsyncJob } from "@oh-my-pi/pi-coding-agent/async/job-manager";
 import {
 	StudioJobError,
 	StudioJobService,
+	taskJobProgress,
 	type StudioJobsPort,
 	type StudioJobConfirmationGate,
 } from "@oh-my-pi/pi-coding-agent/studio/services/job-service";
@@ -263,14 +264,36 @@ describe("StudioJobService job tree and widgets", () => {
 		h.jobs.set(
 			"task-1",
 			job("task-1", {
-				latestDetails: { progress: [{ id: "task-1", stage: " wiring the parser ", completionPercent: 140 }] },
+				latestDetails: {
+					progress: [
+						{
+							id: "task-1",
+							stage: " wiring the parser ",
+							completionPercent: 140,
+							retryState: {
+								attempt: 3,
+								maxAttempts: 10,
+								startedAtMs: 1_000,
+								delayMs: 18_000,
+								errorMessage: "busy",
+							},
+						},
+					],
+				},
 			}),
 		);
 		const row = h.service.get("task-1");
 		expect(row.stage).toBe("wiring the parser");
 		expect(row.completionPercent).toBe(100);
+		expect(taskJobProgress(h.jobs.get("task-1")!).retry).toEqual({
+			attempt: 3,
+			maxAttempts: 10,
+			nextRetryAt: 19_000,
+			errorSummary: "busy",
+		});
 		h.jobs.get("task-1")!.status = "completed";
 		expect(h.service.get("task-1").completionPercent).toBeUndefined();
+		expect(taskJobProgress(h.jobs.get("task-1")!).retry).toBeUndefined();
 	});
 });
 

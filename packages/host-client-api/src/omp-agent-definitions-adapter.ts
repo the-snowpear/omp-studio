@@ -15,6 +15,8 @@ import { parse as parseYaml, parseDocument, isMap, isSeq, YAMLMap, YAMLSeq } fro
 
 import type {
   AgentDefinitionConfigureInput,
+  AgentMcpAccess,
+  AgentCacheRetention,
   AgentDefinitionDeleteInput,
   AgentDefinitionRecord,
   AgentDefinitionsReadModel,
@@ -192,6 +194,8 @@ interface ParsedAgentFile {
   readonly blocking?: boolean;
   readonly structured?: boolean;
   readonly autoloadSkills?: string[];
+  readonly mcpServers?: AgentMcpAccess;
+  readonly skillsAllowlist?: readonly string[];
   readonly readSummarize?: boolean;
   readonly prewalk?: boolean | string;
   readonly advisor?: boolean | string;
@@ -201,6 +205,10 @@ interface ParsedAgentFile {
 
 interface Overlays {
   readonly disabled: ReadonlySet<string>;
+  readonly mcp: Map<string, AgentMcpAccess>;
+  readonly cacheRetention: Map<string, AgentCacheRetention>;
+  readonly maxIdleAgents?: number;
+  readonly pendingJobs?: "handoff" | "block";
   readonly overrideModel: Readonly<Record<string, string>>;
   readonly prewalkOverride: Readonly<Record<string, string>>;
   readonly advisorOverride: Readonly<Record<string, string>>;
@@ -247,6 +255,21 @@ function parseArrayOrCsv(value: unknown): string[] | undefined {
     return items.length > 0 ? items : undefined;
   }
   return undefined;
+}
+
+function allowlist(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((name): name is string => typeof name === "string").map(name => name.trim()).filter(Boolean) : typeof value === "string" ? parseArrayOrCsv(value) ?? [] : [];
+}
+
+function mcpAccess(value: unknown): AgentMcpAccess {
+  if (value === true || value === "*" || parseBoolean(value) === true) return "*";
+  if (value === false || value === "none" || parseBoolean(value) === false) return "none";
+  const servers = allowlist(value);
+  return servers.length ? servers : "none";
+}
+
+function cacheRetention(value: unknown): value is AgentCacheRetention {
+  return value === "auto" || value === "short" || value === "long" || value === "none";
 }
 
 function normalizeToolNames(names: Iterable<string>): string[] {
@@ -328,6 +351,8 @@ function parseAgentMarkdown(content: string): ParsedAgentFile | undefined {
   const prewalk = parseBoolOrPattern(frontmatter.prewalk);
   const advisor = parseBoolOrPattern(frontmatter.advisor);
   const autoloadSkills = parseArrayOrCsv(frontmatter.autoloadSkills);
+  const mcpServers = frontmatter.mcp == null ? undefined : mcpAccess(frontmatter.mcp);
+  const skillsAllowlist = frontmatter.skills == null ? undefined : allowlist(frontmatter.skills);
   return {
     name,
     description,
@@ -340,6 +365,8 @@ function parseAgentMarkdown(content: string): ParsedAgentFile | undefined {
     ...(blocking === undefined ? {} : { blocking }),
     ...(structured === undefined ? {} : { structured }),
     ...(autoloadSkills === undefined ? {} : { autoloadSkills }),
+    ...(mcpServers === undefined ? {} : { mcpServers }),
+    ...(skillsAllowlist === undefined ? {} : { skillsAllowlist }),
     ...(readSummarize === undefined ? {} : { readSummarize }),
     ...(prewalk === undefined ? {} : { prewalk }),
     ...(advisor === undefined ? {} : { advisor }),
@@ -391,6 +418,8 @@ function toRecord(
   const overrideModel = overlays.overrideModel[name];
   const prewalkOverride = overlays.prewalkOverride[name];
   const advisorOverride = overlays.advisorOverride[name];
+  const mcpOverride = overlays.mcp.get(name);
+  const retention = overlays.cacheRetention.get(name);
   return {
     name,
     description,
@@ -403,6 +432,10 @@ function toRecord(
     ...(parsed.blocking === undefined ? {} : { blocking: parsed.blocking }),
     ...(parsed.structured === undefined ? {} : { structured: parsed.structured }),
     ...(parsed.autoloadSkills === undefined ? {} : { autoloadSkills: parsed.autoloadSkills }),
+    ...(parsed.mcpServers !== undefined ? { mcpServers: parsed.mcpServers } : {}),
+    ...(parsed.skillsAllowlist !== undefined ? { skillsAllowlist: parsed.skillsAllowlist } : {}),
+    ...(mcpOverride !== undefined ? { mcpOverride } : {}),
+    ...(retention !== undefined ? { cacheRetention: retention } : {}),
     ...(parsed.readSummarize === undefined ? {} : { readSummarize: parsed.readSummarize }),
     ...(parsed.prewalk === undefined ? {} : { prewalk: parsed.prewalk }),
     ...(parsed.advisor === undefined ? {} : { advisor: parsed.advisor }),
@@ -441,13 +474,13 @@ async function loadConfigOverlays(configPath: string): Promise<Overlays> {
     text = await fs.readFile(configPath, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    return { disabled: new Set(), overrideModel: {}, prewalkOverride: {}, advisorOverride: {} };
+    return { disabled: new Set(), mcp: new Map(), cacheRetention: new Map(), overrideModel: {}, prewalkOverride: {}, advisorOverride: {} };
   }
   let root: unknown;
   try {
     root = parseYaml(text);
   } catch {
-    return { disabled: new Set(), overrideModel: {}, prewalkOverride: {}, advisorOverride: {} };
+    return { disabled: new Set(), mcp: new Map(), cacheRetention: new Map(), overrideModel: {}, prewalkOverride: {}, advisorOverride: {} };
   }
   const record = root && typeof root === "object" && !Array.isArray(root) ? (root as Record<string, unknown>) : {};
   const task = record.task && typeof record.task === "object" && !Array.isArray(record.task)
@@ -477,7 +510,16 @@ async function loadConfigOverlays(configPath: string): Promise<Overlays> {
       if (typeof value === "string" && value.trim()) advisorOverride[key] = value.trim();
     }
   }
-  return { disabled, overrideModel, prewalkOverride, advisorOverride };
+  const mcp = new Map<string, AgentMcpAccess>();
+  const retention = new Map<string, AgentCacheRetention>();
+  if (task.agentMcp && typeof task.agentMcp === "object" && !Array.isArray(task.agentMcp))
+    for (const [name, value] of Object.entries(task.agentMcp)) mcp.set(name, mcpAccess(value));
+  if (task.agentCacheRetentionOverrides && typeof task.agentCacheRetentionOverrides === "object" && !Array.isArray(task.agentCacheRetentionOverrides))
+    for (const [name, value] of Object.entries(task.agentCacheRetentionOverrides)) if (cacheRetention(value)) retention.set(name, value);
+  return { disabled, overrideModel, prewalkOverride, advisorOverride, mcp, cacheRetention: retention,
+    ...(typeof task.maxIdleAgents === "number" ? { maxIdleAgents: task.maxIdleAgents } : {}),
+    ...(task.pendingJobs === "handoff" || task.pendingJobs === "block" ? { pendingJobs: task.pendingJobs } : {}) };
+
 }
 
 function yamlStringifyScalar(value: string): string {
@@ -508,6 +550,20 @@ async function mutateTaskConfig(
   mutator(task);
   await fs.mkdir(path.dirname(configPath), { recursive: true });
   await fs.writeFile(configPath, String(doc), "utf8");
+}
+
+function setAgentOverride(task: YAMLMap, key: string, name: string, value: string | readonly string[] | null): void {
+  const existing = task.get(key, true);
+  if (value === null && !isMap(existing)) return;
+  const overrides = isMap(existing) ? existing : new YAMLMap();
+  if (value === null) overrides.delete(name);
+  else if (Array.isArray(value)) {
+    const list = new YAMLSeq();
+    for (const item of value) list.add(item);
+    overrides.set(name, list);
+  } else overrides.set(name, value);
+  if (overrides.items.length) task.set(key, overrides);
+  else task.delete(key);
 }
 
 function setYamlStringList(map: YAMLMap, key: string, items: ReadonlyArray<string>): void {
@@ -585,6 +641,8 @@ function serializeAgentMarkdown(input: AgentDefinitionUpsertInput): string {
   if (input.advisor === true) frontmatter.advisor = true;
   else if (input.advisor === false) frontmatter.advisor = false;
   else if (typeof input.advisor === "string" && input.advisor.trim()) frontmatter.advisor = input.advisor.trim();
+  if (input.mcpServers != null) frontmatter.mcp = input.mcpServers;
+  if (input.skillsAllowlist != null) frontmatter.skills = input.skillsAllowlist;
   if (input.autoloadSkills && input.autoloadSkills.length > 0) {
     frontmatter.autoloadSkills = [...input.autoloadSkills];
   }
@@ -741,9 +799,11 @@ export function createOmpAgentDefinitionsService(
       const generatedAt = now();
       const cwd = resolveCwd(options);
       try {
-        const { agents, warnings } = await collect(homeOf(), cwd);
+        const { agents, warnings, overlays } = await collect(homeOf(), cwd);
         return {
           agents,
+          maxIdleAgents: overlays.maxIdleAgents ?? 16,
+          pendingJobs: overlays.pendingJobs ?? "handoff",
           warnings,
           builtinToolNames: [...BUILTIN_TOOL_NAMES],
           roleAliases: [...ROLE_ALIASES],
@@ -772,7 +832,11 @@ export function createOmpAgentDefinitionsService(
       if (input.expectedHash && previous && hashText(previous) !== input.expectedHash) {
         fail("STATE_VERSION_CONFLICT", "agent file changed since it was last read");
       }
-      const content = serializeAgentMarkdown({ ...input, name, description });
+      const prior = previous ? parseAgentMarkdown(previous) : undefined;
+      const content = serializeAgentMarkdown({ ...input, name, description,
+        ...(input.mcpServers === undefined && prior && prior.mcpServers !== undefined ? { mcpServers: prior.mcpServers } : {}),
+        ...(input.skillsAllowlist === undefined && prior?.skillsAllowlist !== undefined ? { skillsAllowlist: prior.skillsAllowlist } : {}) });
+
       await fs.mkdir(dir, { recursive: true });
       await fs.writeFile(filePath, content, "utf8");
       return { ...WRITE_OK(hostText("已写入子代理定义。新会话后生效。", "Saved subagent definition. Takes effect in a new session.")), contentHash: hashText(content) };
@@ -808,6 +872,23 @@ export function createOmpAgentDefinitionsService(
       }
       const configPath = path.join(getAgentDir(home), "config.yml");
       await mutateTaskConfig(configPath, (task) => {
+        if (input.mcpOverride !== undefined) {
+          setAgentOverride(task, "agentMcp", name, input.mcpOverride);
+        }
+        if (input.cacheRetention !== undefined) {
+          if (input.cacheRetention === null || cacheRetention(input.cacheRetention)) setAgentOverride(task, "agentCacheRetentionOverrides", name, input.cacheRetention);
+          else fail("INVALID_ARGUMENT", hostText("无效的缓存保留策略", "Invalid cache retention"));
+        }
+        if (input.maxIdleAgents !== undefined) {
+          if (input.maxIdleAgents === null) task.delete("maxIdleAgents");
+          else if (Number.isSafeInteger(input.maxIdleAgents) && input.maxIdleAgents >= 0) task.set("maxIdleAgents", input.maxIdleAgents);
+          else fail("INVALID_ARGUMENT", hostText("闲置代理上限必须是非负整数", "The idle agent limit must be a non-negative integer"));
+        }
+        if (input.pendingJobs !== undefined) {
+          if (input.pendingJobs === null) task.delete("pendingJobs");
+          else if (input.pendingJobs === "handoff" || input.pendingJobs === "block") task.set("pendingJobs", input.pendingJobs);
+          else fail("INVALID_ARGUMENT", hostText("无效的后台作业策略", "Invalid pending jobs policy"));
+        }
         if (input.disabled !== undefined) {
           const disabled = new Set(readYamlStringList(task, "disabledAgents"));
           if (input.disabled) disabled.add(name);

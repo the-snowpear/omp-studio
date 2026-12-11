@@ -89,6 +89,15 @@ export interface StudioAgentUsage {
 }
 
 export interface StudioAgentSnapshot {
+	source?: "native" | "extension";
+	extensionId?: string;
+	extensionName?: string;
+	sharedContext?: string;
+	mcpServers?: readonly string[] | "none";
+	skillsAllowlist?: readonly string[];
+	cacheRetention?: string;
+	retry?: import("../generated/contracts/agents-jobs").SubagentRetryState;
+	capabilities?: import("../generated/contracts/agents-jobs").ExternalSourceCapabilities;
 	waitingOn?: string[];
 	waiters?: Array<{ waiter: string; since: number; via: string[] }>;
 	peer?: boolean;
@@ -209,6 +218,7 @@ export interface StudioAgentLifecyclePort {
 
 /** Unread mailbox counts; structurally compatible with IrcBus.unreadCount. */
 export interface StudioIrcBusPort {
+	send?: import("../../irc/bus").IrcBusApi["send"];
 	unreadCount(agentId: string): number;
 }
 
@@ -314,7 +324,18 @@ export interface StudioAgentHubServiceOptions {
 
 interface StudioTerminalRecord extends Pick<
 	StudioAgentSnapshot,
-	"memoryDisabled" | "effectiveMaxEffort" | "peerMessagingEnabled" | "allowedSlashCommands"
+	| "memoryDisabled"
+	| "effectiveMaxEffort"
+	| "peerMessagingEnabled"
+	| "allowedSlashCommands"
+	| "source"
+	| "extensionId"
+	| "extensionName"
+	| "sharedContext"
+	| "mcpServers"
+	| "skillsAllowlist"
+	| "cacheRetention"
+	| "capabilities"
 > {
 	agentId: string;
 	displayName: string;
@@ -645,7 +666,7 @@ export class StudioAgentHubService {
 		StudioAgentSnapshot,
 		"memoryDisabled" | "effectiveMaxEffort" | "peerMessagingEnabled" | "allowedSlashCommands"
 	> {
-		if (ref.kind === "advisor") return {};
+		if (ref.kind === "advisor" || ref.runsElsewhere) return {};
 		const session = ref.session;
 		const view = session && (isAgentViewSession(session) || isLocalAgentSession(session)) ? session : undefined;
 		const settings = view?.settings ?? this.#owner()?.settings;
@@ -700,6 +721,25 @@ export class StudioAgentHubService {
 		}
 		this.#assertScope(args.callerAgentId, args.agentId, entry);
 
+		if (ref.runsElsewhere) {
+			const controls = entry.snapshot.capabilities;
+			const steer = args.mode === "steer" || (args.mode === "prompt" && ref.status === "running");
+			if (!this.#irc.send || !(steer ? controls?.canSteer : controls?.canFollowUp))
+				throw new StudioAgentHubError(
+					"DELIVERY_FAILED",
+					runtimeText("此扩展代理当前不能接收消息。", "This extension agent cannot receive messages now."),
+				);
+			if (args.images?.length || richText?.some(part => typeof part !== "string"))
+				throw new StudioAgentHubError(
+					"DELIVERY_FAILED",
+					runtimeText("此扩展代理仅接收文本。", "This extension agent accepts text only."),
+				);
+			const receipt = await this.#irc.send({ from: "@user", to: ref.id, body: text, localOnly: true });
+			if (receipt.outcome === "failed")
+				throw new StudioAgentHubError("DELIVERY_FAILED", receipt.error ?? "Extension agent rejected the message");
+			const snapshot = this.get(ref.id);
+			return { outcome: receipt.outcome, generation: snapshot.generation, snapshot };
+		}
 		let revived = false;
 		let live = this.#livePort(ref);
 		if (!live && ref.status === "parked") {
@@ -821,7 +861,7 @@ export class StudioAgentHubService {
 		if (ref.kind === "main") {
 			throw new StudioAgentHubError("PROTECTED_TARGET", `Agent "${args.agentId}" cannot be killed`);
 		}
-		if (ref.status === "aborted") {
+		if (ref.status === "aborted" || (ref.runsElsewhere && !entry.snapshot.capabilities?.canKill)) {
 			throw new StudioAgentHubError("AGENT_TERMINAL", `Agent "${args.agentId}" is terminal`, entry.snapshot);
 		}
 		this.#assertScope(args.callerAgentId, args.agentId, entry);
@@ -1055,6 +1095,16 @@ export class StudioAgentHubService {
 		const liveModel = this.#telemetry?.liveModel(agentId);
 		const resolvedModel = liveModel ?? history?.resolvedModel;
 		const summary = ref.activity === undefined ? this.#telemetry?.liveSummary(agentId) : undefined;
+		const session = ref.session;
+		const view = session && (isAgentViewSession(session) || isLocalAgentSession(session)) ? session : undefined;
+		const init =
+			ref.kind === "sub" && view?.sessionManager?.getBranch
+				? extractSessionInit(view.sessionManager.getBranch())
+				: undefined;
+		const context = init?.context ?? history?.sharedContext;
+		const servers = init?.mcpServers ?? history?.mcpServers;
+		const skills = init?.skills ?? history?.skills;
+		const cache = init?.cacheRetention ?? history?.cacheRetention;
 		const awaits = this.#registry.awaits;
 		const waitingOn = awaits
 			? this.#registry
@@ -1067,6 +1117,11 @@ export class StudioAgentHubService {
 			agentId,
 			generation: this.#generations.get(agentId) ?? 1,
 			...(ref.parentId !== undefined ? { parentAgentId: ref.parentId } : {}),
+			...this.#source(ref),
+			...(context !== undefined ? { sharedContext: context } : {}),
+			...(servers !== undefined ? { mcpServers: servers.length ? servers : ("none" as const) } : {}),
+			...(skills !== undefined ? { skillsAllowlist: skills } : {}),
+			...(cache !== undefined ? { cacheRetention: cache } : {}),
 			kind: ref.kind,
 			displayName: ref.displayName,
 			...(waitingOn.length ? { waitingOn } : {}),
@@ -1102,6 +1157,7 @@ export class StudioAgentHubService {
 			...(history?.nestedPatchPaths === undefined ? {} : { nestedPatchPaths: [...history.nestedPatchPaths] }),
 			isolated: history?.isolated === true,
 			canRevive:
+				!ref.runsElsewhere &&
 				ref.status === "parked" &&
 				history?.isolated !== true &&
 				(ref.sessionFile !== null || this.#lifecycle.has(agentId, ref)),
@@ -1124,9 +1180,59 @@ export class StudioAgentHubService {
 		};
 	}
 
+	#source(
+		ref: AgentRef,
+		terminal = false,
+	): Pick<StudioAgentSnapshot, "source" | "extensionId" | "extensionName" | "capabilities"> {
+		if (!ref.runsElsewhere) return { source: "native" };
+		const ext = ref.history?.extension;
+		const canSteer = !terminal && ref.status === "running" && ext?.steer === true;
+		const canFollowUp = !terminal && ref.status === "idle" && ext?.followUp === true;
+		const canKill = !terminal && (ref.status === "running" || ref.status === "idle");
+		return {
+			source: "extension",
+			extensionId: ext?.id,
+			extensionName: ext?.name,
+			capabilities: {
+				canSteer,
+				canFollowUp,
+				canKill,
+				canRevive: false,
+				disabledReasons: {
+					...(!canSteer
+						? {
+								steer: runtimeText(
+									"需要扩展提供可接收引导的活动回合。",
+									"Requires an active turn with an extension message handler.",
+								),
+							}
+						: {}),
+					...(!canFollowUp
+						? {
+								followUp: runtimeText(
+									"需要扩展提供可追问的空闲代理。",
+									"Requires an idle agent with an extension follow-up handler.",
+								),
+							}
+						: {}),
+					...(!canKill ? { kill: runtimeText("扩展代理已结束。", "The extension agent has finished.") } : {}),
+					revive: runtimeText("已结束的扩展代理只能查看转录。", "A finished extension agent is transcript-only."),
+				},
+			},
+		};
+	}
+
 	#terminalSnapshot(terminal: StudioTerminalRecord): StudioAgentSnapshot {
 		return {
 			agentId: terminal.agentId,
+			source: terminal.source,
+			extensionId: terminal.extensionId,
+			extensionName: terminal.extensionName,
+			capabilities: terminal.capabilities,
+			sharedContext: terminal.sharedContext,
+			mcpServers: terminal.mcpServers,
+			skillsAllowlist: terminal.skillsAllowlist,
+			cacheRetention: terminal.cacheRetention,
 			generation: terminal.generation,
 			...(terminal.parentAgentId !== undefined ? { parentAgentId: terminal.parentAgentId } : {}),
 			kind: terminal.kind,
@@ -1164,6 +1270,11 @@ export class StudioAgentHubService {
 		return {
 			agentId: ref.id,
 			displayName: ref.displayName,
+			...this.#source(ref, true),
+			sharedContext: history?.sharedContext,
+			mcpServers: history?.mcpServers,
+			skillsAllowlist: history?.skills,
+			cacheRetention: history?.cacheRetention,
 			kind: ref.kind,
 			...this.#policies(ref),
 			...(ref.parentId !== undefined ? { parentAgentId: ref.parentId } : {}),
@@ -1202,6 +1313,13 @@ export class StudioAgentHubService {
 	}
 
 	async #revive(agentId: string, ref: AgentRef): Promise<StudioLiveAgentPort> {
+		if (ref.runsElsewhere) {
+			throw new StudioAgentHubError(
+				"NOT_REVIVABLE",
+				runtimeText("该扩展代理只能查看转录。", "This extension agent is transcript-only."),
+				this.#liveSnapshot(agentId, ref),
+			);
+		}
 		if (ref.history?.isolated === true) {
 			throw new StudioAgentHubError(
 				"NOT_REVIVABLE",

@@ -195,6 +195,22 @@ test("a failed prepared replacement of a dead resident keeps the foreground Work
   } finally { off(); await port.stop(); }
 });
 
+test("moving the current session updates workspace-scoped history and keeps the same resident and lease", async () => {
+  const { port, starts, leases } = createHarness();
+  const adopted: string[] = [];
+  const off = port.attachWorkspaceSink!(workspace => adopted.push(workspace.cwd));
+  try {
+    const active = (await port.start(context))!;
+    await port.synchronizeSessionIdentity!(active, WORKSPACE_B);
+    assert.equal(adopted.at(-1), WORKSPACE_B.cwd);
+    assert.equal(port.sessionFor!("fresh-1", WORKSPACE_A.workspaceId), undefined);
+    assert.equal(port.sessionFor!("fresh-1", WORKSPACE_B.workspaceId), active);
+    assert.equal(port.listResidents!().residents[0]?.workspaceId, WORKSPACE_B.workspaceId);
+    assert.equal(starts.length, 1);
+    assert.throws(() => leases.acquire({ sessionId: "fresh-1", ownerId: "another-owner" }));
+  } finally { off(); await port.stop(); }
+});
+
 test("native fork rebinds one resident Worker and transfers its writer lease to the new session", async () => {
   const harness = createHarness();
   const { port } = harness;

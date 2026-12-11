@@ -358,7 +358,7 @@ export type HostInvokeOutcome =
   | ModelServicesCommandResultMap[keyof ModelServicesCommandResultMap];
 
 /** One session-history row as supplied by the Host-side catalog provider. */
-export interface HostCatalogEntry {
+export interface HostCatalogEntry extends Pick<import("@omp-studio/studio-host").SessionCatalogEntry, "parentSessionId" | "rootSessionId" | "forkPointId" | "branchCount" | "branches"> {
   readonly waitingForApproval?: boolean;
   readonly lastTurnError?: boolean;
   /** Opaque OMP session identity; the facade derives all public ids from it deterministically. */
@@ -525,7 +525,7 @@ export interface HostModelsService {
   setRoleStorage(input: { readonly storage: "global" | "project" }): ConfigWriteResult | Promise<ConfigWriteResult>;
   setFallback(input: ModelFallbackSetInput): ConfigWriteResult | Promise<ConfigWriteResult>;
   setProviderOrder(input: { readonly order: ReadonlyArray<string> }): ConfigWriteResult | Promise<ConfigWriteResult>;
-  writeModelsYml(input: {
+  writeModelsYml(input: { readonly fallbackImageCountBudget: number | "off" | null; readonly expectedHash?: string } | {
     readonly text: string;
     readonly expectedHash?: string;
     readonly overlay?: ModelProviderUpsertInput;
