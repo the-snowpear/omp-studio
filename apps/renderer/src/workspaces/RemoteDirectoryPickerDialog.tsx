@@ -287,7 +287,13 @@ export function RemoteDirectoryPickerView({
   const filterInputRef = useRef<HTMLInputElement>(null);
   const addressInputRef = useRef<HTMLInputElement>(null);
   const newFolderInputRef = useRef<HTMLInputElement>(null);
+  const crumbsRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = crumbsRef.current;
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, [currentPath]);
 
   const previewFs = useMemo(() => buildPreviewFs(isWsl), [isWsl]);
 
@@ -760,12 +766,13 @@ export function RemoteDirectoryPickerView({
           {onBack ? (
             <button
               type="button"
-              className="btn small outline rdp-back-btn"
+              className="icon-btn rdp-back-btn"
+              aria-label={backLabel ?? t("common.back")}
+              data-tip={`${backLabel ?? t("common.back")} · Esc`}
               disabled={externalBusy || newFolderBusy}
               onClick={onBack}
             >
-              <Icon name="arrow-l" extra="sm" />
-              <span>{backLabel ?? t("common.back")}</span>
+              <Icon name="chevron-l" />
             </button>
           ) : null}
           <div className="rdp-head-title-row">
@@ -832,7 +839,7 @@ export function RemoteDirectoryPickerView({
           </div>
 
           <div className="rdp-address-wrap">
-            <div className="rdp-crumbs" aria-label={t("shell.rdpBreadcrumbsAria")}>
+            <div ref={crumbsRef} className="rdp-crumbs" aria-label={t("shell.rdpBreadcrumbsAria")}>
               {segments.map((seg, index) => {
                 const isLast = index === segments.length - 1;
                 return (
@@ -896,12 +903,18 @@ export function RemoteDirectoryPickerView({
             {canCreateFolder ? (
               <button
                 type="button"
-                className="btn small outline rdp-new-folder-btn"
+                className={`icon-btn${creatingFolder ? " active" : ""}`}
+                aria-label={t("shell.rdpNewFolder")}
+                aria-pressed={creatingFolder}
+                data-tip={t("shell.rdpNewFolder")}
                 disabled={isBusy || !currentPath}
-                onClick={() => { setCreatingFolder(true); setNewFolderName(""); setError(undefined); }}
+                onClick={() => {
+                  setCreatingFolder((open) => !open);
+                  setNewFolderName("");
+                  setError(undefined);
+                }}
               >
-                <Icon name="plus" extra="sm" />
-                <span>{t("shell.rdpNewFolder")}</span>
+                <Icon name="folder-plus" extra="sm" />
               </button>
             ) : null}
           </div>

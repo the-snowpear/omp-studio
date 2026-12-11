@@ -11,7 +11,8 @@ import { SshPasswordDialog } from "./SshPasswordDialog";
 import { SshPreparationDialog } from "./SshPreparationDialog";
 import { SshConnectionForm, type SshConnectionDraftInput } from "./SshConnectionForm";
 import { RemoteDirectoryPickerDialog } from "./RemoteDirectoryPickerDialog";
-import { buildRemoteHostBadge } from "./remoteHostBadge";
+import { RemoteTargetIcon } from "./RemoteHostLabel";
+import { buildRemoteHostBadge, resolveRemoteHostIcon } from "./remoteHostBadge";
 import { executionTargetLabel, remoteConnectionPending, remoteStatusLabel } from "./remoteStatus";
 import { SshDialogHead } from "./sshParts";
 import type { RemoteConnectionProfile, RemoteConnectionStatus } from "../../../desktop/src/remote/shared";
@@ -185,11 +186,31 @@ export function ExecutionTargetPicker({ onOpen, otherMenuOpen = false }: { onOpe
         { isPreview: preview },
       )
     : undefined;
+  const activeProfile: Pick<RemoteConnectionProfile, "platform" | "distro"> | undefined = !preview && target.id
+    ? target.inventory.profiles.find((item) => item.id === target.id)
+    : preview && demo?.kind === "ssh"
+      ? PREVIEW_SSH_TARGETS.find((item) => item.name === demo.name)
+      : undefined;
+  const triggerRemoteIcon = preview
+    ? (demo
+        ? resolveRemoteHostIcon({
+            kind: demo.kind,
+            platform: demo.kind === "wsl" ? "linux" : activeProfile?.platform,
+            distro: demo.kind === "wsl" ? demo.name : undefined,
+          })
+        : null)
+    : target.id
+      ? resolveRemoteHostIcon({
+          kind: target.kind === "wsl" ? "wsl" : "ssh",
+          platform: status?.platform ?? activeProfile?.platform,
+          distro: activeProfile?.distro ?? (target.kind === "wsl" ? target.name : undefined),
+        })
+      : null;
   const displayError = error || target.inventoryError;
 
   return <span className="execution-picker">
     <button ref={button} type="button" className="ctx-item ctx-project-switch" aria-label={`${zh ? "工作位置：" : "Execution target: "}${label}${preview && marks ? (zh ? "（演示）" : " (Preview)") : ""}`} aria-haspopup="menu" aria-expanded={open} disabled={busy} onClick={() => { onOpen?.(); if (!open) target.refreshWsl(); setOpen((value) => !value); setError(""); }}>
-      {busy ? <span className="spinner" /> : <Icon name={isWsl ? "layers" : "terminal"} extra="sm" />}
+      {busy ? <span className="spinner" /> : triggerRemoteIcon ? <RemoteTargetIcon icon={triggerRemoteIcon} size="sm" /> : <Icon name="terminal" extra="sm" />}
       <span>{label}</span>
       {!preview && target.id && status?.state !== "connected" ? <span className={remoteConnectionPending(status) ? "remote-pending" : "remote-offline"}>{remoteStatusLabel(status, zh)}</span> : null}
       {preview && marks ? <span className="chip xs">{zh ? "演示" : "Preview"}</span> : null}
@@ -221,22 +242,23 @@ export function ExecutionTargetPicker({ onOpen, otherMenuOpen = false }: { onOpe
               : state && state.state !== "disconnected" ? remoteStatusLabel(state, zh)
               : preview && selected ? (zh ? "已连接" : "Connected") : distro.running ? (zh ? "运行中" : "Running") : (zh ? "已停止" : "Stopped");
             return <button key={distro.name} role="menuitem" className="execution-menu-row" disabled={distro.version === 1 || (!preview && !target.api?.ensureWsl)} onClick={() => choose(distro.name, "wsl")}>
-              <Icon name="layers" extra="sm" /><span>{distro.name}<small>WSL {distro.version} · {detail}</small></span>{selected ? <Icon name="check" extra="sm" /> : null}
+              <RemoteTargetIcon icon={resolveRemoteHostIcon({ kind: "wsl", distro: distro.name })} size="sm" /><span>{distro.name}<small>WSL {distro.version} · {detail}</small></span>{selected ? <Icon name="check" extra="sm" /> : null}
             </button>;
           })}
           {missing.map((profile) => <div className="execution-profile" key={profile.id}>
-            <button className="execution-menu-row" disabled role="menuitem"><Icon name="layers" extra="sm" /><span>{profile.name}<small>{zh ? "已从 WSL 移除" : "Removed from WSL"}</small></span></button>
+            <button className="execution-menu-row" disabled role="menuitem"><RemoteTargetIcon icon={resolveRemoteHostIcon({ kind: "wsl", distro: profile.distro ?? profile.name })} size="sm" /><span>{profile.name}<small>{zh ? "已从 WSL 移除" : "Removed from WSL"}</small></span></button>
             <button className="icon-btn" aria-label={zh ? `移除 ${profile.name}` : `Remove ${profile.name}`} onClick={() => void run(async () => { if (target.id === profile.id) await target.select(null); await target.api!.disconnect(profile.id); await target.api!.remove(profile.id); await target.refresh(); })}><Icon name="x" extra="sm" /></button>
           </div>)}
         </> : null}
         {profiles.length ? <div className="menu-label">SSH</div> : null}
         {profiles.map((profile) => {
-          const state = target.inventory.statuses.find((value) => value.id === profile.id);
-          const locked = !preview && (remoteConnectionPending(state) || Boolean(state?.operation));
+          const state = preview ? undefined : target.inventory.statuses.find((value) => value.id === profile.id);
+          const platform = state?.platform ?? profile.platform;
+          const locked = remoteConnectionPending(state) || Boolean(state?.operation);
           const realProfile = !preview ? target.inventory.profiles.find((value) => value.id === profile.id) : undefined;
           return <div className="execution-profile" key={profile.id}>
             <button className="execution-menu-row" role="menuitem" disabled={locked} onClick={() => choose(preview ? profile.name : profile.id)}>
-              <Icon name="terminal" extra="sm" /><span>{profile.name}<small>{profile.platform === "win32" ? "Windows" : profile.platform === "darwin" ? "macOS" : profile.platform === "linux" ? "Linux" : (zh ? "系统自动识别" : "Auto-detected")}{!preview ? ` · ${remoteStatusLabel(state, zh)}` : ""}</small></span>
+              <RemoteTargetIcon icon={resolveRemoteHostIcon({ kind: "ssh", platform })} size="sm" /><span>{profile.name}<small>{platform === "win32" ? "Windows" : platform === "darwin" ? "macOS" : platform === "linux" ? "Linux" : (zh ? "系统自动识别" : "Auto-detected")}{!preview ? ` · ${remoteStatusLabel(state, zh)}` : ""}</small></span>
               {!preview && target.id === profile.id ? <Icon name="check" extra="sm" /> : null}
             </button>
             {realProfile && target.id !== profile.id && !locked && state?.state !== "connected" ? <button className="icon-btn" aria-label={zh ? `编辑 ${profile.name}` : `Edit ${profile.name}`} onClick={() => edit(realProfile)}><Icon name="settings" extra="sm" /></button> : null}
@@ -258,7 +280,7 @@ export function ExecutionTargetPicker({ onOpen, otherMenuOpen = false }: { onOpe
     {displayError && !form && !directoryModalOpen ? <span className="execution-error" role="alert">{displayError}</span> : null}
     {form ? createPortal(<dialog role="dialog" ref={dialog} className="ssh-dialog" aria-labelledby="ssh-dialog-title" onCancel={(event) => { event.preventDefault(); closeFormModal(); }}>
       <SshDialogHead
-        icon="server"
+        icon={<RemoteTargetIcon icon={resolveRemoteHostIcon({ kind: "ssh", platform: editingProfile?.platform })} size="lg" />}
         titleId="ssh-dialog-title"
         title={editingProfile ? (zh ? "编辑 SSH 连接" : "Edit SSH connection") : (zh ? "添加 SSH 连接" : "Add SSH connection")}
         sub={zh ? "连接后自动识别 Windows、Linux 或 macOS 并准备运行环境" : "Detects the OS and prepares the runtime after connecting"}

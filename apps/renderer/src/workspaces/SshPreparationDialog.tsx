@@ -4,6 +4,8 @@ import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import type { RemoteConnectionProfile, RemoteConnectionStatus } from "../../../desktop/src/remote/shared";
+import { RemoteTargetIcon } from "./RemoteHostLabel";
+import { resolveRemoteHostIcon } from "./remoteHostBadge";
 import { SshDialogHead } from "./sshParts";
 import "./ssh.css";
 
@@ -41,7 +43,7 @@ export function SshPreparationDialog({ profile, kind = profile.kind, status, dem
   const message = status.message && status.message !== labels[step] ? status.message : undefined;
 
   return createPortal(<dialog ref={dialog} className="ssh-dialog" aria-labelledby="ssh-preparation-title" onCancel={event => { event.preventDefault(); onCancel(); }}>
-    <SshDialogHead icon={wsl ? "layers" : "server"} titleId="ssh-preparation-title" title={title}
+    <SshDialogHead icon={<RemoteTargetIcon icon={resolveRemoteHostIcon({ kind: wsl ? "wsl" : "ssh", platform: status.platform ?? profile.platform, distro: profile.distro ?? (wsl ? profile.name : undefined) })} size="lg" />} titleId="ssh-preparation-title" title={title}
       badge={demo && marks ? <span className="chip xs">{zh ? "演示" : "Preview"}</span> : null}
       sub={<><strong>{profile.name}</strong>{system ? <span className="ssh-tag">{system}</span> : <span className="ssh-tag is-pending">{zh ? "识别中" : "Detecting"}</span>}{status.arch ? <span className="ssh-tag">{status.arch}</span> : null}</>}
       closeLabel={zh ? "取消连接" : "Cancel connection"} onClose={onCancel} />

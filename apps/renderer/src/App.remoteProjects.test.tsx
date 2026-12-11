@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { StudioClientImpl } from "@omp-studio/client";
-import type { ClientCommandRequest, ClientEvent, ClientTransport, EventCursor, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
+import type { ClientCommandRequest, ClientEvent, ClientTransport, EventCursor, ModelProviderRecord, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { contractFixtures } from "@omp-studio/testkit";
 import type { RemoteApi, RemoteConnectionProfile, RemoteInventory } from "../../desktop/src/remote/shared";
 import { App } from "./App";
@@ -42,12 +42,16 @@ function projects(profile: RemoteConnectionProfile): WorkspaceListReadModel {
   };
 }
 
-function query(name: string, model: WorkspaceListReadModel) {
-  return name === "projects.list" ? { ok: true, queryName: name, result: model }
-    : structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[name]);
+function query(name: string, model: WorkspaceListReadModel, provider?: ModelProviderRecord) {
+  if (name === "projects.list") return { ok: true, queryName: name, result: model };
+  if (name === "models.get" && provider) {
+    const baseline = contractFixtures.queryResponses["models.get"];
+    if (baseline.ok) return { ...baseline, result: { ...baseline.result, providers: [provider] } };
+  }
+  return structuredClone((contractFixtures.queryResponses as Record<string, unknown>)[name]);
 }
 
-async function mount(options: { failOpen?: boolean; preview?: boolean; language?: "zh" | "en" } = {}) {
+async function mount(options: { failOpen?: boolean; preview?: boolean; language?: "zh" | "en"; failContext?: "open" | "bootstrap"; waitForContext?: boolean; provider?: ModelProviderRecord } = {}) {
   if (options.preview) window.history.replaceState(null, "", "?preview=1&marks=off");
   localStorage.setItem(STARTUP_NOTICE_STORAGE_KEY, STARTUP_NOTICE_ID);
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
@@ -64,7 +68,7 @@ async function mount(options: { failOpen?: boolean; preview?: boolean; language?
   const localTransport: ClientTransport = {
     openContext: async () => localTransport,
     bootstrap: async () => bootstrap(localWorkspace),
-    query: (async request => query(request.queryName, localModel)) as ClientTransport["query"],
+    query: (async request => query(request.queryName, localModel, options.provider)) as ClientTransport["query"],
     command: async ({ commandName, requestId }) => {
       localCommand(commandName);
       return { commandName, requestId, status: "accepted", acceptedAt: lastOpenedAt };
@@ -101,7 +105,23 @@ async function mount(options: { failOpen?: boolean; preview?: boolean; language?
     });
     return { requestId: request.requestId, commandName: request.commandName, status: "accepted", acceptedAt: lastOpenedAt };
   });
-  const openContext = vi.fn(async () => "remote-project-context");
+  const contextReady = Promise.withResolvers<void>();
+  if (!options.waitForContext) contextReady.resolve();
+  let contextCount = 0;
+  const openContext = vi.fn<NonNullable<RemoteApi["openContext"]>>(async () => {
+    if (options.failContext === "open") throw new Error("Remote conversation context could not be opened");
+    return `remote-project-context-${++contextCount}`;
+  });
+  const closeContext = vi.fn<NonNullable<RemoteApi["closeContext"]>>(async () => {});
+  const remoteBootstrap = vi.fn<RemoteApi["bootstrap"]>(async (_id, context) => {
+    if (context) {
+      await contextReady.promise;
+      if (options.failContext === "bootstrap") throw new Error("Remote conversation context could not be initialized");
+    }
+    return bootstrap(remoteWorkspace);
+  });
+  const remoteQuery = vi.fn(async (id: string, request: { queryName: string }, _context?: string) =>
+    query(request.queryName, projects(profiles.find(profile => profile.id === id)!)));
   vi.stubGlobal("ompStudioRemote", {
     list: vi.fn(async (): Promise<RemoteInventory> => ({ profiles, activeId: null, statuses: profiles.map(profile => ({
       id: profile.id, state: connected.has(profile.id) ? "connected" : "disconnected", generation: connected.has(profile.id) ? 1 : 0,
@@ -111,15 +131,20 @@ async function mount(options: { failOpen?: boolean; preview?: boolean; language?
     connect,
     command,
     openContext,
-    bootstrap: async () => bootstrap(remoteWorkspace),
-    query: async (id: string, request: { queryName: string }) => query(request.queryName, projects(profiles.find(profile => profile.id === id)!)),
+    closeContext,
+    bootstrap: remoteBootstrap,
+    query: remoteQuery,
   });
 
   render(<App client={client} />);
   fireEvent.click(await screen.findByRole("button", { name: /^(File|文件)$/ }));
   fireEvent.click(screen.getByRole("menuitem", { name: /Project Home|项目主页/ }));
   await screen.findByRole("heading", { name: /Recent Projects|最近项目/ });
-  return { localCommand, command, connect, openContext, completeOpen: () => act(async () => receipt.resolve()) };
+  return {
+    localCommand, command, connect, openContext, closeContext, remoteBootstrap, remoteQuery,
+    completeOpen: () => act(async () => receipt.resolve()),
+    completeContext: () => act(async () => contextReady.resolve()),
+  };
 }
 
 async function openPalette() {
@@ -127,8 +152,8 @@ async function openPalette() {
   return await screen.findByRole("combobox", { name: /Search commands|搜索命令/ }) as HTMLInputElement;
 }
 
-it("opens a bookmarked SSH project from Home after the remote receipt", async () => {
-  const { connect, command, localCommand, openContext, completeOpen } = await mount();
+it("opens a bookmarked SSH project from Home after the remote context is ready", async () => {
+  const { connect, command, localCommand, openContext, remoteBootstrap, remoteQuery, completeOpen, completeContext } = await mount({ waitForContext: true });
   const card = screen.getByRole("button", { name: /Shared Project.*North Lab/ });
   expect(card.getAttribute("data-tip")).toContain("dev@north.internal");
   expect(card.outerHTML).not.toContain("sentinel-password");
@@ -138,7 +163,13 @@ it("opens a bookmarked SSH project from Home after the remote receipt", async ()
   expect(card.getAttribute("aria-busy")).toBe("true");
   expect(openContext).not.toHaveBeenCalled();
   await completeOpen();
-  await waitFor(() => expect(openContext).toHaveBeenCalledWith("ssh-north", { workspaceId: remoteWorkspace }));
+  await waitFor(() => expect(remoteBootstrap).toHaveBeenCalledWith("ssh-north", "remote-project-context-1"));
+  expect(openContext).toHaveBeenCalledWith("ssh-north", { workspaceId: remoteWorkspace });
+  expect(card.isConnected).toBe(true);
+  await completeContext();
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Recent Projects" })).toBeNull());
+  await waitFor(() => expect(remoteQuery).toHaveBeenCalledWith("ssh-north", expect.objectContaining({ queryName: "projects.list" }), "remote-project-context-1"));
+  expect(remoteBootstrap.mock.calls.filter(([, context]) => context === "remote-project-context-1")).toHaveLength(1);
   expect(localCommand).not.toHaveBeenCalledWith("workspace.open");
 });
 
@@ -190,6 +221,64 @@ it("keeps the current Home window after the command palette's remote open fails"
   expect(openContext).not.toHaveBeenCalled();
   expect(localCommand).not.toHaveBeenCalledWith("workspace.open");
 });
+
+it.each([
+  { entry: "Home", failContext: "open", message: "Remote conversation context could not be opened" },
+  { entry: "the command palette", failContext: "bootstrap", message: "Remote conversation context could not be initialized" },
+] as const)("keeps the current Home window when opening from $entry fails at $failContext", async ({ entry, failContext, message }) => {
+  const { command, openContext, closeContext, localCommand, completeOpen } = await mount({ failContext });
+  const heading = screen.getByRole("heading", { name: "Recent Projects" });
+  if (entry === "Home") fireEvent.click(screen.getByRole("button", { name: /Shared Project.*North Lab/ }));
+  else {
+    const input = await openPalette();
+    fireEvent.change(input, { target: { value: "north lab" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  }
+  await waitFor(() => expect(command).toHaveBeenCalledOnce());
+  await completeOpen();
+  expect(await screen.findByText(message)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Recent Projects" })).toBe(heading);
+  expect(openContext).toHaveBeenCalledOnce();
+  if (failContext === "bootstrap") expect(closeContext).toHaveBeenCalledExactlyOnceWith("ssh-north", "remote-project-context-1");
+  expect(localCommand).not.toHaveBeenCalledWith("workspace.open");
+});
+
+it("honors the model configuration leave confirmation before a cross-host palette action", async () => {
+  const provider: ModelProviderRecord = {
+    id: "test-gateway", name: "Test gateway", source: "custom", status: "available", statusDetail: "Configured", api: "openai-completions",
+    endpointUrl: "https://gateway.example/v1", local: false, enabled: true, auth: { type: "api-key", hasSecret: false }, models: [],
+  };
+  // The provider editor measures text ranges when it mounts. JSDOM has no layout.
+  const createRange = document.createRange.bind(document);
+  vi.spyOn(document, "createRange").mockImplementation(() => Object.assign(createRange(), {
+    getClientRects: () => [],
+    getBoundingClientRect: () => new DOMRect(),
+  }));
+  const { connect, command, completeOpen } = await mount({ provider });
+  fireEvent.click(screen.getByRole("button", { name: "Models" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Provider" }, { timeout: 8000 }));
+  const editor = await screen.findByLabelText<HTMLInputElement>("Base URL");
+  fireEvent.change(editor, { target: { value: "https://unsaved.example/v1" } });
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const chooseProject = async () => {
+    const input = await openPalette();
+    fireEvent.change(input, { target: { value: "north lab" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  await chooseProject();
+  expect(confirm).toHaveBeenCalledExactlyOnceWith("You have unsaved model configuration changes. Leave anyway?");
+  expect(screen.getByLabelText("Base URL")).toBe(editor);
+  expect(editor.value).toBe("https://unsaved.example/v1");
+  expect(connect).not.toHaveBeenCalled();
+  expect(command).not.toHaveBeenCalled();
+
+  await act(async () => { await new Promise(resolve => window.setTimeout(resolve, 0)); });
+  await chooseProject();
+  await waitFor(() => expect(command).toHaveBeenCalledOnce());
+  expect(confirm).toHaveBeenCalledTimes(2);
+  await completeOpen();
+  await waitFor(() => expect(editor.isConnected).toBe(false));
+}, 15_000);
 
 it("searches preview hosts with marks off and opens the fixture without calling Desktop", async () => {
   const { connect, command, localCommand } = await mount({ preview: true });

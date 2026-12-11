@@ -153,13 +153,17 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
     window.addEventListener(EMBED_SET_ROUTE_EVENT, onSetRoute);
     return () => window.removeEventListener(EMBED_SET_ROUTE_EVENT, onSetRoute);
   }, [embed, setRoute]);
+  const confirmRouteChange = useCallback((next: Route) => (
+    embed || next === routeRef.current || !modelConfigHasUnsavedChanges()
+    || window.confirm(zhRef.current ? "有未保存的模型配置更改，确定离开吗？" : "You have unsaved model configuration changes. Leave anyway?")
+  ), [embed]);
   const navigate = useCallback((next: Route) => {
-    if (!embed && next !== routeRef.current && modelConfigHasUnsavedChanges() && !window.confirm(zhRef.current ? "有未保存的模型配置更改，确定离开吗？" : "You have unsaved model configuration changes. Leave anyway?")) return false;
+    if (!confirmRouteChange(next)) return false;
     hostRouteRef.current = null;
     routeRef.current = next;
     setRoute(next);
     return true;
-  }, [embed, setRoute]);
+  }, [confirmRouteChange, setRoute]);
   const changeHistory = useCallback((history: SessionHistoryReadModel) => dispatch({ type: "model", model: { history } }), [dispatch]);
   const changeWorkspaces = useCallback((workspaces: WorkspaceListReadModel) => dispatch({ type: "model", model: { workspaces } }), [dispatch]);
   const selectHistory = useCallback((entry: SessionHistoryEntry) => { if (navigate("workbench")) setSelectedHistoryId(entry.historyId); }, [setSelectedHistoryId, navigate]);
@@ -320,6 +324,7 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
       healthReady={committedModelScope === modelScope && !state.loading && runtimeStatus !== "connecting"}
       state={routedState}
       client={client}
+      confirmRouteChange={confirmRouteChange}
       onRoute={navigate}
       selectedHistoryId={selectedHistoryId}
       onSelectThread={selectHistory}

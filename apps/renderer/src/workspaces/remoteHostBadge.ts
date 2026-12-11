@@ -3,6 +3,25 @@ import { remoteStatusLabel } from "./remoteStatus";
 
 export type RemoteHostBadgeTone = "connected" | "pulsing" | "degraded" | "offline";
 
+export type RemoteOsBrandId =
+  | "os-linux"
+  | "os-windows"
+  | "os-macos"
+  | "os-ubuntu"
+  | "os-debian"
+  | "os-arch"
+  | "os-fedora"
+  | "os-alpine"
+  | "os-opensuse"
+  | "os-kali"
+  | "os-nixos";
+
+export type RemoteHostIconId = RemoteOsBrandId | "server" | "layers";
+
+export function isRemoteOsBrand(id: string): id is RemoteOsBrandId {
+  return id.startsWith("os-");
+}
+
 export interface RemoteHostBadgeInfo {
   readonly kind: RemoteTargetKind;
   readonly targetId: string;
@@ -12,10 +31,57 @@ export interface RemoteHostBadgeInfo {
   readonly tone: RemoteHostBadgeTone;
   readonly statusText: string;
   readonly tooltip: string;
+  /** Resolved official OS / distro brand icon (`os-linux`, `os-windows`, `os-macos`, `os-ubuntu`, etc.) with fallback. */
+  readonly icon: RemoteHostIconId;
+  readonly platform?: "linux" | "win32" | "darwin";
   readonly platformLabel?: string;
   readonly detailMessage?: string;
   readonly networkMessage?: string;
   readonly isPreview?: boolean;
+}
+
+const WSL_DISTRO_BRANDS = new Map<string, RemoteOsBrandId>([
+  ["ubuntu", "os-ubuntu"],
+  ["debian", "os-debian"],
+  ["arch", "os-arch"],
+  ["archlinux", "os-arch"],
+  ["arch-linux", "os-arch"],
+  ["fedora", "os-fedora"],
+  ["fedoralinux", "os-fedora"],
+  ["fedora-linux", "os-fedora"],
+  ["alpine", "os-alpine"],
+  ["opensuse", "os-opensuse"],
+  ["opensuse-leap", "os-opensuse"],
+  ["opensuse-tumbleweed", "os-opensuse"],
+  ["kali", "os-kali"],
+  ["kali-linux", "os-kali"],
+  ["nixos", "os-nixos"],
+]);
+
+export function resolveRemoteHostIcon(input: {
+  readonly kind?: RemoteTargetKind | undefined;
+  readonly platform?: "linux" | "win32" | "darwin" | undefined;
+  readonly distro?: string | undefined;
+}): RemoteHostIconId {
+  if (input.kind === "wsl") {
+    const distro = input.distro?.trim().toLowerCase();
+    if (distro) {
+      // WSL lists registration names, so match known names and their release suffixes.
+      const name = distro.replace(/-\d+(?:\.\d+)*$/u, "");
+      return WSL_DISTRO_BRANDS.get(name) ?? "os-linux";
+    }
+    return input.platform === "linux" ? "os-linux" : "layers";
+  }
+  switch (input.platform) {
+    case "linux":
+      return "os-linux";
+    case "win32":
+      return "os-windows";
+    case "darwin":
+      return "os-macos";
+    default:
+      return "server";
+  }
 }
 
 /**
@@ -126,7 +192,9 @@ export function buildRemoteHostBadge(
     : status;
   const tone = resolveRemoteBadgeTone(effectiveStatus);
   const statusText = remoteStatusLabel(effectiveStatus as RemoteConnectionStatus | undefined, zh);
-  const platformLabel = formatRemotePlatform(effectiveStatus?.platform ?? profile.platform, effectiveStatus?.arch ?? profile.arch);
+  const platform = effectiveStatus?.platform ?? profile.platform;
+  const platformLabel = formatRemotePlatform(platform, effectiveStatus?.arch ?? profile.arch);
+  const icon = resolveRemoteHostIcon({ kind, platform, distro: profile.distro ?? (kind === "wsl" ? profile.name : undefined) });
   const detailMessage = effectiveStatus?.message;
   const networkMessage = effectiveStatus?.networkMessage;
   const name = sanitizeHostSpec(profile.name || targetLabel);
@@ -145,6 +213,8 @@ export function buildRemoteHostBadge(
     tone,
     statusText,
     tooltip: parts.join(" · "),
+    icon,
+    ...(platform ? { platform } : {}),
     ...(platformLabel ? { platformLabel } : {}),
     ...(detailMessage ? { detailMessage } : {}),
     ...(networkMessage ? { networkMessage } : {}),

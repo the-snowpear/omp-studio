@@ -7,7 +7,7 @@ import { registerRemoteWorkspaceDirectory, useExecutionTarget, useTargetMemory }
 import { usePreviewMode } from "../preview/PreviewContext";
 import { PREVIEW_SSH_TARGETS, PREVIEW_WSL_DIRECTORY } from "../preview/fixtures";
 import { RemoteDirectoryPickerDialog } from "./RemoteDirectoryPickerDialog";
-import { RemoteHostLabel } from "./RemoteHostLabel";
+import { RemoteHostLabel, RemoteTargetIcon } from "./RemoteHostLabel";
 import { remoteConnectionPending, remoteStatusLabel } from "./remoteStatus";
 import { remoteBadgeTooltip, type RemoteHostBadgeInfo } from "./remoteHostBadge";
 
@@ -148,7 +148,7 @@ function RemoteHostControl({ badge, size, onOpenPopover, className }: Omit<Remot
         >
           <div className="rhp-pop-head">
             <span className={`rhp-pop-icon ${isWsl ? "is-wsl" : "is-ssh"}`} aria-hidden="true">
-              <Icon name={isWsl ? "layers" : "server"} extra="sm" />
+              <RemoteTargetIcon icon={effectiveBadge.icon} size="md" />
             </span>
             <div className="rhp-pop-title">
               <strong>{effectiveBadge.name}</strong>

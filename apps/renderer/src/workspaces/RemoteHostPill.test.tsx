@@ -8,7 +8,7 @@ import { I18nProvider } from "../i18n";
 import { PreviewModeProvider, PreviewSurface } from "../preview/PreviewContext";
 import { ExecutionTargets, ExecutionTargetScope } from "./ExecutionTargets";
 import { RemoteHostPill } from "./RemoteHostPill";
-import { buildRemoteHostBadge, formatSafeSshTarget, resolveRemoteBadgeTone } from "./remoteHostBadge";
+import { buildRemoteHostBadge, formatSafeSshTarget, resolveRemoteBadgeTone, resolveRemoteHostIcon } from "./remoteHostBadge";
 import type { RemoteConnectionProfile, RemoteConnectionStatus } from "../../../desktop/src/remote/shared";
 
 afterEach(() => {
@@ -66,6 +66,39 @@ describe("remoteHostBadge", () => {
     expect(badge.tooltip).toContain("alice@gpu.example.com:2200");
     expect(badge.tooltip).toContain("恢复中");
     expect(badge.tooltip).not.toContain("leak-me");
+    expect(badge.icon).toBe("os-linux");
+  });
+
+  it("resolves distinct OS and WSL distro icons once detected and falls back before detection", () => {
+    expect(resolveRemoteHostIcon({ kind: "ssh" })).toBe("server");
+    expect(resolveRemoteHostIcon({ kind: "ssh", platform: "linux" })).toBe("os-linux");
+    expect(resolveRemoteHostIcon({ kind: "ssh", platform: "win32" })).toBe("os-windows");
+    expect(resolveRemoteHostIcon({ kind: "ssh", platform: "darwin" })).toBe("os-macos");
+    expect(resolveRemoteHostIcon({ kind: "wsl", distro: "Ubuntu-24.04" })).toBe("os-ubuntu");
+    expect(resolveRemoteHostIcon({ kind: "wsl", distro: "Debian" })).toBe("os-debian");
+    expect(resolveRemoteHostIcon({ kind: "wsl", distro: "ArchLinux" })).toBe("os-arch");
+    expect(resolveRemoteHostIcon({ kind: "wsl", distro: "Fedora-41" })).toBe("os-fedora");
+    expect(resolveRemoteHostIcon({ kind: "wsl", distro: "FedoraLinux-42" })).toBe("os-fedora");
+    expect(resolveRemoteHostIcon({ kind: "wsl", distro: "Alpine" })).toBe("os-alpine");
+    expect(resolveRemoteHostIcon({ kind: "wsl", distro: "openSUSE-Tumbleweed" })).toBe("os-opensuse");
+    expect(resolveRemoteHostIcon({ kind: "wsl", distro: "openSUSE-Leap-15.6" })).toBe("os-opensuse");
+    expect(resolveRemoteHostIcon({ kind: "wsl", distro: "kali-linux" })).toBe("os-kali");
+    expect(resolveRemoteHostIcon({ kind: "wsl", distro: "NixOS" })).toBe("os-nixos");
+    expect(resolveRemoteHostIcon({ kind: "wsl", distro: "custom-distro" })).toBe("os-linux");
+    expect(resolveRemoteHostIcon({ kind: "wsl" })).toBe("layers");
+
+    const liveWin = buildRemoteHostBadge(
+      { id: "ssh-win", name: "ci", host: "ci.internal" },
+      { id: "ssh-win", state: "connected", platform: "win32" },
+      false,
+    );
+    expect(liveWin.icon).toBe("os-windows");
+  });
+
+  it("uses the Linux icon for custom WSL registration names", () => {
+    for (const distro of ["Research", "Ubuntu-backup", "my-debian"]) {
+      expect(resolveRemoteHostIcon({ kind: "wsl", distro })).toBe("os-linux");
+    }
   });
 });
 

@@ -10,6 +10,9 @@ const IMG = new Set([
   // Web-search engines (Simple Icons SVGs, official brand colors).
   "perplexity", "kagi", "brave", "kimi", "searxng", "startpage", "duckduckgo",
   "ecosia", "mojeek",
+  // Remote OS & Linux distro marks (Devicon / Iconify / Simple Icons official colored SVGs).
+  "os-linux", "os-windows", "os-ubuntu", "os-debian", "os-arch", "os-fedora",
+  "os-alpine", "os-opensuse", "os-kali", "os-nixos",
 ]);
 
 /** Brand marks only available as PNG favicons (no official SVG exists). */
@@ -27,6 +30,8 @@ const INLINE: Record<string, string> = {
   moonshot: '<path d="M19.738 5.776c.163-.209.306-.4.457-.585.07-.087.064-.153-.004-.244-.655-.861-.717-1.817-.34-2.787.283-.73.909-1.072 1.674-1.145.477-.045.945.004 1.379.236.57.305.902.77 1.01 1.412.086.512.07 1.012-.075 1.508-.257.878-.888 1.333-1.753 1.448-.718.096-1.446.108-2.17.157-.056.004-.113 0-.178 0z" fill="#027AFF"></path><path d="M17.962 1.844h-4.326l-3.425 7.81H5.369V1.878H1.5V22h3.87v-8.477h6.824a3.025 3.025 0 002.743-1.75V22h3.87v-8.477a3.87 3.87 0 00-3.588-3.86v-.01h-2.125a3.94 3.94 0 002.323-2.12l2.545-5.689z"></path>',
   lmstudio: '<path d="M5.6 0A5.6 5.6 0 0 0 0 5.6v12.8A5.6 5.6 0 0 0 5.6 24h12.8a5.6 5.6 0 0 0 5.6-5.6V5.6A5.6 5.6 0 0 0 18.4 0zm0 2h12.8A3.6 3.6 0 0 1 22 5.6v12.8a3.6 3.6 0 0 1-3.6 3.6H5.6A3.6 3.6 0 0 1 2 18.4V5.6A3.6 3.6 0 0 1 5.6 2m-.4 2.8a1.2 1.2 0 0 0 0 2.4h10.4a1.2 1.2 0 0 0 0-2.4zm3.2 4a1.2 1.2 0 0 0 0 2.4h10.4a1.2 1.2 0 0 0 0-2.4zm-3.2 4a1.2 1.2 0 0 0 0 2.4h10.4a1.2 1.2 0 0 0 0-2.4zm3.2 4a1.2 1.2 0 0 0 0 2.4h10.4a1.2 1.2 0 0 0 0-2.4z"/>',
   llamacpp: '<path d="m356.4 201.3l-32.8 58.3c-43.3-33.3-107.4-38.2-150.7-2.4c-69.8 57.6-64.9 190.8 43.7 191.6c30.4 0 56.2-14.3 83.9-23.8l14.6 58.1c-24.6 11.4-49.6 23.1-76.6 26.7c-246 33.5-231.9-321.6-9.5-340.1c46.7-3.9 87.8 8.3 127.6 31.6zm-169.9-55.9c-37.4 11.2-72.2 31.8-98.5 60.8c-4.9-58.8 8.3-177.7 73.7-201c9.7-3.4 43-11.9 42.1 5.3c-1 17.3-24.1 46.9-29.7 63c-9.7 28.2-.7 47.6 12.6 72.2zm92.4 252.8h-36.5v-41.3h-41.3v-34h37.7l3.6-3.6v-40.1h36.5V323h38.9v34h-38.9zm133.7-41.3v41.3h-36.5v-41.3h-38.9v-34h38.9v-43.8h36.5v40.1l3.6 3.6h37.7v34h-41.3zM305.4 31.4c4.9 7.3-22.6 38.7-27 46.7c-12.6 23.8-4.1 37.4 5.3 60c-27.5-4.1-53-.7-80.2 2.4C209.6 88.3 239 12.2 305.4 31.4"/>',
+  // Official Apple mark from Devicon (currentColor adapts crisply to light & dark themes).
+  "os-macos": '<path d="M97.905 67.885c.174 18.8 16.494 25.057 16.674 25.137-.138.44-2.607 8.916-8.597 17.669-5.178 7.568-10.553 15.108-19.018 15.266-8.318.152-10.993-4.934-20.504-4.934-9.508 0-12.479 4.776-20.354 5.086-8.172.31-14.395-8.185-19.616-15.724C15.822 94.961 7.669 66.8 18.616 47.791c5.438-9.44 15.158-15.417 25.707-15.571 8.024-.153 15.598 5.398 20.503 5.398 4.902 0 14.106-6.676 23.782-5.696 4.051.169 15.421 1.636 22.722 12.324-.587.365-13.566 7.921-13.425 23.639M82.272 21.719c4.338-5.251 7.258-12.563 6.462-19.836-6.254.251-13.816 4.167-18.301 9.416-4.02 4.647-7.54 12.087-6.591 19.216 6.971.54 14.091-3.542 18.43-8.796"/>',
 };
 
 const KEY: Record<string, string> = {
@@ -94,8 +99,21 @@ const KEY: Record<string, string> = {
   parallel: "parallel",
   synthetic: "synthetic",
   tinyfish: "tinyfish",
+  // Remote OS & Linux distro marks.
+  "os-linux": "os-linux",
+  "os-windows": "os-windows",
+  "os-macos": "os-macos",
+  "os-ubuntu": "os-ubuntu",
+  "os-debian": "os-debian",
+  "os-arch": "os-arch",
+  "os-fedora": "os-fedora",
+  "os-alpine": "os-alpine",
+  "os-opensuse": "os-opensuse",
+  "os-kali": "os-kali",
+  "os-nixos": "os-nixos",
 };
 
+const VB128 = new Set(["os-macos"]);
 const VB512 = new Set(["llamacpp"]);
 const FILL: Record<string, string> = { llamacpp: "#FF8236" };
 
@@ -112,14 +130,14 @@ export function Brand({ id, extra }: { id: string; extra?: string }) {
   if (!key) return null;
   const className = extra ? `brand ${extra}` : "brand";
   if (IMG.has(key)) {
-    return <img className={className} src={`${import.meta.env.BASE_URL}brands/${key}.svg`} alt="" />;
+    return <img className={className} src={`${import.meta.env.BASE_URL}brands/${key}.svg`} alt="" draggable={false} />;
   }
   if (IMG_PNG.has(key)) {
-    return <img className={className} src={`${import.meta.env.BASE_URL}brands/${key}.png`} alt="" />;
+    return <img className={className} src={`${import.meta.env.BASE_URL}brands/${key}.png`} alt="" draggable={false} />;
   }
   const path = INLINE[key];
   if (!path) return null;
-  const box = VB512.has(key) ? 512 : 24;
+  const box = VB512.has(key) ? 512 : VB128.has(key) ? 128 : 24;
   return (
     <svg
       className={className}

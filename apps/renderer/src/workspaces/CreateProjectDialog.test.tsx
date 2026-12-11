@@ -1,11 +1,23 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StudioClient, WorkspaceId, WorkspaceListReadModel } from "@omp-studio/client-contract";
+import { contractFixtures } from "@omp-studio/testkit";
 import type { RemoteApi, RemoteConnectionProfile } from "../../../desktop/src/remote/shared";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider, PreviewSurface } from "../preview/PreviewContext";
 import { ExecutionTargets } from "./ExecutionTargets";
 import { CreateProjectDialog } from "./CreateProjectDialog";
+
+vi.mock("../platform", async importOriginal => ({ ...await importOriginal<typeof import("../platform")>(), PLATFORM: "win32" }));
+
+const sshProfile = {
+  id: "ssh-prod",
+  name: "prod-box",
+  host: "prod.example.com",
+  user: "deploy",
+  platform: "linux",
+  lastDirectory: "/srv/api",
+} satisfies RemoteConnectionProfile;
 
 function makeStubClient(): StudioClient {
   return {
@@ -26,20 +38,12 @@ function makeStubClient(): StudioClient {
 }
 
 function makeRemoteApi(overrides?: Partial<RemoteApi>): RemoteApi {
-  const profile: RemoteConnectionProfile = {
-    id: "ssh-prod",
-    name: "prod-box",
-    host: "prod.example.com",
-    user: "deploy",
-    platform: "linux",
-    lastDirectory: "/srv/api",
-  };
   let connected = false;
   const listeners = new Set<() => void>();
   const api: RemoteApi = {
     list: vi.fn(async () => ({
-      profiles: [profile],
-      statuses: [{ id: profile.id, state: connected ? "connected" as const : "disconnected" as const, platform: "linux" as const }],
+      profiles: [sshProfile],
+      statuses: [{ id: sshProfile.id, state: connected ? "connected" as const : "disconnected" as const, platform: "linux" as const }],
       activeId: null,
     })),
     save: vi.fn(async (input) => ({ ...input, id: input.id ?? "ssh-new" })),
@@ -128,7 +132,9 @@ describe("CreateProjectDialog", () => {
 
     await screen.findByRole("dialog", { name: /选择远端文件夹/ });
     await screen.findByDisplayValue("/srv/api");
-    fireEvent.click(screen.getByRole("button", { name: "选择此文件夹" }));
+    const confirm = screen.getByRole("button", { name: "选择此文件夹" });
+    await waitFor(() => expect(confirm).toHaveProperty("disabled", false));
+    fireEvent.click(confirm);
 
     await waitFor(() => {
       expect(screen.queryByRole("dialog", { name: /选择远端文件夹/ })).toBeNull();
@@ -147,6 +153,88 @@ describe("CreateProjectDialog", () => {
     });
     expect(onCreateLocal).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it.each(["ssh", "wsl"] as const)("keeps the %s host and chosen directory across source switches", async (kind) => {
+    const wslProfile = {
+      id: "wsl-development",
+      kind: "wsl",
+      distro: "Ubuntu-24.04",
+      name: "Ubuntu-24.04",
+      host: "Ubuntu-24.04",
+      platform: "linux",
+      lastDirectory: "/home/dev/work",
+    } satisfies RemoteConnectionProfile;
+    const profiles = [sshProfile, wslProfile];
+    const query = vi.fn(async (_id: string, { queryName, input }: { queryName: string; input: { path?: string } }) => {
+      if (queryName === "fs.places") return { ok: true, result: { separator: "/", home: "/home/dev", quick: [], volumes: [] } };
+      if (queryName === "fs.list") return { ok: true, result: { path: input.path, entries: [] } };
+      return (contractFixtures.queryResponses as Record<string, unknown>)[queryName];
+    });
+    const remoteApi = makeRemoteApi({
+      list: vi.fn(async () => ({
+        profiles,
+        statuses: profiles.map(({ id }) => ({ id, state: "connected" as const })),
+      })),
+      wslDistributions: vi.fn(async () => ({
+        available: true,
+        distributions: [{ name: wslProfile.distro, version: 2 as const, running: true, isDefault: true }],
+      })),
+      ensureWsl: vi.fn(async () => wslProfile),
+      bootstrap: vi.fn(async () => contractFixtures.bootstrap),
+      query: query as unknown as RemoteApi["query"],
+    });
+    globalThis.ompStudioRemote = remoteApi;
+    const onCreatedRemote = vi.fn();
+    const sources = {
+      ssh: { profile: sshProfile, tab: "SSH 远程", path: "/srv/api/backend", submit: "创建远程项目" },
+      wsl: { profile: wslProfile, tab: "WSL", path: "/home/dev/work/tools", submit: "创建 WSL 项目" },
+    };
+    const source = sources[kind];
+    const other = sources[kind === "ssh" ? "wsl" : "ssh"];
+
+    render(
+      <PreviewModeProvider>
+        <PreviewSurface preview={false}>
+          <I18nProvider forcedLanguage="zh">
+            <ExecutionTargets client={makeStubClient()}>
+              {() => <CreateProjectDialog open onClose={vi.fn()} onCreateLocal={vi.fn()} onCreatedRemote={onCreatedRemote} />}
+            </ExecutionTargets>
+          </I18nProvider>
+        </PreviewSurface>
+      </PreviewModeProvider>,
+    );
+
+    for (const { profile, tab, path } of [source, other]) {
+      fireEvent.click(await screen.findByRole("radio", { name: tab }));
+      fireEvent.click(await screen.findByRole("listitem"));
+      const address = await screen.findByDisplayValue(profile.lastDirectory);
+      const confirm = screen.getByRole("button", { name: "选择此文件夹" });
+      await waitFor(() => expect(confirm).toHaveProperty("disabled", false));
+      fireEvent.change(address, { target: { value: path } });
+      fireEvent.click(confirm);
+    }
+
+    fireEvent.click(await screen.findByRole("radio", { name: source.tab }));
+    const chosenFolder = screen.getByRole("button", { name: /已选目录/ });
+    expect(chosenFolder.textContent).toContain(source.path);
+    fireEvent.click(chosenFolder);
+    await screen.findByDisplayValue(source.path);
+    await waitFor(() => expect(query).toHaveBeenCalledWith(source.profile.id, expect.objectContaining({
+      queryName: "fs.list",
+      input: { path: source.path, showHidden: false },
+    }), undefined));
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    fireEvent.click(await screen.findByRole("button", { name: source.submit }));
+    await waitFor(() => {
+      expect(remoteApi.register).toHaveBeenCalledExactlyOnceWith(source.profile.id, source.path, undefined);
+      expect(onCreatedRemote).toHaveBeenCalledWith(expect.objectContaining({
+        targetId: source.profile.id,
+        targetKind: kind,
+        root: source.path,
+      }));
+    });
   });
 
   it("shows error on SSH connection failure and never falls back to local project creation", async () => {

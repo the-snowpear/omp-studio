@@ -36,9 +36,9 @@ export function SshSegmented<T extends string>({ label, value, options, hint, di
   </div>;
 }
 
-export function SshDialogHead({ icon, title, titleId, sub, badge, closeLabel, closeDisabled, onClose }: { icon: IconName; title: string; titleId: string; sub?: ReactNode; badge?: ReactNode; closeLabel: string; closeDisabled?: boolean; onClose(): void }) {
+export function SshDialogHead({ icon, title, titleId, sub, badge, closeLabel, closeDisabled, onClose }: { icon: IconName | ReactNode; title: string; titleId: string; sub?: ReactNode; badge?: ReactNode; closeLabel: string; closeDisabled?: boolean; onClose(): void }) {
   return <header className="ssh-dialog-head">
-    <span className="ssh-glyph" aria-hidden="true"><Icon name={icon} /></span>
+    <span className="ssh-glyph" aria-hidden="true">{typeof icon === "string" ? <Icon name={icon as IconName} /> : icon}</span>
     <div>
       <h2 id={titleId}>{title}{badge}</h2>
       {sub ? <div className="ssh-dialog-sub">{sub}</div> : null}

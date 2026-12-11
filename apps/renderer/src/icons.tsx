@@ -14,6 +14,7 @@ const PATHS = {
   search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>',
   folder: '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 2h5A1.5 1.5 0 0 1 14.5 6.5v6a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12.5v-8z"/>',
   "folder-open": '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 2h4.5A1.5 1.5 0 0 1 14 6.5V7H4l-2.5 5.5v-8z"/><path d="M1.5 12.5 4 7h10.5l-2 5.7a1.5 1.5 0 0 1-1.4.8H3a1.5 1.5 0 0 1-1.5-1z" fill="none"/>',
+  "folder-plus": '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 2h5A1.5 1.5 0 0 1 14.5 6.5v6a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12.5v-8z"/><path d="M8 7.6v3.8M6.1 9.5h3.8"/>',
   "file-tree": '<path d="M2.5 3H7M2.5 3v9H7M2.5 7.5H7"/><rect x="7" y="1.5" width="6.5" height="3" rx=".6"/><rect x="7" y="6" width="6.5" height="3" rx=".6"/><rect x="7" y="10.5" width="6.5" height="3" rx=".6"/>',
   file: '<path d="M4 1.5h5l3.5 3.5v9.5H4z"/><path d="M9 1.5V5h3.5"/>',
   "file-plus": '<path d="M4 1.5h5l3.5 3.5v9.5H4z"/><path d="M9 1.5V5h3.5"/><path d="M8 7.8v3.8M6.1 9.7h3.8"/>',

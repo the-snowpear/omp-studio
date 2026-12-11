@@ -1,5 +1,6 @@
 import { revealWorkspaceFile } from "../fileBrowser/fileBrowserLinks";
 import { useSessionLifetime, useOwnerRef, useOwnerState } from "../conversationWorkspace/SessionSurface";
+import { openReadyConversation } from "../conversationWorkspace/client";
 import { pickProject as chooseHostProject } from "../web/chooseProject";
 import { useWorkspaceFileActions } from "../files/useWorkspaceFileActions";
 import { ConversationTitleSurface, SharedSurface, useConversationView, useConversationDom } from "../conversationWorkspace/Context";
@@ -186,12 +187,13 @@ function isSnapshotStarted(
 
 const COMPOSER_DRAFTS_MEMORY_KEY = "composer-drafts";
 
-export function AppShell({ state, client, healthReady, onRoute, selectedHistoryId, onSelectThread, onNewThread, projectsLoading, onWorkspacesChange, onHistoryChange }: {
+export function AppShell({ state, client, healthReady, confirmRouteChange, onRoute, selectedHistoryId, onSelectThread, onNewThread, projectsLoading, onWorkspacesChange, onHistoryChange }: {
   state: ViewState;
   healthReady: boolean;
   /** projects.list has not answered yet: the sidebar shows loading, not "no projects". */
   projectsLoading: boolean;
   client: ClientStateSource;
+  confirmRouteChange: (route: Route) => boolean;
   onRoute: (route: Route) => boolean;
   selectedHistoryId: string | null;
   onSelectThread: (entry: SessionHistoryEntry) => void;
@@ -3309,15 +3311,32 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     query: paletteQuery,
   }), [previewMode.preview, zh, state.model.history, unifiedProjects, selectedProject, paletteInventory, paletteQuery, t]);
 
+  const beginCrossTargetOpen = useCallback(() => {
+    const store = mdi?.store;
+    const documentId = mdi?.document.id;
+    const route = store?.getSnapshot().documents.find(doc => doc.id === documentId)?.route;
+    const generation = navigationGate.next();
+    return () => {
+      if (!sessionCurrent() || !navigationGate.isCurrent(generation)) return false;
+      if (!store) return true;
+      const snapshot = store.getSnapshot();
+      return snapshot.activeDocumentId === documentId && snapshot.documents.find(doc => doc.id === documentId)?.route === route;
+    };
+  }, [mdi?.store, mdi?.document.id, navigationGate, sessionCurrent]);
+
   const openUnifiedProject = useCallback(async (item: UnifiedProjectItem, options?: { newChat?: boolean }): Promise<boolean> => {
     if (previewMode.preview || projectOpening.current) return false;
     const { targetId, workspaceId, name } = item;
     const sameTarget = targetId === executionTarget.id;
     const connected = targetId === null || executionTarget.inventory.statuses.some(status => status.id === targetId && status.state === "connected");
+    const needsTargetOpen = !sameTarget || !connected;
+    if (needsTargetOpen && !confirmRouteChange("workbench")) return false;
+    const current = needsTargetOpen ? beginCrossTargetOpen() : sessionCurrent;
+    if (!current()) return false;
     projectOpening.current = true;
     setConnectingProjectKey(item.key);
     try {
-      if (sameTarget && connected) {
+      if (!needsTargetOpen) {
         const project = { id: String(workspaceId), name };
         if (options?.newChat) {
           startNewChatInProject(project);
@@ -3327,17 +3346,21 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       }
 
       if (targetId !== null && !connected) await sessionWait(() => executionTarget.connect(targetId));
+      if (!current()) return false;
       const targetClient = await sessionWait(() => fileTargets.readyClient(targetId));
+      if (!current()) return false;
       const handle = await sessionWait(() => targetClient.command("workspace.open", { workspaceId }));
       const model = await sessionWait(() => waitReceipt<WorkspaceListReadModel>(targetClient, handle.requestId));
       executionTarget.reportCatalog(targetId, model);
+      if (!current()) return false;
       if (mdi) {
         const ref = { targetId, workspaceId, draftId: createDraftId() };
-        if (options?.newChat) {
-          if (!reuseEmptyDraft(targetId, workspaceId)) mdi.store.openFromDirectory(ref);
-        } else {
-          mdi.store.open(ref);
-        }
+        if (options?.newChat && reuseEmptyDraft(targetId, workspaceId)) return true;
+        return await openReadyConversation(mdi.store, targetClient, ref, {
+          current,
+          open: () => options?.newChat ? mdi.store.openFromDirectory(ref) : mdi.store.open(ref),
+          zh: () => zhRef.current,
+        });
       } else if (sameTarget) {
         onWorkspacesChange(model);
       } else {
@@ -3345,7 +3368,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       }
       return true;
     } catch (error) {
-      if (sessionCurrent()) setShellNotice({
+      if (current()) setShellNotice({
         text: hostErrorMessage(error, translate(zhRef.current ? "zh" : "en", "home.openProjectFailed", { name })),
         icon: "alert",
       });
@@ -3355,6 +3378,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       setConnectingProjectKey(null);
     }
   }, [
+    beginCrossTargetOpen,
+    confirmRouteChange,
     executionTarget,
     fileTargets,
     mdi,
@@ -3399,11 +3424,14 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       executionTarget.reportCatalog(created.targetId, created.model);
     }
     if (mdi) {
-      mdi.store.open({ targetId: created.targetId, workspaceId: created.workspaceId, draftId: createDraftId() });
+      const current = beginCrossTargetOpen();
+      const target = await sessionWait(() => fileTargets.readyClient(created.targetId));
+      const ref = { targetId: created.targetId, workspaceId: created.workspaceId, draftId: createDraftId() };
+      await openReadyConversation(mdi.store, target, ref, { current, open: () => mdi.store.open(ref), zh: () => zhRef.current });
     } else {
       await executionTarget.select(created.targetId);
     }
-  }, [executionTarget, mdi, previewMode.preview]);
+  }, [beginCrossTargetOpen, executionTarget, fileTargets, mdi, previewMode.preview, sessionWait]);
 
   const provisionalThreads = useMemo(() => Object.values(provisionalThreadsBySession), [provisionalThreadsBySession]);
   const chrome = useShellProps<ShellChrome>({
@@ -3755,7 +3783,11 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         await openHistoryEntry(entry, workspaceId);
         return;
       }
+      if (!confirmRouteChange("workbench")) return;
+      const current = beginCrossTargetOpen();
+      if (!current()) return;
       const target = await sessionWait(() => fileTargets.readyClient(targetId));
+      if (!current()) return;
       let sessionId = entry.sessionId;
       if (!mdi || !sessionId) {
         const open = await sessionWait(() => target.command("workspace.open", { workspaceId }));
@@ -3771,7 +3803,12 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         return;
       }
       const title = sidebarThreadTitle(entry, undefined, translate(zhRef.current ? "zh" : "en", "conversation.untitledSession"));
-      mdi.store.openFromDirectory({ targetId, workspaceId, sessionId, threadId: entry.threadId, historyId: entry.historyId }, title);
+      const ref = { targetId, workspaceId, sessionId, threadId: entry.threadId, historyId: entry.historyId };
+      await openReadyConversation(mdi.store, target, ref, {
+        current,
+        open: () => mdi.store.openFromDirectory(ref, title),
+        zh: () => zhRef.current,
+      });
     },
   });
   const sidebarProps = useShellProps<ComponentProps<typeof AppSidebar>>({

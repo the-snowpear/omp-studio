@@ -1,7 +1,24 @@
 import "./ssh.css";
 import type { MouseEventHandler, Ref } from "react";
+import { Brand } from "../brands";
 import { Icon } from "../icons";
-import type { RemoteHostBadgeInfo } from "./remoteHostBadge";
+import { isRemoteOsBrand, type RemoteHostBadgeInfo, type RemoteHostIconId } from "./remoteHostBadge";
+
+export type RemoteTargetIconSize = "sm" | "md" | "lg" | "tile";
+
+/** Renders the official colored OS / distro SVG once detected, or falls back to server / layers. */
+export function RemoteTargetIcon({ icon, size = "md", extra }: {
+  readonly icon: RemoteHostIconId;
+  readonly size?: RemoteTargetIconSize;
+  readonly extra?: string | undefined;
+}) {
+  const sizeClass = size === "md" ? "" : size === "tile" ? "lg" : size;
+  const classes = [sizeClass, extra].filter(Boolean).join(" ");
+  if (isRemoteOsBrand(icon)) {
+    return <Brand id={icon} extra={size === "tile" ? `${classes} is-os-tile` : classes} />;
+  }
+  return <Icon name={icon} extra={classes} />;
+}
 
 export function RemoteHostLabel({ badge, size = "default", className = "", buttonRef, expanded, onClick }: {
   readonly badge: RemoteHostBadgeInfo;
@@ -16,11 +33,12 @@ export function RemoteHostLabel({ badge, size = "default", className = "", butto
     "data-tip": expanded ? undefined : badge.tooltip,
     "data-remote-kind": badge.kind,
     "data-remote-tone": badge.tone,
+    "data-remote-icon": badge.icon,
     "aria-label": badge.tooltip,
   };
   const contents = <>
     <span className="rhp-dot" aria-hidden="true" />
-    <Icon name={badge.kind === "wsl" ? "layers" : "server"} extra="sm" />
+    <RemoteTargetIcon icon={badge.icon} size="sm" />
     <span className="rhp-name">{badge.name}</span>
     {size === "default" && badge.tone !== "connected" ? <span className="rhp-state">{badge.statusText}</span> : null}
   </>;

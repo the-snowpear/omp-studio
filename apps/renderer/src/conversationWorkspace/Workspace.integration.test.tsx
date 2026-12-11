@@ -111,7 +111,7 @@ async function mount(preview = false, input = client(), workbenchResizes?: Set<(
   await waitFor(() => expect(document.querySelector('.cw-document [aria-busy="true"]#appRoot')).toBeNull());
 }
 
-function remoteProjectHistories() {
+function remoteProjectHistories(options: { rejectSessionBootstrap?: string } = {}) {
   const workspaceId = contractFixtures.bootstrap.residents!.residents[0]!.workspaceId;
   const ssh = "sidebar-ssh";
   const wsl = "wsl:sidebar-test";
@@ -124,6 +124,7 @@ function remoteProjectHistories() {
     { id: wsl, state: "disconnected", generation: 1 },
   ];
   const contexts = new Map<string, ClientContextScope>();
+  let nextContext = 0;
   let connectAttempts = 0;
   const connect = vi.fn(async (id: string) => {
     if (++connectAttempts === 1) throw new Error("test-secret-that-must-not-be-shown");
@@ -132,7 +133,7 @@ function remoteProjectHistories() {
     status.generation = 2;
   });
   const openContext = vi.fn(async (id: string, scope: ClientContextScope) => {
-    const key = `${id}/${contexts.size}`;
+    const key = `${id}/${nextContext++}`;
     contexts.set(key, scope);
     return key;
   });
@@ -153,16 +154,18 @@ function remoteProjectHistories() {
     return response;
   });
   const select = vi.fn(async () => {});
+  const closeContext = vi.fn(async (_id: string, context: string) => { contexts.delete(context); });
   vi.stubGlobal("ompStudioRemote", {
     list: async () => structuredClone({ profiles, statuses }), connect, select, openContext, query,
-    onChanged: () => () => {}, onEvent: () => () => {}, closeContext: async () => {},
+    onChanged: () => () => {}, onEvent: () => () => {}, closeContext,
     bootstrap: async (_id: string, context?: string) => {
       const value = structuredClone(contractFixtures.bootstrap);
       const sessionId = context ? contexts.get(context)?.sessionId : undefined;
+      if (sessionId && sessionId === options.rejectSessionBootstrap) throw new Error("Remote conversation could not be initialized");
       return { ...value, selected: { ...value.selected, workspaceId, ...(sessionId ? { sessionId } : {}) } };
     },
   });
-  return { ssh, wsl, workspaceId, connect, query, select, openContext };
+  return { ssh, wsl, workspaceId, connect, query, select, openContext, closeContext };
 }
 
 function sidebarProject(name: string) {
@@ -204,11 +207,32 @@ describe("conversation windows", () => {
     ]);
     fireEvent.click(within(ssh).getByText("SSH conversation 8"));
     await waitFor(() => expect(remote.openContext).toHaveBeenCalledWith(remote.ssh, { workspaceId: remote.workspaceId, sessionId: "SSH-session-8" }));
+    await waitFor(() => expect(document.querySelector(".tb-crumb [data-remote-kind=ssh]")).not.toBeNull());
     expect(sidebarProject("SSH project").getAttribute("aria-expanded")).toBe("true");
 
     fireEvent.click(await within(localRow()).findByText("Second conversation"));
     await waitFor(() => expect(openLocalContext).toHaveBeenCalledWith({ workspaceId: remote.workspaceId, sessionId: "second-session" }));
     expect(remote.select).not.toHaveBeenCalled();
+  });
+
+  it("keeps the current draft and expanded SSH history when the destination conversation bootstrap fails", async () => {
+    const remote = remoteProjectHistories({ rejectSessionBootstrap: "SSH-session-1" });
+    await mount(false, client({ reportActiveProject: true }));
+    const editor = document.querySelector<HTMLElement>(".cw-main-conversation [contenteditable=true]")!;
+    editor.textContent = "keep this draft";
+    fireEvent.input(editor);
+    await waitFor(() => expect(sidebarProject("SSH project")).toBeDefined());
+    fireEvent.click(sidebarProject("SSH project"));
+    const project = sidebarProject("SSH project").closest<HTMLElement>(".project")!;
+    fireEvent.click(await within(project).findByText("SSH conversation 1"));
+
+    expect((await within(project).findByRole("alert")).textContent).toContain("Could not open the conversation on its host.");
+    expect(sidebarProject("SSH project").getAttribute("aria-expanded")).toBe("true");
+    expect(within(project).getByText("SSH conversation 1")).toBeTruthy();
+    expect(document.querySelector(".cw-main-conversation [contenteditable=true]")).toBe(editor);
+    expect(editor.textContent).toBe("keep this draft");
+    expect(remote.openContext).toHaveBeenCalledExactlyOnceWith(remote.ssh, { workspaceId: remote.workspaceId, sessionId: "SSH-session-1" });
+    expect(remote.closeContext).toHaveBeenCalledExactlyOnceWith(remote.ssh, `${remote.ssh}/0`);
   });
 
   it("cross-target sidebar retries WSL history connection in place and keeps expansion and draft through language changes", async () => {
