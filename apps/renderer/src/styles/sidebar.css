@@ -586,9 +586,30 @@
 .sidebar.explorer-collapsed .sb-divider {
   display: none;
 }
+/* Explorer 随草稿切到 Chat 收起：卡片区先淡出、再把高度让给上面的项目列表
+   （#sbProjects 同步从分栏比例长到 100%），切回 Agent 时反向展开。 */
+.dock-left-live { display: contents; }
+.dock-left-ghost { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; pointer-events: none; }
+.dock-left-ghost > .dock-left-live { display: contents; }
+.dock-left-cards[data-motion="leave"] {
+  opacity: 0;
+  translate: 0 var(--shift-sm);
+  transition:
+    flex-grow var(--dur-slow) var(--ease-out),
+    flex-basis var(--dur-slow) var(--ease-out),
+    opacity var(--dur) var(--ease-in),
+    translate var(--dur-slow) var(--ease-in);
+}
+.dock-left-cards[data-motion="enter"] {
+  animation: sb-cards-unfold var(--dur-slow) var(--ease-out) backwards;
+}
+@keyframes sb-cards-unfold {
+  from { flex-grow: 0; flex-basis: 0%; opacity: 0; translate: 0 var(--shift-sm); }
+}
 .sidebar.sb-splitting #sbProjects,
 .sidebar.sb-splitting #sbFiles,
-.sidebar.sb-splitting .sb-divider {
+.sidebar.sb-splitting .sb-divider,
+.sidebar.sb-splitting .dock-left-cards {
   transition: none;
 }
 #sbFiles .sb-scroll {

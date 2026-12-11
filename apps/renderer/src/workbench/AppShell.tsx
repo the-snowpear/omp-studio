@@ -3975,7 +3975,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       {!mdi || mdi.active ? <><LuxAmbient /><LuxSpotlight enabled={appSettings.light === "vivid"} /></> : null}
       <div hidden={workbenchHidden} inert={workbenchHidden} ref={layout.rootRef} className={`app-body adaptive-workbench ${mdi ? "" : shellClass}`} data-layout-overlay={layout.overlay ?? undefined}>
         {layout.overlay ? <button type="button" className="layout-overlay-backdrop" aria-label={t("common.close")} onClick={layout.dismissOverlay} /> : null}
-        {mdi ? !pureChat && <SidebarFilesPanels chrome={chrome} client={client} /> : <AppSidebar {...sidebarProps} />}
+        {mdi ? <SidebarFilesPanels chrome={chrome} client={client} active={!pureChat} /> : <AppSidebar {...sidebarProps} />}
         <div className="main-col">
           <ConversationTitleSurface>
           <AppTopbar
