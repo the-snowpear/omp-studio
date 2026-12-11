@@ -345,13 +345,27 @@ export class StudioBridgeClient {
     }
   }
 
-  async invoke(request: StudioRequest, onReceipt?: (receipt: StudioReceipt) => void, timeoutMs: number | null | undefined = this.options.requestTimeoutMs): Promise<StudioReceipt> {
-    if (this.#state !== "ready") throw new Error(`Cannot invoke Studio Bridge command from ${this.#state}`);
-    if (request.runtimeEpoch !== this.#runtimeEpoch) throw new Error("Studio Bridge request Runtime epoch is stale");
-    if (this.#pendingRequests.has(request.requestId)) throw new Error(`Duplicate request id ${request.requestId}`);
+  async invoke(
+    request: StudioRequest, onReceipt?: (receipt: StudioReceipt) => void,
+    timeoutMs: number | null | undefined = this.options.requestTimeoutMs, beforeWrite?: () => void,
+  ): Promise<StudioReceipt> {
     const socket = this.#socket;
-    if (socket === undefined) throw new Error("Studio Bridge connection is unavailable");
+    if (this.#state !== "ready" || socket === undefined || socket.destroyed || socket.writableEnded) {
+      throw new StudioHostError("CAPABILITY_UNAVAILABLE", hostText("Runtime 尚未就绪，命令未发送。", "The Runtime is not ready. The command was not sent."));
+    }
+    if (request.runtimeEpoch !== this.#runtimeEpoch) {
+      throw new StudioHostError("RUNTIME_EPOCH_STALE", hostText("Runtime 已更换，命令未发送。", "The Runtime changed. The command was not sent."));
+    }
+    if (this.#pendingRequests.has(request.requestId)) throw new Error(`Duplicate request id ${request.requestId}`);
 
+    let wireRequest = request;
+    if (request.operation.kind === "interaction.respond" && request.operation.leaseGeneration !== undefined &&
+      !this.#hello?.capabilityManifest.capabilities.some(capability => capability.id === "remoteUi.leaseGeneration" && capability.grade !== "unavailable")) {
+      const { leaseGeneration: _leaseGeneration, ...operation } = request.operation;
+      wireRequest = { ...request, operation };
+    }
+    const frame = encodeFrame(`request:${request.requestId}`, request.runtimeEpoch, wireRequest);
+    beforeWrite?.();
     return new Promise<StudioReceipt>((resolve, reject) => {
       const timer =
         timeoutMs == null
@@ -367,17 +381,11 @@ export class StudioBridgeClient {
         ...(timer === undefined ? {} : { timer }),
       });
       try {
-        let wireRequest = request;
-        if (request.operation.kind === "interaction.respond" && request.operation.leaseGeneration !== undefined &&
-          !this.#hello?.capabilityManifest.capabilities.some(capability => capability.id === "remoteUi.leaseGeneration" && capability.grade !== "unavailable")) {
-          const { leaseGeneration: _leaseGeneration, ...operation } = request.operation;
-          wireRequest = { ...request, operation };
-        }
-        socket.write(encodeFrame(`request:${request.requestId}`, request.runtimeEpoch, wireRequest));
+        socket.write(frame);
       } catch {
         if (timer !== undefined) clearTimeout(timer);
         this.#pendingRequests.delete(request.requestId);
-        reject(new StudioBridgeRequestError("CONNECTION_FAILED"));
+        reject(new StudioHostError("CAPABILITY_UNAVAILABLE", hostText("Runtime 连接已关闭，命令未发送。", "The Runtime connection closed before the command was sent.")));
       }
     });
   }

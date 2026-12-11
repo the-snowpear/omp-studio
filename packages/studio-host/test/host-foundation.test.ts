@@ -786,6 +786,8 @@ for (const acceptedBeforeLoss of [false, true]) {
       assert.equal(ledger.getByRequestId("request-crash")?.commandId, acceptedBeforeLoss ? "runtime-command-crash" : "request-crash");
       assert.equal(ledger.getByRequestId("request-crash")?.status, "outcome_unknown");
       assert.equal(controller.publication()?.terminalOutcomes[0]?.status, "outcome_unknown");
+      await assert.rejects(controller.invoke(request({ kind: "core.prompt", text: "hello" }, "offline")), { code: "CAPABILITY_UNAVAILABLE" });
+      assert.equal(ledger.getByRequestId("offline"), undefined);
 
       await client.reconnect();
       const recovered = await controller.refresh();

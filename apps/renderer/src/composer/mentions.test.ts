@@ -22,6 +22,20 @@ describe("filterMentions", () => {
   });
 });
 
+it("uses global skills for a cold composer and only Runtime skills for a bound session", async () => {
+  const query = vi.fn(async (name: string) => name === "skills.get"
+    ? { skills: [{ name: "global-review", enabled: true }] } : { agents: [] });
+  const command = vi.fn(async () => ({ requestId: "skills" }));
+  const client = { query, command, getState: () => ({ commands: {
+    skills: { status: "completed", result: { result: { skills: [{ name: "runtime-review" }] } } },
+  } }) } as unknown as StudioClient;
+  expect((await loadMentions(client, "@", "review")).map(row => row.name)).toEqual(["global-review"]);
+  query.mockClear();
+  expect((await loadMentions(client, "@", "review", undefined, "saved")).map(row => row.name)).toEqual(["runtime-review"]);
+  expect(command).toHaveBeenCalledWith("session.skills.list", { sessionId: "saved" });
+  expect(query).not.toHaveBeenCalledWith("skills.get", {});
+});
+
 describe("previewMentions", () => {
   it("does not treat / as a skill mention; @ lists agents plus workspace paths", () => {
     expect(previewMentions("/", "commit")).toEqual([]);

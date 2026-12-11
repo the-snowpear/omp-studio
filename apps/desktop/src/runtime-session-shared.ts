@@ -7,6 +7,7 @@ import { desktopSocketTmpRoot } from "./platform/desktop-paths.js";
 import type { OperatorCommandManifest, SessionBinding, StudioHelloResponse } from "@omp-studio/studio-protocol";
 import type { RuntimeUnavailableCode } from "@omp-studio/client-contract";
 import { desktopText } from "./desktop-language-shared.js";
+import type { DesktopRuntimeSession } from "./host-composition.js";
 import type { RuntimeSessionLaunchOptions } from "./runtime-session-types.js";
 
 /** A view selected the wrong project; the resident Runtime itself is still usable. */
@@ -28,6 +29,13 @@ export function checkRuntimeSessionLaunchOptions(input: RuntimeSessionLaunchOpti
     throw new Error(desktopText("预设名必须以字母开头，且仅含字母、数字、下划线或连字符", "Preset names must start with a letter and contain only letters, numbers, underscores or hyphens"));
   if (input.sessionId !== undefined && (typeof input.sessionId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(input.sessionId)))
     throw new Error(desktopText("会话 ID 必须是小写 UUID", "Session ID must be a lowercase UUID"));
+}
+
+export function boundSessionSnapshot(session: DesktopRuntimeSession | undefined) {
+  const hello = session?.hello();
+  const snapshot = session?.controller.publication()?.snapshot;
+  return hello && snapshot && hello.runtimeId === snapshot.runtimeId && hello.runtimeEpoch === snapshot.runtimeEpoch
+    ? snapshot : undefined;
 }
 
 export function helloView(hello: StudioHelloResponse, classification: SessionBinding["classification"]): HostRuntimeHelloView {

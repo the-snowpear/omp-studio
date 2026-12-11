@@ -19,6 +19,7 @@ import type {
   HostSessionCatalogProvider,
 } from "@omp-studio/host-client-api";
 import { threadIdFor, formatRuntimeMissingMessage, type HostRuntimeDisconnect, type HostRuntimeUnavailable } from "@omp-studio/host-client-api";
+import { boundSessionSnapshot } from "./runtime-session-shared.js";
 import { desktopText } from "./desktop-language-shared.js";
 import { scanSessionCatalog, SessionDeleteServiceError, StudioHostError, removeSessionPin, type StudioSessionArchiveService, type StudioSessionDeleteService } from "@omp-studio/studio-host";
 import type { SessionCatalogEntry, StoredWorkspace } from "@omp-studio/studio-host";
@@ -463,7 +464,7 @@ export function createDesktopSemanticCommands(options: {
       }
       const target = prepared?.result.targetSessionId ?? await resolveCatalogSessionId(options, threadId);
       const previous = options.sessionRef.current;
-      const snapshot = previous?.controller.publication()?.snapshot;
+      const snapshot = boundSessionSnapshot(previous);
       if (snapshot !== undefined) {
         if (snapshot.isStreaming && options.supportsConcurrentSessions !== true) {
           throw new StudioHostError("BUSY_STREAMING", "Cannot resume while the Runtime is streaming");
@@ -486,11 +487,11 @@ export function createDesktopSemanticCommands(options: {
       };
       let restoredSession = await options.switchSession(intent);
       // Recovery is for a cold Host, not a failed replacement of a healthy Worker.
-      if (restoredSession?.controller.publication()?.snapshot === undefined && previous?.hello() === undefined && options.ensureRuntime !== undefined) {
+      if (!boundSessionSnapshot(restoredSession) && previous?.hello() === undefined && options.ensureRuntime !== undefined) {
         await options.ensureRuntime();
         restoredSession = await options.switchSession(intent);
       }
-      const restored = restoredSession?.controller.publication()?.snapshot;
+      const restored = boundSessionSnapshot(restoredSession);
       if (restored === undefined) throw missingRuntime(desktopText("恢复会话失败；原会话保持不变。", "Session resume failed; the previous session is unchanged"));
       if (restored.sessionId !== target && restored.resumedFromSessionId !== target && restored.continuationOf !== target) {
         throw new StudioHostError("INTERNAL_ERROR", desktopText("恢复会话失败；原会话保持不变。", "Session resume failed; the previous session is unchanged"));
@@ -559,7 +560,7 @@ export function createDesktopSemanticCommands(options: {
       }
       return await options.applyApprovalMode(mode as ApprovalMode, session);
     },
-    invoke: async (operation: StudioOperation, requestId?) => {
+    invoke: async (operation: StudioOperation, requestId?, expectedSessionId?) => {
       if (requestId === undefined || requestId.length === 0) {
         throw new StudioHostError("INVALID_ARGUMENT", "Runtime invoke requires the client requestId");
       }
@@ -569,6 +570,9 @@ export function createDesktopSemanticCommands(options: {
       }
       const snapshot = session.controller.publication()?.snapshot;
       const hello = session.hello();
+      if (expectedSessionId !== undefined && boundSessionSnapshot(session)?.sessionId !== expectedSessionId) {
+        throw new StudioHostError("STATE_VERSION_CONFLICT", desktopText("会话连接已更换，消息未发送。", "The session connection changed. The message was not sent."));
+      }
       const mediaDirectory = session.mediaDirectory?.();
       const mediaWorkspaceId = options.mediaWorkspaceId?.();
       if (snapshot === undefined || hello === undefined) {

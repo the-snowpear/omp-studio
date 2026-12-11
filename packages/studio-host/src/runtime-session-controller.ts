@@ -191,10 +191,13 @@ export class StudioRuntimeSessionController {
     if (isSensitiveOperationKind(request.operation.kind)) return this.bridge.invoke(request);
     const previousTurnId = this.#conversation.currentTurnId(snapshot.sessionId);
     const provisionalCommandId = request.requestId as unknown as CommandId;
-    this.ledger.request(provisionalCommandId, request, snapshot.runtimeId, snapshot.stateVersion);
-    this.#publish(snapshot);
+    let registered = false;
+    const register = () => {
+      this.ledger.request(provisionalCommandId, request, snapshot.runtimeId, snapshot.stateVersion);
+      registered = true;
+    };
     try {
-      return await this.bridge.invoke(request, (receipt) => {
+      const result = this.bridge.invoke(request, (receipt) => {
         const kind = request.operation.kind;
         if (receipt.status === "completed" && (kind === "session.tree.navigate" || kind === "session.rewind.execute" || kind === "session.rewind.undo")) {
           const outcome = receipt.result as { cancelled?: boolean; aborted?: boolean; askReanswerCommitted?: boolean } | undefined;
@@ -211,11 +214,18 @@ export class StudioRuntimeSessionController {
         this.ledger.reconcileReceipt(receipt);
         const current = this.bridge.projectionSnapshot();
         if (current !== undefined) this.#publish(current);
-      });
+      }, undefined, register);
+      if (registered) this.#publish(snapshot);
+      return await result;
     } catch (error) {
+      if (!registered) throw error;
       const entry = this.ledger.getByRequestId(request.requestId);
       if (entry !== undefined && !TERMINAL.has(entry.status)) {
-        this.ledger.transition(entry.commandId, "outcome_unknown", { errorCode: "OUTCOME_UNKNOWN" });
+        if (error instanceof StudioHostError) {
+          this.ledger.transition(entry.commandId, "failed", { errorCode: error.code, errorMessage: error.message });
+        } else {
+          this.ledger.transition(entry.commandId, "outcome_unknown", { errorCode: "OUTCOME_UNKNOWN" });
+        }
         const current = this.bridge.projectionSnapshot();
         if (current !== undefined) this.#publish(current);
       }

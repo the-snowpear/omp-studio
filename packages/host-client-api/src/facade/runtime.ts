@@ -426,6 +426,7 @@ export class RuntimeFacade {
       // and managed (e.g. read-only dormant workspace or between session attaches).
       return {
         status: "connected",
+        sessionBound: false,
         classification: last.classification,
         runtimeId: last.runtimeId as RuntimeId,
         runtimeEpoch: last.runtimeEpoch as RuntimeEpoch,
@@ -435,11 +436,13 @@ export class RuntimeFacade {
         ...(last.upstreamCommit === undefined ? {} : { upstreamCommit: last.upstreamCommit }),
       };
     }
-    const hasSnapshot = this.hasSnapshot();
+    const snapshot = this.currentSnapshotRef();
     const runtimeId = hello.runtimeId as RuntimeId;
     const runtimeEpoch = hello.runtimeEpoch as RuntimeEpoch;
+    const sessionBound = snapshot?.runtimeId === runtimeId && snapshot.runtimeEpoch === runtimeEpoch;
     return {
-      status: hasSnapshot ? "connected" : "connecting",
+      status: sessionBound ? "connected" : "connecting",
+      sessionBound,
       classification: hello.classification,
       runtimeId,
       runtimeEpoch,
@@ -807,7 +810,7 @@ export class RuntimeFacade {
     }
     const invalidateModels = (MODEL_SERVICES_COMMAND_KINDS as readonly string[]).includes(request.commandName)
       || request.commandName === "runtime.settings.set";
-    return this.#context.commandLocalTask(request, () => service.invoke!(operation, request.requestId), invalidateModels ? {
+    return this.#context.commandLocalTask(request, () => service.invoke!(operation, request.requestId, richMode ? snapshot?.sessionId : undefined), invalidateModels ? {
       onAccepted: () => this.#context.invalidateModelReads(),
       onSettled: () => this.#context.invalidateModelReads(),
     } : undefined);

@@ -107,6 +107,8 @@ export type RuntimeAutoRespawnStatus = "scheduled" | "failed" | "exhausted";
 export interface RuntimeConnection {
   readonly status: RuntimeConnectionStatus;
   readonly classification: RuntimeClassification;
+  /** A current handshake and matching session snapshot exist. Older Hosts omit this fact. */
+  readonly sessionBound?: boolean;
   /** Opaque runtime identity; present once a runtime has been selected. */
   readonly runtimeId?: RuntimeId;
   /** Monotonic runtime generation; isolates stale runtime state and events. */

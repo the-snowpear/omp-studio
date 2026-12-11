@@ -819,7 +819,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const prepareBtwTarget = useCallback(async () => {
     const target = btwTargetRef.current;
     await sessionWait(() => ensureSelectedSessionActive(client, {
-      ...(client.getState?.()?.entities.snapshot?.sessionId ? { activeSessionId: client.getState().entities.snapshot!.sessionId } : {}),
       ...(target.sessionId ? { selectedSessionId: target.sessionId as SessionId } : {}),
       ...(target.threadId ? { selectedThreadId: target.threadId } : {}),
     }));
@@ -2037,13 +2036,11 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     }
     const compactToken = beginCompact();
     void sessionAction(() => workspaceActionQueue.enqueue(async () => {
-      const live = snapshotFrom(state);
       // target：行级菜单显式指定所在行会话；顶栏缺省作用于当前查看会话。
       const targetSessionId = target?.sessionId ?? selected?.sessionId;
       const targetThreadId = target?.threadId ?? selected?.threadId;
       try {
         await sessionWait(() => ensureSelectedSessionActive(client, {
-          ...(live?.sessionId === undefined ? {} : { activeSessionId: live.sessionId }),
           ...(targetSessionId === undefined ? {} : { selectedSessionId: targetSessionId }),
           ...(targetThreadId === undefined ? {} : { selectedThreadId: targetThreadId }),
         }));

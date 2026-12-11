@@ -485,6 +485,7 @@ test("dormant workspace unbinding keeps connected state without emitting false d
   const events: ClientEvent[] = [];
   const unsubscribe = facade.subscribe({ scope: "all" }, (event) => events.push(event));
   try {
+    assert.equal((await facade.bootstrap()).runtime.sessionBound, true);
     // Unbind the active session (e.g. workspace switch to a dormant project without resident).
     bound = false;
     publishResidents?.({
@@ -499,10 +500,10 @@ test("dormant workspace unbinding keeps connected state without emitting false d
     });
 
     const runtimeChangedEvents = events.filter((event) => event.kind === "runtime.changed");
-    // No false disconnect event should be emitted.
-    assert.deepEqual(runtimeChangedEvents, []);
+    assert.deepEqual(runtimeChangedEvents.map(event => [event.connection.status, event.connection.sessionBound]), [["connected", false]]);
     const bootstrap = await facade.bootstrap();
     assert.equal(bootstrap.runtime.status, "connected");
+    assert.equal(bootstrap.runtime.sessionBound, false);
   } finally {
     unsubscribe();
     await facade.close();

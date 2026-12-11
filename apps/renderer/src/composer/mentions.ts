@@ -13,7 +13,7 @@ import type {
 } from "@omp-studio/client-contract";
 
 import { SKIPPED_DIRS } from "../explorer-types";
-import { isZh, pickLocale } from "../i18n";
+import { isZh } from "../i18n";
 import type { MentionCandidate } from "./types";
 
 /** `@` shows agents, skills (when the query is non-empty), and workspace paths. `/` is the command menu, not a mention. */
@@ -310,37 +310,37 @@ function loadModelMentionCandidates(client: StudioClient, query: string): Promis
   return value.then(models => modelMentionCandidates(models, query));
 }
 
+async function matchingSkills(client: StudioClient, query: string, sessionId: string | undefined, zh: boolean): Promise<MentionCandidate[]> {
+  if (!query.trim()) return [];
+  if (sessionId) {
+    const skills = await loadRuntimeSkills(client, sessionId);
+    return filterMentions(skills.map(skill => skillCandidate({
+      name: skill.name,
+      desc: [skill.namespace, skill.source, skill.description, skill.conflict && (zh ? "名称冲突" : "Name conflict")].filter(Boolean).join(" · "),
+    })), query);
+  }
+  const { skills } = await client.query("skills.get", {});
+  return filterMentions(skills.filter(skill => skill.enabled && !skill.hide && !skill.error).map(skillCandidate), query);
+}
+
 export async function loadMentions(
   client: StudioClient,
   trigger: "@" | "/" | "^",
   query: string,
   files?: WorkspaceFileIndex,
-  runtimeSessionId?: string | null,
+  runtimeSessionId?: string,
+  zh = isZh(),
 ): Promise<MentionCandidate[]> {
   if (trigger === "^") {
     return loadModelMentionCandidates(client, query);
   }
   if (trigger === "/") return [];
-  const needle = query.trim();
   const [agents, skills, entries] = await Promise.all([
     client
       .query("agents.definitions.get", {})
       .then((model) => filterMentions(model.agents.filter((agent) => !agent.disabled).map(agentCandidate), query))
       .catch(() => [] as MentionCandidate[]),
-    needle.length === 0
-      ? Promise.resolve([] as MentionCandidate[])
-      : runtimeSessionId !== undefined ? (runtimeSessionId ? loadRuntimeSkills(client,runtimeSessionId).then(skills=>filterMentions(skills.map(skill=>skillCandidate({name:skill.name,desc:[skill.namespace,skill.source,skill.description,skill.conflict?pickLocale("名称冲突","Name conflict"):""].filter(Boolean).join(" · ")})),query)).catch(()=>[] as MentionCandidate[]) : Promise.resolve([] as MentionCandidate[]))
-      : client
-          .query("skills.get", {})
-          .then((model) =>
-            filterMentions(
-              model.skills
-                .filter((skill) => skill.enabled && !skill.hide && skill.error === undefined)
-                .map(skillCandidate),
-              query,
-            ),
-          )
-          .catch(() => [] as MentionCandidate[]),
+    matchingSkills(client, query, runtimeSessionId, zh).catch(() => []),
     files?.search(query).catch(() => [] as MentionCandidate[]) ?? Promise.resolve([] as MentionCandidate[]),
   ]);
   return dedupeById([...agents, ...skills, ...entries]).slice(0, MENTION_LIMIT);

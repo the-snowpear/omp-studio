@@ -5946,6 +5946,20 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   background: transparent;
 }
 .composer-tray > .queue-strip + .queue-strip { border-top: 1px solid var(--border); }
+.composer-tray > .pending-prompt-recovery {
+  display: grid;
+  gap: var(--sp-6);
+  padding: var(--sp-10) var(--sp-12);
+}
+.prompt-recovery-heading, .prompt-recovery-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-6);
+}
+.prompt-recovery-heading { font-size: var(--fs-13); }
+.pending-prompt-recovery small { color: var(--text-2); font-size: var(--fs-12); }
+
 .composer-tray .qs-head-row {
   position: sticky;
   top: 0;

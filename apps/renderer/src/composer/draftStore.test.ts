@@ -29,6 +29,21 @@ function storedRecord(key: string, snapshot: ComposerSnapshot, fields: Partial<C
 }
 const rescueEntries = (): readonly DraftRescueEntry[] => JSON.parse(localStorage.getItem(DRAFT_RESCUE_KEY) ?? "[]") as readonly DraftRescueEntry[];
 
+it("recovers an unconfirmed prompt with its image independently of the newer session draft", async () => {
+  const { book, persistence } = memoryBook();
+  book.set("prompt-1", pictureDraft("YWJj", "first"), { kind: "pending-prompt", promptSessionId: "saved", workspaceId: "workspace" });
+  book.set("saved", snapshotFromText("second"));
+  await book.flush();
+  book.dispose();
+  const restored = createComposerDraftBook({ persistence });
+  await restored.hydrateMetadata();
+  expect(restored.get("saved")?.text).toBe("second");
+  expect(restored.getRecord("prompt-1")?.promptSessionId).toBe("saved");
+  expect((await restored.ensureBlobsLoaded("prompt-1"))?.images[0]?.data).toBe("YWJj");
+  restored.deleteSession("saved");
+  expect(restored.get("prompt-1")).toBeUndefined();
+});
+
 describe("composer draft subscriptions", () => {
   it("keeps the legacy snapshot API and only publishes empty/nonempty boundaries", () => {
     const { book } = memoryBook(), listener = vi.fn(); book.subscribePresence(listener);

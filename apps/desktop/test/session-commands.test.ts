@@ -159,7 +159,8 @@ for (const scenario of ["receipt-before-resume", "legacy-resume-before-receipt",
     projectionSnapshot: () => snapshot,
     requestSnapshot: async () => ({ snapshot, terminalReceipts: [] }),
     readTranscript: async () => ({ runtimeEpoch: snapshot.runtimeEpoch, sessionId: snapshot.sessionId, branchLeafId: "new-answer", items: [], headCursor: "head", hasMoreBefore: false }),
-    invoke: async (request: StudioRequest, onReceipt: (receipt: StudioReceipt) => void) => {
+    invoke: async (request: StudioRequest, onReceipt: (receipt: StudioReceipt) => void, _timeout: unknown, beforeWrite: () => void) => {
+      beforeWrite();
       const receipt: StudioReceipt = { type: "studio.receipt", requestId: request.requestId, runtimeEpoch: snapshot.runtimeEpoch, stateVersion: snapshot.stateVersion, status: "completed", result };
       // Model synchronous socket frames before invoke resolves to Desktop.
       // Legacy Runtime resumes before its receipt; the new one resumes after.
@@ -232,9 +233,9 @@ test("a zero-message clone hidden from history stays addressable for explicit re
     assert.deepEqual(await catalog.list(), []);
     assert.deepEqual((await catalog.locate!("clone")).map(row => [row.workspaceId, row.entry.sessionId]), [["workspace", "clone"]]);
     assert.equal(await catalog.resolveThreadId!(threadIdFor("clone")), "clone");
-    const sourceSnapshot = { sessionId: "source", runtimeEpoch: 1, stateVersion: 1, isStreaming: true };
-    const source = { hello: () => ({}), controller: { publication: () => ({ snapshot: sourceSnapshot }) } } as unknown as DesktopRuntimeSession;
-    const clone = { hello: () => ({}), controller: { publication: () => ({ snapshot: { ...sourceSnapshot, sessionId: "clone", isStreaming: false } }) } } as unknown as DesktopRuntimeSession;
+    const sourceSnapshot = { sessionId: "source", runtimeId: "worker", runtimeEpoch: 1, stateVersion: 1, isStreaming: true };
+    const source = { hello: () => sourceSnapshot, controller: { publication: () => ({ snapshot: sourceSnapshot }) } } as unknown as DesktopRuntimeSession;
+    const clone = { hello: () => sourceSnapshot, controller: { publication: () => ({ snapshot: { ...sourceSnapshot, sessionId: "clone", isStreaming: false } }) } } as unknown as DesktopRuntimeSession;
     const sessionRef = { current: source as DesktopRuntimeSession | undefined };
     const commands = createDesktopSemanticCommands({ ...baseOptions, catalog, sessionRef, supportsConcurrentSessions: true,
       bindSession: next => { sessionRef.current = next; }, switchSession: async intent => { assert.deepEqual(intent, { kind: "resume", sessionId: "clone" }); return clone; } });
@@ -245,6 +246,25 @@ test("a zero-message clone hidden from history stays addressable for explicit re
     if (previous === undefined) delete process.env.OMP_AGENT_DIR; else process.env.OMP_AGENT_DIR = previous;
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("resume reopens a disconnected streaming snapshot before sending to the selected session", async () => {
+  const snapshot = { sessionId: "saved", runtimeId: "old", runtimeEpoch: 1, isStreaming: true };
+  const live = { ...snapshot, runtimeId: "new", runtimeEpoch: 2, isStreaming: false };
+  const offline = { hello: () => undefined, controller: { publication: () => ({ snapshot }) } } as unknown as DesktopRuntimeSession;
+  const calls: string[] = [];
+  const online = { hello: () => live, controller: { publication: () => ({ snapshot: live }), invoke: async (request: StudioRequest) => {
+    assert.equal(request.runtimeEpoch, 2);
+    calls.push(request.operation.kind);
+    return { status: "completed" };
+  } } } as unknown as DesktopRuntimeSession;
+  const sessionRef = { current: offline as DesktopRuntimeSession | undefined };
+  const commands = createDesktopSemanticCommands({ ...baseOptions, sessionRef, bindSession: session => { sessionRef.current = session; },
+    switchSession: async intent => { assert.deepEqual(intent, { kind: "resume", sessionId: "saved" }); calls.push("resume"); return online; } });
+  await commands.resume({ threadId: threadIdFor("saved") });
+  await commands.invoke!({ kind: "core.prompt", text: "hello" }, "send" as CommandRequestId, "saved");
+  await assert.rejects(async () => commands.invoke!({ kind: "core.prompt", text: "other" }, "other" as CommandRequestId, "other"), { code: "STATE_VERSION_CONFLICT" });
+  assert.deepEqual(calls, ["resume", "core.prompt"]);
 });
 
 test("startup and recovery reject invalid model selectors before switching Runtime sessions", async () => {
@@ -412,10 +432,10 @@ test("session.archive skips the grace for a dormant Studio-origin session", asyn
 
 
 test("resume preparation registers execution cwd only, and failed restore retains the original Worker binding", async () => {
-  const snapshot = { sessionId: "active", runtimeEpoch: 1, stateVersion: 1, isStreaming: false };
+  const snapshot = { sessionId: "active", runtimeId: "worker", runtimeEpoch: 1, stateVersion: 1, isStreaming: false };
   const prepared = { targetSessionId: "saved", requestedSessionId: "source", recordedCwd: "C:/removed", cwd: "C:/removed", executionCwd: "C:/chosen", requiresWorkspaceSelection: false };
-  const previous = { hello: () => ({}), controller: { publication: () => ({ snapshot }), invoke: async () => ({ status: "completed", result: prepared }) } } as unknown as DesktopRuntimeSession;
-  const restored = { hello: () => ({}), controller: { publication: () => ({ snapshot: { ...snapshot, sessionId: "saved" } }) } } as unknown as DesktopRuntimeSession;
+  const previous = { hello: () => snapshot, controller: { publication: () => ({ snapshot }), invoke: async () => ({ status: "completed", result: prepared }) } } as unknown as DesktopRuntimeSession;
+  const restored = { hello: () => snapshot, controller: { publication: () => ({ snapshot: { ...snapshot, sessionId: "saved" } }) } } as unknown as DesktopRuntimeSession;
   const sessionRef = { current: previous as DesktopRuntimeSession | undefined };
   const registrations: string[] = [];
   const switches: DesktopSessionSwitchIntent[] = [];

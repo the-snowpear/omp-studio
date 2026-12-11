@@ -77,7 +77,7 @@ function seedDraftWindow(workspaceId: WorkspaceId, draftId: string, title: strin
   windows.flush();
 }
 
-function lifecycleHost(archived = false, capabilities: typeof contractFixtures.bootstrap.capabilityManifest.capabilities = []) {
+function lifecycleHost(archived = false, capabilities: typeof contractFixtures.bootstrap.capabilityManifest.capabilities = [], promptReply?: Promise<void>) {
   const base = structuredClone(contractFixtures.bootstrap);
   const { snapshot: _snapshot, ...coldBootstrap } = base;
   const manifest = { ...base.capabilityManifest, capabilities: [...base.capabilityManifest.capabilities, ...capabilities] };
@@ -121,6 +121,7 @@ function lifecycleHost(archived = false, capabilities: typeof contractFixtures.b
       },
       command: async request => {
         commands.push({ name: request.commandName, input: request.input });
+        if (request.commandName === "core.prompt" && promptReply) await promptReply;
         const threadId = (request.input as { threadId?: string }).threadId;
         if (request.commandName === "session.archive") archivedThreads.add(threadId!);
         if (request.commandName === "session.unarchive") archivedThreads.delete(threadId!);
@@ -659,6 +660,33 @@ describe("Composer draft persistence through desktop restart", () => {
     } finally {
       await act(async () => pending.resolve([draft, session]));
     }
+  });
+
+  it("keeps an unconfirmed send and the next draft across reopening the conversation", async () => {
+    setupDomEnv();
+    const pending = Promise.withResolvers<void>();
+    const h = lifecycleHost(false, [], pending.promise);
+    const row = h.entries[0]!;
+    const windows = new ConversationWorkspaceStore(localStorage, false, true);
+    windows.open({ targetId: null, workspaceId: h.workspaceId, sessionId: row.sessionId, threadId: row.threadId, historyId: row.historyId }, "current", undefined, row.title);
+    windows.flush();
+    const editor = await mountDraft(h);
+    typeDraft(editor, "First message");
+    fireEvent.keyDown(editor, { key: "Enter" });
+    await waitFor(() => expect(h.commands.filter(call => call.name === "core.prompt")).toHaveLength(1));
+    typeDraft(editor, "Second message");
+    await act(async () => pending.reject({ code: "OUTCOME_UNKNOWN", message: "Runtime disconnected" }));
+    await screen.findByText("Previous message unconfirmed");
+    expect(editor.textContent).toBe("Second message");
+    await sessionComposerDraftBook(null, false).flush();
+    await restartDrafts();
+    const reopened = lifecycleHost();
+    const restored = await mountDraft(reopened);
+    await waitFor(() => expect(restored.textContent).toBe("Second message"));
+    fireEvent.click(await screen.findByRole("button", { name: "Append to draft" }));
+    await waitFor(() => expect(restored.textContent).toContain("First message"));
+    expect(restored.textContent).toContain("Second message");
+    expect(reopened.commands.some(call => call.name === "core.prompt")).toBe(false);
   });
 
   it("waits for restored image bytes before sending Ctrl+Enter follow-up", async () => {

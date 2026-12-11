@@ -34,6 +34,7 @@ import { locatePanel } from "../dock/model";
 import { agentPanelId, panelBaseId, type AgentPanelId, type PanelId } from "../dock/types";
 import { lazyPanel } from "../DeferredPanel";
 import { DictationControl } from "../composer/DictationControl";
+import { PendingPromptRecovery } from "../composer/PendingPromptRecovery";
 import { PromptHistoryButton } from "../composer/PromptHistory";
 import { executionTargetLabel } from "../workspaces/remoteStatus";
 import { useExecutionTarget, useTargetMemory } from "../workspaces/ExecutionTargets";
@@ -53,7 +54,7 @@ import { conversationViewLeases } from "../conversation/conversationViews";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useConversationWidth } from "../settings/ConversationWidthContext";
 import { useReadingColumn } from "../layout/useReadingColumn";
-import type { ClientInteraction, CommandName, CommandState, CommandInput, InteractionResponseValue, OperatorInvokeOutcome, PromptTextInput, SessionHistoryEntry, SessionId, ThreadId, StudioPlanSaveAndQuitResult, Unsubscribe, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
+import type { ClientInteraction, CommandRequestId, CommandName, CommandState, CommandInput, InteractionResponseValue, OperatorInvokeOutcome, PromptTextInput, SessionHistoryEntry, SessionId, ThreadId, StudioPlanSaveAndQuitResult, Unsubscribe, WorkspaceId, WorkspaceListReadModel, PromptImageInput, ContinueTurnOutcome } from "@omp-studio/client-contract";
 import { selectComposerReceipt, selectComposerTerminal } from "@omp-studio/client";
 import { promptInputFromSnapshot } from "../composer/richTextAdapter";
 import { type ShellEventLogEntry } from "../shellMemory";
@@ -131,7 +132,7 @@ import { forkSupportFromManifest, useConversationTreeActions, type ForkDestinati
 import type { ForkOpenMode } from "../conversation/ForkDialog";
 import { claimTransientToast, isTransientStatusNotice, transientStatusFamily } from "../conversation/transientStatusNotice";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { PREVIEW_LEDGER_COMMANDS, PREVIEW_SHELL_EVENTS, PREVIEW_TODO_FILES, findPreviewProject, getPreviewProjects, getPreviewQueuedMessages, getPreviewRunActivity, getPreviewTodos, previewSessionId } from "../preview/fixtures";
+import { PREVIEW_LEDGER_COMMANDS, PREVIEW_SHELL_EVENTS, PREVIEW_TODO_FILES, findPreviewProject, getPreviewProjects, getPreviewQueuedMessages, getPreviewRunActivity, getPreviewTodos, previewSessionId, previewUnconfirmedPrompt } from "../preview/fixtures";
 import { PreviewChanges, PreviewLogs, PreviewProblems, PreviewTests } from "../preview/surfaces";
 import { PreviewDeck } from "../preview/PreviewDeck";
 import { ContentGallerySamples } from "../preview/ContentGallerySamples";
@@ -152,10 +153,10 @@ import { type PlanActionDetail, type PlanActionId } from "../deck/types";
 import { residentForSession } from "../sidebar/threadRunning";
 import { sidebarProjectOrder } from "../sidebar/projectOrder";
 import { provisionalThreadTitle } from "../sidebar/provisionalThread";
-import { sessionComposerDraftBook, type ComposerDraftRecord } from "../composer/draftStore";
-import { localizeDraftSnapshot } from "../composer/draftSanitize";
+import { createDraftId, sessionComposerDraftBook, type ComposerDraftRecord } from "../composer/draftStore";
+import { hasPersistableDraft, localizeDraftSnapshot } from "../composer/draftSanitize";
 import { type ThreadWaitKind } from "../sidebar/threadWait";
-import { ensureSelectedSessionActive, type NewSessionWaitResult } from "../sessionLifecycle";
+import { connectedSessionId, ensureSelectedSessionActive, type NewSessionWaitResult } from "../sessionLifecycle";
 import { isNewConversationSurface, shouldShowConversationWelcome } from "../conversation/welcomeGate";
 import { useGitRepository } from "../git/useGitRepository";
 import { type ClientStateSource, type Route, type ViewState } from "./types";
@@ -1521,9 +1522,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     ...(selectedSessionId === undefined ? {} : { selectedSessionId }),
     ...(selectedThreadId === undefined ? {} : { selectedThreadId }),
   });
-  const promptTargetReady = executionMatches
-    ? runtimeConnected && snapshotReady
-    : !preview && selectedSessionId !== undefined && selectedThreadId !== undefined;
+  const boundSessionId = connectedSessionId(runtime, snapshot);
+  const promptTargetReady = (executionMatches && boundSessionId !== undefined)
+    || (!preview && selectedSessionId !== undefined && selectedThreadId !== undefined);
   // prompt 通道可用性（与会话目标、连接、能力相关，与是否流式无关）：
   // 直接发送与流式期间的本地排队共用同一组闸门。
   const executionStatus = executionTarget.inventory.statuses.find(value => value.id === executionTarget.id);
@@ -1544,7 +1545,6 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           createdSessionId = ready?.sessionId;
         } else {
           await sessionWait(() => ensureSelectedSessionActive(client, {
-            ...(snapshot?.sessionId === undefined ? {} : { activeSessionId: snapshot.sessionId }),
             selectedSessionId: expected.selectedSessionId as SessionId,
             ...(expected.selectedThreadId === undefined ? {} : { selectedThreadId: expected.selectedThreadId }),
             ...(model === undefined ? {} : { model }),
@@ -1564,15 +1564,17 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       return false;
     }
   };
+  const knownRuntimeLoss = runtime?.status === "disconnected"
+    || (runtime?.status === "unavailable" && (runtime.unavailableCode !== undefined || runtime.unavailableReason !== undefined));
   const promptChannelReady =
-    !targetOffline &&
+    !knownRuntimeLoss && !targetOffline &&
     !busy &&
     !worktreeGated &&
     !connection?.resyncRequired &&
     !sending &&
     sessionCreating !== true &&
     promptTargetReady &&
-    (can("core.prompt") || (!!mdi && !runtimeConnected && selectedSessionId !== undefined && selectedThreadId !== undefined));
+    (can("core.prompt") || (!!mdi && !boundSessionId && selectedSessionId !== undefined && selectedThreadId !== undefined));
   const promptEnabled = composerPromptEnabled({
     textReady,
     sending,
@@ -1652,7 +1654,6 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     setBusy(true);
     try {
       await sessionWait(() => ensureSelectedSessionActive(client, {
-        ...(snapshot?.sessionId === undefined ? {} : { activeSessionId: snapshot.sessionId }),
         ...(targetSessionId === undefined ? {} : { selectedSessionId: targetSessionId }),
         ...(targetThreadId === undefined ? {} : { selectedThreadId: targetThreadId }),
       }));
@@ -1819,9 +1820,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     }
     if (worktreeWait.current) await sessionWait(() => worktreeWait.current!.promise);
     signal.throwIfAborted();
-    const latest = client.getState?.()?.entities.snapshot;
     await sessionWait(() => ensureSelectedSessionActive(client, {
-      ...((readySessionId ?? latest?.sessionId) ? { activeSessionId: (readySessionId ?? latest!.sessionId) as SessionId } : {}),
       ...(expected.selectedSessionId ? { selectedSessionId: expected.selectedSessionId as SessionId } : {}),
       ...(expected.selectedThreadId ? { selectedThreadId: expected.selectedThreadId } : {}),
     }));
@@ -1835,8 +1834,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (executionTarget.id) return Promise.reject(new Error(zhRef.current ? "远程工作区暂不支持本机听写" : "Local dictation is unavailable for remote workspaces"));
     return prepareComposerSession(signal);
   };
-  // sendPrompt 与排队 flush 共用的发送路径。失败时置 composerError 并返回 false，
-  // 草稿恢复方式由调用方决定（输入框草稿回填 vs 排队条目回队）。
+  // Direct submissions own draft recovery; a queued caller requeues its own failed item.
   const dispatchPrompt = async (payload: ComposerSnapshot, options?: { readonly asFollowUp?: boolean; readonly waitForReady?: boolean; readonly clearComposer?: boolean }): Promise<boolean> => {
     if (!promptDispatchGate.tryEnter()) return false;
     const plan = planComposerSend(payload, slashCatalog, zh);
@@ -1852,6 +1850,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       }
     };
     let awaitingReceipt = false;
+    let restoreOnExit = options?.clearComposer;
+    let recoveryRequestId: CommandRequestId | undefined;
     let optimisticRequestId: string | undefined;
     let readySessionId: SessionId | undefined;
     const targetSessionId = selectedSessionId as SessionId | undefined;
@@ -1865,12 +1865,26 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           setComposerError(zhRef.current ? "当前回合进行中，斜杠指令请等结束后再发。" : "A turn is running; wait until it finishes before sending slash commands.");
           return false;
         }
-        return await sessionWait(() => runSlashCommand(plan.command, plan.args, payload.images));
+        const ok = await sessionWait(() => runSlashCommand(plan.command, plan.args, payload.images));
+        restoreOnExit = restoreOnExit && !ok;
+        return ok;
       }
       const outboundPayload = plan.kind === "prompt" ? payload : plan.snapshot;
       const hasRichAtoms = outboundPayload.richText?.some(part => typeof part !== "string") === true;
       const hasPrompt = outboundPayload.text.trim() !== "" || outboundPayload.images.length > 0 || hasRichAtoms;
       if (!hasPrompt && plan.kind !== "apply-then-prompt") return false;
+      // A restored conversation can outlive its worker. Keep an independent copy
+      // so typing the next draft cannot overwrite an unconfirmed submission.
+      if (!preview && pendingDraft && targetSessionId && hasPrompt && hasPersistableDraft(payload)) {
+        recoveryRequestId = `prompt-${createDraftId()}` as CommandRequestId;
+        draftBook.set(recoveryRequestId, payload, { kind: "pending-prompt", promptSessionId: targetSessionId, workspaceId });
+        setSending(true);
+        await sessionWait(() => draftBook.flush());
+        if (promptTargetChanged({ sent: { selectedSessionId: targetSessionId, selectedThreadId: targetThreadId }, current: selectedTargetRef.current })) {
+          throw new Error(zhRef.current ? "已切换会话，消息保留在原会话。" : "The session changed. Your message was kept in the original conversation.");
+        }
+        settlePendingDraft(true);
+      }
       if (startingDraft) {
         ensureNewSession?.(draftPreset);
       }
@@ -1931,7 +1945,6 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         }
       }
       await sessionWait(() => ensureSelectedSessionActive(client, {
-        ...((readySessionId ?? snapshot?.sessionId) === undefined ? {} : { activeSessionId: readySessionId ?? snapshot!.sessionId }),
         ...(targetSessionId === undefined ? {} : { selectedSessionId: targetSessionId }),
         ...(targetThreadId === undefined ? {} : { selectedThreadId: targetThreadId }),
       }));
@@ -1950,7 +1963,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           setOptimisticPrompt(undefined);
           return false;
         }
-        if (!hasPrompt) { settlePendingDraft(true); return true; }
+        if (!hasPrompt) { restoreOnExit = false; settlePendingDraft(true); return true; }
       }
       if (resumed) {
         await sessionWait(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
@@ -1960,7 +1973,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           ? { pending: current.pending, phase: "sending" }
           : current);
       }
-      const handle = await sessionWait(() => client.command(commandName, outbound));
+      const handle = await sessionWait(() => recoveryRequestId
+        ? client.command(commandName, outbound, { requestId: recoveryRequestId })
+        : client.command(commandName, outbound));
       const boundSessionId = (readySessionId ?? targetSessionId ?? client.getState?.()?.entities.snapshot?.sessionId) as SessionId | undefined;
       if (boundSessionId !== undefined) rememberSubmittedPrompt(boundSessionId);
       if (optimisticRequestId !== undefined) {
@@ -1985,6 +2000,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         promptUnsub.current?.();
         promptUnsub.current = undefined;
         if (receipt.phase === "completed") {
+          if (recoveryRequestId) draftBook.deleteDraft(recoveryRequestId);
           settlePendingDraft(true);
           const terminal = selectComposerTerminal(commands, handle.requestId);
           const result = terminal?.status === "completed" ? terminal.result : undefined;
@@ -2006,7 +2022,10 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         setSubmittedPrompt(current => current?.submitted ? current : undefined);
         if (persistenceOwnerRef.current === (pendingDraft?.owner ?? persistenceOwner)
           && !promptTargetChanged({ sent: { selectedSessionId: targetSessionId, selectedThreadId: targetThreadId }, current: selectedTargetRef.current, createdSessionId: boundSessionId })
-          && snapshotIsEmpty(takeComposerSnapshot())) replaceDraft(payload);
+          && (!recoveryRequestId || receipt.phase !== "outcome_unknown") && snapshotIsEmpty(takeComposerSnapshot())) {
+          replaceDraft(payload);
+          if (recoveryRequestId) draftBook.deleteDraft(recoveryRequestId);
+        }
         if (optimisticRequestId !== undefined) {
           convoRef.current.failPending(optimisticRequestId, message);
           setOptimisticPrompt((current) => current?.pending.requestId === optimisticRequestId ? undefined : current);
@@ -2023,12 +2042,19 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     } catch (error) {
       const message = hostErrorMessage(error, zhRef.current ? "发送失败" : "Send failed");
       setComposerError(message);
+      if (recoveryRequestId && (error as { code?: string } | null)?.code === "OUTCOME_UNKNOWN") restoreOnExit = false;
       if (optimisticRequestId !== undefined) convoRef.current.failPending(optimisticRequestId, message);
       setOptimisticPrompt(undefined);
       setSubmittedPrompt(current => current?.submitted ? current : undefined);
       return false;
     } finally {
-      if (!awaitingReceipt) settlePendingDraft(true);
+      if (!awaitingReceipt) {
+        settlePendingDraft(true);
+        if (restoreOnExit && sessionCurrent() && persistenceOwnerRef.current === persistenceOwner && snapshotIsEmpty(takeComposerSnapshot())) {
+          replaceDraft(payload);
+          if (recoveryRequestId) draftBook.deleteDraft(recoveryRequestId);
+        }
+      }
       promptDispatchGate.leave();
       setSending(false);
     }
@@ -2111,7 +2137,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (skipAsk && !snapshotIsEmpty(payload) && !preview && pendingInteraction) {
       const value = pendingInteraction.kind === "form" ? partialFormResponse(pendingInteraction) : partialAsk.current;
       if (!await sessionWait(() => respond("cancel", value))) return;
-      if (!await sessionWait(() => dispatchPrompt(payload, { asFollowUp: composerRunning, clearComposer: true })) && snapshotIsEmpty(takeComposerSnapshot())) replaceDraft(payload);
+      await sessionWait(() => dispatchPrompt(payload, { asFollowUp: composerRunning, clearComposer: true }));
       return;
     }
     // OMP 18.11: typing while a tool approval waits denies that call and steers the turn.
@@ -2132,10 +2158,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     const ready = composerPromptEnabled({ textReady: !snapshotIsEmpty(payload), sending, running: composerRunning, pendingInteraction: pendingInteraction !== null, promptChannelReady, sessionCreating, newConversation: !preview && isNewConversation });
     if (!ready && slash === undefined) return;
     setComposerError(undefined);
-    if (!(await sessionWait(() => dispatchPrompt(payload, { waitForReady: waitForNewSession !== undefined, clearComposer: true })))
-      && persistenceOwnerRef.current === persistenceOwner && snapshotIsEmpty(takeComposerSnapshot())) {
-      replaceDraft(payload);
-    }
+    await sessionWait(() => dispatchPrompt(payload, { waitForReady: waitForNewSession !== undefined, clearComposer: true }));
   };
   const steerPastApproval = async (payload: ComposerSnapshot) => {
     if (sending) return;
@@ -2170,10 +2193,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     const payload = takeComposerSnapshot();
     if (snapshotIsEmpty(payload)) return;
     setComposerError(undefined);
-    if (!(await sessionWait(() => dispatchPrompt(payload, { asFollowUp: true, clearComposer: true })))
-      && persistenceOwnerRef.current === owner && snapshotIsEmpty(takeComposerSnapshot())) {
-      replaceDraft(payload);
-    }
+    await sessionWait(() => dispatchPrompt(payload, { asFollowUp: true, clearComposer: true }));
   };
   const takeComposerSnapshot = (): ComposerSnapshot => composerInputRef.current?.getSnapshot() ?? draftLive.current;
   const queueEntryOf = (payload: ComposerSnapshot, id: number): QueuedMessage => {
@@ -2382,29 +2402,30 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (fileIndex === undefined || workspaceId === undefined) return;
     return followWorkspaceFileIndex(client, workspaceId as WorkspaceId, fileIndex);
   }, [client, workspaceId, fileIndex]);
+  const mentionSessionId = !connection?.resyncRequired && boundSessionId === composerOwner ? boundSessionId : undefined;
   const fetchMentions = useCallback(async (trigger: "@" | "/" | "^", query: string) => {
     if (trigger === "/") return [];
     if (preview) return previewMentions(trigger, query, zh);
     try {
       const scope = trigger === "^" ? "models" : mentionScope(query);
       const search = mentionSearch(query);
-      if (scope === "models") return await sessionWait(() => loadMentions(client, "^", search, fileIndex, composerOwner ?? null));
+      if (scope === "models") return await sessionWait(() => loadMentions(client, "^", search, fileIndex));
       const localAgents = scope === "chat" || (!scope && search) ? localAgentMentions(snapshot?.agents ?? [], query) : [];
-      if (trigger === "@" && composerOwner && can("composer.mentions.read")) {
+      if (trigger === "@" && mentionSessionId && can("composer.mentions.read")) {
         const [native, extra] = await sessionWait(() => Promise.all([
-          client.query("composer.mentions.read", { sessionId: composerOwner, query }),
-          scope ? Promise.resolve([]) : loadMentions(client, trigger, query, fileIndex, can("session.skills.list") ? composerOwner : null),
+          client.query("composer.mentions.read", { sessionId: mentionSessionId, query }).catch(() => ({ items: [] })),
+          scope ? Promise.resolve([]) : loadMentions(client, trigger, query, fileIndex, can("session.skills.list") ? mentionSessionId : undefined, zh),
         ]));
         const items = [...localAgents, ...native.items.map(nativeMentionCandidate), ...extra];
         return items.filter((item, index) => items.findIndex(row => (row.insertText ?? row.path ?? row.id) === (item.insertText ?? item.path ?? item.id)) === index);
       }
       if (scope === "chat") return localAgents;
       if (scope) return [];
-      return await sessionWait(() => loadMentions(client, trigger, query, fileIndex, can("session.skills.list") ? composerOwner ?? null : null));
+      return await sessionWait(() => loadMentions(client, trigger, query, fileIndex, can("session.skills.list") ? mentionSessionId : undefined, zh));
     } catch {
       return [];
     }
-  }, [preview, client, fileIndex, composerOwner, capabilities, zh, snapshot?.agents]);
+  }, [preview, client, fileIndex, mentionSessionId, capabilities, zh, snapshot?.agents]);
   const predictDraft = useCallback(async (before:string,prefix:string,version:number) => {
     if(preview||!composerOwner||!can("prediction.query"))return {version,suffix:null,engine:"off" as const};
     return client.query("prediction.query",{sessionId:composerOwner,version,before,prefix});
@@ -2920,6 +2941,19 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               </button>
             ) : null}
             <div className="composer-tray">
+            {(preview ? previewThreadId : composerOwner) && <PendingPromptRecovery key={preview ? previewThreadId : composerOwner} book={draftBook}
+              owner={preview ? previewThreadId! : composerOwner!} commands={commands}
+              previewText={preview ? previewUnconfirmedPrompt(previewThreadId, zh) : undefined} demoMark={preview && marks}
+              sending={sending} hasDraft={textReady} onRestore={value => {
+                if (!sessionCurrent() || (!preview && selectedTargetRef.current.selectedSessionId !== composerOwner)) return false;
+                const current = takeComposerSnapshot();
+                replaceDraft(snapshotIsEmpty(current) ? value : snapshotFromDoc({ nodes: [
+                  ...current.doc.nodes, { type: "text", value: "\n\n" },
+                  ...value.doc.nodes.map(node => node.type === "chip" ? { ...node, chip: { ...node.chip, id: createDraftId() } } : node),
+                ] }));
+                composerInputRef.current?.focus();
+                return true;
+              }} />}
             {hintCompression && (hintCompression.skills > 0 || hintCompression.mcp > 0) && <div className="composer-hint-progress" role="status">
               <span className="dot purple pulse" aria-hidden />
               <span className="composer-hint-title">{zh ? "正在后台整理工具提示" : "Preparing tool hints in the background"}</span>
@@ -3333,7 +3367,6 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                         targetSessionId !== undefined && snapshot?.sessionId !== targetSessionId;
                       try {
                         await sessionWait(() => ensureSelectedSessionActive(client, {
-                          ...(snapshot?.sessionId === undefined ? {} : { activeSessionId: snapshot.sessionId }),
                           ...(targetSessionId === undefined ? {} : { selectedSessionId: targetSessionId }),
                           ...(targetThreadId === undefined ? {} : { selectedThreadId: targetThreadId }),
                         }));
