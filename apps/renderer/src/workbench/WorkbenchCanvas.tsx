@@ -1523,8 +1523,10 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     ...(selectedThreadId === undefined ? {} : { selectedThreadId }),
   });
   const boundSessionId = connectedSessionId(runtime, snapshot);
-  const promptTargetReady = (executionMatches && boundSessionId !== undefined)
-    || (!preview && selectedSessionId !== undefined && selectedThreadId !== undefined);
+  const knownRuntimeLoss = runtime?.status === "disconnected"
+    || (runtime?.status === "unavailable" && (runtime.unavailableCode !== undefined || runtime.unavailableReason !== undefined));
+  const promptTargetReady = !knownRuntimeLoss && ((executionMatches && boundSessionId !== undefined)
+    || (!preview && selectedSessionId !== undefined && selectedThreadId !== undefined));
   // prompt 通道可用性（与会话目标、连接、能力相关，与是否流式无关）：
   // 直接发送与流式期间的本地排队共用同一组闸门。
   const executionStatus = executionTarget.inventory.statuses.find(value => value.id === executionTarget.id);
@@ -1564,10 +1566,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       return false;
     }
   };
-  const knownRuntimeLoss = runtime?.status === "disconnected"
-    || (runtime?.status === "unavailable" && (runtime.unavailableCode !== undefined || runtime.unavailableReason !== undefined));
   const promptChannelReady =
-    !knownRuntimeLoss && !targetOffline &&
+    !targetOffline &&
     !busy &&
     !worktreeGated &&
     !connection?.resyncRequired &&
