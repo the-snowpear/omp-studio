@@ -51,7 +51,8 @@ it.each([false, true])("keeps a bilingual Chat draft while switching its workspa
   fireEvent.click(list.getByRole("button", { name: "开始纯对话" }));
   await waitFor(() => expect(document.querySelector(".dock-left-cards")).toBeNull());
   await waitFor(() => expect(currentEditor()).toBeTruthy());
-  expect(document.querySelector(".bp-reveal")).toBeNull();
+  // Chat keeps the bottom-bar reveal in the same place as Agent.
+  expect(document.querySelector(".bp-reveal")).not.toBeNull();
   expect(document.querySelector(".tb-browser-reopen")).toBeNull();
   const editor = currentEditor();
   editor.focus();

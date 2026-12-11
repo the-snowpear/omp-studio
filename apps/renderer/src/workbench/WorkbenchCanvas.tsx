@@ -433,7 +433,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   optimisticPromptRef.current = optimisticPrompt;
   const composerBarRef = useComposerCollisionCollapse();
   const dock = useDockEngine();
-  const hasBottomGroups = useSyncExternalStore(dock.store.subscribe, () => dock.store.getSnapshot().layout.bottom.groups.length > 0);
   const agentDockLayout = useAgentDockLayout();
   const { bottomResizing, panelResizerRef, onPanelResizePointerDown, onPanelResizeKeyDown, onBottomResizePointerDown, onBottomResizeKeyDown } = useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomHeight, onResizeBottom });
   const [composerError, setComposerError] = useOwnerState<string | undefined>(scope, undefined);
@@ -853,17 +852,20 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const isNewConversation = isNewConversationSurface(welcomeGate);
   /* 项目 / 分支 / 执行位置 / 变更统计条只属于「新对话且还没发送」的界面；
      已开始的对话整条不显示（项目与分支在顶栏里）。 */
-  const showContextStrip = !pureChat && isNewConversation && !composerSubmitted;
+  // A fresh draft of either kind keeps the right-hand tools out of the way until
+  // the first message goes out, so Agent and Chat drafts share one layout.
+  const freshDraft = isNewConversation && !composerSubmitted;
+  const showContextStrip = !pureChat && freshDraft;
   const draftKindEditable = isNewConversation && selectedSessionId === undefined && !composerSubmitted && !sessionCreating && !sending;
   const agentWorkspaceId = (preview ? [previewProjectId] : [
     mdi?.document.ref.workspaceId, workspaceId, state.bootstrap?.selected?.workspaceId, state.model.workspaces?.activeWorkspaceId,
   ]).find(id => id !== undefined && id !== CHAT_WORKSPACE_ID);
   const welcomeWorkspaceId = pureChat ? CHAT_WORKSPACE_ID : agentWorkspaceId;
   const needsAgentWorkspace = !pureChat && isNewConversation && agentWorkspaceId === undefined;
-  const hideNewConversationRail = showContextStrip && !dock.newConversationRailOpened;
+  const hideNewConversationRail = freshDraft && !dock.newConversationRailOpened;
   useLayoutEffect(() => {
-    dock.setNewConversation(showContextStrip);
-  }, [dock.setNewConversation, showContextStrip]);
+    dock.setNewConversation(freshDraft);
+  }, [dock.setNewConversation, freshDraft]);
   useLayoutEffect(() => () => dock.setNewConversation(false), [dock.setNewConversation]);
   const showWelcome = shouldShowConversationWelcome(welcomeGate);
   /* 在屏面的欢迎态：由 ConversationPane 上报（leaving 期间保留旧屏）。壳层布局类
@@ -3399,10 +3401,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 {pureChat ? <>
                   <ChatSystemPromptControl config={chatSystemPrompt ?? (preview ? previewChatSystemPrompt(previewThreadId, zh) : undefined)} locked={!isNewConversation || composerSubmitted || selectedSessionId !== undefined}
                     disabled={sessionCreating || sending} onChange={onChangeChatSystemPrompt} onNewChat={onNewPureChat} />
-                  {preview || (can("session.speed.get") && can("session.speed.set")) ? <ComposerSpeedControl
-                    toolbar previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} client={client}
-                    sessionId={composerOwner} modelSelector={snapshot?.model?.selector}
-                    available={runtimeConnected && executionMatches && !connection?.resyncRequired} /> : null}
                 </> : <>
                 <ComposerApprovalPicker
                   preview={preview}
@@ -3487,6 +3485,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   onRun={runModelPreference}
                   openNonce={modelMenuNonce}
                 />
+                {pureChat && (preview || (can("session.speed.get") && can("session.speed.set"))) ? <ComposerSpeedControl
+                  toolbar previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} client={client}
+                  sessionId={composerOwner} modelSelector={snapshot?.model?.selector}
+                  available={runtimeConnected && executionMatches && !connection?.resyncRequired} /> : null}
                 {!(can("session.speed.get") || pureChat && preview) ? <ServiceTierPicker client={client} sessionId={composerOwner} available={can("session.tier.get")} modelKey={JSON.stringify(snapshot?.model)} /> : null}
                 <div className="cb-group">
                   <PromptHistoryButton client={client} sessionId={composerOwner ?? snapshot?.sessionId} ownSession={composerOwner !== undefined}
@@ -3552,7 +3554,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
             </div>
           </div>
           </> : null}
-          {(!pureChat || hasBottomGroups) && <SharedSurface region="bottomReveal"><button
+          <SharedSurface region="bottomReveal"><button
             ref={setBottomReveal}
             className="icon-btn small bp-reveal"
             data-tip={bottomVisible ? t("shell.collapseBottomBar") : t("shell.expandBottomBar")}
@@ -3563,7 +3565,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
             onClick={() => onBottomVisibleChange(toggleBottomBarVisible({ visible: bottomVisible, open: bottomOpen }).visible)}
           >
             <Icon name="panel-bottom" extra="sm" />
-          </button></SharedSurface>}
+          </button></SharedSurface>
         </div>
         <SharedSurface region="right">
         <aside className={`side-panel${sideOpen ? " open" : ""}`} id="sidePanel" inert={!sideOpen} aria-label={t("shell.rightPanel")}>

@@ -37,17 +37,18 @@ export function ChatSystemPromptControl({ config = DEFAULT_PROMPT, locked, disab
   const selectedMode = t(modeLabels[config.mode]);
   const preview = config.mode === "custom" ? config.text?.trim().split(/\r?\n/u, 2).join(" · ").slice(0, 160) : undefined;
   const tooltip = preview ? title + " · " + selectedMode + " · " + preview : title + " · " + selectedMode;
-  return <>
-    <button type="button" className="pill-btn chat-prompt-chip" aria-label={title}
+  // Sits in the slot Agent mode gives its permission pill, and wears the same
+  // borderless pill so the two composers read as one design.
+  return <span className="approval-pill-wrap chat-prompt-wrap">
+    <button type="button" className="pill-btn cmp-responsive-pill chat-prompt-chip" aria-label={title}
       aria-haspopup="dialog" aria-expanded={open} data-tip={tooltip} data-mode={config.mode} data-locked={locked || undefined}
       disabled={disabled} onClick={() => setOpen(true)}>
       <Icon name={locked ? "lock" : "sliders"} extra="sm" />
-      <span className="chat-prompt-chip-title">{t("chatComposer.prompt")}</span>
-      <span className="chat-prompt-chip-value">{selectedMode}</span>
+      <span className="cmp-pill-label">{t("chatComposer.prompt")} · {selectedMode}</span>
     </button>
     {open ? <ChatSystemPromptDialog config={config} locked={locked} onChange={onChange} onNewChat={onNewChat}
       onClose={() => setOpen(false)} /> : null}
-  </>;
+  </span>;
 }
 
 function ChatSystemPromptDialog({ config, locked, onChange, onNewChat, onClose }: Props & {

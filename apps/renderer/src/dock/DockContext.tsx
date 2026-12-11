@@ -1,4 +1,3 @@
-import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { DeferredPanel } from "../DeferredPanel";
@@ -65,7 +64,7 @@ export function DockProvider({ children, definitions, store, ownerId, conversati
     return () => { engine.store.onRailReveal = undefined; };
   }, [engine.store]);
   const newConversationRailOpened = railOpenedScope === currentScopeKey;
-  const railHiddenByDefault = snapshot.scope.project !== CHAT_WORKSPACE_ID && newConversation && !newConversationRailOpened;
+  const railHiddenByDefault = newConversation && !newConversationRailOpened;
   const [agentCatalog, setCatalog] = useState<AgentDockCatalog | null>(null);
   const setAgentCatalog = useCallback((next: AgentDockCatalog | null) => setCatalog(previous =>
     previous?.open === next?.open && JSON.stringify([previous?.scope, previous?.entries]) === JSON.stringify([next?.scope, next?.entries]) ? previous : next), []);
