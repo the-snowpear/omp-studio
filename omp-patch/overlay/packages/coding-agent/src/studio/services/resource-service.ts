@@ -7,7 +7,8 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { runtimeText } from "../locale";
 import { MrProtocolHandler } from "../../internal-urls/mr-protocol";
-import { isGitlabHostSegment, resolveDefaultGitlabProjectMemoized } from "../../tools/glab-mr";
+import { isGitlabHostSegment } from "../../utils/gitlab";
+import { resolveDefaultGitlabProjectMemoized } from "../../tools/glab-mr";
 import {
 	LocalProtocolHandler,
 	OmpProtocolHandler,

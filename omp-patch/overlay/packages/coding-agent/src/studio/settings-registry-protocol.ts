@@ -89,8 +89,6 @@ const STUDIO_CONFIG_ONLY = new Set([
 	"shellMinimizer.except",
 	"shellMinimizer.maxCaptureBytes",
 	"shellMinimizer.legacyFilters",
-	"bash.autoBackground.thresholdMs",
-	"eval.autoBackground.thresholdMs",
 	"eval.envPassthrough.names",
 	"eval.envPassthrough.prefixes",
 	"task.agentSoftRequestBudget",

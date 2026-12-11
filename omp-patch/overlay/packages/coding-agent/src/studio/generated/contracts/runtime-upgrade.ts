@@ -8,7 +8,7 @@ export interface BtwImage {
 }
 
 /** Typed capabilities added with the OMP 18.2 migration. Kept wire-only. */
-export type ForeignSource = "claude" | "codex";
+export type ForeignSource = "claude" | "codex" | "agy";
 
 export type RuntimeAuthProvider = "typesafe" | "exa" | "ollama-cloud";
 

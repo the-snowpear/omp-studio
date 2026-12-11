@@ -129,7 +129,7 @@ test("BashTool pty runs as an inspectable native job in Studio and accepts user 
 		getSessionSpawns: () => "*",
 		getAgentId: () => "Main",
 		asyncJobManager: manager,
-		settings: Settings.isolated({ "bash.autoBackground.enabled": false }),
+		settings: Settings.isolated({}),
 	};
 	setHeadlessPtyRunner(runHeadlessBashPty);
 	const tool = new BashTool(toolSession);
@@ -143,13 +143,10 @@ test("BashTool pty runs as an inspectable native job in Studio and accepts user 
 			JSON.stringify(process.execPath.replaceAll(String.fromCharCode(92), "/")) +
 			" " +
 			JSON.stringify(script.replaceAll(String.fromCharCode(92), "/"));
-		const result = await tool.execute(
-			"pty-route",
-			{ command, pty: true, async: true, timeout: 15 },
-			undefined,
-			undefined,
-			{ hasUI: true, ui } as unknown as AgentToolContext,
-		);
+		const result = await tool.execute("pty-route", { command, pty: true, timeout: 15 }, undefined, undefined, {
+			hasUI: true,
+			ui,
+		} as unknown as AgentToolContext);
 		const jobId = result.details!.async!.jobId;
 		const job = manager.getJob(jobId)!;
 		await Promise.race([

@@ -29,7 +29,6 @@ export const GUI_SECOND_BATCH_SETTINGS = {
   "eval.py": { type: "boolean", default: true, zh: "启用 Python Eval", en: "Enable Python eval" },
   "eval.js": { type: "boolean", default: true, zh: "启用 JavaScript Eval", en: "Enable JavaScript eval" },
   "python.interpreter": { type: "string", default: "", zh: "Python 解释器路径", en: "Python interpreter path", note: "留空自动发现；已运行的内核可能需要重建。", noteEn: "Leave empty for discovery; a running kernel may need to be recreated." },
-  "async.enabled": { type: "boolean", default: true, zh: "启用异步任务", en: "Enable asynchronous jobs" },
   "async.maxJobs": { type: "number", default: 100, min: 1, max: 100, zh: "后台任务并发上限", en: "Maximum concurrent background jobs" },
   "tools.maxTimeout": { type: "number", default: 0, min: 0, zh: "工具超时上限（秒）", en: "Maximum tool timeout (seconds)", note: "0 表示不设置全局上限；各工具仍有自己的默认值。", noteEn: "0 removes the global cap; individual tools retain their defaults." },
   "plan.enabled": { type: "boolean", default: true, zh: "启用 Plan 模式", en: "Enable Plan mode" },

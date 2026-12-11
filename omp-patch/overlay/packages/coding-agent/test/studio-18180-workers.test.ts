@@ -164,7 +164,6 @@ test("nine concurrent Studio agents reach native workers and retain conversation
 		"todo.enabled": false,
 		"todo.reminders": false,
 		"advisor.enabled": false,
-		"async.enabled": true,
 		"display.shellVisualization": true,
 		"tools.approvalMode": "always-ask",
 		"tools.approval": { bash: "prompt" },

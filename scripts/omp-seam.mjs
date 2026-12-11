@@ -93,6 +93,7 @@ export const SEAM_GROUPS = Object.freeze([
 			"packages/coding-agent/src/session/queued-messages.ts",
 			"packages/coding-agent/src/session/session-maintenance.ts",
 			"packages/coding-agent/src/session/project-move.ts",
+			"packages/coding-agent/src/session/session-move-notice.ts",
 			"packages/coding-agent/test/project-move.test.ts",
 			"packages/coding-agent/src/session/context-usage-runtime.ts",
 			"packages/coding-agent/src/session/context-view.ts",

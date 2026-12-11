@@ -1,7 +1,7 @@
 import type { BtwInjection } from "./btw.js";
 export interface BtwImage { type: "image"; mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "image/svg+xml"; data: string }
 /** Typed capabilities added with the OMP 18.2 migration. Kept wire-only. */
-export type ForeignSource = "claude" | "codex";
+export type ForeignSource = "claude" | "codex" | "agy";
 export type RuntimeAuthProvider = "typesafe" | "exa" | "ollama-cloud";
 export type UpgradeOperation =
  | { kind: "btw.history.list" }

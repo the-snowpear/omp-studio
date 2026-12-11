@@ -79,6 +79,7 @@ const SECRET = "D:/secret/jobs/private.jsonl";
 function job(id: string, overrides: Partial<AsyncJob> = {}): AsyncJob {
 	return {
 		id,
+		generation: 1,
 		type: "task",
 		status: "running",
 		startTime: 1_700_000_000_000,

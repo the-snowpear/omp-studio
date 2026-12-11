@@ -186,7 +186,7 @@ export interface WorkbenchResultMap extends SecretsResultMap, ScheduledPromptsRe
   "services.mode.set": { service: StudioServiceRow };
   "services.send": { service: StudioServiceRow };
   "services.logs": { instanceId: string; text: string; cursor: number; state: StudioServiceRow["state"] };
-  "services.leftovers.list": { enabled: boolean; reapBackground: boolean; leftovers: StudioLeftoverProcess[] };
+  "services.leftovers.list": { enabled: boolean; reapBackground?: boolean; leftovers: StudioLeftoverProcess[] };
   "services.leftovers.adopt": { service: StudioServiceRow };
   "services.leftovers.terminate": { killed: number; remaining: StudioLeftoverProcess[] };
   "tokens.count": TokenCountResult;

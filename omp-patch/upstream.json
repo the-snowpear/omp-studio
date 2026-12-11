@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/can1357/oh-my-pi.git",
-  "commit": "95ebe3e61da61c2d6e1bfaee8e95f604db5312f0",
+  "commit": "a5f826f1852f60006122faf97da8a784dee50396",
   "firstPlatform": "win32-x64",
   "entrypoint": "omp.exe",
   "platforms": [

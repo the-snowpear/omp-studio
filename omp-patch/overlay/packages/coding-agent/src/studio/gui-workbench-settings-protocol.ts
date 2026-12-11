@@ -111,12 +111,6 @@ export const GUI_WORKBENCH_SETTINGS = {
 	"lsp.formatOnWrite": { type: "boolean", default: false, zh: "写入时格式化", en: "Format on write" },
 	"lsp.diagnosticsOnWrite": { type: "boolean", default: true, zh: "写入后返回诊断", en: "Diagnostics after write" },
 	"lsp.diagnosticsOnEdit": { type: "boolean", default: false, zh: "编辑后返回诊断", en: "Diagnostics after edit" },
-	"bash.autoBackground.enabled": {
-		type: "boolean",
-		default: true,
-		zh: "长命令自动转后台",
-		en: "Background long commands",
-	},
 	"bash.direnv": {
 		type: "enum",
 		values: ["auto", "off"],

@@ -162,7 +162,7 @@ export function isRuntimeViewKind(kind: string): kind is RuntimeViewOperation["k
 	return (RUNTIME_VIEW_KINDS as readonly string[]).includes(kind);
 }
 
-const COMPOSER_MENTION_CATEGORIES = new Set<string>(["files", "models", "chat", "vcs", "mcp", "ssh", "secrets"]);
+const COMPOSER_MENTION_CATEGORIES = new Set<string>(["files", "models", "chat", "vcs", "int", "mcp", "ssh", "secrets"]);
 /** Single Bridge control frame is capped at 1 MiB; keep chunk payloads well beneath it. */
 const MAX_ATTACHMENT_CHUNK_BASE64 = 768 * 1024;
 

@@ -462,7 +462,7 @@ export interface WorkbenchResultMap
 	};
 	"services.leftovers.list": {
 		enabled: boolean;
-		reapBackground: boolean;
+		reapBackground?: boolean;
 		leftovers: StudioLeftoverProcess[];
 	};
 	"services.leftovers.adopt": {

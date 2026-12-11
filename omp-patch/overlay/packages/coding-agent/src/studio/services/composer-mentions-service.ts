@@ -19,14 +19,15 @@ export class StudioComposerMentions {
 		this.#pending?.abort();
 		const pending = new AbortController();
 		this.#pending = pending;
-		const text = `@${query}`;
-		this.#engine.querySync([text], 0, text.length, scope);
-		const result = await this.#engine.queryAsync([text], 0, text.length, pending.signal, undefined, scope);
+		const nativeScope = scope === "int" || scope === "mcp" ? "integrations" : scope;
+		const text = `@${query.replace(/^mcp:/iu, "int:")}`;
+		this.#engine.querySync([text], 0, text.length, nativeScope);
+		const result = await this.#engine.queryAsync([text], 0, text.length, pending.signal, undefined, nativeScope);
 		return {
 			items: (result?.items ?? []).map(item => ({
 				id: item.pickerItem.id,
 				label: item.label,
-				category: item.category,
+				category: item.category === "integrations" ? "int" : item.category,
 				insertText: item.insertText,
 				...(item.nativeDetail ? { detail: item.nativeDetail } : {}),
 				...(item.isDirectory ? { directory: true } : {}),

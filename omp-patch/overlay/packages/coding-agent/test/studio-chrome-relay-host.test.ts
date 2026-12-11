@@ -20,6 +20,8 @@ afterEach(async () => {
 
 function chromeFixture(root: string): ChromiumBrowser {
 	return {
+		id: "chrome",
+		linuxExe: "chrome",
 		name: "Google Chrome",
 		dir: path.join(root, "local", "Google", "Chrome", "User Data"),
 		executable: "chrome",
@@ -263,6 +265,8 @@ test("profile unregister removes only unpacked relay records and leaves a restor
 	};
 	await Bun.write(path.join(profileDir, "Preferences"), JSON.stringify(prefs));
 	const browser = {
+		id: "chrome",
+		linuxExe: "chrome",
 		name: "Chrome",
 		dir: h.root,
 		executable: "chrome",

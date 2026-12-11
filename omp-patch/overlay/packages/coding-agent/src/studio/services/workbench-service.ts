@@ -72,7 +72,6 @@ import type { UnitSnapshot } from "../../daemon/protocol";
 import { sanitizeText } from "@oh-my-pi/pi-utils";
 import { heldShellProcesses } from "../../exec/bash-executor";
 import { killLeftoverProcesses, listLeftoverProcesses, type LeftoverProcess } from "../../exec/session-processes";
-import { cfgBashReapBackground } from "../../exec/settings";
 import { adoptService, listServices, modeService, requestService, startService } from "../../launch/services";
 import type { AgentSession } from "../../session/agent-session";
 import { SessionControlError, type SessionControlService } from "./session-control-service";
@@ -446,7 +445,6 @@ export class StudioWorkbenchService {
 			const leftovers = await this.#listLeftovers();
 			return {
 				enabled,
-				reapBackground: cfgBashReapBackground.get(this.session.settings),
 				leftovers: leftovers.map(projectLeftoverProcess),
 			};
 		}
@@ -473,7 +471,7 @@ export class StudioWorkbenchService {
 				);
 			}
 			try {
-				const unit = await adoptService(session, operation.name, operation.pid);
+				const { unit } = await adoptService(session, operation.name, operation.pid);
 				return { service: projectService(unit, this.session.sessionId) };
 			} catch (error) {
 				throw new SessionControlError("COMMAND_BLOCKED", error instanceof Error ? error.message : String(error));
@@ -550,12 +548,13 @@ export class StudioWorkbenchService {
 
 	async #listLeftovers(): Promise<LeftoverProcess[]> {
 		const sessionId = this.session.sessionManager.getSessionId();
-		const excluded: number[] = [];
-		for (const job of this.session.asyncJobManager?.getAllJobs() ?? []) {
-			if (job.status === "running" && job.process) excluded.push(...job.process.pids());
-		}
+		const activePids = () =>
+			(this.session.asyncJobManager?.getAllJobs() ?? []).flatMap(job =>
+				job.status === "running" && job.process ? job.process.pids() : [],
+			);
+		const excluded = activePids();
 		const held = heldShellProcesses(sessionId);
-		const initial = listLeftoverProcesses(sessionId, held, excluded);
+		const initial = listLeftoverProcesses(sessionId, held, excluded, activePids);
 		if (initial.length === 0) return [];
 		if (cfgLaunchEnabled.get(this.session.settings)) {
 			const toolSession = this.session.studioToolSession;
@@ -577,7 +576,7 @@ export class StudioWorkbenchService {
 				);
 			}
 		}
-		return listLeftoverProcesses(sessionId, held, excluded);
+		return listLeftoverProcesses(sessionId, held, excluded, activePids);
 	}
 
 	#selectLeftovers(

@@ -96,15 +96,8 @@ import {
 import type { StudioComputerWorkspaceService } from "./computer-workspace-service";
 import { cfgExtensionHandlersModeControl } from "../../extensibility/settings";
 import { cfgSttEnabled, cfgSttLanguage, cfgSttSubmitTrigger } from "../../stt/settings";
-import {
-	cfgBashAllowedEnvVars,
-	cfgBashGitGuard,
-	cfgBashPatterns,
-	cfgBashReapBackground,
-	cfgShellPath,
-} from "../../exec/settings";
+import { cfgBashAllowedEnvVars, cfgBashGitGuard, cfgBashPatterns, cfgShellPath } from "../../exec/settings";
 import { cfgNoJudge, cfgNoSpotlight, cfgOffline } from "../../config/auxiliary-model-policy";
-import { cfgEncourageEdits } from "../../session/settings";
 import {
 	cfgCommitEnabled,
 	cfgFindHitThreshold,
@@ -157,7 +150,6 @@ const HANDLES: Record<FeatureSettingKey, AnySetting> = {
 	"models.offline": cfgOffline,
 	"find.verifyModel": cfgFindVerifyModel,
 	"find.hitThreshold": cfgFindHitThreshold,
-	encourageEdits: cfgEncourageEdits,
 	"commit.enabled": cfgCommitEnabled,
 	"todo.midRunNudges": cfgTodoMidRunNudges,
 	shellPath: cfgShellPath,
@@ -237,7 +229,6 @@ const HANDLES: Record<FeatureSettingKey, AnySetting> = {
 	"eval.tools.enabled": cfgEvalToolsEnabled,
 	"mcp.shared": cfgMcpShared,
 	"mcp.idleStopMinutes": cfgMcpIdleStopMinutes,
-	"bash.reapBackground": cfgBashReapBackground,
 	"pty.notify": cfgPtyNotify,
 	"todo.backend": cfgTodoBackend,
 	"binja.installDir": cfgBinjaInstallDir,

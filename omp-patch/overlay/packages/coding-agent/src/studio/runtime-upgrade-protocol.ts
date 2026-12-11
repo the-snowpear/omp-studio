@@ -5,7 +5,7 @@ export interface BtwImage {
 	data: string;
 }
 /** Typed capabilities added with the OMP 18.2 migration. Kept wire-only. */
-export type ForeignSource = "claude" | "codex";
+export type ForeignSource = "claude" | "codex" | "agy";
 export type RuntimeAuthProvider = "typesafe" | "exa" | "ollama-cloud";
 export type UpgradeOperation =
 	| { kind: "btw.history.list" }
@@ -146,7 +146,8 @@ export function validateUpgradeOperation(value: unknown): asserts value is Upgra
 		if (typeof text !== "string" || !text.trim() || text.length > limit || text.includes("\0"))
 			throw new Error("Invalid Runtime operation field: " + key);
 	}
-	if ("source" in op && op.source !== "claude" && op.source !== "codex") throw new Error("Invalid import source");
+	if ("source" in op && op.source !== "claude" && op.source !== "codex" && op.source !== "agy")
+		throw new Error("Invalid import source");
 	if ("provider" in op && !["typesafe", "exa", "ollama-cloud"].includes(op.provider as string))
 		throw new Error("Invalid authentication provider");
 }

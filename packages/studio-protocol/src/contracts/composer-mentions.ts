@@ -1,4 +1,4 @@
-export type ComposerMentionCategory = "files" | "models" | "chat" | "vcs" | "mcp" | "ssh" | "secrets";
+export type ComposerMentionCategory = "files" | "models" | "chat" | "vcs" | "int" | "mcp" | "ssh" | "secrets";
 export interface ComposerMentionItem {
   id: string;
   label: string;

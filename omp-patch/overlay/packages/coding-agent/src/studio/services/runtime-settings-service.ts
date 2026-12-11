@@ -81,7 +81,7 @@ import {
 	cfgEditEnforceSeenLines,
 } from "../../edit/settings";
 import { cfgLspFormatOnWrite, cfgLspDiagnosticsOnWrite, cfgLspDiagnosticsOnEdit } from "../../lsp/settings";
-import { cfgBashAutoBackgroundEnabled, cfgBashDirenv } from "../../exec/settings";
+import { cfgBashDirenv } from "../../exec/settings";
 import {
 	cfgTaskMaxConcurrency,
 	cfgTaskMaxRecursionDepth,
@@ -90,7 +90,8 @@ import {
 } from "../../task/settings";
 import { type AnySetting, type DefinitionValue } from "../../config/registry";
 import type { AgentSession } from "../../session/agent-session";
-import { type CompactionMethod, isCompactionMethod } from "../../session/compaction-methods";
+import { isCompactionMethod } from "../../session/compaction/labels";
+import type { CompactionMethod } from "../../session/compaction/types";
 import { cfgContextPromotionEnabled, cfgWorkspaceAdditionalDirectories } from "../../session/context-settings";
 import { cfgIncludeWorkspaceTree } from "../../session/settings";
 import { cfgMemoryBackend } from "../../memory-backend/settings";
@@ -118,7 +119,6 @@ import {
 	cfgReadDefaultLimit,
 	cfgReadSummarizeEnabled,
 	cfgReadRenderMarkdown,
-	cfgAsyncEnabled,
 	cfgAsyncMaxJobs,
 	cfgToolsMaxTimeout,
 } from "../../tools/settings";
@@ -159,7 +159,6 @@ const GUI_SETTING_HANDLES = {
 	"eval.py": cfgEvalPy,
 	"eval.js": cfgEvalJs,
 	"python.interpreter": cfgPythonInterpreter,
-	"async.enabled": cfgAsyncEnabled,
 	"async.maxJobs": cfgAsyncMaxJobs,
 	"tools.maxTimeout": cfgToolsMaxTimeout,
 	"plan.enabled": cfgPlanEnabled,
@@ -186,7 +185,6 @@ const GUI_SETTING_HANDLES = {
 	"lsp.formatOnWrite": cfgLspFormatOnWrite,
 	"lsp.diagnosticsOnWrite": cfgLspDiagnosticsOnWrite,
 	"lsp.diagnosticsOnEdit": cfgLspDiagnosticsOnEdit,
-	"bash.autoBackground.enabled": cfgBashAutoBackgroundEnabled,
 	"bash.direnv": cfgBashDirenv,
 	"task.maxConcurrency": cfgTaskMaxConcurrency,
 	"task.maxRecursionDepth": cfgTaskMaxRecursionDepth,

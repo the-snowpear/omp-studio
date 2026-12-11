@@ -38,7 +38,7 @@ async function runPrompt(cwd: string) {
 		getSessionSpawns: () => "*",
 		getAgentId: () => "Child",
 		asyncJobManager: manager,
-		settings: Settings.isolated({ "bash.autoBackground.enabled": false }),
+		settings: Settings.isolated({}),
 	};
 	const prompt = Promise.withResolvers<boolean>();
 	const stopWatching = manager.onJobsChanged(() => {
@@ -49,7 +49,7 @@ async function runPrompt(cwd: string) {
 		const ui = createDefaultToolUiContext(sessionId);
 		const result = await new BashTool(session).execute(
 			"worker-pty",
-			{ command, pty: true, async: true, timeout: 10 },
+			{ command, pty: true, timeout: 10 },
 			undefined,
 			undefined,
 			{ hasUI: ui !== undefined, ui } as unknown as AgentToolContext,

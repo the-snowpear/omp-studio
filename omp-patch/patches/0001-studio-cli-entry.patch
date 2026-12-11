@@ -1,8 +1,8 @@
 diff --git a/packages/coding-agent/src/cli.ts b/packages/coding-agent/src/cli.ts
-index 79bda08695..779e4c0690 100755
+index 7bbbd80c1b..6ab3be3277 100755
 --- a/packages/coding-agent/src/cli.ts
 +++ b/packages/coding-agent/src/cli.ts
-@@ -52,12 +52,16 @@ import {
+@@ -58,6 +58,8 @@ import {
  	TRANSCRIPT_INDEX_WORKER_ARG,
  } from "./cli/worker-selectors";
  import type * as JsProcessEntry from "./eval/js/process-entry";
@@ -11,15 +11,16 @@ index 79bda08695..779e4c0690 100755
  import type { WorkerInbound as JsWorkerInbound, WorkerOutbound as JsWorkerOutbound } from "./eval/js/worker-protocol";
  import { DAEMON_WORKER_ARG } from "./daemon/protocol";
  import { MNEMOPI_EMBED_WORKER_ARG } from "./mnemopi/embed-protocol";
- import { prepareAcpTerminalAuthArgs } from "./modes/acp/terminal-auth";
+@@ -66,6 +68,8 @@ import { prepareAcpTerminalAuthArgs } from "./modes/acp/terminal-auth";
  import { stopPendingStartupComposer } from "./modes/startup-frame";
  import { startParentWatchdog } from "./subprocess/parent-watchdog";
+ import type * as SessionLeaseClient from "./session/lease-client";
 +import { ANTIGRAVITY_MCP_WORKER_ARG, startAntigravityMcpWorker } from "./studio/antigravity-mcp-worker";
 +import type * as StudioAntigravityMcpSmoke from "./studio/antigravity-mcp-smoke";
  import type * as WorkerClient from "./subprocess/worker-client";
  import { captureProgramResumeToken, getProgramResumeToken } from "./utils/program-resume-token";
  
-@@ -160,6 +164,7 @@ async function showHelp(config: CliConfig<CommandMetadata>): Promise<void> {
+@@ -168,6 +172,7 @@ async function showHelp(config: CliConfig<CommandMetadata>): Promise<void> {
   * tarball installs all exercise it on every CI run.
   */
  async function runSmokeTest(): Promise<void> {
@@ -27,21 +28,18 @@ index 79bda08695..779e4c0690 100755
  	const { smokeTestSpotlightWorker, smokeTestSyncWorker, startServer } = await import("@oh-my-pi/omp-stats");
  	const { smokeTestTinyTitleWorker } = await import("./tiny/title-client");
  	const { smokeTestSttWorker } = await import("./stt/asr-client");
-@@ -198,8 +203,12 @@ async function runSmokeTest(): Promise<void> {
- 		await smokeTestComputerWorker();
- 		await smokeTestTtsWorker();
- 		await smokeTestMnemopiEmbedWorker();
--		await smokeTestDaemon();
+@@ -220,6 +225,10 @@ async function runSmokeTest(): Promise<void> {
+ 			leasePeer.close();
+ 		}
  		await smokeTestSubagentWorker();
 +		const {
 +			smokeTestAntigravityMcpWorker,
 +		}: typeof StudioAntigravityMcpSmoke = require("./studio/antigravity-mcp-smoke");
 +		await smokeTestAntigravityMcpWorker();
-+		await smokeTestDaemon();
  	} finally {
  		await cleanupDaemon();
  	}
-@@ -215,7 +224,20 @@ const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
+@@ -235,7 +244,20 @@ const JS_EVAL_PROCESS_ARG = "__omp_worker_js_eval_process";
  const STT_WORKER_ARG = "__omp_worker_stt";
  const TTS_WORKER_ARG = "__omp_worker_tts";
  
@@ -63,7 +61,7 @@ index 79bda08695..779e4c0690 100755
  	if (arg === TINY_WORKER_ARG) {
  		await runTinyWorker();
  		return true;
-@@ -257,6 +279,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
+@@ -277,6 +299,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
  	if (arg === COMPUTER_WORKER_ARG) {
  		const parentPort = getWorkerParentPort();
  		if (parentPort) installWorkerInbox(parentPort);
@@ -71,7 +69,7 @@ index 79bda08695..779e4c0690 100755
  		const { startComputerWorker } = await import("./tools/computer/worker-entry");
  		startComputerWorker();
  		return true;
-@@ -270,6 +293,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
+@@ -290,6 +313,7 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
  	if (arg === SUBAGENT_WORKER_ARG) {
  		const parentPort = getWorkerParentPort();
  		if (parentPort) installWorkerInbox(parentPort);
@@ -79,7 +77,7 @@ index 79bda08695..779e4c0690 100755
  		await import("./thread/subagent-worker-entry");
  		return true;
  	}
-@@ -336,6 +360,11 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
+@@ -375,6 +399,11 @@ async function runWorkerEntrypoint(arg: string | undefined): Promise<boolean> {
  		await runAutoUpdateWorker();
  		return true;
  	}
@@ -91,8 +89,8 @@ index 79bda08695..779e4c0690 100755
  	return false;
  }
  
-@@ -545,7 +574,10 @@ export async function runCli(argv: string[]): Promise<void> {
- 	if (isWorker) {
+@@ -620,7 +649,10 @@ export async function runCli(argv: string[]): Promise<void> {
+ 		if (!Bun.isMainThread) listenForPerfWindows(workerSelector);
  		// Invoke dispatch first so its inbox is installed before asynchronous
  		// process-name setup yields; neither dependency belongs in prepaint.
 -		const [dispatched] = await Promise.all([runWorkerEntrypoint(workerSelector), setFullProcessName()]);
@@ -103,7 +101,7 @@ index 79bda08695..779e4c0690 100755
  		if (!dispatched) {
  			process.stderr.write(`Error: unknown worker selector: ${workerSelector}\n`);
  			process.exitCode = 1;
-@@ -597,6 +629,14 @@ export async function runCli(argv: string[]): Promise<void> {
+@@ -672,6 +704,14 @@ export async function runCli(argv: string[]): Promise<void> {
  	// A failed install is reported once the launch has a warning sink (`main.ts`,
  	// `ensureSqliteLockShim`); this module stays free of pi-utils' env snapshot.
  	if (isProcessEntry && !helpOrVersion) installSqliteLockShim();
@@ -119,7 +117,7 @@ index 79bda08695..779e4c0690 100755
  	if (
  		!process.env.PI_TIMING &&
 diff --git a/packages/coding-agent/src/cli/args.ts b/packages/coding-agent/src/cli/args.ts
-index 3775ff16e9..87c6f48946 100644
+index e5c98062a1..70562ffb55 100644
 --- a/packages/coding-agent/src/cli/args.ts
 +++ b/packages/coding-agent/src/cli/args.ts
 @@ -23,7 +23,7 @@ import {
@@ -140,7 +138,7 @@ index 3775ff16e9..87c6f48946 100644
  	join?: string;
  	models?: string[];
 diff --git a/packages/coding-agent/src/cli/flag-tables.ts b/packages/coding-agent/src/cli/flag-tables.ts
-index 0fb432d288..94b92529f8 100644
+index d26ae78db3..63b22da0c8 100644
 --- a/packages/coding-agent/src/cli/flag-tables.ts
 +++ b/packages/coding-agent/src/cli/flag-tables.ts
 @@ -39,6 +39,8 @@ export interface OptionalFlagConfig {
@@ -152,7 +150,7 @@ index 0fb432d288..94b92529f8 100644
  	"--fork": "fork",
  	"--provider": "provider",
  	"--model": "model",
-@@ -170,7 +172,7 @@ function oneOf<K extends "mode" | "approvalMode">(field: K, values: readonly Non
+@@ -173,7 +175,7 @@ function oneOf<K extends "mode" | "approvalMode">(field: K, values: readonly Non
  	};
  }
  
@@ -161,7 +159,7 @@ index 0fb432d288..94b92529f8 100644
  // Mirrors `APPROVAL_MODES` in ../tools/approval, which reaches pi-utils at runtime.
  const APPROVAL_MODES: readonly ApprovalMode[] = ["always-ask", "always-ask-cached", "write", "yolo"];
  
-@@ -195,6 +197,14 @@ function parseCostUsd(value: string, flag: string): number {
+@@ -198,6 +200,14 @@ function parseCostUsd(value: string, flag: string): number {
  	);
  }
  
@@ -176,7 +174,7 @@ index 0fb432d288..94b92529f8 100644
  /** Setters for string-valued flags: a flag consumes a value iff it is here or in {@link OPTIONAL_FLAGS}. */
  export const STRING_SETTERS: Record<string, StringSetter> = {
  	...settersFor(STRING_FIELDS, field => assign(field, value => value)),
-@@ -202,6 +212,7 @@ export const STRING_SETTERS: Record<string, StringSetter> = {
+@@ -205,6 +215,7 @@ export const STRING_SETTERS: Record<string, StringSetter> = {
  		(result[field] ??= []).push(value);
  	}),
  	"--mode": oneOf("mode", MODES),
@@ -226,7 +224,7 @@ index b83bdcfee3..e7e0e248f7 100644
  	}
  
 diff --git a/packages/coding-agent/src/commands/launch-help.ts b/packages/coding-agent/src/commands/launch-help.ts
-index 9dcf3c28db..e701bc5b87 100644
+index af3a5e17cd..bf91ba0dfa 100644
 --- a/packages/coding-agent/src/commands/launch-help.ts
 +++ b/packages/coding-agent/src/commands/launch-help.ts
 @@ -57,8 +57,17 @@ export const launchHelp = {
@@ -250,7 +248,7 @@ index 9dcf3c28db..e701bc5b87 100644
  		config: Flags.string({
  			description: "Load an extra config.yml-style overlay for this run (repeatable)",
 diff --git a/packages/coding-agent/src/config/models-config-schema-bundle.ts b/packages/coding-agent/src/config/models-config-schema-bundle.ts
-index 7baae84fb3..788d825314 100644
+index b54c444874..343a49730c 100644
 --- a/packages/coding-agent/src/config/models-config-schema-bundle.ts
 +++ b/packages/coding-agent/src/config/models-config-schema-bundle.ts
 @@ -143,6 +143,7 @@ export const getModelsConfigSchemaBundle = once(() => {
@@ -287,10 +285,10 @@ index 91ec91aae0..e4dd45db60 100644
  		const warned = settings.warnState.invalid;
  		if (!warned.has(this.id) || !Bun.deepEquals(warned.get(this.id), raw)) {
 diff --git a/packages/coding-agent/src/config/settings.ts b/packages/coding-agent/src/config/settings.ts
-index bee3653691..530b320e07 100644
+index 9f989167f3..b90558b896 100644
 --- a/packages/coding-agent/src/config/settings.ts
 +++ b/packages/coding-agent/src/config/settings.ts
-@@ -351,7 +351,7 @@ export type SettingsMirrorWrite =
+@@ -367,7 +367,7 @@ export type SettingsMirrorWrite =
  	| { readonly op: "unsetGlobalValue"; readonly id: string }
  	| { readonly op: "writeEntry"; readonly id: string; readonly key: string; readonly value: unknown }
  	| { readonly op: "writeMember"; readonly id: string; readonly item: string; readonly member: boolean }
@@ -299,7 +297,7 @@ index bee3653691..530b320e07 100644
  	| { readonly op: "clearOverrideValue"; readonly id: string }
  	| { readonly op: "setModelRole"; readonly role: string; readonly modelId: string | undefined }
  	| { readonly op: "setProjectModelRole"; readonly role: string; readonly modelId: string }
-@@ -1428,9 +1428,8 @@ export class Settings {
+@@ -1465,9 +1465,8 @@ export class Settings {
  	 * disk reload or re-scope that makes a persisted layer configure it, drops it, and an explicit
  	 * override/clear ends it.
  	 */
@@ -311,7 +309,7 @@ index bee3653691..530b320e07 100644
  		if (value === undefined || this.isConfigured(setting)) return;
  		this.writeValue(setting, value, "override");
  		this.#softPins.add(setting);
-@@ -3771,6 +3770,31 @@ export class Settings {
+@@ -3867,6 +3866,31 @@ export class Settings {
  		}
  		delete raw["tools.discoveryMode"];
  		delete raw["tools.essentialOverride"];
@@ -344,16 +342,14 @@ index bee3653691..530b320e07 100644
  		if (mcpObj) {
  			delete mcpObj.discoveryMode;
 diff --git a/packages/coding-agent/src/daemon/client.ts b/packages/coding-agent/src/daemon/client.ts
-index e2e8ef02ff..1a1c715064 100644
+index 3e2eac7194..b5fbb8e5ed 100644
 --- a/packages/coding-agent/src/daemon/client.ts
 +++ b/packages/coding-agent/src/daemon/client.ts
-@@ -11,8 +11,14 @@ import * as fs from "node:fs/promises";
- import * as os from "node:os";
- import * as path from "node:path";
- import { IpcConnection, spawnBreakaway } from "@oh-my-pi/pi-natives";
--import { isEexist, isEnoent, isPidAlive, logger, postmortem, toError } from "@oh-my-pi/pi-utils";
--import { resolveCliEntryCmd, resolveWorkerSpawnCmd, workerEnvFromParent } from "../subprocess/worker-client";
-+import { isEexist, isEnoent, logger, postmortem, toError } from "@oh-my-pi/pi-utils";
+@@ -24,7 +24,13 @@ import {
+ 	withTimeout,
+ } from "@oh-my-pi/pi-utils";
+ import { getDotenvProjectDir } from "@oh-my-pi/pi-utils/dotenv-pin";
+-import { resolveCliEntryCmd, resolveWorkerSpawnCmd } from "../subprocess/worker-client";
 +import type { Subprocess } from "bun";
 +import {
 +	resolveCliEntryCmd,
@@ -364,7 +360,7 @@ index e2e8ef02ff..1a1c715064 100644
  import { daemonBuildId } from "./build";
  import { claimDaemonLaunch, liveHandover } from "./launch";
  import { canonicalProjectDir, daemonDir, daemonEndpoint, daemonTcpAddress, daemonTokenPath } from "./paths";
-@@ -44,6 +50,17 @@ import { daemonAddress, readStartFailure, startBackoffError, startRetryAt } from
+@@ -57,6 +63,17 @@ import { daemonAddress, readStartFailure, startBackoffError, startRetryAt } from
  
  export { canonicalProjectDir };
  
@@ -382,10 +378,10 @@ index e2e8ef02ff..1a1c715064 100644
  /** Per-attempt dial timeout. */
  const DIAL_TIMEOUT_MS = 250;
  /** How long a freshly spawned (or re-exec'ing, or exiting) daemon gets to start answering. */
-@@ -106,6 +123,10 @@ interface ConnectOptions {
- 	upgrade: boolean;
- 	/** Re-dial after the connection drops while anything listens for events. */
+@@ -139,6 +156,10 @@ interface ConnectOptions {
  	reconnect: boolean;
+ 	/** Dial even without a token to distinguish an absent daemon from one that cannot authenticate us. */
+ 	strictProbe?: boolean;
 +	/** Smoke owns one child instead of detached, possibly overlapping spawns. */
 +	startDaemon?: () => void;
 +	/** Cold distribution probes use the existing worker smoke budget. */
@@ -393,7 +389,7 @@ index e2e8ef02ff..1a1c715064 100644
  }
  
  interface Link {
-@@ -186,11 +207,17 @@ function dial(): Promise<IpcConnection> {
+@@ -221,11 +242,17 @@ function dial(): Promise<IpcConnection> {
   * daemon breaks away from those jobs where they permit it (issue #20722). It
   * has no console either way, so its units spawn hidden.
   */
@@ -406,14 +402,15 @@ index e2e8ef02ff..1a1c715064 100644
 +}): Subprocess<"ignore", "ignore", "ignore" | "inherit"> | void {
  	const spawn = resolveWorkerSpawnCmd(DAEMON_WORKER_ARG);
  	const cwd = spawn.cwd ?? daemonDir();
- 	const env = workerEnvFromParent();
+-	const env = filterChildShellEnv(Bun.env, getDotenvProjectDir());
 -	if (process.platform === "win32") {
++	const env = filterChildShellEnv(workerEnvFromParent(), getDotenvProjectDir());
 +	const detached = options === undefined;
 +	if (detached && process.platform === "win32") {
  		const [application, ...args] = spawn.cmd;
  		spawnBreakaway({ application, args, env, cwd });
  		return;
-@@ -200,10 +227,11 @@ function spawnDaemon(): void {
+@@ -235,10 +262,11 @@ function spawnDaemon(): void {
  		env,
  		stdin: "ignore",
  		stdout: "ignore",
@@ -428,7 +425,7 @@ index e2e8ef02ff..1a1c715064 100644
  }
  
  function abortError(op: DaemonOp["op"]): Error {
-@@ -220,9 +248,9 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined, o
+@@ -255,9 +283,9 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal | undefined, o
  	return Promise.race([promise, aborted]).finally(() => signal.removeEventListener("abort", abort));
  }
  
@@ -440,7 +437,7 @@ index e2e8ef02ff..1a1c715064 100644
  			`${lastError?.message ?? "endpoint unavailable"}. Runtime dir: ${daemonDir()}. ` +
  			"Run `omp --smoke-test` to verify daemon startup, or `omp ps` to inspect it.",
  	);
-@@ -697,7 +725,8 @@ class DaemonConnection implements DaemonClient {
+@@ -750,7 +778,8 @@ class DaemonConnection implements DaemonClient {
  	 * exits is waited out, then replaced when `mode` is `start`.
  	 */
  	async #establish(token: string, mode: DialMode): Promise<Link> {
@@ -450,9 +447,9 @@ index e2e8ef02ff..1a1c715064 100644
  		let launchCheckedAt: number | undefined;
  		let lastError: Error | undefined;
  		for (;;) {
-@@ -708,15 +737,19 @@ class DaemonConnection implements DaemonClient {
- 				lastError = toError(error);
- 				if (mode === "probe") throw lastError;
+@@ -762,15 +791,19 @@ class DaemonConnection implements DaemonClient {
+ 				// Starting a daemon cannot make a denied endpoint accessible.
+ 				if (mode === "probe" || isEacces(lastError) || hasFsCode(lastError, "EPERM")) throw lastError;
  				if (mode === "start" && (launchCheckedAt === undefined || Date.now() - launchCheckedAt >= RESPAWN_MS)) {
 -					// A recent failed start (ours or any other caller's) holds back the next one.
 -					const failure = await readStartFailure();
@@ -478,7 +475,7 @@ index e2e8ef02ff..1a1c715064 100644
  				}
  			}
  			if (conn) {
-@@ -729,7 +762,7 @@ class DaemonConnection implements DaemonClient {
+@@ -783,7 +816,7 @@ class DaemonConnection implements DaemonClient {
  					launchCheckedAt = undefined;
  				}
  			}
@@ -487,7 +484,7 @@ index e2e8ef02ff..1a1c715064 100644
  			await Bun.sleep(DIAL_RETRY_MS);
  		}
  	}
-@@ -1028,6 +1061,8 @@ let cancelExitCleanup: (() => void) | undefined;
+@@ -1141,6 +1174,8 @@ let cancelExitCleanup: (() => void) | undefined;
   * `startup-only` returns a temporary connection that the caller must close.
   */
  export function daemonClient(mode?: "startup-only"): Promise<DaemonClient> {
@@ -496,7 +493,7 @@ index e2e8ef02ff..1a1c715064 100644
  	const startupOnly = mode === "startup-only";
  	if (!startupOnly && shared) return shared;
  	const client = new DaemonConnection({ spawn: true, upgrade: true, reconnect: !startupOnly });
-@@ -1199,14 +1234,16 @@ export async function probeDaemon(): Promise<DaemonClient | undefined> {
+@@ -1330,14 +1365,16 @@ export async function probeDaemon(options?: {
  	}
  }
  
@@ -518,7 +515,7 @@ index e2e8ef02ff..1a1c715064 100644
   */
  export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>> {
  	const root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-daemon-smoke-"));
-@@ -1215,32 +1252,83 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
+@@ -1346,32 +1383,83 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
  	await closeDaemonClient();
  	process.env[DAEMON_DIR_ENV] = root;
  	delete process.env[DAEMON_TCP_ENV];
@@ -624,7 +621,7 @@ index e2e8ef02ff..1a1c715064 100644
  }
  
  /**
-@@ -1248,7 +1336,8 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
+@@ -1379,7 +1467,8 @@ export async function isolateDaemonForSmokeTest(): Promise<() => Promise<void>>
   * ping it (distribution smoke test). Run under {@link isolateDaemonForSmokeTest}.
   */
  export async function smokeTestDaemon(): Promise<void> {
@@ -634,7 +631,7 @@ index e2e8ef02ff..1a1c715064 100644
  	try {
  		await client.connect();
  		const ping = await client.request({ op: "ping" });
-@@ -1258,7 +1347,15 @@ export async function smokeTestDaemon(): Promise<void> {
+@@ -1389,7 +1478,15 @@ export async function smokeTestDaemon(): Promise<void> {
  		if (ping.build !== daemonBuildId()) {
  			throw new Error(`daemon build ${ping.build} is not this build ${daemonBuildId()}`);
  		}
@@ -652,7 +649,7 @@ index e2e8ef02ff..1a1c715064 100644
  	}
  }
 diff --git a/packages/coding-agent/src/main.ts b/packages/coding-agent/src/main.ts
-index 11d7c2b669..9e25f3f6b7 100644
+index 4a60b54ff8..8723d8d9dc 100644
 --- a/packages/coding-agent/src/main.ts
 +++ b/packages/coding-agent/src/main.ts
 @@ -1,3 +1,5 @@
@@ -661,7 +658,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  import * as fsSync from "node:fs";
  import * as os from "node:os";
  import * as tty from "node:tty";
-@@ -122,6 +124,7 @@ import { SessionModelRestoreError } from "./session/model-restore-error";
+@@ -123,6 +125,7 @@ import { SessionModelRestoreError } from "./session/model-restore-error";
  import { resolvePrewalkTarget } from "./session/prewalk-target";
  import type * as ForeignSessionImport from "./session/foreign-session-import";
  import type { ForeignSessionInfo, ForeignSessionSource, ForeignSessionStore } from "./session/foreign-session-store";
@@ -669,7 +666,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  import {
  	findSessionContinuation,
  	type PickerListing,
-@@ -144,12 +147,15 @@ import {
+@@ -146,12 +149,15 @@ import {
  	loadSystemPromptTemplateFile,
  	resolvePromptInput,
  } from "./system-prompt";
@@ -685,7 +682,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  import { getChangelogPath, readLastChangelogVersion, resolveStartupChangelogForDisplay } from "./utils/changelog";
  import { EventBus } from "./utils/event-bus";
  import { resolveFirstLaunchPythonEvalWarning } from "./eval/startup-warning";
-@@ -686,7 +692,7 @@ async function runInteractiveMode(
+@@ -689,7 +695,7 @@ async function runInteractiveMode(
  	notifs: (InteractiveModeNotify | null)[],
  	versionCheckPromise: Promise<string | undefined>,
  	initialMessages: string[],
@@ -694,7 +691,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  	lspServers: LspStartupServerInfo[] | undefined,
  	mcpManager: MCPManager | undefined,
  	resuming: boolean,
-@@ -703,7 +709,9 @@ async function runInteractiveMode(
+@@ -706,7 +712,9 @@ async function runInteractiveMode(
  	startupGoal?: string,
  	startupRestore?: () => Promise<RestoreOutcome>,
  	modelFallbackMessage?: string,
@@ -704,7 +701,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  	// Captured before setup: the setup wizard may replace the model the fallback warning describes.
  	const modelBeforeSetup = session.model;
  	// Interactive-only graph boundary; login dialogs and overlays load on first real use.
-@@ -721,7 +729,13 @@ async function runInteractiveMode(
+@@ -724,7 +732,13 @@ async function runInteractiveMode(
  			eventBus,
  			startupLease?.frame,
  			subagentEventBus,
@@ -718,7 +715,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  		startupLease?.adopt();
  	} catch (error) {
  		startupLease?.dispose();
-@@ -805,7 +819,7 @@ async function runInteractiveMode(
+@@ -808,7 +822,7 @@ async function runInteractiveMode(
  		const notifyNewVersion = (newVersion: string): void => {
  			if (cfgStartupCheckUpdate.get(settings)) mode.showNewVersionNotification(newVersion);
  		};
@@ -727,7 +724,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  			const { runAutoUpdate } = require("./cli/auto-update") as typeof AutoUpdate;
  			void runAutoUpdate(checkedVersionPromise, {
  				show: update => mode.showVersionUpdate(update),
-@@ -907,7 +921,20 @@ async function runInteractiveMode(
+@@ -910,7 +924,20 @@ async function runInteractiveMode(
  	mode.settleStartupRun();
  
  	while (true) {
@@ -749,7 +746,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  	}
  }
  
-@@ -916,6 +943,24 @@ type SessionPromptResult = "accepted" | "declined" | "unavailable" | "keep";
+@@ -919,6 +946,24 @@ type SessionPromptResult = "accepted" | "declined" | "unavailable" | "keep";
  
  type SessionPrompt = (session: SessionInfo) => Promise<SessionPromptResult>;
  
@@ -774,7 +771,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  async function promptMoveSession(session: SessionInfo): Promise<SessionPromptResult> {
  	if (!process.stdin.isTTY) return "unavailable";
  	const message = `Session's directory no longer exists (${session.cwd}). Move (re-root) it into the current directory? [Y/n] `;
-@@ -1245,6 +1290,16 @@ const cfgScopedModelInputs = combine({
+@@ -1252,6 +1297,16 @@ const cfgScopedModelInputs = combine({
  	modelRoles: cfgModelRoles,
  });
  
@@ -791,7 +788,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  /**
   * Keep the scoped model list in step with live settings: scope-input edits re-resolve a settings-derived
   * scope (an explicit `--models` stays pinned), and a `disabledProviders` edit re-resolves after the catalog
-@@ -1313,6 +1368,7 @@ export async function createSessionManager(
+@@ -1320,6 +1375,7 @@ export async function createSessionManager(
  ): Promise<SessionManager | undefined> {
  	await normalizeSessionIdArg(parsed, cwd);
  	const { sessionDir, sessionId } = parsed;
@@ -799,15 +796,15 @@ index 11d7c2b669..9e25f3f6b7 100644
  	if (parsed.fork) {
  		if (parsed.noSession) throw new SessionResolutionError("--fork requires session persistence");
  		const forkSource = parsed.fork;
-@@ -1323,6 +1379,7 @@ export async function createSessionManager(
- 			return await SessionManager.forkFrom(match?.session.path ?? forkSource, cwd, sessionDir, undefined, {
+@@ -1331,6 +1387,7 @@ export async function createSessionManager(
+ 				trigger: "fork",
  				repairInterruptedTail: true,
  				sessionId,
 +				studioOrigin,
  			});
  		} catch (err) {
  			if (!(err instanceof ForkSourceNotFoundError)) throw err;
-@@ -1357,12 +1414,20 @@ export async function createSessionManager(
+@@ -1365,12 +1422,20 @@ export async function createSessionManager(
  		const target = await resolveResumeTarget(sessionArg, cwd, sessionDir);
  		if (!target) throw sessionNotFound(sessionArg);
  		if (target.continuation) options.onSessionContinuation?.(target.continuation);
@@ -829,7 +826,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  				onSessionContinuation: options.onSessionContinuation,
  			}),
  			sessionDir,
-@@ -1379,17 +1444,18 @@ export async function createSessionManager(
+@@ -1387,17 +1452,18 @@ export async function createSessionManager(
  			cwd,
  			sessionDir ?? (await SessionManager.getDefaultSessionDirAsync(cwd)),
  			undefined,
@@ -851,7 +848,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  }
  
  /**
-@@ -1737,6 +1803,7 @@ export interface RunRootCommandDependencies {
+@@ -1758,6 +1824,7 @@ export interface RunRootCommandDependencies {
  	discoverAuthStorage?: typeof discoverAuthStorage;
  	selectSession?: SessionPicker;
  	runAcpMode?: RunAcpMode;
@@ -859,7 +856,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  	createForeignSessionStore?: (source: ForeignSessionSource) => ForeignSessionStore;
  	settings?: Settings;
  	forceSetupWizard?: boolean;
-@@ -1799,6 +1866,10 @@ export async function runRootCommand(
+@@ -1820,6 +1887,10 @@ export async function runRootCommand(
  			registerDebugSignal();
  		}
  		const mode = parsedArgs.mode || "text";
@@ -870,7 +867,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  		// RPC owns stdin. Claim its singleton stream before plugin/extension discovery can load an in-process consumer.
  		const rpcInput = isRpcMode(mode) ? claimRpcInput() : undefined;
  
-@@ -1826,16 +1897,18 @@ export async function runRootCommand(
+@@ -1847,16 +1918,18 @@ export async function runRootCommand(
  		let cwd = getProjectDir();
  		// Classified before opening storage so database connections pick the right busy timeout.
  		const isProtocolMode = isRpcMode(mode) || mode === "acp";
@@ -892,7 +889,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  		// Before session resolution, so a usage error leaves no forked/imported transcript behind.
  		validateGoalLaunch(parsedArgs, isInteractive);
  		validateRestoreLaunch(parsedArgs, isInteractive);
-@@ -1862,7 +1935,10 @@ export async function runRootCommand(
+@@ -1883,7 +1956,10 @@ export async function runRootCommand(
  				"discoverAuthStorage",
  				deps.discoverAuthStorage ?? discoverAuthStorage,
  				undefined,
@@ -904,7 +901,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  			);
  		} catch (error) {
  			const message = await describeAuthBrokerStartupError(error);
-@@ -1870,6 +1946,12 @@ export async function runRootCommand(
+@@ -1891,6 +1967,12 @@ export async function runRootCommand(
  			exitWithError(`Error: ${message}`);
  		}
  
@@ -917,7 +914,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  		// Runtime overrides (not persisted). `--auto-approve`/`--yolo` without `--approval-mode` sets yolo so
  		// setup-time checks see it too.
  		const approvalMode = parsedArgs.approvalMode || (parsedArgs.autoApprove ? "yolo" : undefined);
-@@ -2052,6 +2134,9 @@ export async function runRootCommand(
+@@ -2056,6 +2138,9 @@ export async function runRootCommand(
  					),
  		);
  		const autoResumed = !explicitSessionSelection && parsedArgs.continue === true;
@@ -927,17 +924,17 @@ index 11d7c2b669..9e25f3f6b7 100644
  
  		/** Moves startup into a resumed session's recorded project, re-resolving its settings-derived scope. */
  		const adoptResumedProject = async (manager: SessionManager, recordedCwd: string | undefined) => {
-@@ -2181,7 +2266,8 @@ export async function runRootCommand(
+@@ -2185,7 +2270,8 @@ export async function runRootCommand(
  				hasUI: isInteractive || mode === "rpc-ui",
  				allowSessionModelFallback: isInteractive,
  				settingsApproval: isInteractive,
 -				tuiTranscript: isInteractive,
 +				tuiTranscript: isInteractive && !isStudioHost,
 +				replyTranscript: isInteractive || isStudioHost,
+ 				backgroundLifecycle: isInteractive ? "interactive" : "externalHost",
+ 				printMode: !isInteractive && !isProtocolMode,
  				autoTitle: isInteractive,
- 				deferHintCompression: isInteractive,
- 				settings: settingsInstance,
-@@ -2279,7 +2365,7 @@ export async function runRootCommand(
+@@ -2286,7 +2372,7 @@ export async function runRootCommand(
  
  		// Extension flags resolve before the session exists, so a bad `@file` leaves no junk session and
  		// `@file` classification is extension-aware; the result is reused via `preloadedExtensions`.
@@ -946,7 +943,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  			// Top-level only: subagents, `/tan` forks, and worker threads never inherit the bridge.
  			startupTopLevelExtensions = sessionOptions.topLevelExtensions = [
  				...(sessionOptions.topLevelExtensions ?? []),
-@@ -2293,6 +2379,7 @@ export async function runRootCommand(
+@@ -2300,6 +2386,7 @@ export async function runRootCommand(
  		// carry extension flags, `--tools` must validate extension tools, or a restored transcript needs renderers.
  		const deferStartupSafeExtensions =
  			isInteractive &&
@@ -954,7 +951,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  			parsedArgs.unrecognizedFlags.length === 0 &&
  			!parsedArgs.tools?.length &&
  			!(parsedArgs.continue || parsedArgs.resume || parsedArgs.fork || parsedArgs.restore || foreignSource);
-@@ -2515,9 +2602,9 @@ export async function runRootCommand(
+@@ -2522,9 +2609,9 @@ export async function runRootCommand(
  		}
  		// Interactive-only warmup runs after the live composer has had time to handle input; first-turn
  		// dependencies (deferred extensions and MCP) also start on demand.
@@ -966,7 +963,7 @@ index 11d7c2b669..9e25f3f6b7 100644
  				void resolveStartupChangelogForDisplay({
  					mode: cfgStartupChangelogMode.get(settingsInstance),
  					currentVersion: VERSION,
-@@ -2643,40 +2730,94 @@ export async function runRootCommand(
+@@ -2650,40 +2737,94 @@ export async function runRootCommand(
  			try {
  				stopStartupWatchdog();
  				logger.endTiming();
@@ -1106,7 +1103,7 @@ index 80ab99758e..a0637acd16 100644
  			return target.clearOverrideValue(settingById(write.id));
  		case "setModelRole":
 diff --git a/packages/coding-agent/test/main-host-classification.test.ts b/packages/coding-agent/test/main-host-classification.test.ts
-index 403b481b97..f75693a4dd 100644
+index f533c816af..a3be01275c 100644
 --- a/packages/coding-agent/test/main-host-classification.test.ts
 +++ b/packages/coding-agent/test/main-host-classification.test.ts
 @@ -1,6 +1,7 @@

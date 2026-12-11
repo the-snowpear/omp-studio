@@ -207,7 +207,6 @@ export const GUI_SECOND_BATCH_SETTINGS = {
 		note: "留空自动发现；已运行的内核可能需要重建。",
 		noteEn: "Leave empty for discovery; a running kernel may need to be recreated.",
 	},
-	"async.enabled": { type: "boolean", default: true, zh: "启用异步任务", en: "Enable asynchronous jobs" },
 	"async.maxJobs": {
 		type: "number",
 		default: 100,

@@ -1,4 +1,3 @@
-import { cfgAsyncEnabled } from "../../tools/settings";
 import { cfgTaskIsolationMerge, cfgTaskBatch, cfgTaskSteps } from "../../task/settings";
 import { isAgentViewSession, type AgentSessionHandle } from "../../session/agent-session-handle";
 import type { AgentRegistryApi } from "../../registry/agent-registry";
@@ -247,7 +246,6 @@ export function createStudioAgentServices(
 				// this invocation, never a change to the model's advertised task policy.
 				cfgTaskBatch.override(settings, false);
 				cfgTaskSteps.override(settings, request.steps !== undefined);
-				if (request.async !== undefined) cfgAsyncEnabled.override(settings, request.async);
 				if (request.isolation !== undefined)
 					cfgTaskIsolationMerge.override(settings, request.isolation as "patch" | "branch");
 				const spawningSession = new Proxy(toolSession, {

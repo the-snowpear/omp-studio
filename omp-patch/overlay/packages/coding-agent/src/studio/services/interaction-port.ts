@@ -13,10 +13,10 @@ import type {
 	ExtensionApprovalGrant,
 	ExtensionFormDismissal,
 } from "../../extensibility/extensions/types";
-import { fieldError, isArrayChoice, textValue, type HtmlFormValue, type OptionNote } from "../../tools/html-form/data";
+import { fieldError, isArrayChoice, textValue, type HtmlFormValue } from "../../tools/html-form/data";
 import { spansText, type ChoiceOption } from "../../tools/html-form/parse";
 import { isRecord } from "@oh-my-pi/pi-utils";
-import type { FormSubmitValue, InteractionForm, InteractionFormField } from "../form-protocol";
+import type { FormOptionNote, FormSubmitValue, InteractionForm, InteractionFormField } from "../form-protocol";
 import { validateAskImages } from "../ask-attachments-protocol";
 import { runtimeText } from "../locale";
 import { truncateUtf8 } from "./conversation-sanitizer";
@@ -210,7 +210,7 @@ export function formResultFromValue(value: unknown, form: InteractionForm, aband
 			);
 		}
 	}
-	const notes: OptionNote[] = [];
+	const notes: FormOptionNote[] = [];
 	let imageCount = 0;
 	let imageBytes = 0;
 	if (Array.isArray(value.notes)) {
