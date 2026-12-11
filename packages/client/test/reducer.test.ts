@@ -35,7 +35,7 @@ import type {
   WorkspaceId,
   ResidentsReadModel,
 } from "@omp-studio/client-contract";
-import type { CommandId, OperatorStateSnapshot } from "@omp-studio/studio-protocol";
+import type { AgentId, CommandId, OperatorStateSnapshot, TanSessionView } from "@omp-studio/studio-protocol";
 
 import { MemoryClientTransport } from "../src/memory-transport.js";
 import {
@@ -513,6 +513,31 @@ test("stale-session telemetry consumes its cursor without replacing current tele
   state = reduceClientState(state, { type: "event", event: changed(12) });
   assert.equal(state.connection.cursor, "12");
   assert.equal(state.connection.resyncRequired, false);
+});
+
+test("a tangent follow-up updates its card while stale sessions and resync cannot repopulate it", () => {
+  const first: TanSessionView = {
+    tanId: "review", name: "Review", agentId: "task-1" as AgentId, status: "running",
+    work: "Review changes", startedAt: TS, followUps: [], canFollowUp: true,
+  };
+  const answered: TanSessionView = {
+    ...first, status: "completed", followUps: [{ id: "u1", status: "completed", prompt: "Why?", reply: "Because", startedAt: TS }],
+  };
+  const update = (cursor: number, sessionId: string, tan: TanSessionView): ClientEvent => ({
+    ...base(String(cursor), { runtimeEpoch: 1 as RuntimeEpoch }),
+    kind: "tan.changed", sessionId: sessionId as SessionId, eventSeq: cursor, tan,
+  });
+  let state = reduceClientState(bootedState(), { type: "event", event: update(11, "sess-1", first) });
+  state = reduceClientState(state, { type: "event", event: update(12, "sess-1", answered) });
+  state = reduceClientState(state, { type: "event", event: update(13, "archived", first) });
+  assert.deepEqual(state.entities.tans, { review: answered });
+  assert.equal(state.connection.cursor, "13");
+
+  state = reduceClientState(state, { type: "event", event: update(15, "sess-1", first) });
+  assert.equal(state.connection.resyncRequired, true);
+  assert.deepEqual(state.entities.tans, {});
+  state = reduceClientState(state, { type: "event", event: update(14, "sess-1", first) });
+  assert.deepEqual(state.entities.tans, {});
 });
 
 test("btw.changed writes the side-channel snapshot for the live session", () => {

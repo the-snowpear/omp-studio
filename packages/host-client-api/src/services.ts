@@ -116,6 +116,7 @@ import {
   type HostBackend,
   type RuntimePublication,
   type StudioBtwForward,
+  type StudioTanForward,
   type StudioConversationForward,
   type StudioInteractionForward,
   type StudioTelemetryForward,
@@ -320,6 +321,7 @@ export interface HostRuntimeAccess {
   readonly onConversationResync?: (listener: (reason: string) => void) => () => void;
   readonly onTelemetryEvent?: (listener: (event: StudioTelemetryForward) => void) => () => void;
   readonly onInteractionEvent?: (listener: (event: StudioInteractionForward) => void) => () => void;
+  readonly onTanEvent?: (listener: (event: StudioTanForward) => void) => () => void;
   readonly onBtwEvent?: (listener: (event: StudioBtwForward) => void) => () => void;
   /** Optional for older Runtime/composition roots; no command/receipt fallback. */
   readonly readComputer?: StudioRuntimeSessionController["readComputer"];

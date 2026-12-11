@@ -1,3 +1,4 @@
+import type { TanSessionView } from "./tan.js";
 import type { BtwSnapshot } from "./btw";
 import type { ComputerWorkspaceChange, ComputerWorkspaceQuery, ComputerWorkspaceResultMap } from "./computer-workspace.js";
 import type { StudioOperation } from "./commands";
@@ -215,6 +216,7 @@ export type StudioBridgeEvent =
   | ConversationRuntimeEvent
   | SessionTelemetryEvent
   | { kind: "state.changed"; snapshot: OperatorStateSnapshot }
+  | { kind: "tan.changed"; sessionId?: string; tan: TanSessionView }
   | { kind: "btw.changed"; snapshot: BtwSnapshot }
   | { kind: "evaluation.changed"; id: string; revision: number };
 

@@ -1,7 +1,7 @@
 import type { ModelRequestOptions } from "./model-request-options.js";
 import type { ModelThinkingConfig } from "./model-thinking.js";
 import type { ManagedSkillProvenanceView } from "@omp-studio/studio-protocol";
-import type { ProviderEngineDetection, RuntimeModelDiscovery, RuntimeModelThinking } from "@omp-studio/studio-protocol";
+import type { ProviderEngineDetection, RuntimeModelDiscovery, RuntimeModelPricingStatus, RuntimeModelThinking } from "@omp-studio/studio-protocol";
 import type { ModelParameterValues, ModelParameterSources, ModelCatalogStatus } from "./model-adaptation.js";
 /**
  * Public read models for the P0 surface: environment, capability, diagnostic,
@@ -220,9 +220,25 @@ export interface DiagnosticReadModel {
 
 export type SessionHistoryStatus = "active" | "archived" | "closed";
 
+export interface SessionHistoryBranchSummary {
+  readonly branchId: string;
+  readonly sessionId?: SessionId;
+  readonly leafId?: string;
+  readonly parentBranchId?: string;
+  readonly depth: number;
+  readonly firstPrompt: string;
+  readonly lastActiveAt: string;
+  readonly isActive: boolean;
+}
+
 /** One session-history row: opaque ids plus a safe, path-free summary. */
 export interface SessionHistoryEntry {
   readonly historyId: HistoryEntryId;
+  readonly parentSessionId?: SessionId;
+  readonly rootSessionId?: SessionId;
+  readonly forkPointId?: string;
+  readonly branchCount?: number;
+  readonly branches?: readonly SessionHistoryBranchSummary[];
   readonly threadId: ThreadId;
   readonly environmentId: EnvironmentId;
   readonly sessionId?: SessionId;
@@ -506,6 +522,8 @@ export interface ModelProviderRemoteCompaction {
 
 /** Partial `models.yml` modelOverrides / extra custom-model fields. */
 export interface ModelOverridePatch extends ModelRequestOptions {
+  /** Provider-specific fields stored at compat.extraBody in models.yml. */
+  readonly extraBody?: Readonly<Record<string, unknown>>;
   readonly snapcompactShape?: import("./model-adaptation.js").SnapcompactShape;
   readonly maxContextWindow?: number;
   readonly thinkingConfig?: ModelThinkingConfig | null;
@@ -535,6 +553,8 @@ export interface ModelOverridePatch extends ModelRequestOptions {
 
 /** One model row under a provider. Safe display facts only. */
 export interface ModelExecutionMetadata {
+  readonly intelligenceScore?: number;
+  readonly extraBodySupported?: boolean;
   readonly snapcompactShape?: import("./model-adaptation.js").SnapcompactShape;
   readonly serviceTiers?: ReadonlyArray<string>;
   readonly promptCache?: { readonly short?: number; readonly long?: number };
@@ -542,6 +562,8 @@ export interface ModelExecutionMetadata {
   readonly compatibility?: { readonly supportsMessageThreads?: boolean; readonly toolNamePrefix?: string; readonly statefulResponses?: boolean; readonly preferWebsockets?: boolean; readonly useResponsesLite?: boolean; readonly toolMode?: "code_mode_only" };
 }
 export interface ModelCatalogEntry extends ModelExecutionMetadata, ModelRequestOptions {
+  readonly extraBody?: Readonly<Record<string, unknown>>;
+  readonly pricingStatus?: RuntimeModelPricingStatus;
   readonly thinkingConfig?: ModelThinkingConfig | null;
   readonly parameters?: ModelParameterValues;
   readonly parameterSources?: ModelParameterSources;
@@ -665,7 +687,7 @@ export interface AvailableModelRecord extends ModelExecutionMetadata {
   readonly supportsComputerUse?: boolean;
   readonly hostedImage?: boolean;
   readonly imageCountBudget?: number;
-  readonly pricingStatus?: "fixed" | "free" | "included" | "variable" | "unknown";
+  readonly pricingStatus?: RuntimeModelPricingStatus;
   readonly serviceTierCost?: Readonly<Partial<Record<"flex" | "priority" | "ultrafast", number>>>;
   readonly discovery?: RuntimeModelDiscovery;
   readonly description?: string;
@@ -747,6 +769,7 @@ export interface WebSearchAdvancedConfig {
   };
   readonly exa?: {
     readonly enabled?: boolean;
+    readonly searchMode?: "lite" | "full";
     readonly searchDelayMs?: number;
   };
 }
@@ -760,6 +783,8 @@ export interface WebSearchRouting {
   readonly migratedLegacy: boolean;
 }
 export interface WebSearchConfigReadModel {
+  /** providers.webSearchProviderChoice allows explicit per-search routing. */
+  readonly providerChoice?: boolean;
   readonly routing?: WebSearchRouting;
   /** `web_search.enabled` — global tool switch. */
   readonly enabled: boolean;
@@ -784,6 +809,7 @@ export interface WebSearchConfigReadModel {
  * `searxng.safesearch` uses `null` to delete the key; omitting it keeps it.
  */
 export interface ModelWebSearchSetInput {
+  readonly providerChoice?: boolean;
   readonly routing?: Pick<WebSearchRouting, "primary" | "fallbacks">;
   readonly enabled?: boolean;
   readonly order?: ReadonlyArray<string>;
@@ -803,6 +829,7 @@ export interface ModelWebSearchSetInput {
   };
   readonly exa?: {
     readonly enabled?: boolean;
+    readonly searchMode?: "lite" | "full";
     readonly searchDelayMs?: number;
   };
 }
@@ -841,6 +868,8 @@ export interface ModelConfigReadModel {
   readonly catalog?: ModelCatalogStatus;
   readonly providers: ReadonlyArray<ModelProviderRecord>;
   readonly providerIcons?: Readonly<Record<string, string>>;
+  /** Root models.yml fallback when neither a model nor a catalog rule supplies an image limit. */
+  readonly fallbackImageCountBudget?: number | "off";
   readonly presets: ReadonlyArray<ModelPresetGroup>;
   readonly roles: ReadonlyArray<ModelRoleRecord>;
   readonly cycleOrder: ReadonlyArray<string>;

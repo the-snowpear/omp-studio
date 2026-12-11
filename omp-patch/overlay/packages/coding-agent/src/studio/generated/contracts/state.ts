@@ -141,7 +141,52 @@ export interface SessionBuildProvenance {
 	history: Array<SessionBuildIdentity | null>;
 }
 
+export interface SessionEnabledCapabilities {
+	readonly browser?: {
+		readonly active: boolean;
+		readonly pageCount?: number;
+		readonly mode?: "managed" | "relay";
+	};
+	readonly computer?: {
+		readonly active: boolean;
+		readonly observing?: boolean;
+	};
+	readonly integrations?: readonly {
+		readonly name: string;
+		readonly label?: string;
+		readonly status: "connected" | "connecting" | "disconnected" | "error";
+	}[];
+}
+
+export interface RequestStallTimelineEntry {
+	readonly at: number;
+	readonly kind: string;
+	readonly detail?: string;
+}
+
+export interface RequestStallState {
+	readonly requestId?: string;
+	readonly agentId?: string;
+	readonly phase: "waiting-response" | "retrying" | "waiting-first-event" | "silent";
+	readonly stalledSince: number;
+	readonly silentMs: number;
+	readonly keepaliveCount: number;
+	readonly eventCount: number;
+	readonly eventsPerSecond?: number;
+	readonly retry?: {
+		readonly attempt: number;
+		/** A provider may retry without declaring an attempt limit. */
+		readonly maxAttempts?: number;
+		readonly nextRetryAt: number;
+		readonly status?: number;
+		readonly message?: string;
+	};
+	readonly timeline?: readonly RequestStallTimelineEntry[];
+}
+
 export interface OperatorStateSnapshot {
+	readonly sessionCapabilities?: SessionEnabledCapabilities;
+	readonly requestStall?: RequestStallState;
 	continuationOf?: string;
 	resumedFromSessionId?: string;
 	runtimeId: RuntimeId;

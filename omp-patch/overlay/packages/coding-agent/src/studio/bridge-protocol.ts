@@ -387,6 +387,7 @@ export interface StudioEventEnvelope {
 		| { kind: "runtime.shutdownComplete" }
 		| StudioInteractionRequiredEvent
 		| StudioInteractionResolvedEvent
+		| { kind: "tan.changed"; sessionId?: string; tan: import("./generated/contracts/tan").TanSessionView }
 		| { kind: "btw.changed"; snapshot: StudioBtwSnapshot }
 		| { kind: "evaluation.changed"; id: string; revision: number }
 		| { kind: "session.telemetry.changed"; sessionId: string; telemetry: StudioSessionTelemetry }

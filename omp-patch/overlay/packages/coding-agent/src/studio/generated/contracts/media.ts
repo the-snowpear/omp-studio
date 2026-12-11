@@ -64,6 +64,8 @@ export interface MediaModelChoice {
 		id: string;
 		label: string;
 	}>;
+	/** The transport honors compat.extraBody from the model configuration. */
+	extraBodySupported?: boolean;
 }
 
 export interface MediaJob {

@@ -759,6 +759,9 @@ export function createDesktopSemanticCommands(options: {
           snapshot: latest,
         };
       }
+      if (operation.kind === "tan.start") {
+        return { ...latest, ...(receipt.result as Pick<import("@omp-studio/client-contract").TanStartOutcome, "agentId" | "jobId" | "status" | "tan">) };
+      }
       if (operation.kind === "btw.ask") {
         // `branchToken` exists only here: it is never republished on
         // `btw.changed`, so losing it means the answer can no longer be

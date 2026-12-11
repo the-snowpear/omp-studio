@@ -1,3 +1,5 @@
+import type { AskImage } from "./ask-attachments.js";
+
 /** Native HTML-form presentation. HTML is parsed by the Runtime, never inserted into the app DOM. */
 export interface FormSpan {
   text: string;
@@ -11,7 +13,8 @@ export interface FormOptionNote {
   name: string;
   question: string;
   option: string;
-  value: string;
+  /** Choice value or card verdict; omitted for a skipped card. */
+  value?: string | boolean;
   text: string;
   images?: Array<{ type: "image"; data: string; mimeType: string }>;
 }
@@ -105,5 +108,7 @@ export type FormDismissValue = { action: "decline" | "cancel"; timedOut?: boolea
 export interface FormSubmitValue {
   data: FormAnswerData;
   notes?: FormOptionNote[];
+  /** Images keyed by field name, in the order of their markers in that field. */
+  images?: Record<string, AskImage[]>;
   timedOut?: boolean;
 }

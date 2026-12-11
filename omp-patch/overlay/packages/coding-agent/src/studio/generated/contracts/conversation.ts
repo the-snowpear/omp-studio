@@ -135,6 +135,40 @@ export interface ConversationRootBranchNav {
 	readonly latestLeafId: string;
 }
 
+export interface TurnLatencyMeta {
+	readonly requestId?: string;
+	readonly ttftMs?: number;
+	readonly totalMs?: number;
+	readonly retryCount?: number;
+	readonly maxSilenceMs?: number;
+	readonly hadSlowResponse?: boolean;
+}
+
+export interface SkippedFallbackModel {
+	readonly model: string;
+	readonly reason: string;
+	readonly contextWindow?: number;
+}
+
+export interface RefusalDumpSummary {
+	readonly eventSequence: readonly string[];
+	readonly durationMs: number;
+	readonly inputTokens?: number;
+	readonly outputTokens?: number;
+	readonly dumpPath?: string;
+}
+
+export interface StreamingAskPreview {
+	readonly title?: string;
+	readonly partial: boolean;
+	readonly questions: ReadonlyArray<{
+		readonly id: string;
+		readonly prompt: string;
+		readonly options?: readonly string[];
+		readonly svgFigures?: readonly string[];
+	}>;
+}
+
 export type ConversationMessageItem = {
 	kind: "message";
 	itemId: string;
@@ -146,6 +180,8 @@ export type ConversationMessageItem = {
 	atomReferences?: ConversationAtomReferences;
 	excludeFromContext?: boolean;
 	asyncNotify?: boolean;
+	stepSummary?: string;
+	turnLatency?: TurnLatencyMeta;
 	/** Present only when this content node has two or more sibling branches. */
 	branchNav?: ConversationBranchNav;
 };
@@ -156,6 +192,8 @@ export type ConversationCompactionItem = {
 	parentId: string | null;
 	createdAt: string;
 	summary: string;
+	method?: "spotlight" | "shake" | "normal" | "handoff" | "idle";
+	cold?: boolean;
 	shortSummary?: string;
 	warning?: string;
 };
@@ -176,6 +214,8 @@ export type ConversationResetBoundaryItem = {
 export type ConversationMessageError = {
 	message: string;
 	source?: "provider" | "agentLoop";
+	skippedFallbackModels?: readonly SkippedFallbackModel[];
+	refusalDump?: RefusalDumpSummary;
 	/** Provider HTTP status when the failure came from a request. */
 	status?: number;
 	provider?: string;
@@ -367,6 +407,7 @@ export type ConversationRuntimeEvent =
 	  }
 	| {
 			kind: "conversation.tool.updated";
+			askPreview?: StreamingAskPreview;
 			presentation?: "reply";
 			replies?: readonly string[];
 			sessionId: SessionId;

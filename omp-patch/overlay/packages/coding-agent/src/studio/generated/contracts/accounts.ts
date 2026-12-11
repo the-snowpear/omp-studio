@@ -35,6 +35,8 @@ export interface AccountResetPolicy {
 }
 
 export interface AccountQuotaWindow {
+	equivalentListPriceUsd?: number;
+	googleSearchGrounding?: boolean;
 	id: string;
 	label: string;
 	status: "ok" | "warning" | "exhausted" | "unknown";
@@ -76,6 +78,8 @@ export interface AccountRoutingPolicy {
 }
 
 export interface StudioAccountStatus {
+	equivalentListPriceUsd?: number;
+	googleSearchGrounding?: boolean;
 	policy?: AccountRoutingPolicy;
 	subscriptionPlan?: string;
 	fastEligibility?: {
@@ -98,6 +102,8 @@ export interface StudioAccountStatus {
 	reportedAt?: number;
 	resets: AccountResetStatus;
 }
+
+export type AccountStatusEntry = StudioAccountStatus;
 
 export interface AccountStatusResult {
 	accounts: StudioAccountStatus[];

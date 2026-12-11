@@ -114,6 +114,7 @@ import {
   type RuntimeResolution,
   type RuntimeResolverEnvironment,
   type StudioBtwForward,
+  type StudioTanForward,
   type StudioComputerForward,
   type StudioConversationForward,
   type StudioTelemetryForward,
@@ -510,6 +511,7 @@ function createSessionForwarders() {
     conversationResync: new IsolatedForwarder<string>(),
     telemetryEvents: new IsolatedForwarder<StudioTelemetryForward>(),
     btwEvents: new IsolatedForwarder<StudioBtwForward>(),
+    tanEvents: new IsolatedForwarder<StudioTanForward>(),
     computerEvents: new IsolatedForwarder<StudioComputerForward>(),
   };
 }
@@ -532,6 +534,7 @@ function bindSessionStreams(
     controller.onConversationEvent?.(event => targetForwarders.conversationEvents.publish(event)),
     controller.onConversationResync?.(reason => targetForwarders.conversationResync.publish(reason)),
     controller.onTelemetryEvent?.(event => targetForwarders.telemetryEvents.publish(event)),
+    controller.onTanEvent?.(event => targetForwarders.tanEvents.publish(event)),
     controller.onBtwEvent?.(event => targetForwarders.btwEvents.publish(event)),
     controller.onComputerEvent?.(event => targetForwarders.computerEvents.publish(event)),
   ];
@@ -1150,6 +1153,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       onConversationEvent: (listener) => context.conversationEvents.subscribe(listener),
       onConversationResync: (listener) => context.conversationResync.subscribe(listener),
       onTelemetryEvent: (listener) => context.telemetryEvents.subscribe(listener),
+      onTanEvent: listener => context.tanEvents.subscribe(listener),
       onBtwEvent: (listener) => context.btwEvents.subscribe(listener),
       onComputerEvent: (listener) => context.computerEvents.subscribe(listener),
       onInteractionEvent: (listener) => context.interaction.subscribe(listener),

@@ -2,6 +2,17 @@
 /** Semantic presentation from the native OMP shell; no shell parser runs in Renderer. */
 export type ShellTraceState = "pending" | "running" | "ok" | "fail" | "skipped";
 
+export interface ShellProgramStep {
+	readonly index: number;
+	readonly program: string;
+	readonly command: string;
+	readonly status: "queued" | "running" | "completed" | "failed" | "aborted";
+	readonly durationMs?: number;
+	readonly exitCode?: number;
+	readonly startedAt?: string;
+	readonly completedAt?: string;
+}
+
 /** Supported shell presentation modes. */
 export type ShellVizView = "raw" | "pseudo";
 
@@ -104,6 +115,8 @@ export interface ShellVizWatch {
 
 /** Browser-independent presentation shared by ANSI and native GUI renderers. */
 export interface ShellVizPresentation {
+	programChain?: readonly ShellProgramStep[];
+	activeStep?: ShellProgramStep;
 	streams?: Array<{
 		id: string;
 		kind: "pipe" | "file";

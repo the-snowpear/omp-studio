@@ -7,6 +7,8 @@ import type { JobWidgetView } from "./runtime-features";
 
 import type { JobActionsView } from "./job-actions";
 
+import type { ShellProgramStep } from "./shell-view";
+
 export type AgentStatus = "starting" | "running" | "idle" | "parked" | "reviving" | "aborted" | "failed" | "released";
 
 /** Native prompt groups of one stepped task, not independent per-user-step jobs. */
@@ -35,7 +37,30 @@ export interface StudioAgentUsage {
 	contextWindow?: number;
 }
 
+export interface SubagentRetryState {
+	readonly attempt: number;
+	readonly maxAttempts: number;
+	readonly nextRetryAt: number;
+	readonly errorSummary?: string;
+}
+
+export interface ExternalSourceCapabilities {
+	readonly canSteer?: boolean;
+	readonly canFollowUp?: boolean;
+	readonly canKill?: boolean;
+	readonly canRevive?: boolean;
+	readonly disabledReasons?: Readonly<Record<string, string>>;
+}
+
 export interface StudioAgentSnapshot {
+	retry?: SubagentRetryState;
+	source?: "native" | "extension";
+	extensionId?: string;
+	extensionName?: string;
+	capabilities?: ExternalSourceCapabilities;
+	mcpServers?: readonly string[] | "none";
+	skillsAllowlist?: readonly string[];
+	cacheRetention?: string;
 	waitingOn?: string[];
 	waiters?: Array<{
 		waiter: string;
@@ -166,6 +191,14 @@ export const AGENT_SUBCOMMAND_KINDS = ["agent.command.invoke", "agent.view.focus
 export type JobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
 export interface StudioJobSnapshot {
+	latestLine?: string;
+	source?: "native" | "extension";
+	extensionId?: string;
+	extensionName?: string;
+	capabilities?: ExternalSourceCapabilities;
+	programChain?: readonly ShellProgramStep[];
+	activeStep?: ShellProgramStep;
+	changedFilesCount?: number;
 	caption?: string;
 	jobId: JobId;
 	generation: Generation;

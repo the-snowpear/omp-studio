@@ -20,8 +20,10 @@ import type {
   StudioForkGrantResultMap,
   StudioReceipt,
   StudioRequest,
+  StudioBridgeEvent,
+  StudioEventEnvelope,
 } from "@omp-studio/studio-protocol";
-import { isSensitiveOperationKind } from "@omp-studio/studio-protocol";
+import { isSensitiveOperationKind, isWorkbenchQueryKind } from "@omp-studio/studio-protocol";
 import { StudioBridgeClient } from "./bridge-client.js";
 import { BtwEventFanout, type StudioBtwForward } from "./btw-events.js";
 import { COMMAND_LEDGER_TERMINAL_CAP, CommandLedger } from "./command-ledger.js";
@@ -37,6 +39,11 @@ import {
 } from "./interaction-events.js";
 import { TelemetryEventFanout, type StudioTelemetryForward } from "./telemetry-events.js";
 import { RuntimePublicationStore, type RuntimePublication } from "./runtime-publication.js";
+
+export interface StudioTanForward {
+  readonly sessionId: SessionId;
+  readonly envelope: StudioEventEnvelope<Extract<StudioBridgeEvent, { kind: "tan.changed" }>>;
+}
 
 export interface StudioComputerForward {
   readonly envelope: StudioComputerEventEnvelope;
@@ -56,6 +63,7 @@ export class StudioRuntimeSessionController {
   readonly #unsubscribeProjection: () => void;
   readonly #unsubscribeEvent: () => void;
   readonly #unsubscribeComputer: (() => void) | undefined;
+  readonly #tanListeners = new Set<(event: StudioTanForward) => void>();
   readonly #computerListeners = new Set<(event: StudioComputerForward) => void>();
   readonly #unsubscribeResync: () => void;
   readonly #conversation: ConversationEventFanout;
@@ -85,6 +93,16 @@ export class StudioRuntimeSessionController {
       this.#conversation.forward(envelope);
       this.#telemetry.forward(envelope);
       this.#btw.forward(envelope);
+      const update = envelope.event as StudioBridgeEvent;
+      if (update.kind === "tan.changed") {
+        const snapshot = this.publications.current()?.snapshot;
+        if (snapshot && envelope.runtimeEpoch === snapshot.runtimeEpoch && (update.sessionId ?? snapshot.sessionId) === snapshot.sessionId) {
+          const forward = { sessionId: snapshot.sessionId, envelope: { ...envelope, event: update } };
+          for (const listener of this.#tanListeners) {
+            try { listener(forward); } catch { /* Isolate independent observers. */ }
+          }
+        }
+      }
       this.#interaction.forward(envelope, (commandId) => this.requestIdForCommandId(commandId));
     });
     this.#unsubscribeComputer = bridge.onComputerEvent?.((envelope) => {
@@ -188,7 +206,7 @@ export class StudioRuntimeSessionController {
     if (snapshot === undefined) throw new Error("Runtime snapshot is required before command invocation");
     // Sensitive queries never become ledger rows (including failures/replays).
     // Their Runtime service returns only value-free atoms and metadata.
-    if (isSensitiveOperationKind(request.operation.kind)) return this.bridge.invoke(request);
+    if (isSensitiveOperationKind(request.operation.kind) || isWorkbenchQueryKind(request.operation.kind)) return this.bridge.invoke(request);
     const previousTurnId = this.#conversation.currentTurnId(snapshot.sessionId);
     const provisionalCommandId = request.requestId as unknown as CommandId;
     this.ledger.request(provisionalCommandId, request, snapshot.runtimeId, snapshot.stateVersion);
@@ -450,6 +468,11 @@ export class StudioRuntimeSessionController {
     return this.#telemetry.onEvent(listener);
   }
 
+  onTanEvent(listener: (event: StudioTanForward) => void): () => void {
+    this.#tanListeners.add(listener);
+    return () => this.#tanListeners.delete(listener);
+  }
+
   onBtwEvent(listener: (event: StudioBtwForward) => void): () => void {
     return this.#btw.onEvent(listener);
   }
@@ -503,5 +526,6 @@ export class StudioRuntimeSessionController {
     this.#interaction.dispose();
     this.#telemetry.dispose();
     this.#btw.dispose();
+    this.#tanListeners.clear();
   }
 }

@@ -9,9 +9,9 @@ export type UpgradeOperation =
  | { kind: "btw.history.read"; topicId: string }
  | { kind: "btw.followUp"; topicId: string; question: string; images?: BtwImage[] }
  | { kind: "session.models.mentions" }
- | { kind: "session.import.list"; source: ForeignSource }
+ | { kind: "session.import.list"; source: ForeignSource; scope?: "project" | "all" }
  | { kind: "session.import.preview"; source: ForeignSource; sourceId: string }
- | { kind: "session.import.execute"; source: ForeignSource; sourceId: string; fallbackCwd?: string; fallbackWorkspaceId?: string }
+ | { kind: "session.import.execute"; source: ForeignSource; sourceId: string; fallbackCwd?: string; fallbackWorkspaceId?: string; targetWorkspaceId?: string; targetCwd?: string; triggerTurn?: false }
  | { kind: "runtime.auth.get"; provider: RuntimeAuthProvider }
  | { kind: "runtime.auth.set"; provider: RuntimeAuthProvider; apiKey: string }
  | { kind: "runtime.auth.remove"; provider: RuntimeAuthProvider };
@@ -34,6 +34,7 @@ export interface BtwTopicSummary {
 }
 export interface ForeignSessionSummary {
  source: ForeignSource; sourceId: string; title: string; directoryName: string; cwdExists: boolean;
+ matchesCurrentProject?: boolean; model?: string; thinkingLevel?: string;
  modifiedAt: string; messageCount?: number; firstMessage?: string;
 }
 export interface ModelMentionInfo { agent: string; selector: string; name: string; thinkingLevel?: string }

@@ -2,8 +2,8 @@ import { isHostLocaleZh } from "../locale.js";
 import type { RuntimeReadScope } from "../shared-environment-reads.js";
 import { MODEL_SERVICES_COMMAND_KINDS } from "@omp-studio/studio-protocol";
 import { randomUUID } from "node:crypto";
-import { isSensitiveOperationKind } from "@omp-studio/studio-protocol";
-import type { RuntimeViewOperation, SecretsOperation, StudioRequest } from "@omp-studio/studio-protocol";
+import { isSensitiveOperationKind, isWorkbenchQueryKind } from "@omp-studio/studio-protocol";
+import type { RuntimeViewOperation, WorkbenchOperation, StudioRequest } from "@omp-studio/studio-protocol";
 import { isComputerWorkspaceCommand, type ComputerWorkspaceQuery, type ContextViewOperation } from "@omp-studio/studio-protocol";
 import { isWorkbenchOperationKind } from "@omp-studio/studio-protocol";
 import type {
@@ -49,6 +49,7 @@ import { disconnectDiagnostic, readDisconnect, readUnavailable, unavailableDiagn
 import { RuntimeEvents } from "./runtime-events.js";
 
 const RUNTIME_VIEW_QUERIES: ReadonlySet<QueryName> = new Set([
+  "tan.list", "tan.get", "loop.draftHold", "session.tree.graph", "session.tree.compare", "diagnostics.request.read",
   "composer.mentions.read", "composer.attachment.import",
   "archive.search", "archive.transcript.read", "archive.calls.list",
   "archive.messages.grep", "archive.stats.read", "history.prompts.list",
@@ -143,11 +144,11 @@ export class RuntimeFacade {
       return { ok: true, queryName: request.queryName, result: preferences };
     }
     if (RUNTIME_VIEW_QUERIES.has(request.queryName)) return this.#readRuntimeView(request);
-    if (isSensitiveOperationKind(request.queryName)) {
+    if (isSensitiveOperationKind(request.queryName) || isWorkbenchQueryKind(request.queryName)) {
       const session = this.runtimeSession();
       const snapshot = this.currentSnapshotRef();
       if (!session || !snapshot) {
-        throw unavailableError(hostText("秘密保护需要连接 Runtime", "Secret protection requires a connected Runtime"));
+        throw unavailableError(hostText("此操作需要连接 Runtime", "This operation requires a connected Runtime"));
       }
       // A query response is private to its caller: no command registry, event bus,
       // diagnostics payload, or broadcast snapshot ever owns this input.
@@ -156,20 +157,20 @@ export class RuntimeFacade {
           type: "studio.request",
           requestId: randomUUID(),
           runtimeEpoch: snapshot.runtimeEpoch,
-          operation: { ...request.input, kind: request.queryName } as SecretsOperation,
+          operation: { ...request.input, kind: request.queryName } as WorkbenchOperation,
         } as StudioRequest);
         if (receipt.status !== "completed") {
           if (receipt.error && receipt.error.code !== "INTERNAL_ERROR") {
             throw new StudioHostError(receipt.error.code, receipt.error.message);
           }
-          throw unavailableError(hostText("秘密操作不可用", "Secret operation unavailable"));
+          throw unavailableError(hostText("Runtime 操作不可用", "Runtime operation unavailable"));
         }
         return { ok: true, queryName: request.queryName, result: receipt.result } as ClientQueryResponse;
       } catch (error) {
         if (isClientError(error) || (error instanceof StudioHostError && error.code !== "INTERNAL_ERROR")) {
           throw toClientError(error);
         }
-        throw unavailableError(hostText("秘密操作不可用", "Secret operation unavailable"));
+        throw unavailableError(hostText("Runtime 操作不可用", "Runtime operation unavailable"));
       }
     }
     switch (request.queryName) {

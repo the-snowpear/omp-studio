@@ -66,6 +66,11 @@ export interface ModelSystemTemplateInspection {
 	truncated: boolean;
 }
 
+export interface ModelAuthLoginVariant {
+	/** Provider-owned identifier, e.g. anthropic-year, otari-region or google-ai-ultra. */
+	readonly id: string;
+}
+
 export interface ModelAuthProvider {
 	id: string;
 	name: string;
@@ -79,15 +84,32 @@ export interface ModelAuthProvider {
 	}>;
 	loginBehavior?: "add-account" | "replace";
 	credentialProvider?: string;
-	loginVariant?: "anthropic-year" | "otari-region";
+	loginVariant?: ModelAuthLoginVariant["id"];
+	priority?: number;
+	authStatus?: "active" | "plan-not-enabled" | "ineligible" | "login-disabled" | "quota-exhausted" | "unauthenticated";
+	authStatusMessage?: string;
+	upgradeUrl?: string;
+	deviceBoundDays?: number;
+	revokeSupported?: boolean;
+	quotaExhausted?: {
+		readonly resetAt?: string;
+		readonly fallbackHints?: readonly string[];
+	};
+	deprecation?: {
+		readonly status: "sunsetting" | "sunset";
+		readonly sunsetDate?: string;
+		readonly message?: string;
+	};
 	warning?: string;
 	paused?: boolean;
 	pauseReason?: string;
 }
 
+export type ModelAuthProviderSummary = ModelAuthProvider;
+
 export interface ModelAuthProvidersResult {
 	sessionId: string;
-	providers: ModelAuthProvider[];
+	providers: ModelAuthProviderSummary[];
 }
 
 export interface ModelAuthLoginResult {
@@ -156,6 +178,8 @@ export interface RuntimeModelDiscovery {
 }
 
 export interface ModelRosterEntry extends RuntimeModelChoice {
+	intelligenceScore?: number;
+	extraBodySupported?: boolean;
 	id?: string;
 	api: string;
 	source?: "registry";
@@ -171,7 +195,7 @@ export interface ModelRosterEntry extends RuntimeModelChoice {
 	thinkingConfig?: RuntimeModelThinking;
 	cost?: RuntimeModelCost;
 	pricing?: RuntimeModelPricing;
-	pricingStatus?: "fixed" | "free" | "included" | "variable" | "unknown";
+	pricingStatus?: RuntimeModelPricingStatus;
 	serviceTierCost?: Readonly<Partial<Record<"flex" | "priority" | "ultrafast", number>>>;
 	discovery?: RuntimeModelDiscovery;
 	description?: string;
@@ -185,6 +209,8 @@ export interface RuntimeAvailableModel extends ModelRosterEntry {
 	id: string;
 	source: "registry";
 }
+
+export type RuntimeModelPricingStatus = "known" | "fixed" | "free" | "included" | "variable" | "unknown";
 
 /** A cursor is opaque and is bound to one frozen Runtime/session/registry generation. */
 export interface ModelAvailableReadInput {

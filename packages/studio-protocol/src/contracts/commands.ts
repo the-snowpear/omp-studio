@@ -1,3 +1,4 @@
+import type { SessionRewindTargetOptions } from "./session-tree.js";
 import type { RuntimeViewOperation } from "./runtime-views.js";
 import type { ModelServicesOperation } from "./model-services.js";
 import type { SessionOwnerOperation } from "./session-owner";
@@ -60,7 +61,7 @@ export interface SessionForkResult extends SessionEditorRestore {
   readonly keptItemIds?: readonly string[];
 }
 
-export interface SessionRewindExecuteInput {
+export interface SessionRewindExecuteInput extends SessionRewindTargetOptions {
   readonly targetId: string;
   readonly restoreFiles: boolean;
   readonly selectedPaths?: readonly string[];
@@ -78,6 +79,7 @@ export interface SessionRewindResult extends SessionEditorRestore {
   readonly previousLeafId: string | null;
   readonly newLeafId: string | null;
   readonly undone?: boolean;
+  readonly reopenAsk?: { readonly toolCallId: string; readonly html: string };
   readonly fileRevert?: {
     readonly restoredPaths: readonly string[];
     readonly skippedPaths: readonly string[];
@@ -163,7 +165,7 @@ export type CompositeOperation =
   | { kind: "btw.ask"; question: string; images?: import("./runtime-upgrade.js").BtwImage[]; command?: { name: string; arguments: string } }
   | { kind: "btw.abort"; ephemeralId: string }
   | { kind: "btw.branch"; branchToken: string }
-  | { kind: "tan.start"; work: string }
+  | { kind: "tan.start"; work: string; name?: string }
   | { kind: "omfg.generate"; complaint: string }
   | { kind: "omfg.amend"; candidateId: string; feedback: string }
   | {

@@ -43,7 +43,29 @@ export interface SessionPortabilityStatus {
 	error?: string;
 }
 
+/** Editable summary produced from the current branch by the local Runtime. */
+export interface LocalHandoffBrief {
+	readonly sessionId: string;
+	readonly brief: string;
+	readonly source: "local";
+}
+
 export type SessionPortabilityOperation =
+	| {
+			kind: "session.move";
+			sessionId: string;
+			targetPath: string;
+	  }
+	| {
+			kind: "session.handoff.local.prepare";
+			sessionId: string;
+			customInstructions?: string;
+	  }
+	| {
+			kind: "session.handoff.local.commit";
+			sessionId: string;
+			brief: string;
+	  }
 	| {
 			kind: "session.portability.pack";
 			sessionId: string;
@@ -87,6 +109,17 @@ export type SessionPortabilityOperation =
 	  };
 
 export interface SessionPortabilityResultMap {
+	"session.move": {
+		moved: true;
+		cwd: string;
+		silent: boolean;
+	};
+	"session.handoff.local.prepare": LocalHandoffBrief;
+	"session.handoff.local.commit": {
+		handedOff: true;
+		sessionId: string;
+		newSessionId: string;
+	};
 	"session.portability.pack": PortableExport;
 	"session.portability.anonymize": PortableExport;
 	"session.portability.prepare": SessionImportPreview;
@@ -106,6 +139,9 @@ export interface SessionPortabilityResultMap {
 }
 
 export const SESSION_PORTABILITY_KINDS = [
+	"session.move",
+	"session.handoff.local.prepare",
+	"session.handoff.local.commit",
 	"session.portability.pack",
 	"session.portability.anonymize",
 	"session.portability.prepare",

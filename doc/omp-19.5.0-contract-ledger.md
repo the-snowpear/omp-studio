@@ -84,6 +84,12 @@
 | 压缩、流式 Ask、拒绝与模型跳过 | `session/compaction/labels.ts` 的 idle trigger 区分 `cold-resume / idle-timer / model-switch`。`session/turn-recovery.ts` 记录不适合上下文的模型 ID，内部数组为字符串；`session/provider-refusal.ts` 用 custom entry 记录拒绝。 | B2/B4 在产生事件时投影结构化数据；已完成的 Ask 回放与仍在流式更新的只读预览分别验证。区分未知 contextWindow、原因及拒绝报告的可用性。 |
 | Renderer 专属 Dock ID | §2.2(I) 的 `request-debug` 与 `tan-view:${string}` 属于 Studio 窗口布局，来源分别是已有的诊断读取和 `TanSessionView`。 | I1 用真实菜单、停靠/弹出与跨视图事件同步核对。 |
 
+## B1 字段落点
+
+- `state.ts` 和 `process-diagnostics.ts` 允许省略重试上限。`LiveRequestDiagnosticsInput` 与 `LiveRequestDiagnostics` 供 RuntimeView 读取；中止并重试、性能读取和导出在 Workbench 的诊断操作组。性能导出产物的 kind 为 `perf`。进程信号采集仍只接受 `profile / report / memory`。性能报告的 `sampleCount` 统计该 agent 目录中各线程的采样窗口数。
+- `ModelAuthProviderSummary`、`AccountStatusEntry` 与现有 `ModelAuthProvider`、`StudioAccountStatus` 使用同一线格式。登录变体的 id 可扩展，既有 `loginVariant` 标量字段保留。模型目录的原生定价状态是 `fixed / free / included / variable / unknown`，Studio 兼容接受 `known`。旧目录的全零占位值本身不足以证明免费，明确标记的订阅和浮动费率保留原义。
+- `models-config-schema-bundle.ts` 将 `fallbackImageCountBudget` 定义在 **models.yml 根层**。上游默认 5，允许正整数或 `"off"`。它不同于每模型的 `imageCountBudget`。根配置读取对应 `ModelConfigReadModel.fallbackImageCountBudget`。`ModelOverridePatch.extraBody` 对应 YAML 的 `compat.extraBody`；上游 OpenAI 图像适配器直接读取模型配置，媒体目录用 `extraBodySupported` 表示是否支持。配置写入、实际图像分发和其他 B4 行为仍待验证。
+
 ## 验证记录
 
 本次已完成两个标签的固定提交、设置声明及动态 ID、类型和导出的静态比对。B0 的依赖安装、四份接缝重放与 regen、vendor 类型检查应记录命令与退出状态；B1–B5 的协议生成和行为测试、I1 的真实配置与图表、Canary 与外部供应商验证需使用各自阶段的独立证据。静态核查不作为这些门禁的通过记录。

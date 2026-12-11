@@ -3,7 +3,7 @@ import type {
   RuntimeEpoch, RuntimeId, SessionId, StateVersion,
 } from "@omp-studio/client-contract";
 import type {
-  RuntimePublication, StudioBtwForward, StudioComputerForward,
+  RuntimePublication, StudioBtwForward, StudioComputerForward, StudioTanForward,
   StudioConversationForward, StudioInteractionForward, StudioTelemetryForward,
 } from "@omp-studio/studio-host";
 import { isAllowListedConversationKind } from "@omp-studio/studio-host";
@@ -77,6 +77,7 @@ export class RuntimeEvents {
     this.#bindConversation();
     this.#bindTelemetry();
     this.#bindBtw();
+    this.#bindTan();
     this.#bindComputer();
     this.#bindInteraction();
   }
@@ -286,6 +287,27 @@ export class RuntimeEvents {
       occurredAt: envelope.occurredAt,
       change: envelope.event,
     });
+  }
+
+  #bindTan(): void {
+    const runtime = this.#context.options.runtime;
+    const listener = ({ sessionId, envelope }: StudioTanForward) => {
+      this.syncRuntimeEvents();
+      const snapshot = this.#context.runtime.currentSnapshotRef();
+      if (!snapshot || envelope.runtimeEpoch !== snapshot.runtimeEpoch || sessionId !== snapshot.sessionId) return;
+      this.#context.bus.emit({
+        kind: "tan.changed",
+        sessionId: sessionId as SessionId,
+        eventSeq: Number(envelope.eventSeq),
+        runtimeEpoch: envelope.runtimeEpoch,
+        stateVersion: envelope.stateVersion,
+        occurredAt: envelope.occurredAt,
+        tan: envelope.event.tan,
+      });
+    };
+    this.#context.subscriptions.tan = runtime?.onTanEvent
+      ? runtime.onTanEvent(listener)
+      : this.#context.runtime.runtimeSession()?.onTanEvent?.(listener);
   }
 
   #bindBtw(): void {

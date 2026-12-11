@@ -36,6 +36,7 @@ export type UpgradeOperation =
 	| {
 			kind: "session.import.list";
 			source: ForeignSource;
+			scope?: "project" | "all";
 	  }
 	| {
 			kind: "session.import.preview";
@@ -48,6 +49,9 @@ export type UpgradeOperation =
 			sourceId: string;
 			fallbackCwd?: string;
 			fallbackWorkspaceId?: string;
+			targetWorkspaceId?: string;
+			targetCwd?: string;
+			triggerTurn?: false;
 	  }
 	| {
 			kind: "runtime.auth.get";
@@ -107,6 +111,9 @@ export interface ForeignSessionSummary {
 	title: string;
 	directoryName: string;
 	cwdExists: boolean;
+	matchesCurrentProject?: boolean;
+	model?: string;
+	thinkingLevel?: string;
 	modifiedAt: string;
 	messageCount?: number;
 	firstMessage?: string;
