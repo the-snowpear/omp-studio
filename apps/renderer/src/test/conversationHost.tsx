@@ -55,7 +55,10 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
     };
     const publishModel = (model = selector, preset?: CommandInput<"session.create">, rebindTo?: string) => {
       const sessionId = rebindTo ?? current.snapshot?.sessionId ?? scope?.sessionId ?? `chosen-session-${++fresh}`;
-      const snapshot = { ...fixture.snapshot!, sessionId: sessionId as never, runtimeId: `runtime:${sessionId}` as never,
+      // A session rebind in this transport keeps the worker and its pending receipts.
+      // Only a cold transport needs to establish a new Runtime identity.
+      const runtimeId = current.snapshot?.runtimeId ?? `runtime:${sessionId}` as never;
+      const snapshot = { ...fixture.snapshot!, sessionId: sessionId as never, runtimeId,
         stateVersion: ((current.snapshot?.stateVersion ?? 0) + 1) as never,
         model: {
           selector: model, provider: "test", id: "chosen",
@@ -64,11 +67,7 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
         },
         approvalMode: preset?.approvalMode ?? fixture.snapshot!.approvalMode };
       const runtime = { ...fixture.runtime, runtimeId: snapshot.runtimeId, runtimeEpoch: snapshot.runtimeEpoch };
-      // A new worker can replace a previously connected session. Publish its
-      // identity before the snapshot, just as the host does on rebind.
-      if (runtime.runtimeId !== current.runtime.runtimeId || runtime.runtimeEpoch !== current.runtime.runtimeEpoch) {
-        emit({ kind: "runtime.changed", connection: runtime });
-      }
+      if (!current.snapshot) emit({ kind: "runtime.changed", connection: runtime });
       current = { ...current, runtime, capabilityManifest: manifest, snapshot, stateVersion: snapshot.stateVersion, cursor: String(cursor) as never };
       emit({ kind: "snapshot", snapshot });
       return snapshot;
