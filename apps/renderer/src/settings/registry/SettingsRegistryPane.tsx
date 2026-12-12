@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
 import type { SettingsRegistryItem, SettingsRegistryResultMap, SettingsRegistryScope, SettingsRegistryValue } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../../AppSelect";
@@ -108,13 +108,19 @@ export function useSettingsRegistry(): RegistryState {
 }
 
 /** A missing capability keeps existing older-Runtime entrypoints rather than probing unknown operations. */
-export function SettingsRegistryPane({ group, fallback, exclude = registryCustomSettingIds }: { group: ActiveSettingsGroup; fallback?: ReactNode; exclude?: ReadonlySet<string> }) {
+export function SettingsRegistryPane({ group, inspectBackend, fallback, exclude = registryCustomSettingIds }: { group: ActiveSettingsGroup; inspectBackend?: "hindsight" | "mnemopi" | undefined; fallback?: ReactNode; exclude?: ReadonlySet<string> }) {
   const state = useSettingsRegistry();
   const { t } = useI18n(), { preview, marks } = usePreviewMode();
   const [scope, setScope] = useSettingsScope();
   const sharedScope = useHasSettingsScope();
   if (!state.modern) return <>{fallback}</>;
-  const rows = state.items.filter(item => settingsRegistryGroup(item) === group && !exclude.has(item.id));
+  const backend = state.items.find(item => item.id === "memory.backend")?.configuredValue;
+  const rows = state.items.filter(item => {
+    if (settingsRegistryGroup(item) !== group || exclude.has(item.id)) return false;
+    if (backend === undefined) return true;
+    const domain = item.id.split(".", 1)[0];
+    return (domain !== "hindsight" && domain !== "mnemopi") || domain === backend || domain === inspectBackend;
+  });
   return <section className="feature-settings" aria-label={t("settings.registry.title")}>
     {!sharedScope ? <label className="small muted">{t("settings.registry.scope")}<AppSelect className="select" aria-label={t("settings.registry.scope")} value={scope} onChange={event => setScope(event.target.value as SettingsRegistryScope)}><option value="global">{t("settings.registry.global")}</option><option value="session">{t("settings.registry.session")}</option></AppSelect></label> : null}
     {preview && marks ? <span className="feature-eyebrow">{t("common.demo")}</span> : null}
@@ -132,7 +138,7 @@ function RegistryRow({ item, scope, state }: { item: SettingsRegistryItem; scope
   const format = (next: SettingsRegistryValue) => next === null ? "" : typeof next === "object" ? JSON.stringify(next, null, 2) : String(next);
   const serialized = format(value);
   const [draft, setDraft] = useState(item.secret ? "" : serialized), [jsonError, setJsonError] = useState(false);
-  useEffect(() => { setDraft(item.secret ? "" : serialized); setJsonError(false); }, [item.secret, serialized, scope]);
+  useLayoutEffect(() => { setDraft(item.secret ? "" : serialized); setJsonError(false); }, [item.secret, serialized, scope]);
   const readOnly = item.scopePolicy === "read_only";
   const wrongScope = item.scopePolicy === "global_only" && scope === "session";
   const disabled = readOnly || wrongScope || state.busy || state.loading || !state.supports("settings.value.set");

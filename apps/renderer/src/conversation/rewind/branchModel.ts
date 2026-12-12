@@ -19,14 +19,17 @@ export function branchRows(graph: SessionBranchGraph): BranchRow[] {
   const roots = graph.nodes.filter(node => node.parentId === null || !known.has(node.parentId));
   const rows: BranchRow[] = [];
   const seen = new Set<string>();
-  const visit = (node: SessionBranchGraphNode, depth: number, forkChild: boolean) => {
-    if (seen.has(node.id)) return;
-    seen.add(node.id);
-    rows.push({ node, depth, forkChild });
-    const kids = children.get(node.id) ?? [];
-    kids.forEach((child, index) => visit(child, index === 0 ? depth : depth + 1, index > 0));
-  };
-  roots.forEach(root => visit(root, 0, false));
+  const pending = roots.reverse().map(node => ({ node, depth: 0, forkChild: false }));
+  while (pending.length) {
+    const row = pending.pop()!;
+    if (seen.has(row.node.id)) continue;
+    seen.add(row.node.id);
+    rows.push(row);
+    const kids = children.get(row.node.id) ?? [];
+    for (let index = kids.length - 1; index >= 0; index--) {
+      pending.push({ node: kids[index]!, depth: row.depth + Number(index > 0), forkChild: index > 0 });
+    }
+  }
   return rows;
 }
 
@@ -39,15 +42,14 @@ export type Granularity = NonNullable<SessionRewindTargetOptions["granularity"]>
 
 /** The finest rewind point a node allows; the Runtime decides the rest. */
 export function granularitiesFor(node: SessionBranchGraphNode, fine: boolean): Granularity[] {
-  if (!fine) return ["turn"];
-  switch (node.kind) {
-    case "user": return ["turn", "message"];
-    case "thinking": return ["thinking", "message", "turn"];
-    case "assistantText": return ["assistantText", "message", "turn"];
-    case "toolCall": return node.toolCallId ? ["toolCall", "message", "turn"] : ["message", "turn"];
-    case "ask": return ["message", "turn"];
-    default: return ["turn"];
+  const turn = node.kind === "user" && node.onActivePath;
+  if (!fine) return turn ? ["turn"] : [];
+  if (turn) return ["turn", "message"];
+  if (node.blockIndex !== undefined && (node.kind === "thinking" || node.kind === "assistantText")) {
+    return [node.kind, "message"];
   }
+  if (node.kind === "toolCall" && node.toolCallId && node.blockIndex !== undefined) return ["toolCall", "message"];
+  return ["message"];
 }
 
 export function rewindTarget(node: SessionBranchGraphNode, granularity: Granularity): { targetId: string } & SessionRewindTargetOptions {

@@ -82,8 +82,8 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     );
     if (!bound.ok) { context.onBindError(bound.error); return false; }
     const sessionId = await context.prepareSession?.() ?? context.sessionId;
-    if (bound.name.startsWith("session.schedule.") || bound.name.startsWith("session.sampling.")) {
-      return context.onTyped({ ...bound, input: { ...bound.input, sessionId } });
+    if (bound.name === "secrets.session.remove" || bound.name.startsWith("session.schedule.") || bound.name.startsWith("session.sampling.")) {
+      return context.onTyped({ name: bound.name, input: { ...bound.input, sessionId } });
     }
     return context.onTyped(bound);
   }

@@ -7,6 +7,7 @@
 .mf-point { cursor: pointer; outline: none; }
 .mf-point circle { fill: var(--surface); stroke: var(--text-3); stroke-width: 1.5; transition: r var(--dur-fast) var(--ease-out), fill var(--dur-fast) var(--ease); }
 .mf-point.frontier circle { fill: var(--accent); stroke: var(--accent); }
+.mf-point.assigned circle { fill: var(--purple); stroke: var(--purple); }
 .mf-point.active circle, .mf-point:focus-visible circle { stroke: var(--text); stroke-width: 2; }
 .mf-label { fill: var(--text); font-size: 10.5px; pointer-events: none; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; }
 .mf-caption { display: flex; flex-direction: column; gap: var(--sp-6); font-size: var(--fs-12); min-height: 20px; }

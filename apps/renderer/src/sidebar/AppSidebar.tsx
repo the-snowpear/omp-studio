@@ -1,3 +1,7 @@
+import { Fragment } from "react";
+import { foldHistoryBranches, HistoryBranchList, HistoryBranchToggle, useBranchFold } from "../history/HistoryBranchFold";
+import { getPreviewHistory } from "../preview/fixtures";
+import type { SessionHistoryBranchSummary } from "@omp-studio/client-contract";
 import { dragConversation } from "../conversationWorkspace/drag";
 import { prefetchConversationPage } from "../conversationWorkspace/projectReads";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
@@ -600,6 +604,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                 </div>
                 {open ? (() => {
                   const limit = chrome.projectThreadLimits[project.id] ?? PROJECT_THREADS_INITIAL;
+                  const previewBranches = new Map(getPreviewHistory(zh).map(row => [row.threadId, row.branches]));
                   const threads = project.threads.filter((thread) => !chrome.hiddenPreviewThreads.has(thread.id));
                   const rows = [
                     ...newChats.filter(draft => draft.workspaceId === project.id).map(draft => ({ kind: "new-draft" as const, draft, rank: 2, updatedAt: draft.updatedAt })),
@@ -616,6 +621,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                       const completed = thread.recentlyEnded && !running && !wait && !errored;
                       const trailing = resolveThreadTrailingState({ wait, running, completed, hasDraft: draftPresence.has(thread.id), timeLabel: thread.time });
                       return (
+                      <Fragment key={thread.id}>
                       <div
                         className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
                         data-trailing-hover={trailingHoverMode(trailing)}
@@ -672,6 +678,8 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                           <button type="button" className="icon-btn" data-tip={t("history.archiveSession")} aria-label={t("history.archiveSession")} onClick={() => chrome.onArchivePreviewThread(thread.id)}><Icon name="archive" extra="sm" /></button>
                         </span>
                       </div>
+                      <SidebarBranches branches={previewBranches.get(thread.id)} onOpen={() => chrome.onSelectPreviewThread(thread.id)} />
+                      </Fragment>
                       );
                     })}
                     {visible.length < rows.length ? (
@@ -738,13 +746,14 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                       (thread) => !projectHasSession(entries, thread.sessionId) && !newChats.some(draft => draft.boundSessionId === thread.sessionId),
                     );
                     const projectDrafts = newChats.filter(draft => draft.workspaceId === workspace.workspaceId && (!draft.boundSessionId || !projectHasSession(entries, draft.boundSessionId as SessionId)));
+                    const families = foldHistoryBranches(entries, entry => entryRunning(entry) || entry.sessionId === selectedSessionId || entry.pinned === true);
                     const rows = [
                       ...projectDrafts.map(draft => ({ kind: "new-draft" as const, draft, rank: 2, updatedAt: draft.updatedAt })),
                       ...transientThreads.map(thread => ({ kind: "provisional" as const, thread, rank: thread.running ? 0 : isRecentlyCompleted(thread.sessionId) ? 1 : 2, updatedAt: 0 })),
-                      ...entries.map(entry => ({ kind: "history" as const, entry, rank: entryRunning(entry) ? 0 : isRecentlyCompleted(entry.sessionId) ? 1 : 3, updatedAt: 0 })),
+                      ...families.map(entry => ({ kind: "history" as const, entry, rank: entryRunning(entry) ? 0 : isRecentlyCompleted(entry.sessionId) ? 1 : 3, updatedAt: 0 })),
                     ].sort((a, b) => a.rank - b.rank || b.updatedAt - a.updatedAt);
                     const visible = rows.slice(0, limit);
-                    const remaining = Math.max(0, total + transientThreads.length + projectDrafts.length - visible.length);
+                    const remaining = Math.max(0, total - (entries.length - families.length) + transientThreads.length + projectDrafts.length - visible.length);
                     return (<>
                       {visible.map(row => {
                         if (row.kind === "new-draft") return renderDraftRow(row.draft);
@@ -856,6 +865,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                         const completed = !wait && !running && !errored && isRecentlyCompleted(entry.sessionId);
                         const trailing = resolveThreadTrailingState({ wait, running, completed, hasDraft: draftPresence.has(entry.sessionId ?? ""), timeLabel: relativeTime(entry.lastActiveAt, zh) });
                         return (
+                        <Fragment key={entry.historyId}>
                         <div
                           className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
                           data-trailing-hover={trailingHoverMode(trailing)}
@@ -929,6 +939,8 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                             ><Icon name="archive" extra="sm" /></button>
                           </span>
                         </div>
+                        <SidebarBranches branches={entry.branches} onOpen={branch => chrome.onSelectThread(entry, workspace.workspaceId, branch)} />
+                        </Fragment>
                         );
                       })}
                       {remaining > 0 ? (
@@ -1325,4 +1337,16 @@ function SidebarFilesPanelBody({ id, visible, chrome, client }: { id: PanelId; v
       </div>
     </section>
   );
+}
+
+function SidebarBranches({ branches, onOpen }: {
+  branches: readonly SessionHistoryBranchSummary[] | undefined;
+  onOpen: (branch: SessionHistoryBranchSummary) => void;
+}) {
+  const fold = useBranchFold();
+  if (!branches || branches.length < 2) return null;
+  return <div className="sidebar-branches">
+    <HistoryBranchToggle count={branches.length} open={fold.open} controls={fold.id} onToggle={fold.toggle} />
+    {fold.open && <HistoryBranchList id={fold.id} branches={branches} onOpen={onOpen} />}
+  </div>;
 }

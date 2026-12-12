@@ -60,7 +60,7 @@ export function isRuntimeAtLeast(version: string | undefined, minimum = RUNTIME_
 
 /**
  * A manifest entry wins over the version: a Runtime may report the release but
- * grade one capability `unavailable` (for example on a platform it cannot serve).
+ * lack an optional operation. Only snapshot-only fields use the version fallback.
  */
 export function resolveRuntimeCapabilities({ version, manifest, preview = false }: {
   version: string | undefined;
@@ -76,7 +76,7 @@ export function resolveRuntimeCapabilities({ version, manifest, preview = false 
       if (preview) return true;
       const grade = grades.get(feature);
       if (grade !== undefined) return grade !== "unavailable";
-      return runtime195;
+      return runtime195 && (!manifest || feature === "session.capabilities" || feature === "request.stall");
     },
   };
 }

@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { SessionHistoryBranchSummary } from "@omp-studio/client-contract";
+import type { SessionHistoryEntry, SessionHistoryBranchSummary } from "@omp-studio/client-contract";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import "./historyBranchFold.css";
@@ -32,4 +32,16 @@ export function useBranchFold() {
   const id = useId();
   const [open, setOpen] = useState(false);
   return { id, open, toggle: () => setOpen(value => !value) };
+}
+
+/** Only fold children whose parent and navigation target are both in the current result. */
+export function foldHistoryBranches(entries: readonly SessionHistoryEntry[], keep?: (entry: SessionHistoryEntry) => boolean) {
+  const covered = new Set<string>();
+  for (const entry of entries) {
+    if (!entry.branches || entry.branches.length < 2) continue;
+    for (const branch of entry.branches) {
+      if (branch.sessionId && branch.sessionId !== entry.sessionId) covered.add(branch.sessionId);
+    }
+  }
+  return entries.filter(entry => !entry.sessionId || !covered.has(entry.sessionId) || keep?.(entry));
 }

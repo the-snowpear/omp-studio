@@ -156,7 +156,10 @@ describe("CapabilitiesPage command manifest", () => {
     await act(async () => { harness.complete(); });
     expect(harness.calls.map(request => [request.commandName, request.input]))
       .toEqual([["operator.invoke", { commandId: "builtin.compact" }], ["operator.invoke", { commandId: "builtin.commit" }]]);
-    for (const name of ["move", "session-title.ensure", "review"]) {
+    // Move can now run without a path and opens the native directory picker.
+    const move = document.querySelector<HTMLElement>('[data-name="/move"]')!;
+    expect(within(move).getByRole<HTMLButtonElement>("button", { name: "执行" }).disabled).toBe(false);
+    for (const name of ["session-title.ensure", "review"]) {
       const row = document.querySelector<HTMLElement>(`[data-name="/${name}"]`)!;
       const run = within(row).getByRole<HTMLButtonElement>("button", { name: "执行" });
       expect(run.disabled).toBe(true);

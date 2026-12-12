@@ -37,7 +37,7 @@ export function RewindOptionsPanel({ node, granularities, choices, onChange, pre
         {granularities.map(value => <option key={value} value={value}>{t(`r195.branch.gran.${value}`)}</option>)}
       </AppSelect>
     </label>
-    {granularities.length < 2 ? <p className="muted small">{t("r195.branch.turnOnly")}</p> : null}
+    {granularities.length === 1 && granularities[0] === "turn" ? <p className="muted small">{t("r195.branch.turnOnly")}</p> : null}
     <div className="bm-switches">
       {streaming ? <SwitchRow checked={choices.stopInFlight} onChange={value => set("stopInFlight", value)} label={t("r195.branch.stopInFlight")} /> : null}
       <SwitchRow checked={choices.summarizeBranch} onChange={value => set("summarizeBranch", value)} label={t("r195.branch.summarize")} />
@@ -46,7 +46,7 @@ export function RewindOptionsPanel({ node, granularities, choices, onChange, pre
     </div>
     {choices.summarizeBranch ? <label className="r195-field">
       <span>{t("r195.branch.summaryInstructions")}</span>
-      <textarea rows={2} value={choices.summaryInstructions} placeholder={t("r195.branch.summaryPlaceholder")} onChange={event => set("summaryInstructions", event.target.value)} />
+      <textarea className="input" rows={2} value={choices.summaryInstructions} placeholder={t("r195.branch.summaryPlaceholder")} onChange={event => set("summaryInstructions", event.target.value)} />
     </label> : null}
     <div className="bm-impact" role="status" aria-live="polite">
       {loading ? <span className="bm-impact-skeleton" /> : preview ? <>

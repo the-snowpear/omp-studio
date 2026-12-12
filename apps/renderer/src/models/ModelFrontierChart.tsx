@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react";
-import type { ModelProviderRecord } from "@omp-studio/client-contract";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { ModelProviderRecord, ModelRoleRecord } from "@omp-studio/client-contract";
 import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import "./modelFrontier.css";
 
-export type FrontierPoint = { selector: string; name: string; provider: string; price: number; score: number };
+export type FrontierPoint = { selector: string; name: string; provider: string; price: number; score: number; roles?: string[] };
 
 /** Blended price per million tokens: (3 × input + output) / 4. */
 export function blendedPrice(input: number | undefined, output: number | undefined): number | undefined {
@@ -21,8 +21,13 @@ export function paretoFrontier(points: readonly FrontierPoint[]): FrontierPoint[
   return frontier;
 }
 
-export function frontierPoints(providers: readonly ModelProviderRecord[]): { points: FrontierPoint[]; skipped: Array<{ selector: string; name: string; reason: "score" | "price" }> } {
-  const points: FrontierPoint[] = [];
+type ChartProps = { providers: readonly ModelProviderRecord[]; roles?: readonly ModelRoleRecord[] | undefined };
+export function frontierPoints(providers: readonly ModelProviderRecord[], roles: readonly ModelRoleRecord[] = []): { points: FrontierPoint[]; skipped: Array<{ selector: string; name: string; reason: "score" | "price" }> } {
+  const groups = new Map<string, FrontierPoint[]>();
+  const assigned = new Map<string, string[]>();
+  for (const role of roles) {
+    if (role.primary) assigned.set(role.primary, [...(assigned.get(role.primary) ?? []), role.name]);
+  }
   const skipped: Array<{ selector: string; name: string; reason: "score" | "price" }> = [];
   for (const provider of providers) {
     if (!provider.enabled) continue;
@@ -31,10 +36,21 @@ export function frontierPoints(providers: readonly ModelProviderRecord[]): { poi
       const price = model.pricingStatus === "unknown" || model.pricingStatus === "variable" ? undefined
         : model.pricingStatus === "free" || model.pricingStatus === "included" ? blendedPrice(model.cost?.input ?? 0, model.cost?.output ?? 0) : blendedPrice(model.cost?.input, model.cost?.output);
       if (model.intelligenceScore === undefined) { skipped.push({ selector: model.selector, name: model.name, reason: "score" }); continue; }
-      if (price === undefined) { skipped.push({ selector: model.selector, name: model.name, reason: "price" }); continue; }
-      points.push({ selector: model.selector, name: model.name, provider: provider.name, price, score: model.intelligenceScore });
+      if (price === undefined || price <= 0) { skipped.push({ selector: model.selector, name: model.name, reason: "price" }); continue; }
+      const key = model.id.split("/").at(-1)!.toLowerCase();
+      const routes = groups.get(key) ?? [];
+      routes.push({ selector: model.selector, name: model.name, provider: provider.name, price, score: model.intelligenceScore, roles: assigned.get(model.selector) ?? [] });
+      groups.set(key, routes);
     }
   }
+  // Match the Runtime's modal route price, choosing the lower price on a tie.
+  const points = Array.from(groups.values(), routes => {
+    const counts = new Map<number, number>();
+    for (const route of routes) counts.set(route.price, (counts.get(route.price) ?? 0) + 1);
+    const price = [...counts].sort(([a, n], [b, m]) => m - n || a - b)[0]![0];
+    const preferred = routes.find(route => route.roles?.length) ?? routes[0]!;
+    return { ...preferred, price, roles: routes.flatMap(route => route.roles ?? []), provider: [...new Set(routes.map(route => route.provider))].join(", ") };
+  });
   return { points, skipped };
 }
 
@@ -51,14 +67,14 @@ const W = 640, H = 300, PAD = { l: 44, r: 16, t: 14, b: 34 };
  * blended price on a log scale, the y axis the Runtime's intelligence score;
  * the line joins the models nothing else beats on both.
  */
-export function ModelFrontierChart({ providers, highlight, onPick }: { providers: readonly ModelProviderRecord[]; highlight?: string; onPick?: (selector: string) => void }) {
+export function ModelFrontierChart({ providers, roles, highlight, onPick }: ChartProps & { highlight?: string; onPick?: (selector: string) => void }) {
   const { t, resolvedLanguage } = useI18n();
-  const { points, skipped } = useMemo(() => frontierPoints(providers), [providers]);
+  const { points, skipped } = useMemo(() => frontierPoints(providers, roles), [providers, roles]);
   const frontier = useMemo(() => paretoFrontier(points), [points]);
   const onFrontier = useMemo(() => new Set(frontier.map(point => point.selector)), [frontier]);
   const [hover, setHover] = useState<string>();
   if (!points.length) return <div className="mf-empty muted small">{t("r195.frontier.empty")}</div>;
-  const floor = 0.01;
+  const floor = Number.MIN_VALUE;
   const xs = points.map(point => Math.max(floor, point.price));
   const minX = Math.log10(Math.min(...xs)) - 0.15, maxX = Math.log10(Math.max(...xs)) + 0.15;
   const ys = points.map(point => point.score);
@@ -80,7 +96,7 @@ export function ModelFrontierChart({ providers, highlight, onPick }: { providers
       {frontier.length > 1 ? <polyline className="mf-line" points={frontier.map(point => `${sx(point.price)},${sy(point.score)}`).join(" ")} /> : null}
       {points.map(point => {
         const active = point.selector === (hover ?? highlight);
-        return <g key={point.selector} className={`mf-point${onFrontier.has(point.selector) ? " frontier" : ""}${active ? " active" : ""}`}
+        return <g key={point.selector} className={`mf-point${point.roles?.length ? " assigned" : ""}${onFrontier.has(point.selector) ? " frontier" : ""}${active ? " active" : ""}`}
           tabIndex={0} role="button" aria-label={`${point.name} · ${money(point.price)} · ${point.score}`}
           onMouseEnter={() => setHover(point.selector)} onMouseLeave={() => setHover(undefined)} onFocus={() => setHover(point.selector)} onBlur={() => setHover(undefined)}
           onClick={() => onPick?.(point.selector)} onKeyDown={event => { if (event.key === "Enter") onPick?.(point.selector); }}>
@@ -90,8 +106,8 @@ export function ModelFrontierChart({ providers, highlight, onPick }: { providers
       })}
     </svg>
     <figcaption className="mf-caption">
-      {hovered ? <span className="mf-detail"><strong>{hovered.name}</strong><span className="muted">{hovered.provider}</span><span>{t("r195.frontier.price", { price: money(hovered.price) })}</span><span>{t("r195.frontier.score", { score: hovered.score })}</span>{onFrontier.has(hovered.selector) ? <span className="r195-pill green">{t("r195.frontier.onLine")}</span> : null}</span>
-        : <span className="muted">{t("r195.frontier.hint")}</span>}
+      {hovered ? <span className="mf-detail"><strong>{hovered.name}</strong>{hovered.roles?.length ? <span className="chip purple xs">{hovered.roles.join(" · ")}</span> : null}<span className="muted">{hovered.provider}</span><span>{t("r195.frontier.price", { price: money(hovered.price) })}</span><span>{t("r195.frontier.score", { score: hovered.score })}</span>{onFrontier.has(hovered.selector) ? <span className="r195-pill green">{t("r195.frontier.onLine")}</span> : null}</span>
+        : <span className="muted">{points.some(point => point.roles?.length) ? <span className="chip purple xs">{resolvedLanguage === "zh" ? "已分配" : "Assigned"}</span> : null} {t("r195.frontier.hint")}</span>}
       {skipped.length ? <details className="mf-skipped"><summary>{t("r195.frontier.skipped", { count: skipped.length })}</summary>
         <ul>{skipped.map(item => <li key={item.selector}><span className="mono">{item.name}</span><span className="muted">{item.reason === "score" ? t("r195.frontier.noScore") : t("r195.frontier.noPrice")}</span></li>)}</ul>
       </details> : null}
@@ -100,11 +116,18 @@ export function ModelFrontierChart({ providers, highlight, onPick }: { providers
 }
 
 /** Folded section for the providers tab; the chart renders only while open. */
-export function ModelFrontierSection({ providers, initiallyOpen = false }: { providers: readonly ModelProviderRecord[]; initiallyOpen?: boolean }) {
+export function ModelFrontierSection({ providers, roles, initiallyOpen = false }: ChartProps & { initiallyOpen?: boolean }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(initiallyOpen);
-  return <details id="model-frontier" className="model-native-fold mp-sec mf-sec" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+  const section = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (initiallyOpen) {
+      setOpen(true);
+      section.current?.scrollIntoView({ block: "center" });
+    }
+  }, [initiallyOpen]);
+  return <details ref={section} id="model-frontier" className="model-native-fold mp-sec mf-sec" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary data-marker="none"><h3>{t("r195.frontier.title")}</h3><Icon name="chevron-r" extra="sm" /></summary>
-    {open ? <div className="model-native-fold-body"><p className="sec-desc">{t("r195.frontier.desc")}</p><ModelFrontierChart providers={providers} /></div> : null}
+    {open ? <div className="model-native-fold-body"><p className="sec-desc">{t("r195.frontier.desc")}</p><ModelFrontierChart providers={providers} roles={roles} /></div> : null}
   </details>;
 }

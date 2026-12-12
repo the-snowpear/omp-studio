@@ -88,7 +88,7 @@ export type ShellChrome = {
   onToggleProject: (project: SelectedProject) => void;
   /** Lazy-load one project's active history when its row is expanded. */
   onLoadProjectHistory: (workspaceId: string) => void;
-  onSelectThread: (entry: SessionHistoryEntry, workspaceId?: WorkspaceId) => void;
+  onSelectThread: (entry: SessionHistoryEntry, workspaceId?: WorkspaceId, branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary) => void;
   /** Select a submitted session before its persisted history row has replaced the provisional row. */
   onSelectProvisionalThread: (thread: ProvisionalProjectThread) => void;
   onSelectPreviewProject: (id: string) => void;

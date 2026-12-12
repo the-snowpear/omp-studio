@@ -11,6 +11,7 @@ import { chipPayload, parseChipPayload } from "./ingest";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 import { useWordPrediction, type ComposerPrediction } from "./useWordPrediction";
 import { isPrimaryModifier } from "../keyboard/shortcuts";
+import { useRuntime195 } from "../client/Runtime195Context";
 import { useInputPreferences } from "./InputPreferences";
 import { isDeprecatedMentionQuery, MENTION_SCOPES, mentionScope, mentionSearch, orderMentionCandidates, scopedMentionQuery } from "./mentionScopes";
 import {
@@ -316,6 +317,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const ownerToken = useMemo(() => ({}), [ownerKey]);
   const committedOwner = useRef(ownerToken);
   const inputPreferences = useInputPreferences();
+  const sessionSecrets = useRuntime195().has("secrets.session.remove");
   const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   const { preview: previewMode } = usePreviewMode();
@@ -2175,7 +2177,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   return (
     <div ref={rootRef} className={`chip-composer${compact ? " is-compact" : ""}`} style={{position:"relative"}}>
       {secretNaming ? <SecretNamePopover key={secretNaming.chipId}
-        {...(secretNaming.original !== undefined ? { onNotSecret: async () => {
+        {...(sessionSecrets && secretNaming.original !== undefined ? { onNotSecret: async () => {
           const naming = secretNaming;
           const editor = editorRef.current;
           const element = editor && Array.from(editor.querySelectorAll<HTMLElement>(".cm-chip-secret")).find(item => parseChipPayload(item.dataset.chip ?? "")?.id === naming.chipId);

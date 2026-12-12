@@ -1,5 +1,5 @@
 import { timeTravelPreview } from "./preview/timeTravelPreview";
-import { HistoryBranchList, HistoryBranchToggle, useBranchFold } from "./history/HistoryBranchFold";
+import { foldHistoryBranches, HistoryBranchList, HistoryBranchToggle, useBranchFold } from "./history/HistoryBranchFold";
 import { CopySessionMenuItem, type SessionIdentity } from "./composer/SessionReferences";
 import { useExecutionTarget } from "./workspaces/ExecutionTargets";
 import { ResumeScopePane, type OpenPreparedSession } from "./history/ResumeScopePane";
@@ -209,7 +209,7 @@ function PreviewHistRow({
   selection,
 }: {
   row: PreviewHistoryRow;
-  onOpen: () => void;
+  onOpen: (branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary) => void;
   onAct: (kind: "resume" | "fork" | "more" | "unarchive") => void;
   onMore: (event: React.MouseEvent<HTMLButtonElement>) => void;
   selection?: RowSelection | undefined;
@@ -273,7 +273,7 @@ function HostHistRow({
   entry: SessionHistoryEntry;
   lease?: boolean | null | undefined;
   titleRow?: SessionTitleRow | undefined;
-  onOpen: () => void;
+  onOpen: (branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary) => void;
   onUnarchive: (() => void) | undefined;
   onMore: (event: React.MouseEvent<HTMLButtonElement>) => void;
   onTimeTravel: (() => void) | undefined;
@@ -312,7 +312,7 @@ function HostHistRow({
           data-tip={archived ? t("history.unarchiveFirst") : t("history.resume")}
           aria-label={t("history.resume")}
           disabled={archived}
-          onClick={onOpen}
+          onClick={() => onOpen()}
         ><Icon name="refresh" extra="sm" /></button>
         <button type="button" className="icon-btn small" disabled data-tip={t("history.forkNotImplemented")} aria-label="Fork"><Icon name="fork" extra="sm" /></button>
         {archived && onUnarchive !== undefined ? (
@@ -321,7 +321,7 @@ function HostHistRow({
         <button type="button" className="icon-btn small" data-tip={t("common.more")} aria-label={t("common.moreActions")} onClick={onMore}><Icon name="more" extra="sm" /></button>
       </div>
     </div>
-    {branches && fold.open ? <HistoryBranchList id={fold.id} branches={branches} onOpen={() => { if (!archived) onOpen(); }} /> : null}
+    {branches && fold.open ? <HistoryBranchList id={fold.id} branches={branches} onOpen={branch => { if (!archived) onOpen(branch); }} /> : null}
   </>);
 }
 
@@ -357,7 +357,7 @@ export function HistoryPage({
   onImported?: () => void;
   history?: SessionHistoryReadModel;
   onRoute: (route: PageRoute) => void;
-  onSelectThread: (entry: SessionHistoryEntry) => void;
+  onSelectThread: (entry: SessionHistoryEntry, workspaceId?: WorkspaceId, branch?: import("@omp-studio/client-contract").SessionHistoryBranchSummary) => void;
   /** 真实模式「取消归档」（session.unarchive）；预览模式下为 undefined（走演示 toast）。 */
   onUnarchive?: (entry: SessionHistoryEntry) => Promise<boolean>;
   onDeleteSession?: (entry: SessionHistoryEntry, deleteManagedArtifacts?: boolean) => Promise<boolean> | boolean;
@@ -481,9 +481,9 @@ export function HistoryPage({
   );
   const hostHistory = statusTab === "archived" && client ? archivedHistory.model : history;
   const hostRows = useMemo(
-    () => (hostHistory && deletedSessions ? withoutDeletedSessions(hostHistory, deletedSessions).entries : hostHistory?.entries ?? [])
+    () => foldHistoryBranches((hostHistory && deletedSessions ? withoutDeletedSessions(hostHistory, deletedSessions).entries : hostHistory?.entries ?? [])
       .filter((entry) => `${hostHistoryTitle(entry, t("conversation.untitledSession"))} ${entry.summary ?? ""}`.toLowerCase().includes(q))
-      .filter((entry) => matchesStatusTab(entry.status, statusTab)),
+      .filter((entry) => matchesStatusTab(entry.status, statusTab)), () => statusTab === "archived"),
     [hostHistory, deletedSessions, q, statusTab, t],
   );
   const selectableRows: readonly BatchRow[] = useMemo(() => {
@@ -726,7 +726,7 @@ export function HistoryPage({
                 selection={selectionFor(entry.historyId)}
                 lease={leases[entry.sessionId ?? ""]}
                 titleRow={titleMetadata.rows.get(entry.sessionId ?? "")}
-                onOpen={() => onSelectThread(entry)}
+                onOpen={branch => onSelectThread(entry, undefined, branch)}
                 onUnarchive={entry.status === "archived" && onUnarchive !== undefined ? () => onUnarchive(entry) : undefined}
                 onMore={(event) => openMenu(entry.historyId, event)}
                 onTimeTravel={timeTravelSettings.settings?.enabled && entry.sessionId ? () => setTimeTravelSession(entry.sessionId) : undefined}

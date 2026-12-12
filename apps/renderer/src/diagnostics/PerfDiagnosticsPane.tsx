@@ -28,7 +28,7 @@ export function PerfDiagnosticsPane({ client, sessionId, visible = true, initial
   const { preview, marks } = usePreviewMode();
   const runtime = useRuntime195();
   const supported = preview || runtime.has("diagnostics.perf.read");
-  const [days, setDays] = useState(() => Math.max(1, Math.min(90, Math.round(initialDays) || 7)));
+  const [days, setDays] = useState(() => Math.max(1, Math.min(30, Math.round(initialDays) || 7)));
   const [report, setReport] = useState<PerfSamplingReport>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -40,12 +40,13 @@ export function PerfDiagnosticsPane({ client, sessionId, visible = true, initial
   useEffect(() => {
     if (!visible || !supported) return;
     const current = ++epoch.current;
-    setLoading(true); setError("");
+    setLoading(true); setError(""); setReport(undefined); setExported(undefined);
     const load = preview
       ? new Promise<PerfSamplingReport>(resolve => window.setTimeout(() => resolve(previewPerfReport(days, Date.now())), 260))
       : client && sessionId ? client.query("diagnostics.perf.read", { sessionId, days }) as Promise<PerfSamplingReport> : Promise.reject(new Error(t("common.unavailable")));
     void load.then(value => { if (epoch.current === current) { setReport(value); setLoading(false); } },
       cause => { if (epoch.current === current) { setError(hostErrorMessage(cause, t("r195.perf.loadFailed"))); setLoading(false); } });
+    return () => { epoch.current++; };
   }, [visible, supported, preview, client, sessionId, days, revision]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const exportReport = async () => {
@@ -57,8 +58,7 @@ export function PerfDiagnosticsPane({ client, sessionId, visible = true, initial
         setExported({ id: "preview-perf", capturedAt: Date.now(), kind: "perf", asset: { artifactId: "preview-perf" as never, name: `perf-${days}d.json`, mimeType: "application/json", bytes: 18_432, sha256: "", kind: "export" } });
       } else {
         const handle = await client!.command("diagnostics.perf.export", { sessionId: sessionId!, days, anonymize: true });
-        const settled = await waitReceipt<ProcessCaptureResult | { result: ProcessCaptureResult }>(client!, handle.requestId, 60_000);
-        const result = "result" in settled ? settled.result : settled;
+        const { result } = await waitReceipt<{ result: ProcessCaptureResult }>(client!, handle.requestId, 60_000);
         setExported(result);
         await globalThis.ompStudioChrome?.exportArtifact?.({ artifactId: result.asset.artifactId });
       }
@@ -73,7 +73,7 @@ export function PerfDiagnosticsPane({ client, sessionId, visible = true, initial
   const body = !supported ? <UpgradeNotice /> : <>
     <div className="perf-toolbar">
       <div className="seg" role="group" aria-label={t("r195.perf.range")}>
-        {RANGES.map(value => <button key={value} type="button" className={value === days ? "active" : ""} aria-pressed={value === days} onClick={() => setDays(value)}>{t("r195.perf.days", { count: value })}</button>)}
+        {RANGES.map(value => <button key={value} type="button" className={value === days ? "active" : ""} aria-pressed={value === days} onClick={() => setDays(value)}>{value === 1 ? t("r195.perf.day") : t("r195.perf.days", { count: value })}</button>)}
       </div>
       {!RANGES.includes(days as typeof RANGES[number]) ? <span className="r195-pill">{t("r195.perf.days", { count: days })}</span> : null}
       <DemoMark marks={preview && marks} />

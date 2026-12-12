@@ -1,12 +1,11 @@
 import { useState } from "react";
-import type { StudioClient } from "@omp-studio/client-contract";
+import type { CommandResult, StudioClient } from "@omp-studio/client-contract";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { R195Dialog } from "../client/R195Dialog";
 import { DemoMark, UpgradeNotice, useRuntime195 } from "../client/Runtime195Context";
 
-type MoveResult = { moved: true; cwd: string; silent: boolean };
 
 /**
  * `/move` and `/cd`: moves the session's working directory with `session.move`.
@@ -26,7 +25,7 @@ export function MoveSessionDialog({ client, sessionId, currentCwd, initialPath =
   const { t } = useI18n();
   const runtime = useRuntime195();
   const supported = preview || runtime.has("session.move");
-  const picker = typeof window !== "undefined" ? window.ompStudioChrome?.pickDirectory : undefined;
+  const picker = !preview && typeof window !== "undefined" ? window.ompStudioChrome?.pickDirectory : undefined;
   const [path, setPath] = useState(initialPath);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -45,7 +44,7 @@ export function MoveSessionDialog({ client, sessionId, currentCwd, initialPath =
     setBusy(true); setError("");
     try {
       const handle = await client.command("session.move", { sessionId, targetPath: target });
-      const result = await waitReceipt<MoveResult>(client, handle.requestId, 30_000);
+      const { result } = await waitReceipt<CommandResult<"session.move">>(client, handle.requestId, 30_000);
       onMoved(result.cwd, result.silent);
       onClose();
     } catch (cause) { setError(hostErrorMessage(cause, t("r195.move.failed"))); }

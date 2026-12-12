@@ -55,7 +55,7 @@ export function SessionSecretsList({ channel, preview }: { channel: SecretsChann
         {items.map(item => <div className="named-secret-row" key={item.ref}>
           <Icon name="lock" extra="sm" /><code>#{item.n}</code>
           <span className="muted tiny mono">/secrets rm #{item.n}</span>
-          <button type="button" className="icon-btn small" disabled={busy} aria-label={t("r195.secrets.remove", { n: item.n })} data-tip={t("r195.secrets.remove", { n: item.n })} onClick={() => void remove(item)}><Icon name="trash" extra="sm" /></button>
+          <button type="button" className="icon-btn small" disabled={busy || !runtime.has("secrets.session.remove")} aria-label={t("r195.secrets.remove", { n: item.n })} data-tip={t("r195.secrets.remove", { n: item.n })} onClick={() => void remove(item)}><Icon name="trash" extra="sm" /></button>
         </div>)}
       </div> : <p className="muted small">{!channel && !preview ? t("r195.secrets.needSession") : t("r195.secrets.sessionEmpty")}</p>}
       {error ? <p className="r195-error" role="alert">{error}</p> : null}

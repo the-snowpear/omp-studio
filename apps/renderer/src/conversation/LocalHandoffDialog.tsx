@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
-import type { StudioClient } from "@omp-studio/client-contract";
+import type { CommandResult, StudioClient } from "@omp-studio/client-contract";
 import type { LocalHandoffBrief } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { R195Dialog } from "../client/R195Dialog";
 import { DemoMark, UpgradeNotice, useRuntime195 } from "../client/Runtime195Context";
 
-type CommitResult = { handedOff: true; sessionId: string; newSessionId: string };
 
 const PREVIEW_BRIEF = {
   zh: "## 目标\n把设置页迁移到 v19.5.0 的注册表。\n\n## 已完成\n- 删除 7 个废弃键，新增 18 个键\n- 预览数据与中英文文案已对齐\n\n## 下一步\n- 补齐扩展页的锁定原因\n- 跑 check:selects 与 check:motion",
@@ -57,7 +56,7 @@ export function LocalHandoffDialog({ client, sessionId, instructions = "", previ
     setPhase("committing"); setError("");
     try {
       const handle = await client.command("session.handoff.local.commit", { sessionId, brief });
-      const result = await waitReceipt<CommitResult>(client, handle.requestId, 60_000);
+      const { result } = await waitReceipt<CommandResult<"session.handoff.local.commit">>(client, handle.requestId, 60_000);
       onHandedOff(result.newSessionId);
       onClose();
     } catch (cause) { setError(hostErrorMessage(cause, t("r195.handoff.commitFailed"))); setPhase("ready"); }

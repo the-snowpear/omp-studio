@@ -34,6 +34,7 @@ export function useConversationTreeActions(input: {
   engine: ConversationEngine; mdi: boolean; streaming: boolean; rewindSupported: boolean; forkSupport: ForkSupport | undefined;
   rewindDisabledReason: string | undefined; forkDisabledReason: string | undefined;
   prepare: () => Promise<void>; fillComposer: (fill: UserMessageEditorFill) => void; clearQueued: () => void;
+  onOpenMap?: ((targetId: string) => void) | undefined;
   onForked: (destination: ForkDestination, mode: ForkOpenMode) => Promise<void>;
 }) {
   const { t, resolvedLanguage } = useI18n();
@@ -108,7 +109,7 @@ export function useConversationTreeActions(input: {
   }, []);
   const confirmRewind = async (operation: SessionRewindExecuteInput) => {
     const value = current.current;
-    if (value.rewindDisabledReason) throw new Error(value.rewindDisabledReason);
+    if (value.rewindDisabledReason && !(value.streaming && operation.stopInFlight)) throw new Error(value.rewindDisabledReason);
     const before = value.engine.getSnapshot().rows.find(row => row.type === "user" && row.itemId === operation.targetId);
     let fill: UserMessageEditorFill;
     let undo: (() => Promise<void>) | undefined;
@@ -120,7 +121,7 @@ export function useConversationTreeActions(input: {
       undo = async () => { tree.undo(result.rewindId); };
     } else {
       await value.prepare();
-      if (preparedRewindSupport.current ?? value.rewindSupported) {
+      if (operation.granularity || (preparedRewindSupport.current ?? value.rewindSupported)) {
         const handle = await value.client.command("session.rewind.execute", operation);
         const result = await waitReceipt<SessionRewindOutcome>(value.client, handle.requestId);
         fill = editorFillFromOutcome(result); count = result.fileRevert?.restoredPaths.length ?? 0;
@@ -176,7 +177,7 @@ export function useConversationTreeActions(input: {
     await value.onForked(destination, openMode); setRequest(null);
   };
   return {
-    rewind, forkUser, forkAssistant, forkHead, latestUser, navigate,
+    rewind, confirmRewind, forkUser, forkAssistant, forkHead, latestUser, navigate,
     navigating,
     dialog: request?.kind === "rewind" ? <RewindDialog targetId={request.targetId} supported={input.preview || input.rewindSupported || request.probe} demo={input.preview && input.marks}
       loadPreview={async () => {
@@ -192,6 +193,7 @@ export function useConversationTreeActions(input: {
         if (preparedRewindSupport.current === false) return null;
         return input.client.query("session.rewind.preview", { sessionId: input.sessionId!, targetId: request.targetId });
       }}
+      onOpenMap={input.onOpenMap ? () => { setRequest(null); input.onOpenMap?.(request.targetId); } : undefined}
       onConfirm={confirmRewind} onCancel={() => setRequest(null)} />
       : request?.kind === "fork" ? <ForkDialog source={request.source} text={request.text} mdi={input.mdi} streaming={input.streaming}
         capability={request.capability} preview={input.preview} marks={input.marks} onConfirm={confirmFork} onCancel={() => setRequest(null)} /> : null,

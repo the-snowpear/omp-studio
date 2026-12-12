@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
-import type { SessionBranchComparison, SessionBranchGraph, SessionRewindPreview } from "@omp-studio/studio-protocol";
+import type { SessionBranchComparison, SessionBranchGraph, SessionRewindExecuteInput, SessionRewindPreview } from "@omp-studio/studio-protocol";
 import { Icon } from "../../icons";
 import { useI18n } from "../../i18n";
 import { hostErrorMessage, waitReceipt } from "../../hostError";
@@ -20,12 +20,14 @@ type Mode = "detail" | "compare" | "rewind";
  * left (a drawer on narrow windows); the right side shows the chosen node,
  * compares the branches out of a fork, or sets up a fine-grained rewind.
  */
-export function BranchMapDialog({ client, sessionId, preview, marks, streaming, onClose, onRewound, onOpenSession }: {
+export function BranchMapDialog({ client, sessionId, preview, marks, streaming, initialTargetId, onExecute, onClose, onRewound, onOpenSession }: {
   client: StudioClient;
   sessionId: string | undefined;
   preview: boolean;
   marks: boolean;
   streaming: boolean;
+  initialTargetId?: string | undefined;
+  onExecute?: (input: SessionRewindExecuteInput) => Promise<void>;
   onClose: () => void;
   onRewound: () => void;
   onOpenSession?: (sessionId: string) => void;
@@ -34,7 +36,10 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
   const zh = resolvedLanguage === "zh";
   const runtime = useRuntime195();
   const supported = preview || runtime.has("session.tree.graph");
-  const [graph, setGraph] = useState<SessionBranchGraph>();
+  const rewindSupported = preview || runtime.has("session.rewind.fineGrained");
+  const [snapshot, setGraph] = useState<SessionBranchGraph>();
+  const [startedAt] = useState(Date.now);
+  const graph = useMemo(() => preview ? previewBranchGraph(startedAt, zh) : snapshot, [preview, startedAt, zh, snapshot]);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<string>();
   const [mode, setMode] = useState<Mode>("detail");
@@ -49,21 +54,23 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
 
   useEffect(() => {
     if (!supported) return;
+    setComparison(undefined); setMode("detail"); setGraph(undefined);
     let alive = true;
     setError("");
     if (preview) {
-      const timer = window.setTimeout(() => { if (alive) { const value = previewBranchGraph(Date.now(), zhRef.current); setGraph(value); setSelectedId(id => id ?? value.activeLeafId ?? undefined); } }, 280);
-      return () => { alive = false; window.clearTimeout(timer); };
+      setSelectedId(id => id ?? graph?.activeLeafId ?? undefined);
+      return;
     }
     if (!sessionId) return;
     void client.query("session.tree.graph", { sessionId }).then(value => {
       if (!alive) return;
       const result = value as SessionBranchGraph;
-      setGraph(result); setSelectedId(id => id ?? result.activeLeafId ?? result.nodes[result.nodes.length - 1]?.id);
+      setGraph(result);
+      setSelectedId(result.nodes.find(node => node.messageId === initialTargetId)?.id ?? result.activeLeafId ?? result.nodes.at(-1)?.id);
     }, cause => { if (alive) setError(hostErrorMessage(cause, t("r195.branch.loadFailed"))); });
     return () => { alive = false; };
-    // The language switch must not reload or reset the map; preview text follows on reopen.
-  }, [client, preview, sessionId, supported]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Localized fixture labels change independently of the current selection.
+  }, [client, preview, sessionId, supported, initialTargetId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows = useMemo(() => graph ? branchRows(graph) : [], [graph]);
   const forks = useMemo(() => graph ? forkPoints(graph) : [], [graph]);
@@ -74,7 +81,7 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
   const select = (id: string) => { setSelectedId(id); setMode("detail"); setTreeOpen(false); setComparison(undefined); setRewindPreview(undefined); };
   const startRewind = (id = selectedId) => {
     const target = graph?.nodes.find(item => item.id === id);
-    if (!target || !graph || target.id === graph.activeLeafId) return;
+    if (!rewindSupported || !target || !graph?.supportsFineGrainedRewind || target.id === graph.activeLeafId) return;
     setSelectedId(target.id);
     setChoices(current => ({ ...current, granularity: granularitiesFor(target, graph.supportsFineGrainedRewind)[0] ?? "turn" }));
     setMode("rewind"); setTreeOpen(false);
@@ -95,6 +102,7 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
   useEffect(() => {
     if (mode !== "rewind" || !node || !graph) return;
     let alive = true;
+    setError(""); setRewindPreview(undefined);
     setPreviewing(true);
     const options = {
       ...rewindTarget(node, choices.granularity),
@@ -114,21 +122,25 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
   }, [mode, node, graph, choices.granularity, choices.stopInFlight, choices.summarizeBranch, choices.summaryInstructions, choices.reopenAsk, preview, client, sessionId, streaming]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const execute = async () => {
-    if (!node || !rewindPreview || busy) return;
+    if (!rewindSupported || !node || !rewindPreview || busy || previewing) return;
     setBusy(true); setError("");
     try {
       if (!preview) {
         const clean = rewindPreview.files.filter(file => file.status === "clean").map(file => file.path);
         const restore = choices.restoreFiles && clean.length > 0;
-        const handle = await client.command("session.rewind.execute", {
+        const operation: SessionRewindExecuteInput = {
           ...rewindTarget(node, choices.granularity),
           ...(streaming ? { stopInFlight: choices.stopInFlight } : {}),
           summarizeBranch: choices.summarizeBranch,
           ...(choices.summarizeBranch && choices.summaryInstructions.trim() ? { summaryInstructions: choices.summaryInstructions.trim() } : {}),
           ...(node.hasAskForm ? { reopenAsk: choices.reopenAsk } : {}),
           restoreFiles: restore, ...(restore ? { selectedPaths: clean } : {}), previewToken: rewindPreview.previewToken,
-        });
-        await waitReceipt(client, handle.requestId, 30_000);
+        };
+        if (onExecute) await onExecute(operation);
+        else {
+          const handle = await client.command("session.rewind.execute", operation);
+          await waitReceipt(client, handle.requestId, 30_000);
+        }
       }
       onRewound();
       onClose();
@@ -179,7 +191,7 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
             </div>
             <p className="bm-node-preview">{node.preview}</p>
             <div className="bm-actions">
-              <button type="button" className="btn small" disabled={isLeaf} data-tip={isLeaf ? t("r195.branch.isLeaf") : undefined} onClick={() => startRewind()}>
+              <button type="button" className="btn small" disabled={isLeaf || !rewindSupported || !graph?.supportsFineGrainedRewind} data-tip={!rewindSupported ? t("r195.common.upgradeRequired") : isLeaf ? t("r195.branch.isLeaf") : undefined} onClick={() => startRewind()}>
                 <Icon name="rewind" extra="sm" />{t("r195.branch.rewindHere")}
               </button>
               <button type="button" className="btn small ghost" disabled={node.branchCount < 2} data-tip={node.branchCount < 2 ? t("r195.branch.noFork") : undefined} onClick={() => void compare()}>

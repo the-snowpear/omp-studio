@@ -26,10 +26,12 @@ export function SessionImportPanel({ client, onOpen, onImported, onPreviewOpen }
   const zh = resolvedLanguage === "zh";
   const available = useUpgradeAvailable(client, preview, "session.import.execute");
   const [opened, setOpened] = useState(false);
-  const [source, setSource] = useState<ForeignSource>("claude");
+  const [allProjects, setAllProjects] = useState(false);
+  const [requestedSource, setSource] = useState<ForeignSource>("claude");
   // Antigravity (`agy`) sessions arrive with v19.5.0 Runtimes; older ones never see the tab.
   const runtime195 = useRuntime195();
   const agyAvailable = preview || runtime195.has("session.import.agy");
+  const source = !agyAvailable && requestedSource === "agy" ? "claude" : requestedSource;
   const [sessions, setSessions] = useState<ForeignSessionSummary[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [query, setQuery] = useState("");
@@ -57,15 +59,15 @@ export function SessionImportPanel({ client, onOpen, onImported, onPreviewOpen }
 
   useEffect(() => {
     const current = ++listEpoch.current;
-    setSelectedId(""); setSessions([]); setListError(""); setLoading(false);
+    setListError(""); setLoading(false);
     if (!opened || !available) return;
     if (preview) {
-      setSessions(getPreviewForeignSessions(zh).filter(item => item.source === source));
+      setSessions(getPreviewForeignSessions(zh).filter(item => item.source === source && (allProjects || item.directoryName === PREVIEW_IMPORT_WORKSPACES.find(row => row.active)?.name)));
       setWorkspaces(PREVIEW_IMPORT_WORKSPACES);
       return;
     }
-    setLoading(true);
-    void Promise.all([invokeUpgrade(client!, "session.import.list", { source }), client!.query("projects.list", {})])
+    setSessions([]); setLoading(true);
+    void Promise.all([invokeUpgrade(client!, "session.import.list", { source, ...(agyAvailable ? { scope: allProjects ? "all" as const : "project" as const } : {}) }), client!.query("projects.list", {})])
       .then(([list, projects]) => {
         if (current !== listEpoch.current) return;
         setSessions(list.sessions); setWorkspaces(projects.workspaces);
@@ -73,7 +75,7 @@ export function SessionImportPanel({ client, onOpen, onImported, onPreviewOpen }
       .catch(cause => { if (current === listEpoch.current) setListError(hostErrorMessage(cause, zh ? "读取外部会话失败" : "Could not read external sessions")); })
       .finally(() => { if (current === listEpoch.current) setLoading(false); });
     return () => { listEpoch.current++; };
-  }, [opened, available, source, preview, client, refresh, zh]);
+  }, [opened, available, source, preview, client, refresh, preview && zh, agyAvailable, allProjects]);
 
   const needle = query.trim().toLocaleLowerCase();
   const visibleSessions = sessions.filter(item => item.source === source && `${item.title} ${item.directoryName} ${item.firstMessage ?? ""}`.toLocaleLowerCase().includes(needle));
@@ -83,8 +85,12 @@ export function SessionImportPanel({ client, onOpen, onImported, onPreviewOpen }
   const summary = activeDetail?.session ?? selected;
 
   useEffect(() => {
+    setResult(undefined); setFallback(""); setImporting(false);
+  }, [opened, selected?.sourceId, source, preview]);
+
+  useEffect(() => {
     const current = ++detailEpoch.current;
-    setDetail(undefined); setResult(undefined); setFallback(""); setPreviewError(""); setImportError(""); setPreviewLoading(false); setImporting(false);
+    setDetail(undefined); setPreviewError(""); setImportError(""); setPreviewLoading(false);
     if (!opened || !selected) return;
     setPreviewLoading(true);
     const read = preview
@@ -94,7 +100,7 @@ export function SessionImportPanel({ client, onOpen, onImported, onPreviewOpen }
       .catch(cause => { if (current === detailEpoch.current) setPreviewError(hostErrorMessage(cause, zh ? "读取会话预览失败" : "Could not preview the session")); })
       .finally(() => { if (current === detailEpoch.current) setPreviewLoading(false); });
     return () => { detailEpoch.current++; };
-  }, [opened, selected, source, preview, client, previewRefresh, zh]);
+  }, [opened, selected, source, preview, client, previewRefresh, preview && zh]);
 
   async function run() {
     if (!selected || !activeDetail || !activeDetail.preview || importing || imported || (!activeDetail.session.cwdExists && !fallback)) return;
@@ -102,7 +108,7 @@ export function SessionImportPanel({ client, onOpen, onImported, onPreviewOpen }
     setImporting(true); setImportError("");
     try {
       const value = preview ? { sessionId: "demo-import", workspaceId: fallback || "demo-import-workspace" }
-        : await invokeUpgrade(client!, "session.import.execute", { source, sourceId: selected.sourceId, ...(!activeDetail.session.cwdExists ? { fallbackWorkspaceId: fallback } : {}) });
+        : await invokeUpgrade(client!, "session.import.execute", { source, sourceId: selected.sourceId, ...(agyAvailable ? { triggerTurn: false, ...(fallback ? { targetWorkspaceId: fallback } : {}) } : !activeDetail.session.cwdExists ? { fallbackWorkspaceId: fallback } : {}) });
       if (!preview) onImported?.();
       if (current === detailEpoch.current) setResult({ ...value, source, sourceId: selected.sourceId });
     } catch (cause) {
@@ -133,7 +139,7 @@ export function SessionImportPanel({ client, onOpen, onImported, onPreviewOpen }
         <div className="session-picker-intro"><p>{agyAvailable ? t("r195.import.introAgy") : zh ? "从 Claude 或 Codex 的已保存对话创建 OMP 会话。" : "Create an OMP session from a saved Claude or Codex conversation."}</p>{preview && marks ? <span className="chip gray xs">{t("common.demo")}</span> : null}</div>
         <div className="session-picker-toolbar">
           <fieldset className="session-picker-source" disabled={importing}><SlidingTabs<ForeignSource> id={`${id}-sources`} ariaLabel={zh ? "导入来源" : "Import source"} value={source} orientation="horizontal"
-            onChange={value => { setSource(value); setQuery(""); }} items={[
+            onChange={value => { setSource(value); setSelectedId(""); setQuery(""); }} items={[
               { id: "claude", label: "Claude", icon: "message", buttonId: `${id}-claude`, panelId: `${id}-claude-panel` },
               { id: "codex", label: "Codex", icon: "terminal", buttonId: `${id}-codex`, panelId: `${id}-codex-panel` },
               ...(agyAvailable ? [{ id: "agy" as const, label: SOURCE_LABEL.agy, icon: "orbit" as const, buttonId: `${id}-agy`, panelId: `${id}-agy-panel` }] : []),
@@ -141,6 +147,7 @@ export function SessionImportPanel({ client, onOpen, onImported, onPreviewOpen }
           <SessionPickerSearch value={query} onChange={setQuery} onAccept={accept} label={zh ? "搜索外部会话…" : "Search external sessions…"} listRef={listRef} inputRef={searchRef} disabled={importing} />
           <button type="button" className="icon-btn" aria-label={zh ? "刷新外部会话" : "Refresh external sessions"} data-tip={t("common.refresh")} disabled={loading || importing} onClick={() => setRefresh(value => value + 1)}><Icon name="refresh" extra="sm" /></button>
         </div>
+        {agyAvailable ? <label className="small muted"><input type="checkbox" checked={allProjects} disabled={importing} onChange={event => setAllProjects(event.target.checked)} /> {zh ? "显示所有项目的会话" : "Show sessions from all projects"}</label> : null}
         <div className="session-picker-columns" role="tabpanel" id={`${id}-${source}-panel`} aria-labelledby={`${id}-${source}`}>
           <section className="session-picker-catalog" aria-label={zh ? "外部会话" : "External sessions"}>
             <div className="session-picker-list-heading"><span>{SOURCE_LABEL[source]} {zh ? "会话" : "sessions"}</span><output aria-live="polite">{loading ? "…" : visibleSessions.length}</output></div>
@@ -159,9 +166,9 @@ export function SessionImportPanel({ client, onOpen, onImported, onPreviewOpen }
                     : activeDetail?.preview ? <MarkdownText text={activeDetail.preview} /> : <p className="tiny muted">{zh ? "这条会话没有可预览的消息。" : "This session has no messages to preview."}</p>}
               </div> : <WorkspaceEmpty icon="message" title={zh ? "选择会话查看预览" : "Select a session to preview"} />}
             </div>
-            {summary && !summary.cwdExists && !imported ? <div className="session-picker-destination"><label><span className="session-picker-missing"><Icon name="alert" extra="sm" /> {t("runtimeUpgrade.importCwd")}</span>
+            {summary && (agyAvailable || !summary.cwdExists) && !imported ? <div className="session-picker-destination"><label>{!summary.cwdExists ? <span className="session-picker-missing"><Icon name="alert" extra="sm" /> {t("runtimeUpgrade.importCwd")}</span> : zh ? "导入位置" : "Destination"}
               <AppSelect className="select" aria-label={zh ? "导入目标工作区" : "Import workspace"} value={fallback} disabled={importing} onChange={event => setFallback(event.target.value)}>
-                <option value="">{zh ? "选择目标工作区…" : "Choose a workspace…"}</option>{workspaces.map(workspace => <option key={workspace.workspaceId} value={workspace.workspaceId}>{workspace.name}{workspace.active ? zh ? " · 当前" : " · current" : ""}</option>)}
+                <option value="">{summary.cwdExists ? zh ? "原工作目录" : "Original directory" : zh ? "选择目标工作区…" : "Choose a workspace…"}</option>{workspaces.map(workspace => <option key={workspace.workspaceId} value={workspace.workspaceId}>{workspace.name}{workspace.active ? zh ? " · 当前" : " · current" : ""}</option>)}
               </AppSelect>
             </label></div> : null}
             {imported ? <div className="session-picker-result" role="status"><Icon name="check" extra="sm" /><span>{t("runtimeUpgrade.importDone")}</span></div> : null}

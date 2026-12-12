@@ -2,6 +2,7 @@ import type { ModelAntigravityReadiness, ModelAuthProvider, ModelProviderRoster,
 import type { ModelAvailability } from "@omp-studio/client-contract";
 
 export const PREVIEW_MODEL_AUTH: ModelAuthProvider[] = [
+  { id: "google-ai-ultra", loginVariant: "google-ai-ultra", name: "Google AI Ultra", available: true, authenticated: true, kind: "oauth", deviceBoundDays: 7, authStatus: "quota-exhausted", quotaExhausted: {}, credentials: [] },
   { id: "anthropic-long-lived", name: "Anthropic (1-year token)", available: true, authenticated: true, kind: "oauth", credentialProvider: "anthropic", loginVariant: "anthropic-year", credentials: [{ id: -1, label: "mira@studio.dev", type: "oauth" }] },
   { id: "openrouter", name: "OpenRouter", available: true, authenticated: true, kind: "oauth", credentials: [{ id: -8, label: "Studio", type: "oauth" }] },
   { id: "kiro", name: "Kiro", available: true, authenticated: true, kind: "oauth", loginBehavior: "add-account", credentials: [{ id: -5, label: "Studio · Builder ID", type: "oauth" }, { id: -6, label: "Team · IAM Identity Center", type: "oauth" }] },

@@ -4058,6 +4058,7 @@ const zhRaw = {
   },
   // r195:start — OMP v19.5.0 surfaces
   r195: {
+    ask: { preview: "问题预览" },
     branch: {
       kicker: "会话分支",
       title: "分支地图",
@@ -4085,10 +4086,10 @@ const zhRaw = {
       turnOnly: "当前 Runtime 只支持整轮回退。",
       gran: {
         turn: "整轮之前",
-        message: "这条消息之前",
-        thinking: "这段思考之前",
-        assistantText: "这段回答之前",
-        toolCall: "这次工具调用之前",
+        message: "保留到这条消息",
+        thinking: "保留到这段思考",
+        assistantText: "保留到这段回答",
+        toolCall: "保留这次工具调用及其结果",
       },
       stopInFlight: "先停止正在进行的回复",
       summarize: "为丢弃的分支写摘要",
@@ -4309,6 +4310,7 @@ const zhRaw = {
     perf: {
       title: "性能采样",
       range: "时间范围",
+      day: "1 天",
       days: "{count} 天",
       export: "导出报告",
       exporting: "导出中…",

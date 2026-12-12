@@ -4,14 +4,14 @@ import { DockPanel, useDockEngine } from "../dock/DockContext";
 import type { PanelDefinition, TanPanelDescriptor, TanPanelId } from "../dock/types";
 import { useI18n } from "../i18n";
 import type { TanActions } from "./TanCard";
+import { useNow } from "../client/useNow";
 import { TanPanel } from "./TanPanel";
 
 /** `tan-view:` Dock windows, one per popped-out /tan. Modeled on DiagramDockInstances. */
-export function TanDockInstances({ tans, now, actions, load, demo, marks, disabledReason }: {
+export function TanDockInstances({ tans, owner, actions, demo, marks, disabledReason }: {
   tans: Readonly<Record<string, TanSessionView>>;
-  now: number;
+  owner: string | undefined;
   actions: TanActions;
-  load?: ((descriptor: TanPanelDescriptor) => Promise<TanSessionView>) | undefined;
   demo?: boolean;
   marks?: boolean;
   disabledReason?: string | undefined;
@@ -25,14 +25,18 @@ export function TanDockInstances({ tans, now, actions, load, demo, marks, disabl
     return cache.current;
   }, [store]));
   const entries = Object.entries(views) as [TanPanelId, TanPanelDescriptor][];
+  const now = useNow(entries.some(([, descriptor]) => {
+    const tan = descriptor.sessionId === owner ? tans[descriptor.tanId] : undefined;
+    return tan?.status === "running" || !!tan?.followUps.some(f => f.status === "running");
+  }));
   const definitions = useMemo(() => entries.map(([id, descriptor]): PanelDefinition => ({
-    id, title: `/tan · ${tans[descriptor.tanId]?.name ?? descriptor.name ?? descriptor.tanId}`, icon: "sparkles", initialHeight: 520, minHeight: 240,
+    id, title: `/tan · ${(descriptor.sessionId === owner ? tans[descriptor.tanId]?.name : undefined) ?? descriptor.name ?? descriptor.tanId}`, icon: "sparkles", initialHeight: 520, minHeight: 240,
     close: { label: t("r195.tan.closeWindow"), tip: t("r195.tan.closeWindow"), run: () => store.dispatch({ type: "tan-close", panels: [id] }) },
-  })), [views, tans, store, t]);
-  useLayoutEffect(() => { setTanViewDefinitions(definitions); });
+  })), [views, tans, store, t, owner]);
+  useLayoutEffect(() => { setTanViewDefinitions(definitions); }, [setTanViewDefinitions, definitions]);
   useLayoutEffect(() => () => setTanViewDefinitions([]), [setTanViewDefinitions]);
   return <>{entries.map(([id, descriptor]) => <DockPanel key={id} id={id}>{() =>
-    <TanPanel live={tans[descriptor.tanId]} load={load ? () => load(descriptor) : undefined} now={now} actions={actions}
+    <TanPanel live={descriptor.sessionId === owner ? tans[descriptor.tanId] : undefined} now={now} actions={actions}
       demo={demo ?? false} marks={marks ?? true} disabledReason={disabledReason} />
   }</DockPanel>)}</>;
 }

@@ -1,6 +1,6 @@
 import { iconSvg } from "../icons";
 import { chipPayload, chipIconName, parseChipPayload } from "./ingest";
-import { defaultImageChipLabel, normalizeDoc } from "./serialize";
+import { defaultImageChipLabel, needsEditingSpacer, normalizeDoc } from "./serialize";
 import { splitChipLabel, type ComposerChip, type ComposerDoc, type ComposerNode, type PromptImage } from "./types";
 import { modeChipConflictsWith } from "./commands";
 
@@ -234,10 +234,8 @@ export function writeDoc(editor: HTMLElement, doc: ComposerDoc, images: Map<stri
     }
     if (node.chip.image) images.set(node.chip.id, node.chip.image);
     editor.append(createChipElement(node.chip, document, zh));
-    // Existing text already carries its intended spacing. Add the editing
-    // spacer only between/end capsules, never before the next text node.
     const next = doc.nodes[index + 1];
-    if (next?.type !== "text" && node.chip.kind !== "mode" && node.chip.kind !== "github" && node.chip.kind !== "git-commit" && node.chip.kind !== "browser" && node.chip.kind !== "session") editor.append(document.createTextNode(" "));
+    if (next?.type !== "text" && needsEditingSpacer(node.chip)) editor.append(document.createTextNode(" "));
   }
 }
 

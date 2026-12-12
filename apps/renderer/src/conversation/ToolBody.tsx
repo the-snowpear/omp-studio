@@ -108,6 +108,9 @@ function ToolMedia({ tool }: { tool: ToolView }) {
   const items = useMemo(() => computer ? computerToolMedia(tool) : [], [computer, tool]);
   const graphics = useMemo(() => new TerminalGraphicsDecoder().push(tool.result?.output ?? tool.output ?? ""), [tool.result?.output, tool.output]);
   return <>
+    {tool.status === "running" && tool.images?.length ? <div className="tc-stream-images">
+      {tool.images.map((image, index) => <img key={index} src={`data:${image.mimeType};base64,${image.data}`} width={image.width} height={image.height} alt={zh ? `图${index + 1}` : `Img${index + 1}`} />)}
+    </div> : null}
     {computer ? <ComputerToolMedia items={items} /> : toolKind(tool) !== "eval" ? <MediaList value={data?.media} /> : null}
     {graphics.images.map((image, index) => <TerminalGraphicView key={index} image={image} />)}
     {graphics.errors.map((error, index) => <p role="status" key={index}>{error}</p>)}
@@ -2014,7 +2017,13 @@ export const ToolBody = memo(function ToolBody({ tool, follow }: { tool: ToolVie
         </div>
       </aside> : declineNotice?.kind === "user-refusal" ? <p className="tc-user-refusal" role="status"><Icon name="slash" extra="xs" />{t("toolInterceptor.denied")}</p> : null}
       {refusal ? <p role="status" className="tc-label">Edit refusal · {refusal}</p> : null}
-      {inner}
+      {tool.status === "running" && tool.askPreview ? <div className="tc-ask-preview" aria-live="polite">
+        <strong>{tool.askPreview.title ?? t("r195.ask.preview")}</strong>
+        {tool.askPreview.questions.map(question => <div key={question.id}>
+          <p>{question.prompt}</p>
+          {question.options?.map((option, i) => <span className="chip gray xs" key={i}>{option}</span>)}
+        </div>)}
+      </div> : inner}
       <ToolMedia tool={tool} />
     </ToolCardLive.Provider>
   );

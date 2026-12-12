@@ -706,7 +706,7 @@ function CompactionRule({ item }: { item: Extract<TimelineRow, { type: "compacti
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const [open, setOpen] = useState(false);
-  const label = compactRuleLabel(item, zh);
+  const label = [compactRuleLabel(item, zh), item.nativeMethod, item.cold && (zh ? "冷启动" : "Cold")].filter(Boolean).join(" · ");
   const summary = (item.summary.trim() || item.shortSummary?.trim() || "");
   const foldable = compactSummaryFoldable(item, zh);
   const showBody = summary.length > 0 && (foldable ? open : summary !== label);
@@ -867,6 +867,12 @@ export const ConversationItemView = memo(function ConversationItemView({
         {...(fallbackPlan.demo === true || demo === true ? { demo: true } : {})}
       />
     );
+    const latency = row.turnLatency;
+    const timing = latency && [
+      latency.ttftMs !== undefined && `${resolvedLanguage === "zh" ? "首个 token" : "First token"} ${latency.ttftMs} ms`,
+      latency.requestId && `Request ID · ${latency.requestId}`,
+      latency.maxSilenceMs !== undefined && `${resolvedLanguage === "zh" ? "最长静默" : "Longest silence"} ${latency.maxSilenceMs} ms`,
+    ].filter(Boolean).join(" · ");
     const gallery = expandAll && !hasAssistantText(row.segments);
     const lastText = [...row.segments].reverse().find(segment => segment.type === "text");
     const displayOptions = {
@@ -886,6 +892,7 @@ export const ConversationItemView = memo(function ConversationItemView({
       return (
         <div data-item-id={row.itemId}>
           {renderAssistantSegments(row.segments, { expandAll: true, standalone: true, ...displayOptions })}
+          {row.stepSummary ? <p className="muted small">{row.stepSummary}</p> : null}
           {row.error ? <ProviderErrorDetail error={row.error} /> : null}
           {createdPlan}
           {changes}
@@ -906,6 +913,7 @@ export const ConversationItemView = memo(function ConversationItemView({
             <span className="who"><span className="role-badge a">π</span>OMP</span>
             <span className="muted">{formatTime(row.createdAt)}</span>
             <AssistantStatus status={row.status} />
+            {timing ? <span className="chip gray xs" data-tip={timing}>{latency?.totalMs !== undefined ? `${(latency.totalMs / 1000).toFixed(1)} s` : "TTFT"}</span> : null}
           </div>
         )}
         {renderAssistantSegments(row.segments, {
@@ -914,6 +922,7 @@ export const ConversationItemView = memo(function ConversationItemView({
           ...displayOptions,
           ...(!process && row.status !== "streaming" ? { allowCopy: true } : {}),
         })}
+        {row.stepSummary ? <p className="muted small">{row.stepSummary}</p> : null}
         {row.error ? <ProviderErrorDetail error={row.error} /> : null}
         {createdPlan}
         {changes}

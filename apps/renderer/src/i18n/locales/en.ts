@@ -4058,6 +4058,7 @@ export const en: LocaleDictionary = {
   },
   // r195:start — OMP v19.5.0 surfaces
   r195: {
+    ask: { preview: "Question preview" },
     branch: {
       kicker: "Session branches",
       title: "Branch map",
@@ -4085,10 +4086,10 @@ export const en: LocaleDictionary = {
       turnOnly: "This Runtime only rewinds whole turns.",
       gran: {
         turn: "Before the whole turn",
-        message: "Before this message",
-        thinking: "Before this thinking block",
-        assistantText: "Before this reply text",
-        toolCall: "Before this tool call",
+        message: "Through this message",
+        thinking: "Through this thinking block",
+        assistantText: "Through this reply text",
+        toolCall: "Keep this tool call and its result",
       },
       stopInFlight: "Stop the reply in progress first",
       summarize: "Summarize the dropped branch",
@@ -4309,6 +4310,7 @@ export const en: LocaleDictionary = {
     perf: {
       title: "Performance sampling",
       range: "Time range",
+      day: "1 day",
       days: "{count} days",
       export: "Export report",
       exporting: "Exporting…",

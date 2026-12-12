@@ -456,7 +456,7 @@ export class ConversationStore {
           const output = update.updateMode === "replace" ? update.output ?? tool.output ?? "" : (tool.output ?? "") + (update.output ?? "");
           truncated = tail.replace(output);
         }
-        this.setLiveTool(update.toolCallId, { ...tool, ...(update.presentation ? { presentation: update.presentation } : {}), ...(update.replies ? { replies: update.replies } : {}), output: tail.text, ...(update.truncated === true || truncated ? { truncated: true } : {}), ...(update.progress === undefined ? {} : { progress: update.progress }) }, tail);
+        this.setLiveTool(update.toolCallId, { ...tool, ...(update.askPreview ? { askPreview: update.askPreview } : {}), ...(update.images ? { images: update.images } : {}), ...(update.presentation ? { presentation: update.presentation } : {}), ...(update.replies ? { replies: update.replies } : {}), output: tail.text, ...(update.truncated === true || truncated ? { truncated: true } : {}), ...(update.progress === undefined ? {} : { progress: update.progress }) }, tail);
         if (this.hasItem(tool.messageId)) this.dirtyPersistedRows.add(tool.messageId);
         break;
       }

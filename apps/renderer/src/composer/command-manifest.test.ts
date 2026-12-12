@@ -230,3 +230,24 @@ it("opens session files even when the Runtime advertises no local command", () =
   expect(composerSlashExecute(snapshotFromText("/local review notes.md"), catalog, true))
     .toMatchObject({ kind: "execute", command: { name: "local", ui: "local-files" }, args: "review notes.md" });
 });
+
+it.each([
+  ["/debug request", "request-debug", undefined],
+  ["/perf 14", "perf-diagnostics", "14"],
+  ["/cd D:/project", "session-move", "D:/project"],
+  ["/handoff --local focus", "local-handoff", "focus"],
+])("opens %s through the workbench without submitting a prompt", async (text, ui, args) => {
+  const catalog = composerSlashCatalog(manifest([]), false, true);
+  const plan = composerSlashExecute(snapshotFromText(text!), catalog, false)!;
+  const onNativeUi = vi.fn();
+  await executeSlashCommand(plan.command, plan.args, { onNativeUi } as unknown as SlashExecution);
+  expect(onNativeUi).toHaveBeenCalledWith(ui, args);
+});
+
+it("routes a numbered session secret removal to the active session", async () => {
+  const catalog = composerSlashCatalog(manifest([]), false, true);
+  const plan = composerSlashExecute(snapshotFromText("/secrets rm #7"), catalog, false)!;
+  const onTyped = vi.fn();
+  await executeSlashCommand(plan.command, plan.args, { sessionId: "active", onTyped } as unknown as SlashExecution);
+  expect(onTyped).toHaveBeenCalledWith({ name: "secrets.session.remove", input: { sessionId: "active", ref: 7 } });
+});

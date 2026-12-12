@@ -2,6 +2,7 @@ import { Fragment, useLayoutEffect, useRef } from "react";
 import type { ComposerMentionCategory } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../icons";
+import { useRuntime195 } from "../client/Runtime195Context";
 import { isDeprecatedMentionQuery, MENTION_SCOPES, mentionCategory, mentionScope, mentionSearch, orderMentionCandidates } from "./mentionScopes";
 import type { MentionCandidate } from "./types";
 import "./mentionMenu.css";
@@ -69,6 +70,7 @@ export function MentionMenu({ trigger, query, items, activeIndex, emptyHint, onS
     secrets: zh ? "秘密" : "Secrets",
     skills: "Skills",
   };
+  const modern = useRuntime195().runtime195;
   const scope = trigger === "^" ? "models" : mentionScope(query);
   const search = mentionSearch(query);
   const ordered = orderMentionCandidates(items);
@@ -82,12 +84,12 @@ export function MentionMenu({ trigger, query, items, activeIndex, emptyHint, onS
   }
   return <div className="cm-mention cm-mention-palette">
     {trigger === "@" ? <div className="cm-mention-scopes" role="tablist" aria-label={zh ? "引用分类" : "Mention categories"}>
-      {MENTION_SCOPES.map(category => <button type="button" key={category} role="tab" aria-selected={(scope ?? "files") === category}
+      {MENTION_SCOPES.map(item => !modern && item === "int" ? "mcp" as const : item).map(category => <button type="button" key={category} role="tab" aria-selected={(scope ?? "files") === category}
         className={"cm-mention-scope category-" + category} onMouseDown={event => { event.preventDefault(); onScope?.(scope === category ? undefined : category); }}>
         <Icon name={ICONS[category]} extra="xs" /><span>{labels[category]}</span>
       </button>)}
     </div> : null}
-    {trigger === "@" && isDeprecatedMentionQuery(query) ? <div className="cm-mention-renamed" role="status">
+    {trigger === "@" && modern && isDeprecatedMentionQuery(query) ? <div className="cm-mention-renamed" role="status">
       <Icon name="info" extra="xs" /><span>{t("r195.mention.renamed")}</span>
       <button type="button" className="btn tiny outline" onMouseDown={event => { event.preventDefault(); onConvert?.(); }}>{t("r195.mention.convert")}</button>
     </div> : null}

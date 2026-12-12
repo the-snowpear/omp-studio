@@ -160,7 +160,8 @@ export function previewBranchGraph(now: number, zh: boolean): SessionBranchGraph
   const nodes = [
     n("u1", null, "user", zh ? "你" : "You", zh ? "把 chat 模式的输入框改成行首也能用斜杠命令" : "Let slash commands work at the start of any composer line", 46, 0, true),
     n("a1", "u1", "assistantText", "Claude", zh ? "我先读 ChipComposer 和 editorDom，确认光标所在行的取法。" : "I'll read ChipComposer and editorDom first to see how the caret line is found.", 45, 0, true, { branchCount: 2 }),
-    n("t1", "a1", "toolCall", "read", "src/composer/ChipComposer.tsx", 44, 0, true, { toolCallId: "call_read_1", toolName: "read", blockIndex: 1 }),
+    n("thought", "a1", "thinking", zh ? "思考" : "Thinking", zh ? "先确认草稿是否包含图片。" : "Check whether the draft includes images.", 45, 0, true, { blockIndex: 0 }),
+    n("t1", "thought", "toolCall", "read", "src/composer/ChipComposer.tsx", 44, 0, true, { toolCallId: "call_read_1", toolName: "read", blockIndex: 1 }),
     n("t2", "t1", "toolCall", "edit", "src/composer/editorDom.ts", 41, 0, true, { toolCallId: "call_edit_2", toolName: "edit", blockIndex: 2, branchCount: 2 }),
     n("a2", "t2", "assistantText", "Claude", zh ? "已加入 lineSlashAtCaret，回车只执行命令并保留草稿。" : "Added lineSlashAtCaret; Enter runs the command and keeps the draft.", 38, 0, true),
     n("q1", "a2", "ask", "ask", zh ? "常用命令要排在最前面吗？" : "Should recent commands come first?", 37, 0, true, { hasAskForm: true }),

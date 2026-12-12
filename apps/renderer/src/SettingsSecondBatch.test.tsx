@@ -31,23 +31,23 @@ it("finds a new key and saves the chosen edit mode to user configuration", async
   await waitFor(() => expect(onSet).toHaveBeenCalledWith("edit.mode", "replace", true));
 });
 
-it("shows only the selected memory backend in preview without writing real settings", () => {
+it("shows only the selected memory backend in preview without writing real settings", async () => {
   const onSet = page(true);
   fireEvent.click(screen.getByRole("tab", { name: "上下文与记忆" }));
-  selectOption(screen.getByRole("combobox", { name: "记忆后端" }), "hindsight");
+  selectOption(await screen.findByRole("combobox", { name: "记忆后端" }), "Hindsight");
   expect(screen.getByRole("textbox", { name: "Hindsight 服务地址" })).toBeTruthy();
-  expect(screen.getByLabelText("Hindsight 令牌")).toBeTruthy();
+  expect((screen.getByLabelText("Hindsight API 令牌") as HTMLInputElement).disabled).toBe(true);
   expect(screen.queryByRole("switch", { name: "Mnemopi 自动召回" })).toBeNull();
   expect(onSet).not.toHaveBeenCalled();
   expect(screen.queryByText("演示设置已更新。")).toBeNull();
 });
 
-it("does not offer a current-session override for the default of future sessions", () => {
+it("does not offer a current-session override for the default of future sessions", async () => {
   page(true);
   fireEvent.click(screen.getByRole("tab", { name: "任务与代理" }));
   selectOption(screen.getByRole("combobox", { name: "运行设置保存范围" }), "仅当前会话");
-  expect((screen.getByRole("switch", { name: "新会话默认进入 Plan" }) as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getByText("新会话默认模式只能保存到用户配置。")).toBeTruthy();
+  expect((await screen.findByRole("switch", { name: "新会话默认进入 Plan" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByRole("switch", { name: "新会话默认进入 Plan" }).closest("[data-setting-id]")?.textContent).toContain("此设置只能保存到用户配置。");
 });
 
 it("locates an inactive backend's searched setting without changing the backend", async () => {

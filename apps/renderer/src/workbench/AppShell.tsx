@@ -2623,6 +2623,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     const draftId = destination.hasMessages ? undefined : createDraftId();
     const owner = draftId ?? (isPreview ? destination.previewThreadId ?? destination.sessionId : destination.sessionId);
     pendingForkFills.add(draft);
+    composerDraftBook.prepareActivation(owner);
     composerDraftBook.set(owner, draft, { kind: draftId ? "new-chat" : "session", workspaceId: project });
     if (draftId) composerDraftBook.bindSession(draftId, destination.sessionId);
     if (isPreview && destination.previewThreadId && destination.hasMessages) registerPreviewForkThread(destination.previewThreadId, project, destination.keptItemIds?.length ?? 0);
@@ -3354,8 +3355,26 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     onLoadProjectHistory: (workspaceId) => {
       if (!previewMode.preview) void sessionAction(() => loadProjectHistory(workspaceId as WorkspaceId));
     },
-    onSelectThread: (entry, workspaceId) => {
-      openHistoryEntry(entry, workspaceId);
+    onSelectThread: (entry, workspaceId, branch) => {
+      if (!branch || previewMode.preview) {
+        void openHistoryEntry(entry, workspaceId);
+        return;
+      }
+      void sessionAction(() => workspaceActionQueue.enqueue(async () => {
+        try {
+          const target = branch.sessionId && branch.sessionId !== entry.sessionId
+            ? (await client.query("history.list", { ...(workspaceId ? { workspaceId } : {}), sessionId: branch.sessionId, limit: 1 })).entries.find(row => row.sessionId === branch.sessionId)
+            : entry;
+          if (!target) throw new Error(zhRef.current ? "找不到所选分支" : "The selected branch is unavailable");
+          await sessionWait(() => openHistoryEntry(target, workspaceId, { resumeForAction: true, skipQueue: true }));
+          if (branch.leafId && !branch.isActive) {
+            const handle = await client.command("session.tree.navigate", { targetId: branch.leafId, exactLeaf: true });
+            await waitReceipt(client, handle.requestId);
+          }
+        } catch (cause) {
+          setSessionActionError(hostErrorMessage(cause, zhRef.current ? "打开分支失败" : "Could not open branch"));
+        }
+      }));
     },
     onSelectProvisionalThread: openProvisionalThread,
     onPickProject: () => {

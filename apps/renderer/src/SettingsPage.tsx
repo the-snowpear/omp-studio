@@ -381,7 +381,7 @@ function SettingsPageContent({
   const groupContent = (id: GroupId) => {
     if (!registry.modern || id === "unsupported") return legacyGroupContent(id);
     const visible = group === id;
-    const settings = <SettingsRegistryPane group={id} />;
+    const settings = <SettingsRegistryPane group={id} inspectBackend={inspectBackend} />;
     const custom = <RegistryCustomControls group={id} items={registry.items} client={client} context={nativeContext} visible={visible} disabled={registry.busy || registry.loading || !registry.supports("settings.value.set")} runtime={registryRuntime} memoryTargetId={memoryTargetId} onSaved={() => { void registry.refresh(); }} save={registry.save} clear={registry.clear} onDictationModels={onDictationModels} />;
     switch (id) {
       case "general": return <><LocalSettings ctl={ctl} section="general" /><TimeTravelSettings client={client} visible={visible} />{settings}</>;

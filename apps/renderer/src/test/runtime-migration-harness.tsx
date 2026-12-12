@@ -14,6 +14,7 @@ import { AdvisorConfigPane } from "../settings/AdvisorConfigPane";
 import { LocalFilesPane } from "../capabilities/LocalFilesPane";
 import { DictationDemo } from "../preview/DictationDemo";
 import "../composer/dictation.css";
+import { secretChip } from "../composer/richTextAdapter";
 import { createContractFixtureApi } from "@omp-studio/testkit";
 import { StudioClientImpl } from "@omp-studio/client";
 import { ContextInspector } from "../contextViewer/ContextInspector";
@@ -107,6 +108,8 @@ function MigrationDraft() {
   useEffect(() => {
     editor.current!.setSnapshot(snapshotFromDoc({ nodes: [
       { type: "text", value: "Keep M7 draft " },
+      { type: "chip", chip: secretChip(previewSecretAtoms[1]!, "migration-draft", zh) },
+      { type: "text", value: " " },
       { type: "chip", chip: { id: "migration-image", kind: "image", label: "图1", image } },
     ] }));
   }, [image]);
@@ -440,7 +443,7 @@ function Harness() {
     </button>
     <PreviewModeProvider switchEnabled={preview}>
       <BackgroundProvider preview={preview} theme={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}><DockProvider definitions={WORKBENCH_PANELS} store={dock}>
-        {["m3m4", "m5", "m6"].includes(new URLSearchParams(location.search).get("surface") ?? "") ? <MigrationDraft /> : null}
+        {["m3m4", "m5", "m6", "195"].includes(new URLSearchParams(location.search).get("surface") ?? "") ? <MigrationDraft /> : null}
         <Surface />
       </DockProvider></BackgroundProvider>
     </PreviewModeProvider>

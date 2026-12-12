@@ -4,7 +4,7 @@
  * `&marks=off` hides every demo mark, `&runtime=old` (or the in-page switch)
  * simulates a Runtime older than 19.5.0, `&lang=en` starts in English.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { Runtime195Provider, UpgradeNotice } from "../client/Runtime195Context";
 import { resolveRuntimeCapabilities } from "../client/runtimeCapabilities";
@@ -19,7 +19,8 @@ import { LocalHandoffDialog } from "../conversation/LocalHandoffDialog";
 import { MoveSessionDialog } from "../conversation/MoveSessionDialog";
 import { BranchMapDialog } from "../conversation/rewind/BranchMapDialog";
 import { TanPanel } from "../tan/TanPanel";
-import type { TanActions } from "../tan/TanCard";
+import { usePreviewTans } from "../workbench/Runtime195Surfaces";
+import type { TanSessionView } from "@omp-studio/studio-protocol";
 import { RequestDebugPanel } from "../diagnostics/RequestDebugPanel";
 import { PerfDiagnosticsPane } from "../diagnostics/PerfDiagnosticsPane";
 import { ExtensionLayersPane } from "../capabilities/ExtensionLayersPane";
@@ -28,13 +29,13 @@ import { HistoryBranchList, HistoryBranchToggle, useBranchFold } from "../histor
 import { ModelFrontierChart } from "../models/ModelFrontierChart";
 import { createPreviewModelConfig } from "../preview/modelConfigFixtures";
 import { getPreviewDockAgents } from "../preview/agentDockPreview";
-import { PREVIEW_195_THREAD, previewBackgroundJobs, previewRequestStall, previewSessionCapabilities, previewTans, previewWorkTape } from "../preview/runtime195Preview";
+import { PREVIEW_195_THREAD, previewBackgroundJobs, previewRequestStall, previewSessionCapabilities, previewWorkTape } from "../preview/runtime195Preview";
 import { getPreviewHistory } from "../preview/fixtures";
 import "../agents/agents.css";
 import "./surface195Harness.css";
 
 const SESSION = "harness-195";
-const NOOP_TAN: TanActions = { followUp: async () => undefined, abort: async () => undefined };
+
 
 export function Surface195Harness({ client }: { client: StudioClient }) {
   const { t, resolvedLanguage } = useI18n();
@@ -51,10 +52,18 @@ export function Surface195Harness({ client }: { client: StudioClient }) {
   const capabilities = useMemo(() => resolveRuntimeCapabilities({ version, preview }), [version, preview]);
   const demo = preview;
   const agents = useMemo(() => demo ? getPreviewDockAgents(zh).filter(agent => agent.sharedContext || agent.source === "extension" || agent.retry) : [], [demo, zh]);
-  const tan = demo ? Object.values(previewTans(now))[0] : undefined;
+  const { tans, actions } = usePreviewTans(demo);
+  const [live, setLive] = useState<TanSessionView>();
+  useEffect(() => {
+    if (demo || old) return;
+    let active = true;
+    void client.query("tan.list", { sessionId: SESSION }).then(({ items }) => { if (active) setLive(items[0]); });
+    return () => { active = false; };
+  }, [client, demo, old]);
+  const tan = demo ? Object.values(tans).find(item => item.canFollowUp) : live;
   const history = useMemo(() => demo ? getPreviewHistory(zh).find(row => (row.branches?.length ?? 0) > 1) : undefined, [demo, zh]);
   const fold = useBranchFold();
-  const providers = useMemo(() => demo ? createPreviewModelConfig(zh).providers : [], [demo, zh]);
+  const config = useMemo(() => demo ? createPreviewModelConfig(zh) : undefined, [demo, zh]);
   const unsupported = !capabilities.runtime195;
   const blank = unsupported ? <UpgradeNotice compact /> : <p className="s195-blank muted small">{t("r195.harness.noSession")}</p>;
   const say = (text: string) => setEvent(text);
@@ -74,8 +83,8 @@ export function Surface195Harness({ client }: { client: StudioClient }) {
       </header>
 
       <section className="s195-sec"><h2>{t("r195.harness.secCaps")}</h2>
-        {demo ? <SessionCapabilitiesBar capabilities={previewSessionCapabilities(PREVIEW_195_THREAD)} onFocus={target => say(String(target))} />
-          : <SessionCapabilitiesBar capabilities={undefined} browserFallback={{ pageCount: 1, agentActive: false, title: "docs" }} onFocus={target => say(String(target))} />}
+        {demo ? <SessionCapabilitiesBar capabilities={previewSessionCapabilities(PREVIEW_195_THREAD)} onFocus={target => say(target.kind)} />
+          : <SessionCapabilitiesBar capabilities={undefined} browserFallback={{ pageCount: 1, agentActive: false, title: "docs" }} onFocus={target => say(target.kind)} />}
       </section>
 
       <section className="s195-sec"><h2>{t("r195.harness.secJobs")}</h2>
@@ -90,7 +99,7 @@ export function Surface195Harness({ client }: { client: StudioClient }) {
       </section>
 
       <section className="s195-sec"><h2>{t("r195.harness.secTan")}</h2>
-        {unsupported ? <UpgradeNotice /> : tan ? <TanPanel live={tan} now={now} actions={NOOP_TAN} demo marks={marks} /> : blank}
+        {unsupported ? <UpgradeNotice /> : tan ? <TanPanel live={tan} now={now} actions={actions} demo={demo} marks={marks} /> : blank}
       </section>
 
       <section className="s195-sec"><h2>{t("r195.harness.secSub")}</h2>
@@ -116,7 +125,7 @@ export function Surface195Harness({ client }: { client: StudioClient }) {
       </section>
 
       <section className="s195-sec"><h2>{t("r195.harness.secFrontier")}</h2>
-        {providers.length ? <ModelFrontierChart providers={providers} onPick={say} /> : blank}
+        {config ? <ModelFrontierChart providers={config.providers} roles={config.roles} onPick={say} /> : blank}
       </section>
 
       <section className="s195-sec"><h2>{t("r195.harness.secDebug")}</h2>

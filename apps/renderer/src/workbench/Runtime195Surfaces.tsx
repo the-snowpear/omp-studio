@@ -28,6 +28,7 @@ export function useRuntime195Value({ upstreamVersion, runtimeVersion, manifest, 
 
 /** Preview-only /tan store: follow-ups and aborts change the local view, never the Host. */
 export function usePreviewTans(active: boolean): { tans: Record<string, TanSessionView>; actions: Omit<TanActions, "popOut"> } {
+  const zh = useI18n().resolvedLanguage === "zh";
   const [tans, setTans] = useState<Record<string, TanSessionView>>(() => previewTans(Date.now()));
   const patch = useCallback((tanId: string, update: (tan: TanSessionView) => TanSessionView) => setTans(current => current[tanId] ? { ...current, [tanId]: update(current[tanId]!) } : current), []);
   const actions = useMemo<Omit<TanActions, "popOut">>(() => ({
@@ -36,11 +37,11 @@ export function usePreviewTans(active: boolean): { tans: Record<string, TanSessi
       patch(tan.tanId, current => ({ ...current, followUps: [...current.followUps, { id, prompt: text, status: "running", startedAt }] }));
       setTimeout(() => patch(tan.tanId, current => ({
         ...current,
-        followUps: current.followUps.map(entry => entry.id === id ? { ...entry, status: "completed", completedAt: new Date().toISOString(), reply: "Preview answer: in a real session this /tan would answer from its own context, without waking the main agent." } : entry),
+        followUps: current.followUps.map(entry => entry.id === id ? { ...entry, status: "completed", completedAt: new Date().toISOString(), reply: zh ? "锁文件中只剩测试工具链的间接引用，主应用未使用该依赖。" : "The lockfile only contains a transitive reference from the test tools. The app does not use this dependency." } : entry),
       })), 1400);
     },
     async abort(tan) { patch(tan.tanId, ({ activity: _activity, ...current }) => ({ ...current, status: "aborted", completedAt: new Date().toISOString() })); },
-  }), [patch]);
+  }), [patch, zh]);
   return { tans: active ? tans : {}, actions };
 }
 

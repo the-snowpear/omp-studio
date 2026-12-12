@@ -19,3 +19,7 @@
 .hist-branch.active .hist-branch-rail { background: var(--purple); }
 .hist-branch-prompt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hist-branch-time { color: var(--text-3); font-size: var(--fs-11); white-space: nowrap; }
+
+.sidebar-branches { min-width: 0; margin: 0 8px 4px 24px; }
+.sidebar-branches .hist-branches { margin-inline: 0; }
+.sidebar-branches .hist-branch-time { display: none; }

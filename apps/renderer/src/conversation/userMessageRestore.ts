@@ -1,6 +1,6 @@
 import type { RichTextPart } from "@omp-studio/studio-protocol";
 import { snapshotFromRichText } from "../composer/richTextAdapter";
-import { defaultImageChipLabel, displayDocFromSerializedText, snapshotFromDoc } from "../composer/serialize";
+import { needsEditingSpacer, defaultImageChipLabel, displayDocFromSerializedText, snapshotFromDoc } from "../composer/serialize";
 import { newChipId, type ComposerSnapshot } from "../composer/types";
 
 export function snapshotFromEditorFill(fill: UserMessageEditorFill, sessionId: string | undefined, zh: boolean): ComposerSnapshot {
@@ -14,6 +14,8 @@ export function snapshotFromEditorFill(fill: UserMessageEditorFill, sessionId: s
   for (const [index, image] of (fill.images ?? []).entries()) {
     if (!nodes.some(node => node.type === "chip" && node.chip.image === image)) nodes.push({ type: "chip", chip: { id: newChipId(), kind: "image", label: defaultImageChipLabel(index + 1, zh), image } });
   }
+  const last = nodes.at(-1);
+  if (last?.type === "chip" && needsEditingSpacer(last.chip)) nodes.push({ type: "text", value: " " });
   return snapshotFromDoc({ nodes });
 }
 

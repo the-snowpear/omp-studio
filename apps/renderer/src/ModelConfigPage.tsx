@@ -83,6 +83,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   }, []);
   const { t } = useI18n();
   const { preview, marks } = usePreviewMode();
+  const [openFrontier, setOpenFrontier] = useState(false);
   const [tab, setTab] = useState<McTab>("providers");
   const { shown: shownTab, phase: tabPhase, dir: tabDir } = useDeferredKey(tab, mcTabRank);
   /* First paint must not play tabpanel page-in: it stacks on the shell/page-body
@@ -400,7 +401,8 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
     if (intent.tab === "subagents" || intent.agent) setTab("subagents");
     if (intent.tab === "websearch") setTab("websearch");
     if (intent.tab === "presets" || intent.tab === "accounts") setTab(intent.tab);
-    if (intent.edit) {
+    if (intent.frontier) setOpenFrontier(true);
+    if (intent.edit || intent.frontier) {
       setTab("providers");
     }
     if (intent.assign) setAssignSel(intent.assign);
@@ -2314,7 +2316,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
               )}
               {/* Native sign-in and authorized rosters are a secondary tool here (the Accounts tab owns sign-in), so they sit after the list, folded. */}
               <NativeModelAccessPane context={modelContext} auth={nativeAuth} visible={shownTab === "providers"} selected={nativeProvider} onSelect={setNativeProvider} onChanged={() => { void refresh(); }} />
-              <ModelFrontierSection providers={providers} />
+              <ModelFrontierSection providers={providers} roles={roles} initiallyOpen={openFrontier} />
               <div className="mp-sec">
                 <h3>{t("modelConfig.providerOrderTitle")} <span className="chip-code">modelProviderOrder</span></h3>
                 <p className="sec-desc">{t("modelConfig.providerOrderSubtitle")}</p>

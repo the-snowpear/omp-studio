@@ -16,9 +16,10 @@ const POLL_MS = 1500;
 const MAX_LINES = 2000;
 
 /** `/debug request`: the live model request, its raw SSE stream, or the provider log. */
-export function RequestDebugPanel({ client, sessionId, preview, marks, available, visible }: {
+export function RequestDebugPanel({ client, sessionId, agentId, preview, marks, available, visible }: {
   client: StudioClient;
   sessionId: string | undefined;
+  agentId?: string | undefined;
   preview: boolean;
   marks: boolean;
   available: boolean;
@@ -35,13 +36,14 @@ export function RequestDebugPanel({ client, sessionId, preview, marks, available
   const scroller = useRef<HTMLDivElement>(null);
   const supported = preview || caps.has("diagnostics.request.read");
 
-  useEffect(() => { cursor.current = undefined; setLines([]); setData(null); setError(null); }, [mode, sessionId, preview]);
+  useEffect(() => { cursor.current = undefined; setLines([]); setData(null); setError(null); }, [mode, sessionId, agentId, preview, supported, available]);
   useEffect(() => {
     if (!visible || !supported) return;
     if (preview) { const sample = previewRequestDiagnostics(Date.now(), mode); setData(sample); setLines([...(mode === "raw-sse" ? sample.rawSseLines ?? [] : mode === "logs" ? sample.logLines ?? [] : [])]); return; }
     if (!available || !sessionId) return;
     let alive = true;
-    const read = () => client.query("diagnostics.request.read", { sessionId, mode, ...(cursor.current === undefined ? {} : { cursor: cursor.current }) })
+    let timer: number | undefined;
+    const read = () => client.query("diagnostics.request.read", { sessionId, mode, ...(agentId ? { agentId } : {}), ...(cursor.current === undefined ? {} : { cursor: cursor.current }) })
       .then(result => {
         if (!alive) return;
         setData(result); setError(null);
@@ -49,10 +51,13 @@ export function RequestDebugPanel({ client, sessionId, preview, marks, available
         const incoming = mode === "raw-sse" ? result.rawSseLines : mode === "logs" ? result.logLines : undefined;
         if (incoming?.length) setLines(current => [...current, ...incoming].slice(-MAX_LINES));
       }, cause => { if (alive) setError(hostErrorMessage(cause, t("r195.debug.readFailed"))); });
-    void read();
-    const timer = setInterval(read, POLL_MS);
-    return () => { alive = false; clearInterval(timer); };
-  }, [client, sessionId, mode, visible, supported, available, preview, t]);
+    const poll = async () => {
+      await read();
+      if (alive) timer = window.setTimeout(poll, POLL_MS);
+    };
+    void poll();
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [client, sessionId, agentId, mode, visible, supported, available, preview, t]);
   useEffect(() => {
     const element = scroller.current;
     if (follow && element) element.scrollTop = element.scrollHeight;
@@ -100,6 +105,7 @@ function RequestSummary({ data }: { data: LiveRequestDiagnostics }) {
     ...(data.elapsedMs !== undefined ? [[t("r195.debug.elapsed"), formatElapsed(data.elapsedMs)] as [string, string]] : []),
     [t("r195.debug.keepalive"), String(data.keepaliveCount)],
     [t("r195.debug.events"), `${data.eventCount}${data.eventsPerSecond !== undefined ? ` · ${data.eventsPerSecond.toFixed(1)}/s` : ""}`],
+    ...(data.agentId ? [["Agent", data.agentId] as [string, string]] : []),
     ...(data.requestId ? [["request id", data.requestId] as [string, string]] : []),
   ];
   return (

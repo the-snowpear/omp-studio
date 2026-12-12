@@ -132,3 +132,9 @@
 .r195-handoff-skeleton > span:nth-child(2) { width: 82%; }
 .r195-handoff-skeleton > span:nth-child(3) { width: 64%; }
 .r195-handoff-skeleton > span:nth-child(4) { width: 72%; }
+
+.tc-stream-images { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+.tc-stream-images img { object-fit: contain; max-width: min(100%, 320px); max-height: 240px; border-radius: 8px; }
+.tc-ask-preview { padding: 10px 12px; background: var(--surface-2); border-radius: 8px; overflow-wrap: anywhere; }
+.tc-ask-preview p { margin: 8px 0 4px; }
+.tc-ask-preview .chip { margin: 2px 4px 2px 0; }

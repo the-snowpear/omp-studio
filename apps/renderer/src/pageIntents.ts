@@ -22,7 +22,7 @@ export function takeCanvasIntent() {
 }
 
 export type McTab = "providers" | "roles" | "subagents" | "websearch" | "presets" | "accounts";
-export type McIntent = { tab?: McTab; edit?: string; role?: string; assign?: string; agent?: string };
+export type McIntent = { tab?: McTab; frontier?: boolean; edit?: string; role?: string; assign?: string; agent?: string };
 export type CapTab = "skills" | "plugins" | "mcp" | "extensions" | "slash" | "disassembler" | "resources";
 export type CapIntent = { tab?: CapTab; name?: string };
 export type SettingsGroupId = "general" | "appearance" | "interaction" | "voice" | "permissions" | "context" | "files" | "tasks" | "models" | "maintenance" | "unsupported" | "background" | "advanced" | "native";

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { ExtensionLayerEntry, ExtensionLayersReadResult } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
@@ -24,35 +24,46 @@ export function ExtensionLayersPane({ client, sessionId, visible }: { client: St
   const runtime = useRuntime195();
   const supported = preview || runtime.has("extensions.layers.get");
   const [scope, setScope] = useState<Scope>("global");
-  const [data, setData] = useState<ExtensionLayersReadResult | null>(null);
+  const [remote, setData] = useState<ExtensionLayersReadResult | null>(null);
+  const [demo, setDemo] = useState(previewExtensionLayers);
+  const data = preview ? demo : remote;
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
 
+  const epoch = useRef(0);
   const load = useCallback(async (nextScope: Scope) => {
-    if (preview) { setData(current => current ?? previewExtensionLayers()); return; }
+    const current = ++epoch.current;
+    if (preview) { setLoading(false); return; }
     setLoading(true); setError("");
     try {
       const result = await client.query("extensions.layers.get", { ...(sessionId ? { sessionId } : {}), scope: nextScope });
-      setData(result as ExtensionLayersReadResult);
-    } catch (cause) { setError(hostErrorMessage(cause, t("r195.ext.loadFailed"))); }
-    finally { setLoading(false); }
+      if (epoch.current === current) setData(result);
+    } catch (cause) { if (epoch.current === current) setError(hostErrorMessage(cause, t("r195.ext.loadFailed"))); }
+    finally { if (epoch.current === current) setLoading(false); }
   }, [client, preview, sessionId, t]);
 
-  useEffect(() => { if (visible && supported) void load(scope); }, [visible, supported, scope, load]);
+  useEffect(() => {
+    if (visible && supported) {
+      setError(""); setData(null);
+      void load(scope);
+    }
+    return () => { epoch.current++; };
+  }, [visible, supported, scope, load]);
 
   const toggle = async (entry: ExtensionLayerEntry, enabled: boolean) => {
     if (entry.locked) return;
     if (preview) {
-      setData(current => current && { ...current, items: current.items.map(item => item.id !== entry.id ? item : { ...item, enabled, [scope === "global" ? "globalState" : "projectState"]: enabled ? "enabled" : "disabled" }) });
+      setDemo(current => ({ ...current, items: current.items.map(item => item.id !== entry.id ? item : { ...item, enabled, [scope === "global" ? "globalState" : "projectState"]: enabled ? "enabled" : "disabled" }) }));
       return;
     }
+    const current = epoch.current;
     setPending(entry.id); setError("");
     try {
       const handle = await client.command("extensions.layers.set", { ...(sessionId ? { sessionId } : {}), id: entry.id, enabled, scope });
       await waitReceipt(client, handle.requestId, 15_000);
-      await load(scope);
+      if (current === epoch.current) await load(scope);
     } catch (cause) { setError(hostErrorMessage(cause, t("r195.ext.saveFailed"))); }
     finally { setPending(null); }
   };
@@ -94,7 +105,7 @@ export function ExtensionLayersPane({ client, sessionId, visible }: { client: St
             {item.locked ? <p className="ext-layer-lock"><Icon name="lock" extra="xs" />{t(`r195.ext.lock.${item.lockReason ?? "policy-locked"}`)}</p> : null}
           </div>
           <span data-tip={item.locked ? t(`r195.ext.lock.${item.lockReason ?? "policy-locked"}`) : undefined}>
-            <Switch checked={item.enabled} disabled={item.locked || pending !== null} label={t("r195.ext.toggle", { name: item.name })} onChange={next => void toggle(item, next)} />
+            <Switch checked={item.enabled} disabled={item.locked || pending !== null || !runtime.has("extensions.layers.set")} label={t("r195.ext.toggle", { name: item.name })} onChange={next => void toggle(item, next)} />
           </span>
         </li>;
       })}

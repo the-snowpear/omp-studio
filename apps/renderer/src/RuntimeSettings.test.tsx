@@ -73,13 +73,13 @@ describe("Runtime settings seam", () => {
     await waitFor(() => expect(onSet).toHaveBeenCalledWith("compaction.experimentalContextManagement", false, true));
   });
 
-  it("keeps autosave and quota-wait preview controls local", () => {
+  it("keeps autosave and quota-wait preview controls local", async () => {
     const onSet = vi.fn();
     renderSettings({ preview: true, runtimeSettings: { snapshot, onSet } });
     openTab("任务与代理");
-    fireEvent.click(screen.getByRole("switch", { name: "自动保存已批准计划" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "自动保存计划" }));
     openTab("模型与服务");
-    fireEvent.click(screen.getByRole("switch", { name: "等待模型额度恢复" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "等待用量重置" }));
     expect(onSet).not.toHaveBeenCalled();
   });
   it("keeps available settings disabled without a Runtime snapshot", () => {
@@ -144,34 +144,35 @@ describe("Runtime settings seam", () => {
     ]);
   }, 15000);
 
-  it("keeps preview writes local and never calls the Host callback", () => {
+  it("keeps preview writes local and never calls the Host callback", async () => {
     const onSet = vi.fn();
     renderSettings({ preview: true, runtimeSettings: { snapshot, onSet } });
     openTab("工具与终端");
-    const control = screen.getByRole("switch", { name: "自动修复编辑" });
+    const control = await screen.findByRole("switch", { name: "自动修复解析回归" });
     expect((control as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(control);
     expect(onSet).not.toHaveBeenCalled();
-    expect(screen.getByRole("status").textContent).toContain("演示");
+    expect((await screen.findAllByText("演示设置已更新。")).some(node => node.getAttribute("role") === "status")).toBe(true);
   });
 
-  it("uses the Runtime schema defaults in preview mode", () => {
+  it("uses the Runtime schema defaults in preview mode", async () => {
     renderSettings({ preview: true });
 
     openTab("工具与终端");
-    expect((screen.getByRole("switch", { name: "自动修复编辑" }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("false");
+    expect((await screen.findByRole("switch", { name: "自动修复解析回归" }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("false");
 
-    openTab("任务与代理");
-    expect((screen.getByRole("combobox", { name: "意外停止检测" }) as HTMLButtonElement).textContent).toBe("机械检测");
+    openTab("对话与输入");
+    expect((await screen.findByRole("combobox", { name: "意外停止检测" }) as HTMLButtonElement).textContent).toBe("机械检测");
     expect(screen.queryByRole("combobox", { name: "意外停止模型" })).toBeNull();
     openTab("模型与服务");
     expect(screen.queryByRole("combobox", { name: "Claude 重置券" })).toBeNull();
-    expect((screen.getByRole("spinbutton", { name: "MCP 启动等待（毫秒）" }) as HTMLInputElement).value).toBe("250");
+    openTab("权限与安全");
+    expect((await screen.findByRole("spinbutton", { name: "MCP 启动等待时间" }) as HTMLInputElement).value).toBe("250");
 
     openTab("上下文与记忆");
-    expect((screen.getByRole("switch", { name: "扩展上下文" }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("true");
-    expect((screen.getByRole("switch", { name: "异步压缩" }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("true");
-    expect((screen.getByRole("combobox", { name: "压缩方法顺序" }) as HTMLButtonElement).textContent).toBe("Remote → Snapcompact → Handoff → Shake → Soft");
+    expect((await screen.findByRole("switch", { name: "扩展上下文" }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("false");
+    expect((await screen.findByRole("switch", { name: "异步压缩" }) as HTMLButtonElement).getAttribute("aria-checked")).toBe("true");
+    expect(JSON.parse((await screen.findByRole("textbox", { name: "压缩方法顺序" }) as HTMLTextAreaElement).value)).toEqual(["remote", "snapcompact", "handoff", "spotlight", "shake", "smolscan", "soft"]);
 
     openTab("模型与服务");
     expect(screen.queryByRole("combobox", { name: "Codex code mode" })).toBeNull();
