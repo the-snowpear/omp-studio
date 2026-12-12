@@ -240,6 +240,7 @@ export class HistoryFacade {
       ...(entry.parentSessionId && { parentSessionId: entry.parentSessionId as SessionId }),
       ...(entry.rootSessionId && { rootSessionId: entry.rootSessionId as SessionId }),
       ...(entry.forkPointId && { forkPointId: entry.forkPointId }),
+      ...(entry.originLeafId && { originLeafId: entry.originLeafId }),
       ...(entry.branchCount !== undefined && { branchCount: entry.branchCount }),
       ...(entry.branches && { branches: entry.branches.map(({ sessionId: branchSession, ...branch }) => ({
         ...branch,

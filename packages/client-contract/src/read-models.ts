@@ -237,6 +237,8 @@ export interface SessionHistoryEntry {
   readonly parentSessionId?: SessionId;
   readonly rootSessionId?: SessionId;
   readonly forkPointId?: string;
+  /** Parent path whose unique suffix contains the saved fork point. */
+  readonly originLeafId?: string;
   readonly branchCount?: number;
   readonly branches?: readonly SessionHistoryBranchSummary[];
   readonly threadId: ThreadId;

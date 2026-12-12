@@ -358,7 +358,7 @@ export type HostInvokeOutcome =
   | ModelServicesCommandResultMap[keyof ModelServicesCommandResultMap];
 
 /** One session-history row as supplied by the Host-side catalog provider. */
-export interface HostCatalogEntry extends Pick<import("@omp-studio/studio-host").SessionCatalogEntry, "parentSessionId" | "rootSessionId" | "forkPointId" | "branchCount" | "branches"> {
+export interface HostCatalogEntry extends Pick<import("@omp-studio/studio-host").SessionCatalogEntry, "parentSessionId" | "rootSessionId" | "forkPointId" | "originLeafId" | "branchCount" | "branches"> {
   readonly waitingForApproval?: boolean;
   readonly lastTurnError?: boolean;
   /** Opaque OMP session identity; the facade derives all public ids from it deterministically. */

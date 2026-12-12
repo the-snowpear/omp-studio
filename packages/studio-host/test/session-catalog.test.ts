@@ -576,3 +576,35 @@ test("empty failures before compaction do not inflate the sidebar, but a partial
     assert.deepEqual((await scan()).branches?.map(branch => branch.leafId), ["continued", "partial"]);
   } finally { await fsPromises.rm(root, { recursive: true, force: true }); }
 });
+
+test("a fork follows its source path after more turns, with a shared prefix kept under the session", async t => {
+  const root = await mkdtemp(join(tmpdir(), "studio-source-path-"));
+  t.after(() => fsPromises.rm(root, { recursive: true, force: true }));
+  const message = (id: string, parentId: string | null) => ({ type: "message", id, parentId, message: { role: "user", content: id } });
+  const encode = (...rows: object[]) => rows.map(row => JSON.stringify(row)).join("\n") + "\n";
+  const save = (id: string, extra: object, ...messages: object[]) => writeFile(join(root, id + ".jsonl"),
+    encode({ type: "session", id, studioOrigin: "studio-host", cwd: root, ...extra }, ...messages));
+  await save("source", {}, message("common", null), message("left", "common"), message("right", "common"));
+  await save("child", { branchOf: "source", forkedAt: "left" }, message("x", null));
+  await save("shared", { branchOf: "source", forkedAt: "common" }, message("y", null));
+  await save("old", { parentSession: "source" }, message("z", null));
+  await save("copy", { parentSession: "source", continuationOf: "source" }, message("q", null));
+  await save("foreign", { cwd: join(root, "different"), branchOf: "source" }, message("q", null));
+  const scan = async () => new Map((await scanSessionCatalog({ sessionsRoot: root, archiveRoot: join(root, "none") }))
+    .sessions.map(row => [row.sessionId, row]));
+  const before = await scan();
+  assert.equal(before.get("child")?.originLeafId, "left");
+  assert.equal(before.get("shared")?.originLeafId, undefined);
+  assert.equal(before.get("shared")?.parentSessionId, "source");
+  assert.equal(before.get("old")?.parentSessionId, "source");
+  assert.equal(before.get("copy")?.parentSessionId, undefined);
+  assert.equal(before.get("foreign")?.parentSessionId, undefined);
+  await appendFile(join(root, "source.jsonl"), encode(message("next", "left")));
+  const after = await scan();
+  assert.equal(after.get("child")?.originLeafId, "next");
+  const local = after.get("source")?.branches?.filter(row => row.sessionId === "source");
+  assert.equal(local?.length, 2);
+  assert.equal(local?.find(row => row.isActive)?.leafId, "next");
+  await appendFile(join(root, "source.jsonl"), encode(message("alternative", "left")));
+  assert.equal((await scan()).get("child")?.originLeafId, undefined);
+});

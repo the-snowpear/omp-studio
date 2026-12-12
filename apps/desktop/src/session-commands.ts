@@ -133,6 +133,7 @@ function toCatalogEntry(entry: SessionCatalogEntry): HostCatalogEntry {
     ...(entry.parentSessionId && { parentSessionId: entry.parentSessionId }),
     ...(entry.rootSessionId && { rootSessionId: entry.rootSessionId }),
     ...(entry.forkPointId && { forkPointId: entry.forkPointId }),
+    ...(entry.originLeafId && { originLeafId: entry.originLeafId }),
     ...(entry.branchCount !== undefined && { branchCount: entry.branchCount }),
     ...(entry.branches && { branches: entry.branches }),
     modifiedAt: entry.modifiedAt,

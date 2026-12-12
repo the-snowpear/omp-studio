@@ -33,6 +33,8 @@ export interface SessionCatalogEntry {
   parentSessionId?: string;
   rootSessionId?: string;
   forkPointId?: string;
+  /** Visible path in the parent containing the fork point, when unambiguous. */
+  originLeafId?: string;
   branchCount?: number;
   branches?: readonly SessionCatalogBranch[];
   sessionId: string;
@@ -190,6 +192,8 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
     const title = sanitizeTitle(header.title);
     const createdAt = normalizeTimestamp(header.timestamp);
     return {
+      workspace: header.cwd ? workspacePathKey(header.cwd) : "",
+      nodes: activity?.nodes,
       file: archived ? join(root, relative(archiveRoot, file)) : file, parentFile: header.parentFile, branchOf: header.branchOf, forkPointId: header.forkPointId, firstPrompt: activity?.firstPrompt,
       entry: {
         sessionId: header.id,
@@ -241,13 +245,31 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
 /** Resolve only parent references found by this scan. Header paths stay private and are never opened. */
 function attachLineage(rows: ConsideredFile[], visible: Set<SessionCatalogEntry>): void {
   const entries = rows.filter((row): row is ConsideredFile & { entry: SessionCatalogEntry } => !!row.entry && visible.has(row.entry));
+  // Session ids may be reused in copied workspaces. Never join across roots.
+  const groups = new Map<string, typeof entries>();
+  for (const row of entries) {
+    const key = row.workspace ?? "";
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) attachWorkspaceLineage(group);
+}
+
+function attachWorkspaceLineage(entries: Array<ConsideredFile & { entry: SessionCatalogEntry }>): void {
   const byId = new Map(entries.map(row => [row.entry.sessionId, row]));
   const byFile = new Map(entries.flatMap(row => row.file ? [[workspacePathKey(row.file.replace(/\.gz$/u, "")), row] as const] : []));
   const parentOf = new Map<string, string>();
   for (const row of entries) {
-    const parent = (row.branchOf && byId.get(row.branchOf)) || (row.parentFile && byFile.get(workspacePathKey(row.parentFile)));
+    const parent = (row.branchOf && byId.get(row.branchOf)) ||
+      (row.parentFile && (byId.get(row.parentFile) ?? byFile.get(workspacePathKey(row.parentFile))));
     if (!parent || parent === row || row.entry.workspaceId !== parent.entry.workspaceId) continue;
     parentOf.set(row.entry.sessionId, parent.entry.sessionId);
+    if (row.forkPointId && parent.nodes && parent.entry.branches?.length) {
+      const owners = parent.pathOwners ??= indexPathOwners(parent.nodes, parent.entry.branches);
+      const origin = owners.get(row.forkPointId);
+      if (origin) row.entry.originLeafId = origin;
+    }
   }
   const families = new Map<string, Array<{ row: typeof entries[number]; depth: number }>>();
   for (const row of entries) {
@@ -272,9 +294,13 @@ function attachLineage(rows: ConsideredFile[], visible: Set<SessionCatalogEntry>
       entry.rootSessionId = root;
       if (parent) entry.parentSessionId = parent;
       if (row.forkPointId) entry.forkPointId = row.forkPointId;
+      // Keep the current leaf too. The sidebar needs the complete set of local
+      // paths even when the root also carries the History page's family list.
+      const active = entry.branches?.find(branch => branch.isActive);
       branches.push({ branchId: entry.sessionId, sessionId: entry.sessionId, ...(parent && { parentBranchId: parent }),
-        depth, firstPrompt: row.firstPrompt || entry.title || "", lastActiveAt: entry.lastActivityAt ?? entry.modifiedAt,
-        isActive: false });
+        depth, firstPrompt: active ? active.firstPrompt : row.firstPrompt || entry.title || "",
+        lastActiveAt: active?.lastActiveAt || entry.lastActivityAt || entry.modifiedAt,
+        ...(active?.leafId && { leafId: active.leafId }), isActive: !!active });
       for (const branch of entry.branches ?? []) {
         if (!branch.isActive) branches.push({ ...branch, sessionId: entry.sessionId, parentBranchId: entry.sessionId, depth: depth + 1 });
       }
@@ -285,7 +311,28 @@ function attachLineage(rows: ConsideredFile[], visible: Set<SessionCatalogEntry>
   }
 }
 
+/** Propagate each visible leaf towards its root once. A shared prefix has no
+ * unique owner. Metadata after a reply (e.g. a tool result) follows that reply. */
+function indexPathOwners(nodes: ReadonlyMap<string, ApprovalNode>, branches: readonly SessionCatalogBranch[]) {
+  const owners = new Map<string, string | null>();
+  for (const branch of branches) {
+    if (!branch.leafId) continue;
+    for (let id: string | null = branch.leafId; id; id = nodes.get(id)?.parentId ?? null) {
+      const previous = owners.get(id);
+      if (previous === null || previous === branch.leafId) break;
+      owners.set(id, previous === undefined ? branch.leafId : null);
+    }
+  }
+  for (const [id, node] of nodes) {
+    if (!node.visible && !owners.has(id) && node.parentId) owners.set(id, owners.get(node.parentId) ?? null);
+  }
+  return owners;
+}
+
 interface ConsideredFile {
+  workspace?: string | undefined;
+  nodes?: ReadonlyMap<string, ApprovalNode> | undefined;
+  pathOwners?: Map<string, string | null>;
   file?: string | undefined;
   parentFile?: string | undefined;
   branchOf?: string | undefined;
@@ -579,11 +626,12 @@ async function readSessionHeader(
     }
     if (!isRecord(value) || value.type !== "session" || typeof value.id !== "string" || value.id.length === 0) continue;
     headerTitle = typeof value.title === "string" ? value.title : undefined;
+    const fork = value.continuationOf === undefined && (value.forkTrigger !== "linked" || isRecord(value.forkBaseline));
     header = {
       id: value.id,
-      ...(typeof value.parentSession === "string" && (value.forkTrigger !== "linked" || isRecord(value.forkBaseline)) && { parentFile: value.parentSession }),
-      ...(typeof value.branchOf === "string" && { branchOf: value.branchOf }),
-      ...(typeof value.forkedAt === "string" && { forkPointId: value.forkedAt }),
+      ...(fork && typeof value.parentSession === "string" && { parentFile: value.parentSession }),
+      ...(fork && typeof value.branchOf === "string" && { branchOf: value.branchOf }),
+      ...(fork && typeof value.forkedAt === "string" && { forkPointId: value.forkedAt }),
       ...(typeof value.timestamp === "string" ? { timestamp: value.timestamp } : {}),
       ...(typeof value.studioOrigin === "string" ? { studioOrigin: value.studioOrigin } : {}),
       ...(typeof value.cwd === "string" && value.cwd.length > 0 ? { cwd: value.cwd } : {}),
@@ -670,7 +718,9 @@ function scanBranches(nodes: ReadonlyMap<string, ApprovalNode>, activeLeafId: st
   if (ends.size < 2) return [];
   return [...ends].map(leafId => {
     let firstPrompt = "";
-    for (let id: string | null = leafId; id; ) {
+    const seen = new Set<string>();
+    for (let id: string | null = leafId; id && !seen.has(id); ) {
+      seen.add(id);
       const row = nodes.get(id)!;
       if (row.prompt) firstPrompt = row.prompt;
       const parent: string | null = visibleParent.get(id) ?? null;
@@ -682,7 +732,7 @@ function scanBranches(nodes: ReadonlyMap<string, ApprovalNode>, activeLeafId: st
 }
 
 /** Read appended approval records once; polling a growing transcript must not replay its whole body. */
-async function readSessionActivity(file: string, size: number, mtime: number, forkPointId?: string): Promise<Pick<ApprovalScan, "waiting" | "lastTurnError" | "lastActivityAt" | "branches" | "firstPrompt">> {
+async function readSessionActivity(file: string, size: number, mtime: number, forkPointId?: string): Promise<Pick<ApprovalScan, "waiting" | "lastTurnError" | "lastActivityAt" | "branches" | "firstPrompt" | "nodes">> {
   const cached = approvalCache.get(file);
   if (cached?.size === size && cached.mtime === mtime) return cached;
   const append = cached !== undefined && size > cached.size;
@@ -693,7 +743,7 @@ async function readSessionActivity(file: string, size: number, mtime: number, fo
   let lastActivityAt = append ? cached.lastActivityAt : undefined;
   let firstPrompt = append ? cached.firstPrompt : undefined;
   let passedForkPoint = append ? cached.passedForkPoint : forkPointId === undefined;
-  if (size === 0) return { waiting: false, lastTurnError: false };
+  if (size === 0) return { waiting: false, lastTurnError: false, nodes };
   const input = createReadStream(file, { start: bytes, end: size - 1 });
   let parts: Buffer[] = [];
   let partBytes = 0;
