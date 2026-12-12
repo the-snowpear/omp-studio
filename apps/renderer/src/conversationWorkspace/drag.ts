@@ -92,7 +92,7 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
     const rect = detached || pointerGrab ? { x: event.clientX - bounds.x - grabX, y: event.clientY - bounds.y - grabY, width, height } : { x: sourceRect.x - bounds.x, y: sourceRect.y - bounds.y, width, height };
     directory = directoryElement?.getBoundingClientRect();
     checkpoint = store.windows.checkpoint();
-    return { rect, bounds, sourceRect };
+    return { rect, bounds, canvas: box };
   };
   const documentId = record?.id ?? (source && "ref" in source ? store.getSnapshot().documents.find(document => conversationKey(document.ref) === conversationKey(source.ref))?.id : undefined);
   const live = !!record && !!moving && !capsule;

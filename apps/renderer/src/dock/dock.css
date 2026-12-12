@@ -48,9 +48,9 @@ body.dock-modal-active .dock-menu-popover { z-index: 87; }
   min-width: 0;
   min-height: 0;
 }
-.dock-slot { box-sizing: border-box; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.dock-handoff-layer { position: fixed; top: 0; left: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+.dock-slot { position: relative; box-sizing: border-box; width: 100%; height: 100%; min-width: 0; min-height: 0; }
 /* Rail bodies share the card list's native scroll chain and clipping. */
-.dock-card-region-rail .dock-slot { position: relative; }
 .dock-panel-content[data-dock-embedded] { position: absolute; inset: 0; width: 100%; height: 100%; }
 .dock-panel-content[data-dock-embedded] :is(.dock-doc-scroll, .dock-files-content > .sb-scroll, .btw-transcript) { overscroll-behavior-y: auto; }
 .dock-icon-button,

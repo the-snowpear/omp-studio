@@ -13,6 +13,7 @@ export type DropZone = {
 };
 type Source = {
   surface: Document;
+  initialCanvas?: DOMRect | undefined;
   frame?: HTMLElement | null | undefined;
   owner?: string | undefined;
   layout?: DockLayout | undefined;
@@ -206,7 +207,8 @@ export class SpatialHitIndex {
     this.dirty = false;
     const { surface, manager, frame, layout, composer } = this.source;
     const canvas = surface.querySelector<HTMLElement>("[data-conversation-canvas]");
-    this.canvas = canvas ? this.box(canvas).rect : undefined;
+    this.canvas = this.source.initialCanvas ?? (canvas ? this.box(canvas).rect : undefined);
+    delete this.source.initialCanvas;
     if (manager && this.canvas) {
       const { width, height, x, y } = this.canvas;
       manager.geometry.canvas = { width, height, x, y };

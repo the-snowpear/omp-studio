@@ -13,7 +13,7 @@ function scrollBox(element: HTMLElement, metrics: Metrics): ScrollState {
   return state;
 }
 
-function enableRailMoves(slot: HTMLElement): void {
+function enableAtomicMoves(slot: HTMLElement): void {
   Object.defineProperty(slot, "moveBefore", { configurable: true, value: (node: Node, before: Node | null) => slot.insertBefore(node, before) });
 }
 
@@ -134,7 +134,7 @@ describe("dock wheel handoff", () => {
     release();
     list.dataset.dockCards = "rail";
     list.parentElement!.className = "dock-card-region dock-card-region-rail";
-    enableRailMoves(slot);
+    enableAtomicMoves(slot);
     const releaseRail = hosts.slot("files", slot);
     cleanups.push(releaseRail);
     expect(host.element.parentElement).toBe(slot);
@@ -149,9 +149,9 @@ describe("dock wheel handoff", () => {
     release();
     list.dataset.dockCards = "rail";
     list.parentElement!.className = "dock-card-region dock-card-region-rail";
-    enableRailMoves(slot);
+    enableAtomicMoves(slot);
     const releaseRail = hosts.slot("files", slot);
-    const detachWheel = hosts.attachRailScroll(list);
+    const detachWheel = hosts.attachEmbeddedScroll(list);
     cleanups.push(releaseRail, detachWheel);
     const inner = document.createElement("div");
     inner.style.overflowY = "auto";
@@ -177,9 +177,9 @@ describe("dock wheel handoff", () => {
     release();
     list.dataset.dockCards = "rail";
     list.parentElement!.className = "dock-card-region dock-card-region-rail";
-    enableRailMoves(slot);
+    enableAtomicMoves(slot);
     const releaseRail = hosts.slot("files", slot);
-    const detachWheel = hosts.attachRailScroll(list);
+    const detachWheel = hosts.attachEmbeddedScroll(list);
     cleanups.push(releaseRail, detachWheel);
     Object.defineProperty(list, "scrollTop", { configurable: true, get: () => column.scrollTop, set: (value: number) => { column.scrollTop = Math.round(value); } });
     const inner = document.createElement("div");
@@ -193,12 +193,40 @@ describe("dock wheel handoff", () => {
     expect(column.scrollTop).toBe(1);
   });
 
+  it("hands a live panel between slots without hiding it, then parks it if nobody claims it", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 30, 320, 240));
+    const { hosts, host, slot, release, body, pane } = fixture();
+    enableAtomicMoves(document.documentElement);
+    enableAtomicMoves(slot);
+    release();
+    const unmount = hosts.slot("files", slot);
+    hosts.flush();
+    body.scrollTop = 53;
+    unmount();
+    expect(host.element.closest(".dock-handoff-layer")).not.toBeNull();
+    expect(host.element.style.width).toBe("320px");
+    expect(host.element.hidden).toBe(false);
+    const next = document.createElement("div");
+    document.body.append(next);
+    enableAtomicMoves(next);
+    const close = hosts.slot("files", next);
+    await Promise.resolve();
+    expect(host.element.parentElement).toBe(next);
+    expect(host.element.style.width).toBe("");
+    expect(host.element.contains(pane)).toBe(true);
+    expect(body.scrollTop).toBe(53);
+    close();
+    await Promise.resolve();
+    expect(host.element.closest(".dock-parking-layer")?.hasAttribute("hidden")).toBe(true);
+    Reflect.deleteProperty(document.documentElement, "moveBefore");
+  });
+
   it("keeps the same rail body when borrowing it for a drag preview", () => {
     const { hosts, host, layer, slot, list, pane, body, release } = fixture();
     release();
     list.dataset.dockCards = "rail";
     list.parentElement!.className = "dock-card-region dock-card-region-rail";
-    enableRailMoves(slot);
+    enableAtomicMoves(slot);
     const releaseRail = hosts.slot("files", slot);
     cleanups.push(releaseRail);
     body.scrollTop = 37;
@@ -212,7 +240,7 @@ describe("dock wheel handoff", () => {
     expect(host.element.contains(pane)).toBe(true);
     expect(body.scrollTop).toBe(37);
     releaseRail();
-    expect(host.element.parentElement).toBe(layer);
+    expect(host.element.parentElement?.className).toBe("dock-handoff-layer");
   });
 
   it("keeps automatic height owned by the destination when a preview is released", () => {
@@ -237,7 +265,7 @@ describe("dock wheel handoff", () => {
     release();
     list.dataset.dockCards = "rail";
     list.parentElement!.className = "dock-card-region dock-card-region-rail";
-    enableRailMoves(slot);
+    enableAtomicMoves(slot);
     const inner = document.createElement("div");
     host.element.append(inner);
     const nested = scrollBox(inner, { clientHeight: 100, scrollHeight: 500 });
@@ -427,18 +455,16 @@ describe("dock geometry observation", () => {
     expect(host.element.getAttribute("style")).toBe("sentinel");
   });
 
-  it("does not let an old toolbar cleanup release a newer preview owner", () => {
+  it("does not let an old toolbar cleanup release a newer owner", () => {
     const hosts = new PanelHosts();
     const host = hosts.get("files");
     const toolbar = document.createElement("span");
-    const release = hosts.toolbar("files", toolbar);
-    const old = hosts.previewToolbar("files", null);
-    const current = hosts.previewToolbar("files", null);
+    const old = hosts.toolbar("files", document.createElement("span"));
+    const current = hosts.toolbar("files", toolbar);
     old();
-    expect(host.toolbarSnapshot()).toBeNull();
-    current();
     expect(host.toolbarSnapshot()).toBe(toolbar);
-    release();
+    current();
+    expect(host.toolbarSnapshot()).toBeNull();
   });
 
   it("ignores panel-body mutations but still measures dock geometry changes", async () => {

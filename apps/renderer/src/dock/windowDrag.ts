@@ -5,7 +5,7 @@ import { SpatialHitIndex, type DropZone } from "./interaction/SpatialHitIndex";
 import type { DockRect } from "./types";
 import type { PanelHosts } from "./hosts";
 
-type Geometry = { rect: DockRect; bounds: DockRect };
+type Geometry = { rect: DockRect; bounds: DockRect; canvas?: DOMRect };
 type Zones = Omit<ConstructorParameters<typeof SpatialHitIndex>[0], "surface" | "frame">;
 
 /** One pointer controller for tools, conversations and files. Store writes happen at drop. */
@@ -41,7 +41,7 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>, options: 
       const { bounds } = geometry;
       origin = geometry.rect;
       if (options.zones.manager) options.zones.manager.geometry.workbench = bounds;
-      index = new SpatialHitIndex({ ...options.zones, surface, frame: options.appearance.frame }, gesture.schedule);
+      index = new SpatialHitIndex({ ...options.zones, surface, initialCanvas: geometry.canvas, frame: options.appearance.frame }, gesture.schedule);
       options.onStart();
       popup?.classList.add("dock-drag-source");
       carrier = new LiveDragCarrier(surface, { ...origin, x: bounds.x + origin.x, y: bounds.y + origin.y }, options.appearance);

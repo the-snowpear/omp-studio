@@ -266,7 +266,7 @@ export function DockCardRegion({ region, visible = true }: { region: "left" | "r
   const { marks } = usePreviewMode();
   const text = useLabels();
   const list = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => region === "rail" && list.current ? hosts.attachRailScroll(list.current) : undefined, [hosts, region]);
+  useLayoutEffect(() => list.current ? hosts.attachEmbeddedScroll(list.current) : undefined, [hosts, region]);
   const panels = visible ? layout[region].panels : [];
   const lastExpanded = [...panels].reverse().find(id => !layout.cards[id]!.collapsed);
   useAutomaticCardHeights(list, region === "rail" ? panels.filter(id => layout[region].panels.includes(id)) : []);
@@ -872,7 +872,7 @@ export function FloatWindow({ group: storedGroup, bounds, order, nativeKey }: { 
     onTitleDrag={dragTitle} onTitleContextMenu={event => menu.onContextMenu(event, group.panels, group.id)} onTitleKeyDown={event => menu.onKeyDown(event, group.panels, group.id)}
     onControl={control} onClose={() => closePanels(store, definitions, group.panels)}
     onRectChange={rect => store.dispatch({ type: "float", groupId: group.id, rect })} onMeasure={() => hosts.flush()}
-    frameProps={{ role: modal ? "dialog" : "region", "aria-modal": modal || undefined, "aria-owns": modal ? hosts.get(modalPanel).element.id : undefined,
+    frameProps={{ role: modal ? "dialog" : "region", "aria-modal": modal || undefined, "aria-owns": modal && !("moveBefore" in document.documentElement) ? hosts.get(modalPanel).element.id : undefined,
       "aria-label": modal ? title : text(`${title} 浮窗`, `${title} floating window`),
       className: `${snapped ? "is-snapped " : ""}`,
       style: { ...(modal ? { zIndex: 81 } : {}), ...(snapped ? { position: "absolute" } : {}) },
@@ -896,7 +896,7 @@ function DockModalFocus({ panel }: { panel: PanelId }) {
     const win = doc.defaultView!;
     const origin = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
     const host = hosts.get(panel).element;
-    const frame = () => doc.querySelector<HTMLElement>(`[data-dock-modal][aria-owns="${host.id}"]`);
+    const frame = () => host.closest<HTMLElement>("[data-dock-modal]") ?? doc.querySelector<HTMLElement>(`[data-dock-modal][aria-owns="${host.id}"]`);
     const allowed = (target: Element | null) => !!target && (frame()?.contains(target) || !!target.closest("[data-dock-menu='popup']") || host.contains(target));
     const first = () => frame()?.querySelector<HTMLElement>(FOCUSABLE) ?? frame();
     const focusFrame = () => first()?.focus({ preventScroll: true });
@@ -909,7 +909,8 @@ function DockModalFocus({ panel }: { panel: PanelId }) {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Tab") return;
       const popup = doc.querySelector<HTMLElement>("[data-dock-menu='popup']");
-      const roots = popup ? [popup] : [frame(), host].filter((node): node is HTMLElement => !!node);
+      const dialog = frame();
+      const roots = popup ? [popup] : !dialog ? [host] : dialog.contains(host) ? [dialog] : [dialog, host];
       const items = roots.flatMap(root => [...root.querySelectorAll<HTMLElement>(FOCUSABLE)]).filter(visibleElement);
       if (!items.length) { event.preventDefault(); focusFrame(); return; }
       const current = items.indexOf(doc.activeElement as HTMLElement);
@@ -976,12 +977,8 @@ export function DockFloatingLayer() {
     const schedule = () => { if (!frame) frame = requestAnimationFrame(read); };
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(schedule);
     observer?.observe(document.body);
-    const mutations = new MutationObserver(records => {
-      if (records.some(record => record.target.nodeType === 1 && (record.target as Element).matches("body, #root, .app, .app-shell, [data-dock-workbench], .cw-canvas, .adaptive-workbench, .app-rail"))) schedule();
-    });
-    mutations.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "hidden", "inert"] });
     window.addEventListener("resize", schedule); document.addEventListener("scroll", schedule, true); read();
-    return () => { cancelAnimationFrame(frame); observer?.disconnect(); mutations.disconnect(); window.removeEventListener("resize", schedule); document.removeEventListener("scroll", schedule, true); };
+    return () => { cancelAnimationFrame(frame); observer?.disconnect(); window.removeEventListener("resize", schedule); document.removeEventListener("scroll", schedule, true); };
   }, [hasLocalFloats, workspace?.slots.bottomReveal, layout.floatCoordinateVersion, scopeKey(scope, preview)]);
   useEffect(() => {
     const raise = (event: Event) => {

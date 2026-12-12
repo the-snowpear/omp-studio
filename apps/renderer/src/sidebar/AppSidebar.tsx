@@ -190,11 +190,8 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
     write("--drawer-top", `${Math.max(0, top.bottom)}px`);
     write("--drawer-bottom", `${Math.max(0, window.innerHeight - box.bottom + footHeight)}px`);
   }, []);
-  /* 底栏在长高/收回的那 ~250ms 里，对话区与文件区在同一条 flex 里被挤压：分界线自己
-     会平滑移动，但文件面板是 position:fixed 的 body，靠 slot 的 rect 定位，只跟
-     ResizeObserver 会慢一帧。这里逐帧重测，顺便把技能抽屉的下边界钉在底栏实时高度上。 */
+  // 底栏动画期间，抽屉的下边界跟随底栏实时高度。
   const previousRailCollapsed = useRef(railCollapsed);
-  const dockHosts = dock?.hosts;
   useEffect(() => {
     if (previousRailCollapsed.current === railCollapsed) return;
     previousRailCollapsed.current = railCollapsed;
@@ -203,12 +200,11 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
     if (duration <= 1) return;
     const end = performance.now() + duration + 120;
     let frame = requestAnimationFrame(function step() {
-      dockHosts?.flush();
       pinDrawer();
       if (performance.now() < end) frame = requestAnimationFrame(step);
     });
     return () => cancelAnimationFrame(frame);
-  }, [railCollapsed, dockHosts, pinDrawer, footerRef]);
+  }, [railCollapsed, pinDrawer, footerRef]);
   const fallbackOmpBtnRef = useRef<HTMLButtonElement>(null);
   const ompBtnRef = ompMenuAnchorRef ?? fallbackOmpBtnRef;
   const ompMenuRef = useRef<HTMLDivElement>(null);
