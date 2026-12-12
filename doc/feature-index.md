@@ -154,6 +154,7 @@ Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为
 
 | 事 | 文件 | 说明 |
 |---|---|---|
+| 联调与版本验收 | `apps/renderer/runtime-migration-harness.html?surface=195`、`src/test/{surface195Harness,runtime-migration-harness}.tsx`、`packages/testkit/src/browser.ts` | 受控客户端、`preview=1`、`marks=off` 和 `runtime=old`。见 [19.5.0 迁移报告](../docs/migrations/omp-19.5.0.md) |
 | 一次检查跑什么 | `scripts/check.mjs` | 静态规则并行完成后编译；组 `arch` / `selects` / `motion` / `types` / `packages` / `renderer` / `production`；支持 `--fast`、`--only <组\|包>`、`--all`、`--production` |
 | 核心回归名单 | `scripts/core-suites.mjs` | `check.mjs`、`test-core.mjs`、CI 共用一份，改名单只改这里 |
 | 分层与 Electron 边界 | `scripts/architecture.test.mjs` | 包依赖无环、依赖方向白名单、electron 只在 desktop、react 只在 renderer、renderer 不碰 Node、Host 不 import testkit、预览开关唯一、contracts 不长校验器、不写输出校验器；Renderer 源码禁止相对导入 vendor TypeScript，图表和 SVG 使用独立声明，设置和包源码禁止新增 Runtime 版本命名文件，接缝补丁冻结上游到 Studio 的现存导入 |
@@ -209,6 +210,11 @@ Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为
 
 | 功能 | 入口 | 命令 / query |
 |---|---|---|
+| 会话能力与旧端降级 | `client/{runtimeCapabilities,Runtime195Context}`、`workbench/{SessionCapabilitiesBar,Runtime195Surfaces}`、`preview/runtime195Preview.ts` | `composer.mentions.read`、`snapshot.sessionCapabilities`、`@int:` 与 `@mcp:` |
+| 行首命令、会话秘密与循环 | `composer/{ChipComposer,editorDom,commands,commandFrecency,executeSlash,InputPreferences}`、`settings/SessionSecretsList.tsx` | `secrets.session.list/remove`、`loop.draftHold` |
+| Tangent、后台作业与命令链 | `tan/{TanCard,TanPanel,TanDockInstances,useTanActions}`、`conversation/{ConversationBackgroundJobStrip,JobInspector,WorkTapeDetailsView,SpillLink}` | `tan.start/list/get/followUp/abort`、`tan.changed`、`jobs.inspect`、`resource.read` 读取 `proc://` |
+| 流式 Ask、图片与步骤耗时 | `conversation/{conversationStore,conversationViewModel,ToolBody,ConversationItemView}`、`deck/{AskCard,AskImages}` | `conversation.tool.updated`、`stepSummary`、`turnLatency` |
+| 表格自动绘图 | `apps/renderer/vendor-auto-graph.ts`、`graphics/{vendor-primitives.d.ts,native-table-chart.ts,native-figures.test.ts}` | 上游推断日历、记分卡、矩形树、散点、桑基图，沿用 SVG 边界 |
 | 通用标注 | `annotations/{Annotations,AnnotationDialog,AnnotationSourceView}.tsx`、`preview/annotationsPreview.ts`；Dock `annotations` 面板；Runtime `services/annotation-service.ts` | 每次关闭后打开均居中浮窗并聚焦压暗背景，拖动后解除遮罩；已打开时仅聚焦现有窗口；复用上下文查看器的停靠、置顶、缩放与最小化；`annotations.capture/prepare`；来源导航、行/选区/全文批注、定位/编辑/撤销、未完成草稿恢复与过期确认；只插入主 Composer；`artifacts.saveText/text.read` 保存重开快照 |
 | 对话窗 | `apps/renderer/src/conversation/ConversationPane.tsx` | 订阅 conversation 事件 |
 | Mermaid 图表浮窗 | `diagrams/{MermaidFigure,DiagramViewer,DiagramDockInstances}.tsx`、`diagramWindows.ts`；`conversation/{LazyMermaid,markdown}.tsx`；预览 `preview/mermaidPreview.ts`、`ContentGallerySamples.tsx` | 正文展开为 Dock 实例，复用严格 SVG 和有界渲染队列；原尺寸、适应窗口、滚轮缩放、拖动平移、源码切换。生命周期独立于虚拟消息行；布局只保存源码，SVG/Blob 为瞬时资源。Pin 沿用独立系统窗口；新会话与布局预设不复制图表身份。开发验收入口 `diagram-harness.html` |
@@ -275,6 +281,8 @@ Time Travel：`history/TimeTravel{Activation,Dialog,Pane}.tsx`、`history/useTim
 |---|---|---|
 | 侧栏会话排序、分页外运行项和回合结束标记 | `sidebar/{AppSidebar,useSidebarActivity,expandMemory}`；常驻标题由 Desktop `runtime-session.ts` 投影，项目草稿经 `session-commands.ts` 解析 | 历史活动由 Host 复用审批记录扫描；文件修改时间独立用于去重 |
 | 创建 / 恢复 / 删除 | `apps/desktop/src/session-commands.ts` | `services/session-control-service.ts` |
+| 分叉图、兄弟分支对比与细粒度回退 | `conversation/rewind/{BranchMapDialog,BranchTree,BranchCompare,RewindOptionsPanel,branchModel}`、`history/HistoryBranchFold.tsx`、`sidebar/AppSidebar.tsx`、`workbench/AppShell.tsx` | `services/{session-tree-view,tree-service,rewind-service}.ts`，`session.tree.graph/compare/navigate` |
+| 工作目录迁移、本地交接与 AGY 导入 | `conversation/{MoveSessionDialog,LocalHandoffDialog}.tsx`、`SessionImportPanel.tsx`、Desktop `chrome-api.ts` → `workspace-shell-ipc.ts` | `services/{session-portability-service,upgrade-service}.ts`，`session.move`、`session.handoff.local.*`、`session.import.*` |
 | 目录扫描 | `studio-host/src/session-catalog.ts` | — |
 | 归档 / 解档 | `studio-host/src/session-archive-service.ts`；Renderer `workbench/AppShell.tsx`、`settings/{appSettings,archiveConfirmation,LocalSettings}.ts(x)`、`preview/archiveConfirmationPreview.ts` | 切走 live 文件后再 gzip；归档确认默认开启，可在「对话与输入 → 会话操作」更改；弹窗默认勾选五分钟免提示，同窗跨对话共享，真实／预览隔离，直接归档失败仍显示错误 |
 | Archive / Recap 查询 | `HistoryPage.tsx`、`history/NativeArchivePane.tsx`、`preview/archivePreview.ts` | `archive.sessions.list/recaps.list/prompts.search/session.inspect`；native Archive、限量列表和详情、不接受文件路径 |
@@ -292,6 +300,8 @@ Renderer 读当前查看会话：`apps/renderer/src/telemetry/useViewedSessionTe
 
 | 功能 | UI | Host 适配 | Runtime |
 |---|---|---|---|
+| 智能分、价格前沿与 Google 授权 | `models/{ModelFrontierChart,NativeModelAccessPane,AccountStatusPane}.tsx`、`ComposerModelPicker.tsx` | `host-client-api/src/omp-models-adapter.ts`、`catalog/model-catalog-v1.json` | `services/{model-auth-service,account-status-service}.ts` |
+| 分层扩展与外部代理 | `capabilities/ExtensionLayersPane.tsx`、`agents/SubagentRuntime195.tsx` | `host-client-api/src/facade/runtime.ts` | `services/{extension-layers-service,agent-hub-service,job-service}.ts` |
 | 服务商全局并发上限 | `models/config/ProviderLimitField.tsx`、`ModelConfigPage.tsx`、`preview/modelConfigFixtures.ts` | `runtime.settings.get/set` → overlay `runtime-settings-service.ts` → 原生 `providers.maxInFlightRequests` |
 | Agent Hub 页 | `apps/renderer/src/AgentHub.tsx`、`agents/hub/HubDossier.tsx`（详情头部、操作、Sigil、折叠节）、`agents/hub/HubAgentOverview.tsx`（概览各节）、`conversation/SubagentConversationPane.tsx`、`conversation/persistedSessionAgents.ts`；样式 `styles/agent-hub.css` 的「详情列：Agent 档案」 | 名册：`session.agents.list` 与 live `snapshot.agents` 合并（仅 viewed session === live session 时叠 live）；写操作（spawn/send/kill/revive/release/`job.cancel`）仅 live 会话；历史 Transcript 不读 live `agent.transcript.read`，用「打开」走归档对话；详情「打开」走 `agent.conversation.read`，缺失或非 live 则 `session.transcript.readPage` + `agentId`；聊天附件胶囊经 `agent.send` | overlay `services/agent-hub-service.ts`、`job-service.ts` |
 | 批量评审 | `judgments/JudgmentsPane.tsx`、`preview/judgmentsPreview.ts` | `judgments.list/create/read/cancel/close/retry`；有界分页、付费操作前确认、结果保存产物库 | overlay `services/judgment-service.ts`；native `eval/judgment-batch-bridge.ts` 独立观察游标 |
@@ -375,6 +385,8 @@ Git **不走 Runtime Bridge**。桌面主进程实现，Facade 转调。
 | 原生运行偏好 | `settings/NativePreferencesPane.tsx`、`settings/registry/{SettingsRegistryPane,customControls}.tsx` | `preferences.native.get/set/clearOverride` 与统一 `settings.registry.read` / `settings.value.set` / `settings.override.clear`；按用途分组并显示范围与来源；Hindsight 服务检查和编辑模式生效值随 Runtime 返回；OTLP 下次启动生效 |
 | Hindsight 令牌 | `settings/MemoryCredentialPane.tsx`；Desktop `memory-credentials{,-ipc,-shared}.ts`、`remote/connected-services.ts`；Runtime `studio/hindsight-credential.ts` | 本机按目标及服务地址加密存储，私有 Worker 通道在初始化前注入低优先级凭据；SSH 经认证连接传入远端内存，断连清除；配置和环境变量优先 |
 | 原生维护 / 完整导出 | `diagnostics/NativeMaintenancePane.tsx`、`preview/maintenancePreview.ts` | `maintenance.gc.preview/apply/status`、`maintenance.session.export`、`maintenance.export.status`、`maintenance.connection.check`；native GC 与 dump-all ZIP/HTML；Desktop `session-commands.ts` + `runtime-media-files.ts` 私有文件提升入库 |
+| 请求卡顿、实时诊断与性能导出 | `conversation/RequestStallDetails.tsx`、`diagnostics/{RequestDebugPanel,PerfDiagnosticsPane}.tsx` | `services/{request-diagnostics-service,process-diagnostics-service}.ts`，`diagnostics.request.read/abortAndRetry`、`diagnostics.perf.read/export` |
+| 原生设置与预览快照 | `settings/registry/{SettingsRegistryPane,settingsRegistryPreview,runtimeSettingLocales,domainMapping}` | `settings-registry-protocol.ts` 筛选 `orderedSettings()`，`services/settings-registry-service.ts` 提供层来源、作用域与原生默认值 |
 | 诊断页 | `DiagnosticsPage.tsx`、`diagnosticsModel.ts`、`runtimeEnsure.ts`、`RuntimeLossBanner.tsx`、`ActionProgressBar.tsx`、`updateCheck.ts`；预览 `preview/fixtures.ts` `PREVIEW_DIAGNOSTICS`；桌面 `chrome-logs.ts` | `diagnostics.get` / `environment.get` / `capabilities.get`；`chrome-updates.ts` 提供网络下载、本地导入、回滚并重启、清理旧 Runtime，`settings/updates.ts` 按 jobId 等待终态；启动与进页静默检查更新（超时不报错）；手动检查更新超时才提示；本地制品对比 `runtime-install.ts` `probeManagedRuntimeInstall`；安装/更新/重装 `runtime.install`；断开或启动失败时「重新连接 Runtime」走 `runtime.ensure`；已连接时「重启 Runtime」走 `runtime.ensure` `{ force: true }`，收据未连上时自动再 `ensure` 并等到 `runtime.changed` connected；Host 日志打开/导出走 chrome IPC `chrome-logs.ts`（路径不回传 Renderer）。工作台 / Hub 复用 `RuntimeLossBanner`：工作台里悬浮在对话区顶部（`.convo-wrap > .banner.is-floating`），不占布局高度；空对话不再放重新连接 / 诊断入口。长操作显示分步进度条。 |
 | Electron 进程内存 | `ProcessMemoryPanel.tsx`、`processMemory.ts`；预览 `preview/memoryPreview.ts`；验收 `memory-harness.html` | Desktop `chrome-metrics{,-shared}.ts`、`platform/windows-process-memory.ts`；Windows 默认专用驻留工作集，保留含共享工作集与专用提交量；只统计本机 Electron，历史按真实五分钟窗口裁剪 |
 | Runtime 进程诊断 | `diagnostics/ProcessDiagnosticsPane.tsx`；预览 `preview/diagnosticsPreview.ts` | `diagnostics.debug.status/capture`；overlay `services/process-diagnostics-service.ts` 读取本机凭据策略、密钥库和原生预测日志，并由 `session-commands.ts` 提升采集产物 |
