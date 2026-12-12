@@ -6,6 +6,7 @@ import { PLATFORM } from "../platform";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { demoMark, PromptHead, QueueNav, type DeckQueue } from "./PromptHead";
+import { askCardShortcut } from "./askContent";
 import { FormFields } from "./FormFields";
 import { formPages } from "./formPages";
 import { QuestionHeightHandle } from "./QuestionHeightHandle";
@@ -67,7 +68,19 @@ export function FormCard({ session, title, summary, meta, demo, queue, disabled,
   const jump = (index: number) => session.showPage(index, pages[index]?.firstControl?.id ?? pages[index]?.card?.id);
   return <div ref={root} className="ask-card form-card" onKeyDownCapture={() => session.touch()} onPointerDownCapture={() => session.touch()} onKeyDown={event => {
     if (disabled || !active || event.nativeEvent.isComposing || event.defaultPrevented) return;
-    if (event.key === "Escape") { if (view.collapsed) return; event.preventDefault(); event.stopPropagation(); void session.cancel(); }
+    const card = pages[current]?.card;
+    const action = !view.collapsed && (card || (review && pages[current - 1]?.card)) ? askCardShortcut(event) : undefined;
+    if (action === "back" && current > 0) {
+      event.preventDefault(); event.stopPropagation();
+      jump(current - 1);
+    } else if (card && action === "note") {
+      event.preventDefault(); event.stopPropagation();
+      body.current?.querySelector<HTMLTextAreaElement>(".form-page:not([hidden]) .form-card-note textarea")?.focus();
+    } else if (card && action === "skip") {
+      event.preventDefault(); event.stopPropagation();
+      session.setVerdict(card.id, "skip");
+      if (tabbed) jump(current + 1);
+    } else if (event.key === "Escape") { if (view.collapsed) return; event.preventDefault(); event.stopPropagation(); void session.cancel(); }
     else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); event.stopPropagation(); void session.submit(); }
     else if (event.key === "Enter" && !event.shiftKey && !view.collapsed && !review && (event.target as HTMLElement).closest('[role="radio"][aria-checked="true"]')) {
       event.preventDefault(); event.stopPropagation();
@@ -115,10 +128,10 @@ function FormReview({ session }: { session: FormSession }) {
     const shown = field.kind === "text" && field.type === "password" ? "•".repeat(answer.length) : answer;
     return <div key={field.id}><dt>{field.question}</dt><dd>{shown || "—"}</dd></div>;
   })}{form.cards?.filter(card => card.name).map(card => {
-    const verdict = session.getDraft(card.id).verdict;
+    const { verdict, text } = session.getDraft(card.id);
     const answer = verdict === "skip" ? (resolvedLanguage === "zh" ? "已跳过" : "Skipped")
       : verdict === undefined ? "—" : verdict ? card.yes : card.no;
-    return <div key={card.id}><dt>{card.question}</dt><dd>{answer}</dd></div>;
+    return <div key={card.id}><dt>{card.question}</dt><dd>{answer}{text.trim() ? <div className="muted small">{text}</div> : null}</dd></div>;
   })}</dl>;
 }
 

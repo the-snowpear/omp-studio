@@ -40,6 +40,7 @@ export type DeckAskAnswer = {
 export const NO_ASK_ANSWER: DeckAskAnswer = { picked: [], custom: "" };
 
 export type AskHeader = {
+  readonly summary: string;
   readonly header: string;
   readonly active: boolean;
   readonly index: number;

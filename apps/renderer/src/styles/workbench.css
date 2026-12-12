@@ -3815,6 +3815,10 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+.dk-question { min-width: 0; overflow-wrap: anywhere; }
+.dk-question-clamped { max-height: 6lh; overflow: hidden; }
+.dk-question > .btn { margin-top: var(--sp-4); color: var(--accent); }
+.dk-question kbd { font: inherit; color: var(--text-3); }
 .dk-sub { font-size: var(--fs-14); font-weight: var(--fw-medium); margin: 0; }
 .dk-opts { display: flex; flex-direction: column; gap: var(--sp-4); }
 .dk-opt {
