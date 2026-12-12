@@ -1,3 +1,4 @@
+import { summarizeChain } from "./programChain";
 import { useState } from "react";
 import type { ShellProgramStep, WorkTapeDetails } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
@@ -56,17 +57,4 @@ export function WorkTapeDetailsView({ tape, defaultOpen = false }: { tape: WorkT
     {tape.waitingPhase ? <p className="wt-waiting"><span className="wt-dot amber" />{t("r195.tape.waiting", { phase: tape.waitingPhase })}{tape.waitingAgentIds?.length ? ` · ${t("r195.tape.waitingAgents", { count: tape.waitingAgentIds.length })}` : ""}</p> : null}
     {tape.changesOmitted ? <p className="wt-omitted">{t("r195.tape.omitted", { count: tape.changesOmitted, total: tape.changedFilesCount ?? tape.changesOmitted })}</p> : null}
   </div>;
-}
-
-/** `git status → rg → sed ×3`: repeated adjacent programs collapse with a count. */
-export function summarizeChain(chain: readonly ShellProgramStep[], limit = 5): string {
-  const runs: Array<{ program: string; count: number }> = [];
-  for (const step of chain) {
-    const last = runs[runs.length - 1];
-    if (last && last.program === step.program) last.count++;
-    else runs.push({ program: step.program, count: 1 });
-  }
-  const shown = runs.slice(0, limit).map(run => run.count > 1 ? `${run.program} ×${run.count}` : run.program);
-  if (runs.length > limit) shown.push(`+${runs.length - limit}`);
-  return shown.join(" → ");
 }

@@ -1,6 +1,7 @@
 import type { JsonValue } from "@omp-studio/client-contract";
 import type { TreeGitStatus } from "../git/treeStatus";
-import type { JobActionsView } from "@omp-studio/studio-protocol";
+import { summarizeChain } from "./programChain";
+import { projectWorkTape, type JobActionsView } from "@omp-studio/studio-protocol";
 import { actionsViewFromData } from "./jobActionsModel";
 import type { IconName } from "../icons";
 import { fileTypeOf, iconNameFor, isSensitive, type FileTypeId } from "../explorer-types";
@@ -963,11 +964,16 @@ export function toolHeaderFileMeta(tool: ToolView): FileIconMeta | undefined {
   return toolHeaderFileTarget(tool)?.meta;
 }
 
+function bashProgramTitle(tool: ToolView): string | undefined {
+  const chain = projectWorkTape(tool.result?.data).programChain;
+  return chain && chain.length > 1 ? summarizeChain(chain, 5, " · ") : undefined;
+}
+
 export function toolTarget(tool: ToolView): string {
   const args = jsonRecord(tool.arguments);
   const kind = toolKind(tool);
   if (kind === "edit") return editTargetSummary(tool)?.display ?? "";
-  if (kind === "bash") return jsonString(args?.command) ?? jsonString(args?.cmd) ?? "";
+  if (kind === "bash") return bashProgramTitle(tool) ?? jsonString(args?.command) ?? jsonString(args?.cmd) ?? "";
   if (kind === "find") return jsonString(args?.query) ?? jsonString(args?.pattern) ?? "";
   if (kind === "process" || kind === "agent_message" || kind === "documentation") return jsonString(args?.path) ?? jsonString(args?.target) ?? "";
   if (kind === "grep" || kind === "ast_grep" || kind === "glob") {
@@ -1015,7 +1021,7 @@ export function chainItemDetail(tool: ToolView, zh = isZh()): string {
   if (kind === "edit") {
     return editTargetSummary(tool)?.display ?? jsonString(fields.summary) ?? jsonString(fields.i) ?? "";
   }
-  if (kind === "bash") return jsonString(fields.cmd) ?? jsonString(fields.command) ?? target ?? "";
+  if (kind === "bash") return bashProgramTitle(tool) ?? jsonString(fields.cmd) ?? jsonString(fields.command) ?? target ?? "";
   if (kind === "grep" || kind === "ast_grep" || kind === "glob") {
     return jsonString(fields.pattern) ?? jsonString(fields.pat) ?? target ?? toolTarget(tool);
   }

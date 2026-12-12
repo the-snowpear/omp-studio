@@ -129,7 +129,7 @@ it("renders inline file-type icons on streaming edit and selector-suffixed read 
   expect(rows[0]?.querySelector(".tl-icon .spinner")).not.toBeNull();
   expect(rows[0]?.getAttribute("data-ftype")).toBe("secret");
   expect(rows[0]?.hasAttribute("data-secret")).toBe(true);
-  expect(rows[0]?.querySelector(".tl-detail")?.textContent).toBe("config/.env");
+  expect(rows[0]?.querySelector(".tl-detail .tl-path-scroll")?.textContent).toBe("config/.env");
   const envIcon = rows[0]?.querySelector(".tl-file-icon svg")?.innerHTML;
   const pemIcon = rows[1]?.querySelector(".tl-file-icon svg")?.innerHTML;
   expect(envIcon).toBeTruthy();

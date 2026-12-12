@@ -4,7 +4,7 @@ import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { MenuItem } from "../menus";
 import { formatElapsed } from "../client/Runtime195Context";
-import { summarizeChain } from "./WorkTapeDetailsView";
+import { summarizeChain } from "./programChain";
 import "../client/runtime195.css";
 import "./conversationBackgroundJobStrip.css";
 
