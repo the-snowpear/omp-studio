@@ -87,7 +87,7 @@ export const PREVIEW_INHERITED_FEATURE_SETTINGS: FeatureSettingRow[] = [
   { key: "extensionHandlers.modeControl", value: true, source: "default" },
   { key: "recap.enabled", value: true, source: "default" },
   { key: "recap.idleSeconds", value: 240, source: "default" },
-  { key: "compaction.idleEnabled", value: false, source: "default" },
+  { key: "compaction.idleEnabled", value: true, source: "default" },
   { key: "compaction.idleThresholdTokens", value: 200000, source: "default" },
   { key: "compaction.idleTimeoutSeconds", value: 300, source: "default" },
   { key: "gc.autoCompress", value: false, source: "default" },

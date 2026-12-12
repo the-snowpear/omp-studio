@@ -32,6 +32,7 @@ function valueAt(layer: unknown, segments: readonly string[]): SettingsRegistryV
 	return structuredClone(value ?? null) as SettingsRegistryValue;
 }
 function inferredTab(id: string): string {
+	if (id === "enabledExtensions") return "permissions";
 	if (/^(auth|toolInterceptor|bashInterceptor)\./u.test(id)) return "permissions";
 	if (/^(gc|telemetry|spotlight)\./u.test(id)) return "maintenance";
 	if (/^(stt|tts|speech|live)\./u.test(id)) return "voice";

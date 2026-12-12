@@ -38,6 +38,8 @@ test("Studio exposes nonterminal native metadata including config-only new produ
 	const { service } = fixture();
 	const items = new Map(service.read().items.map(item => [item.id, item]));
 	for (const id of [
+		"autolearn.maxTurns",
+		"enabledExtensions",
 		"images.noAutoResize",
 		"display.toolActivity",
 		"secrets.enabled",

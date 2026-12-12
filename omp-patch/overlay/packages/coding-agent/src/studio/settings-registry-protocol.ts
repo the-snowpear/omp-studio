@@ -51,6 +51,8 @@ const STUDIO_CONFIG_ONLY = new Set([
 	"sharpshooter.intervalMinutes",
 	"sharpshooter.injectionTokenLimit",
 	"autolearn.minToolCalls",
+	"autolearn.maxTurns",
+	"enabledExtensions",
 	"mnemopi.retainEveryNTurns",
 	"mnemopi.recallLimit",
 	"mnemopi.recallContextTurns",
@@ -138,6 +140,7 @@ export function settingsRegistryScopePolicy(setting: {
 }): SettingsRegistryScopePolicy {
 	if (
 		setting.id === "auth.encrypt" ||
+		setting.id === "enabledExtensions" ||
 		setting.id === "hindsight.apiToken" ||
 		setting.id === "compaction.modelThresholds"
 	)
