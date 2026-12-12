@@ -4,7 +4,7 @@ import { clampFloat } from "../dock/model";
 import { workbenchBounds } from "../dock/workbenchGeometry";
 import type { DockRect } from "../dock/types";
 import type { ConversationWorkspaceStore } from "../conversationWorkspace/store";
-import { acceptsFileScope, type CapsuleOrigin, type ComposerDropTarget, type ComposerFileScope, type DroppedChip } from "../composer/composerDrop";
+import { acceptsFileScope, updateDropCaret, type CapsuleOrigin, type ComposerDropTarget, type ComposerFileScope, type DroppedChip } from "../composer/composerDrop";
 import { capsuleCaptions, dragCapsuleOnly, hideCapsuleGhost, landCapsuleGhost, showCapsuleGhost } from "../composer/capsuleGhost";
 import { fileLabel } from "../composer/types";
 
@@ -56,9 +56,7 @@ export function dragFile(event: PointerEvent<HTMLElement>, store: ConversationWo
     capsule: (point, zone) => {
       const hovered = zone?.composer ?? null;
       wrongWorkspace = hovered !== null && !acceptsFileScope(hovered, fileScope);
-      const accepting = wrongWorkspace ? null : hovered;
-      if (accepting !== composer) { composer?.hideCaret(); accepting?.showCaret(point); }
-      composer = accepting;
+      composer = updateDropCaret(composer, wrongWorkspace ? null : hovered, point);
       if (wrongWorkspace) {
         const caption = zh ? "松手取消：工作区不同" : "Release to cancel: different workspace";
         showCapsuleGhost(surface, { kind: chip.kind, label: chip.label, caption, muted: true }, point);

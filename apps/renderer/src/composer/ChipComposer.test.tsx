@@ -1235,7 +1235,7 @@ describe("ChipComposer", () => {
 
 describe("dragging capsules", () => {
   const under = (elements: () => Element[]) => Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: vi.fn(elements) });
-  const caretAt = (pick: () => Range) => Object.defineProperty(document, "caretRangeFromPoint", { configurable: true, value: vi.fn(pick) });
+  const caretAt = (pick: (x: number) => Range) => Object.defineProperty(document, "caretRangeFromPoint", { configurable: true, value: vi.fn(pick) });
   afterEach(() => { Reflect.deleteProperty(document, "elementsFromPoint"); Reflect.deleteProperty(document, "caretRangeFromPoint"); vi.unstubAllGlobals(); });
   const mountComposer = () => {
     vi.stubGlobal("PointerEvent", MouseEvent);
@@ -1264,6 +1264,37 @@ describe("dragging capsules", () => {
     expect(order(ref)).toBe("check this [review] file");
     expect(chip.classList.contains("is-drag-origin")).toBe(false);
     expect(change).toHaveBeenCalled();
+  });
+
+  it("tracks the insertion caret across the editor and accepts a quick capsule reorder", () => {
+    const { ref, editor } = mountComposer();
+    act(() => ref.current!.setSnapshot({ text: "", images: [], doc: { nodes: [
+      { type: "chip", chip: { id: "skill-1", kind: "skill", label: "review", name: "review" } },
+      { type: "text", value: " check this file" },
+    ] } }));
+    const text = [...editor.childNodes].find(node => node.textContent?.includes("check")) as Text;
+    caretAt(x => {
+      const range = document.createRange();
+      range.setStart(text, text.data.indexOf(x < 100 ? " this" : " file"));
+      range.collapse(true);
+      return Object.assign(range, { getClientRects: () => [new DOMRect(x, 8, 0, 20)] });
+    });
+    const caret = document.querySelector<HTMLElement>(".cm-drop-caret")!;
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(editor.querySelector(".cm-chip")!, { button: 0, clientX: 10, clientY: 10 });
+      for (const x of [70, 140]) {
+        fireEvent.pointerMove(window, { clientX: x, clientY: 12 });
+        act(() => vi.advanceTimersToNextFrame());
+        expect(caret.style.transform).toBe(`translate(${x - 1}px, 8px)`);
+      }
+      fireEvent.pointerUp(window, { clientX: 140, clientY: 12 });
+      expect(order(ref)).toBe("check this [review] file");
+      expect(caret.classList.contains("is-visible")).toBe(false);
+    } finally {
+      fireEvent.keyDown(window, { key: "Escape" });
+      vi.useRealTimers();
+    }
   });
 
   it("puts the capsule back when the drag is cancelled", () => {

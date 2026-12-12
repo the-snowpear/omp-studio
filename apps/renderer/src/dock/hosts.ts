@@ -183,7 +183,7 @@ export class PanelHosts {
     host.pendingScroll = capturePanelScroll(host.element);
   }
   /** Bridge the gap between layout-effect cleanup and the next slot's claim. */
-  private handoff(id: PanelId) {
+  private handoff(id: PanelId, defer: (park: () => void) => void = queueMicrotask) {
     const host = this.hosts.get(id);
     if (!host) return;
     const { element, surface } = host;
@@ -196,7 +196,7 @@ export class PanelHosts {
     element.style.width = (width || host.visibility.width) + "px";
     element.style.height = (height || host.visibility.height) + "px";
     moveHost(layers.handoff, element);
-    queueMicrotask(() => {
+    defer(() => {
       if (this.pending.get(id) !== token) return;
       this.pending.delete(id);
       this.placeHost(id);
@@ -285,14 +285,18 @@ export class PanelHosts {
   borrowToCarrier(id: PanelId, node: HTMLElement) {
     const release = this.previewSlot(id, node);
     this.flush();
-    return () => { release(); this.flush(); };
+    return () => { release(); if (this.slots.has(id)) this.flush(); };
   }
   previewSlot(id: PanelId, node: HTMLElement, autoHeight = false) {
     this.previewSlots.set(id, node); this.previewAutoHeight.set(id, autoHeight); this.syncAutoHeight(id);
     this.placeHost(id); this.observer?.observe(node); this.schedule();
     return () => {
       if (this.previewSlots.get(id) === node) {
-        this.previewSlots.delete(id); this.previewAutoHeight.delete(id); this.syncAutoHeight(id); this.placeHost(id);
+        this.previewSlots.delete(id); this.previewAutoHeight.delete(id); this.syncAutoHeight(id);
+        if (this.slots.has(id)) this.placeHost(id);
+        // An inactive tab has no source slot. Its drop dispatch queues React's
+        // commit after this release, so let it claim the body before the next paint.
+        else this.handoff(id, requestAnimationFrame);
       }
       this.observer?.unobserve(node); this.schedule();
     };

@@ -6,7 +6,7 @@ import { workbenchBounds } from "../dock/workbenchGeometry";
 import { conversationKey, conversationVisible, MIN_VIEW, type ConversationRef } from "./model";
 import type { ConversationWorkspaceStore } from "./store";
 import { conversationPanelId } from "../dock/types";
-import { type CapsuleOrigin, type ComposerDropTarget, type DroppedChip } from "../composer/composerDrop";
+import { updateDropCaret, type CapsuleOrigin, type ComposerDropTarget, type DroppedChip } from "../composer/composerDrop";
 import { capsuleCaptions, hideCapsuleGhost, landCapsuleGhost, showCapsuleGhost } from "../composer/capsuleGhost";
 import { sessionReferenceChip, type SessionReference } from "../composer/sessionReference";
 import { MOTION_EASE, MOTION_MS, motionReduced } from "../motion";
@@ -128,9 +128,7 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
       if (started) store.windows.restoreCheckpoint(checkpoint);
     },
     capsule: (point, zone) => {
-      const hovered = zone?.composer ?? null;
-      if (hovered !== composer) { composer?.hideCaret(); hovered?.showCaret(point); }
-      composer = hovered;
+      composer = updateDropCaret(composer, zone?.composer ?? null, point);
       if (composer && chip) {
         const caption = capsule && composer === capsule.target ? captions.move : captions.insert;
         showCapsuleGhost(surface, { kind: "session", label: chip.label, caption }, point);

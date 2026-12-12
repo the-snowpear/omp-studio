@@ -38,6 +38,12 @@ export type ComposerDropTarget = {
   chipOf(chip: HTMLElement): ComposerChip | null;
 };
 
+export function updateDropCaret(previous: ComposerDropTarget | null, next: ComposerDropTarget | null, point: DropPoint) {
+  if (previous !== next) previous?.hideCaret();
+  next?.showCaret(point);
+  return next;
+}
+
 const targets = new WeakMap<Element, ComposerDropTarget>();
 
 export const registeredComposer = (element: Element) => targets.get(element);

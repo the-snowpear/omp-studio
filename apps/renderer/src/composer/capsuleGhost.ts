@@ -2,7 +2,7 @@ import { iconSvg } from "../icons";
 import { MOTION_EASE, MOTION_MS, motionReduced } from "../motion";
 import { chipIconName } from "./ingest";
 import type { ComposerChipKind } from "./types";
-import { acceptsFileScope, type CapsuleOrigin, type ComposerDropTarget, type ComposerFileScope, type DropPoint, type DroppedChip } from "./composerDrop";
+import { acceptsFileScope, updateDropCaret, type CapsuleOrigin, type ComposerDropTarget, type ComposerFileScope, type DropPoint, type DroppedChip } from "./composerDrop";
 import { SpatialHitIndex } from "../dock/interaction/SpatialHitIndex";
 import { beginPointerDrag } from "../dock/pointerDrag";
 import type { PointerEvent } from "react";
@@ -130,15 +130,14 @@ export function dragCapsuleOnly(event: PointerEvent<HTMLElement>, chip: DroppedC
   const back = () => origin ? landCapsuleGhost(surface, origin.element) : hideCapsuleGhost(surface);
   const gesture = beginPointerDrag(event, {
     onStart: () => {
-      index = new SpatialHitIndex({ surface, composer: {} }, gesture.schedule);
+      index = new SpatialHitIndex({ surface, composer: { immediate: true } }, gesture.schedule);
       origin?.element.classList.add("is-drag-origin");
     },
     onMove: (point, suspended) => {
       if (origin && !origin.element.isConnected) return;
       const candidate = index?.hit(point, suspended)?.composer;
       const next = candidate && acceptsFileScope(candidate, fileScope) ? candidate : null;
-      if (next !== hovered) { hovered?.hideCaret(); next?.showCaret(point); }
-      hovered = next;
+      hovered = updateDropCaret(hovered, next, point);
       const caption = !hovered ? captions.cancel : origin && hovered === origin.target ? captions.move : captions.insert;
       showCapsuleGhost(surface, { kind: chip.kind, label: chip.label, caption, muted: !hovered }, point);
       return index?.pending;

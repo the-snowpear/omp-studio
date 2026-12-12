@@ -23,7 +23,7 @@ type Source = {
   windowId?: string;
   minimum?: { width: number; height: number };
   conversation?: boolean;
-  composer?: { documentId?: string | undefined; sessionId?: string | undefined };
+  composer?: { documentId?: string | undefined; sessionId?: string | undefined; immediate?: boolean };
 };
 type Box = { element: HTMLElement; rect: DOMRect; frame: HTMLElement | null };
 type BodyOccluder = Box & { order: number };
@@ -311,7 +311,7 @@ export class SpatialHitIndex {
     if (zone?.composer) {
       this.tracker.reset();
       this.snapZone = undefined;
-      if (this.settled || now - this.since >= 110 || now - this.slowSince >= 80) {
+      if (this.source.composer?.immediate || this.settled || now - this.since >= 110 || now - this.slowSince >= 80) {
         this.settled = true;
         return zone;
       }

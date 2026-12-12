@@ -43,7 +43,11 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>, options: 
       const { bounds } = geometry;
       origin = geometry.rect;
       if (options.zones.manager) options.zones.manager.geometry.workbench = bounds;
-      index = new SpatialHitIndex({ ...options.zones, surface, initialCanvas: geometry.canvas, frame: options.zones.frame ?? options.appearance.frame }, gesture.schedule);
+      const { composer } = options.zones;
+      index = new SpatialHitIndex({
+        ...options.zones, surface, initialCanvas: geometry.canvas, frame: options.zones.frame ?? options.appearance.frame,
+        ...(composer && options.fromCapsule ? { composer: { ...composer, immediate: true } } : {}),
+      }, gesture.schedule);
       options.onStart();
       if (finished) return;
       popup?.classList.add("dock-drag-source");

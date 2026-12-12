@@ -221,6 +221,27 @@ describe("dock wheel handoff", () => {
     Reflect.deleteProperty(document.documentElement, "moveBefore");
   });
 
+  it("keeps an inactive tab visible between releasing its carrier and mounting the new float", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 30, 320, 240));
+    const { hosts, host, release, pane } = fixture();
+    release();
+    const carrier = document.createElement("div"), next = document.createElement("div");
+    carrier.className = "dock-carrier-body";
+    document.body.append(carrier, next);
+    enableAtomicMoves(next);
+    const drop = hosts.borrowToCarrier("files", carrier);
+    expect(carrier.contains(pane)).toBe(true);
+    drop();
+    carrier.remove();
+    await Promise.resolve();
+    expect(pane.isConnected).toBe(true);
+    expect(pane.closest("[hidden]")).toBeNull();
+    cleanups.push(hosts.slot("files", next));
+    await Promise.resolve();
+    expect(next.contains(pane)).toBe(true);
+    expect(host.element.hidden).toBe(false);
+  });
+
   it("keeps the same rail body when borrowing it for a drag preview", () => {
     const { hosts, host, layer, slot, list, pane, body, release } = fixture();
     release();

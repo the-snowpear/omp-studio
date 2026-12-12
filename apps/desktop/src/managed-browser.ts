@@ -231,15 +231,16 @@ export class DesktopManagedBrowser {
   #watchWindow(window: BrowserWindow): void {
     if (this.#windowStops.has(window)) return;
     const update = () => { for (const live of this.#pages.values()) if (live.parent === window) this.#updateVisibility(live); };
+    const blur = () => { for (const live of this.#pages.values()) if (live.parent === window) this.#scheduleSnapshot(live); };
     const close = () => { update(); stop(); this.#windowStops.delete(window); };
     const stop = () => {
       window.removeListener("show", update); window.removeListener("hide", update);
       window.removeListener("minimize", update); window.removeListener("restore", update);
-      window.removeListener("closed", close);
+      window.removeListener("blur", blur); window.removeListener("closed", close);
     };
     window.on("show", update); window.on("hide", update);
     window.on("minimize", update); window.on("restore", update);
-    window.once("closed", close);
+    window.on("blur", blur); window.once("closed", close);
     this.#windowStops.set(window, stop);
   }
   #newPage(page: ManagedBrowserPage, options?: Electron.WebContentsViewConstructorOptions): LivePage {
@@ -287,11 +288,13 @@ export class DesktopManagedBrowser {
     };
     contents.on("did-start-loading", () => { activity.update({ loading: true }); if (!live.closed) this.store.update(page.id, { status: "loading", error: undefined }); });
     contents.on("did-stop-loading", () => { if (live.presentation) void this.#refreshSnapshot(live); activity.update({ loading: false }); if (!live.closed && page.status === "loading") this.store.update(page.id, { status: "ready" }); update(); });
+    contents.on("input-event", () => this.#scheduleSnapshot(live));
     contents.on("media-started-playing", () => activity.update({ media: true }));
     contents.on("media-paused", () => activity.update({ media: false }));
     contents.on("audio-state-changed", event => activity.update({ audible: event.audible }));
     contents.once("destroyed", () => activity.dispose());
     const navigated = () => {
+      this.#cancelSnapshot(live);
       delete live.jpeg;
       delete live.capturing;
       if (!live.closed) { this.#stopPicking(live); this.store.update(page.id, { documentId: randomUUID() }); }
@@ -390,11 +393,28 @@ export class DesktopManagedBrowser {
     this.#owner(sessionId, pageId);
     const live = this.#pages.get(pageId);
     if (!live || live.closed) return null;
-    if (!live.jpeg) await this.#refreshSnapshot(live);
+    if (!live.jpeg || live.snapshotTimer) await this.#refreshSnapshot(live);
     return live.jpeg ?? null;
   }
 
+  #cancelSnapshot(live: LivePage) {
+    clearTimeout(live.snapshotTimer);
+    delete live.snapshotTimer;
+  }
+
+  #scheduleSnapshot(live: LivePage) {
+    if (!live.presentation?.visible || live.closed) return;
+    if (live.snapshotTimer) { live.snapshotTimer.refresh(); return; }
+    live.snapshotTimer = setTimeout(() => {
+      delete live.snapshotTimer;
+      if (live.presentation?.visible && !live.parent.isDestroyed() && live.parent.isVisible() && !live.parent.isMinimized()) {
+        void this.#refreshSnapshot(live);
+      }
+    }, 350).unref();
+  }
+
   #refreshSnapshot(live: LivePage) {
+    this.#cancelSnapshot(live);
     if (live.closed || live.view.webContents.isDestroyed()) return;
     if (live.capturing) return live.capturing;
     const { width, height } = live.view.getBounds();
@@ -433,12 +453,6 @@ export class DesktopManagedBrowser {
     live.view.setBounds({ x: pixel(bounds.x - clip.x), y: pixel(bounds.y - clip.y), width: pixel(bounds.width), height: pixel(bounds.height) });
     live.presentation = presentation;
     live.clip.setVisible(true);
-    if (!live.snapshotTimer) {
-      live.snapshotTimer = setInterval(() => {
-        if (live.parent.isVisible() && !live.parent.isMinimized()) void this.#refreshSnapshot(live);
-      }, 3000);
-      live.snapshotTimer.unref();
-    }
     this.#watchWindow(parent);
     this.#updateVisibility(live);
     this.#inputState(live);
@@ -447,8 +461,6 @@ export class DesktopManagedBrowser {
     const live = this.#pages.get(pageId);
     if (!live || (surfaceId && live.presentation?.surfaceId !== surfaceId)) return;
     if (live.presentation?.visible) void this.#refreshSnapshot(live);
-    clearInterval(live.snapshotTimer);
-    delete live.snapshotTimer;
     delete live.presentation;
     this.#destroyShield(live);
     this.#stopPicking(live);
@@ -469,7 +481,7 @@ export class DesktopManagedBrowser {
     this.#downloadDirectories.delete(pageId);
     const live = this.#pages.get(pageId);
     if (!live) return;
-    clearInterval(live.snapshotTimer);
+    this.#cancelSnapshot(live);
     delete live.jpeg; delete live.capturing;
     live.closed = true; live.activity.dispose(); live.inspection?.dispose(); live.favicon?.abort(); this.#stopPicking(live); this.#pages.delete(pageId);
     this.#runtime?.closed(pageId);
