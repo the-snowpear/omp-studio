@@ -31,7 +31,7 @@
 .fork-target p { margin: var(--sp-4) 0 0; max-height: 100px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev-msg-actions:has(.branch-nav), .ev-assistant > .ev-msg-actions { opacity: 1; }
 .branch-nav, .branch-nav-part { display: inline-flex; align-items: center; }
-.branch-nav { gap: 1px; height: 24px; padding: 0 var(--sp-2); margin-right: var(--sp-4); border-radius: var(--r-6); border: 1px solid var(--border); background: var(--surface); font: var(--fs-11) var(--font-mono); font-variant-numeric: tabular-nums; }
+.branch-nav { gap: 1px; height: 24px; padding: 0 var(--sp-2); margin-right: var(--sp-4); font: var(--fs-11) var(--font-mono); font-variant-numeric: tabular-nums; }
 .branch-nav button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-4); background: transparent; color: var(--text-3); cursor: pointer; }
 .branch-nav button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
 .branch-nav button:disabled { opacity: .35; cursor: default; }
