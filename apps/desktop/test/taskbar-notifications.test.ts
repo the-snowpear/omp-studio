@@ -358,9 +358,15 @@ describe("TaskbarController & PNG icons", () => {
     assert.ok(log.includes("bounce:informational"));
   });
 
-  test("taskbar overlay PNG encoder emits valid PNG signature and BGRA dot stamper modifies corner pixels", () => {
+  test("taskbar overlay PNG encoder emits valid 32x32 PNG signature and BGRA dot stamper modifies corner pixels", () => {
     const png = renderTaskbarOverlayPng("waiting", 3);
     assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    // IHDR width and height at bytes 16..23
+    assert.equal(png.readUInt32BE(16), 32);
+    assert.equal(png.readUInt32BE(20), 32);
+    const runningDot = renderTaskbarOverlayPng("running", 0);
+    assert.equal(runningDot.readUInt32BE(16), 32);
+    assert.equal(runningDot.readUInt32BE(20), 32);
     const blank = new Uint8Array(16 * 16 * 4);
     const stamped = stampBgraStatusDot(blank, 16, 16, "error");
     assert.equal(stamped.length, blank.length);
