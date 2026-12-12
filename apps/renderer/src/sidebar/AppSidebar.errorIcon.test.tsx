@@ -110,7 +110,7 @@ function renderSidebar(options: {
       collapsed: false,
       skillsOpen: false,
       explorerOpen: false,
-      expandedProjects: new Set([current.preview ? "p1" : workspaceId]),
+      expandedProjects: new Set([current.preview ? "p1" : `local:${workspaceId}`]),
       projectHistories: {
         [String(workspaceId)]: {
           status: "ready",

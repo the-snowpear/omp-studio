@@ -1,7 +1,7 @@
 import { conversationDockScope, conversationDocumentMemoryKey, conversationKey, conversationVisible, type ConversationDocument, type ConversationRef, type ConversationView, type ConversationWorkspaceLayout, type MountedConversationView, type Rect } from "./model";
 import { conversationPanelId, type DockPinMode, type DockTarget } from "../dock/types";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
-import type { SessionHistoryEntry, WorkspaceListReadModel } from "@omp-studio/client-contract";
+import type { SessionHistoryEntry, StudioClient, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { ProjectHistoryStore } from "../sidebar/useProjectHistories";
 import { ProvisionalThreadStore } from "../sidebar/provisionalThread";
 import { WorkbenchWindows, type WindowLayout, type WorkbenchWindow } from "../dock/windows";
@@ -56,11 +56,12 @@ export class ConversationWorkspaceStore {
   private catalogs = new Map<string | null, WorkspaceListReadModel>();
   private histories = new Map<string | null, ProjectHistoryStore>();
   private provisionals = new Map<string | null, ProvisionalThreadStore>();
+  private documentClients = new Map<string, { client: StudioClient; prepared: boolean }>();
   deletedPreviewSessions: ReadonlySet<string> = new Set();
   deletionNotice: { readonly title: string; readonly cleanupWarning?: string | undefined; readonly preview?: boolean } | null = null;
   catalog(target: string | null) { return this.catalogs.get(target); }
   rememberCatalog(target: string | null, value: WorkspaceListReadModel) { this.catalogs.set(target, value); }
-  history(target: string | null) { let value = this.histories.get(target); if (!value) { value = new ProjectHistoryStore(); this.histories.set(target, value); } return value; }
+  history(target: string | null) { let value = this.histories.get(target); if (!value) { value = new ProjectHistoryStore(target); this.histories.set(target, value); } return value; }
   provisional(target: string | null) { let value = this.provisionals.get(target); if (!value) { value = new ProvisionalThreadStore(); this.provisionals.set(target, value); } return value; }
   cancelDrag?: (() => void) | undefined;
   private legacyCoordinates = false;
@@ -173,6 +174,30 @@ export class ConversationWorkspaceStore {
     const referenced = new Set(this.manager.getSnapshot().records.map(record => record.content.documentId));
     return this.state.documents.filter(document => referenced.has(document.id));
   }
+  clientForConversation(ref: ConversationRef) {
+    const key = conversationKey(ref);
+    const document = this.mountedDocuments().find(doc => conversationKey(doc.ref) === key);
+    return document ? this.documentClients.get(document.id)?.client : undefined;
+  }
+  prepareDocumentClient(viewId: string, client: StudioClient) {
+    this.documentClients.set(this.documentFor(viewId)!.id, { client, prepared: true });
+  }
+  preparedDocumentClient(documentId: string) {
+    const entry = this.documentClients.get(documentId);
+    return entry?.prepared ? entry.client : undefined;
+  }
+  mountDocumentClient(documentId: string, client: StudioClient) {
+    const entry = { client, prepared: false };
+    this.documentClients.set(documentId, entry);
+    return () => { if (this.documentClients.get(documentId) === entry) this.documentClients.delete(documentId); };
+  }
+  releasePreparedClients(keep?: (documentId: string) => boolean) {
+    for (const [id, entry] of this.documentClients) {
+      if (!entry.prepared || keep?.(id)) continue;
+      this.documentClients.delete(id);
+      void entry.client.close().catch(() => {});
+    }
+  }
   getDiagnostics(deep = false) {
     const referenced = new Set(this.manager.getSnapshot().records.map(record => record.content.documentId));
     return { documents: this.state.documents.length, mountedDocuments: this.mountedDocuments().length, views: this.state.views.length,
@@ -202,6 +227,7 @@ export class ConversationWorkspaceStore {
       this.dirtySave ||= save;
       return;
     }
+    this.releasePreparedClients(id => this.manager.getSnapshot().records.some(record => record.content.documentId === id));
     for (const listener of this.listeners) listener();
     if (!save || this.demo || !this.persistenceEnabled) return;
     clearTimeout(this.timer);

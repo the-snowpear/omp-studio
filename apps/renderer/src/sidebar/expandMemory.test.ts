@@ -5,6 +5,7 @@ import {
   __resetExpandMemoryForTests,
   readExplorerExpansion,
   readExpandedProjects,
+  SidebarProjectList,
   writeExplorerExpansion,
   writeExpandedProjects,
 } from "./expandMemory";
@@ -18,20 +19,38 @@ describe("readExpandedProjects", () => {
     expect(readExpandedProjects()).toEqual({ restored: false });
   });
 
-  it("round-trips expanded project ids", () => {
-    writeExpandedProjects(new Set(["ws-a", "ws-b"]));
+  it("round-trips the same workspace id on different targets", () => {
+    writeExpandedProjects(new Set(["local:ws-a", "ssh-1:ws-a", "wsl:ubuntu:ws-a"]));
     const memory = readExpandedProjects();
     expect(memory.restored).toBe(true);
     if (memory.restored) {
-      expect([...memory.ids].sort()).toEqual(["ws-a", "ws-b"]);
+      expect([...memory.ids].sort()).toEqual(["local:ws-a", "ssh-1:ws-a", "wsl:ubuntu:ws-a"]);
     }
   });
 
   it("opens Chat when upgrading an older sidebar and remembers when the user collapses it", () => {
     localStorage.setItem("omp.sidebar.expandedProjects", JSON.stringify({ expandedProjects: ["ws-a"] }));
-    expect(readExpandedProjects()).toEqual({ restored: true, ids: new Set(["ws-a", CHAT_WORKSPACE_ID]) });
-    writeExpandedProjects(new Set(["ws-a"]));
-    expect(readExpandedProjects()).toEqual({ restored: true, ids: new Set(["ws-a"]) });
+    expect(readExpandedProjects()).toEqual({ restored: true, ids: new Set(["local:ws-a", CHAT_WORKSPACE_ID]) });
+    writeExpandedProjects(new Set(["local:ws-a"]));
+    expect(readExpandedProjects()).toEqual({ restored: true, ids: new Set(["local:ws-a"]) });
+  });
+
+  it("restores old bare ids as local and preserves remote expansion when collapsing one row", () => {
+    localStorage.setItem("omp.sidebar.expandedProjects", JSON.stringify({ expandedProjects: ["ws-a", "ssh-1:ws-a"] }));
+    const sidebar = new SidebarProjectList();
+    sidebar.expandInitially("local:ws-active");
+    expect(sidebar.snapshot().expanded).toEqual(new Set(["local:ws-a", "ssh-1:ws-a", CHAT_WORKSPACE_ID]));
+    sidebar.toggle("local:ws-a");
+    expect(new SidebarProjectList().snapshot().expanded).toEqual(new Set(["ssh-1:ws-a", CHAT_WORKSPACE_ID]));
+  });
+
+  it("keeps a collapsed first-run project closed and isolates preview expansion", () => {
+    const sidebar = new SidebarProjectList();
+    sidebar.expandInitially("local:ws-a");
+    sidebar.toggle("local:ws-a");
+    sidebar.expandInitially("ssh-1:ws-a");
+    new SidebarProjectList(false).toggle("demo:ws-a");
+    expect(readExpandedProjects()).toEqual({ restored: true, ids: new Set([CHAT_WORKSPACE_ID]) });
   });
 
   it("treats an empty written set as valid memory (all collapsed)", () => {

@@ -52,6 +52,19 @@ function fixture(timeout = 30_000) {
   return { peer, server, transport };
 }
 
+test("registering a named workspace still works when an older Host only reads path", async () => {
+  const f = fixture();
+  const model = { workspaces: [{ workspaceId: "old-project", name: "tools", root: "/src/tools", active: true, lastOpenedAt: "" }] };
+  f.server.handle(async (method, input) => {
+    assert.equal(method, "workspace.register");
+    assert.equal((input as { path: string }).path, "/src/tools");
+    return model;
+  });
+  try {
+    assert.deepEqual(await f.transport.registerWorkspace("/src/tools", "Build tools"), model);
+  } finally { await f.transport.close(); f.server.close(); }
+});
+
 test("one missed heartbeat pauses writes but a response recovers without killing the transport", async () => {
   const f = fixture();
   let checks = 0;

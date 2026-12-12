@@ -12,6 +12,7 @@ import { PanelGlyph, closePanels, definitionFor } from "../dock/panelChrome";
 import { floatTitle } from "../dock/workbenchGeometry";
 import { conversationWindowTint, panelWindowTint, type WindowTint } from "../dock/windowTint";
 import { isConversationPanelId, type PanelId } from "../dock/types";
+import { RemoteHostPill } from "../workspaces/RemoteHostPill";
 import type { ToolTabInfo } from "./hosts";
 import type { ConversationWorkspaceStore } from "./store";
 
@@ -47,8 +48,8 @@ export function WindowTabs({ store, addSlot }: { store: ConversationWorkspaceSto
       const title = info?.title || state.documents.find(doc => doc.id === record.content.documentId)?.title || text("新对话", "New conversation");
       const marked = info?.titleRow?.state === "available" && !!info.titleRow.card && info.titleRow.title === title;
       return [{
-        key: `conversation:${record.id}`, tint: conversationWindowTint(record.content.documentId, store), minimized: record.minimized, title, label: [title, info?.status?.label, where].filter(Boolean).join(" · "),
-        mark: <>{native ? <Icon name="external" extra="sm" /> : marked ? null : <Icon name="message" extra="sm" />}{marked ? <SessionTitleMark row={info!.titleRow} title={title} /> : null}</>,
+        key: `conversation:${record.id}`, tint: conversationWindowTint(record.content.documentId, store), minimized: record.minimized, title, label: [info?.remoteBadge?.name, title, info?.status?.label, where].filter(Boolean).join(" · "),
+        mark: <>{info?.remoteBadge ? <RemoteHostPill badge={info.remoteBadge} size="compact" /> : null}{native ? <Icon name="external" extra="sm" /> : marked ? null : <Icon name="message" extra="sm" />}{marked ? <SessionTitleMark row={info!.titleRow} title={title} /> : null}</>,
         extra: info?.status ? <span className={`cw-window-status ${info.status.tone}`} aria-hidden="true"><span className="dot" /></span> : null,
         closeLabel: text(`关闭 ${title}`, `Close ${title}`), closeTip: text("关闭对话视图", "Close conversation view"),
         focus: () => store.focus(record.id), close: () => store.close(record.id),

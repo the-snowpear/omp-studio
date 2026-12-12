@@ -39,6 +39,10 @@ import { PromptHistoryButton } from "../composer/PromptHistory";
 import { executionTargetLabel } from "../workspaces/remoteStatus";
 import { useExecutionTarget, useTargetMemory } from "../workspaces/ExecutionTargets";
 import { ExecutionTargetPicker } from "../workspaces/ExecutionTargetPicker";
+import { CreateProjectDialog, type CreatedRemoteProjectResult } from "../workspaces/CreateProjectDialog";
+import { RemoteHostPill } from "../workspaces/RemoteHostPill";
+import type { UnifiedProjectItem } from "../workspaces/unifiedProjects";
+import { buildRemoteHostBadge } from "../workspaces/remoteHostBadge";
 import { AppSelect } from "../AppSelect";
 import { PlanExecutionPicker, useNativePlanReview } from "../deck/PlanExecutionPicker";
 import { WorktreeLaunchGate } from "../workspaces/SessionWorktreesPane";
@@ -261,7 +265,7 @@ const PROMPT_SEND_PHASE_LABEL: Record<PromptSendPhase, string> = {
   initiating: "Initiating",
 };
 
-export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onChangeSessionKind, onChangeChatSystemPrompt, onNewPureChat, onChooseAgentWorkspace, chatAvailable, workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, onForkedSession, forkNonce, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
+export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onChangeSessionKind, onChangeChatSystemPrompt, onNewPureChat, onChooseAgentWorkspace, chatAvailable, workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, unifiedProjects, onOpenUnifiedProject, onCreatedRemoteProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, onForkedSession, forkNonce, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
   sessionKind?: SessionKind;
   chatSystemPrompt?: ChatSystemPromptConfig | undefined;
   onChangeSessionKind?: (kind: SessionKind) => void;
@@ -293,6 +297,9 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   previewThreadId?: string;
   onPreviewDeckWait?: (kind: ThreadWaitKind | undefined) => void;
   onSelectProject: (project: SelectedProject) => void;
+  unifiedProjects?: readonly UnifiedProjectItem[] | undefined;
+  onOpenUnifiedProject?: ((item: UnifiedProjectItem, options?: { newChat?: boolean }) => void) | undefined;
+  onCreatedRemoteProject?: ((created: CreatedRemoteProjectResult) => Promise<void> | void) | undefined;
   onSelectPreviewProject: (id: string) => void;
   onSelectPreviewThread?: (id: string) => void;
   onSelectThread?: (entry: SessionHistoryEntry) => void;
@@ -473,7 +480,6 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const [contextProjectMenuOpen, setContextProjectMenuOpen] = useOwnerState(scope, false);
   const [contextProjectQuery, setContextProjectQuery] = useOwnerState(scope, "");
   const [createProjectOpen, setCreateProjectOpen] = useOwnerState(scope, false);
-  const [createProjectName, setCreateProjectName] = useOwnerState(scope, "");
   const [createProjectBusy, setCreateProjectBusy] = useOwnerState(scope, false);
   const [createProjectError, setCreateProjectError] = useOwnerState<string | undefined>(scope, undefined);
   const [previewCreatedProject, setPreviewCreatedProject] = useOwnerState<{ id: string; name: string } | null>(scope, null);
@@ -937,9 +943,12 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const previewProjectOptions = getPreviewProjects(zh).filter((project) => project.name.toLocaleLowerCase().includes(normalizedProjectQuery));
   // 项目选择器同样按稳定顺序，切换后列表不重排。
   const workspaceOptions = sidebarProjectOrder(state.model.workspaces).filter((workspace) => workspace.name.toLocaleLowerCase().includes(normalizedProjectQuery));
+  const unifiedProjectOptions = unifiedProjects?.filter((item) =>
+    item.name.toLocaleLowerCase().includes(normalizedProjectQuery)
+    || (item.badge?.name.toLocaleLowerCase().includes(normalizedProjectQuery) ?? false),
+  );
   const openCreateProject = () => {
     setContextProjectMenuOpen(false);
-    setCreateProjectName("");
     setCreateProjectError(undefined);
     setCreateProjectOpen(true);
   };
@@ -947,24 +956,38 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (!createProjectNonce) return;
     openCreateProject();
   }, [createProjectNonce]);
-  const createProject = async () => {
+  const createLocalProject = async (requestedName: string) => {
     if (createProjectBusy) return;
-    const name = createProjectName.trim();
+    const name = requestedName.trim();
     setCreateProjectError(undefined);
     if (preview) {
       setPreviewCreatedProject({ id: `preview-created-${Date.now()}`, name: name || (marks ? (zh ? "演示新项目" : "Demo new project") : (zh ? "新项目" : "New project")) });
       setCreateProjectOpen(false);
       return;
     }
-    if (!preview && executionTarget.id) { setCreateProjectOpen(false); executionTarget.openDirectory(); return; }
+    const localClient = executionTarget.localClient ?? client;
     setCreateProjectBusy(true);
     try {
-      const handle = await sessionWait(() => chooseHostProject(client, name));
+      const handle = await sessionWait(() => chooseHostProject(localClient, name));
       if (!handle) return;
-      const model = await sessionWait(() => waitReceipt<WorkspaceListReadModel>(client, handle.requestId, null));
+      const model = await sessionWait(() => waitReceipt<WorkspaceListReadModel>(localClient, handle.requestId, null));
       const active = model.workspaces.find((workspace) => workspace.active);
       if (!active) throw new Error(zhRef.current ? "选择的文件夹未注册为项目" : "The selected folder is not registered as a project");
-      onSelectProject({ id: active.workspaceId, name: active.name });
+      executionTarget.reportCatalog(null, model);
+      if (executionTarget.id !== null && onOpenUnifiedProject) {
+        onOpenUnifiedProject({
+          key: `local:${active.workspaceId}`,
+          targetId: null,
+          targetKind: "local",
+          workspaceId: active.workspaceId,
+          name: active.name,
+          root: active.root ?? "",
+          active: true,
+          live: true,
+        });
+      } else {
+        onSelectProject({ id: active.workspaceId, name: active.name });
+      }
       setCreateProjectOpen(false);
     } catch (error) {
       const message = hostErrorMessage(error, "");
@@ -980,6 +1003,13 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     } finally {
       setCreateProjectBusy(false);
     }
+  };
+  const handleCreatedRemote = async (created: CreatedRemoteProjectResult) => {
+    if (preview) {
+      setPreviewCreatedProject({ id: created.workspaceId, name: created.name });
+      return;
+    }
+    await onCreatedRemoteProject?.(created);
   };
   useEffect(() => {
     setComposerSubmitted(false);
@@ -2924,49 +2954,14 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                 onOpen={(path) => openChanges({ path })}
               />
             ) : null}
-            {createProjectOpen ? (
-              <div className="modal-backdrop create-project-backdrop" role="presentation" onMouseDown={() => { if (!createProjectBusy) setCreateProjectOpen(false); }}>
-                <section className="modal create-project-modal" role="dialog" aria-modal="true" aria-labelledby="createProjectTitle" onMouseDown={(event) => event.stopPropagation()}>
-                  <div className="create-project-head">
-                    <div>
-                      <span className="create-project-kicker">WORKSPACE</span>
-                      <h2 id="createProjectTitle">{t("shell.createProject")}</h2>
-                    </div>
-                    <button type="button" className="icon-btn" aria-label={t("common.close")} disabled={createProjectBusy} onClick={() => setCreateProjectOpen(false)}><Icon name="x" /></button>
-                  </div>
-                  <div className="create-project-body">
-                    <label className="create-project-name">
-                      <span className="sr-only">{t("shell.projectNamePlaceholder")}</span>
-                      <Icon name="folder-open" />
-                      <input autoFocus value={createProjectName} placeholder={t("shell.projectNamePlaceholder")} maxLength={80} onChange={(event) => setCreateProjectName(event.target.value)} />
-                    </label>
-                    <div className="create-project-label">{t("shell.sourceFolder")}</div>
-                    <button
-                      type="button"
-                      className="create-project-folder"
-                      disabled={createProjectBusy}
-                      onClick={() => void sessionAction(() => createProject())}
-                    >
-                      <span className="create-folder-icon">
-                        {createProjectBusy ? <span className="spinner" aria-hidden="true" /> : <Icon name="folder-open" />}
-                      </span>
-                      <span className="create-folder-copy">
-                        <b>{createProjectBusy ? t("shell.openingFolderPicker") : t("shell.selectProjectFolder")}</b>
-                        <span>{preview && marks ? t("shell.createProjectDemoTip") : t("shell.createProjectFolderTip")}</span>
-                      </span>
-                      {preview && marks ? <span className="chip purple xs">{t("common.demo")}</span> : <Icon name="chevron-r" extra="sm" />}
-                    </button>
-                    {createProjectError ? <div className="create-project-error" role="alert"><Icon name="alert" extra="sm" />{createProjectError}</div> : null}
-                  </div>
-                  <div className="create-project-foot">
-                    <button type="button" className="btn outline" disabled={createProjectBusy} onClick={() => setCreateProjectOpen(false)}>{t("common.cancel")}</button>
-                    <button type="button" className="btn primary" disabled={createProjectBusy} onClick={() => void sessionAction(() => createProject())}>
-                      {createProjectBusy ? <><span className="spinner" aria-hidden="true" />{t("shell.creating")}</> : t("shell.selectFolderAndCreate")}
-                    </button>
-                  </div>
-                </section>
-              </div>
-            ) : null}
+            <CreateProjectDialog
+              open={createProjectOpen}
+              localBusy={createProjectBusy}
+              localError={createProjectError}
+              onClose={() => { if (!createProjectBusy) setCreateProjectOpen(false); }}
+              onCreateLocal={(name) => { void sessionAction(() => createLocalProject(name)); }}
+              onCreatedRemote={handleCreatedRemote}
+            />
             {createBranchOpen ? (
               <div className="modal-backdrop create-project-backdrop" role="presentation" onMouseDown={() => { if (!createBranchBusy) setCreateBranchOpen(false); }}>
                 <section className="modal create-project-modal create-branch-modal" role="dialog" aria-modal="true" aria-labelledby="createBranchTitle" onMouseDown={(event) => event.stopPropagation()}>
@@ -3168,7 +3163,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                       {preview ? previewProjectOptions.map((project) => (
                         <MenuItem
                           key={project.id}
-                          icon="folder-open"
+                          icon={project.remote ? (project.remote.kind === "wsl" ? "layers" : "server") : "folder-open"}
                           current={!previewCreatedProject && project.id === previewProjectId}
                           hint={!previewCreatedProject && project.id === previewProjectId ? t("common.current") : project.branch}
                           onClick={() => {
@@ -3176,7 +3171,45 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                             setPreviewCreatedProject(null);
                             onSelectPreviewProject(project.id);
                           }}
-                        >{project.name}</MenuItem>
+                        >
+                          <span>{project.name}</span>
+                          {project.remote ? (
+                            <RemoteHostPill
+                              size="compact"
+                              className="menu-item-remote-pill"
+                              badge={buildRemoteHostBadge(
+                                {
+                                  id: project.remote.targetId,
+                                  kind: project.remote.kind,
+                                  distro: project.remote.distro,
+                                  name: project.remote.name,
+                                  host: project.remote.host,
+                                  user: project.remote.user,
+                                  port: project.remote.port,
+                                  platform: project.remote.platform,
+                                  arch: project.remote.arch,
+                                },
+                                { id: project.remote.targetId, state: project.remote.state, platform: project.remote.platform, arch: project.remote.arch, message: project.remote.message },
+                                zh,
+                                { isPreview: true },
+                              )}
+                            />
+                          ) : null}
+                        </MenuItem>
+                      )) : unifiedProjectOptions && onOpenUnifiedProject ? unifiedProjectOptions.map((item) => (
+                        <MenuItem
+                          key={item.key}
+                          icon={item.targetKind === "ssh" ? "server" : item.targetKind === "wsl" ? "layers" : "folder-open"}
+                          current={item.active}
+                          {...(item.active ? { hint: t("common.current") } : {})}
+                          onClick={() => {
+                            setContextProjectMenuOpen(false);
+                            onOpenUnifiedProject(item);
+                          }}
+                        >
+                          <span>{item.name}</span>
+                          {item.badge ? <RemoteHostPill badge={item.badge} size="compact" className="menu-item-remote-pill" /> : null}
+                        </MenuItem>
                       )) : workspaceOptions.map((workspace) => (
                         <MenuItem
                           key={workspace.workspaceId}
@@ -3189,10 +3222,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                           }}
                         >{workspace.name}</MenuItem>
                       ))}
-                      {!preview && !state.model.workspaces?.workspaces.length ? (
+                      {!preview && !(unifiedProjects ? unifiedProjects.length : state.model.workspaces?.workspaces.length) ? (
                         <MenuItem icon="folder-open" disabled>{t("shell.noProjects")}</MenuItem>
                       ) : null}
-                      {normalizedProjectQuery && (preview ? previewProjectOptions.length === 0 && !previewCreatedProject : workspaceOptions.length === 0) ? (
+                      {normalizedProjectQuery && (preview ? previewProjectOptions.length === 0 && !previewCreatedProject : (unifiedProjectOptions ? unifiedProjectOptions.length === 0 : workspaceOptions.length === 0)) ? (
                         <div className="ctx-project-empty">{t("shell.noMatchingProjects")}</div>
                       ) : null}
                       </div>

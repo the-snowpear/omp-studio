@@ -106,11 +106,15 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
     const cached = mdi?.store.catalog(executionTarget.id);
     const workspaceId = mdi?.document.ref.workspaceId ?? cached?.activeWorkspaceId;
     const workspaces = cached && workspaceId ? { ...cached, activeWorkspaceId: workspaceId as WorkspaceId, workspaces: cached.workspaces.map(workspace => ({ ...workspace, active: workspace.workspaceId === workspaceId })) } : cached;
-    const history = mdi && workspaceId ? mdi.store.history(executionTarget.id).getSnapshot()[workspaceId]?.model : undefined;
+    const history = mdi && workspaceId ? mdi.store.history(executionTarget.id).getProject(workspaceId as WorkspaceId)?.model : undefined;
     return { loading: true, model: { ...(workspaces ? { workspaces } : {}), ...(history ? { history } : {}) }, events: [], route: "workbench" as const };
   });
   const dispatch = useCallback((action: Action) => setState(current => reduce(current, action)), [setState]);
-  useEffect(() => { if (state.model.workspaces && mdi) mdi.store.rememberCatalog(executionTarget.id, state.model.workspaces); }, [state.model.workspaces, mdi?.store, executionTarget.id]);
+  useEffect(() => {
+    if (!state.model.workspaces) return;
+    if (mdi) mdi.store.rememberCatalog(executionTarget.id, state.model.workspaces);
+    executionTarget.reportCatalog(executionTarget.id, state.model.workspaces);
+  }, [state.model.workspaces, mdi?.store, executionTarget.id, executionTarget.reportCatalog]);
   const [targetRoute, setTargetRoute] = useTargetMemory<Route>("route", initialRouteFromSettings);
   const route = mdi?.document.route ?? targetRoute;
   const setRoute = useCallback((next: Route) => {
@@ -153,13 +157,17 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
     window.addEventListener(EMBED_SET_ROUTE_EVENT, onSetRoute);
     return () => window.removeEventListener(EMBED_SET_ROUTE_EVENT, onSetRoute);
   }, [embed, setRoute]);
+  const confirmRouteChange = useCallback((next: Route) => (
+    embed || next === routeRef.current || !modelConfigHasUnsavedChanges()
+    || window.confirm(zhRef.current ? "有未保存的模型配置更改，确定离开吗？" : "You have unsaved model configuration changes. Leave anyway?")
+  ), [embed]);
   const navigate = useCallback((next: Route) => {
-    if (!embed && next !== routeRef.current && modelConfigHasUnsavedChanges() && !window.confirm(zhRef.current ? "有未保存的模型配置更改，确定离开吗？" : "You have unsaved model configuration changes. Leave anyway?")) return false;
+    if (!confirmRouteChange(next)) return false;
     hostRouteRef.current = null;
     routeRef.current = next;
     setRoute(next);
     return true;
-  }, [embed, setRoute]);
+  }, [confirmRouteChange, setRoute]);
   const changeHistory = useCallback((history: SessionHistoryReadModel) => dispatch({ type: "model", model: { history } }), [dispatch]);
   const changeWorkspaces = useCallback((workspaces: WorkspaceListReadModel) => dispatch({ type: "model", model: { workspaces } }), [dispatch]);
   const selectHistory = useCallback((entry: SessionHistoryEntry) => { if (navigate("workbench")) setSelectedHistoryId(entry.historyId); }, [setSelectedHistoryId, navigate]);
@@ -320,6 +328,7 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
       healthReady={committedModelScope === modelScope && !state.loading && runtimeStatus !== "connecting"}
       state={routedState}
       client={client}
+      confirmRouteChange={confirmRouteChange}
       onRoute={navigate}
       selectedHistoryId={selectedHistoryId}
       onSelectThread={selectHistory}
@@ -331,7 +340,7 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
   );
   return (
     <>
-        <RemoteScopeNotice />
+        <RemoteScopeNotice route={route} />
         <ShellReadinessContext.Provider value={!state.loading || draftInteractiveReady}>{body}</ShellReadinessContext.Provider>
         {(!mdi || mdi.active) ? <OnboardingHost /> : null}
     </>

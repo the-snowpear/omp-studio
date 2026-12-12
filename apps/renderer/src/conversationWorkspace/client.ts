@@ -1,10 +1,12 @@
 import { createInitialClientState, eventMatchesScope, type ClientState } from "@omp-studio/client";
-import type { ClientBootstrap, ClientEvent, QueryInput, StudioClient, SubscriptionScope, Unsubscribe } from "@omp-studio/client-contract";
+import type { ClientBootstrap, ClientEvent, QueryInput, SessionId, StudioClient, SubscriptionScope, Unsubscribe, WorkspaceId } from "@omp-studio/client-contract";
 import { CONVERSATION_LIMITS } from "@omp-studio/client-contract";
 
 import { measureSessionOperation, sessionSwitchPerformance } from "../sessionSwitchPerformance";
-import { acquireProjectReads, bindBodyReady, bindProjectReads, isAuxiliaryRead, isProjectRead, readConnectionCached, type ProjectReads } from "./projectReads";
+import { acquireProjectReads, bindBodyReady, bindConnectionReads, bindProjectReads, cachedProjectReads, isAuxiliaryRead, isProjectRead, readConnectionCached, type ProjectReads } from "./projectReads";
 import { activeLanguage } from "../i18n";
+import type { ConversationRef } from "./model";
+import type { ConversationWorkspaceStore } from "./store";
 
 type StatefulClient = StudioClient & { getState?(): ClientState; onState?(listener: (state: ClientState) => void): Unsubscribe; transportLost?(reason: string): void; resync?(): Promise<ClientBootstrap> };
 const initializations = new WeakMap<StudioClient, Promise<ClientBootstrap>>();
@@ -22,6 +24,59 @@ export async function resyncConversationClient(client: StudioClient) {
   const result = await ((client as StatefulClient).resync?.() ?? client.bootstrap());
   initializations.set(client, Promise.resolve(result));
   return result;
+}
+
+export function createDocumentConversationClient(ref: ConversationRef, { target, resolveTarget, demo = false, zh }: {
+  target: StudioClient | undefined;
+  resolveTarget: () => StudioClient | Promise<StudioClient>;
+  demo?: boolean;
+  zh: () => boolean;
+}) {
+  const workspace = ref.workspaceId as WorkspaceId | undefined;
+  const sessionId = ref.sessionId as SessionId | undefined;
+  const project = !demo && target && workspace ? cachedProjectReads(target, workspace) : undefined;
+  const archive = !demo && target && workspace && sessionId ? { target, workspaceId: workspace, sessionId } : undefined;
+  const client = createConversationClient(async () => {
+    const resolved = await resolveTarget();
+    if (!target && !demo) bindConnectionReads(client, resolved);
+    const workspaceId = workspace ?? (!demo && ref.draftId !== "initial" ? (await initializeConversationClient(resolved)).selected?.workspaceId : undefined);
+    if (!workspaceId || demo) return { client: resolved, owned: false };
+    if (!resolved.openContext) throw new Error(zh() ? "此 Host 需要升级后才能打开多个对话窗口。" : "Upgrade this Host to open multiple conversation windows.");
+    const opened = await resolved.openContext({ workspaceId, ...(sessionId ? { sessionId } : {}) });
+    const shared = acquireProjectReads(resolved, workspaceId);
+    return { client: opened, owned: true, project: shared.reads, releaseProject: shared.release };
+  }, !!sessionId && !demo, project, !demo, archive);
+  if (!demo && target) bindConnectionReads(client, target);
+  return client;
+}
+
+/** Initialize the destination before publishing the window change. The mounted
+ * document adopts this same client, including its bootstrap and subscriptions. */
+export async function openReadyConversation(store: ConversationWorkspaceStore, target: StudioClient, ref: ConversationRef, { current, open, zh }: {
+  current(): boolean;
+  open(): string;
+  zh(): boolean;
+}): Promise<boolean> {
+  if (!current()) return false;
+  const existing = store.clientForConversation(ref);
+  const client = existing ?? createDocumentConversationClient(ref, { target, resolveTarget: () => target, zh });
+  let handedOff = false;
+  try {
+    await initializeConversationClient(client);
+    if (!current()) return false;
+    const mounted = store.clientForConversation(ref);
+    if (existing && mounted !== existing) return false;
+    store.batch(() => {
+      const viewId = open();
+      if (!mounted) {
+        store.prepareDocumentClient(viewId, client);
+        handedOff = true;
+      }
+    });
+    return true;
+  } finally {
+    if (!existing && !handedOff) await client.close().catch(() => {});
+  }
 }
 
 function firstTranscriptPage(input: QueryInput<"session.transcript.readPage">): boolean {

@@ -594,7 +594,15 @@
 .topbar[data-chrome-size="narrow"] { gap: var(--sp-4); padding-inline: var(--sp-6); }
 .topbar[data-chrome-size="narrow"] :is(.crumb-project, .crumb-branch, .crumb-sep) { display: none; }
 .topbar[data-chrome-size="narrow"] .tb-left { gap: 0; }
-.topbar[data-chrome-size="narrow"] .crumb-menu:has(:is(.crumb-project, .crumb-branch)) { display: none; }
+/* Fork and handoff remain in the conversation menu, and Hub and History in More. */
+.topbar[data-chrome-size="narrow"] .tb-left:has(.tb-crumb) > .icon-btn,
+.topbar[data-chrome-size="narrow"]:has(.tb-crumb) > .tb-secondary-action { display: none; }
+@container tb-left (max-width: 260px) {
+  .tb-left > .icon-btn { display: none; }
+  .tb-crumb { width: 100%; overflow: hidden; }
+  .tb-crumb .remote-host-pill { max-width: min(112px, 42%); }
+  .tb-crumb .crumb-menu:has(.crumb-project-label, .crumb-branch-label) { flex: none; }
+}
 
 .sidebar,
 .sidebar-resizer {

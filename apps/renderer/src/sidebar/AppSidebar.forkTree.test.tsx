@@ -57,7 +57,7 @@ function chrome(overrides: Record<string, unknown> = {}): Props["chrome"] {
     collapsed: false,
     skillsOpen: false,
     explorerOpen: false,
-    expandedProjects: new Set([String(workspaceId), "p1"]),
+    expandedProjects: new Set([`local:${workspaceId}`, "p1"]),
     provisionalThreads: [],
     activeProvisionalSessionId: undefined,
     sidebarWidth: 272,

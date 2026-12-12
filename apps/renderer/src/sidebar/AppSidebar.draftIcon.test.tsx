@@ -65,13 +65,13 @@ function renderSidebar(initial: SidebarOptions = {}) {
     } as unknown as ComponentProps<typeof AppSidebar>["state"];
     const chrome = {
       collapsed: false, skillsOpen: false, explorerOpen: false,
-      expandedProjects: new Set([options.preview ? getPreviewProjects(true)[0]!.id : workspaceId]),
+      expandedProjects: new Set([options.preview ? getPreviewProjects(true)[0]!.id : `local:${workspaceId}`]),
       projectHistories: { [workspaceId]: { status: "ready", requestedLimit: 6, model: { entries, total: options.total ?? entries.length } } },
       provisionalThreads: [], activeProvisionalSessionId: options.activeSessionId,
       activeDraftId: options.activeDraftId, theme: "light", sidebarWidth: 272, splitRatio: 0.46,
       selectedHistoryId: `history-${options.activeSessionId ?? "session-a"}`, selectedProject: null,
       skillsEnabledCount: 0, previewProjectId: getPreviewProjects(true)[0]!.id, previewThreadId: "t0",
-      projectThreadLimits: { [workspaceId]: options.limit ?? 6, [getPreviewProjects(true)[0]!.id]: 30 }, hiddenPreviewThreads: new Set<string>(),
+      projectThreadLimits: { [`local:${workspaceId}`]: options.limit ?? 6, [getPreviewProjects(true)[0]!.id]: 30 }, hiddenPreviewThreads: new Set<string>(),
       projectShellAction: null, onSelectDraft, onDiscardDraft, onLoadMoreThreads,
     } as unknown as ComponentProps<typeof AppSidebar>["chrome"];
     return <I18nProvider forcedLanguage={options.language ?? "zh"}>

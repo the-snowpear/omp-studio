@@ -20,6 +20,7 @@ import { WORKBENCH_PANELS } from "../panels/registry";
 import { PreviewSurface, usePreviewMode } from "../preview/PreviewContext";
 import { useTerminalStore } from "../terminalSessions";
 import { ExecutionTargetScope, useExecutionTargets } from "../workspaces/ExecutionTargets";
+import { RemoteHostPill } from "../workspaces/RemoteHostPill";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { ConversationViewContext, WorkspaceContext, useConversationLayoutLocked, type SharedRegion } from "./Context";
@@ -29,8 +30,8 @@ import type { ConversationHost, DocumentHosts } from "./hosts";
 import { snapCells } from "./snap";
 import { WindowSnapButton, SnapAssist, SnapDividers } from "../dock/SnapLayout";
 import { dragConversation } from "./drag";
-import { createConversationClient, initializeConversationClient } from "./client";
-import { acquireProjectReads, bindConnectionReads, cachedProjectReads } from "./projectReads";
+import { createDocumentConversationClient, openReadyConversation } from "./client";
+import { cachedProjectReads } from "./projectReads";
 import { WorkspaceEmpty } from "./WorkspaceEmpty";
 import { ToolWindowTabs, WindowTabAdd, WindowTabs } from "./Tabs";
 import { ConversationLayoutPreview } from "./LayoutPreview";
@@ -60,6 +61,7 @@ export function ConversationWorkspace({ client, renderDocument }: { client: Stud
   const [real] = useState(() => new ConversationWorkspaceStore(localStorage, false, !preview));
   const [demo] = useState(() => new ConversationWorkspaceStore(null, true));
   if (!preview) real.enablePersistence();
+  useEffect(() => () => real.releasePreparedClients(), [real]);
   const realState = useSyncExternalStore(real.subscribe, real.getSnapshot);
   const demoState = useSyncExternalStore(demo.subscribe, demo.getSnapshot);
   const selection = useMemo(() => ({ realState, demoState, realDocuments: real.mountedViews(), demoDocuments: demo.mountedViews(),
@@ -196,6 +198,7 @@ function MinimizedConversationCapsule({ view, store, hosts, locked }: { view: Co
   const title = tabInfo?.title || store.documentFor(view.id)?.title;
   return (
     <MinimizedCapsule owner={store} capsuleId={view.id} locked={locked} onClick={() => store.focus(view.id)}>
+      {tabInfo?.remoteBadge ? <RemoteHostPill badge={tabInfo.remoteBadge} size="compact" className="dock-capsule-pill" /> : null}
       <Icon name="message" extra="sm" />
       <span className="dock-capsule-title">{title}</span>
       {tabInfo?.status ? <span className={`cw-window-status ${tabInfo.status.tone}`} aria-label={tabInfo.status.label}><span className="dot" /></span> : null}
@@ -247,21 +250,13 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
   // draft actions via ownerKey, but need not reconnect that identical transport.
   const clientKey = store.demo ? JSON.stringify([record.id, record.ref.targetId]) : ownerKey;
   const client = useMemo(() => {
-    const rawTarget = record.ref.targetId === null ? initialClient : registryRef.current.existingClient(record.ref.targetId);
-    const created = createConversationClient(async () => {
-      const target = store.demo || record.ref.targetId === null ? initialClient : await registryRef.current.readyClient(record.ref.targetId);
-      if (!rawTarget && !store.demo) bindConnectionReads(created, target);
-      const workspaceId = record.ref.workspaceId ?? (!store.demo && record.ref.draftId !== "initial" ? (await initializeConversationClient(target)).selected?.workspaceId : undefined);
-      if (!workspaceId || store.demo) return { client: target, owned: false };
-      if (!target.openContext) throw new Error(zhRef.current ? "此 Host 需要升级后才能打开多个对话窗口。" : "Upgrade this Host to open multiple conversation windows.");
-      const opened = await target.openContext({ workspaceId: workspaceId as WorkspaceId, ...(record.ref.sessionId ? { sessionId: record.ref.sessionId as SessionId } : {}) });
-      const shared = acquireProjectReads(target, workspaceId as WorkspaceId);
-      return { client: opened, owned: true, project: shared.reads, releaseProject: shared.release };
-    }, !!record.ref.sessionId && !store.demo,
-    !store.demo && rawTarget && record.ref.workspaceId ? cachedProjectReads(rawTarget, record.ref.workspaceId as WorkspaceId) : undefined, !store.demo,
-    !store.demo && rawTarget && record.ref.workspaceId && record.ref.sessionId ? { target: rawTarget, workspaceId: record.ref.workspaceId as WorkspaceId, sessionId: record.ref.sessionId as SessionId } : undefined);
-    if (!store.demo && rawTarget) bindConnectionReads(created, rawTarget);
-    return created;
+    const { targetId } = record.ref;
+    return store.preparedDocumentClient(record.id) ?? createDocumentConversationClient(record.ref, {
+      target: targetId === null ? initialClient : registryRef.current.existingClient(targetId),
+      resolveTarget: () => store.demo || targetId === null ? initialClient : registryRef.current.readyClient(targetId),
+      demo: store.demo,
+      zh: () => zhRef.current,
+    });
   }, [clientKey, initialClient, store]);
   const surface = useSyncExternalStore(useCallback(listener => { host.listeners.add(listener); return () => { host.listeners.delete(listener); }; }, [host]), () => host.surface);
   const view = viewId ? state.views.find(view => view.id === viewId) : undefined;
@@ -304,23 +299,38 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
   }], [panels, view?.id, content, record.title, store, resolvedLanguage]);
   const releaseClient = useRef(new Map<StudioClient, ReturnType<typeof setTimeout>>());
   useLayoutEffect(() => {
+    const unregister = store.mountDocumentClient(record.id, client);
     clearTimeout(releaseClient.current.get(client));
     releaseClient.current.delete(client);
-    return () => { releaseClient.current.set(client, setTimeout(() => {
-      releaseClient.current.delete(client);
-      void client.close();
-      if (!store.mountedViews().some(entry => entry.document.id === record.id)) void terminalStore.disposeConversation(record.id);
-    }, 0)); };
-  }, [client, record.id, terminalStore]);
+    return () => {
+      unregister();
+      releaseClient.current.set(client, setTimeout(() => {
+        releaseClient.current.delete(client);
+        void client.close();
+        if (!store.mountedViews().some(entry => entry.document.id === record.id)) void terminalStore.disposeConversation(record.id);
+      }, 0));
+    };
+  }, [client, record.id, store, terminalStore]);
   const targetSelection = useRef(0);
   useLayoutEffect(() => () => { targetSelection.current++; }, [ownerKey, enabled, viewId]);
-  const onSelectTarget = async (targetId: string | null) => {
+  const onSelectTarget = async (targetId: string | null, workspaceId?: WorkspaceId) => {
     const selection = ++targetSelection.current;
+    const route = store.documentFor(viewId ?? null)?.route;
     const target = await registryRef.current.readyClient(targetId);
     if (selection !== targetSelection.current) return;
-    const bootstrap = await target.bootstrap();
-    if (selection !== targetSelection.current || (view && store.getSnapshot().views.find(current => current.id === view.id)?.documentId !== record.id)) return;
-    store.open({ targetId, ...(bootstrap.selected?.workspaceId ? { workspaceId: bootstrap.selected.workspaceId } : {}), draftId: crypto.randomUUID() });
+    const selectedWorkspaceId = workspaceId ?? (await target.bootstrap()).selected?.workspaceId;
+    const ref = { targetId, workspaceId: selectedWorkspaceId, draftId: crypto.randomUUID() };
+    await openReadyConversation(store, target, ref, {
+      current: () => {
+        const source = store.documentFor(viewId ?? null);
+        return selection === targetSelection.current && (!view || (source?.id === record.id && source.route === route));
+      },
+      open: () => {
+        if (view) store.activate(view.id);
+        return store.open(ref);
+      },
+      zh: () => zhRef.current,
+    });
   };
   const context = { store, document: record, view, active, visible, root: host.element, surface, header: { title: host.title, actions: host.actions }, ownerKey, memoryKey };
   return createPortal(<WindowOwnerContext.Provider value={record.id}><ConversationViewContext.Provider value={context}><SurfaceProvider document={surface}>

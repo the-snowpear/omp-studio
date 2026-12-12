@@ -353,6 +353,17 @@
 @keyframes omp-bloom-in {
   from { opacity: 0; scale: var(--bloom-from, 0.4); }
 }
+/* Remote host pill glow pulse during connecting / recovering / synchronizing. */
+@keyframes omp-remote-glow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 var(--rhp-glow, transparent);
+    border-color: var(--rhp-border);
+  }
+  50% {
+    box-shadow: 0 0 0 3px var(--rhp-glow, transparent), 0 0 12px var(--rhp-glow, transparent);
+    border-color: var(--rhp-ink);
+  }
+}
 
 /* ==========================================================================
    Reduced motion
@@ -415,6 +426,14 @@
    and read as disabled, so it is pinned opaque. */
 :root[data-perf-tier~="L1"] .dot.pulse {
   opacity: 1 !important;
+}
+
+/* Remote host pill glow pulse: pin a steady visible ring when motion is reduced. */
+:root[data-perf-tier~="L1"] .remote-host-pill.is-pulsing,
+:root[data-perf-tier~="L1"] .remote-host-pill.is-degraded {
+  animation: none !important;
+  box-shadow: 0 0 0 2px var(--rhp-glow, transparent) !important;
+  border-color: var(--rhp-ink) !important;
 }
 
 /* Skeleton: a band frozen mid-sweep looks like a rendering fault. */

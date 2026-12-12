@@ -7,6 +7,7 @@
  */
 
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
+import { unifiedProjectKey } from "../workspaces/unifiedProjects";
 
 const EXPANDED_PROJECTS_KEY = "omp.sidebar.expandedProjects";
 const EXPLORER_EXPANSION_KEY = "omp.sidebar.explorerExpansion";
@@ -58,7 +59,7 @@ export function readExpandedProjects(): ExpandedProjectsMemory {
     const stored = JSON.parse(raw) as Record<string, unknown>;
     const ids = stringArray(stored.expandedProjects, MAX_PROJECTS);
     if (ids === undefined) return { restored: false };
-    const expanded = new Set(ids);
+    const expanded = new Set(ids.map(id => id.includes(":") ? id : unifiedProjectKey(null, id)));
     // Older saved lists have no explicit Chat expansion preference.
     if (stored.chatExpanded !== false) expanded.add(CHAT_WORKSPACE_ID);
     return { restored: true, ids: expanded };
@@ -113,37 +114,52 @@ export function __resetExpandMemoryForTests(): void {
   }
 }
 
-/** The sidebar follows the active conversation document. Its project list belongs to the target. */
+/** Project expansion and paging are shared by the workspace's sidebar across targets. */
 export class SidebarProjectList {
   private state: { expanded: ReadonlySet<string>; limits: Record<string, number> };
   private initialized: boolean;
   private listeners = new Set<() => void>();
 
-  constructor(memory: ExpandedProjectsMemory, private readonly save?: typeof writeExpandedProjects) {
+  constructor(private readonly remember = true) {
+    const memory = remember ? readExpandedProjects() : { restored: false } as const;
     this.initialized = memory.restored;
     this.state = { expanded: memory.restored ? memory.ids : new Set([CHAT_WORKSPACE_ID]), limits: {} };
   }
 
-  /** A first launch can receive the active workspace after the directory mounts. Seed it once, not on every refresh. */
-  openInitialProject(id: string): void {
-    if (this.initialized) return;
-    this.initialized = true;
-    this.setExpanded(current => new Set(current).add(id));
-  }
-
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   snapshot = () => this.state;
-  setExpanded = (update: (value: ReadonlySet<string>) => ReadonlySet<string>) => {
-    const expanded = update(this.state.expanded);
-    if (expanded === this.state.expanded) return;
-    this.state = { ...this.state, expanded };
-    this.save?.(expanded);
+
+  expandInitially(key: string) {
+    if (!this.initialized) this.expand(key);
+  }
+
+  expand(key: string) {
+    if (!this.state.expanded.has(key)) this.update(new Set(this.state.expanded).add(key), this.state.limits);
+  }
+
+  collapse(key: string) {
+    const { expanded, limits } = this.state;
+    const nextExpanded = expanded.has(key) ? new Set([...expanded].filter(id => id !== key)) : expanded;
+    const { [key]: removed, ...remaining } = limits;
+    this.update(nextExpanded, removed === undefined ? limits : remaining);
+  }
+
+  toggle(key: string) {
+    if (this.state.expanded.has(key)) this.collapse(key);
+    else this.expand(key);
+  }
+
+  setLimit(key: string, limit: number) {
+    if (this.state.limits[key] !== limit) this.update(this.state.expanded, { ...this.state.limits, [key]: limit });
+  }
+
+  private update(expanded: ReadonlySet<string>, limits: Record<string, number>) {
+    if (expanded === this.state.expanded && limits === this.state.limits) return;
+    if (expanded !== this.state.expanded) {
+      this.initialized = true;
+      if (this.remember) writeExpandedProjects(expanded);
+    }
+    this.state = { expanded, limits };
     for (const notify of this.listeners) notify();
-  };
-  setLimits = (update: (value: Record<string, number>) => Record<string, number>) => {
-    const limits = update(this.state.limits);
-    if (limits === this.state.limits) return;
-    this.state = { ...this.state, limits };
-    for (const notify of this.listeners) notify();
-  };
+  }
 }

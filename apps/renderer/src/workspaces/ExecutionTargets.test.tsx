@@ -40,6 +40,16 @@ function ConnectSurface() {
   const target = useExecutionTarget();
   return <button onClick={() => void target.connect("new-remote")}>connect new</button>;
 }
+it("reads an already connected host's projects while keeping the current document local", async () => {
+  const remote = api();
+  remote.query = vi.fn(async () => ({ ok: true, result: { workspaces: [] } })) as unknown as RemoteApi["query"];
+  globalThis.ompStudioRemote = remote;
+  render(<ExecutionTargets client={local}>{() => <Surface />}</ExecutionTargets>);
+  await waitFor(() => expect(remote.query).toHaveBeenCalledWith("remote", expect.objectContaining({ queryName: "projects.list" }), undefined));
+  expect(screen.getByTestId("target").textContent).toBe("local");
+  expect(remote.select).not.toHaveBeenCalled();
+});
+
 function bootstrap(): ClientBootstrap {
   return { contractVersion: 2, authority: { authorityId: "authority", authorityEpoch: 1 }, runtime: { status: "unavailable", classification: "unavailable" }, surface: { terminalAttach: false, fileReveal: false, previewInput: false, openExternal: false }, capabilityManifest: { profile: "full-parity-v1", generatedAt: "2026-10-25", hash: "test", capabilities: [] }, commandManifestHash: "test", selected: { workspaceId: "ws" } } as unknown as ClientBootstrap;
 }

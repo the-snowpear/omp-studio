@@ -15,7 +15,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { createPortal } from "react-dom";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
 import { panelSize, SIDEBAR_LIMITS } from "../layout/workbenchLayout";
-import type { FormEvent as ReactFormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
+import type { FormEvent as ReactFormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import type { ClientBootstrap, SessionHistoryEntry, SessionId, StudioClient, WorkspaceId, WorkspaceFileNode } from "@omp-studio/client-contract";
 import { AppIcon, Icon } from "../icons";
 import { MenuItem } from "../menus";
@@ -40,7 +40,7 @@ import { ThreadSpin } from "./ThreadSpin";
 import { ThreadTrailingSlot } from "./ThreadTrailingSlot";
 import { forkKey, forkTreeMemory, layoutForks, type ForkListRules, type ForkRow } from "./forkTree";
 import { ForkBadge, ForkFoldButton, ForkMenuItems, forkArrival, forkBranch, renderForkForest } from "./ForkTreeRow";
-import { resolveThreadTrailingState, trailingHoverMode } from "./threadTrailing";
+import { relativeThreadTime, resolveThreadTrailingState, trailingHoverMode } from "./threadTrailing";
 import { sessionComposerDraftBook, type NewChatDraftSummary } from "../composer/draftStore";
 import { useSidebarActivity } from "./useSidebarActivity";
 import { residentForSession, residentRowsOf, threadRunningFromLive } from "./threadRunning";
@@ -56,22 +56,55 @@ import { snapshotFrom } from "../workbench/shellState";
 import { AppMenu, ThreadActionMenuItems, ThreadRowMenu } from "../workbench/menus";
 import { CopySessionMenuItem } from "../composer/SessionReferences";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
+import { RemoteTargetIcon } from "../workspaces/RemoteHostLabel";
+import { buildRemoteHostBadge, type RemoteHostBadgeInfo } from "../workspaces/remoteHostBadge";
+import { previewProjectHostBadge } from "../preview/remoteProjects";
+import { unifiedProjectKey, type UnifiedProjectItem } from "../workspaces/unifiedProjects";
 import { previewSessionId } from "../preview/fixtures";
-import { PROJECT_THREADS_INITIAL } from "../workbench/sessionSelection";
+import { PROJECT_THREADS_INITIAL, PROJECT_THREADS_QUERY_MAX } from "../workbench/sessionSelection";
+import { TargetProjectHistory, type SidebarHistoryTargets } from "./TargetProjectHistory";
 import { fileManagerName } from "../platformCopy";
 import type { SelectedProject } from "../workbench/sessionSelection";
 
 const noSelectionSubscription = () => () => {};
 
-function relativeTime(iso: string, zh: boolean): string {
-  const then = Date.parse(iso);
-  if (!Number.isFinite(then)) return "";
-  const seconds = Math.max(0, Math.round((Date.now() - then) / 1000));
-  if (seconds < 60) return zh ? "刚刚" : "just now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
-  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
-  if (seconds < 86400 * 7) return `${Math.floor(seconds / 86400)}d`;
-  return new Date(then).toLocaleDateString();
+function ProjectHead({ name, badge, open, current, connecting, onClick, children }: {
+  name: string;
+  badge?: RemoteHostBadgeInfo | undefined;
+  open: boolean;
+  current: boolean;
+  connecting?: boolean;
+  onClick: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <button
+      className="project-head"
+      type="button"
+      aria-expanded={open}
+      aria-current={current ? "page" : undefined}
+      aria-description={badge?.tooltip}
+      data-tip={badge ? `${name} · ${badge.tooltip}` : undefined}
+      data-remote-tone={badge?.tone}
+      onClick={onClick}
+    >
+      <span className="tw" aria-hidden="true">
+        <span className="tw-folder">
+          {badge ? <RemoteTargetIcon icon={badge.icon} size="sm" /> : <Icon name={open ? "folder-open" : "folder"} extra="sm" />}
+        </span>
+        <span className="tw-chev"><Icon name={open ? "chevron-d" : "chevron-r"} extra="sm" /></span>
+      </span>
+      <span className="p-label">
+        <span className="p-name ellipsis">{name}</span>
+        {badge ? <span className="p-host ellipsis">{badge.name}</span> : null}
+      </span>
+      <span className="project-flags">
+        {connecting || badge?.tone === "pulsing" ? <span className="spinner" aria-hidden="true" /> : null}
+        {badge?.tone === "degraded" ? <Icon name="alert" extra="sm" /> : null}
+        {children}
+      </span>
+    </button>
+  );
 }
 
 /** 左栏底部用户区（rail 收起时的回退位置）用的 Runtime 状态文案与语气。 */
@@ -83,11 +116,12 @@ function runtimeStatusLabel(runtime: ClientBootstrap["runtime"] | undefined, t: 
   return { text: formatRuntimeStatusLabel(status, t), tone: "err" };
 }
 
-export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null, onOpenAppUpdateDialog, ompMenuAnchorRef, railCollapsed = false, avatarRef, footerBoxRef, renderFilesPanels = true }: {
+export function AppSidebar({ state, chrome, client, historyTargets, onRoute, updateBadge = null, onOpenAppUpdateDialog, ompMenuAnchorRef, railCollapsed = false, avatarRef, footerBoxRef, renderFilesPanels = true }: {
   renderFilesPanels?: boolean;
   state: ViewState;
   chrome: ShellChrome;
   client: StudioClient;
+  historyTargets?: SidebarHistoryTargets;
   onRoute: (route: Route) => void;
   updateBadge?: UpdateBadgeInfo | null;
   onOpenAppUpdateDialog: () => void;
@@ -215,13 +249,38 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
   const runtime = state.clientState?.connection.runtime ?? state.bootstrap?.runtime;
   // 项目树按显示名排序，与 projects.list 的「最近打开」顺序解耦：
   // 切项目会刷新 lastOpenedAt，直接用 Host 顺序会让行位置在点击后跳变。
-  const sidebarProjects = useMemo(
-    () => [
-      ...(chrome.chatAvailable ? [{ workspaceId: CHAT_WORKSPACE_ID, name: t("pureChat.group") }] : []),
-      ...sidebarProjectOrder(state.model.workspaces),
-    ],
-    [chrome.chatAvailable, state.model.workspaces, t],
-  );
+  const currentTargetBadge = useMemo(() => {
+    if (preview || executionTarget.id === null) return undefined;
+    const profile = executionTarget.inventory.profiles.find((item) => item.id === executionTarget.id);
+    const status = executionTarget.inventory.statuses.find((item) => item.id === executionTarget.id);
+    return buildRemoteHostBadge(
+      profile ?? { id: executionTarget.id, kind: executionTarget.kind === "wsl" ? "wsl" : "ssh", name: executionTarget.name, host: executionTarget.name },
+      status,
+      zh,
+      { ...(executionTarget.syncError ? { syncError: executionTarget.syncError } : {}) },
+    );
+  }, [preview, executionTarget.id, executionTarget.kind, executionTarget.name, executionTarget.inventory, executionTarget.syncError, zh]);
+  const sidebarProjects = useMemo<readonly UnifiedProjectItem[]>(() => {
+    const items: UnifiedProjectItem[] = sidebarProjectOrder(state.model.workspaces).map(workspace => ({
+      key: unifiedProjectKey(executionTarget.id, workspace.workspaceId),
+      targetId: executionTarget.id,
+      targetKind: executionTarget.kind,
+      workspaceId: workspace.workspaceId,
+      name: workspace.name,
+      root: workspace.root ?? "",
+      active: chrome.selectedProject?.id === workspace.workspaceId,
+      live: true,
+      ...(currentTargetBadge ? { badge: currentTargetBadge } : {}),
+    }));
+    if (chrome.chatAvailable) items.unshift({
+      key: CHAT_WORKSPACE_ID, workspaceId: CHAT_WORKSPACE_ID, name: t("pureChat.group"), root: "",
+      targetId: null, targetKind: "local", active: !!chrome.pureChat, live: true,
+    });
+    return items;
+  }, [chrome.chatAvailable, chrome.pureChat, chrome.selectedProject?.id, state.model.workspaces, executionTarget.id, executionTarget.kind, currentTargetBadge, t]);
+  const currentExpanded = useMemo(() => new Set(sidebarProjects.filter(workspace =>
+    chrome.expandedProjects.has(workspace.key),
+  ).map(workspace => workspace.workspaceId)), [chrome.expandedProjects, sidebarProjects]);
   const liveSnapshot = snapshotFrom(state);
   const liveSnapshotTitle = liveSnapshot?.sessionTitle !== undefined
     && (liveSnapshot.sessionTitleSource === "user" || !isPlaceholderSessionTitle(liveSnapshot.sessionTitle))
@@ -237,13 +296,13 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
     };
     for (const thread of chrome.provisionalThreads) {
       if (thread.documentId === thread.sessionId) continue;
-      if (chrome.expandedProjects.has(String(thread.workspaceId))) {
+      if (currentExpanded.has(thread.workspaceId)) {
         pushTarget(thread.sessionId, thread.title);
       }
     }
     for (const workspace of sidebarProjects) {
-      if (!chrome.expandedProjects.has(workspace.workspaceId)) continue;
-      const limit = chrome.projectThreadLimits[workspace.workspaceId] ?? PROJECT_THREADS_INITIAL;
+      if (!currentExpanded.has(workspace.workspaceId)) continue;
+      const limit = chrome.projectThreadLimits[workspace.key] ?? PROJECT_THREADS_INITIAL;
       const entries = (chrome.projectHistories?.[workspace.workspaceId]?.model?.entries ?? []).slice(0, limit);
       for (const entry of entries) pushTarget(entry.sessionId, entry.title);
     }
@@ -253,7 +312,7 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
       }
     }
     return targets;
-  }, [chrome.expandedProjects, chrome.projectHistories, chrome.projectThreadLimits, chrome.provisionalThreads, chrome.selectedProject?.id, liveSnapshot?.sessionId, liveSnapshotTitle, sidebarProjects]);
+  }, [chrome.projectHistories, chrome.projectThreadLimits, chrome.provisionalThreads, chrome.selectedProject?.id, currentExpanded, executionTarget.id, liveSnapshot?.sessionId, liveSnapshotTitle, sidebarProjects]);
   const titleMetadata = useSessionTitles(client,{sessionId:liveSnapshot?.sessionId,available:runtime?.status === "connected",capabilities:usableCapabilityManifest(state.model.capabilities,state.clientState?.connection.capabilityManifest,state.bootstrap?.capabilityManifest)},titleTargets,state.route === "workbench");
   // 会话行 ⋯ 菜单：同一时刻至多一个弹层；Escape / 点外部关闭。
   const [openRowMenuId, setOpenRowMenuId] = useState<string | null>(null);
@@ -288,6 +347,7 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
       contextPoint={openRowMenuId === projectMenuId ? rowMenuPoint : null}
       menu={<>
         <div className="menu-label">{project.name}</div>
+        {!previewProject && chrome.selectedProject?.id !== project.id ? <MenuItem icon="folder-open" onClick={() => runRowAction(() => chrome.onSelectProject(project))}>{t("shell.openRemoteProject")}</MenuItem> : null}
         <MenuItem icon="plus" onClick={() => runRowAction(() => chrome.onStartChatInProject(project))}>{t("shell.newChatInProject")}</MenuItem>
         <div className="menu-sep" />
         <MenuItem icon="external" disabled={shellReason !== undefined} title={shellReason} onClick={() => runRowAction(() => chrome.onOpenProjectInEditor(project))}>{t("shell.openInEditor")}</MenuItem>
@@ -353,7 +413,7 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
       sessionId: forkTree.sources.get(forkKey(executionTarget.id, thread.workspaceId, thread.sessionId)),
     })),
   ];
-  const activity = useSidebarActivity(client, residentRows, chrome.projectHistories, chrome.expandedProjects, preview, pendingSources);
+  const activity = useSidebarActivity(client, residentRows, chrome.projectHistories, currentExpanded, preview, pendingSources);
   const isRecentlyCompleted = (id?: SessionId) => id !== undefined && activity.ended.has(id);
   const selectedWorkspace = activeDocument?.ref.workspaceId ?? (preview ? chrome.previewProjectId : chrome.selectedProject?.id);
   const activeIn = (workspaceId: string) => (!activeDocument || activeDocument.ref.targetId === executionTarget.id)
@@ -605,7 +665,9 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
     </div>;
   };
   const renderDirectoryRows = (chat: boolean) => {
-    const realGroups = sidebarProjects.filter(group => (group.workspaceId === CHAT_WORKSPACE_ID) === chat);
+    const realGroups = !chat && chrome.unifiedProjects
+      ? chrome.unifiedProjects
+      : sidebarProjects.filter(group => (group.workspaceId === CHAT_WORKSPACE_ID) === chat);
     const previewGroups = !preview ? [] : chat ? [getPreviewChatProject(zh)] : getPreviewProjects(zh);
     return preview ? previewGroups.map((project) => {
 
@@ -613,25 +675,16 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
       return (
         <div className="project" key={project.id}>
           {!chat && <div className="project-head-row" onContextMenu={(event) => openRowMenuAtCursor(event, `project:${project.id}`)}>
-            <button
-              className="project-head"
-              type="button"
-              aria-expanded={open}
-              aria-current={chrome.previewProjectId === project.id ? "page" : undefined}
+            <ProjectHead
+              name={project.name}
+              badge={project.remote ? previewProjectHostBadge(project.remote, zh) : undefined}
+              open={open}
+              current={chrome.previewProjectId === project.id}
               onClick={() => chrome.onToggleProject({ id: project.id, name: project.name })}
             >
-              {/* 左侧图标位：默认文件夹（展开 folder-open / 收起 folder），
-                  悬停整行时换为折叠箭头（chevron-d / chevron-r） */}
-              <span className="tw">
-                <span className="tw-folder"><Icon name={open ? "folder-open" : "folder"} extra="sm" /></span>
-                <span className="tw-chev"><Icon name={open ? "chevron-d" : "chevron-r"} extra="sm" /></span>
-              </span>
-              <span className="p-name">{project.name}</span>
-              <span className="project-flags">
-                {project.running ? <span className="dot green pulse" aria-hidden="true" /> : null}
-                {project.dirty > 0 ? <span className="muted tiny">{project.dirty}</span> : null}
-              </span>
-            </button>
+              {project.running ? <span className="dot green pulse" aria-hidden="true" /> : null}
+              {project.dirty > 0 ? <span className="muted tiny">{project.dirty}</span> : null}
+            </ProjectHead>
             {/* 悬停浮现的操作区：项目菜单与新建会话。 */}
             <span className="p-actions">
               {projectMenu({ id: project.id, name: project.name }, open, true)}
@@ -743,37 +796,88 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
         </div>
       );
     }) : realGroups.length ? (
-      realGroups.map((workspace) => {
-
-        const open = chrome.expandedProjects.has(workspace.workspaceId);
+      realGroups.map((item) => {
+        const sameTarget = item.targetId === executionTarget.id;
+        const workspaceId = item.workspaceId;
+        const status = executionTarget.inventory.statuses.find(entry => entry.id === item.targetId);
+        const connected = item.targetId === null || status?.state === "connected";
+        const currentWorkspace = sameTarget ? sidebarProjects.find(row => row.workspaceId === workspaceId) : undefined;
+        const open = chrome.expandedProjects.has(item.key);
+        const limit = chrome.projectThreadLimits[item.key] ?? PROJECT_THREADS_INITIAL;
+        const connectingThis = chrome.connectingProjectKey === item.key;
+        if (!sameTarget || !connected || (!currentWorkspace && historyTargets)) {
+          const projectMenuId = `target-project:${item.key}`;
+          const toggle = () => historyTargets?.toggle(item);
+          return (
+            <div className="project" key={item.key}>
+              <div className="project-head-row" onContextMenu={(event) => openRowMenuAtCursor(event, projectMenuId)}>
+                <ProjectHead
+                  name={item.name}
+                  badge={item.badge}
+                  open={open}
+                  current={item.active}
+                  connecting={connectingThis}
+                  onClick={toggle}
+                />
+                <span className="p-actions">
+                  <ThreadRowMenu
+                    id={projectMenuId}
+                    openId={openRowMenuId}
+                    onToggle={setOpenRowMenuId}
+                    contextPoint={openRowMenuId === projectMenuId ? rowMenuPoint : null}
+                    menu={
+                      <>
+                        <MenuItem icon="folder-open" onClick={() => runRowAction(() => chrome.onOpenUnifiedProject?.(item))}>
+                          {connected ? t("shell.openRemoteProject") : t("shell.connectAndOpenProject")}
+                        </MenuItem>
+                        <MenuItem icon="plus" onClick={() => runRowAction(() => chrome.onOpenUnifiedProject?.(item, { newChat: true }))}>
+                          {t("shell.newChatInProject")}
+                        </MenuItem>
+                        <MenuItem icon={open ? "chevron-u" : "chevron-d"} onClick={() => runRowAction(toggle)}>{open ? t("common.collapse") : t("common.expand")}</MenuItem>
+                        {item.targetId !== null && chrome.onForgetRemoteProject ? (
+                          <>
+                            <div className="menu-sep" />
+                            <MenuItem icon="trash" danger onClick={() => runRowAction(() => chrome.onForgetRemoteProject?.(item))}>
+                              {t("shell.removeRemoteBookmark")}
+                            </MenuItem>
+                          </>
+                        ) : null}
+                      </>
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    data-tip={t("shell.newChatInProject")}
+                    aria-label={t("shell.newChatInProject")}
+                    disabled={connectingThis}
+                    onClick={() => chrome.onOpenUnifiedProject?.(item, { newChat: true })}
+                  >
+                    <Icon name="plus" extra="sm" />
+                  </button>
+                </span>
+              </div>
+              {open && historyTargets ? <TargetProjectHistory item={item} status={status} limit={limit} targets={historyTargets} /> : null}
+            </div>
+          );
+        }
+        const workspace = currentWorkspace ?? { workspaceId, name: item.name, root: item.root, active: item.active };
         const workspaceResidents = residentRows?.filter((resident) => resident.workspaceId === workspace.workspaceId) ?? [];
         const runningCount = workspaceResidents.filter((resident) => resident.phase === "running" || resident.phase === "compacting").length;
         const waitingCount = workspaceResidents.filter((resident) => resident.phase === "waiting").length;
         return (
-          <div className="project" key={workspace.workspaceId}>
+          <div className="project" key={item.key}>
             {!chat && <div className="project-head-row" onContextMenu={(event) => openRowMenuAtCursor(event, `project:${workspace.workspaceId}`)}>
-              <button
-                className="project-head"
-                type="button"
-                aria-expanded={open}
-                aria-current={chrome.selectedProject?.id === workspace.workspaceId ? "page" : undefined}
-                onClick={() => {
-                  if (chrome.selectedProject?.id !== workspace.workspaceId) chrome.onSelectProject({ id: workspace.workspaceId, name: workspace.name });
-                  else chrome.onToggleProject({ id: workspace.workspaceId, name: workspace.name });
-                }}
+              <ProjectHead
+                name={workspace.name}
+                badge={item.badge}
+                open={open}
+                current={chrome.selectedProject?.id === workspace.workspaceId}
+                onClick={() => chrome.onToggleProject({ id: workspace.workspaceId, name: workspace.name })}
               >
-                {/* 左侧图标位：默认文件夹（展开 folder-open / 收起 folder），
-                    悬停整行时换为折叠箭头（chevron-d / chevron-r） */}
-                <span className="tw">
-                  <span className="tw-folder"><Icon name={open ? "folder-open" : "folder"} extra="sm" /></span>
-                  <span className="tw-chev"><Icon name={open ? "chevron-d" : "chevron-r"} extra="sm" /></span>
-                </span>
-                <span className="p-name ellipsis">{workspace.name}</span>
-                <span className="project-flags">
-                  {runningCount > 0 ? <span className="chip green xs" aria-label={zh ? `运行 ${runningCount}` : `${runningCount} running`}>{runningCount}</span> : null}
-                  {waitingCount > 0 ? <span className="chip amber xs" aria-label={zh ? `等待 ${waitingCount}` : `${waitingCount} waiting`}>{waitingCount}</span> : null}
-                </span>
-              </button>
+                {runningCount > 0 ? <span className="chip green xs" aria-label={zh ? `运行 ${runningCount}` : `${runningCount} running`}>{runningCount}</span> : null}
+                {waitingCount > 0 ? <span className="chip amber xs" aria-label={zh ? `等待 ${waitingCount}` : `${waitingCount} waiting`}>{waitingCount}</span> : null}
+              </ProjectHead>
               {/* 悬停浮现的操作区：项目菜单与新建会话。 */}
               <span className="p-actions">
                 {projectMenu({ id: workspace.workspaceId, name: workspace.name }, open, false)}
@@ -781,8 +885,8 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
               </span>
             </div>}
             {open ? (() => {
-              const limit = chrome.projectThreadLimits[workspace.workspaceId] ?? PROJECT_THREADS_INITIAL;
-              const historyState = chrome.projectHistories?.[workspace.workspaceId];
+              const cached = chrome.projectHistories?.[workspace.workspaceId];
+              const historyState = item.targetId === null || cached?.generation === (status?.generation ?? 0) ? cached : undefined;
               const page = historyState?.model?.entries ?? [];
               const entries = [...page, ...activity.extra.filter(row => row.workspaceId === workspace.workspaceId && row.entry.sessionId && !projectHasSession(page, row.entry.sessionId)).map(row => row.entry)];
               const total = historyState?.model?.total ?? 0;
@@ -920,7 +1024,7 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
                   const running = entryRunning(entry);
                   const errored = !wait && !running && threadErrorForSession(entry.sessionId, entry.lastTurnError);
                   const completed = !wait && !running && !errored && isRecentlyCompleted(entry.sessionId);
-                  const trailing = resolveThreadTrailingState({ wait, running, completed, hasDraft: draftPresence.has(entry.sessionId ?? ""), timeLabel: relativeTime(entry.lastActiveAt, zh) });
+                  const trailing = resolveThreadTrailingState({ wait, running, completed, hasDraft: draftPresence.has(entry.sessionId ?? ""), timeLabel: relativeThreadTime(entry.lastActiveAt, zh) });
                   return (
                   <div
                     className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
@@ -1005,15 +1109,18 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
                   </div>
                   );
                 })}
-                {remaining > 0 ? (
-                  <button type="button" className="load-more" onClick={() => chrome.onLoadMoreThreads(workspace.workspaceId)}>
+                {remaining > 0 && limit < PROJECT_THREADS_QUERY_MAX && historyState?.status !== "error" ? (
+                  <button type="button" className="load-more" disabled={historyState?.status === "loading"} onClick={() => chrome.onLoadMoreThreads(workspace.workspaceId)}>
                     <Icon name="chevron-d" extra="sm" />
                     <span>{t("common.expand")}</span>
                     <span className="lm-count">{`+${remaining}`}</span>
                   </button>
                 ) : null}
                 {(historyState === undefined || historyState.status === "loading") && !rows.length && !total ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("common.loading")}</p></div> : null}
-                {historyState?.status === "error" && !rows.length && !total ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{historyState.error ?? t("history.catalogUnavailable")}</p></div> : null}
+                {historyState?.status === "error" ? <div className="sb-history-feedback" role="alert">
+                  {item.targetId === null ? historyState.error ?? t("history.catalogUnavailable") : t("history.catalogUnavailable")}
+                  <button type="button" className="btn small outline" onClick={() => chrome.onLoadProjectHistory(workspace.workspaceId)}>{t("common.retry")}</button>
+                </div> : null}
                 {historyState !== undefined && historyState.status === "ready" && !rows.length && !total ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("home.noRecentSessions")}</p></div> : null}
               </>);
             })() : null}

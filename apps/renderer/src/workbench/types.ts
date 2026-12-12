@@ -9,6 +9,7 @@ import { type ProvisionalProjectThread } from "../sidebar/provisionalThread";
 import { type ThreadWaitKind } from "../sidebar/threadWait";
 import { type ProjectHistoryCache } from "../sidebar/useProjectHistories";
 import { type SelectedProject } from "./sessionSelection";
+import type { UnifiedProjectItem } from "../workspaces/unifiedProjects";
 
 export type ClientStateSource = StudioClient & {
   getState?: () => ClientState;
@@ -62,6 +63,14 @@ export type ShellChrome = {
   projectHistories: ProjectHistoryCache;
   /** Real mode: the project list is still being fetched. */
   projectsLoading: boolean;
+  /** Unified cross-target project list (local + SSH + WSL live & bookmarked). */
+  unifiedProjects?: readonly UnifiedProjectItem[];
+  /** Unified project key currently connecting to its remote host. */
+  connectingProjectKey?: string | null;
+  /** Open or start a new chat in any local/SSH/WSL unified project. */
+  onOpenUnifiedProject?: (item: UnifiedProjectItem, options?: { newChat?: boolean }) => void;
+  /** Forget an offline remote project bookmark from the local sidebar list. */
+  onForgetRemoteProject?: (item: UnifiedProjectItem) => void;
   /** Renderer-only transitions for submitted sessions and the legacy fallback. */
   provisionalThreads: ReadonlyArray<ProvisionalProjectThread>;
   activeDraftId?: string | undefined;

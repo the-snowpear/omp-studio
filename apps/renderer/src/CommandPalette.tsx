@@ -3,8 +3,11 @@ import { createPortal } from "react-dom";
 import { Icon } from "./icons";
 import { useI18n } from "./i18n";
 import { isPrimaryModifier } from "./keyboard/shortcuts";
+import { usePreviewMode } from "./preview/PreviewContext";
+import { RemoteHostPill } from "./workspaces/RemoteHostPill";
 import {
   flattenPaletteItems,
+  paletteItemLabel,
   type PaletteAction,
   type PaletteGroup,
   type PaletteItem,
@@ -45,11 +48,14 @@ export const CommandPalette = forwardRef<CommandPaletteHandle, {
   onRun: (action: PaletteAction) => void;
 }>(function CommandPalette({ open, groups, query, onQueryChange, onClose, onRun }, ref) {
   const { t } = useI18n();
+  const { marks } = usePreviewMode();
   const dialogRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const [selected, setSelected] = useState(0);
+  const [selectedItemId, setSelectedItemId] = useState<string>();
   const flat = useMemo(() => flattenPaletteItems(groups), [groups]);
+  const previousIndex = flat.findIndex((item) => item.id === selectedItemId && !item.disabled);
+  const selected = previousIndex === -1 ? firstEnabledIndex(flat) : previousIndex;
   const selectedId = flat[selected]?.id;
 
   useImperativeHandle(ref, () => ({
@@ -58,21 +64,14 @@ export const CommandPalette = forwardRef<CommandPaletteHandle, {
 
   useEffect(() => {
     if (!open) return;
-    setSelected(firstEnabledIndex(flat));
+    setSelectedItemId(undefined);
     const id = window.requestAnimationFrame(() => inputRef.current?.focus());
     return () => window.cancelAnimationFrame(id);
   }, [open]);
 
   useEffect(() => {
-    setSelected(firstEnabledIndex(flat));
+    setSelectedItemId(undefined);
   }, [query]);
-
-  useEffect(() => {
-    if (selected >= flat.length || flat[selected]?.disabled) {
-      const next = firstEnabledIndex(flat);
-      if (next !== selected) setSelected(next);
-    }
-  }, [flat, selected]);
 
   useEffect(() => {
     if (!open || !selectedId || !listRef.current) return;
@@ -130,17 +129,17 @@ export const CommandPalette = forwardRef<CommandPaletteHandle, {
       if (event.key === "ArrowDown") {
         event.preventDefault();
         if (!flat.length) return;
-        setSelected((value) => stepEnabledIndex(flat, value, 1));
+        setSelectedItemId(flat[stepEnabledIndex(flat, selected, 1)]?.id);
       } else if (event.key === "ArrowUp") {
         event.preventDefault();
         if (!flat.length) return;
-        setSelected((value) => stepEnabledIndex(flat, value, -1));
+        setSelectedItemId(flat[stepEnabledIndex(flat, selected, -1)]?.id);
       } else if (event.key === "Home") {
         event.preventDefault();
-        setSelected(firstEnabledIndex(flat));
+        setSelectedItemId(undefined);
       } else if (event.key === "End") {
         event.preventDefault();
-        if (flat.length) setSelected(lastEnabledIndex(flat));
+        if (flat.length) setSelectedItemId(flat[lastEnabledIndex(flat)]?.id);
       } else if (event.key === "Enter") {
         event.preventDefault();
         const item = flat[selected];
@@ -198,17 +197,16 @@ export const CommandPalette = forwardRef<CommandPaletteHandle, {
             </div>
           ) : groups.map((group) => (
             <div className="cmdk-group" key={group.id} role="group" aria-label={t(group.label)}>
-              <div className="cmdk-group-label">{t(group.label)}</div>
+              <div className="cmdk-group-label">
+                {t(group.label)}
+                {group.demo && marks ? <span className="chip gray xs">{t("common.demo")}</span> : null}
+              </div>
               {group.items.map((item) => (
                 <PaletteRow
                   key={item.id}
                   item={item}
                   selected={item.id === selectedId}
-                  onHover={() => {
-                    if (item.disabled) return;
-                    const index = flat.findIndex((entry) => entry.id === item.id);
-                    if (index >= 0) setSelected(index);
-                  }}
+                  onHover={() => { if (!item.disabled) setSelectedItemId(item.id); }}
                   onRun={() => onRun(item.action)}
                 />
               ))}
@@ -247,15 +245,17 @@ function PaletteRow({
       aria-selected={selected}
       aria-disabled={item.disabled === true}
       disabled={item.disabled === true}
-      data-tip={item.disabledReason}
+      data-tip={item.disabledReason ?? item.hostBadge?.tooltip}
+      aria-description={item.hostBadge?.tooltip}
       onPointerEnter={onHover}
       onClick={() => {
         if (!item.disabled) onRun();
       }}
     >
       <Icon name={item.icon} extra="sm" />
-      <span className="cmdk-item-label">{t(item.label)}</span>
+      <span className="cmdk-item-label">{paletteItemLabel(item, t)}</span>
       {item.meta ? <span className="cmdk-item-meta">{item.meta}</span> : null}
+      {item.hostBadge ? <RemoteHostPill size="compact" className="cmdk-item-host" badge={item.hostBadge} /> : null}
       {item.hint ? <span className="kbd">{item.hint}</span> : null}
     </button>
   );

@@ -3,6 +3,7 @@ import { chmod, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { createWindowsBridgeAclPort } from "@omp-studio/studio-host";
+import { desktopText } from "../desktop-language-shared.js";
 
 export type RemotePlatform = "linux" | "win32" | "darwin";
 export type RemoteShell = "posix" | "cmd" | "powershell";
@@ -42,8 +43,23 @@ export interface SshConnection {
   readonly proxyJump?: string;
 }
 
+export function stripInlineSshPassword(host: string): string {
+  const scheme = /^ssh:\/\//iu.exec(host)?.[0] ?? "";
+  const destination = host.slice(scheme.length);
+  const userEnd = destination.lastIndexOf("@");
+  const passwordStart = destination.indexOf(":");
+  if (passwordStart < 0 || passwordStart > userEnd) return host;
+  const address = destination.slice(userEnd + 1);
+  if (!address || /^[a-z][a-z0-9+.-]*:\/\//iu.test(destination)) return "";
+  const user = destination.slice(0, passwordStart);
+  return scheme + (user ? user + "@" : "") + address;
+}
+
 export function sshArguments(connection: SshConnection): string[] {
   if (!connection.host || connection.host.startsWith("-") || /[\s\x00-\x1f\x7f]/u.test(connection.host)) throw new Error("Invalid SSH host or alias");
+  if (stripInlineSshPassword(connection.host) !== connection.host) {
+    throw new Error(desktopText("SSH 主机地址不能带密码，请在连接时输入密码", "SSH host addresses cannot include passwords. Enter the password when connecting."));
+  }
   for (const value of [connection.user, connection.identityFile, connection.proxyJump]) {
     if (value !== undefined && (!value || /[\x00-\x1f\x7f]/u.test(value))) throw new Error("Invalid SSH connection option");
   }

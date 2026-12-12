@@ -7302,6 +7302,9 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 }
 .cmdk-group + .cmdk-group { margin-top: var(--sp-6); }
 .cmdk-group-label {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
   padding: 4px var(--sp-10) 6px;
   font-size: var(--fs-11);
   font-weight: var(--fw-medium);
@@ -7320,7 +7323,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   text-align: left;
 }
 .cmdk-item.sel, .cmdk-item:hover { background: var(--surface-hover); color: var(--text); }
-.cmdk-item .icon { color: var(--text-3); flex: none; }
+.cmdk-item > .icon { color: var(--text-3); flex: none; }
 .cmdk-item-label {
   flex: 0 1 auto;
   max-width: 68%;
@@ -7339,6 +7342,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   font-size: var(--fs-12);
   color: var(--text-faint);
 }
+.cmdk-item .cmdk-item-host { margin-inline-start: auto; flex-shrink: 1; }
 .cmdk-item .kbd {
   margin-left: auto;
   flex: none;
