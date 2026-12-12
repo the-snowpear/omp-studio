@@ -160,8 +160,21 @@ body.dock-modal-active .dock-menu-popover { z-index: 87; }
 .dock-card-region-left > .dock-card-list { padding: 0; gap: 0; }
 .dock-card-region-left .dock-card { border: 0; border-radius: 0; background: transparent; }
 .dock-card-region-left .dock-card + .dock-card { border-top: 1px solid var(--border); }
-.dock-card-region-left .dock-card-header { padding-inline: var(--sp-8); background: transparent; }
-.dock-card-region-left .dock-card-title { font-size: var(--fs-11); font-weight: var(--fw-semibold); color: var(--text-3); }
+.dock-card-region-left .dock-card-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-auto-flow: column; padding-inline: var(--sp-8); background: transparent; }
+.dock-card-region-left .dock-card-title { grid-area: 1 / 1; font-size: var(--fs-11); font-weight: var(--fw-semibold); color: var(--text-3); }
+/* Share the title's cell: hidden tools reserve no width and reveal without reflow. */
+.dock-card-region-left .dock-card-actions {
+  grid-area: 1 / 1;
+  justify-self: end;
+  z-index: 1;
+  border-radius: var(--r-4);
+  background: var(--bg-inset);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+.dock-card-region-left .dock-card-actions .sb-head-actions { opacity: 1; }
+.dock-card-region-left .dock-card-header:is(:hover, :focus-within) .dock-card-actions { opacity: 1; pointer-events: auto; }
 /* Only real panes divide the space. Folded titles collect below the expanded panes. */
 .dock-card-region-left .dock-card:not(.is-collapsed):not(.is-drag-away) { display: flex; flex-direction: column; flex: var(--dock-left-share, 1) 1 auto; min-height: 74px; }
 .dock-card-region-left .dock-card-header { flex: 0 0 auto; }
@@ -455,7 +468,7 @@ body.dock-modal-active .dock-menu-popover { z-index: 87; }
 .dock-drag-preview .dock-preview-group.dock-float { overflow: hidden; }
 .dock-drag-preview .dock-card-list { padding: 0; }
 .dock-drag-preview .dock-tab-close { opacity: 1; }
-.dock-drag-preview .sb-head-actions { opacity: 1; }
+.dock-drag-preview :is(.sb-head-actions, .dock-card-actions) { opacity: 1; }
 .dock-drag-preview .dock-tabs { scrollbar-width: none; }
 .dock-drag-label { position: absolute; bottom: 100%; left: 0; margin-bottom: 7px; max-width: 100%; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: var(--r-6); background: var(--surface); color: var(--text-2); font-size: var(--fs-11); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dock-drag-source { visibility: hidden; pointer-events: none; }
