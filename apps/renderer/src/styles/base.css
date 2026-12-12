@@ -28,6 +28,8 @@ body {
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
   /* 页头不参与淡入：整页跳转时 body 若整层淡入，页头会跟着重现（闪）。
      淡入只作用于内容容器 —— 二级页 .page-body、工作台 .workbench。
@@ -57,7 +59,8 @@ input, textarea, select {
   color: var(--text);
 }
 
-code, pre, .mono { font-family: var(--font-mono); }
+h1, h2, h3 { letter-spacing: -0.015em; }
+code, pre, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
 /* Focus ring.
    Was `box-shadow: var(--focus-ring)` plus a forced `border-radius: var(--r-4)`,

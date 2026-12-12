@@ -14,10 +14,11 @@
 
 :root {
   /* Typography */
-  --font-ui-default: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+  --font-ui-default: "Inter", "SF Pro Text", -apple-system, BlinkMacSystemFont,
+    "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "HarmonyOS Sans SC",
+    "MiSans", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", sans-serif;
   /* ui-monospace / Menlo / Monaco only resolve on macOS; Windows still lands on Consolas. */
-  --font-mono-default: "JetBrains Mono", "Cascadia Code", ui-monospace, "SF Mono", Menlo, Monaco,
+  --font-mono-default: "JetBrains Mono", "Cascadia Code", "SF Mono", ui-monospace, Menlo, Monaco,
     Consolas, "Courier New", monospace;
   --font-ui: var(--font-ui-default);
   --font-mono: var(--font-mono-default);
@@ -325,8 +326,8 @@
      --border-float, which separates them from the page on its own. The 光效
      setting may then add light on top (styles/light.css re-points these two
      tokens for `data-light~="std"`); `none` here is the "off" picture. */
-  --shadow-menu: none;
-  --shadow-modal: none;
+  --shadow-menu: 0 1px 2px rgb(15 18 25 / 6%), 0 6px 16px -4px rgb(15 18 25 / 10%);
+  --shadow-modal: 0 2px 6px rgb(15 18 25 / 8%), 0 16px 40px -8px rgb(15 18 25 / 18%);
   --border-float: #b4bac4;
   --border-menu: var(--border-float);
   --menu-sep: rgba(15, 18, 25, 0.06);
@@ -482,8 +483,8 @@
   --code-chip-bg: rgba(158, 140, 252, 0.14);
   --code-chip-text: #b3a5fd;
 
-  --shadow-menu: none;
-  --shadow-modal: none;
+  --shadow-menu: inset 0 1px 0 rgb(255 255 255 / 7%), 0 2px 6px rgb(0 0 0 / 28%), 0 10px 24px -6px rgb(0 0 0 / 42%);
+  --shadow-modal: inset 0 1px 0 rgb(255 255 255 / 8%), 0 4px 12px rgb(0 0 0 / 36%), 0 20px 48px -10px rgb(0 0 0 / 56%);
   --border-float: #46505f;
   --border-menu: var(--border-float);
   --menu-sep: rgba(255, 255, 255, 0.07);
