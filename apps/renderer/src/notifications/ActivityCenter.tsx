@@ -264,8 +264,8 @@ export function ActivityCenter() {
 
   const dnd = preview ? previewDnd : settings.notifyDoNotDisturb;
   const waitingTotal = snapshot.waitingCount + snapshot.ptyWaitCount;
-  const runningTotal = snapshot.runningCount + snapshot.backgroundJobCount;
-  const liveTotal = waitingTotal + snapshot.errorCount + runningTotal + (snapshot.updateProgress ? 1 : 0);
+  const runningTotal = snapshot.runningCount;
+  const liveTotal = waitingTotal + snapshot.errorCount + runningTotal + snapshot.backgroundTasks.length + (snapshot.updateProgress ? 1 : 0);
 
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<ActivityTab>("live");
@@ -275,11 +275,11 @@ export function ActivityCenter() {
   const popoverRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!open || runningTotal === 0) return;
+    if (!open || (runningTotal === 0 && snapshot.backgroundJobCount === 0)) return;
     setNow(Date.now());
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [open, runningTotal]);
+  }, [open, runningTotal, snapshot.backgroundJobCount]);
 
   useEffect(() => {
     if (!open) return;
