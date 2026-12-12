@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type { SessionBranchComparison, SessionBranchGraph, SessionRewindExecuteInput, SessionRewindPreview } from "@omp-studio/studio-protocol";
 import { Icon } from "../../icons";
@@ -44,13 +44,16 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
   const [selectedId, setSelectedId] = useState<string>();
   const [mode, setMode] = useState<Mode>("detail");
   const [treeOpen, setTreeOpen] = useState(false);
-  const [comparison, setComparison] = useState<SessionBranchComparison>();
+  const [remoteComparison, setComparison] = useState<SessionBranchComparison>();
+  const forkPointId = mode === "compare" ? selectedId : undefined;
+  const comparison = useMemo(() => preview && forkPointId
+    ? previewBranchComparison(forkPointId, startedAt, zh)
+    : remoteComparison, [preview, forkPointId, startedAt, zh, remoteComparison]);
   const [comparing, setComparing] = useState(false);
   const [rewindPreview, setRewindPreview] = useState<SessionRewindPreview>();
   const [previewing, setPreviewing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [choices, setChoices] = useState<RewindChoices>({ granularity: "turn", stopInFlight: true, summarizeBranch: false, summaryInstructions: "", reopenAsk: true, restoreFiles: true });
-  const zhRef = useRef(zh); zhRef.current = zh;
 
   useEffect(() => {
     if (!supported) return;
@@ -86,17 +89,23 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
     setChoices(current => ({ ...current, granularity: granularitiesFor(target, graph.supportsFineGrainedRewind)[0] ?? "turn" }));
     setMode("rewind"); setTreeOpen(false);
   };
-  const compare = async (forkId = selectedId) => {
-    if (!forkId) return;
-    setMode("compare"); setComparing(true); setComparison(undefined); setError(""); setTreeOpen(false);
-    try {
-      const value = preview
-        ? await new Promise<SessionBranchComparison>(resolve => window.setTimeout(() => resolve(previewBranchComparison(forkId, Date.now(), zhRef.current)), 240))
-        : await client.query("session.tree.compare", { sessionId: sessionId!, forkPointId: forkId }) as SessionBranchComparison;
-      setComparison(value);
-    } catch (cause) { setError(hostErrorMessage(cause, t("r195.branch.compareFailed"))); }
-    finally { setComparing(false); }
+  const compare = (id = selectedId) => {
+    if (!id) return;
+    setSelectedId(id); setMode("compare"); setTreeOpen(false); setError("");
   };
+
+  useEffect(() => {
+    if (preview || !forkPointId || !sessionId) return;
+    let alive = true;
+    setComparing(true);
+    setComparison(undefined);
+    void client.query("session.tree.compare", { sessionId, forkPointId }).then(value => {
+      if (alive) setComparison(value as SessionBranchComparison);
+    }, cause => {
+      if (alive) setError(hostErrorMessage(cause, t("r195.branch.compareFailed")));
+    }).finally(() => { if (alive) setComparing(false); });
+    return () => { alive = false; };
+  }, [client, preview, sessionId, forkPointId]);
 
   // Rewind impact follows the options; a short debounce keeps typing in the summary note cheap.
   useEffect(() => {
@@ -163,7 +172,7 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
         </button>
         {forks.length ? <div className="bm-forks" role="group" aria-label={t("r195.branch.forks")}>
           <span className="muted small">{t("r195.branch.forks")}</span>
-          {forks.map(fork => <button key={fork.id} type="button" className={`bm-fork-chip${fork.id === selectedId ? " active" : ""}`} onClick={() => void compare(fork.id).then(() => setSelectedId(fork.id))}>
+          {forks.map(fork => <button key={fork.id} type="button" className={`bm-fork-chip${fork.id === selectedId ? " active" : ""}`} onClick={() => compare(fork.id)}>
             <Icon name="fork" extra="xs" /><span>{fork.toolName ?? fork.label}</span><span className="muted">{fork.branchCount}</span>
           </button>)}
         </div> : null}
@@ -177,7 +186,7 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
       </aside>
       <section className="bm-main" aria-live="polite">
         {error ? <p className="r195-error" role="alert">{error}</p> : null}
-        {!node ? null : mode === "compare" ? (comparing ? <div className="bm-tree-skeleton" aria-busy="true"><span /><span /><span /></div>
+        {!node ? null : mode === "compare" ? (!preview && comparing ? <div className="bm-tree-skeleton" aria-busy="true"><span /><span /><span /></div>
           : comparison ? <BranchCompare comparison={comparison} activeLeafId={graph?.activeLeafId ?? null} {...(onOpenSession ? { onOpenSession } : {})} /> : null)
           : mode === "rewind" ? <>
             <h3 className="bm-node-title">{t("r195.branch.rewindTo", { label: node.toolName ?? node.label })}</h3>
@@ -194,7 +203,7 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
               <button type="button" className="btn small" disabled={isLeaf || !rewindSupported || !graph?.supportsFineGrainedRewind} data-tip={!rewindSupported ? t("r195.common.upgradeRequired") : isLeaf ? t("r195.branch.isLeaf") : undefined} onClick={() => startRewind()}>
                 <Icon name="rewind" extra="sm" />{t("r195.branch.rewindHere")}
               </button>
-              <button type="button" className="btn small ghost" disabled={node.branchCount < 2} data-tip={node.branchCount < 2 ? t("r195.branch.noFork") : undefined} onClick={() => void compare()}>
+              <button type="button" className="btn small ghost" disabled={node.branchCount < 2} data-tip={node.branchCount < 2 ? t("r195.branch.noFork") : undefined} onClick={() => compare()}>
                 <Icon name="columns" extra="sm" />{t("r195.branch.compare")}
               </button>
               {node.forkedSessionIds?.[0] && onOpenSession ? <button type="button" className="btn small ghost" onClick={() => onOpenSession(node.forkedSessionIds![0]!)}>
