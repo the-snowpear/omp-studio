@@ -10,7 +10,7 @@ import { truncateUtf8, utf8ByteLength } from "@omp-studio/client-contract";
 import { ToolOutputTail } from "./toolOutputTail";
 import type { ComposerDoc } from "../composer/types";
 import type { ConversationIdentity } from "./conversationHost";
-import { backgroundToolState, toolResultStatus, buildPersistedTimeline, buildPersistedTimelineRow, buildTransientTimeline, emptyConversationState, tagTimelineStructure, type ConversationNotice, type ConversationState, type LiveMessage, type LiveTool, type PendingUser, type TimelineRow, type TimelineRowCache } from "./conversationViewModel";
+import { backgroundToolJobId, backgroundToolState, toolResultStatus, buildPersistedTimeline, buildPersistedTimelineRow, buildTransientTimeline, emptyConversationState, tagTimelineStructure, type ConversationNotice, type ConversationState, type LiveMessage, type LiveTool, type PendingUser, type TimelineRow, type TimelineRowCache } from "./conversationViewModel";
 import type { UserThumbMap } from "./userMessageThumbs";
 import { capByImageBytes, docImageBytes, thumbsImageBytes } from "./userMessageThumbs";
 import { getAppSettings, type StreamingCadenceHz } from "../settings/appSettings";
@@ -488,13 +488,15 @@ export class ConversationStore {
         break;
       }
       case "conversation.tool.completed": {
-        const tool = this.toolForEvent(update.toolCallId, update.turnId);
+        const tool = this.toolForEvent(update.toolCallId, update.turnId, backgroundToolJobId(update.result));
         if (!tool) break;
         let result = update.result;
         const pending = isPendingBackgroundResult(result);
         // Status-only background completions keep the last output displayed by the card.
-        if (!pending && result.output === undefined && tool.output !== undefined && isPendingBackgroundResult(tool.result)) {
-          result = { ...result, output: tool.output, ...(tool.truncated ? { truncated: true } : {}) };
+        if (!pending && result.output === undefined && isPendingBackgroundResult(tool.result)) {
+          const output = tool.output ?? tool.result?.output;
+          const truncated = tool.truncated || tool.result?.truncated;
+          if (output !== undefined) result = { ...result, output, ...(truncated ? { truncated: true } : {}) };
         }
         const updatedTool = { ...tool, result, ...(result.output === undefined ? {} : { output: result.output }), status: toolResultStatus(result) };
         if (pending || this.openTurnItems.get(tool.messageId) === tool.turnId
@@ -535,17 +537,29 @@ export class ConversationStore {
     }
   }
 
-  private toolForEvent(toolCallId: string, turnId: string): LiveTool | undefined {
-    const live = this.liveTools.get(toolCallId); if (live) return live.turnId === turnId ? live : undefined;
+  private toolForEvent(toolCallId: string, turnId: string, jobId?: string): LiveTool | undefined {
+    const live = this.liveTools.get(toolCallId);
+    if (live) {
+      const liveJob = backgroundToolJobId(live.result);
+      if (jobId !== undefined && liveJob !== undefined && jobId !== liveJob) return;
+      return live.turnId === turnId ? live : undefined;
+    }
+    // A provider may reuse a call ID across turns. A progress event without
+    // a job ID can only be attributed when there is a single pending owner.
+    let owner: LiveTool | undefined;
     for (const item of this.items) {
       if (item.kind !== "message") continue;
+      const ownerTurn = this.messageTurnIds.get(item.itemId);
+      if (ownerTurn !== undefined && ownerTurn !== turnId) continue;
       const call = item.content.find(block => block.type === "toolCall" && block.toolCallId === toolCallId);
       if (!call || call.type !== "toolCall") continue;
       const result = item.content.find(block => block.type === "toolResult" && block.toolCallId === toolCallId);
-      if (!result || result.type !== "toolResult" || !isPendingBackgroundResult(result)) return;
-      return { toolCallId, messageId: item.itemId, turnId, toolName: call.toolName, result, status: "running" };
+      if (!result || result.type !== "toolResult" || !isPendingBackgroundResult(result)) continue;
+      if (jobId !== undefined && backgroundToolJobId(result) !== jobId) continue;
+      if (owner) return;
+      owner = { toolCallId, messageId: item.itemId, turnId, toolName: call.toolName, result, status: "running" };
     }
-    return undefined;
+    return owner;
   }
 
   private upsertItem(item: ConversationItem): void {
@@ -622,7 +636,7 @@ export class ConversationStore {
     }
     for (const [id, tool] of this.liveTools) {
       if (tool.turnId !== turnId) continue;
-      if (backgroundToolState(tool.result) === "running") continue;
+      if (tool.status === "running" && isPendingBackgroundResult(tool.result)) continue;
       // An aborted turn keeps its live row on screen until the next turn opens,
       // so tools owned by that still-live row must stay addressable there —
       // only their non-terminal status is settled. Everything else is either
