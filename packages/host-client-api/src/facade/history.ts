@@ -250,6 +250,7 @@ export class HistoryFacade {
       ...(entry.pinned === undefined ? {} : { pinned: entry.pinned }),
       ...(entry.waitingForApproval === undefined ? {} : { waitingForApproval: entry.waitingForApproval }),
       ...(entry.lastTurnError === undefined ? {} : { lastTurnError: entry.lastTurnError }),
+      ...(entry.forkedFromSessionId === undefined ? {} : { forkedFromSessionId: entry.forkedFromSessionId as SessionId }),
     };
   }
 

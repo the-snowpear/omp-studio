@@ -101,6 +101,7 @@ import { usableCapabilityManifest } from "../deck/interactionGate";
 import { residentForSession } from "../sidebar/threadRunning";
 import { sidebarProjectOrder } from "../sidebar/projectOrder";
 import { readExpandedProjects, SidebarProjectList, writeExpandedProjects } from "../sidebar/expandMemory";
+import { forkTreeMemory } from "../sidebar/forkTree";
 import { isPlaceholderSessionTitle, ProvisionalThreadStore, provisionalThreadForHistoryEntry, reconcileProvisionalProjectThread, resolveProvisionalHistoryTitle, sidebarThreadTitle, type ProvisionalProjectThread, type ProvisionalProjectThreadCache } from "../sidebar/provisionalThread";
 import { workspaceForSession } from "../sidebar/sessionTitle";
 import { type ThreadWaitKind } from "../sidebar/threadWait";
@@ -2687,6 +2688,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     composerDraftBook.set(owner, draft, { kind: draftId ? "new-chat" : "session", workspaceId: project, sessionKind: sourceRef.sessionKind });
     if (draftId) composerDraftBook.bindSession(draftId, destination.sessionId);
     if (isPreview && destination.previewThreadId && destination.hasMessages) registerPreviewForkThread(destination.previewThreadId, project, destination.keptItemIds?.length ?? 0);
+    // The sidebar nests the fork under its source before the catalog lists it.
+    forkTreeMemory(isPreview).recordFork(destination.sessionId, destination.sourceSessionId);
     if (!isPreview) {
       if (destination.hasMessages) provisionalStore.setCache(current => ({ ...current, [destination.sessionId]: {
         workspaceId: project, sessionId: destination.sessionId as SessionId, title, titleState: "stable", running: false, submitted: true,

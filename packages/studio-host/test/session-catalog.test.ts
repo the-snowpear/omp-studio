@@ -132,6 +132,20 @@ test("session catalog distinguishes Studio and CLI sessions and supports the vis
   assert.ok(!JSON.stringify(all).includes("secret body"));
 });
 
+test("session catalog links forks to their source session without exposing its file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-studio-catalog-forks-"));
+  const sourceFile = "C:\\secret\\sessions\\--p--\\2026-08-10T00-00-00-000Z_0196a1b2-source.jsonl";
+  const header = (id: string, extra: Record<string, unknown>) => ({ type: "session", id, studioOrigin: "studio-host", ...extra });
+  await sessionFile(root, "source", header("0196a1b2-source", {}));
+  await sessionFile(root, "studio-fork", header("studio-fork", { parentSession: sourceFile }));
+  await sessionFile(root, "cli-fork", header("cli-fork", { parentSession: "0196a1b2-source" }));
+  await sessionFile(root, "continued", header("continued", { parentSession: "0196a1b2-source", continuationOf: "0196a1b2-source" }));
+  const { sessions } = await scanSessionCatalog({ sessionsRoot: root, archiveRoot: join(root, "missing") });
+  const parents = Object.fromEntries(sessions.map(entry => [entry.sessionId, entry.forkedFromSessionId]));
+  assert.deepEqual(parents, { "0196a1b2-source": undefined, "studio-fork": "0196a1b2-source", "cli-fork": "0196a1b2-source", continued: undefined });
+  assert.ok(!JSON.stringify(sessions).includes("secret"));
+});
+
 test("session catalog hides Runtime metadata-only sessions until the first message", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-studio-catalog-empty-"));
   const project = join(root, "--project--");

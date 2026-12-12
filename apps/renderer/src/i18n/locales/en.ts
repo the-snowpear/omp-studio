@@ -3920,7 +3920,13 @@ export const en: LocaleDictionary = {
     "apiErrorStopped": "Stopped due to API error",
     "draftTag": "Draft",
     "unsentDraft": "Unsent draft",
-    "discardDraft": "Discard draft"
+    "discardDraft": "Discard draft",
+    "showForks": "Show forks ({count})",
+    "hideForks": "Hide forks",
+    "forksHidden": "Forks hidden: {count}",
+    "forkedFrom": "Forked from “{title}”",
+    "moveOutOfFork": "Move out of “{title}”",
+    "moveBackToFork": "Move back into “{title}”"
   },
   "tests": {
     "notice": "Test commands run by the agent in this session. Click a row to correlate with the Bash card in chat. Failures display runner output verbatim without suite tree parsing.",
