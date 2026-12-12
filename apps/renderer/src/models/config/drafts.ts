@@ -70,6 +70,8 @@ function sharedModelForm(from: DraftOverride | ModelCatalogEntry | undefined, co
     thinkingFormat: from?.thinkingFormat ?? "",
     promptCacheSessionHeader: from?.promptCacheSessionHeader ?? "",
     sessionHeader: from?.sessionHeader ?? "",
+    extraBodyText: from?.extraBody && Object.keys(from.extraBody).length ? JSON.stringify(from.extraBody, null, 2) : "",
+    hadExtraBody: from?.extraBody !== undefined,
     voice: from?.voice ?? "",
     speechFormats: [...(from?.speechFormats ?? [])],
     name: from?.name ?? "",
@@ -121,6 +123,17 @@ function parseOptionalNumber(text: string): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/** Undefined inherits, null is invalid. An explicit empty map removes a previously saved value. */
+export function parseExtraBody(text: string): Record<string, unknown> | null | undefined {
+  if (!text.trim()) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isPlainRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function sharedAdvancedFieldsFromForm(form: SharedModelForm): DraftOverride {
   const next: DraftOverride = {};
   for (const key of ["supportsNoneToolChoice", "supportsPromptCacheBreakpoints", "neutralizeDeepseekSpecialTokens"] as const) {
@@ -131,6 +144,9 @@ function sharedAdvancedFieldsFromForm(form: SharedModelForm): DraftOverride {
     const value = form[key].trim();
     if (value) next[key] = value;
   }
+  const extraBody = parseExtraBody(form.extraBodyText);
+  if (extraBody) next.extraBody = extraBody;
+  else if (extraBody === undefined && form.hadExtraBody) next.extraBody = {};
   if (form.speechFormats.length > 0) next.speechFormats = [...form.speechFormats];
   const bedrock = triState(form.bedrockMessagesApi);
   if (bedrock !== undefined) next.bedrockMessagesApi = bedrock;

@@ -187,13 +187,19 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
       note: zh ? "没有对话协议：图片走 /v1/images，语音走单独地址的 /v1/audio/speech" : "No chat protocol: images use /v1/images, speech uses /v1/audio/speech at its own address",
       auth: { type: "env", hasSecret: true, envName: "IMAGE_GATEWAY_API_KEY" },
       models: [
-        { id: "gpt-image-1", selector: "gpt-image-1", name: "GPT Image 1", api: "openai-images", image: true, reasoning: false, tools: false, status: "available", source: "custom" },
+        { id: "gpt-image-1", selector: "gpt-image-1", name: "GPT Image 1", api: "openai-images", extraBodySupported: true, extraBody: { quality: "high" }, image: true, reasoning: false, tools: false, status: "available", source: "custom" },
         { id: "flux-1.1-pro", selector: "flux-1.1-pro", name: "FLUX 1.1 Pro", api: "openai-images", image: false, reasoning: false, tools: false, status: "available", source: "custom" },
         { id: "tts-1-hd", selector: "tts-1-hd", name: "TTS 1 HD", api: "openai-speech", baseUrl: "https://speech.example.test/v1", image: false, reasoning: false, tools: false, status: "available", source: "custom" },
       ],
     }),
   ];
 
+  providers.push(provider({
+    id: "inception", name: "Inception", source: "builtin", status: "not-authenticated",
+    statusDetail: zh ? "未配置凭据" : "No credential", api: "openai-completions", local: false, enabled: false,
+    deprecation: { status: "sunsetting", sunsetDate: "2026-12-29T00:00:00.000Z" },
+    auth: { type: "api-key", hasSecret: false }, models: [],
+  }));
   providers.push(provider({ id: "liquid", name: "Liquid AI", source: "builtin", status: "available", statusDetail: "Judge credentials configured", api: "liquid-systemone", local: false, enabled: true, auth: { type: "api-key", hasSecret: true }, models: [
     { id: "d1.1", selector: "liquid/d1.1", name: "d1.1", kind: "judge", api: "liquid-systemone", contextWindow: 65536, image: true, reasoning: false, tools: false, cost: { input: .02, output: 0 }, status: "available", source: "catalog" },
     { id: "d1-ultra", selector: "liquid/d1-ultra", name: "d1-ultra", kind: "judge", api: "liquid-systemone", contextWindow: 32768, image: true, reasoning: false, tools: false, cost: { input: .042, output: 0 }, status: "available", source: "catalog" },
@@ -239,6 +245,7 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
         ...(item.id === "anthropic" ? { compatibility: { supportsMessageThreads: true } } : {}),
         provider: item.id,
         id: model.id,
+        ...(model.extraBodySupported === undefined ? {} : { extraBodySupported: model.extraBodySupported }),
         selector: model.selector,
         ...(model.id.startsWith("gpt-5.2") ? { thinkingConfig: {mode:"effort" as const, efforts:["low","medium","high","xhigh"] as const, unverified:false} } :
           item.local ? { thinkingConfig: {mode:"effort" as const, efforts:[], unverified:true} } : {}),
@@ -268,6 +275,7 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
   );
   return {
     providers,
+    fallbackImageCountBudget: 8,
     providerIcons: { "lm-studio": "cpu" },
     catalog: { version: "2026.10", upstreamCommit: "preview", source: "builtin" },
     presets: [...getModelPresets(zh), { group: zh ? "登录与云服务" : "Login & Cloud", items: [
@@ -285,7 +293,7 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
       { id: "openai", name: "OpenAI", available: true, authenticated: false },
       { id: "google-gemini", name: "Google Gemini", available: true, authenticated: true },
     ],
-    generatedModelsYml: "providers:\n  anthropic:\n    api: anthropic-messages\n  image-gateway:\n    baseUrl: https://images.example.test/v1\n    apiKey: IMAGE_GATEWAY_API_KEY\n    models:\n      - id: gpt-image-1\n        name: GPT Image 1\n        api: openai-images\n        input: [text, image]\n        supportsTools: false\n      - id: flux-1.1-pro\n        name: FLUX 1.1 Pro\n        api: openai-images\n        supportsTools: false\n      - id: tts-1-hd\n        name: TTS 1 HD\n        api: openai-speech\n        baseUrl: https://speech.example.test/v1\n        supportsTools: false\n",
+    generatedModelsYml: "fallbackImageCountBudget: 8\nproviders:\n  anthropic:\n    api: anthropic-messages\n  image-gateway:\n    baseUrl: https://images.example.test/v1\n    apiKey: IMAGE_GATEWAY_API_KEY\n    models:\n      - id: gpt-image-1\n        name: GPT Image 1\n        api: openai-images\n        compat:\n          extraBody: { quality: high }\n        input: [text, image]\n        supportsTools: false\n      - id: flux-1.1-pro\n        name: FLUX 1.1 Pro\n        api: openai-images\n        supportsTools: false\n      - id: tts-1-hd\n        name: TTS 1 HD\n        api: openai-speech\n        baseUrl: https://speech.example.test/v1\n        supportsTools: false\n",
     generatedConfigYml: "modelRoles:\n  default: anthropic/claude-sonnet-4.5\n  image: image-gateway/gpt-image-1\n",
     modelsPath: "~/.omp/agent/models.yml",
     runtimeEffectHint: zh ? "改动只作用于当前页面，尚未写入本机 OMP 配置。" : "Changes apply to this view only and are not written to local OMP config.",

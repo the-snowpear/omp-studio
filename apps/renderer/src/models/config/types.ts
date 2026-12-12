@@ -64,6 +64,8 @@ export type SharedModelForm = {
   thinkingFormat: string;
   promptCacheSessionHeader: string;
   sessionHeader: string;
+  extraBodyText: string;
+  hadExtraBody: boolean;
   voice: string;
   speechFormats: string[];
   name: string;

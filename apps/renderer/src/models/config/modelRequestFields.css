@@ -1,3 +1,6 @@
 .model-speech-formats { border: 0; padding: 0; margin: 0; min-width: 0; }
 .model-speech-formats legend { margin-bottom: var(--sp-6); }
 .model-speech-format-options { display: flex; flex-wrap: wrap; gap: var(--sp-4); margin-bottom: var(--sp-6); }
+.model-extra-body { grid-column: 1 / -1; min-width: 0; }
+.model-extra-body textarea.input { height: auto; resize: vertical; line-height: 1.5; }
+.model-extra-body [role="alert"] { color: var(--red); font-size: var(--fs-12); }

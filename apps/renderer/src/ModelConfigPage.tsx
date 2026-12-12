@@ -12,6 +12,8 @@ import { isOpenCodeProvider, NativeModelAccessPane } from "./models/NativeModelA
 import { ModelFrontierSection } from "./models/ModelFrontierChart";
 import { ModelSystemTemplates, ModelSystemTemplateInspector } from "./models/ModelSystemTemplates";
 import { modelServiceAvailable, useModelAuth } from "./models/useModelAuth";
+import { ProviderDeprecation } from "./models/ProviderDeprecation";
+import { ImageBudgetField } from "./models/config/ImageBudgetField";
 import { ModelAvailabilityStrip } from "./models/ModelAvailabilityStrip";
 import { previewModelAvailability } from "./preview/modelServicesPreview";
 import { loadRuntimeModels } from "./models/runtimeModels";
@@ -122,6 +124,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   const [editorState, setEditor] = useState<Draft | null>(null);
   const [showKey, setShowKey] = useState(false);
   const { shown: editor, phase: editorPhase, live: editorLive, dir: editorDir } = useDeferredPresence(editorState);
+  const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
   const [modelsYmlDraft, setModelsYmlDraft] = useState<string | null>(null);
   const [configYmlDraft, setConfigYmlDraft] = useState<string | null>(null);
   const [providerBaseline, setProviderBaseline] = useState<Draft | null>(null);
@@ -273,6 +276,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
     setEditor(null);
     setRoleDraft(null);
     setRoleId(null);
+    setBudgetDraft(null);
     setModelsYmlDraft(null);
     setConfigYmlDraft(null);
     setModelEdit(null);
@@ -553,7 +557,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
       || (revertPolicyDraft !== null && revertPolicyDraft !== (data?.fallbackRevertPolicy ?? "cooldown-expiry"))
     ),
   );
-  const ymlCardsDirty = providerFormDirty || roleFormDirty || modelsYmlEdited || configYmlEdited || fallbackDirty;
+  const ymlCardsDirty = budgetDraft !== null || providerFormDirty || roleFormDirty || modelsYmlEdited || configYmlEdited || fallbackDirty;
 
   useEffect(() => {
     setModelConfigDirty(ymlCardsDirty || providerLimitDirty || accountPoolsDirty || systemTemplatesDirty || webSearchDirty);
@@ -570,6 +574,39 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   const mergeContentHash = (hash: string | undefined) => {
     if (!hash) return;
     mutateLocal((current) => ({ ...current, contentHash: hash }));
+  };
+
+  const saveImageBudget = async (value: number | "off" | null) => {
+    if (!data) return;
+    if (preview) {
+      mutateLocal(current => {
+        const { fallbackImageCountBudget: _, ...rest } = current;
+        const parsed = parseStructured("yaml", current.generatedModelsYml);
+        const yaml = { ...(parsed.ok ? parsed.value as Record<string, unknown> : {}) };
+        if (value === null) delete yaml.fallbackImageCountBudget;
+        else yaml.fallbackImageCountBudget = value;
+        return { ...rest, ...(value === null ? {} : { fallbackImageCountBudget: value }), generatedModelsYml: serializeModelsYmlNode(yaml) };
+      });
+      setBudgetDraft(null);
+      if (marks) toast(t("modelConfig.demoYamlUpdated"));
+      return;
+    }
+    const epoch = refreshEpoch.current;
+    setBusy(true);
+    try {
+      const result = await runWrite(client, "models.yml.write", {
+        fallbackImageCountBudget: value,
+        ...(data.contentHash ? { expectedHash: data.contentHash } : {}),
+      });
+      if (epoch !== refreshEpoch.current) return;
+      setBudgetDraft(null);
+      toast(result.message ?? t("modelConfig.modelsYmlWritten"));
+      await refresh();
+    } catch (error) {
+      if (epoch === refreshEpoch.current) toast(hostErrorMessage(error, t("modelConfig.saveFailed")));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const persistModelsYml = async (text: string, overlayForm: boolean, close: boolean): Promise<boolean> => {
@@ -2157,6 +2194,8 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                 demo={preview && marks} onRefresh={() => void refreshAvailability()}>
                 <button type="button" className="btn primary" onClick={() => { setModelEdit(null); setEditor(blankDraft()); setEditExisting(false); setPresetOpen(false); setPresetSel(null); setConfirmDelete(false); setTestResult(null); }}><Icon name="plus" extra="sm" />{t("modelConfig.addProvider")}</button>
               </ModelAvailabilityStrip>
+              {data ? <ImageBudgetField value={data.fallbackImageCountBudget} draft={budgetDraft} busy={busy}
+                onChange={setBudgetDraft} onSave={saveImageBudget} /> : null}
               <div className="mr-toolbar mc-pv-filters">
                 <input className="input" placeholder={t("modelConfig.searchProviderPlaceholder")} aria-label={t("modelConfig.searchProviderPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)} />
                 <span className="spacer" />
@@ -2267,6 +2306,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                         </button>
                       </div>
                     </div>
+                    <ProviderDeprecation info={provider.deprecation} />
                     {testResult && testResult.source === "list" && testResult.providerId === provider.id ? (
                       <ProviderTestRow result={testResult} />
                     ) : null}
@@ -2374,7 +2414,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
             </>
           )}
             {modelEditView && modelEditHost ? createPortal(
-              <ModelParametersDialog context={modelContext} availableModels={usable} modelEditLeaving={modelEditLeaving} setModelEdit={setModelEdit} modelEditView={modelEditView} t={t} client={client} preview={preview} modelEditHost={modelEditHost} data={data} editor={editor} persistProviderDraft={persistProviderDraft} setEditor={setEditor} toast={toast} setModelsTab={setModelsTab} />
+              <ModelParametersDialog context={modelContext} availableModels={usable} modelEditLeaving={modelEditLeaving} setModelEdit={setModelEdit} modelEditView={modelEditView} t={t} client={client} preview={preview} modelEditHost={modelEditHost} data={data} persistProviderDraft={persistProviderDraft} setEditor={setEditor} toast={toast} setModelsTab={setModelsTab} />
             , document.body) : null}
           </div>
         </section>

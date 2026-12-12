@@ -1,3 +1,4 @@
+import { ProviderDeprecation, retirementLabel } from "./ProviderDeprecation";
 import { ThinkingProbe } from "./modelPresentation";
 import { useEffect, useId, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import type { ModelAntigravityReadiness, ModelProviderRoster } from "@omp-studio/studio-protocol";
@@ -128,7 +129,7 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
     <div className="model-native-toolbar">
       <AppSelect className={openCode ? "model-native-key-picker" : ""} aria-label={tr("原生供应商", "Native provider")} value={selected} disabled={!auth.providers?.length || busy || !!auth.busyProvider} onChange={event => onSelect(event.target.value)}>
         {!auth.providers?.length ? <option value="">{auth.supported ? tr("正在读取…", "Loading…") : tr("原生授权不可用", "Native auth unavailable")}</option> : null}
-        {auth.providers?.map(row => <option key={row.id} value={row.id}>{row.id === "anthropic-long-lived" ? tr("Anthropic · 1 年期令牌", "Anthropic · 1-year token") : row.name} · {row.id}{row.paused ? tr(" · 已暂停", " · paused") : ""}</option>)}
+        {auth.providers?.map(row => <option key={row.id} value={row.id}>{row.id === "anthropic-long-lived" ? tr("Anthropic · 1 年期令牌", "Anthropic · 1-year token") : row.name} · {row.id}{row.deprecation ? ` · ${retirementLabel(row.deprecation.status, zh)}` : ""}{row.paused ? tr(" · 已暂停", " · paused") : ""}</option>)}
       </AppSelect>
       {provider ? <span className="model-native-status">
         <span className={`chip xs ${provider.authenticated ? "green" : "gray"}`}>{provider.authenticated ? tr("凭据已配置", "Credential configured") : tr("未配置凭据", "No credential")}</span>
@@ -137,6 +138,7 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
       {!openCode ? <button className="btn small outline" disabled={!auth.canLogin || !provider?.available || provider.authStatus === "login-disabled" || !!auth.busyProvider || busy} onClick={() => void login()}><Icon name="key" extra="sm" />{tr("原生登录", "Native sign-in")}</button> : null}
       {!openCode && !accounts ? <button className="btn small outline" disabled={!provider || !canRefresh || busy || !!auth.busyProvider} onClick={() => void refresh()}><Icon name="refresh" extra="sm" />{tr("刷新授权目录", "Refresh authorized roster")}</button> : null}
     </div>
+    <ProviderDeprecation info={provider?.deprecation} />
     {openCode && provider ? <form className="model-native-key" onSubmit={event => void saveOpenCodeKey(event)}>
       <div className="model-native-key-heading">
         <div>
