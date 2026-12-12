@@ -100,7 +100,7 @@ them using the normal Runtime workflow before starting production preview.
 | Preview off | Host / desktop truth only | Same |
 
 When you add a list, tree, or page, wire **both** paths. Do not fall back to
-mock data when the real model is empty. The 0.1.0 snapshot keeps
+mock data when the real model is empty. Release builds keep
 `PREVIEW_MODE_SWITCH_ENABLED` at `false`; turn it on only for fixture work.
 
 ## Changing the Runtime fork
