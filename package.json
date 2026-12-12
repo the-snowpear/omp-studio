@@ -39,6 +39,7 @@
   ],
   "scripts": {
     "preview": "node scripts/preview.mjs",
+    "worktree:setup": "node scripts/setup-worktree.mjs",
     "models:catalog:generate": "node scripts/model-catalog.mjs",
     "models:catalog:check": "node scripts/model-catalog.mjs --check",
     "protocol:sync": "node scripts/sync-studio-protocol.mjs",
