@@ -29,9 +29,11 @@ import { usePreviewMode } from "../preview/PreviewContext";
 import { SidebarFooter } from "../SidebarFooter";
 import { MOTION_MS, transitionDelayMs, transitionMs } from "../motion";
 import { useRegionPresence } from "../pageTransition";
-import { useAppUpdate } from "../settings/appUpdate";
+import { NavUpdateMark, useNavUpdateLabel } from "../NavRail";
+import type { UpdateBadgeInfo } from "../settings/appUpdate";
 import { avatarInitial, useOperatorProfile } from "../settings/operatorProfile";
-import { getPreviewChatProject, getPreviewAppUpdate, getPreviewProjects, findPreviewProject } from "../preview/fixtures";
+import { getPreviewChatProject, getPreviewProjects, findPreviewProject } from "../preview/fixtures";
+import { getPreviewUpdate } from "../preview/updatePreview";
 import { PreviewFileTree } from "../preview/surfaces";
 import { usableCapabilityManifest } from "../deck/interactionGate";
 import { ThreadSpin } from "./ThreadSpin";
@@ -79,7 +81,22 @@ function runtimeStatusLabel(runtime: ClientBootstrap["runtime"] | undefined, t: 
   return { text: formatRuntimeStatusLabel(status, t), tone: "err" };
 }
 
-export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDialog, ompMenuAnchorRef, railCollapsed = false, avatarRef, footerBoxRef, renderFilesPanels = true }: { renderFilesPanels?: boolean; state: ViewState; chrome: ShellChrome; client: StudioClient; onRoute: (route: Route) => void; onOpenAppUpdateDialog: () => void; ompMenuAnchorRef?: RefObject<HTMLButtonElement | null>; /** 左栏（rail）收起时，用户/环境入口回到侧栏底部。 */ railCollapsed?: boolean; /** 底栏里的头像圆本身：壳要量它，才能在收起/展开时把头像交接到位。 */ avatarRef?: RefObject<HTMLElement | null>; /** 底栏盒子本身：壳要用它的底边换算头像落点，这里用它盯实时高度。 */ footerBoxRef?: RefObject<HTMLElement | null> }) {
+export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null, onOpenAppUpdateDialog, ompMenuAnchorRef, railCollapsed = false, avatarRef, footerBoxRef, renderFilesPanels = true }: {
+  renderFilesPanels?: boolean;
+  state: ViewState;
+  chrome: ShellChrome;
+  client: StudioClient;
+  onRoute: (route: Route) => void;
+  updateBadge?: UpdateBadgeInfo | null;
+  onOpenAppUpdateDialog: () => void;
+  ompMenuAnchorRef?: RefObject<HTMLButtonElement | null>;
+  /** 左栏（rail）收起时，用户/环境入口回到侧栏底部。 */
+  railCollapsed?: boolean;
+  /** 底栏里的头像圆本身：壳要量它，才能在收起/展开时把头像交接到位。 */
+  avatarRef?: RefObject<HTMLElement | null>;
+  /** 底栏盒子本身：壳要用它的底边换算头像落点，这里用它盯实时高度。 */
+  footerBoxRef?: RefObject<HTMLElement | null>;
+}) {
   const { document, window } = useConversationDom();
   const mdi = useConversationView();
   const { t, resolvedLanguage } = useI18n();
@@ -126,9 +143,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
     ownerWindow.addEventListener("pointermove", move);
     prefetchConversationPage(client, workspaceId, sessionId, controller.signal);
   };
-  const appUpdate = useAppUpdate();
-  const effectiveUpdate = preview ? getPreviewAppUpdate(zh) : (appUpdate.state.updateInfo?.available ? appUpdate.state.updateInfo : null);
-  const hasUpdate = effectiveUpdate?.available === true;
+  const updateLabel = useNavUpdateLabel(updateBadge);
   const dock = useOptionalDock();
   const hasDockCards = !chrome.pureChat && (!dock || dock.layout.left.panels.length > 0);
   const leftCardsExpanded = dock ? dock.layout.left.panels.some(id => !dock.layout.cards[id]!.collapsed) : chrome.explorerOpen;
@@ -330,7 +345,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
   const activity = useSidebarActivity(client, residentRows, chrome.projectHistories, chrome.expandedProjects, preview);
   const isRecentlyCompleted = (id?: SessionId) => id !== undefined && activity.ended.has(id);
   const ompConnected = runtime?.status === "connected";
-  const ompVersion = runtime?.runtimeVersion ?? (preview ? "v0.82.1" : "—");
+  const ompVersion = (preview ? getPreviewUpdate().state.components?.runtime.currentVersion : runtime?.runtimeVersion) ?? "—";
   const ompMeta = preview ? (marks ? `${t("runtime.ready")} · ${t("common.demo")}` : t("runtime.ready")) : (runtime ? formatRuntimeClassification(runtime.classification, (k) => t(k)) : t("common.unavailable"));
   const ompStatus = runtimeStatusLabel(runtime, t);
   const { profile } = useOperatorProfile();
@@ -1063,8 +1078,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
       <SidebarFooter
         railCollapsed={railCollapsed}
         profile={profile}
-        hasUpdate={hasUpdate}
-        version={effectiveUpdate?.version}
+        update={updateBadge}
         status={ompStatus}
         menuOpen={chrome.ompMenuOpen}
         onToggleMenu={(anchor) => {
@@ -1097,26 +1111,9 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                 role="menuitem"
                 onClick={() => { chrome.onToggleOmpMenu(); onRoute("home"); }}
               >
-                <div style={{ position: "relative", display: "inline-flex", flexShrink: 0 }}>
-                  {profile.avatarSrc
-                    ? <img className="avatar" src={profile.avatarSrc} alt="" draggable={false} />
-                    : <span className="avatar" aria-hidden="true">{avatarInitial(profile.displayName)}</span>}
-                  {hasUpdate && (
-                    <span
-                      style={{
-                        position: "absolute",
-                        top: -2,
-                        right: -2,
-                        width: 8,
-                        height: 8,
-                        borderRadius: "50%",
-                        backgroundColor: "var(--accent, #3b82f6)",
-                        boxShadow: "0 0 0 2px var(--bg, #181825)",
-                      }}
-                      aria-hidden="true"
-                    />
-                  )}
-                </div>
+                {profile.avatarSrc
+                  ? <img className="avatar" src={profile.avatarSrc} alt="" draggable={false} />
+                  : <span className="avatar" aria-hidden="true">{avatarInitial(profile.displayName)}</span>}
                 <span>
                   <span className="u-name">{profile.displayName}</span>
                   <span className="v">
@@ -1127,33 +1124,15 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                   </span>
                 </span>
               </button>
-              {hasUpdate && (!preview || marks) && (
-                <div
-                  style={{
-                    margin: "4px 8px 8px",
-                    padding: "8px 10px",
-                    borderRadius: 6,
-                    background: "var(--accent-subtle, rgba(59, 130, 246, 0.12))",
-                    border: "1px solid var(--accent, rgba(59, 130, 246, 0.3))",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                    cursor: "pointer",
-                  }}
-                  onClick={() => {
-                    chrome.onToggleOmpMenu();
-                    onOpenAppUpdateDialog();
-                  }}
+              {updateBadge && (
+                <button type="button" role="menuitem" className="omp-menu-update"
+                  data-state={updateBadge.state ?? "available"} data-tip={updateLabel} aria-label={updateLabel}
+                  onClick={() => { chrome.onToggleOmpMenu(); onOpenAppUpdateDialog(); }}
                 >
-                  <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "0.82rem", fontWeight: 600, color: "var(--accent, #3b82f6)" }}>
-                    <Icon name="update" extra="sm" />
-                    <span>{t("appUpdate.foundNewVersion")}{effectiveUpdate?.version ? ` v${effectiveUpdate.version}` : ""}</span>
-                  </div>
-                  <button type="button" className="btn primary sm" style={{ padding: "2px 8px", fontSize: "0.72rem" }}>
-                    {t("common.details")}
-                  </button>
-                </div>
+                  <span className="omp-menu-update-mark"><Icon name="update" /><NavUpdateMark badge={updateBadge} /></span>
+                  <span className="omp-menu-update-label">{updateLabel}</span>
+                  <Icon name="chevron-r" extra="sm" />
+                </button>
               )}
               {!ompConnected ? (
                 <div className="omp-menu-err">
@@ -1173,14 +1152,15 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                 icon="update"
                 onClick={() => {
                   chrome.onToggleOmpMenu();
-                  if (hasUpdate) {
+                  if (updateBadge) {
                     onOpenAppUpdateDialog();
                   } else {
                     setDiagnosticsIntent("check-update");
                     onRoute("diagnostics");
                   }
                 }}
-                {...(hasUpdate ? { hint: `v${effectiveUpdate?.version} ${t("shell.updateAvailable")}` } : preview ? { hint: `v0.82.2 ${t("shell.updateAvailable")}` } : {})}
+                title={updateLabel}
+                {...(updateBadge?.version ? { hint: `v${updateBadge.version}` } : {})}
               >
                 {t("shell.checkUpdate")}
               </MenuItem>

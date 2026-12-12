@@ -20,6 +20,7 @@ export type DesktopNotificationKind =
   | "longTask"
   | "backgroundTask"
   | "download"
+  | "update"
   | "system";
 
 export type DesktopNotificationFocusKind =
@@ -29,7 +30,8 @@ export type DesktopNotificationFocusKind =
   | "background-task"
   | "download"
   | "diagnostics"
-  | "settings";
+  | "settings"
+  | "app-update";
 
 export interface DesktopNotificationTarget {
   readonly targetId?: string | null;
@@ -148,6 +150,7 @@ const NOTIFICATION_KINDS = new Set<DesktopNotificationKind>([
   "longTask",
   "backgroundTask",
   "download",
+  "update",
   "system",
 ]);
 
@@ -159,6 +162,7 @@ const FOCUS_KINDS = new Set<DesktopNotificationFocusKind>([
   "download",
   "diagnostics",
   "settings",
+  "app-update",
 ]);
 
 const ATTENTION_PHASES = new Set<DesktopAttentionPhase>(["running", "compacting", "waiting", "error"]);

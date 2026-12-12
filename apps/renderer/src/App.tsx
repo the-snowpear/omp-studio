@@ -54,11 +54,12 @@ export { RealFileTree } from "./sidebar/WorkspaceTree";
 export { AppSidebar } from "./sidebar/AppSidebar";
 import { WebAccess } from "./web/WebAccess";
 import { WebAccessProvider } from "./web/WebAccessContext";
+import { AppUpdateDialogHost } from "./AppUpdateDialogHost";
 import { DesktopShellBridge } from "./notifications/DesktopShellBridge";
 import { GlobalToastStack } from "./ToastHost";
 
 export function App({ client }: { readonly client: StudioClient }) {
-  return <PreviewModeProvider><FileCloseDialog /><ConversationWidthProvider><I18nProvider><WebAccessProvider><TerminalSessionsProvider>{client.supportsContexts === true || (client.supportsContexts === undefined && client.openContext) ? <ExecutionTargets client={client}>{() => <ConversationWorkspace client={client} renderDocument={renderConversationDocument} />}</ExecutionTargets> : <LegacyWorkbench client={client} />}<DesktopShellBridge /><GlobalToastStack /><WebAccess /><TipHost /><ConversationActionNoticeHost /></TerminalSessionsProvider></WebAccessProvider></I18nProvider></ConversationWidthProvider></PreviewModeProvider>;
+  return <PreviewModeProvider><FileCloseDialog /><ConversationWidthProvider><I18nProvider><WebAccessProvider><TerminalSessionsProvider>{client.supportsContexts === true || (client.supportsContexts === undefined && client.openContext) ? <ExecutionTargets client={client}>{() => <ConversationWorkspace client={client} renderDocument={renderConversationDocument} />}</ExecutionTargets> : <LegacyWorkbench client={client} />}<DesktopShellBridge /><AppUpdateDialogHost /><GlobalToastStack /><WebAccess /><TipHost /><ConversationActionNoticeHost /></TerminalSessionsProvider></WebAccessProvider></I18nProvider></ConversationWidthProvider></PreviewModeProvider>;
 }
 
 function renderConversationDocument(client: StudioClient) { return <TargetApp client={client} />; }

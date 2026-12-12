@@ -24,6 +24,7 @@ import {
 } from "../src/ipc-validation.js";
 import type { OmpStudioDesktopApi } from "@omp-studio/transport-desktop";
 import { createOmpStudioChromeApi } from "../src/chrome-api.js";
+import { CHROME_NOTIFY_CHANNEL, parseChromeNotifyInput } from "../src/chrome-notify-shared.js";
 
 interface RecordedInvoke {
   readonly channel: string;
@@ -564,6 +565,18 @@ describe("createOmpStudioChromeApi: fixed named surface, frozen object", () => {
     ].sort();
 
     assert.deepEqual(Object.keys(chromeApi).sort(), expectedMethods);
+  });
+
+  test("notify preserves the update kind and app-update deep link across the existing IPC channel", async () => {
+    const ipc = new FakeBridge();
+    const notice = {
+      title: "Version 2.0.0 is ready",
+      kind: "update",
+      target: { focusKind: "app-update", itemKey: "app:2.0.0" },
+    } as const;
+    await createOmpStudioChromeApi(ipc).notify(notice);
+    assert.deepEqual(ipc.invokes.map(call => call.channel), [CHROME_NOTIFY_CHANNEL]);
+    assert.deepEqual(parseChromeNotifyInput(ipc.invokes[0]!.args[0]), notice);
   });
 
   test("the platform is fixed at preload time and anything but Windows or macOS reads as linux", () => {

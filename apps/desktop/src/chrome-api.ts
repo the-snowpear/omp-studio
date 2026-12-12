@@ -347,8 +347,8 @@ export function createOmpStudioChromeApi(ipcRenderer: IpcRendererLike, webUtils?
     startRuntime(): Promise<UpdateStartResult> {
       return ipcRenderer.invoke(CHROME_UPDATES_CHANNELS.startRuntime) as Promise<UpdateStartResult>;
     },
-    applyUpdate(): Promise<UpdateApplyResult> {
-      return ipcRenderer.invoke(CHROME_UPDATES_CHANNELS.apply) as Promise<UpdateApplyResult>;
+    applyUpdate(expected?: import("./update-coordinator.js").ReadyUpdateVersions): Promise<UpdateApplyResult> {
+      return ipcRenderer.invoke(CHROME_UPDATES_CHANNELS.apply, expected) as Promise<UpdateApplyResult>;
     },
     rollbackUpdate(): Promise<UpdateApplyResult> {
       return ipcRenderer.invoke(CHROME_UPDATES_CHANNELS.rollback) as Promise<UpdateApplyResult>;

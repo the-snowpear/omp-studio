@@ -135,6 +135,42 @@ describe("DesktopNotificationService", () => {
     assert.equal(service.notify({ kind: "system", title: "Test", force: true }), true);
   });
 
+  test("update notices respect DND and focus policy, and clicking opens the staged update", () => {
+    let focused = true, now = 10_000;
+    const popups: FakeNotification[] = [];
+    const clicks: Array<"activate" | DesktopShellAction> = [];
+    const service = new DesktopNotificationService({
+      isSupported: () => true,
+      isAppFocused: () => focused,
+      now: () => now,
+      createNotification: opts => { const popup = new FakeNotification(opts); popups.push(popup); return popup; },
+      onActivateWindow: () => clicks.push("activate"),
+      onShellAction: action => clicks.push(action),
+      onAttentionCue: () => assert.fail("an update is not an urgent taskbar interrupt"),
+    });
+    const target = { focusKind: "app-update", itemKey: "app:2.0.0|runtime:18.0.0-studio.2" } as const;
+    const notify = () => service.notify({ kind: "update", title: "Update ready", activeSession: false, target });
+
+    assert.equal(notify(), false, "smart policy leaves foreground updates to the app");
+    focused = false;
+    service.setPrefs({ ...DEFAULT_DESKTOP_SHELL_PREFS, notifyDoNotDisturb: true });
+    assert.equal(notify(), false, "even an unfocused update respects DND");
+    assert.equal(popups.length, 0);
+
+    service.setPrefs(DEFAULT_DESKTOP_SHELL_PREFS);
+    assert.equal(notify(), true);
+    assert.equal(popups[0]?.shown, true);
+    assert.deepEqual(clicks, []);
+    popups[0]!.trigger("click");
+    assert.deepEqual(clicks, ["activate", { kind: "navigate", target }]);
+
+    now += 60_000; // A later notice, outside the service's storm cooldown.
+    focused = true;
+    service.setPrefs({ ...DEFAULT_DESKTOP_SHELL_PREFS, notifyPolicy: "always" });
+    assert.equal(notify(), true);
+    assert.equal(popups[1]?.shown, true);
+  });
+
   test("PTY wait and download notifications mirror to Renderer inbox and respect preferences", () => {
     const created: FakeNotification[] = [];
     const actions: DesktopShellAction[] = [];
@@ -285,6 +321,14 @@ describe("TaskbarController & PNG icons", () => {
     assert.equal(progressOnlyDownload.overlay, null);
     assert.equal(progressOnlyDownload.progressMode, "normal");
     assert.equal(progressOnlyDownload.progressValue, 0.45);
+  });
+
+  test("removing update progress clears an already visible taskbar bar", () => {
+    const { surface, log } = fakeSurface();
+    const controller = createTaskbarController({ platform: "win32", surface, locale: "en" });
+    controller.setAttention({ ...EMPTY_ATTENTION_SNAPSHOT, progressRatio: 0.45 });
+    controller.setAttention({ ...EMPTY_ATTENTION_SNAPSHOT, unreadCount: 1 });
+    assert.deepEqual(log.filter(entry => entry.startsWith("progress:")), ["progress:normal:0.45", "progress:none:-1"]);
   });
 
   test("Windows controller flashes once on unfocused interrupt and clears flash on focus", () => {

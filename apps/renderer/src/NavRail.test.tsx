@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { iconSvg } from "./icons";
 import { I18nProvider } from "./i18n";
 import { AppNavRail } from "./NavRail";
+import type { UpdateBadgeInfo } from "./settings/appUpdate";
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class {
@@ -28,7 +29,7 @@ function StatefulRail({
 }: {
   activeRoute?: string;
   profile?: { displayName: string; avatarSrc: string };
-  update?: { version?: string } | null;
+  update?: UpdateBadgeInfo | null;
   demo?: boolean;
   onNavigate?: () => void;
   onOpenUpdate?: () => void;
@@ -55,7 +56,7 @@ function StatefulRail({
 function renderRail(options: {
   activeRoute?: string;
   profile?: { displayName: string; avatarSrc: string };
-  update?: { version?: string } | null;
+  update?: UpdateBadgeInfo | null;
   demo?: boolean;
 } = {}) {
   const onNavigate = vi.fn();
@@ -139,8 +140,38 @@ describe("AppNavRail", () => {
     cleanup();
     const { nav, onOpenUpdate } = renderRail({ update: { version: "1.2.3" }, demo: true });
     const update = within(nav).getByRole("button", { name: "New version available v1.2.3 (Demo)" });
+    expect(update.dataset.state).toBe("available"); // Existing callers can omit state.
     fireEvent.click(update);
     expect(onOpenUpdate).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [{ state: "available", version: "1.2.3" }, "发现新版本 v1.2.3", "New version available v1.2.3"],
+    [{ state: "downloading", progressPct: 45 }, "正在后台下载更新 45%", "Downloading update in background 45%"],
+    [{ state: "downloading" }, "正在后台下载更新…", "Downloading update in background…"],
+    [{ state: "ready", version: "1.2.3" }, "更新已就绪，待重启 v1.2.3", "Update ready to restart v1.2.3"],
+    [{ state: "error" }, "更新准备失败 · 点击查看错误详情并重试", "Update preparation failed · Click to inspect error and retry"],
+  ] as const)("localizes the mounted update control: %j", (badge: UpdateBadgeInfo, zh, en) => {
+    const rail = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}><StatefulRail update={badge} /></I18nProvider>;
+    const view = render(rail("zh"));
+    const button = screen.getByRole("button", { name: zh });
+    expect(button.dataset.state).toBe(badge.state);
+    expect(button.dataset.tip).toBe(zh);
+    const ring = button.querySelector(".app-rail-progress-ring");
+    if (badge.state === "downloading") {
+      expect(ring).not.toBeNull();
+      expect(ring!.hasAttribute("data-indeterminate")).toBe(badge.progressPct === undefined);
+      if (badge.progressPct !== undefined) expect(ring!.querySelector("[stroke-dashoffset]")?.getAttribute("stroke-dashoffset")).toBe("55");
+    } else {
+      expect(ring).toBeNull();
+      expect(button.querySelector(".app-rail-notice")).not.toBeNull();
+    }
+    view.rerender(rail("en"));
+    expect(screen.getByRole("button", { name: en })).toBe(button);
+    expect(button.dataset.tip).toBe(en);
+    view.rerender(rail("zh"));
+    expect(screen.getByRole("button", { name: zh })).toBe(button);
+    expect(button.dataset.tip).toBe(zh);
   });
 
   it("uses the profile initial or avatar and opens Home", () => {

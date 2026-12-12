@@ -12,9 +12,12 @@ import { Icon, type IconName } from "../icons";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { useAppSettings } from "../settings/appSettings";
+import { cancelAppUpdate } from "../settings/appUpdate";
 import { useSurfaceDocument } from "../dock/SurfaceContext";
 import {
   activityHub,
+  updateReadyTitle, projectUpdateActivity,
+  type ActivityUpdateProgress,
   type ActivityBackgroundTaskEntry,
   type ActivityHubSnapshot,
   type ActivitySessionEntry,
@@ -23,6 +26,7 @@ import {
 } from "./activityStore";
 import { taskStatusLabel } from "../backgroundTasks/backgroundTasksModel";
 import { createPreviewActivitySnapshot } from "./notificationPreview";
+import { usePreviewUpdate, cancelPreviewUpdateDownload, markPreviewUpdateInboxRead, clearPreviewUpdateInbox } from "../preview/updatePreview";
 import "./activityCenter.css";
 
 type ActivityTab = "live" | "inbox";
@@ -62,6 +66,7 @@ const KIND_META: Readonly<Record<DesktopNotificationKind, { icon: IconName; tone
   backgroundTask: { icon: "server", tone: "running" },
   download: { icon: "download", tone: "done" },
   system: { icon: "info", tone: "done" },
+  update: { icon: "update", tone: "done" },
 };
 
 function SessionRow({
@@ -107,6 +112,24 @@ function SessionRow({
   );
 }
 
+function UpdateCard({ entry, onOpen, onCancel }: { entry: ActivityUpdateProgress; onOpen(): void; onCancel(): void }) {
+  const { t } = useI18n();
+  const transferring = entry.phase === "downloading" || entry.phase === "verifying";
+  const pct = entry.ratio === undefined ? undefined : Math.round(entry.ratio * 100);
+  return <div className="ac-update-card" data-phase={entry.phase}>
+    <button type="button" className="ac-update-card-main" onClick={onOpen}>
+      <span className="ac-row-icon"><Icon name={entry.phase === "ready" ? "check" : entry.phase === "failed" ? "alert-c" : "update"} extra="sm" /></span>
+      <span className="ac-row-main">
+        <span className="ac-row-top"><span className="ac-row-title">{entry.label}</span>{transferring && pct !== undefined ? <span className="ac-row-time mono">{pct}%</span> : null}</span>
+        {entry.detail ? <span className="ac-row-body">{entry.detail}</span> : null}
+        {transferring ? <span aria-hidden="true" className={`ac-progress-bar${pct === undefined ? " is-indeterminate" : ""}`}><i style={pct === undefined ? undefined : { width: `${pct}%` }} /></span> : null}
+      </span>
+      {!entry.cancellable && <Icon name="arrow-r" extra="sm" />}
+    </button>
+    {transferring && entry.cancellable ? <button type="button" className="ac-update-cancel btn small outline" onClick={event => { event.stopPropagation(); onCancel(); }}>{t("common.cancel")}</button> : null}
+  </div>;
+}
+
 function LiveActivityView({
   snapshot,
   liveTotal,
@@ -114,6 +137,8 @@ function LiveActivityView({
   zh,
   onSelectSession,
   onSelectTask,
+  onOpenUpdate,
+  onCancelUpdate,
 }: {
   snapshot: ActivityHubSnapshot;
   liveTotal: number;
@@ -121,6 +146,8 @@ function LiveActivityView({
   zh: boolean;
   onSelectSession: (session: ActivitySessionEntry) => void;
   onSelectTask: (task: ActivityBackgroundTaskEntry) => void;
+  onOpenUpdate: () => void;
+  onCancelUpdate: () => void;
 }) {
   if (liveTotal === 0) {
     return (
@@ -140,19 +167,7 @@ function LiveActivityView({
 
   return (
     <>
-      {snapshot.updateProgress ? (
-        <div className="ac-progress-row">
-          <div className="ac-row-top">
-            <span className="ac-row-title">{snapshot.updateProgress.label}</span>
-            {snapshot.updateProgress.ratio !== undefined ? (
-              <span className="ac-row-time">{Math.round(snapshot.updateProgress.ratio * 100)}%</span>
-            ) : null}
-          </div>
-          <div className="ac-progress-bar">
-            <i style={{ width: `${Math.round((snapshot.updateProgress.ratio ?? 0.35) * 100)}%` }} />
-          </div>
-        </div>
-      ) : null}
+      {snapshot.updateProgress && <UpdateCard entry={snapshot.updateProgress} onOpen={onOpenUpdate} onCancel={onCancelUpdate} />}
 
       {groups.map((group) => group.rows.length > 0 ? (
         <div key={group.label}>
@@ -198,6 +213,7 @@ function InboxView({
   zh: boolean;
   onSelect: (item: NotificationInboxItem) => void;
 }) {
+  const { t } = useI18n();
   if (items.length === 0) {
     return (
       <div className="ac-empty">
@@ -211,6 +227,8 @@ function InboxView({
     <>
       {items.map((item) => {
         const meta = KIND_META[item.kind];
+        const title = item.kind === "update" ? updateReadyTitle(item.updateVersion, t) : item.title;
+        const body = item.kind === "update" ? t("appUpdate.readyNotificationBody") : item.body;
         return (
           <button
             key={item.id}
@@ -223,10 +241,10 @@ function InboxView({
             </span>
             <span className="ac-row-main">
               <span className="ac-row-top">
-                <span className="ac-row-title">{item.title}</span>
+                <span className="ac-row-title">{title}</span>
                 <span className="ac-row-time">{formatRelativeTime(item.occurredAt, zh)}</span>
               </span>
-              {item.body ? <span className="ac-row-body">{item.body}</span> : null}
+              {body ? <span className="ac-row-body">{body}</span> : null}
             </span>
             {!item.read ? <span className="ac-unread-dot" aria-hidden="true" /> : null}
           </button>
@@ -237,7 +255,8 @@ function InboxView({
 }
 
 export function ActivityCenter() {
-  const { resolvedLanguage } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
+  const previewUpdate = usePreviewUpdate();
   const zh = resolvedLanguage === "zh";
   const { preview, marks } = usePreviewMode();
   const { settings, update } = useAppSettings();
@@ -256,16 +275,22 @@ export function ActivityCenter() {
 
   const snapshot = useMemo(() => {
     if (!preview) return realSnapshot;
-    const inbox = previewCleared
-      ? []
-      : previewBase.inbox.map((item) => (previewReadIds.has(item.id) ? { ...item, read: true } : item));
-    return { ...previewBase, inbox, unreadCount: inbox.reduce((sum, item) => sum + (item.read ? 0 : 1), 0) };
-  }, [preview, realSnapshot, previewBase, previewReadIds, previewCleared]);
+    const fixtureInbox = previewCleared ? [] : previewBase.inbox.map(item => previewReadIds.has(item.id) ? { ...item, read: true } : item);
+    const updates = previewUpdate.inboxItems.map((item): NotificationInboxItem => ({
+      id: item.id, read: item.read, occurredAt: item.occurredAt, kind: "update",
+      title: updateReadyTitle(undefined, t), body: t("appUpdate.readyNotificationBody"), target: { focusKind: "app-update", itemKey: item.targetKey },
+    }));
+    const inbox = [...updates, ...fixtureInbox];
+    return { ...previewBase, updateProgress: projectUpdateActivity(previewUpdate.state, t), inbox, unreadCount: inbox.filter(item => !item.read).length };
+  }, [preview, realSnapshot, previewBase, previewReadIds, previewCleared, previewUpdate, t]);
 
   const dnd = preview ? previewDnd : settings.notifyDoNotDisturb;
   const waitingTotal = snapshot.waitingCount + snapshot.ptyWaitCount;
-  const runningTotal = snapshot.runningCount + snapshot.backgroundJobCount;
-  const liveTotal = waitingTotal + snapshot.errorCount + runningTotal + (snapshot.updateProgress ? 1 : 0);
+  const entry = snapshot.updateProgress;
+  const updateActive = entry?.phase === "downloading" || entry?.phase === "verifying" || entry?.phase === "applying";
+  const runningTotal = snapshot.runningCount + snapshot.backgroundJobCount + Number(updateActive);
+  const errorTotal = snapshot.errorCount + Number(entry?.phase === "failed");
+  const liveTotal = waitingTotal + errorTotal + runningTotal + Number(entry?.phase === "ready");
 
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<ActivityTab>("live");
@@ -350,7 +375,10 @@ export function ActivityCenter() {
 
   const onInboxItemClick = (item: NotificationInboxItem) => {
     if (preview) {
-      setPreviewReadIds((prev) => new Set([...prev, item.id]));
+      if (item.target?.focusKind === "app-update") {
+        markPreviewUpdateInboxRead(item.id);
+        activityHub.navigate(item.target);
+      } else setPreviewReadIds(prev => new Set([...prev, item.id]));
       setOpen(false);
       return;
     }
@@ -359,10 +387,11 @@ export function ActivityCenter() {
     if (item.target) activityHub.navigate(item.target);
   };
 
-  const triggerTone = waitingTotal > 0 ? "is-waiting" : snapshot.errorCount > 0 ? "is-error" : runningTotal > 0 ? "has-activity" : "";
+  const triggerTone = waitingTotal > 0 ? "is-waiting" : errorTotal > 0 ? "is-error" : runningTotal > 0 ? "has-activity" : "";
   const tipParts: string[] = [];
   if (waitingTotal > 0) tipParts.push(zh ? `${waitingTotal} 项待处理` : `${waitingTotal} waiting`);
-  if (snapshot.errorCount > 0) tipParts.push(zh ? `${snapshot.errorCount} 项出错` : `${snapshot.errorCount} error(s)`);
+  if (errorTotal > 0) tipParts.push(zh ? `${errorTotal} 项出错` : `${errorTotal} error(s)`);
+  if (entry) tipParts.push(entry.label + (updateActive && entry.ratio !== undefined ? ` ${Math.round(entry.ratio * 100)}%` : ""));
   if (runningTotal > 0) tipParts.push(zh ? `${runningTotal} 项运行中` : `${runningTotal} running`);
   if (snapshot.unreadCount > 0) tipParts.push(zh ? `${snapshot.unreadCount} 条未读通知` : `${snapshot.unreadCount} unread`);
   if (dnd) tipParts.push(zh ? "已开启免打扰" : "Do Not Disturb");
@@ -372,8 +401,8 @@ export function ActivityCenter() {
 
   const activeBadge = waitingTotal > 0
     ? { tone: "waiting", count: waitingTotal }
-    : snapshot.errorCount > 0
-      ? { tone: "error", count: snapshot.errorCount }
+    : errorTotal > 0
+      ? { tone: "error", count: errorTotal }
       : runningTotal > 0
         ? { tone: "running", count: runningTotal }
         : null;
@@ -399,7 +428,7 @@ export function ActivityCenter() {
             <span className={`ac-pill-dot ${activeBadge.tone}`} aria-hidden="true" />
             <span>{activeBadge.count}</span>
           </span>
-        ) : snapshot.unreadCount > 0 ? (
+        ) : entry?.phase === "ready" || snapshot.unreadCount > 0 ? (
           <span className="ac-unread-pip" aria-hidden="true" />
         ) : null}
       </button>
@@ -463,7 +492,7 @@ export function ActivityCenter() {
                   type="button"
                   className="ac-text-btn"
                   disabled={snapshot.unreadCount === 0}
-                  onClick={() => preview ? setPreviewReadIds(new Set(previewBase.inbox.map((i) => i.id))) : activityHub.markAllRead()}
+                  onClick={() => { if (preview) { markPreviewUpdateInboxRead(); setPreviewReadIds(new Set(previewBase.inbox.map(i => i.id))); } else activityHub.markAllRead(); }}
                 >
                   {zh ? "全部已读" : "Read all"}
                 </button>
@@ -471,7 +500,7 @@ export function ActivityCenter() {
                   type="button"
                   className="ac-text-btn"
                   disabled={snapshot.inbox.length === 0}
-                  onClick={() => preview ? setPreviewCleared(true) : activityHub.clearInbox()}
+                  onClick={() => { if (preview) { clearPreviewUpdateInbox(); setPreviewCleared(true); } else activityHub.clearInbox(); }}
                 >
                   {zh ? "清空" : "Clear"}
                 </button>
@@ -488,6 +517,8 @@ export function ActivityCenter() {
                 zh={zh}
                 onSelectSession={onSessionClick}
                 onSelectTask={onTaskClick}
+                onOpenUpdate={() => { setOpen(false); activityHub.navigate({ focusKind: "app-update" }); }}
+                onCancelUpdate={preview ? cancelPreviewUpdateDownload : () => void cancelAppUpdate()}
               />
             ) : (
               <InboxView items={snapshot.inbox} zh={zh} onSelect={onInboxItemClick} />

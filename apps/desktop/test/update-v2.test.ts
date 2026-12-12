@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { test } from "node:test";
-import { createRuntimeArchive, RuntimeInstaller, updateSigningBytes, type ComponentRelease, type UpdateFile, type UpdateManifest, type SignedUpdateManifest } from "@omp-studio/runtime-installer";
+import { test, type TestContext } from "node:test";
+import { setImmediate as nextTurn } from "node:timers/promises";
+import { createRuntimeArchive, RuntimeInstaller, updateSigningBytes, type ComponentRelease, type UpdateFile, type UpdateManifest, type SignedUpdateManifest, type UnifiedUpdateSnapshot } from "@omp-studio/runtime-installer";
 import { downloadDifferentialArtifact, cachedUpdatePath } from "../src/differential-artifact.js";
 import { createDifferentialDownloader } from "../src/electron-update-adapter.js";
 import { discoverUpdates } from "../src/update-discovery.js";
-import { UpdateCoordinator } from "../src/update-coordinator.js";
+import { UpdateCoordinator, type UpdateCoordinatorOptions } from "../src/update-coordinator.js";
 import { DEFAULT_UPDATE_PREFS, type UpdatePrefs } from "../src/update-prefs-store.js";
 import { migrateLegacyRuntime } from "../src/migrate-runtime.js";
 import { UpdateRestartBlockedError } from "../src/update-restart.js";
@@ -36,6 +38,102 @@ function fetcher(envelopes: SignedUpdateManifest[], counter: string[] = []): typ
     const bytes = u.endsWith("blockmap") ? map : binary;
     return new Response(new Uint8Array(bytes), { headers: { "content-length": String(bytes.length) } });
   }) as typeof fetch;
+}
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+const FOUR_HOURS = 4 * 60 * 60 * 1_000;
+
+/** Real discovery, signature checks and journal; only the clock and HTTP responses are controlled. */
+async function updaterFixture(t: TestContext, catalogs = [signed({ app: component() })], overrides: Partial<UpdateCoordinatorOptions> = {}) {
+  const root = await mkdtemp(join(tmpdir(), "omp-update-background-"));
+  const source = fetcher(catalogs);
+  const requests: string[] = [];
+  const gates = new Map<string, (signal: AbortSignal) => Promise<Response | undefined>>();
+  const snapshots: UnifiedUpdateSnapshot[] = [];
+  const changes = new EventEmitter<{ snapshot: [UnifiedUpdateSnapshot] }>();
+  const coordinators: UpdateCoordinator[] = [];
+
+  function open() {
+    const coordinator = new UpdateCoordinator({
+      root, runtimeRoot: join(root, "runtime"), repo: "owner/repo", platform: "win32-x64", appVersion: "1.0.0", keys,
+      prefs: { read: async () => DEFAULT_UPDATE_PREFS }, isBusy: () => false,
+      beforeQuit: async () => {}, installDesktop: async () => {}, restart: () => {}, quit: () => {},
+      snapshotChanged(snapshot) { snapshots.push(snapshot); changes.emit("snapshot", snapshot); },
+      async fetcher(url, init) {
+        const asset = new URL(String(url)).pathname.split("/").at(-1)!;
+        requests.push(asset);
+        const gate = gates.get(asset);
+        if (gate) {
+          gates.delete(asset);
+          assert.ok(init?.signal, "update requests must be cancellable");
+          const response = await gate(init.signal);
+          if (response) return response;
+        }
+        return source(url, init);
+      },
+      ...overrides,
+    });
+    coordinators.push(coordinator);
+    return coordinator;
+  }
+
+  function holdRequest(asset: string) {
+    const arrived = deferred<AbortSignal>(), reply = deferred<Response | undefined>();
+    gates.set(asset, async signal => {
+      const abort = () => reply.resolve(undefined);
+      signal.addEventListener("abort", abort, { once: true });
+      arrived.resolve(signal);
+      const response = await reply.promise;
+      signal.removeEventListener("abort", abort);
+      signal.throwIfAborted();
+      return response;
+    });
+    return { arrived: arrived.promise, release: (response?: Response) => reply.resolve(response) };
+  }
+
+  function nextSnapshot(matches: (s: UnifiedUpdateSnapshot) => boolean) {
+    return new Promise<UnifiedUpdateSnapshot>(resolve => {
+      const listen = (s: UnifiedUpdateSnapshot) => {
+        if (!matches(s)) return;
+        changes.off("snapshot", listen);
+        resolve(s);
+      };
+      changes.on("snapshot", listen);
+    });
+  }
+
+  async function tickThroughCheck(ms: number, duringCheck?: () => void) {
+    const catalog = holdRequest("releases");
+    t.mock.timers.tick(ms);
+    await catalog.arrived;
+    const checked = nextSnapshot(s => !s.checking);
+    duringCheck?.();
+    catalog.release();
+    await checked;
+    await nextTurn(); // Drain the scheduler's preference read and synchronous acceptance, not the transfer.
+  }
+
+  t.after(async () => {
+    for (const coordinator of coordinators) coordinator.dispose();
+    await rm(root, { recursive: true, force: true });
+  });
+  return { root, coordinator: open(), open, holdRequest, nextSnapshot, snapshots, tickThroughCheck,
+    requestsFor: (asset: string) => requests.filter(name => name === asset).length };
+}
+
+function updatesIpc(coordinator: UpdateCoordinator, initialized = Promise.resolve()) {
+  const handlers = new Map<string, (event: { sender: ChromeUpdatesSender }, value?: unknown) => unknown>();
+  const remove = registerUnifiedUpdatesIpc({
+    ipcMain: { removeHandler: channel => { handlers.delete(channel); }, handle: (channel, action) => { handlers.set(channel, action); } },
+    isTrustedSender: () => true,
+  }, coordinator, initialized);
+  const sender = { isDestroyed: () => false, getURL: () => "file:///qa/index.html" };
+  return { remove, invoke: (channel: string, value?: unknown) => handlers.get(channel)!({ sender }, value) };
 }
 
 for (const format of ["app", "firstInstall"] as const) test(`Linux ${format} installs expose a signed download while compatible Runtime updates prepare normally`, async () => {
@@ -183,27 +281,258 @@ for (const scenario of [
   test(`background updater ${scenario.name}`, async t => {
     t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
     let prefs: UpdatePrefs = { ...DEFAULT_UPDATE_PREFS, ...scenario.initial };
-    const coordinator = new UpdateCoordinator({ root: tmpdir(), runtimeRoot: tmpdir(), repo: "owner/repo", platform: "win32-x64", appVersion: "1.0.0", keys,
-      prefs: { read: async () => prefs }, snapshotChanged: () => {}, isBusy: () => false, beforeQuit: async () => {}, installDesktop: async () => {}, restart: () => {}, quit: () => {} });
-    const check = t.mock.method(coordinator, "check", async () => {
-      prefs = { ...prefs, ...scenario.duringCheck };
-      return coordinator.state;
-    });
-    const prepare = t.mock.method(coordinator, "prepare", async () => {});
-    try {
-      coordinator.startBackground();
+    const { coordinator, nextSnapshot, requestsFor, tickThroughCheck, snapshots } = await updaterFixture(t, undefined, { prefs: { read: async () => prefs } });
+    await coordinator.initialize();
+    const ready = scenario.downloads ? nextSnapshot(s => s.app.phase === "ready") : undefined;
+    coordinator.startBackground();
+    if (scenario.checks) {
+      await tickThroughCheck(15_000, () => { prefs = { ...prefs, ...scenario.duringCheck }; });
+    } else {
       t.mock.timers.tick(15_000);
-      await new Promise<void>(resolve => setImmediate(resolve));
-      assert.equal(check.mock.callCount(), scenario.checks);
-      assert.equal(prepare.mock.callCount(), scenario.downloads);
-      prefs = { ...prefs, autoCheck: true, autoDownload: false };
-      t.mock.timers.tick(4 * 60 * 60 * 1000);
-      await new Promise<void>(resolve => setImmediate(resolve));
-      assert.equal(check.mock.callCount(), scenario.checks + 1);
-      assert.equal(prepare.mock.callCount(), scenario.downloads);
-    } finally { coordinator.dispose(); }
+      await nextTurn();
+    }
+    if (ready) { await ready; await nextTurn(); }
+    assert.equal(requestsFor("releases"), scenario.checks);
+    assert.equal(requestsFor("setup.exe"), scenario.downloads);
+    assert.equal(snapshots.some(s => s.app.phase === "downloading"), scenario.downloads > 0);
+
+    prefs = { ...prefs, autoCheck: true, autoDownload: false };
+    await tickThroughCheck(FOUR_HOURS);
+    assert.equal(requestsFor("releases"), scenario.checks + 1);
+    assert.equal(requestsFor("setup.exe"), scenario.downloads);
   });
 }
+
+test("prepare IPC returns checking before discovery completes and duplicate starts share the download", async t => {
+  const { coordinator, holdRequest, nextSnapshot, snapshots, requestsFor } = await updaterFixture(t);
+  await coordinator.initialize();
+  const ipc = updatesIpc(coordinator);
+  t.after(ipc.remove);
+  const catalog = holdRequest("releases"), artifact = holdRequest("setup.exe");
+  const reply = Promise.resolve(ipc.invoke(CHROME_UPDATES_CHANNELS.prepare, "all") as UnifiedUpdateSnapshot | Promise<UnifiedUpdateSnapshot>);
+  await catalog.arrived;
+  const accepted = await Promise.race([reply, nextTurn().then(() => undefined)]);
+  assert.equal(accepted?.checking, true, "the IPC caller must not wait for the held catalog");
+  assert.ok(snapshots.some(s => s.checking));
+  catalog.release();
+
+  const signal = await artifact.arrived;
+  const downloading = coordinator.state;
+  assert.equal(downloading.app.phase, "downloading");
+  assert.deepEqual(coordinator.startPrepare("all"), downloading);
+  assert.deepEqual(coordinator.startPrepare("app"), downloading, "all already covers app");
+  assert.equal(signal.aborted, false);
+  const ready = nextSnapshot(s => s.app.phase === "ready");
+  artifact.release();
+  assert.equal((await ready).app.version, "2.0.0");
+  assert.equal(requestsFor("setup.exe"), 1);
+});
+
+test("a fast-opening window sees the restored transaction as its first snapshot", async t => {
+  const { coordinator, open } = await updaterFixture(t);
+  await coordinator.initialize();
+  await coordinator.prepare("app");
+  const restarted = open(), boot = deferred();
+  const ipc = updatesIpc(restarted, boot.promise.then(() => restarted.initialize()));
+  t.after(ipc.remove);
+  const first = Promise.resolve(ipc.invoke(CHROME_UPDATES_CHANNELS.snapshot) as Promise<UnifiedUpdateSnapshot>);
+  assert.equal(await Promise.race([first, nextTurn().then(() => "pending")]), "pending");
+  boot.resolve();
+  assert.equal((await first).app.phase, "ready");
+});
+
+test("startPrepare rejects a corrupt transaction synchronously and preserves the recovery error", async t => {
+  const { root, coordinator, requestsFor } = await updaterFixture(t);
+  await writeFile(join(root, "transaction-v2.json"), "{");
+  await coordinator.initialize();
+  const recovery = coordinator.state;
+  assert.equal(recovery.errorStage, "recovery");
+  assert.ok(recovery.error);
+  assert.throws(() => coordinator.startPrepare("all"), { message: recovery.error });
+  assert.deepEqual(coordinator.state, recovery);
+  assert.equal(requestsFor("releases"), 0);
+});
+
+test("startPrepare rejects synchronously while apply is shutting down", async t => {
+  const shuttingDown = deferred(), proceed = deferred();
+  const { coordinator } = await updaterFixture(t, undefined, {
+    beforeQuit: async () => { shuttingDown.resolve(); await proceed.promise; },
+  });
+  await coordinator.initialize();
+  await coordinator.prepare("app");
+  const applying = coordinator.apply();
+  try {
+    await shuttingDown.promise;
+    assert.equal(coordinator.state.app.phase, "applying");
+    assert.throws(() => coordinator.startPrepare("app"), /in progress|正在进行/u);
+    assert.equal(coordinator.state.app.phase, "applying");
+  } finally {
+    proceed.resolve();
+    assert.equal((await applying).ok, true);
+  }
+});
+
+for (const [retry, name] of [
+  ["manual", "manual retry of a cancelled Runtime clears suppression even if verification fails"],
+  ["release", "a newer signed Runtime releases suppression without downloading the ready desktop again"],
+  ["restart", "restarting allows the same cancelled Runtime to download automatically"],
+] as const) {
+  test(name, async t => {
+    t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+    const app = component(), runtime = component("runtime.zip", "18.0.0-studio.2");
+    const catalogs = [signed({ app, runtime })];
+    const { coordinator, open, holdRequest, nextSnapshot, snapshots, requestsFor, tickThroughCheck } = await updaterFixture(t, catalogs);
+    await coordinator.initialize();
+    const held = holdRequest(runtime.file.asset);
+    coordinator.startBackground();
+    await tickThroughCheck(15_000);
+    const signal = await held.arrived;
+    assert.equal(coordinator.state.app.phase, "ready");
+    assert.equal(coordinator.state.runtime.phase, "downloading");
+    const firstReadyDesktop = snapshots.findIndex(s => s.app.phase === "ready");
+    assert.notEqual(firstReadyDesktop, -1);
+
+    const cancelled = nextSnapshot(s => s.runtime.phase === "cancelled");
+    coordinator.cancel();
+    assert.equal(signal.aborted, true);
+    const stopped = await cancelled;
+    assert.equal(stopped.app.phase, "ready");
+    assert.equal(stopped.error, undefined);
+    await nextTurn();
+
+    const beforePoll = snapshots.length;
+    await tickThroughCheck(FOUR_HOURS);
+    assert.equal(requestsFor("releases"), 2, "cancellation does not turn off discovery");
+    assert.equal(requestsFor(runtime.file.asset), 1);
+    assert.ok(!snapshots.slice(beforePoll).some(s => s.runtime.phase === "downloading" || s.runtime.phase === "verifying"),
+      "the four-hour check must not start preparing the cancelled target");
+
+    let target = runtime;
+    if (retry === "manual") {
+      const retryRequest = holdRequest(runtime.file.asset);
+      const failed = nextSnapshot(s => s.runtime.phase === "failed");
+      const accepted = coordinator.startPrepare("all");
+      assert.equal(accepted.app.phase, "ready");
+      assert.equal(accepted.runtime.phase, "downloading");
+      assert.deepEqual(coordinator.startPrepare("all"), accepted);
+      await retryRequest.arrived;
+      retryRequest.release(new Response("bad")); // Correct size, wrong signed digest.
+      const failure = await failed;
+      assert.equal(failure.runtime.errorStage, "prepare");
+      assert.match(failure.runtime.message ?? "", /SHA-256/u);
+      await nextTurn();
+    } else if (retry === "release") {
+      target = { ...component("next-runtime.zip", "18.0.0-studio.3"), sequence: runtime.sequence + 1 };
+      catalogs.push(signed({ runtime: target }));
+    } else {
+      coordinator.dispose();
+      const restarted = open();
+      await restarted.initialize();
+      restarted.startBackground();
+    }
+
+    const ready = nextSnapshot(s => s.app.phase === "ready" && s.runtime.phase === "ready");
+    await tickThroughCheck(retry === "restart" ? 15_000 : FOUR_HOURS);
+    assert.equal((await ready).runtime.version, target.version);
+    assert.equal(requestsFor(runtime.file.asset), retry === "manual" ? 3 : retry === "release" ? 1 : 2);
+    if (retry === "release") assert.equal(requestsFor(target.file.asset), 1);
+    assert.equal(requestsFor(app.file.asset), 1);
+    assert.ok(snapshots.slice(firstReadyDesktop).every(s => s.app.phase === "ready"),
+      "a verified pending desktop must never flash back to downloading, including in the acceptance snapshot");
+  });
+}
+
+for (const replaced of ["app", "runtime"] as const) {
+  test(`partial apply never authorizes an older ${replaced} after a replacement fails`, async t => {
+    const app = component(), runtime = component("runtime.zip", "18.0.0-studio.2");
+    const catalogs = [signed({ app, runtime })];
+    let installedDesktop = false;
+    const { root, coordinator, holdRequest } = await updaterFixture(t, catalogs, {
+      installDesktop: async () => { installedDesktop = true; },
+    });
+    await coordinator.initialize();
+    await coordinator.prepare();
+    const replacement = replaced === "app" ? component("next.exe", "3.0.0") : component("next.zip", "18.0.0-studio.3");
+    catalogs.push(signed({ [replaced]: { ...replacement, sequence: 3 } }));
+    await coordinator.check();
+    const request = holdRequest(replacement.file.asset);
+    const transfer = coordinator.prepare();
+    await request.arrived;
+    request.release(new Response("bad"));
+    await assert.rejects(transfer, /SHA-256/u);
+    const ready = replaced === "app" ? "runtime" : "app";
+    assert.equal(coordinator.state[replaced].phase, "failed");
+    assert.equal(coordinator.state[ready].phase, "ready");
+    const result = await coordinator.apply({ [ready]: coordinator.state[ready].version });
+    assert.equal(result.ok, true);
+    assert.equal(installedDesktop, ready === "app");
+    const journal = JSON.parse(await readFile(join(root, "transaction-v2.json"), "utf8"));
+    assert.equal(journal.authorized, true);
+    assert.deepEqual(Object.keys(journal.pending), [ready]);
+  });
+}
+
+test("restart requires fresh consent if another component became ready since the dialog rendered", async t => {
+  const app = component(), runtime = component("runtime.zip", "18.0.0-studio.2");
+  const { root, coordinator } = await updaterFixture(t, [signed({ app, runtime })]);
+  await coordinator.initialize();
+  await coordinator.prepare();
+  const ipc = updatesIpc(coordinator);
+  t.after(ipc.remove);
+  const result = await ipc.invoke(CHROME_UPDATES_CHANNELS.apply, { app: app.version }) as { deferred?: boolean };
+  assert.equal(result.deferred, true);
+  assert.equal(JSON.parse(await readFile(join(root, "transaction-v2.json"), "utf8")).authorized, false);
+  assert.equal((await coordinator.apply({ app: app.version, runtime: runtime.version })).ok, true);
+});
+
+test("a missing prepared desktop is repaired before Runtime, without leaving a phantom download on failure", async t => {
+  const app = component(), runtime = component("runtime.zip", "18.0.0-studio.2");
+  const { root, coordinator, holdRequest, requestsFor } = await updaterFixture(t, [signed({ app, runtime })]);
+  await coordinator.initialize();
+  await coordinator.prepare("app");
+  await rm(cachedUpdatePath(join(root, "cache"), app.file));
+  const repair = holdRequest(app.file.asset);
+  const accepted = coordinator.startPrepare("all");
+  assert.equal(accepted.app.phase, "ready");
+  const done = coordinator.prepare("all");
+  await repair.arrived;
+  const duringRepair = coordinator.state;
+  repair.release(new Response("bad"));
+  await assert.rejects(done, /SHA-256/u);
+  assert.equal(duringRepair.app.phase, "downloading");
+  assert.equal(duringRepair.runtime.phase, "idle");
+  assert.equal(coordinator.state.app.phase, "failed");
+  assert.equal(coordinator.state.runtime.phase, "idle");
+  assert.equal(requestsFor(runtime.file.asset), 0);
+});
+
+test("dispose silently aborts a detached download without authorizing an install or firing another poll", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const lifecycle: string[] = [];
+  const { root, coordinator, holdRequest, snapshots, requestsFor } = await updaterFixture(t, undefined, {
+    beforeQuit: async () => { lifecycle.push("shutdown"); }, installDesktop: async () => { lifecycle.push("install"); },
+    restart: () => lifecycle.push("restart"), quit: () => lifecycle.push("quit"),
+  });
+  await coordinator.initialize();
+  await coordinator.check();
+  coordinator.startBackground();
+  const artifact = holdRequest("setup.exe");
+  assert.equal(coordinator.startPrepare("app").app.phase, "downloading");
+  const signal = await artifact.arrived;
+  assert.doesNotThrow(() => coordinator.dispose());
+  assert.equal(signal.aborted, true);
+  await nextTurn(); // A detached rejection would fail the Node test runner; don't join/catch prepare here.
+  const afterExit = snapshots.length;
+  t.mock.timers.tick(FOUR_HOURS);
+  await nextTurn();
+  assert.equal(snapshots.length, afterExit);
+  assert.equal(requestsFor("releases"), 1);
+  assert.ok(snapshots.every(s => !s.error && s.app.phase !== "failed" && s.app.phase !== "ready"));
+  assert.deepEqual(lifecycle, []);
+  const journal = JSON.parse(await readFile(join(root, "transaction-v2.json"), "utf8"));
+  assert.equal(journal.authorized, false);
+  assert.deepEqual(journal.pending, {});
+});
 
 test("differential reconstruction falls back exactly once and never executes unverified bytes", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-diff-test-"));
@@ -294,11 +623,10 @@ for (const [name, minimum, protocol, appProtocol] of [
     const requests: string[] = [];
     const coordinator = new UpdateCoordinator({ root, runtimeRoot: join(root, "runtimes"), repo: "owner/repo", platform: "win32-x64", appVersion: "0.1.10", keys,
       prefs: { read: async () => DEFAULT_UPDATE_PREFS }, snapshotChanged: () => {}, isBusy: () => false, beforeQuit: async () => {}, installDesktop: async () => {}, restart: () => {}, quit: () => {}, fetcher: fetcher([signed({ runtime, app })], requests) });
-    const handlers = new Map<string, (event: { sender: ChromeUpdatesSender }, value?: unknown) => unknown>();
-    const remove = registerUnifiedUpdatesIpc({ ipcMain: { removeHandler: channel => { handlers.delete(channel); }, handle: (channel, action) => { handlers.set(channel, action); } }, isTrustedSender: () => true }, coordinator);
+    const { invoke, remove } = updatesIpc(coordinator);
     try {
       await coordinator.initialize();
-      const check = () => handlers.get(CHROME_UPDATES_CHANNELS.check)!({ sender: { isDestroyed: () => false, getURL: () => "file:///qa/index.html" } });
+      const check = () => invoke(CHROME_UPDATES_CHANNELS.check);
       const first = await check() as { runtime: { plan: string; reason?: string } };
       assert.equal(first.runtime.plan, "blocked");
       assert.match(first.runtime.reason!, /update the desktop app first/);
@@ -537,6 +865,9 @@ test("a prepared desktop rollback survives restart and cannot be overwritten by 
   assert.equal(resumed.state.rollbackAppPending, true);
   assert.equal(resumed.state.app.version, "1.0.0");
   await resumed.check();
+  const staged = resumed.state;
+  assert.throws(() => resumed.startPrepare("all"), /rollback is staged|回滚已准备/u);
+  assert.deepEqual(resumed.state, staged);
   await assert.rejects(() => resumed.prepare("all"), /rollback is staged/);
   assert.equal((await resumed.apply()).ok, true); assert.equal(installs, 2);
   const restored = new UpdateCoordinator(options); await restored.initialize();

@@ -88,10 +88,11 @@ import { activityHub, type DesktopNotificationTarget } from "../notifications/ac
 import { useActivityCoordinator } from "../notifications/useActivityCoordinator";
 import { WORKBENCH_PANELS } from "../panels/registry";
 import { openOnboardingTour } from "../onboarding/onboardingState";
-import { AppUpdateDialog } from "../AppUpdateDialog";
+import { openAppUpdateDialog } from "../settings/updateDialogState";
 import { AppNavRail, type NavRailRoute } from "../NavRail";
 import { useIdentityFlight } from "../useIdentityFlight";
-import { useAppUpdate } from "../settings/appUpdate";
+import { toUpdateBadge, useAppUpdate } from "../settings/appUpdate";
+import { usePreviewUpdate } from "../preview/updatePreview";
 import { useOperatorProfile } from "../settings/operatorProfile";
 import { getPreviewAppUpdate, defaultPreviewSelection, findPreviewProject, findPreviewThread, PREVIEW_HISTORY_THREADS } from "../preview/fixtures";
 import { getPreviewBtwQuestion, PREVIEW_BTW_SNAPSHOTS, previewBtwSnapshot } from "../preview/btwPreview";
@@ -217,8 +218,9 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const modelConnection = useModelConnection(modelClient);
   const appUpdate = useAppUpdate();
   const { profile } = useOperatorProfile();
-  const effectiveUpdate = previewMode.preview ? getPreviewAppUpdate(zh) : (appUpdate.state.updateInfo?.available ? appUpdate.state.updateInfo : null);
-  const [showAppUpdateDialog, setShowAppUpdateDialog] = useOwnerState(scope, false);
+  const previewUpdate = usePreviewUpdate();
+  const navUpdate = useMemo(() => toUpdateBadge(previewMode.preview ? previewUpdate.state : appUpdate.state),
+    [previewMode.preview, previewUpdate.state, appUpdate.state]);
   const [localAppVersion, setLocalAppVersion] = useState<string | null>(null);
   useEffect(() => {
     if (previewMode.preview || (mdi && !mdi.active)) return;
@@ -3681,7 +3683,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
             </TitleMenu>
           </>),
   });
-  const navUpdate = useMemo(() => effectiveUpdate === null ? null : { ...(effectiveUpdate.version === undefined ? {} : { version: effectiveUpdate.version }) }, [effectiveUpdate?.version, effectiveUpdate === null]);
   const navProps = useShellProps<ComponentProps<typeof AppNavRail>>({
     activeRoute: state.route,
     profile,
@@ -3690,7 +3691,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     collapsed: railCollapsed,
     onToggleCollapsed: () => mdi ? setRailCollapsed(!railCollapsed) : setRailCollapsedWithFlight(!railCollapsed),
     onNavigate: navigateFromRail,
-    onOpenUpdate: () => setShowAppUpdateDialog(true),
+    onOpenUpdate: openAppUpdateDialog,
     menuOpen: chrome.ompMenuOpen,
     onToggleMenu: (anchor) => {
       ompMenuAnchorRef.current = anchor;
@@ -3704,7 +3705,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     chrome,
     client,
     onRoute: go,
-    onOpenAppUpdateDialog: () => setShowAppUpdateDialog(true),
+    updateBadge: navUpdate,
+    onOpenAppUpdateDialog: openAppUpdateDialog,
     ompMenuAnchorRef,
     railCollapsed,
     avatarRef: footerAvatarRef,
@@ -4219,28 +4221,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         onClose={closePalette}
         onRun={runPaletteAction}
       /> : null}
-      {(!mdi || mdi.active) && showAppUpdateDialog && effectiveUpdate ? (
-        <AppUpdateDialog
-          update={effectiveUpdate}
-          preview={previewMode.preview}
-          isDownloading={!previewMode.preview && appUpdate.state.downloading}
-          isApplying={!previewMode.preview && appUpdate.state.applying}
-          checkError={previewMode.preview ? null : appUpdate.state.checkError}
-          downloadError={previewMode.preview ? null : appUpdate.state.downloadError}
-          applyError={previewMode.preview ? null : appUpdate.state.applyError}
-          applyNotice={previewMode.preview ? null : appUpdate.state.applyNotice}
-          cancelError={previewMode.preview ? null : appUpdate.state.cancelError}
-          receivedBytes={previewMode.preview ? undefined : appUpdate.state.receivedBytes}
-          totalBytes={previewMode.preview ? undefined : appUpdate.state.totalBytes}
-          readyToApply={!previewMode.preview && appUpdate.state.readyToApply === true}
-          onApply={() => appUpdate.apply()}
-          {...(!previewMode.preview ? { onCancel: () => appUpdate.cancel() } : {})}
-          {...(!previewMode.preview ? { onSkip: async () => { await sessionWait(() => appUpdate.skip()); setShowAppUpdateDialog(false); } } : {})}
-          onOpenComponents={() => { setShowAppUpdateDialog(false); setSettingsIntent("maintenance", "office-preview"); onRoute("settings"); }}
-          onClose={() => setShowAppUpdateDialog(false)}
-          onDownloadAndInstall={() => appUpdate.downloadAndInstall()}
-        />
-      ) : null}
     </div>
     {!showPage && healthReady ? <WorkbenchHealth /> : null}
     </StandaloneBackground>
