@@ -21,6 +21,7 @@ export type DraftSetMeta = {
   readonly kind?: DraftKind | undefined;
   readonly workspaceId?: string | undefined;
   readonly boundSessionId?: string | undefined;
+  readonly forkedFromSessionId?: string | undefined;
   readonly preset?: DraftSessionPreset | undefined;
   readonly noContextFiles?: boolean | undefined;
   readonly titlePreview?: string | undefined;
@@ -127,7 +128,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
     const next = summaries();
     const structural = force || next.length !== newChats.length || next.some((record, index) => {
       const old = newChats[index];
-      return !old || old.key !== record.key || old.workspaceId !== record.workspaceId || old.boundSessionId !== record.boundSessionId
+      return !old || old.key !== record.key || old.workspaceId !== record.workspaceId || old.boundSessionId !== record.boundSessionId || old.forkedFromSessionId !== record.forkedFromSessionId
         || old.noContextFiles !== record.noContextFiles || old.preset !== record.preset;
     });
     if (structural) { publishNewChats(); return; }
@@ -247,6 +248,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
         ...(previous?.preset === undefined ? {} : { preset: previous.preset }),
         ...(previous?.noContextFiles === undefined ? {} : { noContextFiles: previous.noContextFiles }),
         ...(previous?.boundSessionId ?? sessionsByDraft.get(key) ? { boundSessionId: previous?.boundSessionId ?? sessionsByDraft.get(key) } : {}),
+        ...(previous?.forkedFromSessionId ? { forkedFromSessionId: previous.forkedFromSessionId } : {}),
         ...meta,
         kind,
         ...(pendingBlobIds?.length ? { pendingBlobIds } : {}),

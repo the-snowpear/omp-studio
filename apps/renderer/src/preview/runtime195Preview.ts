@@ -1,3 +1,4 @@
+import { previewPaths } from "./fixtures";
 /**
  * Preview fixtures for the OMP v19.5.0 surfaces. Shapes are the real
  * `@omp-studio/studio-protocol` contracts; values read like a real session.
@@ -152,6 +153,19 @@ export function previewExtensionLayers(): ExtensionLayersReadResult {
 }
 
 /** A session with two forks: one after the first answer, one at a tool call. */
+/** Graph for the same conversation that supplies the sidebar path examples. */
+export function previewSidebarGraph(zh: boolean, active?: string): SessionBranchGraph {
+  const paths = previewPaths(zh);
+  const current = active ?? paths.find(path => path.isActive)?.leafId ?? null;
+  return {
+    sessionId: "t1", activeLeafId: current, emptyBranchesFiltered: 0, supportsFineGrainedRewind: true,
+    nodes: [{ id: "sync", messageId: "sync", parentId: null, kind: "user", label: zh ? "上游同步" : "Upstream sync",
+      preview: paths[0]!.firstPrompt, branchCount: paths.length, createdAt: paths[0]!.lastActiveAt, onActivePath: true, lane: 0 },
+      ...paths.map((path, lane) => ({ id: path.leafId!, messageId: path.leafId!, parentId: "sync", kind: "user" as const,
+        label: path.firstPrompt, preview: path.firstPrompt, createdAt: path.lastActiveAt, onActivePath: path.leafId === current, branchCount: 1, lane }))],
+  };
+}
+
 export function previewBranchGraph(now: number, zh: boolean): SessionBranchGraph {
   const at = (minutes: number) => new Date(now - minutes * MINUTE).toISOString();
   const n = (id: string, parentId: string | null, kind: SessionBranchGraph["nodes"][number]["kind"], label: string, preview: string, minutes: number, lane: number, active: boolean, extra: Partial<SessionBranchGraph["nodes"][number]> = {}): SessionBranchGraph["nodes"][number] => ({
@@ -177,6 +191,10 @@ export function previewBranchGraph(now: number, zh: boolean): SessionBranchGraph
 
 export function previewBranchComparison(forkPointId: string, now: number, zh: boolean): SessionBranchComparison {
   const at = (minutes: number) => new Date(now - minutes * MINUTE).toISOString();
+  if (forkPointId === "sync") return { forkPointId, branches: previewPaths(zh).map((path, i) => ({
+    branchLeafId: path.leafId!, label: (zh ? "路径 " : "Path ") + (i + 1), firstPrompt: path.firstPrompt,
+    createdAt: path.lastActiveAt, entries: [{ id: path.leafId!, role: "user", kind: "text", preview: path.firstPrompt }],
+  })) };
   if (forkPointId === "t2") return {
     forkPointId,
     branches: [

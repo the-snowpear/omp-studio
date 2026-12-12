@@ -8,6 +8,7 @@ import type {
 import type { JsonValue } from "@omp-studio/client-contract";
 import type { TimelineRow } from "../conversation/conversationViewModel";
 import { isZh } from "../i18n";
+import { previewPaths } from "./fixtures";
 import { getNativeToolGallery } from "./nativeToolGallery";
 import { getPreviewThreadItems, PreviewConversationTree } from "./conversationScenarios";
 const previewTrees = new Map<string, PreviewConversationTree>();
@@ -16,6 +17,7 @@ export function getPreviewConversationTree(threadId: string | undefined, zh: boo
   let tree = previewTrees.get(key);
   if (!tree) { tree = new PreviewConversationTree(previewConversationItems(threadId, zh), key); previewTrees.set(key, tree); }
   tree.localize(previewConversationItems(threadId, zh), zh);
+  if (key === "t1") tree.addPaths(previewPaths(zh));
   return tree;
 }
 export function registerPreviewFork(tree: PreviewConversationTree) { previewTrees.set(tree.id, tree); }

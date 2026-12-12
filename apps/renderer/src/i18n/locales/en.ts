@@ -17,6 +17,7 @@ export const en: LocaleDictionary = {
     shellWarning: "External shell commands ran in this range. Only agent-tracked file writes can be restored; package installs, git operations and database or other external side effects need manual handling.",
     approximate: "Some older file changes were matched by time rather than an exact turn ID.",
     confirmFiles: "Rewind & revert {count} file(s)", working: "Working…", legacyRewind: "Upgrade Runtime to preview and restore code changes or undo a rewind. This Runtime can only rewind the conversation.",
+    forkPath: "Fork from this path", forkPathSummary: "Keep the context through the end of this path and continue in a new conversation.",
     forkUserSummary: "Keep all context before this message and put its text, chips and images in the new composer for editing.",
     forkAssistantSummary: "Keep context through this reply, including its persisted tool results. Continue in the new session with an empty composer.",
     forkHeadSummary: "Clone the current conversation through its latest safe boundary. Workspace files stay unchanged.",
@@ -3892,7 +3893,19 @@ export const en: LocaleDictionary = {
     "apiErrorStopped": "Stopped due to API error",
     "draftTag": "Draft",
     "unsentDraft": "Unsent draft",
-    "discardDraft": "Discard draft"
+    "discardDraft": "Discard draft",
+    "showForks": "Show forks ({count})",
+    "hideForks": "Hide forks",
+    "pathUnavailable": "This path has changed. Refresh the conversation and try again.",
+    "previewPath": "Preview path “{title}”",
+    "pathPreview": "Path preview",
+    "switchPath": "Switch to this path",
+    "openPath": "Open current path",
+    "forkPath": "Fork from this path",
+    "forksHidden": "Forks hidden: {count}",
+    "forkedFrom": "Forked from “{title}”",
+    "moveOutOfFork": "Move out of “{title}”",
+    "moveBackToFork": "Move back into “{title}”"
   },
   "tests": {
     "notice": "Test commands run by the agent in this session. Click a row to correlate with the Bash card in chat. Failures display runner output verbatim without suite tree parsing.",

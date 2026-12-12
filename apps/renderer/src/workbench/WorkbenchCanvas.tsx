@@ -267,7 +267,7 @@ const PROMPT_SEND_PHASE_LABEL: Record<PromptSendPhase, string> = {
   initiating: "Initiating",
 };
 
-export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, onForkedSession, forkNonce, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
+export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismiss, state, client, onOpenWorktree, selectedSessionId, viewedSessionName, viewedAgents, selectedThreadId, viewIdentity, previewProjectId, previewThreadId, sessionCreating, waitForNewSession, ensureNewSession, draftPresetEditable = false, draftPreset, onDraftPresetChange, retryDraftPreset, onSelectProject, onSelectPreviewProject, onSelectPreviewThread, onSelectThread, onBranchedSession, onForkedSession, forkNonce, pathRequest, onPathConsumed, onTreeChanged, hiddenPreviewThreads, onPreviewDeckWait, sideOpen, panelWidth, onResizePanel, bottomOpen, onBottomOpenChange, bottomVisible, onBottomVisibleChange, bottomHeight, onResizeBottom, onRoute, onOpenChanges, onOpenGit, composerRef, workspaceId, onSlashUi, onDraftSkillsChange, onUsedSkillsChange, onSessionTitleMaybeChanged, onProvisionalSessionChange, onPinCompleted, btwSession, onBtwDemoNext, onBtwPreviewAsk, createProjectNonce, compactPending, onCompactThread, onCompactPending, isCompactCancelled, onViewedTelemetryRefresh, telemetryRefreshToken, composerDraft, composerDraftOwner, onComposerDraftChange, onComposerDraftPublished, onComposerDraftRestored, onComposerSubmitted, composerInsertion, onComposerInsertionApplied, fileViewerActions }: {
   workbenchVisible: boolean;
   railMode: "hidden" | "expanded" | "compact";
   state: ViewState;
@@ -298,6 +298,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   onBranchedSession?: (sessionId: string) => Promise<boolean>;
   onForkedSession?: (destination: ForkDestination, mode: ForkOpenMode) => Promise<void>;
   forkNonce?: number;
+  pathRequest?: import("./types").PathRequest | undefined;
+  onPathConsumed?: () => void;
+  onTreeChanged?: () => void;
   hiddenPreviewThreads?: ReadonlySet<string>;
   sideOpen: boolean;
   layoutOverlayDismiss?: () => void;
@@ -712,8 +715,9 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   const [handoffDialog, setHandoffDialog] = useState<{ instructions: string } | null>(null);
   const [branchMapOpen, setBranchMapOpen] = useState(false);
   const [branchTarget, setBranchTarget] = useState<string>();
+  const [branchMode, setBranchMode] = useState<"compare" | "rewind">();
   useEffect(() => {
-    if (!branchMapOpen) setBranchTarget(undefined);
+    if (!branchMapOpen) { setBranchTarget(undefined); setBranchMode(undefined); }
   }, [branchMapOpen]);
   useEffect(() => { setBranchMapOpen(false); }, [selectedSessionId ?? snapshot?.sessionId, preview, previewThreadId]);
   const [perfDialog, setPerfDialog] = useState<{ days: number } | null>(null);
@@ -1799,9 +1803,31 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     rewindSupported: can("session.rewind"), forkSupport,
     onOpenMap: branchMapSupported ? targetId => { setBranchTarget(targetId); setBranchMapOpen(true); } : undefined,
     rewindDisabledReason: userRestoreDisabledReason, forkDisabledReason: userBranchDisabledReason,
-    prepare: prepareTreeSession, fillComposer: applyComposerFill, clearQueued: clearTreeQueued,
+    prepare: prepareTreeSession, onTreeChanged, fillComposer: applyComposerFill, clearQueued: clearTreeQueued,
     onForked: async (destination, mode) => { if (!onForkedSession) throw new Error(t("conversationTree.failed")); await onForkedSession(destination, mode); },
   });
+  // The destination document owns the operation, including cold history views.
+  // Consume once, only after that view has adopted the requested session.
+  const handledPath = useRef<typeof pathRequest>(undefined);
+  useEffect(() => {
+    if (!pathRequest || handledPath.current === pathRequest || state.loading || !workbenchVisible) return;
+    const session = preview ? previewThreadId : forkSessionId;
+    if (!session || session !== pathRequest.sessionId) return;
+    handledPath.current = pathRequest;
+    onPathConsumed?.();
+    const { action, leafId, prompt } = pathRequest;
+    if (action === "switch") {
+      if (userRestoreDisabledReason) setComposerError(userRestoreDisabledReason);
+      else treeActions.navigate(leafId);
+    } else if (action === "fork") {
+      if (userBranchDisabledReason) setComposerError(userBranchDisabledReason);
+      else treeActions.forkPath(leafId, prompt);
+    } else {
+      const open = () => { setBranchTarget(leafId); setBranchMode(action); setBranchMapOpen(true); };
+      if (preview) open();
+      else void prepareTreeSession().then(open, error => setComposerError(hostErrorMessage(error, t("conversationTree.failed"))));
+    }
+  }, [pathRequest, state.loading, workbenchVisible, preview, previewThreadId, forkSessionId]);
   const previousForkNonce = useOwnerRef(scope, forkNonce);
   useEffect(() => { if (forkNonce !== previousForkNonce.current) { previousForkNonce.current = forkNonce; treeActions.forkHead(); } }, [forkNonce, treeActions.forkHead, previousForkNonce]);
   const restoreUserMessage = treeActions.rewind;
@@ -3804,7 +3830,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       </R195Dialog> : null}
       {branchMapOpen ? <BranchMapDialog client={client} sessionId={forkSessionId} preview={preview} marks={marks} streaming={sessionStreaming}
         onClose={() => setBranchMapOpen(false)}
-        initialTargetId={branchTarget} onExecute={treeActions.confirmRewind}
+        initialTargetId={branchTarget} initialMode={branchMode} onExecute={treeActions.confirmRewind}
         onRewound={() => { if (preview && marks) setStatusToast(t("r195.branch.rewound")); }}
         {...(!preview && onBranchedSession ? { onOpenSession: (id: string) => { setBranchMapOpen(false); void sessionWait(() => onBranchedSession(id)); } } : {})} /> : null}
       {inputConfirmation.dialog}

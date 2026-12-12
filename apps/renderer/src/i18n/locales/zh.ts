@@ -17,6 +17,7 @@ const zhRaw = {
     shellWarning: "本区间包含外部 Shell 执行，仅能恢复 Agent 追踪到的文件修改；依赖安装、git 操作、数据库写入等外部副作用需手动处理。",
     approximate: "部分旧文件记录按时间范围匹配，并非精确的回合 ID。",
     confirmFiles: "回退并恢复 {count} 个文件", working: "处理中…", legacyRewind: "升级 Runtime 后可预览、恢复代码修改并撤销回退。当前 Runtime 仅支持回退对话。",
+    forkPath: "从此路径分叉", forkPathSummary: "保留到这条路径末尾的上下文，在新会话继续。",
     forkUserSummary: "保留此消息之前的全部上下文，将原文、胶囊和图片放回新会话输入框，以便改写重发。",
     forkAssistantSummary: "保留到此回复末尾（含本轮已落盘工具结果）的上下文，在新会话以空白输入框继续。",
     forkHeadSummary: "将当前会话截至最新安全边界的完整记录克隆到新会话，工作区文件保持不变。",
@@ -3892,7 +3893,19 @@ const zhRaw = {
     "apiErrorStopped": "API 报错停止",
     "draftTag": "草稿",
     "unsentDraft": "有未发送草稿",
-    "discardDraft": "丢弃草稿"
+    "discardDraft": "丢弃草稿",
+    "showForks": "展开分叉（{count}）",
+    "hideForks": "收起分叉",
+    "pathUnavailable": "这条路径已变更，请刷新会话后重试。",
+    "previewPath": "预览历史路径「{title}」",
+    "pathPreview": "路径预览",
+    "switchPath": "切换到这条路径",
+    "openPath": "打开当前路径",
+    "forkPath": "从此路径分叉",
+    "forksHidden": "已收起 {count} 个分叉",
+    "forkedFrom": "分叉自「{title}」",
+    "moveOutOfFork": "移出「{title}」",
+    "moveBackToFork": "移回「{title}」"
   },
   "tests": {
     "notice": "当前会话里 Agent 跑过的测试命令。点一行可对上对话里的 Bash 卡片。失败时直接展示 runner 原文，不解析成套件树。",

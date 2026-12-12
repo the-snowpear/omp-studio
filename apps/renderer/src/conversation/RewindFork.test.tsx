@@ -228,6 +228,26 @@ async function mountApp({ mdi = false, previewMode = false, ...hostOptions }: Mo
 }
 
 describe("full application fork routing", () => {
+  it.each([true, false])("previews a sidebar path, switches the exact leaf and keeps the draft (cold=%s)", async cold => {
+    const host = await mountApp({ paths: true, cold });
+    const editor = document.querySelector<HTMLElement>('.chip-composer-editor[contenteditable="true"]')!;
+    editor.textContent = "keep this draft"; fireEvent.input(editor);
+    const project = (await screen.findByText("Acceptance", { selector: ".p-name" })).closest("button")!;
+    if (project.getAttribute("aria-expanded") === "false") fireEvent.click(project);
+    await waitFor(() => expect(document.querySelector("#projectList .t-fold")).toBeTruthy());
+    const toggle = document.querySelector('#projectList .t-fold[aria-expanded="false"]');
+    if (toggle) fireEvent.click(toggle);
+    const path = await screen.findByRole("button", { name: /Preview path.*Investigate another approach/ });
+    fireEvent.click(path);
+    expect(host.calls.some(call => call.name === "session.tree.navigate")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Switch to this path" }));
+    await waitFor(() => expect(host.calls.filter(call => call.name === "session.tree.navigate").map(call => call.input))
+      .toEqual([{ targetId: "user-second-alternative", exactLeaf: true }]));
+    await waitFor(() => expect(document.querySelector('[data-item-id="user-second-alternative"]')).toBeTruthy());
+    expect(document.querySelector('.chip-composer-editor')?.textContent).toContain("keep this draft");
+    expect(host.calls.some(call => call.name === "session.rewind.execute" || call.name === "session.fork")).toBe(false);
+  });
+
   it("routes topbar and all three slash actions through confirmation without early commands", async () => {
     const host = await mountApp();
     const initialCommands = host.calls.filter(call => call.kind === "command");
@@ -256,6 +276,7 @@ describe("full application fork routing", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm fork" }));
     await waitFor(() => expect(host.calls.some(call => call.kind === "context" && (call.input as { sessionId?: string }).sessionId === "fork-1")).toBe(true));
     const draft = sessionComposerDraftBook(null, false).get("fork-1")!;
+    expect(sessionComposerDraftBook(null, false).getRecord("fork-1")?.forkedFromSessionId).toBe(REWIND_SOURCE_ID);
     expect(draftAtOpen?.images).toEqual([REWIND_SVG]);
     // The reconstructed document already carries its terminal editing spacer;
     // remounting the Composer must preserve it without adding a duplicate.

@@ -96,6 +96,7 @@ import { getPreviewAppUpdate, defaultPreviewSelection, findPreviewProject, findP
 import { getPreviewBtwQuestion, PREVIEW_BTW_SNAPSHOTS, previewBtwSnapshot } from "../preview/btwPreview";
 import { useBtwSession } from "../btw/useBtwSession";
 import { usableCapabilityManifest } from "../deck/interactionGate";
+import { forkTreeMemory } from "../sidebar/forkTree";
 import { residentForSession } from "../sidebar/threadRunning";
 import { sidebarProjectOrder } from "../sidebar/projectOrder";
 import { SidebarProjectList, writeExpandedProjects } from "../sidebar/expandMemory";
@@ -106,7 +107,7 @@ import { streamingProjectHistoryRefreshKey, useProjectHistories, withoutDeletedS
 import { createResumeGenerationGate, ensureSelectedSessionActive, type NewSessionWaitResult } from "../sessionLifecycle";
 import { createSerialTaskQueue } from "../workspaceActionQueue";
 import { applyDraftPreset, draftSessionInput, DRAFT_PRESET_MEMORY_KEY } from "./draftSession";
-import { type ArchivePending, type ClientStateSource, type ProjectShellActionResult, type Route, type SecondaryRoute, type ShellChrome, type ShellDialog, type ThreadRowActionKind, type ViewState } from "./types";
+import { type ArchivePending, type ClientStateSource, type ProjectShellActionResult, type Route, type SecondaryRoute, type ShellChrome, type ShellDialog, type PathRequest, type ThreadRowActionKind, type ViewState } from "./types";
 import { CURRENT_PROJECT, PROJECT_THREADS_INITIAL, PROJECT_THREADS_PAGE, PROJECT_THREADS_QUERY_MAX, type SelectedProject } from "./sessionSelection";
 import { SECONDARY_META, isSecondary, parseRoute, snapshotFrom } from "./shellState";
 import { archiveConfirmIsStreaming, partialSessionDeletionNotice, resumePreparedHistoryEntry, runtimeSettingsPropsOf, shouldOpenLiveProvisional } from "./sessionActions";
@@ -1437,7 +1438,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     setProjectThreadLimits((current) => ({ ...current, [projectId]: next }));
     if (previewMode.preview) return;
     const cached = projectHistoryCache[projectId];
-    if (cached?.model !== undefined && (next <= cached.model.entries.length || cached.model.entries.length >= cached.model.total)) return;
+    if (cached?.model !== undefined && (next <= cached.requestedLimit || cached.model.entries.length >= cached.model.total)) return;
     void sessionAction(() => loadMoreProjectHistory(projectId as WorkspaceId).then((refreshed) => {
       // Keep the legacy global model useful to Home/History consumers, but
       // only mirror the currently active workspace; other cache keys stay
@@ -2002,6 +2003,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   };
 
   // Header, topbar and row menus share the exact same confirmation path as /fork.
+  const [pathRequest, setPathRequest] = useOwnerState<PathRequest>(scope);
   const [forkNonce, setForkNonce] = useOwnerState(scope, 0);
   const forkThread = () => { onRoute("workbench"); setForkNonce(value => value + 1); };
 
@@ -2627,9 +2629,15 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     const owner = draftId ?? (isPreview ? destination.previewThreadId ?? destination.sessionId : destination.sessionId);
     pendingForkFills.add(draft);
     composerDraftBook.prepareActivation(owner);
-    composerDraftBook.set(owner, draft, { kind: draftId ? "new-chat" : "session", workspaceId: project });
+    const source = isPreview ? previewThreadId : destination.sourceSessionId;
+    composerDraftBook.set(owner, draft, {
+      kind: draftId ? "new-chat" : "session", workspaceId: project,
+      ...(draftId && { forkedFromSessionId: source }),
+    });
+    const child = isPreview && !draftId ? destination.previewThreadId : destination.sessionId;
+    if (source && child) forkTreeMemory(isPreview).recordFork(executionTarget.id, project, child, source);
     if (draftId) composerDraftBook.bindSession(draftId, destination.sessionId);
-    if (isPreview && destination.previewThreadId && destination.hasMessages) registerPreviewForkThread(destination.previewThreadId, project, destination.keptItemIds?.length ?? 0);
+    if (isPreview && destination.previewThreadId && destination.hasMessages) registerPreviewForkThread(destination.previewThreadId, project, destination.keptItemIds?.length ?? 0, source, destination.originLeafId);
     if (!isPreview) {
       await getDefaultThumbStore().copySession(destination.sourceSessionId, destination.sessionId, destination.keptItemIds ?? []).catch(() => {});
       if (destination.hasMessages) provisionalStore.setCache(current => ({ ...current, [destination.sessionId]: {
@@ -3358,7 +3366,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     onLoadProjectHistory: (workspaceId) => {
       if (!previewMode.preview) void sessionAction(() => loadProjectHistory(workspaceId as WorkspaceId));
     },
-    onSelectThread: (entry, workspaceId, branch) => {
+    onSelectThread: (entry, workspaceId, branch, action = "switch") => {
       if (!branch || previewMode.preview) {
         void openHistoryEntry(entry, workspaceId);
         return;
@@ -3369,10 +3377,18 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
             ? (await client.query("history.list", { ...(workspaceId ? { workspaceId } : {}), sessionId: branch.sessionId, limit: 1 })).entries.find(row => row.sessionId === branch.sessionId)
             : entry;
           if (!target) throw new Error(zhRef.current ? "找不到所选分支" : "The selected branch is unavailable");
-          await sessionWait(() => openHistoryEntry(target, workspaceId, { resumeForAction: true, skipQueue: true }));
-          if (branch.leafId && !branch.isActive) {
-            const handle = await client.command("session.tree.navigate", { targetId: branch.leafId, exactLeaf: true });
-            await waitReceipt(client, handle.requestId);
+          if (!branch.leafId || !target.sessionId || (action === "switch" && branch.isActive)) {
+            await openHistoryEntry(target, workspaceId, { skipQueue: true });
+            return;
+          }
+          const request = { action, leafId: branch.leafId, sessionId: target.sessionId, prompt: branch.firstPrompt };
+          if (mdi) {
+            if (!go("workbench")) return;
+            mdi.store.requestPath({ targetId: executionTarget.id, workspaceId: workspaceId ?? mdi.document.ref.workspaceId,
+              sessionId: target.sessionId, historyId: target.historyId, threadId: target.threadId }, request, target.title);
+          } else {
+            await sessionWait(() => openHistoryEntry(target, workspaceId, { resumeForAction: true, skipQueue: true }));
+            setPathRequest(request);
           }
         } catch (cause) {
           setSessionActionError(hostErrorMessage(cause, zhRef.current ? "打开分支失败" : "Could not open branch"));
@@ -3424,13 +3440,19 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         }
       }
     },
-    onSelectPreviewThread: (id) => {
+    onSelectPreviewThread: (id, branch, action = "switch") => {
+      const request = branch?.leafId ? { action, leafId: branch.leafId, sessionId: id, prompt: branch.firstPrompt } : undefined;
       if (mdi) {
         const hit = findPreviewThread(id, zh);
-        if (hit) mdi.store.openFromDirectory({ targetId: executionTarget.id, workspaceId: hit.project.id, previewProjectId: hit.project.id, previewThreadId: id });
+        if (hit) {
+          const ref = { targetId: executionTarget.id, workspaceId: hit.project.id, previewProjectId: hit.project.id, previewThreadId: id };
+          if (request) mdi.store.requestPath(ref, request, hit.thread.title);
+          else mdi.store.openFromDirectory(ref);
+        }
         go("workbench");
         return;
       }
+      if (request) setPathRequest(request);
       setPreviewThreadId(id);
       const hit = findPreviewThread(id, zh);
       if (hit) {
@@ -3501,7 +3523,8 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   useEffect(() => {
     if (!mdi?.active || !windowAction) return;
     mdi.store.takeAction(mdi.document.id);
-    if (windowAction.kind === "archive") requestArchiveThread(windowAction.entry, windowAction.workspaceId as WorkspaceId);
+    if (windowAction.kind === "path") setPathRequest(windowAction.request);
+    else if (windowAction.kind === "archive") requestArchiveThread(windowAction.entry, windowAction.workspaceId as WorkspaceId);
     else if (windowAction.kind === "delete") requestSidebarDelete({ kind: "real", entry: windowAction.entry, workspaceId: windowAction.workspaceId as WorkspaceId });
     else runThreadRowAction(windowAction.entry, windowAction.workspaceId as WorkspaceId, windowAction.kind);
   }, [mdi?.active, windowAction?.id]);
@@ -3943,6 +3966,9 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
             onBranchedSession={selectBranchedSession}
             onForkedSession={openForkedSession}
             forkNonce={forkNonce}
+            pathRequest={pathRequest}
+            onPathConsumed={() => setPathRequest(undefined)}
+            onTreeChanged={() => { if (!previewMode.preview) void sessionAction(() => refreshHistoryModels(currentSessionWorkspaceId)); }}
             hiddenPreviewThreads={chrome.hiddenPreviewThreads}
             sideOpen={mdi ? sideOpen : layout.sideShown}
             panelWidth={panelWidth}

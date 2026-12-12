@@ -1,7 +1,3 @@
-import { Fragment } from "react";
-import { foldHistoryBranches, HistoryBranchList, HistoryBranchToggle, useBranchFold } from "../history/HistoryBranchFold";
-import { getPreviewHistory } from "../preview/fixtures";
-import type { SessionHistoryBranchSummary } from "@omp-studio/client-contract";
 import { dragConversation } from "../conversationWorkspace/drag";
 import { prefetchConversationPage } from "../conversationWorkspace/projectReads";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
@@ -19,7 +15,7 @@ import { createPortal } from "react-dom";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
 import { panelSize, SIDEBAR_LIMITS } from "../layout/workbenchLayout";
 import type { FormEvent as ReactFormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
-import type { ClientBootstrap, SessionId, StudioClient, WorkspaceId, WorkspaceFileNode } from "@omp-studio/client-contract";
+import type { ClientBootstrap, SessionHistoryEntry, SessionId, StudioClient, WorkspaceId, WorkspaceFileNode } from "@omp-studio/client-contract";
 import { AppIcon, Icon } from "../icons";
 import { MenuItem } from "../menus";
 import { useI18n } from "../i18n";
@@ -30,14 +26,17 @@ import { hostErrorMessage, waitReceipt } from "../hostError";
 import { EMPTY_EXPLORER_FILE_ACTIVITY } from "../conversation/explorerFileActivity";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { SidebarFooter } from "../SidebarFooter";
-import { MOTION_MS, transitionDelayMs, transitionMs } from "../motion";
+import { MOTION_MS, motionMs, transitionDelayMs, transitionMs } from "../motion";
 import { useAppUpdate } from "../settings/appUpdate";
 import { avatarInitial, useOperatorProfile } from "../settings/operatorProfile";
-import { getPreviewAppUpdate, getPreviewProjects, findPreviewProject } from "../preview/fixtures";
+import { getPreviewAppUpdate, getPreviewHistory, getPreviewProjects, findPreviewProject } from "../preview/fixtures";
 import { PreviewFileTree } from "../preview/surfaces";
 import { usableCapabilityManifest } from "../deck/interactionGate";
 import { ThreadSpin } from "./ThreadSpin";
 import { ThreadTrailingSlot } from "./ThreadTrailingSlot";
+import { SessionPathRow } from "./SessionPathRow";
+import { forkKey, forkTreeMemory, layoutForks, type ForkListRules, type ForkRow } from "./forkTree";
+import { ForkBadge, ForkFoldButton, ForkMenuItems, forkArrival, forkBranch, renderForkForest } from "./ForkTreeRow";
 import { resolveThreadTrailingState, trailingHoverMode } from "./threadTrailing";
 import { sessionComposerDraftBook, type NewChatDraftSummary } from "../composer/draftStore";
 import { useSidebarActivity } from "./useSidebarActivity";
@@ -311,8 +310,64 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
     ...(liveSnapshot?.lastTurnOutcome === undefined ? {} : { snapshotLastTurnOutcome: liveSnapshot.lastTurnOutcome }),
     ...(persistedLastTurnError === undefined ? {} : { persistedLastTurnError }),
   });
-  const activity = useSidebarActivity(client, residentRows, chrome.projectHistories, chrome.expandedProjects, preview);
+  const pathMenu = { openId: openRowMenuId, toggle: setOpenRowMenuId, point: rowMenuPoint, open: openRowMenuAtCursor };
+  const [previewLeaves, setPreviewLeaves] = useState<Record<string, string>>({});
+  const forkMemory = forkTreeMemory(preview);
+  const forkTree = useSyncExternalStore(forkMemory.subscribe, forkMemory.snapshot);
+  const pendingSources = [
+    ...newChats.map(draft => ({ workspaceId: draft.workspaceId, sessionId: draft.forkedFromSessionId })),
+    ...chrome.provisionalThreads.map(thread => ({
+      workspaceId: thread.workspaceId,
+      sessionId: forkTree.sources.get(forkKey(executionTarget.id, thread.workspaceId, thread.sessionId)),
+    })),
+  ];
+  const activity = useSidebarActivity(client, residentRows, chrome.projectHistories, chrome.expandedProjects, preview, pendingSources);
   const isRecentlyCompleted = (id?: SessionId) => id !== undefined && activity.ended.has(id);
+  const selectedWorkspace = activeDocument?.ref.workspaceId ?? (preview ? chrome.previewProjectId : chrome.selectedProject?.id);
+  const activeIn = (workspaceId: string) => (!activeDocument || activeDocument.ref.targetId === executionTarget.id)
+    && (selectedWorkspace === undefined || selectedWorkspace === workspaceId);
+  const activePath: string[] = [];
+  const layoutRows = <T extends { rank: number },>(workspaceId: string, rows: readonly T[], rules: Omit<ForkListRules<T>, "rankOf">, limit: number) => {
+    const layout = layoutForks(rows, { ...rules, rankOf: row => row.rank }, forkTree, limit, executionTarget.id, workspaceId);
+    if (activeIn(workspaceId) && layout.activePath) activePath.push(...layout.activePath);
+    return layout;
+  };
+  // Track every selection, including blank views, and reveal newly loaded ancestors
+  // once. Closing the same path manually does not change this identity.
+  const revealed = useRef<{ selection: string; ancestors: Set<string> } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const selection = JSON.stringify([preview, executionTarget.id, selectedWorkspace, selectedHistoryId, selectedSessionId, selectedPreviewThreadId, selectedDraftId]);
+    if (revealed.current?.selection !== selection) revealed.current = { selection, ancestors: new Set() };
+    const { ancestors } = revealed.current;
+    const added = activePath.filter(key => !ancestors.has(key));
+    if (!added.length) return;
+    for (const key of added) ancestors.add(key);
+    forkMemory.unfold(added);
+  });
+  useEffect(() => {
+    const key = forkTree.arrived;
+    if (key === undefined) return;
+    sidebarRef.current?.querySelector("[data-fork-arrive]")?.scrollIntoView?.({ block: "nearest" });
+    const timer = window.setTimeout(() => forkMemory.settle(key), motionMs("flash"));
+    return () => window.clearTimeout(timer);
+  }, [forkMemory, forkTree.arrived]);
+  const forkedFrom = <T,>(row: ForkRow<T>, titleOf: (item: T) => string) =>
+    row.source ? t("sidebar.forkedFrom", { title: titleOf(row.source.item) }) : undefined;
+  const draftTitle = (draft: NewChatDraftSummary) => draft.titlePreview ?? t("conversation.newChat");
+  const draftActive = (draft: NewChatDraftSummary) => chrome.activeDraftId === draft.key || mdi?.document.ref.draftId === draft.key
+    || (draft.boundSessionId !== undefined && chrome.activeProvisionalSessionId === draft.boundSessionId);
+  const provisionalTitle = (thread: ShellChrome["provisionalThreads"][number]) =>
+    thread.sessionId === liveSnapshot?.sessionId && liveSnapshotTitle ? liveSnapshotTitle : thread.title;
+  const historyTitle = (entry: SessionHistoryEntry) => {
+    // Live snapshot covers the selected session; the resident roster carries
+    // the freshest title for background ones (their snapshot is not delivered
+    // until re-selection).
+    const liveTitle = entry.sessionId !== undefined && entry.sessionId === liveSnapshot?.sessionId
+      ? liveSnapshotTitle
+      : residentForSession(residentRows, entry.sessionId)?.title;
+    return sidebarThreadTitle(entry, provisionalThreadForHistoryEntry(chrome.provisionalThreads, entry), t("conversation.untitledSession"), liveTitle);
+  };
+  const historyActive = (entry: SessionHistoryEntry) => selectedHistoryId === entry.historyId || (!!entry.sessionId && selectedSessionId === entry.sessionId);
   const ompConnected = runtime?.status === "connected";
   const ompVersion = runtime?.runtimeVersion ?? (preview ? "v0.82.1" : "—");
   const ompMeta = preview ? (marks ? `${t("runtime.ready")} · ${t("common.demo")}` : t("runtime.ready")) : (runtime ? formatRuntimeClassification(runtime.classification, (k) => t(k)) : t("common.unavailable"));
@@ -482,20 +537,20 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
   };
   const projectShare = chrome.splitRatio * 100;
   const fileShare = 100 - projectShare;
-  const renderDraftRow = (draft: NewChatDraftSummary) => {
+  /** An empty fork is a draft bound to its new session, so it nests like any other fork. */
+  const renderDraftRow = <T,>(draft: NewChatDraftSummary, node: ForkRow<T>, titleOf: (item: T) => string) => {
     const id = `draft:${draft.key}`;
-    const title = draft.titlePreview ?? t("conversation.newChat");
-    const active = chrome.activeDraftId === draft.key || mdi?.document.ref.draftId === draft.key
-      || (draft.boundSessionId !== undefined && chrome.activeProvisionalSessionId === draft.boundSessionId);
+    const title = draftTitle(draft);
+    const active = draftActive(draft);
     const sessionId = draft.boundSessionId as SessionId | undefined;
     const wait = threadWaitForSession(sessionId);
     const running = threadRunningForSession(sessionId);
     const completed = !wait && !running && isRecentlyCompleted(sessionId);
     const trailing = resolveThreadTrailingState({ wait, running, completed, unsentNewChat: true });
     return <div className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}`} data-trailing-hover={trailingHoverMode(trailing)} key={id}
-      onContextMenu={event => openRowMenuAtCursor(event, id)}>
+      {...forkArrival(node, forkTree.arrived)} onContextMenu={event => openRowMenuAtCursor(event, id)}>
       <button type="button" className={`thread${active ? " active" : ""}`} aria-current={active ? "page" : undefined}
-        aria-label={title} data-window-drag={mdi ? "" : undefined}
+        aria-label={title} aria-description={forkedFrom(node, titleOf)} data-window-drag={mdi ? "" : undefined}
         onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: {
           targetId: executionTarget.id, workspaceId: draft.workspaceId, draftId: draft.key,
           ...(draft.boundSessionId ? { sessionId: draft.boundSessionId } : {}),
@@ -510,7 +565,10 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
       <span className="t-actions">
         <ThreadRowMenu id={id} openId={openRowMenuId} onToggle={setOpenRowMenuId}
           contextPoint={openRowMenuId === id ? rowMenuPoint : null}
-          menu={<MenuItem icon="trash" danger onClick={() => runRowAction(() => chrome.onDiscardDraft(draft))}>{t("sidebar.discardDraft")}</MenuItem>} />
+          menu={<>
+            <ForkMenuItems row={node} titleOf={titleOf} memory={forkMemory} run={runRowAction} />
+            <MenuItem icon="trash" danger onClick={() => runRowAction(() => chrome.onDiscardDraft(draft))}>{t("sidebar.discardDraft")}</MenuItem>
+          </>} />
       </span>
     </div>;
   };
@@ -610,34 +668,57 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                     ...newChats.filter(draft => draft.workspaceId === project.id).map(draft => ({ kind: "new-draft" as const, draft, rank: 2, updatedAt: draft.updatedAt })),
                     ...threads.map(thread => ({ kind: "history" as const, thread, rank: thread.status === "running" ? 0 : thread.recentlyEnded ? 1 : 3, updatedAt: 0 })),
                   ].sort((a, b) => a.rank - b.rank || b.updatedAt - a.updatedAt);
-                  const visible = rows.slice(0, limit);
+                  const titleOf = (row: (typeof rows)[number]) => row.kind === "new-draft" ? draftTitle(row.draft) : row.thread.title;
+                  const threadActive = (thread: (typeof threads)[number]) => !selectedDraftId && selectedPreviewThreadId === thread.id;
+                  const forks = layoutRows(project.id, rows, {
+                    sessionIdOf: row => row.kind === "new-draft" ? row.draft.boundSessionId : row.thread.id,
+                    listedSourceOf: row => row.kind === "history" ? row.thread.forkOf : row.draft.forkedFromSessionId,
+                    pathsOf: row => row.kind === "history" ? previewBranches.get(row.thread.id)?.map(branch => {
+                      const leaf = previewLeaves[row.thread.id];
+                      return leaf ? { ...branch, isActive: branch.leafId === leaf } : branch;
+                    }) : undefined,
+                    originOf: row => row.kind === "history" ? row.thread.originLeafId : undefined,
+                    isActive: row => row.kind === "new-draft" ? draftActive(row.draft) : threadActive(row.thread),
+                  }, limit);
+                  const remaining = rows.length - forks.shown - forks.hidden;
                   return (<>
-                    {visible.map(row => {
-                      if (row.kind === "new-draft") return renderDraftRow(row.draft);
+                    {renderForkForest(forks.rows, node => {
+                      const row = node.item;
+                      if (row.kind === "new-draft") return renderDraftRow(row.draft, node, titleOf);
                       const thread = row.thread;
+                      const branch = node.branch;
+                      if (branch) return <SessionPathRow key={node.key} row={node} memory={forkMemory} branch={branch}
+                        active={threadActive(thread)} running={false} menu={pathMenu}
+                        onAction={action => {
+                          if (action === "switch") setPreviewLeaves(prev => ({ ...prev, [thread.id]: branch.summary.leafId! }));
+                          chrome.onSelectPreviewThread(thread.id, branch.summary, action);
+                        }} />;
                       const wait = thread.id === "t3" ? chrome.previewDeckWait : thread.wait;
                       const running = thread.status === "running";
                       const errored = !running && !wait && thread.lastTurnError === true;
                       const completed = thread.recentlyEnded && !running && !wait && !errored;
                       const trailing = resolveThreadTrailingState({ wait, running, completed, hasDraft: draftPresence.has(thread.id), timeLabel: thread.time });
                       return (
-                      <Fragment key={thread.id}>
                       <div
                         className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
                         data-trailing-hover={trailingHoverMode(trailing)}
                         key={thread.id}
+                        {...forkArrival(node, forkTree.arrived)}
                         onContextMenu={(event) => openRowMenuAtCursor(event, thread.id)}
                       >
+                        <ForkFoldButton row={node} memory={forkMemory} />
                         <button
                           type="button"
-                          className={`thread${!selectedDraftId && selectedPreviewThreadId === thread.id ? " active" : ""}`}
-                          aria-current={!selectedDraftId && selectedPreviewThreadId === thread.id ? "page" : undefined}
+                          className={`thread${threadActive(thread) ? " active" : ""}`}
+                          aria-current={threadActive(thread) ? "page" : undefined}
+                          aria-description={forkedFrom(node, titleOf)}
                           data-window-drag={mdi ? "" : undefined}
                           onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: { targetId: mdi.document.ref.targetId, workspaceId: project.id, previewProjectId: project.id, previewThreadId: thread.id }, title: thread.title, identity: thread.msgs > 0 ? { sessionId: previewSessionId(thread.id), source: { targetId: null, workspaceId: project.id as WorkspaceId, workspaceName: project.name, previewThreadId: thread.id, title: thread.title }, messages: [] } : undefined }, zh); }}
                           onClick={() => chrome.onSelectPreviewThread(thread.id)}
                         >
-                          <ThreadSpin running={running} errored={errored} />
+                          <ThreadSpin running={running} errored={errored} branch={forkBranch(node)} />
                           <span className="t-title"><SessionTitleMark row={previewSessionTitle(thread.id,thread.title)} title={thread.title}/><span className="t-scroll">{thread.title}</span></span>
+                          <ForkBadge row={node} />
                           <ThreadTrailingSlot state={trailing} />
                         </button>
                         {/* 预览行只开放本地归档与当前行的内存树分叉；其余写操作不伪造 Host 目标。 */}
@@ -668,6 +749,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                                   source: { targetId: null, workspaceId: project.id as WorkspaceId, workspaceName: project.name, previewThreadId: thread.id, title: thread.title },
                                 } : undefined} onClose={() => runRowAction()} />
                                 <div className="menu-sep" />
+                                <ForkMenuItems row={node} titleOf={titleOf} memory={forkMemory} run={runRowAction} />
                                 <MenuItem icon="archive" onClick={() => runRowAction(() => chrome.onArchivePreviewThread(thread.id))}>{t("history.archiveSession")}</MenuItem>
                                 {thread.msgs > 0 ? <button type="button" role="menuitem" className="menu-item danger" onClick={() => runRowAction(() => chrome.onDeletePreviewThread(thread.id))}>
                                   <Icon name="trash" extra="sm" /><span>{t("history.deleteSession")}</span>
@@ -678,15 +760,13 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                           <button type="button" className="icon-btn" data-tip={t("history.archiveSession")} aria-label={t("history.archiveSession")} onClick={() => chrome.onArchivePreviewThread(thread.id)}><Icon name="archive" extra="sm" /></button>
                         </span>
                       </div>
-                      <SidebarBranches branches={previewBranches.get(thread.id)} onOpen={() => chrome.onSelectPreviewThread(thread.id)} />
-                      </Fragment>
                       );
                     })}
-                    {visible.length < rows.length ? (
+                    {remaining > 0 ? (
                       <button type="button" className="load-more" onClick={() => chrome.onLoadMoreThreads(project.id)}>
                         <Icon name="chevron-d" extra="sm" />
                         <span>{t("common.expand")}</span>
-                        <span className="lm-count">{`+${rows.length - visible.length}`}</span>
+                        <span className="lm-count">{`+${remaining}`}</span>
                       </button>
                     ) : null}
                     {!rows.length ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("home.noRecentSessions")}</p></div> : null}
@@ -746,22 +826,29 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                       (thread) => !projectHasSession(entries, thread.sessionId) && !newChats.some(draft => draft.boundSessionId === thread.sessionId),
                     );
                     const projectDrafts = newChats.filter(draft => draft.workspaceId === workspace.workspaceId && (!draft.boundSessionId || !projectHasSession(entries, draft.boundSessionId as SessionId)));
-                    const families = foldHistoryBranches(entries, entry => entryRunning(entry) || entry.sessionId === selectedSessionId || entry.pinned === true);
                     const rows = [
                       ...projectDrafts.map(draft => ({ kind: "new-draft" as const, draft, rank: 2, updatedAt: draft.updatedAt })),
                       ...transientThreads.map(thread => ({ kind: "provisional" as const, thread, rank: thread.running ? 0 : isRecentlyCompleted(thread.sessionId) ? 1 : 2, updatedAt: 0 })),
-                      ...families.map(entry => ({ kind: "history" as const, entry, rank: entryRunning(entry) ? 0 : isRecentlyCompleted(entry.sessionId) ? 1 : 3, updatedAt: 0 })),
+                      ...entries.map(entry => ({ kind: "history" as const, entry, rank: entryRunning(entry) ? 0 : isRecentlyCompleted(entry.sessionId) ? 1 : 3, updatedAt: 0 })),
                     ].sort((a, b) => a.rank - b.rank || b.updatedAt - a.updatedAt);
-                    const visible = rows.slice(0, limit);
-                    const remaining = Math.max(0, total - (entries.length - families.length) + transientThreads.length + projectDrafts.length - visible.length);
+                    const titleOf = (row: (typeof rows)[number]) => row.kind === "new-draft" ? draftTitle(row.draft)
+                      : row.kind === "provisional" ? provisionalTitle(row.thread) : historyTitle(row.entry);
+                    const forks = layoutRows(workspace.workspaceId, rows, {
+                      sessionIdOf: row => row.kind === "new-draft" ? row.draft.boundSessionId : row.kind === "provisional" ? row.thread.sessionId : row.entry.sessionId,
+                      pathsOf: row => row.kind === "history" ? row.entry.branches : undefined,
+                      originOf: row => row.kind === "history" ? row.entry.originLeafId : undefined,
+                      listedSourceOf: row => row.kind === "history" ? row.entry.parentSessionId : row.kind === "new-draft" ? row.draft.forkedFromSessionId : undefined,
+                      isActive: row => row.kind === "new-draft" ? draftActive(row.draft)
+                        : row.kind === "provisional" ? selectedSessionId === row.thread.sessionId : historyActive(row.entry),
+                    }, limit);
+                    const remaining = Math.max(0, total + transientThreads.length + projectDrafts.length - forks.shown - forks.hidden);
                     return (<>
-                      {visible.map(row => {
-                        if (row.kind === "new-draft") return renderDraftRow(row.draft);
+                      {renderForkForest(forks.rows, node => {
+                        const row = node.item;
+                        if (row.kind === "new-draft") return renderDraftRow(row.draft, node, titleOf);
                         if (row.kind === "provisional") {
                           const thread = row.thread;
-                          const transientTitle = thread.sessionId === liveSnapshot?.sessionId && liveSnapshotTitle
-                            ? liveSnapshotTitle
-                            : thread.title;
+                          const transientTitle = provisionalTitle(thread);
                           const errored = !thread.running && threadErrorForSession(thread.sessionId);
                           const wait = threadWaitForSession(thread.sessionId);
                           const completed = !wait && !thread.running && !errored && isRecentlyCompleted(thread.sessionId);
@@ -771,19 +858,23 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                             className={`thread-row${thread.running ? " running" : ""}${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
                             data-trailing-hover={trailingHoverMode(trailing)}
                             key={`provisional:${thread.sessionId}`}
+                            {...forkArrival(node, forkTree.arrived)}
                             onContextMenu={(event: ReactMouseEvent) => openRowMenuAtCursor(event, `provisional:${String(thread.sessionId)}`)}
                           >
+                            <ForkFoldButton row={node} memory={forkMemory} />
                             <button
                               type="button"
                               className={`thread${selectedSessionId === thread.sessionId ? " active" : ""}`}
                               {...(selectedSessionId === thread.sessionId ? { "aria-current": "page" as const } : {})}
                               aria-label={transientTitle}
+                              aria-description={forkedFrom(node, titleOf)}
                               data-window-drag={mdi ? "" : undefined}
                               onPointerDown={event => { if (mdi) dragConversation(event, mdi.store, { ref: mdi.store.getSnapshot().documents.find(doc => doc.id === thread.documentId)?.ref ?? { targetId: mdi.document.ref.targetId, workspaceId: thread.workspaceId, ...(thread.submitted ? { sessionId: thread.sessionId } : { draftId: thread.draftId ?? thread.sessionId }) }, title: transientTitle }, zh); }}
                               onClick={() => chrome.onSelectProvisionalThread(thread)}
                             >
-                              <ThreadSpin running={thread.running} errored={errored} />
+                              <ThreadSpin running={thread.running} errored={errored} branch={forkBranch(node)} />
                               <span className="t-title"><SessionTitleMark row={titleMetadata.rows.get(String(thread.sessionId))} title={transientTitle}/><span className="t-scroll">{transientTitle}</span></span>
+                              <ForkBadge row={node} />
                               <ThreadTrailingSlot state={trailing} />
                             </button>
                             {thread.submitted ? (
@@ -816,6 +907,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                                         source: { targetId: executionTarget.id, workspaceId: thread.workspaceId, workspaceName: workspace.name, title: transientTitle },
                                       }} onClose={() => runRowAction()} />
                                       <div className="menu-sep" />
+                                      <ForkMenuItems row={node} titleOf={titleOf} memory={forkMemory} run={runRowAction} />
                                       <MenuItem icon="archive" onClick={() => runRowAction(() => chrome.onArchiveProvisionalThread(thread))}>{t("history.archiveSession")}</MenuItem>
                                       <button type="button" role="menuitem" className="menu-item danger" onClick={() => runRowAction(() => chrome.onDeleteProvisionalThread(thread))}>
                                         <Icon name="trash" extra="sm" /><span>{t("history.deleteSession")}</span>
@@ -851,40 +943,41 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                           );
                         }
                         const entry = row.entry;
-                        const provisional = provisionalThreadForHistoryEntry(chrome.provisionalThreads, entry);
-                        // Live snapshot covers the selected session; the resident
-                        // roster carries the freshest title for background ones
-                        // (their snapshot is not delivered until re-selection).
-                        const entryLiveTitle = entry.sessionId !== undefined && entry.sessionId === liveSnapshot?.sessionId
-                          ? liveSnapshotTitle
-                          : residentForSession(residentRows, entry.sessionId)?.title;
-                        const resolvedEntryTitle = sidebarThreadTitle(entry, provisional, t("conversation.untitledSession"), entryLiveTitle);
+                        const resolvedEntryTitle = historyTitle(entry);
+                        const active = activeIn(workspace.workspaceId) && historyActive(entry);
                         const wait = threadWaitForSession(entry.sessionId, entry.waitingForApproval);
                         const running = entryRunning(entry);
+                        const branch = node.branch;
+                        if (branch) return <SessionPathRow key={node.key} row={node} memory={forkMemory} branch={branch}
+                          active={active} running={running} menu={pathMenu}
+                          onAction={action => chrome.onSelectThread(entry, workspace.workspaceId, branch.summary, action)} />;
                         const errored = !wait && !running && threadErrorForSession(entry.sessionId, entry.lastTurnError);
                         const completed = !wait && !running && !errored && isRecentlyCompleted(entry.sessionId);
                         const trailing = resolveThreadTrailingState({ wait, running, completed, hasDraft: draftPresence.has(entry.sessionId ?? ""), timeLabel: relativeTime(entry.lastActiveAt, zh) });
                         return (
-                        <Fragment key={entry.historyId}>
                         <div
                           className={`thread-row${wait ? " has-wait" : ""}${completed ? " has-completed" : ""}${errored ? " has-error" : ""}`}
                           data-trailing-hover={trailingHoverMode(trailing)}
                           key={entry.historyId}
+                          {...forkArrival(node, forkTree.arrived)}
                           onContextMenu={(event) => openRowMenuAtCursor(event, entry.historyId)}
                         >
+                          <ForkFoldButton row={node} memory={forkMemory} />
                           <button
                             type="button"
-                            className={`thread${selectedHistoryId === entry.historyId || selectedSessionId === entry.sessionId ? " active" : ""}`}
-                            aria-current={selectedHistoryId === entry.historyId || selectedSessionId === entry.sessionId ? "page" : undefined}
+                            className={`thread${active ? " active" : ""}`}
+                            aria-current={active ? "page" : undefined}
+                            aria-description={forkedFrom(node, titleOf)}
                             data-window-drag={mdi ? "" : undefined}
                             onPointerDown={event => { prefetchThread(event, workspace.workspaceId, entry.sessionId); if (mdi) dragConversation(event, mdi.store, { ref: { targetId: mdi.document.ref.targetId, workspaceId: workspace.workspaceId, sessionId: entry.sessionId, threadId: entry.threadId, historyId: entry.historyId }, title: resolvedEntryTitle }, zh); }}
                             onClick={() => chrome.onSelectThread(entry, workspace.workspaceId as WorkspaceId)}
                           >
-                            <ThreadSpin running={running} errored={errored} />
+                            <ThreadSpin running={running} errored={errored} branch={forkBranch(node)} />
                             <span className="t-title">
                               {entry.pinned === true ? <span className="t-pin" role="img" aria-label={t("history.pinned")}><Icon name="pin" extra="sm" /></span> : null}
                               <SessionTitleMark row={titleMetadata.rows.get(entry.sessionId ?? "")} title={resolvedEntryTitle}/><span className="t-scroll">{resolvedEntryTitle}</span>
                             </span>
+                            <ForkBadge row={node} />
                             <ThreadTrailingSlot state={trailing} />
                           </button>
                           {/* 悬停操作区：最右「归档」（session.archive），其左 ⋯ 菜单（顶栏同款；
@@ -923,6 +1016,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                                     },
                                   } : undefined} onClose={() => runRowAction()} />
                                   <div className="menu-sep" />
+                                  <ForkMenuItems row={node} titleOf={titleOf} memory={forkMemory} run={runRowAction} />
                                   <MenuItem icon="archive" onClick={() => runRowAction(() => chrome.onArchiveThread(entry, workspace.workspaceId))}>{t("history.archiveSession")}</MenuItem>
                                   <button type="button" role="menuitem" className="menu-item danger" onClick={() => runRowAction(() => chrome.onDeleteThread(entry, workspace.workspaceId))}>
                                     <Icon name="trash" extra="sm" /><span>{t("history.deleteSession")}</span>
@@ -939,8 +1033,6 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                             ><Icon name="archive" extra="sm" /></button>
                           </span>
                         </div>
-                        <SidebarBranches branches={entry.branches} onOpen={branch => chrome.onSelectThread(entry, workspace.workspaceId, branch)} />
-                        </Fragment>
                         );
                       })}
                       {remaining > 0 ? (
@@ -1337,16 +1429,4 @@ function SidebarFilesPanelBody({ id, visible, chrome, client }: { id: PanelId; v
       </div>
     </section>
   );
-}
-
-function SidebarBranches({ branches, onOpen }: {
-  branches: readonly SessionHistoryBranchSummary[] | undefined;
-  onOpen: (branch: SessionHistoryBranchSummary) => void;
-}) {
-  const fold = useBranchFold();
-  if (!branches || branches.length < 2) return null;
-  return <div className="sidebar-branches">
-    <HistoryBranchToggle count={branches.length} open={fold.open} controls={fold.id} onToggle={fold.toggle} />
-    {fold.open && <HistoryBranchList id={fold.id} branches={branches} onOpen={onOpen} />}
-  </div>;
 }

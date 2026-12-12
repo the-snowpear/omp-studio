@@ -6,7 +6,7 @@ import { useI18n } from "../../i18n";
 import { hostErrorMessage, waitReceipt } from "../../hostError";
 import { R195Dialog } from "../../client/R195Dialog";
 import { DemoMark, UpgradeNotice, useRuntime195 } from "../../client/Runtime195Context";
-import { previewBranchComparison, previewBranchGraph } from "../../preview/runtime195Preview";
+import { previewBranchComparison, previewBranchGraph, previewSidebarGraph } from "../../preview/runtime195Preview";
 import { branchRows, forkPoints, granularitiesFor, rewindTarget } from "./branchModel";
 import { BranchTree } from "./BranchTree";
 import { BranchCompare } from "./BranchCompare";
@@ -20,13 +20,14 @@ type Mode = "detail" | "compare" | "rewind";
  * left (a drawer on narrow windows); the right side shows the chosen node,
  * compares the branches out of a fork, or sets up a fine-grained rewind.
  */
-export function BranchMapDialog({ client, sessionId, preview, marks, streaming, initialTargetId, onExecute, onClose, onRewound, onOpenSession }: {
+export function BranchMapDialog({ client, sessionId, preview, marks, streaming, initialTargetId, initialMode, onExecute, onClose, onRewound, onOpenSession }: {
   client: StudioClient;
   sessionId: string | undefined;
   preview: boolean;
   marks: boolean;
   streaming: boolean;
   initialTargetId?: string | undefined;
+  initialMode?: "compare" | "rewind" | undefined;
   onExecute?: (input: SessionRewindExecuteInput) => Promise<void>;
   onClose: () => void;
   onRewound: () => void;
@@ -39,7 +40,8 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
   const rewindSupported = preview || runtime.has("session.rewind.fineGrained");
   const [snapshot, setGraph] = useState<SessionBranchGraph>();
   const [startedAt] = useState(Date.now);
-  const graph = useMemo(() => preview ? previewBranchGraph(startedAt, zh) : snapshot, [preview, startedAt, zh, snapshot]);
+  const graph = useMemo(() => !preview ? snapshot : initialMode
+    ? previewSidebarGraph(zh) : previewBranchGraph(startedAt, zh), [preview, initialMode, startedAt, zh, snapshot]);
   const [error, setError] = useState("");
   const [selectedId, setSelectedId] = useState<string>();
   const [mode, setMode] = useState<Mode>("detail");
@@ -60,8 +62,36 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
     setComparison(undefined); setMode("detail"); setGraph(undefined);
     let alive = true;
     setError("");
+    const focus = (result: SessionBranchGraph) => {
+      const target = result.nodes.find(node => node.id === initialTargetId || node.messageId === initialTargetId);
+      if (initialMode && !target) {
+        setSelectedId(undefined);
+        setError(t("sidebar.pathUnavailable"));
+        return;
+      }
+      if (initialMode === "compare" && target) {
+        const byId = new Map(result.nodes.map(node => [node.id, node]));
+        let point = target;
+        const seen = new Set<string>();
+        while (point.parentId && !seen.has(point.id)) {
+          seen.add(point.id);
+          const parent = byId.get(point.parentId);
+          if (!parent) break;
+          point = parent;
+          if (point.branchCount > 1) break;
+        }
+        setSelectedId(point.branchCount > 1 ? point.id : "root");
+        setMode("compare");
+        return;
+      }
+      setSelectedId(target?.id ?? result.activeLeafId ?? result.nodes.at(-1)?.id);
+      if (initialMode === "rewind" && target && target.id !== result.activeLeafId && rewindSupported && result.supportsFineGrainedRewind) {
+        setChoices(current => ({ ...current, granularity: granularitiesFor(target, true)[0] ?? "message" }));
+        setMode("rewind");
+      }
+    };
     if (preview) {
-      setSelectedId(id => id ?? graph?.activeLeafId ?? undefined);
+      if (graph) focus(graph);
       return;
     }
     if (!sessionId) return;
@@ -69,11 +99,11 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
       if (!alive) return;
       const result = value as SessionBranchGraph;
       setGraph(result);
-      setSelectedId(result.nodes.find(node => node.messageId === initialTargetId)?.id ?? result.activeLeafId ?? result.nodes.at(-1)?.id);
+      focus(result);
     }, cause => { if (alive) setError(hostErrorMessage(cause, t("r195.branch.loadFailed"))); });
     return () => { alive = false; };
     // Localized fixture labels change independently of the current selection.
-  }, [client, preview, sessionId, supported, initialTargetId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [client, preview, sessionId, supported, initialTargetId, initialMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows = useMemo(() => graph ? branchRows(graph) : [], [graph]);
   const forks = useMemo(() => graph ? forkPoints(graph) : [], [graph]);
@@ -186,9 +216,9 @@ export function BranchMapDialog({ client, sessionId, preview, marks, streaming, 
       </aside>
       <section className="bm-main" aria-live="polite">
         {error ? <p className="r195-error" role="alert">{error}</p> : null}
-        {!node ? null : mode === "compare" ? (!preview && comparing ? <div className="bm-tree-skeleton" aria-busy="true"><span /><span /><span /></div>
+        {mode === "compare" ? (!preview && comparing ? <div className="bm-tree-skeleton" aria-busy="true"><span /><span /><span /></div>
           : comparison ? <BranchCompare comparison={comparison} activeLeafId={graph?.activeLeafId ?? null} {...(onOpenSession ? { onOpenSession } : {})} /> : null)
-          : mode === "rewind" ? <>
+          : !node ? null : mode === "rewind" ? <>
             <h3 className="bm-node-title">{t("r195.branch.rewindTo", { label: node.toolName ?? node.label })}</h3>
             <p className="bm-node-preview">{node.preview}</p>
             <RewindOptionsPanel node={node} granularities={granularities} choices={choices} onChange={setChoices} preview={rewindPreview} loading={previewing} streaming={streaming} />

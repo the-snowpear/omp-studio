@@ -12,6 +12,7 @@ export type ComposerDraftRecord = {
   readonly targetId: string | null;
   readonly workspaceId?: string | undefined;
   readonly boundSessionId?: string | undefined;
+  readonly forkedFromSessionId?: string | undefined;
   readonly snapshot: ComposerSnapshot;
   readonly pendingBlobIds?: readonly string[] | undefined;
   readonly titlePreview?: string | undefined;
