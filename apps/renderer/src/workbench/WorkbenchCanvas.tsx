@@ -84,6 +84,7 @@ import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer"
 import { dragComposerCapsule } from "../composer/capsuleDrag";
 import { useOpenFile } from "../files/fileLinks";
 import { composerSlashCatalog, composerSlashExecute, planComposerSend, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
+import { inputMode } from "../composer/inputMode";
 import { executeSlashCommand } from "../composer/executeSlash";
 import { LuxOrbit } from "../lux/LuxOrbit";
 import { composerFollowUpEnabled, composerOwnerSessionId, composerOwnsLiveSnapshot, composerPromptEnabled, composerQueueEnabled, composerRunningForTarget, createComposerDispatchGate, promptTargetChanged, visibleQueuedMessages } from "../composer/dispatch";
@@ -2115,7 +2116,43 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   };
   const hintCompression = preview ? (previewThreadId === "t1" ? previewHintCompression : undefined) : snapshot?.hintCompression;
   const [btwAnchors, setBtwAnchors] = useOwnerState<BtwAnchor[]>(scope, []);
-  const btwMode = draft.text.startsWith("?");
+  const mode = inputMode(draft.text);
+  const btwMode = mode?.kind === "btw";
+  const execution = mode && mode.kind !== "btw" ? mode : undefined;
+  const [executing, setExecuting] = useOwnerState(scope, false);
+  const executeDraft = async (payload: ComposerSnapshot, cell: NonNullable<typeof execution>) => {
+    if (executing || !cell.body || promptDispatchGate.busy) return;
+    if (!preview && runtimeConnected && executionMatches && capabilities && !can("session.execute")) {
+      setComposerError(zh ? "当前 Runtime 不支持原生命令，请升级后重试。" : "Upgrade this Runtime to run native commands.");
+      return;
+    }
+    if (busy || sending || composerRunning || pendingInteraction || queueEdit) {
+      setComposerError(zh ? "请在会话空闲时执行，草稿已保留。" : "Run this when the session is idle. Your draft is preserved.");
+      return;
+    }
+    if (payload.images.length || payload.doc.nodes.some(node => node.type === "chip")) {
+      setComposerError(zh ? "命令只接受纯文本，请先移除附件和引用。" : "Commands require plain text. Remove attachments and references first.");
+      return;
+    }
+    if (preview) {
+      if (marks) setStatusToast(t("r195.common.demoLocal"));
+      return;
+    }
+    setExecuting(true);
+    setComposerError(undefined);
+    try {
+      const sessionId = await sessionWait(() => prepareComposerSession(new AbortController().signal));
+      const handle = await sessionWait(() => client.command("session.execute", {
+        sessionId, code: cell.body, language: cell.kind, excludeFromContext: cell.prefix.length === 2,
+      }));
+      await sessionWait(() => waitReceipt(client, handle.requestId, null));
+      if (JSON.stringify(takeComposerSnapshot().doc) === JSON.stringify(payload.doc)) replaceDraft(emptySnapshot());
+      await sessionWait(() => reloadConversation.current());
+      onSessionTitleMaybeChanged?.();
+    } catch (error) {
+      setComposerError(hostErrorMessage(error, zh ? "执行失败，草稿已保留。" : "Execution failed. Your draft is preserved."));
+    } finally { setExecuting(false); }
+  };
   const skipAsk = preview ? previewDeckActive && previewDeckKind === "ask" : pendingInteraction?.kind === "form" || pendingInteraction?.kind === "ask";
   const skipLabel = zh ? "跳过并发送" : "Skip & send";
   const sendPrompt = async () => {
@@ -2132,6 +2169,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       continueTurn();
       return;
     }
+    const input = inputMode(payload.text);
+    if (input && input.kind !== "btw") return executeDraft(payload, input);
     const slash = composerSlashExecute(payload, slashCatalog, zh);
     const address = composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []);
     if (address) {
@@ -2162,8 +2201,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       openLocalFiles(slash.args);
       return;
     }
-    if (payload.text.startsWith("?")) {
-      const question = payload.text.slice(1).trim();
+    if (input?.kind === "btw") {
+      const question = input.body;
       if (!question) return;
       if (!preview && selectedSessionId === undefined && (snapshot === undefined || draftPresetEditable)) {
         ensureNewSession?.(draftPreset);
@@ -3283,7 +3322,14 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
             </div> : null}
             <div className={`composer${btwMode ? " btw-mode" : ""}${composerRunning ? ` running ${composerExpanded ? "expanded" : "compact"}` : ""}`} id="composer">
               {addressee ? <ComposerRecipient label={addressee.label} agent={addressee.agent} onRemove={() => replaceDraft(addressee.body)} /> : null}
-              {btwMode ? <div className="composer-mode-hint" data-mode="btw">
+              {execution ? <div className="composer-mode-hint" data-mode={execution.kind} role="status">
+                <span className="composer-mode-badge"><Icon name="terminal" extra="sm" />{execution.kind === "bash" ? "Bash" : "Python"}</span>
+                <span className="composer-mode-text">{executing ? (zh ? "等待确认或执行中…" : "Awaiting confirmation or running…")
+                  : !execution.body && execution.kind === "python" ? (zh ? "在 $ 后输入空格和 Python 代码" : "Type a space and Python code after $")
+                  : execution.prefix.length === 2 ? (zh ? "确认后执行 · 不加入模型上下文" : "Confirm to run · excluded from model context")
+                  : (zh ? "确认后执行 · 结果加入模型上下文" : "Confirm to run · result included in model context")}</span>
+                <span className="composer-mode-key">{zh ? "行首退格退出" : "Backspace at start to exit"}</span>
+              </div> : btwMode ? <div className="composer-mode-hint" data-mode="btw">
                 <span className="composer-mode-badge"><Icon name="sparkles" extra="sm" />BTW</span>
                 <span className="composer-mode-text">{zh ? "旁路提问 · 不打断当前对话" : "Side question · the main chat keeps going"}</span>
                 <span className="composer-mode-key">{zh ? "删除开头的 ? 退出" : "Remove the leading ? to exit"}</span>
@@ -3344,11 +3390,11 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                 }}
                 onQueue={() => {
                   const payload = takeComposerSnapshot();
-                  if (composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []) || payload.text.startsWith("?") || skipAsk) void sessionAction(() => sendPrompt());
+                  if (composerAgentAddress(payload, preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? []) || inputMode(payload.text) || skipAsk) void sessionAction(() => sendPrompt());
                   else enqueueDraft();
                 }}
                 onFollowUp={() => {
-                  if (composerAgentAddress(takeComposerSnapshot(), preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? [])) { void sessionAction(() => sendPrompt()); return; }
+                  if (inputMode(takeComposerSnapshot().text) || composerAgentAddress(takeComposerSnapshot(), preview ? PREVIEW_COMPOSER_AGENTS : snapshot?.agents ?? [])) { void sessionAction(() => sendPrompt()); return; }
                   if (queueEdit !== undefined) {
                     commitQueuedEdit();
                     return;
@@ -3537,7 +3583,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   ) : (
                     <button
                       className="send-btn"
-                      disabled={!hostWritable || worktreeGated || (queueEdit === undefined && !((btwMode || skipAsk) && textReady || promptEnabled || queueEnabled || slashExecuteReady || (preview && running) || (composerRunning && textReady)))}
+                      disabled={!hostWritable || worktreeGated || (execution ? !execution.body || executing || !!queueEdit || composerRunning || !!pendingInteraction : queueEdit === undefined && !((btwMode || skipAsk) && textReady || promptEnabled || queueEnabled || slashExecuteReady || (preview && running) || (composerRunning && textReady)))}
                       onClick={() => {
                         setComposerExpanded(true);
                         if (queueEdit !== undefined) {
@@ -3560,7 +3606,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                               ? t("composer.resolvePendingFirst")
                               : t("composer.send")
                       }
-                      aria-label={queueEdit !== undefined ? t("composer.commitQueueAria") : skipAsk && !btwMode ? skipLabel : btwMode ? "BTW" : t("composer.send")}
+                      aria-label={execution ? (zh ? "确认并执行" : "Confirm and run") : queueEdit !== undefined ? t("composer.commitQueueAria") : skipAsk && !btwMode ? skipLabel : btwMode ? "BTW" : t("composer.send")}
                     >
                       <Icon name="arrow-u" extra="sm" />
                     </button>

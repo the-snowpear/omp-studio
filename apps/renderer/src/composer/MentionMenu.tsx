@@ -71,7 +71,8 @@ export function MentionMenu({ trigger, query, items, activeIndex, emptyHint, onS
     skills: "Skills",
   };
   const modern = useRuntime195().runtime195;
-  const scope = trigger === "^" ? "models" : mentionScope(query);
+  const rawScope = trigger === "^" ? "models" : mentionScope(query);
+  const scope = rawScope === "int" && !modern ? "mcp" : rawScope;
   const search = mentionSearch(query);
   const ordered = orderMentionCandidates(items);
   const grouped: Array<{ category: ComposerMentionCategory | "skills"; entries: Array<{ item: MentionCandidate; index: number }> }> = [];
@@ -102,6 +103,7 @@ export function MentionMenu({ trigger, query, items, activeIndex, emptyHint, onS
             className={"cm-mention-item category-" + category + (index === activeIndex ? " active" : "")} onMouseEnter={() => onHover(index)}
             onMouseDown={event => { event.preventDefault(); onSelect(item); }}>
             <Icon name={ICONS[category]} extra="sm" /><span className="cm-mention-label">{item.label}</span>
+            {item.namespaceShortcut ? <kbd>Tab</kbd> : null}
             {item.status ? <span className={"cm-mention-status status-" + item.status}>{localizeMentionStatus(item.status, zh)}</span> : null}
             {item.detail ? <span className="cm-mention-detail">{item.detail}</span> : null}
           </button>)}

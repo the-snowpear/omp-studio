@@ -13,7 +13,7 @@ import { useWordPrediction, type ComposerPrediction } from "./useWordPrediction"
 import { isPrimaryModifier } from "../keyboard/shortcuts";
 import { useRuntime195 } from "../client/Runtime195Context";
 import { useInputPreferences } from "./InputPreferences";
-import { isDeprecatedMentionQuery, MENTION_SCOPES, mentionScope, mentionSearch, orderMentionCandidates, scopedMentionQuery } from "./mentionScopes";
+import { isDeprecatedMentionQuery, mentionShortcuts, MENTION_SCOPES, mentionScope, mentionSearch, orderMentionCandidates, scopedMentionQuery } from "./mentionScopes";
 import {
   forwardRef,
   useCallback,
@@ -76,6 +76,7 @@ import {
 import { CommandMenu } from "./CommandMenu";
 import { ImageAnnotatorModal } from "./ImageAnnotatorModal";
 import { ImagePreview, type ImagePreviewSubject } from "./ImagePreview";
+import { inputMode } from "./inputMode";
 import { MentionMenu } from "./MentionMenu";
 import { Icon } from "../icons";
 import {
@@ -317,7 +318,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const ownerToken = useMemo(() => ({}), [ownerKey]);
   const committedOwner = useRef(ownerToken);
   const inputPreferences = useInputPreferences();
-  const sessionSecrets = useRuntime195().has("secrets.session.remove");
+  const runtime195 = useRuntime195();
+  const sessionSecrets = runtime195.has("secrets.session.remove");
   const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   const { preview: previewMode } = usePreviewMode();
@@ -457,7 +459,13 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const [preview, setPreview] = useState<(ImagePreviewSubject & { id: string }) | null>(null);
   const [annotatingId, setAnnotatingId] = useState<string | null>(null);
   const [mention, setMention] = useState<{ trigger: "@" | "^"; query: string } | null>(null);
-  const [candidates, setCandidates] = useState<MentionCandidate[]>([]);
+  const [results, setCandidates] = useState<MentionCandidate[]>([]);
+  const candidates = useMemo(() => {
+    const hints = mention?.trigger === "@" ? mentionShortcuts(mention.query, runtime195.runtime195, zh) : [];
+    if (!hints.length) return results;
+    return orderMentionCandidates([...hints, ...results.filter(row =>
+      !row.namespaceShortcut || !hints.some(hint => hint.category === row.category))]);
+  }, [mention, results, runtime195.runtime195, zh]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [slashSource, setSlashSource] = useState("");
   const [detachedCommand, setDetachedCommand] = useState(false);
@@ -1189,22 +1197,23 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       return;
     }
     let cancelled = false;
+    setActiveIndex(0);
+    setCandidates([]);
     void loadMentions(mention.trigger, mention.query).then((items) => {
       if (cancelled) return;
       setCandidates(orderMentionCandidates(items));
-      setActiveIndex(0);
-    });
+    }).catch(() => { if (!cancelled) setCandidates([]); });
     return () => {
       cancelled = true;
     };
   }, [mention, loadMentions, secretChannel, previewMode, zh]);
 
-  const changeMentionScope = (scope: import("@omp-studio/studio-protocol").ComposerMentionCategory | undefined) => {
+  const changeMentionScope = (scope: import("@omp-studio/studio-protocol").ComposerMentionCategory | undefined, shortcut?: string) => {
     const editor = editorRef.current;
     if (!editor || !mention) return;
     const at = mentionAtCaret(editor) ?? findMentionToken(editor, mention.query, mention.trigger);
     if (!at) return;
-    const query = scope ? scopedMentionQuery(scope, mention.query) : mentionSearch(mention.query);
+    const query = shortcut ?? (scope ? scopedMentionQuery(scope, mention.query) : mentionSearch(mention.query));
     at.textNode.replaceData(at.start, at.end - at.start, `@${query}`);
     const range = document.createRange();
     range.setStart(at.textNode, at.start + query.length + 1);
@@ -1219,7 +1228,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     if (!editor) return;
     // Namespace shortcut rows jump straight into that scope without closing the palette.
     if (item.namespaceShortcut && item.category && item.category !== "skills") {
-      changeMentionScope(item.category);
+      changeMentionScope(item.category, item.insertText?.replace(/^@/u, ""));
       return;
     }
     // Toolbar `@` often leaves the caret outside the token; still fold `@` into the capsule.
@@ -1299,13 +1308,12 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     const currentDoc = readDoc(editor, imagesRef.current);
     const nextNodes: ComposerNode[] = [];
     if (mode === "overlay") {
-      for (const node of currentDoc.nodes) {
-        if (node.type === "chip" && node.chip.kind === "mode") nextNodes.push(node);
-      }
-      if (replacement.length > 0) nextNodes.push({ type: "text", value: replacement });
-      for (const node of currentDoc.nodes) {
-        if (node.type === "chip" && node.chip.kind !== "mode") nextNodes.push(node);
-      }
+      // Compose arguments on their own line; they must never overwrite the existing draft.
+      placeCaretAtEnd(editor);
+      insertPlainText(editor, (currentDoc.nodes.length ? "\n" : "") + replacement);
+      emit();
+      refreshMention();
+      return;
     } else {
       let replaced = false;
       for (const node of currentDoc.nodes) {
@@ -1353,7 +1361,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
 
   const slashDraft = parseSlashDraft(slashSource);
   const slashCompletion = /^\/[^\s:]*$/u.test(slashSource) ? slashDraft : null;
-  // A line-start `/` only counts when the draft itself isn't a slash command.
+  // Keep a leading slash command in charge of its own arguments.
   const inlineSlash = !detachedCommand && slashCompletion === null && !slashSource.startsWith("/") && lineSlash !== null && !lineSlash.hasSpace ? lineSlash : null;
   const commandItems = detachedCommand
     ? filterSlashCommands("", slashCatalog, zh)
@@ -1385,7 +1393,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
 
   useEffect(() => {
     setCommandIndex(0);
-  }, [slashDraft?.name, detachedCommand]);
+  }, [slashDraft?.name, inlineSlash?.name, detachedCommand]);
 
   useEffect(() => {
     if (!commandOpen) return;
@@ -1403,6 +1411,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         closeCommandMenu();
         return;
       }
+      const inline = lineSlashAtCaret(editor);
+      if (inline && !inline.hasSpace && inline.name === lineSlash?.name) return;
       const range = selection.getRangeAt(0).cloneRange();
       range.selectNodeContents(editor);
       range.setEnd(selection.anchorNode!, selection.anchorOffset);
@@ -1416,7 +1426,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("selectionchange", onSelectionChange);
     };
-  }, [commandOpen, detachedCommand, document, window]);
+  }, [commandOpen, detachedCommand, document, window, lineSlash?.name]);
 
   const acceptCommand = (item: StudioSlashCommand): void => {
     if (inlineSlash && editorRef.current) {
@@ -1473,11 +1483,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     const at = mentionAtCaret(editor);
     setMention(at ? { trigger: at.trigger, query: at.query } : null);
     const line = lineSlashAtCaret(editor);
-    setLineSlash(current => {
-      const next = line ? { name: line.name, hasSpace: line.hasSpace } : null;
-      if (next && (!current || current.name !== next.name)) setCommandDismissed(false);
-      return current?.name === next?.name && current?.hasSpace === next?.hasSpace ? current : next;
-    });
+    if (line && !line.hasSpace && line.name !== lineSlash?.name) setCommandDismissed(false);
+    setLineSlash(line ? { name: line.name, hasSpace: line.hasSpace } : null);
   };
 
   const dictationActive = Boolean(dictation?.active) || dictationBindingActive || dictationSpanActive;
@@ -2017,6 +2024,22 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     }
     if (dictationKeyboardRef.current?.keydown(event.nativeEvent)) { event.preventDefault(); return; }
     if(composingRef.current||event.nativeEvent.isComposing||event.keyCode===229)return;
+    if (event.key === "Backspace" && dropTarget && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const selection = window.getSelection();
+      const first = event.currentTarget.firstChild;
+      if (selection?.isCollapsed && first?.nodeType === Node.TEXT_NODE && first === selection.anchorNode) {
+        const text = first as Text;
+        const mode = inputMode(text.data);
+        const offset = selection.anchorOffset;
+        if (mode && offset <= mode.prefix.length + 1 && !text.data.slice(mode.prefix.length, offset).trim()) {
+          event.preventDefault();
+          text.deleteData(0, mode.prefix.length + (/^\s/u.test(text.data.slice(mode.prefix.length)) ? 1 : 0));
+          selection.collapse(text, 0);
+          emit(); refreshMention();
+          return;
+        }
+      }
+    }
     if(legacyPrediction&&!mention&&!commandOpen&&(event.key==="Tab"||event.key==="Escape")){
       event.preventDefault();const accepted=legacyPrediction;predictionVersion.current++;setPrediction(null);
       if(event.key==="Tab"&&!event.shiftKey&&accepted.version===predictionVersion.current-1&&editorRef.current){insertPlainText(editorRef.current,accepted.suffix);emit();}
@@ -2075,7 +2098,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
             selection?.removeAllRanges(); selection?.addRange(range);
             emit(); refreshMention();
           }
-          closeCommandMenu();
+          if (item.allowArgs) closeCommandMenu();
           return;
         }
         replaceSlashCommand(item.allowArgs ? `/${item.name} ` : `/${item.name}`, "prefix");
@@ -2083,7 +2106,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         return;
       }
     }
-    if (mention?.trigger === "@" && event.key === "Enter" && !event.shiftKey && isDeprecatedMentionQuery(mention.query) && candidates.length === 0) {
+    if (mention?.trigger === "@" && event.key === "Enter" && !event.shiftKey && runtime195.runtime195 && isDeprecatedMentionQuery(mention.query)) {
       // `@mcp:` was renamed; Enter converts the prefix in place instead of sending.
       event.preventDefault(); changeMentionScope("int"); return;
     }
@@ -2155,7 +2178,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     }
     const editor = editorRef.current;
     const lineCommand = editor && !slashSource.startsWith("/") ? lineSlashAtCaret(editor) : null;
-    const lineItem = lineCommand?.hasSpace ? lookupSlashCommand(lineCommand.name, slashCatalog, zh) : undefined;
+    const lineItem = lineCommand && (lineCommand.hasSpace || !commandDismissed) ? lookupSlashCommand(lineCommand.name, slashCatalog, zh) : undefined;
     if (lineCommand && lineItem && lineItem.availability !== "disabled") {
       lineCommand.node.deleteData(lineCommand.start, lineCommand.end - lineCommand.start);
       setLineSlash(null);

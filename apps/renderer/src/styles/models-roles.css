@@ -1239,12 +1239,6 @@ body.is-pv-sorting * {
   white-space: nowrap;
   min-width: 0;
 }
-/* 模型编辑弹窗：垂直居中再略上移，避免贴在视口正中或顶栏附近。 */
-.modal-backdrop.mc-model-modal {
-  align-items: center;
-  padding-top: 0;
-  padding-bottom: 8vh;
-}
 .mc-model-modal .modal {
   max-height: calc(100vh - 16vh);
   overflow: hidden;
@@ -2282,9 +2276,6 @@ details.mp-advanced .adv-body { padding: 0 var(--sp-16) var(--sp-14); }
 .sa-delete-modal {
   width: 400px;
 }
-.modal-backdrop.sa-delete-backdrop {
-  padding-top: 22vh;
-}
 .sa-delete-modal .modal-body p {
   margin: 0;
 }
@@ -2709,7 +2700,7 @@ body.is-wsx-sorting { cursor: grabbing; }
 .wsx-field em { font-style: normal; color: var(--text-3); font-size: var(--fs-11); line-height: 1.4; }
 
 /* Credential modal (ported to <body>; centered, slightly above mid-window). */
-.wsx-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px 24px 14vh; background: color-mix(in srgb, #000 52%, transparent); }
+.wsx-modal-backdrop { position: fixed; inset: 0; z-index: 60; display: grid; place-items: safe center; overflow-y: auto; padding: var(--sp-24); background: color-mix(in srgb, #000 52%, transparent); }
 .wsx-modal { width: min(480px, 100%); box-sizing: border-box; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); box-shadow: 0 18px 50px rgba(0, 0, 0, .35); }
 .wsx-modal-head { display: flex; align-items: center; gap: var(--sp-10); padding: var(--sp-12) var(--sp-14); border-bottom: 1px solid var(--border); }
 .wsx-modal-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
@@ -3270,7 +3261,6 @@ body.is-wsx-sorting { cursor: grabbing; }
 .pv-name .mc-purpose-count::before { content: "×"; opacity: 0.6; font-weight: var(--fw-medium); }
 
 /* ---------- 放弃更改确认 ---------- */
-.modal-backdrop.mc-discard-backdrop { padding-top: 22vh; }
 .mc-discard-modal { width: 400px; }
 .mc-discard-head { display: flex; align-items: center; gap: var(--sp-8); }
 .mc-discard-ic {

@@ -512,15 +512,15 @@
      in the 40-60% range that reliably reads as "the layer below is inert". */
   background: rgba(15, 15, 25, 0.5);
   display: flex;
-  align-items: flex-start;
+  /* Oversized sheets must still start inside the scrollable area. */
+  align-items: safe center;
   justify-content: center;
-  padding-top: 12vh;
+  padding-block: var(--sp-24);
   z-index: var(--z-modal);
   animation: var(--motion-fade);
   /* Long modal content (checkpoint scope lists) was unreachable — the backdrop
      is a fixed full-viewport box with no scroll, so overflow was clipped. */
   overflow-y: auto;
-  padding-bottom: var(--sp-24);
 }
 :root[data-theme="dark"] .modal-backdrop { background: rgba(0, 0, 0, 0.6); }
 /* Leaving: the host keeps the dialog mounted for MOTION_MS.fast (see

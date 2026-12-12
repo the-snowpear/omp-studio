@@ -5,15 +5,9 @@ import type { DockRect } from "../dock/types";
 import type { ConversationWorkspaceStore } from "../conversationWorkspace/store";
 import { acceptsFileScope, composerDropAt, type CapsuleOrigin, type ComposerDropTarget, type ComposerFileScope, type DroppedChip } from "../composer/composerDrop";
 import { capsuleCaptions, dragCapsuleOnly, hideCapsuleGhost, landCapsuleGhost, showCapsuleGhost } from "../composer/capsuleGhost";
-import { fileLabel } from "../composer/types";
+export { explorerChip } from "./fileCapsule";
 
-const IMAGE = /\.(png|jpe?g|gif|webp)$/iu;
 const FILE_WINDOW = { width: 900, height: 680 };
-
-/** The capsule an Explorer row becomes in an input box (same kinds as its「添加上下文」). */
-export function explorerChip(path: string, kind: "file" | "dir"): DroppedChip {
-  return { kind: kind === "dir" ? "dir" : IMAGE.test(path) ? "image" : "file", label: fileLabel(path), path };
-}
 
 /**
  * Drags a file towards an input box (it becomes a capsule there) or anywhere

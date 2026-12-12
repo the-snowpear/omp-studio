@@ -174,7 +174,7 @@ export function DockDragPreview({ hosts, definitions, conversationTitle }: { hos
   const groups = target.region === "right" || target.region === "bottom" ? layout[target.region].groups : layout.floats;
   const group: DockGroup = groups.find(item => item.id === location?.groupId) ?? { id: "drag", panels, active: panels[0]! };
   const title = definition(group.active);
-  return createPortal(<div ref={preview} className={`dock-drag-preview${state.snapped ? " is-snapped" : ""}${leftRects ? " is-left-stack" : ""}`} aria-hidden="true"
+  return createPortal(<div ref={preview} className={`dock-drag-preview${state.snapped ? " is-snapped" : ""}${leftRects ? " is-left-stack" : ""}${folding}`} aria-hidden="true"
     style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}>
     {state.cards?.icons ? <div className="dock-rail-icon-list">{panels.map(id => <PreviewIcon key={id} panel={definition(id)} />)}</div> : cards ? <div className={`dock-card-region dock-card-region-${target.region}`} data-dock-cards={target.region}>
       <div className="dock-card-list">

@@ -2,6 +2,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRef } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
+import { Runtime195Provider } from "../client/Runtime195Context";
+import { resolveRuntimeCapabilities } from "../client/runtimeCapabilities";
+import { filePanelDrop } from "../files/fileCapsule";
+import { inputMode } from "./inputMode";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 
 import { ChipComposer, type ChipComposerHandle } from "./ChipComposer";
@@ -573,7 +577,7 @@ describe("ChipComposer", () => {
     expect(modes).toEqual(["vibe"]);
   });
 
-  it("writes /compact into the composer from the overlay menu", () => {
+  it("appends /compact on a new line without replacing a draft from the overlay menu", () => {
     const ref = createRef<ChipComposerHandle>();
     render(<ChipComposer ref={ref} placeholder="msg" />);
     const editor = editorOf();
@@ -583,7 +587,7 @@ describe("ChipComposer", () => {
       ref.current?.openCommandMenu();
     });
     fireEvent.mouseDown(screen.getByRole("option", { name: /\/compact/ }));
-    expect(ref.current?.getSnapshot().text).toBe("/compact ");
+    expect(ref.current?.getSnapshot().text).toBe("keep this draft\n/compact ");
   });
 
   it("keeps the instruction after a typed /fast when the menu inserts a capsule", () => {
@@ -1246,6 +1250,20 @@ describe("dragging capsules", () => {
   };
   const order = (ref: { current: ChipComposerHandle | null }) => ref.current!.getSnapshot().doc.nodes.map(node => node.type === "chip" ? `[${node.chip.label}]` : node.value).join("");
 
+  it("copies an open image window to the matching input only", () => {
+    const { editor, ref } = mountComposer();
+    under(() => [editor]);
+    const file = { fileId: "photo", targetId: null, scope: "workspace" as const, title: "photo.png", path: "dir/photo.png", workspaceId: "preview-workspace" };
+    const point = { x: 10, y: 20 };
+    for (const workspaceId of ["elsewhere", file.workspaceId]) {
+      const drag = filePanelDrop(document, { ...file, workspaceId }, true)!;
+      act(() => { drag.hover(point); drag.drop(point); });
+      expect(editor.querySelectorAll(".cm-chip-image")).toHaveLength(workspaceId === file.workspaceId ? 1 : 0);
+    }
+    expect(ref.current!.getSnapshot().doc.nodes).toContainEqual(expect.objectContaining({ type: "chip", chip: expect.objectContaining({ path: file.path }) }));
+    expect(editor.closest("[data-capsule-over]")).toBeNull();
+  });
+
   it("moves a capsule to where it is dropped in the text and keeps the draft in sync", () => {
     const { ref, change, editor } = mountComposer();
     act(() => ref.current!.setSnapshot({ text: "", images: [], doc: { nodes: [{ type: "chip", chip: { id: "skill-1", kind: "skill", label: "review", name: "review" } }, { type: "text", value: " check this file" }] } }));
@@ -1313,4 +1331,50 @@ describe("dragging capsules", () => {
     fireEvent.pointerUp(window, { clientX: 60, clientY: 20 });
     expect(editor.querySelector(".cm-chip")?.getAttribute("title")).toBe(row.dataset.file);
   });
+});
+
+it.each([true, false])("completes partial mention categories without a catalog (modern %s)", async modern => {
+  const ref = createRef<ChipComposerHandle>();
+  const onSubmit = vi.fn();
+  render(<Runtime195Provider value={resolveRuntimeCapabilities({ version: modern ? "19.5.0" : "19.4.3" })}>
+    <ChipComposer ref={ref} secrets={false} onSubmit={onSubmit} loadMentions={async () => []} />
+  </Runtime195Provider>);
+  const editor = screen.getByRole("textbox");
+  typeText(editor, "notes @mc");
+  expect(await screen.findByRole("option", { name: /@mcp:/i })).toBeTruthy();
+  fireEvent.keyDown(editor, { key: "Tab" });
+  expect(ref.current!.getSnapshot().text).toBe(modern ? "notes @int:" : "notes @mcp:");
+  expect(onSubmit).not.toHaveBeenCalled();
+});
+
+it("runs a space-delimited command without sending surrounding text or losing a chip", () => {
+  const ref = createRef<ChipComposerHandle>(), run = vi.fn(), submit = vi.fn();
+  render(<ChipComposer ref={ref} secrets={false} onSubmit={submit} onRunCommand={run} />);
+  const editor = screen.getByRole("textbox");
+  act(() => ref.current!.insertChip({ kind: "file", path: "notes.md", label: "notes.md" }));
+  typeText(editor, "keep a/b /tree");
+  fireEvent(document, new Event("selectionchange"));
+  fireEvent.keyDown(editor, { key: "Enter" });
+  expect(run.mock.calls[0]?.[0].name).toBe("tree");
+  expect(ref.current!.getSnapshot().text).toContain("keep a/b");
+  expect(ref.current!.getSnapshot().text).not.toContain("/tree");
+  expect(editor.querySelector(".cm-chip-file")).toBeTruthy();
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it.each(["? ", "! ", "!! ", "$ ", "$$ "])("removes just the leading mode %s on Backspace", prefix => {
+  const ref = createRef<ChipComposerHandle>();
+  render(<ChipComposer ref={ref} secrets={false} dropTarget={{ documentId: "doc", sessionId: "s" }} />);
+  const editor = screen.getByRole("textbox");
+  typeText(editor, prefix + "keep");
+  window.getSelection()!.collapse(editor.firstChild, prefix.length);
+  fireEvent.keyDown(editor, { key: "Backspace" });
+  expect(ref.current!.getSnapshot().text).toBe("keep");
+});
+
+it("distinguishes native cells from shell variables and copied shell prompts", () => {
+  expect(inputMode("$HOME")).toBeUndefined();
+  expect(inputMode("$ git status")).toBeUndefined();
+  expect(inputMode("$ print(42)")).toMatchObject({ kind: "python", body: "print(42)" });
+  expect(inputMode("!!echo ok")).toMatchObject({ kind: "bash", prefix: "!!", body: "echo ok" });
 });

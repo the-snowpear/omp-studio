@@ -21,6 +21,24 @@ export function isDeprecatedMentionQuery(query: string): boolean {
   return query.startsWith(DEPRECATED_MENTION_PREFIX);
 }
 
+/** Prefix completion is local so an empty catalog or a slow connection never hides it. */
+export function mentionShortcuts(query: string, modern: boolean, zh: boolean): MentionCandidate[] {
+  if (!query || query.includes(":")) return [];
+  const needle = query.toLowerCase();
+  const scopes = MENTION_SCOPES.map(scope => !modern && scope === "int" ? "mcp" as const : scope);
+  return scopes.flatMap(category => {
+    const prefix = NAMESPACE[category];
+    const legacy = category === "int" && DEPRECATED_MENTION_PREFIX.startsWith(needle);
+    if (!legacy && !prefix.startsWith(needle)) return [];
+    return [{
+      kind: "file" as const, category, id: `scope:${category}`, namespaceShortcut: true,
+      label: legacy ? "@mcp: → @int:" : `@${prefix}`, insertText: `@${prefix}`,
+      detail: legacy ? (zh ? "集成已更名 · 补全为 @int:" : "Integrations renamed · complete as @int:")
+        : (zh ? "进入分类" : "Search category"),
+    }];
+  });
+}
+
 /** `mcp:github` → `int:github`, keeping the search text and caret meaning. */
 export function canonicalMentionQuery(query: string): string {
   return isDeprecatedMentionQuery(query) ? `${NAMESPACE.int}${query.slice(DEPRECATED_MENTION_PREFIX.length)}` : query;

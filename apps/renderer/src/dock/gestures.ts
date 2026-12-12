@@ -1,3 +1,4 @@
+import { filePanelDrop } from "../files/fileCapsule";
 import { conversationDocument } from "../conversationWorkspace/dom";
 import { isZh } from "../i18n";
 import { measureWorkbenchLayout } from "../layout/useWorkbenchLayout";
@@ -219,6 +220,8 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
   const sourceRect = (source.closest<HTMLElement>('[data-dock-card], [data-dock-group], [data-dock-float]') ?? source).getBoundingClientRect();
   const sourceCards = [...document.querySelectorAll<HTMLElement>('.adaptive-workbench .dock-card-list > [data-dock-card], .adaptive-workbench .dock-rail-icon-list > [data-dock-card]')];
   const sourceRail = railDropBounds(document);
+  const file = panels.length === 1 ? store.getSnapshot().layout.fileViews[panels[0]!] : undefined;
+  const fileDrop = file && filePanelDrop(surface, file, isZh());
   const dragSource: DragSource = {
     hosts, panels, rect: sourceRect, snapped: !source.closest('[data-dock-float]'),
     cards: Object.fromEntries(sourceCards.map(card => [card.dataset.dockCard, card.getBoundingClientRect()])),
@@ -255,6 +258,15 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
     // A narrower window preview can replace the source card with a rail icon.
     // The gesture belongs to the dock scope and hosts, not that title element.
     if (snapshot.scope !== scope || snapshot.preview !== previewMode) { cancel(); return; }
+    const capsule = fileDrop?.hover(point);
+    if (capsule) {
+      resetEdge(); snapTracker.reset();
+      hit = null; windowTarget = null;
+      flushSync(() => dragPreview.show({ source: dragSource, hosts, layout: snapshot.layout, panels,
+        target: { region: "float" }, rect: capsule.rect, capsule: { rect: capsule.rect },
+        label: capsule.caption, snapped: false }));
+      return;
+    }
     const manager = store.windowManager;
     const canvas = surface.querySelector<HTMLElement>("[data-conversation-canvas]");
     const box = canvas?.getBoundingClientRect();
@@ -386,6 +398,7 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
     restoreWindowPreview(); restoreWindowPreview = () => {};
     if (finished) return;
     finished = true;
+    fileDrop?.clear();
     resetEdge();
     contentObserver.disconnect();
     unsubscribe(); detach();
@@ -400,6 +413,7 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
     restoreWindowPreview(); restoreWindowPreview = () => {};
     if (finished) return;
     unsubscribe();
+    if (fileDrop?.drop(point)) { cleanup(); return; }
     if (hit && store.getSnapshot().scope === scope && store.getSnapshot().preview === previewMode) {
       const target = hit.target;
       flushSync(() => {

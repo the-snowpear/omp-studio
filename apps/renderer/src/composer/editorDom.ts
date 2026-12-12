@@ -527,25 +527,21 @@ export function editorIsEmpty(editor: HTMLElement): boolean {
   return readDoc(editor, new Map()).nodes.every((node) => node.type === "text" && !node.value.replace(/\u00a0/g, " ").trim());
 }
 
-/** A `/command [args]` typed at the start of a line that is not the draft's first line. */
+/** An inline command with its exact editable range. */
 export type LineSlash = { readonly name: string; readonly args: string; readonly hasSpace: boolean; readonly node: Text; readonly start: number; readonly end: number };
 
-function startsLine(node: Node): boolean {
+function startsWord(node: Node): boolean {
   for (let previous = node.previousSibling; previous; previous = previous.previousSibling) {
     if (previous.nodeName === "BR") return true;
     if (previous.nodeType === Node.TEXT_NODE && (previous as Text).data.length === 0) continue;
-    if (previous.nodeType === Node.TEXT_NODE) return /\n$/u.test((previous as Text).data);
+    if (previous.nodeType === Node.TEXT_NODE) return /\s$/u.test((previous as Text).data);
     return previous.nodeType === Node.ELEMENT_NODE && /^(DIV|P|LI)$/u.test(previous.nodeName);
   }
   const parent = node.parentNode;
   return parent !== null && parent.nodeType === Node.ELEMENT_NODE && (/^(DIV|P|LI)$/u.test(parent.nodeName) || (parent as Element).getAttribute("contenteditable") === "true");
 }
 
-/**
- * OMP v19.5.0 slash-without-sending: a `/` at the start of any line opens the
- * command menu and running it removes only that line's `/command`, so the rest
- * of the draft stays. The caret must sit at the end of the token.
- */
+/** Whitespace delimits commands. A slash inside a path or URL stays literal. */
 export function lineSlashAtCaret(editor: HTMLElement): LineSlash | null {
   const selection = editor.ownerDocument.defaultView?.getSelection();
   if (!selection?.isCollapsed || selection.rangeCount === 0) return null;
@@ -554,13 +550,13 @@ export function lineSlashAtCaret(editor: HTMLElement): LineSlash | null {
   const text = node as Text;
   const offset = selection.anchorOffset;
   const before = text.data.slice(0, offset);
-  const newline = before.lastIndexOf("\n");
-  const start = newline + 1;
-  if (start === 0 && !startsLine(text)) return null;
-  const line = before.slice(start);
   const after = text.data.slice(offset);
-  if (after.length > 0 && !after.startsWith("\n")) return null;
-  const match = /^\/([A-Za-z][\w-]*|)(\s+(.*))?$/u.exec(line);
+  if (after && !after.startsWith("\n")) return null;
+  const lineStart = before.lastIndexOf("\n") + 1;
+  const line = before.slice(lineStart);
+  const match = /(?:^|\s)\/([A-Za-z][\w-]*|)(\s+(.*))?$/u.exec(line);
   if (!match) return null;
+  const start = lineStart + match.index + (match[0].startsWith("/") ? 0 : 1);
+  if (start === 0 && !startsWord(text)) return null;
   return { name: (match[1] ?? "").toLowerCase(), args: (match[3] ?? "").trim(), hasSpace: match[2] !== undefined, node: text, start, end: offset };
 }
