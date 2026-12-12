@@ -22,6 +22,7 @@ export type DraftSetMeta = {
   readonly kind?: DraftKind | undefined;
   readonly workspaceId?: string | undefined;
   readonly boundSessionId?: string | undefined;
+  readonly forkedFromSessionId?: string | undefined;
   readonly promptSessionId?: string | undefined;
   readonly preset?: DraftSessionPreset | undefined;
   readonly noContextFiles?: boolean | undefined;
@@ -253,6 +254,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
         ...(previous?.sessionKind === undefined ? {} : { sessionKind: previous.sessionKind }),
         ...(previous?.chatSystemPrompt === undefined ? {} : { chatSystemPrompt: previous.chatSystemPrompt }),
         ...(previous?.boundSessionId ?? sessionsByDraft.get(key) ? { boundSessionId: previous?.boundSessionId ?? sessionsByDraft.get(key) } : {}),
+        ...(previous?.forkedFromSessionId ? { forkedFromSessionId: previous.forkedFromSessionId } : {}),
         ...meta,
         kind,
         ...(pendingBlobIds?.length ? { pendingBlobIds } : {}),

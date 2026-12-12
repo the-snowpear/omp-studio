@@ -5,9 +5,11 @@ import type { ProjectHistoryCache } from "./useProjectHistories";
 const RECENT_TURN_MS = 10 * 60_000;
 type Ended = { workspaceId: WorkspaceId; expires: number };
 type Located = { workspaceId: WorkspaceId; entry: SessionHistoryEntry };
+type PendingSource = { workspaceId: string | undefined; sessionId: string | undefined };
+type Lookup = { workspaceId: WorkspaceId; missing: SessionId[]; listed: SessionId[] };
 
 export function useSidebarActivity(client: StudioClient, residents: readonly ResidentSessionRow[] | undefined,
-  histories: ProjectHistoryCache | undefined, expanded: ReadonlySet<string>, preview: boolean) {
+  histories: ProjectHistoryCache | undefined, expanded: ReadonlySet<string>, preview: boolean, pendingSources: readonly PendingSource[]) {
   const previous = useRef(new Map<SessionId, ResidentSessionRow["phase"]>());
   const [ended, setEnded] = useState(() => new Map<SessionId, Ended>());
   useEffect(() => {
@@ -48,29 +50,62 @@ export function useSidebarActivity(client: StudioClient, residents: readonly Res
     return () => clearTimeout(timer);
   }, [ended]);
 
-  // A resident can be much older than the current catalog page. Resolve only
-  // missing priority rows, using the same workspace-bound Host identities as normal history.
-  const wanted = new Map<SessionId, WorkspaceId>();
+  // Resolve off-page residents and fork ancestors through the same scoped lookup.
+  // Keep these rows separate from the page so they never advance its cursor.
+  const requests: Lookup[] = [];
   if (!preview) {
-    for (const [id, row] of ended) wanted.set(id, row.workspaceId);
-    for (const row of residents ?? []) if (row.phase === "running" || row.phase === "compacting" || row.lastTurnError === true) wanted.set(row.sessionId, row.workspaceId);
+    for (const workspace of expanded) {
+      const history = histories?.[workspace];
+      if (!history?.model) continue;
+      const wanted = new Set<SessionId>();
+      const listed = new Set<SessionId>();
+      for (const entry of history.model.entries) {
+        if (entry.sessionId) listed.add(entry.sessionId);
+        if (entry.forkedFromSessionId) wanted.add(entry.forkedFromSessionId);
+      }
+      for (const { workspaceId, sessionId } of pendingSources) {
+        if (workspaceId === workspace && sessionId) wanted.add(sessionId as SessionId);
+      }
+      for (const [id, row] of ended) if (row.workspaceId === workspace) wanted.add(id);
+      for (const row of residents ?? []) {
+        if (row.workspaceId === workspace && (row.phase === "running" || row.phase === "compacting" || row.lastTurnError)) wanted.add(row.sessionId);
+      }
+      const missing = [...wanted].filter(id => !listed.has(id));
+      if (missing.length) requests.push({ workspaceId: workspace as WorkspaceId, missing, listed: [...listed] });
+    }
   }
-  const missing = [...wanted].filter(([id, workspace]) => expanded.has(workspace) && histories?.[workspace]?.status === "ready" &&
-    !histories[workspace]?.model?.entries.some(entry => entry.sessionId === id));
-  const missingKey = JSON.stringify(missing.sort(([a], [b]) => a.localeCompare(b)));
-  const [located, setLocated] = useState<{ owner: StudioClient; rows: Located[] }>();
+  const missingKey = JSON.stringify(requests);
+  const [located, setLocated] = useState<{ owner: StudioClient; key: string; rows: Located[] }>();
+  const current = located?.owner === client && located.key === missingKey ? located.rows : undefined;
+  const refreshing = current !== undefined && requests.some(({ workspaceId }) => histories?.[workspaceId]?.status === "loading");
   useEffect(() => {
+    // The page stays mounted during refresh. Keep its ancestors visible too,
+    // then recheck them when the new page arrives (a source may be archived).
+    if (refreshing) return;
     let live = true;
-    const requests: [SessionId, WorkspaceId][] = JSON.parse(missingKey);
-    if (requests.length) void Promise.all(requests.map(async ([sessionId, workspaceId]) => {
-      try {
-        const model = await client.query("history.list", { workspaceId, sessionId, status: "active", limit: 1 });
-        const entry = model.entries.find(row => row.sessionId === sessionId);
-        return entry && { workspaceId, entry };
-      } catch { return undefined; }
-    })).then(rows => { if (live) setLocated({ owner: client, rows: rows.filter((row): row is Located => !!row) }); });
-    else setLocated(undefined);
+    const lookups: Lookup[] = JSON.parse(missingKey);
+    if (!lookups.length) { setLocated(undefined); return; }
+    const resolve = async ({ workspaceId, missing, listed }: Lookup) => {
+      const seen = new Set(listed);
+      const rows: Located[] = [];
+      async function visit(sessionId: SessionId): Promise<void> {
+        if (!live || seen.has(sessionId)) return;
+        seen.add(sessionId);
+        try {
+          const model = await client.query("history.list", { workspaceId, sessionId, status: "active", limit: 1 });
+          const entry = model.entries.find(row => row.sessionId === sessionId);
+          if (!entry) return;
+          rows.push({ workspaceId, entry });
+          if (entry.forkedFromSessionId) await visit(entry.forkedFromSessionId);
+        } catch { /* Keep the available rows when a source cannot be read. */ }
+      }
+      await Promise.all(missing.map(visit));
+      return rows;
+    };
+    void Promise.all(lookups.map(resolve)).then(groups => {
+      if (live) setLocated({ owner: client, key: missingKey, rows: groups.flat() });
+    });
     return () => { live = false; };
-  }, [client, missingKey]);
-  return { ended, extra: located?.owner === client ? located.rows.filter(row => row.entry.sessionId && wanted.get(row.entry.sessionId) === row.workspaceId) : [] };
+  }, [client, missingKey, refreshing]);
+  return { ended, extra: current ?? [] };
 }

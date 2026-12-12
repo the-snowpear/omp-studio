@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
 import type { SessionId, WorkspaceId } from "@omp-studio/client-contract";
@@ -10,12 +10,14 @@ import { WORKBENCH_PANELS } from "../panels/registry";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
+import { __resetForkTreeForTests } from "./forkTree";
 
 vi.mock("../TerminalPane", () => ({ TerminalPane: () => null }));
 
 afterEach(() => {
   cleanup();
   window.localStorage.removeItem(PREVIEW_MODE_STORAGE_KEY);
+  __resetForkTreeForTests();
 });
 
 const entryOf = (sessionId: string, title: string, pinned = false) => ({
@@ -133,6 +135,18 @@ function renderHistory(entries: ReturnType<typeof entryOf>[], phases: Record<str
 }
 
 describe("AppSidebar running-session ordering", () => {
+  it("keeps both running rows ahead of idle forks moved out of a running family", async () => {
+    const source = entryOf("source", "Source");
+    const children = Array.from({ length: 5 }, (_, i) => ({ ...entryOf(`child-${i}`, `Child ${i}`), forkedFromSessionId: source.sessionId }));
+    const api = renderHistory([source, ...children], { source: "running", older: "running" }, entryOf("older", "Older"));
+    await waitFor(() => expect(api.readTitles()).toContain("Older"));
+    for (const child of children) {
+      fireEvent.contextMenu(screen.getByText(child.title));
+      fireEvent.click(screen.getByRole("menuitem", { name: /移出/ }));
+    }
+    expect(api.readTitles().slice(0, 2)).toEqual(["Source", "Older"]);
+  });
+
   it("pins the running session above pinned and idle entries", () => {
     // Host 顺序：置顶 a、普通 b、普通 c（按最后活跃时间）。
     const entries = [entryOf("session-a", "会话 A", true), entryOf("session-b", "会话 B"), entryOf("session-c", "会话 C")];

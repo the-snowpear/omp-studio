@@ -66,7 +66,7 @@ export function ForkMenuItems<T>({ row, titleOf, memory, run }: {
     const chars = Array.from(titleOf(source.item));
     const title = chars.length > SOURCE_TITLE_CHARS ? `${chars.slice(0, SOURCE_TITLE_CHARS - 1).join("").trimEnd()}…` : chars.join("");
     items.push(<MenuItem key="move" icon={source.attached ? "arrow-l" : "arrow-r"}
-      onClick={() => run(() => source.attached ? memory.detach(key) : memory.reattach(key, source.key))}>
+      onClick={() => run(() => source.attached ? memory.detach(key) : memory.reattach(key, source.path))}>
       {t(source.attached ? "sidebar.moveOutOfFork" : "sidebar.moveBackToFork", { title })}
     </MenuItem>);
   }

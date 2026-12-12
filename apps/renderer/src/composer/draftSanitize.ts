@@ -12,6 +12,8 @@ export type ComposerDraftRecord = {
   readonly targetId: string | null;
   readonly workspaceId?: string | undefined;
   readonly boundSessionId?: string | undefined;
+  /** Empty forks stay out of the history catalog until their first message. */
+  readonly forkedFromSessionId?: string | undefined;
   readonly promptSessionId?: string | undefined;
   readonly snapshot: ComposerSnapshot;
   readonly pendingBlobIds?: readonly string[] | undefined;

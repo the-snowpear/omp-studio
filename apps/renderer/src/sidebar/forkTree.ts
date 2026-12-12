@@ -6,6 +6,11 @@
  * （localStorage，与 expandMemory 同介质），不进 Host；预览模式只留在内存里。
  */
 
+/** Session IDs can be copied between projects and execution targets. */
+export function forkKey(targetId: string | null, workspaceId: string, sessionId: string): string {
+  return JSON.stringify([targetId, workspaceId, sessionId]);
+}
+
 export interface ForkTreeSnapshot {
   readonly folded: ReadonlySet<string>;
   /** Forks the operator moved out of their source's family. */
@@ -24,7 +29,7 @@ export interface ForkRow<T> {
   readonly folded: boolean;
   readonly children: readonly ForkRow<T>[];
   /** The listed row this one was forked from; `attached` while it hangs there. */
-  readonly source?: { readonly item: T; readonly key: string; readonly attached: boolean } | undefined;
+  readonly source?: { readonly item: T; readonly path: readonly string[]; readonly attached: boolean } | undefined;
 }
 
 export interface ForkLayout<T> {
@@ -33,13 +38,14 @@ export interface ForkLayout<T> {
   readonly shown: number;
   /** Rows inside folds: there to open, not to load. */
   readonly hidden: number;
-  /** Folds over the active row, or undefined when the list does not hold it. */
-  readonly foldsOverActive: readonly string[] | undefined;
+  /** Independent of fold state, so manually closing the current family sticks. */
+  readonly activePath: readonly string[] | undefined;
 }
 
 /** How one list names its rows. */
 export interface ForkListRules<T> {
-  keyOf: (item: T) => string | undefined;
+  sessionIdOf: (item: T) => string | undefined;
+  rankOf: (item: T) => number;
   /** The source the session catalog records for a row. */
   listedSourceOf: (item: T) => string | undefined;
   isActive: (item: T) => boolean;
@@ -52,10 +58,14 @@ export interface ForkListRules<T> {
  * shows only its head. Only top-level rows count against the limit: opening or
  * folding a family never moves other conversations behind "load more".
  */
-export function layoutForks<T>(items: readonly T[], { keyOf, listedSourceOf, isActive }: ForkListRules<T>, state: ForkTreeSnapshot, limit: number): ForkLayout<T> {
-  const keys = items.map(keyOf);
+export function layoutForks<T>(
+  items: readonly T[], { sessionIdOf, listedSourceOf, rankOf, isActive }: ForkListRules<T>,
+  state: ForkTreeSnapshot, limit: number, targetId: string | null, workspaceId: string,
+): ForkLayout<T> {
+  const ids = items.map(sessionIdOf);
+  const keys = ids.map(id => id === undefined ? undefined : forkKey(targetId, workspaceId, id));
   const indexOf = new Map<string, number>();
-  keys.forEach((key, index) => { if (key !== undefined && !indexOf.has(key)) indexOf.set(key, index); });
+  ids.forEach((id, index) => { if (id !== undefined && !indexOf.has(id)) indexOf.set(id, index); });
   const sources = items.map((item, index) => {
     const key = keys[index];
     const source = key === undefined ? undefined : listedSourceOf(item) ?? state.sources.get(key);
@@ -75,53 +85,60 @@ export function layoutForks<T>(items: readonly T[], { keyOf, listedSourceOf, isA
   const children = items.map((): number[] => []);
   parents.forEach((parent, index) => { if (parent !== undefined) children[parent]!.push(index); });
 
+  function pathTo(index: number | undefined): string[] {
+    const path: string[] = [];
+    for (let at = index; at !== undefined; at = parents[at]) path.push(keys[at]!);
+    return path;
+  }
   let budget = limit;
   let shownRows = 0;
   let hidden = 0;
-  let foldsOverActive: readonly string[] | undefined;
-  /** `underShown` is whether the parent row is on screen; top-level rows have none. */
-  const walk = (index: number, folds: readonly string[], underShown?: boolean): { row?: ForkRow<T>; forks: number } => {
+  let activePath: readonly string[] | undefined;
+  const walk = (index: number, shown: boolean): ForkRow<T> => {
     const key = keys[index];
-    const fold = key !== undefined && children[index]!.length > 0 && state.folded.has(key) ? key : undefined;
-    if (folds.length > 0) hidden += 1;
-    if (isActive(items[index]!)) foldsOverActive = folds;
-    const shown = underShown === undefined ? budget > 0 : underShown && folds.length === 0;
+    const folded = key !== undefined && children[index]!.length > 0 && state.folded.has(key);
+    if (isActive(items[index]!)) activePath = pathTo(parents[index]);
     if (shown) shownRows += 1;
-    if (shown && underShown === undefined) budget -= 1;
+    else hidden += 1;
     let forks = 0;
     const rows: ForkRow<T>[] = [];
     for (const child of children[index]!) {
-      const result = walk(child, fold === undefined ? folds : [...folds, fold], shown);
+      const result = walk(child, shown && !folded);
       forks += 1 + result.forks;
-      if (result.row) rows.push(result.row);
+      if (shown && !folded) rows.push(result);
     }
-    if (!shown) return { forks };
     const source = sources[index];
-    return { forks, row: {
-      item: items[index]!, key, forks, folded: fold !== undefined, children: rows,
-      ...(source === undefined ? {} : { source: { item: items[source]!, key: keys[source]!, attached: parents[index] === source } }),
-    } };
+    return {
+      item: items[index]!, key, forks, folded, children: rows,
+      ...(source === undefined ? {} : { source: { item: items[source]!, path: pathTo(source), attached: parents[index] === source } }),
+    };
   };
-  // A fork moved out of its family lands right after it instead of sinking to
-  // its own place further down; one that already sorts above keeps its place.
+  // Keep a detached fork near its source only within the same priority tier.
+  // Each family's priority comes from its first (highest-ranked) member.
+  const priorities = new Map<number, number>();
+  const roots = items.map((item, index) => {
+    let root = index;
+    while (parents[root] !== undefined) root = parents[root]!;
+    if (!priorities.has(root)) priorities.set(root, rankOf(item));
+    return root;
+  });
   const movedOut = items.map((): number[] => []);
-  sources.forEach((source, index) => { if (source !== undefined && parents[index] === undefined) movedOut[source]!.push(index); });
-  const members = (index: number): number[] => [index, ...children[index]!.flatMap(members)];
+  sources.forEach((source, index) => {
+    if (source === undefined || parents[index] !== undefined) return;
+    const root = roots[source]!;
+    if (priorities.get(index) === priorities.get(root)) movedOut[root]!.push(index);
+  });
   const rows: ForkRow<T>[] = [];
   const placed = new Set<number>();
   const place = (root: number) => {
-    if (placed.has(root)) return;
+    if (placed.has(root) || budget <= 0) return;
     placed.add(root);
-    const { row } = walk(root, []);
-    if (row) rows.push(row);
-    for (const member of members(root)) movedOut[member]!.forEach(place);
+    budget -= 1;
+    rows.push(walk(root, true));
+    movedOut[root]!.forEach(place);
   };
-  items.forEach((_, index) => {
-    let root = index;
-    while (parents[root] !== undefined) root = parents[root]!;
-    place(root);
-  });
-  return { rows, shown: shownRows, hidden, foldsOverActive };
+  priorities.forEach((_, root) => place(root));
+  return { rows, shown: shownRows, hidden, activePath };
 }
 
 const STORAGE_KEY = "omp.sidebar.forkTree";
@@ -130,7 +147,7 @@ const MAX_KEYS = 512;
 
 function readStored(): { folded: string[]; detached: string[] } {
   const ids = (value: unknown) => Array.isArray(value)
-    ? value.filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 256).slice(-MAX_KEYS)
+    ? value.filter((id): id is string => typeof id === "string" && id.length > 0).slice(-MAX_KEYS)
     : [];
   try {
     const stored = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? "{}") as Record<string, unknown>;
@@ -174,12 +191,16 @@ export class ForkTreeMemory {
     this.update({ detached: new Set(this.state.detached).add(key), arrived: key });
   }
 
-  reattach(key: string, source: string): void {
-    this.update({ detached: without(this.state.detached, key), folded: without(this.state.folded, source), arrived: key });
+  reattach(key: string, path: readonly string[]): void {
+    const folded = new Set(this.state.folded);
+    for (const ancestor of path) folded.delete(ancestor);
+    this.update({ detached: without(this.state.detached, key), folded, arrived: key });
   }
 
-  recordFork(key: string, source: string): void {
-    this.update({ sources: new Map(this.state.sources).set(key, source), folded: without(this.state.folded, source), arrived: key });
+  recordFork(targetId: string | null, workspaceId: string, sessionId: string, source: string): void {
+    const key = forkKey(targetId, workspaceId, sessionId);
+    const folded = without(this.state.folded, forkKey(targetId, workspaceId, source));
+    this.update({ sources: new Map(this.state.sources).set(key, source), folded, arrived: key });
   }
 
   settle(key: string): void {

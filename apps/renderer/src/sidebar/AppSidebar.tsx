@@ -38,7 +38,7 @@ import { PreviewFileTree } from "../preview/surfaces";
 import { usableCapabilityManifest } from "../deck/interactionGate";
 import { ThreadSpin } from "./ThreadSpin";
 import { ThreadTrailingSlot } from "./ThreadTrailingSlot";
-import { forkTreeMemory, layoutForks, type ForkListRules, type ForkRow } from "./forkTree";
+import { forkKey, forkTreeMemory, layoutForks, type ForkListRules, type ForkRow } from "./forkTree";
 import { ForkBadge, ForkFoldButton, ForkMenuItems, forkArrival, forkBranch, renderForkForest } from "./ForkTreeRow";
 import { resolveThreadTrailingState, trailingHoverMode } from "./threadTrailing";
 import { sessionComposerDraftBook, type NewChatDraftSummary } from "../composer/draftStore";
@@ -344,24 +344,37 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
     ...(liveSnapshot?.lastTurnOutcome === undefined ? {} : { snapshotLastTurnOutcome: liveSnapshot.lastTurnOutcome }),
     ...(persistedLastTurnError === undefined ? {} : { persistedLastTurnError }),
   });
-  const activity = useSidebarActivity(client, residentRows, chrome.projectHistories, chrome.expandedProjects, preview);
-  const isRecentlyCompleted = (id?: SessionId) => id !== undefined && activity.ended.has(id);
   const forkMemory = forkTreeMemory(preview);
   const forkTree = useSyncExternalStore(forkMemory.subscribe, forkMemory.snapshot);
-  /* 渲染各列表时记下当前会话被哪些折叠盖住。只在切到另一个会话时打开它们：
-     操作者自己收起的家族不会马上又弹开。 */
-  const activeFolds: (readonly string[])[] = [];
-  const layoutRows = <T,>(rows: readonly T[], rules: ForkListRules<T>, limit: number) => {
-    const layout = layoutForks(rows, rules, forkTree, limit);
-    if (layout.foldsOverActive) activeFolds.push(layout.foldsOverActive);
+  const pendingSources = [
+    ...newChats.map(draft => ({ workspaceId: draft.workspaceId, sessionId: draft.forkedFromSessionId })),
+    ...chrome.provisionalThreads.map(thread => ({
+      workspaceId: thread.workspaceId,
+      sessionId: forkTree.sources.get(forkKey(executionTarget.id, thread.workspaceId, thread.sessionId)),
+    })),
+  ];
+  const activity = useSidebarActivity(client, residentRows, chrome.projectHistories, chrome.expandedProjects, preview, pendingSources);
+  const isRecentlyCompleted = (id?: SessionId) => id !== undefined && activity.ended.has(id);
+  const selectedWorkspace = activeDocument?.ref.workspaceId ?? (preview ? chrome.previewProjectId : chrome.selectedProject?.id);
+  const activeIn = (workspaceId: string) => (!activeDocument || activeDocument.ref.targetId === executionTarget.id)
+    && (selectedWorkspace === undefined || selectedWorkspace === workspaceId);
+  const activePath: string[] = [];
+  const layoutRows = <T extends { rank: number },>(workspaceId: string, rows: readonly T[], rules: Omit<ForkListRules<T>, "rankOf">, limit: number) => {
+    const layout = layoutForks(rows, { ...rules, rankOf: row => row.rank }, forkTree, limit, executionTarget.id, workspaceId);
+    if (activeIn(workspaceId) && layout.activePath) activePath.push(...layout.activePath);
     return layout;
   };
-  const activeIdentity = `${selectedHistoryId}|${selectedSessionId}|${selectedPreviewThreadId}|${selectedDraftId}`;
-  const unfoldedFor = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (activeFolds.length === 0 || unfoldedFor.current === activeIdentity) return;
-    unfoldedFor.current = activeIdentity;
-    forkMemory.unfold(activeFolds.flat());
+  // Track every selection, including blank views, and reveal newly loaded ancestors
+  // once. Closing the same path manually does not change this identity.
+  const revealed = useRef<{ selection: string; ancestors: Set<string> } | undefined>(undefined);
+  useLayoutEffect(() => {
+    const selection = JSON.stringify([preview, executionTarget.id, selectedWorkspace, selectedHistoryId, selectedSessionId, selectedPreviewThreadId, selectedDraftId]);
+    if (revealed.current?.selection !== selection) revealed.current = { selection, ancestors: new Set() };
+    const { ancestors } = revealed.current;
+    const added = activePath.filter(key => !ancestors.has(key));
+    if (!added.length) return;
+    for (const key of added) ancestors.add(key);
+    forkMemory.unfold(added);
   });
   useEffect(() => {
     const key = forkTree.arrived;
@@ -634,9 +647,9 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
             ].sort((a, b) => a.rank - b.rank || b.updatedAt - a.updatedAt);
             const titleOf = (row: (typeof rows)[number]) => row.kind === "new-draft" ? draftTitle(row.draft) : row.thread.title;
             const threadActive = (thread: (typeof threads)[number]) => !selectedDraftId && selectedPreviewThreadId === thread.id;
-            const forks = layoutRows(rows, {
-              keyOf: row => row.kind === "new-draft" ? row.draft.boundSessionId : row.thread.id,
-              listedSourceOf: row => row.kind === "history" ? row.thread.forkOf : undefined,
+            const forks = layoutRows(project.id, rows, {
+              sessionIdOf: row => row.kind === "new-draft" ? row.draft.boundSessionId : row.thread.id,
+              listedSourceOf: row => row.kind === "history" ? row.thread.forkOf : row.draft.forkedFromSessionId,
               isActive: row => row.kind === "new-draft" ? draftActive(row.draft) : threadActive(row.thread),
             }, limit);
             const remaining = rows.length - forks.shown - forks.hidden;
@@ -788,9 +801,9 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
               ].sort((a, b) => a.rank - b.rank || b.updatedAt - a.updatedAt);
               const titleOf = (row: (typeof rows)[number]) => row.kind === "new-draft" ? draftTitle(row.draft)
                 : row.kind === "provisional" ? provisionalTitle(row.thread) : historyTitle(row.entry);
-              const forks = layoutRows(rows, {
-                keyOf: row => row.kind === "new-draft" ? row.draft.boundSessionId : row.kind === "provisional" ? row.thread.sessionId : row.entry.sessionId,
-                listedSourceOf: row => row.kind === "history" ? row.entry.forkedFromSessionId : undefined,
+              const forks = layoutRows(workspace.workspaceId, rows, {
+                sessionIdOf: row => row.kind === "new-draft" ? row.draft.boundSessionId : row.kind === "provisional" ? row.thread.sessionId : row.entry.sessionId,
+                listedSourceOf: row => row.kind === "history" ? row.entry.forkedFromSessionId : row.kind === "new-draft" ? row.draft.forkedFromSessionId : undefined,
                 isActive: row => row.kind === "new-draft" ? draftActive(row.draft)
                   : row.kind === "provisional" ? selectedSessionId === row.thread.sessionId : historyActive(row.entry),
               }, limit);
@@ -902,7 +915,7 @@ export function AppSidebar({ state, chrome, client, onRoute, updateBadge = null,
                   }
                   const entry = row.entry;
                   const resolvedEntryTitle = historyTitle(entry);
-                  const active = historyActive(entry);
+                  const active = activeIn(workspace.workspaceId) && historyActive(entry);
                   const wait = threadWaitForSession(entry.sessionId, entry.waitingForApproval);
                   const running = entryRunning(entry);
                   const errored = !wait && !running && threadErrorForSession(entry.sessionId, entry.lastTurnError);
