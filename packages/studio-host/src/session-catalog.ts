@@ -726,13 +726,23 @@ async function readSessionActivity(file: string, size: number, mtime: number, fo
           }
         }
         if (isRecord(row.message) && (row.message.role === "user" || row.message.role === "assistant")) {
-          node.visible = true;
+          // Recovery can continue from the failed reply's parent after compaction.
+          // A discarded, empty attempt is still an outcome, not a second conversation.
+          const { role, stopReason, content } = row.message;
+          const discarded = role === "assistant" && (stopReason === "error" || stopReason === "aborted");
+          node.visible = !discarded || (typeof content === "string" ? !!content.trim() :
+            Array.isArray(content) && content.some(part => isRecord(part) && (
+              part.type === "toolCall" || part.type === "image" ||
+              (part.type === "text" && typeof part.text === "string" && !!part.text.trim()) ||
+              (part.type === "thinking" && typeof part.thinking === "string" && !!part.thinking.trim())
+            )));
           const time = normalizeTimestamp(typeof row.timestamp === "string" ? row.timestamp : undefined);
           if (time) node.at = time;
-          if (row.message.role === "user") {
-            const content = row.message.content;
-            const text = typeof content === "string" ? content : Array.isArray(content) ? content.find(part => isRecord(part) && part.type === "text")?.text : undefined;
-            const prompt = typeof text === "string" ? sanitizeTitle(text) : undefined;
+          if (role === "user") {
+            const text = typeof content === "string" ? content : Array.isArray(content)
+              ? content.find(part => isRecord(part) && part.type === "text" && typeof part.text === "string" && part.text.trim())?.text
+              : undefined;
+            const prompt = typeof text === "string" ? sanitizeTitle(text.trimStart()) : undefined;
             if (prompt) { node.prompt = prompt; if (passedForkPoint) firstPrompt ??= prompt; }
           }
         }

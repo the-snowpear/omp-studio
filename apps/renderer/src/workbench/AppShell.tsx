@@ -1738,7 +1738,10 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
           return next;
         });
       }
+      // Archiving releases the Runtime. Discard cached views bound to that lease, but keep drafts.
       if (selectedHistoryId === entry.historyId) onNewThread();
+      mdi?.store.removeSessionViews(executionTarget.id, workspaceId, archivedIds, t("menu.newThread"),
+        state.route === "history" ? mdi.document.id : undefined);
       await sessionWait(() => refreshHistoryModels(workspaceId));
       setShellNotice({ text: zhRef.current ? `已归档「${entry.title}」，可在会话历史页查看` : `Archived "${entry.title}"; view it in History`, icon: "archive" });
     }));
@@ -1855,7 +1858,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       void sessionAction(() => getDefaultThumbStore().dropSession(String(id)).catch(() => {}));
     }
     setProvisionalThreadsBySession(current => Object.fromEntries(Object.entries(current).filter(([id]) => !deleted.has(id))));
-    mdi?.store.removeDeletedSessions(executionTarget.id, workspaceId, deleted, t("menu.newThread"), keepHistory ? mdi.document.id : undefined);
+    mdi?.store.removeSessionViews(executionTarget.id, workspaceId, deleted, t("menu.newThread"), keepHistory ? mdi.document.id : undefined);
   };
 
   const refreshAfterDeletion = async (workspaceId: WorkspaceId | undefined) => {
@@ -1930,7 +1933,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     const threads = new Set(ids.map(id => PREVIEW_HISTORY_THREADS[id] ?? id));
     if (mdi) {
       mdi.store.recordPreviewDeletion([...threads]);
-      mdi.store.removeDeletedSessions(executionTarget.id, previewProjectId, threads, t("menu.newThread"), keepHistory ? mdi.document.id : undefined);
+      mdi.store.removeSessionViews(executionTarget.id, previewProjectId, threads, t("menu.newThread"), keepHistory ? mdi.document.id : undefined);
     } else {
       setLocalPreviewDeletes(current => new Set([...current, ...threads]));
     }

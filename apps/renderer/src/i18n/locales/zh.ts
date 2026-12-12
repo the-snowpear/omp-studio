@@ -4269,6 +4269,7 @@ const zhRaw = {
       event: "最近操作：{text}",
     },
     histBranch: {
+      untitled: "分支 {number}",
       count: "{count} 个分支",
       list: "会话分支",
       active: "当前",

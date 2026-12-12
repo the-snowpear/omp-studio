@@ -426,7 +426,8 @@ export class ConversationStore {
         if (!hydratedIds?.has(update.item.itemId)) this.upsertItem(update.item);
         this.liveMessages.delete(update.messageId);
         this.liveOrder = this.liveOrder.filter((id) => id !== update.messageId);
-        if (update.item.role !== "advisor") this.openTurnItems.set(update.item.itemId, update.turnId);
+        // Extension notices (including /tan) can arrive outside any main-agent turn.
+        if (update.item.role !== "advisor" && update.item.role !== "extension") this.openTurnItems.set(update.item.itemId, update.turnId);
         if (update.error === undefined) this.messageErrors.delete(update.messageId); else this.messageErrors.set(update.messageId, update.error);
         if (update.item.role === "user") this.settlePending(update.item.itemId);
         this.markStructureChanged(); break;

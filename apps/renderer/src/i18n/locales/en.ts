@@ -4269,6 +4269,7 @@ export const en: LocaleDictionary = {
       event: "Last action: {text}",
     },
     histBranch: {
+      untitled: "Branch {number}",
       count: "{count} branches",
       list: "Session branches",
       active: "Current",

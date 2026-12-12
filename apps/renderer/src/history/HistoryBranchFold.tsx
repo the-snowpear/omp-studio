@@ -17,10 +17,10 @@ export function HistoryBranchList({ id, branches, onOpen }: { id: string; branch
   const { t, resolvedLanguage } = useI18n();
   const time = (iso: string) => new Date(iso).toLocaleString(resolvedLanguage === "zh" ? "zh-CN" : "en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   return <ul className="hist-branches" id={id} aria-label={t("r195.histBranch.list")}>
-    {branches.map(branch => <li key={branch.branchId} style={{ ["--hb-depth" as string]: branch.depth }}>
+    {branches.map((branch, index) => <li key={branch.branchId} style={{ ["--hb-depth" as string]: branch.depth }}>
       <button type="button" className={`hist-branch${branch.isActive ? " active" : ""}`} onClick={() => onOpen(branch)}>
         <span className="hist-branch-rail" aria-hidden />
-        <span className="hist-branch-prompt">{branch.firstPrompt}</span>
+        <span className="hist-branch-prompt">{branch.firstPrompt.trim() || t("r195.histBranch.untitled", { number: index + 1 })}</span>
         {branch.isActive ? <span className="chip blue xs">{t("r195.histBranch.active")}</span> : null}
         <span className="hist-branch-time">{time(branch.lastActiveAt)}</span>
       </button>

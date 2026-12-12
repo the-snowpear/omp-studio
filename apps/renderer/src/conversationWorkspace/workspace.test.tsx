@@ -163,13 +163,13 @@ describe("conversation workspace", () => {
     const remoteView = store.open({ ...b, sessionId: sibling.sessionId }, "float");
     store.activate(current);
 
-    store.removeDeletedSessions(null, sibling.workspaceId, new Set([sibling.sessionId]), "New conversation");
+    store.removeSessionViews(null, sibling.workspaceId, new Set([sibling.sessionId]), "New conversation");
     expect(store.getSnapshot().activeViewId).toBe(current);
     expect(store.documentFor(current)?.ref).toEqual(a);
     expect(store.documentFor(siblingView)).toBeUndefined();
     expect(store.documentFor(remoteView)?.ref.targetId).toBe(b.targetId);
 
-    store.removeDeletedSessions(null, a.workspaceId, new Set([a.sessionId]), "New conversation");
+    store.removeSessionViews(null, a.workspaceId, new Set([a.sessionId]), "New conversation");
     expect(store.documentFor(current)?.ref).toMatchObject({ targetId: null, workspaceId: a.workspaceId, draftId: expect.any(String) });
     expect(store.documentFor(current)?.ref.sessionId).toBeUndefined();
     expect(store.getSnapshot().documents.some(doc => doc.ref.sessionId === a.sessionId)).toBe(false);

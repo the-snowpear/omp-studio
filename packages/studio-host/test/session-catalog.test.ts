@@ -555,3 +555,24 @@ test("catalog follows native fork origins and updates sibling leaves after appen
     assert.ok(!JSON.stringify(updated).includes(source));
   } finally { await fsPromises.rm(root, { recursive: true, force: true }); }
 });
+
+test("empty failures before compaction do not inflate the sidebar, but a partial reply remains reachable", async () => {
+  const root = await mkdtemp(join(tmpdir(), "studio-branches-"));
+  try {
+    const file = join(root, "run.jsonl");
+    const reply = (id: string, parentId: string, stopReason: string, text = "") => ({
+      type: "message", id, parentId, message: { role: "assistant", stopReason, content: text ? [{ type: "text", text }] : [] },
+    });
+    const line = (entry: unknown) => JSON.stringify(entry) + "\n";
+    await writeFile(file, [
+      { type: "session", id: "s", cwd: root, studioOrigin: "studio-host" },
+      { type: "message", id: "start", parentId: null, message: { role: "user", content: "hello" } },
+      reply("failed", "start", "error"), { type: "compaction", id: "compact", parentId: "start" },
+      reply("continued", "compact", "stop", "done"), reply("cancelled", "continued", "aborted"),
+    ].map(line).join(""));
+    const scan = async () => (await scanSessionCatalog({ sessionsRoot: root })).sessions[0]!;
+    assert.equal((await scan()).branches, undefined);
+    await appendFile(file, line(reply("partial", "start", "aborted", "an alternative")));
+    assert.deepEqual((await scan()).branches?.map(branch => branch.leafId), ["continued", "partial"]);
+  } finally { await fsPromises.rm(root, { recursive: true, force: true }); }
+});

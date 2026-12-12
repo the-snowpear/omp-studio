@@ -255,7 +255,7 @@ export class ConversationWorkspaceStore {
     this.deletionNotice = notice;
     this.publish(false);
   };
-  removeDeletedSessions(
+  removeSessionViews(
     targetId: string | null,
     workspaceId: string | undefined,
     identities: ReadonlySet<string>,
