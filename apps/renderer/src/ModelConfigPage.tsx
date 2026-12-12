@@ -1,3 +1,5 @@
+import { useSecondaryOwner } from "./conversationWorkspace/secondaryOwner";
+import { useOwnerState } from "./conversationWorkspace/SessionSurface";
 import { secondaryRead } from "./conversationWorkspace/projectReads";
 import { ProviderLimitField, useProviderLimits, type ProviderLimitEdit } from "./models/config/ProviderLimitField";
 import { useProviderDiscovery } from "./models/config/useProviderDiscovery";
@@ -75,9 +77,8 @@ export function ModelConfigPage(props: ModelPageProps) {
 }
 
 function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false, capabilities, demo }: ModelPageProps & { demo?: Demo }) {
-  const { resolvedLanguage } = useI18n();
+  const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const { t } = useI18n();
   const { preview, marks } = usePreviewMode();
   const [tab, setTab] = useState<McTab>("providers");
   const { shown: shownTab, phase: tabPhase, dir: tabDir } = useDeferredKey(tab, mcTabRank);
@@ -97,11 +98,12 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   const modelContext = useMemo(() => ({ client, sessionId, available: runtimeAvailable, capabilities }), [client, sessionId, runtimeAvailable, capabilities]);
   const nativeAuth = useModelAuth(modelContext, preview, shownTab === "providers" || shownTab === "accounts" || shownTab === "roles");
   const [nativeProvider, setNativeProvider] = useState("");
-  const [runtimeModels, setRuntimeModels] = useState<AvailableModelRecord[]>([]);
-  const nativeLoad = useRef(0);
-  const modelRead = useMemo(() => secondaryRead(client, "models.get", { workspaceId, sessionId, locale: resolvedLanguage }, {}),
+
+  const modelRead = useMemo(() => secondaryRead(client, "models.get", { workspaceId, sessionId, locale: resolvedLanguage, key: runtimeAvailable }, {}),
     [client, workspaceId, sessionId, preview ? undefined : resolvedLanguage, runtimeAvailable]);
-  const [data, setData] = useState<ModelConfigReadModel | null>(() => preview ? demo!.createPreviewModelConfig(zh) : modelRead.peek() ?? null);
+  const owner = useSecondaryOwner(client, workspaceId, sessionId, preview);
+  const [runtimeModels, setRuntimeModels] = useOwnerState<AvailableModelRecord[]>(owner, []);
+  const [data, setData] = useOwnerState<ModelConfigReadModel | null>(owner, () => preview ? demo!.createPreviewModelConfig(zh) : modelRead.peek() ?? null);
   const [, updatePricingClock] = useState(0);
   const timedPricing = useMemo(() => data?.providers.some(provider => provider.models.some(model => model.pricing?.timeBased))
     || data?.availableModels.some(model => model.pricing?.timeBased), [data]);
@@ -232,11 +234,20 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
       providerIconStore(false).remember(next.providers);
       setData(next);
       setLoadError(next.unavailableReason ?? null);
+      // A stale display entry must not start a second legacy pagination loop.
+      if (runtimeAvailable && next.availability?.status === "unverified") {
+        const current = () => generation === refreshEpoch.current;
+        void loadRuntimeModels(client, current).then(rows => {
+          if (current()) setRuntimeModels(rows);
+        }).catch(() => { if (current()) setRuntimeModels([]); });
+      } else {
+        setRuntimeModels(rows => rows.length ? [] : rows);
+      }
     } catch (error) {
       if (generation !== refreshEpoch.current) return;
       setLoadError(hostErrorMessage(error, "models.get failed"));
     }
-  }, [client, preview, modelRead, demo]);
+  }, [client, preview, modelRead, demo, runtimeAvailable, owner]);
 
   // Cold-start ordering: models.get can run before the selected session or
   // the Runtime snapshot exist; the Host then answers with the honest
@@ -258,54 +269,10 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
   useEffect(() => () => {
     testEpochRef.current += 1;
   }, []);
-  useEffect(() => {
-    const generation = ++nativeLoad.current;
-    setRuntimeModels([]);
-    if (preview || !runtimeAvailable || data?.availability?.status !== "unverified") return;
-    void loadRuntimeModels(client, () => generation === nativeLoad.current)
-      .then(rows => { if (generation === nativeLoad.current) setRuntimeModels(rows); })
-      .catch(() => { /* Disk configuration remains usable when Runtime is unavailable. */ });
-    return () => { nativeLoad.current++; };
-  }, [client, preview, data, runtimeAvailable, sessionId]);
-
-
-  const previewRef = useRef(preview);
   const previewMutatedRef = useRef(false);
   const previewZhRef = useRef(zh);
   useEffect(() => {
-    if (previewRef.current === preview) return;
-    previewRef.current = preview;
-    previewMutatedRef.current = false;
-    previewZhRef.current = zh;
-    testEpochRef.current += 1;
-    testSeqRef.current.clear();
-    probeSeqRef.current.clear();
-    setTesting(new Set());
-    setProbing(new Set());
-    setTestResult(null);
-    setWebSearchDirty(false);
-    setEditor(null);
-    setRoleDraft(null);
-    setRoleId(null);
-    setModelsYmlDraft(null);
-    setConfigYmlDraft(null);
-    setModelEdit(null);
-    setProviderBaseline(null);
-    setRoleBaseline(null);
-    setProbeResult(null);
-    setFetchDetail(null);
-    setCandidates(null);
-    setFallbackDraft(null);
-    setRevertPolicyDraft(null);
-    setCreateRoleOpen(false);
-    setOrderEdit(false);
-  }, [preview, zh]);
-
-  useEffect(() => {
-    if (!preview) {
-      previewZhRef.current = zh;
-      return;
-    }
+    if (!preview) return;
     if (previewZhRef.current === zh) return;
     const prevLocalized = demo!.createPreviewModelConfig(previewZhRef.current);
     previewZhRef.current = zh;
@@ -443,7 +410,8 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
     }
     return role;
   }), [data, runtimeModels]);
-  const [webSearchReadyCount, setWebSearchReadyCount] = useState(0);
+  const [credentialCount, setWebSearchReadyCount] = useState<number>();
+  const webSearchReadyCount = credentialCount ?? data?.webSearch.providers.filter(provider => provider.credentialFree || provider.hasCredential).length ?? 0;
   const presets = data?.presets ?? [];
   const modelEditListProvider = modelEditView?.providerId
     ? providers.find((item) => item.id === modelEditView.providerId)
@@ -577,7 +545,7 @@ function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false
 
   const mutateLocal = (recipe: (current: ModelConfigReadModel) => ModelConfigReadModel) => {
     if (preview) previewMutatedRef.current = true;
-    setData((current) => recipe(current ?? demo!.createPreviewModelConfig(zh)));
+    setData(current => current ? recipe(current) : current);
   };
 
   const mergeContentHash = (hash: string | undefined) => {

@@ -1,3 +1,4 @@
+import { supportsWorkbenchReads } from "../workbenchRead";
 import { CHAT_WORKSPACE_ID, type ChatSystemPromptConfig, type SessionKind } from "@omp-studio/client-contract";
 import { revealWorkspaceFile } from "../fileBrowser/fileBrowserLinks";
 import { useSessionLifetime, useOwnerRef, useOwnerState } from "../conversationWorkspace/SessionSurface";
@@ -508,12 +509,14 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const historyWorkspaceRef = useOwnerRef(scope, historyWorkspaceId);
   historyWorkspaceRef.current = historyWorkspaceId;
   /** 历史页的全量会话模型（含已归档）；进入历史页时懒加载，归档动作后刷新。 */
-  const [historyCatalog, setHistoryCatalog] = useOwnerState<{ workspaceId: WorkspaceId | undefined; model: SessionHistoryReadModel }>(scope);
   const historySessionId = snapshotFrom(state)?.sessionId;
+  const historyAuthority = state.clientState?.connection.authorityEpoch;
+  const historyOwner = useMemo(() => ({ scope }), [scope, client, historySessionId, historyAuthority, resolvedLanguage, previewMode.preview]);
+  const [historyCatalog, setHistoryCatalog] = useOwnerState<{ workspaceId: WorkspaceId | undefined; model: SessionHistoryReadModel }>(historyOwner);
   const historyRead = useMemo(() => secondaryRead(client, "history.list", {
     workspaceId: historyWorkspaceId, sessionId: historySessionId, locale: resolvedLanguage,
   }, { limit: PROJECT_THREADS_QUERY_MAX, ...(historyWorkspaceId === undefined ? {} : { workspaceId: historyWorkspaceId }) }),
-  [client, historyWorkspaceId, historySessionId, resolvedLanguage]);
+  [client, historyWorkspaceId, historySessionId, resolvedLanguage, historyAuthority]);
   const historyAll = previewMode.preview ? undefined : historyCatalog?.workspaceId === historyWorkspaceId && historyCatalog
     ? historyCatalog.model : historyRead.peek();
   const initialPreview = defaultPreviewSelection();
@@ -1351,11 +1354,17 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     preloadPage(next);
     if (!previewMode.preview) {
       if (next === "model-config") secondaryRead(modelClient, "models.get", {
-        workspaceId: modelConnection.workspaceId, sessionId: modelConnection.sessionId, locale: resolvedLanguage,
+        workspaceId: modelConnection.workspaceId, sessionId: modelConnection.sessionId, locale: resolvedLanguage, key: modelConnection.runtimeStatus === "connected",
       }, {}).preload();
       if (next === "capabilities") secondaryRead(client, "skills.get", {
         workspaceId: contextWorkspaceId, sessionId: snapshot?.sessionId, locale: resolvedLanguage,
       }, {}).preload();
+      if (next === "settings" && hubRuntimeConnected && snapshot?.sessionId && supportsWorkbenchReads(capabilities)
+        && capabilities?.capabilities.some(row => row.id === "settings.registry.read" && row.grade !== "unavailable")) {
+        secondaryRead(client, "settings.registry.read", {
+          workspaceId: contextWorkspaceId, sessionId: snapshot.sessionId, locale: resolvedLanguage,
+        }, { sessionId: snapshot.sessionId }).preload();
+      }
       if (next === "statistics") secondaryRead(client, "stats.dashboard", {
         workspaceId: contextWorkspaceId, sessionId: snapshot?.sessionId, locale: resolvedLanguage,
       }, {}).preload();
@@ -1380,7 +1389,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
     });
     setTrailAt((value) => Math.min(value + 1, TRAIL_MAX - 1));
     return true;
-  }, [scope, onRoute, trail, trailAt, state.model.workspaces, previewMode.preview, modelClient, modelConnection.workspaceId, modelConnection.sessionId, client, contextWorkspaceId, snapshot?.sessionId, resolvedLanguage]);
+  }, [scope, onRoute, trail, trailAt, state.model.workspaces, previewMode.preview, modelClient, modelConnection.workspaceId, modelConnection.sessionId, client, contextWorkspaceId, snapshot?.sessionId, resolvedLanguage, hubRuntimeConnected, capabilities]);
   useEffect(() => {
     if (mdi && !mdi.active) return;
     const reveal = (event: Event) => { (event as CustomEvent<{ accepted: boolean }>).detail.accepted = go("workbench"); };
@@ -1562,7 +1571,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
       // 刷新失败保留现有条目；下次进入历史页会重查。
       return undefined;
     }
-  }, [client, onHistoryChange, refreshProjectHistory, state.model.history?.entries.length, state.model.workspaces]);
+  }, [client, onHistoryChange, setHistoryCatalog, refreshProjectHistory, state.model.history?.entries.length, state.model.workspaces]);
 
   /** Semantic title updates are authoritative; refresh the owning project and
    * reconcile the legacy global/history-page models in the same turn. */
@@ -1658,7 +1667,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
         return nextThread === thread ? currentThreads : { ...currentThreads, [key]: nextThread };
       });
     }
-  }, [scope, onHistoryChange, patchProjectHistorySession, setProvisionalThreadsBySession]);
+  }, [scope, onHistoryChange, patchProjectHistorySession, setProvisionalThreadsBySession, setHistoryCatalog]);
   useEffect(() => {
     if (previewMode.preview || semanticTitleKey === undefined || snapshot?.sessionId === undefined || snapshot.sessionTitle === undefined) return;
     const title = snapshot.sessionTitle.trim();
@@ -4077,6 +4086,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
             <StatisticsPage workspaceId={contextWorkspaceId} sessionId={snapshot?.sessionId} client={client}/>
           ) : pageRoute === "settings" ? (
             <SettingsPage
+              workspaceId={contextWorkspaceId}
               onDictationModels={() => { setModelConfigIntent({ tab: "roles", role: "dictation" }); go("model-config"); }}
               onOpenModels={(tab) => { setModelConfigIntent({ tab }); go("model-config"); }}
               onOpenWorktree={openManagedWorktree}

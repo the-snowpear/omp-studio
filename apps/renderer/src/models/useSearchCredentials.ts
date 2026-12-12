@@ -1,3 +1,4 @@
+import { readWorkbench } from "../workbenchRead";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CommandInput, StudioClient, WebSearchProviderRecord } from "@omp-studio/client-contract";
 import type { SearchCredentialStatus, SearchCredentialsResultMap } from "@omp-studio/studio-protocol";
@@ -10,7 +11,7 @@ export function credentialProviders(provider: WebSearchProviderRecord): readonly
 }
 
 export function useSearchCredentials(client: StudioClient, preview: boolean, sessionId: string | undefined, visible: boolean, providers: readonly WebSearchProviderRecord[]) {
-  const supported = useUpgradeAvailable(client, preview, "search.credentials.list");
+  const supported = useUpgradeAvailable(visible ? client : null, preview, "search.credentials.list");
   const available = preview || (supported && Boolean(sessionId));
   const [statuses, setStatuses] = useState<SearchCredentialStatus[]>();
   const [error, setError] = useState("");
@@ -28,12 +29,12 @@ export function useSearchCredentials(client: StudioClient, preview: boolean, ses
     if (!available || preview) return;
     const request = ++readVersion.current;
     try {
-      const result = await invoke("search.credentials.list", { sessionId: sessionId!, providers: JSON.parse(providerKey) as string[] });
+      const result = await readWorkbench(client, "search.credentials.list", { sessionId: sessionId!, providers: JSON.parse(providerKey) as string[] });
       if (current === generation.current && request === readVersion.current) { setStatuses(result.providers); setError(""); }
     } catch (cause) {
       if (current === generation.current && request === readVersion.current) { setStatuses(undefined); setError(hostErrorMessage(cause, "Credential status unavailable")); }
     }
-  }, [available, preview, sessionId, providerKey, invoke]);
+  }, [available, preview, sessionId, providerKey, client]);
   useEffect(() => {
     generation.current++;
     setStatuses(preview ? previewSearchCredentials(providers) : undefined);

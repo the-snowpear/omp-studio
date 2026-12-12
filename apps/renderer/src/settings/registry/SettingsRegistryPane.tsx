@@ -1,3 +1,5 @@
+import { secondaryRead } from "../../conversationWorkspace/projectReads";
+import { readWorkbench, supportsWorkbenchReads } from "../../workbenchRead";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
 import type { SettingsRegistryItem, SettingsRegistryResultMap, SettingsRegistryScope, SettingsRegistryValue } from "@omp-studio/studio-protocol";
@@ -31,9 +33,9 @@ interface RegistryState {
 }
 const RegistryContext = createContext<RegistryState | null>(null);
 
-export function SettingsRegistryProvider({ client, context, children }: { client?: StudioClient | undefined; context?: NativePreferencesContext | undefined; children: ReactNode }) {
+export function SettingsRegistryProvider({ workspaceId, client, context, children }: { workspaceId?: string | undefined; client?: StudioClient | undefined; context?: NativePreferencesContext | undefined; children: ReactNode }) {
   const { preview } = usePreviewMode();
-  const { t } = useI18n();
+  const { t, resolvedLanguage } = useI18n();
   const sessionId = context?.sessionId;
   const supports = (kind: string) => preview || !!(client && context?.available && sessionId && context.capabilities?.capabilities.some(row => row.id === kind && row.grade !== "unavailable"));
   const modern = supports("settings.registry.read");
@@ -61,16 +63,19 @@ export function SettingsRegistryProvider({ client, context, children }: { client
       }).catch(cause => { if (stamp === epoch.current) setFailure({ cause, kind: "read" }); })
         .finally(() => { if (stamp === epoch.current) setLoading(false); });
     } else if (modern && sessionId) {
-      void invoke("settings.registry.read", { sessionId }).then(result => { if (stamp === epoch.current) setItems(result.items); })
+      const read = supportsWorkbenchReads(context?.capabilities)
+        ? secondaryRead(client!, "settings.registry.read", { workspaceId, sessionId, locale: resolvedLanguage }, { sessionId }).refresh()
+        : readWorkbench(client!, "settings.registry.read", { sessionId }, context?.capabilities);
+      void read.then(result => { if (stamp === epoch.current) setItems(result.items); })
         .catch(cause => { if (stamp === epoch.current) setFailure({ cause, kind: "read" }); })
         .finally(() => { if (stamp === epoch.current) setLoading(false); });
     }
     return () => { epoch.current++; };
-  }, [preview, modern, sessionId, invoke]);
+  }, [preview, modern, workspaceId, sessionId, invoke]);
   const refresh = async () => {
     if (preview || !modern || !sessionId) return;
     const stamp = epoch.current;
-    const result = await invoke("settings.registry.read", { sessionId });
+    const result = await readWorkbench(client!, "settings.registry.read", { sessionId }, context?.capabilities);
     if (stamp === epoch.current) setItems(result.items);
   };
   const mutate = async (id: string, scope: SettingsRegistryScope, value?: SettingsRegistryValue): Promise<boolean> => {

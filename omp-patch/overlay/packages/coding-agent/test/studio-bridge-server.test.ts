@@ -404,6 +404,43 @@ describe("WP-011 Studio Bridge runtime server", () => {
 			else process.env.OMP_STUDIO_LOCALE = previous;
 		}
 	});
+	test("workbench views return one terminal result without publishing or recording a command", async () => {
+		const fixture = await bridgeFixture();
+		const runtime = fakeRuntime();
+		Object.assign(runtime.session, { settings: Settings.isolated({}) });
+		Object.assign(runtime.services, {
+			settings: { get: () => ({ values: {} }), snapshot: () => ({}), activation: () => ({}) },
+		});
+		Object.assign(runtime.services.workbench, { execute: async () => ({ presets: [] }) });
+		const server = new StudioBridgeServer(fixture.endpoint, fixture.tokenFile);
+		servers.push(server);
+		const started = server.start(runtime);
+		await waitForTokenConsumption(fixture.tokenFile);
+		const socket = await connect(fixture.endpoint);
+		const hello = receiveFrame(socket);
+		sendHello(socket, "workbench");
+		const manifest = ((await hello).body as StudioHelloResponse).capabilityManifest;
+		expect(manifest.capabilities.some(row => row.id === "runtime.views.workbenchRead")).toBe(true);
+		const before = await exchangeSnapshot(socket, "initial");
+		await started;
+		for (const [read, result] of [
+			[{ kind: "runtime.settings.get" }, { values: {} }],
+			[{ kind: "models.presets.list", sessionId: "session-test" }, { presets: [] }],
+		] as const) {
+			const received = receiveFrame(socket);
+			socket.write(
+				encodeStudioFrame(read.kind, 7, {
+					type: "studio.request",
+					requestId: read.kind,
+					runtimeEpoch: 7,
+					operation: { kind: "runtime.views.workbenchRead", sessionId: "session-test", read },
+				}),
+			);
+			expect((await received).body).toMatchObject({ type: "studio.receipt", status: "completed", result });
+		}
+		const after = await exchangeSnapshot(socket, "after-views");
+		expect(after.lastEventSeq).toBe(before.lastEventSeq);
+	});
 	test("Computer query and increment use private envelopes without command receipts or Studio event sequence", async () => {
 		const fixture = await bridgeFixture();
 		const runtime = fakeRuntime();

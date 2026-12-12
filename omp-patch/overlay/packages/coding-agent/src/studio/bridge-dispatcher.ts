@@ -5,7 +5,12 @@ import {
 	type ModelServicesOperation,
 } from "./model-services-protocol";
 import { isContextViewKind, type ContextViewOperation } from "./context-view-protocol";
-import { isWorkbenchOperationKind, WORKBENCH_OPERATION_KINDS, type WorkbenchOperation } from "./workbench-protocol";
+import {
+	isWorkbenchOperationKind,
+	WORKBENCH_OPERATION_KINDS,
+	WORKBENCH_READ_KINDS,
+	type WorkbenchOperation,
+} from "./workbench-protocol";
 import { isUpgradeOperationKind, UPGRADE_OPERATION_KINDS, type UpgradeOperation } from "./runtime-upgrade-protocol";
 import { isEvaluationOperationKind } from "./evaluation-validation";
 import type { EvaluationOperation } from "./evaluation-protocol";
@@ -287,7 +292,11 @@ export class StudioBridgeDispatcher {
 			return;
 		}
 		if (isRuntimeViewKind(operation.kind)) {
-			void this.runtime.services.workbench.views.execute(operation as RuntimeViewOperation).then(
+			const result =
+				operation.kind === "runtime.views.workbenchRead"
+					? this.#readWorkbench(operation)
+					: this.runtime.services.workbench.views.execute(operation as RuntimeViewOperation);
+			void result.then(
 				result => {
 					send(`view:${request.requestId}`, {
 						type: "studio.receipt",
@@ -399,6 +408,8 @@ export class StudioBridgeDispatcher {
 				const result = await this.#executeOperation(operation, commandId);
 				if (
 					!isPauseOperation &&
+					operation.kind !== "runtime.settings.get" &&
+					!(WORKBENCH_READ_KINDS as readonly string[]).includes(operation.kind) &&
 					![
 						"btw.history.list",
 						"btw.history.read",
@@ -461,6 +472,12 @@ export class StudioBridgeDispatcher {
 			this.projector.recordTerminalReceipt(receipt);
 			send(`receipt-${receipt.status}:${commandId}`, receipt);
 		}
+	}
+
+	async #readWorkbench(operation: Extract<RuntimeViewOperation, { kind: "runtime.views.workbenchRead" }>) {
+		if (operation.sessionId !== this.runtime.sessionId)
+			throw new StudioRuntimeCommandError("COMMAND_BLOCKED", "The Runtime view belongs to another session");
+		return this.#executeOperation(operation.read as StudioRequest["operation"], crypto.randomUUID());
 	}
 
 	async #executeOperation(operation: StudioRequest["operation"], commandId: string): Promise<unknown> {

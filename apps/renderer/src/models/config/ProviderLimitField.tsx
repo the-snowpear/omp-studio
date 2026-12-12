@@ -1,6 +1,7 @@
+import { readWorkbench } from "../../workbenchRead";
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { ClientBootstrap, StudioClient } from "@omp-studio/client-contract";
-import type { StudioRuntimeSettingsGetResult, StudioRuntimeSettingsSetResult } from "@omp-studio/studio-protocol";
+import type { StudioRuntimeSettingsSetResult } from "@omp-studio/studio-protocol";
 import { useI18n } from "../../i18n";
 import { waitReceipt } from "../../hostError";
 
@@ -21,8 +22,7 @@ export function useProviderLimits(client: StudioClient, sessionId: string | unde
       if (epoch.current === generation) setLimits({ configured: limits, effective: limits });
     });
     if (!preview && supported) void (async () => {
-      const handle = await client.command("runtime.settings.get", { keys: [key] });
-      const result = await waitReceipt<StudioRuntimeSettingsGetResult>(client, handle.requestId);
+      const result = await readWorkbench(client, "runtime.settings.get", { keys: [key] }, capabilities);
       const effective = result.values[key];
       if (epoch.current === generation && effective) setLimits({ configured: result.activation?.configured[key] ?? effective, effective });
     })().catch(() => { /* Older runtimes do not expose this native setting. */ });

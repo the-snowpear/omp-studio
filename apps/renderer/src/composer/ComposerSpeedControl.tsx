@@ -1,3 +1,4 @@
+import { readWorkbench } from "../workbenchRead";
 import { Icon } from "../icons";
 import { AppSelect } from "../AppSelect";
 import { useEffect } from "react";
@@ -55,9 +56,8 @@ export function ComposerSpeedControl({
     const refresh = async () => {
       const read = ++revision;
       try {
-        const handle = await client.command("session.speed.get", { sessionId: sessionId! });
-        const response = await waitReceipt<{ result: SessionSpeedState }>(client, handle.requestId);
-        if (epoch === generation.current && read === revision && (!currentModel || response.result.model === currentModel)) setSpeed(response.result);
+        const speed = await readWorkbench(client, "session.speed.get", { sessionId: sessionId! });
+        if (epoch === generation.current && read === revision && (!currentModel || speed.model === currentModel)) setSpeed(speed);
       } catch (cause) { if (epoch === generation.current && read === revision) setError(cause); }
     };
     if (!preview && available && sessionId) void refresh();

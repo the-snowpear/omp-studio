@@ -101,7 +101,7 @@ const PreviewSettings = lazyPanel(async () => {
 
 export function SettingsPage(props: SettingsProps) {
   const { preview } = usePreviewMode();
-  return <SettingsScopeProvider><ConversationWidthProvider><SettingsRegistryProvider client={props.client} context={props.nativeContext}>{preview ? <PreviewSettings {...props} /> : <SettingsPageContent {...props} />}</SettingsRegistryProvider></ConversationWidthProvider></SettingsScopeProvider>;
+  return <SettingsScopeProvider><ConversationWidthProvider><SettingsRegistryProvider workspaceId={props.workspaceId} client={props.client} context={props.nativeContext}>{preview ? <PreviewSettings {...props} /> : <SettingsPageContent {...props} />}</SettingsRegistryProvider></ConversationWidthProvider></SettingsScopeProvider>;
 }
 
 function SettingsPageContent({
@@ -119,6 +119,7 @@ function SettingsPageContent({
   onOpenModels,
   memoryTargetId = null,
 }: {
+  workspaceId?: string | undefined;
   demo?: DemoState;
   client?: import("@omp-studio/client-contract").StudioClient;
   /** 当前 Runtime 审批模式；undefined = 无 Runtime 快照。 */

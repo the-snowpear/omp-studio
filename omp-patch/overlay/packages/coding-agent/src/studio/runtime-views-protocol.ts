@@ -1,3 +1,9 @@
+import {
+	isWorkbenchViewKind,
+	type WorkbenchView,
+	type WorkbenchViewKind,
+	type WorkbenchViewResults,
+} from "./generated/contracts/runtime-views";
 import type { ComposerMentionCategory, ComposerMentionResult } from "./generated/contracts/composer-mentions";
 import type { SessionRewindPreview } from "./generated/contracts/runtime-views";
 import { type ChromeRelayHostOperation, type ChromeRelayHostStatus } from "./chrome-relay-host-protocol";
@@ -69,6 +75,7 @@ export interface StudioAgentMessages {
 
 /** Transient reads, reversible close checks and media negotiation: no payload is persisted in the command ledger. */
 export type RuntimeViewOperation =
+	| { kind: "runtime.views.workbenchRead"; sessionId: string; read: WorkbenchView }
 	| Extract<ChromeRelayHostOperation, { kind: "browser.relayHost.status" }>
 	| ArchiveQueryOperation
 	| Extract<SelectiveCommitOperation, { kind: keyof SelectiveCommitQueryInputMap }>
@@ -113,6 +120,7 @@ export interface RuntimeViewResultMap
 		ModelServicesQueryResultMap,
 		SelectiveCommitQueryResultMap,
 		PromptHistoryQueryResultMap {
+	"runtime.views.workbenchRead": WorkbenchViewResults[WorkbenchViewKind];
 	"browser.relayHost.status": ChromeRelayHostStatus;
 	"composer.attachment.import": { uri: string; path: string; pending?: boolean };
 	"composer.mentions.read": ComposerMentionResult;
@@ -134,6 +142,7 @@ export interface RuntimeViewResultMap
 	"live.webrtc.release": LiveAudioState;
 }
 export const RUNTIME_VIEW_KINDS = [
+	"runtime.views.workbenchRead",
 	"browser.relayHost.status",
 	...ARCHIVE_QUERY_KINDS,
 	...SELECTIVE_COMMIT_QUERY_KINDS,
@@ -167,6 +176,19 @@ const COMPOSER_MENTION_CATEGORIES = new Set<string>(["files", "models", "chat", 
 const MAX_ATTACHMENT_CHUNK_BASE64 = 768 * 1024;
 
 export function validateRuntimeViewOperation(operation: Record<string, unknown>): void {
+	if (operation.kind === "runtime.views.workbenchRead") {
+		const read = operation.read as Record<string, unknown> | undefined;
+		if (
+			typeof operation.sessionId !== "string" ||
+			!operation.sessionId ||
+			!read ||
+			typeof read.kind !== "string" ||
+			!isWorkbenchViewKind(read.kind) ||
+			(read.sessionId !== undefined && read.sessionId !== operation.sessionId)
+		)
+			throw new Error("Invalid workbench read");
+		return;
+	}
 	if (operation.kind === "session.rewind.preview") {
 		if (
 			typeof operation.sessionId !== "string" ||

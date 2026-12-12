@@ -612,7 +612,7 @@ index 1e110f2dba..acc7919835 100644
  	identity: OAuthAccountIdentity,
  	limits: UsageLimit[] | undefined,
 diff --git a/packages/coding-agent/src/config/model-registry.ts b/packages/coding-agent/src/config/model-registry.ts
-index 5d1bcb004b..4d2b405b64 100644
+index 5d1bcb004b..85c51bb577 100644
 --- a/packages/coding-agent/src/config/model-registry.ts
 +++ b/packages/coding-agent/src/config/model-registry.ts
 @@ -181,7 +181,12 @@ import {
@@ -663,6 +663,31 @@ index 5d1bcb004b..4d2b405b64 100644
  	#withDetectedEndpointTypes(
  		overlays: CustomModelOverlay[],
  		targets: ReadonlyMap<string, EndpointProbeTarget>,
+@@ -1535,8 +1567,13 @@ export class ModelRegistry {
+ 	 * when the in-memory catalog is already current. Rejects when the offline
+ 	 * rebuild fails.
+ 	 */
+-	async refreshIfStale(): Promise<boolean> {
+-		if (this.#owner) return this.#owner.refreshIfStale();
++	async refreshIfStale(localOnly = false): Promise<boolean> {
++		if (this.#owner) return this.#owner.refreshIfStale(localOnly);
++		if (localOnly) {
++			if (this.#modelsConfigFile.getMtimeMs() === this.#lastStaticLoadMtime) return false;
++			await this.refresh("offline");
++			return true;
++		}
+ 		let changed = false;
+ 		if (this.#backgroundRefresh) {
+ 			await this.#backgroundRefresh;
+@@ -6063,7 +6100,7 @@ export interface ModelRegistryOwner {
+ 	/** {@link ModelRegistry.awaitBackgroundRefresh} on the owner. */
+ 	awaitBackgroundRefresh(): Promise<void>;
+ 	/** {@link ModelRegistry.refreshIfStale} on the owner. */
+-	refreshIfStale(): Promise<boolean>;
++	refreshIfStale(localOnly?: boolean): Promise<boolean>;
+ 	/** {@link ModelRegistry.awaitInitialBackgroundRefresh} on the owner. */
+ 	awaitInitialBackgroundRefresh(signal?: AbortSignal): Promise<void>;
+ }
 diff --git a/packages/coding-agent/src/daemon/modules/predict.ts b/packages/coding-agent/src/daemon/modules/predict.ts
 index 686df3574c..7b5171b56f 100644
 --- a/packages/coding-agent/src/daemon/modules/predict.ts

@@ -1,3 +1,5 @@
+import { useSecondaryOwner } from "./conversationWorkspace/secondaryOwner";
+import { useOwnerState } from "./conversationWorkspace/SessionSurface";
 import { secondaryRead } from "./conversationWorkspace/projectReads";
 import { WorkspaceTabs, WorkspacePanel } from "./workspaces/Workspace";
 import { DisassemblerPane } from "./capabilities/DisassemblerPane";
@@ -261,18 +263,21 @@ export function CapabilitiesPage({
   const scope = { workspaceId, sessionId, locale: resolvedLanguage };
   const skillSource = secondaryRead(client, "skills.get", scope, {});
   const mcpSource = secondaryRead(client, "mcp.get", scope, {});
-  const [skillRead, setSkillRead] = useState<{
+  const owner = useSecondaryOwner(client, workspaceId, sessionId, preview);
+  const currentSkills = useRef(skillSource);
+  currentSkills.current = skillSource;
+  const [skillRead, setSkillRead] = useOwnerState<{
     client: StudioClient;
     inventory: ExtensibilityReadModel;
     runtime?: { sessionId: string; identities: readonly RuntimeSkillIdentity[] };
-  } | undefined>(() => {
+  } | undefined>(owner, () => {
     const inventory = !preview && skillSource.peek();
     return inventory ? { client, inventory } : undefined;
   });
   const read = skillRead?.client === client ? skillRead : undefined;
   const inventory = read?.inventory;
   const runtimeSkills = read?.runtime?.sessionId === sessionId ? read?.runtime?.identities : undefined;
-  const [realLearnedSkills, setRealLearnedSkills] = useState<SkillPreview[]>([]);
+  const [realLearnedSkills, setRealLearnedSkills] = useOwnerState<SkillPreview[]>(owner, []);
   const [previewSkillOverrides, setPreviewSkillOverrides] = useState<Record<string, boolean | null>>({});
   const [forgetting, setForgetting] = useState<string>();
   const demoSkills = useMemo(() => preview ? previewSkills(zh).flatMap(skill => {
@@ -288,8 +293,8 @@ export function CapabilitiesPage({
   }) : inventory?.plugins.map(pluginToPreview) ?? [], [preview, previewPluginOverrides, inventory, zh]);
   const [previewMcpOverrides, setPreviewMcpOverrides] = useState<Record<string, Partial<Pick<PreviewMcp, "status" | "instructions">>>>({});
   const mcp = useMemo(() => preview ? createPreviewMcp(zh).map(server => ({ ...server, ...previewMcpOverrides[server.name] })) : [], [preview, previewMcpOverrides, zh]);
-  const [mcpServers, setMcpServers] = useState<McpServerRecord[]>(() => preview ? [] : [...(mcpSource.peek()?.servers ?? [])]);
-  const [commandManifest, setCommandManifest] = useState<OperatorCommandManifest | undefined>();
+  const [mcpServers, setMcpServers] = useOwnerState<McpServerRecord[]>(owner, () => preview ? [] : [...(mcpSource.peek()?.servers ?? [])]);
+  const [commandManifest, setCommandManifest] = useOwnerState<OperatorCommandManifest>(owner);
   const [loadError, setLoadError] = useState<LocalizedMessage | null>(null);
   const loadErrorText = loadError && (typeof loadError === "string" ? loadError : t(loadError.key, loadError.params));
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -351,7 +356,7 @@ export function CapabilitiesPage({
         return;
       }
       if (tab !== "skills" && tab !== "plugins") return;
-      const inventory = await skillSource.refresh();
+      const inventory = await currentSkills.current.refresh();
       if (epoch !== refreshEpoch.current) return;
       setSkillRead({ client, inventory });
       setLoadError(inventory.unavailableReason ?? null);
@@ -363,7 +368,7 @@ export function CapabilitiesPage({
       if (epoch === refreshEpoch.current) setLoadError(hostErrorMessage(error, "") ||
         { key: tab === "mcp" ? "capabilities.mcpReadFailed" : "skills.readFailed" });
     }
-  }, [client, preview, workspaceId, sessionId, tab, activeManifest, tab === "skills" ? undefined : resolvedLanguage]);
+  }, [client, preview, workspaceId, sessionId, tab, activeManifest, owner, tab === "skills" ? undefined : resolvedLanguage]);
 
   useEffect(() => {
     if (preview || tab !== "skills" || skillsView !== "learned" || !inventory) return;

@@ -452,6 +452,15 @@ test("keyless native models remain selectable and frozen pages cannot be changed
 		})) as ModelAvailablePage;
 		expect(complete.models.map(model => model.id)).toEqual(["alpha", "beta"]);
 		const first = await f.read();
+		const proof = (await f.service.available({
+			kind: "models.available.read",
+			sessionId: f.session.sessionId,
+			cursor: first.cursor,
+			limit: 0,
+		})) as ModelAvailablePage;
+		expect(proof.models).toEqual([]);
+		expect(proof.version).toBe(first.version);
+		expect(proof.nextCursor).toBeUndefined();
 		first.models[0]!.cost!.input = 999;
 		first.models[0]!.thinkingConfig!.efforts = ["max"];
 		const replay = await f.read(first.cursor);
@@ -617,5 +626,26 @@ test("large catalogs are bounded, old leases are evicted and expired cursors req
 		}
 	} finally {
 		store.clear();
+	}
+});
+
+test("a cursor check reuses the lease without polling or loading a catalog again", async () => {
+	const f = await fixture(true);
+	try {
+		const first = await f.read();
+		const registry = f.session.modelRegistry;
+		const original = registry.refreshIfStale.bind(registry);
+		let calls = 0;
+		registry.refreshIfStale = async localOnly => {
+			calls++;
+			expect(localOnly).toBe(true);
+			return original(localOnly);
+		};
+		await f.read(first.nextCursor);
+		expect(calls).toBe(0);
+		await f.read();
+		expect(calls).toBe(1);
+	} finally {
+		await f.close();
 	}
 });

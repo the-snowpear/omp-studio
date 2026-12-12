@@ -1,3 +1,4 @@
+import { readWorkbench } from "../workbenchRead";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { CommandInput } from "@omp-studio/client-contract";
 import type { ModelPresetResult, ModelPresetRow, SessionOptionsResultMap, StudioSettingScope } from "@omp-studio/studio-protocol";
@@ -77,7 +78,7 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
   useEffect(() => { epoch.current++; lock.current = false; setBusy(false); setError(""); setResult(undefined); setConfirm(undefined); setSelected(undefined); setRows(preview ? structuredClone(PREVIEW_MODEL_PRESETS) : []); return () => { epoch.current++; }; }, [sessionId, preview]);
   useEffect(() => {
     if (preview || !visible || !enabled || !sessionId) return; let active = true;
-    void invoke("models.presets.list", { sessionId }).then(value => { if (active) setRows(value.presets); }).catch(cause => { if (active) setError(hostErrorMessage(cause, zh ? "预设读取失败" : "Cannot read presets")); });
+    void readWorkbench(client, "models.presets.list", { sessionId }, capabilities).then(value => { if (active) setRows(value.presets); }).catch(cause => { if (active) setError(hostErrorMessage(cause, zh ? "预设读取失败" : "Cannot read presets")); });
     return () => { active = false; };
   }, [preview, visible, enabled, sessionId, invoke, zh]);
   const apply = async () => {
@@ -94,7 +95,7 @@ export function ModelPresetsPane({ client, sessionId, available, visible = true,
         const outcome = await invoke(confirm.kind, { sessionId: sessionId!, name: confirm.name });
         if (generation !== epoch.current) return; setResult(outcome);
         if (confirm.kind === "models.presets.save") setName("");
-        const value = await invoke("models.presets.list", { sessionId: sessionId! }); if (generation === epoch.current) setRows(value.presets);
+        const value = await readWorkbench(client, "models.presets.list", { sessionId: sessionId! }, capabilities); if (generation === epoch.current) setRows(value.presets);
       }
       if (generation === epoch.current) { setSelected(confirm.kind === "models.presets.delete" ? undefined : confirm.name); setConfirm(undefined); }
     } catch (cause) { if (generation === epoch.current) setError(hostErrorMessage(cause, zh ? "预设操作失败" : "Preset operation failed")); }

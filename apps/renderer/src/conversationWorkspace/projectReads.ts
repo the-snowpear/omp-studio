@@ -1,6 +1,7 @@
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { ClientEvent, ConversationTranscriptReadPage, QueryInput, QueryName, QueryResult, SessionId, StudioClient, TokenUsageReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import type { Locale } from "../i18n/types";
+import { activeLanguage } from "../i18n";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { estimateValueBytes } from "../valueBytes";
 
@@ -138,7 +139,7 @@ export function readConnectionCached<T>(client: object, name: string, scope: Cac
   return task;
 }
 
-type SecondaryName = "models.get" | "skills.get" | "mcp.get" | "history.list" | "agents.definitions.get" | "session.lease.read" | "stats.dashboard";
+type SecondaryName = "models.get" | "skills.get" | "mcp.get" | "history.list" | "settings.registry.read" | "session.lease.read" | "stats.dashboard";
 type SecondaryScope = CacheScope & { locale: Locale };
 
 /** The route and its page share a single read, even if it finishes during page exit. */
@@ -435,7 +436,8 @@ export class ProjectReads {
     for (const key of this.owner.pending.keys()) if (key.startsWith(`${this.workspaceId}\0${prefix}`)) this.owner.pending.delete(key);
   }
   async read<K extends QueryName>(name: K, input: QueryInput<K>, background = false): Promise<QueryResult<K>> {
-    const key = `${this.workspaceId}\0${name}\0${JSON.stringify(input)}`, epoch = this.owner.epoch;
+    const locale = name === "skills.get" || name === "history.list" ? activeLanguage() : undefined;
+    const key = `${this.workspaceId}\0${name}\0${JSON.stringify([locale, input])}`, epoch = this.owner.epoch;
     const cached = this.owner.metadata.get(key);
     if (cached !== undefined) { sessionSwitchPerformance.mark("project.cache.hit"); return cached as QueryResult<K>; }
     const pending = this.owner.pending.get(key);

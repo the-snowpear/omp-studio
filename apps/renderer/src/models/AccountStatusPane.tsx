@@ -1,3 +1,4 @@
+import { readWorkbench } from "../workbenchRead";
 import { WorkspaceSection } from "../workspaces/Workspace";
 import { AppSelect } from "../AppSelect";
 import { AccountBudgetTable } from "./AccountBudgetTable";
@@ -127,16 +128,9 @@ export function AccountStatusPane({
         setStatus(previewStatus);
         return;
       }
-      const handle = await client.command(
-        supports("accounts.status.details") ? "accounts.status.details" : "accounts.status",
-        { refresh },
-      );
-      const result = await waitReceipt<{ result: AccountStatusResult }>(
-        client,
-        handle.requestId,
-        45000,
-      );
-      if (epoch === generation.current) setStatus(result.result);
+      const status = await readWorkbench(client, supports("accounts.status.details") ? "accounts.status.details" : "accounts.status",
+        { refresh }, capabilities, 45000);
+      if (epoch === generation.current) setStatus(status);
     } catch (cause) {
       if (epoch === generation.current) setError({ cause, operation: "load" });
     } finally {

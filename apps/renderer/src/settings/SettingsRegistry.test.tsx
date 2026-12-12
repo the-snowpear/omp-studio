@@ -38,6 +38,18 @@ function surface(client: StudioClient, group: ActiveSettingsGroup, language: "zh
   return <I18nProvider forcedLanguage={language}><PreviewModeProvider switchEnabled><SettingsRegistryProvider client={client} context={target}><SettingsRegistryPane group={group} fallback={<p>older-runtime</p>} /></SettingsRegistryProvider></PreviewModeProvider></I18nProvider>;
 }
 
+it.each([true, false])("reads settings through the negotiated channel (workbench views: %s)", async modern => {
+  const rows = [item("eval.envPassthrough.names", { type: "array", effectiveValue: ["CI"], configuredValue: ["CI"] })];
+  const { client, command } = clientFor(rows);
+  const query = vi.fn(async () => ({ items: rows, version: "1" }));
+  Object.assign(client, { query });
+  const capabilities = modern ? [...manifest.capabilities, { ...manifest.capabilities[0]!, id: "runtime.views.workbenchRead" }] : manifest.capabilities;
+  render(surface(client, "files", "en", { ...context, capabilities: { ...manifest, capabilities } }));
+  expect(await screen.findByRole("textbox", { name: "Eval environment variable allowlist" })).toBeTruthy();
+  expect(modern ? query : command).toHaveBeenCalledWith("settings.registry.read", { sessionId: "settings" });
+  expect(modern ? command : query).not.toHaveBeenCalled();
+});
+
 it("uses native metadata for an enum and writes the selected global/session scope", async () => {
   const { client, command } = clientFor([item("secrets.enabled", { type: "enum", tab: "permissions", defaultValue: "auto", effectiveValue: "auto", configuredValue: "auto", values: ["auto", "on", "off"] })]);
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");

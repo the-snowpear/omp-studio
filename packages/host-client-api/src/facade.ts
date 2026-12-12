@@ -511,7 +511,12 @@ export class StudioHostClientFacade implements ClientTransport {
     if (receipt.status === "completed" && /^(models\.|config\.)/.test(receipt.commandName)) this.#models.invalidateReads();
     if (receipt.status === "completed" && /^(models\.|skills\.|plugins\.|runtime\.install|config\.)/.test(receipt.commandName) &&
         receipt.commandName !== "skills.managed.list" && receipt.commandName !== "skills.managed.provenance") {
-      this.#options.projectReads?.invalidate();
+      const name = receipt.commandName;
+      if (name.startsWith("skills.") || name.startsWith("plugins.")) {
+        this.#options.projectReads?.invalidate("skills", "agents.definitions", "mcp");
+      } else {
+        this.#options.projectReads?.invalidate();
+      }
       this.#options.archiveTelemetry?.invalidate();
     }
     this.#terminalEmitted.add(requestId);

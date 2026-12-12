@@ -70,7 +70,7 @@ export class RuntimeModelSnapshotReads {
   }
 
   #check(target: RuntimeModelReadTarget, first: ModelAvailablePage) {
-    return target.read({ kind: "models.available.read", sessionId: target.sessionId, cursor: first.cursor });
+    return target.read({ kind: "models.available.read", sessionId: target.sessionId, cursor: first.cursor, limit: 0 });
   }
 
   async #consume(

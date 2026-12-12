@@ -411,7 +411,15 @@ export class StudioBridgeClient {
 
   async readRuntimeView<K extends RuntimeViewOperation["kind"]>(operation: Extract<RuntimeViewOperation, { kind: K }>): Promise<RuntimeViewResultMap[K]> {
     if (this.#state !== "ready" || this.#runtimeEpoch === undefined) throw new StudioHostError("OUTCOME_UNKNOWN", "Runtime view unavailable");
-    const receipt = await this.invoke({ type: "studio.request", requestId: (this.options.createRequestId ?? randomUUID)() as RequestId, runtimeEpoch: this.#runtimeEpoch, operation });
+    const supportsReads = this.#hello?.capabilityManifest.capabilities.some(row => row.id === "runtime.views.workbenchRead" && row.grade !== "unavailable");
+    if (operation.kind === "runtime.views.workbenchRead" && !supportsReads) {
+      throw new StudioHostError("CAPABILITY_UNAVAILABLE", "Runtime workbench queries are unavailable");
+    }
+    // Old snapshot readers only accept a bare cursor, even for a generation check.
+    const view = operation as RuntimeViewOperation;
+    const wire = view.kind === "models.available.read" && view.limit === 0 && !supportsReads
+      ? { kind: view.kind, sessionId: view.sessionId, cursor: view.cursor! } as const : view;
+    const receipt = await this.invoke({ type: "studio.request", requestId: (this.options.createRequestId ?? randomUUID)() as RequestId, runtimeEpoch: this.#runtimeEpoch, operation: wire });
     if (receipt.status !== "completed") {
       // Native cursor invalidation explicitly permits one bounded fresh read.
       // Keep that signal across the Bridge instead of losing it during error mapping.
