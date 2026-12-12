@@ -104,8 +104,10 @@ function TreeNodes({ nodes, depth, prefix, expanded, onToggle, onFile, onAction,
                   />
                 </span>
               </div>
-              <div className="tree-children" role="group">
-                {node.children ? <TreeNodes nodes={node.children} depth={depth + 1} prefix={path} expanded={expanded} onToggle={onToggle} onFile={onFile} onAction={onAction} onDrag={onDrag} fileMenu={fileMenu} /> : null}
+              <div className="tree-children" role="group" aria-hidden={!open} inert={!open || undefined}>
+                <div className="tree-children-inner">
+                  {node.children ? <TreeNodes nodes={node.children} depth={depth + 1} prefix={path} expanded={expanded} onToggle={onToggle} onFile={onFile} onAction={onAction} onDrag={onDrag} fileMenu={fileMenu} /> : null}
+                </div>
               </div>
             </div>
           );

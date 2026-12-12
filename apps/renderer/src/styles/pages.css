@@ -728,6 +728,8 @@ img.profile-edit-avatar-img { display: block; }
   border: 1px solid var(--border);
   border-radius: var(--r-8);
   margin-bottom: var(--sp-8);
+  transition: border-color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
 }
 .hist-row:hover,
 .hist-row:focus-within { border-color: var(--accent-border); }

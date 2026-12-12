@@ -205,7 +205,7 @@
    moving border instead of jumping from one state's position to the other's. */
 .app-rail {
   --rail-btn-size: 38px;
-  --rail-step: calc(var(--rail-btn-size) + var(--sp-4));
+  --rail-step: calc(var(--rail-btn-size) + var(--sp-8));
   --rail-surface: color-mix(in srgb, var(--bg-inset) 58%, var(--surface-2));
   --rail-handle-w: 18px;
   --rail-handle-h: 46px;
@@ -320,7 +320,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--sp-4);
+  gap: var(--sp-8);
   position: relative;
 }
 /* The sliding marker and the icon share a centre. The short line survives
@@ -355,13 +355,13 @@
 .app-rail-group {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-4);
+  gap: var(--sp-8);
 }
 .app-rail-sep {
   flex: none;
   width: 24px;
   height: 1px;
-  margin: var(--sp-6) 0;
+  margin: var(--sp-8) 0;
   background: var(--border-strong);
 }
 .app-rail-btn {
@@ -377,7 +377,7 @@
   z-index: 1;
   transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
-.app-rail-btn .icon { width: 18px; height: 18px; }
+.app-rail-btn .icon { width: 20px; height: 20px; }
 .app-rail-btn:not(.active):hover { background: var(--surface-hover); color: var(--text); }
 .app-rail-btn.active { color: var(--glyph-accent); --icon-face-opacity: 0.24; }
 

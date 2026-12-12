@@ -14,7 +14,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { createPortal } from "react-dom";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
 import { panelSize, SIDEBAR_LIMITS } from "../layout/workbenchLayout";
-import type { FormEvent as ReactFormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
+import type { FormEvent as ReactFormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import type { ClientBootstrap, SessionId, StudioClient, WorkspaceId, WorkspaceFileNode } from "@omp-studio/client-contract";
 import { AppIcon, Icon } from "../icons";
 import { MenuItem } from "../menus";
@@ -26,7 +26,7 @@ import { hostErrorMessage, waitReceipt } from "../hostError";
 import { EMPTY_EXPLORER_FILE_ACTIVITY } from "../conversation/explorerFileActivity";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { SidebarFooter } from "../SidebarFooter";
-import { MOTION_MS, transitionDelayMs, transitionMs } from "../motion";
+import { MOTION_MS, MOTION_SLACK_MS, motionReduced, transitionDelayMs, transitionMs } from "../motion";
 import { useAppUpdate } from "../settings/appUpdate";
 import { avatarInitial, useOperatorProfile } from "../settings/operatorProfile";
 import { getPreviewAppUpdate, getPreviewProjects, findPreviewProject } from "../preview/fixtures";
@@ -598,7 +598,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                     <button type="button" className="icon-btn" data-tip={t("shell.newChatInProject")} aria-label={t("shell.newChatInProject")} onClick={() => chrome.onStartChatInProject({ id: project.id, name: project.name })}><Icon name="plus" extra="sm" /></button>
                   </span>
                 </div>
-                {open ? (() => {
+                <ProjectFold open={open}>{() => {
                   const limit = chrome.projectThreadLimits[project.id] ?? PROJECT_THREADS_INITIAL;
                   const threads = project.threads.filter((thread) => !chrome.hiddenPreviewThreads.has(thread.id));
                   const rows = [
@@ -683,7 +683,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                     ) : null}
                     {!rows.length ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("home.noRecentSessions")}</p></div> : null}
                   </>);
-                })() : null}
+                }}</ProjectFold>
               </div>
             );
           }) : sidebarProjects.length ? (
@@ -724,7 +724,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                       <button type="button" className="icon-btn" data-tip={t("shell.newChatInProject")} aria-label={t("shell.newChatInProject")} onClick={() => chrome.onStartChatInProject({ id: workspace.workspaceId, name: workspace.name })}><Icon name="plus" extra="sm" /></button>
                     </span>
                   </div>
-                  {open ? (() => {
+                  <ProjectFold open={open}>{() => {
                     const limit = chrome.projectThreadLimits[workspace.workspaceId] ?? PROJECT_THREADS_INITIAL;
                     const historyState = chrome.projectHistories?.[workspace.workspaceId];
                     const page = historyState?.model?.entries ?? [];
@@ -942,7 +942,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
                       {historyState?.status === "error" && !rows.length && !total ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{historyState.error ?? t("history.catalogUnavailable")}</p></div> : null}
                       {historyState !== undefined && historyState.status === "ready" && !rows.length && !total ? <div className="empty" style={{ padding: "16px 8px" }}><p className="muted small">{t("home.noRecentSessions")}</p></div> : null}
                     </>);
-                  })() : null}
+                  }}</ProjectFold>
                 </div>
               );
             })
@@ -1324,5 +1324,59 @@ function SidebarFilesPanelBody({ id, visible, chrome, client }: { id: PanelId; v
         )}
       </div>
     </section>
+  );
+}
+
+/**
+ * Symmetrical expand/collapse fold for project thread lists: glides open and
+ * shut with the same grid-template-rows + staggered-item choreography as
+ * Explorer folders, unmounting after collapse finishes (or synchronously
+ * under reduced motion).
+ */
+function ProjectFold({ open, children }: { open: boolean; children: () => ReactNode }) {
+  const [mounted, setMounted] = useState(open);
+  const [expanded, setExpanded] = useState(open);
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      if (motionReduced()) {
+        setExpanded(true);
+        return;
+      }
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => setExpanded(true));
+      });
+      return () => {
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
+      };
+    }
+    if (motionReduced()) {
+      setExpanded(false);
+      setMounted(false);
+      return;
+    }
+    setExpanded(false);
+    const timer = window.setTimeout(() => setMounted(false), MOTION_MS.slower + MOTION_SLACK_MS);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  if (!mounted) return null;
+  return (
+    <div
+      className="project-body"
+      data-open={expanded ? "true" : "false"}
+      aria-hidden={!expanded}
+      inert={!expanded || undefined}
+      onTransitionEnd={(event) => {
+        if (!open && event.target === event.currentTarget && event.propertyName === "grid-template-rows") {
+          setMounted(false);
+        }
+      }}
+    >
+      <div className="project-body-inner">{children()}</div>
+    </div>
   );
 }

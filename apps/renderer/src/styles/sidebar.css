@@ -188,7 +188,7 @@
   gap: var(--sp-6);
   flex: 1;
   min-width: 0;
-  padding: 3px var(--sp-8);
+  padding: 4px var(--sp-8);
   border-radius: var(--r-8);
   cursor: pointer;
 }
@@ -209,13 +209,14 @@
    换为折叠箭头（chevron-d / chevron-r）。固定 14px 槽位 + 居中，图标切换时
    项目名不位移。 */
 .project-head .tw {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
 }
+.project-head .tw .icon { width: 15px; height: 15px; }
 .project-head .tw .tw-chev { display: none; }
 .project-head .tw .tw-folder {
   color: var(--icon-folder);
@@ -229,7 +230,7 @@
 .project-head-row:focus-within .tw .tw-chev { display: inline-flex; }
 .project-head .p-name {
   font-weight: var(--fw-semibold);
-  font-size: var(--fs-12);
+  font-size: calc(12.5px * var(--ui-font-scale));
   display: flex;
   align-items: center;
   gap: var(--sp-6);
@@ -597,6 +598,7 @@
   cursor: pointer;
   color: var(--text-2);
   position: relative;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 .tree-row:hover { background: var(--surface-hover); color: var(--text); }
 .tree-row[aria-selected="true"] {
@@ -609,7 +611,7 @@
 }
 .tree-row .tw { width: 14px; height: 14px; flex: none; color: var(--icon-muted); display: inline-flex; transition: color var(--dur-fast) var(--ease); }
 .tree-row:hover .tw { color: var(--icon); }
-.tree-row .tw .icon { width: 12px; height: 12px; transform: rotate(0deg); transform-origin: center; transition: transform var(--dur-fast) var(--ease-out); }
+.tree-row .tw .icon { width: 12px; height: 12px; transform: rotate(0deg); transform-origin: center; transition: transform var(--dur-slow) var(--ease-nav); }
 .tree-row.open > .tw .icon { transform: rotate(90deg); }
 .tree-row .fi { color: var(--icon); display: inline-flex; flex: none; }
 /* Folders carry a quiet violet-charcoal outline with a clean translucent
@@ -724,8 +726,69 @@
   inherits: false;
   initial-value: 0px;
 }
-.tree-children { display: none; }
-.tree-row.open + .tree-children { display: block; }
+/* 项目对话列表与 Explorer 文件夹共用同一套对称展开/收起 + 逐条差异入场动效：
+   容器用 grid-template-rows: 0fr <-> 1fr 丝滑推进/收回，子项按次序微滞后滑入，
+   收起时子项零延迟同步轻收，与容器折合保持一致节奏。 */
+.tree-children,
+.project-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows var(--dur-slower) var(--ease-nav),
+    opacity var(--dur) var(--ease-in),
+    visibility 0s var(--ease) var(--dur-slower);
+}
+.tree-row.open + .tree-children,
+.project-body[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows var(--dur-slower) var(--ease-nav),
+    opacity var(--dur-slow) var(--ease-out),
+    visibility 0s var(--ease);
+}
+.tree-children-inner,
+.project-body-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+.tree-children-inner > *,
+.project-body-inner > * {
+  opacity: 0;
+  transform: translate(calc(var(--shift-sm) * -1), calc(var(--shift-xs) * -1));
+  transition:
+    opacity var(--dur) var(--ease-in),
+    transform var(--dur) var(--ease-in);
+}
+.tree-row.open + .tree-children > .tree-children-inner > *,
+.project-body[data-open="true"] > .project-body-inner > * {
+  opacity: 1;
+  transform: translate(0, 0);
+  transition:
+    opacity var(--dur-slower) var(--ease-nav),
+    transform var(--dur-slower) var(--ease-nav);
+}
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(2),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(2) { transition-delay: calc(var(--dur-tactile) * 0.3); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(3),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(3) { transition-delay: calc(var(--dur-tactile) * 0.6); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(4),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(4) { transition-delay: calc(var(--dur-tactile) * 0.9); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(5),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(5) { transition-delay: calc(var(--dur-tactile) * 1.2); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(6),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(6) { transition-delay: calc(var(--dur-tactile) * 1.5); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(7),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(7) { transition-delay: calc(var(--dur-tactile) * 1.8); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(8),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(8) { transition-delay: calc(var(--dur-tactile) * 2.1); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(9),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(9) { transition-delay: calc(var(--dur-tactile) * 2.4); }
+.tree-row.open + .tree-children > .tree-children-inner > :nth-child(n+10),
+.project-body[data-open="true"] > .project-body-inner > :nth-child(n+10) { transition-delay: calc(var(--dur-tactile) * 2.7); }
 .tree-new-row {
   display: flex;
   align-items: center;
@@ -1058,12 +1121,12 @@
   align-items: center;
   gap: var(--sp-8);
   width: 100%;
-  height: 30px;
+  height: 32px;
   padding: 0 var(--sp-10);
   border-radius: var(--r-6);
   background: transparent;
   color: var(--text);
-  font-size: var(--fs-12);
+  font-size: calc(13px * var(--ui-font-scale));
   font-weight: var(--fw-regular);
   text-align: left;
   cursor: pointer;
@@ -1073,6 +1136,8 @@
 }
 .sb-actions .action-row:hover { background: var(--surface-hover); }
 .sb-actions .action-row .icon {
+  width: 16px;
+  height: 16px;
   color: var(--icon);
   flex: none;
   transition: color var(--dur-fast) var(--ease);
@@ -1096,11 +1161,11 @@
 }
 .sb-actions .action-row .meta .count {
   display: inline-flex; align-items: center; justify-content: center;
-  min-width: 18px; height: 18px; padding: 0 5px;
+  min-width: 19px; height: 19px; padding: 0 5px;
   border-radius: var(--r-full);
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: calc(10px * var(--text-font-scale)); font-weight: var(--fw-semibold);
+  font-size: var(--fs-11); font-weight: var(--fw-semibold);
   font-family: var(--font-mono);
 }
 .sb-actions .action-row .meta .chev {
@@ -1111,8 +1176,8 @@
 
 /* 新建对话：第一行，主操作。轻底微圆角容器承载加号，避免孤立高饱和细线漂浮在底色上。 */
 .sb-actions .new-convo-btn .icon {
-  width: 18px;
-  height: 18px;
+  width: 19px;
+  height: 19px;
   padding: 3px;
   margin: 0 -1px;
   border-radius: var(--r-4);
