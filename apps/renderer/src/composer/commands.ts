@@ -926,12 +926,6 @@ function resolveModeApplies(names: readonly string[]): string[] {
   return mutex === undefined ? solos : [...solos, mutex];
 }
 
-function lookupAvailable(name: string, catalog: readonly StudioSlashCommand[] | undefined, zh: boolean): StudioSlashCommand | undefined {
-  const command = lookupSlashCommand(name, catalog, zh);
-  if (command === undefined || command.availability !== "available") return undefined;
-  return command;
-}
-
 /**
  * Drop the leading `/{token}` (and one separator) from the first text node.
  * Capsules stay in place so `@path` / `[图N]` are not serialized twice.
@@ -955,13 +949,8 @@ export function stripLeadingSlashCommand(snapshot: ComposerSnapshot, commandToke
   return snapshotFromDoc({ nodes });
 }
 
-function appliesOf(names: readonly string[], catalog: readonly StudioSlashCommand[] | undefined, zh: boolean): SlashApply[] {
-  const apply: SlashApply[] = [];
-  for (const name of resolveModeApplies(names)) {
-    const command = lookupAvailable(name, catalog, zh);
-    if (command) apply.push({ command, args: "" });
-  }
-  return apply;
+function modeApply(command: StudioSlashCommand, objective: string): SlashApply {
+  return { command, args: command.name === "goal" ? objective : "" };
 }
 
 /** Decide whether sending a composer snapshot runs a builtin, applies a mode then prompts, or goes to the LLM. */
@@ -969,29 +958,30 @@ export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly S
   const peeled = splitModeChips(snapshot);
   const trimmed = peeled.snapshot.text.trim();
   const draft = parseSlashDraft(trimmed);
-  if (draftCanStart !== undefined && (draft?.name || peeled.names.length)) {
-    // An explicitly requested command (including a mode chip) must not turn into model text while a draft is binding.
-    const intents = resolveModeApplies(peeled.names);
-    if (draft?.name) intents.push(draft.name);
-    for (const name of intents) {
-      const row = lookupSlashCommand(name, catalog, zh);
-      const intent = row ?? lookupSlashCommand(name, undefined, zh);
-      if (intent && intent.availability !== "hidden" && (row?.availability !== "available" || (!draftCanStart && isSessionModeCommand(intent)))) {
-        return { kind: "execute", command: { ...intent, availability: "disabled" }, args: draft?.args ?? "" };
-      }
-    }
+  const resolve = (name: string) => {
+    const row = lookupSlashCommand(name, catalog, zh);
+    if (row?.availability === "available" && !(draftCanStart === false && isSessionModeCommand(row))) return row;
+    // In a cold draft, keep a known but unavailable command out of the prompt.
+    if (draftCanStart === undefined) return;
+    const intent = row ?? lookupSlashCommand(name, undefined, zh);
+    if (intent && intent.availability !== "hidden") return { ...intent, availability: "disabled" as const };
+  };
+  const chipApplies: SlashApply[] = [];
+  for (const name of resolveModeApplies(peeled.names)) {
+    const chip = resolve(name);
+    if (!chip) continue;
+    if (chip.availability === "disabled") return { kind: "execute", command: chip, args: "" };
+    chipApplies.push(modeApply(chip, draft ? "" : trimmed));
   }
-  const command = draft && draft.name.length > 0 ? lookupAvailable(draft.name, catalog, zh) : undefined;
-  const chipApplies = appliesOf(peeled.names, catalog, zh).map(step => !draft && step.command.name === "goal" ? { ...step, args: trimmed } : step);
-
+  const command = draft?.name ? resolve(draft.name) : undefined;
   if (command !== undefined && draft !== null) {
-    if (command.name === "btw" || command.ui === "local-files") return { kind: "execute", command, args: draft.args };
+    if (command.availability === "disabled" || command.name === "btw" || command.ui === "local-files") return { kind: "execute", command, args: draft.args };
     if (command.select === "chip") {
       if (isModeControlArgs(command, draft.args)) {
         return { kind: "execute", command, args: draft.args };
       }
       const next = stripLeadingSlashCommand(peeled.snapshot, draft.name);
-      const apply = [...chipApplies.filter((item) => item.command.name !== command.name), { command, args: command.name === "goal" ? next.text.trim() : "" }];
+      const apply = [...chipApplies.filter(item => item.command.name !== command.name), modeApply(command, next.text.trim())];
       if (snapshotIsEmpty(next)) return { kind: "execute", command, args: "" };
       return { kind: "apply-then-prompt", apply, snapshot: next };
     }

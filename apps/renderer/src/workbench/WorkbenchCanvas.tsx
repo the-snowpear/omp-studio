@@ -1847,33 +1847,31 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   // sendPrompt 与排队 flush 共用的发送路径。失败时置 composerError 并返回 false，
   // 草稿恢复方式由调用方决定（输入框草稿回填 vs 排队条目回队）。
   const dispatchPrompt = async (payload: ComposerSnapshot, options?: { readonly asFollowUp?: boolean; readonly waitForReady?: boolean; readonly clearComposer?: boolean }): Promise<boolean> => {
-    if (!promptDispatchGate.tryEnter()) return false;
     const plan = planComposerSend(payload, slashCatalog, zh, draftCanStart);
-    if (plan.kind === "execute" && plan.command.availability === "disabled") {
-      promptDispatchGate.leave();
-      return unavailableSlash(plan.command);
-    }
+    if (plan.kind === "execute" && plan.command.availability === "disabled") return unavailableSlash(plan.command);
+    if (!promptDispatchGate.tryEnter()) return false;
     const pendingDraft = options?.clearComposer && plan.kind !== "execute" && persistenceOwner
       ? { owner: persistenceOwner, snapshot: payload } : undefined;
     if (pendingDraft) pendingDraftPersistence.current = pendingDraft;
     if (options?.clearComposer) replaceDraft(emptySnapshot());
-    const settlePendingDraft = (publish = false) => {
+    const settlePendingDraft = () => {
       if (!pendingDraft || pendingDraftPersistence.current !== pendingDraft) return;
       pendingDraftPersistence.current = undefined;
-      if (publish && persistenceOwnerRef.current === pendingDraft.owner) {
+      if (persistenceOwnerRef.current === pendingDraft.owner) {
         onComposerDraftChange?.(pendingDraft.owner, takeComposerSnapshot());
       }
     };
     let awaitingReceipt = false;
     let handled = false;
     let retryPayload = payload;
-    let optimisticRequestId: string | undefined;
     let pendingMessage: PendingUser | undefined;
     let pendingEngine = convoRef.current.engine;
     let readySessionId: SessionId | undefined;
     const targetSessionId = selectedSessionId as SessionId | undefined;
     const targetThreadId = selectedThreadId;
-    const targetChanged = (createdSessionId?: string) => promptTargetChanged({ sent: { selectedSessionId: targetSessionId, selectedThreadId: targetThreadId }, current: selectedTargetRef.current, createdSessionId });
+    const targetChanged = (createdSessionId?: string) => promptTargetChanged({
+      sent: { selectedSessionId, selectedThreadId }, current: selectedTargetRef.current, createdSessionId,
+    });
     const restoreClearedDraft = (createdSessionId?: string) => {
       // A failed legacy preset can adopt the session without returning its ID. The draft owner still identifies its editor.
       const sameUnboundOwner = targetSessionId === undefined && createdSessionId === undefined && persistenceOwner !== undefined;
@@ -1938,9 +1936,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       const outbound = promptInputOf(outboundPayload);
       const commandName = options?.asFollowUp === true || plan.kind === "follow-up" ? "core.followUp" : "core.prompt";
       if (hasPrompt && commandName === "core.prompt") {
-        optimisticRequestId = `optimistic:${Date.now()}:${nextOptimisticPromptId++}`;
-        const pending: PendingUser = {
-          requestId: optimisticRequestId,
+        pendingMessage = {
+          requestId: `optimistic:${Date.now()}:${nextOptimisticPromptId++}`,
           text: outbound.text,
           draft: payload.text,
           status: "pending",
@@ -1950,10 +1947,10 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         const initialPhase: PromptSendPhase = sessionCreating === true || startingDraft || resumed
           ? "starting"
           : "sending";
-        pendingMessage = pending;
-        pendingEngine.trackPending(pending);
-        setOptimisticPrompt({ pending, phase: initialPhase });
+        pendingEngine.trackPending(pendingMessage);
+        setOptimisticPrompt({ pending: pendingMessage, phase: initialPhase });
       }
+      const optimisticRequestId = pendingMessage?.requestId;
       setSending(true);
       if (options?.waitForReady === true && waitForNewSession !== undefined) {
         const ready = await sessionWait(() => waitForNewSession());
@@ -1981,16 +1978,16 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       if (targetSessionId !== undefined && retryDraftPreset) await sessionWait(() => retryDraftPreset(targetSessionId));
       const preparedId = targetSessionId ?? readySessionId ?? snapshot?.sessionId;
       const checkTarget = () => {
-        if (targetChanged(targetSessionId === undefined ? preparedId : undefined) || (plan.kind === "apply-then-prompt" && differentLiveSession(preparedId))) {
+        if (targetChanged(preparedId) || (plan.kind === "apply-then-prompt" && differentLiveSession(preparedId))) {
           throw new Error(zhRef.current ? "发送期间已切换会话，本次发送已取消。" : "The session changed while sending; send cancelled.");
         }
       };
-      checkTarget();
-      pendingEngine = convoRef.current.engine;
       if (plan.kind === "apply-then-prompt") {
+        const prepare = preparedId ? async () => preparedId : undefined;
         for (const step of plan.apply) {
           checkTarget();
-          if (await sessionWait(() => runSlashCommand(step.command, step.args, undefined, preparedId ? async () => preparedId : undefined))) continue;
+          pendingEngine = convoRef.current.engine;
+          if (await sessionWait(() => runSlashCommand(step.command, step.args, undefined, prepare))) continue;
           failPending(zhRef.current ? `未能应用 /${step.command.name}，消息未发送。` : `Could not apply /${step.command.name}; message not sent.`);
           return false;
         }
@@ -2006,7 +2003,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           : current);
       }
       // A row action can rebind this client while the mode receipt (or a frame) is pending.
-      if (plan.kind === "apply-then-prompt") checkTarget();
+      checkTarget();
+      pendingEngine = convoRef.current.engine;
       const handle = await sessionWait(() => client.command(commandName, outbound));
       const boundSessionId = (readySessionId ?? targetSessionId ?? client.getState?.()?.entities.snapshot?.sessionId) as SessionId | undefined;
       if (boundSessionId !== undefined) rememberSubmittedPrompt(boundSessionId);
@@ -2032,7 +2030,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
         promptUnsub.current?.();
         promptUnsub.current = undefined;
         if (receipt.phase === "completed") {
-          settlePendingDraft(true);
+          settlePendingDraft();
           const terminal = selectComposerTerminal(commands, handle.requestId);
           const result = terminal?.status === "completed" ? terminal.result : undefined;
           const started = result && typeof result === "object" && "started" in result ? result.started : undefined;
@@ -2040,17 +2038,15 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
             setSubmittedPrompt(current => current ? { ...current, submitted: true } : current);
             onComposerSubmitted?.(boundSessionId, acceptedPromptTitle);
           }
-          if (optimisticRequestId !== undefined) {
-            if (started === false) {
-              convoRef.current.dropPending(optimisticRequestId);
-              setOptimisticPrompt((current) => current?.pending.requestId === optimisticRequestId ? undefined : current);
-            }
+          if (started === false && optimisticRequestId !== undefined) {
+            convoRef.current.dropPending(optimisticRequestId);
+            setOptimisticPrompt(current => current?.pending.requestId === optimisticRequestId ? undefined : current);
           }
           return;
         }
         const message = receipt.phase === "failed" ? receipt.error.message : receipt.reason;
         restoreClearedDraft(boundSessionId);
-        settlePendingDraft(true);
+        settlePendingDraft();
         failPending(message);
         if (!pendingMessage) setComposerError(message);
       };
@@ -2068,7 +2064,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     } finally {
       if (!awaitingReceipt) {
         if (!handled) restoreClearedDraft(readySessionId);
-        settlePendingDraft(true);
+        settlePendingDraft();
       }
       promptDispatchGate.leave();
       setSending(false);
@@ -2354,21 +2350,18 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     if (!steerNowEnabled) return;
     setSending(true);
     try {
-      const planned = planComposerSend(snapshotOfEntry(target), slashCatalog, zh);
+      const planned = planComposerSend(snapshotOfEntry(target), slashCatalog, zh, draftCanStart);
       if (planned.kind === "execute") {
         setComposerError(zhRef.current ? "当前回合进行中，斜杠指令请等结束后再发。" : "A turn is running; wait until it finishes before sending slash commands.");
         return;
       }
-      let outboundPayload = snapshotOfEntry(target);
       if (planned.kind === "apply-then-prompt") {
         for (const step of planned.apply) {
           const ok = await sessionWait(() => runSlashCommand(step.command, step.args));
           if (!ok) return;
         }
-        outboundPayload = planned.snapshot;
-      } else {
-        outboundPayload = planned.snapshot;
       }
+      const outboundPayload = planned.snapshot;
       const outbound = promptInputOf(outboundPayload);
       // A waiting approval would hold the steer; deny it first, as OMP does when the user types.
       if (pendingInteraction?.kind === "approval" && !(await sessionWait(() => respond("cancel")))) return;
@@ -2531,7 +2524,6 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
     return false;
   }
   async function runSlashCommand(command: StudioSlashCommand, args: string, images?: readonly PromptImageInput[], prepare = () => prepareComposerSession(new AbortController().signal)): Promise<boolean> {
-    if (draftCanStart === false && isSessionModeCommand(command)) return unavailableSlash(command);
     const expected = selectedTargetRef.current;
     let preparedSessionId: string | undefined;
     let ok = false;
@@ -3441,7 +3433,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                   {...(executionMatches && snapshot !== undefined && (!draftPresetEditable || selectedSessionId !== undefined) ? { snapshot } : {})}
                   can={can}
                   canStartSession={canPrepareModel}
-                  {...(workspaceId === undefined ? {} : { workspaceId })}
+                  workspaceId={workspaceId}
                   draftEditable={draftPresetEditable}
                   {...(draftPreset === undefined ? {} : { draftPreset })}
                   {...(onDraftPresetChange === undefined ? {} : { onDraftPresetChange })}

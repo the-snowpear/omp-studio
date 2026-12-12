@@ -95,28 +95,19 @@ export function getConnectionCached<T>(client: object, name: string, scope: Cach
   const owner = cacheOwner(client);
   return owner?.metadata.get(connectionKey(owner, client, name, scope)) as T | undefined;
 }
-/** Cache only a projection of an independent view read; the caller still receives its own result. */
-export function rememberConnectionDisplay<T>(client: object, name: string, scope: { workspaceId: string; locale: Locale }, read: Promise<T>, project: (value: T) => unknown, ttl: number): (() => void) | undefined {
+/** Only the latest independent read may publish display data. Invalidation also clears pending slots. */
+export function beginConnectionDisplay(client: object, name: string, scope: { workspaceId: string; locale: Locale }, read: Promise<unknown>, ttl: number) {
   const owner = cacheOwner(client);
   if (!owner) return;
-  // The first read can start before bootstrap announces this connection's epoch.
-  // Invalidation clears pending; a newer read of this slot also supersedes this one.
+  // Bootstrap may announce the first authority epoch during this read. Compute the cache key on completion.
   const slot = `${scope.workspaceId}\0${name}\0display:${scope.locale}`;
-  owner.retainRoot();
-  let released = false;
-  const release = () => {
-    if (released) return;
-    released = true;
-    if (owner.pending.get(slot) === task) owner.pending.delete(slot);
+  owner.pending.set(slot, read);
+  return (project?: () => unknown) => {
+    if (owner.pending.get(slot) !== read) return;
+    owner.pending.delete(slot);
+    if (project && cacheOwner(client) === owner) owner.metadata.set(connectionKey(owner, client, name, scope), project(), ttl);
     owner.releaseRoot();
   };
-  const task = read.then(value => {
-    if (owner.pending.get(slot) !== task || cacheOwner(client) !== owner) return;
-    const display = project(value);
-    if (display !== undefined) owner.metadata.set(connectionKey(owner, client, name, scope), display, ttl);
-  }).catch(() => {}).finally(release);
-  owner.pending.set(slot, task);
-  return release;
 }
 export function invalidateConnectionCached(client: object, workspaceId: string, prefix: string): void {
   const owner = cacheOwner(client);

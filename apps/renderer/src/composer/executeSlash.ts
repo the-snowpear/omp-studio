@@ -45,7 +45,8 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
   const execute = resolveSlashExecute(command, args, context.zh);
   if (execute.kind === "none") return false;
   if (execute.kind === "error") { context.onBindError(execute.error); return false; }
-  if (context.fromUnboundDraft && isSessionModeCommand(command) && (execute.kind !== "typed" || execute.name !== command.typed?.name)) {
+  const coldMode = context.fromUnboundDraft && isSessionModeCommand(command);
+  if (coldMode && (execute.kind !== "typed" || execute.name !== command.typed?.name)) {
     context.onBindError(context.zh ? "此操作需要会话中已有的目标。" : "This action requires an existing goal in a session.");
     return false;
   }
@@ -81,7 +82,7 @@ export async function executeSlashCommand(command: StudioSlashCommand, args: str
     );
     if (!bound.ok) { context.onBindError(bound.error); return false; }
     const sessionId = await context.prepareSession?.() ?? context.sessionId;
-    if (context.fromUnboundDraft && isSessionModeCommand(command)) {
+    if (coldMode) {
       // The cold menu is an intent, not a grant from the newly attached Runtime.
       const [manifest, capabilities] = await Promise.all([
         context.client.query("commands.getManifest", {}), context.client.query("capabilities.get", {}),

@@ -14,7 +14,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
-import { connectionDisplaySource, getConnectionCached, rememberConnectionDisplay } from "./conversationWorkspace/projectReads";
+import { beginConnectionDisplay, connectionDisplaySource, getConnectionCached } from "./conversationWorkspace/projectReads";
 
 import type {
   CommandInput,
@@ -481,15 +481,18 @@ export function ComposerModelPicker({
   /** Increment to open the model menu from `/model`. */
   openNonce?: number;
 }) {
-  const { scope, isCurrent } = useSessionLifetime();
+  const { scope } = useSessionLifetime();
   const [menu, setMenu] = useOwnerState<MenuKind>(scope, "none");
   const [menuRefresh, setMenuRefresh] = useOwnerState(scope, 0);
   const { t, resolvedLanguage } = useI18n();
   const displaySource = connectionDisplaySource(preview ? undefined : client);
   const generation = useSyncExternalStore(displaySource.subscribe, displaySource.getSnapshot);
-  const subject = snapshot?.sessionId ?? refreshKey;
+  // Refresh localized draft errors without clearing the current model name or thinking choices.
   const draftLocale = snapshot ? undefined : resolvedLanguage;
-  const readScope = useMemo(() => ({}), [scope, client, displaySource, generation, workspaceId, preview, subject, snapshot?.runtimeId, snapshot?.runtimeEpoch]);
+  const subject = snapshot?.sessionId ?? refreshKey;
+  const readScope = useMemo(() => ({}), [
+    scope, client, displaySource, generation, workspaceId, preview, subject, snapshot?.runtimeId, snapshot?.runtimeEpoch,
+  ]);
   const [realData, setRealData] = useOwnerState<ModelConfigReadModel | null>(readScope, null);
   const [loadError, setLoadError] = useOwnerState<unknown>(readScope, null);
   const [loading, setLoading] = useOwnerState(readScope, false);
@@ -499,9 +502,8 @@ export function ComposerModelPicker({
   const [previewTaskPick, setPreviewTaskPick] = useOwnerState<ComposerPick | null>(scope, null);
   const [selecting, setSelecting] = useOwnerState(scope, false);
   const zh = resolvedLanguage === "zh";
-  const language = useMemo(() => ({ locale: resolvedLanguage }), [resolvedLanguage]);
-  const languageRef = useRef(language);
-  languageRef.current = language;
+  const languageRef = useRef(resolvedLanguage);
+  languageRef.current = resolvedLanguage;
   const previewData = useMemo(() => preview ? createPreviewModelConfig(zh) : null, [preview, zh]);
   const view = useConversationView();
   const coldDraft = draftEditable && !snapshot && (!view || isUnboundDraftRef(view.document.ref));
@@ -526,43 +528,33 @@ export function ComposerModelPicker({
   // 取数：挂载、切预览、切对话（refreshKey）、打开菜单时都刷新，
   // 保证菜单关闭状态下 pill 标签也跟随当前数据源。
   useEffect(() => {
+    if (preview) return;
     let cancelled = false;
-    if (preview) {
-      setRealData(null);
-      setLoadError(null);
-      setLoading(false);
-      return () => {
-        cancelled = true;
-      };
-    }
     setLoading(true);
     setLoadError(null);
-    const requestedLanguage = languageRef.current;
+    const locale = resolvedLanguage;
     const read = client.query("models.get", {});
-    const releaseDisplay = workspaceId ? rememberConnectionDisplay(client, DRAFT_CATALOG, { workspaceId, locale: requestedLanguage.locale }, read,
-      next => !cancelled && isCurrent() && requestedLanguage === languageRef.current ? configuredPickerCatalog(next) : undefined,
-      DRAFT_CATALOG_TTL) : undefined;
-    const finishRead = () => {
-      if (cancelled || !isCurrent()) return false;
-      if (generation !== displaySource.getSnapshot()) return false; // The subscription schedules its replacement.
-      if (requestedLanguage !== languageRef.current) {
+    const finishDisplay = workspaceId
+      ? beginConnectionDisplay(client, DRAFT_CATALOG, { workspaceId, locale }, read, DRAFT_CATALOG_TTL)
+      : undefined;
+    const finish = (next: ModelConfigReadModel | null, error: unknown) => {
+      if (cancelled || generation !== displaySource.getSnapshot()) return;
+      if (locale !== languageRef.current) {
         setMenuRefresh(value => value + 1);
-        return false;
+        return;
       }
+      finishDisplay?.(next ? () => configuredPickerCatalog(next) : undefined);
+      if (next) {
+        providerIconStore(false).remember(next.providers);
+        setRealData(next);
+      }
+      setLoadError(error);
       setLoading(false);
-      return true;
     };
-    read.then(next => {
-      if (!finishRead()) return;
-      providerIconStore(false).remember(next.providers);
-      setRealData(next);
-      setLoadError(next.unavailableReason ?? null);
-    }).catch((error: unknown) => {
-      if (finishRead()) setLoadError(error);
-    });
+    read.then(next => finish(next, next.unavailableReason ?? null), error => finish(null, error));
     return () => {
       cancelled = true;
-      releaseDisplay?.();
+      finishDisplay?.();
     };
   }, [readScope, menuRefresh, refreshKey, draftLocale]);
 
