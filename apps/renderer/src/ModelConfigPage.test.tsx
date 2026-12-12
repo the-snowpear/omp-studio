@@ -16,6 +16,7 @@ import type {
 import type { ModelAuthProvider, ModelAuthProvidersResult, ModelProviderRoster } from "@omp-studio/studio-protocol";
 
 import { ModelConfigPage } from "./ModelConfigPage";
+import { bindConnectionReads } from "./conversationWorkspace/projectReads";
 import { I18nProvider } from "./i18n";
 import { PreviewModeProvider } from "./preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "./preview/mode";
@@ -46,8 +47,7 @@ afterEach(() => {
 
 const T0 = "2026-08-20T00:00:00.000Z";
 
-/* Mounting the whole page brings the CodeMirror YAML editor with it, which is
-   slow enough under a loaded parallel suite to trip the 5s default. */
+// Editor interactions load CodeMirror on demand.
 vi.setConfig({ testTimeout: 30_000 });
 
 function gateway(): ModelProviderRecord {
@@ -266,6 +266,41 @@ function fakeClient(probe: ModelDiscoveryResult | Error = PROBE_OK, modelConfig?
     readonly command: ReturnType<typeof vi.fn>;
   };
 }
+
+it("shows cached providers during revalidation, then applies the new authoritative roster", async () => {
+  const client = fakeClient();
+  const model = { ...readModel(), availability: { status: "verified", source: "runtime" } } as const;
+  const next = Promise.withResolvers<ModelConfigReadModel>();
+  const models = vi.fn().mockResolvedValueOnce(model).mockReturnValue(next.promise);
+  client.query.mockImplementation(async name => name === "models.get" ? models() : { agents: [] });
+  bindConnectionReads(client, { subscribe: () => () => {} } as unknown as StudioClient);
+  const page = <ModelConfigPage client={client} sessionId="same" workspaceId="project" runtimeAvailable />;
+  const first = render(page);
+  await screen.findByText("Company Gateway");
+  first.unmount();
+  const second = render(page);
+  expect(screen.getByText("Company Gateway")).toBeTruthy();
+  expect(second.container.querySelector(".pv-list.is-pending")).toBeNull();
+  expect(models).toHaveBeenCalledTimes(2);
+  next.resolve({ ...model, contentHash: "updated", providers: [{ ...gateway(), name: "Updated Gateway" }] });
+  await screen.findByText("Updated Gateway");
+  expect(client.command).not.toHaveBeenCalled();
+  expect(client.query.mock.calls.filter(([name]) => name === "agents.definitions.get")).toHaveLength(2);
+});
+
+it("uses one legacy model read for an unverified connected roster across tab changes", async () => {
+  const client = fakeClient(PROBE_OK, { ...readModel(), availability: { status: "unverified", source: "none" } });
+  Object.assign(client, { getState: () => ({ commands: {
+    "req-runtime.models.list": { status: "completed", result: { result: { models: [], total: 0 } } },
+  } }) });
+  render(<ModelConfigPage client={client} sessionId="old" runtimeAvailable />);
+  await waitFor(() => expect(client.command).toHaveBeenCalledWith("runtime.models.list", { limit: 200 }));
+  fireEvent.click(document.getElementById("mcTabRoles")!);
+  await screen.findByRole("tabpanel", { name: /角色/ });
+  fireEvent.click(document.getElementById("mcTabProviders")!);
+  await screen.findByText("Company Gateway");
+  expect(client.command.mock.calls.filter(([name]) => name === "runtime.models.list")).toHaveLength(1);
+});
 
 it("saves only the edited global provider limit from the main form while a session override is active", async () => {
   const key = "providers.maxInFlightRequests";

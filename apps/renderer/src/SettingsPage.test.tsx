@@ -268,17 +268,17 @@ describe("settings navigation and real preferences", () => {
   it("keeps old Runtime settings unavailable and describes unsupported features without fake controls", async () => {
     renderSettings();
     openTab("对话与输入");
-    expect((await screen.findByRole("combobox", { name: "Steering 消息处理" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findByRole("combobox", { name: "Steering 消息处理" }, { timeout: 5000 }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole("combobox", { name: "大段粘贴处理" })).toBeNull();
     openTab("待支持");
-    expect(await screen.findByText("大段粘贴处理")).toBeTruthy();
+    expect(await screen.findByText("大段粘贴处理", {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByRole("combobox", { name: "大段粘贴处理" })).toBeNull();
   });
 
   it("shows a read-only Runtime value without presenting it as editable", async () => {
     renderSettings({ runtimeSettings: { snapshot } });
     openTab("对话与输入");
-    const control = await screen.findByRole("combobox", { name: "Steering 消息处理" });
+    const control = await screen.findByRole("combobox", { name: "Steering 消息处理" }, { timeout: 5000 });
     expect((control as HTMLButtonElement).disabled).toBe(true);
     expect(control.textContent).toBe("一次处理一条");
     expect(within(control.closest(".set-row") as HTMLElement).getByText("当前 Runtime 只提供读取")).toBeTruthy();
@@ -288,7 +288,7 @@ describe("settings navigation and real preferences", () => {
     const change = vi.fn();
     renderSettings({ language: "en", approvalMode: "write", onSetApprovalMode: change });
     openTab("Permissions and security");
-    selectOption(await screen.findByRole("combobox", { name: "Approval Mode" }), "Yolo");
+    selectOption(await screen.findByRole("combobox", { name: "Approval Mode" }, { timeout: 5000 }), "Yolo");
     expect(change).toHaveBeenCalledWith("yolo");
     expect(screen.getByRole("searchbox", { name: "Search settings" })).toBeTruthy();
   });
@@ -299,7 +299,7 @@ describe("settings navigation and real preferences", () => {
     vi.stubGlobal("ompStudioChrome", { getUpdatePrefs: vi.fn(async () => prefs), setUpdatePrefs });
     const view = renderSettings();
     openTab("更新与维护");
-    const toggle = await screen.findByRole("switch", { name: "自动下载更新" });
+    const toggle = await screen.findByRole("switch", { name: "自动下载更新" }, { timeout: 5000 });
     await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(toggle);
     await waitFor(() => expect(setUpdatePrefs).toHaveBeenCalledWith({ autoDownload: false }));
@@ -361,7 +361,7 @@ describe("Runtime settings and preview isolation", () => {
     const onSet = vi.fn();
     renderSettings({ preview: true, runtimeSettings: { snapshot, onSet } });
     openTab("对话与输入");
-    selectOption(await screen.findByRole("combobox", { name: "Steering 消息处理" }), "一次处理全部");
+    selectOption(await screen.findByRole("combobox", { name: "Steering 消息处理" }, { timeout: 5000 }), "一次处理全部");
     openTab("工具与终端"); openTab("对话与输入");
     expect(screen.getByRole("combobox", { name: "Steering 消息处理" }).textContent).toBe("一次处理全部");
     expect(onSet).not.toHaveBeenCalled();

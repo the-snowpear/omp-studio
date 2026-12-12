@@ -179,11 +179,25 @@ describe("CapabilitiesPage", () => {
     expect((screen.getByRole("switch",{name:"启用 MCP 服务器指令：legacy"}) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("keeps preview MCP instructions local", async () => {
-    const client=renderPage({preview:true});fireEvent.click(screen.getByRole("tab",{name:/^MCP/}));
-    const toggle=screen.getAllByRole("switch",{name:/^启用 MCP 服务器指令：/})[0]!;fireEvent.click(toggle);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");expect(client.command).not.toHaveBeenCalled();expect(client.query).not.toHaveBeenCalled();
+  it("keeps preview MCP instructions local across live language changes", () => {
+    const client = fakeClient({});
+    window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+    const page = (language: "zh" | "en") => <I18nProvider forcedLanguage={language}>
+      <PreviewModeProvider switchEnabled><CapabilitiesPage client={client} /></PreviewModeProvider>
+    </I18nProvider>;
+    const view = render(page("zh"));
+    fireEvent.click(screen.getByRole("tab", { name: /^MCP/ }));
+    const toggle = screen.getAllByRole("switch", { name: /^启用 MCP 服务器指令：/ })[0]!;
+    fireEvent.click(toggle);
+    view.rerender(page("en"));
+    expect(screen.getAllByRole("switch", { name: /^Enable MCP server instructions/ })[0]).toBe(toggle);
+    view.rerender(page("zh"));
+    expect(screen.getAllByRole("switch", { name: /^启用 MCP 服务器指令：/ })[0]).toBe(toggle);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(client.command).not.toHaveBeenCalled();
+    expect(client.query).not.toHaveBeenCalled();
   });
+
   it("opens a skill directory in preview without calling Host", async () => {
     const client = renderPage({ preview: true });
     fireEvent.click(screen.getByRole("button", { name: "打开来源目录：mermaid-verify" }));

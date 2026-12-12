@@ -58,7 +58,7 @@ Renderer (apps/renderer)
 
 语义命令与 query 的权威名单：`packages/client-contract/src/operations.ts`。
 Runtime `kind` 的权威名单：`packages/studio-protocol/src/contracts/commands.ts`。
-Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为 `facade/{runtime,history,models,workspace,evaluations}.ts`，共享状态 `facade/shared.ts`，订阅与诊断 `facade/{runtime-events,runtime-diagnostics}.ts`。Runtime Workbench 分发在 overlay `workbench-protocol.ts` 与 `services/workbench-service.ts`，契约镜像由 `scripts/sync-studio-protocol.mjs` 生成。
+Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为 `facade/{runtime,history,models,workspace,evaluations}.ts`，共享状态 `facade/shared.ts`，订阅与诊断 `facade/{runtime-events,runtime-diagnostics}.ts`。高频只读操作由 Renderer `workbenchRead.ts` 根据 `runtime.views.workbenchRead` 选择查询或兼容命令，Host 入口为 `facade/runtime.ts`。Runtime Workbench 分发在 overlay `workbench-protocol.ts` 与 `services/workbench-service.ts`，契约镜像由 `scripts/sync-studio-protocol.mjs` 生成。
 
 ## 包职责
 
@@ -111,7 +111,7 @@ Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为
 | 光效（关／柔和／标准／绚丽） | `styles/light.css`、`lux/{lightLevel,activity}.ts`、`lux/{LuxOrbit,LuxAmbient,LuxSpotlight}.tsx`、`settings/LocalSettings.tsx`、`perf/tiers.css`；定调页 `apps/renderer/light-lab.html`（源码 `lightLab/main.tsx`） | `data-light` 写在 `<html>`，只叠加光不改底样式；L2 起移除，L1 静止，高对比/有壁纸关闭环境光 |
 | 窗口配色与焦点 | `dock/{windowTint.ts,WindowFrame.tsx,DockDragPreview.tsx,dock.css}`、`conversationWorkspace/{Header,Tabs,Workspace}.tsx`、`conversationWorkspace/{drag.ts,workspace.css}` | 对话按打开顺序取色、工具按类型取色；标题栏、浮窗标签与拖动预览共用色调，深浅主题与真实/预览一致 |
 | 首窗、启动画面与挂载 | Desktop `composition.ts`、`deferred-transport.ts`；Renderer `apps/renderer/index.html`、`apps/renderer/public/boot-guard.js`、`{desktop-entry.ts,bootSplash.ts,bootSplash.css,main.tsx,App.tsx}` | 窗口与 Host 并行启动；活动工作台提交首屏后撤下启动画面，浮窗与嵌入页跳过；缺桥显示 `Unavailable` |
-| 壳布局、侧栏、底栏、路由 | `App.tsx`、`SecondaryPage.tsx`、`workbench/{AppShell,WorkbenchCanvas,AppTopbar,BottomPanelChrome}.tsx`、`workbench/sessionActions.ts`、`sidebar/{AppSidebar,WorkspaceTree}.tsx`、`conversationWorkspace/{PersistentWorkbenchShell,SessionSurface}.tsx`、`DeferredPanel.tsx`、`pageIntents.ts`、`shellModelLoader.ts`、`history/useSessionRename.ts`、`git/useWorkbenchBranches.ts`、`files/useWorkspaceFileActions.ts` | 首页、历史、统计与重面板按首次可见懒加载；二级页头由 `SecondaryPage` 持有；草稿、共享读取与稳定 Dock 宿主由独立服务持有 |
+| 壳布局、侧栏、底栏、路由 | `App.tsx`、`SecondaryPage.tsx`、`workbench/{AppShell,WorkbenchCanvas,AppTopbar,BottomPanelChrome}.tsx`、`workbench/sessionActions.ts`、`sidebar/{AppSidebar,WorkspaceTree}.tsx`、`conversationWorkspace/{PersistentWorkbenchShell,SessionSurface}.tsx`、`DeferredPanel.tsx`、`secondaryPanels.ts`、`conversationWorkspace/{projectReads,secondaryOwner}.ts`、`pageIntents.ts`、`shellModelLoader.ts`、`history/useSessionRename.ts`、`git/useWorkbenchBranches.ts`、`files/useWorkspaceFileActions.ts` | 首页、历史、统计与重面板按首次可见懒加载；二级页头由 `SecondaryPage` 持有，见[二级页性能验收](secondary-pages-perf-results.md)；草稿、共享读取与稳定 Dock 宿主由独立服务持有 |
 | 动效体系 | `styles/tokens.css`（Motion 段）、`styles/motion.css`、`motion.ts`、`pageTransition.ts`、`themeTransition.ts` | 纵深竖向、同级横向、离场短一档；减弱动效统一收口到 `data-perf-tier~="L1"`，`perf/tiers.css` 仅保留 L2/L3 少画规则 |
 | 独立页面与工作台显隐 | `conversationWorkspace/{Workspace,Context}.tsx`、`conversationWorkspace/pageMotion.ts`、`conversationWorkspace/workspace.css`、`workbench/AppShell.tsx`、`App.css` | 独立页保留全局导航，工作台共享栏与外置工具宿主同钟退场；返回复用原宿主、草稿与布局 |
 | 可折叠主导航 / 头像交接 / 更新入口 | `NavRail.tsx`、`useIdentityFlight.tsx`、`SidebarFooter.tsx`、`motion.ts`、`workbench/AppShell.tsx`、`sidebar/AppSidebar.tsx`、`styles/sidebar.css`、`HomePage.tsx`、`icons.tsx` | 左侧 56px icon rail 与顶部标签同步；收起时头像与 OMP 状态经 `useIdentityFlight` 幽灵动画交接到 `.sb-footer`；展开/折回期间逐帧 `dock.hosts.flush()`，幽灵与卸载走 WAAPI 不进 React state |
@@ -131,7 +131,7 @@ Facade 组合入口：`packages/host-client-api/src/facade.ts`；领域分发为
 | 工作台使用教程 / 启动提示 | `onboarding/{OnboardingHost,OnboardingTour,scenes}.tsx`、`onboarding/{timelines.ts,onboardingState.ts,onboarding.css}`、`StartupNotice.tsx`、`settings/startupNotice.ts`；Desktop `app-menu-shared.ts`、`platform/app-menu.ts` | 首次进入自动弹出 8 步无文字画布教程（完成写 `omp.onboarding.completed`，帮助菜单可重开）；启动提示「不再提醒」只写 localStorage |
 | 预览开关与 Fixture 壳 | `preview/{mode.ts,PreviewContext.tsx,fixtures.ts,surfaces.tsx,btwPreview.ts,conversationFixtures.ts,conversationScenarios.ts,ContentGallerySamples.tsx,changeDiffsPreview.ts,nativeToolGallery.ts}`、`apps/renderer/preview-app-harness.html` | `PREVIEW_MODE_SWITCH_ENABLED` 唯一开关；新读表面必须同时接真实与预览，`?marks=off` 隐藏演示标记；内容图鉴（t15）覆盖全部工具/GFM/流式/GLB 样例 |
 
-模块内部分工：模型配置草稿/发现/控件位于 `models/config/`；Agent Hub 投影/能力/导航/卡片/详情位于 `agents/hub/`；桌面网页活动节流位于 `apps/desktop/src/managed-browser-activity.ts`（30 秒闲置宽限）。
+模块内部分工：模型配置草稿/发现/控件位于 `models/config/`，认证与思考选项位于 `models/config/modelOptions.ts`，模型页演示入口为 `preview/modelPage.ts`；Agent Hub 投影/能力/导航/卡片/详情位于 `agents/hub/`；桌面网页活动节流位于 `apps/desktop/src/managed-browser-activity.ts`（30 秒闲置宽限）。
 
 ## 对话与 Composer
 
