@@ -12,8 +12,8 @@
 | **侧栏项目模型** | **统一项目列表**：侧栏「项目与对话」、顶栏项目菜单、Composer 项目菜单统一展示本机、SSH 与 WSL 项目，无需再经「此计算机」切换才能看到远程项目。 |
 | **离线持久化与点击重连** | 本机记住已打开的远程项目元数据（`workspaceId`、`name`、`root`、`lastOpenedAt`、所属 `profileId`），重启或断线后仍在侧栏可见并带离线态徽标；点击离线项目或「新建对话」自动触发 SSH/WSL 连接并恢复项目与历史会话；离线项目支持「从侧栏移除」清理本地记录。 |
 | **创建项目入口升级** | 将现有「创建项目」弹窗（侧栏 `+`、应用菜单「新建项目」、Composer 项目菜单共用）重构升级为独立组件 `CreateProjectDialog`，内置分段切换：**本机** / **SSH 远程** / **WSL**（Windows 下显示）。SSH 分段支持选已有连接或内联新建连接 → 连接/密码/环境准备 → 浏览或输入远端绝对目录 → 选填项目名 → 创建并打开。 |
-| **主机药丸徽标与视觉区分** | **SSH** 使用紫色药丸徽标 + 服务器图标，**WSL** 使用蓝灰/靛青区分色药丸 + 分层图标；全链路覆盖：顶栏面包屑、独立/浮动对话窗口标题栏、窗口标签与最小化胶囊、侧栏远程项目行（子会话行不重复显示）；移除顶栏/浮动标题栏冗余的纯文本 `· connection` 后缀。 |
-| **状态动效与交互** | 连接/恢复/同步/等待确认：辉光脉冲动效（集中于 `styles/motion.css`，`L1`/减弱动效自动静帧）；已连接：静态紫色/靛青；响应迟缓：琥珀脉冲；断开/失败：克制灰红离线态。悬停显示脱敏后的完整目标（如 `user@host:port`）与状态；顶栏与窗口标题栏点击徽标弹出**轻量连接控制卡**（查看详情、联网出口、一键重连/取消恢复/断开/导入 Runtime）；侧栏徽标仅展示与悬停提示。 |
+| **主机标识** | 侧栏项目行左侧显示系统或发行版图标，右侧常驻灰色主机名。子会话行不重复显示。顶栏面包屑、对话窗口标题栏、窗口标签与最小化胶囊保留 SSH 紫色、WSL 靛青色徽标。 |
+| **状态动效与交互** | 连接/恢复/同步/等待确认：辉光脉冲动效（集中于 `styles/motion.css`，`L1`/减弱动效自动静帧）；已连接：静态紫色/靛青；响应迟缓：琥珀脉冲；断开/失败：克制灰红离线态。悬停显示脱敏后的完整目标（如 `user@host:port`）与状态；顶栏与窗口标题栏点击徽标弹出**轻量连接控制卡**（查看详情、联网出口、一键重连/取消恢复/断开/导入 Runtime）；侧栏用灰度图标表示断开或失败，连接过程中显示小转圈，响应迟缓时显示警告图标。悬停或键盘聚焦项目行可查看完整目标与连接状态。 |
 | **存量组件收口** | 抽取共享的 `SshConnectionForm` 与 `RemoteDirectoryBrowser` 供 `CreateProjectDialog` 与 `ExecutionTargetPicker` 复用；工作台路由下已连接且健康时由顶栏紫色徽标取代冗余的 `.remote-scope-label` 静态条，保留恢复/降级/断线/Host 重启横幅与二级页位置提示。 |
 | **失败隔离与安全底线** | SSH/WSL 连接、部署或目录注册失败时留在明确错误态，**严禁悄悄回落到本机**；标题、徽标、Tooltip、本地项目缓存与日志中**严禁泄露密码、私钥、askpass 票据或远端 token**。 |
 
@@ -84,7 +84,7 @@ export interface RemoteApi {
   - `resolveRemoteBadgeState(status)`：映射 `connected` / `pulsing` / `degraded` / `offline`。
   - `buildRemoteBadgeTooltip(profile, status, zh)`：生成完整悬停提示文案。
 - `apps/renderer/src/workspaces/RemoteHostPill.tsx`：
-  - 支持 `size="default" | "compact"`、`interactive` 开关（顶栏/窗口标题栏点击弹出轻量连接控制卡 Popover，侧栏/窗口标签/最小化胶囊只展示与悬停）。
+  - 支持 `size="default" | "compact"`、`interactive` 开关（顶栏/窗口标题栏点击弹出轻量连接控制卡 Popover，窗口标签/最小化胶囊只展示与悬停）。
   - 连接控制卡支持：重连 / 取消恢复 / 重新同步 / 重新检查远端网络 / 导入签名 Runtime / 选择远端目录 / 断开（不停止任务）。
 - `apps/renderer/src/styles/motion.css` & `apps/renderer/src/workspaces/ssh.css`：
   - 集中定义 `@keyframes omp-remote-glow` 与 `:root[data-perf-tier~="L1"]` 静帧回退，遵守 `check-renderer-motion.mjs`。
@@ -109,7 +109,7 @@ export interface RemoteApi {
 - `apps/renderer/src/workspaces/ExecutionTargets.tsx`：
   - 维护跨目标 `catalogs` 缓存（本机 + 已连接远端 `workspaces.list`），暴露 `catalogs`、`rememberWorkspace`、`forgetRemoteWorkspace`、`openRemoteWorkspace` 等统一动作。
 - `apps/renderer/src/sidebar/AppSidebar.tsx`、`apps/renderer/src/workbench/AppShell.tsx`：
-  - 统一渲染本机 + SSH + WSL 项目列表；远程/WSL 项目行带紧凑 `RemoteHostPill`；
+  - 本机项目显示文件夹，SSH 和 WSL 项目复用 `RemoteTargetIcon`。系统未知时回退到服务器或分层图标，主机名始终显示在右侧。
   - 跨主机点击直接切入或按需连接（点击离线项目自动触发连接并恢复项目/历史，展示连接态反馈，失败绝不切回本机）；
   - 离线远程项目展开显示连接提示，右键/`⋯` 菜单支持「连接并打开」「从侧栏移除」。
 - `apps/renderer/src/workbench/AppTopbar.tsx`、`apps/renderer/src/conversationWorkspace/{Header,Tabs,hosts,Workspace}.tsx`、`apps/renderer/src/workbench/WorkbenchCanvas.tsx`、`apps/renderer/src/workspaces/RemoteScopeNotice.tsx`：

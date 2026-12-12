@@ -1173,9 +1173,13 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   }, [projectHistoryCache, t]);
 
   useEffect(() => {
+    if (!previewMode.preview) return;
+    setExplorerOpen(true);
+    setProjectListExpanded(true);
+  }, [scope, previewMode.preview, previewProjectId]);
+
+  useEffect(() => {
     if (previewMode.preview) {
-      setExplorerOpen(true);
-      setProjectListExpanded(true);
       const project = findPreviewProject(previewProjectId, zh);
       if (project) setSelectedProject({ id: project.id, name: project.name });
       return;

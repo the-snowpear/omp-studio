@@ -14,7 +14,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { createPortal } from "react-dom";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
 import { panelSize, SIDEBAR_LIMITS } from "../layout/workbenchLayout";
-import type { FormEvent as ReactFormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject } from "react";
+import type { FormEvent as ReactFormEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import type { ClientBootstrap, SessionId, StudioClient, WorkspaceId, WorkspaceFileNode } from "@omp-studio/client-contract";
 import { AppIcon, Icon } from "../icons";
 import { MenuItem } from "../menus";
@@ -50,8 +50,9 @@ import { snapshotFrom } from "../workbench/shellState";
 import { AppMenu, ThreadActionMenuItems, ThreadRowMenu } from "../workbench/menus";
 import { CopySessionMenuItem } from "../composer/SessionReferences";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
-import { RemoteHostPill } from "../workspaces/RemoteHostPill";
-import { buildRemoteHostBadge } from "../workspaces/remoteHostBadge";
+import { RemoteTargetIcon } from "../workspaces/RemoteHostLabel";
+import { buildRemoteHostBadge, type RemoteHostBadgeInfo } from "../workspaces/remoteHostBadge";
+import { previewProjectHostBadge } from "../preview/remoteProjects";
 import { unifiedProjectKey, type UnifiedProjectItem } from "../workspaces/unifiedProjects";
 import { previewSessionId } from "../preview/fixtures";
 import { PROJECT_THREADS_INITIAL, PROJECT_THREADS_QUERY_MAX } from "../workbench/sessionSelection";
@@ -60,6 +61,45 @@ import { fileManagerName } from "../platformCopy";
 import type { SelectedProject } from "../workbench/sessionSelection";
 
 const noSelectionSubscription = () => () => {};
+
+function ProjectHead({ name, badge, open, current, connecting, onClick, children }: {
+  name: string;
+  badge?: RemoteHostBadgeInfo | undefined;
+  open: boolean;
+  current: boolean;
+  connecting?: boolean;
+  onClick: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <button
+      className="project-head"
+      type="button"
+      aria-expanded={open}
+      aria-current={current ? "page" : undefined}
+      aria-description={badge?.tooltip}
+      data-tip={badge ? `${name} · ${badge.tooltip}` : undefined}
+      data-remote-tone={badge?.tone}
+      onClick={onClick}
+    >
+      <span className="tw" aria-hidden="true">
+        <span className="tw-folder">
+          {badge ? <RemoteTargetIcon icon={badge.icon} size="sm" /> : <Icon name={open ? "folder-open" : "folder"} extra="sm" />}
+        </span>
+        <span className="tw-chev"><Icon name={open ? "chevron-d" : "chevron-r"} extra="sm" /></span>
+      </span>
+      <span className="p-label">
+        <span className="p-name ellipsis">{name}</span>
+        {badge ? <span className="p-host ellipsis">{badge.name}</span> : null}
+      </span>
+      <span className="project-flags">
+        {connecting || badge?.tone === "pulsing" ? <span className="spinner" aria-hidden="true" /> : null}
+        {badge?.tone === "degraded" ? <Icon name="alert" extra="sm" /> : null}
+        {children}
+      </span>
+    </button>
+  );
+}
 
 /** 左栏底部用户区（rail 收起时的回退位置）用的 Runtime 状态文案与语气。 */
 function runtimeStatusLabel(runtime: ClientBootstrap["runtime"] | undefined, t: (k: string) => string): { text: string; tone: "ok" | "warn" | "err" } {
@@ -592,49 +632,19 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, onO
             return (
               <div className="project" key={project.id}>
                 <div className="project-head-row" onContextMenu={(event) => openRowMenuAtCursor(event, `project:${project.id}`)}>
-                  <button
-                    className="project-head"
-                    type="button"
-                    aria-expanded={open}
-                    aria-current={chrome.previewProjectId === project.id ? "page" : undefined}
+                  <ProjectHead
+                    name={project.name}
+                    badge={project.remote ? previewProjectHostBadge(project.remote, zh) : undefined}
+                    open={open}
+                    current={chrome.previewProjectId === project.id}
                     onClick={() => {
                       if (chrome.previewProjectId !== project.id) chrome.onSelectProject({ id: project.id, name: project.name });
                       else chrome.onToggleProject({ id: project.id, name: project.name });
                     }}
                   >
-                    {/* 左侧图标位：默认文件夹（展开 folder-open / 收起 folder），
-                        悬停整行时换为折叠箭头（chevron-d / chevron-r） */}
-                    <span className="tw">
-                      <span className="tw-folder"><Icon name={open ? "folder-open" : "folder"} extra="sm" /></span>
-                      <span className="tw-chev"><Icon name={open ? "chevron-d" : "chevron-r"} extra="sm" /></span>
-                    </span>
-                    <span className="p-name">{project.name}</span>
-                    {project.remote ? (
-                      <RemoteHostPill
-                        size="compact"
-                        badge={buildRemoteHostBadge(
-                          {
-                            id: project.remote.targetId,
-                            kind: project.remote.kind,
-                            distro: project.remote.distro,
-                            name: project.remote.name,
-                            host: project.remote.host,
-                            user: project.remote.user,
-                            port: project.remote.port,
-                            platform: project.remote.platform,
-                            arch: project.remote.arch,
-                          },
-                          { id: project.remote.targetId, state: project.remote.state, platform: project.remote.platform, arch: project.remote.arch, message: project.remote.message },
-                          zh,
-                          { isPreview: true },
-                        )}
-                      />
-                    ) : null}
-                    <span className="project-flags">
-                      {project.running ? <span className="dot green pulse" aria-hidden="true" /> : null}
-                      {project.dirty > 0 ? <span className="muted tiny">{project.dirty}</span> : null}
-                    </span>
-                  </button>
+                    {project.running ? <span className="dot green pulse" aria-hidden="true" /> : null}
+                    {project.dirty > 0 ? <span className="muted tiny">{project.dirty}</span> : null}
+                  </ProjectHead>
                   {/* 悬停浮现的操作区：项目菜单与新建会话。 */}
                   <span className="p-actions">
                     {projectMenu({ id: project.id, name: project.name }, open, true)}
@@ -745,24 +755,14 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, onO
                 return (
                   <div className="project" key={item.key}>
                     <div className="project-head-row" onContextMenu={(event) => openRowMenuAtCursor(event, projectMenuId)}>
-                      <button
-                        className="project-head"
-                        type="button"
-                        aria-expanded={open}
-                        aria-current={item.active ? "page" : undefined}
+                      <ProjectHead
+                        name={item.name}
+                        badge={item.badge}
+                        open={open}
+                        current={item.active}
+                        connecting={connectingThis}
                         onClick={toggle}
-                      >
-                        <span className="tw">
-                          <span className="tw-folder">
-                            {connectingThis
-                              ? <span className="spinner" aria-hidden="true" />
-                              : <Icon name={item.targetKind === "wsl" ? "layers" : item.targetKind === "ssh" ? "server" : open ? "folder-open" : "folder"} extra="sm" />}
-                          </span>
-                          <span className="tw-chev"><Icon name={open ? "chevron-d" : "chevron-r"} extra="sm" /></span>
-                        </span>
-                        <span className="p-name ellipsis">{item.name}</span>
-                        {item.badge ? <RemoteHostPill badge={item.badge} size="compact" /> : null}
-                      </button>
+                      />
                       <span className="p-actions">
                         <ThreadRowMenu
                           id={projectMenuId}
@@ -812,26 +812,16 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, onO
               return (
                 <div className="project" key={item.key}>
                   <div className="project-head-row" onContextMenu={(event) => openRowMenuAtCursor(event, `project:${workspace.workspaceId}`)}>
-                    <button
-                      className="project-head"
-                      type="button"
-                      aria-expanded={open}
-                      aria-current={chrome.selectedProject?.id === workspace.workspaceId ? "page" : undefined}
+                    <ProjectHead
+                      name={workspace.name}
+                      badge={item.badge}
+                      open={open}
+                      current={chrome.selectedProject?.id === workspace.workspaceId}
                       onClick={() => chrome.onToggleProject({ id: workspace.workspaceId, name: workspace.name })}
                     >
-                      {/* 左侧图标位：默认文件夹（展开 folder-open / 收起 folder），
-                          悬停整行时换为折叠箭头（chevron-d / chevron-r） */}
-                      <span className="tw">
-                        <span className="tw-folder"><Icon name={open ? "folder-open" : "folder"} extra="sm" /></span>
-                        <span className="tw-chev"><Icon name={open ? "chevron-d" : "chevron-r"} extra="sm" /></span>
-                      </span>
-                      <span className="p-name ellipsis">{workspace.name}</span>
-                      {item.badge ? <RemoteHostPill badge={item.badge} size="compact" /> : null}
-                      <span className="project-flags">
-                        {runningCount > 0 ? <span className="chip green xs" aria-label={zh ? `运行 ${runningCount}` : `${runningCount} running`}>{runningCount}</span> : null}
-                        {waitingCount > 0 ? <span className="chip amber xs" aria-label={zh ? `等待 ${waitingCount}` : `${waitingCount} waiting`}>{waitingCount}</span> : null}
-                      </span>
-                    </button>
+                      {runningCount > 0 ? <span className="chip green xs" aria-label={zh ? `运行 ${runningCount}` : `${runningCount} running`}>{runningCount}</span> : null}
+                      {waitingCount > 0 ? <span className="chip amber xs" aria-label={zh ? `等待 ${waitingCount}` : `${waitingCount} waiting`}>{waitingCount}</span> : null}
+                    </ProjectHead>
                     {/* 悬停浮现的操作区：项目菜单与新建会话。 */}
                     <span className="p-actions">
                       {projectMenu({ id: workspace.workspaceId, name: workspace.name }, open, false)}

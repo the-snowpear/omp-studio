@@ -205,9 +205,7 @@
 .project-head-row:hover .p-actions,
 .project-head-row:focus-within .p-actions { display: inline-flex; }
 .p-actions .icon-btn { width: 20px; height: 20px; }
-/* 左侧图标位：默认显示文件夹图标（展开 folder-open / 收起 folder），悬停整行时
-   换为折叠箭头（chevron-d / chevron-r）。固定 14px 槽位 + 居中，图标切换时
-   项目名不位移。 */
+/* 本机文件夹与远端系统图标共用一个槽位，悬停或聚焦时原位切换为展开箭头。 */
 .project-head .tw {
   width: 14px;
   height: 14px;
@@ -217,20 +215,34 @@
   flex: none;
 }
 .project-head .tw .tw-chev { display: none; }
-.project-head .tw .tw-folder { color: var(--text-3); }
+.project-head .tw .tw-folder { display: inline-flex; color: var(--text-3); }
+.project-head .tw .brand { width: 14px; height: 14px; color: var(--text); }
+.project-head[data-remote-tone="offline"] .tw-folder { filter: grayscale(1) contrast(0.65); }
+.project-head[data-remote-tone="offline"] .brand { color: var(--text-faint); }
 .project-head .tw .tw-chev { color: var(--glyph-faint); }
 .project-head-row:hover .tw .tw-folder,
 .project-head-row:focus-within .tw .tw-folder { display: none; }
 .project-head-row:hover .tw .tw-chev,
 .project-head-row:focus-within .tw .tw-chev { display: inline-flex; }
+.project-head .p-label {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+  flex: 1;
+}
 .project-head .p-name {
   font-weight: var(--fw-semibold);
   font-size: var(--fs-12);
-  display: flex;
-  align-items: center;
-  gap: var(--sp-6);
+  text-align: left;
   min-width: 0;
   flex: 1;
+}
+.project-head .p-host {
+  max-width: 46%;
+  color: var(--text-3);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-regular);
 }
 .project-head .p-icon {
   width: 16px;
@@ -240,6 +252,8 @@
   object-fit: contain;
 }
 .project-flags { display: flex; align-items: center; gap: var(--sp-6); margin-left: auto; flex: none; }
+.project-flags:empty { display: none; }
+.project-head[data-remote-tone="degraded"] .project-flags > .icon { color: var(--amber); }
 
 .thread {
   display: flex;

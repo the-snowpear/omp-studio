@@ -247,6 +247,8 @@ describe("conversation windows", () => {
     const connectButton = () => wslRow().querySelector<HTMLButtonElement>(".sb-remote-offline-row")!;
     await act(async () => { updateAppSettings({ language: "zh" }); });
     expect(connectButton().textContent).toContain("点击连接以查看历史会话");
+    expect(sidebarProject("WSL project").textContent).toContain("Test distro");
+    expect(sidebarProject("WSL project").getAttribute("aria-description")).toContain("已断开");
     expect(remote.connect).not.toHaveBeenCalled();
     fireEvent.click(connectButton());
     await within(wslRow()).findByText("无法连接到 Test distro。请重试连接以查看历史会话。");
@@ -254,6 +256,7 @@ describe("conversation windows", () => {
     expect(remote.query.mock.calls.some(([id, request]) => id === remote.wsl && request.queryName === "history.list")).toBe(false);
     await act(async () => { updateAppSettings({ language: "en" }); });
     expect(connectButton().textContent).toContain("Connect to view conversation history");
+    expect(sidebarProject("WSL project").getAttribute("data-tip")).toContain("Disconnected");
     await act(async () => { updateAppSettings({ language: "zh" }); });
     expect(connectButton().textContent).toContain("点击连接以查看历史会话");
     expect(sidebarProject("WSL project").getAttribute("aria-expanded")).toBe("true");
@@ -261,6 +264,7 @@ describe("conversation windows", () => {
 
     fireEvent.click(connectButton());
     await within(wslRow()).findByText("WSL conversation 1");
+    expect(sidebarProject("WSL project").getAttribute("aria-description")).toContain("已连接");
     expect(remote.connect).toHaveBeenCalledTimes(2);
     expect(remote.connect).toHaveBeenNthCalledWith(1, remote.wsl, undefined);
     expect(remote.connect).toHaveBeenNthCalledWith(2, remote.wsl, undefined);
@@ -282,6 +286,10 @@ describe("conversation windows", () => {
     await within(sidebarProject("prod-api").closest<HTMLElement>(".project")!).findByText("Investigate remote gRPC pool timeout alert");
     fireEvent.click(sidebarProject("ml-worker"));
     await within(sidebarProject("ml-worker").closest<HTMLElement>(".project")!).findByText("Verify CUDA inference throughput in WSL");
+    fireEvent.click(sidebarProject("ml-worker"));
+    await act(async () => { updateAppSettings({ language: "zh" }); });
+    expect(sidebarProject("ml-worker").getAttribute("aria-expanded")).toBe("false");
+    expect(sidebarProject("ml-worker").getAttribute("data-tip")).toContain("已连接");
     expect(document.documentElement.dataset.previewMarks).toBe(marks ? "on" : "off");
     expect(sidebarProject("SSH project")).toBeUndefined();
     expect(remote.query).not.toHaveBeenCalled();

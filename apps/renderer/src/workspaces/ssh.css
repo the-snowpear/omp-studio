@@ -687,7 +687,6 @@
   font-size: var(--fs-11);
   overflow-wrap: anywhere;
 }
-.project-head .remote-host-pill { margin-left: var(--sp-4); }
 .tb-crumb .remote-host-pill { margin-right: var(--sp-4); }
 .cw-window-crumb .remote-host-pill,
 .cw-window-source .remote-host-pill,
