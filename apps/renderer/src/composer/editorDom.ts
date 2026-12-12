@@ -86,10 +86,16 @@ export function syncChipTruncation(root: ParentNode): void {
   }
 }
 
+/** Capability pills share one icon per capability so they read as switches, not files. */
+function capabilityIconName(kind: "browser" | "computer" | "integration"): Parameters<typeof iconSvg>[0] {
+  return kind === "browser" ? "globe" : kind === "computer" ? "monitor" : "plug";
+}
+
 export function createChipElement(chip: ComposerChip, document: Document, zh: boolean): HTMLSpanElement {
   const span = document.createElement("span");
-  span.className = `cm-chip cm-chip-${chip.kind}`;
+  span.className = `cm-chip cm-chip-${chip.kind}${chip.capability ? ` cm-chip-capability capability-${chip.capability.kind}` : ""}`;
   span.contentEditable = "false";
+  if (chip.capability) span.dataset.capability = chip.capability.kind === "integration" ? `int:${chip.capability.name}` : chip.capability.kind;
   if (chip.kind === "github" || chip.kind === "git-commit" || chip.kind === "browser" || chip.kind === "session" || chip.kind === "paste") {
     span.setAttribute("role", "button");
     span.tabIndex = 0;
@@ -97,7 +103,7 @@ export function createChipElement(chip: ComposerChip, document: Document, zh: bo
   }
   span.dataset.chip = chipPayload(chip);
   if (chip.kind !== "secret") span.title = chip.path ?? chip.name ?? chip.label;
-  const icon = chip.kind === "mode" ? "" : iconSvg(chipIconName(chip.kind), "sm");
+  const icon = chip.kind === "mode" ? "" : iconSvg(chip.capability ? capabilityIconName(chip.capability.kind) : chipIconName(chip.kind), "sm");
   span.innerHTML = `${icon}<span class="cm-chip-label">${chipLabelHtml(chip.label)}</span>${removeButtonHtml(chip.label, zh)}`;
   return span;
 }
@@ -521,4 +527,42 @@ export function replaceMention(mention: MentionQuery, chipEl: HTMLSpanElement): 
 
 export function editorIsEmpty(editor: HTMLElement): boolean {
   return readDoc(editor, new Map()).nodes.every((node) => node.type === "text" && !node.value.replace(/\u00a0/g, " ").trim());
+}
+
+/** A `/command [args]` typed at the start of a line that is not the draft's first line. */
+export type LineSlash = { readonly name: string; readonly args: string; readonly hasSpace: boolean; readonly node: Text; readonly start: number; readonly end: number };
+
+function startsLine(node: Node): boolean {
+  for (let previous = node.previousSibling; previous; previous = previous.previousSibling) {
+    if (previous.nodeName === "BR") return true;
+    if (previous.nodeType === Node.TEXT_NODE && (previous as Text).data.length === 0) continue;
+    if (previous.nodeType === Node.TEXT_NODE) return /\n$/u.test((previous as Text).data);
+    return previous.nodeType === Node.ELEMENT_NODE && /^(DIV|P|LI)$/u.test(previous.nodeName);
+  }
+  const parent = node.parentNode;
+  return parent !== null && parent.nodeType === Node.ELEMENT_NODE && (/^(DIV|P|LI)$/u.test(parent.nodeName) || (parent as Element).getAttribute("contenteditable") === "true");
+}
+
+/**
+ * OMP v19.5.0 slash-without-sending: a `/` at the start of any line opens the
+ * command menu and running it removes only that line's `/command`, so the rest
+ * of the draft stays. The caret must sit at the end of the token.
+ */
+export function lineSlashAtCaret(editor: HTMLElement): LineSlash | null {
+  const selection = editor.ownerDocument.defaultView?.getSelection();
+  if (!selection?.isCollapsed || selection.rangeCount === 0) return null;
+  const node = selection.anchorNode;
+  if (!node || node.nodeType !== Node.TEXT_NODE || !editor.contains(node) || inChip(node)) return null;
+  const text = node as Text;
+  const offset = selection.anchorOffset;
+  const before = text.data.slice(0, offset);
+  const newline = before.lastIndexOf("\n");
+  const start = newline + 1;
+  if (start === 0 && !startsLine(text)) return null;
+  const line = before.slice(start);
+  const after = text.data.slice(offset);
+  if (after.length > 0 && !after.startsWith("\n")) return null;
+  const match = /^\/([A-Za-z][\w-]*|)(\s+(.*))?$/u.exec(line);
+  if (!match) return null;
+  return { name: (match[1] ?? "").toLowerCase(), args: (match[3] ?? "").trim(), hasSpace: match[2] !== undefined, node: text, start, end: offset };
 }

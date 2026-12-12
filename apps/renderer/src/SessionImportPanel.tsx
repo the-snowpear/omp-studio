@@ -1,4 +1,5 @@
 import { AppSelect } from "./AppSelect";
+import { useRuntime195 } from "./client/Runtime195Context";
 import { useEffect, useId, useRef, useState } from "react";
 import type { ForeignSessionSummary, ForeignSource, StudioClient, WorkspaceRecord, WorkspaceId } from "@omp-studio/client-contract";
 import { invokeUpgrade, useUpgradeAvailable } from "./runtimeUpgrade";
@@ -12,6 +13,8 @@ import { WorkspaceDialog, WorkspaceEmpty } from "./workspaces/Workspace";
 import { SessionPickerKeys, SessionPickerList, SessionPickerSearch, sessionPickerTime } from "./history/SessionPicker";
 import { getPreviewForeignSessions, getPreviewImportPreviews, PREVIEW_IMPORT_WORKSPACES } from "./preview/runtimeUpgradeFixtures";
 
+const SOURCE_LABEL: Record<ForeignSource, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
+
 export function SessionImportPanel({ client, onOpen, onImported, onPreviewOpen }: {
   client: StudioClient | null;
   onOpen: (sessionId: string, workspaceId: WorkspaceId) => void;
@@ -24,6 +27,9 @@ export function SessionImportPanel({ client, onOpen, onImported, onPreviewOpen }
   const available = useUpgradeAvailable(client, preview, "session.import.execute");
   const [opened, setOpened] = useState(false);
   const [source, setSource] = useState<ForeignSource>("claude");
+  // Antigravity (`agy`) sessions arrive with v19.5.0 Runtimes; older ones never see the tab.
+  const runtime195 = useRuntime195();
+  const agyAvailable = preview || runtime195.has("session.import.agy");
   const [sessions, setSessions] = useState<ForeignSessionSummary[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [query, setQuery] = useState("");
@@ -124,23 +130,24 @@ export function SessionImportPanel({ client, onOpen, onImported, onPreviewOpen }
       data-tip={!available ? t("runtimeUpgrade.unavailable") : undefined} onClick={() => setOpened(true)}><Icon name="export" extra="sm" />{zh ? "导入会话" : "Import sessions"}</button>
     {opened ? <WorkspaceDialog title={t("runtimeUpgrade.importTitle")} onClose={() => setOpened(false)}>
       <div className="session-picker">
-        <div className="session-picker-intro"><p>{zh ? "从 Claude 或 Codex 的已保存对话创建 OMP 会话。" : "Create an OMP session from a saved Claude or Codex conversation."}</p>{preview && marks ? <span className="chip gray xs">{t("common.demo")}</span> : null}</div>
+        <div className="session-picker-intro"><p>{agyAvailable ? t("r195.import.introAgy") : zh ? "从 Claude 或 Codex 的已保存对话创建 OMP 会话。" : "Create an OMP session from a saved Claude or Codex conversation."}</p>{preview && marks ? <span className="chip gray xs">{t("common.demo")}</span> : null}</div>
         <div className="session-picker-toolbar">
           <fieldset className="session-picker-source" disabled={importing}><SlidingTabs<ForeignSource> id={`${id}-sources`} ariaLabel={zh ? "导入来源" : "Import source"} value={source} orientation="horizontal"
             onChange={value => { setSource(value); setQuery(""); }} items={[
               { id: "claude", label: "Claude", icon: "message", buttonId: `${id}-claude`, panelId: `${id}-claude-panel` },
               { id: "codex", label: "Codex", icon: "terminal", buttonId: `${id}-codex`, panelId: `${id}-codex-panel` },
+              ...(agyAvailable ? [{ id: "agy" as const, label: SOURCE_LABEL.agy, icon: "orbit" as const, buttonId: `${id}-agy`, panelId: `${id}-agy-panel` }] : []),
             ]} /></fieldset>
           <SessionPickerSearch value={query} onChange={setQuery} onAccept={accept} label={zh ? "搜索外部会话…" : "Search external sessions…"} listRef={listRef} inputRef={searchRef} disabled={importing} />
           <button type="button" className="icon-btn" aria-label={zh ? "刷新外部会话" : "Refresh external sessions"} data-tip={t("common.refresh")} disabled={loading || importing} onClick={() => setRefresh(value => value + 1)}><Icon name="refresh" extra="sm" /></button>
         </div>
         <div className="session-picker-columns" role="tabpanel" id={`${id}-${source}-panel`} aria-labelledby={`${id}-${source}`}>
           <section className="session-picker-catalog" aria-label={zh ? "外部会话" : "External sessions"}>
-            <div className="session-picker-list-heading"><span>{source === "claude" ? "Claude" : "Codex"} {zh ? "会话" : "sessions"}</span><output aria-live="polite">{loading ? "…" : visibleSessions.length}</output></div>
+            <div className="session-picker-list-heading"><span>{SOURCE_LABEL[source]} {zh ? "会话" : "sessions"}</span><output aria-live="polite">{loading ? "…" : visibleSessions.length}</output></div>
             {loading ? <div className="session-picker-loading" role="status"><Icon name="refresh" extra="sm" />{t("common.loading")}</div>
               : visibleSessions.length ? <SessionPickerList listRef={listRef} label={zh ? "可导入会话列表" : "Importable sessions"} selectedId={selected?.sourceId} onSelect={setSelectedId} onAccept={accept} disabled={importing}
                 items={visibleSessions.map(item => ({ id: item.sourceId, title: item.title, metadata: metadata(item), excerpt: item.firstMessage, marker: !item.cwdExists ? <span className="session-picker-missing" role="img" aria-label={zh ? "原工作目录不存在" : "Original directory missing"} data-tip={zh ? "原工作目录不存在" : "Original directory missing"}><Icon name="alert" extra="sm" /></span> : undefined }))} />
-              : <WorkspaceEmpty icon="message" title={!available || listError ? zh ? "外部会话暂时不可用" : "External sessions unavailable" : needle ? t("history.noMatches") : zh ? `没有找到 ${source === "claude" ? "Claude" : "Codex"} 会话` : `No ${source === "claude" ? "Claude" : "Codex"} sessions found`} />}
+              : <WorkspaceEmpty icon="message" title={!available || listError ? zh ? "外部会话暂时不可用" : "External sessions unavailable" : needle ? t("history.noMatches") : zh ? `没有找到 ${SOURCE_LABEL[source]} 会话` : `No ${SOURCE_LABEL[source]} sessions found`} />}
           </section>
           <aside className="session-picker-preview" aria-label={zh ? "导入会话预览" : "Import preview"}>
             <div className="session-picker-preview-scroll">

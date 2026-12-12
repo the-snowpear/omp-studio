@@ -1,4 +1,5 @@
 import { timeTravelPreview } from "./preview/timeTravelPreview";
+import { HistoryBranchList, HistoryBranchToggle, useBranchFold } from "./history/HistoryBranchFold";
 import { CopySessionMenuItem, type SessionIdentity } from "./composer/SessionReferences";
 import { useExecutionTarget } from "./workspaces/ExecutionTargets";
 import { ResumeScopePane, type OpenPreparedSession } from "./history/ResumeScopePane";
@@ -216,7 +217,9 @@ function PreviewHistRow({
   const status = PREVIEW_STATUS[row.status];
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  return (
+  const fold = useBranchFold();
+  const branches = row.branches && row.branches.length > 1 ? row.branches : undefined;
+  return (<>
     <div className="hist-row" data-selected={selection?.checked || undefined}>
       {selection ? <HistoryRowCheckbox selection={selection} title={row.title} /> : null}
       <span className="a-ic purple" aria-hidden="true"><Icon name="message" extra="sm" /></span>
@@ -235,6 +238,7 @@ function PreviewHistRow({
           {row.forkedFrom ? <span className="h-fork">{t("history.forkedFrom", { title: row.forkedFrom })}</span> : null}
         </span>
       </a>
+      {branches ? <HistoryBranchToggle count={branches.length} open={fold.open} controls={fold.id} onToggle={fold.toggle} /> : null}
       <span className={`chip ${status.chip}`}>{t(status.key)}</span>
       <div className="h-acts">
         <button
@@ -252,7 +256,8 @@ function PreviewHistRow({
         <button type="button" className="icon-btn small" data-tip={t("common.more")} aria-label={t("common.moreActions")} onClick={onMore}><Icon name="more" extra="sm" /></button>
       </div>
     </div>
-  );
+    {branches && fold.open ? <HistoryBranchList id={fold.id} branches={branches} onOpen={() => onOpen()} /> : null}
+  </>);
 }
 
 
@@ -279,7 +284,9 @@ function HostHistRow({
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const title = hostHistoryTitle(entry, t("conversation.untitledSession"));
-  return (
+  const fold = useBranchFold();
+  const branches = entry.branches && entry.branches.length > 1 ? entry.branches : undefined;
+  return (<>
     <div className="hist-row" data-selected={selection?.checked || undefined}>
       {selection ? <HistoryRowCheckbox selection={selection} title={title} /> : null}
       <span className="a-ic purple" aria-hidden="true"><Icon name="message" extra="sm" /></span>
@@ -295,6 +302,7 @@ function HostHistRow({
           {entry.summary ? <span>{entry.summary}</span> : null}
         </span>
       </a>
+      {branches ? <HistoryBranchToggle count={branches.length} open={fold.open} controls={fold.id} onToggle={fold.toggle} /> : null}
       <span className={`chip ${status.chip}`}>{t(status.key)}</span>
       <div className="h-acts">
         {onTimeTravel ? <button type="button" className="icon-btn small" data-tip="Time Travel" aria-label="Time Travel" onClick={onTimeTravel}><Icon name="history" extra="sm" /></button> : null}
@@ -313,7 +321,8 @@ function HostHistRow({
         <button type="button" className="icon-btn small" data-tip={t("common.more")} aria-label={t("common.moreActions")} onClick={onMore}><Icon name="more" extra="sm" /></button>
       </div>
     </div>
-  );
+    {branches && fold.open ? <HistoryBranchList id={fold.id} branches={branches} onOpen={() => { if (!archived) onOpen(); }} /> : null}
+  </>);
 }
 
 export function HistoryPage({

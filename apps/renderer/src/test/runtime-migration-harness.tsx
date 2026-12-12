@@ -73,6 +73,7 @@ import { emptySnapshot, type ComposerSnapshot, type PromptImage } from "../compo
 import { snapshotFromDoc } from "../composer/serialize";
 import { UserMessageBody } from "../conversation/UserMessageBody";
 import { MarkdownText } from "../conversation/markdown";
+import { Surface195Harness } from "./surface195Harness";
 import { ToolBody } from "../conversation/ToolBody";
 import type { ToolView } from "../conversation/conversationViewModel";
 import "../styles/tokens.css";
@@ -402,6 +403,7 @@ function Surface() {
   const [answer, setAnswer] = useState<DeckAskAnswer>({ picked: ["保留", "压缩"], custom: "", note: "只压缩旧日志", noteOption: "压缩" });
   const [result, setResult] = useState("");
   const view = approvalFromInteraction({ kind: "approval", interactionId: "qa", sessionId: "qa", leaseGeneration: 1, title: "受限目录操作", approvalType: "read", detail: { source: "restriction", path: "private/credentials", reason: "每次都需批准" } } as never);
+  if (new URLSearchParams(location.search).get("surface") === "195") return <Surface195Harness client={client} />;
   if (new URLSearchParams(location.search).get("surface") === "m5") return <M5Harness />;
   if (new URLSearchParams(location.search).get("surface") === "m6") return <M6MigrationHarness />;
   if (new URLSearchParams(location.search).get("surface") === "composer") return <ComposerMigrationHarness />;
@@ -429,7 +431,7 @@ function Surface() {
 const mounted = createRoot(document.getElementById("root")!);
 document.documentElement.dataset.theme = new URLSearchParams(location.search).get("theme") === "dark" ? "dark" : "light";
 function Harness() {
-  const [language, setLanguage] = useState<"zh" | "en">("zh");
+  const [language, setLanguage] = useState<"zh" | "en">(() => new URLSearchParams(location.search).get("lang") === "en" ? "en" : "zh");
   const [dock] = useState(() => new DockStore(null));
   const preview = new URLSearchParams(location.search).get("preview") === "1";
   return <I18nProvider forcedLanguage={language}>

@@ -1,4 +1,6 @@
 import { revealWorkspaceFile } from "../fileBrowser/fileBrowserLinks";
+import { Runtime195Provider } from "../client/Runtime195Context";
+import { useRuntime195Value } from "./Runtime195Surfaces";
 import { useSessionLifetime, useOwnerRef, useOwnerState } from "../conversationWorkspace/SessionSurface";
 import { pickProject as chooseHostProject } from "../web/chooseProject";
 import { useWorkspaceFileActions } from "../files/useWorkspaceFileActions";
@@ -778,6 +780,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     state.bootstrap?.capabilityManifest,
   );
   const environment = state.model.environment;
+  const runtime195 = useRuntime195Value({ upstreamVersion: runtime?.upstreamVersion, runtimeVersion: runtime?.runtimeVersion, manifest: capabilities, preview: previewMode.preview });
   const hubWorkspaceId = previewMode.preview ? undefined : selectedProject?.id;
   const hubFileIndex = useMemo(
     () => (previewMode.preview || hubWorkspaceId === undefined
@@ -3668,6 +3671,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   }, [mdi?.store, mdi?.document.id]);
   useLayoutEffect(focusPendingComposer);
   return (
+    <Runtime195Provider value={runtime195}>
     <AnnotationsProvider client={client} workspaceId={hubWorkspaceId} sessionId={viewedSessionId} runtimeSessionId={snapshot?.sessionId} onInsert={insertPreparedPrompt} ownerKey={mdi?.ownerKey}>
     <BrowserRevealProvider value={browserReveal}>
     <SessionReferencesProvider {...sessionReferences}>
@@ -4151,6 +4155,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     </SessionReferencesProvider>
     </BrowserRevealProvider>
     </AnnotationsProvider>
+    </Runtime195Provider>
   );
 }
 

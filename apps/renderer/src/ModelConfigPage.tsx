@@ -9,6 +9,7 @@ import { ModelPresetsPane } from "./models/ModelPresetsPane";
 import { SessionOptionsPane } from "./models/SessionOptionsPane";
 import { AccountStatusPane } from "./models/AccountStatusPane";
 import { isOpenCodeProvider, NativeModelAccessPane } from "./models/NativeModelAccessPane";
+import { ModelFrontierSection } from "./models/ModelFrontierChart";
 import { ModelSystemTemplates, ModelSystemTemplateInspector } from "./models/ModelSystemTemplates";
 import { modelServiceAvailable, useModelAuth } from "./models/useModelAuth";
 import { ModelAvailabilityStrip } from "./models/ModelAvailabilityStrip";
@@ -2313,6 +2314,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
               )}
               {/* Native sign-in and authorized rosters are a secondary tool here (the Accounts tab owns sign-in), so they sit after the list, folded. */}
               <NativeModelAccessPane context={modelContext} auth={nativeAuth} visible={shownTab === "providers"} selected={nativeProvider} onSelect={setNativeProvider} onChanged={() => { void refresh(); }} />
+              <ModelFrontierSection providers={providers} />
               <div className="mp-sec">
                 <h3>{t("modelConfig.providerOrderTitle")} <span className="chip-code">modelProviderOrder</span></h3>
                 <p className="sec-desc">{t("modelConfig.providerOrderSubtitle")}</p>

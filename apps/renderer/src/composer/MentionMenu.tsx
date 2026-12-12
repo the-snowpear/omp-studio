@@ -2,7 +2,7 @@ import { Fragment, useLayoutEffect, useRef } from "react";
 import type { ComposerMentionCategory } from "@omp-studio/studio-protocol";
 import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../icons";
-import { MENTION_SCOPES, mentionCategory, mentionScope, mentionSearch, orderMentionCandidates } from "./mentionScopes";
+import { isDeprecatedMentionQuery, MENTION_SCOPES, mentionCategory, mentionScope, mentionSearch, orderMentionCandidates } from "./mentionScopes";
 import type { MentionCandidate } from "./types";
 import "./mentionMenu.css";
 
@@ -11,6 +11,7 @@ const ICONS: Record<ComposerMentionCategory | "skills", IconName> = {
   models: "bot",
   chat: "message",
   vcs: "branch",
+  int: "plug",
   mcp: "plug",
   ssh: "terminal",
   secrets: "lock",
@@ -34,7 +35,7 @@ export function localizeMentionStatus(status: string, zh: boolean): string {
   }
 }
 
-export function MentionMenu({ trigger, query, items, activeIndex, emptyHint, onSelect, onHover, onScope }: {
+export function MentionMenu({ trigger, query, items, activeIndex, emptyHint, onSelect, onHover, onScope, onConvert }: {
   trigger: "@" | "/" | "^";
   query: string;
   items: readonly MentionCandidate[];
@@ -43,8 +44,10 @@ export function MentionMenu({ trigger, query, items, activeIndex, emptyHint, onS
   onSelect: (item: MentionCandidate) => void;
   onHover: (index: number) => void;
   onScope?: (scope: ComposerMentionCategory | undefined) => void;
+  /** Rewrites a deprecated `@mcp:` query to `@int:` in place. */
+  onConvert?: () => void;
 }) {
-  const { resolvedLanguage } = useI18n();
+  const { resolvedLanguage, t } = useI18n();
   const zh = resolvedLanguage === "zh";
   const resultsRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -60,6 +63,7 @@ export function MentionMenu({ trigger, query, items, activeIndex, emptyHint, onS
     models: zh ? "模型" : "Models",
     chat: zh ? "会话" : "Chat",
     vcs: "Git",
+    int: t("r195.mention.int"),
     mcp: "MCP",
     ssh: "SSH",
     secrets: zh ? "秘密" : "Secrets",
@@ -82,6 +86,10 @@ export function MentionMenu({ trigger, query, items, activeIndex, emptyHint, onS
         className={"cm-mention-scope category-" + category} onMouseDown={event => { event.preventDefault(); onScope?.(scope === category ? undefined : category); }}>
         <Icon name={ICONS[category]} extra="xs" /><span>{labels[category]}</span>
       </button>)}
+    </div> : null}
+    {trigger === "@" && isDeprecatedMentionQuery(query) ? <div className="cm-mention-renamed" role="status">
+      <Icon name="info" extra="xs" /><span>{t("r195.mention.renamed")}</span>
+      <button type="button" className="btn tiny outline" onMouseDown={event => { event.preventDefault(); onConvert?.(); }}>{t("r195.mention.convert")}</button>
     </div> : null}
     <div className="cm-mention-head"><span>{scope ? labels[scope] : zh ? "引用" : "Mention"}</span><span className="muted tiny">{search || (zh ? "搜索文件、会话和资源" : "Search files, chats and resources")}</span></div>
     <div ref={resultsRef} className="cm-mention-results" role="listbox" aria-label={zh ? "引用搜索结果" : "Mention search results"}>

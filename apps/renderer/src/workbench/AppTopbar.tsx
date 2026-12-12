@@ -11,8 +11,10 @@ import { SessionTitleMark } from "../history/SessionTitleMark";
 import { previewSessionTitle } from "../preview/sessionTitlePreview";
 import { AnnotationButton } from "../annotations/Annotations";
 import { useBrowserReveal } from "../browser/browserRevealContext";
+import { SessionCapabilitiesBar } from "./SessionCapabilitiesBar";
+import { previewSessionCapabilities } from "../preview/runtime195Preview";
 import { TokenUsagePanel } from "../usage/TokenUsagePanel";
-import { setSettingsIntent } from "../pageIntents";
+import { setCapIntent, setSettingsIntent } from "../pageIntents";
 import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { ConversationWidthMenu } from "../settings/ConversationWidthSettings";
@@ -449,38 +451,16 @@ export function AppTopbar({ state, client, chrome, onRoute, threadTitle, sideOpe
           )}
         </div>
         <DockRailToggle />
-        {browserReveal && browserReveal.pageCount > 0 ? (
-          browserReveal.visible ? (
-            <button
-              type="button"
-              className="icon-btn active"
-              data-tip={zh
-                ? `实时浏览器（已打开）${browserReveal.activeTitle ? ` · ${browserReveal.activeTitle}` : ""}`
-                : `Live browser (open)${browserReveal.activeTitle ? ` · ${browserReveal.activeTitle}` : ""}`}
-              aria-label={zh ? "定位实时浏览器" : "Focus live browser"}
-              onClick={browserReveal.open}
-            >
-              <Icon name="globe" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              className={`tb-browser-reopen${browserReveal.agentActive ? " is-live" : ""}`}
-              data-tip={zh
-                ? `重新打开 Agent 浏览器${browserReveal.activeTitle ? ` · ${browserReveal.activeTitle}` : browserReveal.activeUrl ? ` · ${browserReveal.activeUrl}` : ""}`
-                : `Reopen Agent browser${browserReveal.activeTitle ? ` · ${browserReveal.activeTitle}` : browserReveal.activeUrl ? ` · ${browserReveal.activeUrl}` : ""}`}
-              aria-label={zh ? "重新打开浏览器" : "Reopen browser"}
-              onClick={browserReveal.open}
-            >
-              <Icon name="globe" extra="sm" />
-              {browserReveal.agentActive ? <span className="tb-browser-dot" aria-hidden="true" /> : null}
-              <span className="tb-browser-label">
-                {zh ? "浏览器" : "Browser"}
-                {browserReveal.pageCount > 1 ? ` (${browserReveal.pageCount})` : ""}
-              </span>
-            </button>
-          )
-        ) : null}
+        <SessionCapabilitiesBar
+          capabilities={preview ? previewSessionCapabilities(chrome.previewThreadId) : liveSnapshot?.sessionCapabilities}
+          browserFallback={browserReveal ? { pageCount: browserReveal.pageCount, agentActive: browserReveal.agentActive, title: browserReveal.activeTitle } : undefined}
+          onFocus={target => {
+            if (target.kind === "browser") { if (browserReveal) browserReveal.open(); else dock.store.dispatch({ type: "open", panel: "browser" }); return; }
+            if (target.kind === "computer") { dock.store.dispatch({ type: "open", panel: "computer" }); return; }
+            setCapIntent("mcp", target.name);
+            onRoute("capabilities");
+          }}
+        />
         <button className={`icon-btn${sideOpen ? " active" : ""}`} data-tip={t("menu.rightPanel")} aria-controls="sidePanel" data-dock-entry="right" aria-expanded={sideOpen} onClick={onToggleSide}><Icon name="panel" /></button>
         <button className="icon-btn" data-tip={t("shell.theme")} onClick={chrome.onToggleTheme} aria-label={t("shell.theme")}>
           <Icon name={chrome.theme === "dark" ? "moon" : "light"} />

@@ -1,0 +1,213 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { StudioClient } from "@omp-studio/client-contract";
+import type { SessionBranchComparison, SessionBranchGraph, SessionRewindPreview } from "@omp-studio/studio-protocol";
+import { Icon } from "../../icons";
+import { useI18n } from "../../i18n";
+import { hostErrorMessage, waitReceipt } from "../../hostError";
+import { R195Dialog } from "../../client/R195Dialog";
+import { DemoMark, UpgradeNotice, useRuntime195 } from "../../client/Runtime195Context";
+import { previewBranchComparison, previewBranchGraph } from "../../preview/runtime195Preview";
+import { branchRows, forkPoints, granularitiesFor, rewindTarget } from "./branchModel";
+import { BranchTree } from "./BranchTree";
+import { BranchCompare } from "./BranchCompare";
+import { RewindOptionsPanel, type RewindChoices } from "./RewindOptionsPanel";
+import "./branchMap.css";
+
+type Mode = "detail" | "compare" | "rewind";
+
+/**
+ * `/tree` and Alt+B: the session's branch map. The Branches tree sits on the
+ * left (a drawer on narrow windows); the right side shows the chosen node,
+ * compares the branches out of a fork, or sets up a fine-grained rewind.
+ */
+export function BranchMapDialog({ client, sessionId, preview, marks, streaming, onClose, onRewound, onOpenSession }: {
+  client: StudioClient;
+  sessionId: string | undefined;
+  preview: boolean;
+  marks: boolean;
+  streaming: boolean;
+  onClose: () => void;
+  onRewound: () => void;
+  onOpenSession?: (sessionId: string) => void;
+}) {
+  const { t, resolvedLanguage } = useI18n();
+  const zh = resolvedLanguage === "zh";
+  const runtime = useRuntime195();
+  const supported = preview || runtime.has("session.tree.graph");
+  const [graph, setGraph] = useState<SessionBranchGraph>();
+  const [error, setError] = useState("");
+  const [selectedId, setSelectedId] = useState<string>();
+  const [mode, setMode] = useState<Mode>("detail");
+  const [treeOpen, setTreeOpen] = useState(false);
+  const [comparison, setComparison] = useState<SessionBranchComparison>();
+  const [comparing, setComparing] = useState(false);
+  const [rewindPreview, setRewindPreview] = useState<SessionRewindPreview>();
+  const [previewing, setPreviewing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [choices, setChoices] = useState<RewindChoices>({ granularity: "turn", stopInFlight: true, summarizeBranch: false, summaryInstructions: "", reopenAsk: true, restoreFiles: true });
+  const zhRef = useRef(zh); zhRef.current = zh;
+
+  useEffect(() => {
+    if (!supported) return;
+    let alive = true;
+    setError("");
+    if (preview) {
+      const timer = window.setTimeout(() => { if (alive) { const value = previewBranchGraph(Date.now(), zhRef.current); setGraph(value); setSelectedId(id => id ?? value.activeLeafId ?? undefined); } }, 280);
+      return () => { alive = false; window.clearTimeout(timer); };
+    }
+    if (!sessionId) return;
+    void client.query("session.tree.graph", { sessionId }).then(value => {
+      if (!alive) return;
+      const result = value as SessionBranchGraph;
+      setGraph(result); setSelectedId(id => id ?? result.activeLeafId ?? result.nodes[result.nodes.length - 1]?.id);
+    }, cause => { if (alive) setError(hostErrorMessage(cause, t("r195.branch.loadFailed"))); });
+    return () => { alive = false; };
+    // The language switch must not reload or reset the map; preview text follows on reopen.
+  }, [client, preview, sessionId, supported]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const rows = useMemo(() => graph ? branchRows(graph) : [], [graph]);
+  const forks = useMemo(() => graph ? forkPoints(graph) : [], [graph]);
+  const node = graph?.nodes.find(item => item.id === selectedId);
+  const granularities = useMemo(() => node && graph ? granularitiesFor(node, graph.supportsFineGrainedRewind) : [], [node, graph]);
+  const isLeaf = node !== undefined && node.id === graph?.activeLeafId;
+
+  const select = (id: string) => { setSelectedId(id); setMode("detail"); setTreeOpen(false); setComparison(undefined); setRewindPreview(undefined); };
+  const startRewind = (id = selectedId) => {
+    const target = graph?.nodes.find(item => item.id === id);
+    if (!target || !graph || target.id === graph.activeLeafId) return;
+    setSelectedId(target.id);
+    setChoices(current => ({ ...current, granularity: granularitiesFor(target, graph.supportsFineGrainedRewind)[0] ?? "turn" }));
+    setMode("rewind"); setTreeOpen(false);
+  };
+  const compare = async (forkId = selectedId) => {
+    if (!forkId) return;
+    setMode("compare"); setComparing(true); setComparison(undefined); setError(""); setTreeOpen(false);
+    try {
+      const value = preview
+        ? await new Promise<SessionBranchComparison>(resolve => window.setTimeout(() => resolve(previewBranchComparison(forkId, Date.now(), zhRef.current)), 240))
+        : await client.query("session.tree.compare", { sessionId: sessionId!, forkPointId: forkId }) as SessionBranchComparison;
+      setComparison(value);
+    } catch (cause) { setError(hostErrorMessage(cause, t("r195.branch.compareFailed"))); }
+    finally { setComparing(false); }
+  };
+
+  // Rewind impact follows the options; a short debounce keeps typing in the summary note cheap.
+  useEffect(() => {
+    if (mode !== "rewind" || !node || !graph) return;
+    let alive = true;
+    setPreviewing(true);
+    const options = {
+      ...rewindTarget(node, choices.granularity),
+      ...(streaming ? { stopInFlight: choices.stopInFlight } : {}),
+      summarizeBranch: choices.summarizeBranch,
+      ...(choices.summarizeBranch && choices.summaryInstructions.trim() ? { summaryInstructions: choices.summaryInstructions.trim() } : {}),
+      ...(node.hasAskForm ? { reopenAsk: choices.reopenAsk } : {}),
+    };
+    const timer = window.setTimeout(() => {
+      const load = preview
+        ? Promise.resolve(fakeRewindPreview(graph, node.id, options))
+        : client.query("session.rewind.preview", { sessionId: sessionId!, ...options }) as Promise<SessionRewindPreview>;
+      void load.then(value => { if (alive) { setRewindPreview(value); setPreviewing(false); } },
+        cause => { if (alive) { setPreviewing(false); setError(hostErrorMessage(cause, t("r195.branch.previewFailed"))); } });
+    }, preview ? 220 : 260);
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [mode, node, graph, choices.granularity, choices.stopInFlight, choices.summarizeBranch, choices.summaryInstructions, choices.reopenAsk, preview, client, sessionId, streaming]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const execute = async () => {
+    if (!node || !rewindPreview || busy) return;
+    setBusy(true); setError("");
+    try {
+      if (!preview) {
+        const clean = rewindPreview.files.filter(file => file.status === "clean").map(file => file.path);
+        const restore = choices.restoreFiles && clean.length > 0;
+        const handle = await client.command("session.rewind.execute", {
+          ...rewindTarget(node, choices.granularity),
+          ...(streaming ? { stopInFlight: choices.stopInFlight } : {}),
+          summarizeBranch: choices.summarizeBranch,
+          ...(choices.summarizeBranch && choices.summaryInstructions.trim() ? { summaryInstructions: choices.summaryInstructions.trim() } : {}),
+          ...(node.hasAskForm ? { reopenAsk: choices.reopenAsk } : {}),
+          restoreFiles: restore, ...(restore ? { selectedPaths: clean } : {}), previewToken: rewindPreview.previewToken,
+        });
+        await waitReceipt(client, handle.requestId, 30_000);
+      }
+      onRewound();
+      onClose();
+    } catch (cause) { setError(hostErrorMessage(cause, t("r195.branch.rewindFailed"))); }
+    finally { setBusy(false); }
+  };
+
+  const footer = mode === "rewind" ? <>
+    <button type="button" className="btn ghost" onClick={() => setMode("detail")} disabled={busy}>{t("common.cancel")}</button>
+    <button type="button" className="btn primary" onClick={() => void execute()} disabled={busy || previewing || !rewindPreview}>
+      {busy ? t("r195.branch.rewinding") : t("r195.branch.rewindConfirm")}
+    </button>
+  </> : <button type="button" className="btn ghost" onClick={onClose}>{t("common.close")}</button>;
+
+  return <R195Dialog wide kicker={t("r195.branch.kicker")} title={t("r195.branch.title")} className="bm-dialog" onClose={onClose} busy={busy} footer={footer}>
+    {!supported ? <UpgradeNotice /> : <div className={`bm-layout${treeOpen ? " tree-open" : ""}`}>
+      <div className="bm-toolbar">
+        <button type="button" className="btn small ghost bm-drawer-toggle" aria-expanded={treeOpen} onClick={() => setTreeOpen(value => !value)}>
+          <Icon name="branch" extra="sm" />{t("r195.branch.tree")}
+        </button>
+        {forks.length ? <div className="bm-forks" role="group" aria-label={t("r195.branch.forks")}>
+          <span className="muted small">{t("r195.branch.forks")}</span>
+          {forks.map(fork => <button key={fork.id} type="button" className={`bm-fork-chip${fork.id === selectedId ? " active" : ""}`} onClick={() => void compare(fork.id).then(() => setSelectedId(fork.id))}>
+            <Icon name="fork" extra="xs" /><span>{fork.toolName ?? fork.label}</span><span className="muted">{fork.branchCount}</span>
+          </button>)}
+        </div> : null}
+        <DemoMark marks={preview && marks} />
+        {graph?.emptyBranchesFiltered ? <span className="muted small bm-filtered">{t("r195.branch.filtered", { count: graph.emptyBranchesFiltered })}</span> : null}
+      </div>
+      <aside className="bm-side">
+        {graph ? <BranchTree rows={rows} selectedId={selectedId} onSelect={select} onActivate={id => startRewind(id)} />
+          : !error ? <div className="bm-tree-skeleton" aria-busy="true">{Array.from({ length: 7 }, (_, index) => <span key={index} />)}</div> : null}
+        <p className="bm-keys muted small">{t("r195.branch.keys")}</p>
+      </aside>
+      <section className="bm-main" aria-live="polite">
+        {error ? <p className="r195-error" role="alert">{error}</p> : null}
+        {!node ? null : mode === "compare" ? (comparing ? <div className="bm-tree-skeleton" aria-busy="true"><span /><span /><span /></div>
+          : comparison ? <BranchCompare comparison={comparison} activeLeafId={graph?.activeLeafId ?? null} {...(onOpenSession ? { onOpenSession } : {})} /> : null)
+          : mode === "rewind" ? <>
+            <h3 className="bm-node-title">{t("r195.branch.rewindTo", { label: node.toolName ?? node.label })}</h3>
+            <p className="bm-node-preview">{node.preview}</p>
+            <RewindOptionsPanel node={node} granularities={granularities} choices={choices} onChange={setChoices} preview={rewindPreview} loading={previewing} streaming={streaming} />
+          </> : <>
+            <div className="bm-node-head">
+              <h3 className="bm-node-title">{node.toolName ?? node.label}</h3>
+              <span className="muted small">{new Date(node.createdAt).toLocaleString(zh ? "zh-CN" : "en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>
+              {node.onActivePath ? <span className="r195-pill blue">{t("r195.branch.onPath")}</span> : <span className="r195-pill">{t("r195.branch.offPath")}</span>}
+            </div>
+            <p className="bm-node-preview">{node.preview}</p>
+            <div className="bm-actions">
+              <button type="button" className="btn small" disabled={isLeaf} data-tip={isLeaf ? t("r195.branch.isLeaf") : undefined} onClick={() => startRewind()}>
+                <Icon name="rewind" extra="sm" />{t("r195.branch.rewindHere")}
+              </button>
+              <button type="button" className="btn small ghost" disabled={node.branchCount < 2} data-tip={node.branchCount < 2 ? t("r195.branch.noFork") : undefined} onClick={() => void compare()}>
+                <Icon name="columns" extra="sm" />{t("r195.branch.compare")}
+              </button>
+              {node.forkedSessionIds?.[0] && onOpenSession ? <button type="button" className="btn small ghost" onClick={() => onOpenSession(node.forkedSessionIds![0]!)}>
+                <Icon name="external" extra="sm" />{t("r195.branch.openFork")}
+              </button> : null}
+            </div>
+          </>}
+      </section>
+    </div>}
+  </R195Dialog>;
+}
+
+/** Local stand-in for `session.rewind.preview` on the demo map; real mode never uses it. */
+function fakeRewindPreview(graph: SessionBranchGraph, targetId: string, options: ReturnType<typeof rewindTarget>): SessionRewindPreview {
+  const path = graph.nodes.filter(node => node.onActivePath);
+  const index = path.findIndex(node => node.id === targetId);
+  const dropped = index < 0 ? path.length : path.length - index - 1;
+  return {
+    ...options, targetId: options.targetId, previousLeafId: graph.activeLeafId, newLeafId: targetId,
+    droppedTurns: Math.max(1, Math.ceil(dropped / 3)), droppedMessages: Math.max(1, dropped),
+    droppedTurnIds: [], hasUntrackedShellCommands: dropped > 3, approximate: false, previewToken: "preview",
+    files: dropped > 2 ? [
+      { path: "src/composer/editorDom.ts", action: "restore", status: "clean", added: 0, removed: 38 },
+      { path: "src/composer/commandFrecency.ts", action: "delete", status: "clean", added: 0, removed: 61 },
+      { path: "src/composer/ChipComposer.tsx", action: "restore", status: "conflict", added: 4, removed: 52, reason: "Edited after this point" },
+    ] : [],
+  };
+}

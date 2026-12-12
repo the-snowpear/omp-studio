@@ -17,6 +17,19 @@ import { useWorkbenchResizers } from "../layout/useWorkbenchResizers";
 import { useWorkbenchBranches } from "../git/useWorkbenchBranches";
 import { FileDockInstances } from "../files/FileDockInstances";
 import { DiagramDockInstances } from "../diagrams/DiagramDockInstances";
+import { TanDockInstances } from "../tan/TanDockInstances";
+import { tanPanelId } from "../dock/types";
+import type { TanSessionView } from "@omp-studio/studio-protocol";
+import { Runtime195Provider } from "../client/Runtime195Context";
+import { useNow } from "../client/useNow";
+import { BranchMapDialog } from "../conversation/rewind/BranchMapDialog";
+import { PerfDiagnosticsPane } from "../diagnostics/PerfDiagnosticsPane";
+import { R195Dialog } from "../client/R195Dialog";
+import { ConversationLiveStrips, ConversationTans, usePreviewTans, useRuntime195Value, useTanActions } from "./Runtime195Surfaces";
+import { PREVIEW_195_THREAD } from "../preview/runtime195Preview";
+import { MoveSessionDialog } from "../conversation/MoveSessionDialog";
+import { LocalHandoffDialog } from "../conversation/LocalHandoffDialog";
+import { RequestDebugDock } from "../diagnostics/RequestDebugPanel";
 import { useTerminalStore } from "../terminalSessions";
 import { SharedSurface, useConversationWorkspace, useConversationView, useConversationDom } from "../conversationWorkspace/Context";
 import { isDraftInteractiveReady, type DraftSessionPreset } from "../conversationWorkspace/model";
@@ -688,6 +701,46 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   };
   const conversationClient = useMemo(() => asConversationClient(client), [client]);
   const runtimeConnected = runtime?.status === "connected";
+  const [moveDialog, setMoveDialog] = useState<{ path: string } | null>(null);
+  const [handoffDialog, setHandoffDialog] = useState<{ instructions: string } | null>(null);
+  const [branchMapOpen, setBranchMapOpen] = useState(false);
+  const [perfDialog, setPerfDialog] = useState<{ days: number } | null>(null);
+  const runtime195 = useRuntime195Value({ upstreamVersion: runtime?.upstreamVersion, runtimeVersion: runtime?.runtimeVersion, manifest: capabilities, preview });
+  // OMP v19.5.0 `/loop`: while the user is writing a draft, ask the Runtime to
+  // hold the next loop re-prompt so it doesn't fire under their cursor.
+  const loopDraftHolding = !preview && runtimeConnected && Boolean(snapshot?.loop) && draft.text.trim().length > 0;
+  const loopHoldSession = snapshot?.sessionId;
+  const loopHoldSupported = runtime195.has("loop.draftHold");
+  const branchMapSupported = preview || runtime195.has("session.tree.graph");
+  // Alt+B toggles the branch map wherever focus is in this workbench window.
+  useEffect(() => {
+    if (!branchMapSupported) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.code !== "KeyB") return;
+      event.preventDefault();
+      setBranchMapOpen(open => !open);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [branchMapSupported]);
+  useEffect(() => {
+    if (!loopHoldSupported || !loopHoldSession || !snapshot?.loop) return;
+    const timer = window.setTimeout(() => {
+      void client.query("loop.draftHold", { sessionId: loopHoldSession, holding: loopDraftHolding }).catch(() => undefined);
+    }, loopDraftHolding ? 0 : 400);
+    return () => window.clearTimeout(timer);
+  }, [client, loopHoldSession, loopHoldSupported, loopDraftHolding, Boolean(snapshot?.loop)]);
+  const previewTanStore = usePreviewTans(preview && previewThreadId === PREVIEW_195_THREAD);
+  const liveTans: Readonly<Record<string, TanSessionView>> = preview ? previewTanStore.tans : (state.clientState?.entities.tans ?? EMPTY_TANS);
+  const tanSessionKey = preview ? `preview:${previewThreadId ?? ""}` : snapshot?.sessionId;
+  const popOutTan = useCallback((tan: TanSessionView) => {
+    if (tanSessionKey === undefined) return;
+    dock.store.dispatch({ type: "tan-open", panel: tanPanelId(tanSessionKey, tan.tanId), descriptor: { sessionId: tanSessionKey, tanId: tan.tanId, name: tan.name } });
+  }, [dock.store, tanSessionKey]);
+  const realTanActions = useTanActions(preview ? null : client, snapshot?.sessionId, popOutTan);
+  const tanActions = useMemo(() => preview ? { ...previewTanStore.actions, popOut: popOutTan } : realTanActions, [preview, previewTanStore.actions, popOutTan, realTanActions]);
+  const tanDisabledReason = preview ? undefined : !runtimeConnected ? t("common.unavailable") : !runtime195.has("tan.live") ? t("r195.common.upgradeRequired") : undefined;
+  const tanNow = useNow(Object.values(liveTans).some(tan => tan.status === "running"));
   // The viewed chat owns the browser pages, matching the dock layout's scope.
   const browserChatId = preview ? previewThreadId : selectedSessionId ?? snapshot?.sessionId;
   const insertBrowserReferences = useCallback((references: BrowserElementReference[]) => {
@@ -2457,9 +2510,14 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       return;
     }
     if (ui === "session-tree") {
-      openChanges();
+      // v19.5.0 Runtimes answer `session.tree.graph`; older ones keep the previous tree view.
+      if (branchMapSupported) setBranchMapOpen(true);
+      else openChanges();
       return;
     }
+    if (ui === "session-move") { setMoveDialog({ path: args ?? "" }); return; }
+    if (ui === "local-handoff") { setHandoffDialog({ instructions: args ?? "" }); return; }
+    if (ui === "perf-diagnostics") { const days = Number.parseInt(args ?? "", 10); setPerfDialog({ days: Number.isFinite(days) && days > 0 ? days : 7 }); return; }
     if (ui === "user-message-branch") { treeActions.latestUser("fork"); return; }
     if (ui === "session-fork") { treeActions.forkHead(); return; }
     if (ui === "session-rewind") { treeActions.latestUser("rewind"); return; }
@@ -2611,6 +2669,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
   };
 
   return (
+    <Runtime195Provider value={runtime195}>
     <InputPreferencesContext.Provider value={inputPreferences}>
     <ComputerLinkProvider onOpen={openComputerFrame}>
     <SelectiveCommitLauncherProvider value={{ open: () => openSelectiveCommit(), blocked: commitBlocked }}>
@@ -2648,7 +2707,16 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
           <SpillViewer.Provider value={openSpill}><InlineBtwContext.Provider value={{ anchors: btwAnchors.filter(note => note.scope === runWindowKey), session: btwSession, openPanel: () => dock.store.dispatch({ type: "open", panel: "btw" }) }}>
           <CommandBlockProvider workspaceId={workspaceId} sessionId={terminalSessionId} conversationId={terminalConversationId}>
           <ConversationPane
-            {...(preview && previewThreadId === "t15" ? { supplement: <ContentGallerySamples /> } : {})}
+            {...(preview && previewThreadId === "t15" ? { supplement: <ContentGallerySamples /> } : Object.keys(liveTans).length > 0 ? {
+              supplement: <ConversationTans tans={liveTans} actions={tanActions} demo={preview} marks={marks} disabledReason={tanDisabledReason} />,
+            } : {})}
+            afterActivity={<ConversationLiveStrips client={client} snapshot={snapshot} sessionId={snapshot?.sessionId} preview={preview} marks={marks}
+              previewThreadId={previewThreadId} available={runtimeConnected && executionMatches && !connection?.resyncRequired}
+              canCancelJobs={can("job.cancel")} canRetry={runtime195.has("diagnostics.request.read")}
+              onFocusJobs={() => dock.store.dispatch({ type: "open", panel: "jobs" })}
+              onInspectJob={() => dock.store.dispatch({ type: "open", panel: "jobs" })}
+              onOpenRequestDebug={() => dock.store.dispatch({ type: "open", panel: "request-debug" })}
+              onStatus={setStatusToast} />}
             {...(preview && previewThreadId !== undefined ? { previewThreadId } : {})}
             runtimeTools={{ client, actions: client, sessionId: snapshot?.sessionId, enabled: preview || runtimeConnected && executionMatches && can("shell.view.read") }}
             snapshot={convo}
@@ -3626,13 +3694,35 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
       <BrowserDockInstances client={client} sessionId={browserChatId} available={runtimeConnected && executionMatches && !connection?.resyncRequired} capabilities={capabilities} remote={!!executionTarget.id} watching={sessionStreaming} onReferences={insertBrowserReferences} />
       <ToastHost message={statusToast} icon="info" onDismiss={() => setStatusToast(null)} />
       <DiagramDockInstances />
+      <TanDockInstances tans={liveTans} now={tanNow} actions={tanActions} demo={preview} marks={marks} disabledReason={tanDisabledReason}
+        {...(preview ? {} : { load: descriptor => client.query("tan.get", { sessionId: descriptor.sessionId, tanId: descriptor.tanId }).then(result => result.tan) })} />
+      <RequestDebugDock client={client} sessionId={snapshot?.sessionId} preview={preview} marks={marks} available={runtimeConnected && !connection?.resyncRequired} />
       <ToastHost message={terminalBindingError ? hostErrorMessage(terminalBindingError, zh ? "无法更新终端所属会话，原进程仍保留" : "Could not update the terminal's conversation; its process is preserved") : null} icon="terminal" onDismiss={() => setTerminalBindingError(undefined)} />
       {treeActions.dialog}
+      {moveDialog ? <MoveSessionDialog client={client} sessionId={snapshot?.sessionId} initialPath={moveDialog.path} preview={preview} marks={marks}
+        onClose={() => setMoveDialog(null)}
+        onMoved={cwd => setStatusToast(t("r195.move.done", { cwd }))} /> : null}
+      {handoffDialog ? <LocalHandoffDialog client={client} sessionId={snapshot?.sessionId} instructions={handoffDialog.instructions} preview={preview} marks={marks}
+        onClose={() => setHandoffDialog(null)}
+        onHandedOff={newSessionId => {
+          setStatusToast(t("r195.handoff.done"));
+          if (!preview && onBranchedSession) void sessionWait(() => onBranchedSession(newSessionId));
+        }} /> : null}
+      {perfDialog ? <R195Dialog wide kicker="/perf" title={t("r195.perf.title")} onClose={() => setPerfDialog(null)}>
+        <PerfDiagnosticsPane client={client} sessionId={snapshot?.sessionId} initialDays={perfDialog.days} framed={false} />
+      </R195Dialog> : null}
+      {branchMapOpen ? <BranchMapDialog client={client} sessionId={snapshot?.sessionId} preview={preview} marks={marks} streaming={sessionStreaming}
+        onClose={() => setBranchMapOpen(false)}
+        onRewound={() => setStatusToast(t("r195.branch.rewound"))}
+        {...(!preview && onBranchedSession ? { onOpenSession: (id: string) => { setBranchMapOpen(false); void sessionWait(() => onBranchedSession(id)); } } : {})} /> : null}
       {inputConfirmation.dialog}
       {inputConfirmation.repeatHint ? <ToastHost message={inputConfirmation.repeatHint} icon="info" onDismiss={inputConfirmation.dismissRepeatHint} /> : null}
     </SubagentHoverProvider>
     </SelectiveCommitLauncherProvider>
     </ComputerLinkProvider>
     </InputPreferencesContext.Provider>
+    </Runtime195Provider>
   );
 }
+
+const EMPTY_TANS: Readonly<Record<string, TanSessionView>> = {};

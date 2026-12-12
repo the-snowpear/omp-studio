@@ -6,6 +6,7 @@
 import { PLATFORM } from "../platform";
 import { isZh } from "../i18n";
 import { demoPath } from "./demoPaths";
+import type { SessionHistoryBranchSummary } from "@omp-studio/client-contract";
 import type { TreeGitStatus } from "../git/treeStatus";
 import type { IconName } from "../icons";
 import type { ShellEventLogEntry } from "../shellMemory";
@@ -162,6 +163,8 @@ export type PreviewHistoryRow = {
   forkedFrom: string | null;
   checkpoints: number;
   pinned: boolean;
+  /** v19.5.0 session branches, folded under the row. */
+  branches?: readonly SessionHistoryBranchSummary[];
 };
 
 export type PreviewTtKind = "user" | "plan" | "tool" | "file" | "test" | "checkpoint";
@@ -607,7 +610,11 @@ export const PREVIEW_PV_LOGS = getPreviewPvLogs();
 export function getPreviewHistory(zh = isZh()): PreviewHistoryRow[] {
   const c = (usd: string) => (zh ? `¥ ${usd}` : `$ ${usd}`);
   return [
-    { id: "ph1", threadId: "t1", title: zh ? "跟踪上游 pi-web 更新到 omp-web" : "Track upstream pi-web updates to omp-web", project: "omp-web", branch: "main", time: "32m ago", model: "gemini-3.6-flash", status: "running", files: 4, cost: c("4.62"), forkedFrom: null, checkpoints: 12, pinned: true },
+    { id: "ph1", threadId: "t1", title: zh ? "跟踪上游 pi-web 更新到 omp-web" : "Track upstream pi-web updates to omp-web", project: "omp-web", branch: "main", time: "32m ago", model: "gemini-3.6-flash", status: "running", files: 4, cost: c("4.62"), forkedFrom: null, checkpoints: 12, pinned: true, branches: [
+      { branchId: "ph1-main", depth: 0, firstPrompt: zh ? "跟踪上游 pi-web 更新到 omp-web" : "Track upstream pi-web updates to omp-web", lastActiveAt: "2026-12-12T06:40:00Z", isActive: true },
+      { branchId: "ph1-tests", parentBranchId: "ph1-main", depth: 1, firstPrompt: zh ? "先跑一遍测试再合并 v0.8.1" : "Run the tests before merging v0.8.1", lastActiveAt: "2026-12-12T05:58:00Z", isActive: false },
+      { branchId: "ph1-first", parentBranchId: "ph1-main", depth: 1, firstPrompt: zh ? "换个思路：只同步 package.json" : "Different idea: only sync package.json", lastActiveAt: "2026-12-11T22:15:00Z", isActive: false },
+    ] },
     { id: "ph2", threadId: "t7", title: zh ? "Mermaid 渲染优化与全屏缩放拖拽" : "Mermaid rendering optimization and fullscreen zoom & pan", project: "omp-web (feat/mermaid)", branch: "feat/mermaid-zoom", time: "18m ago", model: "gemini-3.6-flash", status: "running", files: 7, cost: c("2.31"), forkedFrom: zh ? "跟踪上游 pi-web 更新…" : "Track upstream pi-web updates…", checkpoints: 5, pinned: false },
     { id: "ph3", threadId: "t2", title: "Audit and fix OSS repository issues", project: "omp-web", branch: "main", time: "2h ago", model: "claude-sonnet-4.5", status: "completed", files: 9, cost: c("8.14"), forkedFrom: null, checkpoints: 3, pinned: false },
     { id: "ph4", threadId: "t16", title: zh ? "选择 gemini3.6flash 随意发送消息后报错…" : "Error after selecting gemini3.6flash and sending a test message…", project: "omp-web", branch: "main", time: "4d ago", model: "gemini-3.6-flash", status: "failed", files: 0, cost: c("0.42"), forkedFrom: null, checkpoints: 0, pinned: false },

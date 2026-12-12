@@ -24,7 +24,7 @@ function m(
   name: string,
   ctx: number,
   maxOut: number,
-  opts: { img?: boolean; reason?: boolean; tools?: boolean; cIn?: number; cOut?: number; status?: ModelCatalogEntry["status"]; src?: ModelCatalogEntry["source"] } = {},
+  opts: { img?: boolean; reason?: boolean; tools?: boolean; cIn?: number; cOut?: number; score?: number; status?: ModelCatalogEntry["status"]; src?: ModelCatalogEntry["source"] } = {},
 ): ModelCatalogEntry {
   return {
     id,
@@ -36,6 +36,7 @@ function m(
     reasoning: Boolean(opts.reason),
     tools: opts.tools !== false,
     ...(opts.cIn === undefined ? {} : { cost: { input: opts.cIn, ...(opts.cOut === undefined ? {} : { output: opts.cOut }) } }),
+    ...(opts.score === undefined ? {} : { intelligenceScore: opts.score }),
     status: opts.status ?? "available",
     source: opts.src ?? "catalog",
   };
@@ -135,9 +136,9 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
       endpointUrl: "https://api.anthropic.com/v1", local: false, enabled: true,
       website: "https://www.anthropic.com", auth: { type: "oauth", hasSecret: true, account: "mira@studio.dev" },
       models: [
-        m("claude-opus-4.8", "Claude Opus 4.8", 200000, 64000, { img: true, reason: true, cIn: 15, cOut: 75 }),
-        m("claude-sonnet-4.5", "Claude Sonnet 4.5", 200000, 64000, { img: true, reason: true, cIn: 3, cOut: 15 }),
-        m("claude-haiku-4.5", "Claude Haiku 4.5", 200000, 64000, { img: true, cIn: 1, cOut: 5 }),
+        m("claude-opus-4.8", "Claude Opus 4.8", 200000, 64000, { img: true, reason: true, cIn: 15, cOut: 75, score: 71 }),
+        m("claude-sonnet-4.5", "Claude Sonnet 4.5", 200000, 64000, { img: true, reason: true, cIn: 3, cOut: 15, score: 66 }),
+        m("claude-haiku-4.5", "Claude Haiku 4.5", 200000, 64000, { img: true, cIn: 1, cOut: 5, score: 52 }),
       ],
     }),
     provider({
@@ -146,9 +147,9 @@ export function createPreviewModelConfig(zh = isZh()): ModelConfigReadModel {
       endpointUrl: "https://api.openai.com/v1", local: false, enabled: true,
       website: "https://platform.openai.com", auth: { type: "api-key", hasSecret: true, apiKey: "sk-demo-openai-9f2c7e1a" },
       models: [
-        m("gpt-5.2", "GPT-5.2", 400000, 128000, { img: true, reason: true, cIn: 1.75, cOut: 14 }),
-        m("gpt-5.2-codex", "GPT-5.2 Codex", 400000, 128000, { img: true, reason: true, cIn: 1.75, cOut: 14 }),
-        m("gpt-5-mini", "GPT-5 mini", 400000, 128000, { img: true, reason: true, cIn: 0.25, cOut: 2 }),
+        m("gpt-5.2", "GPT-5.2", 400000, 128000, { img: true, reason: true, cIn: 1.75, cOut: 14, score: 70 }),
+        m("gpt-5.2-codex", "GPT-5.2 Codex", 400000, 128000, { img: true, reason: true, cIn: 1.75, cOut: 14, score: 68 }),
+        m("gpt-5-mini", "GPT-5 mini", 400000, 128000, { img: true, reason: true, cIn: 0.25, cOut: 2, score: 58 }),
       ],
     }),
     provider({

@@ -1,5 +1,5 @@
 import type { ConversationWorkspaceStore } from "../conversationWorkspace/store";
-import { isAgentPanelId, isBrowserPagePanelId, isConversationPanelId, isFilePanelId, panelBaseId, type FixedPanelId, type PanelId } from "./types";
+import { isAgentPanelId, isBrowserPagePanelId, isConversationPanelId, isFilePanelId, isTanPanelId, panelBaseId, type FixedPanelId, type PanelId } from "./types";
 
 export type WindowTint = "violet" | "blue" | "pink" | "amber" | "teal" | "green" | "indigo" | "orange" | "cyan" | "rose";
 
@@ -9,7 +9,7 @@ const PANEL_TINTS: Record<FixedPanelId, WindowTint> = {
   disassembler: "indigo", "disassembler-quick": "indigo", browser: "blue", computer: "cyan", agents: "pink", "agent-detail": "pink",
   environment: "teal", context: "blue", "context-viewer": "blue", annotations: "amber", "local-files": "indigo", "spill-output": "green",
   "token-counter": "blue", terminal: "green", jobs: "violet", problems: "rose",
-  tests: "green", output: "indigo", logs: "amber", pvlogs: "amber", btw: "violet",
+  tests: "green", output: "indigo", logs: "amber", pvlogs: "amber", btw: "violet", "request-debug": "rose",
 };
 
 /** Document opening order stays put while windows are focused, moved or closed. */
@@ -25,5 +25,6 @@ export function panelWindowTint(panel: PanelId, workspace?: ConversationWorkspac
   if (isAgentPanelId(panel)) return "pink";
   if (isBrowserPagePanelId(panel)) return "blue";
   if (isFilePanelId(panel)) return "indigo";
+  if (isTanPanelId(panel)) return "violet";
   return PANEL_TINTS[panelBaseId(panel) as FixedPanelId];
 }

@@ -12,3 +12,8 @@
 .cm-mention-item.category-chat > .icon, .cm-mention-scope.category-chat > .icon { color: var(--purple); }
 .cm-mention-item.category-vcs > .icon, .cm-mention-scope.category-vcs > .icon { color: var(--amber); }
 .cm-mention-item.category-mcp > .icon, .cm-mention-scope.category-mcp > .icon { color: var(--blue); }
+.cm-mention-item.category-int > .icon, .cm-mention-scope.category-int > .icon { color: var(--blue); }
+/* Soft guide for the renamed @mcp: namespace: a quiet inline row, never a blocking dialog. */
+.cm-mention-renamed { display: flex; align-items: center; gap: var(--sp-6); flex-shrink: 0; padding: var(--sp-6) var(--sp-12); font-size: var(--fs-12); color: var(--text-2); background: var(--surface-2); border-bottom: 1px solid var(--border); animation: var(--motion-reveal); }
+.cm-mention-renamed > span { flex: 1; min-width: 0; }
+.cm-mention-renamed > .icon { color: var(--blue); }

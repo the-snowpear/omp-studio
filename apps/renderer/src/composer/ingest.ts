@@ -121,7 +121,14 @@ export function chipPayload(chip: ComposerChip): string {
     ...(chip.sessionReference ? { sessionReference: chip.sessionReference } : {}),
     ...(chip.path === undefined ? {} : { path: chip.path }),
     ...(chip.name === undefined ? {} : { name: chip.name }),
+    ...(chip.capability ? { capability: chip.capability } : {}),
   });
+}
+
+function isCapabilityActivation(value: unknown): value is NonNullable<ComposerChip["capability"]> {
+  if (value === null || typeof value !== "object") return false;
+  const kind = (value as { kind?: unknown }).kind;
+  return kind === "browser" || kind === "computer" || kind === "integration" && typeof (value as { name?: unknown }).name === "string";
 }
 
 export function parseChipPayload(value: string): Omit<ComposerChip, "image"> | null {
@@ -144,6 +151,7 @@ export function parseChipPayload(value: string): Omit<ComposerChip, "image"> | n
       ...(parsed.kind === "session" && parsed.sessionReference ? { sessionReference: parsed.sessionReference } : {}),
       ...(typeof parsed.path === "string" ? { path: parsed.path } : {}),
       ...(typeof parsed.name === "string" ? { name: parsed.name } : {}),
+      ...(isCapabilityActivation(parsed.capability) ? { capability: parsed.capability } : {}),
     };
   } catch {
     return null;

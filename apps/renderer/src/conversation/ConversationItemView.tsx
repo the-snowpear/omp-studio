@@ -1,3 +1,4 @@
+import "../client/runtime195.css";
 import { BranchNavPill, type ConversationTreeActionsProps } from "./BranchNavPill";
 import { AnnotationButton } from "../annotations/Annotations";
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -211,6 +212,14 @@ export function ProviderErrorDetail({ error }: { error: ConversationMessageError
       </div>
       <div id={bodyId} className="ev-provider-error-body">
         {open ? <p className="ev-provider-error-text">{error.message}</p> : null}
+        {open && error.skippedFallbackModels?.length ? <div className="ev-fallback-skipped">
+          <p className="ev-fallback-skipped-title">{t("r195.fallback.title", { count: error.skippedFallbackModels.length })}</p>
+          <ul>{error.skippedFallbackModels.map(item => <li key={item.model}>
+            <span className="mono">{item.model}</span>
+            <span className="muted">{item.reason}</span>
+            {item.contextWindow !== undefined ? <span className="ev-fallback-ctx">{t("r195.fallback.context", { tokens: item.contextWindow.toLocaleString() })}</span> : null}
+          </li>)}</ul>
+        </div> : null}
       </div>
     </section>
   );

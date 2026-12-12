@@ -1,0 +1,19 @@
+.ext-layers { display: flex; flex-direction: column; gap: var(--sp-10); padding: var(--sp-4) 0; min-width: 0; }
+.ext-layers-head { display: flex; align-items: center; gap: var(--sp-10); flex-wrap: wrap; }
+.ext-layers-search { flex: 1 1 180px; min-width: 0; max-width: 320px; }
+.ext-layers-hint { margin: 0; }
+.ext-layers-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--r-10); overflow: hidden; }
+.ext-layer-row {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--sp-12);
+  padding: var(--sp-10) var(--sp-12); background: var(--surface);
+  transition: background var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
+}
+.ext-layer-row + .ext-layer-row { border-top: 1px solid var(--border); }
+.ext-layer-row:hover { background: var(--surface-hover); }
+.ext-layer-row.locked { opacity: 0.62; }
+.ext-layer-main { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.ext-layer-title { display: flex; align-items: center; gap: var(--sp-6); flex-wrap: wrap; min-width: 0; }
+.ext-layer-name { font-weight: 560; font-size: var(--fs-13); color: var(--text); overflow-wrap: anywhere; }
+.ext-layer-state { font-size: var(--fs-11); color: var(--text-3); }
+.ext-layer-desc { margin: 0; font-size: var(--fs-12); color: var(--text-2); overflow-wrap: anywhere; }
+.ext-layer-lock { margin: 0; display: inline-flex; align-items: center; gap: var(--sp-4); font-size: var(--fs-11); color: var(--text-3); }

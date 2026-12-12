@@ -27,6 +27,7 @@ import { renderMagicKeywordText } from "../MagicKeywordText";
 import { syncChipTruncation } from "../composer/editorDom";
 import { MarkdownText } from "./markdown";
 import { attachUserThumbs, type UserMessageThumb } from "./userMessageThumbs";
+import "../composer/capabilityPills.css";
 
 function ChipLabel({ label }: { label: string }) {
   const { stem, ext } = splitChipLabel(label);
@@ -86,7 +87,7 @@ function UserCapsule({
   const clickable = chip.kind === "image" && chip.image !== undefined && onOpenImage !== undefined;
   return (<>
     <span
-      className={`cm-chip cm-chip-${chip.kind} is-static`}
+      className={`cm-chip cm-chip-${chip.kind}${chip.capability ? ` cm-chip-capability capability-${chip.capability.kind}` : ""} is-static`}
       title={chip.kind === "secret" ? undefined : chip.path ?? chip.name ?? chip.label}
       data-chip={chipPayload(chip)}
       {...(chip.reference ? { role: "button", tabIndex: 0,

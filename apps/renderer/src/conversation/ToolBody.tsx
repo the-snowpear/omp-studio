@@ -44,6 +44,8 @@ import { parseMergeRequestLink } from "../git/mrLink";
 import { forgeTone, forgeToneIcon, useForgeStatus } from "../git/ForgeCollection";
 import "./gitlabTool.css";
 import type { JobWidgetView } from "@omp-studio/studio-protocol";
+import { projectWorkTape } from "@omp-studio/studio-protocol";
+import { WorkTapeDetailsView } from "./WorkTapeDetailsView";
 import { ComputerToolMedia } from "../computer/ComputerToolMedia";
 import { ActionsSteps } from "./ActionsSteps";
 import {
@@ -740,6 +742,7 @@ function BashBody({ tool }: { tool: ToolView }) {
         ))}
       </ScrollPane>
       <ShellView toolCallId={tool.toolCallId} running={running} maxRows={TOOL_ROWS_MAX} />
+      <ToolWorkTape tool={tool} />
       <CommandChanges tool={tool} />
       <div className="tc-foot">
         {running ? (
@@ -755,6 +758,13 @@ function BashBody({ tool }: { tool: ToolView }) {
       </div>
     </>
   );
+}
+
+/** Work Tape projected from the tool's own result details (shell trace, eval status events, change counts). */
+function ToolWorkTape({ tool }: { tool: ToolView }) {
+  const data = tool.result?.data;
+  const tape = useMemo(() => projectWorkTape(data), [data]);
+  return <WorkTapeDetailsView tape={tape} defaultOpen={tool.status === "running"} />;
 }
 
 function AskBody({ tool }: { tool: ToolView }) {
@@ -1154,6 +1164,7 @@ function EvalBody({ tool }: { tool: ToolView }) {
     <div className="tc-eval">
       {showBrowserReopen ? <BrowserReopenBar /> : null}
       <Kv pairs={[["status", fields.status], ["id", fields.id], ["duration", fields.durationMs]]} />
+      <ToolWorkTape tool={tool} />
       <CommandChanges tool={tool} />
       {!hasComputerMedia(tool) ? <MediaList value={fields.media ?? fields.image ?? fields.images ?? fields.screenshot ?? (fields.screenshotData !== undefined ? { data: fields.screenshotData, mimeType: fields.mimeType } : undefined)} alt={resolvedLanguage === "zh" ? "评估结果" : "Evaluation result"} /> : null}
       {cells.map((entry, index) => {

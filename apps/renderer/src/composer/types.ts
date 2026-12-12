@@ -30,6 +30,8 @@ export type ComposerChip = {
   readonly sessionRef?: { readonly sessionId: string; readonly ref?: number | string };
   readonly secretAtom?: SecretAtom;
   readonly atom?: RichTextAtom;
+  /** `@browser`, `@computer` or `@int:<name>`: sending enables the capability; it never opens a panel. */
+  readonly capability?: import("@omp-studio/studio-protocol").ComposerCapabilityActivation;
   readonly kind: ComposerChipKind;
   /** Short label shown in the capsule (stem may fade; extension stays). */
   readonly label: string;
@@ -60,6 +62,7 @@ export type MentionCandidate = {
   readonly category?: import("@omp-studio/studio-protocol").ComposerMentionCategory | "skills";
   readonly insertText?: string;
   readonly atom?: RichTextAtom;
+  readonly capability?: import("@omp-studio/studio-protocol").ComposerCapabilityActivation;
   readonly status?: string;
   readonly namespaceShortcut?: boolean;
   readonly appendSpace?: boolean;

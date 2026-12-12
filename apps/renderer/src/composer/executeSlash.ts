@@ -1,4 +1,5 @@
 import type { CommandName, OperatorInvokeOutcome, PromptImageInput, StudioClient, ThreadId } from "@omp-studio/client-contract";
+import { recordCommandUse } from "./commandFrecency";
 import { bindSlashTypedCommand, isDestructiveMemoryClear, resolveSlashExecute, type SlashNativeUi, type StudioSlashCommand } from "./commands";
 import { selectiveCommitHandoff, type SelectiveCommitIntent } from "../commit/commitIntent";
 import { waitReceipt } from "../hostError";
@@ -35,10 +36,15 @@ export type SlashExecution = {
 export async function executeSlashCommand(command: StudioSlashCommand, args: string, context: SlashExecution): Promise<boolean> {
   // Local files remain available even while the Runtime is waiting for input.
   if (command.ui === "local-files") { context.onNativeUi("local-files", args.trim()); return true; }
+  // OMP v19.5.0: `/move` (alias `/cd`) opens the folder picker, `/handoff --local`
+  // the editable local hand-off, `/perf [days]` the perf tab; all carry their args.
+  if (command.ui === "session-move" || command.ui === "perf-diagnostics") { context.onNativeUi(command.ui, args.trim()); return true; }
+  if (command.name === "handoff" && /^--local(?:\s|$)/u.test(args.trim())) { context.onNativeUi("local-handoff", args.trim().replace(/^--local\s*/u, "")); return true; }
   if (command.availability === "disabled") {
     context.onUnavailable(command);
     return false;
   }
+  recordCommandUse(command.name);
   const destructive = command.risk === "destructive" || isDestructiveMemoryClear(command, args);
   if (destructive && !context.preview && !context.onConfirmDestructive(command, args)) return false;
   const execute = resolveSlashExecute(command, args, context.zh);

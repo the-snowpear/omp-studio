@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SubagentRosterMarks } from "./SubagentRuntime195";
 import type { StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
@@ -100,7 +101,7 @@ export function AgentRosterPanel({ agents, selectedId, openedIds = [], visible, 
           <AgentAvatar agentId={agent.agentId} name={agent.displayName} main={main} tone={!preview && source !== "live" ? "stopped" : deckTone(agent.status, tone)}
             size={minimal ? 20 : 24} className="agent-roster-avatar" />
           {wide ? <>
-            <span className="agent-roster-cell is-identity"><strong title={agent.displayName}>{agent.displayName}</strong>
+            <span className="agent-roster-cell is-identity"><strong title={agent.displayName}>{agent.displayName}<SubagentRosterMarks agent={agent} /></strong>
               {!minimal && agent.assignment ? <span className="agent-roster-task" title={agent.assignment}>{agent.assignment}</span> : null}</span>
             <span className="agent-roster-cell"><span className={`agent-status is-${tone}`} title={status}><span>{status}</span></span></span>
             <span className="agent-roster-cell agent-roster-model" title={`${zh ? "实际模型" : "Actual model"}: ${model ?? modelLabel}`}><span>{modelLabel}</span>{agent.modelIsFallback ? <Icon name="undo" extra="sm" /> : null}</span>
@@ -112,7 +113,7 @@ export function AgentRosterPanel({ agents, selectedId, openedIds = [], visible, 
             <span className="agent-roster-model" title={`${zh ? "实际模型" : "Actual model"}: ${model ?? modelLabel}`}><span>{modelLabel}</span>{agent.modelIsFallback ? <Icon name="undo" extra="sm" /> : null}</span>
             <span className={`agent-status is-${tone}`} title={status}><span>{compactStatus}</span></span>
           </> : <>
-          <span className="agent-roster-copy"><span className="agent-roster-title"><strong title={agent.displayName}>{agent.displayName}</strong>
+          <span className="agent-roster-copy"><span className="agent-roster-title"><strong title={agent.displayName}>{agent.displayName}<SubagentRosterMarks agent={agent} /></strong>
             <span className={`agent-status is-${tone}`} title={status}><span>{status}</span></span></span>
             {agent.assignment ? <span className="agent-roster-task" title={agent.assignment}>{agent.assignment}</span> : null}
             {activity || time || tokens ? <span className="agent-roster-meta">

@@ -1,0 +1,134 @@
+/* Shared primitives for the v19.5.0 surfaces. Same density and tokens as the rest of the shell. */
+.r195-upgrade {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  padding: var(--sp-10) var(--sp-12);
+  border: 1px dashed var(--border);
+  border-radius: var(--r-6);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  background: var(--surface-2);
+  animation: var(--motion-fade);
+}
+.r195-upgrade.compact { padding: var(--sp-4) var(--sp-6); font-size: var(--fs-11); }
+.r195-upgrade code { font-size: inherit; }
+
+.r195-demo-mark {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-4, 4px);
+  font-size: var(--fs-10, 10px);
+  line-height: 16px;
+  color: var(--amber);
+  background: var(--amber-soft);
+  letter-spacing: 0.02em;
+  flex: none;
+}
+
+.r195-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  min-width: 0;
+  height: 20px;
+  padding: 0 var(--sp-6);
+  border-radius: 10px;
+  font-size: var(--fs-11);
+  color: var(--text-2);
+  background: var(--surface-3);
+  white-space: nowrap;
+}
+.r195-pill.blue { color: var(--blue); background: var(--blue-soft); }
+.r195-pill.green { color: var(--green); background: var(--green-soft); }
+.r195-pill.amber { color: var(--amber); background: var(--amber-soft); }
+.r195-pill.purple { color: var(--purple); background: var(--purple-soft); }
+.r195-pill.red { color: var(--red); background: var(--red-soft); }
+
+.r195-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: 24px;
+  padding: 0 var(--sp-6);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.r195-btn:hover:not(:disabled) { background: var(--surface-3); }
+.r195-btn:disabled { opacity: 0.5; cursor: default; }
+.r195-btn.primary { background: var(--accent); border-color: transparent; color: var(--text-on-accent); }
+.r195-btn.primary:hover:not(:disabled) { filter: brightness(1.06); background: var(--accent); }
+.r195-btn.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
+.r195-btn.ghost:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
+.r195-btn.danger { color: var(--red); }
+
+.r195-section-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.r195-empty {
+  padding: var(--sp-12);
+  color: var(--text-3);
+  font-size: var(--fs-12);
+  text-align: center;
+}
+.r195-error {
+  padding: var(--sp-6) var(--sp-10);
+  border-radius: var(--r-6);
+  color: var(--red);
+  background: var(--red-soft);
+  font-size: var(--fs-12);
+  animation: var(--motion-fade);
+}
+.r195-mono { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--fs-11); }
+.icon.xs { width: 10px; height: 10px; }
+
+/* Provider error card: fallback models skipped before the request failed. */
+.ev-fallback-skipped { margin-top: var(--sp-8); padding-top: var(--sp-8); border-top: 1px dashed var(--border); display: flex; flex-direction: column; gap: var(--sp-4); }
+.ev-fallback-skipped-title { margin: 0; font-size: var(--fs-12); color: var(--text-2); font-weight: 560; }
+.ev-fallback-skipped ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--sp-3); }
+.ev-fallback-skipped li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--sp-6); font-size: var(--fs-12); min-width: 0; }
+.ev-fallback-skipped li .mono { color: var(--text); overflow-wrap: anywhere; }
+.ev-fallback-ctx { font-size: var(--fs-11); color: var(--text-3); }
+
+/* Settings › Named secrets: numbered secrets of the active session. */
+.session-secrets { margin-top: var(--sp-12); padding-top: var(--sp-10); border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--sp-6); }
+.session-secrets-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); }
+.session-secrets .muted.small { margin: 0; }
+
+/* Dialog shell for /move, /handoff --local and /tree. */
+.r195-dialog { width: 520px; display: flex; flex-direction: column; max-height: calc(100vh - 16vh - var(--sp-24)); }
+.r195-dialog.wide { width: 920px; }
+.r195-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--sp-12); padding: var(--sp-16) var(--sp-20) var(--sp-8); }
+.r195-dialog-titles { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
+.r195-dialog-kicker { font-size: var(--fs-11); color: var(--text-3); letter-spacing: 0.02em; }
+.r195-dialog-head h2 { margin: 0; font-size: var(--fs-14); font-weight: var(--fw-semibold); color: var(--text); overflow-wrap: anywhere; }
+.r195-dialog-body { padding: var(--sp-4) var(--sp-20) var(--sp-12); display: flex; flex-direction: column; gap: var(--sp-10); min-height: 0; overflow: auto; color: var(--text-2); font-size: var(--fs-13); }
+.r195-dialog-foot { display: flex; justify-content: flex-end; align-items: center; gap: var(--sp-8); padding: var(--sp-12) var(--sp-20) var(--sp-16); border-top: 1px solid var(--border); flex-wrap: wrap; }
+.r195-dialog-foot .r195-foot-note { margin-right: auto; font-size: var(--fs-11); color: var(--text-3); }
+.r195-field { display: flex; flex-direction: column; gap: var(--sp-4); }
+.r195-field > span { font-size: var(--fs-12); color: var(--text-2); font-weight: 520; }
+.r195-path-row { display: flex; gap: var(--sp-6); min-width: 0; }
+.r195-path-row .input { flex: 1; min-width: 0; }
+.r195-move-cwd { display: block; padding: var(--sp-6) var(--sp-8); border-radius: var(--r-6); background: var(--bg-inset); color: var(--text-2); overflow-wrap: anywhere; font-size: var(--fs-12); }
+.r195-handoff-brief { min-height: 220px; resize: vertical; font-size: var(--fs-12); line-height: 1.55; }
+.r195-handoff-skeleton { display: flex; flex-direction: column; gap: var(--sp-8); padding: var(--sp-8) 0; }
+.r195-handoff-skeleton > span { height: 10px; border-radius: var(--r-4); background: var(--surface-3); animation: omp-pulse var(--loop-pulse) var(--ease-loop) infinite; }
+.r195-handoff-skeleton > span:nth-child(2) { width: 82%; }
+.r195-handoff-skeleton > span:nth-child(3) { width: 64%; }
+.r195-handoff-skeleton > span:nth-child(4) { width: 72%; }

@@ -1,0 +1,93 @@
+.tan-card {
+  display: flex;
+  flex-direction: column;
+  margin: var(--sp-8) 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  background: var(--surface-2);
+  overflow: hidden;
+  animation: var(--motion-reveal);
+  transition: border-color var(--dur) var(--ease);
+}
+.tan-card.status-running { border-color: color-mix(in srgb, var(--blue) 30%, var(--border)); }
+.tan-card.variant-panel { margin: 0; border: 0; border-radius: 0; background: transparent; animation: none; }
+.tan-head { display: flex; align-items: center; gap: var(--sp-6); min-width: 0; padding: var(--sp-6) var(--sp-8) var(--sp-6) var(--sp-10); }
+.tan-head-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-12);
+  text-align: left;
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+.tan-head-main:disabled { cursor: default; }
+.tan-badge { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: var(--r-4); color: var(--purple); background: var(--purple-soft); flex: none; }
+.tan-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tan-meta { color: var(--text-3); font-size: var(--fs-11); font-variant-numeric: tabular-nums; }
+.tan-tools { display: flex; align-items: center; gap: var(--sp-4); flex: none; }
+.r195-btn.icon-only { width: 24px; padding: 0; justify-content: center; }
+.tan-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: omp-pulse var(--loop-pulse) var(--ease-loop) infinite; flex: none; }
+.tan-body { display: flex; flex-direction: column; gap: var(--sp-10); padding: var(--sp-4) var(--sp-12) var(--sp-12); animation: var(--motion-unfold); }
+.tan-work { display: flex; gap: var(--sp-8); font-size: var(--fs-12); color: var(--text-2); }
+.tan-label { flex: none; color: var(--text-3); }
+.tan-activity { display: flex; align-items: center; gap: var(--sp-8); color: var(--blue); font-size: var(--fs-12); }
+.tan-activity-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.tan-report { font-size: var(--fs-13); color: var(--text); }
+.tan-report > :first-child { margin-top: 0; }
+.tan-report > :last-child { margin-bottom: 0; }
+.tan-summary {
+  margin: 0 var(--sp-12) var(--sp-10) calc(var(--sp-10) + 28px);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-12);
+  text-align: left;
+  cursor: pointer;
+}
+.tan-summary:hover { color: var(--text); }
+.tan-fus { display: flex; flex-direction: column; gap: var(--sp-8); padding-left: var(--sp-10); border-left: 2px solid var(--purple-soft); }
+.tan-fu { display: flex; flex-direction: column; gap: var(--sp-4); font-size: var(--fs-12); animation: var(--motion-reveal); }
+.tan-fu-ask { display: flex; gap: var(--sp-6); color: var(--text); font-weight: 500; }
+.tan-fu-mark { color: var(--purple); }
+.tan-fu-reply { color: var(--text-2); }
+.tan-fu-wait { display: inline-flex; align-items: center; gap: var(--sp-6); color: var(--blue); }
+.tan-fu-error { color: var(--red); }
+.tan-ask {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-6);
+  padding: var(--sp-6);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--bg);
+  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+}
+.tan-ask:focus-within { border-color: color-mix(in srgb, var(--purple) 45%, var(--border)); box-shadow: 0 0 0 3px var(--purple-soft); }
+.tan-ask.disabled { opacity: 0.7; }
+.tan-ask textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  max-height: 120px;
+  padding: var(--sp-2) var(--sp-4);
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-12);
+  field-sizing: content;
+}
+.tan-hint { color: var(--text-3); font-size: var(--fs-11); }
+.tan-panel { padding: var(--sp-8); height: 100%; overflow: auto; }

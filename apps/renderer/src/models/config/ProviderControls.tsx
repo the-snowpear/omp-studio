@@ -222,7 +222,7 @@ export function ModelCaps({ model }: { model: ModelCatalogEntry }) {
   const statusChip = pricingStatus === "free" ? <span className="chip green xs">{zh ? "免费" : "Free"}</span>
     : pricingStatus === "included" ? <span className="chip gray xs" data-tip={zh ? "包含在订阅或套餐内" : "Included in a plan or subscription"}>{zh ? "套餐内" : "Included"}</span>
     : pricingStatus === "variable" ? <span className="chip gray xs" data-tip={zh ? "价格随路由或用量变化" : "Price varies by route or usage"}>{zh ? "浮动价" : "Variable"}</span>
-    : pricingStatus === "unknown" ? <span className="chip gray xs">{zh ? "价格未知" : "Price unknown"}</span>
+    : pricingStatus === "unknown" ? <span className="chip gray xs">{zh ? "定价未知" : "Pricing unknown"}</span>
     : null;
   const zeroRate = (current.cost?.input ?? 0) === 0 && (current.cost?.output ?? 0) === 0;
   const showRate = (current.cost?.input !== undefined || current.cost?.output !== undefined) && !(pricingStatus && pricingStatus !== "fixed" && zeroRate);

@@ -2,22 +2,37 @@ import type { ComposerMentionCategory, ComposerMentionItem, StudioAgentSnapshot 
 import { parseSessionUri } from "./sessionReference";
 import type { MentionCandidate } from "./types";
 
-export const MENTION_SCOPES = ["files", "models", "chat", "vcs", "mcp", "ssh", "secrets"] as const;
+/** `@mcp:` was renamed to `@int:` in v19.5.0; the old prefix still resolves to the same scope. */
+export const MENTION_SCOPES = ["files", "models", "chat", "vcs", "int", "ssh", "secrets"] as const;
 const NAMESPACE: Record<ComposerMentionCategory, string> = {
   files: "",
   models: "m:",
   chat: "chat:",
   vcs: "git:",
+  int: "int:",
   mcp: "mcp:",
   ssh: "ssh:",
   secrets: "s:",
 };
+export const DEPRECATED_MENTION_PREFIX = "mcp:";
+
+/** True while the query still uses the old `@mcp:` namespace. */
+export function isDeprecatedMentionQuery(query: string): boolean {
+  return query.startsWith(DEPRECATED_MENTION_PREFIX);
+}
+
+/** `mcp:github` → `int:github`, keeping the search text and caret meaning. */
+export function canonicalMentionQuery(query: string): string {
+  return isDeprecatedMentionQuery(query) ? `${NAMESPACE.int}${query.slice(DEPRECATED_MENTION_PREFIX.length)}` : query;
+}
 
 export function mentionScope(query: string): ComposerMentionCategory | undefined {
+  if (isDeprecatedMentionQuery(query)) return "int";
   return MENTION_SCOPES.find(scope => NAMESPACE[scope] && query.startsWith(NAMESPACE[scope]));
 }
 
 export function mentionSearch(query: string): string {
+  if (isDeprecatedMentionQuery(query)) return query.slice(DEPRECATED_MENTION_PREFIX.length);
   const scope = mentionScope(query);
   return scope ? query.slice(NAMESPACE[scope].length) : query;
 }
@@ -125,6 +140,7 @@ export function nativeMentionCandidate(item: ComposerMentionItem): MentionCandid
     ...(item.appendSpace === false ? { appendSpace: false } : {}),
     ...(item.detail ? { detail: item.detail } : {}),
     ...(item.status ? { status: item.status } : {}),
+    ...(item.capabilityActivation ? { capability: item.capabilityActivation } : {}),
     atom: {
       type: "mention",
       url,

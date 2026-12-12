@@ -46,6 +46,7 @@ import {
   type SkillPreview,
 } from "./skillsPreview";
 import { usePreviewMode } from "./preview/PreviewContext";
+import { ExtensionLayersPane } from "./capabilities/ExtensionLayersPane";
 
 import { takeCapIntent as takeIntent, type CapTab } from "./pageIntents";
 export { CAP_INTENT_KEY, setCapIntent, type CapTab } from "./pageIntents";
@@ -65,6 +66,7 @@ const TABS: ReadonlyArray<readonly [CapTab, IconName]> = [
   ["skills", "book"],
   ["plugins", "package"],
   ["mcp", "plug"],
+  ["extensions", "puzzle"],
   ["slash", "slash"],
   ["disassembler", "code"],
   ["resources", "file"],
@@ -74,6 +76,7 @@ const TAB_LABELS: Record<CapTab, string> = {
   skills: "capabilities.skillsTab",
   plugins: "capabilities.pluginsTab",
   mcp: "capabilities.mcpTab",
+  extensions: "r195.ext.tab",
   slash: "capabilities.slashTab",
   disassembler: "capabilities.disassemblerTab",
   resources: "capabilities.resourcesTab",
@@ -390,6 +393,7 @@ export function CapabilitiesPage({
   const counts: Record<CapTab, number> = {
     disassembler: 0,
     resources: 0,
+    extensions: 0,
     skills: skills.length,
     plugins: plugins.length,
     mcp: preview ? mcp.length : mcpServers.length,
@@ -1055,6 +1059,7 @@ export function CapabilitiesPage({
   }, [incoming]);
 
   const tabBody = (id: CapTab) => {
+    if (id === "extensions") return <ExtensionLayersPane client={client} sessionId={sessionId} visible={tab === "extensions"} />;
     if(id==="resources")return <ResourcesPane client={client} sessionId={sessionId} available={runtimeAvailable}/>;
     if (id === "disassembler") return <DisassemblerPane initialPath={highlight || undefined} client={client} sessionId={sessionId} available={runtimeAvailable} capabilities={capabilities} visible={tab === "disassembler"} />;
     if (id === "skills") return <>
@@ -1130,7 +1135,7 @@ export function CapabilitiesPage({
             label: t(TAB_LABELS[id]),
             buttonId: `capTab-${id}`,
             panelId: `cap-${id}`,
-            badge: id === "disassembler" || id === "resources" ? null : <span className="cnt">{counts[id]}<span className="sr-only"> {t("capabilities.catItemCount", { count: counts[id] })}</span></span>,
+            badge: id === "disassembler" || id === "resources" || id === "extensions" ? null : <span className="cnt">{counts[id]}<span className="sr-only"> {t("capabilities.catItemCount", { count: counts[id] })}</span></span>,
           }))}
         />
         <div className="cap-main" id="capMain">
