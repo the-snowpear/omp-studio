@@ -82,7 +82,7 @@ it.each([false, true])("keeps a bilingual Chat draft while switching its workspa
   // A mode tab moves the draft, not the reader's place in either directory.
   const chatFolder = list.getByRole("button", { name: "纯对话", expanded: true });
   fireEvent.click(chatFolder);
-  const projectFolder = within(projects).getByRole("button", { expanded: true });
+  const projectFolder = projects.querySelector<HTMLButtonElement>(".project-head[aria-expanded='true']")!;
   fireEvent.click(projectFolder);
   const speedButton = () => document.querySelector(".cw-main-conversation .composer-bar :is(.composer-speed-tool > summary, .composer-tier > button)");
   const originalSpeedButton = speedButton();

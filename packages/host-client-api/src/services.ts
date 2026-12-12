@@ -375,6 +375,8 @@ export interface HostCatalogEntry {
   readonly origin?: "studio" | "cli" | "unknown";
   /** OMP v18 global session pin state; absent is treated as unpinned for old providers. */
   readonly pinned?: boolean;
+  /** Opaque identity of the session this one was forked from. */
+  readonly forkedFromSessionId?: string;
 }
 
 /**

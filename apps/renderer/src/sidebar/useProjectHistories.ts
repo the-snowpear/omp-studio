@@ -58,6 +58,19 @@ export function projectHistoryEntries(
 
 type HistoryClient = Pick<StudioClient, "query">;
 
+// Several page slots can describe one family. Count a shared off-page parent
+// once too. The sidebar resolves its row separately using the exact session ID.
+function familyCount(entries: readonly SessionHistoryEntry[]): number {
+  const roots = new Set<string>();
+  const children = new Set<SessionId>();
+  for (const entry of entries) {
+    roots.add(entry.forkedFromSessionId ?? entry.sessionId ?? entry.historyId);
+    if (entry.forkedFromSessionId && entry.sessionId) children.add(entry.sessionId);
+  }
+  for (const child of children) roots.delete(child);
+  return roots.size;
+}
+
 export class ProjectHistoryStore {
   cache: ProjectHistoryCache = {};
   deletedSessions: ReadonlySet<string> = new Set();
@@ -170,13 +183,17 @@ export function useProjectHistories({
       },
     }));
     try {
-      const result = await client.query("history.list", {
-        workspaceId,
-        limit,
-        status: "active",
-      });
-      if (store.epoch !== requestEpoch || requestRef.current[key] !== requestId) return undefined;
-      const model = withoutDeletedSessions(result, store.deletedSessions);
+      // Reuse the last filled window on refresh instead of growing it again.
+      let pageSize = Math.max(limit, current?.model?.entries.length ?? 0);
+      let model: SessionHistoryReadModel;
+      for (;;) {
+        const result = await client.query("history.list", { workspaceId, limit: pageSize, status: "active" });
+        if (store.epoch !== requestEpoch || requestRef.current[key] !== requestId) return undefined;
+        model = withoutDeletedSessions(result, store.deletedSessions);
+        if (result.entries.length < pageSize || result.entries.length >= result.total ||
+            pageSize >= PROJECT_HISTORY_QUERY_MAX || familyCount(result.entries) >= limit) break;
+        pageSize = Math.min(result.total, PROJECT_HISTORY_QUERY_MAX, Math.max(pageSize * 2, pageSize + PROJECT_HISTORY_PAGE_SIZE));
+      }
       setCache((previous) => ({
         ...previous,
         [key]: { status: "ready", requestedLimit: limit, model },

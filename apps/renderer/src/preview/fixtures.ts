@@ -57,6 +57,8 @@ export type PreviewThread = {
   pinned?: boolean;
   hasSub?: boolean;
   unread?: number;
+  /** The thread this one was forked from, as the session catalog records it. */
+  forkOf?: string;
 };
 
 export type PreviewProject = {
@@ -227,6 +229,9 @@ export function getPreviewProjects(zh = isZh()): PreviewProject[] {
         { id: "t13", title: zh ? "命令块：Bash / PowerShell 多行与着色" : "Command blocks: Bash / PowerShell multiline & highlighting", time: "8m ago", msgs: 4, status: "idle" },
         { id: "t14", title: zh ? "工具检查：失败修复、空结果与长日志" : "Tool checks: failure recovery, empty results & long logs", time: "5m ago", msgs: 6, status: "idle", hasSub: false },
         { id: "t12", title: zh ? "修 MermaidBlock 的 TS2322（中途停止）" : "Fix TS2322 in MermaidBlock (interrupted)", time: "1h ago", msgs: 7, status: "idle" },
+        { id: "t17", title: zh ? "上游同步：只改文档" : "Upstream sync: docs only", time: "1h ago", msgs: 31, status: "idle", forkOf: "t1" },
+        { id: "t19", title: zh ? "上游同步：补回退步骤" : "Upstream sync: rollback steps", time: "45m ago", msgs: 36, status: "idle", forkOf: "t17" },
+        { id: "t18", title: zh ? "跟踪上游 pi-web 更新到 omp-web (fork)" : "Track upstream pi-web updates to omp-web (fork)", time: "3h ago", msgs: 24, status: "idle", forkOf: "t1" },
       ],
     },
     {

@@ -3920,7 +3920,13 @@ const zhRaw = {
     "apiErrorStopped": "API 报错停止",
     "draftTag": "草稿",
     "unsentDraft": "有未发送草稿",
-    "discardDraft": "丢弃草稿"
+    "discardDraft": "丢弃草稿",
+    "showForks": "展开分叉（{count}）",
+    "hideForks": "收起分叉",
+    "forksHidden": "已收起 {count} 个分叉",
+    "forkedFrom": "分叉自「{title}」",
+    "moveOutOfFork": "移出「{title}」",
+    "moveBackToFork": "移回「{title}」"
   },
   "tests": {
     "notice": "当前会话里 Agent 跑过的测试命令。点一行可对上对话里的 Bash 卡片。失败时直接展示 runner 原文，不解析成套件树。",

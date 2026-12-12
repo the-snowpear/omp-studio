@@ -31,6 +31,8 @@ export interface SessionCatalogEntry {
   waitingForApproval?: boolean;
   /** True when the active branch's tail assistant message stopped with an API error. */
   lastTurnError?: boolean;
+  /** Session this one was forked from. Continuation copies are the same conversation and carry none. */
+  forkedFromSessionId?: string;
   title?: string;
   createdAt?: string;
   modifiedAt: string;
@@ -88,6 +90,7 @@ interface ParsedHeader {
   title?: string;
   studioOrigin?: string;
   cwd?: string;
+  forkedFromSessionId?: string;
 }
 
 export function defaultOmpSessionsRoot(environment: NodeJS.ProcessEnv = process.env): string {
@@ -182,6 +185,7 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
         pinned: pinnedSessionIds.has(header.id),
         ...(activity?.waiting && { waitingForApproval: true }),
         ...(activity?.lastTurnError && { lastTurnError: true }),
+        ...(header.forkedFromSessionId === undefined ? {} : { forkedFromSessionId: header.forkedFromSessionId }),
         modifiedAt: metadata.mtime.toISOString(),
         ...(activity?.lastActivityAt && { lastActivityAt: activity.lastActivityAt }),
         sizeBytes: metadata.size,
@@ -503,12 +507,14 @@ function parseCatalogPrefix(text: string): ParsedHeader | undefined {
     }
     if (!isRecord(value) || value.type !== "session" || typeof value.id !== "string" || value.id.length === 0) continue;
     headerTitle = typeof value.title === "string" ? value.title : undefined;
+    const forkedFrom = value.continuationOf === undefined ? sessionIdFromReference(value.parentSession) : undefined;
     header = {
       id: value.id,
       ...(value.studioSessionKind === "chat" ? { sessionKind: "chat" } : {}),
       ...(typeof value.timestamp === "string" ? { timestamp: value.timestamp } : {}),
       ...(typeof value.studioOrigin === "string" ? { studioOrigin: value.studioOrigin } : {}),
       ...(typeof value.cwd === "string" && value.cwd.length > 0 ? { cwd: value.cwd } : {}),
+      ...(forkedFrom === undefined || forkedFrom === value.id ? {} : { forkedFromSessionId: forkedFrom }),
     };
     if (hasConversationMessage && sanitizeTitle(titleSlot) !== undefined) return buildParsedHeader();
   }
@@ -625,6 +631,17 @@ async function readSessionActivity(file: string, size: number, mtime: number): P
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * OMP writes `parentSession` as either the parent's id (CLI forks) or its
+ * `<timestamp>_<id>.jsonl` file (Studio forks). Only the id leaves the Host.
+ */
+function sessionIdFromReference(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const name = value.slice(Math.max(value.lastIndexOf("/"), value.lastIndexOf("\\")) + 1).replace(/\.jsonl(?:\.gz)?$/u, "");
+  const id = name.slice(name.lastIndexOf("_") + 1);
+  return /^[A-Za-z0-9-]{1,128}$/u.test(id) ? id : undefined;
 }
 
 function sanitizeTitle(value: string | undefined): string | undefined {

@@ -136,6 +136,7 @@ function toCatalogEntry(entry: SessionCatalogEntry): HostCatalogEntry {
     ...(entry.lastActivityAt && { lastActivityAt: entry.lastActivityAt }),
     ...(entry.waitingForApproval && { waitingForApproval: true }),
     ...(entry.lastTurnError && { lastTurnError: true }),
+    ...(entry.forkedFromSessionId === undefined ? {} : { forkedFromSessionId: entry.forkedFromSessionId }),
     messageCount: 0,
     status: entry.archived ? "archived" : "active",
     origin: entry.origin,

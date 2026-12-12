@@ -256,6 +256,7 @@ describe("full application fork routing", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm fork" }));
     await waitFor(() => expect(host.calls.some(call => call.kind === "context" && (call.input as { sessionId?: string }).sessionId === "fork-1")).toBe(true));
     const draft = sessionComposerDraftBook(null, false).get("fork-1")!;
+    expect(sessionComposerDraftBook(null, false).getRecord("fork-1")?.forkedFromSessionId).toBe(REWIND_SOURCE_ID);
     expect(draftAtOpen?.images).toEqual([REWIND_SVG]);
     // The reconstructed document already carries its terminal editing spacer;
     // remounting the Composer must preserve it without adding a duplicate.

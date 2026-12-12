@@ -243,6 +243,8 @@ export interface SessionHistoryEntry {
   readonly waitingForApproval?: boolean;
   /** True when the active branch's tail assistant message stopped with an API error. */
   readonly lastTurnError?: boolean;
+  /** Session this conversation was forked from; the sidebar nests it under that row. */
+  readonly forkedFromSessionId?: SessionId;
 }
 
 export interface SessionHistoryMatch {
