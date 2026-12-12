@@ -139,9 +139,14 @@ function cachedRow(cache: TimelineRowCache, key: string, dependencies: readonly 
   if (previous !== undefined && previous.dependencies.length === dependencies.length && previous.dependencies.every((value, index) => value === dependencies[index])) return previous.row;
   const row = create(); cache.set(key, { dependencies, row }); return row;
 }
-export function backgroundToolState(result: Extract<ConversationContentBlock, { type: "toolResult" }> | undefined): string | undefined {
-  const data = jsonRecord(result?.data), async = jsonRecord(data?.async);
-  return typeof async?.state === "string" ? async.state : undefined;
+function backgroundJob(result: LiveTool["result"]) {
+  return jsonRecord(jsonRecord(result?.data)?.async);
+}
+export function backgroundToolState(result: LiveTool["result"]): string | undefined {
+  return jsonString(backgroundJob(result)?.state);
+}
+export function backgroundToolJobId(result: LiveTool["result"]): string | undefined {
+  return jsonString(backgroundJob(result)?.jobId);
 }
 export function toolResultStatus(result: Extract<ConversationContentBlock, { type: "toolResult" }>): ToolStatus {
   const state = backgroundToolState(result);
