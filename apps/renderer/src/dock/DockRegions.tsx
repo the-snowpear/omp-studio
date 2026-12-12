@@ -1,3 +1,4 @@
+import { shallowEqual } from "./equality";
 import { isFilePanelId } from "./types";
 import { leftCardResize, type LeftCardShares } from "./leftCards";
 import { WindowFrame } from "./WindowFrame";
@@ -19,7 +20,7 @@ import { translate, useI18n } from "../i18n";
 import { PLATFORM } from "../platform";
 import { motionReduced } from "../motion";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { DockSlot, useDock, useDockEngine } from "./DockContext";
+import { DockSlot, useDock, useDockEngine, useDockSelector } from "./DockContext";
 import { DockMenuButton, DockToolsButton, DockPinButton, useDockContextMenu } from "./DockMenus";
 import { DockFullscreen, DockFullscreenButton, DockLauncher, LAUNCHER_FULLSCREEN } from "./DockLauncher";
 import { NativeFloat } from "./NativeFloat";
@@ -58,11 +59,12 @@ function reveal(element: HTMLElement | null) {
  * then write placeholders together; never attach an observer to every individual card. */
 function useAutomaticCardHeights(list: RefObject<HTMLDivElement | null>, panels: PanelId[], overlay = false) {
   const { document, window } = useConversationDom();
-  const { hosts, definitions, layout } = useDock();
-  const automatic = panels.filter(id => (overlay || !layout.cards[id]!.collapsed) && (layout.cards[id]!.height === null || id === "context") && usesNaturalHeight(id));
+  const { hosts, definitions } = useDockEngine();
+  const cards = useDockSelector(state => state.layout.cards);
+  const automatic = panels.filter(id => (overlay || !cards[id]!.collapsed) && (cards[id]!.height === null || id === "context") && usesNaturalHeight(id));
   const sizes = automatic.map(id => {
     const definition = definitionFor(definitions, id);
-    return { id, preferred: layout.cards[id]!.height, minimum: minimumBody(definition), initial: initialBody(definition) };
+    return { id, preferred: cards[id]!.height, minimum: minimumBody(definition), initial: initialBody(definition) };
   });
   // Titles, actions and session-specific definitions may change without moving any card.
   const sizingKey = JSON.stringify(sizes);
@@ -159,14 +161,14 @@ function DockCard({ id, region, lastExpanded = false }: { id: PanelId; region: "
   const drag = useDockDrag();
   const contextMenu = useDockContextMenu();
   const meter = usePanelMeter(id);
-  const { store, definitions, layout, preferences } = useDock();
+  const { store, definitions } = useDockEngine();
+  const { preference, preferences } = useDockSelector(state => ({ preference: state.layout.cards[id]!, preferences: state.preferences }), shallowEqual);
   const text = useLabels();
   const card = useRef<HTMLElement>(null);
   const toolbar = useRef<HTMLSpanElement>(null);
   const { hosts } = useDockEngine();
   useLayoutEffect(() => region === "left" ? hosts.toolbar(id, toolbar.current!) : undefined, [hosts, id, region]);
   const definition = definitionFor(definitions, id);
-  const preference = layout.cards[id]!;
   const summary = preference.collapsed && definition.meter && (region === "rail" || meter?.kind === "status");
   const bodyId = useId();
   const transition = useRailTransition();
@@ -180,7 +182,7 @@ function DockCard({ id, region, lastExpanded = false }: { id: PanelId; region: "
   };
   const resetSize = () => {
     if (preferences.locked) return;
-    if (region === "left") store.dispatch({ type: "left-card-shares", shares: Object.fromEntries(layout.left.panels.map(panel => [panel, null])) });
+    if (region === "left") store.dispatch({ type: "left-card-shares", shares: Object.fromEntries(store.getSnapshot().layout.left.panels.map(panel => [panel, null])) });
     else store.dispatch({ type: "card", panel: id, height: null });
   };
   const resize = (event: ReactPointerEvent<HTMLElement>) => {
@@ -262,14 +264,15 @@ function DockCard({ id, region, lastExpanded = false }: { id: PanelId; region: "
 
 export function DockCardRegion({ region, visible = true }: { region: "left" | "rail"; visible?: boolean }) {
   const { document, window } = useConversationDom();
-  const { layout, preview, store, hosts } = useDock();
+  const { store, hosts } = useDockEngine();
+  const { preview, cards, order } = useDockSelector(state => ({ preview: state.preview, cards: state.layout.cards, order: state.layout[region].panels }), shallowEqual);
   const { marks } = usePreviewMode();
   const text = useLabels();
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => list.current ? hosts.attachEmbeddedScroll(list.current) : undefined, [hosts, region]);
-  const panels = visible ? layout[region].panels : [];
-  const lastExpanded = [...panels].reverse().find(id => !layout.cards[id]!.collapsed);
-  useAutomaticCardHeights(list, region === "rail" ? panels.filter(id => layout[region].panels.includes(id)) : []);
+  const panels = visible ? order : [];
+  const lastExpanded = [...panels].reverse().find(id => !cards[id]!.collapsed);
+  useAutomaticCardHeights(list, region === "rail" ? panels : []);
   useEffect(() => {
     let frame = 0;
     const open = (event: Event) => {
@@ -306,7 +309,8 @@ function DockTabs({ group, region, expanded = true, trailing, fullscreen }: { gr
   const document = useSurfaceDocument();
   const workspace = useConversationWorkspace();
   const drag = useDockDrag();
-  const { store, definitions, preferences } = useDock();
+  const { store, definitions } = useDockEngine();
+  const preferences = useDockSelector(state => state.preferences);
   const text = useLabels();
   const tabs = useRef<HTMLDivElement>(null);
   const menu = useDockContextMenu();
@@ -415,10 +419,13 @@ function DockTabs({ group, region, expanded = true, trailing, fullscreen }: { gr
 
 export function DockGroupRegion({ region, visible, expanded = true }: { region: "right" | "bottom"; visible: boolean; expanded?: boolean }) {
   const { document, window } = useConversationDom();
-  const { layout, store, definitions, preferences, preview, scope } = useDock();
+  const { store, definitions } = useDockEngine();
+  const { area, preferences, preview, scope } = useDockSelector(state => ({
+    area: state.layout[region], preferences: state.preferences, preview: state.preview, scope: state.scope,
+  }), shallowEqual);
   const text = useLabels();
   const container = useRef<HTMLDivElement>(null);
-  const groups = layout[region].groups;
+  const groups = area.groups;
   const [extent, setExtent] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
   const identity = scopeKey(scope, preview);
@@ -465,7 +472,7 @@ export function DockGroupRegion({ region, visible, expanded = true }: { region: 
   const chosen = groups.find(group => group.id === selected) ?? groups[0];
   const minimumRatio = extent ? Math.min(0.45, (minimums[0] ?? 120) / extent) : 0.2;
   const maximumRatio = extent ? Math.max(0.55, 1 - (minimums[1] ?? 120) / extent) : 0.8;
-  const ratio = clamp(layout[region].ratio, minimumRatio, maximumRatio);
+  const ratio = clamp(area.ratio, minimumRatio, maximumRatio);
   const resize = (event: ReactPointerEvent<HTMLElement>) => {
     const root = container.current;
     if (!root || preferences.locked) return;
@@ -671,7 +678,8 @@ function useRailTransition() {
 }
 
 function ExpandedRail() {
-  const { layout, store, preferences } = useDock();
+  const { store } = useDockEngine();
+  const { layout, preferences } = useDockSelector(state => state, (a, b) => a.layout.rail === b.layout.rail && a.preferences === b.preferences);
   const transition = useRailTransition();
   const text = useLabels();
   const rail = useRef<HTMLDivElement>(null);
@@ -713,7 +721,9 @@ function CompactRail({ identity }: { identity: string }) {
   const drag = useDockDrag();
   const contextMenu = useDockContextMenu();
   const transition = useRailTransition();
-  const { layout, store, definitions, hosts, preferences, preview } = useDock();
+  const { store, definitions, hosts } = useDockEngine();
+  const { layout, preferences, preview } = useDockSelector(state => state, (a, b) =>
+    a.layout.rail === b.layout.rail && a.layout.cards === b.layout.cards && a.preferences === b.preferences && a.preview === b.preview);
   const { marks } = usePreviewMode();
   const text = useLabels();
   const root = useRef<HTMLDivElement>(null);
@@ -806,12 +816,13 @@ function RailIcon({ definition, active, overlayId, onPointerDown, onClick, onCon
 }
 
 export function DockRail({ mode }: { mode: RailMode }) {
-  const { scope, preview } = useDock();
+  const { scope, preview } = useDockSelector(state => ({ scope: state.scope, preview: state.preview }), shallowEqual);
   if (mode === "hidden") return null;
   return mode === "expanded" ? <ExpandedRail /> : <CompactRail identity={scopeKey(scope, preview)} />;
 }
 export function DockRailToggle() {
-  const { layout, railHiddenByDefault } = useDock();
+  const { railHiddenByDefault } = useDockEngine();
+  const layout = useDockSelector(state => state.layout, (a, b) => a.rail === b.rail);
   const transition = useRailTransition();
   const text = useLabels();
   const visible = !railHiddenByDefault && layout.rail.mode !== "hidden";
@@ -823,7 +834,8 @@ export function DockRailToggle() {
 export function FloatWindow({ group: storedGroup, bounds, order, nativeKey }: { group: DockFloat; bounds: DockRect; order: number; nativeKey?: string }) {
   const { document, window } = useConversationDom();
   const drag = useDockDrag();
-  const { store, definitions, preferences, hosts, modalPanel, conversationTitle } = useDock();
+  const { store, definitions, hosts, conversationTitle } = useDockEngine();
+  const { preferences, modalPanel } = useDockSelector(state => ({ preferences: state.preferences, modalPanel: state.modalPanel }), shallowEqual);
   const group = storedGroup;
   const workspace = useConversationWorkspace();
   const manager = store.windowManager;

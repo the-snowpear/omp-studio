@@ -1,7 +1,8 @@
+import { sameValue as equal } from "./equality";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { LayoutMemory } from "../settings/appSettings";
 import { isZh, pickLocale } from "../i18n";
-import { dynamicViewDescriptors, preserveDynamicViews, applyBrowserPagePreset, applyInstancePreset, builtInPresets, clampFloat, createChatLayout, createDefaultLayout, dockReducer, instancePresetLayout, locatePanel, moveConflicts, newConversationLayout, normalizeLayout, removePanels, resolveOpenIn } from "./model";
+import { shareLayout, dynamicViewDescriptors, preserveDynamicViews, applyBrowserPagePreset, applyInstancePreset, builtInPresets, clampFloat, createChatLayout, createDefaultLayout, dockReducer, instancePresetLayout, locatePanel, moveConflicts, newConversationLayout, normalizeLayout, removePanels, resolveOpenIn } from "./model";
 import { projectConversationPanel } from "./conversationPanels";
 import { workbenchBounds } from "./workbenchGeometry";
 import { pinWorkspace, pinsForScope, putPin, readPins, subtractPinPanels, withPins } from "./pins";
@@ -20,7 +21,6 @@ const HISTORY_LIMIT = 20;
 /** One write per interaction burst; page hide flushes anything still pending. */
 const PERSIST_DELAY = 200;
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const cloneLayout = (layout: DockLayout): DockLayout => dockReducer(createDefaultLayout(), { type: "apply", layout });
 const CHAT_PANEL_IDS = new Set(WORKBENCH_PANELS.filter(panel => panel.chatCompatible).map(panel => panel.id));
 
@@ -300,8 +300,15 @@ export class DockStore {
     this.documentId = documentId;
     this.conversationTitle = title;
     this.publish();
+    const owned = () => manager.getSnapshot().records.filter(record => record.content.documentId === documentId);
+    let previous = owned(), snap = manager.getSnapshot().snap;
     const unsubscribe = manager.subscribe(() => {
-      if (this.reconcilingWindows) return;
+      const records = owned(), nextSnap = manager.getSnapshot().snap;
+      const changed = previous.length !== records.length || records.some((record, i) => previous[i] !== record);
+      const snapped = snap !== nextSnap && records.some(record => record.content.kind === "tools"
+        && (Object.values(snap?.members ?? {}).includes(record.id) || manager.cell(record.id) !== undefined));
+      previous = records; snap = nextSnap;
+      if (this.reconcilingWindows || (!changed && !snapped)) return;
       if (this.modalPanel) {
         const group = this.snapshot.layout.floats.find(value => value.panels.includes(this.modalPanel!));
         const record = group && manager.get(this.windowId(group.id));
@@ -414,7 +421,11 @@ export class DockStore {
 
   private publish(reconcile = true): void {
     if (reconcile) this.reconcileWindows();
+    const previous = this.snapshot;
     this.snapshot = this.makeSnapshot();
+    if (this.windowManager && previous.scope === this.snapshot.scope && previous.preview === this.snapshot.preview) {
+      this.snapshot.layout = shareLayout(previous.layout, this.snapshot.layout);
+    }
     for (const listener of this.listeners) listener();
   }
 

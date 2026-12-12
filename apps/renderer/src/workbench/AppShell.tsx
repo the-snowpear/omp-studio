@@ -10,7 +10,7 @@ import { conversationDockScope, isUnboundDraftRef, type ConversationRef, type Dr
 import { useTerminalStore } from "../terminalSessions";
 import { EvaluationActivity } from "../evaluation/EvaluationActivity";
 import { agentSwarmScope } from "../agents/deck/swarmScope";
-import { useDock, useDockEngine } from "../dock/DockContext";
+import { useDockSelector, useDockEngine } from "../dock/DockContext";
 import { useDockMeters } from "../dock/panelMeters";
 import { DockViewMenu } from "../dock/DockMenus";
 import { locatePanel } from "../dock/model";
@@ -236,10 +236,12 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     void sessionAction(() => appUpdate.check(true));
   }, [scope, previewMode.preview, appUpdate.check]);
   const previewOn = () => previewMode.preview;
-  const dock = useDock();
-  const dockEngine = useDockEngine();
+  const dock = useDockEngine();
+  const dockLayout = useDockSelector(({ layout }) => layout, (a, b) =>
+    a.left === b.left && a.right === b.right && a.bottom === b.bottom && a.rail === b.rail);
+  const dockEngine = dock;
   const dockMeters = useDockMeters();
-  const collapsed = mdi ? !mdi.store.getSnapshot().sidebarVisible : !dock.layout.left.visible;
+  const collapsed = mdi ? !mdi.store.getSnapshot().sidebarVisible : !dockLayout.left.visible;
   const setCollapsed = (value: boolean) => { if (mdi) mdi.store.shared({ sidebarVisible: !value }); dock.store.dispatch({ type: "region", region: "left", visible: !value }); };
   const [skillsOpen, setSkillsOpen] = useOwnerState(scope, false);
   const [skillsEnabledCount, setSkillsEnabledCount] = useState(() => previewOn() ? countEnabledDrawerItems(createPreviewDrawerItems(zh)) : 0);
@@ -532,13 +534,13 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const { settings: appSettings, update: updateAppSettings } = useAppSettings();
   const theme = appSettings.theme;
   useLayoutEffect(() => { if (!mdi || mdi.active) applyTypography(appSettings); }, [mdi?.active, appSettings.uiFontFamily, appSettings.uiFontSize, appSettings.terminalFontFamily, appSettings.terminalFontSize, appSettings.outputFontFamily, appSettings.outputFontSize]);
-  const sidebarWidth = mdi?.store.getSnapshot().sidebarWidth ?? dock.layout.left.width;
-  const splitRatio = dock.layout.left.ratio;
-  const sideOpen = dock.layout.right.visible;
-  const bottomOpen = dock.layout.bottom.expanded;
-  const bottomVisible = dock.layout.bottom.visible;
-  const panelWidth = mdi?.store.getSnapshot().panelWidth ?? dock.layout.right.size;
-  const bottomHeight = mdi?.store.getSnapshot().bottomHeight ?? dock.layout.bottom.size;
+  const sidebarWidth = mdi?.store.getSnapshot().sidebarWidth ?? dockLayout.left.width;
+  const splitRatio = dockLayout.left.ratio;
+  const sideOpen = dockLayout.right.visible;
+  const bottomOpen = dockLayout.bottom.expanded;
+  const bottomVisible = dockLayout.bottom.visible;
+  const panelWidth = mdi?.store.getSnapshot().panelWidth ?? dockLayout.right.size;
+  const bottomHeight = mdi?.store.getSnapshot().bottomHeight ?? dockLayout.bottom.size;
   const resizeRegion = (region: "left" | "right" | "bottom", size: number) => {
     if (dock.store.getSnapshot().preferences.locked) return;
     if (mdi) mdi.store.shared(region === "left" ? { sidebarWidth: size } : region === "right" ? { panelWidth: size } : { bottomHeight: size });
@@ -694,7 +696,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const pageRoute = isSecondary(state.route) ? state.route : lastPageRoute.current;
   const pageMeta = SECONDARY_META[pageRoute];
   const shellClass = pagePhaseClass(shellPhase);
-  const layout = useWorkbenchLayout({ collapsed: mdi ? true : collapsed, sidebarWidth, sideOpen: mdi ? false : sideOpen, panelWidth, bottomVisible: mdi ? false : bottomVisible, bottomOpen, bottomHeight, railMode: dock.layout.rail.mode, railWidth: dock.layout.rail.width }, !workbenchHidden);
+  const layout = useWorkbenchLayout({ collapsed: mdi ? true : collapsed, sidebarWidth, sideOpen: mdi ? false : sideOpen, panelWidth, bottomVisible: mdi ? false : bottomVisible, bottomOpen, bottomHeight, railMode: dockLayout.rail.mode, railWidth: dockLayout.rail.width }, !workbenchHidden);
   const toggleSidebar = useCallback(() => {
     beforeConversationLayoutChange();
     // Closing a panel releases only its own priority: a narrow window may be
@@ -753,7 +755,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     return () => window.removeEventListener("omp:dock-open", open);
   }, [dock.store, layout.focusPanel]);
   /* dock-engine 的 region 动作（视图菜单勾选、快捷键、拖拽入坞）提交后广播。
-     菜单路径过去只改 `dock.layout.*.visible`，没给布局求解器聚焦优先级，
+     菜单路径过去只改 `dockLayout.*.visible`，没给布局求解器聚焦优先级，
      窄窗下 `fitWorkbench` 会把这个刚打开的侧栏裁掉。这里复用顶栏按钮同一条
      机制：可见 → 抢优先级；不可见 → 只释放它自己那一个。 */
   useEffect(() => {
@@ -3575,7 +3577,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     && (canvasSessionId === undefined
       ? isUnboundDraftRef(mdi.document.ref)
       : mdi.document.ref.sessionId === canvasSessionId && (mdi.document.ref.draftId !== undefined || draftPreset !== undefined));
-  const railPresented = !dock.railHiddenByDefault && dock.layout.rail.mode !== "hidden";
+  const railPresented = !dock.railHiddenByDefault && dockLayout.rail.mode !== "hidden";
   const conversationWorkspace = mdi?.store;
   const flushDockHosts = useCallback(() => {
     if (!conversationWorkspace) {
@@ -3668,13 +3670,13 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
                    偏好为 true 但被裁掉的区域，菜单必须显示未勾选，点一次要抢回
                    聚焦优先级，而不是把偏好关掉。 */
                 regionState={{
-                  left: { visible: mdi ? !collapsed : dock.layout.left.visible, presented: mdi ? !collapsed : layout.sidebarShown },
-                  right: { visible: dock.layout.right.visible, presented: mdi ? sideOpen : layout.sideShown },
+                  left: { visible: mdi ? !collapsed : dockLayout.left.visible, presented: mdi ? !collapsed : layout.sidebarShown },
+                  right: { visible: dockLayout.right.visible, presented: mdi ? sideOpen : layout.sideShown },
                   /* 底栏的`presented`是整条在屏而不是正文展开：折叠态只显示
                      标签行，它仍然是可见区域的真实状态；若用 expanded 判定，菜单会
                      显示未勾选、点一次却只是重复设置 visible（store 无变化），用户
                      看到的是菜单没反应。展开/折叠由标签条上的箭头负责。 */
-                  bottom: { visible: dock.layout.bottom.visible, presented: mdi ? bottomVisible : layout.bottomVisible },
+                  bottom: { visible: dockLayout.bottom.visible, presented: mdi ? bottomVisible : layout.bottomVisible },
                   rail: { visible: railPresented, presented: railPresented },
                 }}
               />

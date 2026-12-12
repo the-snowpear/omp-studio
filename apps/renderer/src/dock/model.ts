@@ -1,3 +1,4 @@
+import { sameValue as same, shallowEqual } from "./equality";
 import { pickLocale } from "../i18n";
 import { isDiagramPanelId, type DiagramPanelId } from "./types";
 import { isFilePanelId, isFocusWindowPanel, isRepeatablePanelId, isScopedPanelId, panelBaseId, scopedPanelId, type FilePanelId, type FilePanelDescriptor, PANEL_IDS, agentPanelId, browserPagePanelId, isAgentPanelId, isBrowserPagePanelId, isConversationPanelId, type AgentPanelId, type AgentPanelTarget, type BrowserPagePanelId, type DockAction, type DockFloat, type DockGroup, type DockLayout, type DockLocation, type DockPreset, type DockRect, type DockTarget, type PanelId, type ScopedPanelId } from "./types";
@@ -8,7 +9,6 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 const number = (value: unknown, fallback: number) => typeof value === "number" && Number.isFinite(value) ? value : fallback;
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const bool = (value: unknown, fallback: boolean) => typeof value === "boolean" ? value : fallback;
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const DYNAMIC_VIEW_KEYS = ["fileViews", "diagramViews"] as const;
 type DynamicViews = Pick<DockLayout, typeof DYNAMIC_VIEW_KEYS[number]>;
 
@@ -184,11 +184,11 @@ function clean(layout: DockLayout): void {
 
 export function removePanels(layout: DockLayout, panels: PanelId[]): DockLayout {
   if (!panels.length) return layout;
-  const next = copy(layout);
+  const next = relocation(layout);
   remove(next, panels);
   for (const id of panels) delete next.cards[id];
   clean(next);
-  return next;
+  return shareLayout(layout, next);
 }
 
 const isEmpty = (layout: DockLayout, region: "right" | "bottom"): boolean => layout[region].groups.length === 0;
@@ -360,10 +360,68 @@ export function panelsAtDockTarget(panels: readonly PanelId[], target: DockTarge
   return target.region === "rail" ? [...new Set(panels.map(panel => RAIL_CARDS.find(([full]) => full === panel)?.[1] ?? panel))] : [...panels];
 }
 
+/** Only relocation edits several containers at once. Descriptors and individual
+ * card settings remain shared until the corresponding operation writes them. */
+function relocation(layout: DockLayout): DockLayout {
+  const group = <T extends DockGroup>(value: T) => ({ ...value, panels: [...value.panels] });
+  return {
+    ...layout, hidden: { ...layout.hidden }, cards: { ...layout.cards },
+    left: { ...layout.left, panels: [...layout.left.panels] },
+    rail: { ...layout.rail, panels: [...layout.rail.panels] },
+    right: { ...layout.right, groups: layout.right.groups.map(group) },
+    bottom: { ...layout.bottom, groups: layout.bottom.groups.map(group) },
+    floats: layout.floats.map(group),
+  };
+}
+
+function draft(layout: DockLayout, action: DockAction): DockLayout {
+  switch (action.type) {
+    case "region": case "resize": return { ...layout, [action.region]: { ...layout[action.region] } };
+    case "bottomExpanded": return { ...layout, bottom: { ...layout.bottom } };
+    case "railMode": return { ...layout, rail: { ...layout.rail } };
+    case "raise": return { ...layout, floats: [...layout.floats] };
+    case "float": return { ...layout, floats: layout.floats.map(group => group.id === action.groupId ? { ...group } : group) };
+    case "activate": {
+      const change = <T extends DockGroup>(group: T) => group.id === action.groupId ? { ...group } : group;
+      for (const region of ["right", "bottom"] as const) {
+        if (layout[region].groups.some(group => group.id === action.groupId)) {
+          return { ...layout, [region]: { ...layout[region], groups: layout[region].groups.map(change) } };
+        }
+      }
+      return { ...layout, floats: layout.floats.map(change) };
+    }
+    case "card": return { ...layout, cards: { ...layout.cards, [action.panel]: { ...layout.cards[action.panel] } } };
+    case "left-card-shares": {
+      const cards = { ...layout.cards };
+      for (const id of layout.left.panels) if (action.shares[id] !== undefined) cards[id] = { ...cards[id]! };
+      return { ...layout, cards };
+    }
+    case "agent-focus": case "browser-page-focus": return { ...layout };
+    case "agent-open": return { ...layout, cards: { ...layout.cards }, hidden: { ...layout.hidden }, agentPanels: { ...layout.agentPanels } };
+    case "file-state": return { ...layout, fileViews: { ...layout.fileViews } };
+    case "file-open": case "diagram-open": {
+      const family = action.type === "file-open" ? "fileViews" : "diagramViews";
+      return { ...layout, cards: { ...layout.cards }, hidden: { ...layout.hidden }, [family]: { ...layout[family] } };
+    }
+    case "file-close": return { ...relocation(layout), fileViews: { ...layout.fileViews } };
+    case "diagram-close": return { ...relocation(layout), diagramViews: { ...layout.diagramViews } };
+    case "browser-page-open": case "browser-page-close": return { ...relocation(layout), browserPages: { ...layout.browserPages } };
+    default: return relocation(layout);
+  }
+}
+
+export function shareLayout(before: DockLayout, next: DockLayout): DockLayout {
+  if (before === next) return before;
+  for (const key of ["left", "right", "bottom", "rail", "floats", "hidden", "cards", "agentPanels", "fileViews", "diagramViews", "browserPages"] as const) {
+    if (before[key] !== next[key] && same(before[key], next[key])) Object.assign(next, { [key]: before[key] });
+  }
+  return shallowEqual(before, next) ? before : next;
+}
+
 export function dockReducer(layout: DockLayout, action: DockAction, locked = false): DockLayout {
   if (locked && (action.type === "move" || action.type === "resize" || action.type === "left-card-shares")) return layout;
   if (action.type === "apply") return same(layout, action.layout) ? layout : copy(action.layout);
-  const next = copy(layout);
+  const next = draft(layout, action);
   switch (action.type) {
     case "move": {
       // A quick card can reopen its full workspace in the original location.
@@ -456,7 +514,7 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
         next.lastBrowserPage = panel;
         const location = locatePanel(next, panel);
         if (location) reveal(next, location, panel);
-        next.cards[panel]!.collapsed = false;
+        next.cards[panel] = { ...next.cards[panel]!, collapsed: false };
       }
       break;
     }
@@ -509,7 +567,7 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
         location = locatePanel(next, action.panel);
       }
       if (location) reveal(next, location, action.panel);
-      next.cards[action.panel]!.collapsed = false;
+      next.cards[action.panel] = { ...next.cards[action.panel]!, collapsed: false };
       break;
     }
     case "reveal": {
@@ -517,7 +575,7 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
       if (!location) break;
       reveal(next, location, action.panel);
       next.cards[action.panel] ??= { collapsed: false, height: null };
-      next.cards[action.panel]!.collapsed = false;
+      next.cards[action.panel] = { ...next.cards[action.panel]!, collapsed: false };
       break;
     }
     case "activate": {
@@ -539,7 +597,10 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
       break;
     case "card": {
       const card = next.cards[action.panel]!;
-      if (action.collapsed !== undefined) card.collapsed = action.collapsed;
+      if (action.collapsed !== undefined) {
+        card.collapsed = action.collapsed;
+        if (next.left.panels.includes(action.panel)) next.left = { ...next.left, panels: [...next.left.panels] };
+      }
       if (!locked && action.height !== undefined) {
         card.height = action.height === null ? null : Math.max(action.panel === "terminal" ? 240 : 80, action.height);
         if (action.height === null) delete card.leftShare;
@@ -582,9 +643,11 @@ export function dockReducer(layout: DockLayout, action: DockAction, locked = fal
   // Only the committed result is judged; move() reorders inside a region and
   // briefly empties it on the way, so settling there would drop live regions.
   // Folding moves only the title down; the remaining panes reclaim the body space.
-  next.left.panels.sort((a, b) => Number(next.cards[a]!.collapsed) - Number(next.cards[b]!.collapsed));
-  settle(next, layout);
-  return same(layout, next) ? layout : next;
+  if (next.left.panels !== layout.left.panels) {
+    next.left.panels.sort((a, b) => Number(next.cards[a]!.collapsed) - Number(next.cards[b]!.collapsed));
+    settle(next, layout);
+  }
+  return shareLayout(layout, next);
 }
 
 /** A preset remembers an Agent landing place, never session-specific identities. */

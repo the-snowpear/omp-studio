@@ -6,7 +6,7 @@ import { useI18n } from "../i18n";
 import { Icon } from "../icons";
 import { MenuItem } from "../menus";
 import { formatShortcut, SHORTCUTS } from "../keyboard/shortcuts";
-import { useDock } from "../dock/DockContext";
+import { useDockEngine, useDockSelector } from "../dock/DockContext";
 import { DockToolsButton } from "../dock/DockMenus";
 import { PanelGlyph, closePanels, definitionFor } from "../dock/panelChrome";
 import { floatTitle } from "../dock/workbenchGeometry";
@@ -113,10 +113,20 @@ export function WindowTabs({ store, addSlot }: { store: ConversationWorkspaceSto
 }
 
 /** Inside a conversation's dock: publishes its tool windows to the window tab bar. */
+function useToolGroups() {
+  return useDockSelector(state => state.layout.floats.filter(group => !isConversationPanelId(group.id)), (a, b) =>
+    a.length === b.length && a.every((group, i) => {
+      const other = b[i]!;
+      return group.id === other.id && group.active === other.active && group.panels.length === other.panels.length
+        && group.panels.every((panel, j) => panel === other.panels[j]);
+    }));
+}
+
 export function ToolWindowTabs({ workspace, documentId }: { workspace: ConversationWorkspaceStore; documentId: string }) {
-  const { layout, definitions, store, conversationTitle } = useDock();
+  const { definitions, store, conversationTitle } = useDockEngine();
+  const floats = useToolGroups();
   const text = useText();
-  const tabs = layout.floats.filter(group => !isConversationPanelId(group.id)).map((group): ToolTabInfo => {
+  const tabs = floats.map((group): ToolTabInfo => {
     const definition = definitionFor(definitions, group.active);
     const several = group.panels.length > 1, pages = group.panels.some(panel => definitionFor(definitions, panel).close);
     return {
@@ -135,12 +145,14 @@ export function ToolWindowTabs({ workspace, documentId }: { workspace: Conversat
 /** The window tab bar's +, lent by the active conversation's dock: the sidebar's 「新建标签」 menu with 新建对话 on top.
     A picked tool moves into a window of its own, which is its new tab. */
 export function WindowTabAdd({ workspace }: { workspace: ConversationWorkspaceStore }) {
-  const { layout, store, preferences } = useDock();
+  const { store } = useDockEngine();
+  const preferences = useDockSelector(state => state.preferences);
+  const floats = useToolGroups();
   const text = useText();
   const owner = workspace.documentFor(workspace.getSnapshot().activeViewId);
   const catalog = workspace.catalog(owner?.ref.targetId ?? null);
   const chatAvailable = !owner?.ref.targetId && (workspace.demo || !!catalog?.chatWorkspaceId);
-  const windowed = layout.floats.filter(group => !isConversationPanelId(group.id)).flatMap(group => group.panels);
+  const windowed = floats.flatMap(group => group.panels);
   const pick = (panel: PanelId) => {
     // A locked layout keeps every tool where it is, so the tool opens there instead.
     if (!preferences.locked) store.dispatch({ type: "move", panels: [panel], target: { region: "float", rect: workspace.nextWindowRect(TOOL_WINDOW) } });
