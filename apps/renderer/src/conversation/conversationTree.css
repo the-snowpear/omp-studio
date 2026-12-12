@@ -31,11 +31,11 @@
 .fork-target p { margin: var(--sp-4) 0 0; max-height: 100px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ev-msg-actions:has(.branch-nav), .ev-assistant > .ev-msg-actions { opacity: 1; }
 .branch-nav, .branch-nav-part { display: inline-flex; align-items: center; }
-.branch-nav { gap: 1px; height: 24px; padding: 0 var(--sp-2); margin-right: var(--sp-4); font: var(--fs-11) var(--font-mono); font-variant-numeric: tabular-nums; }
+.branch-nav { height: 20px; margin-right: var(--sp-4); font: var(--fs-11) var(--font-mono); font-variant-numeric: tabular-nums; }
 .branch-nav button { display: grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: var(--r-4); background: transparent; color: var(--text-3); cursor: pointer; }
 .branch-nav button:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
 .branch-nav button:disabled { opacity: .35; cursor: default; }
-.branch-nav-count { padding: 0 var(--sp-4); color: var(--text-2); }
+.branch-nav-count { padding: 0 var(--sp-2); color: var(--text-2); }
 .root-branch-banner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-12); padding: var(--sp-10) var(--sp-14); margin-bottom: var(--sp-16); border: 1px solid var(--accent-border); border-radius: var(--r-8); background: var(--accent-softer); font-size: var(--fs-12); color: var(--text-2); }
 .root-branch-banner > span { display: flex; align-items: center; gap: var(--sp-8); }
 .root-branch-banner .icon { color: var(--accent); }
