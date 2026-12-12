@@ -52,6 +52,7 @@ test("target platform follows the host unless overridden, and only supported tar
   assert.equal(resolveTargetPlatform({}, { platform: "linux", arch: "arm64" }), "linux-arm64");
   assert.equal(installer.isUpdatePlatform("linux-x64"), true);
   assert.equal(installer.isUpdatePlatform("linux-arm64"), false);
+  assert.equal(installer.isUpdatePlatform("darwin-x64"), true);
 });
 
 test("Mach-O parsing accepts thin arm64/x64 and refuses universal or foreign files", () => {

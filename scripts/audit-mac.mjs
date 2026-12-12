@@ -105,6 +105,23 @@ function requireTargetRuntime(directory, targetPlatform, runtimeVersion, modeOf)
   if (mode !== 0o755) throw new Error(`${omp} must be mode 0755, found 0${mode.toString(8)}`);
   return omp;
 }
+/** node-pty target payload of one app bundle (unpacked, or restored from the DMG/ZIP): prebuilds, Mach-O arch, spawn-helper mode. */
+function assertNodePtyTarget(appPath, arch, targetPlatform, modeOf) {
+  const ptyRoot = join(appPath, "Contents", "Resources", "app.asar.unpacked", "node_modules", "node-pty");
+  if (!existsSync(ptyRoot)) throw new Error(`node-pty is not unpacked at ${ptyRoot}`);
+  const prebuilds = join(ptyRoot, "prebuilds");
+  const foreign = existsSync(prebuilds) ? readdirSync(prebuilds).filter((name) => name !== targetPlatform) : [];
+  if (foreign.length > 0) throw new Error(`node-pty ships prebuilds for other platforms: ${foreign.join(", ")}`);
+  // node-pty loads build/Release before prebuilds/<platform>-<arch>, and runs the spawn-helper beside it.
+  const nativeDirectory = [join(ptyRoot, "build", "Release"), join(prebuilds, targetPlatform)].find((dir) => existsSync(join(dir, "pty.node")));
+  if (nativeDirectory === undefined) throw new Error(`node-pty has no pty.node for ${targetPlatform}`);
+  const spawnHelper = requireFile(join(nativeDirectory, "spawn-helper"), "node-pty spawn-helper");
+  for (const binary of [join(nativeDirectory, "pty.node"), spawnHelper]) {
+    if (machOArchitecture(readFileSync(binary)) !== arch) throw new Error(`${binary} is not ${arch}`);
+  }
+  if ((modeOf(spawnHelper) & 0o111) !== 0o111) throw new Error(`${spawnHelper} is not executable; every terminal would fail with posix_spawnp`);
+}
+
 
 function formatSize(bytes) {
   return bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.round(bytes / 1024)} KB`;
@@ -210,19 +227,7 @@ export async function auditMacOutput(outputDir = defaultMacOutputDirectory(), op
   if (keyHits.length > 0) throw new Error(`Refusing to ship a private signing key in the app:\n${keyHits.join("\n")}`);
   notes.push("runtime public key only");
 
-  const ptyRoot = join(resources, "app.asar.unpacked", "node_modules", "node-pty");
-  if (!existsSync(ptyRoot)) throw new Error(`node-pty is not unpacked at ${ptyRoot}`);
-  const prebuilds = join(ptyRoot, "prebuilds");
-  const foreign = existsSync(prebuilds) ? readdirSync(prebuilds).filter((name) => name !== targetPlatform) : [];
-  if (foreign.length > 0) throw new Error(`node-pty ships prebuilds for other platforms: ${foreign.join(", ")}`);
-  // node-pty loads build/Release before prebuilds/<platform>-<arch>, and runs the spawn-helper beside it.
-  const nativeDirectory = [join(ptyRoot, "build", "Release"), join(prebuilds, targetPlatform)].find((dir) => existsSync(join(dir, "pty.node")));
-  if (nativeDirectory === undefined) throw new Error(`node-pty has no pty.node for ${targetPlatform}`);
-  const spawnHelper = requireFile(join(nativeDirectory, "spawn-helper"), "node-pty spawn-helper");
-  for (const binary of [join(nativeDirectory, "pty.node"), spawnHelper]) {
-    if (machOArchitecture(readFileSync(binary)) !== arch) throw new Error(`${binary} is not ${arch}`);
-  }
-  if ((modeOf(spawnHelper) & 0o111) !== 0o111) throw new Error(`${spawnHelper} is not executable; every terminal would fail with posix_spawnp`);
+  assertNodePtyTarget(appPath, arch, targetPlatform, modeOf);
   notes.push(`node-pty ${arch}, spawn-helper executable`);
 
   exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=2", appPath]);
@@ -239,7 +244,9 @@ export async function auditMacOutput(outputDir = defaultMacOutputDirectory(), op
     const archivedApp = join(directory, MAC_APP_BUNDLE);
     assertBundleExecutableTarget(archivedApp, targetPlatform);
     const archivedRuntime = join(archivedApp, "Contents", "Resources", "runtime", "versions", runtimeVersion);
-    requireTargetRuntime(archivedRuntime, targetPlatform, runtimeVersion, modeOf);
+    const archivedOmp = requireTargetRuntime(archivedRuntime, targetPlatform, runtimeVersion, modeOf);
+    exec("/usr/bin/codesign", ["--verify", "--strict", archivedOmp]);
+    assertNodePtyTarget(archivedApp, arch, targetPlatform, modeOf);
     exec("/usr/bin/codesign", ["--verify", "--deep", "--strict", archivedApp]);
   };
 

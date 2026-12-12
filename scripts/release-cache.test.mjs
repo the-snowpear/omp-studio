@@ -56,7 +56,7 @@ test("warming fills Bun downloads for six Runtime targets and Electron output on
   ]);
   assert.ok(runtime.every(row => row.runtime && !row.desktop));
   const desktop = releaseWarmMatrix({ native: false, desktop: true }).include;
-  assert.deepEqual(desktop.map(row => row.target).sort(), ["darwin-arm64", "linux-x64", "win32-arm64", "win32-x64"]);
+  assert.deepEqual(desktop.map(row => row.target).sort(), ["darwin-arm64", "darwin-x64", "linux-x64", "win32-arm64", "win32-x64"]);
   assert.ok(desktop.every(row => row.desktop && !row.runtime));
   assert.equal(releaseWarmMatrix({ native: false, desktop: false }).include.length, 0);
 });

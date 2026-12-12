@@ -121,8 +121,8 @@ jobs:
 
   build-macos:
     needs: runtime
-    if: ${{ inputs.desktop && inputs.target == 'darwin-arm64' }}
-    runs-on: macos-15
+    if: ${{ inputs.desktop && startsWith(inputs.target, 'darwin-') }}
+    runs-on: ${{ inputs.runner }}
     environment: release
     timeout-minutes: 180
     permissions:
@@ -131,7 +131,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       OMP_TARGET_PLATFORM: darwin
-      OMP_TARGET_ARCH: arm64
+      OMP_TARGET_ARCH: ${{ (endsWith(inputs.target, '-x64') && 'x64' || 'arm64') }}
       OMP_RELEASE_KIND: ${{ inputs.kind }}
       ELECTRON_SKIP_BINARY_DOWNLOAD: ${{ inputs.kind == 'runtime' && '1' || '' }}
       OMP_RUNTIME_CHANNEL: ${{ inputs.runtime_channel || 'stable' }}
@@ -157,9 +157,9 @@ jobs:
       - name: Download prepared Runtime
         uses: actions/download-artifact@v4
         with:
-          pattern: runtime-darwin-arm64-*
+          pattern: runtime-${{ inputs.target }}-*
           merge-multiple: true
-          path: packages/runtime-installer/dist/artifacts/darwin-arm64/
+          path: packages/runtime-installer/dist/artifacts/${{ inputs.target }}/
       - name: Build, package and verify release
         env:
           OMP_SIGNING_SECRET: ${{ secrets.OMP_RUNTIME_SIGNING_KEY }}
@@ -196,9 +196,9 @@ jobs:
           npm run updates:verify
       - uses: actions/upload-artifact@v4
         with:
-          name: release-candidate-darwin-arm64
+          name: release-candidate-${{ inputs.target }}
           compression-level: 0
-          path: outputs/release/darwin-arm64/
+          path: outputs/release/${{ inputs.target }}/
           if-no-files-found: error
 
   build-linux:

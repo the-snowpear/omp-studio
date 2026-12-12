@@ -45,7 +45,7 @@ export function runtimeArchiveAssetName(runtimeVersion, platform) {
 export function appUpdateAssetName(appVersion, platform) {
   if (!UPDATE_PLATFORMS.includes(platform)) throw new Error(`Unsupported desktop release platform: ${platform}`);
   if (platform === LINUX_TARGET_PLATFORM) return linuxAppImageName(appVersion);
-  return runtimeOsOf(platform) === "darwin" ? macUpdateZipFileName(appVersion) : `OMP-Studio-Setup-${appVersion}-windows-${archOf(platform)}.exe`;
+  return runtimeOsOf(platform) === "darwin" ? macUpdateZipFileName(appVersion, archOf(platform)) : `OMP-Studio-Setup-${appVersion}-windows-${archOf(platform)}.exe`;
 }
 
 function installerDirectory(platform) {
@@ -64,7 +64,7 @@ export function packagedAppAssetPath(root, appVersion, platform) {
  */
 export function firstInstallAssetName(appVersion, platform) {
   if (platform === LINUX_TARGET_PLATFORM) return linuxDebName(appVersion);
-  return runtimeOsOf(platform) === "darwin" ? macDmgFileName(appVersion) : undefined;
+  return runtimeOsOf(platform) === "darwin" ? macDmgFileName(appVersion, archOf(platform)) : undefined;
 }
 
 export function packagedFirstInstallPath(root, appVersion, platform) {
@@ -91,7 +91,7 @@ export function releaseCandidateName(platform) {
 
 /** Inverse of releaseCandidateName; undefined for anything else. */
 export function platformOfReleaseCandidate(directoryName) {
-  const match = /^release-candidate-(x64|arm64|darwin-arm64|linux-x64)$/u.exec(directoryName);
+  const match = /^release-candidate-(x64|arm64|darwin-arm64|darwin-x64|linux-x64)$/u.exec(directoryName);
   if (!match) return undefined;
   return match[1].includes("-") ? match[1] : `win32-${match[1]}`;
 }

@@ -153,8 +153,10 @@ platforms and the full signing/publishing chain still need runner acceptance.
 | `include_linux` | Include Linux x64 for Runtime-only releases; desktop always includes it |
 
 Desktop releases always build Windows x64, Windows ARM64, macOS Apple Silicon,
-and Linux x64, whether started from a tag or manually. Publication waits for
-all four desktop targets and the remote environments. Runtime-only releases never
+macOS Intel (`darwin-x64`, on a native `macos-15-intel` runner), and Linux x64,
+whether started from a tag or manually. Publication waits for
+all five desktop targets and the remote environments. Runtime-only releases never
+
 become Latest; canary releases are prereleases. Desktop releases use stable
 Runtime. Versions are unique across channels, and published assets are immutable.
 Reuse still validates signatures, source identity, platform and channel.
@@ -173,6 +175,7 @@ in [release-operations.md](release-operations.md).
 |---|---|---|
 | Windows | `outputs/release/<arch>/` | Setup EXE and blockmap, Runtime ZIP and blockmap, signed `updates-win32-<arch>.json` |
 | macOS arm64 | `outputs/release/darwin-arm64/` | App ZIP and blockmap, first-install DMG, Runtime ZIP and blockmap, signed `updates-darwin-arm64.json` |
+| macOS x64 | `outputs/release/darwin-x64/` | App ZIP and blockmap, first-install DMG, Runtime ZIP and blockmap, signed `updates-darwin-x64.json` |
 | Linux x64 | `outputs/release/linux-x64/` | AppImage and blockmap, deb, Runtime ZIP and blockmap, signed `updates-linux-x64.json` |
 | SSH targets (six OS/CPU combinations) | `outputs/remote-environments/<platform>/` | Signed `remote-environment-<platform>.json` and complete `omp-studio-remote-<version>-<platform>.zip` / `.tar.gz` |
 

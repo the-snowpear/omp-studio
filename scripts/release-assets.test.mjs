@@ -61,8 +61,22 @@ test("macOS release names: update zip, first-install dmg, no v1 index", () => {
   assert.equal(releaseOutputDirectory("/r", platform), join("/r", "outputs", "release", "darwin-arm64"), "never collides with win32-arm64");
   assert.equal(releaseCandidateName(platform), "release-candidate-darwin-arm64");
   assert.equal(platformOfReleaseCandidate("release-candidate-darwin-arm64"), platform);
-  assert.equal(platformOfReleaseCandidate("release-candidate-darwin-x64"), undefined);
+  assert.equal(platformOfReleaseCandidate("release-candidate-darwin-x64"), "darwin-x64");
   assert.equal(platformOfReleaseCandidate("release-candidate-linux-arm64"), undefined);
+});
+
+test("macOS Intel release names never collide with the arm64 assets", () => {
+  const platform = "darwin-x64";
+  assert.equal(runtimeArchiveAssetName("18.2.5-studio.13", platform), "OMP-Studio-Runtime-18.2.5-studio.13-macos-x64.zip");
+  assert.equal(appUpdateAssetName("0.2.0", platform), "OMP-Studio-0.2.0-macos-x64.zip");
+  assert.equal(firstInstallAssetName("0.2.0", platform), "OMP-Studio-0.2.0-macos-x64.dmg");
+  assert.equal(packagedAppAssetPath("/r", "0.2.0", platform), join("/r", "outputs", "installer-mac", "OMP-Studio-0.2.0-macos-x64.zip"));
+  assert.equal(releaseOutputDirectory("/r", platform), join("/r", "outputs", "release", "darwin-x64"));
+  assert.equal(releaseCandidateName(platform), "release-candidate-darwin-x64");
+  assert.equal(platformOfReleaseCandidate(releaseCandidateName(platform)), platform);
+  assert.equal(resolveReleasePlatform({ OMP_TARGET_PLATFORM: "darwin", OMP_TARGET_ARCH: "x64" }, { platform: "win32", arch: "arm64" }), platform);
+  assert.notEqual(appUpdateAssetName("0.2.0", platform), appUpdateAssetName("0.2.0", "darwin-arm64"));
+  assert.notEqual(firstInstallAssetName("0.2.0", platform), firstInstallAssetName("0.2.0", "darwin-arm64"));
 });
 
 test("Linux uses its own signed AppImage/deb candidate and never Windows names", () => {
