@@ -45,7 +45,7 @@ import { SecondaryPage, type WorkbenchMode } from "../SecondaryPage";
 import { type ChipComposerHandle } from "../composer/ChipComposer";
 import { type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
 import { executeSlashCommand } from "../composer/executeSlash";
-import { snapshotFromDoc, snapshotIsEmpty } from "../composer/serialize";
+import { snapshotIsEmpty } from "../composer/serialize";
 import { composerOwnerSessionId } from "../composer/dispatch";
 import { createWorkspaceFileIndex, followWorkspaceFileIndex, loadMentions, previewMentions, workspaceDirectoryLister } from "../composer/mentions";
 import { createComposerDraftBook, createDraftId, sessionComposerDraftBook, type ComposerDraftRecord, type NewChatDraftSummary } from "../composer/draftStore";
@@ -99,7 +99,7 @@ import { useBtwSession } from "../btw/useBtwSession";
 import { usableCapabilityManifest } from "../deck/interactionGate";
 import { residentForSession } from "../sidebar/threadRunning";
 import { sidebarProjectOrder } from "../sidebar/projectOrder";
-import { SidebarProjectList, writeExpandedProjects } from "../sidebar/expandMemory";
+import { readExpandedProjects, SidebarProjectList, writeExpandedProjects } from "../sidebar/expandMemory";
 import { isPlaceholderSessionTitle, ProvisionalThreadStore, provisionalThreadForHistoryEntry, reconcileProvisionalProjectThread, resolveProvisionalHistoryTitle, sidebarThreadTitle, type ProvisionalProjectThread, type ProvisionalProjectThreadCache } from "../sidebar/provisionalThread";
 import { workspaceForSession } from "../sidebar/sessionTitle";
 import { type ThreadWaitKind } from "../sidebar/threadWait";
@@ -241,8 +241,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const [skillsOpen, setSkillsOpen] = useOwnerState(scope, false);
   const [skillsEnabledCount, setSkillsEnabledCount] = useState(() => previewOn() ? countEnabledDrawerItems(createPreviewDrawerItems(zh)) : 0);
   const [explorerOpen, setExplorerOpen] = useState(() => previewOn());
-  /** Real projects may be expanded together; preview keeps its fixture selection below.
-      启动时按本地记忆恢复各项目展开状态；从未写过记忆时保持旧行为（首启展开活动项目）。 */
   const sharedSidebarMemory = fileTargets.scope(executionTarget.id, "app-shell").memory;
   const pendingForkFills = useMemo(() => {
     const existing = sharedSidebarMemory.get("composer-fork-fills") as WeakSet<ComposerSnapshot> | undefined;
@@ -255,13 +253,14 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     const key = previewMode.preview ? "previewProjectList" : "projectList";
     const existing = sharedSidebarMemory.get(key) as SidebarProjectList | undefined;
     if (existing) return existing;
-    const created = new SidebarProjectList();
+    const created = previewMode.preview
+      ? new SidebarProjectList({ restored: true, ids: new Set([CHAT_WORKSPACE_ID, defaultPreviewSelection().projectId]) })
+      : new SidebarProjectList(readExpandedProjects(), writeExpandedProjects);
     sharedSidebarMemory.set(key, created);
     return created;
   }, [sharedSidebarMemory, previewMode.preview]);
   const { expanded: expandedProjects, limits: projectThreadLimits } = useSyncExternalStore(projectList.subscribe, projectList.snapshot);
-  const { memory: expandedProjectsMemory, setExpanded: setExpandedProjects, setLimits: setProjectThreadLimits } = projectList;
-  const [projectListExpanded, setProjectListExpanded] = useState(true);
+  const { setExpanded: setExpandedProjects, setLimits: setProjectThreadLimits } = projectList;
   const [selectedProject, setSelectedProject] = useOwnerState<SelectedProject | null>(scope, () => previewOn() ? CURRENT_PROJECT : null);
   const composerRef = useRef<ChipComposerHandle | null>(null);
   const composerFocusPending = useOwnerRef(scope, false);
@@ -496,11 +495,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       return next;
     });
   }, [setExpandedProjects]);
-  /* 项目展开状态本地记忆：真实模式随变更写入；预览模式不写（见 expandMemory）。 */
-  useEffect(() => {
-    if (previewMode.preview) return;
-    writeExpandedProjects(expandedProjects);
-  }, [expandedProjects, previewMode.preview]);
   /** 预览模式「归档」演示隐藏的会话 id（仅本地，不碰 Host）。 */
   const [hiddenPreviewThreads, setHiddenPreviewThreads] = useState<ReadonlySet<string>>(() => new Set());
   const [localPreviewDeletes, setLocalPreviewDeletes] = useState<ReadonlySet<string>>(EMPTY_IDS);
@@ -1185,34 +1179,22 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   }, [projectHistoryCache, t]);
 
   useEffect(() => {
-    if (!previewMode.preview && chatAvailable && expandedProjects.has(CHAT_WORKSPACE_ID)) void sessionAction(() => loadProjectHistory(CHAT_WORKSPACE_ID));
-    if (previewMode.preview) {
-      setExplorerOpen(true);
-      setProjectListExpanded(true);
-      const project = findPreviewProject(previewProjectId, zh);
-      if (project) setSelectedProject({ id: project.id, name: project.name });
-      return;
+    const active = state.model.workspaces?.workspaces.find(workspace => workspace.active);
+    const project = previewMode.preview ? findPreviewProject(previewProjectId, zh) : undefined;
+    const selected = previewMode.preview ? project && { id: project.id, name: project.name }
+      : active && { id: active.workspaceId, name: active.name };
+    setSelectedProject(current => current?.id === selected?.id && current?.name === selected?.name ? current : selected ?? null);
+    if (selected) setExplorerOpen(true);
+    if (!previewMode.preview && active) projectList.openInitialProject(active.workspaceId);
+  }, [scope, projectList, previewMode.preview, previewProjectId, state.model.workspaces, zh, setSelectedProject]);
+
+  useEffect(() => {
+    if (previewMode.preview) return;
+    if (chatAvailable && expandedProjects.has(CHAT_WORKSPACE_ID)) void sessionAction(() => loadProjectHistory(CHAT_WORKSPACE_ID));
+    for (const workspace of state.model.workspaces?.workspaces ?? []) {
+      if (expandedProjects.has(workspace.workspaceId)) void sessionAction(() => loadProjectHistory(workspace.workspaceId));
     }
-    const active = state.model.workspaces?.workspaces.find((workspace) => workspace.active);
-    if (active) {
-      setSelectedProject((current) =>
-        current?.id === active.workspaceId && current?.name === active.name
-          ? current
-          : { id: active.workspaceId, name: active.name });
-      setExplorerOpen(true);
-      if (expandedProjectsMemory.restored) {
-        /* 有本地记忆：按恢复的展开集加载各项目会话历史，不再强制展开活动项目。 */
-        for (const workspace of state.model.workspaces?.workspaces ?? []) {
-          if (expandedProjects.has(workspace.workspaceId)) void sessionAction(() => loadProjectHistory(workspace.workspaceId));
-        }
-      } else {
-        expandProject(active.workspaceId);
-        void sessionAction(() => loadProjectHistory(active.workspaceId));
-      }
-    } else {
-      setSelectedProject(null);
-    }
-  }, [scope, expandProject, expandedProjects, expandedProjectsMemory, loadProjectHistory, previewMode.preview, previewProjectId, state.model.workspaces, chatAvailable]);
+  }, [scope, expandedProjects, loadProjectHistory, previewMode.preview, state.model.workspaces, chatAvailable]);
 
   const embed = isEmbedMode();
   const prevEmbedThemeRef = useRef(appSettings.theme);
@@ -1277,15 +1259,24 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     if (active) commitDockSelection({ target: executionTarget.id ?? "local", project, session: active.sessionId });
     else beginDockDraft(project);
   };
+  const selectPreviewProject = (id: string) => {
+    const project = findPreviewProject(id, zh);
+    if (!project) return;
+    setPreviewProjectId(id);
+    setSelectedProject({ id, name: project.name });
+    setExplorerOpen(true);
+    expandProject(id);
+    if (previewThreadId !== "t0" && project.threads[0]) setPreviewThreadId(project.threads[0].id);
+  };
   const selectProject = async (project: SelectedProject): Promise<boolean> => {
-    if (!previewMode.preview && state.model.workspaces?.activeWorkspaceId === project.id) {
+    if (previewMode.preview) { selectPreviewProject(project.id); return true; }
+    if (state.model.workspaces?.activeWorkspaceId === project.id) {
       // Already active: skip workspace.open, but still expand. The sidebar's
       // toggle routes a collapsed project here, so returning before
       // expandProject left the active project impossible to reopen.
       setSelectedProject(project);
       setExplorerOpen(true);
       expandProject(project.id);
-      setProjectListExpanded(true);
       void sessionAction(() => loadProjectHistory(project.id as WorkspaceId));
       return true;
     }
@@ -1293,9 +1284,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     setSelectedProject(project);
     setExplorerOpen(true);
     expandProject(project.id);
-    setProjectListExpanded(true);
     void sessionAction(() => loadProjectHistory(project.id as WorkspaceId));
-    if (previewMode.preview) return true;
     return workspaceActionQueue.enqueue(async () => {
       const handle = await sessionWait(() => client.command("workspace.open", { workspaceId: project.id as WorkspaceId }));
       const workspaces = await sessionWait(() => waitReceipt<WorkspaceListReadModel>(client, handle.requestId));
@@ -1335,7 +1324,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         setSelectedProject({ id: active.workspaceId, name: active.name });
         setExplorerOpen(true);
         expandProject(active.workspaceId);
-        setProjectListExpanded(true);
         void sessionAction(() => loadProjectHistory(active.workspaceId));
         go("workbench");
       }
@@ -1369,7 +1357,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     if (next === "home") {
       setSelectedProject(null);
       setExplorerOpen(false);
-      setProjectListExpanded(false);
     } else if (next === "workbench") {
       const active = state.model.workspaces?.workspaces.find((workspace) => workspace.active);
       if (active) {
@@ -2230,7 +2217,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const ensureNewSession = useCallback((preset = draftPreset) => {
     if (previewMode.preview || sessionCreateWaitRef.current) return;
     runSessionCreate(() => workspaceActionQueue.enqueue(async () => {
-      const handle = await sessionWait(() => client.command("session.create", draftSessionInput(preset, mdi?.document.ref.noContextFiles, mdi?.document.ref)));
+      const handle = await sessionWait(() => client.command("session.create", draftSessionInput(preset, mdi?.document.ref)));
       const created = await sessionWait(() => waitReceipt<OperatorStateSnapshot>(client, handle.requestId));
       try {
         await sessionWait(() => applyDraftPreset(client, created, preset, zhRef.current, sessionCurrent));
@@ -2290,15 +2277,12 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     const workspaceId = kind === "chat" ? CHAT_WORKSPACE_ID : project;
     const draftId = !ref.draftId || ref.draftId === "initial" ? createDraftId() : ref.draftId;
     const owner = ref.draftId === "initial" ? mdi.document.id : ref.draftId;
-    const value = composerRef.current?.getSnapshot() ?? composerDraftBook.get(owner) ?? emptySnapshot();
-    const nodes = kind === "chat" ? value.doc.nodes.filter(node => node.type !== "chip" || !["mode", "skill", "agent"].includes(node.chip.kind)) : value.doc.nodes;
-    const draft = nodes.length === value.doc.nodes.length ? value : snapshotFromDoc({ nodes });
+    const draft = composerRef.current?.getSnapshot() ?? composerDraftBook.get(owner) ?? emptySnapshot();
     const config = prompt ?? ref.chatSystemPrompt;
     composerDraftBook.set(draftId, draft, { kind: "new-chat", workspaceId, sessionKind: kind, chatSystemPrompt: config, preset: draftPresetRef.current });
     mdi.store.updateDocument(mdi.document.id, { ref: { ...ref, draftId, workspaceId, agentWorkspaceId: project,
       sessionKind: kind, chatSystemPrompt: config, ...(previewMode.preview ? { previewProjectId: workspaceId, previewThreadId: "t0" } : {}) } });
     if (previewMode.preview && workspaceId) { setPreviewProjectId(workspaceId); setPreviewThreadId("t0"); }
-    if (workspaceId) expandProject(workspaceId);
     commitDockSelection({ target: executionTarget.id ?? "local", project: workspaceId ?? null, session: draftId, draft: true });
   };
 
@@ -2438,7 +2422,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       setPreviewThreadId("t0");
       setExplorerOpen(true);
       expandProject(project.id);
-      setProjectListExpanded(true);
       go("workbench");
       return;
     }
@@ -2457,7 +2440,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       setSelectedProject(project);
       setExplorerOpen(true);
       expandProject(project.id);
-      setProjectListExpanded(true);
       void sessionAction(() => loadProjectHistory(project.id as WorkspaceId));
       const handle = await sessionWait(() => client.command("session.create", {}));
       const created = await sessionWait(() => waitReceipt<OperatorStateSnapshot>(client, handle.requestId));
@@ -2533,7 +2515,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
           }
         }
         setExplorerOpen(true);
-        setProjectListExpanded(true);
         // 行级「打开并执行」即使无驻留也要 resume：后续动作（fork/compact/export…）
         // 都作用于 Runtime 活动会话，目标必须先成为活动会话。
         if (opts?.resumeForAction === true || resident !== undefined) {
@@ -2695,15 +2676,19 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
       ...(sourceEntry ? { historyId: sourceEntry.historyId, threadId: sourceEntry.threadId } : {}),
       ...(isPreview ? { previewThreadId, previewProjectId } : {}) };
     const title = destination.title ?? t("conversation.untitledSession");
+    if (!isPreview) {
+      await getDefaultThumbStore().copySession(destination.sourceSessionId, destination.sessionId, destination.keptItemIds ?? []).catch(() => {});
+    }
+    // Publish the draft immediately before opening it so an asynchronous thumbnail
+    // copy cannot leave the new images eligible for eviction as an inactive draft.
     const draft = snapshotFromEditorFill(destination.fill, destination.sessionId, zhRef.current);
     const draftId = destination.hasMessages ? undefined : createDraftId();
     const owner = draftId ?? (isPreview ? destination.previewThreadId ?? destination.sessionId : destination.sessionId);
     pendingForkFills.add(draft);
-    composerDraftBook.set(owner, draft, { kind: draftId ? "new-chat" : "session", workspaceId: project });
+    composerDraftBook.set(owner, draft, { kind: draftId ? "new-chat" : "session", workspaceId: project, sessionKind: sourceRef.sessionKind });
     if (draftId) composerDraftBook.bindSession(draftId, destination.sessionId);
     if (isPreview && destination.previewThreadId && destination.hasMessages) registerPreviewForkThread(destination.previewThreadId, project, destination.keptItemIds?.length ?? 0);
     if (!isPreview) {
-      await getDefaultThumbStore().copySession(destination.sourceSessionId, destination.sessionId, destination.keptItemIds ?? []).catch(() => {});
       if (destination.hasMessages) provisionalStore.setCache(current => ({ ...current, [destination.sessionId]: {
         workspaceId: project, sessionId: destination.sessionId as SessionId, title, titleState: "stable", running: false, submitted: true,
       } }));
@@ -2814,7 +2799,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
             setPreviewProjectId(hit.project.id);
             setSelectedProject({ id: hit.project.id, name: hit.project.name });
             setExplorerOpen(true);
-            setProjectListExpanded(true);
+            expandProject(hit.project.id);
           }
         }
         go("workbench");
@@ -2830,7 +2815,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
           if (project) {
             setSelectedProject({ id: project.id, name: project.name });
             setExplorerOpen(true);
-            setProjectListExpanded(true);
+            expandProject(project.id);
             const first = project.threads[0];
             if (first) setPreviewThreadId(first.id);
           }
@@ -3387,7 +3372,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     collapsed: mdi ? collapsed : !layout.sidebarShown,
     skillsOpen,
     explorerOpen,
-    projectListExpanded,
     expandedProjects,
     projectHistories: projectHistoryCache,
     projectsLoading,
@@ -3421,33 +3405,14 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         else { expandProject(project.id); if (!previewMode.preview) void sessionAction(() => loadProjectHistory(CHAT_WORKSPACE_ID)); }
         return;
       }
-      const open = previewMode.preview
-        ? previewProjectId === project.id && projectListExpanded
-        : expandedProjects.has(project.id);
-      // 再点已展开的项目：收起会话列表，保持当前选中（不发 workspace.open）。
-      // 折叠同时重置该项目已展开的会话数，再展开从头显示默认 6 条。
-      if (open) {
-        if (previewMode.preview) setProjectListExpanded(false);
-        else collapseProject(project.id);
+      // Only an explicit collapse resets the number of visible conversations.
+      if (expandedProjects.has(project.id)) {
+        collapseProject(project.id);
         setProjectThreadLimits((current) => {
           if (!(project.id in current)) return current;
           const { [project.id]: _reset, ...rest } = current;
           return rest;
         });
-        return;
-      }
-      if (previewMode.preview) {
-        setProjectListExpanded(true);
-        setPreviewProjectId(project.id);
-        const hit = findPreviewProject(project.id, zh);
-        if (hit) {
-          setSelectedProject({ id: hit.id, name: hit.name });
-          setExplorerOpen(true);
-          if (previewThreadId !== "t0") {
-            const first = hit.threads[0];
-            if (first) setPreviewThreadId(first.id);
-          }
-        }
         return;
       }
       selectProject(project);
@@ -3498,19 +3463,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
     onLoadMoreThreads: loadMoreThreads,
     projectThreadLimits,
     hiddenPreviewThreads: previewHiddenThreads,
-    onSelectPreviewProject: (id) => {
-      setPreviewProjectId(id);
-      const project = findPreviewProject(id, zh);
-      if (project) {
-        setSelectedProject({ id: project.id, name: project.name });
-        setExplorerOpen(true);
-        setProjectListExpanded(true);
-        if (previewThreadId !== "t0") {
-          const first = project.threads[0];
-          if (first) setPreviewThreadId(first.id);
-        }
-      }
-    },
+    onSelectPreviewProject: selectPreviewProject,
     onSelectPreviewThread: (id) => {
       if (mdi) {
         const hit = findPreviewThread(id, zh);
@@ -3524,7 +3477,7 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
         setPreviewProjectId(hit.project.id);
         setSelectedProject({ id: hit.project.id, name: hit.project.name });
         setExplorerOpen(true);
-        setProjectListExpanded(true);
+        expandProject(hit.project.id);
       }
       go("workbench");
     },

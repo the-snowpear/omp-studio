@@ -162,6 +162,8 @@
 
 /* Conversation row menus are portaled to the surface document. */
 #projectList { contain: layout style; }
+.sidebar:has(> .dock-left-cards[data-motion]) #projectList { overflow-anchor: none; }
+.sb-directory { min-height: calc(100% + var(--sb-scroll-floor, 0px)); }
 .sb-scroll {
   flex: 1;
   min-height: 0;
@@ -583,29 +585,15 @@
   flex-grow: 1;
   flex-basis: 100%;
 }
-.sidebar.explorer-collapsed .sb-divider {
-  display: none;
-}
-/* Explorer 随草稿切到 Chat 收起：卡片区先淡出、再把高度让给上面的项目列表
-   （#sbProjects 同步从分栏比例长到 100%），切回 Agent 时反向展开。 */
+.sidebar.explorer-collapsed .sb-divider,
+.sb-divider[hidden] { display: none; }
+/* The directory takes the final split immediately. The old tools stay painted
+   over it, anchored above the footer, while the compositor uncovers the list. */
+.sidebar:has(> .dock-left-cards[data-motion]) #sbProjects { transition: none; }
+.dock-left-cards { position: relative; min-height: 0; overflow: hidden; }
+.dock-left-cards[data-motion="leave"] { overflow: visible; border: 0; z-index: 1; }
 .dock-left-live { display: contents; }
-.dock-left-ghost { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; pointer-events: none; }
-.dock-left-ghost > .dock-left-live { display: contents; }
-.dock-left-cards[data-motion="leave"] {
-  opacity: 0;
-  translate: 0 var(--shift-sm);
-  transition:
-    flex-grow var(--dur-slow) var(--ease-out),
-    flex-basis var(--dur-slow) var(--ease-out),
-    opacity var(--dur) var(--ease-in),
-    translate var(--dur-slow) var(--ease-in);
-}
-.dock-left-cards[data-motion="enter"] {
-  animation: sb-cards-unfold var(--dur-slow) var(--ease-out) backwards;
-}
-@keyframes sb-cards-unfold {
-  from { flex-grow: 0; flex-basis: 0%; opacity: 0; translate: 0 var(--shift-sm); }
-}
+.dock-left-ghost { position: absolute; inset: auto 0 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-inset); pointer-events: none; }
 .sidebar.sb-splitting #sbProjects,
 .sidebar.sb-splitting #sbFiles,
 .sidebar.sb-splitting .sb-divider,

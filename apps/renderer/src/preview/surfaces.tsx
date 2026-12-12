@@ -104,9 +104,9 @@ function TreeNodes({ nodes, depth, prefix, expanded, onToggle, onFile, onAction,
                   />
                 </span>
               </div>
-              <div className="tree-children" role="group">
-                {node.children ? <TreeNodes nodes={node.children} depth={depth + 1} prefix={path} expanded={expanded} onToggle={onToggle} onFile={onFile} onAction={onAction} onDrag={onDrag} fileMenu={fileMenu} /> : null}
-              </div>
+              {open && node.children && <div className="tree-children" role="group">
+                <TreeNodes nodes={node.children} depth={depth + 1} prefix={path} expanded={expanded} onToggle={onToggle} onFile={onFile} onAction={onAction} onDrag={onDrag} fileMenu={fileMenu} />
+              </div>}
             </div>
           );
         }
@@ -150,7 +150,7 @@ export function PreviewFileTree({ label, search, onContext, onFileAction, worksp
   const tree = useMemo(() => getPreviewFileTree(zh), [zh]);
   const [expanded, setExpanded] = useState<Set<string>>(() => {
     const next = new Set<string>();
-    collectOpen(getPreviewFileTree(zh), "", next);
+    collectOpen(tree, "", next);
     return next;
   });
   const openInViewer = useOpenFile();

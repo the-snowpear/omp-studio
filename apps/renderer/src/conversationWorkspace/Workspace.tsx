@@ -243,6 +243,9 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
   zhRef.current = resolvedLanguage === "zh";
   const registry = useExecutionTargets();
   const registryRef = useRef(registry); registryRef.current = registry;
+  // Demo documents always borrow the target client. A kind change still retires
+  // draft actions via ownerKey, but need not reconnect that identical transport.
+  const clientKey = store.demo ? JSON.stringify([record.id, record.ref.targetId]) : ownerKey;
   const client = useMemo(() => {
     const rawTarget = record.ref.targetId === null ? initialClient : registryRef.current.existingClient(record.ref.targetId);
     const created = createConversationClient(async () => {
@@ -259,7 +262,7 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
     !store.demo && rawTarget && record.ref.workspaceId && record.ref.sessionId ? { target: rawTarget, workspaceId: record.ref.workspaceId as WorkspaceId, sessionId: record.ref.sessionId as SessionId } : undefined);
     if (!store.demo && rawTarget) bindConnectionReads(created, rawTarget);
     return created;
-  }, [ownerKey, initialClient, store]);
+  }, [clientKey, initialClient, store]);
   const surface = useSyncExternalStore(useCallback(listener => { host.listeners.add(listener); return () => { host.listeners.delete(listener); }; }, [host]), () => host.surface);
   const view = viewId ? state.views.find(view => view.id === viewId) : undefined;
   const active = enabled && record.id === state.activeDocumentId;

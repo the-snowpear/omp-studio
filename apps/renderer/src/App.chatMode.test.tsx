@@ -54,7 +54,14 @@ it.each([false, true])("keeps a bilingual Chat draft while switching its workspa
   // Chat keeps the bottom-bar reveal in the same place as Agent.
   expect(document.querySelector(".bp-reveal")).not.toBeNull();
   expect(document.querySelector(".tb-browser-reopen")).toBeNull();
+  const bar = within(document.querySelector<HTMLElement>(".cw-main-conversation .composer-bar")!);
+  fireEvent.click(bar.getByRole("button", { name: "更多功能" }));
+  const tools = within(bar.getByRole("menu"));
+  expect(tools.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["附件 / 图片", "@ 引用", "指令"]);
+  fireEvent.click(tools.getByRole("menuitem", { name: "@ 引用" }));
+  expect(await screen.findByRole("tab", { name: "秘密" })).toBeTruthy();
   const editor = currentEditor();
+  fireEvent.keyDown(editor, { key: "Escape" });
   editor.focus();
   editor.textContent = "Keep this idea";
   fireEvent.input(editor);
@@ -72,12 +79,22 @@ it.each([false, true])("keeps a bilingual Chat draft while switching its workspa
       fireEvent.click(more);
     }
   }
-  fireEvent.click(await screen.findByRole("tab", { name: /Agent/i }));
-  await waitFor(() => expect(document.querySelector(".dock-left-cards")).not.toBeNull());
-  expect(currentEditor().textContent).toContain("Keep this idea");
-  fireEvent.click(await screen.findByRole("tab", { name: /Chat/i }));
-  await waitFor(() => expect(document.querySelector(".dock-left-cards")).toBeNull());
-  expect(currentEditor().textContent).toContain("Keep this idea");
+  // A mode tab moves the draft, not the reader's place in either directory.
+  const chatFolder = list.getByRole("button", { name: "纯对话", expanded: true });
+  fireEvent.click(chatFolder);
+  const projectFolder = within(projects).getByRole("button", { expanded: true });
+  fireEvent.click(projectFolder);
+  const speedButton = () => document.querySelector(".cw-main-conversation .composer-bar :is(.composer-speed-tool > summary, .composer-tier > button)");
+  const originalSpeedButton = speedButton();
+  expect(originalSpeedButton).not.toBeNull();
+  for (const kind of ["Agent", "Chat"]) {
+    fireEvent.click(await screen.findByRole("tab", { name: new RegExp(kind, "i") }));
+    await waitFor(() => expect(!!document.querySelector(".dock-left-cards")).toBe(kind === "Agent"));
+    expect(chatFolder.getAttribute("aria-expanded")).toBe("false");
+    expect(projectFolder.getAttribute("aria-expanded")).toBe("false");
+    expect(speedButton()).toBe(originalSpeedButton);
+    expect(currentEditor().textContent).toContain("Keep this idea");
+  }
   expect(h.calls.some(call => call.name === "session.create" || call.name === "workspace.open")).toBe(false);
 });
 
@@ -118,9 +135,19 @@ it("creates a Chat on first send with no code projects and lists only its secret
   typeMessage("@s:");
   expect(await screen.findByText("Connect an active session to reference named secrets with @s:.")).toBeTruthy();
   expect(h.secretMetaReads).toEqual([]);
+  fireEvent.keyDown(currentEditor(), { key: "Escape" });
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true, value(this: HTMLDialogElement) { this.open = true; },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "System prompt" }));
+  fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
+  fireEvent.change(screen.getByLabelText("System prompt", { selector: "textarea" }), { target: { value: "Answer in verse." } });
+  fireEvent.click(screen.getByText("Save settings"));
   typeMessage("What is a sonnet?");
   fireEvent.keyDown(currentEditor(), { key: "Enter", code: "Enter" });
-  await waitFor(() => expect(h.calls.find(call => call.name === "session.create")?.input).toMatchObject({ sessionKind: "chat" }));
+  await waitFor(() => expect(h.calls.find(call => call.name === "session.create")?.input).toMatchObject({
+    sessionKind: "chat", chatSystemPrompt: { mode: "custom", text: "Answer in verse." },
+  }));
   await waitFor(() => expect(h.calls.find(call => call.name === "core.prompt")?.input).toMatchObject({ text: "What is a sonnet?" }));
   expect(h.calls.some(call => call.name === "permissions.mode.set" || call.name === "workspace.open")).toBe(false);
   await screen.findByText("Fixture response");

@@ -12,6 +12,7 @@
  * Host 切模式等本轮结束后再生效。
  */
 
+import type { ComposerActions } from "./composer/ComposerShortcuts";
 import { AppSelect } from "./AppSelect";
 import { useOwnerRef, useOwnerState, useSessionLifetime } from "./conversationWorkspace/SessionSurface";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
@@ -28,12 +29,6 @@ import type { MagicKeyword } from "./composerMode";
 type SessionMode = "plan" | "goal" | "vibe";
 type LoopLimitKind = "none" | "turns" | "minutes";
 type MenuSection = "root" | "content" | "session" | "orchestration" | "automation" | "all";
-
-type ComposerActions = {
-  onAttachFiles: () => void;
-  onMention: () => void;
-  onCommands: () => void;
-};
 
 type PreviewLayer3 = {
   session: SessionMode | null;

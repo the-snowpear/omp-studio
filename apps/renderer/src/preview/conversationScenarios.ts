@@ -15,7 +15,7 @@ export class PreviewConversationTree {
   private undoLeaves = new Map<string, string | null>();
   private serial = 0;
   private changed = false;
-  constructor(items: readonly ConversationItem[], public readonly id: string) {
+  constructor(items: readonly ConversationItem[], public readonly id: string, readonly sourceId = id) {
     for (const item of items) this.nodes.set(item.itemId, item);
     this.leaf = items.at(-1)?.itemId ?? null;
     const user = [...items].reverse().find(item => item.kind === "message" && item.role === "user");
@@ -87,7 +87,7 @@ export class PreviewConversationTree {
     const target = targetId ? this.nodes.get(targetId) : undefined;
     const leaf = mode === "head" ? this.leaf : mode === "before-user" ? target?.parentId ?? null : target?.itemId ?? null;
     const items = this.branch(leaf);
-    const tree = new PreviewConversationTree([], `preview-fork-${crypto.randomUUID()}`);
+    const tree = new PreviewConversationTree([], `preview-fork-${crypto.randomUUID()}`, this.sourceId);
     tree.nodes = new Map(items.map(item => [item.itemId, item])); tree.leaf = leaf; tree.changed = true;
     return { tree, keptItemIds: items.map(item => item.itemId), ...(mode === "before-user" && targetId ? this.editor(targetId) : {}) };
   }

@@ -146,6 +146,11 @@ export class PanelHosts {
       this.observer?.unobserve(node); this.schedule();
     };
   }
+  /** The actual body painted over this particular slot, not another document's copy of the panel. */
+  contentForSlot(slot: HTMLElement): HTMLElement | undefined {
+    const id = slot.dataset.dockSlot as PanelId;
+    return this.slots.get(id) === slot && !this.previewSlots.has(id) ? this.hosts.get(id)?.element : undefined;
+  }
   private rememberScroll(id: PanelId): void {
     const host = this.hosts.get(id);
     if (!host || host.element.hidden || host.pendingScroll) return;

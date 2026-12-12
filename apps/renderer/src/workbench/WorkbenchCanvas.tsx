@@ -73,7 +73,7 @@ import { ChipComposer, type ChipComposerHandle } from "../composer/ChipComposer"
 import { ChatSystemPromptControl } from "../composer/ChatSystemPromptControl";
 import { dragComposerCapsule } from "../composer/capsuleDrag";
 import { useOpenFile } from "../files/fileLinks";
-import { composerSlashCatalog, composerSlashExecute, planComposerSend, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
+import { composerSlashCatalog, composerSlashExecute, isChatSlashCommand, planComposerSend, type SlashNativeUi, type StudioSlashCommand } from "../composer/commands";
 import { executeSlashCommand } from "../composer/executeSlash";
 import { LuxOrbit } from "../lux/LuxOrbit";
 import { composerFollowUpEnabled, composerOwnerSessionId, composerOwnsLiveSnapshot, composerPromptEnabled, composerQueueEnabled, composerRunningForTarget, createComposerDispatchGate, promptTargetChanged, visibleQueuedMessages } from "../composer/dispatch";
@@ -90,6 +90,7 @@ import { ComposerSpeedControl } from "../composer/ComposerSpeedControl";
 import { SessionModelRecovery } from "../models/SessionModelRecovery";
 import { RuntimeQueueBar } from "../composer/RuntimeQueueBar";
 import { ScheduledPromptsBar, type ScheduledPromptAction, type ScheduledPromptsHandle } from "../composer/ScheduledPromptsBar";
+import { DraftModeRegion } from "../composer/DraftModeRegion";
 import { MessageQueueBar, type QueuedMessage } from "../MessageQueueBar";
 import type { MagicKeyword } from "../composerMode";
 import { RuntimeLossBanner } from "../RuntimeLossBanner";
@@ -162,6 +163,7 @@ import { isNewConversationSurface, shouldShowConversationWelcome } from "../conv
 import { useGitRepository } from "../git/useGitRepository";
 import { type ClientStateSource, type Route, type ViewState } from "./types";
 import { type SelectedProject } from "./sessionSelection";
+import { ComposerShortcuts } from "../composer/ComposerShortcuts";
 import { useComposerCollisionCollapse } from "../composer/useComposerCollisionCollapse";
 import { BOTTOM_PANEL_DEFAULT, BottomPanelChrome } from "./BottomPanelChrome";
 import { snapshotFrom } from "./shellState";
@@ -445,6 +447,11 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const [composerExpanded, setComposerExpanded] = useOwnerState(scope, true);
   const [modeCapsulesPresent, setModeCapsulesPresent] = useState(false);
   const composerInputRef = composerRef;
+  const composerActions = {
+    onAttachFiles: () => { setComposerExpanded(true); composerInputRef.current?.openFilePicker(); },
+    onMention: () => { setComposerExpanded(true); composerInputRef.current?.openMention("@"); },
+    onCommands: () => { setComposerExpanded(true); composerInputRef.current?.openCommandMenu(); },
+  };
   const draftHandoff = useOwnerRef(scope, { onComposerDraftChange, owner: persistenceOwnerRef.current ?? composerDraftOwner ?? mdi?.document.ref.sessionId ?? mdi?.document.id });
   draftHandoff.current = { onComposerDraftChange, owner: persistenceOwnerRef.current ?? composerDraftOwner ?? mdi?.document.ref.sessionId ?? mdi?.document.id };
   useEffect(() => {
@@ -684,10 +691,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     state.bootstrap?.capabilityManifest,
   );
   const commandManifest = state.model.commandManifest;
-  const slashCatalog = useMemo(
-    () => composerSlashCatalog(preview ? undefined : commandManifest, resolvedLanguage === "zh", sessionKind),
-    [commandManifest, preview, resolvedLanguage, sessionKind],
-  );
+  const slashCatalog = useMemo(() => {
+    const catalog = composerSlashCatalog(preview ? undefined : commandManifest, resolvedLanguage === "zh");
+    return pureChat ? catalog.filter(isChatSlashCommand) : catalog;
+  }, [commandManifest, preview, resolvedLanguage, pureChat]);
   const capabilityById = useMemo(() => new Map((capabilities?.capabilities ?? []).map((capability) => [capability.id, capability])), [capabilities]);
   const can = (id: string) => {
     const entry = capabilityById.get(id);
@@ -696,6 +703,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
     if (runtime?.classification === "limited-system") return false;
     return true;
   };
+  const hasSpeedControl = preview || (can("session.speed.get") && can("session.speed.set"));
   const conversationClient = useMemo(() => asConversationClient(client), [client]);
   const runtimeConnected = runtime?.status === "connected";
   // The viewed chat owns the browser pages, matching the dock layout's scope.
@@ -1486,8 +1494,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
         ...(preview ? { demo: true } : {}),
       };
   const hasStatusCapsules =
-    modeCapsulesPresent ||
-    Boolean(magicKeyword) ||
+    (!pureChat && (modeCapsulesPresent || Boolean(magicKeyword))) ||
     Boolean(snapshot?.activeMode) ||
     Boolean(snapshot?.loop) ||
     Boolean(snapshot?.fast?.enabled) ||
@@ -2636,7 +2643,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
   const inputPreferences = useWorkspaceInputPreferences(client, snapshot?.runtimeSettings, workbenchVisible, preview, `${workspaceId ?? ""}:${selectedSessionId ?? ""}`);
   const inputConfirmation = useInputConfirmation(viewIdentity);
   const changeSessionKind = (kind: SessionKind) => {
-    if (kind === "chat" && !pureChat) {
+    if (kind === sessionKind) return;
+    if (kind === "chat") {
       const editor = composerInputRef.current;
       const projectRoot = preview ? activePreviewProject?.path
         : state.model.workspaces?.workspaces.find(project => project.workspaceId === agentWorkspaceId)?.root;
@@ -3023,7 +3031,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
               };
               replaceDraft(merged); composerInputRef.current?.focus();
             }} /> : null)}
-            {!pureChat && (preview || can("session.schedule.list") || scheduleOpen) ? <ScheduledPromptsBar
+            <DraftModeRegion agent={!pureChat} part="schedule">{!pureChat && (preview || can("session.schedule.list") || scheduleOpen) ? <ScheduledPromptsBar
               ref={scheduleRef}
               openRequest={scheduleOpen}
               client={client}
@@ -3033,7 +3041,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
               pending={snapshot?.scheduledPromptsCount ?? 0}
               running={Boolean(snapshot?.isStreaming || snapshot?.isCompacting || snapshot?.compactionMode === "handoff")}
               showDemo={previewThreadId === "t1"}
-            /> : null}
+            /> : null}</DraftModeRegion>
             <MessageQueueBar
               messages={sessionQueue}
               running={preview ? previewThreadId === "t1" : running}
@@ -3049,7 +3057,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
             {/* 项目 / 分支 / 执行位置 / Git 增删统计：只给还没发送过消息的新对话，贴在
                 Composer 上沿。已开始的对话整条不显示——项目与分支在顶栏里，这一条
                 只服务于「开新对话前先确认上下文」。 */}
-            {showContextStrip ? <div className="ctx-strip" role="status" aria-live="polite">
+            <DraftModeRegion agent={!pureChat} part="context">{showContextStrip ? <div className="ctx-strip" role="status" aria-live="polite">
               <span className="ctx-project-wrap">
                 <button
                   type="button"
@@ -3256,7 +3264,7 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   <span>—</span>
                 )}
               </button>
-            </div> : null}
+            </div> : null}</DraftModeRegion>
             <div className={`composer${btwMode ? " btw-mode" : ""}${composerRunning ? ` running ${composerExpanded ? "expanded" : "compact"}` : ""}`} id="composer">
               {addressee ? <ComposerRecipient label={addressee.label} agent={addressee.agent} onRemove={() => replaceDraft(addressee.body)} /> : null}
               {btwMode ? <div className="composer-mode-hint" data-mode="btw">
@@ -3377,12 +3385,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   </button>
                 </div>
               ) : null}
-              <div className="composer-bar" data-session-kind={sessionKind} data-collapse={pureChat ? undefined : "full"} ref={pureChat ? undefined : composerBarRef}>
-                <div className="cb-group cb-shortcuts">
-                  <button className="icon-btn small" data-tip={t("composer.attachFiles")} aria-label={t("composer.attachFilesAria")} onClick={() => { setComposerExpanded(true); composerInputRef.current?.openFilePicker(); }}><Icon name="attach" extra="sm" /></button>
-                  <button className="icon-btn small" data-tip={t("composer.mention")} aria-label={t("composer.mentionAria")} onClick={() => { setComposerExpanded(true); composerInputRef.current?.openMention("@"); }}><Icon name="at" extra="sm" /></button>
-                  <button className="icon-btn small" data-tip={t("composer.commands")} aria-label={t("composer.commands")} onClick={() => { setComposerExpanded(true); composerInputRef.current?.openCommandMenu(); }}><Icon name="slash" extra="sm" /></button>
-                </div>
+              <div className="composer-bar" data-session-kind={sessionKind} data-collapse="full" ref={composerBarRef}>
+                <ComposerShortcuts key={sessionKind} actions={composerActions} chat={pureChat} />
                 {queueEdit !== undefined ? (
                   <span className="pill-btn queue-edit" role="status">
                     <Icon name="pencil" extra="sm" />
@@ -3398,10 +3402,10 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                     </button>
                   </span>
                 ) : null}
-                {pureChat ? <>
+                {pureChat ? (
                   <ChatSystemPromptControl config={chatSystemPrompt ?? (preview ? previewChatSystemPrompt(previewThreadId, zh) : undefined)} locked={!isNewConversation || composerSubmitted || selectedSessionId !== undefined}
                     disabled={sessionCreating || sending} onChange={onChangeChatSystemPrompt} onNewChat={onNewPureChat} />
-                </> : <>
+                ) : <>
                 <ComposerApprovalPicker
                   preview={preview}
                   mode={approvalMode}
@@ -3448,12 +3452,8 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   }}
                 />
                 <ComposerModePicker
-                  composerActions={{
-                    onAttachFiles: () => { setComposerExpanded(true); composerInputRef.current?.openFilePicker(); },
-                    onMention: () => { setComposerExpanded(true); composerInputRef.current?.openMention("@"); },
-                    onCommands: () => { setComposerExpanded(true); composerInputRef.current?.openCommandMenu(); },
-                  }}
-                  {...(preview || (can("session.speed.get") && can("session.speed.set")) ? { speedControl: <ComposerSpeedControl previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} client={client} sessionId={snapshot?.sessionId} modelSelector={snapshot?.model?.selector} available={runtimeConnected && executionMatches && !connection?.resyncRequired} /> } : {})}
+                  composerActions={composerActions}
+                  {...(hasSpeedControl ? { speedControl: <ComposerSpeedControl previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} client={client} sessionId={snapshot?.sessionId} modelSelector={snapshot?.model?.selector} available={runtimeConnected && executionMatches && !connection?.resyncRequired} /> } : {})}
                   preview={preview}
                   {...(snapshot === undefined ? {} : { snapshot })}
                   can={can}
@@ -3485,11 +3485,11 @@ export function WorkbenchCanvas({ sessionKind = "agent", chatSystemPrompt, onCha
                   onRun={runModelPreference}
                   openNonce={modelMenuNonce}
                 />
-                {pureChat && (preview || (can("session.speed.get") && can("session.speed.set"))) ? <ComposerSpeedControl
+                {hasSpeedControl ? <ComposerSpeedControl
                   toolbar previewSelected={previewSpeed} onPreviewChange={setPreviewSpeed} client={client}
                   sessionId={composerOwner} modelSelector={snapshot?.model?.selector}
-                  available={runtimeConnected && executionMatches && !connection?.resyncRequired} /> : null}
-                {!(can("session.speed.get") || pureChat && preview) ? <ServiceTierPicker client={client} sessionId={composerOwner} available={can("session.tier.get")} modelKey={JSON.stringify(snapshot?.model)} /> : null}
+                  available={runtimeConnected && executionMatches && !connection?.resyncRequired} />
+                  : !can("session.speed.get") ? <ServiceTierPicker client={client} sessionId={composerOwner} available={can("session.tier.get")} modelKey={JSON.stringify(snapshot?.model)} /> : null}
                 <div className="cb-group">
                   <PromptHistoryButton client={client} sessionId={composerOwner ?? snapshot?.sessionId} ownSession={composerOwner !== undefined}
                     available={can("history.prompts.list") && can("history.prompts.read") && runtimeConnected && !worktreeGated}

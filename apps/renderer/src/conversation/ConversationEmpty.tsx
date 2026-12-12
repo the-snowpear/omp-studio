@@ -414,6 +414,15 @@ function AgentWelcome({
     () => buildActivityHeatmap(totalsByDayFromUsage(usage), Date.now(), resolvedLanguage),
     [usage, resolvedLanguage],
   );
+  const cells = useMemo(() => heatmap.cells.map((cell) => (
+    <span
+      key={cell.ts}
+      className={cell.future || cell.pad ? "ce-hc is-future" : "ce-hc"}
+      data-l={cell.level}
+      data-tip={heatCellTip(cell, resolvedLanguage)}
+      style={{ ["--cw" as string]: cell.week, ["--cd" as string]: cell.dow }}
+    />
+  )), [heatmap, resolvedLanguage]);
   const recents = useMemo((): EmptyRecentRow[] => {
     if (preview) return collectPreviewRecents(hiddenPreviewThreadIds ?? new Set(), resolvedLanguage);
     const entries = (history ?? fetchedHistory)?.entries ?? [];
@@ -464,15 +473,7 @@ function AgentWelcome({
             <span style={{ gridRowStart: 5 }}>{resolvedLanguage === "en" ? "Fri" : "五"}</span>
           </div>
           <div className="ce-heat-cells">
-            {heatmap.cells.map((cell) => (
-              <span
-                key={cell.ts}
-                className={cell.future || cell.pad ? "ce-hc is-future" : "ce-hc"}
-                data-l={cell.level}
-                data-tip={heatCellTip(cell, resolvedLanguage)}
-                style={{ ["--cw" as string]: cell.week, ["--cd" as string]: cell.dow }}
-              />
-            ))}
+            {cells}
           </div>
           <div className="ce-heat-legend" aria-hidden="true">
             {t("home.less")}{[0, 1, 2, 3, 4].map((level) => <i key={level} data-l={level} />)}{t("home.more")}

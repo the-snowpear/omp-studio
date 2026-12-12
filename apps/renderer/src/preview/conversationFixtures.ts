@@ -466,10 +466,11 @@ export function previewTailInterrupted(threadId: string | undefined): boolean {
 }
 
 export function previewChatSystemPrompt(threadId: string | undefined, zh: boolean): ChatSystemPromptConfig | undefined {
-  if (threadId === "chat-writing") return { mode: "custom", text: zh
+  const source = threadId && (previewTrees.get(threadId)?.sourceId ?? threadId);
+  if (source === "chat-writing") return { mode: "custom", text: zh
     ? "用亲切、准确的语气写作。语言要浅显易懂，细节详略以读者的需求为准。"
     : "Write with warmth and precision. Use plain language and match the reader’s level of detail." };
-  if (threadId === "chat-ideas") return { mode: "none" };
+  if (source === "chat-ideas") return { mode: "none" };
   return undefined;
 }
 

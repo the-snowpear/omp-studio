@@ -2,43 +2,57 @@
    Chat is the blue kind (Agent is the accent purple), so every highlight here
    takes --blue. */
 
-/* ---------- Composer bar in chat mode ---------- */
+/* ---------- Chip ---------- */
 
-/* Chat's bar is Agent's bar with one swap: the system prompt pill stands where
-   the permission pill stands, and the speed toggle takes the service-tier slot
-   on the right. Both rise in when the draft switches to Chat. */
-.composer-bar[data-session-kind="chat"] > :is(.chat-prompt-wrap, .composer-speed-tool) {
-  --pop-from: 1;
-  animation: var(--motion-pop);
-}
-.composer-bar[data-session-kind="chat"] > .composer-speed-tool { animation-delay: var(--stagger); }
-
-/* ---------- Pill ---------- */
-
-/* The permission pill's borderless mono shape, in Chat's blue. */
 .composer-bar .pill-btn.chat-prompt-chip {
-  min-width: 0;
-  color: var(--blue);
-  font-weight: var(--fw-medium);
+  gap: var(--sp-6);
+  box-shadow: inset 0 0 0 1px var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--font-ui);
+  font-size: var(--fs-12);
+  white-space: nowrap;
   transition:
     background var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease),
     color var(--dur-fast) var(--ease),
     scale var(--dur-tactile) var(--ease);
 }
-.composer-bar .pill-btn.chat-prompt-chip .icon {
+.chat-prompt-chip .icon {
   flex: none;
+  color: var(--blue);
   transition: rotate var(--dur-slow) var(--ease-spring);
 }
-.composer-bar .pill-btn.chat-prompt-chip:hover:not(:disabled),
-.composer-bar .pill-btn.chat-prompt-chip[aria-expanded="true"] {
+.chat-prompt-chip:hover:not(:disabled),
+.composer-bar .chat-prompt-chip[aria-expanded="true"] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 40%, var(--border));
   background: var(--blue-soft);
-  color: var(--blue);
+  color: var(--text);
 }
-.composer-bar .pill-btn.chat-prompt-chip[data-mode="none"] { color: var(--text-3); }
 .chat-prompt-chip:hover:not(:disabled):not([data-locked]) .icon { rotate: 90deg; }
 .chat-prompt-chip:active:not(:disabled) { scale: 0.97; }
 .chat-prompt-chip:disabled { opacity: 0.5; cursor: not-allowed; }
-.chat-prompt-chip:focus-visible {
+.chat-prompt-chip .cmp-pill-label { display: inline-flex; gap: var(--sp-6); }
+.chat-prompt-chip-value {
+  position: relative;
+  padding-inline-start: var(--sp-8);
+  color: var(--text-3);
+}
+/* A dot, not a bar: lighter separation between the name and the value. */
+.chat-prompt-chip-value::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 1px;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: var(--r-full);
+  background: currentColor;
+  opacity: 0.6;
+}
+.chat-prompt-chip[data-mode="custom"] .chat-prompt-chip-value { color: var(--blue); }
+.composer-bar .chat-prompt-chip:focus-visible {
   outline: none;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 30%, transparent);
 }

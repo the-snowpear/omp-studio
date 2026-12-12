@@ -9,13 +9,13 @@
    切换时每个部分各走各的路线（全部时长、曲线取自 tokens.css / motion.css）：
    - 切换器：滑块平移到新的一格（--dur-slow，--ease-nav），文字和图标颜色
      随之渐变。
-   - 画布光晕：注册过的颜色 --ce-glow 在紫与蓝之间渐变，和水印变形同一时长、
+   - 画布光晕：预绘的紫、蓝两层交叉淡化，和水印变形同一时长、
      同一曲线（--dur-hero，--ease-emphasis）。
    - 水印：只有一个，不再交叉淡化。π 与对话气泡写成同结构的路径，描边
      轮廓直接变形（横梁下沿落成气泡底边，右腿缩成尾巴，左腿收起），
      颜色同时由紫变蓝，途中轻转一下再回正；气泡里的两道横线在变形后段
      依次画出，切回 π 时先收回。
-   - 标题、副标题、下方内容：旧的一块朝被点 tab 的反方向退出（--dur-fast，
+   - 标题、副标题、下方内容：旧的一块朝被点 tab 的反方向退出（--dur，
      --ease-in），新的一块从被点的那一侧滑入，按拍子依次到位。
    - 页面高度：新旧两页叠在同一个格子里，旧页退场期间不会塌陷；欢迎区
      顶端对齐，切换器因此始终停在同一位置，不会上下跳。
@@ -32,28 +32,32 @@
   --kind-soft: var(--blue-soft);
 }
 
-/* ---------- 画布：光晕颜色可过渡 ---------- */
-
-@property --ce-glow {
-  syntax: "<color>";
-  inherits: false;
-  initial-value: rgba(124, 92, 240, 0.06);
-}
+/* Keep the two gradients rasterized; interpolating a gradient stop repaints
+   the entire scrollport on every watermark frame. */
 :root .convo-wrap.is-empty > .convo-scroll {
-  --ce-glow: rgba(124, 92, 240, 0.06);
-  background: radial-gradient(620px 340px at 50% 16%, var(--ce-glow), transparent 72%);
-  transition: --ce-glow var(--dur-hero) var(--ease-emphasis);
+  --agent-glow: rgba(124, 92, 240, 0.06);
+  --chat-glow: color-mix(in srgb, var(--blue) 8%, transparent);
+  isolation: isolate;
+  background: none;
 }
 :root[data-theme="dark"] .convo-wrap.is-empty.is-empty > .convo-scroll {
-  --ce-glow: rgba(124, 92, 240, 0.1);
-  background: radial-gradient(620px 340px at 50% 16%, var(--ce-glow), transparent 72%);
+  --agent-glow: rgba(124, 92, 240, 0.1);
+  --chat-glow: color-mix(in srgb, var(--blue) 12%, transparent);
+  background: none;
 }
-:root .convo-wrap.is-empty > .convo-scroll:has([data-welcome-kind="chat"]) {
-  --ce-glow: color-mix(in srgb, var(--blue) 8%, transparent);
+.convo-wrap.is-empty > .convo-scroll::before,
+.convo-wrap.is-empty > .convo-scroll::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity var(--dur-hero) var(--ease-emphasis);
 }
-:root[data-theme="dark"] .convo-wrap.is-empty > .convo-scroll:has([data-welcome-kind="chat"]) {
-  --ce-glow: color-mix(in srgb, var(--blue) 12%, transparent);
-}
+.convo-wrap.is-empty > .convo-scroll::before { background: radial-gradient(620px 340px at 50% 16%, var(--agent-glow), transparent 72%); }
+.convo-wrap.is-empty > .convo-scroll::after { background: radial-gradient(620px 340px at 50% 16%, var(--chat-glow), transparent 72%); opacity: 0; }
+.convo-wrap.is-empty > .convo-scroll:has([data-welcome-kind="chat"])::before { opacity: 0; }
+.convo-wrap.is-empty > .convo-scroll:has([data-welcome-kind="chat"])::after { opacity: 1; }
 
 /* 有切换器时欢迎区改为顶端对齐：两页高度不同，垂直居中会让切换器随
    内容高度上下跳。顶部留白取一个随窗口高度变化、但有上下限的值，
@@ -172,11 +176,6 @@
 
 /* ---------- 共用水印：π ⇄ 对话气泡 ---------- */
 
-@property --mark-c {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #a78bf0;
-}
 /* 和 .convo-empty 的上内边距对齐，正好落在每页留出的 .ce-mark-slot 上。 */
 .cw-mark {
   grid-area: 1 / 1;
@@ -187,17 +186,15 @@
   justify-content: center;
   padding-top: var(--sp-16);
   pointer-events: none;
-  --mark-c: #a78bf0;
-  transition: --mark-c var(--dur-hero) var(--ease-emphasis);
 }
-.cw-mark[data-kind="chat"] { --mark-c: #7fb6ea; }
 .ce-mark-slot { aspect-ratio: 321 / 309; }
 .cw-mark-svg {
   --enter-y: var(--shift-md);
   animation: omp-enter var(--dur-hero) var(--ease-out) backwards;
   transform-origin: 50% 40%;
 }
-.cw-mark-stop { stop-color: var(--mark-c); }
+.cw-mark-stop { stop-color: #a78bf0; transition: stop-color var(--dur-hero) var(--ease-emphasis); }
+.cw-mark[data-kind="chat"] .cw-mark-stop { stop-color: #7fb6ea; }
 .cw-mark-outline {
   fill: none;
   stroke: url(#markStroke);
@@ -244,30 +241,27 @@
 .cw-layer[data-state="leave"] :is(.ce-anim, .ce-heat-board) {
   --exit-x: var(--cw-out);
   --exit-y: 0px;
-  animation: omp-exit var(--dur-fast) var(--ease-in) forwards;
+  animation: omp-exit var(--dur) var(--ease-in) forwards;
 }
 
-/* 入场（切换后）：比首次进入页面更紧凑——旧页让开一个触感拍之后开始，
+/* 入场（切换后）：比首次进入页面更紧凑——旧页先淡出，新页交叠入场，
    每拍只隔半个 --stagger。 */
 .cw-layer[data-state="enter"][data-swap] .ce-anim {
   --enter-x: var(--cw-in);
   --enter-y: 0px;
   animation: omp-enter var(--dur-slower) var(--ease-out) backwards;
-  animation-delay: calc(var(--dur-tactile) + var(--beat, 0) * var(--stagger) / 2);
+  animation-delay: calc(var(--dur-fast) + var(--beat, 0) * var(--stagger) / 2);
 }
-/* 热力图：网格与月份随第一拍淡入，格子沿对角线铺开，但整体快一倍；
-   扫光只在第一次进入页面时播放。 */
-.cw-layer[data-state="enter"][data-swap] :is(.ce-heat-months, .ce-heat-days, .ce-heat-cells) {
-  animation-duration: var(--dur-slow);
-  animation-delay: calc(var(--dur-tactile) + var(--stagger) * 3);
+/* On repeat visits reveal the board as one surface. The 60 separate cell
+   entrances and the sheen are reserved for the initial welcome. */
+.cw-layer[data-state="enter"][data-swap] .ce-heat-board {
+  --enter-x: var(--cw-in);
+  --enter-y: 0px;
+  animation: omp-enter var(--dur-slower) var(--ease-out) var(--dur-fast) backwards;
 }
-.cw-layer[data-state="enter"][data-swap] .ce-hc {
-  animation-duration: var(--dur-slower);
-  animation-delay: calc(var(--dur-tactile) + var(--stagger) * (3 + var(--cw) / 8 + var(--cd) / 16));
-}
-.cw-layer[data-state="enter"][data-swap] .ce-hc:nth-child(n+61),
-.cw-layer[data-state="enter"][data-swap] .ce-hc.is-future { animation: none; }
-.cw-layer[data-state="enter"][data-swap] .ce-heat-cells::after { animation: none; }
+.cw-layer[data-swap] :is(.ce-hc, .ce-heat-months, .ce-heat-days, .ce-heat-cells),
+.cw-layer[data-swap] .ce-heat-cells::after { animation: none; }
+.cw-layer[data-swap] .ce-heat-cells::after { content: none; }
 
 /* ---------- 纯对话页：与 Agent 页同骨架，只换类型色 ---------- */
 
@@ -339,10 +333,23 @@
 }
 .ce-setup .btn { margin-top: var(--sp-4); }
 
-/* ---------- 输入区跟着切换 ----------
-   Agent 的项目条在输入框上方，切回 Agent 时从输入框后面升起，而不是
-   一下子冒出来。 */
-.composer-region > .ctx-strip {
-  --enter-y: var(--shift-sm);
-  animation: omp-enter var(--dur-slow) var(--ease-out) backwards;
+/* The context lip rises from the composer; the schedule follows one beat later.
+   Both fold back towards that same edge. The input and its tools stay still. */
+.draft-mode-region {
+  display: flow-root;
+  /* Hold the outgoing row's space until it is transparent. Animating its
+     height wakes the workbench and reading-column observers on every frame. */
+  transition: opacity var(--dur) var(--ease-out), translate var(--dur-slow) var(--ease-out);
+}
+.draft-mode-region.draft-schedule[data-motion="enter"] { transition-delay: var(--stagger); }
+.composer-region > .draft-context { pointer-events: none; }
+.draft-context .ctx-strip { pointer-events: auto; }
+.draft-mode-row { min-height: 0; display: flow-root; }
+.draft-mode-region[data-motion="leave"] {
+  opacity: 0;
+  translate: 0 var(--shift-xs);
+  pointer-events: none;
+}
+@starting-style {
+  .draft-mode-region[data-motion="enter"] { opacity: 0; translate: 0 var(--shift-sm); }
 }

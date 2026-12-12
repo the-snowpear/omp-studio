@@ -56,9 +56,7 @@ export type ShellChrome = {
   collapsed: boolean;
   skillsOpen: boolean;
   explorerOpen: boolean;
-  /** 当前选中项目的会话列表是否展开（项目头 chevron 可收起，ver1/ver2 语义）。 */
-  projectListExpanded: boolean;
-  /** Real-mode project rows keep independent expansion state. */
+  /** Each directory owns its expansion, independent of the active draft. */
   expandedProjects: ReadonlySet<string>;
   /** Real-mode active history, keyed by opaque workspace id. */
   projectHistories: ProjectHistoryCache;

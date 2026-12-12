@@ -32,6 +32,7 @@ export function ComposerSpeedControl({
   const { scope } = useSessionLifetime();
   const [speed, setSpeed] = useOwnerState<SessionSpeedState>(scope);
   const [busy, setBusy] = useOwnerState(scope, false);
+  const [menuOpen, setMenuOpen] = useOwnerState(scope, false);
   const [error, setError] = useOwnerState<unknown>(scope);
   const [confirm, setConfirm] = useOwnerState<StudioSpeed>(scope);
   const generation = useOwnerRef(scope, 0);
@@ -207,16 +208,17 @@ export function ComposerSpeedControl({
   );
   if (!toolbar) return panel;
   const title = zh ? "服务档位" : "Service speed";
-  return <details className="composer-speed-tool" onKeyDown={event => {
+  const selected = preview ? previewSelected ?? speed?.selected ?? "normal" : speed?.selected;
+  return <details className="composer-speed-tool" open={menuOpen} onToggle={event => setMenuOpen(event.currentTarget.open)} onKeyDown={event => {
     if (event.key !== "Escape" || !event.currentTarget.open) return;
     event.stopPropagation();
     event.currentTarget.open = false;
     event.currentTarget.querySelector("summary")?.focus();
   }}>
     <summary className="icon-btn small" data-marker="none" aria-label={title}
-      data-tip={speed ? title + " · " + labels[speed.selected] : title}>
-      <Icon name={speed?.selected === "slow" ? "clock" : "zap"} extra="sm" />
+      data-tip={selected ? title + " · " + labels[selected] : title}>
+      <Icon name={selected === "slow" ? "clock" : "zap"} extra="sm" />
     </summary>
-    <div className="rms-pop composer-speed-menu">{panel}</div>
+    {menuOpen && <div className="rms-pop composer-speed-menu">{panel}</div>}
   </details>;
 }

@@ -4,6 +4,7 @@ import type { OperatorCommandManifest, OperatorCommandManifestEntry } from "@omp
 import {
   composerSlashCatalog,
   composerSlashExecute,
+  isChatSlashCommand,
   mergeSlashCatalogWithManifest,
   planComposerSend,
   resolveSlashExecute,
@@ -236,9 +237,10 @@ it("uses only tool-free slash commands and text templates in Chat", () => {
     entry({ id: "builtin.plan", name: "plan" }),
     entry({ id: "builtin.compact", name: "compact" }),
     entry({ id: "template.email", name: "template:email", source: "prompt-template" }),
+    entry({ id: "skill.model", name: "model", source: "skill" }),
   ]);
-  const chat = composerSlashCatalog(runtime, false, "chat");
+  const chat = composerSlashCatalog(runtime, false).filter(isChatSlashCommand);
   expect(chat.map(command => command.name).sort()).toEqual(["branch", "compact", "fork", "rewind", "template:email"]);
-  expect(composerSlashCatalog(undefined, false, "chat").some(command => command.aliases.includes("drop"))).toBe(true);
+  expect(composerSlashCatalog(undefined, false).filter(isChatSlashCommand).some(command => command.aliases.includes("drop"))).toBe(true);
   expect(composerSlashCatalog(runtime, false).some(command => command.name === "plan")).toBe(true);
 });

@@ -993,12 +993,6 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     excerptAttempts.current = new WeakMap();
     const editor = editorRef.current;
     if (!editor) return;
-    if (pureChat) {
-      for (const element of editor.querySelectorAll<HTMLElement>(".cm-chip-mode, .cm-chip-skill, .cm-chip-agent")) {
-        const chip = parseChipPayload(element.dataset.chip ?? "");
-        if (chip) removeChipById(editor, chip.id);
-      }
-    }
     refreshSessionChips(editor);
     emit();
   }, [sessionKind]);

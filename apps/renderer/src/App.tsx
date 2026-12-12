@@ -96,9 +96,12 @@ function TargetApp({ client: inputClient }: { readonly client: StudioClient }) {
       void resyncConversationClient(client).catch(() => {});
     }
   }, [client, executionTarget.id, executionTarget.syncRevision, connectionStatus]);
-  const [committedModelScope, setCommittedModelScope] = useOwnerState<string | null>(scope, null);
-  const [projectsSettled, setProjectsSettled] = useOwnerState(scope, false);
-  const [state, setState] = useOwnerState<ViewState>(scope, () => {
+  // Bootstrap, subscriptions and model reads come from this client. A real
+  // workspace change replaces it; a demo draft changing tabs does not.
+  const readOwner = mdi?.store.demo ? client : scope;
+  const [committedModelScope, setCommittedModelScope] = useOwnerState<string | null>(readOwner, null);
+  const [projectsSettled, setProjectsSettled] = useOwnerState(readOwner, false);
+  const [state, setState] = useOwnerState<ViewState>(readOwner, () => {
     const cached = mdi?.store.catalog(executionTarget.id);
     const workspaceId = mdi?.document.ref.workspaceId ?? cached?.activeWorkspaceId;
     const workspaces = cached && workspaceId ? { ...cached, activeWorkspaceId: workspaceId as WorkspaceId, workspaces: cached.workspaces.map(workspace => ({ ...workspace, active: workspace.workspaceId === workspaceId })) } : cached;

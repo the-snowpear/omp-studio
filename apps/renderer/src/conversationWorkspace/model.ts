@@ -18,8 +18,6 @@ export type ConversationRef = {
   agentWorkspaceId?: string | undefined;
 };
 export type DraftSessionPreset = {
-  sessionKind?: SessionKind;
-  chatSystemPrompt?: ChatSystemPromptConfig;
   model?: { selector: string; roleId: string | null };
   thinking?: SessionThinkingSelector;
   approvalMode?: ApprovalMode;

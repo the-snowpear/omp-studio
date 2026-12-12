@@ -5,7 +5,7 @@
  */
 
 import type { CommandName, ThreadId } from "@omp-studio/client-contract";
-import type { CommandSource, OperatorCommandManifest, OperatorCommandManifestEntry, SessionKind } from "@omp-studio/studio-protocol";
+import type { CommandSource, OperatorCommandManifest, OperatorCommandManifestEntry } from "@omp-studio/studio-protocol";
 
 import { snapshotFromDoc, snapshotIsEmpty } from "./serialize";
 import type { ComposerDoc, ComposerSnapshot } from "./types";
@@ -221,6 +221,17 @@ export function mergeSlashCatalogWithManifest(manifest: OperatorCommandManifest 
       ...(entry.side ? { side: true } : {}),
     } satisfies StudioSlashCommand;
   });
+}
+
+const CHAT_SLASH_COMMANDS = new Set([
+  "new", "clear", "compact", "btw", "delete", "drop", "export",
+  "model", "switch", "sampling", "fork", "branch", "rewind",
+]);
+
+/** Project commands can share a name with a builtin, e.g. a skill named "model". */
+export function isChatSlashCommand(command: StudioSlashCommand): boolean {
+  if (command.source === "prompt-template") return true;
+  return (command.source === undefined || command.source === "builtin") && CHAT_SLASH_COMMANDS.has(command.name);
 }
 
 function onOffStatus(extra: string): readonly SlashSubcommand[] {
@@ -694,20 +705,13 @@ export function visibleSlashCatalog(zh: boolean): StudioSlashCommand[] {
   return BUILTIN_SLASH_CATALOG.filter((command) => command.availability !== "hidden").map((command) => localizeSlashCommand(command, zh));
 }
 
-const CHAT_SLASH_COMMANDS = new Set([
-  "new", "clear", "compact", "btw", "delete", "drop", "export",
-  "model", "switch", "sampling", "fork", "branch", "rewind",
-]);
-
-/** Workbench dialogs are local entry points, independent of the Runtime manifest. */
-export function composerSlashCatalog(manifest: OperatorCommandManifest | undefined, zh: boolean, kind: SessionKind = "agent"): StudioSlashCommand[] {
+/** Workbench dialogs are local entry points, not Runtime slash invocations. */
+export function composerSlashCatalog(manifest: OperatorCommandManifest | undefined, zh: boolean): StudioSlashCommand[] {
+  if (manifest === undefined) return visibleSlashCatalog(zh);
+  const projected = mergeSlashCatalogWithManifest(manifest, zh);
   const local = [LOCAL_FILES_COMMAND, ...BUILTIN_SLASH_CATALOG.filter(command => ["fork", "branch", "rewind"].includes(command.name))];
-  const localNames = new Set(local.map(command => command.name));
-  const projected = manifest === undefined ? visibleSlashCatalog(zh) : [
-    ...local.map(command => localizeSlashCommand(command, zh)),
-    ...mergeSlashCatalogWithManifest(manifest, zh).filter(command => !localNames.has(normalizedSlashName(command.name))),
-  ];
-  return kind === "agent" ? projected : projected.filter(command => command.source === "prompt-template" || CHAT_SLASH_COMMANDS.has(command.name));
+  const names = new Set(local.map(command => command.name));
+  return [...local.map(command => localizeSlashCommand(command, zh)), ...projected.filter(command => !names.has(normalizedSlashName(command.name)))];
 }
 
 function scoreCommand(command: StudioSlashCommand, needle: string): number {

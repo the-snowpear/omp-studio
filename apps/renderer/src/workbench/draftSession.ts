@@ -5,14 +5,18 @@ import { waitReceipt } from "../hostError";
 
 export const DRAFT_PRESET_MEMORY_KEY = "draft-preset";
 
-export function draftSessionInput(preset: DraftSessionPreset | undefined, noContextFiles?: boolean, ref?: Pick<ConversationRef, "sessionKind" | "chatSystemPrompt">): CommandInput<"session.create"> {
-  const chat = (ref?.sessionKind ?? preset?.sessionKind) === "chat";
-  const prompt = ref?.chatSystemPrompt ?? preset?.chatSystemPrompt;
-  return {
-    ...(chat ? { sessionKind: "chat", ...(prompt ? { chatSystemPrompt: prompt } : {}) } as const : {}),    ...(!chat && noContextFiles ? { noContextFiles: true } : {}),
+export function draftSessionInput(preset: DraftSessionPreset | undefined, ref?: ConversationRef): CommandInput<"session.create"> {
+  const modelOptions = {
     ...(preset?.model ? { model: preset.model.selector } : {}),
     ...(preset?.thinking === undefined ? {} : { thinking: preset.thinking }),
-    ...(chat || preset?.approvalMode === undefined ? {} : { approvalMode: preset.approvalMode }),
+  };
+  if (ref?.sessionKind === "chat") {
+    return { ...modelOptions, sessionKind: "chat", ...(ref.chatSystemPrompt && { chatSystemPrompt: ref.chatSystemPrompt }) };
+  }
+  return {
+    ...modelOptions,
+    ...(ref?.noContextFiles && { noContextFiles: true }),
+    ...(preset?.approvalMode && { approvalMode: preset.approvalMode }),
   };
 }
 

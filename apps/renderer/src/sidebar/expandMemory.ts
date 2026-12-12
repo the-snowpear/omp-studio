@@ -115,15 +115,29 @@ export function __resetExpandMemoryForTests(): void {
 
 /** The sidebar follows the active conversation document. Its project list belongs to the target. */
 export class SidebarProjectList {
-  readonly memory = readExpandedProjects();
-  private state = { expanded: this.memory.restored ? this.memory.ids : new Set<string>([CHAT_WORKSPACE_ID]) as ReadonlySet<string>, limits: {} as Record<string, number> };
+  private state: { expanded: ReadonlySet<string>; limits: Record<string, number> };
+  private initialized: boolean;
   private listeners = new Set<() => void>();
+
+  constructor(memory: ExpandedProjectsMemory, private readonly save?: typeof writeExpandedProjects) {
+    this.initialized = memory.restored;
+    this.state = { expanded: memory.restored ? memory.ids : new Set([CHAT_WORKSPACE_ID]), limits: {} };
+  }
+
+  /** A first launch can receive the active workspace after the directory mounts. Seed it once, not on every refresh. */
+  openInitialProject(id: string): void {
+    if (this.initialized) return;
+    this.initialized = true;
+    this.setExpanded(current => new Set(current).add(id));
+  }
+
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   snapshot = () => this.state;
   setExpanded = (update: (value: ReadonlySet<string>) => ReadonlySet<string>) => {
     const expanded = update(this.state.expanded);
     if (expanded === this.state.expanded) return;
     this.state = { ...this.state, expanded };
+    this.save?.(expanded);
     for (const notify of this.listeners) notify();
   };
   setLimits = (update: (value: Record<string, number>) => Record<string, number>) => {

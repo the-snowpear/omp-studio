@@ -36,6 +36,7 @@ describe("composer draft publication", () => {
     act(() => result.current.publishDraft(snapshotFromText("pending again")));
     act(() => result.current.commitDraft(emptySnapshot()));
     const calls = publish.mock.calls.length;
+    act(() => result.current.publishDraft(emptySnapshot())); // Rebinding the same blank editor is not another edit.
     act(() => vi.advanceTimersByTime(300));
     expect(publish).toHaveBeenCalledTimes(calls);
     expect(result.current.draftLive.current.text).toBe("");

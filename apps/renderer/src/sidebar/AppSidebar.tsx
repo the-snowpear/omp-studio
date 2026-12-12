@@ -5,7 +5,7 @@ import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import { useConversationView, useConversationDom } from "../conversationWorkspace/Context";
 import { PanelInstances } from "../dock/PanelRegistration";
 import { DockToolbar, useOptionalDock } from "../dock/DockContext";
-import { DockCardRegion } from "../dock/DockRegions";
+import { SidebarDockCards } from "./SidebarDockCards";
 import { type PanelId } from "../dock/types";
 import { useSessionTitles } from "../history/useSessionTitles";
 import { SessionTitleMark } from "../history/SessionTitleMark";
@@ -27,7 +27,8 @@ import { hostErrorMessage, waitReceipt } from "../hostError";
 import { EMPTY_EXPLORER_FILE_ACTIVITY } from "../conversation/explorerFileActivity";
 import { usePreviewMode } from "../preview/PreviewContext";
 import { SidebarFooter } from "../SidebarFooter";
-import { MOTION_MS, MOTION_SLACK_MS, motionReduced, transitionDelayMs, transitionMs } from "../motion";
+import { MOTION_MS, transitionDelayMs, transitionMs } from "../motion";
+import { useRegionPresence } from "../pageTransition";
 import { useAppUpdate } from "../settings/appUpdate";
 import { avatarInitial, useOperatorProfile } from "../settings/operatorProfile";
 import { getPreviewChatProject, getPreviewAppUpdate, getPreviewProjects, findPreviewProject } from "../preview/fixtures";
@@ -131,56 +132,21 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
   const dock = useOptionalDock();
   const hasDockCards = !chrome.pureChat && (!dock || dock.layout.left.panels.length > 0);
   const leftCardsExpanded = dock ? dock.layout.left.panels.some(id => !dock.layout.cards[id]!.collapsed) : chrome.explorerOpen;
-  // Switching a draft to Chat folds the Explorer away instead of dropping it:
-  // the cards stay mounted for one collapse, then unmount.
-  const cardsRef = useRef<HTMLDivElement>(null);
-  const cardsGhostRef = useRef<HTMLDivElement>(null);
-  const cardsGhost = useRef<ExplorerGhost | null>(null);
-  const explorerPresence = usePresence(hasDockCards, shown => {
-    // By the time the fold starts, the cards already show the chat scope
-    // (nothing). Fold a still copy of what was on screen instead.
-    cardsGhost.current = shown ? null : captureGhost(cardsRef.current);
-  });
-  useLayoutEffect(() => {
-    const host = cardsGhostRef.current;
-    const ghost = cardsGhost.current;
-    if (!explorerPresence.leaving || !host || !ghost) return;
-    host.replaceChildren(ghost.root);
-    ghost.restoreScroll();
-  }, [explorerPresence.leaving]);
-  // Chat drafts point the preview at the chat project; the agent project that
-  // was open stays open underneath, so going back finds the tree as it was.
-  const chatPreviewProjectId = preview ? getPreviewChatProject(zh).id : undefined;
-  const [agentPreviewProject, setAgentPreviewProject] = useState(chrome.previewProjectId);
-  if (!chrome.pureChat && chrome.previewProjectId !== chatPreviewProjectId && chrome.previewProjectId !== agentPreviewProject) {
-    setAgentPreviewProject(chrome.previewProjectId);
-  }
-  const openPreviewProject = chrome.pureChat || chrome.previewProjectId === chatPreviewProjectId ? agentPreviewProject : chrome.previewProjectId;
   const projectListRef = useRef<HTMLDivElement>(null);
   const projectListScroll = useRef(0);
-  const projectListSettling = useRef(0);
-  // The list resizes while the Explorer folds, which can clamp its scroll
-  // position. Hold the reader's place through the fold instead.
+  // Leave just enough trailing space to keep the first visible row in place
+  // when the Explorer gives up its height. Never scroll against the reader.
   useLayoutEffect(() => {
     const list = projectListRef.current;
     if (!list) return;
-    const start = performance.now();
-    const until = start + MOTION_MS.slow + MOTION_SLACK_MS;
-    // A slow frame can end the fold after `until`; keep holding (up to a cap)
-    // until the list is tall enough to take the saved position back.
-    const cap = start + (MOTION_MS.slow + MOTION_SLACK_MS) * 3;
-    projectListSettling.current = cap;
-    let frame = 0;
-    const hold = () => {
-      const target = projectListScroll.current;
-      if (list.scrollTop !== target) list.scrollTop = target;
-      const now = performance.now();
-      if (now < until || (list.scrollTop !== target && now < cap)) frame = requestAnimationFrame(hold);
-      else projectListSettling.current = 0;
-    };
-    hold();
-    return () => cancelAnimationFrame(frame);
-  }, [chrome.pureChat]);
+    const top = projectListScroll.current;
+    list.style.setProperty("--sb-scroll-floor", `${top}px`);
+    list.scrollTop = top;
+  }, [hasDockCards, chrome.pureChat]);
+  useLayoutEffect(() => {
+    // A deliberate fold/load-more is a new directory layout, not a mode resize.
+    projectListRef.current?.style.removeProperty("--sb-scroll-floor");
+  }, [chrome.expandedProjects, chrome.projectThreadLimits]);
   const sidebarRef = useRef<HTMLElement>(null);
   const skillsDrawerRef = useRef<HTMLElement>(null);
   const fallbackFooterRef = useRef<HTMLElement>(null);
@@ -569,7 +535,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
     const previewGroups = !preview ? [] : chat ? [getPreviewChatProject(zh)] : getPreviewProjects(zh);
     return preview ? previewGroups.map((project) => {
 
-      const open = chat ? chrome.expandedProjects.has(project.id) : openPreviewProject === project.id && chrome.projectListExpanded;
+      const open = chrome.expandedProjects.has(project.id);
       return (
         <div className="project" key={project.id}>
           {!chat && <div className="project-head-row" onContextMenu={(event) => openRowMenuAtCursor(event, `project:${project.id}`)}>
@@ -578,10 +544,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
               type="button"
               aria-expanded={open}
               aria-current={chrome.previewProjectId === project.id ? "page" : undefined}
-              onClick={() => {
-                if (chrome.previewProjectId !== project.id) chrome.onSelectProject({ id: project.id, name: project.name });
-                else chrome.onToggleProject({ id: project.id, name: project.name });
-              }}
+              onClick={() => chrome.onToggleProject({ id: project.id, name: project.name })}
             >
               {/* 左侧图标位：默认文件夹（展开 folder-open / 收起 folder），
                   悬停整行时换为折叠箭头（chevron-d / chevron-r） */}
@@ -695,8 +658,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
     }) : realGroups.length ? (
       realGroups.map((workspace) => {
 
-        const open = chrome.expandedProjects?.has(workspace.workspaceId)
-          ?? (chrome.selectedProject?.id === workspace.workspaceId && chrome.projectListExpanded);
+        const open = chrome.expandedProjects.has(workspace.workspaceId);
         const workspaceResidents = residentRows?.filter((resident) => resident.workspaceId === workspace.workspaceId) ?? [];
         const runningCount = workspaceResidents.filter((resident) => resident.phase === "running" || resident.phase === "compacting").length;
         const waitingCount = workspaceResidents.filter((resident) => resident.phase === "waiting").length;
@@ -1016,39 +978,43 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
       </div>
       <div className="sb-section" id="sbProjects" style={{ ["--sb-proj-basis" as string]: hasDockCards && leftCardsExpanded ? `${projectShare.toFixed(3)}%` : "100%" }}>
         <div className="sb-scroll" id="projectList" ref={projectListRef} onScroll={event => {
-          if (performance.now() >= projectListSettling.current) projectListScroll.current = event.currentTarget.scrollTop;
+          const { scrollTop: top, style } = event.currentTarget;
+          if (top < parseFloat(style.getPropertyValue("--sb-scroll-floor"))) style.setProperty("--sb-scroll-floor", `${top}px`);
+          projectListScroll.current = top;
           if (openRowMenuId !== null) setOpenRowMenuId(null);
           if (mdi?.active) mdi.store.sidebarScrollTop = event.currentTarget.scrollTop;
         }}>
-          {chrome.chatAvailable && <section id="chatSection" aria-labelledby="chatSectionTitle">
-            <div className="sb-section-head">
-              <h2 id="chatSectionTitle"><button className="sb-chat-toggle" type="button"
-                aria-expanded={chrome.expandedProjects.has(CHAT_WORKSPACE_ID)} aria-controls="chatSectionRows"
-                onClick={() => chrome.onToggleProject({ id: CHAT_WORKSPACE_ID, name: t("pureChat.group") })}>
-                <span>{t("pureChat.group")}</span><Icon name="chevron-r" extra="sm sb-chat-chev" />
-              </button></h2>
-              <div className="sb-head-actions"><button type="button" className="icon-btn" aria-label={t("pureChat.start")}
-                data-tip={t("pureChat.start")} onClick={() => chrome.onNewPureChat?.()}><Icon name="plus" extra="sm" /></button></div>
-            </div>
-            <div id="chatSectionRows" hidden={!chrome.expandedProjects.has(CHAT_WORKSPACE_ID)}>{renderDirectoryRows(true)}</div>
-          </section>}
-          <section aria-labelledby="sbProjectsTitle">
-            <div className="sb-section-head">
-              <h2 id="sbProjectsTitle">{t("shell.projectAndChat")}</h2>
-              <div className="sb-head-actions">
-                <button
-                  type="button"
-                  className="icon-btn"
-                  data-tip={t("nav.createProject")}
-                  aria-label={t("nav.createProject")}
-                  onClick={chrome.onCreateProject}
-                >
-                  <Icon name="plus" extra="sm" />
-                </button>
+          <div className="sb-directory">
+            {chrome.chatAvailable && <section id="chatSection" aria-labelledby="chatSectionTitle">
+              <div className="sb-section-head">
+                <h2 id="chatSectionTitle"><button className="sb-chat-toggle" type="button"
+                  aria-expanded={chrome.expandedProjects.has(CHAT_WORKSPACE_ID)} aria-controls="chatSectionRows"
+                  onClick={() => chrome.onToggleProject({ id: CHAT_WORKSPACE_ID, name: t("pureChat.group") })}>
+                  <span>{t("pureChat.group")}</span><Icon name="chevron-r" extra="sm sb-chat-chev" />
+                </button></h2>
+                <div className="sb-head-actions"><button type="button" className="icon-btn" aria-label={t("pureChat.start")}
+                  data-tip={t("pureChat.start")} onClick={() => chrome.onNewPureChat?.()}><Icon name="plus" extra="sm" /></button></div>
               </div>
-            </div>
-            {renderDirectoryRows(false)}
-          </section>
+              <div id="chatSectionRows" hidden={!chrome.expandedProjects.has(CHAT_WORKSPACE_ID)}>{renderDirectoryRows(true)}</div>
+            </section>}
+            <section aria-labelledby="sbProjectsTitle">
+              <div className="sb-section-head">
+                <h2 id="sbProjectsTitle">{t("shell.projectAndChat")}</h2>
+                <div className="sb-head-actions">
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    data-tip={t("nav.createProject")}
+                    aria-label={t("nav.createProject")}
+                    onClick={chrome.onCreateProject}
+                  >
+                    <Icon name="plus" extra="sm" />
+                  </button>
+                </div>
+              </div>
+              {renderDirectoryRows(false)}
+            </section>
+          </div>
         </div>
       </div>
       <div
@@ -1073,13 +1039,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
           else if (event.key === "End") { event.preventDefault(); chrome.onResizeSplit(0.85); }
         }}
       />
-      {dock && (hasDockCards || explorerPresence.leaving) ? <div className={`dock-left-cards${(explorerPresence.leaving ? cardsGhost.current?.folded : !leftCardsExpanded) ? " is-folded" : ""}`}
-        data-motion={explorerPresence.leaving ? "leave" : explorerPresence.entering ? "enter" : undefined} inert={explorerPresence.leaving || undefined}
-        style={{ flex: explorerPresence.leaving ? "0 0 0%" : leftCardsExpanded ? `1 1 ${fileShare}%` : "0 0 auto", minHeight: 0, overflow: "hidden" }}>
-        {explorerPresence.leaving
-          ? <div ref={cardsGhostRef} className="dock-left-ghost" aria-hidden="true" />
-          : <div ref={cardsRef} className="dock-left-live"><DockCardRegion region="left" visible={!chrome.collapsed} /></div>}
-      </div> : null}
+      {dock && <SidebarDockCards shown={hasDockCards} expanded={leftCardsExpanded} share={fileShare} visible={!chrome.collapsed} hosts={dock.hosts} />}
       {renderFilesPanels ? <SidebarFilesPanels chrome={chrome} client={client} active={!chrome.pureChat} /> : null}
       <SkillsDrawer
         open={chrome.skillsOpen && !chrome.collapsed && state.route === "workbench"}
@@ -1092,8 +1052,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
         onClose={chrome.onToggleSkills}
         onEnabledCountChange={chrome.onSkillsEnabledCount}
         onOpenHub={(intent) => chrome.onOpenCapabilities(intent?.tab, intent?.name)}
-        onInsertSkill={chrome.onInsertSkill}
-        onRemoveSkill={chrome.onRemoveComposerSkill}
+        {...(!chrome.pureChat && { onInsertSkill: chrome.onInsertSkill, onRemoveSkill: chrome.onRemoveComposerSkill })}
         draftSkills={chrome.draftSkills}
         usedSkills={chrome.usedSkills}
       />
@@ -1243,8 +1202,8 @@ export function SidebarFilesPanels({ chrome, client, active = true }: { chrome: 
   // sidebar can still copy what was on screen when its own chrome catches up.
   const held = useRef(chrome);
   if (active) held.current = chrome;
-  const { leaving } = usePresence(active);
-  if (!active && !leaving) return null;
+  const phase = useRegionPresence(active, MOTION_MS.fast);
+  if (!active && phase !== "leave") return null;
   return (
     <PanelInstances base="files">{(id, visibility) => (
       <SidebarFilesPanelBody id={id} visible={visibility.visible} chrome={held.current} client={client} />
@@ -1425,76 +1384,4 @@ function SidebarFilesPanelBody({ id, visible, chrome, client }: { id: PanelId; v
       </div>
     </section>
   );
-}
-
-type Presence = { readonly shown: boolean; readonly leaving: boolean; readonly entering: boolean };
-
-/** Keeps a region mounted for one collapse after it is hidden, and marks the
-    first frames after it returns, so both can animate (--dur-slow). */
-function usePresence(shown: boolean, onChange?: (shown: boolean) => void): Presence {
-  const [presence, setPresence] = useState<Presence>(() => ({ shown, leaving: false, entering: false }));
-  let current = presence;
-  if (presence.shown !== shown) {
-    const animate = !motionReduced();
-    onChange?.(shown);
-    current = { shown, leaving: !shown && animate, entering: shown && animate };
-    setPresence(current);
-  }
-  const moving = current.leaving || current.entering;
-  useEffect(() => {
-    if (!moving) return;
-    const timer = window.setTimeout(() => {
-      setPresence(prev => prev.shown === shown ? { ...prev, leaving: false, entering: false } : prev);
-    }, MOTION_MS.slow + MOTION_SLACK_MS);
-    return () => window.clearTimeout(timer);
-  }, [moving, shown]);
-  return current;
-}
-
-type ExplorerGhost = { readonly root: Node; readonly folded: boolean; readonly restoreScroll: () => void };
-
-/** A still, inert copy of the Explorer cards as they are on screen now (ids
-    stripped, scroll offsets kept), for the fold-away animation. Panel bodies
-    live in the dock host layer over each card's slot, so they are copied into
-    the matching slot of the copy. */
-function captureGhost(source: HTMLElement | null): ExplorerGhost | null {
-  if (!source) return null;
-  const root = source.cloneNode(true) as HTMLElement;
-  const pairs: Array<readonly [HTMLElement, HTMLElement]> = [];
-  const pair = (original: HTMLElement, copy: HTMLElement) => {
-    const originals = [original, ...original.querySelectorAll<HTMLElement>("*")];
-    const copies = [copy, ...copy.querySelectorAll<HTMLElement>("*")];
-    originals.forEach((node, index) => { if (copies[index]) pairs.push([node, copies[index]!]); });
-  };
-  pair(source, root);
-  const contents = [...source.ownerDocument.querySelectorAll<HTMLElement>(".dock-panel-content[data-panel]:not([hidden])")];
-  const liveSlots = [...source.querySelectorAll<HTMLElement>("[data-dock-slot]")];
-  for (const [index, slot] of [...root.querySelectorAll<HTMLElement>("[data-dock-slot]")].entries()) {
-    const live = liveSlots[index];
-    if (!live) continue;
-    const box = live.getBoundingClientRect();
-    const body = contents.find(node => {
-      if (node.dataset.panel !== slot.dataset.dockSlot) return false;
-      const rect = node.getBoundingClientRect();
-      return rect.width > 0 && rect.left < box.right && rect.right > box.left && rect.top < box.bottom && rect.bottom > box.top;
-    });
-    if (!body) continue;
-    const copy = body.cloneNode(true) as HTMLElement;
-    pair(body, copy);
-    for (const name of ["style", "hidden", "inert"]) copy.removeAttribute(name);
-    copy.setAttribute("data-dock-embedded", "");
-    slot.style.position = "relative";
-    slot.style.height = `${box.height}px`;
-    slot.append(copy);
-  }
-  for (const [, copy] of pairs) copy.removeAttribute("id");
-  const offsets = pairs.map(([node, copy]) => [copy, node.scrollTop, node.scrollLeft] as const).filter(([, top, left]) => top || left);
-  return {
-    root,
-    folded: source.parentElement?.classList.contains("is-folded") ?? false,
-    restoreScroll: () => offsets.forEach(([node, top, left]) => {
-      node.scrollTop = top;
-      node.scrollLeft = left;
-    }),
-  };
 }
