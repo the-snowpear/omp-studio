@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { Icon, type IconName } from "./icons";
 import { INSTANT_MS, MOTION_MS, MOTION_SLACK_MS, transitionMs } from "./motion";
 import { useI18n } from "./i18n";
+import { updateBadgeLabel, type UpdateBadgeInfo } from "./settings/appUpdate";
 import { avatarInitial } from "./settings/operatorProfile";
 import { usePreviewMode } from "./preview/PreviewContext";
 
@@ -34,6 +35,28 @@ const NAV_RAIL_ITEMS: ReadonlyArray<NavRailItem> = [
   { route: "settings", icon: "settings", labelKey: "nav.settings" },
 ];
 
+export function useNavUpdateLabel(badge: UpdateBadgeInfo | null, demo?: boolean): string | undefined {
+  const { t } = useI18n();
+  const { preview, marks } = usePreviewMode();
+  if (!badge) return undefined;
+  const label = updateBadgeLabel(badge, t);
+  return (demo ?? preview) && marks ? `${label} ${t("appUpdate.demoUpdate")}` : label;
+}
+
+/** Decorative: the containing button exposes the localized state and progress. */
+export function NavUpdateMark({ badge }: { badge: UpdateBadgeInfo }) {
+  if (badge.state !== "downloading") {
+    return <span className="app-rail-notice" data-state={badge.state ?? "available"} aria-hidden="true" />;
+  }
+  return (
+    <svg className="app-rail-progress-ring" viewBox="0 0 28 28" aria-hidden="true" data-indeterminate={badge.progressPct === undefined || undefined}>
+      <circle cx="14" cy="14" r="13" />
+      <circle className="app-rail-progress-arc" cx="14" cy="14" r="13" transform="rotate(-90 14 14)"
+        pathLength="100" strokeDasharray="100" strokeDashoffset={100 - (badge.progressPct ?? 25)} />
+    </svg>
+  );
+}
+
 /** How close the pointer must come to the border line before the handle shows.
  *  The band is symmetric on purpose: coming from the sidebar (the side you hover
  *  when you want the rail gone or back) has to work as well as coming down the
@@ -60,7 +83,7 @@ export function AppNavRail({
   readonly collapsed: boolean;
   readonly profile: { readonly displayName: string; readonly avatarSrc: string };
   /** null = no update detected; the update entry stays unmounted. */
-  readonly update: { readonly version?: string } | null;
+  readonly update: UpdateBadgeInfo | null;
   readonly demo?: boolean;
   readonly onToggleCollapsed: () => void;
   readonly onNavigate: (route: NavRailRoute) => void;
@@ -77,7 +100,7 @@ export function AppNavRail({
   readonly avatarRef?: RefObject<HTMLElement | null>;
 }) {
   const { t } = useI18n();
-  const { marks } = usePreviewMode();
+  const updateLabel = useNavUpdateLabel(update, demo);
   const [handleNear, setHandleNear] = useState(false);
   const railRef = useRef<HTMLDivElement>(null);
   /* Cached border line. Reading it per pointermove would force layout on every
@@ -88,9 +111,6 @@ export function AppNavRail({
   const activeInGroup = NAV_RAIL_ITEMS[activeIndex]?.group === "workbench";
   const topRef = useRef<HTMLDivElement>(null);
   const windowRef = useRef<HTMLSpanElement>(null);
-  const updateLabel = update === null
-    ? ""
-    : `${t("appUpdate.foundNewVersion")}${update.version === undefined ? "" : ` v${update.version}`}${demo && marks ? ` ${t("appUpdate.demoUpdate")}` : ""}`;
   const avatarLabel = `${profile.displayName} · ${t("nav.profileMenu")}`;
 
   const measureLine = useCallback(() => {
@@ -251,12 +271,13 @@ export function AppNavRail({
               <button
                 type="button"
                 className="app-rail-btn app-rail-update"
+                data-state={update.state ?? "available"}
                 data-tip={updateLabel}
                 aria-label={updateLabel}
                 onClick={onOpenUpdate}
               >
                 <Icon name="update" extra="lg" />
-                <span className="app-rail-notice" aria-hidden="true" />
+                <NavUpdateMark badge={update} />
               </button>
             )}
             <button

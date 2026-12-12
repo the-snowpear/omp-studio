@@ -415,17 +415,41 @@
   background: var(--border);
   flex: none;
 }
-.app-rail-update { color: var(--accent); }
+.app-rail-update { color: var(--text-2); }
+/* Only the mark carries state colour, whether it sits on the rail glyph, the
+   collapsed avatar or the environment menu entry. */
 .app-rail-notice {
   position: absolute;
-  top: 7px;
-  right: 7px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+  top: -3px;
+  right: -3px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--surface);
+  border-radius: var(--r-full);
   background: var(--accent);
-  box-shadow: 0 0 0 2px var(--bg-inset);
+  pointer-events: none;
 }
+.app-rail-update > .app-rail-notice { top: var(--sp-4); right: var(--sp-4); }
+.app-rail-notice[data-state="ready"] { background: var(--green); }
+.app-rail-notice[data-state="error"] { background: var(--red); }
+.app-rail-progress-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  width: 28px;
+  height: 28px;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.75;
+}
+.app-rail-progress-arc {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  transition: stroke-dashoffset var(--dur-fast) var(--ease);
+}
+.app-rail-progress-ring[data-indeterminate] { animation: omp-spin var(--loop-spin) var(--ease-loop) infinite; }
 .app-rail-avatar {
   width: 34px;
   height: 34px;

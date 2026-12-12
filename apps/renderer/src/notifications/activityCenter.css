@@ -318,14 +318,35 @@
   background: var(--accent);
   margin-top: 7px;
 }
-.ac-progress-row {
-  padding: var(--sp-8);
-  border-radius: var(--r-6);
-  background: var(--surface-2);
+.ac-update-card {
   display: flex;
-  flex-direction: column;
-  gap: var(--sp-6);
+  align-items: center;
+  gap: var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-8);
+  background: var(--surface-2);
   margin-bottom: var(--sp-6);
+}
+.ac-update-card-main {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: var(--sp-8);
+  padding: var(--sp-10);
+  text-align: start;
+  color: var(--text);
+  border-radius: inherit;
+}
+.ac-update-card-main:hover { background: var(--surface-hover); }
+.ac-update-card[data-phase="ready"] .ac-row-icon { color: var(--green); background: var(--green-soft); }
+.ac-update-card[data-phase="failed"] .ac-row-icon { color: var(--red); background: var(--red-soft); }
+.ac-update-cancel { margin-inline-end: var(--sp-8); }
+.ac-update-card .ac-row-body { overflow-wrap: anywhere; }
+.ac-update-card .ac-progress-bar { display: block; margin-top: var(--sp-4); }
+.ac-update-card .ac-progress-bar.is-indeterminate > i {
+  width: 44%;
+  animation: omp-sweep var(--loop-pulse) var(--ease-loop) infinite;
 }
 .ac-progress-bar {
   height: 4px;

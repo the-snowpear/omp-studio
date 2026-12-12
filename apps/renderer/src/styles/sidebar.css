@@ -881,16 +881,6 @@
   display: inline-flex;
   flex: none;
 }
-.sb-avatar-dot {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  width: 8px;
-  height: 8px;
-  border-radius: var(--r-full);
-  background: var(--accent);
-  box-shadow: 0 0 0 2px var(--bg);
-}
 /* 名字/状态用 <span> 堆叠：button 里放 div 是非法 HTML，而 button 才是可聚焦的那层。
    两级错开出现（名字 120ms、状态 180ms），像标签被抽出来一样。 */
 .sb-user .sb-label {
@@ -933,14 +923,10 @@
 .sb-user .u-status.ok { color: var(--green); }
 .sb-user .u-status.warn { color: var(--amber); }
 .sb-user .u-status.err { color: var(--red); }
-.sb-version {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--accent);
-  color: var(--text-on-accent);
-  font-size: 0.68rem;
-  font-weight: var(--fw-semibold);
-  line-height: 1.2;
+.sb-user[data-state] .u-status {
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 /* chevron 也是标签的一部分：最后出现，折回时最先走。 */
 .sb-user .sb-chevron {
@@ -1030,6 +1016,27 @@
   font-weight: var(--fw-bold);
 }
 .omp-menu-head .v { font-size: var(--fs-11); color: var(--text-3); font-family: var(--font-mono); }
+.omp-menu-update {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-10);
+  width: calc(100% - 2 * var(--sp-6));
+  margin: var(--sp-4) var(--sp-6) var(--sp-8);
+  padding: var(--sp-8) var(--sp-10);
+  border: 1px solid var(--border);
+  border-radius: var(--r-6);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.omp-menu-update:hover { background: var(--surface-3); color: var(--text); }
+.omp-menu-update-mark { display: inline-flex; position: relative; flex: none; }
+.omp-menu-update-label { max-width: 32ch; overflow-wrap: anywhere; }
+.omp-menu-update > .icon { margin-left: auto; }
 .omp-menu-err {
   margin: 0 var(--sp-6) var(--sp-6);
   padding: var(--sp-8);

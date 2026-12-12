@@ -390,8 +390,17 @@ export async function main(): Promise<void> {
   // App bundle and AppImage updates commit once the renderer is ready.
   let confirmDesktop: (() => Promise<void>) | undefined;
   const canStartWithoutJournal = process.platform === "win32" && (!app.isPackaged || !existsSync(join(desktopPaths().updatesV2Root, "transaction-v2.json")));
+  let updatesHydrated = false;
+  const broadcastUpdates = (snapshot: UnifiedUpdateSnapshot) => {
+    for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send(CHROME_UPDATES_CHANNELS.changed, snapshot);
+  };
   const updatesConfigured = configureUpdates();
-  const updatesInitialized = updatesConfigured.then(() => updateCoordinator?.initialize());
+  const updatesInitialized = updatesConfigured.then(async () => {
+    if (!updateCoordinator) return;
+    await updateCoordinator.initialize();
+    updatesHydrated = true;
+    broadcastUpdates(updateCoordinator.state);
+  });
   async function configureUpdates(): Promise<void> {
     if (!app.isPackaged || !runtimeInstallLayout || !(process.platform === "win32" || macBundle !== undefined || process.platform === "linux" && process.arch === "x64")) return;
     const trustedKeys = await keysReady;
@@ -402,7 +411,8 @@ export async function main(): Promise<void> {
       bundledRuntimeRoot: runtimeInstallLayout.artifactRoot,
       repo: "the-snowpear/omp-studio", platform: `${process.platform}-${process.arch}`, appVersion: app.getVersion(), keys: trustedKeys,
       prefs: createUpdatePrefsStore({ appDataDirectory: join(app.getPath("appData"), "omp-studio") }),
-      snapshotChanged: (snapshot: UnifiedUpdateSnapshot) => { for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.webContents.send(CHROME_UPDATES_CHANNELS.changed, snapshot); },
+      // A recovered transaction must be the baseline, never an idle → ready live transition.
+      snapshotChanged: (snapshot: UnifiedUpdateSnapshot) => { if (updatesHydrated) broadcastUpdates(snapshot); },
       isBusy: () => hostFactory.isBusy(), getRestartBlocker: () => fileViewerIpc?.hasDirty() ? desktopText("请先保存或关闭有未保存修改的文件，再重启更新。", "Save or close files with unsaved changes before restarting to update.") : hostFactory.updateRestartBlocker(),
       scheduledPromptsCount: () => hostFactory.scheduledPromptsCount(),
       confirmScheduledPromptsPause: async (warning: string) => {
@@ -797,6 +807,7 @@ export async function main(): Promise<void> {
         || latestAttention.waitingCount > 0
         || latestAttention.backgroundJobCount > 0
         || latestAttention.ptyWaitCount > 0
+        || latestAttention.progressRatio !== undefined
       );
       window.webContents.setBackgroundThrottling(!(hasVisibleFloatingWindow || hasActiveAttention));
     };
@@ -1264,7 +1275,7 @@ export async function main(): Promise<void> {
         }
       },
     });
-    const disposeUnifiedUpdates = updateCoordinator ? registerUnifiedUpdatesIpc({ ipcMain, isTrustedSender }, updateCoordinator) : undefined;
+    const disposeUnifiedUpdates = updateCoordinator ? registerUnifiedUpdatesIpc({ ipcMain, isTrustedSender }, updateCoordinator, updatesInitialized) : undefined;
     const disposeAppUpdate = registerChromeAppUpdateIpc({
       ipcMain: {
         handle(channel, listener) {
@@ -1431,7 +1442,25 @@ export async function main(): Promise<void> {
       );
     },
     confirmBeforeQuit: () => fileViewerIpc?.requestClose() ?? Promise.resolve(true),
-    beforeShutdown: async () => { notificationService.dispose(); setActiveNotificationService(undefined); await mobileAccess?.stop(); await managedBrowser?.dispose(); remoteTerminals.disposeAll(); await tmux.disposeAll(); await remoteConnections.close(); remoteVault.close(); desktopSwap?.cleanExit(); stopAppNapGuard?.(); dictationAudio.dispose(); liveAudio.dispose(); browserObservation.dispose(); prediction.dispose(); mediaUploads.dispose(); await terminalRecordings.dispose(); },
+    beforeShutdown: async () => {
+      updateCoordinator?.dispose();
+      notificationService.dispose();
+      setActiveNotificationService(undefined);
+      await mobileAccess?.stop();
+      await managedBrowser?.dispose();
+      remoteTerminals.disposeAll();
+      await tmux.disposeAll();
+      await remoteConnections.close();
+      remoteVault.close();
+      desktopSwap?.cleanExit();
+      stopAppNapGuard?.();
+      dictationAudio.dispose();
+      liveAudio.dispose();
+      browserObservation.dispose();
+      prediction.dispose();
+      mediaUploads.dispose();
+      await terminalRecordings.dispose();
+    },
     hostFactory,
     createWindow,
     platform: process.platform,

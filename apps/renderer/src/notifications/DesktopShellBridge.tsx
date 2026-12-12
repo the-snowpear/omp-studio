@@ -9,7 +9,12 @@
  *   both the OS taskbar progress bar and in-app Activity Center reflect it.
  */
 
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import { ToastHost } from "../ToastHost";
+import { usePreviewMode } from "../preview/PreviewContext";
+import { usePreviewUpdate, dismissPreviewUpdateToast } from "../preview/updatePreview";
+import { notifyUpdateReady } from "../settings/desktopNotice";
+import { isAppUpdateDialogOpen } from "../settings/updateDialogState";
 import {
   desktopShellPrefsFromSettings,
   getAppSettings,
@@ -17,14 +22,18 @@ import {
   syncDesktopShellPrefs,
   updateAppSettings,
 } from "../settings/appSettings";
-import { useAppUpdate } from "../settings/appUpdate";
-import { activityHub } from "./activityStore";
+import { connectAppUpdateStream, useAppUpdate } from "../settings/appUpdate";
+import { activityHub, projectUpdateActivity, updateReadyTitle } from "./activityStore";
 import { useI18n } from "../i18n";
 
-export function DesktopShellBridge(): null {
-  const { resolvedLanguage } = useI18n();
-  const zh = resolvedLanguage === "zh";
-  const appUpdate = useAppUpdate();
+export function DesktopShellBridge() {
+  const { t } = useI18n();
+  const { preview } = usePreviewMode();
+  const { state } = useAppUpdate();
+  const demo = usePreviewUpdate();
+  const baseline = useRef<{ unified: boolean; ready: boolean; key: string | null } | null>(null);
+  const notified = useRef(new Set<string>());
+  const [toast, setToast] = useState<{ targetKey: string; version: string | undefined } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -53,24 +62,32 @@ export function DesktopShellBridge(): null {
     };
   }, []);
 
-  useEffect(() => {
-    const { downloading, applying, receivedBytes, totalBytes, updateInfo } = appUpdate.state;
-    if (downloading || applying) {
-      const ratio = downloading && totalBytes && totalBytes > 0 && receivedBytes !== undefined
-        ? Math.max(0, Math.min(0.99, receivedBytes / totalBytes))
-        : undefined;
-      const version = updateInfo?.version ? ` v${updateInfo.version}` : "";
-      activityHub.setUpdateProgress({
-        label: applying
-          ? (zh ? `正在应用更新${version}` : `Applying update${version}`)
-          : (zh ? `正在下载更新${version}` : `Downloading update${version}`),
-        phase: applying ? "applying" : "downloading",
-        ...(ratio === undefined ? {} : { ratio }),
-      });
-      return;
-    }
-    activityHub.setUpdateProgress(null);
-  }, [appUpdate.state.downloading, appUpdate.state.applying, appUpdate.state.receivedBytes, appUpdate.state.totalBytes, appUpdate.state.updateInfo?.version, zh]);
+  useEffect(() => preview ? undefined : connectAppUpdateStream(), [preview]);
 
-  return null;
+  useEffect(() => {
+    activityHub.setUpdateProgress(preview ? null : projectUpdateActivity(state, t));
+  }, [preview, state, t]);
+
+  useEffect(() => {
+    if (preview) { baseline.current = null; setToast(null); return; }
+    if (!state.hydrated) return;
+    const { unified, allTargetsReady: ready, rollbackReady, targetKey } = state;
+    const last = baseline.current;
+    baseline.current = { unified, ready, key: targetKey };
+    if (!ready || rollbackReady || !targetKey || state.checkError || state.downloadError || state.applyError) return;
+    // A persisted transaction is an entry point, not a new notification.
+    if (!last || unified !== last.unified) { notified.current.add(targetKey); return; }
+    if ((last.ready && last.key === targetKey) || notified.current.has(targetKey)) return;
+    notified.current.add(targetKey);
+    if (isAppUpdateDialogOpen()) return;
+    const version = state.hasDualComponents ? undefined : state.updateInfo?.version;
+    const foreground = document.visibilityState === "visible" && document.hasFocus();
+    notifyUpdateReady({ targetKey, version, background: !foreground, title: updateReadyTitle(version, t), body: t("appUpdate.readyNotificationBody") });
+    if (foreground) setToast({ targetKey, version });
+  }, [preview, state, t]);
+
+  const visibleToast = preview ? demo.toast : toast;
+  return visibleToast ? <ToastHost message={updateReadyTitle(preview ? undefined : toast?.version, t)} icon="update"
+    onDismiss={preview ? dismissPreviewUpdateToast : () => setToast(null)}
+    action={{ label: t("appUpdate.viewUpdate"), onClick: () => activityHub.navigate({ focusKind: "app-update", itemKey: visibleToast.targetKey }) }} /> : null;
 }

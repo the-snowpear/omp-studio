@@ -11,6 +11,7 @@ import { I18nProvider } from "../i18n";
 import { zh } from "../i18n/locales/zh";
 import { PLATFORM } from "../platform";
 import { PreviewModeProvider } from "../preview/PreviewContext";
+import { getPreviewAppUpdate } from "../preview/fixtures";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 
 vi.mock("../TerminalPane", () => ({ TerminalPane: () => null }));
@@ -81,25 +82,19 @@ const client = {
   close: vi.fn(),
 } as unknown as ComponentProps<typeof AppSidebar>["client"];
 
-function renderSidebar({ preview, chrome, state }: {
-  preview: boolean;
-  chrome: ComponentProps<typeof AppSidebar>["chrome"];
-  state: ComponentProps<typeof AppSidebar>["state"];
-}) {
+type SidebarProps = ComponentProps<typeof AppSidebar>;
+function renderSidebar({ preview, onOpenAppUpdateDialog = () => undefined, ...props }: { preview: boolean } &
+  Pick<SidebarProps, "chrome" | "state" | "updateBadge" | "railCollapsed"> & Partial<Pick<SidebarProps, "onOpenAppUpdateDialog">>) {
   window.localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, preview ? "1" : "0");
-  render(
-    <I18nProvider forcedLanguage="zh">
+  const sidebar = (language: "zh" | "en") => (
+    <I18nProvider forcedLanguage={language}>
       <PreviewModeProvider switchEnabled><DockProvider definitions={WORKBENCH_PANELS}>
-        <AppSidebar
-          state={state}
-          chrome={chrome}
-          client={client}
-          onRoute={() => undefined}
-          onOpenAppUpdateDialog={() => undefined}
-        />
+        <AppSidebar {...props} client={client} onRoute={() => undefined} onOpenAppUpdateDialog={onOpenAppUpdateDialog} />
       </DockProvider></PreviewModeProvider>
-    </I18nProvider>,
+    </I18nProvider>
   );
+  const view = render(sidebar("zh"));
+  return (language: "zh" | "en") => view.rerender(sidebar(language));
 }
 
 /** 按项目名找到项目行容器（项目头按钮的 .project 外层），用于限定 ⋯ 查询作用域——
@@ -114,6 +109,43 @@ function projectRow(name: string): HTMLElement {
 const fileManager = PLATFORM === "darwin" ? zh.shell.fileManagerMac : PLATFORM === "linux" ? zh.shell.fileManagerLinux : zh.shell.fileManagerWindows;
 const explorerLabel = zh.shell.openInExplorer.replace("{fileManager}", fileManager);
 const PROJECT_MENU_ITEMS = ["在外部编辑器中打开项目", "在终端中打开", explorerLabel];
+
+describe("AppSidebar environment menu", () => {
+  it.each(["real", "preview", "preview-unmarked"] as const)("keeps the collapsed footer and open menu in sync (%s)", (mode) => {
+    const preview = mode !== "real";
+    const url = window.location.href;
+    try {
+      if (mode === "preview-unmarked") window.history.replaceState(null, "", "?preview=1&marks=off");
+      const version = getPreviewAppUpdate(true).version;
+      const openUpdate = vi.fn();
+      const chrome = baseChrome({ ompMenuOpen: true, onToggleOmpMenu: vi.fn() });
+      const setLanguage = renderSidebar({
+        preview, chrome, state: baseState(), railCollapsed: true, onOpenAppUpdateDialog: openUpdate,
+        updateBadge: preview ? { version } : { state: "downloading", progressPct: 45 },
+      });
+      const zhLabel = preview ? `发现新版本 v${version}${mode === "preview" ? " （演示）" : ""}` : "正在后台下载更新 45%";
+      const enLabel = preview ? `New version available v${version}${mode === "preview" ? " (Demo)" : ""}` : "Downloading update in background 45%";
+      const checkEntry = (label: string) => {
+        const footer = screen.getByRole("button", { name: name => name.includes(label) });
+        expect(footer.textContent).toContain(label);
+        expect(footer.dataset.tip).toBe(footer.getAttribute("aria-label"));
+        const entry = screen.getByRole("menuitem", { name: label });
+        expect(entry.textContent).toBe(label);
+        expect(entry.dataset.tip).toBe(label);
+        return entry;
+      };
+      const entry = checkEntry(zhLabel);
+      setLanguage("en");
+      expect(checkEntry(enLabel)).toBe(entry);
+      setLanguage("zh");
+      fireEvent.click(checkEntry(zhLabel));
+      expect(chrome.onToggleOmpMenu).toHaveBeenCalledOnce();
+      expect(openUpdate).toHaveBeenCalledOnce();
+    } finally {
+      window.history.replaceState(null, "", url);
+    }
+  });
+});
 
 describe("AppSidebar project row more menu", () => {
   it("opens the move action for the chosen project through its project menu", () => {

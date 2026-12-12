@@ -17,9 +17,9 @@ import {
   type DesktopNotificationTarget,
 } from "../notifications/activityStore";
 
-export type DesktopNoticeKind = "task" | "error" | "ask" | "longTask" | "backgroundTask" | "system";
+export type DesktopNoticeKind = "task" | "error" | "ask" | "longTask" | "backgroundTask" | "update" | "system";
 
-const PREF_BY_KIND: Readonly<Record<Exclude<DesktopNoticeKind, "system">, keyof AppSettings>> = {
+const PREF_BY_KIND: Readonly<Record<Exclude<DesktopNoticeKind, "system" | "update">, keyof AppSettings>> = {
   task: "notifyTaskDone",
   error: "notifyErrors",
   ask: "notifyConfirmations",
@@ -33,6 +33,7 @@ const WIRE_KIND: Readonly<Record<DesktopNoticeKind, DesktopNotificationKind>> = 
   ask: "confirm",
   longTask: "longTask",
   backgroundTask: "backgroundTask",
+  update: "update",
   system: "system",
 };
 
@@ -83,7 +84,7 @@ export function desktopNotice(
   options: DesktopNoticeOptions = {},
 ): void {
   const settings = getAppSettings();
-  if (!options.force && kind !== "system" && settings[PREF_BY_KIND[kind]] !== true) return;
+  if (!options.force && kind !== "system" && kind !== "update" && settings[PREF_BY_KIND[kind]] !== true) return;
 
   if (options.dedupeKey && !options.force && !rememberWithinWindow(activeDedupeKeys, options.dedupeKey, DEDUPE_TTL_MS)) return;
   if (options.cooldownKey && !options.force && !rememberWithinWindow(activeCooldownKeys, options.cooldownKey, COOLDOWN_TTL_MS)) return;
@@ -131,6 +132,13 @@ export function desktopNotice(
   } catch {
     /* 通道异常时静默；通知是尽力而为的附加提示。 */
   }
+}
+
+export function notifyUpdateReady(input: { targetKey: string; version?: string | undefined; title: string; body: string; background: boolean }): void {
+  const { targetKey, title, body } = input;
+  const target = { focusKind: "app-update" as const, itemKey: targetKey };
+  activityHub.pushNotification({ kind: "update", title, body, target, updateVersion: input.version });
+  if (input.background) desktopNotice("update", title, body, { target, dedupeKey: `app-update:${targetKey}`, activeSession: false, skipInbox: true });
 }
 
 export interface NoticeSessionContext {
