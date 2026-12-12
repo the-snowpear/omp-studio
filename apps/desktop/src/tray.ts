@@ -258,7 +258,7 @@ export function buildDynamicTrayMenuTemplate(options: {
   }
   if (options.toggleDnd) {
     items.push({
-      label: zh ? "免打扰（暂停系统通知）" : "Do Not Disturb",
+      label: zh ? "免打扰" : "Do Not Disturb",
       type: "checkbox",
       checked: prefs.notifyDoNotDisturb,
       click: () => options.toggleDnd?.(!prefs.notifyDoNotDisturb),
