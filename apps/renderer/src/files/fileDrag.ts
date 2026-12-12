@@ -85,7 +85,7 @@ export function dragFile(event: PointerEvent<HTMLElement>, store: ConversationWo
       hideCapsuleGhost(surface);
       // Let go over the tree it came from: nothing to open.
       if (home && point.x >= home.left && point.x <= home.right && point.y >= home.top && point.y <= home.bottom) return;
-      open(clampFloat(dropped, bounds, 280), capsule ? () => {
+      open(clampFloat(dropped, { width: bounds.width, height: bounds.height }, 280), capsule ? () => {
         if (capsule.element.isConnected) capsule.target.remove(capsule.chipId);
       } : undefined);
     },

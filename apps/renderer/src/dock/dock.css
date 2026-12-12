@@ -465,6 +465,7 @@ body.dock-modal-active .dock-menu-popover { z-index: 87; }
 .dock-in-flight.is-capsule { opacity: 0; scale: .94; }
 .dock-in-flight, .dock-in-flight * { pointer-events: none !important; }
 .dock-carrier-body { position: relative; min-height: 0; flex: 1; overflow: hidden; border-radius: 0 0 var(--r-8) var(--r-8); }
+.dock-carrier-loading { display: grid; place-items: center; height: 100%; color: var(--text-muted); font-size: var(--fs-13); }
 .dock-drop-ghost {
   position: fixed; pointer-events: none; z-index: 89; box-sizing: border-box;
   border-radius: var(--r-8); border: 1px solid var(--accent);

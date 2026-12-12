@@ -10,6 +10,7 @@ export type DropZone = {
   snap?: WindowSnapTarget;
   composer?: ComposerDropTarget;
   shifts?: Map<HTMLElement, number>;
+  commit?: () => void;
 };
 type Source = {
   surface: Document;
@@ -32,6 +33,16 @@ export type DropZoneProvider = {
   priority: number;
   collect: (source: Source, box: (element: HTMLElement) => Box) => (sample: Sample) => DropZone | null;
 };
+
+const extensions = new WeakMap<Document, Set<DropZoneProvider>>();
+
+/** Registration affects the next gesture. Return the cleanup from the owning effect. */
+export function registerDropZone(surface: Document, provider: DropZoneProvider) {
+  const all = extensions.get(surface) ?? new Set<DropZoneProvider>();
+  extensions.set(surface, all);
+  all.add(provider);
+  return () => { all.delete(provider); };
+}
 
 const inside = ({ x, y }: DragPoint, r: DOMRect) => r.width > 0 && r.height > 0 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
 const nodes = (root: ParentNode, selector: string) => [...root.querySelectorAll<HTMLElement>(selector)].filter(el => !el.closest("[hidden], [inert], .dock-drag-preview"));
@@ -92,6 +103,7 @@ const groups: DropZoneProvider = {
 const regions: DropZoneProvider = {
   id: "regions", priority: 70,
   collect(source, box) {
+    let lastInsertion: { list: Box; index: number; zone: DropZone } | undefined;
     const lists = nodes(source.surface, ".dock-card-list, .dock-rail-icon-list").filter(el => accepts(source, el)).map(el => {
       const region = el.dataset.dockCards === "left" ? "left" : "rail";
       const rail = el.closest<HTMLElement>(".dock-rail-expanded, .dock-rail-compact");
@@ -104,7 +116,11 @@ const regions: DropZoneProvider = {
       if (railBox && conversation) railBox.rect.width = Math.max(railBox.rect.width, box(conversation).rect.right - railBox.rect.left - 16);
       return { list, rail: railBox, cards, order, region } as const;
     });
-    const entries = nodes(source.surface, "[data-dock-entry], [data-dock-empty], .sidebar:not(.collapsed)").filter(el => accepts(source, el)).map(box);
+    const entries = nodes(source.surface, "[data-dock-entry], [data-dock-empty], .sidebar:not(.collapsed)")
+      .filter(el => accepts(source, el)).map(el => ({
+        ...box(el), sidebar: el.matches(".sidebar"), entry: !!el.dataset.dockEntry,
+        region: (el.dataset.dockEntry ?? el.dataset.dockEmpty ?? "left") as DockTarget["region"],
+      })).sort((a, b) => Number(a.sidebar) - Number(b.sidebar));
     const directories = nodes(source.surface, "#sbProjects, #projectList").map(box);
     const workbench = source.surface.querySelector<HTMLElement>(".cw-workbench");
     const main = source.surface.querySelector<HTMLElement>(".cw-shell-main");
@@ -116,6 +132,9 @@ const regions: DropZoneProvider = {
         const moving = (card: Box) => source.panels?.includes(card.element.dataset.dockCard as PanelId);
         const next = cards.find(card => !moving(card) && sample.point.y < card.rect.y + card.rect.height / 2);
         const index = next ? order.indexOf(next.element.dataset.dockCard as PanelId) : order.length;
+        const r = list.rect;
+        const y = Math.max(r.top, Math.min(r.bottom - 4, next?.rect.top ?? cards.at(-1)?.rect.bottom ?? r.top));
+        if (lastInsertion?.list === list && lastInsertion.index === index && lastInsertion.zone.rect.y === y) return lastInsertion.zone;
         const original = cards.findIndex(moving);
         const gap = original < 0 ? 12 : cards[original]!.rect.height + 4;
         const shifts = new Map<HTMLElement, number>();
@@ -124,18 +143,17 @@ const regions: DropZoneProvider = {
           if (i >= index && (original < 0 || i < original)) shifts.set(card.element, gap);
           if (original >= 0 && i > original && i < index) shifts.set(card.element, -gap);
         });
-        const r = list.rect;
-        const y = Math.max(r.top, Math.min(r.bottom - 4, next?.rect.top ?? cards.at(-1)?.rect.bottom ?? r.top));
-        return { ...dock({ region, index }, { x: r.left, y, width: r.width, height: 4 }), shifts };
+        const zone = { ...dock({ region, index }, { x: r.left, y, width: r.width, height: 4 }), shifts };
+        lastInsertion = { list, index, zone };
+        return zone;
       }
       for (const entry of entries) {
         if (!available(entry, sample)) continue;
-        const el = entry.element;
-        if (el.matches(".sidebar") && directories.some(item => available(item, sample))) continue;
-        const region = (el.dataset.dockEntry ?? el.dataset.dockEmpty ?? "left") as DockTarget["region"];
+        if (entry.sidebar && directories.some(item => available(item, sample))) continue;
+        const { region } = entry;
         if (source.conversation && region === "rail") continue;
         const layout = source.layout;
-        if (layout && el.dataset.dockEntry) {
+        if (layout && entry.entry) {
           if (region === "right" && side) {
             const width = Math.min(layout.right.size, side.width);
             return dock({ region }, { x: side.right - width, y: side.top, width, height: side.height });
@@ -188,7 +206,7 @@ export class SpatialHitIndex {
   private snapZone: DropZone | undefined;
   pending = false;
 
-  constructor(private source: Source, private schedule: () => void, private extra: DropZoneProvider[] = []) {
+  constructor(private source: Source, private schedule: () => void) {
     this.collect();
   }
 
@@ -218,7 +236,7 @@ export class SpatialHitIndex {
       const rank = order?.indexOf(el.dataset.dockWindow ?? "") ?? -1;
       return { ...this.box(el), order: rank >= 0 ? rank : Number(el.dataset.dockOrder ?? 0) };
     }).reverse().sort((a, b) => b.order - a.order);
-    this.providers = [...this.extra, ...(layout ? [groups, regions] : []), ...(composer ? [editors] : [])]
+    this.providers = [...(extensions.get(surface) ?? []), ...(layout ? [groups, regions] : []), ...(composer ? [editors] : [])]
       .sort((a, b) => b.priority - a.priority).map(provider => provider.collect(this.source, this.box));
     this.scrolls = nodes(surface, ".dock-card-list, .dock-rail-icon-list, .dock-tabs, .cw-snap-viewport").map(el => ({
       box: this.box(el), x: el.scrollLeft, y: el.scrollTop,
@@ -250,7 +268,7 @@ export class SpatialHitIndex {
     const { manager, windowId, minimum } = this.source;
     const area = this.canvas;
     if (!manager || !windowId || !area) return null;
-    if (rail && point.x < area.right - 16) { this.tracker.reset(); return null; }
+    if (rail && point.x < area.right - 16) { this.tracker.reset(); this.snapZone = undefined; return null; }
     if (velocity > 1.4 && !this.snapZone) {
       this.pending = point.x <= area.left + 72 || point.x >= area.right - 72 || point.y <= area.top + 20;
       return null;
@@ -302,7 +320,8 @@ export class SpatialHitIndex {
     }
     const edge = this.snap(point, velocity, zone?.target?.region === "rail");
     if (edge) return edge;
-    const area = this.scrolls.find(item => available(item.box, sample));
+    if (zone?.target?.region === "rail" && this.canvas && this.source.manager && point.x >= this.canvas.right - 16) return null;
+    const area = this.scrolls.find(item => available(item.box, sample) && (item.maxY > 0 || item.maxX > 0));
     if (area) {
       const { rect, element } = area.box;
       const position = area.horizontal ? point.x - rect.left : point.y - rect.top;

@@ -491,8 +491,8 @@ export function DockGroupRegion({ region, visible, expanded = true }: { region: 
     const full = fullId === group.id;
     const active = group.active;
     const open = expanded || full;
-    return <div className={`dock-group`} data-dock-group={group.id} data-dock-region={region} hidden={!full && constrained && group !== chosen}>
-      <DockTabs group={{ ...group, active }} region={region} expanded={open} trailing={region === "right" && !full ? groupPicker : null}
+    return <div className="dock-group" data-dock-group={group.id} data-dock-region={region} hidden={!full && constrained && group !== chosen}>
+      <DockTabs group={group} region={region} expanded={open} trailing={region === "right" && !full ? groupPicker : null}
         fullscreen={{ active: full, toggle: () => toggleFullscreen(group.id) }} />
       {open && (full || !constrained || group === chosen) && <div className="dock-group-body" role="tabpanel" id={`dock-body-${group.id}`} aria-labelledby={`dock-tab-${active}`}>
         <DockSlot id={active} />
@@ -803,7 +803,6 @@ function RailIcon({ definition, active, overlayId, onPointerDown, onClick, onCon
   onContextMenu: MouseEventHandler<HTMLButtonElement>;
   onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
 }) {
-  const { hosts } = useDockEngine();
   const meter = usePanelMeter(definition.id);
   const label = definition.meter && meter ? `${definition.title} · ${meter.label}` : definition.title;
   return <button type="button" className={`dock-rail-icon${active ? " is-active" : ""}${definition.meter ? " has-meter" : ""}`}
@@ -886,7 +885,7 @@ export function FloatWindow({ group: storedGroup, bounds, order, nativeKey }: { 
     onRectChange={rect => store.dispatch({ type: "float", groupId: group.id, rect })} onMeasure={() => hosts.flush()}
     frameProps={{ role: modal ? "dialog" : "region", "aria-modal": modal || undefined, "aria-owns": modal && !("moveBefore" in document.documentElement) ? hosts.get(modalPanel).element.id : undefined,
       "aria-label": modal ? title : text(`${title} 浮窗`, `${title} floating window`),
-      className: `${snapped ? "is-snapped " : ""}`,
+      className: snapped ? "is-snapped" : "",
       style: { ...(modal ? { zIndex: 81 } : {}), ...(snapped ? { position: "absolute" } : {}) },
       ...{ "data-conversation-owner": store.documentId, "data-dock-modal": modal ? "" : undefined, "data-dock-float": group.id, "data-dock-order": order, "data-dock-focus-region": `float-${group.id}`, "data-dock-region": "float", "data-dock-pin": group.pin?.mode, "data-workbench-surface": !group.pin ? "" : undefined } }}
     titleExtra={<>{group.panels.length > 1 && <span className="dock-count">{group.panels.length}</span>}{group.pin && <span className="dock-pin-status" data-tip={t(`dockPin.${group.pin.mode}`)} aria-label={t(`dockPin.${group.pin.mode}`)}><Icon name={group.pin.mode === "topmost" ? "pin" : group.pin.mode === "window" ? "external" : "pin"} extra="sm" /></span>}</>}
@@ -896,7 +895,7 @@ export function FloatWindow({ group: storedGroup, bounds, order, nativeKey }: { 
   return snapped ? workspace?.snapLayer ? createPortal(content, workspace.snapLayer) : null : content;
 }
 
-/** The float frame, content host and its menus are separate portals. */
+/** On older engines the panel still lives in a separate portal. */
 function DockModalFocus({ panel }: { panel: PanelId }) {
   const { store, hosts } = useDockEngine();
   const { document: conversation } = useConversationDom();
@@ -1005,13 +1004,14 @@ export function DockFloatingLayer() {
     document.addEventListener("pointerdown", raise, true); document.addEventListener("focusin", raise, true);
     return () => { document.removeEventListener("pointerdown", raise, true); document.removeEventListener("focusin", raise, true); };
   }, [store]);
-  const workspaceState = useSyncExternalStore(
+  const activeDocument = useSyncExternalStore(
     workspace?.store.subscribe ?? (() => () => {}),
-    () => workspace?.store.getSnapshot() ?? null,
+    () => {
+      const state = workspace?.store.getSnapshot();
+      return state?.documents.find(doc => doc.id === state.activeDocumentId);
+    },
   );
-  const pageVisible = Boolean(
-    workspaceState?.documents.find(doc => doc.id === workspaceState.activeDocumentId)?.page,
-  );
+  const pageVisible = !!activeDocument?.page;
   const minimizedPins = useAllWindowed() || pageVisible ? [] : layout.floats.filter(group => group.pin && !isNativeFloat(group) && group.minimized);
   return <>{createPortal(<div className="dock-floating-layer">{modalPanel && <DockModalFocus panel={modalPanel} />}{layout.floats.map((group, order) => {
     const managed = store.windowManager?.get(store.windowId(group.id));
@@ -1057,7 +1057,7 @@ export function DockCapsules() {
 /** Hosts live at the end of the document, so focus navigation follows their visual slots. */
 export function DockKeyboard() {
   const { document, window } = useConversationDom();
-  const { store, railHiddenByDefault } = useDock();
+  const { store, railHiddenByDefault } = useDockEngine();
   const railHiddenRef = useRef(railHiddenByDefault);
   railHiddenRef.current = railHiddenByDefault;
   useEffect(() => {

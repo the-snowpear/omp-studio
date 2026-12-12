@@ -20,6 +20,7 @@ export class LiveDragCarrier {
   private nodes: HTMLElement[] = [];
   private release?: () => void;
   private created?: HTMLElement;
+  private collapsed = false;
   constructor(doc: Document, rect: DockRect, appearance: DragAppearance) {
     if (appearance.frame) {
       this.nodes.push(appearance.frame);
@@ -40,7 +41,12 @@ export class LiveDragCarrier {
       element.append(header, body);
       doc.body.append(element);
       if (appearance.borrow) this.release = appearance.borrow({ title, actions, element: body });
-      else body.textContent = appearance.loadingLabel ?? appearance.title;
+      else {
+        const loading = doc.createElement("span");
+        loading.className = "dock-carrier-loading";
+        loading.textContent = appearance.loadingLabel ?? appearance.title;
+        body.append(loading);
+      }
       if (!title.childNodes.length) title.textContent = appearance.title;
       this.nodes.push(element);
     }
@@ -51,8 +57,9 @@ export class LiveDragCarrier {
     const transform = "translate3d(" + dx + "px," + dy + "px,0)";
     for (const node of this.nodes) {
       node.style.transform = transform;
-      node.classList.toggle("is-capsule", capsule);
+      if (this.collapsed !== capsule) node.classList.toggle("is-capsule", capsule);
     }
+    this.collapsed = capsule;
   }
 
   dispose() {

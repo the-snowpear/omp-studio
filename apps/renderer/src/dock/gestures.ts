@@ -21,7 +21,8 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
   const active = [...snapshot.layout.right.groups, ...snapshot.layout.bottom.groups, ...snapshot.layout.floats]
     .find(group => panels.includes(group.active))?.active ?? panels[0]!;
   const minimum = toolWindowMinimum(active, panels.length);
-  const frame = whole && !group.maximized && manager?.cell(windowId) === undefined ? source.closest<HTMLElement>("[data-dock-float]") : null;
+  const original = whole ? source.closest<HTMLElement>("[data-dock-float]") : null;
+  const frame = !group?.maximized && manager?.cell(windowId) === undefined ? original : null;
   const host = hosts.get(active);
   const definition = definitions.find(item => item.id === active);
   let bounds: DockRect;
@@ -31,7 +32,7 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
   };
   return beginWindowDrag(event, {
     hosts, valid, subscribe: store.subscribe,
-    zones: snapshot.preferences.snap ? { manager, windowId, minimum, layout: snapshot.layout, owner: store.documentId, panels } : {},
+    zones: snapshot.preferences.snap ? { frame: original, manager, windowId, minimum, layout: snapshot.layout, owner: store.documentId, panels } : {},
     appearance: {
       frame, external: host.element, title: definition?.title ?? active, tint: panelWindowTint(active),
       borrow: slots => hosts.borrowToCarrier(active, slots.element),
@@ -63,7 +64,7 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
           else manager.snap(id, snap);
         });
       } else if (zone?.target) store.dispatch({ type: "move", panels, target: zone.target });
-      else store.floatPanels(panels, floatingId, clampFloat(rect, bounds, minimum.height));
+      else store.floatPanels(panels, floatingId, clampFloat(rect, { width: bounds.width, height: bounds.height }, minimum.height));
       if (source.isConnected) source.focus({ preventScroll: true });
     },
   });

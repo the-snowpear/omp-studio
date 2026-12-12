@@ -12,6 +12,7 @@ import { pushGlobalToast } from "./ToastHost";
 import type { TmuxTopology } from "../../desktop/src/tmux/tmux-shared";
 
 type TerminalMock = {
+  cols: number; rows: number;
   options: Record<string, unknown>;
   element: HTMLElement;
   selection: string;
@@ -217,7 +218,11 @@ it("fits automatic resize without taking focus away from the composer", async ()
   const focusCalls = terminal.focus.mock.calls.length;
   const resizeCalls = api.resize.mock.calls.length;
   act(() => observers.forEach(resize => resize()));
-  await waitFor(() => expect(api.resize.mock.calls.length).toBeGreaterThan(resizeCalls));
+  await act(async () => { await new Promise(requestAnimationFrame); });
+  expect(api.resize.mock.calls).toHaveLength(resizeCalls);
+  terminal.cols++;
+  act(() => observers.forEach(resize => resize()));
+  await waitFor(() => expect(api.resize.mock.calls).toHaveLength(resizeCalls + 1));
   expect(document.activeElement).toBe(composer);
   expect(terminal.focus).toHaveBeenCalledTimes(focusCalls);
   expect(api.create).toHaveBeenCalledTimes(1);

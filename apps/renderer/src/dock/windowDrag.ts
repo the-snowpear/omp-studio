@@ -6,7 +6,7 @@ import type { DockRect } from "./types";
 import type { PanelHosts } from "./hosts";
 
 type Geometry = { rect: DockRect; bounds: DockRect; canvas?: DOMRect };
-type Zones = Omit<ConstructorParameters<typeof SpatialHitIndex>[0], "surface" | "frame">;
+type Zones = Omit<ConstructorParameters<typeof SpatialHitIndex>[0], "surface">;
 
 /** One pointer controller for tools, conversations and files. Store writes happen at drop. */
 export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>, options: {
@@ -28,8 +28,10 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>, options: 
   const start = { x: event.clientX, y: event.clientY };
   let index: SpatialHitIndex, carrier: LiveDragCarrier, overlay: DropGhostOverlay;
   let rect: DockRect, origin: DockRect, zone: DropZone | null = null;
+  let finished = false;
   let unsubscribe = () => {}, detach = () => {};
   const finish = () => {
+    finished = true;
     unsubscribe(); detach();
     popup?.classList.remove("dock-drag-source");
     index?.dispose(); overlay?.show(null); carrier?.dispose();
@@ -41,8 +43,9 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>, options: 
       const { bounds } = geometry;
       origin = geometry.rect;
       if (options.zones.manager) options.zones.manager.geometry.workbench = bounds;
-      index = new SpatialHitIndex({ ...options.zones, surface, initialCanvas: geometry.canvas, frame: options.appearance.frame }, gesture.schedule);
+      index = new SpatialHitIndex({ ...options.zones, surface, initialCanvas: geometry.canvas, frame: options.zones.frame ?? options.appearance.frame }, gesture.schedule);
       options.onStart();
+      if (finished) return;
       popup?.classList.add("dock-drag-source");
       carrier = new LiveDragCarrier(surface, { ...origin, x: bounds.x + origin.x, y: bounds.y + origin.y }, options.appearance);
       overlay = new DropGhostOverlay(surface);
@@ -57,7 +60,11 @@ export function beginWindowDrag(event: ReactPointerEvent<HTMLElement>, options: 
       overlay.show(capsule ? null : zone);
       return index.pending;
     },
-    onDrop: point => { finish(); options.onDrop(rect, point, zone); },
+    onDrop: point => {
+      finish();
+      if (zone?.commit) { options.onCancel(); zone.commit(); }
+      else options.onDrop(rect, point, zone);
+    },
     onCancel: () => { finish(); options.onCancel(); },
   });
   unsubscribe = options.subscribe(() => { if (!options.valid()) gesture.cancel(); });

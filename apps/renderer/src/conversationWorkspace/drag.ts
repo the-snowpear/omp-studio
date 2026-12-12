@@ -75,13 +75,13 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
   const directoryElement = event.currentTarget.closest("#projectList");
   const fromDirectory = !!directoryElement;
   const pointerGrab = fromDirectory || !!capsule;
-  let dropBounds: DOMRect | import("../dock/types").DockRect;
+  let dropBounds: { width: number; height: number };
   let directory: DOMRect | undefined;
   let checkpoint: ReturnType<typeof store.windows.checkpoint>;
   const geometry = () => {
     const box = canvas.getBoundingClientRect(), bounds = workbenchBounds(surface) ?? box;
     if (!bounds.width || !bounds.height) return null;
-    dropBounds = bounds;
+    dropBounds = { width: bounds.width, height: bounds.height };
     store.setGeometry(bounds, box);
     const measured = frame?.getBoundingClientRect();
     const sourceRect = measured?.width ? measured : moving?.placement === "float" ? { ...moving.rect, x: moving.rect.x + bounds.x, y: moving.rect.y + bounds.y } : box;
@@ -105,6 +105,7 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
   const stuck = () => (locked ? captions.locked : !source ? captions.unknown : captions.cancel);
   const gesture = beginWindowDrag(event, { geometry, hosts: tools.hosts, fromCapsule: !!capsule,
     zones: {
+      frame: moving?.placement === "float" && live ? bodyFrame : null,
       ...(opens && tools.store.getSnapshot().preferences.snap ? { layout: tools.store.getSnapshot().layout, owner: tools.store.documentId,
         panels: [panel], manager: store.manager, windowId: sourceId, conversation: true } : {}),
       ...(chip ? { composer: { documentId: moving ? record?.id : undefined, sessionId: reference?.sessionId } } : {}),

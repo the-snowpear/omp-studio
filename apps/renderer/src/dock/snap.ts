@@ -149,9 +149,13 @@ export function windowSnapHit(x: number, y: number, bounds: DockRect, layout?: W
 
 export class WindowSnapTracker {
   private activeId: string | undefined;
+  private cache?: { bounds: DockRect; layout: WindowSnapLayout | null | undefined; main: boolean; zones: SnapZone[] };
   reset() { this.activeId = undefined; }
   hit(x: number, y: number, bounds: DockRect, layout?: WindowSnapLayout | null, hasMainConversation = false): WindowSnapTarget | null {
-    const zones = windowSnapZones(bounds, layout, hasMainConversation);
+    if (this.cache?.bounds !== bounds || this.cache.layout !== layout || this.cache.main !== hasMainConversation) {
+      this.cache = { bounds, layout, main: hasMainConversation, zones: windowSnapZones(bounds, layout, hasMainConversation) };
+    }
+    const zones = this.cache.zones;
     const candidate = zones.find(zone => inSnapZone(x, y, zone.rect, bounds));
     const active = zones.find(zone => zone.id === this.activeId);
     const retain = active && inSnapZone(x, y, active.rect, bounds, SNAP_RELEASE_MARGIN)

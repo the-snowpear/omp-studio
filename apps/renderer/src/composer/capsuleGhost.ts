@@ -54,8 +54,7 @@ function paintKind(ghost: Ghost, kind: ComposerChipKind) {
 
 function translate(ghost: Ghost) { return `translate(${ghost.x}px, ${ghost.y}px)`; }
 
-/** Shows or moves the ghost; returns the pill's viewport box. */
-export function showCapsuleGhost(surface: Document, look: CapsuleLook, point: DropPoint): DOMRect {
+export function showCapsuleGhost(surface: Document, look: CapsuleLook, point: DropPoint): void {
   let ghost = ghosts.get(surface);
   if (ghost?.leaving) { ghost.element.remove(); ghost = undefined; }
   if (!ghost) {
@@ -70,12 +69,6 @@ export function showCapsuleGhost(surface: Document, look: CapsuleLook, point: Dr
   ghost.element.classList.toggle("is-muted", !!look.muted);
   ghost.x = point.x - GRAB.x; ghost.y = point.y - GRAB.y;
   ghost.element.style.transform = translate(ghost);
-  return new DOMRect(ghost.x, ghost.y, GRAB.x * 2, GRAB.y * 2);
-}
-
-export function capsuleGhostRect(surface: Document): DOMRect | null {
-  const ghost = ghosts.get(surface);
-  return ghost && !ghost.leaving ? ghost.chip.getBoundingClientRect() : null;
 }
 
 export function hideCapsuleGhost(surface: Document): void {

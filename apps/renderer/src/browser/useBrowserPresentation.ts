@@ -10,9 +10,10 @@ function intersect(first: Rectangle, second: Rectangle): Rectangle {
 const GEOMETRY = ".dock-panel-content, .dock-host-layer, .adaptive-workbench, .dock-drag-preview, [data-dock-slot], [data-dock-region], [data-dock-group], [data-dock-float]";
 const OVERLAY = "[role='menu'], .menu, .app-select-popup, dialog[open], [data-dock-modal], .modal-backdrop";
 
-export function useBrowserPresentation(options: { api?: ManagedBrowserApi | undefined; document: Document; viewport: RefObject<HTMLDivElement | null>; sessionId: string; surfaceId: string; pageId: string | null; visible: boolean; onError(message: string): void }) {
+export function useBrowserPresentation(options: { api?: ManagedBrowserApi | undefined; document: Document; viewport: RefObject<HTMLDivElement | null>; sessionId: string; surfaceId: string; pageId: string | null; readyDocument?: string | null; visible: boolean; onError(message: string): void }) {
   const current = useRef(options); current.current = options;
   const queue = useRef<Promise<void>>(Promise.resolve());
+  const refreshDocument = useRef<() => void>(() => {});
   useLayoutEffect(() => {
     const api = options.api, element = options.viewport.current, document = options.document;
     // A hidden pane parks its page (the previous run's cleanup) and watches nothing.
@@ -26,14 +27,25 @@ export function useBrowserPresentation(options: { api?: ManagedBrowserApi | unde
     still.alt = "";
     still.hidden = true;
     let snapshotRequest = 0, warmed = false;
+    let readyDocument = options.readyDocument;
     const loadStill = () => {
       const pageId = options.pageId, request = ++snapshotRequest;
-      if (!pageId || !api.snapshot) return;
+      if (!pageId || !api.snapshot || readyDocument === null) return;
       void api.snapshot({ sessionId: options.sessionId, pageId }).then(url => {
         if (disposed || request !== snapshotRequest || !url) return;
         still.src = url;
         if (dragging) still.hidden = false;
       }).catch(() => { /* Keep the last good frame during navigation. */ });
+    };
+    // Navigation can finish after the first presentation. Never show a still
+    // from the previous document while a new page is loading in the same tab.
+    refreshDocument.current = () => {
+      if (readyDocument === current.current.readyDocument) return;
+      readyDocument = current.current.readyDocument;
+      snapshotRequest++;
+      still.hidden = true;
+      still.removeAttribute("src");
+      if (warmed || dragging) loadStill();
     };
     let ancestors: Element[] = [];
     const send = (payload: ManagedBrowserPresentation) => {
@@ -123,6 +135,17 @@ export function useBrowserPresentation(options: { api?: ManagedBrowserApi | unde
     overlayObserver.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "data-dock-modal"] });
     document.addEventListener("scroll", onScroll, true); document.addEventListener("visibilitychange", schedule); view.addEventListener("resize", schedule);
     measure();
-    return () => { disposed = true; gestures.disconnect(); still.remove(); resize.disconnect(); ancestorObserver.disconnect(); overlayObserver.disconnect(); view.cancelAnimationFrame(frame); document.removeEventListener("scroll", onScroll, true); document.removeEventListener("visibilitychange", schedule); view.removeEventListener("resize", schedule); if (last?.visible) send({ ...last, visible: false }); };
+    return () => {
+      disposed = true;
+      refreshDocument.current = () => {};
+      gestures.disconnect(); still.remove();
+      resize.disconnect(); ancestorObserver.disconnect(); overlayObserver.disconnect();
+      view.cancelAnimationFrame(frame);
+      document.removeEventListener("scroll", onScroll, true);
+      document.removeEventListener("visibilitychange", schedule);
+      view.removeEventListener("resize", schedule);
+      if (last?.visible) send({ ...last, visible: false });
+    };
   }, [options.api, options.document, options.sessionId, options.surfaceId, options.viewport, options.visible, options.pageId]);
+  useLayoutEffect(() => refreshDocument.current(), [options.readyDocument]);
 }

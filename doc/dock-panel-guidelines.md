@@ -6,9 +6,11 @@
 
 - 模型：`apps/renderer/src/dock/types.ts`、`model.ts`；四个区域 left／rail／right／bottom 加应用内浮窗，所有 13 个工具均可移动，无落点白名单。
 - 存储：`dock/store.ts`；连接目标／项目／会话隔离，草稿交接、预设、同项目新会话继承、20 步撤销、旧布局一次迁移。布局不是运行资源。
-- 内容：`dock/DockContext.tsx`、`PanelRegistration.tsx`、`hosts.ts`；稳定 Portal target、首次显示挂载、隐藏 inert；展开的对话工具卡将宿主嵌入卡片，以原生滚动和裁剪，其余区域使用统一几何和裁剪。
+- 内容：`dock/DockContext.tsx`、`PanelRegistration.tsx`、`hosts.ts`；稳定 Portal target、首次显示挂载、隐藏 inert；支持 `moveBefore()` 时所有槽位内嵌同一份正文，换槽经过保留尺寸的中转层，后台标签进入隐藏停车层。旧浏览器使用外置宿主。
 - 壳与手势：`dock/DockRegions.tsx`、`gestures.ts`；右栏上下最多两组、底栏左右最多两组、卡片／紧凑覆盖／多标签浮窗和胶囊。
-- 2026-10-30 交互修订：左栏改为全宽区段，全部折叠后标题收在底部；完整对话卡片悬在对话容器内部，不再构成独立侧栏。`DockDragPreview.tsx`／`dragPreview.ts` 只订阅拖动几何，借用现有内容宿主呈现真实目的地预览，松手才修改和保存布局。
+- 拖动由 `pointerDrag.ts` 和 `windowDrag.ts` 管理。已有浮窗直接平移。从工具卡、标签或主对话拖出时，`interaction/LiveDragCarrier.ts` 借用原宿主。独立的落点框只展示可能的位置，松手才写入布局。
+- 新增落点时，在所属组件的 effect 中调用 `registerDropZone(document, provider)` 并返回清理函数。注册从下一次拖动生效。`interaction/SpatialHitIndex.ts` 按 `priority` 从高到低选取首个命中区域。用 `collect(source, box)` 缓存目标和滚动子项，返回只使用指针、速度、停留时间、遮挡窗口与缓存矩形的命中函数。只有目标所属浮窗与 `occluder?.element` 一致时才接收落点。返回的 `key` 标识离散位置，`rect` 使用视口坐标，`commit` 在松手并归还正文后执行。窗口边缘吸附和按键暂停由控制器统一处理。
+- 只读局部状态用 `useDockSelector`，只需要命令和宿主用 `useDockEngine`。避免把布局快照放进共享上下文。
 - 工具元数据：`panels/registry.ts`；业务入口由 `App.tsx` 的薄注册映射提供。BTW 已纳入统一停靠，旧独立窗口组件与 `btwGeometry` 已移除；下文相关路径仅作历史记录。
 - 有效布局仍由 `layout/workbenchLayout.ts` 和 `useWorkbenchLayout.ts` 计算；窄窗状态不修改持久偏好。
 - 菜单与设置：`dock/DockMenus.tsx`、`DockSettings.tsx`；现有快捷入口调用 open 动作定位当前位置。
@@ -106,7 +108,7 @@
 
 | 编号 | 结论 | 出处 | 本项目落点 |
 |---|---|---|---|
-| R1 | 面板本体使用稳定宿主；展开的对话工具卡将宿主嵌入占位框以原生滚动，同文档移动用 `moveBefore` 保留活动状态，其余区域由宿主层按 rect 定位 | VS Code `grid.ts` / `layout.ts` | `.panel-host` + `.panel-frame` |
+| R1 | 面板本体使用稳定宿主；各区域内嵌正文，同文档移动用 `moveBefore` 保留活动状态，不支持时由宿主层按 rect 定位 | VS Code `grid.ts` / `layout.ts` | `.panel-host` + `.panel-frame` |
 | R2 | 布局是可序列化的树/表，只存 `id + 尺寸 + 权重 + 激活项`，不存 React 节点 | Lumino `ILayoutConfig`；rc-dock `SavedLayout` | `DockLayout` |
 | R3 | 隐藏不等于卸载。切 tab、换槽都不能触发 unmount | dockview `onlyWhenVisible` 是反例；Lumino widget attach/detach 是正解 | `visibility` + `inert`，不用 `display:none` |
 | R4 | 每个面板声明允许的落点，不做全自由 | Godot 4.6 dock 限制 | `allowedSlots` |

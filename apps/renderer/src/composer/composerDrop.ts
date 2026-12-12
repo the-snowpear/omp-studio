@@ -53,21 +53,6 @@ export function registerComposerDrop(target: ComposerDropTarget): () => void {
   };
 }
 
-/** The accepting Composer directly under the pointer, ignoring drag ghosts. */
-export function composerDropAt(surface: Document, point: DropPoint, exclude: { documentId?: string | undefined; sessionId?: string | undefined } = {}): ComposerDropTarget | null {
-  if (typeof surface.elementsFromPoint !== "function") return null;
-  for (const element of surface.elementsFromPoint(point.x, point.y)) {
-    if (element.closest(".dock-drag-preview, .capsule-ghost, .dock-drag-source")) continue;
-    const host = element.closest("[data-composer-drop]");
-    const target = host ? targets.get(host) : undefined;
-    if (!target || !target.accepts()) return null;
-    if (exclude.documentId !== undefined && target.documentId === exclude.documentId) return null;
-    if (exclude.sessionId !== undefined && target.sessionId === exclude.sessionId) return null;
-    return target;
-  }
-  return null;
-}
-
 function clamp(value: number, min: number, max: number) { return Math.min(max, Math.max(min, value)); }
 
 /**

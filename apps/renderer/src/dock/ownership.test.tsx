@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
+import { WorkbenchWindows } from "./windows";
 import { SpatialHitIndex } from "./interaction/SpatialHitIndex";
 import { registerComposerDrop, type ComposerDropTarget } from "../composer/composerDrop";
 import { createDefaultLayout } from "./model";
@@ -44,6 +45,20 @@ describe("tool window ownership", () => {
     expect(moving.hit({ ...point, y: 200 }, false)?.target).toMatchObject({ region: "rail", ownerId: "a" });
     moving.dispose();
     lower.remove();
+  });
+
+  it("passes through fast edges, then splits immediately in the outermost 16px despite jitter", () => {
+    render(<div data-conversation-canvas><div className="dock-card-list" data-dock-cards="rail" /></div>);
+    document.querySelector("[data-conversation-canvas]")!.getBoundingClientRect = () => new DOMRect(0, 0, 1280, 800);
+    document.querySelector(".dock-card-list")!.getBoundingClientRect = () => new DOMRect(960, 0, 320, 800);
+    const index = new SpatialHitIndex({ surface: document, layout: createDefaultLayout(), manager: new WorkbenchWindows(), windowId: "pending" }, () => {});
+    const hit = (x: number, time: number) => index.hit({ x, y: 400 }, false, time);
+    expect(hit(1050, 0)?.target?.region).toBe("rail");
+    expect(hit(1270, 10)?.snap).toBeUndefined();
+    expect(hit(1269, 19)?.snap).toEqual({ template: "halves", cell: 1 });
+    expect(hit(1270, 23)?.snap).toEqual({ template: "halves", cell: 1 });
+    expect(hit(1263, 36)?.target?.region).toBe("rail");
+    index.dispose();
   });
 
   it("requires time inside the editor and ignores toolbar and fast crossings", () => {

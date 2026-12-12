@@ -239,7 +239,6 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   const dock = useDockEngine();
   const dockLayout = useDockSelector(({ layout }) => layout, (a, b) =>
     a.left === b.left && a.right === b.right && a.bottom === b.bottom && a.rail === b.rail);
-  const dockEngine = dock;
   const dockMeters = useDockMeters();
   const collapsed = mdi ? !mdi.store.getSnapshot().sidebarVisible : !dockLayout.left.visible;
   const setCollapsed = (value: boolean) => { if (mdi) mdi.store.shared({ sidebarVisible: !value }); dock.store.dispatch({ type: "region", region: "left", visible: !value }); };
@@ -3728,12 +3727,12 @@ export function AppShell({ state, client, healthReady, onRoute, selectedHistoryI
   useLayoutEffect(() => {
     if (!mdi?.active) return;
     mdi.store.shellBridge.publish({
-      documentId: mdi.document.id, viewContext: mdi, dockEngine, dockMeters,
+      documentId: mdi.document.id, viewContext: mdi, dockEngine: dock, dockMeters,
       executionTargetId: executionTarget.id, onSelectTarget: targetBinding.onSelectTarget,
       theme, route: state.route,
       titlebar: titlebarProps, nav: navProps, sidebar: sidebarProps, sessionReferences,
     });
-  }, [mdi, dockEngine, dockMeters, executionTarget.id, targetBinding, theme, state.route, titlebarProps, navProps, sidebarProps, sessionReferences]);
+  }, [mdi, dock, dockMeters, executionTarget.id, targetBinding, theme, state.route, titlebarProps, navProps, sidebarProps, sessionReferences]);
   useLayoutEffect(() => {
     if (!mdi) return;
     return () => mdi.store.shellBridge.release(mdi.document.id);

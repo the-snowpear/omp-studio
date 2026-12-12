@@ -14,7 +14,7 @@ import { splitChipLabel, type PromptImage } from "./types";
 import { I18nProvider } from "../i18n";
 import * as ingest from "./ingest";
 import { dragComposerCapsule } from "./capsuleDrag";
-import { composerDropAt } from "./composerDrop";
+import { SpatialHitIndex } from "../dock/interaction/SpatialHitIndex";
 import { PreviewFileTree } from "../preview/surfaces";
 import { DEFAULT_INPUT_PREFERENCES, InputPreferencesContext } from "./InputPreferences";
 
@@ -1281,8 +1281,15 @@ describe("dragging capsules", () => {
   it("does not add the same conversation twice and never targets the box's own conversation", () => {
     const { ref, editor } = mountComposer();
     under(() => [editor]);
-    expect(composerDropAt(document, { x: 1, y: 1 }, { sessionId: "session-a" })).toBeNull();
-    const target = composerDropAt(document, { x: 1, y: 1 }, { documentId: "doc-b", sessionId: "session-b" })!;
+    const targetFor = (sessionId: string) => {
+      const index = new SpatialHitIndex({ surface: document, composer: { sessionId } }, () => {});
+      index.hit({ x: 1, y: 1 }, false, 0);
+      const result = index.hit({ x: 1, y: 1 }, false, 120);
+      index.dispose();
+      return result?.composer;
+    };
+    expect(targetFor("session-a")).toBeUndefined();
+    const target = targetFor("session-b")!;
     const chip = { kind: "session" as const, label: "Other", sessionReference: { sessionId: "session-b", source: { targetId: null, workspaceId: "ws" as never, title: "Other" }, messages: [] } };
     act(() => { target.insertAt(chip, { x: 1, y: 1 }); target.insertAt(chip, { x: 1, y: 1 }); });
     expect(editor.querySelectorAll(".cm-chip-session")).toHaveLength(1);

@@ -23,14 +23,17 @@ it("parks the page once and retains its still until native presentation complete
     },
     snapshot: vi.fn(async () => "data:image/jpeg;base64,AA=="),
   } as unknown as ManagedBrowserApi;
-  function Page() {
+  function Page({ ready }: { ready: boolean }) {
     const viewport = useRef<HTMLDivElement>(null);
-    useBrowserPresentation({ api, viewport, document, sessionId: "chat", surfaceId: "surface", pageId: "page", visible: true, onError: message => { throw Error(message); } });
+    useBrowserPresentation({ api, viewport, document, sessionId: "chat", surfaceId: "surface", pageId: "page", readyDocument: ready ? "loaded" : null, visible: true, onError: message => { throw Error(message); } });
     return <div ref={viewport} />;
   }
-  const { container } = render(<Page />);
+  const { container, rerender } = render(<Page ready={false} />);
   const still = () => container.querySelector<HTMLImageElement>(".mb-drag-snapshot");
   await waitFor(() => expect(visible).toEqual([true]));
+  expect(api.snapshot).not.toHaveBeenCalled();
+  rerender(<Page ready />);
+  await waitFor(() => expect(api.snapshot).toHaveBeenCalledOnce());
   document.body.dataset.windowInteracting = "drag";
   await waitFor(() => expect(still()?.src).toContain("image/jpeg"));
   container.style.transform = "translate3d(80px, 12px, 0)";
