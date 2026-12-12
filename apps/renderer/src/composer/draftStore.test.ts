@@ -406,3 +406,21 @@ describe("draft lifecycle and rescue", () => {
     __resetComposerDraftBooksForTests(); expect(getDefaultDraftPersistence()).not.toBe(persistence);
   });
 });
+
+it("restores prompt-only Chat settings without adding a sidebar draft until there is content", async () => {
+  const { book, persistence } = memoryBook();
+  book.set("chat", emptySnapshot(), { kind: "new-chat", sessionKind: "chat", chatSystemPrompt: { mode: "none" } });
+  expect(book.getNewChatsSnapshot()).toEqual([]);
+  expect(book.getPresenceSnapshot().has("chat")).toBe(false);
+  expect(book.hasPersistableDraft("chat")).toBe(true);
+  await book.flush();
+
+  const restored = createComposerDraftBook({ persistence });
+  await restored.hydrateMetadata(false);
+  expect(restored.getRecord("chat")).toMatchObject({ sessionKind: "chat", chatSystemPrompt: { mode: "none" } });
+  expect(restored.getNewChatsSnapshot()).toEqual([]);
+  restored.set("chat", snapshotFromText("A first draft"));
+  expect(restored.getNewChatsSnapshot()[0]).toMatchObject({
+    sessionKind: "chat", chatSystemPrompt: { mode: "none" }, titlePreview: "A first draft",
+  });
+});

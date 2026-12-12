@@ -14,6 +14,7 @@ import type { ConversationTabInfo } from "./hosts";
 type HeaderSource = { project: string; branch: string; path?: string | undefined; connection?: string | undefined };
 export type ConversationHeaderStatus = NonNullable<ConversationTabInfo["status"]>;
 type HeaderProps = {
+  chat?: boolean;
   title: string;
   titleRow: SessionTitleRow | undefined;
   source: HeaderSource;
@@ -31,7 +32,7 @@ type HeaderProps = {
   onDetailsChange: (details: "tokens" | "context" | null) => void;
 };
 
-function ConversationWindowTitle({ title, titleRow, source, status, windowed, projectMenu, branchMenu, threadActions, sessionMenu }: HeaderProps) {
+function ConversationWindowTitle({ chat, title, titleRow, source, status, windowed, projectMenu, branchMenu, threadActions, sessionMenu }: HeaderProps) {
   const { t, resolvedLanguage } = useI18n();
   const text = (zh: string, en: string) => resolvedLanguage === "zh" ? zh : en;
   const sourceLabel = [source.project, source.connection, source.branch, source.path].filter(Boolean).join(" · ");
@@ -42,7 +43,7 @@ function ConversationWindowTitle({ title, titleRow, source, status, windowed, pr
   const statusDot = status ? <span className={`cw-window-status ${status.tone}`} role="status" aria-label={status.label} data-tip={status.label}><span className="dot" /></span> : null;
   if (windowed) return <>
     <nav className="cw-window-crumb" aria-label={text("对话位置", "Conversation location")}>
-      <DockPopupButton className="cw-crumb-button cw-crumb-project" label={text("项目", "Project")} icon="folder-open" triggerContent={<>
+      {chat ? <span className="chip blue">{t("pureChat.group")}</span> : <><DockPopupButton className="cw-crumb-button cw-crumb-project" label={text("项目", "Project")} icon="folder-open" triggerContent={<>
         <Icon name={source.connection ? "server" : "folder-open"} extra="sm" />
         <span className="cw-crumb-label" data-tip={sourceLabel}>{source.project}{source.connection ? ` · ${source.connection}` : ""}</span>
         <Icon name="chevron-d" extra="sm cw-crumb-chevron" />
@@ -50,23 +51,23 @@ function ConversationWindowTitle({ title, titleRow, source, status, windowed, pr
       <span className="cw-crumb-sep" aria-hidden="true">›</span>
       <DockPopupButton className="cw-crumb-button cw-crumb-branch" label={text("分支", "Branch")} icon="branch" triggerContent={<>
         <Icon name="branch" extra="sm" /><span className="cw-crumb-label" data-tip={source.branch}>{source.branch}</span>
-      </>}>{branchMenu}</DockPopupButton>
+      </>}>{branchMenu}</DockPopupButton></>}
       <span className="cw-crumb-sep" aria-hidden="true">›</span>
       {titleMenu}
     </nav>
     <button type="button" className="dock-icon-button cw-window-thread-action" aria-label={t("shell.forkThread")} data-tip={(threadActions.forkDisabled ?? threadActions.disabled) ? threadActions.reason : t("shell.tipForkThread")}
       disabled={threadActions.forkDisabled ?? threadActions.disabled} onClick={threadActions.onFork}><Icon name="fork" extra="sm" /></button>
-    <button type="button" className="dock-icon-button cw-window-thread-action" aria-label={t("shell.handoffThread")} data-tip={threadActions.disabled ? threadActions.reason : t("shell.tipHandoffThread")}
-      disabled={threadActions.disabled} onClick={threadActions.onHandoff}><Icon name="handoff" extra="sm" /></button>
+    {!chat && <button type="button" className="dock-icon-button cw-window-thread-action" aria-label={t("shell.handoffThread")} data-tip={threadActions.disabled ? threadActions.reason : t("shell.tipHandoffThread")}
+      disabled={threadActions.disabled} onClick={threadActions.onHandoff}><Icon name="handoff" extra="sm" /></button>}
     {statusDot}
   </>;
   return <>
     {titleMenu}
-    <span className="cw-window-source" data-tip={sourceLabel}>
+    {chat ? <span className="chip blue">{t("pureChat.group")}</span> : <span className="cw-window-source" data-tip={sourceLabel}>
       <DockPopupButton className="cw-window-source-menu" label={text("对话来源", "Conversation source")} icon="folder" popupRole="dialog" triggerContent={<><Icon name={source.connection ? "server" : "folder"} extra="sm" /><span>{source.project}{source.connection ? ` · ${source.connection}` : ""}</span></>}>
         {() => <dl className="cw-source-details"><dt>{text("项目", "Project")}</dt><dd>{source.project}</dd><dt>{text("连接", "Connection")}</dt><dd>{source.connection ?? text("此计算机", "This computer")}</dd><dt>{text("分支", "Branch")}</dt><dd>{source.branch}</dd>{source.path ? <><dt>{text("路径", "Path")}</dt><dd>{source.path}</dd></> : null}</dl>}
       </DockPopupButton>
-    </span>
+    </span>}
     {statusDot}
   </>;
 }

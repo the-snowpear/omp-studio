@@ -162,6 +162,8 @@
 
 /* Conversation row menus are portaled to the surface document. */
 #projectList { contain: layout style; }
+.sidebar:has(> .dock-left-cards[data-motion]) #projectList { overflow-anchor: none; }
+.sb-directory { min-height: calc(100% + var(--sb-scroll-floor, 0px)); }
 .sb-scroll {
   flex: 1;
   min-height: 0;
@@ -170,6 +172,33 @@
   padding-bottom: var(--sp-8);
   overscroll-behavior: contain;
 }
+
+/* Chat and Projects share the directory scroller and heading hierarchy. */
+.sb-chat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-height: 22px;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.sb-chat-toggle:hover, .sb-chat-toggle:focus-visible { color: var(--text); }
+/* One chevron that turns, rather than two icons that swap. */
+.sb-chat-toggle .sb-chat-chev {
+  color: var(--text-faint);
+  transition: rotate var(--dur-slow) var(--ease-nav), color var(--dur-fast) var(--ease);
+}
+.sb-chat-toggle[aria-expanded="true"] .sb-chat-chev { rotate: 90deg; }
+.sb-chat-toggle:hover .sb-chat-chev { color: var(--text-3); }
+#chatSectionRows:not([hidden]) { animation: var(--motion-unfold); }
+#chatSection { margin-bottom: var(--sp-6); }
+#chatSection .thread { padding-inline-start: var(--sp-8); }
+#projectList .sb-head-actions { opacity: 1; }
+.sb-chat-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--r-4); }
 
 /* ---------- 项目块 ---------- */
 .project { margin: 0 var(--sp-6) var(--sp-2); border-radius: var(--r-8); }
@@ -556,12 +585,19 @@
   flex-grow: 1;
   flex-basis: 100%;
 }
-.sidebar.explorer-collapsed .sb-divider {
-  display: none;
-}
+.sidebar.explorer-collapsed .sb-divider,
+.sb-divider[hidden] { display: none; }
+/* The directory takes the final split immediately. The old tools stay painted
+   over it, anchored above the footer, while the compositor uncovers the list. */
+.sidebar:has(> .dock-left-cards[data-motion]) #sbProjects { transition: none; }
+.dock-left-cards { position: relative; min-height: 0; overflow: hidden; }
+.dock-left-cards[data-motion="leave"] { overflow: visible; border: 0; z-index: 1; }
+.dock-left-live { display: contents; }
+.dock-left-ghost { position: absolute; inset: auto 0 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg-inset); pointer-events: none; }
 .sidebar.sb-splitting #sbProjects,
 .sidebar.sb-splitting #sbFiles,
-.sidebar.sb-splitting .sb-divider {
+.sidebar.sb-splitting .sb-divider,
+.sidebar.sb-splitting .dock-left-cards {
   transition: none;
 }
 #sbFiles .sb-scroll {

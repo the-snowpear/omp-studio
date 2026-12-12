@@ -2,7 +2,7 @@ import { useSurfaceDocument, surfaceWindow } from "../dock/SurfaceContext";
 import { GitHubReferencePreview } from "./GitHubReferencePreview";
 import { SessionReferenceDialog } from "./SessionReferenceDialog";
 import { useSessionReferences, type SessionReferenceScope } from "./SessionReferences";
-import { canUseNativeSessionReference, isSessionIdCandidate, mergeLocatedSessionReference, parseSessionUri, sessionReferenceChip, SESSION_REFERENCE_START, type SessionReference, type SessionReferenceSource } from "./sessionReference";
+import { canUseNativeSessionReference, isSessionIdCandidate, mergeLocatedSessionReference, parseSessionUri, sessionReferenceChip, sessionSourceKey, SESSION_REFERENCE_START, type SessionReference, type SessionReferenceSource } from "./sessionReference";
 import { findSessionChip, insertComposerDoc } from "./insertComposerDoc";
 import type { GitHubReferenceSnapshot } from "./githubReference";
 import type { GitCommitReferenceSnapshot } from "./gitCommitReference";
@@ -12,7 +12,7 @@ import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 import { useWordPrediction, type ComposerPrediction } from "./useWordPrediction";
 import { isPrimaryModifier } from "../keyboard/shortcuts";
 import { useInputPreferences } from "./InputPreferences";
-import { MENTION_SCOPES, mentionScope, mentionSearch, orderMentionCandidates, scopedMentionQuery } from "./mentionScopes";
+import { composerMentionScopes, mentionScope, mentionSearch, orderMentionCandidates, scopedMentionQuery } from "./mentionScopes";
 import {
   forwardRef,
   useCallback,
@@ -33,7 +33,7 @@ import {
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
 import type { ComposerChip, ComposerNode, ComposerSnapshot, MentionCandidate, PromptImage } from "./types";
-import type { PredictionResult, RichTextAtom, RichTextPart, SecretAtom } from "@omp-studio/studio-protocol";
+import type { NamedSecretMeta, PredictionResult, RichTextAtom, RichTextPart, SecretAtom, SessionKind } from "@omp-studio/studio-protocol";
 import { emptySnapshot, newChipId } from "./types";
 import { defaultImageChipLabel, localizeImageChipLabel, snapshotFromDoc, snapshotIsEmpty, parseFramedReferences, parseSessionText, hasSerializedReference } from "./serialize";
 import { fileToPromptImage, fileToBase64, textToBase64, imagePreviewUrl, isImageFile, isVideoFile } from "./ingest";
@@ -131,8 +131,8 @@ type Props = {
   ownerDraft?: ComposerSnapshot;
   /** false disables detection; null protects a cold draft without borrowing an ambient session. */
   secrets?: SecretsChannel | false | null;
-  /** Connect this draft only when a paste needs session-owned secret registration. */
-  prepareSecrets?: () => Promise<SecretsChannel>;
+  /** Connect a session on demand for secret actions. */
+  prepareSecrets?: (signal?: AbortSignal) => Promise<SecretsChannel>;
   importAttachment?: (
     name: string,
     data: string,
@@ -148,6 +148,7 @@ type Props = {
   fileAccept?: string;
   resolveImagePaste?: ((text: string) => Promise<readonly PromptImage[] | undefined>) | undefined;
   sessionReferences?: boolean;
+  sessionKind?: SessionKind;
   placeholder?: string;
   disabled?: boolean;
   /** Keep the editor editable while the surrounding surface waits to submit. */
@@ -275,6 +276,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     fileAccept,
     resolveImagePaste,
     sessionReferences,
+    sessionKind = "agent",
     secrets,
     prepareSecrets,
     importAttachment,
@@ -319,6 +321,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const document = useSurfaceDocument(), window = surfaceWindow(document);
   const executionTarget = useExecutionTarget();
   const secretChannel = useSecretsChannel(secrets, dropTarget?.sessionId, workspaceId);
+  const prepareSecretsRef = useRef(prepareSecrets);
+  prepareSecretsRef.current = prepareSecrets;
   const secretScopeRef = useRef({ channel: secretChannel, version: 0 });
   if (secretScopeRef.current.channel?.sessionId !== secretChannel?.sessionId
     || secretScopeRef.current.channel?.client !== secretChannel?.client) {
@@ -332,6 +336,10 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const [sessionPreview, setSessionPreview] = useState<{ chipId: string; reference: SessionReference }>();
   const access = useSessionReferences();
   const lookupSessions = sessionReferences ? access : null;
+  const pureChat = sessionKind === "chat";
+  const mentionScopes = composerMentionScopes(sessionKind);
+  const excerptAttempts = useRef(new WeakMap<HTMLElement, string>());
+  const previousKind = useRef(sessionKind);
   const savedCaret = useRef<Range | null>(null);
   useEffect(() => {
     const remember = () => {
@@ -452,6 +460,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const [preview, setPreview] = useState<(ImagePreviewSubject & { id: string }) | null>(null);
   const [annotatingId, setAnnotatingId] = useState<string | null>(null);
   const [mention, setMention] = useState<{ trigger: "@" | "^"; query: string } | null>(null);
+  const [secretMentionConnectionFailed, setSecretMentionConnectionFailed] = useState(false);
   const [candidates, setCandidates] = useState<MentionCandidate[]>([]);
   const [activeIndex, setActiveIndex] = useState(0);
   const [slashSource, setSlashSource] = useState("");
@@ -531,7 +540,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   const buildSessionChip = (reference: SessionReference, id?: string): ComposerChip => sessionReferenceChip(reference, zh, {
     id,
     native: canUseNativeSessionReference(reference, {
-      nativeAvailable: nativeMentionsAvailable, workspaceId: sessionWorkspaceId,
+      nativeAvailable: nativeMentionsAvailable, workspaceId: sessionWorkspaceId, targetId: sessionTargetId, sessionKind,
       crossEnvironment: !!reference.source && reference.source.targetId !== sessionTargetId,
     }),
   });
@@ -556,9 +565,12 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       const { source, messages, sessionId } = prior.sessionReference;
       const label = (source && access?.previewTitle(source, zh)) || chip.label;
       const origin = source && access?.crossEnvironment(source) ? access.environmentName(source.targetId) : "";
-      const note = [origin, messages.length ? t("sessionReference.attached", { count: messages.length }) : ""].filter(Boolean).join(" · ");
+      const content = messages.length ? t("sessionReference.attached", { count: messages.length })
+        : pureChat ? t("chatComposer.referencePreview") : "";
+      const note = [origin, content].filter(Boolean).join(" · ");
       element.dataset.chip = chipPayload({ ...chip, label });
       displaySessionChip(element, label, note, sessionId, zh);
+      if (pureChat) populateSessionExcerpts(editor, element, prior.sessionReference);
     }
   };
 
@@ -568,6 +580,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     const editor = editorRef.current;
     if (!editor) return;
     if (draft.kind === "mode") {
+      if (pureChat) return;
       const name = draft.name ?? draft.label.replace(/^\//u, "");
       removeConflictingModeChips(editor, name);
       const chip: ComposerChip = {
@@ -681,7 +694,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     typeAfter(editor, element);
     emit();
     const reference = chip.sessionReference;
-    if (nativeMentionsAvailable && reference?.nativeUrl && reference.matches?.length === 0 && reference.source?.targetId === sessionTargetId) {
+    if (!pureChat && nativeMentionsAvailable && reference?.nativeUrl && reference.matches?.length === 0 && reference.source?.targetId === sessionTargetId) {
       locateSessionChip(editor, element, reference.source);
     }
     return element;
@@ -856,6 +869,10 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       if (meta?.kind !== "dir" && isVideoFile(file)) {
         if (meta) {
           if (!current()) return false;
+          if (pureChat) {
+            insertChip({ kind: "file", label: meta.name, path: meta.path });
+            continue;
+          }
           insertChip({
             kind: "video",
             label: zh ? "视频1" : "Video1",
@@ -969,6 +986,16 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     setThumbs(current => current.map(thumb => ({ ...thumb, label: localizeImageChipLabel(thumb.label, zh) })));
     setPastePreview(current => current ? { ...current, label: `${zh ? "粘贴" : "Paste"}${current.atom.n}` } : undefined);
   }, [zh, nativeMentionsAvailable, sessionTargetId, sessionWorkspaceId]);
+
+  useLayoutEffect(() => {
+    if (previousKind.current === sessionKind) return;
+    previousKind.current = sessionKind;
+    excerptAttempts.current = new WeakMap();
+    const editor = editorRef.current;
+    if (!editor) return;
+    refreshSessionChips(editor);
+    emit();
+  }, [sessionKind]);
 
   /* Capsule truncation depends on the editor's content width; typing only moves
      the height. A width-only ResizeObserver re-measures when the box actually
@@ -1158,26 +1185,39 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     },
   }, () => committedOwner.current === ownerToken));
 
+  const namedSecretSearch = mention?.trigger === "@" && mentionScope(mention.query) === "secrets"
+    ? mentionSearch(mention.query).toLowerCase() : undefined;
+  const connectForNamedSecrets = namedSecretSearch !== undefined && pureChat && !previewMode && !secretChannel
+    && !!dropTarget?.sessionId && !!prepareSecrets;
   useEffect(() => {
-    if (mention?.trigger === "@" && mention.query.startsWith("s:")) {
-      let cancelled = false;
-      const needle = mention.query.slice(2).toLowerCase();
-      if (previewMode) {
-        setCandidates(previewNamedSecrets()
-          .filter(row => row.id.toLowerCase().includes(needle))
-          .slice(0, 12)
-          .map(row => ({ kind: "secret", category: "secrets", id: `secret:${row.id}`, name: row.id, label: `@s:${row.id}`, detail: zh ? "命名秘密" : "Named secret" })));
-        setActiveIndex(0);
-        return () => { cancelled = true; };
-      }
-      setCandidates([]);
-      if (secretChannel) void secretChannel.client.query("secrets.listMeta", { sessionId: secretChannel.sessionId, optIn: true }).then(result => {
-        if (cancelled) return;
-        setCandidates(result.entries.filter(row => row.id.toLowerCase().includes(needle)).slice(0, 12).map(row => ({ kind: "secret", category: "secrets", id: `secret:${row.id}`, name: row.id, label: `@s:${row.id}`, detail: zh ? "命名秘密" : "Named secret" })));
-        setActiveIndex(0);
-      }).catch(() => {});
-      return () => { cancelled = true; };
-    }
+    if (!connectForNamedSecrets) return;
+    const connection = new AbortController();
+    setSecretMentionConnectionFailed(false);
+    void prepareSecretsRef.current?.(connection.signal).catch(() => {
+      if (!connection.signal.aborted) setSecretMentionConnectionFailed(true);
+    });
+    return () => connection.abort();
+  }, [connectForNamedSecrets, dropTarget?.sessionId, ownerToken]);
+
+  useEffect(() => {
+    if (namedSecretSearch === undefined) return;
+    const show = (rows: readonly NamedSecretMeta[]) => {
+      setCandidates(rows.filter(row => row.id.toLowerCase().includes(namedSecretSearch)).slice(0, 12)
+        .map(row => ({ kind: "secret", category: "secrets", id: `secret:${row.id}`, name: row.id, label: `@s:${row.id}`, detail: zh ? "命名秘密" : "Named secret" })));
+      setActiveIndex(0);
+    };
+    if (previewMode) { show(previewNamedSecrets()); return; }
+    setCandidates([]);
+    if (!secretChannel) return;
+    let cancelled = false;
+    void secretChannel.client.query("secrets.listMeta", { sessionId: secretChannel.sessionId, optIn: true }).then(result => {
+      if (!cancelled) show(result.entries);
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [namedSecretSearch, secretChannel, previewMode, zh]);
+
+  useEffect(() => {
+    if (namedSecretSearch !== undefined) return;
     if (!mention || loadMentions === undefined) {
       setCandidates([]);
       return;
@@ -1191,7 +1231,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     return () => {
       cancelled = true;
     };
-  }, [mention, loadMentions, secretChannel, previewMode, zh]);
+  }, [mention, loadMentions, namedSecretSearch]);
 
   const changeMentionScope = (scope: import("@omp-studio/studio-protocol").ComposerMentionCategory | undefined) => {
     const editor = editorRef.current;
@@ -1231,20 +1271,26 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       setMention({ trigger: "@", query: token.slice(1) });
       return;
     }
-    if (item.kind === "session" && item.atom?.type === "mention") {
-      const nativeUrl = item.atom.url;
+    if (item.kind === "session" && (item.sessionReference || item.atom?.type === "mention")) {
+      const nativeUrl = item.sessionReference?.nativeUrl ?? (item.atom?.type === "mention" ? item.atom.url : undefined);
+      if (!nativeUrl) return;
       const sessionId = parseSessionUri(nativeUrl);
       if (!sessionId) return;
-      const source = sessionWorkspaceId ? { targetId: sessionTargetId, workspaceId: sessionWorkspaceId as SessionReferenceSource["workspaceId"] } : undefined;
-      const reference: SessionReference = { sessionId, nativeUrl, source, title: item.label !== nativeUrl ? item.label : undefined, messages: [] };
+      const source = item.sessionReference?.source ?? (sessionWorkspaceId
+        ? { targetId: sessionTargetId, workspaceId: sessionWorkspaceId as SessionReferenceSource["workspaceId"] } : undefined);
+      const reference: SessionReference = item.sessionReference ?? { sessionId, nativeUrl, source, title: item.label !== nativeUrl ? item.label : undefined, messages: [] };
       if (findSessionChip(editor, reference)) {
         if (at) clearMention(at);
       } else {
         const element = createChipElement(buildSessionChip(reference), document, zh);
         if (at) replaceMention(at, element);
         else insertNodesAtCaret(editor, [element, document.createTextNode(" ")]);
-        // A native picker only lists the active cwd. Never broadcast its ID to unrelated Hosts.
-        if (!source || previewMode) locateSessionChip(editor, element, { targetId: sessionTargetId, workspaceId: sessionWorkspaceId });
+        if (item.sessionReference && source && !pureChat) {
+          locateSessionChip(editor, element, source);
+        } else if (!pureChat && !item.sessionReference && (!source || previewMode)) {
+          // Native completion is scoped to its own Runtime.
+          locateSessionChip(editor, element, { targetId: sessionTargetId, workspaceId: sessionWorkspaceId });
+        }
       }
       setMention(null);
       emit();
@@ -1449,8 +1495,38 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     refreshMention();
   };
 
-  const latestSessionEditor = useRef({ buildSessionChip, emit, refreshMention, zh });
-  latestSessionEditor.current = { buildSessionChip, emit, refreshMention, zh };
+  const latestSessionEditor = useRef({ buildSessionChip, emit, refreshMention, zh, pureChat });
+  latestSessionEditor.current = { buildSessionChip, emit, refreshMention, zh, pureChat };
+
+  const populateSessionExcerpts = (editor: HTMLElement, element: HTMLElement, reference: SessionReference) => {
+    const source = reference.source;
+    if (!lookupSessions || reference.messages.length || !source && (!reference.nativeUrl || (reference.matches?.length ?? 0) > 1)) return;
+    const key = source ? sessionSourceKey(source) : reference.sessionId;
+    if (excerptAttempts.current.get(element) === key) return;
+    excerptAttempts.current.set(element, key);
+    const access = lookupSessions;
+    void enqueueAttachment(async current => {
+      if (!latestSessionEditor.current.pureChat || !editor.contains(element)) return true;
+      const scope = source ?? { targetId: sessionTargetId };
+      const located = source?.sessionId ? reference
+        : mergeLocatedSessionReference(reference, await access.locate(reference.sessionId, scope).catch(() => []));
+      if (!current() || !latestSessionEditor.current.pureChat || !editor.contains(element)) return true;
+      const target = located.source;
+      const messages = target && access.available(target)
+        ? await access.read(located.sessionId, target, latestSessionEditor.current.zh, new AbortController().signal).catch(() => [])
+        : [];
+      if (!current() || !latestSessionEditor.current.pureChat || !editor.contains(element)) return true;
+      const chip = parseChipPayload(element.dataset.chip ?? "");
+      const active = chip?.sessionReference;
+      if (!active || active.messages.length || (active.source ? sessionSourceKey(active.source) : active.sessionId) !== key) return true;
+      if (located === reference && !messages.length) return true;
+      if (target) excerptAttempts.current.set(element, sessionSourceKey(target));
+      const latest = latestSessionEditor.current;
+      element.dataset.chip = chipPayload(latest.buildSessionChip({ ...located, messages }, chip.id));
+      latest.emit();
+      return true;
+    });
+  };
 
   const locateForPaste = (editor: HTMLElement, sessionId: string, scope: SessionReferenceScope | undefined,
     apply: (matches: readonly SessionReferenceSource[]) => void,
@@ -1513,7 +1589,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       // Explicit links can be inserted immediately, but cannot go native before the source is known.
       const source = copied?.source;
       const element = replace({ ...reference, source, matches: [] });
-      if (element && (!source || (nativeMentionsAvailable && source.targetId === sessionTargetId))) locateSessionChip(editor, element, source);
+      if (!pureChat && element && (!source || (nativeMentionsAvailable && source.targetId === sessionTargetId))) locateSessionChip(editor, element, source);
     } else {
       locateForPaste(editor, sessionId, undefined, matches => {
         // An unknown bare UUID may be unrelated prose.
@@ -1528,7 +1604,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       const ref = chip.sessionReference;
       return lookupSessions && ref?.nativeUrl && !ref.source ? buildSessionChip({ ...ref, matches: [] }, chip.id) : materializeChip(chip);
     });
-    if (lookupSessions) {
+    if (lookupSessions && !pureChat) {
       for (const { chip, element } of inserted) {
         if (chip.sessionReference?.nativeUrl && !chip.sessionReference.source) locateSessionChip(editor, element);
       }
@@ -1655,7 +1731,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   ): Promise<boolean> => {
     const lines = normalized.split("\n").length;
     const hasSecret = safe ? richTextHasSecret(safe) : false;
-    const canFile = !hasSecret && (previewMode || Boolean(importAttachment));
+    const canFile = !pureChat && !hasSecret && (previewMode || Boolean(importAttachment));
     const choice = await new Promise<PasteChoice>(resolve => {
       setLargePaste({
         lines,
@@ -2027,8 +2103,8 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     }
     if (mention?.trigger === "@" && event.key === "Tab" && !mentionSearch(mention.query)) {
       event.preventDefault();
-      const index = MENTION_SCOPES.indexOf(mentionScope(mention.query) ?? "files");
-      changeMentionScope(MENTION_SCOPES[(index + (event.shiftKey ? -1 : 1) + MENTION_SCOPES.length) % MENTION_SCOPES.length]);
+      const index = mentionScopes.indexOf(mentionScope(mention.query) ?? "files");
+      changeMentionScope(mentionScopes[(index + (event.shiftKey ? -1 : 1) + mentionScopes.length) % mentionScopes.length]);
       return;
     }
     if (mention?.trigger === "@" && event.key === "Backspace" && mentionScope(mention.query) && !mentionSearch(mention.query)) {
@@ -2266,13 +2342,17 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
         <MentionMenu
           trigger={mention.trigger}
           query={mention.query}
+          sessionKind={sessionKind}
           items={candidates}
           activeIndex={activeIndex}
           {...(() => {
             const scope = mention.trigger === "^" ? "models" : mentionScope(mention.query);
             if (scope === "secrets" && !previewMode && !secretChannel) {
-              return { emptyHint: zh ? "请先连接活动会话，再按 @s: 引用命名秘密。" : "Connect an active session to reference named secrets with @s:." };
+              return { emptyHint: connectForNamedSecrets && !secretMentionConnectionFailed
+                ? t("common.loading")
+                : zh ? "请先连接活动会话，再用 @s: 引用命名秘密。" : "Connect an active session to reference named secrets with @s:." };
             }
+            if (pureChat && !scope && !mention.query) return { emptyHint: t("chatComposer.mentionAbsolutePath") };
             if ((scope === "vcs" || scope === "mcp" || scope === "ssh") && !previewMode && mentionCatalogAvailable === false) {
               return { emptyHint: zh ? "当前 Runtime 不支持该引用分类，请升级或连接支持新版引用的 Runtime。" : "This Runtime does not support this mention category." };
             }
@@ -2318,12 +2398,13 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     {sessionPreview ? <SessionReferenceDialog
       reference={sessionPreview.reference}
       initialSources={sessionPreview.reference.matches}
-      nativeAvailable={nativeMentionsAvailable} workspaceId={sessionWorkspaceId}
+      nativeAvailable={nativeMentionsAvailable} workspaceId={sessionWorkspaceId} targetId={sessionTargetId} sessionKind={sessionKind}
       onClose={() => setSessionPreview(undefined)}
       onSave={reference => {
         const editor = editorRef.current;
         const element = editor && Array.from(editor.querySelectorAll<HTMLElement>(".cm-chip-session")).find(chip => parseChipPayload(chip.dataset.chip ?? "")?.id === sessionPreview.chipId);
         if (!editor || !element) return;
+        if (reference.source) excerptAttempts.current.set(element, sessionSourceKey(reference.source));
         element.dataset.chip = chipPayload(buildSessionChip(reference, sessionPreview.chipId));
         refreshSessionChips(editor);
         syncChipTruncation(editor);
@@ -2332,7 +2413,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
       {largePaste ? (
         <LargePasteMenu
           lines={largePaste.lines}
-          canFile={largePaste.canFile}
+          canFile={!pureChat && largePaste.canFile}
           secretProtected={largePaste.secretProtected}
           onChoose={largePaste.resolve}
         />

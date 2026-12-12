@@ -7,6 +7,7 @@ export * from "./contracts/advisor-config.js";
 export * from "./contracts/local-resources.js";
 export * from "./contracts/session-owner.js";
 export * from "./contracts/session-lifecycle.js";
+export * from "./contracts/session-kind.js";
 export * from "./contracts/dictation.js";
 export * from "./contracts/context-view.js";
 export * from "./contracts/agents-jobs.js";

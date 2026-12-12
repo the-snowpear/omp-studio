@@ -570,7 +570,7 @@ export function SkillsDrawer({
                           item={slot.item}
                           added={skillAdded(slot.item)}
                           used={skillUsed(slot.item)}
-                          insertDisabled={!preview && slot.item.kind === "skill" && (onInsertSkill === undefined || (cat === "learned" && !items.some(item => item.kind === "skill" && item.name === slot.item.name && item.learned && item.loaded)))}
+                          insertDisabled={slot.item.kind === "skill" && (!onInsertSkill || (!preview && cat === "learned" && !items.some(item => item.kind === "skill" && item.name === slot.item.name && item.learned && item.loaded)))}
                           drawerOpen={open}
                           filterEpoch={filterEpoch}
                           phase={slot.phase}

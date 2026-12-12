@@ -1,8 +1,14 @@
-import type { ComposerMentionCategory, ComposerMentionItem, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
+import type { ComposerMentionCategory, ComposerMentionItem, SessionKind, StudioAgentSnapshot } from "@omp-studio/studio-protocol";
 import { parseSessionUri } from "./sessionReference";
 import type { MentionCandidate } from "./types";
 
 export const MENTION_SCOPES = ["files", "models", "chat", "vcs", "mcp", "ssh", "secrets"] as const;
+const CHAT_MENTION_SCOPES = ["files", "models", "chat", "secrets"] as const;
+
+export function composerMentionScopes(kind: SessionKind): readonly ComposerMentionCategory[] {
+  return kind === "chat" ? CHAT_MENTION_SCOPES : MENTION_SCOPES;
+}
+
 const NAMESPACE: Record<ComposerMentionCategory, string> = {
   files: "",
   models: "m:",

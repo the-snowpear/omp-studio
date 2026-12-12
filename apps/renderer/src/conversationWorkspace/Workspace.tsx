@@ -180,6 +180,8 @@ const WorkspaceContents = memo(function WorkspaceContents({ client, renderDocume
   </WorkspaceContext.Provider></WindowFocusContext.Provider></WorkspaceShellProvider>;
 });
 
+const CHAT_PANELS = WORKBENCH_PANELS.filter(panel => panel.chatCompatible);
+
 type DocumentHostProps = { viewId?: string | undefined; state: ConversationWorkspaceLayout; enabled: boolean; record: ConversationDocument; client: StudioClient; store: ConversationWorkspaceStore; hosts: DocumentHosts; dock: DockStore; tabAdd: HTMLElement | null; renderDocument: (client: StudioClient) => ReactNode };
 type DocumentResources = { host: ConversationHost; localDock: DockStore };
 
@@ -234,13 +236,16 @@ function ConversationDocumentHost(props: DocumentHostProps) {
 
 function ConversationDocumentBody({ state, enabled, record, viewId, client: initialClient, store, hosts, tabAdd, renderDocument, host, localDock }: DocumentHostProps & DocumentResources) {
   const memoryKey = conversationDocumentMemoryKey(record);
-  const ownerKey = JSON.stringify([store.demo, record.ref.targetId, memoryKey]);
+  const ownerKey = JSON.stringify([store.demo, record.ref.targetId, memoryKey, record.ref.sessionKind === "chat"]);
   const terminalStore = useTerminalStore();
   const { resolvedLanguage } = useI18n();
   const zhRef = useRef(resolvedLanguage === "zh");
   zhRef.current = resolvedLanguage === "zh";
   const registry = useExecutionTargets();
   const registryRef = useRef(registry); registryRef.current = registry;
+  // Demo documents always borrow the target client. A kind change still retires
+  // draft actions via ownerKey, but need not reconnect that identical transport.
+  const clientKey = store.demo ? JSON.stringify([record.id, record.ref.targetId]) : ownerKey;
   const client = useMemo(() => {
     const rawTarget = record.ref.targetId === null ? initialClient : registryRef.current.existingClient(record.ref.targetId);
     const created = createConversationClient(async () => {
@@ -257,7 +262,7 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
     !store.demo && rawTarget && record.ref.workspaceId && record.ref.sessionId ? { target: rawTarget, workspaceId: record.ref.workspaceId as WorkspaceId, sessionId: record.ref.sessionId as SessionId } : undefined);
     if (!store.demo && rawTarget) bindConnectionReads(created, rawTarget);
     return created;
-  }, [ownerKey, initialClient, store]);
+  }, [clientKey, initialClient, store]);
   const surface = useSyncExternalStore(useCallback(listener => { host.listeners.add(listener); return () => { host.listeners.delete(listener); }; }, [host]), () => host.surface);
   const view = viewId ? state.views.find(view => view.id === viewId) : undefined;
   const active = enabled && record.id === state.activeDocumentId;
@@ -292,10 +297,11 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
       activate: () => store.manager.activate(id),
     };
   }, [store, hosts, record.id, view?.id]);
-  const definitions = useMemo<readonly PanelDefinition[]>(() => !view || !content ? WORKBENCH_PANELS : [...WORKBENCH_PANELS, {
+  const panels = record.ref.sessionKind === "chat" ? CHAT_PANELS : WORKBENCH_PANELS;
+  const definitions = useMemo<readonly PanelDefinition[]>(() => !view || !content ? panels : [...panels, {
     id: conversationPanelId(view.id), title: record.title, icon: "message", initialHeight: 400, minHeight: 280, content,
     close: { run: () => store.close(view.id), label: resolvedLanguage === "zh" ? `关闭 ${record.title}` : `Close ${record.title}`, tip: resolvedLanguage === "zh" ? "关闭对话视图" : "Close conversation view" },
-  }], [view?.id, content, record.title, store, resolvedLanguage]);
+  }], [panels, view?.id, content, record.title, store, resolvedLanguage]);
   const releaseClient = useRef(new Map<StudioClient, ReturnType<typeof setTimeout>>());
   useLayoutEffect(() => {
     clearTimeout(releaseClient.current.get(client));

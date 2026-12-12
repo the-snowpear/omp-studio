@@ -159,7 +159,7 @@ export class DesktopGithubService implements HostGitHubService {
   fileDiff(input: QueryInput<"github.pr.diff">) { assertPrNumber(input.number); return this.#reads.fileDiff(input); }
   async repositories(input: ForgeTarget): Promise<ForgeRepositories> {
     const workspace = this.options.registry.get(input.workspaceId);
-    if (!workspace) throw clientError("INVALID_ARGUMENT", "Unknown workspace id");
+    if (!workspace || workspace.managed === "chat") throw clientError("INVALID_ARGUMENT", "Unknown workspace id");
     const names = await this.#runner.run({ command: "git", args: ["remote"], cwd: workspace.canonicalPath, readOnly: true, timeoutMs: 15_000 });
     const repositories = [];
     for (const remote of names.stdout.trim().split(/\r?\n/u).filter(Boolean)) {
@@ -186,7 +186,7 @@ export class DesktopGithubService implements HostGitHubService {
   async #repository(workspaceId: WorkspaceId, remoteName = "origin"): Promise<GithubRepository> {
     assertSafeArg(remoteName, "remote name");
     const workspace = this.options.registry.get(workspaceId);
-    if (workspace === undefined) throw clientError("INVALID_ARGUMENT", "Unknown workspace id");
+    if (workspace === undefined || workspace.managed === "chat") throw clientError("INVALID_ARGUMENT", "Unknown workspace id");
     let remote: string;
     let commonDir: string;
     try {

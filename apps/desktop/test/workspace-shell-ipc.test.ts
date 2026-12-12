@@ -6,6 +6,11 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
+import { resolveDroppedPaths } from "../src/dropped-paths.js";
 
 import {
   WORKSPACE_SHELL_IPC_CHANNELS,
@@ -20,6 +25,7 @@ import {
 } from "../src/workspace-shell-shared.js";
 import {
   registerWorkspaceShellIpc,
+  type WorkspaceShellActions,
   type WorkspaceShellIpcMain,
   type WorkspaceShellSender,
 } from "../src/workspace-shell-ipc.js";
@@ -63,7 +69,7 @@ interface Actions {
   readonly resolveCalls: string[];
   readonly editorCalls: string[];
   readonly revealCalls: string[];
-  readonly droppedCalls: Array<{ cwd: string; paths: readonly string[] }>;
+  readonly droppedCalls: Array<{ cwd: string | undefined; paths: readonly string[] }>;
   readonly fileCalls: Array<{ cwd: string; target: WorkspaceFileTargetInput; openerId?: string }>;
   readonly absolutePathCalls: Array<{ cwd: string; target: WorkspaceFileTargetInput }>;
   readonly openerListCalls: number[];
@@ -73,7 +79,7 @@ function register(actions: Partial<{
   resolveWorkspaceCwd(workspaceId: string): Promise<string>;
   openInExternalEditor(cwd: string): Promise<WorkspaceShellEditorResult>;
   revealInFileManager(cwd: string): Promise<void>;
-  resolveDroppedPaths(cwd: string, paths: readonly string[]): Promise<Array<{ ok: true; kind: "file"; scope: "workspace"; path: string; name: string }>>;
+  resolveDroppedPaths: WorkspaceShellActions["resolveDroppedPaths"];
   openFile(cwd: string, target: WorkspaceFileTargetInput): Promise<WorkspaceFileActionResult>;
   openFileWith(cwd: string, target: WorkspaceFileTargetInput, openerId: string): Promise<WorkspaceFileActionResult>;
   revealFileInFileManager(cwd: string, target: WorkspaceFileTargetInput): Promise<WorkspaceFileActionResult>;
@@ -311,4 +317,21 @@ describe("registerWorkspaceShellIpc", () => {
       /unexpected field/u,
     );
   });
+});
+
+test("Chat can drop an absolute file before it has a workspace directory", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "chat-drop-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, "attachment.txt");
+  await writeFile(file, "hello");
+  const { calls, invoke } = register({ resolveDroppedPaths });
+  const result = await invoke(WORKSPACE_SHELL_IPC_CHANNELS.resolveDroppedPaths, makeSender(), {
+    workspaceId: CHAT_WORKSPACE_ID,
+    paths: [file, "attachment.txt"],
+  });
+  assert.deepEqual(calls.resolveCalls, []);
+  assert.deepEqual(result, [
+    { ok: true, kind: "file", scope: "absolute", path: (await realpath(file)).replaceAll("\\", "/"), name: "attachment.txt" },
+    { ok: false, reason: "invalid" },
+  ]);
 });

@@ -227,6 +227,17 @@ export function mergeSlashCatalogWithManifest(manifest: OperatorCommandManifest 
   });
 }
 
+const CHAT_SLASH_COMMANDS = new Set([
+  "new", "clear", "compact", "btw", "delete", "drop", "export",
+  "model", "switch", "sampling", "fork", "branch", "rewind",
+]);
+
+/** Project commands can share a name with a builtin, e.g. a skill named "model". */
+export function isChatSlashCommand(command: StudioSlashCommand): boolean {
+  if (command.source === "prompt-template") return true;
+  return (command.source === undefined || command.source === "builtin") && CHAT_SLASH_COMMANDS.has(command.name);
+}
+
 function onOffStatus(extra: string): readonly SlashSubcommand[] {
   return [
     { name: "on", description: `Enable ${extra}` },

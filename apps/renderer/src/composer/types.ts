@@ -59,6 +59,7 @@ export type ComposerSnapshot = {
 export type MentionCandidate = {
   readonly category?: import("@omp-studio/studio-protocol").ComposerMentionCategory | "skills";
   readonly insertText?: string;
+  readonly sessionReference?: SessionReference;
   readonly atom?: RichTextAtom;
   readonly status?: string;
   readonly namespaceShortcut?: boolean;

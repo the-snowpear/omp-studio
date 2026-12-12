@@ -516,7 +516,7 @@ export class DesktopGitService implements HostGitService {
 
   #workspace(workspaceId: WorkspaceId): StoredWorkspace {
     const workspace = this.options.registry.get(workspaceId);
-    if (workspace === undefined) throw clientError("INVALID_ARGUMENT", "Unknown workspace id");
+    if (workspace === undefined || workspace.managed === "chat") throw clientError("INVALID_ARGUMENT", "Unknown workspace id");
     return workspace;
   }
 

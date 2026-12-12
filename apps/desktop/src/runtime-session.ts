@@ -4,16 +4,16 @@ import { readFile, rm } from "node:fs/promises";
 import { RuntimeInstaller, writeJsonAtomic } from "@omp-studio/runtime-installer";
 import { basename, join, resolve } from "node:path";
 import { redactText, type HostRuntimeDisconnect, type HostRuntimeUnavailable } from "@omp-studio/host-client-api";
-import { FileSessionLeaseStore, relativeWorkspacePath, sameWorkspacePath, sweepStaleSockets, type SessionLease, type SessionLeaseStore } from "@omp-studio/studio-host";
+import { FileSessionLeaseStore, StudioHostError, relativeWorkspacePath, sameWorkspacePath, sweepStaleSockets, type SessionLease, type SessionLeaseStore } from "@omp-studio/studio-host";
 import { observeForgeUpdates } from "./forge-updates.js";
 import { IsolatedForwarder } from "./interaction-host.js";
-import type { ApprovalMode, CommandLedgerEntry, OperatorStateSnapshot, RequestId, StudioForkGrantPackage, WorkspaceId } from "@omp-studio/studio-protocol";
+import { CHAT_WORKSPACE_ID, type ApprovalMode, type CommandLedgerEntry, type OperatorStateSnapshot, type RequestId, type StudioForkGrantPackage, type WorkspaceId } from "@omp-studio/studio-protocol";
 import type { ResidentSessionPhase, ResidentSessionRow, ResidentWaitKind, ResidentsReadModel } from "@omp-studio/client-contract";
-import type { DesktopResidentsChange, DesktopRuntimeSession, DesktopRuntimeSessionContext, DesktopRuntimeSessionPort } from "./host-composition.js";
+import type { DesktopResidentsChange, DesktopRuntimeSession, DesktopRuntimeSessionContext, DesktopRuntimeSessionPort, DesktopSessionSwitchIntent } from "./host-composition.js";
 import { UpdateRestartBlockedError, updateRestartBlockerForSnapshot } from "./update-restart.js";
 import { desktopText } from "./desktop-language-shared.js";
 import type { RuntimeSessionLaunchOptions, SingleRuntimeWorkerPort, DesktopRuntimeSessionPortOptions } from "./runtime-session-types.js";
-import { boundSessionSnapshot, SessionWorkspaceConflictError, checkRuntimeSessionLaunchOptions, runtimeSocketDirectory, waitForStartup, errorDetail, unavailableFacts, classifyLaunchFailure } from "./runtime-session-shared.js";
+import { boundSessionSnapshot, SessionWorkspaceConflictError, checkRuntimeSessionLaunchOptions, normalizeChatSystemPrompt, runtimeSocketDirectory, waitForStartup, errorDetail, unavailableFacts, classifyLaunchFailure } from "./runtime-session-shared.js";
 import { createSingleDesktopRuntimeSessionPort } from "./single-runtime-worker.js";
 
 export type { RuntimeSessionLaunchOptions, SingleRuntimeWorkerPort, DesktopRuntimeSessionPortOptions } from "./runtime-session-types.js";
@@ -21,6 +21,7 @@ export { checkRuntimeSessionLaunchOptions, isUsableWorkspaceDirectory, selectVer
 
 interface ResidentRuntime {
   sessionId: string;
+  readonly sessionKind: "agent" | "chat";
   /**
    * The workspace this Worker was spawned under. A Runtime process binds its
    * cwd at spawn time (`--cwd`). Re-registering that directory can assign a
@@ -109,10 +110,16 @@ interface WorkerLaunchOptions {
   startup?: RuntimeSessionLaunchOptions;
 }
 
+function freshLaunchOptions(intent: Extract<DesktopSessionSwitchIntent, { kind: "fresh" }>): RuntimeSessionLaunchOptions {
+  return {
+    ...(intent.preset === undefined ? {} : { preset: intent.preset }),
+    ...(intent.sessionId === undefined ? {} : { sessionId: intent.sessionId }),
+    ...(intent.chatSystemPrompt === undefined ? {} : { chatSystemPrompt: intent.chatSystemPrompt }),
+  };
+}
+
 /**
- * Production multi-session coordinator. Each resident Session owns an
- * independent single-Worker port; selecting a sibling only changes the
- * active facade binding and leaves the previous Worker running.
+ * Coordinates independent Workers without stopping sibling sessions when the active view changes.
  */
 export function createDesktopRuntimeSessionPort(
   options: DesktopRuntimeSessionPortOptions = {},
@@ -128,6 +135,11 @@ export function createDesktopRuntimeSessionPort(
   if (!Number.isSafeInteger(leaseHeartbeatIntervalMs) || leaseHeartbeatIntervalMs <= 0) {
     throw new TypeError("leaseHeartbeatIntervalMs must be a positive integer");
   }
+  const requireChatWorkspace = () => {
+    if (!options.chatWorkspace) throw new StudioHostError("CAPABILITY_UNAVAILABLE", desktopText("此 Host 暂不支持纯对话。", "Chat is unavailable on this Host."));
+    return options.chatWorkspace;
+  };
+  const chatWorkspaceTarget = () => ({ workspaceId: CHAT_WORKSPACE_ID, cwd: requireChatWorkspace().cwd });
   const ownerId = options.ownerId ?? `desktop-${process.pid}-${randomUUID()}`;
   const residents = new Map<string, ResidentRuntime>();
   const evaluationSessions = new Set<string>();
@@ -262,6 +274,7 @@ export function createDesktopRuntimeSessionPort(
     return {
       sessionId: (snapshot?.sessionId ?? resident.sessionId) as ResidentSessionRow["sessionId"],
       workspaceId: resident.workspace.workspaceId as ResidentSessionRow["workspaceId"],
+      ...(resident.sessionKind === "chat" ? { sessionKind: "chat" } : {}),
       phase,
       pendingMessages: snapshot?.pendingMessages ?? 0,
       ...(waitKind === undefined ? {} : { waitKind }),
@@ -361,8 +374,11 @@ export function createDesktopRuntimeSessionPort(
   const trackResidentPublication = (resident: ResidentRuntime, session: DesktopRuntimeSession): void => {
     resident.unsubscribePublication?.();
     resident.unsubscribeForge?.();
-    const onForgeEvent = observeForgeUpdates(() => forgeChanges.publish(resident.workspace.workspaceId as WorkspaceId));
-    resident.unsubscribeForge = session.controller.onConversationEvent?.(forward => onForgeEvent(forward.envelope.event));
+    resident.unsubscribeForge = undefined;
+    if (resident.sessionKind === "agent") {
+      const onForgeEvent = observeForgeUpdates(() => forgeChanges.publish(resident.workspace.workspaceId as WorkspaceId));
+      resident.unsubscribeForge = session.controller.onConversationEvent?.(forward => onForgeEvent(forward.envelope.event));
+    }
     resident.unsubscribePublication = undefined;
     resident.session = session;
     const current = session.controller.publication();
@@ -399,6 +415,7 @@ export function createDesktopRuntimeSessionPort(
    * Worker. A no-op when the pointer already names this workspace.
    */
   const adoptWorkspace = (next: { workspaceId: string; cwd: string }): void => {
+    if (next.workspaceId === CHAT_WORKSPACE_ID) return;
     if (workspace?.workspaceId === next.workspaceId && workspace.cwd === next.cwd) return;
     workspace = next;
     for (const sink of [...workspaceSinks]) {
@@ -424,6 +441,7 @@ export function createDesktopRuntimeSessionPort(
   };
 
   const restoreWorkspace = (saved: { workspaceId: string; cwd: string }): { workspaceId: string; cwd: string } | undefined => {
+    if (saved.workspaceId === CHAT_WORKSPACE_ID) return options.chatWorkspace ? chatWorkspaceTarget() : undefined;
     if (!options.workspaces) return saved;
     const current = options.workspaces.get(saved.workspaceId)
       ?? options.workspaces.list().find(row => sameWorkspacePath(row.canonicalPath, saved.cwd));
@@ -613,8 +631,8 @@ export function createDesktopRuntimeSessionPort(
     const signal = lifetime.signal;
     signal.throwIfAborted();
     const launchContext = context;
-    const selected = launchWorkspace ?? workspace;
-    if (launchContext === undefined || selected === undefined) {
+    const target = launchWorkspace ?? workspace;
+    if (launchContext === undefined || target === undefined) {
       options.log?.write(
         "warn",
         "runtime.launch.skip",
@@ -622,8 +640,8 @@ export function createDesktopRuntimeSessionPort(
       );
       rememberUnavailable(
         unavailableFacts(
-          selected === undefined ? "no-workspace" : "launch-failed",
-          selected === undefined ? "no workspace is selected" : "runtime session context is not initialized",
+          target === undefined ? "no-workspace" : "launch-failed",
+          target === undefined ? "no workspace is selected" : "runtime session context is not initialized",
         ),
       );
       return undefined;
@@ -634,10 +652,20 @@ export function createDesktopRuntimeSessionPort(
       // would turn memory maintenance into a visible Runtime disconnect.
       throw new Error("Runtime worker capacity is exhausted; no Runtime Worker may be evicted");
     }
+    const chatWorkspace = target.workspaceId === CHAT_WORKSPACE_ID ? requireChatWorkspace() : undefined;
+    if (chatWorkspace) {
+      startup = {
+        ...startup,
+        sessionKind: "chat",
+        ...(resumeSessionId === undefined ? { chatSystemPrompt: normalizeChatSystemPrompt(startup.chatSystemPrompt) } : {}),
+      };
+    }
+    // Capacity is reserved before awaiting directory creation.
     const port = workerPort(resumeSessionId, model, noContextFiles, allowRelocation, startup);
     const worker: StartingRuntime = { port, lease: undefined };
     starting.add(worker);
     try {
+      const selected = chatWorkspace ? { ...target, cwd: await chatWorkspace.ensure() } : target;
       // --session-id may also open an existing transcript and needs a writer lease.
       if (requestedId !== undefined) {
         worker.lease = await getLeaseStore().acquire({ sessionId: requestedId, ownerId });
@@ -666,12 +694,13 @@ export function createDesktopRuntimeSessionPort(
       await installForkSecretTransfer(session, requestedId, selected, signal);
       signal.throwIfAborted();
       // New Workers inherit the last pending global mode before becoming visible.
-      if (pendingApprovalMode !== undefined) {
+      if (!chatWorkspace && pendingApprovalMode !== undefined) {
         await waitForStartup(invokePermissionMode(session, pendingApprovalMode, !background), signal);
         signal.throwIfAborted();
       }
       const resident: ResidentRuntime = {
         sessionId: snapshot.sessionId,
+        sessionKind: chatWorkspace ? "chat" : "agent",
         workspace: selected,
         port,
         session,
@@ -744,8 +773,8 @@ export function createDesktopRuntimeSessionPort(
         // cwd-derived Host reads (catalog, archive) agree with the view.
         adoptWorkspace(existing.workspace);
         setActiveSession(sessionId);
-        if (pendingApprovalMode !== undefined) {
-          await synchronizeApprovalMode(pendingApprovalMode);
+        if (existing.sessionKind === "agent" && pendingApprovalMode !== undefined) {
+          await synchronizeApprovalMode(pendingApprovalMode, existing.session);
         }
         options.log?.write(
           "info",
@@ -820,11 +849,14 @@ export function createDesktopRuntimeSessionPort(
     appliedSessions: number;
     failedSessions: number;
   }> {
+    const agents = [...residents.values()].filter(resident => resident.sessionKind === "agent");
     const current = source
-      ? [...residents.values()].find(resident => resident.session === source)
-      : (activeSessionId === undefined ? undefined : residents.get(activeSessionId)) ?? residents.values().next().value;
+      ? agents.find(resident => resident.session === source)
+      : agents.find(resident => resident.sessionId === activeSessionId) ?? agents[0];
     if (current === undefined) {
-      throw new Error("No Runtime session is available for an approval mode change");
+      throw new StudioHostError("CAPABILITY_UNAVAILABLE", desktopText(
+        "没有可更改工具审批权限的 Runtime 会话。", "No Runtime session is available for an approval mode change",
+      ));
     }
     let appliedSessions = 0;
     let failedSessions = 0;
@@ -841,14 +873,12 @@ export function createDesktopRuntimeSessionPort(
     // Re-run the complete resident set on every retry. Clearing a single
     // global pending value after only one Worker succeeded could otherwise
     // leave another resident on a stale, more permissive mode indefinitely.
-    if (current !== undefined) {
-      await apply(current, true);
-      if (failedSessions > 0) {
-        pendingApprovalMode = mode;
-        return { mode, syncStatus: "partial", appliedSessions, failedSessions };
-      }
+    await apply(current, true);
+    if (failedSessions > 0) {
+      pendingApprovalMode = mode;
+      return { mode, syncStatus: "partial", appliedSessions, failedSessions };
     }
-    for (const resident of residents.values()) {
+    for (const resident of agents) {
       if (resident === current) continue;
       await apply(resident, false);
     }
@@ -924,7 +954,9 @@ export function createDesktopRuntimeSessionPort(
       const key = intent.sessionId ? `session:${intent.sessionId}` : `fresh:${randomUUID()}`;
       return runScoped(key, async () => {
         const id = intent.kind === "resume" ? intent.sessionId : undefined;
-        const execution = intent.kind === "resume" ? intent.resumeWorkspace ?? target : target;
+        const execution = intent.kind === "resume"
+          ? intent.resumeWorkspace ?? target
+          : intent.sessionKind === "chat" ? chatWorkspaceTarget() : target;
         const resident = id === undefined ? undefined : residents.get(id);
         const allowRelocation = intent.kind === "resume" && intent.allowRelocation === true;
         if (resident) {
@@ -949,7 +981,7 @@ export function createDesktopRuntimeSessionPort(
             noContextFiles: intent.kind === "fresh" ? intent.noContextFiles : undefined,
             background: true,
             allowRelocation: intent.kind === "resume" ? intent.allowRelocation : undefined,
-            startup: intent.kind === "fresh" ? { ...(intent.preset === undefined ? {} : { preset: intent.preset }), ...(intent.sessionId === undefined ? {} : { sessionId: intent.sessionId }) } : {},
+            startup: intent.kind === "fresh" ? freshLaunchOptions(intent) : {},
           });
           if (wasActive) {
             if (session) {
@@ -978,11 +1010,6 @@ export function createDesktopRuntimeSessionPort(
       return runExclusive(async () => {
         context = launchContext;
         if (launchContext.workspace !== undefined) workspace = launchContext.workspace;
-        if (workspace === undefined) {
-          options.log?.write("info", "runtime.start.skip", "no-workspace");
-          rememberUnavailable(unavailableFacts("no-workspace", "no workspace is selected"));
-          return undefined;
-        }
         const active = activeSessionId === undefined ? undefined : residents.get(activeSessionId);
         if (active?.session !== undefined) {
           rememberUnavailable(undefined);
@@ -1004,7 +1031,10 @@ export function createDesktopRuntimeSessionPort(
               try {
                 const currentWorkspace = restoreWorkspace(resident.workspace);
                 if (!currentWorkspace) throw new Error(desktopText("恢复会话所属的项目已移除或不可用", "The saved session's project was removed or is unavailable"));
-                const restored = await launchWorker({ resumeSessionId: resident.sessionId, launchWorkspace: currentWorkspace });
+                const restored = await launchWorker({
+                  resumeSessionId: resident.sessionId, launchWorkspace: currentWorkspace,
+                  background: currentWorkspace.workspaceId === CHAT_WORKSPACE_ID,
+                });
                 if (!restored) throw new Error("Unable to resume session after update");
               } catch (error) {
                 failed.push(resident);
@@ -1013,8 +1043,8 @@ export function createDesktopRuntimeSessionPort(
             }
             const selected = restore.activeSessionId && residents.has(restore.activeSessionId)
               ? restore.activeSessionId : activeSessionId;
-            const session = selected ? await selectResident(selected) : await launchWorker();
-            if (!session) throw new Error("Runtime did not become ready after update");
+            const session = selected ? await selectResident(selected) : workspace && await launchWorker();
+            if (!session && (selected || workspace)) throw new Error("Runtime did not become ready after update");
             if (failed.length > 0) {
               await writeJsonAtomic(join(launchContext.profileDirectory, `update-session-restore.failed-${randomUUID()}.json`), {
                 activeSessionId: restore.activeSessionId, residents: failed,
@@ -1029,6 +1059,11 @@ export function createDesktopRuntimeSessionPort(
             await stopAll();
             throw error;
           }
+        }
+        if (workspace === undefined) {
+          options.log?.write("info", "runtime.start.skip", "no-workspace");
+          rememberUnavailable(unavailableFacts("no-workspace", "no workspace is selected"));
+          return undefined;
         }
         return await launchWorker();
       });
@@ -1255,8 +1290,8 @@ export function createDesktopRuntimeSessionPort(
           setActiveSession(resident.sessionId);
           rememberUnavailable(undefined);
           rememberDisconnect(undefined);
-          if (pendingApprovalMode !== undefined) {
-            await synchronizeApprovalMode(pendingApprovalMode);
+          if (resident.sessionKind === "agent" && pendingApprovalMode !== undefined) {
+            await synchronizeApprovalMode(pendingApprovalMode, resident.session);
           }
           options.log?.write(
             "info",
@@ -1294,9 +1329,10 @@ export function createDesktopRuntimeSessionPort(
       return runExclusive(async () => {
         if (intent.kind === "resume") return await selectResident(intent.sessionId, intent.model, intent.resumeWorkspace, intent.allowRelocation);
         return await launchWorker({
+          launchWorkspace: intent.sessionKind === "chat" ? chatWorkspaceTarget() : undefined,
           model: intent.model,
           noContextFiles: intent.noContextFiles,
-          startup: { ...(intent.preset === undefined ? {} : { preset: intent.preset }), ...(intent.sessionId === undefined ? {} : { sessionId: intent.sessionId }) },
+          startup: freshLaunchOptions(intent),
         });
       });
     },

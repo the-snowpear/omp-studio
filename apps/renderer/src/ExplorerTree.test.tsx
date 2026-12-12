@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StudioClient, WorkspaceFileTreeReadModel, WorkspaceId } from "@omp-studio/client-contract";
 
 import { buildGitStatusLookup } from "./git/treeStatus";
-import { I18nProvider } from "./i18n";
+import { I18nProvider, translate } from "./i18n";
+import { fileManagerName } from "./platformCopy";
 import { __resetExpandMemoryForTests, readExplorerExpansion, writeExplorerExpansion } from "./sidebar/expandMemory";
 
 vi.mock("@xterm/xterm", () => ({ Terminal: class Terminal {} }));
@@ -17,6 +18,7 @@ function render(ui: React.ReactElement) {
 }
 
 const workspaceId = "workspace-test" as WorkspaceId;
+const revealInFileManager = translate("zh", "shell.fileRevealInExplorer", { fileManager: fileManagerName(key => translate("zh", key)) });
 const noCreation = {
   createKind: null,
   createParentPath: undefined,
@@ -212,16 +214,14 @@ describe("RealFileTree", () => {
 
     render(<RealFileTree client={client} workspaceId={workspaceId} label="OMP Studio" refreshToken={0} search="" gitStatus={gitStatus} {...noCreation} />);
 
-    const fileRow = await waitFor(() => {
-      const row = screen.getByText("main.ts").closest<HTMLDivElement>("[role=treeitem]");
-      expect(row).not.toBeNull();
-      return row!;
-    });
+    const dirRow = await screen.findByRole("treeitem", { name: "src 文件夹" });
+    expect(dirRow.querySelector(".fstat.m")).not.toBeNull();
+    expect(screen.queryByRole("treeitem", { name: "main.ts 文件" })).toBeNull();
+    fireEvent.click(dirRow);
+    const fileRow = await screen.findByRole("treeitem", { name: "main.ts 文件" });
     expect(fileRow.querySelector(".fstat.m")).not.toBeNull();
     expect(screen.getAllByText("已修改").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("未跟踪").closest(".fstat.u")).not.toBeNull();
-    const dirRow = screen.getByRole("treeitem", { name: "src 文件夹" });
-    expect(dirRow.querySelector(".fstat.m")).not.toBeNull();
     const untouched = screen.getByText("README.md").closest("[role=treeitem]");
     expect(untouched!.querySelector(".fstat")).toBeNull();
   });
@@ -261,16 +261,14 @@ describe("RealFileTree", () => {
       />,
     );
 
-    const fileRow = await waitFor(() => {
-      const row = screen.getByText("main.ts").closest<HTMLDivElement>("[role=treeitem]");
-      expect(row).not.toBeNull();
-      return row!;
-    });
+    const dirRow = await screen.findByRole("treeitem", { name: "src 文件夹" });
+    expect(dirRow.querySelector(".dot.red.pulse")).not.toBeNull();
+    expect(screen.queryByRole("treeitem", { name: "main.ts 文件" })).toBeNull();
+    fireEvent.click(dirRow);
+    const fileRow = await screen.findByRole("treeitem", { name: "main.ts 文件" });
     expect(fileRow.querySelector(".dot.red.pulse")).not.toBeNull();
     expect(fileRow.querySelector('[aria-label="读取中"]')).not.toBeNull();
     expect(fileRow.querySelector(".dot.green")).toBeNull();
-    const dirRow = screen.getByRole("treeitem", { name: "src 文件夹" });
-    expect(dirRow.querySelector(".dot.red.pulse")).not.toBeNull();
     const untouched = screen.getByText("README.md").closest("[role=treeitem]");
     expect(untouched!.querySelector(".live")).toBeNull();
   });
@@ -496,7 +494,7 @@ describe("RealFileTree", () => {
     fireEvent.click(moreButtons[1]!);
     const menu = screen.getByRole("menu");
     expect(menu.className).toContain("explorer-file-popover");
-    for (const label of ["打开", "打开方式", "在资源管理器中打开", "复制绝对路径", "复制相对路径", "添加上下文"]) {
+    for (const label of ["打开", "打开方式", revealInFileManager, "复制绝对路径", "复制相对路径", "添加上下文"]) {
       expect(screen.getByRole("menuitem", { name: label })).toBeTruthy();
     }
 
@@ -538,7 +536,7 @@ describe("RealFileTree", () => {
     fireEvent.click(screen.getByRole("button", { name: /更多操作/ }));
     expect((screen.getByRole("menuitem", { name: "打开" }) as HTMLButtonElement).disabled).toBe(false);
     expect((screen.getByRole("menuitem", { name: "使用系统应用打开" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole("menuitem", { name: "在资源管理器中打开" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("menuitem", { name: revealInFileManager }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("menuitem", { name: "复制绝对路径" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("menuitem", { name: "打开方式" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("menuitem", { name: "复制相对路径" }) as HTMLButtonElement).disabled).toBe(false);

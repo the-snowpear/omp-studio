@@ -1,4 +1,5 @@
 import { StudioDomainError } from "../domain-error";
+import { runtimeText } from "../locale";
 import * as crypto from "node:crypto";
 import { buildSkillPromptMessage, parseSkillInvocation } from "../../extensibility/skills";
 import { renderFileSlashCommand, type FileSlashCommand } from "../../extensibility/slash-commands";
@@ -37,6 +38,21 @@ export interface StudioOperatorCommandManifest {
 const UPSTREAM_COMMIT = "95ebe3e61da61c2d6e1bfaee8e95f604db5312f0";
 const STUDIO_SESSION_TITLE_ENSURE_ID = "studio.session-title.ensure";
 const DESTRUCTIVE = new Set(["delete", "drop", "clear", "fork"]);
+const CHAT_BUILTINS = new Set([
+	"new",
+	"clear",
+	"compact",
+	"btw",
+	"delete",
+	"drop",
+	"export",
+	"model",
+	"switch",
+	"sampling",
+	"fork",
+	"branch",
+	"rewind",
+]);
 const READ_ONLY = new Set(["help", "version", "stats", "models", "tree", "branch", "goal"]);
 
 export class StudioCommandManifestError extends StudioDomainError {
@@ -81,7 +97,8 @@ export class StudioCommandManifestService {
 			setSlashCommands: (commands: FileSlashCommand[]) => this.session.setSlashCommands?.(commands),
 			sessionManager: this.session.sessionManager,
 		};
-		for (const command of await buildAvailableSlashCommands(availableSession)) {
+		const loadFileCommands = this.session.isChatMode ? async () => [] : undefined;
+		for (const command of await buildAvailableSlashCommands(availableSession, loadFileCommands)) {
 			if (command.source === "builtin") continue;
 			commands.push({
 				id: `${manifestSource(command.source)}.${command.name}`,
@@ -128,6 +145,12 @@ export class StudioCommandManifestService {
 		}
 		const argumentText = normalizeArguments(args);
 		if (commandId === STUDIO_SESSION_TITLE_ENSURE_ID) return await this.#ensureSessionTitle(argumentText);
+		if (this.session.isChatMode && command && !CHAT_BUILTINS.has(command.name)) {
+			throw new StudioCommandManifestError(
+				"COMMAND_UNKNOWN",
+				runtimeText("纯对话不支持此命令。", "This command is unavailable in Chat."),
+			);
+		}
 		if (!command && descriptor !== undefined) return await this.#invokeDynamic(descriptor, argumentText);
 		if (!command) throw new StudioCommandManifestError("COMMAND_UNKNOWN", `Unknown operator command ${commandId}`);
 		if (!command.handle) {

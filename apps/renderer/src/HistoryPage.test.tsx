@@ -1,8 +1,9 @@
 /** @vitest-environment jsdom */
 
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { QueryInput, SessionHistoryEntry, SessionHistoryReadModel, StudioClient } from "@omp-studio/client-contract";
+import type { QueryInput, SessionHistoryEntry, SessionHistoryReadModel, StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import type { NativeHistoryContext } from "./history/NativeArchivePane";
 import { HistoryPage } from "./HistoryPage";
 import { I18nProvider } from "./i18n";
@@ -366,4 +367,25 @@ describe("HistoryPage batch unarchive", () => {
       expect(screen.getByText(row.title).closest(".hist-row")?.textContent).toContain("已完成");
     }
   });
+});
+
+it("filters the preview catalog to Chat and opens the selected conversation", async () => {
+  localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+  const group = vi.fn(), open = vi.fn();
+  const view = (workspaceId: WorkspaceId) => <I18nProvider forcedLanguage="en"><PreviewModeProvider switchEnabled><HistoryPage
+    workspaceId={workspaceId}
+    groups={[{ id: CHAT_WORKSPACE_ID, name: "Chat" }, { id: "p1", name: "omp-web" }]}
+    onGroupChange={group} onOpenPreviewThread={open} onRoute={() => undefined} onSelectThread={() => undefined}
+  /></PreviewModeProvider></I18nProvider>;
+  const { rerender } = render(view("p1" as WorkspaceId));
+  expect(screen.getByText("Track upstream pi-web updates to omp-web")).toBeTruthy();
+  fireEvent.click(screen.getByRole("combobox", { name: "Conversation type" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Chat" }));
+  expect(group).toHaveBeenCalledWith(CHAT_WORKSPACE_ID);
+  rerender(view(CHAT_WORKSPACE_ID));
+  fireEvent.click(screen.getByRole("combobox", { name: "Conversation type" }));
+  fireEvent.click(await screen.findByRole("option", { name: "All in this workspace" }));
+  expect(screen.queryByText("Track upstream pi-web updates to omp-web")).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: /An invitation to the book club/ }));
+  expect(open).toHaveBeenCalledWith("chat-writing");
 });

@@ -1,3 +1,4 @@
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { useRef } from "react";
 import { useOwnerRef, useOwnerState, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
 import type { Dispatch, SetStateAction } from "react";
@@ -22,10 +23,11 @@ interface useSessionRenameInput {
   refreshHistoryAfterTitle: (workspaceId?: WorkspaceId) => Promise<SessionHistoryReadModel | undefined>;
   patchSessionHistoryMetadata: (sessionId: SessionId, patch: SessionHistoryMetadataPatch) => void;
   setShellNotice: Dispatch<SetStateAction<{ text: string; icon: IconName; } | null>>;
+  renameChat: (sessionId: SessionId, title: string) => Promise<string>;
   ensureWorkspaceActive: (workspaceId?: WorkspaceId) => Promise<void>;
 }
 
-export function useSessionRename({ renameTargetSessionId, selected, renameTargetWorkspaceId, threadTitle, workspaceActionQueue, snapshot, can, client, refreshHistoryAfterTitle, patchSessionHistoryMetadata, setShellNotice, ensureWorkspaceActive }: useSessionRenameInput) {
+export function useSessionRename({ renameTargetSessionId, selected, renameTargetWorkspaceId, threadTitle, workspaceActionQueue, snapshot, can, client, refreshHistoryAfterTitle, patchSessionHistoryMetadata, setShellNotice, ensureWorkspaceActive, renameChat }: useSessionRenameInput) {
   const { resolvedLanguage } = useI18n();
   const { scope, isCurrent } = useSessionLifetime();
   const zhRef = useRef(resolvedLanguage === "zh");
@@ -55,21 +57,33 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
     void workspaceActionQueue.enqueue(async () => {
       if (!isCurrent()) return;
       const zh = zhRef.current;
+      const finishRename = (title: string) => {
+        if (!isCurrent()) return;
+        setShellNotice({
+          text: zhRef.current ? `已重命名为「${title}」` : `Renamed to "${title}"`,
+          icon: "check",
+        });
+        setRenameOpen(false);
+      };
       try {
         const context = renameContextRef.current;
         const targetSessionId = context?.sessionId ?? renameTargetSessionId;
         const targetThreadId = context?.threadId ?? selected?.threadId;
         const targetWorkspaceId = context?.workspaceId ?? renameTargetWorkspaceId;
+        if (targetWorkspaceId === CHAT_WORKSPACE_ID && targetSessionId) {
+          const title = await renameChat(targetSessionId, next);
+          if (!isCurrent()) return;
+          patchSessionHistoryMetadata(targetSessionId, { title });
+          await refreshHistoryAfterTitle(targetWorkspaceId);
+          finishRename(title);
+          return;
+        }
         if (!generate && targetSessionId && snapshot?.sessionId && can("session.history.rename")) {
           const handle = await client.command("session.history.rename", { sessionId: snapshot.sessionId, targetSessionId, title: next });
           const outcome = await waitReceipt<{ result: { targetSessionId: string; title: string } }>(client, handle.requestId);
           patchSessionHistoryMetadata(targetSessionId, { title: outcome.result.title });
           await refreshHistoryAfterTitle(targetWorkspaceId);
-          setShellNotice({
-            text: zh ? `已重命名为「${outcome.result.title}」` : `Renamed to "${outcome.result.title}"`,
-            icon: "check",
-          });
-          setRenameOpen(false);
+          finishRename(outcome.result.title);
           return;
         }
         let renamedSessionId = targetSessionId;
@@ -111,11 +125,7 @@ export function useSessionRename({ renameTargetSessionId, selected, renameTarget
           throw new Error(zh ? "重命名回执或历史记录未确认目标标题" : "Rename receipt or history did not confirm the target title");
         }
         if (renamedSessionId !== undefined) patchSessionHistoryMetadata(renamedSessionId, { title: confirmedTitle });
-        setShellNotice({
-          text: zh ? `已重命名为「${confirmedTitle}」` : `Renamed to "${confirmedTitle}"`,
-          icon: "check",
-        });
-        setRenameOpen(false);
+        finishRename(confirmedTitle);
       } catch (error) {
         setRenameError(hostErrorMessage(error, zh ? "重命名失败" : "Rename failed"));
       } finally {

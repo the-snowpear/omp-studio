@@ -214,7 +214,7 @@ function WorkspaceTreeNodes({
               />
             </span>
           </div>
-          <div className="tree-children" role="group">
+          {open && <div className="tree-children" role="group">
             {loadingPaths.has(node.path) ? (
               <div className="tree-row muted" style={{ ["--depth-pad" as string]: `${(depth + 1) * 14 + 6}px` } as CSSProperties} role="status">
                 <span className="tw" />
@@ -222,7 +222,7 @@ function WorkspaceTreeNodes({
                 <span className="fname ellipsis">{t("common.reading")}</span>
               </div>
             ) : node.children ? <WorkspaceTreeNodes nodes={node.children} depth={depth + 1} parentPath={node.path} expanded={expanded} loadingPaths={loadingPaths} activePath={activePath} registerNode={registerNode} createKind={createKind} createParentPath={createParentPath} createName={createName} createBusy={createBusy} createError={createError} createInputRef={createInputRef} onCreateNameChange={onCreateNameChange} onCreateSubmit={onCreateSubmit} onCreateCancel={onCreateCancel} onSelect={onSelect} onKeyDown={onKeyDown} onToggle={onToggle} onFile={onFile} onContext={onContext} onDrag={onDrag} fileMenu={fileMenu} fileActivity={fileActivity} {...(gitStatus !== undefined ? { gitStatus } : {})} /> : null}
-          </div>
+          </div>}
         </div>;
       }
       // 色与形是两个正交轴：ftype 只决定颜色（CSS 从 data-ftype 派生），

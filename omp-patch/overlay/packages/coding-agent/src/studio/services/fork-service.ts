@@ -1,3 +1,4 @@
+import { stat } from "node:fs/promises";
 import type { RichTextPart } from "@oh-my-pi/pi-wire";
 import type { StudioForkGrantsService } from "./fork-grants-service";
 import type { AgentSession } from "../../session/agent-session";
@@ -47,7 +48,23 @@ export class StudioForkService {
 		private readonly grants?: StudioForkGrantsService,
 	) {}
 
-	async fork(input: { mode?: SessionForkMode; targetId?: string } = {}): Promise<SessionForkResult> {
+	async fork(
+		input: { mode?: SessionForkMode; targetId?: string; studioTargetCwd?: string } = {},
+	): Promise<SessionForkResult> {
+		if (input.studioTargetCwd) {
+			if (!this.session.isChatMode) {
+				throw new StudioForkError(
+					"COMMAND_BLOCKED",
+					runtimeText("只能将纯对话分叉到项目。", "Only Chat sessions can be forked into a project."),
+				);
+			}
+			if (!(await stat(input.studioTargetCwd).catch(() => undefined))?.isDirectory()) {
+				throw new StudioForkError(
+					"INVALID_ARGUMENT",
+					runtimeText("分叉目标项目目录不可用。", "The target project directory is unavailable."),
+				);
+			}
+		}
 		const mode = input.mode ?? "head";
 		const manager = this.session.sessionManager;
 		const sourceSessionId = manager.getSessionId();
@@ -86,10 +103,12 @@ export class StudioForkService {
 				leafId = this.session.resolveForkLeaf(target.id);
 			}
 		}
-		// Both snapshots are synchronous. Later source values and messages stay source-only.
-		const offer = this.grants?.capture(leafId === null ? [] : manager.getBranch(leafId), editorRichText);
+		// Later source values and messages stay source-only.
+		const offer = input.studioTargetCwd
+			? undefined
+			: this.grants?.capture(leafId === null ? [] : manager.getBranch(leafId), editorRichText);
 		try {
-			const clone = await manager.cloneBranch(leafId, this.session.getSubagentTreeSpend());
+			const clone = await manager.cloneBranch(leafId, this.session.getSubagentTreeSpend(), input.studioTargetCwd);
 			if (!clone)
 				throw new StudioForkError(
 					"COMMAND_BLOCKED",

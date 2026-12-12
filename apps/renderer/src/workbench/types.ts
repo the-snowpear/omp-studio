@@ -47,13 +47,16 @@ export type ArchivePending =
 export type ThreadRowActionKind = "rename" | "pin" | "fork" | "handoff" | "compact" | "export";
 
 export type ShellChrome = {
+  chatAvailable?: boolean;
+  pureChat?: boolean;
+  onNewPureChat?: () => void;
+  onRenamePreviewChat?: (id: string, title: string) => void;
+  onContinueInProject?: (sessionId: string, title: string) => void;
   sessionCopyIdentity?: import("../composer/SessionReferences").SessionIdentity | undefined;
   collapsed: boolean;
   skillsOpen: boolean;
   explorerOpen: boolean;
-  /** 当前选中项目的会话列表是否展开（项目头 chevron 可收起，ver1/ver2 语义）。 */
-  projectListExpanded: boolean;
-  /** Real-mode project rows keep independent expansion state. */
+  /** Each directory owns its expansion, independent of the active draft. */
   expandedProjects: ReadonlySet<string>;
   /** Real-mode active history, keyed by opaque workspace id. */
   projectHistories: ProjectHistoryCache;
@@ -111,7 +114,7 @@ export type ShellChrome = {
   onDeleteProvisionalThread: (thread: ProvisionalProjectThread) => void;
   onDeletePreviewThread: (threadId: string) => void;
   /** 顶栏「对话选项」：打开重命名对话框（builtin.rename，标题持久化到会话槽）。 */
-  onRenameThread: () => void;
+  onRenameThread: (target?: { sessionId: SessionId; workspaceId: WorkspaceId; title: string }) => void;
   /** 顶栏「对话选项」：Fork 当前会话（session.fork，Runtime 身份切换）。 */
   onForkThread: () => void;
   /** 顶栏「对话选项」：后台生成会话交接摘要。 */

@@ -7,6 +7,8 @@ import { DockPanelMeter, type PanelMeter } from "../dock/panelMeters";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
+import { useConversationView } from "../conversationWorkspace/Context";
+import { previewChatInspector } from "../preview/chatModePreview";
 import { PREVIEW_CONTEXT_CARD } from "../preview/contextCardPreview";
 import { useViewedSessionTelemetry, type ViewedSessionTelemetryState } from "../telemetry/useViewedSessionTelemetry";
 import "./contextCard.css";
@@ -173,6 +175,7 @@ export function ContextCard({ context, status = "live", source, demo = false, on
 }
 
 type ContextSourceProps = {
+  chat?: boolean;
   client: StudioClient;
   viewedSessionId: SessionId | undefined;
   liveSessionId: SessionId | undefined;
@@ -189,7 +192,7 @@ type ContextSourceProps = {
   compactionRefreshKey?: string | undefined;
 };
 
-export function ContextDockCard({ client, visible, viewedSessionId, liveSessionId, liveTelemetry, refreshToken, onOpenDetails, onCompact, compactDisabled, compacting, viewedThreadId, compactionAvailable = false, previewSessionId, compactionRefreshKey, queueInstead, render }: ContextSourceProps & {
+export function ContextDockCard({ chat, client, visible, viewedSessionId, liveSessionId, liveTelemetry, refreshToken, onOpenDetails, onCompact, compactDisabled, compacting, viewedThreadId, compactionAvailable = false, previewSessionId, compactionRefreshKey, queueInstead, render }: ContextSourceProps & {
   visible: boolean;
   render?: (card: ReactNode, context: ContextUsage | null | undefined) => ReactNode;
 }) {
@@ -197,7 +200,11 @@ export function ContextDockCard({ client, visible, viewedSessionId, liveSessionI
   const view = useViewedSessionTelemetry({ client: preview ? null : client, preview, enabled: visible, viewedSessionId, liveSessionId, liveTelemetry, ...(refreshToken === undefined ? {} : { refreshToken }) });
   // Native context bodies belong to the active Runtime; archive reads only supply usage.
   const canInspect = preview || viewedSessionId === undefined || viewedSessionId === liveSessionId;
-  const context = preview ? PREVIEW_CONTEXT_CARD : view.telemetry?.context;
+  const conversation = useConversationView();
+  const { resolvedLanguage } = useI18n();
+  const context = preview
+    ? chat ? previewChatInspector(previewSessionId, conversation?.document.ref.chatSystemPrompt, resolvedLanguage === "zh").context : PREVIEW_CONTEXT_CARD
+    : view.telemetry?.context;
   const sessionId = preview ? previewSessionId ?? "preview-context" : viewedSessionId ?? liveSessionId;
   const compaction = useSessionCompaction({ client, sessionId, threadId: viewedThreadId, liveSessionId, enabled: compactionAvailable,
     visible, preview, contextWindow: context?.contextWindow, refreshKey: compactionRefreshKey });

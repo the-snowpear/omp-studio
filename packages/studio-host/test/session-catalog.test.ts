@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
-import { appendFile, mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { CHAT_SYSTEM_PROMPT_MAX_BYTES, CHAT_WORKSPACE_ID } from "@omp-studio/studio-protocol";
 import {
   defaultOmpSessionsRoot,
   scanSessionCatalog,
+  StudioSessionArchiveReader,
+  StudioSessionArchiveService,
+  StudioSessionDeleteService,
   SESSION_PIN_ID_MAX_CHARS,
   SESSION_PINS_MAX_BYTES,
   SESSION_PINS_MAX_ENTRIES,
@@ -22,6 +26,12 @@ async function sessionFile(
   const path = join(directory, `${name}.jsonl`);
   await writeFile(path, `${JSON.stringify(header)}\n${JSON.stringify({ type: "message", message: { role: "user", content: "secret body" } })}\n`);
   return path;
+}
+
+function fixedTitleSlot(title: string): string {
+  const slot = { type: "title", v: 1, title, updatedAt: "2026-08-24T00:00:00.000Z", pad: "" };
+  slot.pad = " ".repeat(255 - Buffer.byteLength(JSON.stringify(slot)));
+  return JSON.stringify(slot) + "\n";
 }
 
 test("catalog keeps persisted approval waits beyond the title prefix and clears nested waits on parent repair", async () => {
@@ -425,17 +435,12 @@ test("session catalog prefers live title slots and title_change entries over sta
   await mkdir(project, { recursive: true });
 
   // Case 1: Fixed-width 256-byte title slot updated in place while file size and mtime stay identical.
-  const fixedSlot = (title: string): string => {
-    const base = JSON.stringify({ type: "title", v: 1, title, updatedAt: "2026-08-24T00:00:00.000Z", pad: "" });
-    const pad = " ".repeat(Math.max(0, 255 - Buffer.byteLength(base, "utf8")));
-    return `${JSON.stringify({ type: "title", v: 1, title, updatedAt: "2026-08-24T00:00:00.000Z", pad })}\n`;
-  };
   const liveFile = join(project, "live-slot.jsonl");
   const restLines = [
     JSON.stringify({ type: "session", id: "slot-session", timestamp: "2026-08-24T00:00:00.000Z", studioOrigin: "studio-host" }),
     JSON.stringify({ type: "message", message: { role: "user", content: "review session title pipeline" } }),
   ].join("\n") + "\n";
-  await writeFile(liveFile, fixedSlot("") + restLines);
+  await writeFile(liveFile, fixedTitleSlot("") + restLines);
   const { utimes } = await import("node:fs/promises");
   const fixedTime = new Date("2026-08-24T00:00:05.000Z");
   await utimes(liveFile, fixedTime, fixedTime);
@@ -443,7 +448,7 @@ test("session catalog prefers live title slots and title_change entries over sta
   const initialScan = await scanSessionCatalog({ sessionsRoot: root });
   assert.equal(initialScan.sessions.find((entry) => entry.sessionId === "slot-session")?.title, undefined);
 
-  await writeFile(liveFile, fixedSlot("Updated in-place slot title") + restLines);
+  await writeFile(liveFile, fixedTitleSlot("Updated in-place slot title") + restLines);
   await utimes(liveFile, fixedTime, fixedTime);
 
   const updatedScan = await scanSessionCatalog({ sessionsRoot: root });
@@ -532,3 +537,60 @@ test("catalog caches old untitled sessions and empty shells while refreshing act
     await fsPromises.rm(root, { recursive: true, force: true });
   }
 });
+
+test("a Chat whose header ends at the prefix boundary remains visible after its first message", async t => {
+  const sessionsRoot = await mkdtemp(join(tmpdir(), "omp-studio-chat-boundary-"));
+  t.after(() => rm(sessionsRoot, { recursive: true, force: true }));
+  const title = fixedTitleSlot("At the boundary");
+  const header = { type: "session", id: "boundary", studioOrigin: "studio-host", studioSessionKind: "chat",
+    studioChatSystemPrompt: { mode: "custom", text: "" } };
+  const remaining = 64 * 1024 - Buffer.byteLength(title + JSON.stringify(header) + "\n");
+  // JSON encodes a control character as six bytes. Fill the rest with literal ASCII.
+  header.studioChatSystemPrompt.text = "\u0001".repeat(Math.floor(remaining / 6)) + "x".repeat(remaining % 6);
+  const file = join(sessionsRoot, "boundary.jsonl");
+  await writeFile(file, title + JSON.stringify(header) + "\n");
+  assert.deepEqual((await scanSessionCatalog({ sessionsRoot })).sessions, []);
+  await appendFile(file, JSON.stringify({ type: "message", message: { role: "user", content: "hello" } }) + "\n");
+  assert.deepEqual((await scanSessionCatalog({ sessionsRoot })).sessions.map(row => row.sessionId), ["boundary"]);
+});
+
+for (const hasTitleSlot of [false, true]) {
+  test(`a Chat with a long custom prompt can be located, archived, read and deleted (title slot: ${hasTitleSlot})`, async t => {
+    const root = await mkdtemp(join(tmpdir(), "omp-studio-chat-catalog-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const cwd = join(root, "chat", "work");
+    const sessionsRoot = join(root, "sessions");
+    const archiveRoot = join(root, "archive");
+    await mkdir(cwd, { recursive: true });
+    await mkdir(sessionsRoot);
+    const sessionId = "chat-long-prompt";
+    const transcript = join(sessionsRoot, sessionId + ".jsonl");
+    const titleSlot = hasTitleSlot ? fixedTitleSlot("Long custom prompt") : "";
+    await writeFile(transcript, titleSlot + [
+      { type: "session", id: sessionId, version: 3, cwd, studioOrigin: "studio-host", studioSessionKind: "chat",
+        studioChatSystemPrompt: { mode: "custom", text: "\u0001".repeat(CHAT_SYSTEM_PROMPT_MAX_BYTES) } },
+      { type: "message", id: "m1", parentId: null, message: { role: "user", content: "hello" } },
+    ].map(record => JSON.stringify(record)).join("\n") + "\n");
+    const settings = { sessionsRoot, archiveRoot, allowedCwd: cwd };
+    const workspaces = [{ workspaceId: CHAT_WORKSPACE_ID, canonicalPath: cwd }];
+    const located = await scanSessionCatalog({ sessionsRoot, archiveRoot,
+      locate: { sessionId: "chat-long", allowPrefix: true, workspaces },
+    });
+    assert.deepEqual(located.sessions.map(row => [row.sessionId, row.workspaceId, row.sessionKind]), [
+      [sessionId, CHAT_WORKSPACE_ID, "chat"],
+    ]);
+    assert.equal("chatSystemPrompt" in located.sessions[0]!, false);
+
+    const archive = new StudioSessionArchiveService(settings);
+    await archive.archive(sessionId, { skipWriteGrace: true });
+    await assert.rejects(() => lstat(transcript), { code: "ENOENT" });
+    const reader = new StudioSessionArchiveReader(settings);
+    const page = await reader.readPage({ sessionId });
+    assert.equal(page.items.length, 1);
+    assert.equal(page.items[0]?.kind, "message");
+    assert.equal((await scanSessionCatalog(settings)).sessions[0]?.sessionKind, "chat");
+
+    await new StudioSessionDeleteService(settings).delete(sessionId, { archivedOnly: true });
+    assert.deepEqual((await scanSessionCatalog(settings)).sessions, []);
+  });
+}

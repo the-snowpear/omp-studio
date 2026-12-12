@@ -5,7 +5,7 @@ import type { Dirent } from "node:fs";
 import type { SessionPurgeResult } from "@omp-studio/studio-protocol";
 import type { SessionPurgeInput } from "./session-purge-maintenance.js";
 
-import { readGunzipPrefix } from "./gzip-file.js";
+import { readSessionHeaderPrefix, SESSION_HEADER_PREFIX_BYTES } from "./session-header-prefix.js";
 import {
   SESSION_PINS_MAX_BYTES,
   SESSION_PINS_MAX_ENTRIES,
@@ -18,7 +18,6 @@ import { sameWorkspacePath } from "./workspace-path.js";
 const SESSION_SUFFIX = ".jsonl";
 const COMPRESSED_SESSION_SUFFIX = ".jsonl.gz";
 const SESSION_PINS_FILENAME = "session-pins.json";
-const HEADER_PREFIX_BYTES = 64 * 1024;
 const DEFAULT_MAX_SCAN_FILES = 20_000;
 
 export type SessionDeleteServiceErrorCode =
@@ -316,21 +315,10 @@ async function readSessionHeaderForDelete(
 ): Promise<{ id: string; cwd?: string } | undefined> {
   let text: string;
   try {
-    if (compressed) {
-      const prefix = await readGunzipPrefix(file, HEADER_PREFIX_BYTES, Number.MAX_SAFE_INTEGER);
-      text = prefix.toString("utf8");
-    } else {
-      const metadata = await lstat(file);
-      if (!metadata.isFile() || metadata.isSymbolicLink()) return undefined;
-      const handle = await open(file, "r");
-      try {
-        const buffer = Buffer.alloc(Math.min(HEADER_PREFIX_BYTES, metadata.size));
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-        text = buffer.subarray(0, bytesRead).toString("utf8");
-      } finally {
-        await handle.close();
-      }
-    }
+    const metadata = await lstat(file);
+    if (!metadata.isFile() || metadata.isSymbolicLink()) return undefined;
+    const limit = compressed ? SESSION_HEADER_PREFIX_BYTES : Math.min(SESSION_HEADER_PREFIX_BYTES, metadata.size);
+    text = await readSessionHeaderPrefix(file, limit, Number.MAX_SAFE_INTEGER);
   } catch {
     return undefined;
   }

@@ -64,6 +64,7 @@ export * as selectiveCommit from "./contracts/selective-commit";
 export * as sessionCompaction from "./contracts/session-compaction";
 export * as sessionCompression from "./contracts/session-compression";
 export * as sessionGui from "./contracts/session-gui";
+export * as sessionKind from "./contracts/session-kind";
 export * as sessionLifecycle from "./contracts/session-lifecycle";
 export * as sessionOptions from "./contracts/session-options";
 export * as sessionOwner from "./contracts/session-owner";

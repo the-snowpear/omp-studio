@@ -2,9 +2,9 @@
 import { lstat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { redactText, type HostRuntimeHelloView, type HostRuntimeUnavailable } from "@omp-studio/host-client-api";
-import { StudioBridgeHandshakeError, ensurePrivateSocketDirectory } from "@omp-studio/studio-host";
+import { StudioBridgeHandshakeError, StudioHostError, ensurePrivateSocketDirectory } from "@omp-studio/studio-host";
 import { desktopSocketTmpRoot } from "./platform/desktop-paths.js";
-import type { OperatorCommandManifest, SessionBinding, StudioHelloResponse } from "@omp-studio/studio-protocol";
+import { CHAT_SYSTEM_PROMPT_MAX_BYTES, type ChatSystemPromptConfig, type OperatorCommandManifest, type SessionBinding, type StudioHelloResponse } from "@omp-studio/studio-protocol";
 import type { RuntimeUnavailableCode } from "@omp-studio/client-contract";
 import { desktopText } from "./desktop-language-shared.js";
 import type { DesktopRuntimeSession } from "./host-composition.js";
@@ -36,6 +36,20 @@ export function boundSessionSnapshot(session: DesktopRuntimeSession | undefined)
   const snapshot = session?.controller.publication()?.snapshot;
   return hello && snapshot && hello.runtimeId === snapshot.runtimeId && hello.runtimeEpoch === snapshot.runtimeEpoch
     ? snapshot : undefined;
+}
+
+/** The launch boundary owns the private custom-prompt file and its byte limit. */
+export function normalizeChatSystemPrompt(input: ChatSystemPromptConfig | undefined): ChatSystemPromptConfig {
+  if (input === undefined) return { mode: "default" };
+  if (input?.mode === "default" || input?.mode === "none") return { mode: input.mode };
+  if (input?.mode === "custom" && typeof input.text === "string") {
+    const text = input.text.trim();
+    if (text && Buffer.byteLength(text, "utf8") <= CHAT_SYSTEM_PROMPT_MAX_BYTES) return { mode: "custom", text };
+  }
+  throw new StudioHostError("INVALID_ARGUMENT", desktopText(
+    "请选择默认、空或自定义系统提示词。自定义文本须非空且不超过 32 KiB。",
+    "Choose a default, empty, or custom system prompt. Custom text must be non-empty and at most 32 KiB.",
+  ));
 }
 
 export function helloView(hello: StudioHelloResponse, classification: SessionBinding["classification"]): HostRuntimeHelloView {

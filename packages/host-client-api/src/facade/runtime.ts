@@ -71,9 +71,10 @@ type SemanticCommandName = "session.create" | "session.resume" | "session.drop" 
  * desktop seam injects (staged transfers, resolved paths) out of client hands.
  */
 function rejectPrivateOperationFields(commandName: CommandName, input: unknown): void {
-  if (!isWorkbenchOperationKind(commandName) || input === null || typeof input !== "object") return;
-  if ("inputTransfers" in input || "targetCwd" in input || "kind" in input ||
-      (commandName === "worktrees.session.resume.prepare" && "executionCwd" in input)) {
+  if (input === null || typeof input !== "object") return;
+  if ((commandName === "session.fork" && "studioTargetCwd" in input) ||
+      (isWorkbenchOperationKind(commandName) && ("inputTransfers" in input || "targetCwd" in input || "kind" in input ||
+        (commandName === "worktrees.session.resume.prepare" && "executionCwd" in input)))) {
     throw clientError("INVALID_ARGUMENT", `${commandName} input is invalid: Private operation fields are not client inputs`);
   }
 }

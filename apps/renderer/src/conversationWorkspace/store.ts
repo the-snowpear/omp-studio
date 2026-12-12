@@ -1,5 +1,6 @@
 import { conversationDockScope, conversationDocumentMemoryKey, conversationKey, conversationVisible, type ConversationDocument, type ConversationRef, type ConversationView, type ConversationWorkspaceLayout, type MountedConversationView, type Rect } from "./model";
 import { conversationPanelId, type DockPinMode, type DockTarget } from "../dock/types";
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { SessionHistoryEntry, WorkspaceListReadModel } from "@omp-studio/client-contract";
 import { ProjectHistoryStore } from "../sidebar/useProjectHistories";
 import { ProvisionalThreadStore } from "../sidebar/provisionalThread";
@@ -19,6 +20,10 @@ const initial = (): WorkspaceMetadata => ({ version: 4, coordinateVersion: 1, do
 const asView = (record: WorkbenchWindow): ConversationView => ({ id: record.id, documentId: record.content.documentId, placement: record.placement, rect: record.rect, minimized: record.minimized, maximized: record.maximized, pin: record.pin, ...(record.nativeRect ? { nativeRect: record.nativeRect } : {}), restoreSnap: record.restoreSnap });
 const conversationRefEqual = (first: ConversationRef, second: ConversationRef): boolean =>
   first.targetId === second.targetId
+  && first.agentWorkspaceId === second.agentWorkspaceId
+  && first.sessionKind === second.sessionKind
+  && first.chatSystemPrompt?.mode === second.chatSystemPrompt?.mode
+  && first.chatSystemPrompt?.text === second.chatSystemPrompt?.text
   && first.workspaceId === second.workspaceId
   && first.sessionId === second.sessionId
   && first.draftId === second.draftId
@@ -361,7 +366,9 @@ export class ConversationWorkspaceStore {
   }
   /** A new draft window that keeps the owner's project and connection (the active conversation by default). */
   openNewWindow(owner = this.state.documents.find(doc => doc.id === this.state.activeDocumentId), options?: { noContextFiles?: boolean }) {
-    return this.open({ targetId: owner?.ref.targetId ?? null, workspaceId: owner?.ref.workspaceId, previewProjectId: owner?.ref.previewProjectId, draftId: createDraftId(), ...(options?.noContextFiles ? { noContextFiles: true } : {}) }, "float", this.nextWindowRect());
+    return this.open({ targetId: owner?.ref.targetId ?? null, workspaceId: owner?.ref.workspaceId, previewProjectId: owner?.ref.previewProjectId,
+      sessionKind: owner?.ref.sessionKind, agentWorkspaceId: owner?.ref.agentWorkspaceId,
+      draftId: createDraftId(), ...(options?.noContextFiles ? { noContextFiles: true } : {}) }, "float", this.nextWindowRect());
   }
   /** /new changes this view's conversation, retaining its window and workspace tools. */
   startDraftInView(viewId: string, transfer?: (previousDocumentId: string, documentId: string) => void, title?: string, options?: { noContextFiles?: boolean }): string {
@@ -369,7 +376,7 @@ export class ConversationWorkspaceStore {
       const owner = this.documentFor(viewId)!;
       const tools = this.hosts.existing(owner.id)?.tools?.store;
       const ref: ConversationRef = { targetId: owner.ref.targetId, workspaceId: owner.ref.workspaceId ?? tools?.getSnapshot().scope.project ?? undefined,
-        draftId: createDraftId(), ...(options?.noContextFiles ? { noContextFiles: true } : {}), ...(this.demo ? { previewProjectId: owner.ref.previewProjectId } : {}) };
+        sessionKind: owner.ref.sessionKind, agentWorkspaceId: owner.ref.agentWorkspaceId, draftId: createDraftId(), ...(options?.noContextFiles ? { noContextFiles: true } : {}), ...(this.demo ? { previewProjectId: owner.ref.previewProjectId } : {}) };
       tools?.prepareDraft(conversationDockScope(ref, ref.draftId!, this.demo), tools.newDraftLayout());
       this.updateDocument(owner.id, { toolsTransferred: true });
       this.activate(viewId);
@@ -395,6 +402,7 @@ export class ConversationWorkspaceStore {
   }
   open(ref: ConversationRef, placement: "current" | "float" = "current", rect?: Rect, title?: string): string {
     return this.batch(() => {
+      if (ref.workspaceId === CHAT_WORKSPACE_ID) ref = { ...ref, sessionKind: "chat" };
       if (this.demo && ref.draftId && ref.draftId !== "initial") ref = { ...ref, previewThreadId: "t0", previewProjectId: ref.workspaceId ?? this.documentFor(this.state.activeViewId)?.ref.previewProjectId };
       const key = conversationKey(ref);
       // Only the startup document defers to startupPage; an explicit open reveals the conversation, including cached documents.
@@ -441,7 +449,7 @@ export class ConversationWorkspaceStore {
     if (!current || !documentPatchChanged(current, patch)) return;
     this.batch(() => {
       const next = { ...current, ...patch };
-      if (patch.ref && current.initialWorkspaceId === undefined && current.ref.workspaceId !== undefined && current.ref.workspaceId !== patch.ref.workspaceId) {
+      if (patch.ref && current.ref.sessionKind === patch.ref.sessionKind && current.initialWorkspaceId === undefined && current.ref.workspaceId !== undefined && current.ref.workspaceId !== patch.ref.workspaceId) {
         next.initialWorkspaceId = current.ref.workspaceId;
       }
       const view = this.state.views.find(view => view.documentId === id);

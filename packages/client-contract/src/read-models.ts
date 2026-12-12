@@ -15,6 +15,7 @@ import type { ModelParameterValues, ModelParameterSources, ModelCatalogStatus } 
 
 import type {
   OperatorStateSnapshot,
+  SessionKind,
   SessionTitleSource,
   StudioRuntimeSettingsSnapshot,
   RuntimeRejectionCode,
@@ -228,6 +229,7 @@ export interface SessionHistoryEntry {
   readonly threadId: ThreadId;
   readonly environmentId: EnvironmentId;
   readonly sessionId?: SessionId;
+  readonly sessionKind?: SessionKind;
   /** Safe persisted title; absent while native OMP still considers the session untitled. */
   readonly title?: string;
   /** Safe summary snippet; never a path. */
@@ -263,6 +265,7 @@ export type ResidentSessionPhase = "idle" | "running" | "compacting" | "waiting"
 /** Public broker row for one resident Runtime session. */
 export interface ResidentSessionRow {
   readonly sessionId: SessionId;
+  readonly sessionKind?: SessionKind;
   readonly workspaceId: WorkspaceId;
   readonly phase: ResidentSessionPhase;
   readonly pendingMessages: number;
@@ -316,6 +319,8 @@ export interface WorkspaceRecord {
 export interface WorkspaceListReadModel {
   readonly workspaces: ReadonlyArray<WorkspaceRecord>;
   readonly activeWorkspaceId?: WorkspaceId;
+  /** Local Chat capability and identity. Its managed directory is kept private. */
+  readonly chatWorkspaceId?: WorkspaceId;
 }
 
 /** A workspace-relative Explorer node. Absolute browsing belongs to the separate fs.* contracts. */

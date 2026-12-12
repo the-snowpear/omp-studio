@@ -40,6 +40,14 @@ export function createDefaultLayout(): DockLayout {
   };
 }
 
+export function createChatLayout(): DockLayout {
+  const layout = createDefaultLayout();
+  layout.left.panels = [];
+  layout.rail = { ...layout.rail, panels: ["context"], mode: "compact", lastMode: "compact" };
+  layout.bottom.groups = [];
+  return layout;
+}
+
 /** Hidden panels deliberately have no live location; their return address is in hidden. */
 export function locatePanel(layout: DockLayout, id: PanelId): DockLocation | undefined {
   for (const region of ["left", "rail"] as const) {

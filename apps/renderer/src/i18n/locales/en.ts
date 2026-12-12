@@ -1,6 +1,9 @@
+import { chatComposerEn } from "../chatComposer";
 import type { LocaleDictionary } from "./zh";
 
 export const en: LocaleDictionary = {
+  chatComposer: chatComposerEn,
+  pureChat: { updateHost: "Update the local Host to open this Chat session.", group: "Chat", start: "Start a chat", continue: "Continue in a project…", continueHint: "Pick a project. This chat continues there as a new Agent session.", continueSource: "This chat", noProjects: "Open a local project before continuing this chat.", forkFailed: "Could not fork this chat" },
   conversationTree: {
     reasons: { unsafe_path: "Path cannot be restored safely", history_gap: "Change history is incomplete", binary_or_too_large: "Binary or oversized snapshot was not recorded", too_large: "File exceeds 8 MiB", binary: "Binary file has no recoverable text", unreadable: "File could not be read" },
     rewind: "Rewind to this message", forkUser: "Fork before this message", forkAssistant: "Fork from this reply", forkHead: "Fork current thread",

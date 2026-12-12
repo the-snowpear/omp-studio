@@ -276,7 +276,7 @@ export function ThreadActionMenuItems({ live, forkLive = live, busy, compacting,
   onPin?: (() => void) | undefined;
   pinned?: boolean | undefined;
   onFork: () => void;
-  onHandoff: () => void;
+  onHandoff?: (() => void) | undefined;
   onCompact: () => void;
   onExport: () => void;
   onHistory: () => void;
@@ -298,12 +298,12 @@ export function ThreadActionMenuItems({ live, forkLive = live, busy, compacting,
         {...(forkLive && !forkBusy ? {} : { title: reason })}
         onClick={onFork}
       >{t("shell.forkThread")}</MenuItem>
-      <MenuItem
+      {onHandoff && <MenuItem
         icon="handoff"
         disabled={!live || compacting}
         {...(live && !compacting ? {} : { title: reason })}
         onClick={onHandoff}
-      >{t("shell.handoffThread")}</MenuItem>
+      >{t("shell.handoffThread")}</MenuItem>}
       <div className="menu-sep" />
       <MenuItem
         icon="compact"

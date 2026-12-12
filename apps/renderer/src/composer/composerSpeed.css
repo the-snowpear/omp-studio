@@ -6,3 +6,17 @@
 
 .composer-speed .am-label { font-size:var(--fs-12); font-weight:var(--fw-medium); }
 .composer-speed .select { font-size:var(--fs-12); height:28px; }
+
+.composer-speed-tool { position: relative; flex: none; }
+.composer-speed-tool > summary { list-style: none; }
+.composer-speed-tool > summary::-webkit-details-marker { display: none; }
+.composer-speed-tool[open] > summary { background: var(--surface-active); }
+.composer-speed-menu {
+  position: absolute;
+  inset-block-end: calc(100% + var(--sp-4));
+  inset-inline-end: 0;
+  width: min(19rem, 80vw);
+  padding: var(--sp-12);
+  z-index: var(--z-menu);
+}
+.composer-speed-menu > .composer-speed { margin: 0; padding: 0; border: 0; }

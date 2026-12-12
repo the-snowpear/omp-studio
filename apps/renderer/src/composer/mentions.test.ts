@@ -6,6 +6,7 @@ import {
   createWorkspaceFileIndex,
   followWorkspaceFileIndex,
   filterMentions,
+  loadAbsoluteFileMentions,
   loadMentions,
   previewMentions,
   type WorkspaceEntry,
@@ -228,4 +229,23 @@ describe("loadMentions model triggers", () => {
 
     expect(calls()).toBe(1);
   });
+});
+
+
+it("completes Chat file references from only the typed absolute directory", async () => {
+  const list = vi.fn(async () => [
+    { name: "Report 2026.pdf", type: "file" as const, path: "D:/Research files/Report 2026.pdf" },
+    { name: "Reports", type: "dir" as const, path: "D:/Research files/Reports" },
+    { name: "other.docx", type: "file" as const, path: "D:/Research files/other.docx" },
+  ]);
+  expect(await loadAbsoluteFileMentions("Research files/Rep", list)).toEqual([]);
+  expect(list).not.toHaveBeenCalled();
+  const candidates = await loadAbsoluteFileMentions('"D:/Research files/Rep', list);
+  expect(list).toHaveBeenCalledWith("D:/Research files/");
+  expect(await loadAbsoluteFileMentions('"~/Research files/Rep', list)).toEqual(candidates);
+  expect(list).toHaveBeenLastCalledWith("~/Research files/");
+  expect(candidates).toMatchObject([
+    { kind: "file", path: "D:/Research files/Report 2026.pdf" },
+    { kind: "dir", appendSpace: false, insertText: '@"D:/Research files/Reports/' },
+  ]);
 });

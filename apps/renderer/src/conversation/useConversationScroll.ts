@@ -239,14 +239,12 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
     // Top-pinned surfaces (welcome) open at 0 — nothing else ever writes this
     // position, so a switch away from a bottom-pinned transcript lands the
     // welcome at its top instead of wherever the transcript was scrolled.
-    if (pin === "top") el.scrollTop = 0;
+    if (pin === "top") { el.scrollTop = 0; return; }
     if (doc === null || typeof ResizeObserver !== "function") return;
     const handleResize = () => {
       if (el.scrollHeight <= el.clientHeight + 1 && !isConversationReflowing(el)) {
-        if (pin === "bottom") {
-          pinned.current = true;
-          setFollow(true);
-        }
+        pinned.current = true;
+        setFollow(true);
         setHasNewContent(false);
       }
       if (pinned.current) {
@@ -269,21 +267,15 @@ export function useConversationScroll({ scrollerRef, identityKey, itemCount, loa
     if (pending !== null && !loadingOlder && (firstItemId(el) !== previousFirst.current || el.scrollHeight > pending.scrollHeight + 0.5)) {
       restoreAnchor(el, pending); anchor.current = null; return;
     }
-    const canScroll = el.scrollHeight > el.clientHeight + 1;
-    if (pin === "bottom" && pinned.current) {
+    if (pin === "top") return;
+    if (pinned.current) {
       stickToTail();
       setHasNewContent(false);
       return;
     }
     // Prepending older pages is not new content: flagging it pops "back to
     // latest" while the reader is deliberately moving away from the tail.
-    if (pin === "bottom" && !loadingOlder && anchor.current === null) {
-      if (canScroll && !pinned.current && distanceFromBottom(el) > AT_TAIL_PX) {
-        setHasNewContent(true);
-      } else {
-        setHasNewContent(false);
-      }
-    }
+    if (!loadingOlder && anchor.current === null) setHasNewContent(distanceFromBottom(el) > AT_TAIL_PX);
   }, [contentKey, itemCount, loadingOlder, pin, scrollerRef, stickToTail, settling]);
   return { follow, hasNewContent, onScroll, jumpToLatest, preparePrepend, detachFromLatest };
 }

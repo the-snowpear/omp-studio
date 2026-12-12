@@ -63,7 +63,6 @@ function baseChrome() {
     collapsed: false,
     skillsOpen: false,
     explorerOpen: false,
-    projectListExpanded: true,
     expandedProjects: new Set([String(workspaceId)]),
     provisionalThreads: [],
     activeProvisionalSessionId: undefined,
@@ -178,8 +177,10 @@ describe("AppSidebar thread row more menu", () => {
 
   it("keeps preview demo rows honest: session actions disabled, archive stays local", () => {
     const onArchivePreviewThread = vi.fn();
+    const base = baseChrome();
     const chrome = {
-      ...baseChrome(),
+      ...base,
+      expandedProjects: new Set([base.previewProjectId]),
       onArchivePreviewThread,
     } as unknown as ComponentProps<typeof AppSidebar>["chrome"];
     renderSidebar({ preview: true, chrome, state: baseState() });

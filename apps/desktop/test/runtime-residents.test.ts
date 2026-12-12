@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { HostRuntimeHelloView } from "@omp-studio/host-client-api";
+import { CHAT_WORKSPACE_ID } from "@omp-studio/studio-protocol";
+import type { DesktopChatWorkspace } from "../src/runtime-session-types.js";
 import { InMemorySessionLeaseStore } from "@omp-studio/studio-host";
 import type {
   CommandLedgerEntry,
@@ -59,11 +61,13 @@ function createHarness(options: {
   requiresModelFor?: string;
   unavailableWorkspace?: string;
   continuation?: { requested: string; actual: string; confirmed: boolean };
+  chatWorkspace?: DesktopChatWorkspace;
 } = {}) {
   let nextFresh = 0;
   let commitSeq = 0;
   const stopped: string[] = [];
   const starts: Array<{ sessionId: string; model?: string }> = [];
+  const permissions: Array<{ sessionId: string; persist?: boolean }> = [];
   const launches: Array<{ sessionId: string; cwd?: string; allowRelocation?: boolean }> = [];
   const leases = new InMemorySessionLeaseStore();
   const snapshots = new Map<string, OperatorStateSnapshot>();
@@ -74,11 +78,16 @@ function createHarness(options: {
     snapshot: snapshots.get(sessionId)!,
     terminalOutcomes,
   });
-  const workerPortFactory = ({ resumeSessionId, model, allowRelocation, nextRuntimeEpoch }: Parameters<NonNullable<DesktopRuntimeSessionPortOptions["workerPortFactory"]>>[0]): DesktopRuntimeSessionPort => {
+  const workerPortFactory = ({ resumeSessionId, model, allowRelocation, sessionKind, chatSystemPrompt, nextRuntimeEpoch }: Parameters<NonNullable<DesktopRuntimeSessionPortOptions["workerPortFactory"]>>[0]): DesktopRuntimeSessionPort => {
     const continuation = options.continuation?.requested === resumeSessionId ? options.continuation : undefined;
     const sessionId = continuation?.actual ?? resumeSessionId ?? `fresh-${++nextFresh}`;
     const epoch = nextRuntimeEpoch();
-    snapshots.set(sessionId, { ...baseSnapshot(sessionId, epoch), ...(continuation?.confirmed ? { resumedFromSessionId: resumeSessionId! } : {}) });
+    const storedPrompt = snapshots.get(sessionId)?.chatSystemPrompt;
+    const prompt = chatSystemPrompt ?? storedPrompt;
+    snapshots.set(sessionId, { ...baseSnapshot(sessionId, epoch),
+      ...(sessionKind === "chat" ? { sessionKind, ...(prompt === undefined ? {} : { chatSystemPrompt: prompt }) } : {}),
+      ...(continuation?.confirmed ? { resumedFromSessionId: resumeSessionId! } : {}),
+    });
     const sessionListeners = new Set<(value: FakePublication) => void>();
     listeners.set(sessionId, sessionListeners);
     let alive = true;
@@ -91,14 +100,20 @@ function createHarness(options: {
     const session = {
       controller: {
         publication: currentPublication,
-        invoke: async (request: { requestId: string; operation: StudioOperation }): Promise<StudioReceipt> => ({
-          type: "studio.receipt",
-          requestId: request.requestId,
-          runtimeEpoch: epoch,
-          stateVersion: 1,
-          status: "completed",
-          result: {},
-        } as StudioReceipt),
+        invoke: async (request: { requestId: string; operation: StudioOperation }): Promise<StudioReceipt> => {
+          if (request.operation.kind === "permissions.mode.set") {
+            const { persist } = request.operation;
+            permissions.push({ sessionId, ...(persist === undefined ? {} : { persist }) });
+          }
+          return {
+            type: "studio.receipt",
+            requestId: request.requestId,
+            runtimeEpoch: epoch,
+            stateVersion: 1,
+            status: "completed",
+            result: {},
+          } as StudioReceipt;
+        },
       },
       hello: () => alive ? ({ runtimeId: `runtime-${sessionId}`, runtimeEpoch: epoch, classification: "managed" } satisfies HostRuntimeHelloView) : undefined,
       capabilityManifest: () => undefined,
@@ -126,6 +141,7 @@ function createHarness(options: {
   };
   const port = createDesktopRuntimeSessionPort({
     ownerId: "resident-test",
+    ...(options.chatWorkspace ? { chatWorkspace: options.chatWorkspace } : {}),
     sessionLeaseStore: leases,
     ...(options.maxResidentSessions === undefined ? {} : { maxResidentSessions: options.maxResidentSessions }),
     ...(options.idleWorkerTtlMs === undefined ? {} : { idleWorkerTtlMs: options.idleWorkerTtlMs }),
@@ -141,7 +157,7 @@ function createHarness(options: {
     const current = makePublication(sessionId, terminalOutcomes);
     for (const listener of listeners.get(sessionId) ?? []) listener(current);
   };
-  return { port, snapshots, publish, stopped, starts, launches, leases };
+  return { port, snapshots, publish, stopped, starts, launches, leases, permissions };
 }
 
 const context = {
@@ -343,4 +359,36 @@ test("native PTY demand notifies once per wait and respects the runtime notifica
     harness.publish("fresh-1", { ptyInputWaits: [wait] });
     assert.deepEqual(notifications, ["console-input", "console-input"]);
   } finally { await harness.port.stop(); }
+});
+
+test("Chat launch and recovery keep the active project and stay outside approval sync", async () => {
+  const cwd = "C:/profile/chat/work";
+  const { port, launches, stopped, permissions } = createHarness({ chatWorkspace: { cwd, ensure: async () => cwd } });
+  const adopted: string[] = [];
+  const off = port.attachWorkspaceSink!(workspace => adopted.push(workspace.workspaceId));
+  try {
+    const agent = await port.start(context);
+    const chatSystemPrompt = { mode: "custom", text: "Answer in haiku." } as const;
+    const chat = await port.switchSession!({ kind: "fresh", sessionKind: "chat", chatSystemPrompt });
+    const id = chat!.controller.publication()!.snapshot.sessionId;
+    assert.equal(port.listResidents!().residents.find(row => row.sessionId === id)?.workspaceId, CHAT_WORKSPACE_ID);
+    assert.equal(port.listResidents!().residents.find(row => row.sessionId === id)?.sessionKind, "chat");
+    assert.deepEqual(adopted, []);
+
+    const applied = await port.applyApprovalMode!("write", agent);
+    assert.deepEqual(applied, { mode: "write", syncStatus: "complete", appliedSessions: 1, failedSessions: 0 });
+    await assert.rejects(() => port.applyApprovalMode!("yolo", chat), { code: "CAPABILITY_UNAVAILABLE" });
+    assert.deepEqual(permissions, [{ sessionId: "fresh-1", persist: true }]);
+
+    const restored = await port.ensure!({ force: true });
+    assert.deepEqual(launches.at(-1), { sessionId: id, cwd });
+    assert.deepEqual(restored?.controller.publication()?.snapshot.chatSystemPrompt, chatSystemPrompt);
+    assert.equal(restored?.controller.publication()?.snapshot.sessionKind, "chat");
+    assert.deepEqual(stopped, [id]);
+    assert.deepEqual(adopted, []);
+
+    await port.switchSession!({ kind: "fresh" });
+    assert.equal(launches.at(-1)?.cwd, WORKSPACE_A.cwd);
+    assert.ok(port.sessionFor!(id, CHAT_WORKSPACE_ID));
+  } finally { off(); await port.stop(); }
 });

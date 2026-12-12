@@ -24,7 +24,7 @@ import type {
   SurfaceCapabilities,
   Unsubscribe,
 } from "@omp-studio/client-contract";
-import { CLIENT_CONTRACT_VERSION } from "@omp-studio/client-contract";
+import { CHAT_WORKSPACE_ID, CLIENT_CONTRACT_VERSION } from "@omp-studio/client-contract";
 import type {
   CapabilityManifest,
   CommandLedgerEntry,
@@ -431,7 +431,7 @@ export class StudioHostClientFacade implements ClientTransport {
 
   #selection(snapshot: OperatorStateSnapshot | undefined): ClientSelection {
     const environmentId = environmentIdFor(this.#options.authority.authorityId);
-    const activeWorkspaceId = this.#workspace.lastWorkspaceModel?.activeWorkspaceId;
+    const activeWorkspaceId = snapshot?.sessionKind === "chat" ? CHAT_WORKSPACE_ID : this.#workspace.lastWorkspaceModel?.activeWorkspaceId;
     return {
       environmentId,
       ...(snapshot === undefined ? {} : { sessionId: snapshot.sessionId }),

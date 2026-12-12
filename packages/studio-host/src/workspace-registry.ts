@@ -13,6 +13,7 @@
 import { randomBytes } from "node:crypto";
 import { copyFile, lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { CHAT_WORKSPACE_ID } from "@omp-studio/studio-protocol";
 import { canonicalWorkspacePath, relativeWorkspacePath, sameWorkspacePath } from "./workspace-path.js";
 
 export interface WorkspaceMovePaths { readonly source: string; readonly destination: string }
@@ -29,7 +30,7 @@ export interface StoredWorkspace {
   lastOpenedAt: string;
   /** Current directory availability; recomputed from disk, never persisted. */
   unavailable?: true;
-  managed?: "canvas";
+  managed?: "canvas" | "chat";
 }
 
 /** Persisted file shape: the active id plus the workspace list. */
@@ -43,7 +44,8 @@ function assertStoredWorkspace(value: unknown): asserts value is StoredWorkspace
     throw new TypeError("Workspace registry entry must be an object");
   }
   const entry = value as Record<string, unknown>;
-  if (entry.managed !== undefined && entry.managed !== "canvas") throw new TypeError("Invalid workspace owner");
+  if (entry.managed !== undefined && entry.managed !== "canvas" && entry.managed !== "chat") throw new TypeError("Invalid workspace owner");
+  if ((entry.workspaceId === CHAT_WORKSPACE_ID) !== (entry.managed === "chat")) throw new TypeError("Invalid Chat workspace id");
   for (const key of ["workspaceId", "canonicalPath", "name", "lastOpenedAt"]) {
     if (typeof entry[key] !== "string" || (entry[key] as string).length === 0) {
       throw new TypeError(`Workspace registry ${key} is invalid`);
@@ -199,7 +201,7 @@ export class WorkspaceRegistry {
    * same canonical path (case-insensitive on win32) reuses its id, updates
    * `lastOpenedAt` and makes it active; a new path gets a fresh opaque id.
    */
-  upsertByPath(dir: string, nowIso: string = new Date().toISOString(), displayName?: string, activate = true, managed?: "canvas"): Promise<StoredWorkspace> {
+  upsertByPath(dir: string, nowIso: string = new Date().toISOString(), displayName?: string, activate = true, managed?: StoredWorkspace["managed"]): Promise<StoredWorkspace> {
     return this.#write(async () => {
       let metadata;
       try {
@@ -219,6 +221,10 @@ export class WorkspaceRegistry {
       const canonicalPath = await canonicalizeDirectory(dir);
       const existing = this.#findByPath(canonicalPath);
       if (existing !== undefined) {
+        if (managed !== existing.managed && (managed === "chat" || existing.managed === "chat")) {
+          throw new Error("Workspace path is already registered to a different owner");
+        }
+        if (managed === "chat" && !this.#unavailable.has(existing.workspaceId)) return { ...existing };
         const refreshed: StoredWorkspace = {
           ...existing,
           canonicalPath,
@@ -231,8 +237,10 @@ export class WorkspaceRegistry {
         await this.#flush();
         return { ...refreshed };
       }
+      const workspaceId = managed === "chat" ? CHAT_WORKSPACE_ID : randomBytes(16).toString("base64url");
+      if (this.#workspaces.has(workspaceId)) throw new Error("Workspace id is already registered");
       const created: StoredWorkspace = {
-        workspaceId: randomBytes(16).toString("base64url"),
+        workspaceId,
         canonicalPath,
         ...(managed ? { managed } : {}),
         name: displayName ?? basename(canonicalPath),

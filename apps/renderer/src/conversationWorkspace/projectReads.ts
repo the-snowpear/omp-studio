@@ -1,3 +1,4 @@
+import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import type { ClientEvent, ConversationTranscriptReadPage, QueryInput, QueryName, QueryResult, SessionId, StudioClient, TokenUsageReadModel, WorkspaceId } from "@omp-studio/client-contract";
 import type { Locale } from "../i18n/types";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
@@ -449,11 +450,11 @@ export class ProjectReads {
       if (signal.aborted) return;
       await wait(2000);
       if (!await idle()) return;
-      await this.read("skills.get", {}, true).catch(() => {});
+      if (this.workspaceId !== CHAT_WORKSPACE_ID) await this.read("skills.get", {}, true).catch(() => {});
       if (!await idle()) return;
       const history = await this.read("history.list", { workspaceId: this.workspaceId, limit: WARM_HISTORY_SCAN_LIMIT, status: "active" }, true);
       if (!await idle()) return;
-      await this.read("git.repository.summary", { workspaceId: this.workspaceId }, true).catch(() => {});
+      if (this.workspaceId !== CHAT_WORKSPACE_ID) await this.read("git.repository.summary", { workspaceId: this.workspaceId }, true).catch(() => {});
       if (!this.owner.prefetchSupported) return;
       let warmed = 0;
       for (const row of history.entries.slice(0, WARM_HISTORY_SCAN_LIMIT)) {

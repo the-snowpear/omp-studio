@@ -390,3 +390,20 @@ describe("full application fork routing", () => {
     expect(screen.getByText("Forked and opened the new session")).toBeTruthy();
   });
 });
+
+it("rewinds a Chat transcript without presenting or restoring workspace files", async () => {
+  const confirm = vi.fn(async () => undefined);
+  render(<I18nProvider forcedLanguage="en">
+    <RewindDialog targetId="user" supported conversationOnly loadPreview={async () => preview}
+      onConfirm={confirm} onCancel={() => undefined} />
+  </I18nProvider>);
+  const apply = await screen.findByRole("button", { name: "Rewind conversation only" });
+  await waitFor(() => expect((apply as HTMLButtonElement).disabled).toBe(false));
+  expect(screen.queryByRole("radio")).toBeNull();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByText(/External shell commands/)).toBeNull();
+  fireEvent.click(apply);
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith({
+    targetId: "user", restoreFiles: false, previewToken: "disk-v1",
+  }));
+});

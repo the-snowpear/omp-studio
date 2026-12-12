@@ -5,7 +5,7 @@ import { SHORTCUTS, formatShortcut, shortcutSearchText } from "./keyboard/shortc
 import type { CapTab } from "./CapabilitiesPage";
 import type { PageRoute } from "./HomePage";
 import type { McTab } from "./ModelConfigPage";
-import { getPreviewHistory, getPreviewProjects } from "./preview/fixtures";
+import { getPreviewChatProject, getPreviewHistory, getPreviewProjects } from "./preview/fixtures";
 import type { SettingsGroupId } from "./SettingsPage";
 import type { DrawerItem } from "./skillsPreview";
 
@@ -17,6 +17,7 @@ export type PaletteAction =
   | { kind: "openContext" }
   | { kind: "route"; route: PageRoute }
   | { kind: "diagnostics"; intent?: "check-update" | "reconnect" | "restart" }
+  | { kind: "newPureChat" }
   | { kind: "newChat"; noContextFiles?: boolean }
   | { kind: "pickProject" }
   | { kind: "selectThread"; entry: SessionHistoryEntry }
@@ -54,6 +55,7 @@ export type PaletteGroup = {
 };
 
 export type PaletteCatalogInput = {
+  chatAvailable?: boolean;
   preview: boolean;
   zh?: boolean;
   t?: (key: string) => string;
@@ -66,7 +68,7 @@ export type PaletteCatalogInput = {
 };
 
 function findPreviewThreadByTitle(title: string, zh?: boolean): { projectId: string; threadId: string; projectName: string } | undefined {
-  for (const project of getPreviewProjects(zh)) {
+  for (const project of [...getPreviewProjects(zh), getPreviewChatProject(!!zh)]) {
     const thread = project.threads.find((entry) => entry.title === title);
     if (thread) return { projectId: project.id, threadId: thread.id, projectName: project.name };
   }
@@ -114,7 +116,7 @@ function recents(input: PaletteCatalogInput): PaletteItem[] {
   });
 }
 
-function staticGroups(preview: boolean): PaletteGroup[] {
+function staticGroups(preview: boolean, chatAvailable?: boolean): PaletteGroup[] {
   return [
     {
       id: "recommended",
@@ -128,6 +130,7 @@ function staticGroups(preview: boolean): PaletteGroup[] {
           keywords: `new chat thread 新建对话 ${shortcutSearchText(SHORTCUTS.newChat)}`,
           action: { kind: "newChat" },
         },
+        ...(chatAvailable ? [{ id: "pure-chat", icon: "message" as const, label: "pureChat.start", keywords: "chat pure 纯对话", action: { kind: "newPureChat" as const } }] : []),
         { id: "new-without-context", icon: "plus", label: "palette.newWithoutContext", keywords: "new session no context files 不加载指令 AGENTS CLAUDE", action: { kind: "newChat", noContextFiles: true } },
         { id: "pick-folder", icon: "folder-open", label: "home.openLocalFolder", keywords: "open project workspace folder 打开本地文件夹", action: { kind: "pickProject" } },
         { id: "history", icon: "history", label: "nav.history", keywords: "time travel 会话历史", action: { kind: "route", route: "history" } },
@@ -257,7 +260,7 @@ export function buildPaletteGroups(input: PaletteCatalogInput): PaletteGroup[] {
   const groups: PaletteGroup[] = [];
   const chat = recents(input).filter((item) => matches(item, query, resolveLabel));
   if (chat.length) groups.push({ id: "chat", label: "palette.groupChat", items: chat });
-  for (const group of staticGroups(input.preview)) {
+  for (const group of staticGroups(input.preview, input.chatAvailable)) {
     const items = group.items.filter((item) => matches(item, query, resolveLabel));
     if (items.length) groups.push({ ...group, items });
   }

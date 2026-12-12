@@ -202,6 +202,14 @@ export type {
 export type { BtwError, BtwErrorCode, BtwSnapshot, BtwStatus } from "@omp-studio/studio-protocol";
 
 export * from "./ids.js";
+export {
+  CHAT_SYSTEM_PROMPT_MAX_BYTES,
+  CHAT_WORKSPACE_ID,
+  DEFAULT_CHAT_SYSTEM_PROMPT,
+  type ChatSystemPromptConfig,
+  type ChatSystemPromptMode,
+  type SessionKind,
+} from "@omp-studio/studio-protocol";
 export * from "./read-models.js";
 export * from "./operations.js";
 export * from "./lifecycle.js";

@@ -1,5 +1,6 @@
 import type { StudioAgentSnapshot, StudioJobAgentLink, StudioJobSnapshot } from "./agents-jobs";
 import type { ApprovalMode } from "./commands";
+import type { ChatSystemPromptConfig, SessionKind } from "./session-kind";
 import type {
   AgentId,
   CommandId,
@@ -147,6 +148,8 @@ export interface OperatorStateSnapshot {
   runtimeEpoch: RuntimeEpoch;
   stateVersion: StateVersion;
   sessionId: SessionId;
+  readonly sessionKind?: SessionKind;
+  readonly chatSystemPrompt?: ChatSystemPromptConfig;
   /** Runtime stays connected while the main AgentSession Worker sleeps/revives. */
   workerResidency?: "active" | "sleeping" | "recycling" | "reviving" | "dormant" | "failed";
   workerGeneration?: number;

@@ -2,13 +2,13 @@ import { open, readdir, lstat } from "node:fs/promises";
 import { createReadStream, type Dirent } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import type { SessionKind } from "@omp-studio/studio-protocol";
 
-import { readGunzipPrefix } from "./gzip-file.js";
+import { MAX_SESSION_HEADER_BYTES, readSessionHeaderPrefix, SESSION_HEADER_PREFIX_BYTES } from "./session-header-prefix.js";
 import { sameWorkspacePath, workspacePathKey } from "./workspace-path.js";
 
 const STUDIO_SESSION_ORIGIN = "studio-host";
 const SESSION_PINS_FILENAME = "session-pins.json";
-const DEFAULT_PREFIX_BYTES = 64 * 1024;
 const DEFAULT_MAX_SESSION_BYTES = 512 * 1024 * 1024;
 
 /** Optional pin metadata must never be able to make history discovery unbounded. */
@@ -20,6 +20,7 @@ export type CatalogSessionOrigin = "studio" | "cli" | "unknown";
 
 export interface SessionCatalogEntry {
   sessionId: string;
+  readonly sessionKind?: SessionKind;
   /** Present for a lookup across registered workspaces. */
   workspaceId?: string;
   origin: CatalogSessionOrigin;
@@ -80,6 +81,7 @@ export interface SessionCatalogOptions {
 
 interface ParsedHeader {
   id: string;
+  sessionKind?: SessionKind;
   /** Runtime metadata alone is not a conversation; at least one message must exist. */
   hasConversationMessage: boolean;
   timestamp?: string;
@@ -121,7 +123,7 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
   ));
   if (workspaceIds?.size === 0 || requestedIds?.size === 0) return { sessions: [], diagnostics: [] };
   const maxSessionBytes = options.maxSessionBytes ?? DEFAULT_MAX_SESSION_BYTES;
-  const prefixBytes = options.prefixBytes ?? DEFAULT_PREFIX_BYTES;
+  const prefixBytes = options.prefixBytes ?? SESSION_HEADER_PREFIX_BYTES;
   if (!Number.isSafeInteger(maxSessionBytes) || maxSessionBytes <= 0) throw new TypeError("maxSessionBytes must be positive");
   if (!Number.isSafeInteger(prefixBytes) || prefixBytes <= 0) throw new TypeError("prefixBytes must be positive");
   const pinnedSessionIds = await loadPinnedSessionIds(agentDir);
@@ -173,6 +175,7 @@ export async function scanSessionCatalog(options: SessionCatalogOptions = {}): P
     return {
       entry: {
         sessionId: header.id,
+        ...(header.sessionKind === undefined ? {} : { sessionKind: header.sessionKind }),
         ...(workspaceId === undefined ? {} : { workspaceId }),
         origin,
         archived,
@@ -428,24 +431,19 @@ async function readSessionHeader(
   byteLimit: number,
   maxSessionBytes: number,
 ): Promise<ParsedHeader | undefined> {
-  let text: string;
-  if (file.endsWith(".jsonl.gz")) {
-    try {
-      const prefix = await readGunzipPrefix(file, byteLimit, maxSessionBytes);
-      text = prefix.toString("utf8");
-    } catch {
-      return undefined;
-    }
-  } else {
-    const handle = await open(file, "r");
-    try {
-      const buffer = Buffer.alloc(byteLimit);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      text = buffer.subarray(0, bytesRead).toString("utf8");
-    } finally {
-      await handle.close();
-    }
+  const text = await readSessionHeaderPrefix(file, byteLimit, maxSessionBytes);
+  const header = parseCatalogPrefix(text);
+  // A complete Chat header can fill the prefix and push the first message out
+  // of view. Only retry a full prefix that would otherwise look like an empty chat.
+  const longLimit = Math.min(MAX_SESSION_HEADER_BYTES, maxSessionBytes);
+  if (header?.sessionKind === "chat" && !header.hasConversationMessage &&
+      byteLimit === SESSION_HEADER_PREFIX_BYTES && byteLimit < longLimit && Buffer.byteLength(text) >= byteLimit) {
+    return parseCatalogPrefix(await readSessionHeaderPrefix(file, longLimit, maxSessionBytes));
   }
+  return header;
+}
+
+function parseCatalogPrefix(text: string): ParsedHeader | undefined {
   let titleSlot: string | undefined;
   let headerTitle: string | undefined;
   let latestTitleChange: string | undefined;
@@ -507,6 +505,7 @@ async function readSessionHeader(
     headerTitle = typeof value.title === "string" ? value.title : undefined;
     header = {
       id: value.id,
+      ...(value.studioSessionKind === "chat" ? { sessionKind: "chat" } : {}),
       ...(typeof value.timestamp === "string" ? { timestamp: value.timestamp } : {}),
       ...(typeof value.studioOrigin === "string" ? { studioOrigin: value.studioOrigin } : {}),
       ...(typeof value.cwd === "string" && value.cwd.length > 0 ? { cwd: value.cwd } : {}),

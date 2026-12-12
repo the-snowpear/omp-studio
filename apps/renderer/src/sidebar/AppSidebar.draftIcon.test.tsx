@@ -64,8 +64,8 @@ function renderSidebar(initial: SidebarOptions = {}) {
       },
     } as unknown as ComponentProps<typeof AppSidebar>["state"];
     const chrome = {
-      collapsed: false, skillsOpen: false, explorerOpen: false, projectListExpanded: true,
-      expandedProjects: new Set([String(workspaceId), "p0"]),
+      collapsed: false, skillsOpen: false, explorerOpen: false,
+      expandedProjects: new Set([options.preview ? getPreviewProjects(true)[0]!.id : workspaceId]),
       projectHistories: { [workspaceId]: { status: "ready", requestedLimit: 6, model: { entries, total: options.total ?? entries.length } } },
       provisionalThreads: [], activeProvisionalSessionId: options.activeSessionId,
       activeDraftId: options.activeDraftId, theme: "light", sidebarWidth: 272, splitRatio: 0.46,
