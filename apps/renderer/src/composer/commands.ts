@@ -148,6 +148,10 @@ function manifestMatchesStatic(entry: OperatorCommandManifestEntry, command: Stu
   return [command.name, ...command.aliases].some((name) => manifestNames.includes(normalizedSlashName(name)));
 }
 
+export function hasAvailableBuiltin(manifest: OperatorCommandManifest, command: StudioSlashCommand): boolean {
+  return manifest.commands.some(entry => entry.source === "builtin" && entry.availability === "available" && manifestMatchesStatic(entry, command));
+}
+
 function manifestGroup(source: CommandSource): SlashGroup {
   if (source === "file-command") return "workspace";
   if (source === "skill" || source === "extension" || source === "prompt-template") return "capability";
@@ -694,10 +698,17 @@ export function visibleSlashCatalog(zh: boolean): StudioSlashCommand[] {
   return BUILTIN_SLASH_CATALOG.filter((command) => command.availability !== "hidden").map((command) => localizeSlashCommand(command, zh));
 }
 
-/** Workbench dialogs are local entry points, not Runtime slash invocations. */
-export function composerSlashCatalog(manifest: OperatorCommandManifest | undefined, zh: boolean): StudioSlashCommand[] {
-  if (manifest === undefined) return visibleSlashCatalog(zh);
-  const projected = mergeSlashCatalogWithManifest(manifest, zh);
+export function isSessionModeCommand(command: StudioSlashCommand): boolean {
+  return command.select === "chip" && (MODE_MUTEX as readonly string[]).includes(command.name);
+}
+
+/** A cold draft can offer mode entry before it has Runtime evidence. A real manifest, even an empty one, wins. */
+export function composerSlashCatalog(manifest: OperatorCommandManifest | undefined, zh: boolean, draftCanStart?: boolean): StudioSlashCommand[] {
+  if (manifest === undefined && draftCanStart === undefined) return visibleSlashCatalog(zh);
+  const noEvidence = manifest === undefined || (manifest.upstreamCommit === "" && manifest.commands.length === 0);
+  const projected = draftCanStart !== undefined && noEvidence
+    ? visibleSlashCatalog(zh).filter(command => (command.select === "native-ui" && !command.typed) || (draftCanStart && isSessionModeCommand(command)))
+    : mergeSlashCatalogWithManifest(manifest, zh);
   const local = [LOCAL_FILES_COMMAND, ...BUILTIN_SLASH_CATALOG.filter(command => ["fork", "branch", "rewind"].includes(command.name))];
   const names = new Set(local.map(command => command.name));
   return [...local.map(command => localizeSlashCommand(command, zh)), ...projected.filter(command => !names.has(normalizedSlashName(command.name)))];
@@ -915,12 +926,6 @@ function resolveModeApplies(names: readonly string[]): string[] {
   return mutex === undefined ? solos : [...solos, mutex];
 }
 
-function lookupAvailable(name: string, catalog: readonly StudioSlashCommand[] | undefined, zh: boolean): StudioSlashCommand | undefined {
-  const command = lookupSlashCommand(name, catalog, zh);
-  if (command === undefined || command.availability !== "available") return undefined;
-  return command;
-}
-
 /**
  * Drop the leading `/{token}` (and one separator) from the first text node.
  * Capsules stay in place so `@path` / `[图N]` are not serialized twice.
@@ -944,31 +949,39 @@ export function stripLeadingSlashCommand(snapshot: ComposerSnapshot, commandToke
   return snapshotFromDoc({ nodes });
 }
 
-function appliesOf(names: readonly string[], catalog: readonly StudioSlashCommand[] | undefined, zh: boolean): SlashApply[] {
-  const apply: SlashApply[] = [];
-  for (const name of resolveModeApplies(names)) {
-    const command = lookupAvailable(name, catalog, zh);
-    if (command) apply.push({ command, args: "" });
-  }
-  return apply;
+function modeApply(command: StudioSlashCommand, objective: string): SlashApply {
+  return { command, args: command.name === "goal" ? objective : "" };
 }
 
 /** Decide whether sending a composer snapshot runs a builtin, applies a mode then prompts, or goes to the LLM. */
-export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly StudioSlashCommand[] | undefined, zh: boolean): SlashSendPlan {
+export function planComposerSend(snapshot: ComposerSnapshot, catalog: readonly StudioSlashCommand[] | undefined, zh: boolean, draftCanStart?: boolean): SlashSendPlan {
   const peeled = splitModeChips(snapshot);
   const trimmed = peeled.snapshot.text.trim();
   const draft = parseSlashDraft(trimmed);
-  const command = draft && draft.name.length > 0 ? lookupAvailable(draft.name, catalog, zh) : undefined;
-  const chipApplies = appliesOf(peeled.names, catalog, zh);
-
+  const resolve = (name: string) => {
+    const row = lookupSlashCommand(name, catalog, zh);
+    if (row?.availability === "available" && !(draftCanStart === false && isSessionModeCommand(row))) return row;
+    // In a cold draft, keep a known but unavailable command out of the prompt.
+    if (draftCanStart === undefined) return;
+    const intent = row ?? lookupSlashCommand(name, undefined, zh);
+    if (intent && intent.availability !== "hidden") return { ...intent, availability: "disabled" as const };
+  };
+  const chipApplies: SlashApply[] = [];
+  for (const name of resolveModeApplies(peeled.names)) {
+    const chip = resolve(name);
+    if (!chip) continue;
+    if (chip.availability === "disabled") return { kind: "execute", command: chip, args: "" };
+    chipApplies.push(modeApply(chip, draft ? "" : trimmed));
+  }
+  const command = draft?.name ? resolve(draft.name) : undefined;
   if (command !== undefined && draft !== null) {
-    if (command.name === "btw" || command.ui === "local-files") return { kind: "execute", command, args: draft.args };
+    if (command.availability === "disabled" || command.name === "btw" || command.ui === "local-files") return { kind: "execute", command, args: draft.args };
     if (command.select === "chip") {
       if (isModeControlArgs(command, draft.args)) {
         return { kind: "execute", command, args: draft.args };
       }
       const next = stripLeadingSlashCommand(peeled.snapshot, draft.name);
-      const apply = [...chipApplies.filter((item) => item.command.name !== command.name), { command, args: "" }];
+      const apply = [...chipApplies.filter(item => item.command.name !== command.name), modeApply(command, next.text.trim())];
       if (snapshotIsEmpty(next)) return { kind: "execute", command, args: "" };
       return { kind: "apply-then-prompt", apply, snapshot: next };
     }
@@ -1008,7 +1021,8 @@ export function composerSlashExecute(
   snapshot: ComposerSnapshot,
   catalog: readonly StudioSlashCommand[] | undefined,
   zh: boolean,
+  draftCanStart?: boolean,
 ): Extract<SlashSendPlan, { kind: "execute" }> | undefined {
-  const plan = planComposerSend(snapshot, catalog, zh);
+  const plan = planComposerSend(snapshot, catalog, zh, draftCanStart);
   return plan.kind === "execute" ? plan : undefined;
 }

@@ -120,6 +120,7 @@ export function ComposerModePicker({
   keyword,
   onKeywordChange,
   onRun,
+  draftModes,
   openNonce = 0,
   openToggles = false,
   onInteract,
@@ -137,6 +138,8 @@ export function ComposerModePicker({
   keyword: MagicKeyword | null;
   onKeywordChange: (keyword: MagicKeyword | null) => void;
   onRun: <T extends CommandName>(name: T, input: CommandInput<T>) => Promise<boolean>;
+  /** Unbound draft: only these actions may start its first session. */
+  draftModes?: ReadonlyMap<string, () => void>;
   /** Increment to open the mode menu from `/plan` and friends. */
   openNonce?: number;
   openToggles?: boolean;
@@ -266,9 +269,10 @@ export function ComposerModePicker({
   const prewalkTarget = local.prewalkTarget || (!preview ? (snapshot?.prewalk?.target ?? "") : "");
 
   const nextTurnOnly = !preview && (snapshot?.isStreaming === true || snapshot?.isCompacting === true);
-  const planReady = preview || nextTurnOnly || can("mode.plan.enter");
-  const goalReady = preview || nextTurnOnly || can("goal.create");
-  const vibeReady = preview || nextTurnOnly || can("mode.vibe.enter");
+  const modeReady = (mode: SessionMode) => draftModes ? draftModes.has(mode) : preview || nextTurnOnly || can(enterCapability(mode));
+  const planReady = modeReady("plan");
+  const goalReady = modeReady("goal");
+  const vibeReady = modeReady("vibe");
   const loopReady = preview || can("loop.enable");
   const fastReady = preview || can("session.fast.set");
   const prewalkReady = preview || can("session.prewalk.arm");
@@ -340,6 +344,10 @@ export function ComposerModePicker({
     onInteract?.();
     if (preview) {
       setLocal((current) => ({ ...current, session: current.session === next ? null : next }));
+      return;
+    }
+    if (draftModes) {
+      draftModes.get(next)?.();
       return;
     }
     const turningOff = session === next;
