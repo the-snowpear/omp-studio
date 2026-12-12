@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StudioClientImpl } from "@omp-studio/client";
 import { contractFixtures } from "@omp-studio/testkit";
@@ -214,11 +214,13 @@ describe("queued follow-up timeline isolation", () => {
 
     await waitFor(() => expect(harness.calls.some((call) => call.name === "core.followUp")).toBe(true));
     expect(document.querySelectorAll('[data-item-id^="pending:"]')).toHaveLength(0);
-    const timeline = document.querySelector(".convo-transcript") ?? document.querySelector("#workbench")!;
+    const timeline = document.querySelector<HTMLElement>("#convoScroll")!;
     expect(timeline.querySelectorAll(".ev-user")).toHaveLength(1);
 
+    await screen.findByRole("button", { name: "Submitted 1" });
     act(() => harness.dequeueToConversation("Queued mid-stream follow-up"));
-    await screen.findByText("Queued mid-stream follow-up");
+    await within(timeline).findByText("Queued mid-stream follow-up");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Submitted 1" })).toBeNull());
     expect(timeline.querySelectorAll(".ev-user")).toHaveLength(2);
   });
 
@@ -235,7 +237,7 @@ describe("queued follow-up timeline isolation", () => {
 
     await waitFor(() => expect(harness.calls.some((call) => call.name === "core.prompt")).toBe(true));
     await waitFor(() => {
-      const timeline = document.querySelector(".convo-transcript") ?? document.querySelector("#workbench")!;
+      const timeline = document.querySelector<HTMLElement>("#convoScroll")!;
       expect(timeline.querySelectorAll(".ev-user")).toHaveLength(1);
     });
   });

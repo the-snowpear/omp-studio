@@ -72,3 +72,14 @@ it("closes the open panel when its section empties", () => {
   expect(document.querySelector(".ctray-token-slot[data-on] .ctray-token[aria-expanded=true]")).toBeNull();
   expect(document.querySelector(".ctray-token[data-group=drafts]")!.closest(".ctray-token-slot")!.hasAttribute("inert")).toBe(true);
 });
+
+it("keeps Jump to latest available beside the collapsed subagent queue", () => {
+  const jump = vi.fn();
+  render(<I18nProvider forcedLanguage="en">
+    <MessageQueueBar messages={drafts} running sendEnabled onEdit={noop} onSendNow={noop} onRemove={noop}
+      headerSlot={<button onClick={jump}>Jump to latest</button>} />
+  </I18nProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+  expect(jump).toHaveBeenCalledOnce();
+  expect(screen.getByRole("button", { name: /Local drafts/ }).getAttribute("aria-expanded")).toBe("false");
+});

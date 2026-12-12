@@ -683,6 +683,7 @@ describe("Composer draft persistence through desktop restart", () => {
     const reopened = lifecycleHost();
     const restored = await mountDraft(reopened);
     await waitFor(() => expect(restored.textContent).toBe("Second message"));
+    fireEvent.click(await screen.findByRole("button", { name: "Message recovery 1" }));
     fireEvent.click(await screen.findByRole("button", { name: "Append to draft" }));
     await waitFor(() => expect(restored.textContent).toContain("First message"));
     expect(restored.textContent).toContain("Second message");

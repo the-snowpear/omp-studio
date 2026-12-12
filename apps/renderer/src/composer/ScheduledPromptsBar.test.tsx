@@ -8,6 +8,7 @@ import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { selectOption } from "../test/selectOption";
 import { useRef, useState } from "react";
 import { ScheduledPromptsBar, type ScheduledPromptAction, type ScheduledPromptsHandle } from "./ScheduledPromptsBar";
+import { ComposerTray } from "./ComposerTray";
 import { executeSlashCommand, type SlashExecution } from "./executeSlash";
 import { visibleSlashCatalog } from "./commands";
 
@@ -38,13 +39,25 @@ it.each([false, true])("opens the schedule form and applies slash mutations in p
     } as SlashExecution);
     return <>
       <button onClick={() => void dispatch("")}>/schedule</button>
+      <button onClick={() => void dispatch("list")}>/schedule list</button>
       <button onClick={() => void dispatch("10m /review status")}>/schedule 10m</button>
-      <ScheduledPromptsBar ref={ref} openRequest={openRequest} client={client} sessionId="s" capabilities={capabilities} available pending={0} running={false} />
+      <ComposerTray>
+        <ScheduledPromptsBar ref={ref} openRequest={openRequest} client={client} sessionId="s" capabilities={capabilities} available pending={0} running={false} />
+      </ComposerTray>
     </>;
   }
   render(<I18nProvider forcedLanguage="en"><PreviewModeProvider><ComposerSchedule /></PreviewModeProvider></I18nProvider>);
   fireEvent.click(screen.getByRole("button", { name: "/schedule" }));
   expect(screen.getByRole("form", { name: "Schedule a prompt" })).toBeTruthy();
+  const field = () => screen.getByRole("textbox", { name: "Prompt (plain text)" }) as HTMLTextAreaElement;
+  fireEvent.change(field(), { target: { value: "keep my draft" } });
+  for (const name of ["/schedule", "/schedule list"]) {
+    fireEvent.click(screen.getByRole("button", { name: "Collapse tray" }));
+    expect(screen.getByRole("button", { name: "Expand tray" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(screen.getByRole("button", { name: "Collapse tray" })).toBeTruthy();
+    expect(field().value).toBe("keep my draft");
+  }
   fireEvent.click(screen.getByRole("button", { name: "/schedule 10m" }));
   await screen.findByText("/review status");
   if (preview) expect(command).not.toHaveBeenCalled();

@@ -1,5 +1,5 @@
 import { useSessionLifetime, useOwnerState, useOwnerRef } from "../conversationWorkspace/SessionSurface";
-import { useEffect, useImperativeHandle, useRef, type ComponentProps, type CSSProperties, type Ref } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type Ref } from "react";
 import type { CommandInput } from "@omp-studio/client-contract";
 import type { ScheduledPromptsOperation, ScheduledPromptsReadModel, ScheduledPromptsResultMap, ScheduledPromptWhen } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../AppSelect";
@@ -25,12 +25,7 @@ export type ScheduledPromptsBarProps = ComponentProps<typeof RuntimeQueueBar> & 
 };
 
 function countdown(dueAt: number, now: number, t: ReturnType<typeof useI18n>["t"]): string {
-  const seconds = Math.max(0, Math.ceil((dueAt - now) / 1000));
-  if (!seconds) return t("schedule.due");
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const clock = `${hours ? `${hours}:` : ""}${hours ? String(minutes).padStart(2, "0") : minutes}:${String(seconds % 60).padStart(2, "0")}`;
-  return t("schedule.countdown", { clock });
+  return dueAt <= now ? t("schedule.due") : t("schedule.countdown", { clock: clockOnly(dueAt, now) });
 }
 
 /** Preview only: real schedules are parsed and resolved by Runtime. */
@@ -131,9 +126,14 @@ export function ScheduledPromptsBar({ client, sessionId, capabilities, available
     if (!(supported || preview) || !openRequest || requested.current === openRequest) return;
     requested.current = openRequest;
     if (openRequest.view === "add" && can("session.schedule.add")) setAdding(true);
-    else setReveal({});
+    setReveal({});
   }, [scope, openRequest, supported, preview]);
-  useEffect(() => { if (adding) promptInput.current?.focus(); }, [scope, adding]);
+  useEffect(() => {
+    if (!adding) return;
+    // The tray removes inert after handling the reveal request.
+    const frame = requestAnimationFrame(() => promptInput.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [scope, adding, reveal]);
 
   async function act(action: ScheduledPromptAction): Promise<boolean> {
     if (lock.current || !can(action.kind)) return false;
@@ -184,14 +184,15 @@ export function ScheduledPromptsBar({ client, sessionId, capabilities, available
     source="scheduled"
     label={t("schedule.title")}
     keepWhileOpen={supported}
-    openSignal={adding ? "add" : reveal}
+    openSignal={reveal}
     report={{
-      present: supported && (count > 0 || adding || failure !== undefined),
+      present: supported ? count > 0 || adding || failure !== undefined : !!openRequest,
       count,
       ...(nextClock ? { tokenMeta: nextClock } : {}),
       note: next ? `${t("schedule.next")} · ${nextIn}` : t("schedule.title"),
       demo: preview && marks,
-      headline: failure ? { text: failure, tone: "error" }
+      headline: !supported ? { text: t("schedule.unavailable"), tone: "warn" }
+        : failure ? { text: failure, tone: "error" }
         : next ? { text: next.text.replace(/\s+/gu, " ").trim(), ...(nextIn ? { meta: nextIn } : {}) }
         : undefined,
     }}
@@ -204,7 +205,7 @@ export function ScheduledPromptsBar({ client, sessionId, capabilities, available
         const progress = Math.min(1, Math.max(0, (now - row.createdAt) / Math.max(1, row.dueAt - row.createdAt)));
         return <li className="ctray-row scheduled-row" key={row.id} data-next={row === next} data-due={row.dueAt <= now}>
           <span className="ctray-row-mark"><span className="scheduled-dot" aria-hidden="true" /></span>
-          <span className="ctray-row-text scheduled-text">{row.text}</span>
+          <ScheduledText text={row.text} />
           <time className="ctray-row-meta scheduled-eta" style={{ "--progress": progress } as CSSProperties} dateTime={new Date(row.dueAt).toISOString()} data-tip={new Date(row.dueAt).toLocaleString(resolvedLanguage)}>{countdown(row.dueAt, now, t)}</time>
           <span className="ctray-row-actions">
             <button type="button" className="icon-btn small ctray-danger" disabled={busy || !can("session.schedule.cancel")} aria-label={t("schedule.cancelOne", { id: row.id })} data-tip={t("schedule.cancelOne", { id: row.id })} onClick={() => void act({ kind: "session.schedule.cancel", id: row.id })}><Icon name="x" extra="sm" /></button>
@@ -239,6 +240,31 @@ export function ScheduledPromptsBar({ client, sessionId, capabilities, available
       </div>
     </section>
   </TraySection>;
+}
+
+function ScheduledText({ text }: { text: string }) {
+  const { resolvedLanguage } = useI18n();
+  const zh = resolvedLanguage === "zh";
+  const body = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  useLayoutEffect(() => {
+    const node = body.current;
+    if (!node || expanded) return;
+    const measure = () => setClipped(node.scrollHeight > node.clientHeight);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [text, clipped, expanded]);
+
+  const copy = <span ref={body} className="ctray-row-text scheduled-text">{text}</span>;
+  if (!clipped) return copy;
+  return <button type="button" className="scheduled-copy" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+    {copy}
+    <span>{expanded ? (zh ? "收起" : "Show less") : (zh ? "展开全文" : "Show more")}</span>
+  </button>;
 }
 
 /** 只要时钟（9:52 / 1:05:00），给托盘计数标签用。 */

@@ -37,13 +37,13 @@ export function MessageQueueBar({ messages, running, sendEnabled, demo, editingI
   const { marks } = usePreviewMode();
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  void headerSlot;
   const note = running ? (zh ? "本轮结束后自动按序发送" : "Sent in order after this turn") : (zh ? "空闲后自动发送" : "Sent automatically when idle");
   const first = messages[0];
   const firstText = first ? plainText(first.text) || (zh ? "带附件的消息" : "Message with attachments") : "";
   return (
     <TraySection
       source="drafts"
+      headerSlot={headerSlot}
       label={zh ? "排队消息" : "Queued messages"}
       report={{
         present: messages.length > 0,

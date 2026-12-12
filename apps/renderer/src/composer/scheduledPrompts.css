@@ -59,7 +59,19 @@
 }
 .scheduled-row[data-next="true"] .scheduled-dot { background: var(--tone); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 18%, transparent); }
 .scheduled-row[data-due="true"] .scheduled-dot { background: var(--tone); animation: omp-pulse var(--loop-pulse) var(--ease-loop) infinite; }
-.scheduled-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.scheduled-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.scheduled-copy[aria-expanded="true"] .scheduled-text { -webkit-line-clamp: unset; }
+.scheduled-copy > span:last-child { color: var(--accent); font-size: var(--fs-11); }
+.scheduled-copy:hover > span:last-child { text-decoration: underline; }
 .scheduled-row[data-next="true"] .scheduled-text { color: var(--text); }
 .scheduled-eta {
   --progress: 0;

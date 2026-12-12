@@ -294,6 +294,7 @@ export function RuntimeQueueBar({
       </div>
     ) : null;
   const cancelHandoff = async () => {
+    if (result.compactionMode !== "handoff" || busy || !can("session.compaction.cancel")) return;
     const generation = ++epoch.current;
     setBusy(true);
     try {
