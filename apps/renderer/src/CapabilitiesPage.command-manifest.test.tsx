@@ -118,8 +118,9 @@ describe("CapabilitiesPage command manifest", () => {
   it("renders only Runtime manifest commands and executes dynamic commands through the shared executor", async () => {
     const harness = createClient(manifest([entry(), entry({ id: "extension.review", name: "review", source: "extension", description: "Extension command" })]));
     renderPage(false, harness.client, executor(harness.client));
-    await waitFor(() => expect(harness.query).toHaveBeenCalledWith({ queryName: "commands.getManifest", input: {} }));
+    expect(harness.query).not.toHaveBeenCalledWith({ queryName: "commands.getManifest", input: {} });
     await runRow("only");
+    expect(harness.query).toHaveBeenCalledWith({ queryName: "commands.getManifest", input: {} });
     expect(screen.getByText("/review")).toBeTruthy();
     expect(screen.queryByText("/compact")).toBeNull();
     await waitFor(() => expect(harness.calls).toHaveLength(1));

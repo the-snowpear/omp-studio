@@ -209,9 +209,18 @@ type OriginFile = Record<string, Record<string, OriginRecord>>;
 /** YAML owns values; the sidecar only remembers where an unchanged value came from. */
 export function createModelOriginStore(agentDir: string) {
   const path = join(agentDir, "studio-model-origins.v1.json");
+  let cached: { revision: string; file: OriginFile } | undefined;
   async function read(): Promise<OriginFile> {
-    try { return JSON.parse(await readFile(path, "utf8")) as OriginFile; }
-    catch { return {}; }
+    try {
+      const info = await stat(path).catch(error => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      const revision = info ? [info.mtimeMs, info.size, info.ctimeMs].join(":") : "missing";
+      if (cached?.revision === revision) return cached.file;
+      const file: OriginFile = info ? JSON.parse(await readFile(path, "utf8")) : {};
+      cached = { revision, file };
+      return file;
+    } catch { return {}; }
   }
   async function reader() {
     const file = await read();
@@ -228,8 +237,7 @@ export function createModelOriginStore(agentDir: string) {
       return (await reader())(provider, id, values);
     },
     async save(provider: string, records: Record<string, OriginRecord>): Promise<void> {
-      const file = await read();
-      file[provider] = records;
+      const file = { ...await read(), [provider]: records };
       await mkdir(agentDir, { recursive: true });
       await writeFile(path, JSON.stringify(file, null, 2), "utf8");
     },

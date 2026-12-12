@@ -4105,7 +4105,7 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
               {...(environment ? { environment } : {})}
             />
           ) : (
-            <CapabilitiesPage capabilities={capabilities} key={capNonce} client={client} sessionId={snapshot?.sessionId} runtimeAvailable={hubRuntimeConnected} onInsertPrompt={insertPreparedPrompt} onRunSlash={runSlashFromShell} />
+            <CapabilitiesPage cachedManifest={state.model.commandManifest} capabilities={capabilities} key={capNonce} client={client} sessionId={snapshot?.sessionId} runtimeAvailable={hubRuntimeConnected} onInsertPrompt={insertPreparedPrompt} onRunSlash={runSlashFromShell} />
           )}
           {healthReady ? <WorkbenchHealth /> : null}
           </DeferredPanel>

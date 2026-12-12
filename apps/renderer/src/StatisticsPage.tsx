@@ -77,24 +77,10 @@ export function StatisticsPage({ client }: { client: StudioClient }) {
     };
   }, [client, preview, attempt]);
 
-  // A load event also fires for the panel's own error document, so the frame is
-  // only trusted once a probe confirms the server still answers.
   const onFrameLoad = useCallback(() => {
-    if (framedRef.current) return;
     framedRef.current = true;
-    const epoch = epochRef.current;
-    void (async () => {
-      try {
-        const result = await client.query("stats.dashboard", {});
-        if (epoch !== epochRef.current) return;
-        setPhase(result.available ? "ready" : "unavailable");
-        if (!result.available) setReason(result.reason ?? "");
-      } catch {
-        if (epoch !== epochRef.current) return;
-        setPhase("unavailable");
-      }
-    })();
-  }, [client]);
+    setPhase("ready");
+  }, []);
 
   const openExternal = useCallback(() => {
     void client.command("usage.openDashboard", {});

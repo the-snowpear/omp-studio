@@ -228,6 +228,7 @@ function formatMcpSourceLabel(label: string | undefined, t: (k: string) => strin
 }
 
 export function CapabilitiesPage({
+  cachedManifest,
   client,
   sessionId,
   runtimeAvailable = false,
@@ -239,6 +240,7 @@ export function CapabilitiesPage({
   sessionId?: string | undefined;
   runtimeAvailable?: boolean;
   capabilities?: ClientBootstrap["capabilityManifest"] | undefined;
+  cachedManifest?: OperatorCommandManifest | undefined;
   onInsertPrompt?: (text: string) => void;
   onRunSlash?: (command: StudioSlashCommand, args: string) => Promise<boolean>;
 }) {
@@ -311,6 +313,7 @@ export function CapabilitiesPage({
     [preview, slashCatalog, t, zh],
   );
 
+  const activeManifest = tab === "slash" ? cachedManifest : undefined;
   const refreshEpoch = useRef(0);
   const refreshCurrent = useRef<() => Promise<void>>(null);
   const refresh = useCallback(async () => {
@@ -323,59 +326,44 @@ export function CapabilitiesPage({
       setLoadError(null);
       return;
     }
-    const skills = client.query("skills.get", {});
-    const otherReads = Promise.allSettled([
-      client.query("mcp.get", {}),
-      client.query("commands.getManifest", {}),
-    ]).then(([mcpResult, manifestResult]) => {
-      if (epoch === refreshEpoch.current) {
-        setMcpServers(mcpResult.status === "fulfilled" ? [...mcpResult.value.servers] : []);
-        setCommandManifest(manifestResult.status === "fulfilled" ? manifestResult.value : undefined);
+    setLoadError(null);
+    try {
+      if (tab === "mcp") {
+        const result = await client.query("mcp.get", {});
+        if (epoch !== refreshEpoch.current) return;
+        setMcpServers([...result.servers]);
+        setLoadError(result.unavailableReason ?? null);
+        return;
       }
-      return mcpResult;
-    });
-    const [skillsResult] = await Promise.allSettled([skills]);
-    if (epoch !== refreshEpoch.current) return;
-    if (skillsResult.status === "rejected") {
-      setSkillRead(undefined);
-      setRealLearnedSkills([]);
-      setLoadError(hostErrorMessage(skillsResult.reason, "") || { key: "skills.readFailed" });
-      await otherReads;
-      return;
-    }
-
-    const inventory = skillsResult.value;
-    setSkillRead(current => ({
-      client,
-      inventory,
-      ...(current?.client === client && current.runtime?.sessionId === sessionId ? { runtime: current.runtime } : {}),
-    }));
-    setLoadError(inventory.unavailableReason ?? null);
-    const learnedRead = loadLearnedSkills(client, inventory, canReadLearned && skillsView === "learned" ? sessionId : undefined).then(
-      learned => { if (epoch === refreshEpoch.current) setRealLearnedSkills(learned); },
-      error => {
-        if (epoch === refreshEpoch.current) setRealLearnedSkills([]);
-        return hostErrorMessage(error, "") || { key: "skills.learnedReadFailed" };
-      },
-    );
-    const runtimeRead = sessionId ? loadRuntimeSkills(client, sessionId).then(
-      identities => {
-        if (epoch === refreshEpoch.current) setSkillRead({ client, inventory, runtime: { sessionId, identities } });
-      },
-      error => {
-        if (epoch === refreshEpoch.current) setSkillRead({ client, inventory });
-        return hostErrorMessage(error, "") || { key: "skills.runtimeUnavailable" };
-      },
-    ) : undefined;
-    void Promise.all([runtimeRead, learnedRead, otherReads]).then(([runtimeError, learnedError, mcpResult]) => {
+      if (tab === "slash") {
+        const manifest = activeManifest ?? await client.query("commands.getManifest", {});
+        if (epoch === refreshEpoch.current) setCommandManifest(manifest);
+        return;
+      }
+      if (tab !== "skills" && tab !== "plugins") return;
+      const inventory = await client.query("skills.get", {});
       if (epoch !== refreshEpoch.current) return;
-      const loadError = mcpResult.status === "rejected"
-        ? hostErrorMessage(mcpResult.reason, "") || { key: "capabilities.mcpReadFailed" }
-        : inventory.unavailableReason ?? mcpResult.value.unavailableReason ?? null;
-      setLoadError(runtimeError ?? learnedError ?? loadError);
-    });
-    await otherReads;
-  }, [canReadLearned, client, preview, sessionId, skillsView]);
+      setSkillRead({ client, inventory });
+      setLoadError(inventory.unavailableReason ?? null);
+      if (tab === "skills" && sessionId) {
+        const identities = await loadRuntimeSkills(client, sessionId);
+        if (epoch === refreshEpoch.current) setSkillRead({ client, inventory, runtime: { sessionId, identities } });
+      }
+    } catch (error) {
+      if (epoch === refreshEpoch.current) setLoadError(hostErrorMessage(error, "") ||
+        { key: tab === "mcp" ? "capabilities.mcpReadFailed" : "skills.readFailed" });
+    }
+  }, [client, preview, sessionId, tab, activeManifest]);
+
+  useEffect(() => {
+    if (preview || tab !== "skills" || skillsView !== "learned" || !inventory) return;
+    let active = true;
+    void loadLearnedSkills(client, inventory, canReadLearned ? sessionId : undefined).then(
+      learned => { if (active) setRealLearnedSkills(learned); },
+      error => { if (active) setLoadError(hostErrorMessage(error, "") || { key: "skills.learnedReadFailed" }); },
+    );
+    return () => { active = false; };
+  }, [preview, tab, skillsView, client, inventory, canReadLearned, sessionId]);
   useRuntimeSkillsRefresh(client, refresh);
 
   useEffect(() => {

@@ -171,9 +171,10 @@ function renderPage(options: {
 describe("CapabilitiesPage", () => {
   it("updates MCP instructions through the owning scope and disables old Host records", async () => {
     const client=fakeClient({servers:[mcpServer({instructions:true,instructionsWritable:true}),mcpServer({name:"legacy"})]});
-    renderPage({preview:false,client});await waitFor(()=>expect(client.query).toHaveBeenCalledWith("mcp.get",{}));
+    renderPage({preview:false,client});
+    expect(client.query).not.toHaveBeenCalledWith("mcp.get", {});
     fireEvent.click(screen.getByRole("tab",{name:/^MCP/}));
-    fireEvent.click(screen.getByRole("switch",{name:"启用 MCP 服务器指令：filesystem"}));
+    fireEvent.click(await screen.findByRole("switch",{name:"启用 MCP 服务器指令：filesystem"}));
     await waitFor(()=>expect(client.command).toHaveBeenCalledWith("mcp.setInstructions",{name:"filesystem",scope:"user",enabled:false}));
     expect((screen.getByRole("switch",{name:"启用 MCP 服务器指令：legacy"}) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -448,7 +449,7 @@ describe("CapabilitiesPage", () => {
     await waitFor(() => expect(client.command).toHaveBeenCalledWith("skills.revealRoot", { scope: "user" }));
 
     fireEvent.click(screen.getByRole("tab", { name: /^MCP/ }));
-    fireEvent.click(screen.getByRole("button", { name: "测试连接：filesystem" }));
+    fireEvent.click(await screen.findByRole("button", { name: "测试连接：filesystem" }));
     await waitFor(() => expect(client.command).toHaveBeenCalledWith("mcp.test", { name: "filesystem", scope: "user" }));
     expect(await screen.findByText("已连接（2 个工具）")).toBeTruthy();
 
@@ -469,9 +470,8 @@ describe("CapabilitiesPage", () => {
       holdTest,
     });
     renderPage({ preview: false, client });
-    await waitFor(() => expect(client.query).toHaveBeenCalledWith("mcp.get", {}));
     fireEvent.click(screen.getByRole("tab", { name: /^MCP/ }));
-    fireEvent.click(screen.getByRole("button", { name: "测试连接：filesystem" }));
+    fireEvent.click(await screen.findByRole("button", { name: "测试连接：filesystem" }));
     expect(await screen.findByText("正在测试 filesystem…")).toBeTruthy();
     expect(screen.queryByText("已连接（2 个工具）")).toBeNull();
     release();

@@ -23,7 +23,7 @@ import { modelAcceptsRole, isModelEnvConfigName, providerDraftApi } from "@omp-s
 import { Brand, hasBrand } from "./brands";
 import { ProviderIcon } from "./models/providerIcon/ProviderIcon";
 import { ProviderIconEditor } from "./models/providerIcon/ProviderIconEditor";
-import { providerIconStore, useProviderIcons } from "./models/providerIcon/providerIconStore";
+import { providerIconStore } from "./models/providerIcon/providerIconStore";
 import type { ProviderIconPref } from "./models/providerIcon/providerIconModel";
 import { Icon } from "./icons";
 import { useI18n } from "./i18n";
@@ -75,15 +75,12 @@ const mcTabRank = (tab: McTab): number => Object.keys(TAB_BUTTON_ID).indexOf(tab
 export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailable = false, capabilities }: { capabilities?: ClientBootstrap["capabilityManifest"] | undefined; client: StudioClient; sessionId?: string | undefined; workspaceId?: string | undefined; runtimeAvailable?: boolean }) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
-  const [, updatePricingClock] = useState(0);
-  useEffect(() => {
-    const timer = window.setInterval(() => updatePricingClock(tick => tick + 1), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
   const { t } = useI18n();
   const { preview, marks } = usePreviewMode();
   const [tab, setTab] = useState<McTab>("providers");
   const { shown: shownTab, phase: tabPhase, dir: tabDir } = useDeferredKey(tab, mcTabRank);
+  const [visited, setVisited] = useState<ReadonlySet<McTab>>(() => new Set([shownTab]));
+  if (!visited.has(shownTab)) setVisited(new Set([...visited, shownTab]));
   /* First paint must not play tabpanel page-in: it stacks on the shell/page-body
      translateY and Chromium flashes native placeholder glyphs at the wrong size.
      Arm only after a real tab change, same idea as useDeferredPresence `live`.
@@ -101,6 +98,23 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   const [runtimeModels, setRuntimeModels] = useState<AvailableModelRecord[]>([]);
   const nativeLoad = useRef(0);
   const [data, setData] = useState<ModelConfigReadModel | null>(preview ? createPreviewModelConfig(zh) : null);
+  const [, updatePricingClock] = useState(0);
+  const timedPricing = useMemo(() => data?.providers.some(provider => provider.models.some(model => model.pricing?.timeBased))
+    || data?.availableModels.some(model => model.pricing?.timeBased), [data]);
+  useEffect(() => {
+    if (!timedPricing) return;
+    let timer: number | undefined;
+    const sync = () => {
+      window.clearInterval(timer);
+      if (!document.hidden) timer = window.setInterval(() => updatePricingClock(tick => tick + 1), 60_000);
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [timedPricing]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
@@ -127,7 +141,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   const [editExisting, setEditExisting] = useState(false);
   /** A new provider's icon choice waits for the first save, since its id can still change. */
   const [pendingIcon, setPendingIcon] = useState<ProviderIconPref | null>(null);
-  const { store: iconStore, state: iconState } = useProviderIcons();
+  const iconStore = providerIconStore(preview);
   const [presetOpen, setPresetOpen] = useState(false);
   const [presetQuery, setPresetQuery] = useState("");
   const [presetSel, setPresetSel] = useState<string | null>(null);
@@ -206,15 +220,14 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
       return;
     }
     try {
-      const [next, defs] = await Promise.all([
-        client.query("models.get", {}),
-        client.query("agents.definitions.get", {}).catch(() => null),
-      ]);
+      void client.query("agents.definitions.get", {}).then(defs => {
+        if (generation === refreshEpoch.current) setAgentCount(defs.agents.length);
+      }).catch(() => { /* The badge is optional. */ });
+      const next = await client.query("models.get", {});
       if (generation !== refreshEpoch.current) return;
       providerIconStore(false).remember(next.providers);
       setData(next);
       setLoadError(next.unavailableReason ?? null);
-      setAgentCount(defs?.agents.length ?? 0);
     } catch (error) {
       if (generation !== refreshEpoch.current) return;
       setLoadError(hostErrorMessage(error, "models.get failed"));
@@ -245,12 +258,12 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   useEffect(() => {
     const generation = ++nativeLoad.current;
     setRuntimeModels([]);
-    if (preview || (tab !== "roles" && tab !== "websearch" && tab !== "providers") || !runtimeAvailable) return;
+    if (preview || !runtimeAvailable || data?.availability?.status !== "unverified") return;
     void loadRuntimeModels(client, () => generation === nativeLoad.current)
       .then(rows => { if (generation === nativeLoad.current) setRuntimeModels(rows); })
       .catch(() => { /* Disk configuration remains usable when Runtime is unavailable. */ });
     return () => { nativeLoad.current++; };
-  }, [client, preview, tab, data, runtimeAvailable, sessionId]);
+  }, [client, preview, data, runtimeAvailable, sessionId]);
 
 
   const previewRef = useRef(preview);
@@ -1414,6 +1427,18 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
     for (const model of runtimeModels) if (!providers.some(provider => provider.id === model.provider && !provider.enabled)) merged.set(model.selector, { ...merged.get(model.selector), ...model });
     return [...merged.values()];
   }, [data, providers, runtimeModels, preview]);
+  const roleGroups = useMemo(() => {
+    const groups = new Map<string, ReturnType<typeof groupModelsByProvider>>();
+    return (role: string) => {
+      if (!groups.has(role)) groups.set(role, groupModelsByProvider(usable.filter(model => modelAcceptsRole(role, model)), orderedProviders));
+      return groups.get(role)!;
+    };
+  }, [usable, orderedProviders]);
+  const fallbackGroups = useMemo(() => {
+    if (!roleDraft) return [];
+    const chain = fallbackDraft ?? data?.fallbackChains[roleDraft.id] ?? data?.fallbackChains[roleDraft.primary] ?? [];
+    return groupModelsByProvider(usable.filter(model => modelAcceptsRole(roleDraft.id, model) && model.selector !== roleDraft.primary && !chain.includes(model.selector)), orderedProviders);
+  }, [usable, orderedProviders, roleDraft, fallbackDraft, data]);
   const availableBySelector = useMemo(() => {
     const map = new Map<string, AvailableModelRecord>();
     for (const model of data?.availableModels ?? []) map.set(model.selector, model);
@@ -1459,12 +1484,6 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
     for (const model of runtimeModels) map.set(model.selector, { ...map.get(model.selector), ...model });
     return map;
   }, [data, providers, runtimeModels]);
-
-  const refreshRoleModels = async () => {
-    const current = ++nativeLoad.current;
-    const models = await loadRuntimeModels(client, () => current === nativeLoad.current);
-    if (current === nativeLoad.current) setRuntimeModels(models);
-  };
 
   const catalogStatus = preview && marks ? t("modelAdaptation.demo") : data?.catalog?.version ?? t("modelAdaptation.catalogUnknown");
 
@@ -1595,15 +1614,15 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
       {!preview && loadError ? <div className="role-issue-banner mc-page-banner"><Icon name="alert" extra="sm" /><div><div className="rib-title">{t("modelConfig.loadErrorTitle")}</div><div className="rib-text">{loadError}</div></div></div> : null}
 
       <div id="mcPanels" tabIndex={-1}>
-        <section id="mcPanelPresets" role="tabpanel" aria-labelledby="mcTabPresets" hidden={shownTab !== "presets"} {...tabPanelMotion("presets")}>
+        {visited.has("presets") && (<section id="mcPanelPresets" role="tabpanel" aria-labelledby="mcTabPresets" hidden={shownTab !== "presets"} {...tabPanelMotion("presets")}>
           <ModelPresetsPane client={client} sessionId={sessionId} available={runtimeAvailable} capabilities={capabilities} visible={shownTab === "presets"} />
-        </section>
-        <section id="mcPanelAccounts" role="tabpanel" aria-labelledby="mcTabAccounts" hidden={shownTab !== "accounts"} {...tabPanelMotion("accounts")}>
+        </section>)}
+        {visited.has("accounts") && (<section id="mcPanelAccounts" role="tabpanel" aria-labelledby="mcTabAccounts" hidden={shownTab !== "accounts"} {...tabPanelMotion("accounts")}>
           <AccountStatusPane sessionId={sessionId} standalone visible={shownTab === "accounts"} client={client} available={runtimeAvailable} capabilities={capabilities} />
           <SessionOptionsPane client={client} sessionId={sessionId} available={runtimeAvailable} capabilities={capabilities} visible={shownTab === "accounts"} />
           <NativeModelAccessPane context={modelContext} auth={nativeAuth} visible={shownTab === "accounts"} accounts selected={nativeProvider} onSelect={setNativeProvider} onChanged={() => { void refresh(); }} />
-        </section>
-        <section id="mcPanelProviders" role="tabpanel" aria-labelledby="mcTabProviders" hidden={shownTab !== "providers"} {...tabPanelMotion("providers")}>
+        </section>)}
+        {visited.has("providers") && (<section id="mcPanelProviders" role="tabpanel" aria-labelledby="mcTabProviders" hidden={shownTab !== "providers"} {...tabPanelMotion("providers")}>
           <div className={editorLive ? `mc-view ${pagePhaseClass(editorPhase)}` : "mc-view"} data-page-dir={pageDir(editorDir)}>
           {editor ? (
             <>
@@ -1726,7 +1745,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                     <label>{t("modelConfig.providerIcon.label")}</label>
                     <ProviderIconEditor
                       subject={{ id: editor.id.trim(), name: editor.name, website: editor.website, endpointUrl: editor.endpointUrl }}
-                      value={editExisting ? iconState.prefs[editor.id] : pendingIcon ?? undefined}
+                      value={pendingIcon ?? undefined} storedId={editExisting ? editor.id : undefined}
                       onChange={(next) => editExisting ? iconStore.setPref(editor.id, next) : setPendingIcon(next)}
                       fallback={editor.icon.trim() ? <RuntimeProviderIcon id={editor.id.trim()} icon={editor.icon} client={client} preview={preview} variant="hero" /> : undefined}
                     />
@@ -2269,7 +2288,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                     ) : null}
                     <div className={`pv-models-shell${open ? " open" : ""}`} aria-hidden={!open}>
                       <div className="pv-models">
-                        {provider.models.length === 0 ? <div className="pm-empty"><Icon name="box" extra="sm" />{t("modelConfig.noModels")}</div> : provider.models.map((model, index) => (
+                        {open && (provider.models.length === 0 ? <div className="pm-empty"><Icon name="box" extra="sm" />{t("modelConfig.noModels")}</div> : <ModelRows models={provider.models}>{(model, index) => (
                           <div className={`pm-row${model.status !== "available" ? " is-off" : ""}`} key={model.selector} style={{ "--pm-i": index } as CSSProperties}>
                             <span className="pm-name"><span className={`dot ${model.status === "available" ? "green" : "amber"}`} />{model.name}</span>
                             <span className="pm-sel ellipsis">{model.selector}</span>
@@ -2302,7 +2321,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                               onError={toast}
                             />
                           </div>
-                        ))}
+                        )}</ModelRows>)}
                       </div>
                     </div>
                   </div>
@@ -2373,9 +2392,9 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
               <ModelParametersDialog context={modelContext} availableModels={usable} modelEditLeaving={modelEditLeaving} setModelEdit={setModelEdit} modelEditView={modelEditView} t={t} client={client} preview={preview} modelEditHost={modelEditHost} data={data} editor={editor} persistProviderDraft={persistProviderDraft} setEditor={setEditor} toast={toast} setModelsTab={setModelsTab} />
             , document.body) : null}
           </div>
-        </section>
+        </section>)}
 
-        <section id="mcPanelRoles" role="tabpanel" aria-labelledby="mcTabRoles" hidden={shownTab !== "roles"} {...tabPanelMotion("roles")}>
+        {visited.has("roles") && (<section id="mcPanelRoles" role="tabpanel" aria-labelledby="mcTabRoles" hidden={shownTab !== "roles"} {...tabPanelMotion("roles")}>
           <div className={roleLive ? `mc-view ${pagePhaseClass(rolePhase)}` : "mc-view"} data-page-dir={pageDir(roleDir)}>
           {roleDraft ? (
             <>
@@ -2435,7 +2454,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                         value={roleDraft.primary}
                         allowClear
                         unavailableReason={roleDraft.issue?.detail}
-                        groups={groupModelsByProvider(usable.filter(model => modelAcceptsRole(roleDraft.id, model)), orderedProviders)}
+                        groups={roleGroups(roleDraft.id)}
                         onChange={(primary) => setRoleDraft(withRoleModel(roleDraft, primary, availableBySelector.get(primary)))}
                       />
                     </span>
@@ -2448,7 +2467,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                   </div>
                 </div>
               </div>
-              {roleDraft.id === "judge" ? <RuntimeCredentials client={client} preview={preview} controller={nativeAuth} visible={shownTab === "roles"} onChanged={refreshRoleModels} /> : <><ModelSystemTemplateInspector context={modelContext} selector={roleDraft.primary} visible={shownTab === "roles" && !!roleDraft.primary} /><ModelCompactionPane client={client} context={{ sessionId, available: runtimeAvailable, capabilities }} visible={shownTab === "roles"} models={usable} providers={orderedProviders} initialSelector={roleDraft.primary} onSaved={refreshRoleModels} /></>}
+              {roleDraft.id === "judge" ? <RuntimeCredentials client={client} preview={preview} controller={nativeAuth} visible={shownTab === "roles"} onChanged={refresh} /> : <><ModelSystemTemplateInspector context={modelContext} selector={roleDraft.primary} visible={shownTab === "roles" && !!roleDraft.primary} /><ModelCompactionPane client={client} context={{ sessionId, available: runtimeAvailable, capabilities }} visible={shownTab === "roles"} models={usable} providers={orderedProviders} initialSelector={roleDraft.primary} onSaved={refresh} /></>}
               {roleDraft.id === "image" || roleDraft.id === "speech" ? (
                 <div className="mp-sec mc-role-tool" data-purpose={roleDraft.id === "image" ? "image" : "tts"}>
                   <h3><Icon name={roleDraft.id === "image" ? "image" : "speaker"} extra="sm" />{t("modelConfig.purposeUi.chatToolTitle")}</h3>
@@ -2489,7 +2508,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                 </div>
                 <div className="cycle-pool">
                   <span className="cycle-pool-label">{t("modelConfig.addToFallback")}</span>
-                  <RoleModelPicker ariaLabel={t("modelConfig.addToFallback")} value="" groups={groupModelsByProvider(usable.filter(model => modelAcceptsRole(roleDraft.id, model) && model.selector !== roleDraft.primary && !(fallbackDraft ?? data?.fallbackChains[roleDraft.id] ?? data?.fallbackChains[roleDraft.primary] ?? []).includes(model.selector)), orderedProviders)} onChange={selector => { if (selector) setFallbackDraft([...(fallbackDraft ?? data?.fallbackChains[roleDraft.id] ?? data?.fallbackChains[roleDraft.primary] ?? []), selector]); }} />
+                  <RoleModelPicker ariaLabel={t("modelConfig.addToFallback")} value="" groups={fallbackGroups} onChange={selector => { if (selector) setFallbackDraft([...(fallbackDraft ?? data?.fallbackChains[roleDraft.id] ?? data?.fallbackChains[roleDraft.primary] ?? []), selector]); }} />
 
                 </div>
                 <div style={{ marginTop: 10 }}>
@@ -2573,7 +2592,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                           allowClear
                           unavailableReason={role.issue?.detail}
                           disabled={busy}
-                          groups={groupModelsByProvider(usable.filter(model => modelAcceptsRole(role.id, model)), orderedProviders)}
+                          groups={roleGroups(role.id)}
                           onChange={(primary) => { void saveRole(withRoleModel(role, primary, availableBySelector.get(primary))); }}
                         />
                         <AppSelect className="effort-select" value={thinking.value} disabled={busy || thinking.disabled || Boolean(role.issue) || !role.primary} aria-label={t("modelConfig.thinkingEffort")} onChange={(event) => {
@@ -2653,7 +2672,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
                   </>
                 )}
               </section>
-              <ModelCompactionPane client={client} context={{ sessionId, available: runtimeAvailable, capabilities }} visible={shownTab === "roles"} models={usable} providers={orderedProviders} initialSelector={roles.find(role => role.id === "default")?.primary} onSaved={refreshRoleModels} />
+              <ModelCompactionPane client={client} context={{ sessionId, available: runtimeAvailable, capabilities }} visible={shownTab === "roles"} models={usable} providers={orderedProviders} initialSelector={roles.find(role => role.id === "default")?.primary} onSaved={refresh} />
               </div>
               {assignSel ? (
                 <div className="preset-banner">
@@ -2670,8 +2689,8 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
           )}
           </div>
           <ModelSystemTemplates context={modelContext} visible={shownTab === "roles" && !roleDraft} models={usable} onDirty={setSystemTemplatesDirty} onSaved={() => { void refresh(); }} />
-</section>
-        <section id="mcPanelSubagents" role="tabpanel" aria-labelledby="mcTabSubagents" hidden={shownTab !== "subagents"} {...tabPanelMotion("subagents")}>
+</section>)}
+        {visited.has("subagents") && (<section id="mcPanelSubagents" role="tabpanel" aria-labelledby="mcTabSubagents" hidden={shownTab !== "subagents"} {...tabPanelMotion("subagents")}>
           <SubagentsPanel
             client={client}
             preview={preview}
@@ -2683,8 +2702,8 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
             onManageAccounts={() => setTab("accounts")}
             {...(agentIntent === undefined ? {} : { initialAgent: agentIntent })}
           />
-</section>
-        <section id="mcPanelWebSearch" role="tabpanel" aria-labelledby="mcTabWebSearch" hidden={shownTab !== "websearch"} {...tabPanelMotion("websearch")}>
+</section>)}
+        {visited.has("websearch") && (<section id="mcPanelWebSearch" role="tabpanel" aria-labelledby="mcTabWebSearch" hidden={shownTab !== "websearch"} {...tabPanelMotion("websearch")}>
           {data?.webSearch ? (
             <WebSearchPanel
               models={usable}
@@ -2704,8 +2723,22 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
           ) : (
             <div className="wsx-empty wsx-empty-page">{t("modelConfig.loadErrorTitle")}</div>
           )}
-        </section>
+        </section>)}
       </div>
     </div>
   );
+}
+
+
+function ModelRows({ models, children }: {
+  models: ModelProviderRecord["models"];
+  children: (model: ModelProviderRecord["models"][number], index: number) => ReactNode;
+}) {
+  const [limit, setLimit] = useState(80);
+  useEffect(() => {
+    if (limit >= models.length) return;
+    const frame = requestAnimationFrame(() => setLimit(current => current + 80));
+    return () => cancelAnimationFrame(frame);
+  }, [limit, models.length]);
+  return models.slice(0, limit).map(children);
 }

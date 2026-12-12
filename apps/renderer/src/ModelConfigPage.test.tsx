@@ -152,7 +152,9 @@ it.each([
   const header = expand.closest<HTMLElement>(".pv-head")!;
   const models = header.parentElement!.querySelector(".pv-models-shell")!;
 
+  expect(models.querySelector(".pm-row")).toBeNull();
   fireEvent.click(header.querySelector(".pv-title")!);
+  expect(models.querySelectorAll(".pm-row")).toHaveLength(count);
   expect(expand.getAttribute("aria-expanded")).toBe("true");
   expect(models.getAttribute("aria-hidden")).toBe("false");
 
@@ -410,7 +412,7 @@ it("searches and replaces an unavailable preview model with the keyboard without
   const client = fakeClient();
   const { container } = render(<PreviewModeProvider switchEnabled><ModelConfigPage client={client} /></PreviewModeProvider>);
   fireEvent.click(document.getElementById("mcTabRoles")!);
-  const rolePanel = document.getElementById("mcPanelRoles") as HTMLElement;
+  const rolePanel = await screen.findByRole("tabpanel", { name: /角色/ });
   await waitFor(() => expect(rolePanel.hidden).toBe(false), { container: rolePanel });
   const roleControls = within(rolePanel);
   const row = roleControls.getByRole("button", { name: "编辑 Designer" }).closest(".role-row") as HTMLElement;

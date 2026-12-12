@@ -308,9 +308,11 @@ function SettingsPageContent({
 
   const registry = useSettingsRegistry();
   const catalog = useMemo(() => registry.modern && registry.items.length ? buildSettingsCatalog(registry.items) : SETTINGS_CATALOG, [registry.modern, registry.items]);
-  const registrySnapshot = Object.fromEntries(registry.items.map(item => [item.id, item.effectiveValue])) as unknown as RuntimeSettingsReadModel;
-  const registryCredential = registry.items.find(item => item.id === "hindsight.apiToken");
-  const registryRuntime: RuntimeSettingsCtl = { preview, snapshot: registrySnapshot, previewValues: registrySnapshot, activation: { configured: {}, restartRequired: [], ...(registryCredential ? { hindsightCredential: { configured: registryCredential.configured === true, source: registryCredential.source } } : {}) } };
+  const registryRuntime = useMemo<RuntimeSettingsCtl>(() => {
+    const registrySnapshot = Object.fromEntries(registry.items.map(item => [item.id, item.effectiveValue])) as unknown as RuntimeSettingsReadModel;
+    const registryCredential = registry.items.find(item => item.id === "hindsight.apiToken");
+    return { preview, snapshot: registrySnapshot, previewValues: registrySnapshot, activation: { configured: {}, restartRequired: [], ...(registryCredential ? { hindsightCredential: { configured: registryCredential.configured === true, source: registryCredential.source } } : {}) } };
+  }, [registry.items, preview]);
   const searchText = query.trim().toLocaleLowerCase();
   const results = searchText ? catalog.filter(entry => [entry.zh, entry.en, entry.id, entry.keywords].some(value => value?.toLocaleLowerCase().includes(searchText)))
     .filter((entry, index, items) => items.findIndex(other => other.group === entry.group && other.zh === entry.zh && other.en === entry.en) === index) : [];

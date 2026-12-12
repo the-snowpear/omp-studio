@@ -1,7 +1,7 @@
 import { MODEL_COMPAT_BOOLEAN_KEYS, MODEL_COMPAT_TEXT_KEYS, modelRequestOptions, type ModelRequestOptions } from "@omp-studio/client-contract";
 import { createModelCatalogService, createModelOriginStore, type CatalogSourceDescriptor } from "./model-adaptation.js";
 import { isOpenRouterPlaceholderMaxTokens, parseOpenRouterPricing, parseOpenRouterReasoning } from "./model-catalog-sources.js";
-import { hostText } from "./locale.js";
+import { hostText, isHostLocaleZh } from "./locale.js";
 import { modelParameterValues, modelThinkingYamlNode, parseModelThinkingConfig, providerIconYamlMap, providerUpsertYamlNode } from "@omp-studio/client-contract";
 import type { ModelCatalogDocument, ModelParameterValues, ModelParameterSources } from "@omp-studio/client-contract";
 import { migrateModelRoleConfig } from "./model-role-migration.js";
@@ -16,7 +16,7 @@ import { readWebRouting, writeWebRouting } from "./web-routing.js";
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { promisify } from "node:util";
@@ -53,7 +53,7 @@ import type {
 import { BUILTIN_MODEL_ROLES, parseModelKind, isModelEnvConfigName, parseCacheThinkingEfforts, parseModelThinkingEfforts, parseModelPricing } from "@omp-studio/client-contract";
 
 import { parse as parseYaml, parseDocument } from "yaml";
-import { parseModelsYml, redactModelsYmlText, restoreRedactedApiKeys, serializeModelsYml, type YamlValue } from "./models-yml.js";
+import { parseModelsYml, parseModelConfig, restoreRedactedApiKeys, serializeModelsYml, type YamlValue } from "./models-yml.js";
 import { getAgentDir, getProjectConfigDir } from "./omp-discovery/paths.js";
 import type { HostModelsService } from "./services.js";
 import type { ModelAvailablePage } from "@omp-studio/studio-protocol";
@@ -221,6 +221,17 @@ function hasWebSearchCredential(
   if (envNames.some((name) => (process.env[name] ?? "").length > 0)) return true;
   const authIds = WEB_SEARCH_AUTH_IDS[providerId] ?? [];
   return authIds.some((id) => authenticated.has(id));
+}
+
+const presetIndexes = new Map<boolean, Map<string, ModelPresetGroup["items"][number]>>();
+function presetById(id: string) {
+  const zh = isHostLocaleZh();
+  let index = presetIndexes.get(zh);
+  if (!index) {
+    index = new Map(presetGroups().flatMap(group => group.items).map(item => [item.id, item]));
+    presetIndexes.set(zh, index);
+  }
+  return index.get(id);
 }
 
 const presetGroups = (): ReadonlyArray<ModelPresetGroup> => [
@@ -1172,7 +1183,7 @@ function providerFromYaml(
   } else if (hasAvailable) {
     statusDetail = hostText("OMP 已解析到可用模型", "Available models resolved by OMP");
   }
-  const preset = presetGroups().flatMap((group) => group.items).find((item) => item.id === id);
+  const preset = presetById(id);
   const yamlName = stringOf(raw.name);
   const yamlWebsite = stringOf(raw.website);
   const yamlNote = typeof raw.note === "string" ? raw.note : undefined;
@@ -1233,7 +1244,7 @@ function providersFromAvailable(
     byProvider.set(model.provider, list);
   }
   return [...byProvider.entries()].map(([id, models]) => {
-    const preset = presetGroups().flatMap((group) => group.items).find((item) => item.id === id);
+    const preset = presetById(id);
     const authType = preset?.auth[0] ?? (authenticated.has(id) ? "oauth" : "api-key");
     const oauthOk = authType === "oauth" && authenticated.has(id);
     return {
@@ -1262,8 +1273,14 @@ function providersFromAvailable(
 export function withRuntimeModels(config: ModelConfigReadModel, snapshot?: Pick<ModelAvailablePage, "sessionId" | "version" | "total" | "truncated" | "models" | "providerEngines">, reason?: string): ModelConfigReadModel {
   const available = (snapshot?.models ?? []) as ReadonlyArray<AvailableModelRecord>;
   const bySelector = new Map(available.map(model => [model.selector, model]));
+  const byProvider = new Map<string, AvailableModelRecord[]>();
+  for (const model of available) {
+    const group = byProvider.get(model.provider);
+    if (group) group.push(model);
+    else byProvider.set(model.provider, [model]);
+  }
   const providers: ModelProviderRecord[] = config.providers.map(provider => {
-    const selected = available.filter(model => model.provider === provider.id);
+    const selected = byProvider.get(provider.id) ?? [];
     const known = new Set(provider.models.map(model => model.selector));
     const models: ModelCatalogEntry[] = provider.models.map(model => {
       const native = bySelector.get(model.selector);
@@ -1359,34 +1376,56 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
 
   async function resolvePaths(): Promise<{ agentDir: string; modelsPath: string; configPath: string } | undefined> {
     const agentDir = options.agentDir ?? defaultAgentDir();
-    if (!(await fileExists(agentDir))) return undefined;
     const modelsYml = join(agentDir, "models.yml");
     const modelsYaml = join(agentDir, "models.yaml");
     const configYml = join(agentDir, "config.yml");
     const configYaml = join(agentDir, "config.yaml");
+    const [exists, yml, yaml, config, alternate] = await Promise.all(
+      [agentDir, modelsYml, modelsYaml, configYml, configYaml].map(fileExists),
+    );
+    if (!exists) return undefined;
     return {
       agentDir,
-      modelsPath: (await fileExists(modelsYml)) ? modelsYml : (await fileExists(modelsYaml)) ? modelsYaml : modelsYml,
-      configPath: (await fileExists(configYml)) ? configYml : (await fileExists(configYaml)) ? configYaml : configYml,
+      modelsPath: !yml && yaml ? modelsYaml : modelsYml,
+      configPath: !config && alternate ? configYaml : configYml,
     };
   }
 
-  async function readYamlFile(path: string): Promise<{ text: string; hash: string; root: Record<string, YamlValue> }> {
-    let text = "";
+  async function fingerprint(path: string) {
     try {
-      text = await readFile(path, "utf8");
+      const info = await stat(path);
+      return [path, info.mtimeMs, info.size, info.ctimeMs];
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      return [path];
     }
-    const root = text.trim().length === 0 ? {} : parseModelsYml(text);
-    return { text, hash: hashText(text), root };
+  }
+
+  function cachedYaml<T>(parse: (text: string) => T) {
+    const files = new Map<string, { revision: string; value: T }>();
+    return async (path: string) => {
+      const revision = JSON.stringify(await fingerprint(path));
+      const hit = files.get(path);
+      if (hit?.revision === revision) return hit.value;
+      const value = parse(await readConfigText(path));
+      if (files.size >= 16) files.delete(files.keys().next().value!);
+      files.set(path, { revision, value });
+      return value;
+    };
   }
 
   type ParsedConfig = Record<string, unknown>;
+  const readConfig = cachedYaml(text => {
+    const root = parseYaml(text);
+    return { root: (root && typeof root === "object" && !Array.isArray(root) ? root : {}) as ParsedConfig, hash: hashText(text) };
+  });
+  const readModelSnapshot = cachedYaml(text => ({
+    ...parseModelConfig(text.trim() ? text : "providers: {}\n"), text, hash: hashText(text),
+  }));
 
   async function readRolesFromConfigFile(configPath: string, parsedOverride?: ParsedConfig): Promise<Record<string, string>> {
     try {
-      const parsed = migrateModelRoleConfig(parsedOverride ?? (await readYamlFile(configPath)).root);
+      const parsed = migrateModelRoleConfig(parsedOverride ?? (await readConfig(configPath)).root);
       const roles = asRecord(parsed.modelRoles as YamlValue | undefined);
       if (!roles) return {};
       const mapped: Record<string, string> = {};
@@ -1435,16 +1474,10 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
     return readStringList(configPath, "cycleOrder", parsedOverride);
   }
 
-  async function readModelsFile(modelsPath: string): Promise<{ text: string; hash: string; root: Record<string, YamlValue> }> {
-    let text = "";
-    try {
-      text = await readFile(modelsPath, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-    const root = text.trim().length === 0 ? { providers: {} } : parseModelsYml(text);
-    if (!("providers" in root) || root.providers === undefined) root.providers = {};
-    return { text, hash: hashText(text), root };
+  // Writers mutate the tree. Never expose the cached root to them.
+  async function readModelsFile(path: string) {
+    const file = await readModelSnapshot(path);
+    return { ...file, root: structuredClone(file.root) };
   }
 
   function applyProviderIcon(root: Record<string, YamlValue>, input: ModelProviderUpsertInput): void {
@@ -1664,46 +1697,37 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
     }
   }
 
-  async function readAuthData(agentDir: string): Promise<{
-    authenticated: Set<string>;
-    authKinds: Map<string, Set<string>>;
-  }> {
+  let authCache: { revision: string; authenticated: Set<string>; authKinds: Map<string, Set<string>> } | undefined;
+  async function readAuthData(agentDir: string) {
+    const path = authDbOf(agentDir);
+    const revision = await Promise.all([path, path + "-wal", path + "-shm"].map(fingerprint))
+      .then(parts => JSON.stringify(parts), () => undefined);
+    if (authCache && authCache.revision === revision) return authCache;
     const authenticated = new Set<string>();
     const authKinds = new Map<string, Set<string>>();
     const db = await openAuthDb(agentDir, true);
     if (!db) return { authenticated, authKinds };
     try {
-      const providers = db
-        .prepare("SELECT DISTINCT provider FROM auth_credentials WHERE disabled_cause IS NULL")
-        .all() as unknown as Array<{ provider: string }>;
-      for (const row of providers) {
-        if (typeof row.provider !== "string" || row.provider.length === 0) continue;
-        authenticated.add(row.provider);
-      }
+      let rows;
       try {
-        const rows = db
-          .prepare("SELECT DISTINCT provider, credential_type FROM auth_credentials WHERE disabled_cause IS NULL")
-          .all() as unknown as Array<{ provider: string; credential_type: string }>;
-        for (const row of rows) {
-          if (typeof row.provider !== "string" || row.provider.length === 0) continue;
-          authenticated.add(row.provider);
-          if (typeof row.credential_type !== "string" || row.credential_type.length === 0) continue;
-          const kinds = authKinds.get(row.provider) ?? new Set<string>();
-          kinds.add(row.credential_type);
-          authKinds.set(row.provider, kinds);
-        }
-      } catch {
-        // Older auth databases may not have credential_type; provider auth is
-        // still valid and is already populated by the first query.
+        rows = db.prepare("SELECT DISTINCT provider, credential_type FROM auth_credentials WHERE disabled_cause IS NULL").all();
+      } catch (error) {
+        if (!/no such column: credential_type/i.test(String(error))) throw error;
+        rows = db.prepare("SELECT DISTINCT provider FROM auth_credentials WHERE disabled_cause IS NULL").all();
       }
+      for (const { provider, credential_type: kind } of rows) {
+        if (typeof provider !== "string" || !provider) continue;
+        authenticated.add(provider);
+        if (typeof kind !== "string" || !kind) continue;
+        const kinds = authKinds.get(provider) ?? new Set<string>();
+        kinds.add(kind);
+        authKinds.set(provider, kinds);
+      }
+      if (revision) authCache = { revision, authenticated, authKinds };
     } catch {
-      // Keep empty auth state, matching the forgiving individual readers.
+      // A locked or uninitialized database should be retried on the next read.
     } finally {
-      try {
-        db.close();
-      } catch {
-        /* ignore */
-      }
+      db.close();
     }
     return { authenticated, authKinds };
   }
@@ -1913,26 +1937,22 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       }
       let file;
       try {
-        file = await readModelsFile(paths.modelsPath);
+        file = await readModelSnapshot(paths.modelsPath);
       } catch (error) {
         const reason = error instanceof Error ? error.message : hostText("models.yml 无法解析", "Failed to parse models.yml");
         const fallback = emptyModel(hostText(`models.yml 校验失败：${reason}`, `models.yml validation failed: ${reason}`), false);
         return { ...fallback, generatedModelsYml: "# models.yml could not be parsed\n" };
       }
-      let configRoot: ParsedConfig = {};
-      try {
-        const parsed = parseYaml(await readConfigText(paths.configPath)) as unknown;
-        if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) configRoot = parsed as ParsedConfig;
-      } catch {
-        // Keep the same forgiving behavior as the individual config readers.
-      }
+      const configRoot = await readConfig(paths.configPath).then(file => file.root, () => ({}));
       const modelRolesGlobal = await readRolesFromConfigFile(paths.configPath, configRoot);
       const storage = ((await readScalar(paths.configPath, "modelRoleStorage", configRoot)) === "project" ? "project" : "global") as ModelRoleStorage;
       const cwd = cwdOf();
       let modelRoles = { ...modelRolesGlobal };
       const projectKeys = new Set<string>();
-      if (storage === "project" && cwd) {
-        const projectRoles = await readRolesFromConfigFile(join(getProjectConfigDir(cwd), "config.yml"));
+      const projectPath = storage === "project" && cwd ? join(getProjectConfigDir(cwd), "config.yml") : undefined;
+      const project = projectPath ? await readConfig(projectPath).then(file => file.root, () => ({})) : undefined;
+      if (projectPath) {
+        const projectRoles = await readRolesFromConfigFile(projectPath, project);
         for (const [key, value] of Object.entries(projectRoles)) {
           modelRoles[key] = value;
           projectKeys.add(key);
@@ -1941,8 +1961,8 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
       const cycleOrder = await readCycleOrder(paths.configPath, configRoot);
       const modelProviderOrder = await readStringList(paths.configPath, "modelProviderOrder", configRoot);
       const fallback = await readFallback(paths.configPath, configRoot);
-      if (storage === "project" && cwd) {
-        const projectFallback = await readFallback(join(getProjectConfigDir(cwd), "config.yml"));
+      if (projectPath) {
+        const projectFallback = await readFallback(projectPath, project);
         Object.assign(fallback.chains, projectFallback.chains);
       }
       const tags = await readModelTags(paths.configPath, configRoot);
@@ -2026,7 +2046,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
             }));
           return [...fromPresets, ...fromYaml];
         })(),
-        generatedModelsYml: redactModelsYmlText(file.text || serializeModelsYml(file.root)),
+        generatedModelsYml: file.redacted,
         ...(providerIcons && { providerIcons }),
         generatedConfigYml,
         modelsPath: paths.modelsPath,
@@ -2285,7 +2305,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
             // Fall through to whatever was provided in the request.
           }
         }
-        const preset = presetGroups().flatMap((group) => group.items).find((item) => item.id === input.providerId);
+        const preset = presetById(input.providerId);
         if (!endpointUrl) endpointUrl = preset?.endpoint;
         if (!api) api = preset?.api;
       }
@@ -2457,7 +2477,7 @@ export function createOmpModelsService(options: OmpModelsAdapterOptions = {}): H
           /* use request fields */
         }
       }
-      const preset = presetGroups().flatMap((group) => group.items).find((item) => item.id === input.providerId);
+      const preset = presetById(input.providerId);
       if (!endpointUrl) endpointUrl = preset?.endpoint;
       if (!api) api = preset?.api;
       if (!discoveryType) discoveryType = preset?.discovery;

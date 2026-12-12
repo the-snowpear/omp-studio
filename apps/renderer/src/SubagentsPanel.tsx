@@ -297,11 +297,12 @@ export function SubagentsPanel({
   }, [client, preview, zh]);
 
   useEffect(() => {
+    if (!visible) return;
     void refresh();
     return () => {
       refreshSeq.current += 1;
     };
-  }, [refresh]);
+  }, [refresh, visible]);
 
   useEffect(() => {
     if (data) onCount?.(data.agents.length);
