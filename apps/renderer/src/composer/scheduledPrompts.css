@@ -1,86 +1,15 @@
-/* Scheduled prompts (ScheduledPromptsBar.tsx), a bar stacked above the
-   composer. Collapsed it is one status line that still names the next prompt
-   and its countdown; open, the prompts read as a short timeline, soonest
-   first, each countdown pill filling as its moment comes. */
-.scheduled-prompts {
-  container: scheduled / inline-size;
-  position: relative;
-  pointer-events: auto; /* The surrounding composer region lets empty space pass through. */
-  margin: 0 0 var(--sp-6);
-  padding: var(--sp-4) var(--sp-6);
-  border: 1px solid var(--border);
-  border-radius: var(--r-8);
-  background: var(--surface);
-  font-size: var(--fs-12);
-  transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
-}
-.scheduled-prompts[data-active="true"] {
-  border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 8%, transparent);
-}
-.scheduled-head { display: flex; align-items: center; gap: var(--sp-8); min-height: 30px; }
-.scheduled-toggle {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-6);
-  min-width: 0;
-  padding: var(--sp-2) var(--sp-6) var(--sp-2) var(--sp-2);
-  border: 0;
-  border-radius: var(--r-6);
-  background: none;
-  color: var(--text);
-  cursor: pointer;
-  transition: background var(--dur-fast) var(--ease);
-}
-.scheduled-toggle:hover { background: var(--surface-hover); }
-.scheduled-toggle:focus-visible { outline: 1.5px solid var(--accent-border); outline-offset: 1px; }
-.scheduled-toggle > .icon { flex: none; color: var(--text-3); transition: rotate var(--dur) var(--ease); }
-.scheduled-toggle[aria-expanded="true"] > .icon { rotate: 90deg; }
-.scheduled-toggle b { font-weight: var(--fw-semibold); }
-.scheduled-glyph {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--r-6);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.scheduled-count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 var(--sp-4);
-  border-radius: var(--r-full);
-  background: var(--surface-2);
-  color: var(--text-3);
-  font-size: var(--fs-11);
-  font-weight: var(--fw-semibold);
-  font-variant-numeric: tabular-nums;
-}
-.scheduled-count[data-some="true"] { background: var(--accent-soft); color: var(--accent); }
-
-.scheduled-next { flex: 1 1 auto; display: flex; align-items: center; gap: var(--sp-6); min-width: 0; color: var(--text-3); font-size: var(--fs-11); animation: var(--motion-fade); }
-.scheduled-next-label { flex: none; }
-.scheduled-next-text { min-width: 0; overflow: hidden; color: var(--text-2); text-overflow: ellipsis; white-space: nowrap; }
-.scheduled-next time { flex: none; color: var(--accent); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
-.scheduled-add { flex: none; margin-inline-start: auto; }
-
-.scheduled-note,
-.scheduled-error,
-.scheduled-empty { display: flex; align-items: flex-start; gap: var(--sp-6); margin: var(--sp-6) var(--sp-2) 0; line-height: 1.5; }
-.scheduled-note { color: var(--text-3); font-size: var(--fs-11); }
-.scheduled-note > .icon { flex: none; margin-top: 2px; }
-.scheduled-error { padding: var(--sp-6) var(--sp-8); border-radius: var(--r-6); background: var(--red-soft); color: var(--red); animation: var(--motion-reveal); }
+/* Scheduled prompts (ScheduledPromptsBar.tsx): the "定时" panel of the
+   composer tray. The tray's one-line bar names the next prompt and its
+   countdown; the panel reads as a short timeline, soonest first, each
+   countdown pill filling as its moment comes. Rows share the tray's row
+   grammar (.ctray-row: 13px mark column, text, trailing meta, actions). */
+.scheduled-prompts { container: scheduled / inline-size; display: grid; }
 
 .scheduled-form {
   display: grid;
   gap: var(--sp-10);
-  margin: var(--sp-8) 0 var(--sp-4);
-  padding: var(--sp-12);
+  margin: var(--sp-4) 0;
+  padding: var(--sp-10) var(--sp-12) var(--sp-12);
   border: 1px solid var(--border);
   border-radius: var(--r-6);
   background: linear-gradient(180deg, var(--accent-softer), var(--surface-2) 72px);
@@ -109,42 +38,33 @@
 .scheduled-presets button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .scheduled-presets button:focus-visible { outline: 1.5px solid var(--accent-border); outline-offset: 1px; }
 .scheduled-actions { display: flex; justify-content: flex-end; gap: var(--sp-6); }
+.scheduled-form-note { display: flex; align-items: flex-start; gap: var(--sp-6); margin: 0; color: var(--text-3); font-size: var(--fs-11); line-height: 1.5; }
+.scheduled-form-note > .icon { flex: none; margin-top: 2px; }
 
-.scheduled-list { display: grid; gap: var(--sp-4); margin-top: var(--sp-6); animation: var(--motion-unfold); }
+
 .scheduled-rows { display: grid; margin: 0; padding: 0; list-style: none; }
-.scheduled-row {
-  --tone: var(--text-faint);
-  position: relative;
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) auto auto;
-  align-items: start;
-  gap: var(--sp-8);
-  padding: var(--sp-6) var(--sp-2) var(--sp-6) 0;
-  border-radius: var(--r-6);
-  transition: background var(--dur-fast) var(--ease);
-}
-.scheduled-row:hover { background: var(--surface-hover); }
-/* Timeline rail: each row draws from its dot (15.5px down) to the next row's dot. */
-.scheduled-row:not(:last-child)::after { content: ""; position: absolute; top: 15.5px; bottom: -15.5px; inset-inline-start: 10.5px; width: 1px; background: var(--border); }
+.scheduled-row { --tone: var(--text-faint); }
+/* Timeline rail: from this row's dot to the next row's dot (rows are 28px+, dot centred on the first line). */
+.scheduled-row:not(:last-child)::after { content: ""; position: absolute; top: 18px; bottom: -10px; inset-inline-start: calc(var(--sp-6) + 6px); width: 1px; background: var(--border); }
 .scheduled-row[data-next="true"] { --tone: var(--accent); }
 .scheduled-row[data-due="true"] { --tone: var(--amber); }
 .scheduled-dot {
   position: relative;
   z-index: 1;
-  justify-self: center;
-  width: 9px;
-  height: 9px;
-  margin-top: 5px;
+  width: 7px;
+  height: 7px;
   border-radius: var(--r-full);
   background: var(--surface);
   box-shadow: inset 0 0 0 1.5px var(--tone);
 }
 .scheduled-row[data-next="true"] .scheduled-dot { background: var(--tone); box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 18%, transparent); }
 .scheduled-row[data-due="true"] .scheduled-dot { background: var(--tone); animation: omp-pulse var(--loop-pulse) var(--ease-loop) infinite; }
-.scheduled-text { min-width: 0; padding-top: 1px; color: var(--text); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.scheduled-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.scheduled-row[data-next="true"] .scheduled-text { color: var(--text); }
 .scheduled-eta {
   --progress: 0;
-  padding: 1px var(--sp-8);
+  flex: none;
+  padding: 0 var(--sp-8);
   border-radius: var(--r-full);
   background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 16%, transparent) calc(var(--progress) * 100%), var(--surface-2) 0);
   color: var(--text-2);
@@ -153,20 +73,8 @@
   white-space: nowrap;
 }
 .scheduled-row:is([data-next="true"], [data-due="true"]) .scheduled-eta { color: var(--tone); font-weight: var(--fw-semibold); }
-.scheduled-cancel { margin-top: -2px; color: var(--text-3); }
-.scheduled-cancel:hover:not(:disabled) { color: var(--red); }
-.scheduled-empty { justify-content: center; margin: 0; padding: var(--sp-10); border: 1px dashed var(--border); border-radius: var(--r-6); color: var(--text-3); align-items: center; }
-.scheduled-foot { display: flex; justify-content: flex-end; }
-.scheduled-cancel-all:hover:not(:disabled) { color: var(--red); }
 
 @container scheduled (max-width: 460px) {
-  .scheduled-next-label { display: none; }
   .scheduled-when { grid-template-columns: minmax(0, 1fr); }
   .scheduled-presets { grid-column: auto; }
-  .scheduled-row { grid-template-columns: 22px minmax(0, 1fr) auto; }
-  .scheduled-eta { grid-column: 2; grid-row: 2; justify-self: start; }
-  .scheduled-cancel { grid-column: 3; grid-row: 1; }
-}
-@container scheduled (max-width: 300px) {
-  .scheduled-next { display: none; }
 }

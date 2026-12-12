@@ -87,7 +87,7 @@ it("marks=off hides demo labels while retaining local scheduling and live countd
   expect(screen.getByText("In 9:59")).toBeTruthy();
 });
 
-it("updates the collapsed count when an idle session delivers its pending schedule", async () => {
+it("leaves the tray once an idle session delivers its last pending schedule", async () => {
   vi.useFakeTimers();
   let result: ScheduledPromptsReadModel = { sessionId: "s", prompts: [{ id: 8, text: "due soon", dueAt: Date.now() + 1000, createdAt: Date.now() }] };
   const receipts: Record<string, unknown> = {};
@@ -103,7 +103,8 @@ it("updates the collapsed count when an idle session delivers its pending schedu
   expect(screen.getByRole("button", { name: /Scheduled prompts.*1/ }).getAttribute("aria-expanded")).toBe("false");
   result = { ...result, prompts: [] };
   await act(() => vi.advanceTimersByTimeAsync(2000));
-  expect(screen.getByRole("button", { name: /Scheduled prompts.*0/ }).getAttribute("aria-expanded")).toBe("false");
+  // 没有待发送的定时提示词时不占托盘位置；入口回到 /schedule。
+  expect(screen.queryByRole("button", { name: /Scheduled prompts/ })).toBeNull();
 });
 
 it("uses real schedule receipts and preserves draft and IDs through language switching", async () => {

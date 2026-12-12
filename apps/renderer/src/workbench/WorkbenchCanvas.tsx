@@ -88,6 +88,8 @@ import type { StudioSpeed } from "@omp-studio/studio-protocol";
 import { ComposerSpeedControl } from "../composer/ComposerSpeedControl";
 import { SessionModelRecovery } from "../models/SessionModelRecovery";
 import { RuntimeQueueBar } from "../composer/RuntimeQueueBar";
+import { ComposerTray } from "../composer/ComposerTray";
+import { HintProgressSection } from "../composer/HintProgressSection";
 import { ScheduledPromptsBar, type ScheduledPromptAction, type ScheduledPromptsHandle } from "../composer/ScheduledPromptsBar";
 import { MessageQueueBar, type QueuedMessage } from "../MessageQueueBar";
 import type { MagicKeyword } from "../composerMode";
@@ -2926,8 +2928,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                 </section>
               </div>
             ) : null}
-            {/* 排队托盘：已提交（Runtime）与本地草稿合成一张贴在输入框上沿的托盘；
-                「回到最新」浮在整个托盘 + 输入框组合的右上方，不再挤进任何一栏的头行。 */}
+            {/* 「回到最新」浮在托盘和输入框的右上方，独立于可滚动面板。 */}
             <div className="composer-queues">
             {jumpPill?.visible ? (
               <button
@@ -2940,7 +2941,16 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                 <Icon name="chevron-d" />
               </button>
             ) : null}
-            <div className="composer-tray">
+            <ComposerTray demo={preview && marks} legacy={!preview && !can("session.queue.get") ? <RuntimeQueue client={client} sessionId={composerOwner} available={can("session.queue.list")} running={Boolean(snapshot?.isStreaming)} pending={snapshot?.pendingMessages ?? 0} hasDraft={() => !snapshotIsEmpty(takeComposerSnapshot())} onRecover={(recovered, owner) => {
+              if (owner !== composerOwner) return;
+              const current = takeComposerSnapshot();
+              const merged = snapshotIsEmpty(current) ? recovered : {
+                text: current.text + "\n" + recovered.text,
+                images: [...current.images, ...recovered.images],
+                doc: { nodes: [...current.doc.nodes, { type: "text" as const, value: "\n" }, ...recovered.doc.nodes] },
+              };
+              replaceDraft(merged); composerInputRef.current?.focus();
+            }} /> : undefined}>
             {(preview ? previewThreadId : composerOwner) && <PendingPromptRecovery key={preview ? previewThreadId : composerOwner} book={draftBook}
               owner={preview ? previewThreadId! : composerOwner!} commands={commands}
               previewText={preview ? previewUnconfirmedPrompt(previewThreadId, zh) : undefined} demoMark={preview && marks}
@@ -2954,24 +2964,8 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
                 composerInputRef.current?.focus();
                 return true;
               }} />}
-            {hintCompression && (hintCompression.skills > 0 || hintCompression.mcp > 0) && <div className="composer-hint-progress" role="status">
-              <span className="dot purple pulse" aria-hidden />
-              <span className="composer-hint-title">{zh ? "正在后台整理工具提示" : "Preparing tool hints in the background"}</span>
-              <span className="composer-hint-counts">
-                {hintCompression.skills > 0 ? <span><b>{hintCompression.skills}</b>{zh ? " 项技能" : hintCompression.skills === 1 ? " skill" : " skills"}</span> : null}
-                {hintCompression.mcp > 0 ? <span><b>{hintCompression.mcp}</b>{zh ? " 个 MCP" : " MCP"}</span> : null}
-              </span>
-            </div>}
-            {(preview || can("session.queue.get")) ? (<RuntimeQueueBar client={client} sessionId={snapshot?.sessionId} capabilities={capabilities} available={runtimeConnected && executionMatches && !connection?.resyncRequired} pending={snapshot?.pendingMessages ?? 0} running={Boolean(snapshot?.isStreaming || snapshot?.isCompacting || snapshot?.compactionMode === "handoff")} showDemo={previewThreadId === "t1"} />) : (!preview ? <RuntimeQueue client={client} sessionId={composerOwner} available={can("session.queue.list")} running={Boolean(snapshot?.isStreaming)} pending={snapshot?.pendingMessages ?? 0} hasDraft={() => !snapshotIsEmpty(takeComposerSnapshot())} onRecover={(recovered, owner) => {
-              if (owner !== composerOwner) return;
-              const current = takeComposerSnapshot();
-              const merged = snapshotIsEmpty(current) ? recovered : {
-                text: current.text + "\n" + recovered.text,
-                images: [...current.images, ...recovered.images],
-                doc: { nodes: [...current.doc.nodes, { type: "text" as const, value: "\n" }, ...recovered.doc.nodes] },
-              };
-              replaceDraft(merged); composerInputRef.current?.focus();
-            }} /> : null)}
+            {hintCompression ? <HintProgressSection skills={hintCompression.skills} mcp={hintCompression.mcp} /> : null}
+            {(preview || can("session.queue.get")) ? (<RuntimeQueueBar client={client} sessionId={snapshot?.sessionId} capabilities={capabilities} available={runtimeConnected && executionMatches && !connection?.resyncRequired} pending={snapshot?.pendingMessages ?? 0} running={Boolean(snapshot?.isStreaming || snapshot?.isCompacting || snapshot?.compactionMode === "handoff")} showDemo={previewThreadId === "t1"} />) : null}
             {preview || can("session.schedule.list") || scheduleOpen ? <ScheduledPromptsBar
               ref={scheduleRef}
               openRequest={scheduleOpen}
@@ -2993,7 +2987,7 @@ export function WorkbenchCanvas({ workbenchVisible, railMode, layoutOverlayDismi
               onSendNow={(entry) => void sessionAction(() => sendQueuedNow(entry))}
               onRemove={removeQueuedMessage}
             />
-            </div>
+            </ComposerTray>
             </div>
             {/* 项目 / 分支 / 执行位置 / Git 增删统计：只给还没发送过消息的新对话，贴在
                 Composer 上沿。已开始的对话整条不显示——项目与分支在顶栏里，这一条
