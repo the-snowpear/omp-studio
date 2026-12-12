@@ -55,6 +55,7 @@ const OPTIONAL_OPERATION_CAPABILITIES: Readonly<Partial<Record<QueryName | Comma
   "extensions.layers.get": "extensions.layers.get",
   "extensions.layers.set": "extensions.layers.set",
   "session.move": "session.move",
+  "session.execute": "session.execute",
   "secrets.session.list": "secrets.session.list",
   "secrets.session.remove": "secrets.session.remove",
   "session.handoff.local.prepare": "session.handoff.local",

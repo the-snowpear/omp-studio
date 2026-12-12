@@ -87,6 +87,7 @@ export interface SessionRewindResult extends SessionEditorRestore {
 }
 
 export type SessionOperation =
+  | { kind: "session.execute"; sessionId: string; language: "bash" | "python"; code: string; excludeFromContext: boolean }
   | { kind: "queue.enqueue"; text: string }
   | { kind: "session.clearContext" }
   | { kind: "session.drop" }

@@ -504,3 +504,17 @@ export type ConversationRuntimeEvent =
       message: string;
       source?: string;
     };
+
+/** Project user-run cells as literal code and output in both live and archived transcripts. */
+export function sessionExecutionText(message: Record<string, unknown>): string {
+  const bash = message.role === "bashExecution";
+  const source = String((bash ? message.command : message.code) ?? "");
+  const output = String(message.output ?? "");
+  const marker = (bash ? "!" : "$").repeat(message.excludeFromContext === true ? 2 : 1);
+  const code = typeof message.exitCode === "number" ? ` [${message.exitCode}]` : "";
+  // Output may contain Markdown fences. Never interpret its contents as links or markup.
+  let width = 3;
+  for (const match of (source + output).matchAll(/`{3,}/gu)) width = Math.max(width, match[0].length + 1);
+  const fence = "`".repeat(width);
+  return `${bash ? "Bash" : "Python"}${code}\n\n${fence}text\n${marker} ${source}\n${output}\n${fence}`;
+}

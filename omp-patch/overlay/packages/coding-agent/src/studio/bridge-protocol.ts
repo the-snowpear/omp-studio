@@ -113,6 +113,13 @@ export type StudioOperation =
 	| { kind: "live.start"; deviceId?: string }
 	| { kind: "live.stop" }
 	| { kind: "queue.enqueue"; text: string }
+	| {
+			kind: "session.execute";
+			sessionId: string;
+			language: "bash" | "python";
+			code: string;
+			excludeFromContext: boolean;
+	  }
 	| { kind: "session.clearContext" }
 	| { kind: "session.drop" }
 	| { kind: "session.fork"; mode?: SessionForkMode; targetId?: string }
@@ -959,6 +966,15 @@ export function parseStudioRequest(value: unknown): StudioRequest {
 		case "btw.branch":
 			exactKeys(operation, ["kind", "branchToken"]);
 			if (!nonEmptyString(operation.branchToken)) throw new StudioFrameError("Invalid BTW branch token");
+			break;
+		case "session.execute":
+			if (
+				!nonEmptyString(operation.sessionId) ||
+				(operation.language !== "bash" && operation.language !== "python") ||
+				!nonEmptyString(operation.code) ||
+				typeof operation.excludeFromContext !== "boolean"
+			)
+				throw new StudioFrameError("Invalid session execution");
 			break;
 		case "tan.start":
 			exactKeys(operation, ["kind", "work", "name"]);

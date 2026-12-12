@@ -1,7 +1,7 @@
 import { jobResultOf } from "../../session/transcript/tool-execution";
 import { isIdleCompactionMarkerInfo, IDLE_COMPACTION_MARKER_MESSAGE_TYPE } from "../../session/compaction/labels";
 import { stepSummariesFromUsage } from "../../step-summary/step-summarizer";
-import { turnLatencyFromMessage } from "../generated/contracts/conversation";
+import { sessionExecutionText, turnLatencyFromMessage } from "../generated/contracts/conversation";
 import { compactionMetadata } from "./conversation-metadata";
 import { StudioDomainError } from "../domain-error";
 import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
@@ -242,7 +242,10 @@ function mapMessageEntry(
 	const createdAt =
 		typeof entry.timestamp === "string" && entry.timestamp.length > 0 ? entry.timestamp : new Date(0).toISOString();
 	const content: ConversationContentBlock[] = [];
-	if (role === "advisor") {
+	if (message.role === "bashExecution" || message.role === "pythonExecution") {
+		const text = sanitizePublicText(sessionExecutionText(message), CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
+		content.push({ type: "text", text: text.text, ...(text.truncated ? { truncated: true } : {}) });
+	} else if (role === "advisor") {
 		content.push(...projectAdvisorContent(message.details, message.content));
 	} else if (typeof message.content === "string") {
 		const text = sanitizePublicText(message.content, CONVERSATION_LIMITS.TEXT_BLOCK_MAX_BYTES);
@@ -265,6 +268,7 @@ function mapMessageEntry(
 		createdAt,
 		role,
 		content,
+		...(message.excludeFromContext === true ? { excludeFromContext: true } : {}),
 	};
 }
 
@@ -347,10 +351,11 @@ function indexConversationEntry(entry: SessionEntry): IndexedConversationItem | 
 	if (entry.type === "message" || entry.type === "custom_message") {
 		const message = entry.type === "message" ? (asRecord(entry.message) ?? {}) : { ...entry, role: "custom" };
 		if (isHarnessInjectedUserMessage(message)) return undefined;
-		role = publicConversationRole(message.role, message);
+		const execution = message.role === "bashExecution" || message.role === "pythonExecution";
+		role = execution ? "extension" : publicConversationRole(message.role, message);
 		if (role === undefined) return undefined;
 		const content = message.content;
-		let count = 0;
+		let count = execution ? 1 : 0;
 		if (role === "advisor") {
 			if (hasAdvisorContent(message.details, message.content)) count = 1;
 		} else if (typeof content === "string") {

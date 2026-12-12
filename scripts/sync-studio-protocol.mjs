@@ -118,7 +118,7 @@ export async function buildStudioProtocolMirrors(contractsDirectory = sourceDire
     // The Runtime and Host use the same pure projections for persisted native messages.
     const statements = sourceFile.statements.filter(statement => retainedStatement(statement) ||
       (ts.isFunctionDeclaration(statement) && (file === "work-tape.ts" ||
-        (file === "conversation.ts" && statement.name?.text === "turnLatencyFromMessage"))));
+        (file === "conversation.ts" && (statement.name?.text === "turnLatencyFromMessage" || statement.name?.text === "sessionExecutionText")))));
     const values = new Set(statements.flatMap(statement =>
       ts.isVariableStatement(statement)
         ? statement.declarationList.declarations.map(declaration => declaration.name.text)

@@ -15,7 +15,7 @@ import {
   type ConversationItem,
   type JsonValue,
   workTapeResultDetails,
-  turnLatencyFromMessage,
+  sessionExecutionText, turnLatencyFromMessage,
   type OpaqueCursor,
   type SessionId,
 } from "@omp-studio/studio-protocol";
@@ -1459,7 +1459,7 @@ function isArchiveBranchContent(entry: ArchiveEntry): boolean {
   const message = entry.type === "message" ? (isRecord(entry.message) ? entry.message : {}) : { ...entry, role: "custom" };
   // Tool results are visible on their owning assistant item, but remain real
   // content leaves so switching branches keeps the entire persisted tool batch.
-  if (entry.type === "message" && message.role === "toolResult") return true;
+  if (entry.type === "message" && (message.role === "toolResult" || message.role === "bashExecution" || message.role === "pythonExecution")) return true;
   if (isHarnessInjectedUserMessage(message)) return false;
   const role = publicArchiveConversationRole(message.role, message);
   if (role === undefined) return false;
@@ -1831,7 +1831,8 @@ function projectEntry(entry: ArchiveEntry): ConversationItem | undefined {
       return undefined;
     }
     if (isHarnessInjectedUserMessage(message)) return undefined;
-    const role = publicArchiveConversationRole(message.role, message);
+    const execution = message.role === "bashExecution" || message.role === "pythonExecution";
+    const role = execution ? "extension" : publicArchiveConversationRole(message.role, message);
     if (role === undefined) return undefined;
     const turnLatency = role === "assistant" ? turnLatencyFromMessage(message) : undefined;
     return {
@@ -1841,8 +1842,8 @@ function projectEntry(entry: ArchiveEntry): ConversationItem | undefined {
       createdAt,
       role,
       ...(turnLatency ? { turnLatency } : {}),
-      content: role === "advisor" ? projectAdvisorContent(message.details, message.content) : projectContent(message.content, `tool:${entry.id}`),
-      ...(message.role === "custom" && message.excludeFromContext === true ? { excludeFromContext: true } : {}),
+      content: role === "advisor" ? projectAdvisorContent(message.details, message.content) : projectContent(execution ? sessionExecutionText(message) : message.content, `tool:${entry.id}`),
+      ...((execution || message.role === "custom") && message.excludeFromContext === true ? { excludeFromContext: true } : {}),
       ...(message.role === "custom" && message.customType === "async-notify" ? { asyncNotify: true } : {}),
     };
   }

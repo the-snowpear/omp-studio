@@ -21,6 +21,7 @@ import { expandSkillPrompts } from "./services/skill-prompt-expansion";
 import type { StudioStateProjector } from "./state-projector";
 import type { StudioHostRuntime } from "./studio-host-mode";
 import { StudioDomainError } from "./domain-error";
+import { runtimeText } from "./locale";
 import { isRecord } from "@oh-my-pi/pi-utils";
 
 export type StudioBridgeSend = (
@@ -47,6 +48,7 @@ const SESSION_CONTROL_OPERATION_KINDS = new Set<string>([
 	"session.drop",
 	"turn.retry",
 	"core.continue",
+	"session.execute",
 	"core.prompt",
 	"core.steer",
 	"core.followUp",
@@ -686,6 +688,35 @@ export class StudioBridgeDispatcher {
 
 	async #executeSessionOperation(operation: StudioRequest["operation"], commandId: string): Promise<unknown> {
 		switch (operation.kind) {
+			case "session.execute": {
+				const { session } = this.runtime;
+				const language = operation.language === "bash" ? "Bash" : "Python";
+				const assertReady = () => {
+					if (operation.sessionId !== this.runtime.sessionId || session.isStreaming || session.isRunActive)
+						throw new StudioRuntimeCommandError(
+							"COMMAND_BLOCKED",
+							runtimeText("请在原会话空闲时执行。", "Run this in the original session when idle."),
+						);
+				};
+				assertReady();
+				const approved = await this.#interactions.confirm({
+					commandId,
+					title: runtimeText(`在会话中执行 ${language}？`, `Run ${language} in this session?`),
+					message: `${this.runtime.sessionManager.getCwd()}\n\n${operation.code}`,
+					destructive: true,
+				});
+				if (!approved)
+					throw new StudioRuntimeCommandError(
+						"COMMAND_BLOCKED",
+						runtimeText("已取消执行。", "Execution cancelled."),
+					);
+				assertReady();
+				const options = { excludeFromContext: operation.excludeFromContext };
+				if (operation.language === "bash")
+					await session.executeBash(operation.code, undefined, { ...options, useUserShell: true });
+				else await session.executePython(operation.code, undefined, options);
+				return;
+			}
 			case "queue.enqueue":
 				return await this.#sessionControl.enqueue(operation.text);
 			case "runtime.settings.get":
@@ -880,6 +911,7 @@ export class StudioBridgeDispatcher {
 		if (
 			[
 				"session.clearContext",
+				"session.execute",
 				"session.handoff",
 				"session.handoff.local.commit",
 				"session.tree.navigate",

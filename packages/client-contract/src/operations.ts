@@ -508,6 +508,7 @@ export interface RuntimeCommandInputMap extends EvaluationCommandInputMap, Upgra
   "runtime.settings.set": StudioRuntimeSettingSetInput;
   "turn.retry": EmptyInput;
   "core.continue": EmptyInput;
+  "session.execute": Omit<Extract<import("@omp-studio/studio-protocol").StudioOperation, { kind: "session.execute" }>, "kind">;
   "mode.plan.enter": { readonly initialPrompt?: string };
   "mode.plan.exit": { readonly discardDraft?: boolean };
   "mode.plan.review.open": EmptyInput;

@@ -437,6 +437,7 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "runtime.settings.set": true,
   "turn.retry": true,
   "core.continue": true,
+  "session.execute": true,
   "runtime.install": true,
   "runtime.ensure": true,
   "session.create": true,
