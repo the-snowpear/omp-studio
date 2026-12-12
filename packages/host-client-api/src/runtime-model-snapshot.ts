@@ -16,9 +16,11 @@ function assertTarget(target: RuntimeModelReadTarget, signal: AbortSignal): void
   if (!target.isCurrent()) throw Object.assign(new Error("Runtime model target changed"), { code: "STALE_EPOCH" });
 }
 
-/** Only ongoing reads share work. Each caller first obtains a live native generation; nothing is cached by cwd. */
+type Flight = { first?: ModelAvailablePage; task: Promise<ModelConfigReadModel> };
+
+/** A simultaneous burst shares page zero. Later callers must prove the lease is still current. */
 export class RuntimeModelSnapshotReads {
-  readonly #pending = new WeakMap<object, Map<string, Promise<ModelConfigReadModel>>>();
+  readonly #pending = new WeakMap<object, Map<string, Flight>>();
 
   async read(
     target: RuntimeModelReadTarget,
@@ -44,39 +46,60 @@ export class RuntimeModelSnapshotReads {
     signal: AbortSignal,
   ): Promise<ModelConfigReadModel> {
     assertTarget(target, signal);
-    const first = await target.read({ kind: "models.available.read", sessionId: target.sessionId, limit: 200 }) as ModelAvailablePage;
-    const release = () => target.read({ kind: "models.available.release", sessionId: target.sessionId, snapshotId: first.snapshotId }).catch(() => {});
+    let pending = this.#pending.get(target.owner);
+    if (!pending) { pending = new Map(); this.#pending.set(target.owner, pending); }
+    const key = JSON.stringify([target.key, target.sessionId]);
+    const current = pending.get(key);
+    if (current) {
+      if (!current.first) return current.task;
+      try {
+        await this.#check(target, current.first);
+        return current.task;
+      } catch (error) {
+        if ((error as { code?: string }).code !== "COMMAND_BLOCKED") throw error;
+        if (pending.get(key) !== current) return this.#attempt(target, loadConfig, signal);
+      }
+    }
+    const flight: Flight = {
+      task: this.#consume(target, loadConfig, signal, first => { flight.first = first; }).finally(() => {
+        if (pending.get(key) === flight) pending.delete(key);
+      }),
+    };
+    pending.set(key, flight);
+    return flight.task;
+  }
+
+  #check(target: RuntimeModelReadTarget, first: ModelAvailablePage) {
+    return target.read({ kind: "models.available.read", sessionId: target.sessionId, cursor: first.cursor });
+  }
+
+  async #consume(
+    target: RuntimeModelReadTarget,
+    loadConfig: () => ModelConfigReadModel | Promise<ModelConfigReadModel>,
+    signal: AbortSignal,
+    publish: (first: ModelAvailablePage) => void,
+  ): Promise<ModelConfigReadModel> {
+    const page = target.read({ kind: "models.available.read", sessionId: target.sessionId, limit: 200 });
+    const loading = Promise.resolve().then(loadConfig);
+    void loading.catch(() => {}); // The first page may fail independently.
+    const first = await page as ModelAvailablePage;
+    publish(first);
+    let releasing: Promise<unknown> | undefined;
+    const release = () => releasing ??= target.read({ kind: "models.available.release", sessionId: target.sessionId, snapshotId: first.snapshotId }).catch(() => {});
     const onAbort = () => { void release(); };
     signal.addEventListener("abort", onAbort, { once: true });
     try {
       assertTarget(target, signal);
-      let pending = this.#pending.get(target.owner);
-      if (!pending) { pending = new Map(); this.#pending.set(target.owner, pending); }
-      const key = JSON.stringify([target.key, first.version]);
-      let task = pending.get(key);
-      if (!task) {
-        task = this.#consume(target, first, loadConfig, signal);
-        pending.set(key, task);
-        const created = task;
-        void task.finally(() => { if (pending.get(key) === created) pending.delete(key); }).catch(() => {});
-      }
-      const result = await task;
+      const config = await loading;
       assertTarget(target, signal);
-      return result;
+      return await this.#pages(target, first, config, signal);
     } finally {
       signal.removeEventListener("abort", onAbort);
       await release();
     }
   }
 
-  async #consume(
-    target: RuntimeModelReadTarget,
-    first: ModelAvailablePage,
-    loadConfig: () => ModelConfigReadModel | Promise<ModelConfigReadModel>,
-    signal: AbortSignal,
-  ): Promise<ModelConfigReadModel> {
-    const config = await loadConfig();
-    assertTarget(target, signal);
+  async #pages(target: RuntimeModelReadTarget, first: ModelAvailablePage, config: ModelConfigReadModel, signal: AbortSignal) {
     const models = [...first.models];
     let cursor = first.nextCursor;
     // Native snapshots have at most 10k rows and bounded pages; this also bounds bridge work on a lost peer.
@@ -88,7 +111,7 @@ export class RuntimeModelSnapshotReads {
     }
     if (cursor) throw Object.assign(new Error("Runtime model snapshot exceeds the read budget"), { code: "CAPABILITY_UNAVAILABLE" });
     // The config read may have crossed a credential change even for a single-page catalog.
-    await target.read({ kind: "models.available.read", sessionId: target.sessionId, cursor: first.cursor });
+    if (!first.nextCursor) await this.#check(target, first);
     assertTarget(target, signal);
     return withRuntimeModels(config, { ...first, models });
   }

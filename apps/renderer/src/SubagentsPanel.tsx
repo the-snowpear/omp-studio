@@ -18,7 +18,8 @@ import { useI18n } from "./i18n";
 import { ToastHost } from "./ToastHost";
 import { hostErrorMessage, waitReceipt } from "./hostError";
 import { pageDir, pagePhaseClass, useDeferredPresence } from "./pageTransition";
-import { parseJsonOrYaml, StructuredEditor } from "./structured-editor";
+import { parseJsonOrYaml } from "./structured-editor/parse";
+import { lazyPanel } from "./DeferredPanel";
 import { ComposerModelMenu } from "./ComposerModelPicker";
 import { createPreviewModelConfig } from "./preview/modelConfigFixtures";
 import { usePreviewMode } from "./preview/PreviewContext";
@@ -1134,3 +1135,5 @@ export function SubagentsPanel({
     </div>
   );
 }
+
+const StructuredEditor = lazyPanel(() => import("./structured-editor/StructuredEditor").then(module => ({ default: module.StructuredEditor })));

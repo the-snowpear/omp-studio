@@ -1,3 +1,4 @@
+import { secondaryRead } from "./conversationWorkspace/projectReads";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { StudioClient } from "@omp-studio/client-contract";
 import { usePreviewMode } from "./preview/PreviewContext";
@@ -23,7 +24,7 @@ type Phase = "loading" | "ready" | "unavailable";
  * would claim a local service exists when it does not. Preview shows demo
  * aggregates and says so.
  */
-export function StatisticsPage({ client }: { client: StudioClient }) {
+export function StatisticsPage({ client, workspaceId, sessionId }: { client: StudioClient; workspaceId?: string | undefined; sessionId?: string | undefined }) {
   const { preview, marks } = usePreviewMode();
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
@@ -49,7 +50,7 @@ export function StatisticsPage({ client }: { client: StudioClient }) {
     setPhase("loading");
     void (async () => {
       try {
-        const result = await client.query("stats.dashboard", {});
+        const result = await secondaryRead(client, "stats.dashboard", { workspaceId, sessionId, locale: resolvedLanguage }, {}).refresh();
         if (!active || epoch !== epochRef.current) return;
         if (result.available && result.url !== undefined) {
           if (result.url === urlRef.current && framedRef.current) {
@@ -75,7 +76,7 @@ export function StatisticsPage({ client }: { client: StudioClient }) {
       active = false;
       epochRef.current += 1;
     };
-  }, [client, preview, attempt]);
+  }, [client, preview, attempt, workspaceId, sessionId, resolvedLanguage]);
 
   const onFrameLoad = useCallback(() => {
     framedRef.current = true;

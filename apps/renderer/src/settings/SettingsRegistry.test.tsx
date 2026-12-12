@@ -66,6 +66,7 @@ it("hot-switches zh → en → zh without losing a JSON draft or rereading setti
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   const mounted = render(surface(client, "files", "zh"));
   const editor = await screen.findByRole("textbox", { name: "Eval 环境变量白名单" });
+  await waitFor(() => expect(editor).toHaveProperty("disabled", false));
   fireEvent.change(editor, { target: { value: '["CI", "BUILD_DRAFT"]' } });
   mounted.rerender(surface(client, "files", "en"));
   expect(screen.getByRole("textbox", { name: "Eval environment variable allowlist" })).toBe(editor);
@@ -113,7 +114,7 @@ it("edits authored Bash layers without promoting effective project rules", async
   const { client, command } = clientFor([item("bash.patterns", { type: "array", tab: "shell", effectiveValue: [{ match: "project-only*", approval: "allow" }], configuredValue: [], defaultValue: [], source: "project", editableLayers: { global, session: null } })]);
   localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "0");
   render(surface(client, "permissions"));
-  const pattern = await screen.findByDisplayValue("git status*");
+  const pattern = await screen.findByDisplayValue("git status*", {}, { timeout: 5000 });
   await waitFor(() => expect(pattern).toHaveProperty("disabled", false));
   expect(screen.queryByDisplayValue("project-only*")).toBeNull();
   fireEvent.click(within(screen.getByRole("radiogroup", { name: "Rule 1 approval" })).getByRole("radio", { name: "Allow" }));

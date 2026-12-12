@@ -3,7 +3,6 @@ import { invokeUpgrade } from "../runtimeUpgrade";
 import { composerMentionsPreview } from "../preview/composerMentionsPreview";
 import { mentionScope, mentionSearch, nativeMentionCandidate } from "./mentionScopes";
 import { loadRuntimeSkills } from "../skills/runtimeSkills";
-import { createPreviewModelConfig } from "../preview/modelConfigFixtures";
 import { CHAT_WORKSPACE_ID, isSystemFilePath, type SystemEntry } from "@omp-studio/client-contract";
 import type {
   AgentDefinitionRecord,
@@ -274,11 +273,11 @@ const PREVIEW_ENTRIES: ReadonlyArray<WorkspaceEntry> = [
   { type: "file", name: "AGENTS.md", path: "AGENTS.md" },
 ];
 
-export function previewMentions(trigger: "@" | "/" | "^", query: string, zh = isZh()): MentionCandidate[] {
+export async function previewMentions(trigger: "@" | "/" | "^", query: string, zh = isZh()): Promise<MentionCandidate[]> {
   const scope = mentionScope(query);
   if (scope === "models") return previewMentions("^", mentionSearch(query), zh);
   if (scope) return filterMentions(composerMentionsPreview(zh).filter(item => item.category === scope).map(nativeMentionCandidate), mentionSearch(query));
-  if (trigger === "^") { const models = createPreviewModelConfig(zh).availableModels; return modelMentionCandidates(models.map(model => ({ selector: model.selector, name: model.name, image: model.image === true, efforts: (model.thinking ?? []).filter(level => !models.some(other => other.selector === `${model.selector}:${level}`)).map(level => ({ selector: `${model.selector}:${level}`, name: `${model.name} · ${level}` })) })), query); }
+  if (trigger === "^") { const models = (await import("../preview/modelConfigFixtures")).createPreviewModelConfig(zh).availableModels; return modelMentionCandidates(models.map(model => ({ selector: model.selector, name: model.name, image: model.image === true, efforts: (model.thinking ?? []).filter(level => !models.some(other => other.selector === `${model.selector}:${level}`)).map(level => ({ selector: `${model.selector}:${level}`, name: `${model.name} · ${level}` })) })), query); }
   if (trigger === "/") return [];
   const agents = filterMentions(previewAgentCandidates(zh), query);
   const skills = query.trim().length === 0 ? [] : filterMentions(PREVIEW_SKILLS, query);

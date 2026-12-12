@@ -1,3 +1,4 @@
+import { preloadPage } from "./secondaryPanels";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { Icon, type IconName } from "./icons";
 import { INSTANT_MS, MOTION_MS, MOTION_SLACK_MS, transitionMs } from "./motion";
@@ -234,6 +235,8 @@ export function AppNavRail({
         data-tip={label}
         aria-label={t(item.labelKey)}
         aria-current={active ? "page" : undefined}
+        onPointerDown={() => preloadPage(item.route)}
+        onFocus={() => preloadPage(item.route)}
         onClick={() => onNavigate(item.route)}
       >
         <Icon name={item.icon} extra="lg" />

@@ -1,3 +1,4 @@
+import { secondaryRead } from "./conversationWorkspace/projectReads";
 import { CHAT_WORKSPACE_ID } from "@omp-studio/client-contract";
 import { AppSelect } from "./AppSelect";
 import { timeTravelPreview } from "./preview/timeTravelPreview";
@@ -379,7 +380,6 @@ export function HistoryPage({
   const [previewMetadata, setPreviewMetadata] = useState<Record<string, { title?: string; pinned?: boolean; status?: PreviewHistoryStatus }>>({});
   const [localPreviewDeletes, setLocalPreviewDeletes] = useState<ReadonlySet<string>>(() => new Set());
   const [previewRename, setPreviewRename] = useState<{ id: string; title: string }>();
-  const [leases, setLeases] = useState<Record<string, boolean | null>>({});
   const canMetadata = preview || workspaceId === CHAT_WORKSPACE_ID || !!(nativeContext?.available && nativeContext.sessionId && nativeContext.capabilities?.capabilities.some(row => row.id === "session.history.rename" && row.grade !== "unavailable"));
   /** 哪个行的「⋮」菜单打开：id + 触发按钮 rect（菜单用 portal 定位到 body）。 */
   const [menu, setMenu] = useState<{ id: string; rect: { top: number; left: number; width: number; bottom: number } | null } | null>(null);
@@ -573,16 +573,27 @@ export function HistoryPage({
   const timeTravelEntry = history?.entries.find(row => row.sessionId === timeTravelSession);
   const leaseAvailable = !!nativeContext?.available && !!nativeContext.capabilities?.capabilities.some(row => row.id === "session.lease.inspect" && row.grade !== "unavailable");
 
+  const leaseRead = useMemo(() => {
+    const sessionId = nativeContext?.sessionId;
+    if (preview || workspaceTab !== "catalog" || !client || !sessionId || !leaseAvailable || !historySessionIds.length) return;
+    return secondaryRead(client, "session.lease.read", { workspaceId, sessionId, locale: resolvedLanguage },
+      { sessionId, targetSessionIds: historySessionIds });
+  }, [preview, client, nativeContext?.sessionId, leaseAvailable, historySessionIds, workspaceTab, workspaceId, resolvedLanguage]);
+  const [leaseResult, setLeaseResult] = useState<{ source: typeof leaseRead; data: ReturnType<NonNullable<typeof leaseRead>["peek"]> }>();
+  const leaseData = leaseResult && leaseResult.source === leaseRead ? leaseResult.data : leaseRead?.peek();
+  const leases = useMemo<Record<string, boolean | null>>(() => {
+    if (!leaseData) return {};
+    const held = new Set(leaseData.held), unknown = new Set(leaseData.unknown);
+    return Object.fromEntries(historySessionIds.map(id => [id, unknown.has(id) ? null : held.has(id)]));
+  }, [leaseData, historySessionIds]);
   useEffect(() => {
+    if (!leaseRead) return;
     let alive = true;
-    setLeases({});
-    if (preview || workspaceTab !== "catalog" || !client || !nativeContext?.sessionId || !leaseAvailable || !historySessionIds.length) return;
-    void client.query("session.lease.read", { sessionId: nativeContext.sessionId, targetSessionIds: historySessionIds }).then(result => {
-      const held = new Set(result.held), unknown = new Set(result.unknown);
-      if (alive) setLeases(Object.fromEntries(historySessionIds.map(id => [id, unknown.has(id) ? null : held.has(id)])));
+    void leaseRead.refresh().then(data => {
+      if (alive) setLeaseResult({ source: leaseRead, data });
     }).catch(() => {});
     return () => { alive = false; };
-  }, [preview, client, nativeContext?.sessionId, leaseAvailable, historySessionIds, workspaceTab]);
+  }, [leaseRead]);
 
   const titleMetadata = useSessionTitles(client,nativeContext,hostRows.flatMap(entry=>entry.sessionId?[{id:entry.sessionId,title:entry.title}]:[]),workspaceTab==="catalog");
   const rows = preview ? previewRows : hostRows;

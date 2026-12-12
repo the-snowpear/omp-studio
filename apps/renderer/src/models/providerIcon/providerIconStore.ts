@@ -12,7 +12,6 @@
 
 import { useSyncExternalStore } from "react";
 import { usePreviewMode } from "../../preview/PreviewContext";
-import { previewProviderIconSeed } from "../../preview/modelConfigFixtures";
 import { siteIconKey, siteIconUrl, wantsSiteIcon, type ProviderIconPref, type ProviderIconSubject } from "./providerIconModel";
 
 export interface SiteIconEntry {
@@ -113,6 +112,10 @@ export class ProviderIconStore {
     }
   }
 
+  seedSites(sites: ProviderIconState["sites"]) {
+    if (!this.#persist) this.#set({ ...this.#state, sites });
+  }
+
   setPref(id: string, pref: ProviderIconPref | null): void {
     if (!id) return;
     const prefs = { ...this.#state.prefs };
@@ -195,7 +198,10 @@ let previewStore: ProviderIconStore | undefined;
 export function providerIconStore(preview: boolean): ProviderIconStore {
   if (preview) {
     // Preview edits stay in memory and fetch nothing; the fixture supplies site icons.
-    previewStore ??= new ProviderIconStore({ persist: false, seed: { ...EMPTY, ...previewProviderIconSeed() }, fetcher: () => undefined });
+    if (!previewStore) {
+      const store = previewStore = new ProviderIconStore({ persist: false, fetcher: () => undefined });
+      void import("../../preview/modelConfigFixtures").then(module => store.seedSites(module.previewProviderIconSeed().sites));
+    }
     return previewStore;
   }
   realStore ??= new ProviderIconStore({ persist: true });

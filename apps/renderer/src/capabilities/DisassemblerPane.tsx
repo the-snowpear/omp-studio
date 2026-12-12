@@ -11,9 +11,10 @@ import { PLATFORM } from "../platform";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { WorkspaceDialog, WorkspaceEmpty, WorkspacePanel, WorkspaceStatus, WorkspaceTabs } from "../workspaces/Workspace";
 import { DockPanel, useDockEngine } from "../dock/DockContext";
-import { DisassemblerDatabaseTools } from "./DisassemblerDatabaseTools";
+const DisassemblerDatabaseTools = lazyPanel(() => import("./DisassemblerDatabaseTools").then(module => ({ default: module.DisassemblerDatabaseTools })));
 import { DisassemblerQuickCard } from "./DisassemblerQuickCard";
-import { CapabilityEditor } from "./CapabilityEditor";
+import { lazyPanel } from "../DeferredPanel";
+const CapabilityEditor = lazyPanel(() => import("./CapabilityEditor").then(module => ({ default: module.CapabilityEditor })));
 import "./disassembler.css";
 
 type Confirmation =

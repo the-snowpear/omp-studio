@@ -1,20 +1,14 @@
+import { secondaryRead } from "./conversationWorkspace/projectReads";
 import { ProviderLimitField, useProviderLimits, type ProviderLimitEdit } from "./models/config/ProviderLimitField";
 import { useProviderDiscovery } from "./models/config/useProviderDiscovery";
 import "./styles/models-roles.css";
 import { useListReorder } from "./models/useListReorder";
 import { AppSelect } from "./AppSelect";
 import { PageTabBar } from "./PageTabBar";
-import { ModelCompactionPane } from "./models/ModelCompactionPane";
-import { ModelPresetsPane } from "./models/ModelPresetsPane";
-import { SessionOptionsPane } from "./models/SessionOptionsPane";
-import { AccountStatusPane } from "./models/AccountStatusPane";
 import { isOpenCodeProvider, NativeModelAccessPane } from "./models/NativeModelAccessPane";
-import { ModelSystemTemplates, ModelSystemTemplateInspector } from "./models/ModelSystemTemplates";
 import { modelServiceAvailable, useModelAuth } from "./models/useModelAuth";
 import { ModelAvailabilityStrip } from "./models/ModelAvailabilityStrip";
-import { previewModelAvailability } from "./preview/modelServicesPreview";
 import { loadRuntimeModels } from "./models/runtimeModels";
-import { RuntimeCredentials } from "./models/RuntimeCredentials";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { FormEvent, CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
@@ -22,7 +16,6 @@ import type { ClientBootstrap, AvailableModelRecord, ModelCatalogEntry, ConfigWr
 import { modelAcceptsRole, isModelEnvConfigName, providerDraftApi } from "@omp-studio/client-contract";
 import { Brand, hasBrand } from "./brands";
 import { ProviderIcon } from "./models/providerIcon/ProviderIcon";
-import { ProviderIconEditor } from "./models/providerIcon/ProviderIconEditor";
 import { providerIconStore } from "./models/providerIcon/providerIconStore";
 import type { ProviderIconPref } from "./models/providerIcon/providerIconModel";
 import { Icon } from "./icons";
@@ -30,16 +23,14 @@ import { useI18n } from "./i18n";
 import { ToastHost } from "./ToastHost";
 import { hostErrorMessage, waitReceipt } from "./hostError";
 import { pageDir, pagePhaseClass, useDeferredKey, useDeferredPresence, useOverlayPresence } from "./pageTransition";
-import { extractYamlMapEntry, mergeYamlMapEntry, parseStructured, readYamlMapEntryNode, StructuredEditor } from "./structured-editor";
+import { extractYamlMapEntry, mergeYamlMapEntry, parseStructured, readYamlMapEntryNode } from "./structured-editor/parse";
+import { lazyPanel } from "./DeferredPanel";
 import { usePreviewMode } from "./preview/PreviewContext";
-import { getModelAuthTypes, createPreviewModelConfig } from "./preview/modelConfigFixtures";
+import { getModelAuthTypes } from "./models/config/modelOptions";
 import { MODEL_PURPOSES, PROVIDER_STARTERS, PURPOSE_ICON, PURPOSE_KIND, apiTypesFor, baseUrlLacksVersion, defaultApiFor, effectiveModelApi, kindFor, modelProtocolIssue, modelPurpose, providerPurpose, providerRequestLines, purposeCounts, type ModelPurpose, type ProviderStarter } from "./models/config/modelPurpose";
 import { PurposeChip, PurposeSeg, usePurposeLabel } from "./models/config/PurposeControls";
 import { motionReduced } from "./motion";
 import { draftProviderYamlNode, nestedProviderYamlNode, serializeModelsYmlNode } from "./models/providerYaml";
-import { SubagentsPanel } from "./SubagentsPanel";
-import { WebSearchPanel } from "./models/WebSearchPanel";
-import { createPreviewAgentDefinitions } from "./preview/subagentsPreview";
 import { takeModelConfigIntent as takeIntent, type McTab } from "./pageIntents";
 import { setModelConfigDirty } from "./models/modelConfigState";
 import { ROLE_ICONS, ROLE_TINTS, groupModelsByProvider, fmtK } from "./models/modelPresentation";
@@ -51,8 +42,6 @@ import { runProbe, runTest, runWrite } from "./models/config/commands";
 import { AuthTypeSelect, DiscoveryResultBlock, ModelCaps, ProviderTestRow, useDiscardConfirm } from "./models/config/ProviderControls";
 import { FetchedModelsPanel } from "./models/config/FetchedModelsPanel";
 import { RoleAssignControl, RoleModelPicker, RoleThinkingSeg } from "./models/config/RoleControls";
-import { ModelParametersDialog } from "./models/config/ModelParametersDialog";
-import { FeatureSettingsPane } from "./settings/FeatureSettingsPane";
 import { ProviderEngineFields, ProviderEngineStatus, RuntimeProviderIcon } from "./models/config/ProviderEngineFields";
 
 export { MC_INTENT_KEY, setModelConfigIntent, type McTab } from "./pageIntents";
@@ -72,7 +61,20 @@ const TAB_BUTTON_ID: Record<McTab, string> = {
 };
 const mcTabRank = (tab: McTab): number => Object.keys(TAB_BUTTON_ID).indexOf(tab);
 
-export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailable = false, capabilities }: { capabilities?: ClientBootstrap["capabilityManifest"] | undefined; client: StudioClient; sessionId?: string | undefined; workspaceId?: string | undefined; runtimeAvailable?: boolean }) {
+type ModelPageProps = { capabilities?: ClientBootstrap["capabilityManifest"] | undefined; client: StudioClient; sessionId?: string | undefined; workspaceId?: string | undefined; runtimeAvailable?: boolean };
+
+type Demo = typeof import("./preview/modelPage");
+const PreviewModels = lazyPanel(async () => {
+  const demo = await import("./preview/modelPage");
+  return { default: (props: ModelPageProps) => <ModelContent {...props} demo={demo} /> };
+});
+
+export function ModelConfigPage(props: ModelPageProps) {
+  const { preview } = usePreviewMode();
+  return preview ? <PreviewModels {...props} /> : <ModelContent {...props} />;
+}
+
+function ModelContent({ client, sessionId, workspaceId, runtimeAvailable = false, capabilities, demo }: ModelPageProps & { demo?: Demo }) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const { t } = useI18n();
@@ -97,7 +99,9 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   const [nativeProvider, setNativeProvider] = useState("");
   const [runtimeModels, setRuntimeModels] = useState<AvailableModelRecord[]>([]);
   const nativeLoad = useRef(0);
-  const [data, setData] = useState<ModelConfigReadModel | null>(preview ? createPreviewModelConfig(zh) : null);
+  const modelRead = useMemo(() => secondaryRead(client, "models.get", { workspaceId, sessionId, locale: resolvedLanguage }, {}),
+    [client, workspaceId, sessionId, preview ? undefined : resolvedLanguage, runtimeAvailable]);
+  const [data, setData] = useState<ModelConfigReadModel | null>(() => preview ? demo!.createPreviewModelConfig(zh) : modelRead.peek() ?? null);
   const [, updatePricingClock] = useState(0);
   const timedPricing = useMemo(() => data?.providers.some(provider => provider.models.some(model => model.pricing?.timeBased))
     || data?.availableModels.some(model => model.pricing?.timeBased), [data]);
@@ -156,7 +160,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   const [accountPoolsDirty, setAccountPoolsDirty] = useState(false);
   const [systemTemplatesDirty, setSystemTemplatesDirty] = useState(false);
   const [webSearchDirty, setWebSearchDirty] = useState(false);
-  const [agentCount, setAgentCount] = useState(preview ? createPreviewAgentDefinitions(undefined, zh).agents.length : 0);
+  const [agentCount, setAgentCount] = useState(preview ? demo!.createPreviewAgentDefinitions(undefined, zh).agents.length : 0);
   const [testResult, setTestResult] = useState<TestResultView | null>(null);
   const [testing, setTesting] = useState<Set<string>>(() => new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -212,10 +216,10 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
   const refresh = useCallback(async () => {
     const generation = ++refreshEpoch.current;
     if (preview) {
-      const fixture = createPreviewModelConfig(zhRef.current);
+      const fixture = demo!.createPreviewModelConfig(zhRef.current);
       providerIconStore(true).remember(fixture.providers);
       setData(fixture);
-      setAgentCount(createPreviewAgentDefinitions(undefined, zhRef.current).agents.length);
+      setAgentCount(demo!.createPreviewAgentDefinitions(undefined, zhRef.current).agents.length);
       setLoadError(null);
       return;
     }
@@ -223,7 +227,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
       void client.query("agents.definitions.get", {}).then(defs => {
         if (generation === refreshEpoch.current) setAgentCount(defs.agents.length);
       }).catch(() => { /* The badge is optional. */ });
-      const next = await client.query("models.get", {});
+      const next = await modelRead.refresh();
       if (generation !== refreshEpoch.current) return;
       providerIconStore(false).remember(next.providers);
       setData(next);
@@ -231,9 +235,8 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
     } catch (error) {
       if (generation !== refreshEpoch.current) return;
       setLoadError(hostErrorMessage(error, "models.get failed"));
-      setData(null);
     }
-  }, [client, preview, workspaceId]);
+  }, [client, preview, modelRead, demo]);
 
   // Cold-start ordering: models.get can run before the selected session or
   // the Runtime snapshot exist; the Host then answers with the honest
@@ -304,10 +307,10 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
       return;
     }
     if (previewZhRef.current === zh) return;
-    const prevLocalized = createPreviewModelConfig(previewZhRef.current);
+    const prevLocalized = demo!.createPreviewModelConfig(previewZhRef.current);
     previewZhRef.current = zh;
-    const localized = createPreviewModelConfig(zh);
-    setAgentCount(createPreviewAgentDefinitions(undefined, zh).agents.length);
+    const localized = demo!.createPreviewModelConfig(zh);
+    setAgentCount(demo!.createPreviewAgentDefinitions(undefined, zh).agents.length);
     setData((current) => {
       if (!current || !previewMutatedRef.current) return localized;
       const prevProviderById = new Map(prevLocalized.providers.map((item) => [item.id, item]));
@@ -574,7 +577,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
 
   const mutateLocal = (recipe: (current: ModelConfigReadModel) => ModelConfigReadModel) => {
     if (preview) previewMutatedRef.current = true;
-    setData((current) => recipe(current ?? createPreviewModelConfig(zh)));
+    setData((current) => recipe(current ?? demo!.createPreviewModelConfig(zh)));
   };
 
   const mergeContentHash = (hash: string | undefined) => {
@@ -2168,7 +2171,7 @@ export function ModelConfigPage({ client, sessionId, workspaceId, runtimeAvailab
               {/* One refresh: the Runtime refresh re-reads local configuration afterwards, so a separate "reload" would only duplicate it. */}
               <ModelAvailabilityStrip
                 counts={t("modelConfig.providerCounts", { total: providers.length, available: availCount })}
-                availability={preview ? previewModelAvailability(data?.availableModels.length ?? 0) : data?.availability}
+                availability={preview ? demo!.previewModelAvailability(data?.availableModels.length ?? 0) : data?.availability}
                 refreshing={availabilityRefreshing} canRefresh={preview || !!data} runtimeRefresh={preview || runtimeAvailable}
                 demo={preview && marks} onRefresh={() => void refreshAvailability()}>
                 <button type="button" className="btn primary" onClick={() => { setModelEdit(null); setEditor(blankDraft()); setEditExisting(false); setPresetOpen(false); setPresetSel(null); setConfirmDelete(false); setTestResult(null); }}><Icon name="plus" extra="sm" />{t("modelConfig.addProvider")}</button>
@@ -2742,3 +2745,28 @@ function ModelRows({ models, children }: {
   }, [limit, models.length]);
   return models.slice(0, limit).map(children);
 }
+
+const ModelCompactionPane = lazyPanel(() => import("./models/ModelCompactionPane").then(module => ({ default: module.ModelCompactionPane })));
+
+const ModelPresetsPane = lazyPanel(() => import("./models/ModelPresetsPane").then(module => ({ default: module.ModelPresetsPane })));
+
+const SessionOptionsPane = lazyPanel(() => import("./models/SessionOptionsPane").then(module => ({ default: module.SessionOptionsPane })));
+
+const AccountStatusPane = lazyPanel(() => import("./models/AccountStatusPane").then(module => ({ default: module.AccountStatusPane })));
+
+const ModelSystemTemplates = lazyPanel(() => import("./models/ModelSystemTemplates").then(module => ({ default: module.ModelSystemTemplates })));
+const ModelSystemTemplateInspector = lazyPanel(() => import("./models/ModelSystemTemplates").then(module => ({ default: module.ModelSystemTemplateInspector })));
+
+const RuntimeCredentials = lazyPanel(() => import("./models/RuntimeCredentials").then(module => ({ default: module.RuntimeCredentials })));
+
+const SubagentsPanel = lazyPanel(() => import("./SubagentsPanel").then(module => ({ default: module.SubagentsPanel })));
+
+const WebSearchPanel = lazyPanel(() => import("./models/WebSearchPanel").then(module => ({ default: module.WebSearchPanel })));
+
+const FeatureSettingsPane = lazyPanel(() => import("./settings/FeatureSettingsPane").then(module => ({ default: module.FeatureSettingsPane })));
+
+const ModelParametersDialog = lazyPanel(() => import("./models/config/ModelParametersDialog").then(module => ({ default: module.ModelParametersDialog })));
+
+const ProviderIconEditor = lazyPanel(() => import("./models/providerIcon/ProviderIconEditor").then(module => ({ default: module.ProviderIconEditor })));
+
+const StructuredEditor = lazyPanel(() => import("./structured-editor/StructuredEditor").then(module => ({ default: module.StructuredEditor })));

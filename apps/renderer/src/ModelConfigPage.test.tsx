@@ -562,7 +562,7 @@ describe("ModelConfigPage 自动获取模型", () => {
   it("applies gray recommendations to the model draft and the provider YAML save, including provenance", async () => {
     const { client, container } = await openEditor();
     fireEvent.click(screen.getByRole("button", { name: "添加模型" }));
-    fireEvent.change(await screen.findByPlaceholderText("如 gpt-example"), { target: { value: "glm-5" } });
+    fireEvent.change(await screen.findByPlaceholderText("如 gpt-example", {}, { timeout: 5000 }), { target: { value: "glm-5" } });
     const context = await screen.findByRole("spinbutton", { name: "上下文窗口" }) as HTMLInputElement;
     await waitFor(() => expect(context.placeholder).toBe("131072"));
     expect(context.value).toBe("");

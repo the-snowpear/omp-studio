@@ -501,7 +501,7 @@ export class WorkspaceFacade {
         unavailableReason: hostText("Host 未接入 MCP 适配器。", "Host MCP adapter is not wired up."),
       };
     }
-    return service.get();
+    return this.#sharedProjectRead("mcp", service.get.bind(service));
   }
 
   async #queryMcpLogs(input: { readonly name: string }): Promise<McpLogsReadModel> {
@@ -525,7 +525,7 @@ export class WorkspaceFacade {
         unavailableReason: hostText("Host 未接入子代理定义适配器。", "Host subagent definitions adapter is not wired up."),
       };
     }
-    return service.get();
+    return this.#sharedProjectRead("agents.definitions", service.get.bind(service));
   }
 
   /**
@@ -554,7 +554,7 @@ export class WorkspaceFacade {
         case "skills.reveal": return service.revealSkill(request.input as never);
         case "skills.revealRoot": return service.revealSkillRoot(request.input as never);
       }
-    });
+    }, { onSettled: () => this.#context.options.projectReads?.invalidate("skills", "mcp", "agents.definitions") });
   }
 
   /**
@@ -576,7 +576,7 @@ export class WorkspaceFacade {
         case "mcp.refresh": return service.refresh(request.input as never);
         case "mcp.test": return service.test(request.input as never);
       }
-    });
+    }, { onSettled: () => this.#context.options.projectReads?.invalidate("mcp") });
   }
 
   /**
@@ -601,7 +601,7 @@ export class WorkspaceFacade {
         case "agents.definition.delete": return service.delete(request.input as never);
         case "agents.definition.configure": return service.configure(request.input as never);
       }
-    });
+    }, { onSettled: () => this.#context.options.projectReads?.invalidate("agents.definitions") });
   }
 
   /**

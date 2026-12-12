@@ -44,7 +44,7 @@ function classifyPluginSource(
 }
 
 /** Parse a JSON file; missing files and parse errors both yield undefined. */
-async function readJson(filePath: string): Promise<unknown> {
+export async function readJson(filePath: string): Promise<unknown> {
   try {
     return JSON.parse(await fs.readFile(filePath, "utf8"));
   } catch {
@@ -228,11 +228,12 @@ export async function listSettingsExtensionRoots(home: string, cwd: string): Pro
  */
 export async function resolvePluginSkillDirs(
   pluginRoot: string,
-  warnings: DiscoveryWarning[]
+  warnings: DiscoveryWarning[],
+  read = readJson,
 ): Promise<string[]> {
   const dirs = [path.join(pluginRoot, "skills")];
 
-  const parsed = asRecord(await readJson(path.join(pluginRoot, ".claude-plugin", "plugin.json")));
+  const parsed = asRecord(await read(path.join(pluginRoot, ".claude-plugin", "plugin.json")));
   if (!parsed) return dirs;
 
   const raw = parsed.skills;

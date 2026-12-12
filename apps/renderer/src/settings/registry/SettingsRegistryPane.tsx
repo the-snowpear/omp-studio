@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
 import type { SettingsRegistryItem, SettingsRegistryResultMap, SettingsRegistryScope, SettingsRegistryValue } from "@omp-studio/studio-protocol";
 import { AppSelect } from "../../AppSelect";
@@ -9,10 +9,11 @@ import type { ActiveSettingsGroup } from "../catalog";
 import type { NativePreferencesContext } from "../NativePreferencesPane";
 import { SettingRow, Switch, settingSourceBadge } from "../SettingRow";
 import { useHasSettingsScope, useSettingsScope } from "../SettingsScope";
-import { settingsRegistryGroup } from "./domainMapping";
+import { settingsRegistryGroup, registryCustomSettingIds } from "./domainMapping";
 import { localizeRegistryItem } from "./localeOverrides";
 import { registryOptionLabel } from "./optionLabels";
-import { RegistryRuleControl, registryCustomSettingIds } from "./customControls";
+import { lazyPanel } from "../../DeferredPanel";
+const RegistryRuleControl = lazyPanel(() => import("./customControls").then(module => ({ default: module.RegistryRuleControl })));
 import type * as RegistryPreview from "./settingsRegistryPreview";
 import "../featureSettings.css";
 
@@ -132,7 +133,7 @@ function RegistryRow({ item, scope, state }: { item: SettingsRegistryItem; scope
   const format = (next: SettingsRegistryValue) => next === null ? "" : typeof next === "object" ? JSON.stringify(next, null, 2) : String(next);
   const serialized = format(value);
   const [draft, setDraft] = useState(item.secret ? "" : serialized), [jsonError, setJsonError] = useState(false);
-  useEffect(() => { setDraft(item.secret ? "" : serialized); setJsonError(false); }, [item.secret, serialized, scope]);
+  useLayoutEffect(() => { setDraft(item.secret ? "" : serialized); setJsonError(false); }, [item.secret, serialized, scope]);
   const readOnly = item.scopePolicy === "read_only";
   const wrongScope = item.scopePolicy === "global_only" && scope === "session";
   const disabled = readOnly || wrongScope || state.busy || state.loading || !state.supports("settings.value.set");

@@ -32,7 +32,7 @@ import { isUnboundDraftRef, type DraftSessionPreset } from "./conversationWorksp
 import { Icon, type IconName } from "./icons";
 import { useI18n } from "./i18n";
 import { hostErrorMessage } from "./hostError";
-import { MODEL_THINKING, createPreviewModelConfig } from "./preview/modelConfigFixtures";
+import { MODEL_THINKING } from "./models/config/modelOptions";
 import { usePreviewMode } from "./preview/PreviewContext";
 import { ModelPickCaps, ModelPickCopy, ModelThinkingBadge, ProviderGlyph, ROLE_ICONS, ROLE_TINTS, groupModelsByProvider, type ModelPickerCandidate } from "./models/modelPresentation";
 import { providerIconStore } from "./models/providerIcon/providerIconStore";
@@ -504,7 +504,11 @@ export function ComposerModelPicker({
   const zh = resolvedLanguage === "zh";
   const languageRef = useRef(resolvedLanguage);
   languageRef.current = resolvedLanguage;
-  const previewData = useMemo(() => preview ? createPreviewModelConfig(zh) : null, [preview, zh]);
+  const [fixtures, setFixtures] = useState<typeof import("./preview/modelConfigFixtures")>();
+  useEffect(() => {
+    if (preview) void import("./preview/modelConfigFixtures").then(setFixtures);
+  }, [preview]);
+  const previewData = useMemo(() => preview && fixtures ? fixtures.createPreviewModelConfig(zh) : null, [preview, fixtures, zh]);
   const view = useConversationView();
   const coldDraft = draftEditable && !snapshot && (!view || isUnboundDraftRef(view.document.ref));
   const data = preview ? previewData : realData ?? (coldDraft && workspaceId
@@ -773,8 +777,8 @@ export function ComposerModelPicker({
           aria-expanded={menu === "model"}
           aria-label={t("composer.selectModel")}
           aria-description={modelLabel}
-          disabled={selecting || draftBusy}
-          aria-busy={selecting || undefined}
+          disabled={selecting || draftBusy || (preview && !previewData)}
+          aria-busy={selecting || (preview && !previewData) || undefined}
           data-tip={!modelReady ? t("common.notImplemented") : `${t("composer.model")}: ${modelLabel}`}
           onClick={() => {
             if (menu === "model") {

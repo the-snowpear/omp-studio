@@ -6,10 +6,10 @@ import { Icon } from "../icons";
 import { Callout } from "../workspaces/StatusBits";
 import { useI18n } from "../i18n";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { PREVIEW_ANTIGRAVITY_READINESS, previewProviderRoster } from "../preview/modelServicesPreview";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 import { modelServiceAvailable, NATIVE_LOGIN_WAIT_MS, type ModelAuthController, type ModelServiceContext } from "./useModelAuth";
-import { ModelSystemTemplateInspector } from "./ModelSystemTemplates";
+import { lazyPanel } from "../DeferredPanel";
+const ModelSystemTemplateInspector = lazyPanel(() => import("./ModelSystemTemplates").then(module => ({ default: module.ModelSystemTemplateInspector })));
 import "./modelServices.css";
 
 const ANTIGRAVITY_CLI = "antigravity-cli";
@@ -73,7 +73,7 @@ export function NativeModelAccessPane({ context, auth, visible, selected, onSele
     if (openCode) setRoster(undefined);
     try {
       let next: ModelProviderRoster;
-      if (preview) next = previewProviderRoster(selected);
+      if (preview) next = (await import("../preview/modelServicesPreview")).previewProviderRoster(selected);
       else {
         const handle = await context.client!.command("models.provider.roster.refresh", { sessionId: context.sessionId!, providerId: selected });
         next = await waitReceipt<ModelProviderRoster>(context.client!, handle.requestId, 45000);
@@ -241,7 +241,7 @@ function AntigravityReadiness({ context, visible, zh }: { context: ModelServiceC
     const generation = ++epoch.current;
     setLoading(true); setError("");
     try {
-      const next = preview ? PREVIEW_ANTIGRAVITY_READINESS : await context.client!.query("models.antigravity.readiness", { sessionId: context.sessionId! });
+      const next = preview ? (await import("../preview/modelServicesPreview")).PREVIEW_ANTIGRAVITY_READINESS : await context.client!.query("models.antigravity.readiness", { sessionId: context.sessionId! });
       if (generation === epoch.current) setState(next);
     } catch (cause) { if (generation === epoch.current) setError(hostErrorMessage(cause, tr("无法读取 Antigravity 状态", "Antigravity status unavailable"))); }
     finally { if (generation === epoch.current) setLoading(false); }

@@ -1,10 +1,12 @@
+import { secondaryRead } from "./conversationWorkspace/projectReads";
 import { WorkspaceTabs, WorkspacePanel } from "./workspaces/Workspace";
 import { DisassemblerPane } from "./capabilities/DisassemblerPane";
 import { SkillsharePane } from "./skillshare/SkillsharePane";
 import { loadLearnedSkills, loadRuntimeSkills, mergeRuntimeSkills, useRuntimeSkillsRefresh } from "./skills/runtimeSkills";
 import { ForgetSkillDialog } from "./skills/ForgetSkillDialog";
 import { ManagedSkillProvenance } from "./skills/ManagedSkillProvenance";
-import { ResourcesPane } from "./capabilities/ResourcesPane";
+import { lazyPanel } from "./DeferredPanel";
+const ResourcesPane = lazyPanel(() => import("./capabilities/ResourcesPane").then(module => ({ default: module.ResourcesPane })));
 import { McpRuntimePane, PromptTemplatesPane } from "./capabilities/RuntimeCatalogPanes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -229,6 +231,7 @@ function formatMcpSourceLabel(label: string | undefined, t: (k: string) => strin
 
 export function CapabilitiesPage({
   cachedManifest,
+  workspaceId,
   client,
   sessionId,
   runtimeAvailable = false,
@@ -240,6 +243,7 @@ export function CapabilitiesPage({
   sessionId?: string | undefined;
   runtimeAvailable?: boolean;
   capabilities?: ClientBootstrap["capabilityManifest"] | undefined;
+  workspaceId?: string | undefined;
   cachedManifest?: OperatorCommandManifest | undefined;
   onInsertPrompt?: (text: string) => void;
   onRunSlash?: (command: StudioSlashCommand, args: string) => Promise<boolean>;
@@ -254,11 +258,17 @@ export function CapabilitiesPage({
   const canReadLearned = runtimeAvailable && supports("skills.managed.list");
   const canForget = preview || (runtimeAvailable && !!sessionId && supports("skills.managed.delete"));
   const [tab, setTab] = useState<CapTab>("skills");
+  const scope = { workspaceId, sessionId, locale: resolvedLanguage };
+  const skillSource = secondaryRead(client, "skills.get", scope, {});
+  const mcpSource = secondaryRead(client, "mcp.get", scope, {});
   const [skillRead, setSkillRead] = useState<{
     client: StudioClient;
     inventory: ExtensibilityReadModel;
     runtime?: { sessionId: string; identities: readonly RuntimeSkillIdentity[] };
-  }>();
+  } | undefined>(() => {
+    const inventory = !preview && skillSource.peek();
+    return inventory ? { client, inventory } : undefined;
+  });
   const read = skillRead?.client === client ? skillRead : undefined;
   const inventory = read?.inventory;
   const runtimeSkills = read?.runtime?.sessionId === sessionId ? read?.runtime?.identities : undefined;
@@ -278,7 +288,7 @@ export function CapabilitiesPage({
   }) : inventory?.plugins.map(pluginToPreview) ?? [], [preview, previewPluginOverrides, inventory, zh]);
   const [previewMcpOverrides, setPreviewMcpOverrides] = useState<Record<string, Partial<Pick<PreviewMcp, "status" | "instructions">>>>({});
   const mcp = useMemo(() => preview ? createPreviewMcp(zh).map(server => ({ ...server, ...previewMcpOverrides[server.name] })) : [], [preview, previewMcpOverrides, zh]);
-  const [mcpServers, setMcpServers] = useState<McpServerRecord[]>([]);
+  const [mcpServers, setMcpServers] = useState<McpServerRecord[]>(() => preview ? [] : [...(mcpSource.peek()?.servers ?? [])]);
   const [commandManifest, setCommandManifest] = useState<OperatorCommandManifest | undefined>();
   const [loadError, setLoadError] = useState<LocalizedMessage | null>(null);
   const loadErrorText = loadError && (typeof loadError === "string" ? loadError : t(loadError.key, loadError.params));
@@ -329,7 +339,7 @@ export function CapabilitiesPage({
     setLoadError(null);
     try {
       if (tab === "mcp") {
-        const result = await client.query("mcp.get", {});
+        const result = await mcpSource.refresh();
         if (epoch !== refreshEpoch.current) return;
         setMcpServers([...result.servers]);
         setLoadError(result.unavailableReason ?? null);
@@ -341,7 +351,7 @@ export function CapabilitiesPage({
         return;
       }
       if (tab !== "skills" && tab !== "plugins") return;
-      const inventory = await client.query("skills.get", {});
+      const inventory = await skillSource.refresh();
       if (epoch !== refreshEpoch.current) return;
       setSkillRead({ client, inventory });
       setLoadError(inventory.unavailableReason ?? null);
@@ -353,7 +363,7 @@ export function CapabilitiesPage({
       if (epoch === refreshEpoch.current) setLoadError(hostErrorMessage(error, "") ||
         { key: tab === "mcp" ? "capabilities.mcpReadFailed" : "skills.readFailed" });
     }
-  }, [client, preview, sessionId, tab, activeManifest]);
+  }, [client, preview, workspaceId, sessionId, tab, activeManifest, tab === "skills" ? undefined : resolvedLanguage]);
 
   useEffect(() => {
     if (preview || tab !== "skills" || skillsView !== "learned" || !inventory) return;

@@ -3,7 +3,6 @@ import type { CommandInput, StudioClient } from "@omp-studio/client-contract";
 import type { FeatureSettingKey, FeatureSettingRow, FeatureSettingsResultMap, FeatureSettingValue } from "@omp-studio/studio-protocol";
 import type { NativePreferencesContext } from "./NativePreferencesPane";
 import { usePreviewMode } from "../preview/PreviewContext";
-import { PREVIEW_FEATURE_SETTINGS, PREVIEW_INHERITED_FEATURE_SETTINGS } from "../preview/featureSettingsPreview";
 import { hostErrorMessage, waitReceipt } from "../hostError";
 
 export interface FeatureSettingsProps {
@@ -60,15 +59,15 @@ function useFeatureSettingsOwner({ client, target, enabled, preview }: {
   preview: boolean;
 }): FeatureSettingsSharedState {
   const sessionId = target?.sessionId;
-  const [rows, setRows] = useState<FeatureSettingRow[]>(() => (preview ? structuredClone(PREVIEW_FEATURE_SETTINGS) : []));
+  const [rows, setRows] = useState<FeatureSettingRow[]>([]);
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(preview);
   const [loadError, setLoadError] = useState("");
   const ownerEpochRef = useRef(0);
   const readEpochRef = useRef(0);
   const activeWriteRef = useRef(0);
   const writeTokenRef = useRef(0);
-  const loadedRef = useRef(preview);
+  const loadedRef = useRef(false);
   const demoGlobalsRef = useRef<Partial<Record<FeatureSettingKey, FeatureSettingRow>>>({});
   const ownerRef = useRef({ client, sessionId, preview });
 
@@ -90,12 +89,23 @@ function useFeatureSettingsOwner({ client, target, enabled, preview }: {
       ownerEpochRef.current += 1;
       readEpochRef.current += 1;
       activeWriteRef.current = 0;
-      loadedRef.current = preview;
+      loadedRef.current = false;
       demoGlobalsRef.current = {};
       setBusy(false);
       setLoading(false);
       setLoadError("");
-      setRows(preview ? structuredClone(PREVIEW_FEATURE_SETTINGS) : []);
+      setRows([]);
+    }
+    if (preview && enabled && !loadedRef.current) {
+      let active = true;
+      setLoading(true);
+      void import("../preview/featureSettingsPreview").then(module => {
+        if (!active) return;
+        loadedRef.current = true;
+        setRows(structuredClone(module.PREVIEW_FEATURE_SETTINGS));
+        setLoading(false);
+      });
+      return () => { active = false; };
     }
     if (!preview && !available) {
       ownerEpochRef.current += 1;
@@ -264,7 +274,7 @@ export function useFeatureSettings({ client, context, visible }: FeatureSettings
       let result: FeatureSettingRow;
       if (preview) {
         const previous = rows.find(row => row.key === key);
-        const base = demoGlobalsRef.current[key] ?? PREVIEW_INHERITED_FEATURE_SETTINGS.find(row => row.key === key);
+        const base = demoGlobalsRef.current[key] ?? (await import("../preview/featureSettingsPreview")).PREVIEW_INHERITED_FEATURE_SETTINGS.find(row => row.key === key);
         const fallback = base ? structuredClone(base) : { key, value: null, source: "global" as const };
         result = {
           ...fallback,

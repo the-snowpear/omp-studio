@@ -1,20 +1,9 @@
-import { TodoBackendSettings } from "./settings/TodoBackendSettings";
+import { lazyPanel } from "./DeferredPanel";
 import { TimeTravelSettings } from "./settings/TimeTravelSettings";
-import { FileViewerSettings, OfficeComponentSettings } from "./files/FileViewerSettings";
-import { TerminalSettings } from "./settings/TerminalSettings";
-import { SessionWorktreesPane } from "./workspaces/SessionWorktreesPane";
-import { BackgroundSettingsPane } from "./settings/BackgroundSettingsPane";
-import { FeatureSettingsPane } from "./settings/FeatureSettingsPane";
 import { FeatureSettingsProvider } from "./settings/useFeatureSettings";
 import { motionReduced } from "./motion";
-import { DictationSettingsPane } from "./settings/DictationSettingsPane";
-import { PredictionSettingsPane } from "./settings/PredictionSettingsPane";
 import "./composer/prediction.css";
-import { NativePreferencesPane, type NativePreferencesContext } from "./settings/NativePreferencesPane";
-import { ArtifactStorageSettings } from "./media/ArtifactLibraryPane";
-import { PredictionSettings } from "./settings/PredictionSettings";
-import { AdvisorConfigPane } from "./settings/AdvisorConfigPane";
-import { SessionBudgetPane } from "./models/SessionBudgetPane";
+import type { NativePreferencesContext } from "./settings/NativePreferencesPane";
 /**
  * 设置页：按用途分类、搜索和定位具体设置。
  *
@@ -30,20 +19,10 @@ import { tabPaneClass, tabPaneRole, useOverlappingTabs } from "./pageTransition"
 import { useI18n } from "./i18n";
 import { usePreviewMode } from "./preview/PreviewContext";
 import { isEmbedMode } from "./embed/websiteEmbed";
-import { PREVIEW_APP_SETTINGS, PREVIEW_APPROVAL_MODE, usePreviewAppSettings, useRuntimeDemo } from "./preview/settingsPreview";
 import { type AppSettings, useAppSettings } from "./settings/appSettings";
 import { ConversationWidthProvider, useConversationWidth } from "./settings/ConversationWidthContext";
 import { SlidingTabs } from "./SlidingTabs";
 import type { IconName } from "./icons";
-import {
-  ContextTab,
-  FilesTab,
-  InteractionTab,
-  PermissionsTab,
-  TasksTab,
-} from "./settings/SettingsPanels";
-import { AdvancedTab } from "./settings/UpdateSettings";
-import { Runtime1830Rows, RuntimeUpgradeRows } from "./settings/ModelServicesSettings";
 import type {
   ApprovalModeId,
   RuntimeDemoApi,
@@ -58,14 +37,11 @@ import type {
   StudioRuntimeSettingsActivation,
 } from "@omp-studio/client-contract";
 import { LocalSettings } from "./settings/LocalSettings";
-import { LegacyRuntimeRows, RegistryCustomControls } from "./settings/registry/customControls";
 import { SettingsRegistryProvider, SettingsRegistryPane, useSettingsRegistry } from "./settings/registry/SettingsRegistryPane";
 import { AppSelect } from "./AppSelect";
 import { SettingsScopeProvider, useSettingsScope } from "./settings/SettingsScope";
-import { UnsupportedSettings } from "./settings/UnsupportedSettings";
 import { GUI_GROUPS, SETTINGS_CATALOG, buildSettingsCatalog, SETTINGS_GROUPS, resolveSettingsGroup, type ActiveSettingsGroup } from "./settings/catalog";
 import { GUI_SETTING_DEFINITIONS } from "@omp-studio/studio-protocol";
-import { MemoryCredentialPane } from "./settings/MemoryCredentialPane";
 
 import { takeSettingsIntent } from "./pageIntents";
 export { SETTINGS_INTENT_KEY, setSettingsIntent, type SettingsGroupId } from "./pageIntents";
@@ -106,11 +82,30 @@ function extractEmbedLivePatch(patch: Partial<AppSettings>): Partial<AppSettings
 }
 
 /** Reuse the global provider; standalone settings surfaces keep a local demo boundary. */
-export function SettingsPage(props: Parameters<typeof SettingsPageContent>[0]) {
-  return <SettingsScopeProvider><ConversationWidthProvider><SettingsRegistryProvider client={props.client} context={props.nativeContext}><SettingsPageContent {...props} /></SettingsRegistryProvider></ConversationWidthProvider></SettingsScopeProvider>;
+type SettingsDemo = typeof import("./preview/settingsPreview");
+type DemoState = {
+  app: ReturnType<SettingsDemo["usePreviewAppSettings"]>;
+  runtime: RuntimeDemoApi;
+  defaults: AppSettings;
+  approval: ApprovalModeId;
+};
+type SettingsProps = Parameters<typeof SettingsPageContent>[0];
+const PreviewSettings = lazyPanel(async () => {
+  const demo = await import("./preview/settingsPreview");
+  return { default: function Preview(props: SettingsProps) {
+    const app = demo.usePreviewAppSettings();
+    const runtime = demo.useRuntimeDemo();
+    return <SettingsPageContent {...props} demo={{ app, runtime, defaults: demo.PREVIEW_APP_SETTINGS, approval: demo.PREVIEW_APPROVAL_MODE }} />;
+  } };
+});
+
+export function SettingsPage(props: SettingsProps) {
+  const { preview } = usePreviewMode();
+  return <SettingsScopeProvider><ConversationWidthProvider><SettingsRegistryProvider client={props.client} context={props.nativeContext}>{preview ? <PreviewSettings {...props} /> : <SettingsPageContent {...props} />}</SettingsRegistryProvider></ConversationWidthProvider></SettingsScopeProvider>;
 }
 
 function SettingsPageContent({
+  demo,
   client,
   approvalMode,
   onSetApprovalMode,
@@ -124,6 +119,7 @@ function SettingsPageContent({
   onOpenModels,
   memoryTargetId = null,
 }: {
+  demo?: DemoState;
   client?: import("@omp-studio/client-contract").StudioClient;
   /** 当前 Runtime 审批模式；undefined = 无 Runtime 快照。 */
   approvalMode?: ApprovalModeId;
@@ -161,8 +157,7 @@ function SettingsPageContent({
 
   const real = useAppSettings();
   const conversationWidth = useConversationWidth();
-  const previewApp = usePreviewAppSettings();
-  const rawRuntimeDemo = useRuntimeDemo();
+
   const [flash, setFlash] = useState<string | null>(null);
   const [runtimePendingKey, setRuntimePendingKey] = useState<StudioRuntimeSettingKey | undefined>(undefined);
   const [runtimeWriteError, setRuntimeWriteError] = useState<string | undefined>(undefined);
@@ -193,14 +188,14 @@ function SettingsPageContent({
 
   const demoRuntime: RuntimeDemoApi | undefined = preview
     ? {
-      value: rawRuntimeDemo.value,
+      value: demo!.runtime.value,
       setValue: (key, value) => {
-        rawRuntimeDemo.setValue(key, value);
+        demo!.runtime.setValue(key, value);
         flashDemo();
       },
-      flag: rawRuntimeDemo.flag,
+      flag: demo!.runtime.flag,
       toggle: (key) => {
-        rawRuntimeDemo.toggle(key);
+        demo!.runtime.toggle(key);
         flashDemo();
       },
     }
@@ -239,7 +234,7 @@ function SettingsPageContent({
     ? {
       preview: true,
       app: {
-        ...previewApp.app,
+        ...demo!.app.app,
         ...(embed ? {
           theme: real.settings.theme,
           density: real.settings.density,
@@ -250,7 +245,7 @@ function SettingsPageContent({
         conversationCustomWidth: conversationWidth.customWidth,
       },
       updateApp: (patch) => {
-        previewApp.patch(patch);
+        demo!.app.patch(patch);
         conversationWidth.update(patch);
         if (embed) {
           const livePatch = extractEmbedLivePatch(patch);
@@ -261,9 +256,9 @@ function SettingsPageContent({
       resetApp: (keys) => {
         const patch: Partial<AppSettings> = {};
         for (const key of keys) {
-          (patch as Record<string, unknown>)[key] = PREVIEW_APP_SETTINGS[key];
+          (patch as Record<string, unknown>)[key] = demo!.defaults[key];
         }
-        previewApp.patch(patch);
+        demo!.app.patch(patch);
         conversationWidth.update(patch);
         if (embed) {
           const livePatch = extractEmbedLivePatch(patch);
@@ -271,7 +266,7 @@ function SettingsPageContent({
         }
         flashDemo();
       },
-      approvalMode: PREVIEW_APPROVAL_MODE,
+      approvalMode: demo!.approval,
       setApprovalMode: () => flashDemo(),
       forgetApprovals: async () => flashDemo(),
     }
@@ -333,7 +328,7 @@ function SettingsPageContent({
           || candidate.dataset.settingLabel?.toLocaleLowerCase() === lower
           || candidate.textContent?.trim().startsWith(label)
           || candidate.textContent?.trim().toLocaleLowerCase().startsWith(lower));
-      if (!element && panel && attempts >= 12) {
+      if (!element && panel && !panel.querySelector(".spinner") && attempts >= 12) {
         element = panel.querySelector<HTMLElement>("h3") ?? undefined;
       }
       if (element) {
@@ -342,7 +337,7 @@ function SettingsPageContent({
         const control = element.querySelector<HTMLElement>("button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex='0']");
         if (control) control.focus({ preventScroll: true });
         else { element.tabIndex = -1; element.focus({ preventScroll: true }); }
-      } else if (++attempts < (panel ? 12 : 60)) {
+      } else if (++attempts < 240) {
         frame = requestAnimationFrame(find);
       }
     };
@@ -434,3 +429,48 @@ function SettingsPageContent({
     </FeatureSettingsProvider>
   );
 }
+
+const TodoBackendSettings = lazyPanel(() => import("./settings/TodoBackendSettings").then(module => ({ default: module.TodoBackendSettings })));
+
+const FileViewerSettings = lazyPanel(() => import("./files/FileViewerSettings").then(module => ({ default: module.FileViewerSettings })));
+const OfficeComponentSettings = lazyPanel(() => import("./files/FileViewerSettings").then(module => ({ default: module.OfficeComponentSettings })));
+
+const TerminalSettings = lazyPanel(() => import("./settings/TerminalSettings").then(module => ({ default: module.TerminalSettings })));
+
+const SessionWorktreesPane = lazyPanel(() => import("./workspaces/SessionWorktreesPane").then(module => ({ default: module.SessionWorktreesPane })));
+
+const BackgroundSettingsPane = lazyPanel(() => import("./settings/BackgroundSettingsPane").then(module => ({ default: module.BackgroundSettingsPane })));
+
+const FeatureSettingsPane = lazyPanel(() => import("./settings/FeatureSettingsPane").then(module => ({ default: module.FeatureSettingsPane })));
+
+const DictationSettingsPane = lazyPanel(() => import("./settings/DictationSettingsPane").then(module => ({ default: module.DictationSettingsPane })));
+
+const PredictionSettingsPane = lazyPanel(() => import("./settings/PredictionSettingsPane").then(module => ({ default: module.PredictionSettingsPane })));
+
+const NativePreferencesPane = lazyPanel(() => import("./settings/NativePreferencesPane").then(module => ({ default: module.NativePreferencesPane })));
+
+const ArtifactStorageSettings = lazyPanel(() => import("./media/ArtifactLibraryPane").then(module => ({ default: module.ArtifactStorageSettings })));
+
+const PredictionSettings = lazyPanel(() => import("./settings/PredictionSettings").then(module => ({ default: module.PredictionSettings })));
+
+const AdvisorConfigPane = lazyPanel(() => import("./settings/AdvisorConfigPane").then(module => ({ default: module.AdvisorConfigPane })));
+
+const SessionBudgetPane = lazyPanel(() => import("./models/SessionBudgetPane").then(module => ({ default: module.SessionBudgetPane })));
+
+const ContextTab = lazyPanel(() => import("./settings/SettingsPanels").then(module => ({ default: module.ContextTab })));
+const FilesTab = lazyPanel(() => import("./settings/SettingsPanels").then(module => ({ default: module.FilesTab })));
+const InteractionTab = lazyPanel(() => import("./settings/SettingsPanels").then(module => ({ default: module.InteractionTab })));
+const PermissionsTab = lazyPanel(() => import("./settings/SettingsPanels").then(module => ({ default: module.PermissionsTab })));
+const TasksTab = lazyPanel(() => import("./settings/SettingsPanels").then(module => ({ default: module.TasksTab })));
+
+const AdvancedTab = lazyPanel(() => import("./settings/UpdateSettings").then(module => ({ default: module.AdvancedTab })));
+
+const Runtime1830Rows = lazyPanel(() => import("./settings/ModelServicesSettings").then(module => ({ default: module.Runtime1830Rows })));
+const RuntimeUpgradeRows = lazyPanel(() => import("./settings/ModelServicesSettings").then(module => ({ default: module.RuntimeUpgradeRows })));
+
+const LegacyRuntimeRows = lazyPanel(() => import("./settings/registry/customControls").then(module => ({ default: module.LegacyRuntimeRows })));
+const RegistryCustomControls = lazyPanel(() => import("./settings/registry/customControls").then(module => ({ default: module.RegistryCustomControls })));
+
+const UnsupportedSettings = lazyPanel(() => import("./settings/UnsupportedSettings").then(module => ({ default: module.UnsupportedSettings })));
+
+const MemoryCredentialPane = lazyPanel(() => import("./settings/MemoryCredentialPane").then(module => ({ default: module.MemoryCredentialPane })));
