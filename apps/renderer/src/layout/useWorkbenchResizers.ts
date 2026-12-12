@@ -1,3 +1,4 @@
+import { beginPointerDrag } from "../dock/pointerDrag";
 import { useLayoutEffect, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useDockEngine } from "../dock/DockContext";
 import { beforeConversationLayoutChange } from "../conversation/conversationReflow";
@@ -39,7 +40,6 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
     document.getSelection()?.removeAllRanges();
     const panel = handle.closest(".side-panel");
     if (!(panel instanceof HTMLElement)) return;
-    handle.setPointerCapture(event.pointerId);
     const startX = event.clientX;
     const startWidth = panel.getBoundingClientRect().width;
     const { root, min, max } = panelResizeBounds(handle);
@@ -53,23 +53,17 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
       root.style.setProperty("--panel-w", `${width}px`);
       handle.setAttribute("aria-valuenow", String(Math.round(width)));
     };
-    const move = (next: PointerEvent) => {
-      next.preventDefault();
-      // 面板贴右缘：指针左移变宽、右移变窄。
-      apply(Math.min(max, Math.max(min, startWidth - (next.clientX - startX))));
-    };
-    const up = () => {
+    const finish = () => {
       handle.classList.remove("dragging");
       document.body.classList.remove("is-resizing");
       document.body.style.cursor = "";
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-      onResizePanel(latest);
     };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
+    beginPointerDrag(event, {
+      resize: true,
+      onMove: point => { apply(Math.min(max, Math.max(min, startWidth - (point.x - startX)))); },
+      onDrop: () => { finish(); onResizePanel(latest); },
+      onCancel: () => { apply(startWidth); finish(); },
+    });
   };
   const onPanelResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const current = event.currentTarget.closest(".side-panel")?.getBoundingClientRect().width ?? panelWidth;
@@ -93,7 +87,6 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
     if (!(panel instanceof HTMLElement)) return;
     if (!bottomOpen) onBottomOpenChange(true);
     setBottomResizing(true);
-    handle.setPointerCapture(event.pointerId);
     const startY = event.clientY;
     const startHeight = panel.getBoundingClientRect().height;
     const root = handle.closest<HTMLElement>(".conversation-workspace, .adaptive-workbench") ?? document.documentElement;
@@ -107,25 +100,20 @@ export function useWorkbenchResizers({ sideOpen, panelWidth, onResizePanel, bott
       root.style.setProperty("--bottom-panel-h", `${latest}px`);
       handle.setAttribute("aria-valuenow", String(latest));
     };
-    const move = (next: PointerEvent) => {
-      next.preventDefault();
-      apply(startHeight - (next.clientY - startY));
-    };
-    const up = () => {
+    const finish = () => {
       handle.classList.remove("dragging");
       panel.classList.remove("resizing");
       setBottomResizing(false);
       panel.style.height = "";
       document.body.classList.remove("is-resizing");
       document.body.style.cursor = "";
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-      onResizeBottom(latest);
     };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
+    beginPointerDrag(event, {
+      resize: true,
+      onMove: point => { apply(startHeight - (point.y - startY)); },
+      onDrop: () => { finish(); onResizeBottom(latest); },
+      onCancel: () => { apply(startHeight); finish(); },
+    });
   };
   const onBottomResizeKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const step = event.shiftKey ? 60 : 20;

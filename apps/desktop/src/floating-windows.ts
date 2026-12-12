@@ -96,22 +96,33 @@ export function registerFloatingWindows(options: {
     child.webContents.setWindowOpenHandler(({ url }) => { if (isExternalWebLink(url)) options.openExternal(url); return { action: "deny" }; });
     child.webContents.on("will-navigate", (event, url) => { if (url !== entry.url) event.preventDefault(); });
     let boundsTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastPublished: Extract<FloatWindowEvent, { kind: "state" }> | undefined;
     const publish = () => {
       if (boundsTimer !== undefined) { clearTimeout(boundsTimer); boundsTimer = undefined; }
       if (child.isDestroyed() || entry.closing) return;
+      const state = { key: entry.key, id: entry.input.id, kind: "state" as const, rect: child.getNormalBounds(),
+        minimized: child.isMinimized(), maximized: child.isMaximized(), visible: child.isVisible() && !child.isMinimized() };
+      const previous = lastPublished;
+      const { x, y, width, height } = state.rect;
+      const tolerance = process.platform === "win32" ? 1 : 0;
+      if (previous && previous.minimized === state.minimized && previous.maximized === state.maximized && previous.visible === state.visible
+        && x === previous.rect.x && y === previous.rect.y && Math.abs(width - previous.rect.width) <= tolerance && Math.abs(height - previous.rect.height) <= tolerance) return;
+      lastPublished = state;
       refreshThrottle(); options.onVisibility?.(child);
-      send({ key: entry.key, id: entry.input.id, kind: "state", rect: child.getNormalBounds(), minimized: child.isMinimized(), maximized: child.isMaximized(), visible: child.isVisible() && !child.isMinimized() });
+      send(state);
     };
     const scheduleBoundsPublish = () => {
-      if (boundsTimer !== undefined || child.isDestroyed() || entry.closing) return;
-      boundsTimer = setTimeout(() => { boundsTimer = undefined; publish(); }, 32);
+      if (child.isDestroyed() || entry.closing) return;
+      clearTimeout(boundsTimer);
+      boundsTimer = setTimeout(publish, 250);
       boundsTimer.unref?.();
     };
+    if (process.platform === "win32") { child.on("moved", publish); child.on("resized", publish); }
     child.on("move", scheduleBoundsPublish); child.on("resize", scheduleBoundsPublish); child.on("maximize", publish); child.on("unmaximize", publish);
     child.on("minimize", publish); child.on("restore", publish); child.on("show", publish); child.on("hide", publish);
     child.on("close", event => {
       if (options.isQuitting() || entry.closing) { options.onWillClose?.(child); return; }
-      event.preventDefault(); send({ key: entry.key, id: entry.input.id, kind: "close-request" });
+      event.preventDefault(); publish(); send({ key: entry.key, id: entry.input.id, kind: "close-request" });
     });
     child.on("closed", () => {
       if (boundsTimer !== undefined) { clearTimeout(boundsTimer); boundsTimer = undefined; }

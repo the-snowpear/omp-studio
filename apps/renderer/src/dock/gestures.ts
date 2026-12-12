@@ -22,8 +22,7 @@ const REGION_NAMES = {
 } as const;
 const regionLabel = (region: DockTarget["region"]) => REGION_NAMES[isZh() ? "zh" : "en"][region];
 const moveRegionLabel = (region: DockTarget["region"]) => isZh() ? `移入${regionLabel(region)}` : `Move to ${regionLabel(region)}`;
-const WINDOW_EDGE_WIDTH = 24;
-const WINDOW_EDGE_DWELL = 160;
+const WINDOW_EDGE_WIDTH = 16;
 function railDropBounds(document: Document) {
   const rail = document.querySelector<HTMLElement>(".dock-rail-expanded, .dock-rail-compact");
   if (!rail || rail.closest('.dock-drag-preview, .dock-layout-preview')) return null;
@@ -89,6 +88,7 @@ function readDockTarget(x: number, y: number, snap: boolean, ignoredFloat: strin
         const groupId = group.dataset.dockGroup!;
         if (groupId === ignoredFloat) continue;
         const rect = group.getBoundingClientRect();
+        if (region === "float" && !element.closest(".dock-float-titlebar, .dock-tab-strip, .dock-tabs")) { blocked = true; break; }
         const tabs = [...group.querySelectorAll<HTMLElement>('[data-dock-tab]')];
         const bar = group.querySelector<HTMLElement>('.dock-tabs')?.getBoundingClientRect();
         if (bar && y >= bar.top && y <= bar.bottom) {
@@ -234,8 +234,6 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
   let hit: ReturnType<typeof dockHitTest> = null;
   let windowTarget: WindowSnapTarget | null = null;
   const snapTracker = new WindowSnapTracker();
-  let edgeAnchor: typeof start | null = null, edgeSince = 0, edgeTimer = 0, edgeArmed = false;
-  const resetEdge = () => { edgeAnchor = null; edgeArmed = false; surface.defaultView!.clearTimeout(edgeTimer); edgeTimer = 0; };
   let restoreWindowPreview = () => {};
   let projected: DockLayout | null = null, projectionKey = "";
   let cardPlacement: CardPlacement | undefined;
@@ -278,19 +276,6 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
       const edgeRail = atRailEdge && hit?.target.region === "rail";
       if (hit && (hit.target.region !== "float" || hit.target.groupId) && !edgeRail) snapTracker.reset();
       else windowTarget = snapTracker.hit(point.x, point.y, box, manager.getSnapshot().snap, !!manager.mainConversation(id));
-      if (windowTarget && atRailEdge) {
-        // The wider edge overlaps the rail: it becomes a window destination
-        // after a dwell, and stays selected while moving inside that edge.
-        if (edgeRail) hit = dockHitTest(point.x, point.y, false, floatingId, snapshot.layout, document, store.documentId, surface);
-        if (!edgeAnchor || (!edgeArmed && (point.x !== edgeAnchor.x || point.y !== edgeAnchor.y))) {
-          resetEdge(); edgeAnchor = point; edgeSince = performance.now();
-          edgeTimer = surface.defaultView!.setTimeout(() => gesture.schedule(), WINDOW_EDGE_DWELL);
-        }
-        if (performance.now() - edgeSince < WINDOW_EDGE_DWELL) {
-          windowTarget = null;
-          if (hit) hit.label = isZh() ? "停留以吸附到右侧分栏" : "Pause to snap to right split";
-        } else edgeArmed = true;
-      } else resetEdge();
       if (windowTarget) {
         const projection = "maximize" in windowTarget ? null : manager.project(id, windowTarget);
         const candidate = projection?.snap;
@@ -309,7 +294,7 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
         const visibleRect = candidate ? { ...rect, x: box.x + rect.x - (viewport?.scrollLeft ?? 0), y: box.y + rect.y - (viewport?.scrollTop ?? 0) } : { x: box.x, y: box.y, width: box.width, height: box.height };
         hit = { target: { region: "float", rect: { ...visibleRect, x: visibleRect.x - area.x, y: visibleRect.y - area.y } }, rect: new DOMRect(visibleRect.x, visibleRect.y, visibleRect.width, visibleRect.height), label: candidate ? (isZh() ? "吸附窗口" : "Snap window") : (isZh() ? "最大化窗口" : "Maximize window") };
       }
-    } else { snapTracker.reset(); resetEdge(); }
+    } else { snapTracker.reset(); }
     if (hit) {
       const destinationPanels = panelsAtDockTarget(panels, hit.target);
       const snapshot = store.getSnapshot();
@@ -325,7 +310,7 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
         const desired = remembered && sourceFloat ? { ...remembered, x: point.x - root.left - Math.max(0, Math.min(1, (start.x - sourceFloat.left) / sourceFloat.width)) * remembered.width, y: point.y - root.top - Math.min(28, start.y - sourceFloat.top) } : sourceFloat ? { x: sourceFloat.left - root.left + point.x - start.x, y: sourceFloat.top - root.top + point.y - start.y, width: sourceFloat.width, height: sourceFloat.height } : hit.target.rect!;
         hit.target.rect = clampFloat(desired, { width: root.width, height: root.height }, minimumHeight);
       }
-      const key = JSON.stringify(hit.target);
+      const key = JSON.stringify({ ...hit.target, rect: undefined });
       if (projectionKey !== key || contentChanged) {
         projected = dockReducer(snapshot.layout, { type: "move", panels, target: hit.target });
         projectionKey = key;
@@ -386,7 +371,6 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
     restoreWindowPreview(); restoreWindowPreview = () => {};
     if (finished) return;
     finished = true;
-    resetEdge();
     contentObserver.disconnect();
     unsubscribe(); detach();
     if (dragPreview.snapshot()?.source === dragSource) {
@@ -434,17 +418,12 @@ export function beginDockDrag(event: ReactPointerEvent<HTMLElement>, store: Dock
 }
 
 export function beginDockResize(event: ReactPointerEvent<HTMLElement>, update: (dx: number, dy: number) => void, commit: () => void, cancel: () => void) {
-  const document = event.currentTarget.ownerDocument, window = document.defaultView!;
   if (event.button !== 0) return;
   event.preventDefault(); event.stopPropagation();
-  const start = { x: event.clientX, y: event.clientY };
-  let frame = 0, x = 0, y = 0;
-  const apply = () => { frame = 0; update(x, y); };
-  const move = (next: PointerEvent) => { if (next.pointerId !== event.pointerId) return; x = next.clientX - start.x; y = next.clientY - start.y; if (!frame) frame = requestAnimationFrame(apply); };
-  const clean = () => { cancelAnimationFrame(frame); document.body.classList.remove("dock-resizing"); window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", abort); window.removeEventListener("blur", abort); window.removeEventListener("keydown", key, true); };
-  const up = (next: PointerEvent) => { if (next.pointerId !== event.pointerId) return; x = next.clientX - start.x; y = next.clientY - start.y; apply(); clean(); commit(); };
-  const abort = () => { clean(); cancel(); };
-  const key = (next: KeyboardEvent) => { if (next.key === "Escape") { next.preventDefault(); next.stopImmediatePropagation(); abort(); } };
-  document.body.classList.add("dock-resizing");
-  window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("pointercancel", abort); window.addEventListener("blur", abort); window.addEventListener("keydown", key, true);
+  beginPointerDrag(event, {
+    resize: true,
+    onMove: point => update(point.x - event.clientX, point.y - event.clientY),
+    onDrop: commit,
+    onCancel: cancel,
+  });
 }

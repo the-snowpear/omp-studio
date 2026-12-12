@@ -201,7 +201,7 @@ describe("dock tab chrome", () => {
     const body = float().querySelector<HTMLElement>('.dock-group-body')!;
     for (const target of [header, body]) {
       Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [target] });
-      expect(dockHitTest(100, 100, true)?.target).toEqual({ region: "float", groupId });
+      expect(dockHitTest(100, 100, true)?.target.groupId).toBe(target === header ? groupId : undefined);
     }
     act(() => store.dispatch({ type: "move", panels: ["git"], target: { region: "float", groupId } })); flush();
     expect(float().querySelectorAll('[role="tab"]')).toHaveLength(2);
@@ -674,7 +674,7 @@ describe("live dock drag", () => {
     move(190, 160);
     if (reason === "escape") fireEvent.keyDown(window, { key: "Escape" });
     else if (reason === "pointercancel") fireEvent.pointerCancel(window, { pointerId: 1 });
-    else if (reason === "blur") fireEvent(window, new Event("blur"));
+    else if (reason === "blur") { fireEvent.blur(window); expect(document.body.classList.contains("dock-dragging")).toBe(true); fireEvent.keyDown(window, { key: "Escape" }); }
     else if (reason === "scope") act(() => store.switchScope({ target: "local", project: null, session: "other" }, false));
     else view.unmount();
     expect(dragPreview.snapshot()).toBeNull();

@@ -518,7 +518,7 @@ describe("conversation windows", () => {
     const before = main.style.cssText;
     const start = () => {
       fireEvent.pointerDown(source, { button: 0, clientX: 650, clientY: 180 });
-      fireEvent.pointerMove(window, { clientX: 420, clientY: 150 });
+      fireEvent.pointerMove(window, { clientX: 360, clientY: 100 });
     };
     start();
     await waitFor(() => expect(document.querySelector(".dock-layout-preview .cw-document")).toBe(body));
@@ -539,7 +539,7 @@ describe("conversation windows", () => {
     expect(body.querySelector("[contenteditable=true]")).toBe(editor);
     expect(editor.textContent).toBe("上下文窗口迁移保留草稿");
     start();
-    fireEvent.pointerUp(window, { clientX: 420, clientY: 150 });
+    fireEvent.pointerUp(window, { clientX: 360, clientY: 100 });
     await waitFor(() => expect(document.querySelectorAll(".cw-snap-surface > .dock-float")).toHaveLength(2));
     await waitFor(() => expect(document.querySelector(".dock-drag-preview")).toBeNull());
     expect(document.querySelector(".dock-layout-preview")).toBeNull();
@@ -554,12 +554,12 @@ describe("conversation windows", () => {
     await mount(true);
     const canvas = document.querySelector<HTMLElement>("[data-conversation-canvas]")!;
     vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue(new DOMRect(300, 40, 1100, 800));
-    const quarterX = side === "right" ? 420 : 1280;
-    const edgeX = side === "right" ? 1350 : 350;
+    const quarterX = side === "right" ? 360 : 1340;
+    const edgeX = side === "right" ? 1388 : 312;
     const body = document.querySelector<HTMLElement>(".cw-main-conversation .cw-document")!;
     fireEvent.pointerDown(document.querySelector(".topbar")!, { button: 0, clientX: 800, clientY: 30 });
-    fireEvent.pointerMove(window, { clientX: quarterX, clientY: 170 });
-    fireEvent.pointerUp(window, { clientX: quarterX, clientY: 170 });
+    fireEvent.pointerMove(window, { clientX: quarterX, clientY: 100 });
+    fireEvent.pointerUp(window, { clientX: quarterX, clientY: 100 });
     await waitFor(() => expect(document.querySelector(".dock-drag-preview")).toBeNull());
     const before = body.closest<HTMLElement>(".dock-conversation-window")!;
     const rectangle = { left: before.style.left, top: before.style.top, width: before.style.width, height: before.style.height };
@@ -589,25 +589,25 @@ describe("conversation windows", () => {
     vi.spyOn(document.querySelector<HTMLElement>("[data-dock-workbench]")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 40, 1400, 900));
     const row = [...document.querySelectorAll("#projectList .thread")].find(element => element.textContent?.includes("Audit and fix"))!;
     fireEvent.pointerDown(row, { button: 0, clientX: 180, clientY: 250 });
-    fireEvent.pointerMove(window, { clientX: 375, clientY: 440 });
+    fireEvent.pointerMove(window, { clientX: 320, clientY: 440 });
     await waitFor(() => expect(document.querySelector<HTMLElement>(".dock-drag-preview.is-snapped")?.style.width).toBe("550px"));
-    fireEvent.pointerMove(window, { clientX: 400, clientY: 440 });
-    fireEvent.pointerUp(window, { clientX: 400, clientY: 440 });
+    fireEvent.pointerMove(window, { clientX: 335, clientY: 440 });
+    fireEvent.pointerUp(window, { clientX: 335, clientY: 440 });
     await waitFor(() => expect(document.querySelectorAll(".cw-snap-surface > .dock-conversation-window")).toHaveLength(2));
     await waitFor(() => expect(document.querySelector(".dock-drag-preview")).toBeNull());
     await waitFor(() => expect(document.querySelector(".cw-content-loading")).toBeNull());
     Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: vi.fn(() => []) });
     const terminal = document.querySelector('#bottomPanel [data-dock-tab="terminal"] [role="tab"]')!;
     fireEvent.pointerDown(terminal, { button: 0, clientX: 600, clientY: 850 });
-    fireEvent.pointerMove(window, { clientX: 420, clientY: 170 });
+    fireEvent.pointerMove(window, { clientX: 360, clientY: 100 });
     await waitFor(() => expect(document.querySelector<HTMLElement>(".dock-drag-preview.is-snapped")?.style.height).toBe("400px"));
-    fireEvent.pointerMove(window, { clientX: 490, clientY: 170 });
+    fireEvent.pointerMove(window, { clientX: 380, clientY: 100 });
     fireEvent.keyDown(window, { key: "Control", ctrlKey: true, metaKey: true });
     await waitFor(() => expect(document.querySelector(".dock-drag-preview.is-snapped")).toBeNull());
     fireEvent.keyUp(window, { key: "Control", ctrlKey: false, metaKey: false });
-    fireEvent.pointerMove(window, { clientX: 420, clientY: 170 });
+    fireEvent.pointerMove(window, { clientX: 360, clientY: 100 });
     await waitFor(() => expect(document.querySelector<HTMLElement>(".dock-drag-preview.is-snapped")?.style.height).toBe("400px"));
-    fireEvent.pointerUp(window, { clientX: 490, clientY: 170 });
+    fireEvent.pointerUp(window, { clientX: 380, clientY: 100 });
     await waitFor(() => expect(document.querySelectorAll(".cw-snap-surface > .dock-float")).toHaveLength(3));
     expect(document.querySelectorAll('#bottomPanel [data-dock-tab="terminal"]')).toHaveLength(0);
     expect(document.querySelectorAll("#sidebar, #sidePanel, #bottomPanel, .bp-reveal")).toHaveLength(4);
@@ -645,7 +645,7 @@ describe("conversation windows", () => {
     Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: (x: number) => x >= 1080 ? [toolbar] : [] });
     const terminal = document.querySelector('#bottomPanel [data-dock-tab="terminal"] [role="tab"]')!;
     fireEvent.pointerDown(terminal, { button: 0, clientX: 600, clientY: 850 });
-    fireEvent.pointerMove(window, { clientX: 420, clientY: 170 });
+    fireEvent.pointerMove(window, { clientX: 360, clientY: 100 });
     await waitFor(() => expect(document.querySelector(".dock-layout-preview")).not.toBeNull());
     fireEvent.pointerMove(window, { clientX: 1300, clientY: 60 });
     await waitFor(() => expect(dragPreview.snapshot()?.target.region).toBe("rail"));
@@ -690,15 +690,13 @@ describe("conversation windows", () => {
     const git = document.querySelector('#sidePanel [data-dock-tab="git"] [role="tab"]')!;
     for (const cancel of [true, false]) {
       fireEvent.pointerDown(git, { button: 0, clientX: 1880, clientY: 96 });
-      fireEvent.pointerMove(window, { clientX: 1700, clientY: 400 });
-      await waitFor(() => expect(dragPreview.snapshot()?.label).toBe("Pause to snap to right split"));
       fireEvent.pointerMove(window, { clientX: 1690, clientY: 400 });
       await waitFor(() => expect(dragPreview.snapshot()?.target.region).toBe("rail"));
       expect(dragPreview.snapshot()?.snapKey).toBeUndefined();
-      fireEvent.pointerMove(window, { clientX: 1700, clientY: 400 });
+      fireEvent.pointerMove(window, { clientX: 1710, clientY: 400 });
       await waitFor(() => expect(document.querySelector(".dock-layout-preview")).not.toBeNull());
       const snapped = dragPreview.snapshot()!.snapKey;
-      for (const x of [1699, 1701, 1700]) {
+      for (const x of [1709, 1711, 1710]) {
         const previous = dragPreview.snapshot();
         fireEvent.pointerMove(window, { clientX: x, clientY: 400 });
         // The snapshot owns live DOM hosts. Compare identity without asking
@@ -852,9 +850,9 @@ describe("conversation windows", () => {
     vi.spyOn(document.querySelector<HTMLElement>("#sidePanel")!, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 840, 800));
     fireEvent.pointerDown(panelResizer, { button: 0, clientX: 200 });
     fireEvent.pointerMove(panelResizer, { clientX: 300 });
-    expect(document.querySelector<HTMLElement>(".conversation-workspace")!.style.getPropertyValue("--panel-w")).toBe("740px");
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".conversation-workspace")!.style.getPropertyValue("--panel-w")).toBe("740px"));
     fireEvent.pointerMove(panelResizer, { clientX: 50 });
-    expect(document.querySelector<HTMLElement>(".conversation-workspace")!.style.getPropertyValue("--panel-w")).toBe("840px");
+    await waitFor(() => expect(document.querySelector<HTMLElement>(".conversation-workspace")!.style.getPropertyValue("--panel-w")).toBe("840px"));
     fireEvent.pointerUp(panelResizer);
     const ownedDocument = floating.querySelector<HTMLElement>(".cw-document")!.dataset.conversationDocument;
     const originalBounds = HTMLElement.prototype.getBoundingClientRect;

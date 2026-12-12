@@ -161,3 +161,26 @@ test("onThrottleChange delegates throttling coordination without overwriting par
   assert.equal(parent.webContents.throttled, false);
   manager.dispose();
 });
+
+test("continuous bounds changes publish the final rectangle once", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { parent, child, manager, control } = setup();
+  control("ready");
+  const events = parent.webContents.events;
+  const before = events.length;
+  for (let x = 200; x < 210; x++) {
+    child.normalBounds = { ...child.normalBounds, x };
+    child.emit("move");
+    t.mock.timers.tick(100);
+  }
+  assert.equal(events.length, before);
+  t.mock.timers.tick(150);
+  assert.equal(events.length, before + 1);
+  const last = events.at(-1);
+  assert.ok(last?.kind === "state");
+  assert.deepEqual(last.rect, child.normalBounds);
+  child.emit("resize");
+  t.mock.timers.tick(250);
+  assert.equal(events.length, before + 1);
+  manager.dispose();
+});

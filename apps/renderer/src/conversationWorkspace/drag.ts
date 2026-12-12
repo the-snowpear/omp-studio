@@ -105,6 +105,7 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
   const panel = conversationPanelId(sourceId);
   const scoped = conversationDocument(surface, tools.store.documentId);
   const snapTracker = new WindowSnapTracker();
+  let dockProjection: import("../dock/windowDrag").WindowDragProjection | undefined;
   let restorePreview = () => {};
   const finishCapsule = () => { composer?.hideCaret(); capsule?.element.classList.remove("is-drag-origin"); };
   /** Outside every input box while the window cannot open: the capsule stays and says why. */
@@ -146,11 +147,13 @@ export function dragConversation(event: PointerEvent<HTMLElement>, store: Conver
       if (hit && hit.target.region !== "rail" && (hit.target.region !== "float" || hit.target.groupId)) {
         dockTarget = hit.target;
         snapTracker.reset();
+        const key = JSON.stringify(dockTarget);
+        if (dockProjection?.key === key) return dockProjection;
         const layout = moving ? snapshot.layout : { ...snapshot.layout, cards: { ...snapshot.layout.cards, [panel]: { collapsed: false, height: 400 } }, hidden: { ...snapshot.layout.hidden, [panel]: { region: "float" as const } } };
         const projected = dockReducer(layout, { type: "move", panels: [panel], target: dockTarget });
         const cards = dockTarget.region === "left" ? measureCardPlacement("left", projected, [panel], tools.hosts, [{ id: panel, title, icon: "message", initialHeight: 400, minHeight: 280 }], scoped) : undefined;
         const fallback = previewBounds(hit, projected, [panel], scoped, surface);
-        return { rect: cards ? cardPlacementRect(cards, projected, [panel], fallback, scoped) : fallback, target: dockTarget, panels: [panel], layout: projected, cards, label: hit.label, key: JSON.stringify(dockTarget) };
+        return dockProjection = { rect: cards ? cardPlacementRect(cards, projected, [panel], fallback, scoped) : fallback, target: dockTarget, panels: [panel], layout: projected, cards, label: hit.label, key };
       }
       const area = canvas.getBoundingClientRect();
       if (suspended || !tools.store.getSnapshot().preferences.snap) snapTracker.reset();

@@ -435,15 +435,15 @@ body.dock-modal-active .dock-menu-popover { z-index: 87; }
 .dock-float > .dock-group-body { border-radius: 0 0 var(--r-8) var(--r-8); }
 .dock-count { display: inline-flex; justify-content: center; align-items: center; flex: 0 0 auto; min-width: 16px; min-height: 16px; padding: 0 3px; border-radius: var(--r-4); background: var(--surface-2); color: var(--text-3); font-size: var(--fs-11); }
 .dock-float-resizer { position: absolute; touch-action: none; }
-.dock-float-resizer-n { left: 10px; right: 10px; top: -3px; height: 6px; cursor: ns-resize; }
-.dock-float-resizer-s { left: 10px; right: 10px; bottom: -3px; height: 6px; cursor: ns-resize; }
-.dock-float-resizer-e { top: 10px; bottom: 10px; right: -3px; width: 6px; cursor: ew-resize; }
-.dock-float-resizer-w { top: 10px; bottom: 10px; left: -3px; width: 6px; cursor: ew-resize; }
-.dock-float-resizer-ne, .dock-float-resizer-se, .dock-float-resizer-sw, .dock-float-resizer-nw { width: 12px; height: 12px; }
-.dock-float-resizer-ne { top: -4px; right: -4px; cursor: nesw-resize; }
-.dock-float-resizer-se { bottom: -4px; right: -4px; cursor: nwse-resize; }
-.dock-float-resizer-sw { bottom: -4px; left: -4px; cursor: nesw-resize; }
-.dock-float-resizer-nw { top: -4px; left: -4px; cursor: nwse-resize; }
+.dock-float-resizer-n { left: 10px; right: 10px; top: -6px; height: 10px; cursor: ns-resize; }
+.dock-float-resizer-s { left: 10px; right: 10px; bottom: -6px; height: 10px; cursor: ns-resize; }
+.dock-float-resizer-e { top: 10px; bottom: 10px; right: -6px; width: 10px; cursor: ew-resize; }
+.dock-float-resizer-w { top: 10px; bottom: 10px; left: -6px; width: 10px; cursor: ew-resize; }
+.dock-float-resizer-ne, .dock-float-resizer-se, .dock-float-resizer-sw, .dock-float-resizer-nw { width: 16px; height: 16px; }
+.dock-float-resizer-ne { top: -6px; right: -6px; cursor: nesw-resize; }
+.dock-float-resizer-se { bottom: -6px; right: -6px; cursor: nwse-resize; }
+.dock-float-resizer-sw { bottom: -6px; left: -6px; cursor: nesw-resize; }
+.dock-float-resizer-nw { top: -6px; left: -6px; cursor: nwse-resize; }
 /* 左 56px 让出对话区左侧的 minimap 轨道（36 + 20），右 56px 让出紧凑工具区。 */
 .dock-capsules { display: flex; position: absolute; left: 56px; right: 56px; flex-wrap: wrap; justify-content: flex-end; align-content: flex-end; gap: 6px; overflow: auto; pointer-events: none; z-index: 28; scrollbar-width: thin; }
 .dock-capsule { display: flex; align-items: center; gap: 6px; max-width: 178px; height: 32px; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: var(--r-6); color: var(--text); background: var(--surface); box-shadow: 0 2px 8px rgb(0 0 0 / 8%); pointer-events: auto; cursor: grab; touch-action: none; user-select: none; font-size: var(--fs-12); }
@@ -486,3 +486,7 @@ body.dock-resizing :is(.dock-card, .dock-group, .dock-float) { user-select: none
   .dock-tab-strip.has-reveal-grip > .dock-group-grip { width: 18px; margin-right: 0; opacity: 1; pointer-events: auto; }
   .dock-card-resizer { height: 10px; }
 }
+
+body[data-window-interacting] { user-select: none; }
+body[data-window-interacting] :is(iframe, webview, .xterm, .cm-editor) { pointer-events: none; }
+body.is-resizing .cw-sidebar-slot { transition: none; }

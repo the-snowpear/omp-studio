@@ -112,10 +112,12 @@ export function NativeWindowHost({ id, title, rect, sourceRect, minimized, maxim
   useLayoutEffect(() => {
     if (!surface) return;
     const view = surface.doc.defaultView!;
-    const resize = () => setBounds({ x: 0, y: 0, width: view.innerWidth, height: view.innerHeight });
-    resize(); view.addEventListener("resize", resize);
+    let frame = 0;
+    const measure = () => { frame = 0; setBounds({ x: 0, y: 0, width: view.innerWidth, height: view.innerHeight }); };
+    const resize = () => { if (!frame) frame = view.requestAnimationFrame(measure); };
+    measure(); view.addEventListener("resize", resize);
     void globalThis.ompStudioChrome!.controlFloatWindow!({ key: surface.key, action: "ready" });
-    return () => view.removeEventListener("resize", resize);
+    return () => { view.cancelAnimationFrame(frame); view.removeEventListener("resize", resize); };
   }, [surface]);
   useEffect(() => { if (surface) void globalThis.ompStudioChrome!.controlFloatWindow!({ key: surface.key, action: "topmost", topmost }); }, [surface, topmost]);
   useEffect(() => { if (surface) surface.doc.title = title; }, [surface, title]);

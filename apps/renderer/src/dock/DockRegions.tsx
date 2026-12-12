@@ -455,7 +455,7 @@ function DockTabs({ group, region, expanded = true, trailing, fullscreen }: { gr
         return <div key={id} className={`dock-tab${group.active === id ? " is-active" : ""}${source?.panels.includes(id) ? " dock-drag-source" : ""}`} data-dock-tab={id} data-window-tint={region === "float" ? panelWindowTint(id, workspace?.store) : undefined} role="presentation" onContextMenu={event => menu.onContextMenu(event, [id])}>
           <button type="button" className="dock-tab-label" role="tab" id={`dock-tab-${id}`} aria-selected={group.active === id} aria-controls={`dock-body-${group.id}`}
             tabIndex={group.active === id ? 0 : -1} data-dock-drag="" data-tip={definition.detail ?? definition.title}
-            onPointerDown={event => drag(event, [id])} onClick={() => activate(id)} onKeyDown={event => { menu.onKeyDown(event, [id]); tabKeys(event, id); }}>
+            onPointerDown={event => drag(event, [id], region === "float" ? group.id : undefined)} onClick={() => activate(id)} onKeyDown={event => { menu.onKeyDown(event, [id]); tabKeys(event, id); }}>
             <PanelGlyph definition={definition} /><span>{definition.title}</span>
           </button>
           {definition.close ? <DockCloseButton definition={definition} className="dock-tab-close" tabIndex={group.active === id ? 0 : -1} /> : <button type="button" className="dock-tab-close" tabIndex={group.active === id ? 0 : -1} aria-label={text(`隐藏 ${definition.title}`, `Hide ${definition.title}`)}
