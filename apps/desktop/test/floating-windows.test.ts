@@ -1,3 +1,4 @@
+import { floatWindowChromeOptions, TRAFFIC_LIGHT_POSITION } from "../src/platform/window-chrome.js";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
@@ -58,7 +59,7 @@ test("independent windows remain interactive while the main window is hidden; to
   assert.equal(creation.overrideBrowserWindowOptions?.width, 800); assert.equal(creation.overrideBrowserWindowOptions?.x, 120);
   control("ready"); parent.hide();
   assert.equal(child.isVisible(), true); assert.equal(parent.webContents.throttled, false);
-  control("topmost", { topmost: true }); assert.equal(child.topmost, true);
+  control("topmost", { topmost: true }); assert.equal(child.topmost, !("frame" in floatWindowChromeOptions(process.platform, "light")));
   control("topmost", { topmost: false }); assert.equal(child.topmost, false); assert.equal(child.destroyed, false);
   control("minimize"); assert.equal(child.minimized, true); assert.equal(parent.webContents.throttled, true);
   control("focus"); assert.equal(child.minimized, false); assert.equal(child.focused, true);
@@ -183,4 +184,12 @@ test("continuous bounds changes publish the final rectangle once", t => {
   t.mock.timers.tick(250);
   assert.equal(events.length, before + 1);
   manager.dispose();
+});
+
+test("floating chrome follows the host session and keeps the macOS traffic lights", () => {
+  const win = floatWindowChromeOptions("win32", "dark");
+  assert.ok("titleBarOverlay" in win && win.titleBarStyle === "hidden");
+  assert.deepEqual(floatWindowChromeOptions("darwin", "light"), { titleBarStyle: "hiddenInset", trafficLightPosition: TRAFFIC_LIGHT_POSITION });
+  assert.deepEqual(floatWindowChromeOptions("linux", "light", { WAYLAND_DISPLAY: "wayland-0" }), { frame: false });
+  assert.ok("titleBarOverlay" in floatWindowChromeOptions("linux", "light", { XDG_SESSION_TYPE: "x11" }));
 });

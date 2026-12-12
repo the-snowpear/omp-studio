@@ -12,7 +12,6 @@ const OVERLAY = "[role='menu'], .menu, .app-select-popup, dialog[open], [data-do
 
 export function useBrowserPresentation(options: { api?: ManagedBrowserApi | undefined; document: Document; viewport: RefObject<HTMLDivElement | null>; sessionId: string; surfaceId: string; pageId: string | null; visible: boolean; onError(message: string): void }) {
   const current = useRef(options); current.current = options;
-  const refresh = useRef(() => {});
   const queue = useRef<Promise<void>>(Promise.resolve());
   useLayoutEffect(() => {
     const api = options.api, element = options.viewport.current, document = options.document;
@@ -21,12 +20,35 @@ export function useBrowserPresentation(options: { api?: ManagedBrowserApi | unde
     const view = surfaceWindow(document);
     let disposed = false, frame = 0, signature = "", revision = 0;
     let last: ManagedBrowserPresentation | undefined;
+    let dragging = false;
+    const still = document.createElement("img");
+    still.className = "mb-drag-snapshot";
+    still.alt = "";
+    still.hidden = true;
+    let snapshotRequest = 0, warmed = false;
+    const loadStill = () => {
+      const pageId = options.pageId, request = ++snapshotRequest;
+      if (!pageId || !api.snapshot) return;
+      void api.snapshot({ sessionId: options.sessionId, pageId }).then(url => {
+        if (disposed || request !== snapshotRequest || !url) return;
+        still.src = url;
+        if (dragging) still.hidden = false;
+      }).catch(() => { /* Keep the last good frame during navigation. */ });
+    };
     let ancestors: Element[] = [];
     const send = (payload: ManagedBrowserPresentation) => {
       const generation = ++revision;
-      queue.current = queue.current.then(async () => { if (payload.visible && (disposed || generation !== revision)) return; await api.present(payload); }).catch(error => { if (!disposed) current.current.onError(error instanceof Error ? error.message : String(error)); });
+      queue.current = queue.current.then(async () => {
+        if (payload.visible && (disposed || generation !== revision)) return;
+        await api.present(payload);
+        if (!payload.visible || disposed || generation !== revision) return;
+        if (!warmed) { warmed = true; loadStill(); }
+        if (still.isConnected) view.requestAnimationFrame(() => {
+          if (!dragging && generation === revision) still.remove();
+        });
+      }).catch(error => { if (!disposed) current.current.onError(error instanceof Error ? error.message : String(error)); });
     };
-    const schedule = () => { if (!disposed && !frame) frame = view.requestAnimationFrame(measure); };
+    const schedule = () => { if (!dragging && !disposed && !frame) frame = view.requestAnimationFrame(measure); };
     const resize = new view.ResizeObserver(schedule);
     const ancestorObserver = new view.MutationObserver(schedule);
     const overlayObserver = new view.MutationObserver(records => {
@@ -42,9 +64,28 @@ export function useBrowserPresentation(options: { api?: ManagedBrowserApi | unde
       const target = event.target;
       if (target === document || (target instanceof view.Node && target.contains(element))) schedule();
     };
+    const interaction = () => {
+      const active = document.body.dataset.windowInteracting === "drag";
+      if (active === dragging) return;
+      dragging = active;
+      signature = "";
+      if (!active) { schedule(); return; }
+      view.cancelAnimationFrame(frame);
+      frame = 0;
+      still.hidden = !still.src;
+      element.append(still);
+      loadStill();
+      if (last?.visible) {
+        last = { ...last, visible: false };
+        send(last);
+      }
+    };
+    const gestures = new view.MutationObserver(interaction);
+    gestures.observe(document.body, { attributes: true, attributeFilter: ["data-window-interacting"] });
+    interaction();
     function measure() {
       frame = 0;
-      if (disposed) return;
+      if (disposed || dragging) return;
       const chain: Element[] = [];
       for (let parent: Element | null = element!; parent; parent = parent.parentElement) chain.push(parent);
       if (chain.length !== ancestors.length || chain.some((parent, index) => parent !== ancestors[index])) {
@@ -74,15 +115,14 @@ export function useBrowserPresentation(options: { api?: ManagedBrowserApi | unde
       }
       if ([...document.querySelectorAll(OVERLAY)].some(overlay => { if (overlay.contains(element!)) return false; const css = view.getComputedStyle(overlay), overlap = intersect(clip, overlay.getBoundingClientRect()); return css.display !== "none" && css.visibility !== "hidden" && overlap.width > 0 && overlap.height > 0; })) visible = false;
       const key = new URL(document.URL).searchParams.get("dockHost");
-      const payload: ManagedBrowserPresentation = { sessionId: options.sessionId, surfaceId: options.surfaceId, pageId: current.current.pageId, visible: visible && clip.width > 0 && clip.height > 0, bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, clip, ...(key ? { windowKey: key } : {}) };
+      const payload: ManagedBrowserPresentation = { sessionId: options.sessionId, surfaceId: options.surfaceId, pageId: options.pageId, visible: visible && clip.width > 0 && clip.height > 0, bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height }, clip, ...(key ? { windowKey: key } : {}) };
       const next = JSON.stringify(payload);
       if (signature !== next) { signature = next; last = payload; send(payload); }
       if (ancestors.some(parent => parent.getAnimations?.().some(animation => animation.playState === "running"))) schedule();
     }
     overlayObserver.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["open", "data-dock-modal"] });
     document.addEventListener("scroll", onScroll, true); document.addEventListener("visibilitychange", schedule); view.addEventListener("resize", schedule);
-    refresh.current = schedule; measure();
-    return () => { disposed = true; resize.disconnect(); ancestorObserver.disconnect(); overlayObserver.disconnect(); view.cancelAnimationFrame(frame); document.removeEventListener("scroll", onScroll, true); document.removeEventListener("visibilitychange", schedule); view.removeEventListener("resize", schedule); refresh.current = () => {}; if (last) send({ ...last, visible: false }); };
-  }, [options.api, options.document, options.sessionId, options.surfaceId, options.viewport, options.visible]);
-  useLayoutEffect(() => refresh.current(), [options.pageId, options.visible]);
+    measure();
+    return () => { disposed = true; gestures.disconnect(); still.remove(); resize.disconnect(); ancestorObserver.disconnect(); overlayObserver.disconnect(); view.cancelAnimationFrame(frame); document.removeEventListener("scroll", onScroll, true); document.removeEventListener("visibilitychange", schedule); view.removeEventListener("resize", schedule); if (last?.visible) send({ ...last, visible: false }); };
+  }, [options.api, options.document, options.sessionId, options.surfaceId, options.viewport, options.visible, options.pageId]);
 }

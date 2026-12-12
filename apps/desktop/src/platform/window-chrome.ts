@@ -42,3 +42,14 @@ export function windowChromeOptions(platform: NodeJS.Platform, theme: TitlebarTh
 export function canRecolorTitleBarOverlay(platform: NodeJS.Platform): boolean {
   return platform !== "darwin";
 }
+
+/** Wayland compositors cannot reliably supply caption buttons or keep-above. */
+export function floatWindowChromeOptions(platform: NodeJS.Platform, theme: TitlebarTheme, env: NodeJS.ProcessEnv = process.env) {
+  if (platform === "linux" && (env.XDG_SESSION_TYPE === "wayland" || (!env.XDG_SESSION_TYPE && env.WAYLAND_DISPLAY))) {
+    return { frame: false } as const;
+  }
+  if (platform === "darwin") {
+    return { titleBarStyle: "hiddenInset", trafficLightPosition: { ...TRAFFIC_LIGHT_POSITION } } as const;
+  }
+  return windowChromeOptions(platform, theme);
+}

@@ -13,6 +13,14 @@ body.dock-modal-active .dock-menu-popover { z-index: 87; }
 .dock-native-document { margin: 0; overflow: hidden; background: var(--bg); }
 .dock-native-float { border-radius: 0 !important; box-shadow: none !important; }
 .dock-native-float > .dock-float-titlebar { -webkit-app-region: drag; }
+[data-float-chrome="native-hidden"] .dock-native-float > .dock-float-titlebar {
+  height: env(titlebar-area-height, 36px); min-height: 36px; flex-basis: env(titlebar-area-height, 36px);
+  padding-right: calc(5px + 100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100% - 140px)));
+}
+[data-platform="darwin"][data-float-chrome="native-hidden"] .dock-native-float > .dock-float-titlebar {
+  padding-left: 84px; padding-right: 5px;
+}
+.dock-native-float :is(.dock-tab-strip, [data-no-dock-drag], [role="tab"], input, a),
 .dock-native-float button, .dock-native-float [role="menu"], .dock-native-float .dock-pin-status { -webkit-app-region: no-drag; }
 .dock-panel-content {
   position: fixed;
