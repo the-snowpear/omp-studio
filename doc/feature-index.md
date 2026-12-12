@@ -282,6 +282,7 @@ Time Travel：`history/TimeTravel{Activation,Dialog,Pane}.tsx`、`history/useTim
 |---|---|---|
 | 侧栏会话排序、分页外运行项和回合结束标记 | `sidebar/{AppSidebar,useSidebarActivity,expandMemory}`；常驻标题由 Desktop `runtime-session.ts` 投影，项目草稿经 `session-commands.ts` 解析 | 历史活动由 Host 复用审批记录扫描；文件修改时间独立用于去重 |
 | 创建 / 恢复 / 删除 | `apps/desktop/src/session-commands.ts` | `services/session-control-service.ts` |
+| 侧栏对话树、历史路径与独立子会话 | `sidebar/{AppSidebar,forkTree,ForkTreeRow,SessionPathRow,useSidebarActivity,useProjectHistories}`、`styles/sidebar.css`、`conversationWorkspace/store.ts`、`workbench/{AppShell,WorkbenchCanvas}` | Host `session-catalog.ts` 解析 `parentSessionId`、`forkPointId` 与唯一的 `originLeafId`，经 Desktop `session-commands.ts` 和 facade `history.ts` 到达对应工作区。折叠、移出与移回只改布局。历史路径按会话去重，单击预览，双击走 `session.tree.navigate`，右键复用对比、回退与分叉确认。 |
 | 分叉图、兄弟分支对比与细粒度回退 | `conversation/rewind/{BranchMapDialog,BranchTree,BranchCompare,RewindOptionsPanel,branchModel}`、`history/HistoryBranchFold.tsx`、`sidebar/AppSidebar.tsx`、`workbench/AppShell.tsx` | `services/{session-tree-view,tree-service,rewind-service}.ts`，`session.tree.graph/compare/navigate` |
 | 工作目录迁移、本地交接与 AGY 导入 | `conversation/{MoveSessionDialog,LocalHandoffDialog}.tsx`、`SessionImportPanel.tsx`、Desktop `chrome-api.ts` → `workspace-shell-ipc.ts` | `services/{session-portability-service,upgrade-service}.ts`，`session.move`、`session.handoff.local.*`、`session.import.*` |
 | 目录扫描 | `studio-host/src/session-catalog.ts` | — |
