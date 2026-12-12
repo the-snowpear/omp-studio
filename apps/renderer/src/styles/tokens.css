@@ -229,9 +229,9 @@
      lighter than body copy so dense chrome stays calm while clearing >= 3:1
      non-text contrast on both --bg-inset (#fff) and --surface-2 (#f2f2f5):
        --icon  5.36:1 / 4.78:1   --icon-muted  3.72:1 / 3.32:1  */
-  --icon: #646b77;
-  --icon-muted: #7f8693;
-  --icon-folder: #566d8b;
+  --icon: #333942;
+  --icon-muted: #545c68;
+  --icon-folder: #524b6b;
   --glyph-faint: #8b929d;
 
   --accent: #6e56cf;
@@ -401,9 +401,9 @@
   --text-2: #a7abb4;
   --text-3: #8b909a;
   --text-faint: #7c828c;
-  --icon: #9297a2;
-  --icon-muted: #747984;
-  --icon-folder: #9eb4ce;
+  --icon: #c8cdd8;
+  --icon-muted: #a0a6b3;
+  --icon-folder: #bfb8dc;
   --glyph-faint: #676b74;
   /* Dark accent is a light lilac — white on it is only 2.76:1. The
      foreground has to invert to the app background instead (6.73:1). */

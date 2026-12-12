@@ -232,7 +232,11 @@
 /* ---------- 共用行元素 ---------- */
 .fb-ico { display: inline-flex; flex: none; color: var(--icon); }
 .fb-ico .icon { width: 16px; height: 16px; }
-.fb-ico[data-kind="dir"], .fb-ico[data-kind="drive"] { color: var(--icon-folder); }
+.fb-ico[data-kind="dir"], .fb-ico[data-kind="drive"] {
+  color: var(--icon-folder);
+  --icon-face-fill: #8b6cff;
+  --icon-face-opacity: 0.24;
+}
 .fb-ico:is([data-ftype], [data-secret]) { color: var(--file-ink); }
 .fb-name { display: flex; align-items: center; gap: 5px; min-width: 0; flex: 1; color: var(--text); font-size: var(--fs-13); }
 .fb-badge { flex: none; display: inline-flex; align-items: center; font-size: var(--fs-11); color: var(--text-faint); }

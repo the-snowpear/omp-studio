@@ -166,7 +166,7 @@ code, pre, .mono { font-family: var(--font-mono); font-variant-numeric: tabular-
 }
 .icon.sm { width: 13px; height: 13px; }
 .icon.lg { width: 18px; height: 18px; }
-.icon-face { fill: currentColor; fill-opacity: var(--icon-face-opacity, 0.14); }
+.icon-face { fill: var(--icon-face-fill, currentColor); fill-opacity: var(--icon-face-opacity, 0.18); }
 
 /* Explorer, file previews, changes and tool rows all consume the same ink.
    Shape comes from iconNameFor(). A sensitive file takes priority over type. */

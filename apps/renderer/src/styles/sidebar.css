@@ -217,7 +217,11 @@
   flex: none;
 }
 .project-head .tw .tw-chev { display: none; }
-.project-head .tw .tw-folder { color: var(--icon-folder); }
+.project-head .tw .tw-folder {
+  color: var(--icon-folder);
+  --icon-face-fill: #8b6cff;
+  --icon-face-opacity: 0.24;
+}
 .project-head .tw .tw-chev { color: var(--icon-muted); }
 .project-head-row:hover .tw .tw-folder,
 .project-head-row:focus-within .tw .tw-folder { display: none; }
@@ -608,9 +612,14 @@
 .tree-row .tw .icon { width: 12px; height: 12px; transform: rotate(0deg); transform-origin: center; transition: transform var(--dur-fast) var(--ease-out); }
 .tree-row.open > .tw .icon { transform: rotate(90deg); }
 .tree-row .fi { color: var(--icon); display: inline-flex; flex: none; }
-/* Folders carry a restrained slate-blue ink so hierarchy reads cleanly without
-   competing with active selection or accent controls. */
-.tree-row[data-dir] .fi { color: var(--icon-folder); }
+/* Folders carry a quiet violet-charcoal outline with a clean translucent
+   lavender face so hierarchy reads crisply with studio identity. */
+.tree-row[data-dir] .fi {
+  color: var(--icon-folder);
+  --icon-face-fill: #8b6cff;
+  --icon-face-opacity: 0.24;
+}
+.tree-row[data-noise] .fi { --icon-face-opacity: 0.14; }
 .tree-row:is([data-ftype], [data-secret]) .fi { color: var(--file-ink); }
 /* 噪音目录：只弱化容器本身，子孙照常（整棵子树灰掉会让人以为加载失败）。
    降一档灰但不降到看不见：--ftype-dim 三档 4.14 / 3.76 / 3.22，全部 >3:1；

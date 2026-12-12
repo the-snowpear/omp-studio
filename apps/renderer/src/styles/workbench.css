@@ -4480,8 +4480,11 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   position: absolute;
   left: var(--sp-14);
   right: var(--sp-14);
-  top: 5px;
-  color: var(--glyph-faint);
+  top: 6px;
+  font-size: calc(13.5px * var(--ui-font-scale));
+  font-weight: var(--fw-regular);
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-3) 56%, transparent);
   pointer-events: none;
   white-space: nowrap;
   overflow: hidden;
