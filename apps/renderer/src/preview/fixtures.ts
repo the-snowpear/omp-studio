@@ -36,6 +36,10 @@ export function getPreviewWorkspaceRecovery(zh: boolean): WorkspaceListReadModel
   };
 }
 
+export function previewUnconfirmedPrompt(threadId: string | undefined, zh: boolean): string | undefined {
+  return threadId === "t5" ? (zh ? "请检查会话存储迁移后的历史记录。" : "Check the session history after the storage migration.") : undefined;
+}
+
 export type PreviewThreadWait = "approval" | "plan" | "ask";
 
 export type PreviewThread = {

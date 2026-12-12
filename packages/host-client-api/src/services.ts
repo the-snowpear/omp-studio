@@ -763,6 +763,7 @@ export interface HostSemanticCommandService {
   invoke?(
     operation: StudioOperation,
     requestId?: CommandRequestId,
+    expectedSessionId?: string,
   ):
     | HostInvokeOutcome
     | Promise<HostInvokeOutcome>;

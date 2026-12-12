@@ -8,10 +8,13 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { RuntimeQueueResult } from "@omp-studio/studio-protocol";
 import type { ClientBootstrap, StudioClient } from "@omp-studio/client-contract";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider } from "../preview/PreviewContext";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
+import { ComposerTray } from "./ComposerTray";
+import { HintProgressSection } from "./HintProgressSection";
 import { RuntimeQueueBar } from "./RuntimeQueueBar";
 afterEach(() => {
   cleanup();
@@ -115,4 +118,30 @@ it("keeps an empty queue quiet on a background receipt timeout and clears the qu
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("shows cancel only during a real handoff when tool hints share its panel", async () => {
+  const capabilities = { capabilities: ["session.queue.get", "session.compaction.cancel"].map(id => ({ id, grade: "stable" })) } as ClientBootstrap["capabilityManifest"];
+  const empty = { total: 0, truncated: false, entries: [] };
+  let result: RuntimeQueueResult = empty;
+  const command = vi.fn(async (name: string) => {
+    if (name === "session.compaction.cancel") result = empty;
+    return { requestId: "read" };
+  });
+  const client = { command, getState: () => ({ commands: { read: { status: "completed", result: { result } } } }) } as unknown as StudioClient;
+  const view = (pending: number) => <I18nProvider forcedLanguage="en">
+    <ComposerTray>
+      <HintProgressSection skills={1} mcp={0} />
+      <RuntimeQueueBar client={client} sessionId="s" capabilities={capabilities} available pending={pending} running={false} />
+    </ComposerTray>
+  </I18nProvider>;
+  const page = render(view(0));
+  fireEvent.click(screen.getByRole("button", { name: "Background tasks" }));
+  expect(screen.queryByText("Cancel handoff")).toBeNull();
+  result = { ...empty, compactionMode: "handoff" };
+  page.rerender(view(1));
+  fireEvent.click(await screen.findByRole("button", { name: "Cancel handoff" }));
+  await waitFor(() => expect(screen.queryByText("Cancel handoff")).toBeNull());
+  expect(screen.getByText("Preparing tool hints in the background")).toBeTruthy();
+  expect(command.mock.calls.filter(([name]) => name === "session.compaction.cancel")).toHaveLength(1);
 });

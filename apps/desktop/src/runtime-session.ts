@@ -13,7 +13,7 @@ import type { DesktopResidentsChange, DesktopRuntimeSession, DesktopRuntimeSessi
 import { UpdateRestartBlockedError, updateRestartBlockerForSnapshot } from "./update-restart.js";
 import { desktopText } from "./desktop-language-shared.js";
 import type { RuntimeSessionLaunchOptions, SingleRuntimeWorkerPort, DesktopRuntimeSessionPortOptions } from "./runtime-session-types.js";
-import { SessionWorkspaceConflictError, checkRuntimeSessionLaunchOptions, runtimeSocketDirectory, waitForStartup, errorDetail, unavailableFacts, classifyLaunchFailure } from "./runtime-session-shared.js";
+import { boundSessionSnapshot, SessionWorkspaceConflictError, checkRuntimeSessionLaunchOptions, runtimeSocketDirectory, waitForStartup, errorDetail, unavailableFacts, classifyLaunchFailure } from "./runtime-session-shared.js";
 import { createSingleDesktopRuntimeSessionPort } from "./single-runtime-worker.js";
 
 export type { RuntimeSessionLaunchOptions, SingleRuntimeWorkerPort, DesktopRuntimeSessionPortOptions } from "./runtime-session-types.js";
@@ -736,7 +736,7 @@ export function createDesktopRuntimeSessionPort(
   ): Promise<DesktopRuntimeSession | undefined> => {
     const existing = residents.get(sessionId);
     if (existing !== undefined) {
-      if (existing.session.hello() !== undefined && existing.session.controller.publication()?.snapshot?.sessionId === sessionId) {
+      if (!existing.stopping && boundSessionSnapshot(existing.session)?.sessionId === sessionId) {
         if (resumeWorkspace) alignResidentWorkspace(existing, resumeWorkspace);
         if (model !== undefined) throw new Error("This session is already active; change its model using the model picker");
         // Resuming a Session of another project follows its Worker: the active
@@ -928,7 +928,7 @@ export function createDesktopRuntimeSessionPort(
         const resident = id === undefined ? undefined : residents.get(id);
         const allowRelocation = intent.kind === "resume" && intent.allowRelocation === true;
         if (resident) {
-          if (!resident.stopping && resident.session.hello()) {
+          if (!resident.stopping && boundSessionSnapshot(resident.session)?.sessionId === id) {
             alignResidentWorkspace(resident, execution);
             if (!input?.force) return resident.session;
           } else if (!allowRelocation && !sameWorkspacePath(resident.workspace.cwd, execution.cwd)) {

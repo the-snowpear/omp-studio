@@ -55,7 +55,10 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
     };
     const publishModel = (model = selector, preset?: CommandInput<"session.create">, rebindTo?: string) => {
       const sessionId = rebindTo ?? current.snapshot?.sessionId ?? scope?.sessionId ?? `chosen-session-${++fresh}`;
-      const snapshot = { ...fixture.snapshot!, sessionId: sessionId as never, runtimeId: `runtime:${sessionId}` as never,
+      // A session rebind in this transport keeps the worker and its pending receipts.
+      // Only a cold transport needs to establish a new Runtime identity.
+      const runtimeId = current.snapshot?.runtimeId ?? `runtime:${sessionId}` as never;
+      const snapshot = { ...fixture.snapshot!, sessionId: sessionId as never, runtimeId,
         stateVersion: ((current.snapshot?.stateVersion ?? 0) + 1) as never,
         model: {
           selector: model, provider: "test", id: "chosen",

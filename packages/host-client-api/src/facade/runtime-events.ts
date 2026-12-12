@@ -18,6 +18,7 @@ function guiInteractionKey(interactionId: string, leaseGeneration: number): stri
 function connectionEquals(left: RuntimeConnection, right: RuntimeConnection): boolean {
   return (
     left.status === right.status &&
+    left.sessionBound === right.sessionBound &&
     left.classification === right.classification &&
     left.runtimeId === right.runtimeId &&
     left.runtimeEpoch === right.runtimeEpoch &&
@@ -88,7 +89,7 @@ export class RuntimeEvents {
     if (prev === undefined || connectionEquals(prev, next)) {
       return;
     }
-    if (prev.status !== "connected" || next.status !== "connected") {
+    if (prev.status !== "connected" || next.status !== "connected" || prev.sessionBound !== next.sessionBound) {
       this.#snapshotReplayRequired = true;
       this.#lastGuiInteractionKey = undefined;
     }
@@ -161,7 +162,7 @@ export class RuntimeEvents {
     this.syncRuntimeEvents();
     const version = snapshot.stateVersion;
     const currentConnection = this.#lastEmittedConnection;
-    const ready = currentConnection?.status === "connected"
+    const ready = currentConnection?.status === "connected" && currentConnection.sessionBound
       && currentConnection.runtimeId === snapshot.runtimeId
       && currentConnection.runtimeEpoch === snapshot.runtimeEpoch;
     const identityChanged =

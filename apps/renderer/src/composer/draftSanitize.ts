@@ -5,13 +5,14 @@ import { sessionReferenceLabel } from "./sessionReference";
 import { defaultImageChipLabel, normalizeDoc, snapshotFromDoc, snapshotIsEmpty } from "./serialize";
 import type { ComposerChip, ComposerDoc, ComposerNode, ComposerSnapshot, ImageMimeType, PromptImage } from "./types";
 
-export type DraftKind = "session" | "new-chat";
+export type DraftKind = "session" | "new-chat" | "pending-prompt";
 export type ComposerDraftRecord = {
   readonly key: string;
   readonly kind: DraftKind;
   readonly targetId: string | null;
   readonly workspaceId?: string | undefined;
   readonly boundSessionId?: string | undefined;
+  readonly promptSessionId?: string | undefined;
   readonly snapshot: ComposerSnapshot;
   readonly pendingBlobIds?: readonly string[] | undefined;
   readonly titlePreview?: string | undefined;

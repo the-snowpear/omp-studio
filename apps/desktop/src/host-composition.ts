@@ -154,7 +154,7 @@ import { createDesktopSemanticCommands, createWorkspaceSessionCatalog } from "./
 import type { DesktopHostComposition, DesktopRuntimeStatus } from "./types.js";
 import { UpdateRestartBlockedError, updateRestartBlockerForSnapshot } from "./update-restart.js";
 import { DesktopRuntimeStartup } from "./runtime-startup.js";
-import { SessionWorkspaceConflictError } from "./runtime-session-shared.js";
+import { boundSessionSnapshot, SessionWorkspaceConflictError } from "./runtime-session-shared.js";
 
 /** Default Runtime resolution preference for the P1 managed slice. */
 const DEFAULT_RUNTIME_PREFERENCE: RuntimePreference = { kind: "managed" };
@@ -1144,7 +1144,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
       ensure: async (input) => {
         await ensureInstalledRuntime(context, input);
       },
-      snapshot: () => sessionRef.current?.controller.publication()?.snapshot,
+      snapshot: () => boundSessionSnapshot(sessionRef.current),
       messagesCursor: () => sessionRef.current?.controller.messagesCursor?.(),
       onPublication: (listener) => context.publications.subscribe(listener),
       onConversationEvent: (listener) => context.conversationEvents.subscribe(listener),

@@ -5904,10 +5904,9 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 }
 .runtime-queue .qs-count { background: var(--blue-soft); color: var(--blue); }
 
-/* ---------- 主输入区排队卡片 ----------
-   已提交（Runtime）与本地草稿合成一张浮起的白卡片，与输入框同宽、隔 8px 悬在其上方；
-   外观与任务进度胶囊同一家族（白底、细边、柔和投影），两栏之间只有一条发丝线。
-   卡片自身限高滚动，「回到最新」挂在 .composer-queues 上，不受卡片滚动裁切。 */
+/* ---------- 主输入区托盘的外壳 ----------
+   托盘（后台任务、已提交、定时、草稿）与输入框同宽，隔 8px 悬在其上方；
+   「回到最新」挂在 .composer-queues 上，不受托盘面板滚动裁切。 */
 .composer-queues {
   position: relative;
   /* Include the tray's bottom gap in its measured overlap height. */
@@ -5915,105 +5914,8 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
   max-width: var(--doc-max-w);
   margin: 0 auto;
 }
-.composer-tray:has(> .queue-strip),
-.composer-tray:has(> .composer-hint-progress) {
-  display: flex;
-  pointer-events: auto;
-  flex-direction: column;
-  margin: 0 0 var(--sp-8);
-  max-height: min(28vh, 240px);
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-8);
-  box-shadow:
-    0 6px 20px rgba(15, 17, 26, 0.07),
-    0 1px 4px rgba(15, 17, 26, 0.05);
-}
-:root[data-theme="dark"] .composer-tray:has(> .queue-strip),
-:root[data-theme="dark"] .composer-tray:has(> .composer-hint-progress) {
-  border-color: var(--border-strong);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35), 0 1px 4px rgba(0, 0, 0, 0.25);
-}
-.composer-tray > .queue-strip {
-  max-width: none;
-  margin: 0;
-  padding: 0 var(--sp-12);
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-}
-.composer-tray > .queue-strip + .queue-strip { border-top: 1px solid var(--border); }
-.composer-tray .qs-head-row {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  width: auto;
-  margin: 0 calc(-1 * var(--sp-12));
-  align-items: center;
-  background: var(--surface);
-}
-.composer-tray .qs-head {
-  min-height: 34px;
-  gap: var(--sp-8);
-  padding: 0 var(--sp-8) 0 var(--sp-12);
-  border-radius: 0;
-}
-.composer-tray > .queue-strip:first-child .qs-head { border-radius: var(--r-8) var(--r-8) 0 0; }
-.composer-tray > .queue-strip:last-child:not(:has(.qs-list)) .qs-head,
-.composer-tray > .queue-strip.collapsed:last-child .qs-head { border-radius: 0 0 var(--r-8) var(--r-8); }
-.composer-tray > .queue-strip:only-child:not(:has(.qs-list)) .qs-head,
-.composer-tray > .queue-strip.collapsed:only-child .qs-head { border-radius: var(--r-8); }
-.composer-tray .qs-head:hover { background: var(--surface-hover); }
-.composer-tray .qs-head > .icon { color: var(--accent); }
-.composer-tray .runtime-queue .qs-head > .icon { color: var(--blue); }
-.composer-tray .qs-title { color: var(--text); }
-.composer-tray .qs-note {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.composer-tray .qs-toggle {
-  color: var(--text-3);
-  border-radius: var(--r-4);
-}
-.composer-tray .qs-head:hover .qs-toggle { color: var(--text); }
-/* 条目：正文与标题文字左对齐（缩进 = 图标 + 间距），行间不画线，悬停整行浅底。 */
-.composer-tray .qs-list {
-  padding: 0 0 var(--sp-6);
-  gap: 1px;
-}
-.composer-tray .qs-list > .qs-item,
-.composer-tray .runtime-queue .runtime-queue-row > .qs-item {
-  margin: 0 calc(-1 * var(--sp-6));
-  padding: 5px 92px 5px calc(var(--sp-6) + 22px);
-  border: 0;
-  border-radius: var(--r-6);
-}
-.composer-tray .runtime-queue .runtime-queue-row > .qs-item {
-  padding-right: var(--sp-6);
-}
-.composer-tray .qs-list > .qs-item:hover,
-.composer-tray .qs-list > .qs-item:focus-within,
-.composer-tray .runtime-queue .runtime-queue-row > .qs-item:hover,
-.composer-tray .runtime-queue .runtime-queue-row > .qs-item:focus-within {
-  background: var(--surface-hover);
-}
-.composer-tray .qs-list > .qs-item.editing {
-  background: var(--accent-softer);
-  box-shadow: inset 2px 0 0 var(--accent);
-}
-.composer-tray .qs-status { right: var(--sp-6); }
-.composer-tray .runtime-queue .qs-status { right: auto; }
-.composer-tray .runtime-queue-row + .runtime-queue-row { border-top: 0; }
-.composer-tray .runtime-queue > p {
-  padding: 0 0 var(--sp-6) 22px;
-  font-size: var(--fs-11);
-}
+/* 托盘本身见 composer/composerTray.css。旧 Runtime 的兼容队列条自带卡片，排在托盘上方。 */
+.composer-queues > .queue-strip { pointer-events: auto; }
 .composer-bar .pill-btn.queue-edit {
   background: var(--accent-soft);
   color: var(--accent);
@@ -8085,8 +7987,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .convo-wrap[data-reading-column][data-reading-short] > .composer-region > .ctx-strip {
   padding-block: var(--sp-4);
 }
-.convo-wrap[data-reading-column][data-reading-short] > .composer-region > .composer-queues .composer-tray:has(> .queue-strip) {
-  margin-bottom: var(--sp-6);
+.convo-wrap[data-reading-column][data-reading-short] > .composer-region > .composer-queues .ctray-panel-body {
   max-height: min(24vh, 132px);
 }
 .convo-wrap[data-reading-column][data-reading-short] > .composer-region > .composer {
@@ -8165,8 +8066,7 @@ button.compact-rule.is-open .compact-rule-chev { transform: rotate(180deg); }
 .convo-wrap[data-reading-column][data-reading-short="tight"] > .composer-region > .ctx-strip {
   padding-block: var(--sp-2);
 }
-.convo-wrap[data-reading-column][data-reading-short="tight"] > .composer-region > .composer-queues .composer-tray:has(> .queue-strip) {
-  margin-bottom: var(--sp-4);
+.convo-wrap[data-reading-column][data-reading-short="tight"] > .composer-region > .composer-queues .ctray-panel-body {
   max-height: min(22vh, 92px);
 }
 .convo-wrap[data-reading-column][data-reading-short="tight"] > .composer-region > .composer > .composer-ctx {

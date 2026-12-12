@@ -3,12 +3,13 @@ import type {
   CommandReceipt,
   CommandRequestId,
   CommandState,
+  RuntimeConnection,
   SessionHistoryEntry,
   SessionId,
-  StudioClient,
   ThreadId,
 } from "@omp-studio/client-contract";
 import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
+import type { ClientStateSource } from "./workbench/types";
 import { waitReceipt } from "./hostError";
 import { pickLocale } from "./i18n";
 
@@ -113,16 +114,22 @@ export async function resumeHistoryEntry(
   return { generation, receipt };
 }
 
+export function connectedSessionId(connection?: RuntimeConnection | null, snapshot?: OperatorStateSnapshot | null): SessionId | undefined {
+  return connection?.status === "connected" && connection.sessionBound !== false && snapshot && connection.runtimeId === snapshot.runtimeId && connection.runtimeEpoch === snapshot.runtimeEpoch
+    ? snapshot.sessionId : undefined;
+}
+
 export async function ensureSelectedSessionActive(
-  client: StudioClient,
+  client: ClientStateSource,
   target: {
-    readonly activeSessionId?: SessionId;
     readonly selectedSessionId?: SessionId;
     readonly selectedThreadId?: ThreadId;
     readonly model?: string;
   },
 ): Promise<void> {
-  if (target.selectedSessionId === undefined || target.activeSessionId === target.selectedSessionId) return;
+  if (target.selectedSessionId === undefined) return;
+  const state = client.getState?.();
+  if (!state?.connection?.resyncRequired && connectedSessionId(state?.connection?.runtime, state?.entities?.snapshot) === target.selectedSessionId) return;
   if (target.selectedThreadId === undefined) {
     throw {
       code: "INVALID_ARGUMENT",

@@ -831,7 +831,7 @@ test("conversation recovery restarts the requested resident and reports workspac
       workerPortFactory: ({ resumeSessionId, nextRuntimeEpoch }) => {
         const sessionId = resumeSessionId ?? `context-${++fresh}`;
         const epoch = nextRuntimeEpoch();
-        const worker = fakeSessionPort({ ready: true, snapshot: { ...SNAPSHOT, sessionId: sessionId as SessionId, runtimeEpoch: epoch as RuntimeEpoch } }).port;
+        const worker = fakeSessionPort({ ready: true, snapshot: { ...SNAPSHOT, sessionId: sessionId as SessionId, runtimeId: `runtime-${sessionId}` as RuntimeId, runtimeEpoch: epoch as RuntimeEpoch } }).port;
         let alive = true;
         return {
           async start(context) {

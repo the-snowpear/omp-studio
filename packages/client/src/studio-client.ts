@@ -153,7 +153,7 @@ export class StudioClientImpl implements StudioClient {
     if (this.state.connection.phase === "initial") await this.bootstrap();
     // The handle is created before the transport acknowledgement is awaited
     // so local_pending exists in reducer state immediately.
-    const requestId = this.ids.newRequestId();
+    const requestId = options?.requestId ?? this.ids.newRequestId();
     const idempotencyKey = options?.idempotencyKey ?? this.ids.newIdempotencyKey();
     const issuedAt = this.ids.now();
     const handle: CommandHandle<TName> = {

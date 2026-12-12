@@ -8,6 +8,7 @@ import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { selectOption } from "../test/selectOption";
 import { useRef, useState } from "react";
 import { ScheduledPromptsBar, type ScheduledPromptAction, type ScheduledPromptsHandle } from "./ScheduledPromptsBar";
+import { ComposerTray } from "./ComposerTray";
 import { executeSlashCommand, type SlashExecution } from "./executeSlash";
 import { visibleSlashCatalog } from "./commands";
 
@@ -38,13 +39,25 @@ it.each([false, true])("opens the schedule form and applies slash mutations in p
     } as SlashExecution);
     return <>
       <button onClick={() => void dispatch("")}>/schedule</button>
+      <button onClick={() => void dispatch("list")}>/schedule list</button>
       <button onClick={() => void dispatch("10m /review status")}>/schedule 10m</button>
-      <ScheduledPromptsBar ref={ref} openRequest={openRequest} client={client} sessionId="s" capabilities={capabilities} available pending={0} running={false} />
+      <ComposerTray>
+        <ScheduledPromptsBar ref={ref} openRequest={openRequest} client={client} sessionId="s" capabilities={capabilities} available pending={0} running={false} />
+      </ComposerTray>
     </>;
   }
   render(<I18nProvider forcedLanguage="en"><PreviewModeProvider><ComposerSchedule /></PreviewModeProvider></I18nProvider>);
   fireEvent.click(screen.getByRole("button", { name: "/schedule" }));
   expect(screen.getByRole("form", { name: "Schedule a prompt" })).toBeTruthy();
+  const field = () => screen.getByRole("textbox", { name: "Prompt (plain text)" }) as HTMLTextAreaElement;
+  fireEvent.change(field(), { target: { value: "keep my draft" } });
+  for (const name of ["/schedule", "/schedule list"]) {
+    fireEvent.click(screen.getByRole("button", { name: "Collapse tray" }));
+    expect(screen.getByRole("button", { name: "Expand tray" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name }));
+    expect(screen.getByRole("button", { name: "Collapse tray" })).toBeTruthy();
+    expect(field().value).toBe("keep my draft");
+  }
   fireEvent.click(screen.getByRole("button", { name: "/schedule 10m" }));
   await screen.findByText("/review status");
   if (preview) expect(command).not.toHaveBeenCalled();
@@ -87,7 +100,7 @@ it("marks=off hides demo labels while retaining local scheduling and live countd
   expect(screen.getByText("In 9:59")).toBeTruthy();
 });
 
-it("updates the collapsed count when an idle session delivers its pending schedule", async () => {
+it("leaves the tray once an idle session delivers its last pending schedule", async () => {
   vi.useFakeTimers();
   let result: ScheduledPromptsReadModel = { sessionId: "s", prompts: [{ id: 8, text: "due soon", dueAt: Date.now() + 1000, createdAt: Date.now() }] };
   const receipts: Record<string, unknown> = {};
@@ -103,7 +116,8 @@ it("updates the collapsed count when an idle session delivers its pending schedu
   expect(screen.getByRole("button", { name: /Scheduled prompts.*1/ }).getAttribute("aria-expanded")).toBe("false");
   result = { ...result, prompts: [] };
   await act(() => vi.advanceTimersByTimeAsync(2000));
-  expect(screen.getByRole("button", { name: /Scheduled prompts.*0/ }).getAttribute("aria-expanded")).toBe("false");
+  // 没有待发送的定时提示词时不占托盘位置；入口回到 /schedule。
+  expect(screen.queryByRole("button", { name: /Scheduled prompts/ })).toBeNull();
 });
 
 it("uses real schedule receipts and preserves draft and IDs through language switching", async () => {

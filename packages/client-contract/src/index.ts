@@ -18,6 +18,7 @@ import type {
 
 import type { OpaqueCursor } from "./conversation.js";
 import type {
+  CommandRequestId,
   EnvironmentId,
   EventCursor,
   IdempotencyKey,
@@ -109,6 +110,8 @@ export interface ClientBootstrap {
 export type ClientBootstrapBase = Omit<ClientBootstrap, "snapshot" | "stateVersion" | "cursor">;
 
 export interface CommandOptions {
+  /** Preallocated by a caller persisting the pending command before dispatch. */
+  readonly requestId?: CommandRequestId;
   /** Same key + same command must map to the same semantic input. */
   readonly idempotencyKey?: IdempotencyKey;
 }

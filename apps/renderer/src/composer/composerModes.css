@@ -69,33 +69,3 @@
 @container (max-width: 520px) {
   .composer-mode-key { display: none; }
 }
-
-/* ---------------- 后台工具提示生成 ----------------
-   与已提交队列同一张浮卡（workbench.css 的 .composer-tray 卡片规则也收这一行）：
-   单独出现时它自己就是卡片，和队列同时出现时是卡片的第一行。 */
-.composer-hint-progress {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-8);
-  min-height: 34px;
-  padding: 0 var(--sp-12);
-  color: var(--text-2);
-  font-size: var(--fs-12);
-  animation: var(--motion-reveal);
-}
-.composer-hint-progress .dot { flex: none; width: 6px; height: 6px; margin: 0 var(--sp-4); }
-.composer-hint-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.composer-hint-counts { display: inline-flex; gap: var(--sp-4); flex: none; }
-.composer-hint-counts > span {
-  display: inline-flex;
-  align-items: baseline;
-  height: 18px;
-  padding: 0 var(--sp-6);
-  border-radius: var(--r-full);
-  background: var(--surface-2);
-  color: var(--text-3);
-  font-size: var(--fs-11);
-  line-height: 18px;
-}
-.composer-hint-counts b { color: var(--text); font-weight: var(--fw-semibold); font-variant-numeric: tabular-nums; }
-.composer-hint-progress + .queue-strip { border-top: 1px solid var(--border); }

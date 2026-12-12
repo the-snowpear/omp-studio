@@ -21,6 +21,7 @@ export type DraftSetMeta = {
   readonly kind?: DraftKind | undefined;
   readonly workspaceId?: string | undefined;
   readonly boundSessionId?: string | undefined;
+  readonly promptSessionId?: string | undefined;
   readonly preset?: DraftSessionPreset | undefined;
   readonly noContextFiles?: boolean | undefined;
   readonly titlePreview?: string | undefined;
@@ -227,7 +228,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
     set(owner, snapshot, meta = {}) {
       if (disposed) return;
       const key = resolveOwner(owner), previous = drafts.get(key);
-      if (deletedSessions.has(owner) || (previous?.boundSessionId && deletedSessions.has(previous.boundSessionId))) return;
+      if (deletedSessions.has(owner) || (meta.promptSessionId && deletedSessions.has(meta.promptSessionId)) || (previous?.boundSessionId && deletedSessions.has(previous.boundSessionId))) return;
       const kind = meta.kind ?? previous?.kind ?? (sessionsByDraft.has(key) ? "new-chat" : "session");
       const workspaceId = meta.workspaceId ?? previous?.workspaceId;
       const removedWorkspace = workspaceId === undefined ? undefined : removedWorkspaces.get(workspaceId);
@@ -280,6 +281,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
       deletedSessions.add(sessionId);
       const bound = boundSessions.get(sessionId); if (bound) deleteRecord(bound);
       if (drafts.has(sessionId)) deleteRecord(sessionId);
+      for (const record of drafts.values()) if (record.promptSessionId === sessionId) deleteRecord(record.key, record);
     },
     deleteWorkspace(workspaceId, { includeSessions }) {
       removedWorkspaces.set(workspaceId, (removedWorkspaces.get(workspaceId) ?? false) || includeSessions);
@@ -301,7 +303,7 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
           if (disposed) return;
           for (const stored of rows) {
             const removedWorkspace = stored.workspaceId === undefined ? undefined : removedWorkspaces.get(stored.workspaceId);
-            if (deletedSessions.has(stored.key) || (stored.boundSessionId && deletedSessions.has(stored.boundSessionId))
+            if (deletedSessions.has(stored.key) || (stored.promptSessionId && deletedSessions.has(stored.promptSessionId)) || (stored.boundSessionId && deletedSessions.has(stored.boundSessionId))
               || (removedWorkspace !== undefined && (stored.kind === "new-chat" || removedWorkspace))) {
               touchedOwners.add(stored.key); clock = Math.max(clock, stored.updatedAt);
               dirty.set(stored.storageKey, { storageKey: stored.storageKey, updatedAt: now() }); scheduleFlush(); continue;
