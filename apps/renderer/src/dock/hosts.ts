@@ -164,7 +164,7 @@ export class PanelHosts {
     const doc = slot?.ownerDocument ?? document;
     // Keep the stable host layer in browsers that cannot move an iframe or
     // active editor without reloading it.
-    const embedded = Boolean(!preview && slot?.closest(".dock-card-region-rail") && (slot as MoveTarget).moveBefore);
+    const embedded = Boolean(slot?.classList.contains("dock-carrier-body") || (!preview && slot?.closest(".dock-card-region-rail") && (slot as MoveTarget).moveBefore));
     const local = slot?.closest("[data-conversation-document]") && this.localLayer?.ownerDocument === doc ? this.localLayer : null;
     const parent = embedded ? slot : local ?? (doc === document ? this.layer : this.windows.get(doc)?.layer);
     if (!parent) return;
@@ -234,6 +234,11 @@ export class PanelHosts {
       if (!owners.size && this.autoHeightOwners.get(id) === owners) this.autoHeightOwners.delete(id);
       this.syncAutoHeight(id);
     };
+  }
+  borrowToCarrier(id: PanelId, node: HTMLElement) {
+    const release = this.previewSlot(id, node);
+    this.flush();
+    return () => { release(); this.flush(); };
   }
   previewSlot(id: PanelId, node: HTMLElement, autoHeight = false) {
     this.previewSlots.set(id, node); this.previewAutoHeight.set(id, autoHeight); this.syncAutoHeight(id);

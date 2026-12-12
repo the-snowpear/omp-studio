@@ -1242,11 +1242,13 @@ describe("dragging capsules", () => {
     const ref = createRef<ChipComposerHandle>();
     const change = vi.fn();
     render(<div className="composer"><ChipComposer ref={ref} onChange={change} dropTarget={{ documentId: "doc-a", sessionId: "session-a", fileScope: { targetId: null, workspaceId: "preview-workspace" } }} onCapsuleDrag={(event, chip, target) => dragComposerCapsule(event, chip, target, { store: null, zh: true })} /></div>);
-    return { ref, change, editor: screen.getByRole("textbox") };
+    const editor = screen.getByRole("textbox");
+    vi.spyOn(editor, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 220, 45));
+    return { ref, change, editor };
   };
   const order = (ref: { current: ChipComposerHandle | null }) => ref.current!.getSnapshot().doc.nodes.map(node => node.type === "chip" ? `[${node.chip.label}]` : node.value).join("");
 
-  it("moves a capsule to where it is dropped in the text and keeps the draft in sync", () => {
+  it("moves a capsule to where it is dropped in the text and keeps the draft in sync", async () => {
     const { ref, change, editor } = mountComposer();
     act(() => ref.current!.setSnapshot({ text: "", images: [], doc: { nodes: [{ type: "chip", chip: { id: "skill-1", kind: "skill", label: "review", name: "review" } }, { type: "text", value: " check this file" }] } }));
     const text = [...editor.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.includes("check")) as Text;
@@ -1257,6 +1259,7 @@ describe("dragging capsules", () => {
     fireEvent.pointerDown(chip, { button: 0, clientX: 10, clientY: 10 });
     fireEvent.pointerMove(window, { clientX: 80, clientY: 12 });
     expect(chip.classList.contains("is-drag-origin")).toBe(true);
+    await waitFor(() => expect(document.querySelector("[data-capsule-over]")).not.toBeNull());
     fireEvent.pointerUp(window, { clientX: 80, clientY: 12 });
     expect(order(ref)).toBe("check this [review] file");
     expect(chip.classList.contains("is-drag-origin")).toBe(false);
@@ -1309,7 +1312,8 @@ describe("dragging capsules", () => {
     under(() => [editor]);
     fireEvent.pointerDown(row, { button: 0, clientX: 10, clientY: 300 });
     fireEvent.pointerMove(window, { clientX: 60, clientY: 20 });
-    await waitFor(() => expect(document.querySelector(".capsule-ghost")?.textContent).toContain(row.querySelector(".fname")!.textContent!));
+    await waitFor(() => expect(document.querySelector("[data-capsule-over]")).not.toBeNull());
+    expect(document.querySelector(".capsule-ghost")?.textContent).toContain(row.querySelector(".fname")!.textContent!);
     fireEvent.pointerUp(window, { clientX: 60, clientY: 20 });
     expect(editor.querySelector(".cm-chip")?.getAttribute("title")).toBe(row.dataset.file);
   });

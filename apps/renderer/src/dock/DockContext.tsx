@@ -5,7 +5,6 @@ import { useI18n } from "../i18n";
 import { localizePanelDefinition } from "../panels/registry";
 import { DockStore } from "./store";
 import { PanelHosts } from "./hosts";
-import { DockDragPreview } from "./DockDragPreview";
 import { DockMetersProvider } from "./panelMeters";
 import { SurfaceProvider } from "./SurfaceContext";
 import { locatePanel, panelInstanceIds, scopedPanelIds } from "./model";
@@ -106,7 +105,7 @@ export function DockProvider({ children, definitions, store, ownerId, conversati
   useLayoutEffect(() => { const detach = engine.hosts.attach(layer.current!); return () => { engine.store.flush(); detach(); }; }, [engine]);
   useLayoutEffect(() => { if (hasLocalLayer && localLayer.current) return engine.hosts.attachLocalLayer(localLayer.current); }, [engine, hasLocalLayer]);
   const hostLayer = <div className="dock-host-layer" data-conversation-owner={ownerId} ref={layer} />;
-  return <Context.Provider value={value}><DockMetersProvider>{children}{definitions.filter(definition => definition.render).map(definition => <DockPanel key={definition.id} id={definition.id}>{definition.render!}</DockPanel>)}{ownerId ? <>{createPortal(hostLayer, document.body)}<div className="dock-host-layer" data-conversation-owner={ownerId} ref={localLayer} /></> : hostLayer}<DockDragPreview hosts={value.hosts} definitions={allDefinitions} {...(conversationTitle ? { conversationTitle } : {})} /></DockMetersProvider></Context.Provider>;
+  return <Context.Provider value={value}><DockMetersProvider>{children}{definitions.filter(definition => definition.render).map(definition => <DockPanel key={definition.id} id={definition.id}>{definition.render!}</DockPanel>)}{ownerId ? <>{createPortal(hostLayer, document.body)}<div className="dock-host-layer" data-conversation-owner={ownerId} ref={localLayer} /></> : hostLayer}</DockMetersProvider></Context.Provider>;
 }
 export function useDockEngine() {
   const value = useContext(Context);

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
-import { conversationDocument } from "../conversationWorkspace/dom";
-import { dockHitTest } from "./gestures";
+import { SpatialHitIndex } from "./interaction/SpatialHitIndex";
+import { registerComposerDrop, type ComposerDropTarget } from "../composer/composerDrop";
 import { createDefaultLayout } from "./model";
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -19,36 +19,66 @@ function setup() {
   const list = a.querySelector<HTMLElement>(".dock-card-list")!;
   vi.spyOn(list, "getBoundingClientRect").mockReturnValue(new DOMRect(680, 100, 320, 600));
   vi.spyOn(list, "getClientRects").mockReturnValue({ length: 1 } as DOMRectList);
-  const atPoint = vi.fn(() => [] as Element[]);
-  Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: atPoint });
-  return { a, b, atPoint, scoped: conversationDocument(document, "a"), layout: createDefaultLayout() };
+  return { a, b };
 }
 
 describe("tool window ownership", () => {
-  it("uses the entire application workbench even when the source conversation is narrow", () => {
-    const { scoped, layout } = setup();
-    const hit = dockHitTest(130, 800, false, undefined, layout, scoped, "a", document)!;
-    expect(hit.target).toMatchObject({ region: "float", ownerId: "a" });
-    expect(hit.rect.width).toBe(480);
-    expect(hit.rect.bottom).toBe(940);
+  it("occludes other title bars and dock regions, excluding the moving frame", () => {
+    const { b } = setup();
+    const lower = document.createElement("div");
+    lower.className = "dock-float";
+    lower.dataset.dockRegion = "float";
+    lower.dataset.dockFloat = "lower";
+    lower.dataset.dockOrder = "1";
+    b.dataset.dockOrder = "2";
+    lower.getBoundingClientRect = () => new DOMRect(680, 290, 320, 300);
+    document.body.prepend(lower);
+    const layout = createDefaultLayout();
+    const point = { x: 900, y: 300 };
+    const index = new SpatialHitIndex({ surface: document, layout, owner: "a" }, () => {});
+    expect(index.hit(point, false)).toBeNull();
+    index.dispose();
+    const moving = new SpatialHitIndex({ surface: document, layout, frame: b, owner: "a" }, () => {});
+    expect(moving.hit(point, false)?.target?.groupId).toBe("lower");
+    expect(moving.hit({ ...point, y: 324 }, false)).toBeNull();
+    expect(moving.hit({ ...point, y: 200 }, false)?.target).toMatchObject({ region: "rail", ownerId: "a" });
+    moving.dispose();
+    lower.remove();
   });
-  it("does not snap into another conversation or through it into a covered source tool area", () => {
-    const { a, b, atPoint, scoped, layout } = setup();
-    atPoint.mockReturnValue([b.querySelector("[data-dock-card]")!, a.querySelector("[data-dock-card]")!, a]);
-    const hit = dockHitTest(900, 300, true, undefined, layout, scoped, "a", document)!;
-    expect(hit.target).toMatchObject({ region: "float", ownerId: "a" });
-    expect(hit.target.groupId).toBeUndefined();
+
+  it("requires time inside the editor and ignores toolbar and fast crossings", () => {
+    const element = document.createElement("div"), editor = document.createElement("div");
+    element.append(editor);
+    document.body.append(element);
+    editor.getBoundingClientRect = () => new DOMRect(50, 500, 600, 60);
+    element.getBoundingClientRect = () => new DOMRect(50, 500, 600, 120);
+    const release = registerComposerDrop({ element, editor, accepts: () => true, hideCaret: vi.fn() } as unknown as ComposerDropTarget);
+    const index = new SpatialHitIndex({ surface: document, composer: {} }, () => {});
+    const hit = (x: number, y: number, time: number) => index.hit({ x, y }, false, time)?.composer;
+    expect(hit(100, 510, 0)).toBeUndefined();
+    expect(hit(500, 550, 20)).toBeUndefined();
+    expect(hit(510, 580, 30)).toBeUndefined();
+    expect(hit(510, 580, 170)).toBeUndefined();
+    expect(hit(510, 540, 190)).toBeUndefined();
+    expect(hit(510, 540, 300)?.editor).toBe(editor);
+    index.dispose(); release(); element.remove();
   });
-  it("snaps back to the source conversation without transferring the tool identity", () => {
-    const { a, atPoint, scoped, layout } = setup();
-    atPoint.mockReturnValue([a.querySelector("[data-dock-card]")!]);
-    const hit = dockHitTest(900, 300, true, undefined, layout, scoped, "a", document)!;
-    expect(hit.target).toMatchObject({ region: "rail", ownerId: "a" });
-  });
-  it("keeps the source rail as a destination when a drag placeholder exposes the conversation underneath", () => {
-    const { a, atPoint, scoped, layout } = setup();
-    atPoint.mockReturnValue([a]);
-    const hit = dockHitTest(900, 300, true, undefined, layout, scoped, "a", document)!;
-    expect(hit.target).toMatchObject({ region: "rail", ownerId: "a" });
+
+  it("updates tab insertion after scrolling without measuring the tab again", () => {
+    render(<div data-dock-group="g" data-dock-region="bottom"><div className="dock-tab-strip"><div className="dock-tabs"><span data-dock-tab="git" /></div></div></div>);
+    const tab = document.querySelector<HTMLElement>("[data-dock-tab]")!;
+    const scroll = tab.parentElement!;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function(this: HTMLElement) {
+      return this === tab ? new DOMRect(100, 0, 100, 34) : new DOMRect(0, 0, 400, 34);
+    });
+    const index = new SpatialHitIndex({ surface: document, layout: createDefaultLayout() }, () => {});
+    const point = { x: 130, y: 15 };
+    expect(index.hit(point, false)?.target?.index).toBe(0);
+    vi.mocked(tab.getBoundingClientRect).mockClear();
+    scroll.scrollLeft = 40;
+    scroll.dispatchEvent(new Event("scroll"));
+    expect(index.hit(point, false)?.target?.index).toBe(1);
+    expect(tab.getBoundingClientRect).not.toHaveBeenCalled();
+    index.dispose();
   });
 });

@@ -7,9 +7,9 @@ import { DockPanelMenu } from "./DockMenus";
 import { DockProvider, DockPanel, DockSlot, useDock, useDockEngine } from "./DockContext";
 import { PanelInstances, PanelRegistration } from "./PanelRegistration";
 import { DockCardRegion, DockFloatingLayer, DockGroupRegion, DockRail } from "./DockRegions";
-import { dragPreview } from "./dragPreview";
+import { SpatialHitIndex } from "./interaction/SpatialHitIndex";
 import { WORKBENCH_PANELS } from "../panels/registry";
-import { beginDockDrag, dockHitTest, previewBounds } from "./gestures";
+import { beginDockDrag } from "./gestures";
 import { DockStore } from "./store";
 import { createDefaultLayout, locatePanel } from "./model";
 import type { DockRegionId } from "./types";
@@ -17,7 +17,7 @@ import type { PanelHosts } from "./hosts";
 
 let frame = new Map<number, FrameRequestCallback>(), nextFrame = 0;
 function flush() { act(() => { const batch = frame; frame = new Map(); batch.forEach(fn => fn(0)); }); }
-afterEach(() => { cleanup(); window.dispatchEvent(new Event("pagehide")); dragPreview.show(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); frame.clear(); document.body.innerHTML = ""; });
+afterEach(() => { cleanup(); window.dispatchEvent(new Event("pagehide")); vi.restoreAllMocks(); vi.unstubAllGlobals(); frame.clear(); document.body.innerHTML = ""; });
 function geometry() {
   vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => { const id = ++nextFrame; frame.set(id, fn); return id; });
   vi.stubGlobal("cancelAnimationFrame", (id: number) => { frame.delete(id); });
@@ -197,12 +197,6 @@ describe("dock tab chrome", () => {
     input.value = "edited";
     expect(float().querySelector('.dock-tab-strip')).toBeNull();
     expect(float().querySelector('.dock-group-body')?.getAttribute('aria-label')).toBe("Explorer");
-    const header = float().querySelector<HTMLElement>('.dock-float-titlebar')!;
-    const body = float().querySelector<HTMLElement>('.dock-group-body')!;
-    for (const target of [header, body]) {
-      Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [target] });
-      expect(dockHitTest(100, 100, true)?.target.groupId).toBe(target === header ? groupId : undefined);
-    }
     act(() => store.dispatch({ type: "move", panels: ["git"], target: { region: "float", groupId } })); flush();
     expect(float().querySelectorAll('[role="tab"]')).toHaveLength(2);
     expect(float().querySelector('.dock-group-grip, .dock-menu-button:not(.dock-pin-button)')).toBeNull();
@@ -300,7 +294,7 @@ describe("dock tab chrome", () => {
 describe("conversation rail", () => {
   it("commits a mode switch even when snapshot capture is suspended", async () => {
     geometry();
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const transitions: { update: () => void; skipTransition: ReturnType<typeof vi.fn>; finish: () => void }[] = [];
     Object.defineProperty(document, "startViewTransition", { configurable: true, value: (update: () => void) => {
       let finish!: () => void;
@@ -406,12 +400,7 @@ describe("live dock drag", () => {
       if (this.matches(".sidebar")) return new DOMRect(60, 50, 272, 900);
       if (this.matches("#sbProjects")) return new DOMRect(60, 150, 272, 750);
       if (this.matches(".sb-footer")) return new DOMRect(60, 900, 272, 50);
-      const preview = this.closest<HTMLElement>(".dock-drag-preview");
-      if (preview) {
-        const x = Number.parseFloat(preview.style.left), y = Number.parseFloat(preview.style.top);
-        const w = Number.parseFloat(preview.style.width), h = Number.parseFloat(preview.style.height);
-        return this.matches(".dock-slot, .dock-group-body") ? new DOMRect(x, y + 70, w, h - 70) : new DOMRect(x, y, w, h);
-      }
+      if (this.closest(".dock-groups")) return new DOMRect(1060, 50, 400, 900);
       const floating = this.closest<HTMLElement>(".dock-float");
       if (floating) {
         const x = Number.parseFloat(floating.style.left), y = Number.parseFloat(floating.style.top);
@@ -448,13 +437,11 @@ describe("live dock drag", () => {
   it("moves the same live content in the same frame and commits only on drop", () => {
     const { store, input, host, start, move, mounted, unmounted } = setup();
     move(110, 100);
-    expect(document.querySelector('.dock-drag-preview .dock-tab-strip')).toBeNull();
-    expect(host.style.left).toBe("100px");
-    expect(host.style.top).toBe("160px");
+    const frame = document.querySelector<HTMLElement>(".dock-floating-layer > .dock-float")!;
+    expect(frame.style.transform).toBe("translate3d(40px,40px,0)");
     move(190, 160);
-    expect(host.style.left).toBe("180px");
-    expect(host.style.top).toBe("220px");
-    expect(document.querySelector(".dock-floating-layer > .dock-float")?.classList.contains("dock-drag-source")).toBe(true);
+    expect(frame.style.transform).toBe("translate3d(120px,100px,0)");
+    expect(frame.style.left).toBe("60px");
     expect(store.getSnapshot().layout).toBe(start);
     expect(document.querySelectorAll('[data-panel="files"]')).toHaveLength(1);
     expect(document.querySelector('[aria-label="live draft"]')).toBe(input);
@@ -462,211 +449,41 @@ describe("live dock drag", () => {
     expect(host.scrollTop).toBe(37);
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 210, clientY: 180 });
     expect(store.getSnapshot().layout.floats[0]!.rect).toMatchObject({ x: 140, y: 120 });
-    expect(host.style.left).toBe("200px");
-    expect(host.style.top).toBe("240px");
-    expect(document.querySelector(".dock-drag-preview, .dock-drag-source")).toBeNull();
-    expect(host.classList.contains("is-drag-preview")).toBe(false);
+    expect(frame.style.transform).toBe("");
     expect(mounted).toHaveBeenCalledOnce();
     expect(unmounted).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])("previews live content at the left sidebar bottom and commits on drop (group: %s)", partial => {
-    const { store, input, host, start, move, mounted, unmounted } = setup(partial, true);
-    move(200, 200);
-    const preview = dragPreview.snapshot()!;
-    expect(preview.target).toEqual({ region: "left" });
-    expect(preview.rect.x).toBe(60);
-    expect(preview.rect.y).toBeCloseTo(499.86);
-    expect(preview.rect.width).toBe(272);
-    expect(preview.rect.height).toBeCloseTo(400.14);
-    expect(document.querySelector('[aria-label="live draft"]')).toBe(input);
-    expect(host.classList.contains("is-drag-preview")).toBe(true);
-    expect(host.style.left).toBe("60px");
-    expect(host.scrollTop).toBe(37);
-    expect(store.getSnapshot().layout).toBe(start);
-
-    move(200, 400);
-    expect(dragPreview.snapshot()!.rect).toEqual(preview.rect);
-    fireEvent.keyDown(window, { key: "Control", ctrlKey: true }); flush();
-    expect(dragPreview.snapshot()!.target.region).toBe("float");
-    fireEvent.keyUp(window, { key: "Control", ctrlKey: false }); flush();
-    expect(dragPreview.snapshot()!.target.region).toBe("left");
-    move(500, 400);
-    expect(dragPreview.snapshot()!.target.region).toBe("float");
-    move(200, 200);
-    fireEvent.pointerUp(window, { pointerId: 1, clientX: 200, clientY: 200 });
-    expect(store.getSnapshot().layout.left.panels).toEqual(["files"]);
-    expect(document.querySelector('[data-panel="files"]')).toBe(host);
-    expect(input.value).toBe("edited");
-    expect(host.scrollTop).toBe(37);
-    expect(dragPreview.snapshot()).toBeNull();
-    expect(mounted).toHaveBeenCalledOnce();
-    expect(unmounted).not.toHaveBeenCalled();
-  });
-
-  it("interrupts a snap animation without queuing motion or losing the live body", () => {
-    const animations: { cancel: ReturnType<typeof vi.fn>; onfinish: (() => void) | null }[] = [];
-    const animate = vi.fn(() => {
-      const animation = { cancel: vi.fn(), onfinish: null as (() => void) | null };
-      animations.push(animation);
-      return animation;
-    });
-    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
-    try {
-      const { store, host, input, start, move } = setup(false, true);
-      move(500, 300);
-      expect(animate).not.toHaveBeenCalled();
-      move(200, 200);
-      expect(animate).toHaveBeenCalledOnce();
-      move(200, 250);
-      expect(animate).toHaveBeenCalledOnce();
-      fireEvent.keyDown(window, { key: "Control", ctrlKey: true }); flush();
-      expect(animations[0]!.cancel).toHaveBeenCalledOnce();
-      expect(animate).toHaveBeenCalledOnce();
-      move(700, 400);
-      move(1000, 600);
-      expect(animate).toHaveBeenCalledOnce();
-      expect(store.getSnapshot().layout).toBe(start);
-      fireEvent.keyDown(window, { key: "Escape" });
-      expect(animations[0]!.cancel).toHaveBeenCalledOnce();
-      flush();
-      expect(document.querySelector(".dock-drag-preview")).toBeNull();
-      expect(host.classList.contains("is-drag-preview")).toBe(false);
-      expect(document.querySelector('[aria-label="live draft"]')).toBe(input);
-      expect(input.value).toBe("edited");
-      expect(store.getSnapshot().layout).toBe(start);
-    } finally {
-      delete (HTMLElement.prototype as Partial<HTMLElement>).animate;
-    }
-  });
-
-  it("finishes the snap curve after an early drop while committing layout immediately", () => {
-    const animation = { cancel: vi.fn(), onfinish: null as (() => void) | null };
-    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: () => animation });
-    try {
-      const { store, host, input, move } = setup(false, true);
-      move(500, 300);
-      move(200, 200);
-      fireEvent.pointerUp(window, { pointerId: 1, clientX: 200, clientY: 200 });
-      expect(store.getSnapshot().layout.left.panels).toEqual(["files"]);
-      expect(dragPreview.snapshot()?.settling).toBe(true);
-      expect(animation.cancel).not.toHaveBeenCalled();
-      expect(document.querySelector('[data-panel="files"]')).toBe(host);
-      act(() => animation.onfinish?.());
-      flush();
-      expect(document.querySelector(".dock-drag-preview")).toBeNull();
-      expect(host.classList.contains("is-drag-preview")).toBe(false);
-      expect(document.querySelector('[aria-label="live draft"]')).toBe(input);
-      expect(input.value).toBe("edited");
-    } finally {
-      delete (HTMLElement.prototype as Partial<HTMLElement>).animate;
-    }
-  });
-
-  it("does not restart a landing animation for subpixel layout rounding", () => {
-    const animation = { cancel: vi.fn(), onfinish: null as (() => void) | null };
-    const animate = vi.fn(() => animation);
-    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
-    try {
-      const { move } = setup(false, true);
-      move(200, 200);
-      const preview = dragPreview.snapshot()!;
-      for (const delta of [0.00002, -0.00002, 0.00001]) {
-        act(() => dragPreview.show({ ...preview, rect: { ...preview.rect, y: preview.rect.y + delta } }));
-      }
-      expect(animate).toHaveBeenCalledOnce();
-      expect(animation.cancel).not.toHaveBeenCalled();
-      fireEvent.keyDown(window, { key: "Escape" });
-    } finally { delete (HTMLElement.prototype as Partial<HTMLElement>).animate; }
-  });
-
-  it("keeps a fast exit under the pointer and hands back the same host on release", () => {
-    const { store, host, input, move } = setup(false, true);
-    move(200, 200);
+  it("keeps the frame rigid while entering and leaving a drop target", () => {
+    const { store, start, move, input } = setup(false, true);
+    move(150, 100);
+    const frame = document.querySelector<HTMLElement>(".dock-in-flight")!;
+    expect(document.querySelector<HTMLElement>(".dock-drop-ghost")?.dataset.destination).toBe("left");
+    const width = frame.style.width;
     move(800, 400);
-    const preview = document.querySelector<HTMLElement>(".dock-drag-preview")!;
-    expect(preview.style.transform).toBe("");
-    expect(preview.style.left).toBe("790px");
-    expect(preview.style.top).toBe("390px");
-    move(1100, 600);
-    expect(preview.style.left).toBe("900px");
-    expect(preview.style.top).toBe("550px");
-    fireEvent.pointerUp(window, { pointerId: 1, clientX: 1100, clientY: 600 });
-    expect(store.getSnapshot().layout.floats[0]!.rect).toMatchObject({ x: 840, y: 500 });
-    expect(dragPreview.snapshot()).toBeNull();
-    expect(host.classList.contains("is-drag-preview")).toBe(false);
-    expect(document.querySelector('[data-panel="files"]')).toBe(host);
+    expect(frame.style.width).toBe(width);
+    expect(document.querySelector(".dock-drop-ghost")).toBeNull();
+    expect(store.getSnapshot().layout).toBe(start);
+    fireEvent.keyDown(window, { key: "Escape" }); flush();
     expect(document.querySelector('[aria-label="live draft"]')).toBe(input);
     expect(input.value).toBe("edited");
-    expect(host.scrollTop).toBe(37);
+    expect(frame.style.transform).toBe("");
   });
 
-  it("keeps a card dragged out of the sidebar under the pointer and cancels cleanly", () => {
-    const { store, host, input } = setup(false, true);
-    fireEvent.keyDown(window, { key: "Escape" });
-    act(() => store.dispatch({ type: "move", panels: ["files"], target: { region: "left" } }));
-    flush();
-    const start = store.getSnapshot().layout;
-    const source = document.querySelector<HTMLElement>('.sidebar [data-dock-card="files"] .dock-card-header')!;
-    fireEvent.pointerDown(source, { pointerId: 2, button: 0, clientX: 100, clientY: 100 });
-    fireEvent.pointerMove(window, { pointerId: 2, clientX: 950, clientY: 500 }); flush();
-    const preview = document.querySelector<HTMLElement>(".dock-drag-preview")!;
-    expect(preview.style.transform).toBe("");
-    expect(preview.style.left).toBe("790px");
-    expect(preview.style.top).toBe("482px");
+  it("borrows a single live tab and returns the same draft on cancellation", () => {
+    const { host, move, input, store, start } = setup(true);
+    move(790, 390);
+    expect(host.closest(".dock-carrier-body")).not.toBeNull();
+    expect(host.contains(input)).toBe(true);
+    const carrier = host.closest<HTMLElement>(".dock-in-flight")!;
+    const width = carrier.style.width;
+    move(900, 550);
+    expect(carrier.style.width).toBe(width);
+    expect(carrier.style.transform).toBe("translate3d(830px,490px,0)");
+    fireEvent.keyDown(window, { key: "Escape" }); flush();
+    expect(host.closest(".dock-carrier-body")).toBeNull();
     expect(store.getSnapshot().layout).toBe(start);
-    fireEvent.keyDown(window, { key: "Escape" });
-    flush();
-    expect(document.querySelector(".dock-drag-preview")).toBeNull();
-    expect(host.classList.contains("is-drag-preview")).toBe(false);
-    expect(document.querySelector('[data-panel="files"]')).toBe(host);
     expect(document.querySelector('[aria-label="live draft"]')).toBe(input);
-    expect(store.getSnapshot().layout).toBe(start);
-  });
-
-  it("stops scheduling drag updates when a tab strip cannot scroll further", () => {
-    const { move } = setup();
-    const strip = document.querySelector<HTMLElement>('.dock-group-region-right .dock-tabs')!;
-    Object.defineProperty(strip, "scrollLeft", { configurable: true, get: () => 0, set: () => {} });
-    Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => [strip] });
-    const listener = vi.fn();
-    const release = dragPreview.subscribe(listener);
-    move(70, 100);
-    const updates = listener.mock.calls.length;
-    for (let index = 0; index < 4; index++) flush();
-    expect(listener).toHaveBeenCalledTimes(updates);
-    fireEvent.keyDown(window, { key: "Escape" });
-    release();
-  });
-
-  it("restores the same live host when cancelling a left snap", () => {
-    const { store, host, input, start, move } = setup(false, true);
-    move(200, 200);
-    expect(dragPreview.snapshot()!.target.region).toBe("left");
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(store.getSnapshot().layout).toBe(start);
-    expect(host.classList.contains("is-drag-preview")).toBe(false);
-    expect(host.style.left).toBe("60px");
-    expect(host.style.top).toBe("120px");
-    expect(document.querySelector('[aria-label="live draft"]')).toBe(input);
-    expect(host.scrollTop).toBe(37);
-  });
-
-  it("keeps the remaining tool visible while detaching one active tab", () => {
-    const { store, host, start, move, hosts } = setup(true);
-    move(500, 300);
-    const source = document.querySelector<HTMLElement>(".dock-floating-layer > .dock-float")!;
-    expect(source.classList.contains("dock-drag-source")).toBe(false);
-    expect(source.querySelector('[data-dock-tab="files"]')?.classList.contains("dock-drag-source")).toBe(true);
-    expect(source.querySelector('[data-dock-slot="git"]')).not.toBeNull();
-    expect(hosts.get("git").element.hidden).toBe(false);
-    expect(host.classList.contains("is-drag-preview")).toBe(true);
-    expect(store.getSnapshot().layout).toBe(start);
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(source.querySelector('[data-dock-slot="files"]')).not.toBeNull();
-    expect(source.querySelector(".dock-drag-source")).toBeNull();
-    expect(host.classList.contains("is-drag-preview")).toBe(false);
-    expect(store.getSnapshot().layout).toBe(start);
   });
 
   it.each(["escape", "pointercancel", "blur", "scope", "unmount"])("clears transient ownership on %s", reason => {
@@ -677,7 +494,7 @@ describe("live dock drag", () => {
     else if (reason === "blur") { fireEvent.blur(window); expect(document.body.classList.contains("dock-dragging")).toBe(true); fireEvent.keyDown(window, { key: "Escape" }); }
     else if (reason === "scope") act(() => store.switchScope({ target: "local", project: null, session: "other" }, false));
     else view.unmount();
-    expect(dragPreview.snapshot()).toBeNull();
+    expect(document.querySelector(".dock-in-flight")).toBeNull();
     expect(document.querySelector(".dock-drag-preview, .dock-drag-source")).toBeNull();
     expect(document.body.classList.contains("dock-dragging")).toBe(false);
     if (reason !== "scope" && reason !== "unmount") {
@@ -715,42 +532,28 @@ describe("dock pointer protocol", () => {
     box(".cw-workbench", new DOMRect(328, 80, 1272, 884));
     box(".cw-right-slot", new DOMRect(1600, 80, 0, 884));
     const layout = createDefaultLayout();
-    const entry = new DOMRect(1300, 40, 32, 32);
-    expect(previewBounds({ target: { region: "right" }, rect: entry, label: "" }, layout, ["output"])).toEqual({ x: 1120, y: 80, width: 480, height: 884 });
-    expect(previewBounds({ target: { region: "bottom" }, rect: entry, label: "" }, layout, ["output"])).toEqual({ x: 328, y: 760, width: 1272, height: 240 });
+    const entry = document.createElement("div");
+    entry.getBoundingClientRect = () => new DOMRect(1300, 40, 32, 32);
+    document.body.append(entry);
+    for (const region of ["right", "bottom"]) {
+      entry.dataset.dockEntry = region;
+      const index = new SpatialHitIndex({ surface: document, layout }, () => {});
+      expect(index.hit({ x: 1310, y: 55 }, false)?.rect).toEqual(region === "right"
+        ? { x: 1120, y: 80, width: 480, height: 884 } : { x: 328, y: 760, width: 1272, height: 240 });
+      index.dispose();
+    }
   });
   it("keeps the conversation directory unsnapped while retaining left tool targets", () => {
-    geometry();
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      if (this.matches(".adaptive-workbench")) return new DOMRect(60, 50, 1400, 900);
-      if (this.matches(".sidebar")) return new DOMRect(60, 50, 272, 900);
-      return new DOMRect(60, 400, 272, 200);
-    });
-    render(<div className="adaptive-workbench"><aside className="sidebar"><section id="sbProjects"><h2>Projects</h2><div id="projectList"><button>Conversation</button></div></section><div data-dock-cards="left"><section data-dock-card="files" /></div></aside><div data-dock-entry="right" /></div>);
+    render(<aside className="sidebar"><section id="sbProjects" /><div data-dock-cards="left" className="dock-card-list" /></aside>);
     const sidebar = document.querySelector<HTMLElement>(".sidebar")!;
-    const card = document.querySelector<HTMLElement>('[data-dock-card="files"]')!;
-    let elements: Element[] = [sidebar];
-    Object.defineProperty(document, "elementsFromPoint", { configurable: true, value: () => elements });
-    for (const y of [70, 250, 750]) expect(dockHitTest(200, y, true)?.target).toEqual({ region: "left" });
-    expect(dockHitTest(200, 70, false)?.target.region).toBe("float");
-    expect(dockHitTest(350, 70, true)?.target.region).toBe("float");
-    for (const selector of ["#sbProjects h2", "#projectList button", "#projectList", "#sbProjects"]) {
-      elements = [document.querySelector(selector)!, sidebar];
-      expect(dockHitTest(200, 250, true)?.target.region).toBe("float");
-    }
-    elements = [card];
-    expect(dockHitTest(200, 450, true)?.target).toEqual({ region: "left", index: 0 });
-    elements = [document.querySelector('[data-dock-entry="right"]')!];
-    expect(dockHitTest(200, 450, true)?.target.region).toBe("right");
-    elements = [];
-    sidebar.classList.add("collapsed");
-    expect(dockHitTest(200, 70, true)?.target.region).toBe("float");
-    sidebar.classList.remove("collapsed");
-    sidebar.setAttribute("inert", "");
-    expect(dockHitTest(200, 70, true)?.target.region).toBe("float");
-    sidebar.removeAttribute("inert");
-    document.querySelector<HTMLElement>(".adaptive-workbench")!.hidden = true;
-    expect(dockHitTest(200, 70, true)?.target.region).toBe("float");
+    sidebar.getBoundingClientRect = () => new DOMRect(60, 50, 272, 900);
+    sidebar.children[0]!.getBoundingClientRect = () => new DOMRect(60, 110, 272, 250);
+    sidebar.children[1]!.getBoundingClientRect = () => new DOMRect(60, 400, 272, 200);
+    const index = new SpatialHitIndex({ surface: document, layout: createDefaultLayout() }, () => {});
+    expect(index.hit({ x: 200, y: 70 }, false)?.target?.region).toBe("left");
+    expect(index.hit({ x: 200, y: 250 }, false)).toBeNull();
+    expect(index.hit({ x: 200, y: 450 }, false)?.target?.region).toBe("left");
+    index.dispose();
   });
 
   it("does not edit layout until drop, and cancels with Escape", () => {
@@ -766,12 +569,12 @@ describe("dock pointer protocol", () => {
   });
   it("names distinct region entries and disables snapping for floating", () => {
     setup();
-    expect(dockHitTest(200, 100, true)?.target.region).toBe("right");
-    expect(dockHitTest(200, 100, false)?.target.region).toBe("float");
-    expect(dockHitTest(-10, 100, false)).toBeNull();
     for (const region of ["left", "rail", "right", "bottom"] satisfies DockRegionId[]) {
       document.querySelector<HTMLElement>('[data-dock-entry]')!.dataset.dockEntry = region;
-      expect(dockHitTest(200, 100, true)?.target.region).toBe(region);
+      const index = new SpatialHitIndex({ surface: document, layout: createDefaultLayout() }, () => {});
+      expect(index.hit({ x: 200, y: 100 }, false)?.target?.region).toBe(region);
+      expect(index.hit({ x: 200, y: 100 }, true)).toBeNull();
+      index.dispose();
     }
   });
 

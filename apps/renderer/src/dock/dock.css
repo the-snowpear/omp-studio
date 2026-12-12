@@ -270,9 +270,6 @@ body.dock-modal-active .dock-menu-popover { z-index: 87; }
 .dock-rail-expanded { position: absolute; right: 12px; display: flex; flex-direction: column; width: var(--dock-rail-w, 320px); min-width: 0; min-height: 0; pointer-events: none; }
 .dock-rail-expanded .dock-card-list { padding: 0 1px; gap: 10px; pointer-events: auto; }
 .dock-card-region-rail .dock-card-list { gap: 10px; }
-/* A clock, not a transition: DockRegions.tsx and DockDragPreview.tsx read this duration and curve for the
-   reorder animations they run themselves. `none` keeps the lists from transitioning whatever else changes. */
-.dock-card-list, .dock-rail-icon-list { transition-property: none; transition-duration: var(--dur); transition-timing-function: var(--ease); }
 .dock-rail-expanded .dock-card { border-radius: var(--r-10); pointer-events: auto; }
 .dock-rail-expanded .dock-card-region { flex: 0 1 auto; height: auto; max-height: 100%; }
 .dock-rail-expanded .dock-card-list { flex: 0 1 auto; }
@@ -456,28 +453,18 @@ body.dock-modal-active .dock-menu-popover { z-index: 87; }
 .dock-capsule:hover { background: var(--surface-2); border-color: var(--accent-border); }
 .dock-capsule .icon { flex: 0 0 auto; }
 .dock-capsule-overflow { max-width: 180px; height: 32px; pointer-events: auto; }
-.dock-drag-preview { position: fixed; box-sizing: border-box; pointer-events: none; z-index: 57; border-radius: var(--r-8); background: var(--bg-inset); color: var(--text); box-shadow: 0 12px 40px rgb(0 0 0 / 18%); transform-origin: top left; transition-property: none; transition-duration: var(--dur); transition-timing-function: var(--ease-out); }
-.dock-drag-preview * { pointer-events: none !important; }
-.dock-drag-preview.is-left-stack { background: transparent; box-shadow: none; outline: none; }
-.dock-drag-preview.is-left-stack .dock-card { background: var(--bg-inset); box-shadow: 0 12px 40px rgb(0 0 0 / 18%); }
-.dock-drag-preview.is-left-stack.is-snapped .dock-card { outline: 2px solid var(--accent); outline-offset: 2px; }
-.dock-layout-preview { position: fixed; z-index: 31; pointer-events: none; }
-.dock-layout-preview * { pointer-events: none !important; }
-.dock-drag-preview.is-snapped { outline: 2px solid var(--accent); outline-offset: 2px; }
-.dock-drag-preview .dock-preview-group { position: relative; inset: auto; width: 100%; height: 100%; box-sizing: border-box; }
-.dock-drag-preview .dock-preview-group.dock-float { overflow: hidden; }
-.dock-drag-preview .dock-card-list { padding: 0; }
-.dock-drag-preview .dock-tab-close { opacity: 1; }
-.dock-drag-preview :is(.sb-head-actions, .dock-card-actions) { opacity: 1; }
-.dock-drag-preview .dock-tabs { scrollbar-width: none; }
-.dock-drag-label { position: absolute; bottom: 100%; left: 0; margin-bottom: 7px; max-width: 100%; box-sizing: border-box; padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: var(--r-6); background: var(--surface); color: var(--text-2); font-size: var(--fs-11); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dock-drag-source { visibility: hidden; pointer-events: none; }
-.dock-drag-source.is-drag-away { display: none; }
-.dock-card-placeholder { box-sizing: border-box; flex: 0 0 auto; }
-.dock-drag-preview > .dock-rail-icon-list { padding: 0; }
-.dock-panel-content.is-drag-preview,
-.dock-panel-content.is-drag-preview * { pointer-events: none !important; }
-.dock-drag-preview[hidden] { display: none; }
+.dock-in-flight { z-index: 90 !important; will-change: transform; transition: opacity var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out); }
+.dock-in-flight.is-capsule { opacity: 0; scale: .94; }
+.dock-in-flight, .dock-in-flight * { pointer-events: none !important; }
+.dock-carrier-body { position: relative; min-height: 0; flex: 1; overflow: hidden; border-radius: 0 0 var(--r-8) var(--r-8); }
+.dock-drop-ghost {
+  position: fixed; pointer-events: none; z-index: 89; box-sizing: border-box;
+  border-radius: var(--r-8); border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1px var(--accent-soft), 0 0 12px var(--accent-soft);
+}
+body.dock-dragging [data-dock-card] { transition: transform var(--dur-fast) var(--ease-out); }
+.dock-rail-overlay.dock-drag-source { visibility: hidden; }
 body.dock-dragging :is(.dock-card-header, .dock-tabs, .dock-float-titlebar, .dock-rail-icon) { cursor: grabbing; }
 body.dock-resizing :is(.dock-card, .dock-group, .dock-float) { user-select: none; }
 @media (pointer: coarse) {

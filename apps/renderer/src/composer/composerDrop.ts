@@ -23,7 +23,7 @@ export type ComposerDropTarget = {
   readonly documentId: string | undefined;
   /** Conversation session, so a row or capsule never references its own conversation. */
   readonly sessionId: string | undefined;
-  /** Hit area: the whole Composer card, larger than the text box. */
+  /** Registration root. Only the editor is a drop surface. */
   readonly element: HTMLElement;
   readonly editor: HTMLElement;
   accepts(): boolean;
@@ -39,6 +39,8 @@ export type ComposerDropTarget = {
 };
 
 const targets = new WeakMap<Element, ComposerDropTarget>();
+
+export const registeredComposer = (element: Element) => targets.get(element);
 
 export function registerComposerDrop(target: ComposerDropTarget): () => void {
   targets.set(target.element, target);

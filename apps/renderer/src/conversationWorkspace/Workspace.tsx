@@ -15,7 +15,6 @@ import { WindowPinButton } from "../dock/DockMenus";
 import { WindowFocusContext, WindowOwnerContext, useWindowOrder } from "../dock/windowOrder";
 import { clampFloat } from "../dock/model";
 import { workbenchBounds } from "../dock/workbenchGeometry";
-import { dragPreview } from "../dock/dragPreview";
 import { WORKBENCH_PANELS } from "../panels/registry";
 import { PreviewSurface, usePreviewMode } from "../preview/PreviewContext";
 import { useTerminalStore } from "../terminalSessions";
@@ -33,7 +32,6 @@ import { createConversationClient, initializeConversationClient } from "./client
 import { acquireProjectReads, bindConnectionReads, cachedProjectReads } from "./projectReads";
 import { WorkspaceEmpty } from "./WorkspaceEmpty";
 import { ToolWindowTabs, WindowTabAdd, WindowTabs } from "./Tabs";
-import { ConversationLayoutPreview } from "./LayoutPreview";
 import { WorkspaceShellProvider, WorkbenchShellRegion } from "./PersistentWorkbenchShell";
 import { ToastHost } from "../ToastHost";
 import { partialSessionDeletionNotice } from "../workbench/sessionActions";
@@ -168,7 +166,6 @@ const WorkspaceContents = memo(function WorkspaceContents({ client, renderDocume
       </div>
     </div>
     {createPortal(<div className="dock-floating-layer">{state.views.filter(view => view.placement === "float" || view.placement === "native").map((view, order) => <ConversationWindow key={view.id} view={view} store={store} hosts={hosts} bounds={bounds} order={order} snapLayer={snapLayer} />)}</div>, document.body)}
-    <ConversationLayoutPreview store={store} />
     {!pageVisible && !windowed && state.views.some(view => view.minimized && view.placement !== "native") ? <div className="dock-pinned-capsules" role="group" aria-label={zh ? "最小化的对话" : "Minimized conversations"}>{state.views.filter(view => view.minimized && view.placement !== "native").map(view => <MinimizedConversationCapsule key={view.id} view={view} store={store} hosts={hosts} locked={layoutLocked} />)}</div> : null}
 
     {visitedReal && selection.realDocuments.map(entry => <PreviewSurface key={`real:${entry.key}`} preview={false}><ConversationDocumentHost state={selection.realState} enabled={!preview} record={entry.document} viewId={entry.view?.id} client={client} store={real} hosts={real.hosts} dock={dock} tabAdd={windowed ? tabAdd : null} renderDocument={renderDocument} /></PreviewSurface>)}
@@ -284,7 +281,7 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
     const id = view.id;
     return {
       attach: (slot, preview) => {
-        if (preview) return hosts.preview(record.id, { element: slot });
+        if (preview) return hosts.borrowToCarrier(record.id, { element: slot });
         slot.dataset.conversationView = id;
         slot.dataset.dockWindow = `conversation:${id}`;
         slot.dataset.conversationOwner = record.id;
@@ -388,7 +385,6 @@ function ConversationWindow({ view, store, hosts, bounds, order, snapLayer }: { 
   const zh = resolvedLanguage === "zh";
   const record = store.documentFor(view.id);
   const windowRecord = store.manager.get(view.id);
-  const dragging = useSyncExternalStore(dragPreview.subscribe, () => dragPreview.snapshot()?.conversation?.documentId === view.documentId);
   const frame = useRef<HTMLDivElement>(null);
   const native = view.placement === "native" && !!globalThis.ompStudioChrome?.prepareFloatWindow;
   const cell = store.snapCell(view.id), snap = store.getSnapshot().snap;
@@ -405,7 +401,7 @@ function ConversationWindow({ view, store, hosts, bounds, order, snapLayer }: { 
     const rect = snapped && snap ? snapCells(snap.template, snap.tree, store.manager.size())[cell!]! : nativeKey || view.maximized ? { x: 0, y: 0, width: area.width, height: area.height } : clampFloat({ ...view.rect, width: Math.max(MIN_VIEW.width, view.rect.width) }, { width: area.width, height: area.height }, MIN_VIEW.height);
     return <WindowOwnerContext.Provider value={record.id}><WindowFrame title={record.title} icon="message" tint={conversationWindowTint(record.id, store)} rect={rect} bounds={area} minWidth={MIN_VIEW.width} minHeight={MIN_VIEW.height}
       maximized={view.maximized} nativeKey={nativeKey} order={order} frameRef={frame} windowId={`conversation:${view.id}`} visible={!view.minimized} locked={locked} resizable={!snapped}
-      frameProps={{ className: `dock-conversation-window${snapped ? " is-snapped" : ""}${dragging ? " dock-drag-source" : ""}`, ...{ "data-conversation-view": view.id, "data-conversation-owner": view.documentId, "data-workbench-surface": view.pin === "none" ? "" : undefined, "data-dock-group": conversationPanelId(view.id), "data-dock-region": "float" }, style: snapped ? { position: "absolute" } : undefined }}
+      frameProps={{ className: `dock-conversation-window${snapped ? " is-snapped" : ""}`, ...{ "data-conversation-view": view.id, "data-conversation-owner": view.documentId, "data-workbench-surface": view.pin === "none" ? "" : undefined, "data-dock-region": "float" }, style: snapped ? { position: "absolute" } : undefined }}
       onTitleDrag={event => { if (!nativeKey) dragConversation(event, store, { viewId: view.id }, zh); }}
       onRectChange={rect => store.setWindow(view.id, { rect })}
       onControl={action => { if (nativeKey) void globalThis.ompStudioChrome!.controlFloatWindow!({ key: nativeKey, action }); else control(action); }}
