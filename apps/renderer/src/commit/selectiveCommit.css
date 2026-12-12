@@ -144,7 +144,7 @@
   color: var(--text-on-accent); cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
-.scm-box .icon { width: 10px; height: 10px; stroke-width: 3; }
+.scm-box .icon { width: 10px; height: 10px; }
 .scm-box > i { width: 7px; height: 2px; border-radius: var(--r-full); background: var(--accent); }
 .scm-box:hover:not(:disabled) { border-color: var(--accent); }
 .scm-box[aria-checked="true"] { border-color: var(--accent); background: var(--accent); }
@@ -250,7 +250,7 @@
   box-shadow: 0 0 0 6px color-mix(in srgb, var(--green) 8%, transparent);
   animation: omp-pop-in var(--dur-slow) var(--ease-spring) backwards;
 }
-.scm-done-mark .icon { width: 22px; height: 22px; stroke-width: 2.4; }
+.scm-done-mark .icon { width: 22px; height: 22px; }
 .scm-done > b { font-size: var(--fs-14); font-weight: var(--fw-semibold); }
 .scm-done > b code { padding: 1px var(--sp-6); border-radius: var(--r-4); background: var(--code-chip-bg); color: var(--code-chip-text); font-size: var(--fs-12); }
 .scm-done-subject { margin: 0; color: var(--text); font-size: var(--fs-12); overflow-wrap: anywhere; }

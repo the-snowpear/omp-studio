@@ -14,7 +14,7 @@ const TONE_ICON: Partial<Record<StepTone, IconName>> = { done: "check", failed: 
 export function StepNode({ tone, label, icon }: { tone: StepTone; label?: ReactNode; icon?: IconName | undefined }) {
   const glyph = icon ?? TONE_ICON[tone];
   return <span className={`step-node is-${tone}`} aria-hidden>
-    {glyph ? <Icon name={glyph} extra="sm" /> : <span className="step-node-label">{label}</span>}
+    {glyph ? <Icon name={glyph} extra="sm" variant="bold" /> : <span className="step-node-label">{label}</span>}
   </span>;
 }
 

@@ -915,12 +915,12 @@ function SkillCard({
           <Icon name={glyph} />
           {used && !err ? (
             <span className="sk-used-mark" aria-hidden="true" data-tip={t("skills.usedTip")}>
-              <Icon name="history" extra="sm" />
+              <Icon name="history" extra="sm" variant="bold" />
             </span>
           ) : null}
           {err && !retrying ? <span className="sk-error-mark" /> : (
             <span className="sk-added-mark" aria-hidden="true">
-              <Icon name="check" extra="sm" />
+              <Icon name="check" extra="sm" variant="bold" />
             </span>
           )}
         </span>

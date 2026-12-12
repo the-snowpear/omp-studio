@@ -81,7 +81,7 @@
   border: 1px dashed var(--border-strong); color: var(--text-3);
   transition: background-color var(--dur) var(--ease-out), border-color var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
 }
-.antigravity-step-mark .icon { width: 10px; height: 10px; stroke-width: 2.6; }
+.antigravity-step-mark .icon { width: 10px; height: 10px; }
 .antigravity-steps li.is-ok .antigravity-step-mark { border: 0; background: var(--green-soft); color: var(--green); }
 .antigravity-steps li.is-missing .antigravity-step-mark { border: 0; background: var(--amber-soft); color: var(--amber); }
 .antigravity-steps li.is-missing > span:last-child > span { color: var(--text-2); }

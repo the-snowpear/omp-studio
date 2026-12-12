@@ -217,8 +217,8 @@
   flex: none;
 }
 .project-head .tw .tw-chev { display: none; }
-.project-head .tw .tw-folder { color: var(--text-3); }
-.project-head .tw .tw-chev { color: var(--glyph-faint); }
+.project-head .tw .tw-folder { color: var(--icon-folder); }
+.project-head .tw .tw-chev { color: var(--icon-muted); }
 .project-head-row:hover .tw .tw-folder,
 .project-head-row:focus-within .tw .tw-folder { display: none; }
 .project-head-row:hover .tw .tw-chev,
@@ -603,30 +603,15 @@
   outline: 1px solid color-mix(in srgb, var(--accent) 68%, transparent);
   outline-offset: -1px;
 }
-.tree-row .tw { width: 14px; height: 14px; flex: none; color: var(--text-3); display: inline-flex; }
+.tree-row .tw { width: 14px; height: 14px; flex: none; color: var(--icon-muted); display: inline-flex; transition: color var(--dur-fast) var(--ease); }
+.tree-row:hover .tw { color: var(--icon); }
 .tree-row .tw .icon { width: 12px; height: 12px; transform: rotate(0deg); transform-origin: center; transition: transform var(--dur-fast) var(--ease-out); }
 .tree-row.open > .tw .icon { transform: rotate(90deg); }
-.tree-row .fi { color: var(--text-3); display: inline-flex; flex: none; }
-/* Folders carry the accent so the eye can find structure without reading
-   names; files stay neutral. Mirrors ver2's Explorer. */
-.tree-row[data-dir] .fi { color: var(--accent); }
-/* 文件类型色（spec §4.5）。12 条追加式规则：上面两条 .fi 默认与 [data-dir] .fi
-   一行不改 —— 目录行没有 data-ftype，accent 永远先命中。颜色落在 .fi 上，
-   .fname 保持中性（唯一例外见下方 data-secret）。
-   色与形是两个正交轴：形由 iconNameFor() 决定，色由这里的 data-ftype 派生，
-   所以 README.md 可以是「中性文档色 + 书形」而 .env 是「红 + 钥匙形」。 */
-.tree-row[data-ftype="code"] .fi { color: var(--ftype-code); }
-.tree-row[data-ftype="markup"] .fi { color: var(--ftype-markup); }
-.tree-row[data-ftype="style"] .fi { color: var(--ftype-style); }
-.tree-row[data-ftype="data"] .fi { color: var(--ftype-data); }
-.tree-row[data-ftype="doc"] .fi { color: var(--ftype-doc); }
-.tree-row[data-ftype="config"] .fi { color: var(--ftype-config); }
-.tree-row[data-ftype="script"] .fi { color: var(--ftype-script); }
-.tree-row[data-ftype="test"] .fi { color: var(--ftype-test); }
-.tree-row[data-ftype="package"] .fi { color: var(--ftype-package); }
-.tree-row[data-ftype="lock"] .fi { color: var(--ftype-lock); }
-.tree-row[data-ftype="image"] .fi { color: var(--ftype-image); }
-.tree-row[data-ftype="secret"] .fi { color: var(--ftype-secret); }
+.tree-row .fi { color: var(--icon); display: inline-flex; flex: none; }
+/* Folders carry a restrained slate-blue ink so hierarchy reads cleanly without
+   competing with active selection or accent controls. */
+.tree-row[data-dir] .fi { color: var(--icon-folder); }
+.tree-row:is([data-ftype], [data-secret]) .fi { color: var(--file-ink); }
 /* 噪音目录：只弱化容器本身，子孙照常（整棵子树灰掉会让人以为加载失败）。
    降一档灰但不降到看不见：--ftype-dim 三档 4.14 / 3.76 / 3.22，全部 >3:1；
    .fname 悬停与选中回升 --text-2 —— 弱化是降噪，不是禁用。 */
@@ -1079,7 +1064,7 @@
 }
 .sb-actions .action-row:hover { background: var(--surface-hover); }
 .sb-actions .action-row .icon {
-  color: var(--text-3);
+  color: var(--icon);
   flex: none;
   transition: color var(--dur-fast) var(--ease);
 }
@@ -1110,14 +1095,30 @@
   font-family: var(--font-mono);
 }
 .sb-actions .action-row .meta .chev {
-  color: var(--glyph-faint);
-  transition: transform var(--dur-fast) var(--ease-out);
+  color: var(--icon-muted);
+  transition: transform var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease);
 }
-.sb-actions .action-row:hover .meta .chev { color: var(--text-3); }
+.sb-actions .action-row:hover .meta .chev { color: var(--icon); }
 
-/* 新建对话：第一行，主操作。加号在文字左边，右侧不显示快捷键提示。 */
-.sb-actions .new-convo-btn .icon { color: var(--accent); }
-.sb-actions .new-convo-btn:hover .icon { color: var(--accent-hover); }
+/* 新建对话：第一行，主操作。轻底微圆角容器承载加号，避免孤立高饱和细线漂浮在底色上。 */
+.sb-actions .new-convo-btn .icon {
+  width: 18px;
+  height: 18px;
+  padding: 3px;
+  margin: 0 -1px;
+  border-radius: var(--r-4);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px var(--border);
+  color: var(--text-2);
+  transition: background var(--dur-fast) var(--ease),
+              box-shadow var(--dur-fast) var(--ease),
+              color var(--dur-fast) var(--ease);
+}
+.sb-actions .new-convo-btn:hover .icon {
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text);
+}
 .sb-actions .new-convo-btn .lbl { font-weight: var(--fw-medium); }
 
 /* 技能 & 插件：第二行，toggle chip。选中态 = 行底色变 accent-soft，徽章实心。 */
@@ -1407,7 +1408,7 @@
 }
 .sk-icon .icon {
   position:relative; z-index:1;
-  width:15px; height:15px; stroke-width:1.45;
+  width:15px; height:15px;
 }
 .sk-card.is-added .sk-icon { transform:scale(1.06); }
 .sk-icon-plugin {
@@ -1442,7 +1443,7 @@
   transition: transform var(--dur-slower) var(--ease-spring), opacity var(--dur) var(--ease-out), background var(--dur) var(--ease);
 }
 .sk-card.is-added .sk-added-mark { opacity:1; transform:scale(1); }
-.sk-added-mark .icon { width:7px; height:7px; stroke-width:3.4; }
+.sk-added-mark .icon { width:7px; height:7px; }
 .sk-used-mark {
   position:absolute; z-index:2; left:-3px; bottom:-3px; display:inline-flex;
   align-items:center; justify-content:center; width:11px; height:11px; border-radius:999px;
@@ -1451,7 +1452,7 @@
   transition: transform var(--dur-slower) var(--ease-spring), opacity var(--dur) var(--ease-out), background var(--dur) var(--ease);
 }
 .sk-card.is-used .sk-used-mark { opacity:1; transform:scale(1); }
-.sk-used-mark .icon { width:7px; height:7px; stroke-width:3.4; }
+.sk-used-mark .icon { width:7px; height:7px; }
 .sk-error-mark { position:absolute; z-index:2; right:-3px; bottom:-3px; width:9px; height:9px; border-radius:999px; background:var(--red); box-shadow:0 0 0 2px var(--bg-inset); }
 
 .sk-content { flex:1; min-width:0; }

@@ -537,7 +537,7 @@ export function AppSidebar({ state, chrome, client, onRoute, onOpenAppUpdateDial
       </div>
       <div className="sb-actions">
         <button className="action-row new-convo-btn" aria-label={t("nav.newChat")} onClick={() => chrome.onStartNewChat()}>
-          <Icon name="plus" />
+          <Icon name="plus" variant="bold" />
           <span className="lbl">{t("nav.newChat")}</span>
         </button>
         <button className="action-row skills-btn" aria-label={t("skills.sidebarAction")} aria-expanded={chrome.skillsOpen} aria-controls="skillsDrawer" onClick={chrome.onToggleSkills}>

@@ -85,7 +85,6 @@ export function AppNavRail({
   const lineRef = useRef({ x: 0, top: 0, bottom: 0 });
   const lastCollapsed = useRef(collapsed);
   const activeIndex = NAV_RAIL_ITEMS.findIndex((item) => item.route === activeRoute);
-  const activeInGroup = NAV_RAIL_ITEMS[activeIndex]?.group === "workbench";
   const topRef = useRef<HTMLDivElement>(null);
   const windowRef = useRef<HTMLSpanElement>(null);
   const updateLabel = update === null
@@ -216,7 +215,7 @@ export function AppNavRail({
         aria-current={active ? "page" : undefined}
         onClick={() => onNavigate(item.route)}
       >
-        <Icon name={item.icon} extra="lg" />
+        <Icon name={item.icon} extra="lg" variant={active ? "duotone" : "regular"} />
       </button>
     );
   };
@@ -231,16 +230,11 @@ export function AppNavRail({
           <div className="app-rail-top" ref={topRef}>
             <span
               ref={windowRef}
-              className={`app-rail-window${activeIndex < 0 ? " is-hidden" : ""}${activeInGroup ? " is-mode" : ""}`}
+              className={`app-rail-window${activeIndex < 0 ? " is-hidden" : ""}`}
               style={{ "--rail-active-index": Math.max(activeIndex, 0) } as CSSProperties}
               aria-hidden="true"
             />
-            <div
-              className="app-rail-group"
-              role="group"
-              aria-label={t("nav.workbench")}
-              data-active={activeInGroup || undefined}
-            >
+            <div className="app-rail-group" role="group" aria-label={t("nav.workbench")}>
               {NAV_RAIL_ITEMS.filter((item) => item.group).map(railButton)}
             </div>
             <span className="app-rail-sep" aria-hidden="true" />

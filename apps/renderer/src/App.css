@@ -53,7 +53,7 @@
 .app-titlebar .icon-btn {
   width: 28px;
   height: 28px;
-  color: var(--text-3);
+  color: var(--icon);
 }
 
 .title-menus {
@@ -205,14 +205,15 @@
    moving border instead of jumping from one state's position to the other's. */
 .app-rail {
   --rail-btn-size: 38px;
-  --rail-step: 42px;
+  --rail-step: calc(var(--rail-btn-size) + var(--sp-4));
+  --rail-surface: color-mix(in srgb, var(--bg-inset) 58%, var(--surface-2));
   --rail-handle-w: 18px;
   --rail-handle-h: 46px;
   position: relative;
   flex: none;
   width: var(--nav-rail-w);
   display: flex;
-  background: var(--bg-inset);
+  background: var(--rail-surface);
   border-top: 1px solid var(--border);
   z-index: var(--z-panel);
   user-select: none;
@@ -272,7 +273,7 @@
   border: 1px solid var(--border);
   border-radius: var(--r-full);
   background: var(--surface);
-  color: var(--text-3);
+  color: var(--icon);
   box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
   cursor: pointer;
   opacity: 0;
@@ -322,58 +323,43 @@
   gap: var(--sp-4);
   position: relative;
 }
-/* Same clock as .nav-window in pages.css: the tab bubble and the rail
-   highlight move together on route changes. It travels on `translate`, which
-   the compositor runs by itself: the highlight keeps gliding while the main
-   thread is busy mounting the page it points at. */
+/* The sliding marker and the icon share a centre. The short line survives
+   without a tint, so the current page never depends on colour alone. */
 .app-rail-window {
   position: absolute;
   top: 0;
   left: 50%;
   translate: 0 var(--rail-active-y, calc(var(--rail-active-index, 0) * var(--rail-step)));
+  transform: translateX(-50%);
   width: var(--rail-btn-size);
   height: var(--rail-btn-size);
-  transform: translateX(-50%);
-  border-radius: 10px;
-  background: var(--surface-active);
+  border-radius: var(--r-6);
+  color: var(--glyph-accent);
+  background: var(--accent-soft);
   pointer-events: none;
-  transition: translate var(--dur-slow) var(--ease-nav),
-    background var(--dur-slow) var(--ease-nav),
-    box-shadow var(--dur-slow) var(--ease-nav);
+  transition: translate var(--dur-slow) var(--ease-nav);
+}
+.app-rail-window::before {
+  content: "";
+  position: absolute;
+  left: calc((var(--rail-btn-size) - var(--nav-rail-w)) / 2);
+  top: 50%;
+  translate: 0 -50%;
+  width: 3px;
+  height: 18px;
+  border-radius: 0 2px 2px 0;
+  background: currentColor;
 }
 .app-rail-window.is-hidden { display: none; }
-/* Inside the workbench well the highlight is the mode, not a page: it takes
-   the accent, and under the 光效 setting it carries a little of its light. */
-.app-rail-window.is-mode {
-  background: var(--surface);
-  box-shadow:
-    0 0 0 1px var(--accent-border),
-    0 calc(4px * var(--lux-k, 0)) calc(14px * var(--lux-k, 0)) calc(-4px * var(--lux-k, 0))
-      color-mix(in srgb, var(--accent) calc(55% * var(--lux-k, 0)), transparent);
-}
-/* The workbench's two modes (Chat, Canvas) share one well; the pages follow
-   under a short divider. The well is not positioned, so the buttons'
-   offsetTop stays measured from .app-rail-top (NavRail.tsx). */
+/* Keep .app-rail-top as the offset parent of every button. */
 .app-rail-group {
   display: flex;
   flex-direction: column;
-  align-items: center;
   gap: var(--sp-4);
-  padding: 3px;
-  margin: -3px 0;
-  border-radius: 13px;
-  background: var(--surface-hover);
-  box-shadow: inset 0 0 0 1px var(--border);
-  transition: background var(--dur-slow) var(--ease-nav), box-shadow var(--dur-slow) var(--ease-nav);
 }
-.app-rail-group[data-active] {
-  background: var(--accent-softer);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent);
-}
-.app-rail-group .app-rail-btn.active { color: var(--accent); }
 .app-rail-sep {
   flex: none;
-  width: 20px;
+  width: 24px;
   height: 1px;
   margin: var(--sp-6) 0;
   background: var(--border-strong);
@@ -385,15 +371,25 @@
   align-items: center;
   justify-content: center;
   padding: 0;
-  border-radius: 10px;
-  color: var(--text-3);
+  border-radius: var(--r-6);
+  color: var(--icon);
   position: relative;
   z-index: 1;
-  transition: background var(--dur-fast) var(--ease), color var(--dur-slow) var(--ease-nav);
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 .app-rail-btn .icon { width: 18px; height: 18px; }
-.app-rail-btn:hover { background: var(--surface-hover); color: var(--text); }
-.app-rail-btn.active { color: var(--text); }
+.app-rail-btn:not(.active):hover { background: var(--surface-hover); color: var(--text); }
+.app-rail-btn.active { color: var(--glyph-accent); --icon-face-opacity: 0.24; }
+
+@media (prefers-contrast: more), (forced-colors: active) {
+  .app-rail-window { outline: 1px solid currentColor; outline-offset: -2px; }
+}
+@media (forced-colors: active) {
+  .app-rail-window::before {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+}
 .app-rail-btn:focus-visible,
 .app-rail-avatar:focus-visible {
   outline: 2px solid var(--accent);
@@ -415,7 +411,6 @@
   background: var(--border);
   flex: none;
 }
-.app-rail-update { color: var(--accent); }
 .app-rail-notice {
   position: absolute;
   top: 7px;

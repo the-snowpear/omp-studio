@@ -1056,7 +1056,6 @@ body.is-pv-sorting * {
 .mc-fetch-check .icon {
   width: 11px;
   height: 11px;
-  stroke-width: 2.2;
 }
 .mc-fetch-checkbox:focus-visible + .mc-fetch-check {
   outline: 2px solid var(--accent);

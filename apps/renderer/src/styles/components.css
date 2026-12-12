@@ -205,8 +205,7 @@
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 .menu-item > .icon:first-child {
-  color: var(--text-2);
-  stroke-width: 1.5;
+  color: var(--icon);
   transition: color var(--dur-fast) var(--ease);
 }
 .menu-item:hover { background: var(--surface-hover); color: var(--text); }
@@ -923,7 +922,7 @@ textarea.input { height: auto; min-height: 72px; padding: var(--sp-8) var(--sp-1
   font-size: var(--fs-12);
   text-align: center;
 }
-.empty .icon { width: 28px; height: 28px; stroke-width: 1.2; color: var(--glyph-faint); }
+.empty .icon { width: 28px; height: 28px; color: var(--glyph-faint); }
 
 /* ---------- Progress bar (context usage 等) ---------- */
 .meter {
