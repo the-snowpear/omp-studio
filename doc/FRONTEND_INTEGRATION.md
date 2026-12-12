@@ -23,7 +23,7 @@
 - 共用一套 Renderer、状态模型和语义 API；
 - macOS 暂不开发、不进入当前发布门，但代码不得形成只能重写才能迁移的 Windows 耦合。
 
-本文不是页面视觉规格。现有 [`ui_reference/ver1`](./ui_reference/ver1/) 继续作为布局、交互和视觉参考，真实产品前端应通过类型化 Client API 取代其中的 `window.OMP_DATA` mock。
+本文不是页面视觉规格。早期 `ui_reference/ver1` 原型已不随仓库分发；当前界面实现以 `apps/renderer/` 为准，真实产品前端通过类型化 Client API 读取数据，而不是依赖原型中的 `window.OMP_DATA` mock。
 
 ## 2. 当前仓库事实
 
@@ -33,7 +33,7 @@
 - [`packages/studio-host`](./packages/studio-host/)：Runtime 解析与生命周期、Bridge client、状态投影、命令账本、交互所有权、PTY ticket、Session catalog；
 - [`packages/runtime-installer`](./packages/runtime-installer/)：签名校验、版本安装、激活、回滚和保留策略；
 - [`omp-patch`](./omp-patch/)：固定上游 OMP 及 Studio Runtime patch；
-- [`ui_reference/ver1`](./ui_reference/ver1/)：原生 JavaScript SPA 原型，当前完全由 mock 数据驱动。
+- 早期 `ui_reference/ver1`：由 mock 数据驱动的原生 JavaScript SPA 原型，已不随仓库分发。
 
 当前缺少：
 

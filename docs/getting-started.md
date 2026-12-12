@@ -45,9 +45,9 @@ npm run omp:overlay:apply
 npm run preview
 ```
 
-On Windows you can also double-click `preview.cmd` at the repository root.
-This builds the Electron main process and renderer, then opens the desktop
-window. On macOS the preview is the stock Electron app, so the Dock shows
+On Windows, run the same command from the repository root. This builds the
+Electron main process and renderer, then opens the desktop window. On macOS the
+preview is the stock Electron app, so the Dock shows
 "Electron" rather than OMP Studio.
 
 The first start may take several minutes. This snapshot hides the in-app

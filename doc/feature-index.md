@@ -313,7 +313,6 @@ macOS host 日志：`~/Library/Application Support/omp-studio/logs/host-YYYY-MM-
 
 | 路径 | 原因 |
 | --- | --- |
-| `ui_reference/` | 界面参考 |
 | `backup/` | 历史归档（只读，不再新增） |
 | `omp-patch/vendor/oh-my-pi/` | 上游工作区；Studio 自有逻辑在 overlay，接缝在 `patches/` |
 | `doc/real-conversation/`、`doc/multi-session/` | 过程计划，默认当归档 |

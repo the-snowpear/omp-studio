@@ -277,7 +277,7 @@ npm run omp:overlay:apply
 npm run preview
 ```
 
-Windows 也可以直接双击仓库根目录的 `preview.cmd`；macOS 需要先安装 Xcode Command Line Tools。
+Windows 从仓库根目录运行上面的 `npm run preview` 即可启动；macOS 需要先安装 Xcode Command Line Tools。
 
 Linux 支持源码运行与 `npm run pack:linux` 原生打包；环境、安装、更新与沙箱说明见 [Linux 客户端](docs/linux.md)。正式桌面附件为 AppImage / deb；Release 中的 Linux remote 压缩包用于 SSH Host 与独立 Web 工作台。
 

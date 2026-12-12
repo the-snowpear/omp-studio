@@ -277,7 +277,7 @@ npm run omp:overlay:apply
 npm run preview
 ```
 
-On Windows you can also double-click `preview.cmd` at the repository root; macOS requires Xcode Command Line Tools first.
+On Windows, run `npm run preview` from the repository root; macOS requires Xcode Command Line Tools first.
 
 Linux supports running from source and native packaging via `npm run pack:linux`; see [Linux Client](docs/linux.md) for environment setup, installation, updates, and sandbox notes. Official desktop assets are AppImage / deb; Linux remote archives in Releases support SSH Hosts and the standalone Web workbench.
 
