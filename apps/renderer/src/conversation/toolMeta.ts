@@ -1,7 +1,7 @@
 import type { JsonValue } from "@omp-studio/client-contract";
 import type { TreeGitStatus } from "../git/treeStatus";
 import { summarizeChain } from "./programChain";
-import { projectWorkTape, type JobActionsView } from "@omp-studio/studio-protocol";
+import { projectWorkTape, type JobActionsView, type WorkTapeDetails } from "@omp-studio/studio-protocol";
 import { actionsViewFromData } from "./jobActionsModel";
 import type { IconName } from "../icons";
 import { fileTypeOf, iconNameFor, isSensitive, type FileTypeId } from "../explorer-types";
@@ -580,6 +580,13 @@ export function jsonNumber(value: JsonValue | undefined): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+export function durationText(value: JsonValue | undefined): string | undefined {
+  const milliseconds = jsonNumber(value);
+  if (milliseconds === undefined) return undefined;
+  if (milliseconds < 1000) return `${Math.round(milliseconds)}ms`;
+  return `${(milliseconds / 1000).toFixed(milliseconds % 1000 === 0 ? 1 : 2)}s`;
+}
+
 export function jsonStringArray(value: JsonValue | undefined): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const items = value.filter((entry): entry is string => typeof entry === "string");
@@ -609,7 +616,19 @@ export function askQuestionText(args: { readonly [key: string]: JsonValue } | un
   return undefined;
 }
 
+/** Native forms associate each option note with the name of its field. */
+export function askFormRows(tool: ToolView) {
+  const data = toolResultFields(tool);
+  if (!Array.isArray(data.answers)) return [];
+  const answers = data.answers as { name: string; question: string; answer: string }[];
+  const notes = (data.notes ?? []) as { name: string; option: string; text: string }[];
+  return answers.map(row => ({ ...row, notes: notes.filter(note => note.name === row.name) }))
+    .filter(row => row.answer || row.notes.length);
+}
+
 export function askAnswer(tool: ToolView): string | undefined {
+  const rows = askFormRows(tool);
+  if (rows.length) return rows.map(row => row.answer || row.notes[0]?.text).join(" · ").replace(/\s+/gu, " ").slice(0, 240);
   const fields = toolFields(tool);
   const answer = jsonString(fields.answer);
   if (answer) return answer;
@@ -964,8 +983,15 @@ export function toolHeaderFileMeta(tool: ToolView): FileIconMeta | undefined {
   return toolHeaderFileTarget(tool)?.meta;
 }
 
+/** Both the live Bridge and archive reader strip the raw trace after projecting it. */
+export function toolWorkTape(data: JsonValue | undefined): WorkTapeDetails {
+  const result = jsonRecord(data);
+  if (Array.isArray(result?.programChain) || Array.isArray(result?.evalHelpers)) return result as WorkTapeDetails;
+  return projectWorkTape(data);
+}
+
 function bashProgramTitle(tool: ToolView): string | undefined {
-  const chain = projectWorkTape(tool.result?.data).programChain;
+  const chain = toolWorkTape(tool.result?.data).programChain;
   return chain && chain.length > 1 ? summarizeChain(chain, 5, " · ") : undefined;
 }
 

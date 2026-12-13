@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { ShellProgramStep, WorkTapeDetails } from "@omp-studio/studio-protocol";
 import { Icon } from "../icons";
 import { useI18n } from "../i18n";
-import { formatElapsed } from "../client/Runtime195Context";
+import { durationText } from "./toolMeta";
 import "../client/runtime195.css";
 import "./workTape.css";
 
@@ -41,7 +41,7 @@ export function WorkTapeDetailsView({ tape, defaultOpen = false }: { tape: WorkT
             <code className="wt-step-command" title={step.command}>{step.command}</code>
             <span className="wt-step-meta">
               {step.exitCode !== undefined && step.exitCode !== 0 ? <span className="wt-exit">{t("r195.tape.exit", { code: step.exitCode })}</span> : null}
-              {step.durationMs !== undefined ? formatElapsed(step.durationMs) : step.status === "running" ? t("r195.tape.running") : step.status === "queued" ? t("r195.tape.queued") : null}
+              {step.durationMs !== undefined ? durationText(step.durationMs) : step.status === "running" ? t("r195.tape.running") : step.status === "queued" ? t("r195.tape.queued") : null}
             </span>
           </li>;
         })}

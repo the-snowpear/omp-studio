@@ -37,7 +37,11 @@ export function getNativeToolGallery(zh = isZh()): readonly { readonly [key: str
     },
     {
       kind: "bash", name: "Bash", target: "npm run typecheck", status: "done", dur: "11.2s",
-      cmd: "npm run typecheck", cwd: demoPath("omp-web"),
+      cmd: "npm ci && npm run typecheck", cwd: demoPath("omp-web"),
+      resultData: { hasExecutionTrace: true, programChain: [
+        { index: 0, program: "npm", command: "npm ci", status: "completed", durationMs: 7000, exitCode: 0 },
+        { index: 1, program: "npm", command: "npm run typecheck", status: "completed", durationMs: 4200, exitCode: 0 },
+      ] },
       output: [["> tsc --noEmit", "dim"], ["", ""], ["0 errors, 0 warnings", "ok"]], exit: 0,
       hasExecutionTrace: true,
       meta: { minimized: { filter: "tsc", inputBytes: 18240, outputBytes: 94, artifactId: "preview-typecheck-output" } },
@@ -80,6 +84,10 @@ export function getNativeToolGallery(zh = isZh()): readonly { readonly [key: str
         { label: zh ? "让我自己改" : "Let me edit it myself" },
       ],
       answer: zh ? "修复它" : "Fix it",
+      resultData: {
+        answers: [{ name: "decision", question: zh ? "是否一并修复这个类型错误？" : "Fix this type error as well?", answer: zh ? "修复它" : "Fix it" }],
+        notes: [{ name: "decision", option: zh ? "修复它" : "Fix it", text: zh ? "补一个回归测试。" : "Add a regression test." }],
+      },
     },
     {
       kind: "debug", name: "Debug", target: "launch · omp-web", status: "done", dur: "3.4s",

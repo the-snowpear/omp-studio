@@ -16,8 +16,10 @@ import { useBrowserReveal } from "../browser/browserRevealContext";
 import {
   appliedEditResults,
   askAnswer,
+  askFormRows,
   computerToolMedia,
   commandFileChanges,
+  durationText,
   editDiffRows,
   extractEditInputPaths,
   hasComputerMedia,
@@ -33,6 +35,7 @@ import {
   toolFilePath,
   toolKind,
   toolResultFields,
+  toolWorkTape,
   xdevToolName,
   type EditDiffRow,
 } from "./toolMeta";
@@ -44,7 +47,6 @@ import { parseMergeRequestLink } from "../git/mrLink";
 import { forgeTone, forgeToneIcon, useForgeStatus } from "../git/ForgeCollection";
 import "./gitlabTool.css";
 import type { JobWidgetView } from "@omp-studio/studio-protocol";
-import { projectWorkTape } from "@omp-studio/studio-protocol";
 import { WorkTapeDetailsView } from "./WorkTapeDetailsView";
 import { ComputerToolMedia } from "../computer/ComputerToolMedia";
 import { ActionsSteps } from "./ActionsSteps";
@@ -345,13 +347,6 @@ function outputText(value: JsonValue | undefined): string | undefined {
     return value.map((line) => (Array.isArray(line) ? String(line[0] ?? "") : String(line))).join("\n");
   }
   return JSON.stringify(value, null, 2);
-}
-
-function durationText(value: JsonValue | undefined): string | undefined {
-  const milliseconds = jsonNumber(value);
-  if (milliseconds === undefined) return undefined;
-  if (milliseconds < 1000) return `${Math.round(milliseconds)}ms`;
-  return `${(milliseconds / 1000).toFixed(milliseconds % 1000 === 0 ? 1 : 2)}s`;
 }
 
 /**
@@ -726,7 +721,8 @@ function BashBody({ tool }: { tool: ToolView }) {
   // Streaming output re-renders this card on every published frame. `bashDisplay`
   // strips ANSI, slices the retained tail and merges same-class line runs, so it
   // must not rerun while the output itself is unchanged.
-  const blocks = useMemo(() => bashDisplay(fields.output).blocks, [fields.output]);
+  const output = fields.output ?? tool.result?.output;
+  const blocks = useMemo(() => bashDisplay(output).blocks, [output]);
   const live = useContext(ToolCardLive);
   const cmdRootRef = useRef<HTMLDivElement>(null);
   const shellLang = xdevToolName(tool) === "powershell" ? "powershell" : "bash";
@@ -766,13 +762,23 @@ function BashBody({ tool }: { tool: ToolView }) {
 /** Work Tape projected from the tool's own result details (shell trace, eval status events, change counts). */
 function ToolWorkTape({ tool }: { tool: ToolView }) {
   const data = tool.result?.data;
-  const tape = useMemo(() => projectWorkTape(data), [data]);
+  const tape = useMemo(() => toolWorkTape(data), [data]);
   return <WorkTapeDetailsView tape={tape} defaultOpen={tool.status === "running"} />;
 }
 
 function AskBody({ tool }: { tool: ToolView }) {
   const { resolvedLanguage } = useI18n(), zh = resolvedLanguage === "zh";
   const fields = toolFields(tool);
+  const rows = askFormRows(tool);
+  if (rows.length) return <div className="tc-ask ask-history">
+    {rows.map(row => <section key={row.name}>
+      <div className="ask-q">{row.question || row.name}</div>
+      {row.answer && <div className="ask-response"><Icon name="check" extra="sm" /><span>{row.answer}</span></div>}
+      {row.notes.map((note, index) => <div className="ask-response-note" key={index}>
+        <strong>{zh ? "备注" : "Note"}{note.option && note.option !== row.answer ? " · " + note.option : ""}</strong> {note.text}
+      </div>)}
+    </section>)}
+  </div>;
   const question = jsonString(fields.question) ?? jsonString(fields.prompt) ?? jsonString(fields.target) ?? "";
   const picked = askAnswer(tool);
   const raw = fields.options;

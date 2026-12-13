@@ -46,6 +46,7 @@ function outputString(card: { readonly [key: string]: JsonValue }): string {
 function blocksFromCards(cards: readonly { readonly [key: string]: JsonValue }[], idPrefix: string): ConversationContentBlock[] {
   const blocks: ConversationContentBlock[] = [];
   for (const [index, card] of cards.entries()) {
+    const { resultData, ...args } = card;
     const name = typeof card.name === "string" ? card.name : `tool-${index}`;
     const status = typeof card.status === "string" ? card.status : "done";
     const id = `${idPrefix}-${index}`;
@@ -53,13 +54,14 @@ function blocksFromCards(cards: readonly { readonly [key: string]: JsonValue }[]
       type: "toolCall",
       toolCallId: id,
       toolName: name,
-      arguments: card,
+      arguments: args,
     });
     blocks.push({
       type: "toolResult",
       toolCallId: id,
       toolName: name,
       output: outputString(card),
+      ...(resultData !== undefined ? { data: resultData } : {}),
       isError: status === "error",
     });
   }
