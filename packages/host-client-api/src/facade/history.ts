@@ -7,6 +7,7 @@ import type {
   ClientQueryResponse,
   CommandName,
   HomeReadModel,
+  QueryInput,
   QueryName,
   SessionHistoryEntry,
   SessionHistoryReadModel,
@@ -116,7 +117,7 @@ export class HistoryFacade {
             result: { available: false, reason: hostText("本机统计面板未接入。", "Local stats dashboard is not wired up.") },
           } as ClientQueryResponse;
         }
-        return { ok: true, queryName: request.queryName, result: await usage.dashboard() } as ClientQueryResponse;
+        return { ok: true, queryName: request.queryName, result: await usage.dashboard(request.input as QueryInput<"stats.dashboard">) } as ClientQueryResponse;
       }
       case "session.transcript.read": {
         const result = await this.#queryTranscript(request.input as { readonly cursor?: OpaqueCursor; readonly limit?: number });

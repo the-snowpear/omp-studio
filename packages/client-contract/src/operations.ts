@@ -180,7 +180,8 @@ export interface QueryInputMap extends SecretsQueryMap, RuntimeViewQueryMap, Con
   "fs.file.readChunk": import("./system-files.js").SystemFileChunkInput;
   "usage.get": EmptyInput;
   /** Native dashboard endpoint the statistics page embeds; starts it if needed. */
-  "stats.dashboard": EmptyInput;
+  /** A frame-load probe must not restart a dead dashboard behind an already failed iframe. */
+  "stats.dashboard": { readonly probeOnly?: boolean };
   /** Latest page plus bounded live recovery state for a main or child conversation. */
   "conversation.open": { readonly target: ConversationTarget; readonly limit?: number };
   "session.transcript.read": { readonly cursor?: OpaqueCursor; readonly limit?: number };
