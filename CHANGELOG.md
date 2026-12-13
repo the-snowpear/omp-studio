@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
 - 在会话中右键点击文件时，「打开方式」子菜单会在主菜单旁展开，不再出现横向滚动条。已安装的 VS Code、Cursor 和 Windsurf 会显示各自的图标。
   When you right-click a file in a conversation, the Open With submenu now opens beside the menu without a horizontal scrollbar. It shows icons for VS Code, Cursor and Windsurf when installed.
+
+- 本机模型配置跟随当前对话刷新授权目录。尚未验证的供应商不再显示为离线，验证前不显示可用数量。
+  Local model settings now refresh authorized models for the current conversation. Unverified providers no longer appear offline, and availability counts wait for verification.
 
 ## [0.2.17] - 2026-12-13
 
