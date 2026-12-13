@@ -4,7 +4,7 @@ import {
   WorkspaceSection,
   WorkspaceStatus,
 } from "../workspaces/Workspace";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import type {
   StudioClient,
   ClientBootstrap,
@@ -19,6 +19,7 @@ import {
 import { usePreviewMode } from "../preview/PreviewContext";
 import {
   PREVIEW_SERVICES,
+  PREVIEW_SERVICES_PAGE_EXTRA,
   PREVIEW_SERVICE_SPEC,
 } from "../preview/servicesPreview";
 import { hostErrorMessage } from "../hostError";
@@ -96,6 +97,7 @@ export function ServicesPane({
     mode?: StudioServiceRow["mode"];
   }>();
   const generation = useRef(0);
+  const lastSelected = useRef<string | undefined>(undefined);
   const canControl =
     preview ||
     (available &&
@@ -113,7 +115,7 @@ export function ServicesPane({
   const refresh = useCallback(async () => {
     const epoch = generation.current;
     if (preview) {
-      setRows(PREVIEW_SERVICES);
+      setRows([...PREVIEW_SERVICES, ...PREVIEW_SERVICES_PAGE_EXTRA]);
       return;
     }
     if (!available || !client) {
@@ -402,60 +404,142 @@ export function ServicesPane({
       }
       setConfirm(undefined);
     });
+  const live = (state: StudioServiceRow["state"]) =>
+    ["running", "starting", "restarting"].includes(state);
+  const stopped = (state: StudioServiceRow["state"]) =>
+    ["exited", "failed"].includes(state);
+  const counts = {
+    total: rows.length,
+    live: rows.filter((row) => live(row.state)).length,
+    ready: rows.filter((row) => row.state === "ready").length,
+    down: rows.filter((row) => stopped(row.state)).length,
+  };
+  const clock = (at: number) =>
+    new Date(at).toLocaleTimeString(locale === "zh" ? "zh-CN" : "en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  const bytes = (value: number) =>
+    value >= 1048576
+      ? `${(value / 1048576).toFixed(1)} MB`
+      : value >= 1024
+        ? `${(value / 1024).toFixed(1)} KB`
+        : `${value} B`;
+  if (selected) lastSelected.current = selected.name;
+  const shownLog = selected?.name ?? lastSelected.current;
+  const visibleRows = rows.filter(
+    (row) => scope === "all" || row.scope === scope,
+  );
+  const controlReason = !canControl
+    ? label(
+        "当前会话没有服务控制能力。连接更新后的 Runtime 并切回活动会话。",
+        "Service control is unavailable. Connect the updated Runtime and open the active session.",
+      )
+    : undefined;
+  const headerActions = (
+    <>
+      <button
+        className="btn small outline"
+        onClick={() => {
+          setError("");
+          void refresh();
+          void loadDefinitions();
+        }}
+      >
+        <Icon name="refresh" extra="sm" />
+        {label("刷新", "Refresh")}
+      </button>
+      <button className="btn small primary" onClick={() => edit()}>
+        <Icon name="plus" extra="sm" />
+        {label("新建服务", "New service")}
+      </button>
+    </>
+  );
   return (
     <WorkspaceSection
       className="services-pane"
       standalone={standalone}
       onOpenChange={setOpen}
       title={
-        <>
-          {label("服务", "Services")}
-          {preview && marks ? (
-            <span className="chip gray">{label("演示", "Demo")}</span>
-          ) : null}
-          <span className="muted">
-            {label(
-              "工作区进程与保存配置",
-              "Workspace processes and saved configurations",
-            )}
+        standalone ? (
+          <span className="svc-title">
+            {label("服务", "Services")}
+            {preview && marks ? (
+              <span className="chip gray xs">{label("演示", "Demo")}</span>
+            ) : null}
           </span>
-        </>
+        ) : (
+          <>
+            {label("服务", "Services")}
+            {preview && marks ? (
+              <span className="chip gray">{label("演示", "Demo")}</span>
+            ) : null}
+            <span className="muted">
+              {label(
+                "工作区进程与保存配置",
+                "Workspace processes and saved configurations",
+              )}
+            </span>
+          </>
+        )
       }
+      description={
+        standalone
+          ? label(
+              "工作区进程与保存配置。默认随会话结束；保存配置不会启动进程。",
+              "Workspace processes and saved configurations. Session lifetime by default; saving a configuration does not start it.",
+            )
+          : undefined
+      }
+      actions={standalone ? headerActions : undefined}
     >
       {open ? (
         <div className="services-content">
-          <div className="services-toolbar">
-            <p className="small muted">
-              {label(
-                "默认随会话结束；保存配置不会启动进程。",
-                "Session lifetime by default. Saving a configuration does not start it.",
-              )}
-            </p>
-            <span className="spacer" />
-            <button
-              className="btn small"
-              onClick={() => {
-                setError("");
-                void refresh();
-                void loadDefinitions();
-              }}
-            >
-              {label("刷新", "Refresh")}
-            </button>
-            <button className="btn small primary" onClick={() => edit()}>
-              {label("新建服务", "New service")}
-            </button>
+          {standalone ? null : (
+            <div className="services-toolbar">
+              <p className="small muted">
+                {label(
+                  "默认随会话结束；保存配置不会启动进程。",
+                  "Session lifetime by default. Saving a configuration does not start it.",
+                )}
+              </p>
+              <span className="spacer" />
+              {headerActions}
+            </div>
+          )}
+          <div className="svc-stats">
+            {(
+              [
+                ["total", label("服务", "Services"), counts.total, "server"],
+                ["live", label("运行中", "Running"), counts.live, "pulse"],
+                ["ready", label("已就绪", "Ready"), counts.ready, "check"],
+                ["down", label("已退出 / 失败", "Exited / failed"), counts.down, "stop"],
+              ] as const
+            ).map(([id, text, value, icon], index) => (
+              <div
+                className="svc-stat"
+                data-kind={id}
+                data-zero={value === 0 ? "" : undefined}
+                key={id}
+                style={{ "--i": index } as CSSProperties}
+              >
+                <span className="svc-stat-label">
+                  <Icon name={icon} extra="xs" />
+                  {text}
+                </span>
+                <strong>{value}</strong>
+              </div>
+            ))}
           </div>
-          {!canControl ? (
-            <p className="small muted">
-              {label(
-                "当前会话没有服务控制能力。连接更新后的 Runtime 并切回活动会话。",
-                "Service control is unavailable. Connect the updated Runtime and open the active session.",
-              )}
+          {controlReason ? (
+            <p className="svc-note" role="note">
+              <Icon name="plug" extra="sm" />
+              {controlReason}
             </p>
           ) : null}
           {!enabled ? (
-            <p role="status">
+            <p className="svc-note is-warn" role="status">
+              <Icon name="alert" extra="sm" />
               {label(
                 "Runtime 已禁用服务启动（launch.enabled）。",
                 "Service launch is disabled in Runtime (launch.enabled).",
@@ -464,6 +548,7 @@ export function ServicesPane({
           ) : null}
           {error && !form ? (
             <p role="alert" className="services-error">
+              <Icon name="alert-c" extra="sm" />
               {error}
             </p>
           ) : null}
@@ -477,213 +562,286 @@ export function ServicesPane({
               })}
             </span>
           </div> : null}
-          <div className="service-table" role="list">
-            {rows.filter(row => scope === "all" || row.scope === scope).map((row) => (
-              <div
-                role="listitem"
-                className={`service-row${selected?.name === row.name ? " selected" : ""}`}
-                key={row.name}
-              >
-                <button
-                  className="service-name"
-                  onClick={() => setSelected(row)}
+          <div className="service-table" role="list" key={scope}>
+            {visibleRows.map((row, index) => {
+              const isSelected = selected?.name === row.name;
+              const locked = row.manageable === false;
+              const confirming = confirm?.row.name === row.name ? confirm : undefined;
+              return (
+                <div
+                  role="listitem"
+                  className={`service-row${isSelected ? " selected" : ""}${locked ? " is-locked" : ""}`}
+                  data-state={row.state}
+                  key={row.name}
+                  style={{ "--i": Math.min(index, 8) } as CSSProperties}
                 >
-                  <span className="service-name-line"><b>{row.name}</b>{row.scope && <span className={`chip xs ${row.scope === "global" ? "purple" : row.scope === "project" ? "blue" : "gray"}`}>{{session:label("会话", "Session"), project:label("项目", "Project"), global:label("全局", "Global")}[row.scope]}</span>}{row.manageable === false ? <span className="chip xs outline" data-tip={label("由其他进程管理，这里只读", "Managed elsewhere. Read-only here.")}><Icon name="lock" extra="xs" />{label("只读", "Read-only")}</span> : null}</span>
-                  <span className="small muted">
-                    <WorkspaceStatus state={row.state} /> ·{" "}
-                    {lifetimeLabel(row.mode)} · {label("重启", "restarts")}{" "}
-                    {row.restartCount}
-                    {row.readyAt ? ` · ${label("已就绪", "ready")}` : ""}
-                  </span>
-                </button>
-                <AppSelect
-                  aria-label={`${row.name} ${label("生命周期", "lifetime")}`}
-                  className="select"
-                  value={row.mode}
-                  disabled={
-                    busy ||
-                    row.manageable === false || !canControl ||
-                    ["exited", "failed"].includes(row.state)
-                  }
-                  onChange={(event) =>
-                    setConfirm({
-                      kind: "services.mode.set",
-                      row,
-                      mode: event.target.value as StudioServiceRow["mode"],
-                    })
-                  }
-                >
-                  <option value="session">{label("会话内", "Session")}</option>
-                  <option value="persist">
-                    {label("持久化", "Persistent")}
-                  </option>
-                  <option value="detached">
-                    {label("脱离运行", "Detached")}
-                  </option>
-                </AppSelect>
-                <button
-                  className="btn small outline"
-                  disabled={busy || row.manageable === false || !canControl}
-                  onClick={() => setConfirm({ kind: "services.restart", row })}
-                >
-                  {label("重启", "Restart")}
-                </button>
-                <button
-                  className="btn small outline"
-                  disabled={
-                    busy ||
-                    row.manageable === false || !canControl ||
-                    ["exited", "failed"].includes(row.state)
-                  }
-                  onClick={() => setConfirm({ kind: "services.stop", row })}
-                >
-                  {label("停止", "Stop")}
-                </button>
-              </div>
-            ))}
+                  <div className="svc-head">
+                    <span className="svc-icon" data-state={row.state} aria-hidden="true">
+                      <Icon name="server" extra="sm" />
+                      <i className="svc-light" />
+                    </span>
+                    <button
+                      className="service-name"
+                      aria-expanded={isSelected}
+                      onClick={() => setSelected(isSelected ? undefined : row)}
+                    >
+                      <span className="service-name-line"><b>{row.name}</b>{row.scope && <span className={`chip xs ${row.scope === "global" ? "purple" : row.scope === "project" ? "blue" : "gray"}`}>{{session:label("会话", "Session"), project:label("项目", "Project"), global:label("全局", "Global")}[row.scope]}</span>}{locked ? <span className="chip xs outline" data-tip={label("由其他进程管理，这里只读", "Managed elsewhere. Read-only here.")}><Icon name="lock" extra="xs" />{label("只读", "Read-only")}</span> : null}{row.adopted ? <span className="chip xs amber">{label("已接管", "Adopted")}</span> : null}</span>
+                      <span className="svc-meta">
+                        <WorkspaceStatus state={row.state} />
+                        <span>{lifetimeLabel(row.mode)}</span>
+                        <span>{label("重启", "restarts")} {row.restartCount}</span>
+                        {row.pid ? <span>PID {row.pid}</span> : null}
+                        <span>{label(`启动于 ${clock(row.startedAt)}`, `Started ${clock(row.startedAt)}`)}</span>
+                        <span>{bytes(row.outputBytes)}</span>
+                        {row.readyAt ? <span className="svc-ready"><Icon name="check" extra="xs" />{label("已就绪", "ready")}</span> : null}
+                      </span>
+                    </button>
+                    <div className="svc-actions">
+                      <AppSelect
+                        aria-label={`${row.name} ${label("生命周期", "lifetime")}`}
+                        className="select svc-mode"
+                        value={row.mode}
+                        disabled={
+                          busy ||
+                          locked || !canControl ||
+                          stopped(row.state)
+                        }
+                        onChange={(event) =>
+                          setConfirm({
+                            kind: "services.mode.set",
+                            row,
+                            mode: event.target.value as StudioServiceRow["mode"],
+                          })
+                        }
+                      >
+                        <option value="session">{label("会话内", "Session")}</option>
+                        <option value="persist">
+                          {label("持久化", "Persistent")}
+                        </option>
+                        <option value="detached">
+                          {label("脱离运行", "Detached")}
+                        </option>
+                      </AppSelect>
+                      <button
+                        className={`icon-btn${isSelected ? " active" : ""}`}
+                        aria-label={`${label("日志", "Logs")} ${row.name}`}
+                        aria-pressed={isSelected}
+                        data-tip={isSelected ? label("收起日志", "Hide logs") : label("查看日志", "Show logs")}
+                        onClick={() => setSelected(isSelected ? undefined : row)}
+                      >
+                        <Icon name="console" extra="sm" />
+                      </button>
+                      <button
+                        className="icon-btn"
+                        aria-label={`${label("重启", "Restart")} ${row.name}`}
+                        data-tip={controlReason ?? (locked ? label("只读服务", "Read-only service") : label("重启", "Restart"))}
+                        disabled={busy || locked || !canControl}
+                        onClick={() => setConfirm({ kind: "services.restart", row })}
+                      >
+                        <Icon name="refresh" extra="sm" />
+                      </button>
+                      <button
+                        className="icon-btn danger"
+                        aria-label={`${label("停止", "Stop")} ${row.name}`}
+                        data-tip={controlReason ?? (locked ? label("只读服务", "Read-only service") : stopped(row.state) ? label("服务已停止", "Already stopped") : label("停止", "Stop"))}
+                        disabled={
+                          busy ||
+                          locked || !canControl ||
+                          stopped(row.state)
+                        }
+                        onClick={() => setConfirm({ kind: "services.stop", row })}
+                      >
+                        <Icon name="stop" extra="sm" />
+                      </button>
+                    </div>
+                  </div>
+                  {confirming ? (
+                    <div
+                      className="service-confirm"
+                      data-kind={confirming.kind}
+                      role="alertdialog"
+                      aria-label={label("确认服务操作", "Confirm service action")}
+                    >
+                      <Icon name={confirming.kind === "services.stop" ? "stop" : confirming.kind === "services.restart" ? "refresh" : "sliders"} extra="sm" />
+                      <p>
+                        <b>{confirming.row.name}</b> ·{" "}
+                        {confirming.kind === "services.mode.set"
+                          ? confirming.mode === "detached"
+                            ? label(
+                                "将重启为后台进程，关闭会话后继续运行，并释放 PTY。",
+                                "Restart detached, release PTY, and continue after the session closes.",
+                              )
+                            : confirming.mode === "persist"
+                              ? label(
+                                  "会话结束后继续运行。",
+                                  "Continue after the session closes.",
+                                )
+                              : label(
+                                  "恢复为会话生命周期。",
+                                  "Restore session lifetime.",
+                                )
+                          : confirming.kind === "services.stop"
+                            ? label("停止此服务？", "Stop this service?")
+                            : label("重启此服务？", "Restart this service?")}
+                      </p>
+                      <button
+                        className="btn small"
+                        onClick={() => setConfirm(undefined)}
+                      >
+                        {label("取消", "Cancel")}
+                      </button>
+                      <button
+                        className={`btn small ${confirming.kind === "services.stop" ? "danger solid" : "primary"}`}
+                        disabled={busy}
+                        onClick={() => void confirmAction()}
+                      >
+                        {label("确认", "Confirm")}
+                      </button>
+                    </div>
+                  ) : null}
+                  <div className="svc-fold" data-open={isSelected ? "" : undefined}>
+                    <div className="svc-fold-inner">
+                      {shownLog === row.name ? (
+                        <section className="service-log">
+                          <header className="svc-log-head">
+                            <span><Icon name="console" extra="xs" />{label("日志", "Logs")}</span>
+                            <span className="svc-log-tail">{label("最近 300 行", "Last 300 lines")}</span>
+                          </header>
+                          <pre tabIndex={0}>{logs || label("暂无输出", "No output")}</pre>
+                          <form
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              if (!selected) return;
+                              void run(async () => {
+                                if (preview)
+                                  setLogs((current) => current + "\n" + (marks ? "[demo] " : "") + input);
+                                else
+                                  await invoke("services.send", {
+                                    name: selected.name,
+                                    instanceId: selected.instanceId,
+                                    text: input + "\r",
+                                  });
+                                setInput("");
+                              });
+                            }}
+                          >
+                            <span className="svc-prompt" aria-hidden="true">›</span>
+                            <input
+                              className="input mono"
+                              aria-label={label("服务标准输入", "Service input")}
+                              placeholder={label("向服务发送一行输入", "Send a line to the service")}
+                              value={input}
+                              onChange={(event) => setInput(event.target.value)}
+                              maxLength={65535}
+                            />
+                            <button
+                              className="btn small outline"
+                              disabled={busy || selected?.manageable === false || !canControl || !input}
+                            >
+                              <Icon name="send" extra="sm" />
+                              {label("发送输入", "Send input")}
+                            </button>
+                          </form>
+                        </section>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
             {!rows.length ? (
-              <p className="small muted">
-                {label("没有服务记录", "No service records")}
-              </p>
+              <div className="svc-empty">
+                <span className="svc-empty-icon" aria-hidden="true"><Icon name="server" /></span>
+                <strong>{label("没有服务记录", "No service records")}</strong>
+                <p>{label("新建一个服务，或从下方保存的配置启动。", "Create a service, or start one from a saved configuration below.")}</p>
+              </div>
             ) : null}
           </div>
-          {confirm ? (
-            <div
-              className="service-confirm"
-              role="alertdialog"
-              aria-label={label("确认服务操作", "Confirm service action")}
-            >
-              <p>
-                {confirm.row.name} ·{" "}
-                {confirm.kind === "services.mode.set"
-                  ? confirm.mode === "detached"
-                    ? label(
-                        "将重启为后台进程，关闭会话后继续运行，并释放 PTY。",
-                        "Restart detached, release PTY, and continue after the session closes.",
-                      )
-                    : confirm.mode === "persist"
-                      ? label(
-                          "会话结束后继续运行。",
-                          "Continue after the session closes.",
-                        )
-                      : label(
-                          "恢复为会话生命周期。",
-                          "Restore session lifetime.",
-                        )
-                  : confirm.kind === "services.stop"
-                    ? label("停止此服务？", "Stop this service?")
-                    : label("重启此服务？", "Restart this service?")}
-              </p>
-              <button
-                className="btn small primary"
-                disabled={busy}
-                onClick={() => void confirmAction()}
-              >
-                {label("确认", "Confirm")}
-              </button>
-              <button
-                className="btn small"
-                onClick={() => setConfirm(undefined)}
-              >
-                {label("取消", "Cancel")}
-              </button>
-            </div>
-          ) : null}
-          {selected ? (
-            <section className="service-log">
-              <h4>
-                {selected.name} · {label("日志", "Logs")}
-              </h4>
-              <pre tabIndex={0}>{logs || label("暂无输出", "No output")}</pre>
-              <form
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void run(async () => {
-                    if (preview)
-                      setLogs((current) => current + "\n" + (marks ? "[demo] " : "") + input);
-                    else
-                      await invoke("services.send", {
-                        name: selected.name,
-                        instanceId: selected.instanceId,
-                        text: input + "\r",
-                      });
-                    setInput("");
-                  });
-                }}
-              >
-                <input
-                  className="input"
-                  aria-label={label("服务标准输入", "Service input")}
-                  value={input}
-                  onChange={(event) => setInput(event.target.value)}
-                  maxLength={65535}
-                />
-                <button
-                  className="btn small"
-                  disabled={busy || selected?.manageable === false || !canControl || !input}
-                >
-                  {label("发送输入", "Send input")}
-                </button>
-              </form>
-            </section>
-          ) : null}
           <LeftoverProcesses client={client} available={available} capabilities={capabilities} visible={visible} sessionId={sessionId} onAdopted={service => service ? setRows(current => [...current, service]) : void refresh()} />
-          <h4>{label("保存的配置", "Saved configurations")}</h4>
-          {!preview && !globalThis.ompStudioChrome?.saveServiceDefinition ? (
-            <p className="small muted">
-              {label(
-                "此环境不提供加密配置存储。可以直接创建服务。",
-                "Encrypted configuration storage is unavailable here. You can start services directly.",
-              )}
-            </p>
-          ) : null}
-          {definitions.map((row) => (
-            <div className="service-row" key={row.id}>
-              <button className="service-name" onClick={() => edit(row)}>
-                <b>{row.spec.name}</b>
-                <span className="small muted">
-                  {lifetimeLabel(row.spec.mode)} ·{" "}
-                  {restartLabel(row.spec.restart)}
-                </span>
-              </button>
-              <button
-                className="btn small primary"
-                disabled={busy || !canControl || !enabled}
-                onClick={() => {
-                  edit(row);
-                }}
-              >
-                {label("打开 / 启动…", "Open / start…")}
-              </button>
-              <button
-                className="btn small"
-                disabled={busy}
-                onClick={() =>
-                  void run(async () => {
-                    if (preview) {
-                      setDefinitions((current) =>
-                        current.filter((item) => item.id !== row.id),
-                      );
-                      return;
-                    }
-                    const result =
-                      await globalThis.ompStudioChrome?.removeServiceDefinition?.(
-                        {
-                          workspaceId: row.workspaceId,
-                          id: row.id,
-                          revision: row.revision,
-                        },
-                      );
-                    if (!result?.ok)
-                      throw new Error(result?.message ?? "Storage unavailable");
-                    setDefinitions(result.definitions);
-                  })
-                }
-              >
-                {label("删除配置", "Delete configuration")}
-              </button>
-            </div>
-          ))}
+          <section className="svc-saved" aria-label={label("保存的配置", "Saved configurations")}>
+            <header className="svc-section-head">
+              <h4>
+                <Icon name="save" extra="sm" />
+                {label("保存的配置", "Saved configurations")}
+                {definitions.length ? <span className="svc-count">{definitions.length}</span> : null}
+              </h4>
+              <p>{label("配置在本机加密保存；打开后可检查参数再启动。", "Encrypted on this device; open one to review it before starting.")}</p>
+            </header>
+            {!preview && !globalThis.ompStudioChrome?.saveServiceDefinition ? (
+              <p className="svc-note" role="note">
+                <Icon name="lock" extra="sm" />
+                {label(
+                  "此环境不提供加密配置存储。可以直接创建服务。",
+                  "Encrypted configuration storage is unavailable here. You can start services directly.",
+                )}
+              </p>
+            ) : null}
+            {definitions.length ? (
+              <ul className="svc-saved-list">
+                {definitions.map((row, index) => (
+                  <li className="svc-saved-row" key={row.id} style={{ "--i": Math.min(index, 8) } as CSSProperties}>
+                    <span className="svc-saved-icon" aria-hidden="true"><Icon name="file-code" extra="sm" /></span>
+                    <button className="service-name" onClick={() => edit(row)}>
+                      <b>{row.spec.name}</b>
+                      <span className="svc-meta">
+                        <code>{row.spec.command}</code>
+                      </span>
+                    </button>
+                    <span className="svc-saved-tags">
+                      <span className="chip xs gray">{lifetimeLabel(row.spec.mode)}</span>
+                      <span className="chip xs outline">{restartLabel(row.spec.restart)}</span>
+                    </span>
+                    <span className="svc-saved-actions">
+                      <button
+                        className="btn small primary"
+                        disabled={busy || !canControl || !enabled}
+                        data-tip={controlReason}
+                        onClick={() => {
+                          edit(row);
+                        }}
+                      >
+                        <Icon name="play" extra="sm" />
+                        {label("打开 / 启动…", "Open / start…")}
+                      </button>
+                      <button
+                        className="btn small danger"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(async () => {
+                            if (preview) {
+                              setDefinitions((current) =>
+                                current.filter((item) => item.id !== row.id),
+                              );
+                              return;
+                            }
+                            const result =
+                              await globalThis.ompStudioChrome?.removeServiceDefinition?.(
+                                {
+                                  workspaceId: row.workspaceId,
+                                  id: row.id,
+                                  revision: row.revision,
+                                },
+                              );
+                            if (!result?.ok)
+                              throw new Error(result?.message ?? "Storage unavailable");
+                            setDefinitions(result.definitions);
+                          })
+                        }
+                      >
+                        <Icon name="trash" extra="sm" />
+                        {label("删除配置", "Delete configuration")}
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="svc-saved-empty">
+                <Icon name="save" extra="sm" />
+                {label("还没有保存的配置。新建服务时选择「仅保存配置」即可留存。", "No saved configurations yet. Use “Save configuration only” when creating a service.")}
+              </p>
+            )}
+          </section>
           {form && visible ? (
             <WorkspaceDialog
               title={
