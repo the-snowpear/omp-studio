@@ -6,7 +6,7 @@ import { shortenHomePath } from "./conversation-sanitizer";
 import { SessionControlError } from "./session-control-service";
 import { projectJobActions } from "./job-actions";
 import { taskJobProgress } from "./job-service";
-import { cleanJobText, liveJobStream, outputTail } from "./job-output";
+import { cleanJobText, liveJobStream, outputTail, shellOutput } from "./job-output";
 import type { StudioOperatorStateSnapshot } from "../bridge-protocol";
 import { runtimeText } from "../locale";
 export * from "./job-output";
@@ -26,6 +26,8 @@ export async function inspectStudioJob(
 	}
 	const job = session.asyncJobManager?.getJob(jobId);
 	const ownerSessionId = session.sessionId;
+	// Read the same sanitized journal as proc://, then recheck the session and generation in refresh.
+	const primary = job && (!streamId || streamId === "out") ? await shellOutput(job, 128, true) : undefined;
 	const refresh = async (selected?: string) => {
 		if (!job) return;
 		await refreshWorkerJobStreams(job, selected);
@@ -46,12 +48,14 @@ export async function inspectStudioJob(
 	}
 	if (job) session.asyncJobManager?.widgets?.requestCaption(job);
 	const caption = job && session.asyncJobManager?.widgets?.caption(job);
-	const selectedId = streamId ?? liveJobStream(inspection.output, inspection.outputModified, inspection.streams)?.id;
+	const stdout = primary?.text ?? inspection.output;
+	const selectedId =
+		streamId ?? liveJobStream(stdout, primary?.modified ?? inspection.outputModified, inspection.streams)?.id;
 	if (!streamId && selectedId) await refresh(selectedId);
 	const stream = inspection.streams?.find(row => row.id === selectedId);
 	if (streamId && streamId !== "out" && !stream)
 		throw new SessionControlError("INVALID_ARGUMENT", "This output stream is no longer available");
-	const rawOutput = stream ? stream.tail() : inspection.output;
+	const rawOutput = stream ? stream.tail() : stdout;
 	const output = rawOutput === undefined ? "" : outputTail(cleanJobText(shortenHomePath(rawOutput)));
 	const command = inspection.command === undefined ? "" : cleanJobText(inspection.command).slice(0, MAX_COMMAND_CHARS);
 	const actions = job ? projectJobActions(job, true) : undefined;

@@ -9,6 +9,7 @@ import {
 } from "./generation-speed";
 import * as AIError from "@oh-my-pi/pi-ai/error";
 import { requestStall, watchRequestStall } from "./services/request-diagnostics-service";
+import { watchShellOutput } from "./services/job-output";
 import { readStudioPtyInputWaits } from "./services/job-inspect";
 import { readSessionCapabilities } from "./services/composer-mentions-service";
 import { MENTIONABLE_PRELUDES } from "../eval/mentionable-preludes";
@@ -248,9 +249,11 @@ export class StudioStateProjector {
 			};
 			// Widgets refresh in the background while shown; their registry pushes
 			// those repaints separately from job state changes.
+			const unsubscribeOutput = manager && watchShellOutput(manager, onJobsChanged);
 			const unsubscribeJobs = manager?.onJobsChanged(onJobsChanged) ?? (() => {});
 			const unsubscribeWidgets = manager?.widgets?.subscribe(onJobsChanged) ?? (() => {});
 			unsubscribeJobManager = () => {
+				unsubscribeOutput?.();
 				unsubscribeJobs();
 				unsubscribeWidgets();
 			};

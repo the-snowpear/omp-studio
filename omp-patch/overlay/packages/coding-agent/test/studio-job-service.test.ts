@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { AsyncJob } from "@oh-my-pi/pi-coding-agent/async/job-manager";
+import { AsyncJobManager, type AsyncJob } from "../src/async/job-manager";
+import { LineJournal, runJobOutputs } from "../src/async/job-output";
+import { inspectAsyncJob } from "../src/session/async-job-views";
+import { expiredJobTail, watchShellOutput } from "../src/studio/services/job-output";
 import {
 	StudioJobError,
 	StudioJobService,
@@ -138,6 +141,46 @@ function fixture(options: { confirm?: boolean; confirmationGate?: StudioJobConfi
 }
 
 describe("StudioJobService job tree and widgets", () => {
+	test("an & child streams its journal into the strip and inspector, then keeps only the owner's delivered tail", async () => {
+		const manager = new AsyncJobManager({ consumedResultEvictionMs: 5 });
+		const journal = new LineJournal();
+		const done = Promise.withResolvers<string>();
+		const changed = Promise.withResolvers<void>();
+		const stop = watchShellOutput(manager, changed.resolve);
+		const service = new StudioJobService(manager, { get: () => undefined });
+		const session = {
+			sessionId: "s",
+			asyncJobManager: manager,
+			inspectAsyncJob: (id: string) => inspectAsyncJob(manager, "Main", id),
+		} as unknown as AgentSession;
+		try {
+			const id = manager.register("bash", "node", () => done.promise, {
+				ownerId: "Main",
+				origin: "shellChild",
+				outputs: runJobOutputs(journal, undefined),
+			});
+			journal.push("first\nsecond\n");
+			await changed.promise;
+			expect(service.get(id).latestLine).toBe("second");
+			journal.push("third\n");
+			expect((await inspectStudioJob(session, id)).output).toBe("first\nsecond\nthird");
+			const uri = `proc://${id}/streams/0`;
+			manager.getJob(id)!.resultTail = { streamId: 0, uri, from: 3, lines: ["third"] };
+			done.resolve("exit 0");
+			await manager.waitForAll();
+			expect((await inspectStudioJob(session, id, "out")).output).toContain("third");
+			manager.consumeJobResults([id]);
+			for (let n = 0; n < 100 && manager.getJob(id); n++) await Bun.sleep(10);
+			expect(expiredJobTail(manager, "Main", id)?.text).toBe("third");
+			expect(expiredJobTail(manager, "Other", id)).toBeUndefined();
+			stop();
+			expect(expiredJobTail(manager, "Main", id)).toBeUndefined();
+		} finally {
+			done.resolve("exit 0");
+			stop();
+			await manager.dispose({ timeoutMs: 1000 });
+		}
+	});
 	test("follows redirected output, pins an explicit source and resumes the primary output when it flows", async () => {
 		let modified = 0;
 		const redirected = {

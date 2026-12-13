@@ -1,7 +1,7 @@
 {
   "upstreamCommit": "a5f826f1852f60006122faf97da8a784dee50396",
-  "patchsetVersion": "studio.7",
-  "patchsetDigest": "sha256:6059ecff636ba2412bcc6e82bed9c69a1ffeded1c4da565742f2113bb6c47dcf",
+  "patchsetVersion": "studio.8",
+  "patchsetDigest": "sha256:10b1fff14a09118e4c7cf629c52a729a71542b23810281a62069c5dc7abd45d8",
   "patches": [
     "0001-studio-cli-entry.patch",
     "0002-studio-session-runtime.patch",

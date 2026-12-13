@@ -21,7 +21,7 @@ import type { JobActionsView } from "../job-actions-protocol";
 import { nativeJobTaskRecord, projectJobActions } from "./job-actions";
 import type { JobWidgetView } from "../runtime-features-protocol";
 import { projectWorkTape, type WorkTapeDetails } from "../generated/contracts/work-tape";
-import { cleanJobText, liveJobStream } from "./job-output";
+import { cleanJobText, liveJobStream, shellLatestLine } from "./job-output";
 import { nativeShellStreams } from "../../tools/shell-steps";
 
 const MAX_ID_LENGTH = 512;
@@ -331,10 +331,15 @@ export class StudioJobService {
 		const summary = (job.resultText ?? job.errorText ?? "").trim();
 		let latestLine: string | undefined;
 		if (job.type === "bash" || job.type === "eval") {
-			const own = job.progressText;
 			const streams = job.process?.streams;
-			const live = streams && liveJobStream(own, job.process?.outputModified?.(), nativeShellStreams(streams));
-			const text = live?.tail() ?? job.resultTail?.fragment ?? job.resultTail?.lines.at(-1) ?? own;
+			const live =
+				streams && liveJobStream(job.progressText, job.process?.outputModified?.(), nativeShellStreams(streams));
+			const text =
+				job.resultTail?.fragment ??
+				job.resultTail?.lines.at(-1) ??
+				shellLatestLine(job) ??
+				live?.tail() ??
+				job.progressText;
 			if (text)
 				latestLine = cleanJobText(text.slice(-4096))
 					.trimEnd()
