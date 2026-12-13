@@ -14,6 +14,7 @@ import type { SettingsCtl } from "../settings/tabs";
 import {
   __resetAskConfirmationNoticeForTests,
   notifyAskConfirmation,
+  notifyBackgroundTaskEvent,
   notifyPlanReview,
   notifyTaskCompleted,
   notifyTurnError,
@@ -25,6 +26,7 @@ import { getPreviewUpdate } from "../preview/updatePreview";
 import { ActivityCenter } from "./ActivityCenter";
 import { DesktopShellBridge } from "./DesktopShellBridge";
 import { activityHub, type DesktopAttentionSnapshot, type DesktopShellAction } from "./activityStore";
+import { SERVICE_DISMISSALS_KEY } from "./serviceDismissals";
 import { useActivityCoordinator, type ActivityCoordinatorInput } from "./useActivityCoordinator";
 
 beforeEach(() => {
@@ -37,6 +39,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(SERVICE_DISMISSALS_KEY);
   activityHub.resetForTests();
   vi.restoreAllMocks();
 });
@@ -150,6 +153,46 @@ describe("ActivityCenter & unified notification hub", () => {
     // Background task states are localized in zh (not raw English "ready" / "running").
     expect(screen.getByText("就绪")).toBeTruthy();
     expect(screen.queryByText("ready")).toBeNull();
+  });
+
+  it("keeps a preview dismissal local across live language changes", () => {
+    localStorage.setItem(PREVIEW_MODE_STORAGE_KEY, "1");
+    const ui = (lang: "zh" | "en") => <PreviewModeProvider switchEnabled>
+      <I18nProvider forcedLanguage={lang}><ActivityCenter /></I18nProvider>
+    </PreviewModeProvider>;
+    const view = render(ui("zh"));
+    fireEvent.click(screen.getByRole("button", { name: /后台活动与通知/ }));
+    expect(screen.getByRole("button", { name: "忽略「worker-queue」的本次失败" })).toBeTruthy();
+    view.rerender(ui("en"));
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss failure for worker-queue" }));
+    view.rerender(ui("zh"));
+    expect(screen.queryByText("worker-queue")).toBeNull();
+    expect(screen.getByText("vite dev")).toBeTruthy();
+    expect(localStorage.getItem(SERVICE_DISMISSALS_KEY)).toBeNull();
+  });
+
+  it("acknowledges the matching failure only and suppresses delayed notices from the same launch", () => {
+    const failed = {
+      scopeKey: "local:ws", workspaceId: "ws", targetId: null, key: "service:web%3A1:dev",
+      kind: "service", label: "dev", state: "failed", active: false, failed: true,
+    } as const;
+    const remote = { ...failed, scopeKey: "ssh:ws", targetId: "ssh" };
+    const other = { ...failed, scopeKey: "local:other", workspaceId: "other" };
+    const job = { ...failed, kind: "job", key: "job:dev:1" } as const;
+    activityHub.setBackgroundTaskScope(failed.scopeKey, [failed, job]);
+    activityHub.setBackgroundTaskScope(remote.scopeKey, [remote]);
+    activityHub.setBackgroundTaskScope(other.scopeKey, [other]);
+    for (const task of [failed, remote, other, job]) {
+      activityHub.pushNotification({ kind: "backgroundTask", title: "Failed",
+        target: { targetId: task.targetId, workspaceId: task.workspaceId, focusKind: "background-task", itemKey: task.key } });
+    }
+    activityHub.dismissFailedService(failed);
+    notifyBackgroundTaskEvent({ zh: true, workspaceId: "ws" }, failed);
+    const snapshot = activityHub.getSnapshot();
+    expect(snapshot.backgroundTasks).toEqual([job, remote, other]);
+    expect(snapshot.errorCount).toBe(3);
+    expect(snapshot.inbox.map(item => item.read)).toEqual([false, false, false, true]);
+    expect(snapshot.unreadCount).toBe(3);
   });
 
   it("dedupes duplicate command.receipt failures across MDI windows and enforces sliding cooldown on turn completion", () => {

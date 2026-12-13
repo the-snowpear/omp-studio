@@ -65,6 +65,11 @@ export function DesktopShellBridge() {
   useEffect(() => preview ? undefined : connectAppUpdateStream(), [preview]);
 
   useEffect(() => {
+    window.addEventListener("storage", activityHub.syncServiceDismissals);
+    return () => window.removeEventListener("storage", activityHub.syncServiceDismissals);
+  }, []);
+
+  useEffect(() => {
     activityHub.setUpdateProgress(preview ? null : projectUpdateActivity(state, t));
   }, [preview, state, t]);
 

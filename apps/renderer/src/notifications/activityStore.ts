@@ -14,6 +14,7 @@
 import { openAppUpdateDialog } from "../settings/updateDialogState";
 import { componentPhaseLabel, displayUpdateMessage, type AppUpdateState } from "../settings/appUpdate";
 import type { I18nContextValue } from "../i18n";
+import { readServiceDismissals, rememberServiceDismissal, serviceFailureId, SERVICE_DISMISSALS_KEY, type ServiceLocation } from "./serviceDismissals";
 import type {
   DesktopAttentionSession,
   DesktopAttentionSnapshot,
@@ -71,6 +72,7 @@ export interface ActivityBackgroundTaskEntry {
   readonly failed: boolean;
   readonly previewUrl?: string;
   readonly startedAt?: number;
+  readonly endedAt?: number;
 }
 
 export interface ActivityUpdateProgress {
@@ -164,6 +166,7 @@ class ActivityHubStore {
   readonly #sessionScopes = new Map<string, readonly ActivitySessionEntry[]>();
   readonly #sessionScopeOwners = new Map<string, string>();
   readonly #taskScopes = new Map<string, readonly ActivityBackgroundTaskEntry[]>();
+  #dismissedServices = readServiceDismissals();
   readonly #ptyWaitScopes = new Map<string, number>();
   readonly #listeners = new Set<() => void>();
   #inbox: NotificationInboxItem[] = [];
@@ -246,6 +249,30 @@ class ActivityHubStore {
 
   clearBackgroundTaskScope(scopeKey: string): void {
     if (this.#taskScopes.delete(scopeKey)) this.#commit();
+  }
+
+  isServiceDismissed(location: ServiceLocation, taskKey: string): boolean {
+    return this.#dismissedServices.has(serviceFailureId(location, taskKey));
+  }
+
+  dismissFailedService(task: ActivityBackgroundTaskEntry): void {
+    if (task.kind !== "service" || task.active || !task.failed) return;
+    this.#applyDismissals(rememberServiceDismissal(this.#dismissedServices, serviceFailureId(task, task.key)));
+  }
+
+  syncServiceDismissals = (event: StorageEvent): void => {
+    if (event.key === SERVICE_DISMISSALS_KEY || event.key === null) this.#applyDismissals(readServiceDismissals());
+  };
+
+  #applyDismissals(dismissed: Set<string>): void {
+    this.#dismissedServices = dismissed;
+    this.#inbox = this.#inbox.map(item => {
+      const target = item.target;
+      if (!item.read && item.kind === "backgroundTask" && target?.focusKind === "background-task"
+        && target.itemKey && this.isServiceDismissed(target, target.itemKey)) return { ...item, read: true };
+      return item;
+    });
+    this.#commit();
   }
 
   setUpdateProgress(progress: ActivityUpdateProgress | null): void {
@@ -420,6 +447,7 @@ class ActivityHubStore {
   }
 
   resetForTests(): void {
+    this.#dismissedServices = readServiceDismissals();
     this.#sessionScopes.clear();
     this.#sessionScopeOwners.clear();
     this.#taskScopes.clear();
@@ -460,7 +488,12 @@ class ActivityHubStore {
     );
 
     const backgroundTasks: ActivityBackgroundTaskEntry[] = [];
-    for (const rows of this.#taskScopes.values()) backgroundTasks.push(...rows);
+    for (const rows of this.#taskScopes.values()) {
+      for (const task of rows) {
+        if (task.kind === "service" && !task.active && task.failed && this.isServiceDismissed(task, task.key)) continue;
+        backgroundTasks.push(task);
+      }
+    }
 
     let runningCount = 0;
     let waitingCount = 0;
@@ -546,8 +579,13 @@ function sameTaskList(a: readonly ActivityBackgroundTaskEntry[], b: readonly Act
     if (
       left.key !== right.key
       || left.state !== right.state
+      || left.targetId !== right.targetId
+      || left.workspaceId !== right.workspaceId
+      || left.previewUrl !== right.previewUrl
       || left.active !== right.active
       || left.failed !== right.failed
+      || left.startedAt !== right.startedAt
+      || left.endedAt !== right.endedAt
       || left.label !== right.label
     ) {
       return false;

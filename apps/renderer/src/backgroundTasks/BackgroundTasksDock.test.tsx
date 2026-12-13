@@ -5,6 +5,8 @@ import type { OperatorStateSnapshot } from "@omp-studio/studio-protocol";
 import { I18nProvider } from "../i18n";
 import { PreviewModeProvider, PreviewSurface } from "../preview/PreviewContext";
 import { activityHub } from "../notifications/activityStore";
+import { ActivityCenter } from "../notifications/ActivityCenter";
+import { SERVICE_DISMISSALS_KEY } from "../notifications/serviceDismissals";
 import { PREVIEW_MODE_STORAGE_KEY } from "../preview/mode";
 import { WORKBENCH_PANELS } from "../panels/registry";
 import { DockProvider, useDock } from "../dock/DockContext";
@@ -119,6 +121,65 @@ it("refreshes a folded native-window summary while the main document is hidden",
     await act(async () => { nativeHidden = false; nativeDocument.dispatchEvent(new Event("visibilitychange")); });
     expect(read).toHaveBeenCalledTimes(3);
   } finally { cleanup(); frame.remove(); }
+});
+
+it("dismisses only the failed service launch across polls and renderer restarts", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  const syncAttention = vi.fn();
+  vi.stubGlobal("ompStudioChrome", { syncAttention });
+  const client = { command: vi.fn() } as unknown as StudioClient;
+  const service = {
+    name: "notes-preview", instanceId: "web:one", ownerId: "notes", state: "exited" as const,
+    startedAt: 1000, exitedAt: 36600, exitCode: 1, restartCount: 0, outputBytes: 0, mode: "session" as const,
+  };
+  const read = vi.spyOn(serviceCommands, "invokeServiceCommand").mockResolvedValue({ enabled: true, services: [service] });
+  const store = new DockStore(null);
+  store.dispatch({ type: "card", panel: "jobs", collapsed: true });
+  const ui = (scopeKey: string, lang: "zh" | "en") => (
+    <I18nProvider forcedLanguage={lang}><PreviewModeProvider switchEnabled={false}>
+      <ActivityCenter />
+      <DockProvider definitions={WORKBENCH_PANELS} store={store}>
+        <TaskSummary />
+        <BackgroundTasksDock client={client} sessionId="notes" scopeKey={scopeKey} available jobsReady={false}
+          workbenchVisible canListServices canStopServices={false} canCancelJobs={false} />
+      </DockProvider>
+    </PreviewModeProvider></I18nProvider>
+  );
+  try {
+    const view = render(ui("epoch-1", "zh"));
+    await act(async () => {});
+    const trigger = screen.getByRole("button", { name: /后台活动与通知/ });
+    fireEvent.click(trigger);
+    expect(screen.getByText("notes-preview")).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /后台活动/ }).textContent).toBe("后台活动1");
+    expect(screen.getByText("35s")).toBeTruthy();
+    view.rerender(ui("epoch-1", "en"));
+    expect(screen.getByRole("button", { name: "Dismiss failure for notes-preview" })).toBeTruthy();
+    view.rerender(ui("epoch-1", "zh"));
+    fireEvent.click(screen.getByRole("button", { name: "忽略「notes-preview」的本次失败" }));
+    expect(screen.getByText("当前没有进行中的后台任务")).toBeTruthy();
+    expect(trigger.querySelector(".ac-trigger-badges")).toBeNull();
+    expect(syncAttention).toHaveBeenLastCalledWith(expect.objectContaining({ errorCount: 0 }));
+    // History stays available in the original dock, without a stop or delete.
+    expect(screen.getByLabelText(/Background tasks.*1 失败/)).toBeTruthy();
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(activityHub.getSnapshot().errorCount).toBe(0);
+    view.unmount();
+    activityHub.resetForTests();
+    render(ui("epoch-2", "zh"));
+    await act(async () => {});
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(activityHub.getSnapshot().backgroundTasks).toHaveLength(0);
+    read.mockResolvedValue({ enabled: true, services: [{ ...service, instanceId: "web:two", state: "failed" }] });
+    await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+    expect(activityHub.getSnapshot().errorCount).toBe(1);
+    expect(read.mock.calls.every(([, kind]) => kind === "services.list")).toBe(true);
+    expect(client.command).not.toHaveBeenCalled();
+  } finally {
+    localStorage.removeItem(SERVICE_DISMISSALS_KEY);
+  }
 });
 
 it("shows an unreadable folded summary for an unavailable session instead of loading", () => {

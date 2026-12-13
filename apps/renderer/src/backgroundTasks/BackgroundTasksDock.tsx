@@ -171,6 +171,7 @@ export function BackgroundTasksDock({ client, snapshot, sessionId, workspaceName
         failed: row.failed,
         ...(row.kind === "service" && row.service.previewUrl ? { previewUrl: row.service.previewUrl } : {}),
         ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
+        ...(row.endedAt === undefined ? {} : { endedAt: row.endedAt }),
       })),
     );
     const prev = previousTasksRef.current;

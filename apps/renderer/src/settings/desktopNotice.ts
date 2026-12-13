@@ -294,6 +294,7 @@ export function notifyBackgroundTaskEvent(
 ): void {
   const { zh, workspaceName, sessionTitle, workspaceId, sessionId, targetId, activeSession } = context;
   const isService = task.kind === "service";
+  if (isService && task.failed && activityHub.isServiceDismissed(context, task.key)) return;
   const head = titleWithProject(
     task.failed
       ? (isService ? (zh ? "后台服务异常" : "Background service failed") : (zh ? "后台任务失败" : "Background job failed"))

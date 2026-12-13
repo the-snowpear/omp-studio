@@ -80,7 +80,7 @@ export function buildBackgroundTasks(
 }
 
 /** Missing settlement times stay unknown rather than growing after completion. */
-export function taskDuration(task: BackgroundTask, now: number): string {
+export function taskDuration(task: Pick<BackgroundTask, "active" | "startedAt" | "endedAt">, now: number): string {
   const end = task.active ? now : task.endedAt;
   if (task.startedAt === undefined || end === undefined || !Number.isFinite(end)) return "—";
   const seconds = Math.max(0, Math.floor((end - task.startedAt) / 1000));

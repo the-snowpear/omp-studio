@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - 侧栏把分叉出的对话收在来源会话下，用连线标出来路，可整支折叠；分叉行的右键菜单可把它移出所在分支，之后也能移回。
   Nest forked conversations under their source in the sidebar with connector lines and collapsible families; a fork's context menu moves it out of its family and back again.
 
+### Fixed
+
+- 后台活动中可忽略某次服务失败。重启后该提醒保持隐藏，服务历史和日志仍可查看。同一次失败只计数一次，已结束任务的时长不再增长。（#106）
+  Dismiss a failed service run in the Activity Center across restarts while keeping its history and logs. Count each failure once and freeze elapsed time when a task ends. (#106)
+
 ## [0.2.16] - 2026-12-11
 
 ### Added
