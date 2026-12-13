@@ -11,7 +11,7 @@ import type {
   ClientQueryResponse,
   ClientSelection,
   ClientTransport,
-  CommandName,
+  CommandName, ConversationSubmission, OutboxEntry, OutboxControl, QueryInput,
   CommandReceipt,
   CommandRequestId,
   CommandResult,
@@ -119,6 +119,14 @@ export interface StudioHostClientFacadeOptions {
   readonly commands?: HostSemanticCommandService;
   /** Optional OMP models.yml / config / login adapter. */
   readonly models?: HostModelsService;
+  readonly conversations?: {
+    list(): readonly OutboxEntry[];
+    submit(owner: object, input: ConversationSubmission): OutboxEntry;
+    stage(owner: object, input: QueryInput<"conversation.image.stage">): { staged: boolean };
+    control(owner: object, input: OutboxControl): OutboxEntry;
+    subscribe(listener: (entry: OutboxEntry) => void): Unsubscribe;
+    disconnect(owner: object): void;
+  };
   readonly evaluations?: EvaluationCoordinator;
   readonly artifacts?: import("./services.js").HostArtifactService;
   /** Optional configured skills/plugins inventory adapter. */
@@ -166,7 +174,7 @@ const DEDUPE_KEY_CAPACITY = 512;
 const SUBSCRIPTION_CLOSE_ORDER = [
   "connection", "publication", "conversation", "conversationResync", "telemetry",
   "btw", "computer", "residents", "residentTerminalOutcomes", "interaction",
-  "gitProgress", "evaluations", "gitExternal", "githubProgress",
+  "gitProgress", "outbox", "evaluations", "gitExternal", "githubProgress",
 ] as const;
 
 /** FIFO trim for insertion-ordered dedupe sets; mirrors `CommandRegistry#evictOldest`. */
@@ -269,6 +277,9 @@ export class StudioHostClientFacade implements ClientTransport {
         for (const entry of outcomes) this.#emitLedgerReceipt(entry);
       });
     }
+    this.#subscriptions.outbox = this.#options.conversations?.subscribe(entry => {
+      this.#bus.emit({ kind: "conversation.outbox.changed", runtimeEpoch: null, stateVersion: null, entry });
+    });
     this.#evaluations.bindEvents();
     this.#runtime.bindStreams();
     this.#workspace.bindEvents();
@@ -291,6 +302,7 @@ export class StudioHostClientFacade implements ClientTransport {
     const snapshot = this.#runtime.currentSnapshotRef();
     const connection = this.#runtime.connectionForBootstrap();
     const base: ClientBootstrapBase = {
+      ...(this.#options.conversations && { conversationSubmit: true as const }),
       contractVersion: CLIENT_CONTRACT_VERSION,
       authority: { ...this.#options.authority },
       runtime: connection,
@@ -331,6 +343,11 @@ export class StudioHostClientFacade implements ClientTransport {
   }
 
   async #dispatchQuery(request: ClientQueryRequest): Promise<ClientQueryResponse> {
+    const conversations = this.#options.conversations;
+    if (conversations && request.queryName === "conversation.outbox.get")
+      return { ok: true, queryName: request.queryName, result: conversations.list() };
+    if (conversations && request.queryName === "conversation.image.stage")
+      return { ok: true, queryName: request.queryName, result: conversations.stage(this, request.input as QueryInput<"conversation.image.stage">) };
     const domain = [this.#history, this.#models, this.#workspace, this.#evaluations].find(handler => handler.handlesQuery(request.queryName));
     return (domain ?? this.#runtime).query(request) as Promise<ClientQueryResponse>;
   }
@@ -363,6 +380,11 @@ export class StudioHostClientFacade implements ClientTransport {
     if (this.#options.timeTravel?.isRestoring() && request.commandName !== "timeTravel.settings.set" && request.commandName !== "timeTravel.cleanup" && request.commandName !== "core.abort") {
       throw unavailableError("Time Travel restore is in progress; wait for it to finish");
     }
+    const conversations = this.#options.conversations;
+    if (conversations && request.commandName === "conversation.submit")
+      return this.#commandLocalTask(request, () => conversations.submit(this, request.input as ConversationSubmission));
+    if (conversations && request.commandName === "conversation.outbox.control")
+      return this.#commandLocalTask(request, () => conversations.control(this, request.input as OutboxControl));
     const domain = [this.#history, this.#models, this.#workspace, this.#evaluations].find(handler => handler.handlesCommand(request.commandName));
     return (domain ?? this.#runtime).command(request) as Promise<ClientCommandAccepted>;
   }
@@ -407,10 +429,13 @@ export class StudioHostClientFacade implements ClientTransport {
     return this.#bus.subscribe(scope, listener);
   }
 
+  pauseOutbox(): void { this.#options.conversations?.disconnect(this); }
+
   /** Close the client session only: subscriptions are dropped, Host/Runtime keep running. */
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
+    this.#options.conversations?.disconnect(this);
     this.#readLifetime.abort();
     for (const name of SUBSCRIPTION_CLOSE_ORDER) {
       this.#subscriptions[name]?.call(this);

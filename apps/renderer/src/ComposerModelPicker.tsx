@@ -453,6 +453,8 @@ export function ComposerModelPicker({
   snapshot,
   can,
   canStartSession = false,
+  planSelected = false,
+  onPlanModel,
   draftEditable = false,
   draftPreset,
   onDraftPresetChange,
@@ -474,6 +476,8 @@ export function ComposerModelPicker({
   /** Explicit selection may start or resume the viewed session. */
   canStartSession?: boolean;
   /** New drafts keep model and thinking choices local until the first prompt. */
+  planSelected?: boolean;
+  onPlanModel?: (preset: DraftSessionPreset | undefined) => void;
   draftEditable?: boolean;
   draftPreset?: DraftSessionPreset;
   onDraftPresetChange?: (preset: DraftSessionPreset) => void;
@@ -595,10 +599,18 @@ export function ComposerModelPicker({
     [data, allowConfigured],
   );
 
-  // 草稿尚未绑定 Runtime，只展示默认角色；不改 snapshot 或已验证模型目录。
+  const planRole = data?.roles.find(role => role.id === "plan" && role.primary.trim());
+  useLayoutEffect(() => {
+    if (!onPlanModel) return;
+    const thinking = asThinkingSelector(planRole?.thinking);
+    onPlanModel(planRole ? { model: { selector: planRole.primary, roleId: "plan" }, ...(thinking && { thinking }) } : undefined);
+  }, [onPlanModel, planRole?.primary, planRole?.thinking]);
+  const automaticPlan = planSelected && !draftPreset?.model && planRole;
+  const source = draftPreset?.model ? (zh ? "手选" : "Manual") : automaticPlan ? (zh ? "Plan 角色" : "Plan role") : (zh ? "自动" : "Auto");
   const pick = useMemo(
     () => {
       if (preview) return previewPick;
+      if (automaticPlan) return pickWith("plan", automaticPlan.primary, draftPreset?.thinking ?? asThinkingSelector(automaticPlan.thinking));
       if (draftEditable && draftPreset?.model) {
         const { roleId, selector } = draftPreset.model;
         const configured = data?.roles.find(role => role.id === roleId && role.primary === selector)?.thinking;
@@ -610,11 +622,10 @@ export function ComposerModelPicker({
           ? pickWith(current.roleId, current.selector, draftPreset.thinking)
           : current;
       }
-      const fallback = data?.roles.find(role => role.id === "default" && role.primary)
-        ?? data?.roles.find(role => role.primary);
+      const fallback = data?.roles.find(role => role.id === "default" && role.primary);
       return fallback ? pickWith(fallback.id, fallback.primary, draftPreset?.thinking ?? fallback.thinking) : null;
     },
-    [preview, previewPick, snapshot, data, draftPreset, draftEditable],
+    [preview, previewPick, snapshot, data, draftPreset, draftEditable, automaticPlan],
   );
   const modelReady = preview || draftEditable || can("session.model.set") || canStartSession;
   const thinkingReady = preview || draftEditable || can("session.thinking.set");
@@ -791,7 +802,7 @@ export function ComposerModelPicker({
           }}
         >
           <Icon name="cpu" extra="sm cmp-compact-icon" />
-          <span className="cmp-pill-label">{modelLabel}</span>
+          <span className="cmp-pill-label">{modelLabel}{!preview && (planSelected || draftPreset?.model) ? ` · ${source}` : ""}</span>
           {modelSpeed ? <span className="chip gray xs" aria-label={t("sampling.currentSpeed")}>{modelSpeed}</span> : null}
           {taskModel ? (
             <span
@@ -843,6 +854,11 @@ export function ComposerModelPicker({
                   note: t("composer.taskModelNote"),
                 }
               : {
+                  ...(draftEditable && onDraftPresetChange && { inheritOption: {
+                    label: zh ? "恢复自动选择" : "Restore automatic selection",
+                    selected: !draftPreset?.model && !draftPreset?.thinking,
+                    onChoose: () => { closeAll(); onDraftPresetChange({}); },
+                  } }),
                   isRoleSelected: (role: ModelRoleRecord) => pick?.roleId === role.id,
                   isModelSelected: (selector: string) => pick?.selector === selector,
                   onChooseRole: chooseRole,

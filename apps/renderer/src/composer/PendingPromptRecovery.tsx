@@ -10,6 +10,7 @@ import type { ComposerSnapshot } from "./types";
 interface RecoveryProps {
   book: ComposerDraftBook;
   owner: string;
+  active?: ReadonlySet<string>;
   commands: Readonly<Record<string, CommandState>>;
   sending: boolean;
   hasDraft: boolean;
@@ -18,7 +19,7 @@ interface RecoveryProps {
   onRestore: (value: ComposerSnapshot) => boolean;
 }
 
-export function PendingPromptRecovery({ book, owner, commands, sending, hasDraft, previewText, demoMark, onRestore }: RecoveryProps) {
+export function PendingPromptRecovery({ book, owner, commands, active, sending, hasDraft, previewText, demoMark, onRestore }: RecoveryProps) {
   const { resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const presence = useSyncExternalStore(book.subscribePresence, book.getPresenceSnapshot);
@@ -28,6 +29,7 @@ export function PendingPromptRecovery({ book, owner, commands, sending, hasDraft
     for (const key of keys) if (commands[key]?.status === "completed") book.deleteDraft(key);
   }, [book, keys, commands]);
   const pending = keys.filter(id => {
+    if (active?.has(id)) return false;
     const status = commands[id]?.status;
     return status === undefined || status === "outcome_unknown" || status === "rejected" || status === "failed";
   });

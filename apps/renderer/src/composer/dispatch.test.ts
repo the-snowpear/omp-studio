@@ -9,7 +9,6 @@ import {
   composerPromptEnabled,
   composerQueueEnabled,
   composerRunningForTarget,
-  createComposerDispatchGate,
   promptTargetChanged,
   visibleQueuedMessages,
 } from "./dispatch";
@@ -346,37 +345,4 @@ describe("send target recheck after session.create", () => {
     expect(promptTargetChanged({ sent: { selectedSessionId: "sess-a" }, current: { selectedSessionId: "sess-new" }, createdSessionId: "sess-new" })).toBe(true);
     expect(promptTargetChanged({ sent: { selectedSessionId: "sess-a", selectedThreadId: "t-a" }, current: { selectedSessionId: "sess-a", selectedThreadId: "t-b" } })).toBe(true);
   });
-});
-
-it("keeps the second draft unsent while the first prompt waits for session creation", async () => {
-  const gate = createComposerDispatchGate();
-  let completeCreate!: () => void;
-  const creation = new Promise<void>(resolve => { completeCreate = resolve; });
-  const sent: string[] = [];
-  const send = async (message: string) => {
-    if (!gate.tryEnter()) return false;
-    try { await creation; sent.push(message); return true; }
-    finally { gate.leave(); }
-  };
-  const first = send("first");
-  // Same-frame submission is blocked before React can publish sending=true.
-  expect(await send("second")).toBe(false);
-  expect(composerPromptEnabled({ textReady: true, running: false, sending: true, pendingInteraction: false, promptChannelReady: false, sessionCreating: true, newConversation: true })).toBe(false);
-  expect(sent).toEqual([]);
-  completeCreate();
-  expect(await first).toBe(true);
-  expect(await send("second")).toBe(true);
-  expect(sent).toEqual(["first", "second"]);
-});
-
-it("releases dispatch ownership after a failed creation so the draft can be retried", async () => {
-  const gate = createComposerDispatchGate();
-  expect(gate.tryEnter()).toBe(true);
-  const failed = async () => {
-    try { await Promise.reject(new Error("session.create failed")); }
-    finally { gate.leave(); }
-  };
-  await expect(failed()).rejects.toThrow("session.create failed");
-  expect(gate.tryEnter()).toBe(true);
-  gate.leave();
 });

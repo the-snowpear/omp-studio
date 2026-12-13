@@ -1,5 +1,6 @@
 import { createTimeTravelPort } from "./time-travel-port.js";
 import { ProjectReadServices } from "./project-read-services.js";
+import { ConversationCoordinator } from "./conversation-coordinator.js";
 import { evaluationsFor, closeEvaluations } from "./evaluation-workspace.js";
 import { artifactLibraryForProfile } from "./artifact-library.js";
 import { runtimeMediaFilesForLibrary } from "./runtime-media-files.js";
@@ -570,6 +571,7 @@ function cacheSessionReadManifests(context: FacadeContext, session: DesktopRunti
 interface FacadeContext extends SessionForwarders {
   readonly projectReads: ProjectReadServices;
   /** All conversation facades share the Host-owned durable evaluation service. */
+  readonly conversations: ConversationCoordinator;
   readonly evaluationOwner: object;
   /** Private, profile-bound maintenance shared by every conversation facade. */
   readonly sessionPurge: SessionPurgeMaintenancePort;
@@ -1107,6 +1109,7 @@ function buildFacade(context: FacadeContext): { readonly facade: StudioHostClien
           }),
     commands: runtimeCommandService,
     artifacts: artifactLibraryForProfile(context.profileDirectory),
+    conversations: context.conversations,
     evaluations: evaluationsFor(context.evaluationOwner, {
       revealDirectory: seams.revealDirectory,
       profileDirectory: context.profileDirectory,
@@ -1366,6 +1369,7 @@ async function openSessionContext(root: FacadeContext, scope?: import("@omp-stud
   });
   return {
     get hasPendingCommands() { return facade.hasPendingCommands; },
+    pauseOutbox: () => facade.pauseOutbox(),
     async bootstrap() {
       if (!workspace.current && root.seams.workspaces) await facade.query({ queryName: "projects.list", input: {} });
       const snapshot = await facade.bootstrap();
@@ -1640,7 +1644,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     if (this.#facadeContext.startup.pending) return desktopText("Runtime 正在准备，请完成后重启更新", "Runtime is starting up; wait until it finishes before restarting to update");
     if (this.#facade.runtimeInstallInProgress) return desktopText("Runtime 更新尚未完成，请完成后重启更新", "Runtime update is still in progress; wait until it finishes before restarting to update");
     if (this.#facade.hasPendingCommands) return desktopText("仍有命令未完成，请完成后重启更新", "Commands are still running; wait until they finish before restarting to update");
-    if ([...this.#contexts].some(context => context.hasPendingCommands)) return desktopText("仍有客户端操作未完成", "Client operations are still running");
+    if (this.#facadeContext.conversations.pending || [...this.#contexts].some(context => context.hasPendingCommands)) return desktopText("仍有客户端操作未完成", "Client operations are still running");
     if (this.#runtimeSession?.updateRestartBlocker) return this.#runtimeSession.updateRestartBlocker();
     const residents = this.#runtimeSession?.listResidents?.().residents;
     if (residents?.some(row => row.phase === "running" || row.phase === "compacting")) return desktopText("任务仍在运行，请完成后重启更新", "Tasks are still running; wait until they finish before restarting to update");
@@ -1849,6 +1853,7 @@ class DesktopHostCompositionImpl implements DesktopHostComposition {
     }
     await runCleanup(() => this.#facade.close());
     await runCleanup(() => startupSettled);
+    await runCleanup(() => this.#facadeContext.conversations.close());
     await runCleanup(() => closeEvaluations(this.#facadeContext.evaluationOwner));
     await runCleanup(() => this.#facadeContext.projectReads.dispose());
     await runCleanup(() => this.#attachSession(undefined));
@@ -1931,6 +1936,7 @@ export async function createDesktopHostComposition(options: DesktopCompositionOp
       const authority = authorityIdentityFromLease(lease);
       const facadeContext: FacadeContext = {
         projectReads: new ProjectReadServices(),
+        conversations: new ConversationCoordinator(scope => openSessionContext(facadeContext, scope)),
         evaluationOwner: {},
         sessionFileOperations: new Map(),
         projectMoving: { current: false },

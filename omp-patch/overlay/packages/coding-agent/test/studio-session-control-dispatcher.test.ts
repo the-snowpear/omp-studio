@@ -138,6 +138,10 @@ function fixture() {
 	const serviceCalls: string[] = [];
 	let shutdownRequests = 0;
 	const modes = {
+		prepareTurn: async (mode: string, _text: string, apply: () => Promise<void>) => {
+			await apply();
+			serviceCalls.push(`mode:${mode}`);
+		},
 		state: () => ({}),
 		onChange: () => () => {},
 		dispose: () => {},
@@ -162,6 +166,7 @@ function fixture() {
 		},
 	};
 	const models = {
+		applyForTurn: async (model: string) => { serviceCalls.push(`model:${model}`); },
 		state: () => undefined,
 		// The projector reads the Task subagent pill and subscribes to switches:
 		// a partial `models` fake would throw while building any snapshot.
@@ -415,6 +420,17 @@ test("rewind conflicts retain their code after acceptance; compaction rejects be
 });
 
 describe("WP-021/022/023/024/025 Studio Bridge dispatcher", () => {
+	test("turn.submit applies one frozen selection and rejects a rebound target", async () => {
+		const { session, serviceCalls, dispatcher, request, frames } = fixture();
+		const turn = { kind: "turn.submit", sessionId: session.sessionId, mode: "plan", model: "test/picked", manual: true, text: "inspect" } as const;
+		await dispatcher.dispatch(request("turn-1", turn));
+		expect((frames.at(-1)!.body as StudioReceipt).status).toBe("completed");
+		expect(serviceCalls.slice(0, 2)).toEqual(["model:test/picked", "mode:plan"]);
+		await dispatcher.dispatch(request("turn-2", { ...turn, sessionId: "wrong" }));
+		expect((frames.at(-1)!.body as StudioReceipt).status).toBe("failed");
+		expect(serviceCalls.filter(call => call === "mode:plan")).toHaveLength(1);
+	});
+
 	test("abort keeps the loop paused when an earlier prompt finishes late", async () => {
 		const { session, loop, dispatcher, projector, request } = fixture();
 		const entered = Promise.withResolvers<void>();

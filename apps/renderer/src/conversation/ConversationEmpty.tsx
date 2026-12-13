@@ -447,9 +447,7 @@ function AgentWelcome({
         <p className="ce-sub ce-anim" style={{ ["--beat" as string]: 4 }}>
           {preview && marks
             ? t("home.previewSubtitle")
-            : runtimeConnected
-              ? t("home.readySubtitle")
-              : t("home.disconnectedSubtitle")}
+            : t("home.readySubtitle")}
         </p>
       </div>
 

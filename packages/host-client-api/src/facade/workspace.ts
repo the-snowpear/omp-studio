@@ -46,7 +46,7 @@ const QUERY_NAMES: ReadonlySet<QueryName> = new Set([
   "fs.file.readText", "fs.file.readChunk", "workspace.file.inspect",
   "workspace.file.readText", "workspace.file.readChunk", "workspace.paths.resolve",
   "workspace.fileTree", "git.toolchain.get", "git.repository.get",
-  "git.repository.summary", "git.diff.get", "git.branches.list",
+  "git.repository.head", "git.repository.changesSummary", "git.repository.summary", "git.diff.get", "git.branches.list",
   "git.worktrees.list", "git.remotes.list", "git.log.list",
   "git.commit.changes", "git.commit.diff", "gitlab.repositories.list",
   "gitlab.auth.get", "gitlab.items.list", "gitlab.items.get",
@@ -214,6 +214,13 @@ export class WorkspaceFacade {
       case "git.repository.get": {
         const service = this.#requireGit(request.queryName);
         return { ok: true, queryName: request.queryName, result: await service.repository(request.input as { readonly workspaceId: WorkspaceId }) } as ClientQueryResponse;
+      }
+      case "git.repository.head":
+      case "git.repository.changesSummary": {
+        const service = this.#requireGit(request.queryName);
+        const read = request.queryName === "git.repository.head" ? service.head : service.changesSummary;
+        if (!read) throw unavailableError("Git context is unavailable on this Host");
+        return { ok: true, queryName: request.queryName, result: await read.bind(service)(request.input as { workspaceId: WorkspaceId }) } as ClientQueryResponse;
       }
       case "git.repository.summary": {
         const service = this.#requireGit(request.queryName);

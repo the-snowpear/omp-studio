@@ -6,13 +6,15 @@ import { hostErrorMessage, waitReceipt } from "../hostError";
 import type { useGitRepository } from "./useGitRepository";
 import { switchBlockedFilesOf, type SwitchBlockedFile } from "./branchSwitchErrors";
 
-export function useWorkbenchBranches({ client, gitWorkspaceId, realGit, preview, running, interactionPending }: { client: StudioClient; gitWorkspaceId: WorkspaceId | undefined; realGit: ReturnType<typeof useGitRepository>; preview: boolean; running: boolean; interactionPending: boolean }) {
+export function useWorkbenchBranches({ client, gitWorkspaceId, realGit, contextBranchMenuOpen, setContextBranchMenuOpen, preview, running, interactionPending }: {
+  contextBranchMenuOpen: boolean;
+  setContextBranchMenuOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  client: StudioClient; gitWorkspaceId: WorkspaceId | undefined; realGit: ReturnType<typeof useGitRepository>; preview: boolean; running: boolean; interactionPending: boolean }) {
   const { t, resolvedLanguage } = useI18n();
   const zh = resolvedLanguage === "zh";
   const zhRef = useRef(zh);
   zhRef.current = zh;
   const { window } = useConversationDom();
-  const [contextBranchMenuOpen, setContextBranchMenuOpen] = useState(false);
   const [rawBranchListState, setRawBranchListState] = useState<{ workspaceId?: WorkspaceId | undefined; status: "idle" | "loading" | "ready" | "error"; branches: ReadonlyArray<GitBranchRecord>; error?: string }>({ status: "idle", branches: [] });
   const [rawBranchSwitch, setRawBranchSwitch] = useState<{ workspaceId: WorkspaceId; name: string } | undefined>(undefined);
   const [branchNotice, setBranchNotice] = useState<{ tone: "ok" | "error"; text: string } | undefined>(undefined);
@@ -98,8 +100,8 @@ export function useWorkbenchBranches({ client, gitWorkspaceId, realGit, preview,
   };
   useEffect(() => {
     if (!contextBranchMenuOpen || preview || gitWorkspaceId === undefined) return;
-    if (branchListState.status === "idle" && realGit.repository?.isRepository) void loadBranches();
-  }, [branchListState.status, contextBranchMenuOpen, gitWorkspaceId, loadBranches, preview, realGit.repository?.isRepository]);
+    if (branchListState.status === "idle") void loadBranches();
+  }, [branchListState.status, contextBranchMenuOpen, gitWorkspaceId, loadBranches, preview]);
   useEffect(() => {
     if (branchNotice === undefined) return;
     const timer = window.setTimeout(() => setBranchNotice(undefined), 4_000);
@@ -266,5 +268,5 @@ export function useWorkbenchBranches({ client, gitWorkspaceId, realGit, preview,
       if (generation === actionGeneration.current) setSwitchCommitBusy(false);
     }
   };
-  return { contextBranchMenuOpen, setContextBranchMenuOpen, branchListState, branchSwitchName, branchNotice, pendingBranchAction, createBranchOpen, setCreateBranchOpen, createBranchName, setCreateBranchName, createBranchBusy, createBranchError, switchBlock, switchCommitMessage, setSwitchCommitMessage, switchCommitBusy, switchCommitError, loadBranches, openCreateBranch, localBranches, remoteBranches, branchActionDeferred, requestBranchSwitch, createBranch, cancelSwitchBlock, submitSwitchCommit };
+  return { branchListState, branchSwitchName, branchNotice, pendingBranchAction, createBranchOpen, setCreateBranchOpen, createBranchName, setCreateBranchName, createBranchBusy, createBranchError, switchBlock, switchCommitMessage, setSwitchCommitMessage, switchCommitBusy, switchCommitError, loadBranches, openCreateBranch, localBranches, remoteBranches, branchActionDeferred, requestBranchSwitch, createBranch, cancelSwitchBlock, submitSwitchCommit };
 }

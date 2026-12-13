@@ -717,8 +717,9 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   const workbenchHidden = showPage && (!mdi || mdi.view?.placement === "main");
   const focusPendingComposer = useCallback(() => {
     if (!composerFocusPending.current || workbenchHidden || (mdi && (!mdi.active || !mdi.visible))) return;
-    composerRef.current?.focus();
-    if (document.activeElement === document.getElementById("composerInput")) composerFocusPending.current = false;
+    if (!composerRef.current) return;
+    composerRef.current.focus({ preventScroll: true });
+    composerFocusPending.current = false;
   }, [scope, workbenchHidden, mdi?.active, mdi?.visible, state.route]);
   useLayoutEffect(() => { if (mdi) mdi.store.updateDocument(mdi.document.id, { page: showPage, pagePhase: shellPhase }); }, [mdi?.store, mdi?.document.id, showPage, shellPhase]);
   const pageRoute = isSecondary(state.route) ? state.route : lastPageRoute.current;
@@ -952,7 +953,10 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
         : (scope.draft && mdi?.document.ref.draftId && snapshotStarted ? snapshot?.sessionId : undefined);
       const session = candidateSession && !deletedSessions.has(candidateSession) ? candidateSession : undefined;
       const project = mdi?.document.ref.workspaceId ?? state.model.workspaces?.activeWorkspaceId ?? state.bootstrap?.selected.workspaceId ?? scope.project;
-      const canPromote = initialDockSelection.current ? (!scope.draft || snapshotStarted) : snapshotStarted;
+      // A root client may still publish another resident while a new draft is opening.
+      // Only an explicit create/submit receipt can bind a named draft.
+      const namedDraft = mdi?.document.ref.draftId && mdi.document.ref.draftId !== "initial" && isUnboundDraftRef(mdi.document.ref);
+      const canPromote = !namedDraft && (initialDockSelection.current ? (!scope.draft || snapshotStarted) : snapshotStarted);
       if (session && canPromote && (scope.session !== session || scope.project !== project)) {
         const formal: DockScope = { target: executionTarget.id ?? scope.target, project, session };
         if (scope.draft) {
@@ -2655,8 +2659,8 @@ export function AppShell({ state, client, healthReady, confirmRouteChange, onRou
   };
 
   const openNewChatDraft = (draft: NewChatDraftSummary) => {
-    const record = composerDraftBook.getRecord(draft.key);
-    if (!record || !onRoute("workbench")) return;
+    const record = composerDraftBook.getRecord(draft.key) ?? draft;
+    if (!onRoute("workbench")) return;
     if (mdi) {
       mdi.store.openFromDirectory({
         targetId: executionTarget.id, workspaceId: draft.workspaceId, draftId: draft.key, sessionKind: record.sessionKind, chatSystemPrompt: record.chatSystemPrompt,

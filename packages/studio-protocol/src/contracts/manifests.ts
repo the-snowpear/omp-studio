@@ -65,6 +65,7 @@ export const OPTIONAL_SESSION_CAPABILITIES = [
 ] as const;
 
 export const FULL_PARITY_REQUIRED_CAPABILITIES = [
+  "turn.submit",
   "core.prompt",
   "core.steer",
   "core.followUp",

@@ -16,7 +16,7 @@ export async function closeConversationTestClients() {
 }
 
 export function host(createReady?: Promise<void>, atomicPreset = true, coldManifest?: OperatorCommandManifest) {
-  const fixture = structuredClone(contractFixtures.bootstrap);
+  const fixture = { ...structuredClone(contractFixtures.bootstrap), conversationSubmit: true as const };
   const workspaceId = fixture.residents!.residents[0]!.workspaceId;
   const calls: Array<{ name: string; input: any; sessionId?: string; activeSessionId?: string }> = [];
   const secretPasteSessions: string[] = [];
@@ -123,6 +123,16 @@ export function host(createReady?: Promise<void>, atomicPreset = true, coldManif
       command: async request => {
         calls.push({ name: request.commandName, input: request.input, ...(scope?.sessionId ? { sessionId: scope.sessionId } : {}), ...(current.snapshot ? { activeSessionId: current.snapshot.sessionId } : {}) });
         if (request.commandName === "session.create") await createReady;
+        if (request.commandName === "conversation.submit") {
+          const { id, workspaceId, draftId, sessionId } = request.input as CommandInput<"conversation.submit">;
+          const entry = { id, workspaceId, draftId, sessionId, phase: "queued" };
+          emit({ kind: "command.receipt", receipt: { requestId: request.requestId, commandName: request.commandName, status: "completed", result: entry, observedAt: new Date().toISOString() } });
+          const fail = failCommand === request.commandName;
+          if (fail) failCommand = undefined;
+          void Promise.resolve(createReady).then(() => emit({ kind: "conversation.outbox.changed", entry: { ...entry,
+            sessionId: sessionId ?? "chosen-session-1", phase: fail ? "failed" : worktreePolicy === "ask" ? "worktree" : "submitted", ...(fail && { error: "Could not apply preference" }) } }));
+          return { commandName: request.commandName, requestId: request.requestId, status: "accepted", acceptedAt: new Date().toISOString() };
+        }
         if (["mode.vibe.enter", "mode.plan.enter", "goal.create"].includes(request.commandName)) {
           await beforeModeReceipt?.(id => { publishModel(selector, undefined, id); });
         }

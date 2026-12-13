@@ -1,3 +1,4 @@
+import { useEditorFocus } from "./editorFocus";
 import { useSurfaceDocument, surfaceWindow } from "../dock/SurfaceContext";
 import { GitHubReferencePreview } from "./GitHubReferencePreview";
 import { SessionReferenceDialog } from "./SessionReferenceDialog";
@@ -133,6 +134,7 @@ function guardedComposerHandle(handle: ChipComposerHandle, current: () => boolea
 type Props = {
   /** Stable document ownership; adoption and language changes keep this key. */
   ownerKey?: string;
+  focusDestination?: "draft" | "history" | undefined;
   ownerDraft?: ComposerSnapshot;
   /** false disables detection; null protects a cold draft without borrowing an ambient session. */
   secrets?: SecretsChannel | false | null;
@@ -276,6 +278,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
   {
     ownerKey,
     ownerDraft,
+    focusDestination,
     id,
     ariaLabel,
     fileAccept,
@@ -1076,6 +1079,7 @@ export const ChipComposer = forwardRef<ChipComposerHandle, Props>(function ChipC
     refreshSessionChips(editor);
     emit(false);
   }, [ownerKey]);
+  useEditorFocus(editorRef, ownerKey, focusDestination);
 
   useImperativeHandle(ref, () => guardedComposerHandle({
     setDictationBinding(binding) {

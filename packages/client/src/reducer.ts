@@ -426,6 +426,9 @@ const SENSITIVE_COMMANDS: Readonly<Record<CommandName, boolean>> = {
   "mcp.auth.reconnect": true,
   "artifacts.delete": true,
   "artifacts.saveText": true,
+  "conversation.submit": true,
+  "conversation.outbox.control": true,
+  "turn.submit": true,
   "core.prompt": true,
   "core.steer": true,
   "core.followUp": true,
@@ -900,6 +903,7 @@ function reduceEvent(state: ClientState, event: ClientEvent): ClientState {
       return reduceSnapshot(state, event);
     case "state.changed":
     case "diagnostics.changed":
+    case "conversation.outbox.changed":
     case "evaluations.changed":
     case "operation.progress":
     case "git.repository.changed":

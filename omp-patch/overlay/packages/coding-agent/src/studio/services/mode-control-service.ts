@@ -147,6 +147,7 @@ export class StudioModeControlService {
 	#pendingSession: PendingSessionMode | undefined;
 	#committing = false;
 	#planReviewAbortPending = false;
+	#turnOwnsModel = false;
 	#planPreviousModelState: { model: Model; thinkingLevel?: ConfiguredThinkingLevel } | undefined;
 	#pendingModelSwitch: { model: Model; thinkingLevel?: ConfiguredThinkingLevel } | undefined;
 	readonly #unsubscribeSession: () => void;
@@ -191,7 +192,7 @@ export class StudioModeControlService {
 		this.#bindReviewActions();
 		this.#unsubscribeModelRoles();
 		this.#unsubscribeModelRoles = cfgModelRoles.listen(this.session.settings, () => {
-			if (this.session.getPlanModeState()?.enabled) void this.#applyPlanModel();
+			if (!this.#turnOwnsModel && this.session.getPlanModeState()?.enabled) void this.#applyPlanModel();
 		});
 	}
 
@@ -437,7 +438,27 @@ export class StudioModeControlService {
 		}
 	}
 
-	async enterPlan(initialPrompt?: string): Promise<StudioModeState> {
+	/** Resolve the frozen selection at the user-turn boundary, never on menu interaction. */
+	async prepareTurn(mode: "plan" | "goal" | "vibe" | undefined, text: string, applyModel: (configured?: string) => Promise<void>, manual: boolean) {
+		const active = this.#committedKind();
+		if (mode && mode !== active) this.#assertNoOtherMode(mode);
+		const previous = this.session.model;
+		const thinkingLevel = this.session.configuredThinkingLevel();
+		// A cold Composer may send before the model catalog arrives. Read only an explicit role.
+		const role = mode ?? active;
+		const configured = !manual && role === "plan" ? cfgModelRoles.get(this.session.settings).plan?.trim() : undefined;
+		await applyModel(configured || undefined);
+		this.#turnOwnsModel = true;
+		this.#clearPendingModelSwitch();
+		if (mode === "plan" && active !== "plan") {
+			await this.enterPlan(undefined, true);
+			if (!manual && previous) this.#planPreviousModelState = { model: previous, thinkingLevel };
+		} else if (mode === "goal" && active !== "goal") await this.createGoal(text);
+		else if (mode === "vibe" && active !== "vibe") await this.enterVibe();
+		if (manual && this.session.getPlanModeState()?.enabled) this.#planPreviousModelState = undefined;
+	}
+
+	async enterPlan(initialPrompt?: string, turnOwnsModel = false): Promise<StudioModeState> {
 		this.#assertAgentMode();
 		if (!cfgPlanEnabled.get(this.session.settings)) {
 			throw new StudioModeError("COMMAND_BLOCKED", "Plan mode is disabled in settings");
@@ -469,7 +490,8 @@ export class StudioModeControlService {
 			}
 			return result;
 		});
-		await this.#applyPlanModel();
+		this.#turnOwnsModel = turnOwnsModel;
+		if (!turnOwnsModel) await this.#applyPlanModel();
 		this.session.sessionManager.appendModeChange("plan", { planFilePath });
 		if (this.session.isStreaming) await this.session.sendPlanModeContext({ deliverAs: "steer" });
 		this.#notify();

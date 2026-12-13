@@ -352,6 +352,12 @@ test("macOS short workspace aliases keep Git models usable and preserve prefix c
     for (const [workspaceId, prefix] of [[rootId, undefined], [nestedId, "SrcCase"]] as const) {
       const repository = await service.repository({ workspaceId });
       const summary = await service.summary({ workspaceId });
+      const head = await service.head({ workspaceId });
+      const stats = await service.changesSummary({ workspaceId });
+      assert.equal(head.branch, repository.branch);
+      assert.equal(head.detached, false);
+      assert.equal(stats.insertions, repository.insertions);
+      assert.equal(stats.deletions, repository.deletions);
       assert.equal(repository.isRepository, true); assert.equal(summary.isRepository, true);
       assert.equal(repository.workspacePrefix, prefix); assert.equal(summary.workspacePrefix, prefix);
       assert.deepEqual(repository.changes.map(change => change.path), ["SrcCase/file.txt"]);

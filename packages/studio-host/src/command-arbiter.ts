@@ -83,6 +83,7 @@ export function classifyOperation(operation: StudioOperation): CommandConcurrenc
     return "read-concurrent";
   }
   if (
+    operation.kind === "turn.submit" ||
     operation.kind === "core.prompt" ||
     operation.kind === "core.steer" ||
     operation.kind === "core.followUp" ||
@@ -161,6 +162,7 @@ export class CommandArbiter {
 
     const concurrency = classifyOperation(request.operation);
     const deferredSessionPreference = concurrency === "queue-compatible"
+      && request.operation.kind !== "turn.submit"
       && request.operation.kind !== "core.prompt"
       && request.operation.kind !== "core.steer"
       && request.operation.kind !== "core.followUp"

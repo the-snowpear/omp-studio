@@ -294,6 +294,7 @@ export class LoopbackWebAdapter {
     auth.session.connections.add(connection);
     return { host: auth.host, unsubscribe: () => {
       auth.session.connections.delete(connection);
+      if (!contextId && ![...auth.session.connections].some(row => !row.contextId)) auth.session.view?.pauseOutbox?.();
       if (contextId && ![...auth.session.connections].some(row => row.contextId === contextId)) void this.closeContext(auth.session, contextId);
     } };
   }

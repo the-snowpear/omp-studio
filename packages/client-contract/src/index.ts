@@ -77,6 +77,7 @@ export interface ClientSelection {
  * initial read model snapshot and the resume cursor. Excludes all secrets.
  */
 export interface ClientBootstrap {
+  readonly conversationSubmit?: true;
   readonly contractVersion: typeof CLIENT_CONTRACT_VERSION;
   readonly authority: PublicAuthorityIdentity;
   readonly runtime: RuntimeConnection;
@@ -122,6 +123,8 @@ export interface CommandOptions {
  * interface in P1/P2. Envelopes are the semantic request/response shapes.
  */
 export interface ClientTransport {
+  /** Suspend unstarted turns when the owning connection goes away. */
+  pauseOutbox?(): void;
   onConnectionChange?(listener: (connected: boolean) => void): Unsubscribe;
   readonly supportsContexts?: boolean;
   /** An independent projection over the same Host and resident Runtime pool. */

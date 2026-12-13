@@ -59,6 +59,7 @@ import { RealFileTree, type WorkspaceCreationKind } from "./WorkspaceTree";
 import { snapshotFrom } from "../workbench/shellState";
 import { AppMenu, ThreadActionMenuItems, ThreadRowMenu } from "../workbench/menus";
 import { CopySessionMenuItem } from "../composer/SessionReferences";
+import { useOutbox } from "../composer/outbox";
 import { useExecutionTarget } from "../workspaces/ExecutionTargets";
 import { RemoteTargetIcon } from "../workspaces/RemoteHostLabel";
 import { buildRemoteHostBadge, type RemoteHostBadgeInfo } from "../workspaces/remoteHostBadge";
@@ -144,6 +145,10 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
   const executionTarget = useExecutionTarget();
   const zh = resolvedLanguage === "zh";
   const { preview, marks } = usePreviewMode();
+  const { items: deliveries } = useOutbox(client, executionTarget.id, preview);
+  const attention = (sessionId?: string, draftId?: string) => deliveries.find(({ entry }) =>
+    (sessionId ? entry.sessionId === sessionId : draftId && entry.draftId === draftId)
+    && ["worktree", "approval", "failed", "unknown", "paused"].includes(entry.phase))?.entry.phase;
   const draftBook = sessionComposerDraftBook(executionTarget.id, preview);
   const draftPresence = useSyncExternalStore(draftBook.subscribePresence, draftBook.getPresenceSnapshot);
   const newChats = useSyncExternalStore(draftBook.subscribeNewChats, draftBook.getNewChatsSnapshot);
@@ -377,7 +382,8 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
   const residentModel = state.clientState?.entities.residents;
   const residentRows = residentRowsOf(residentModel);
   const hasResidentModel = residentModel !== undefined && residentModel !== null;
-  const threadWaitForSession = (sessionId: SessionId | undefined, persistedWaitingForApproval?: boolean) => waitKindFromLive({
+  const threadWaitForSession = (sessionId: SessionId | undefined, persistedWaitingForApproval?: boolean) =>
+    ["worktree", "approval", "paused"].includes(attention(sessionId) ?? "") ? "approval" as const : waitKindFromLive({
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(hasResidentModel ? { residents: residentRows } : {}),
     pending: pendingInteraction,
@@ -394,7 +400,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
       ...(liveSnapshot?.isCompacting === undefined ? {} : { compacting: liveSnapshot.isCompacting }),
     }),
   });
-  const threadErrorForSession = (sessionId: SessionId | undefined, persistedLastTurnError?: boolean) => threadErrorFromLive({
+  const threadErrorForSession = (sessionId: SessionId | undefined, persistedLastTurnError?: boolean) => ["failed", "unknown"].includes(attention(sessionId) ?? "") || threadErrorFromLive({
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(hasResidentModel ? { residents: residentRows } : {}),
     ...(liveSnapshot?.sessionId === undefined ? {} : { snapshotSessionId: liveSnapshot.sessionId }),
@@ -627,7 +633,7 @@ export function AppSidebar({ state, chrome, client, historyTargets, onRoute, upd
     const title = draftTitle(draft);
     const active = draftActive(draft);
     const sessionId = draft.boundSessionId as SessionId | undefined;
-    const wait = threadWaitForSession(sessionId);
+    const wait = attention(sessionId, draft.key) ? "approval" : threadWaitForSession(sessionId);
     const running = threadRunningForSession(sessionId);
     const completed = !wait && !running && isRecentlyCompleted(sessionId);
     const trailing = resolveThreadTrailingState({ wait, running, completed, unsentNewChat: true });

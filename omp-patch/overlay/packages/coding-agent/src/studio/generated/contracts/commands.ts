@@ -39,6 +39,17 @@ export interface LoopLimit {
 
 export type CoreOperation =
 	| {
+			kind: "turn.submit";
+			sessionId: string;
+			text: string;
+			images?: unknown[];
+			richText?: readonly import("./conversation").RichTextPart[];
+			mode?: "plan" | "goal" | "vibe";
+			model?: string;
+			thinking?: string;
+			manual?: boolean;
+	  }
+	| {
 			kind: "core.prompt";
 			text: string;
 			images?: unknown[];

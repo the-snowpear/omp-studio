@@ -180,6 +180,6 @@ export type FacadeSubscriptions = {
   [TName in
     | "publication" | "connection" | "conversation" | "conversationResync"
     | "telemetry" | "btw" | "tan" | "computer" | "residents" | "residentTerminalOutcomes"
-    | "interaction" | "gitProgress" | "evaluations" | "gitExternal" | "githubProgress"
+    | "interaction" | "gitProgress" | "outbox" | "evaluations" | "gitExternal" | "githubProgress"
   ]?: Unsubscribe | undefined;
 };

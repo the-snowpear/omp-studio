@@ -31,3 +31,5 @@ export {
   selectComposerTerminal,
   type ComposerReceiptView,
 } from "./receipt-selectors.js";
+
+export { promptImagePlan, submitPromptWithImages } from "./prompt-images.js";

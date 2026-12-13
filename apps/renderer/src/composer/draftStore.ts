@@ -24,6 +24,7 @@ export type DraftSetMeta = {
   readonly boundSessionId?: string | undefined;
   readonly forkedFromSessionId?: string | undefined;
   readonly promptSessionId?: string | undefined;
+  readonly promptDraftId?: string | undefined;
   readonly preset?: DraftSessionPreset | undefined;
   readonly noContextFiles?: boolean | undefined;
   readonly sessionKind?: SessionKind | undefined;
@@ -124,10 +125,21 @@ export function createComposerDraftBook(options: ComposerDraftBookOptions = {}):
     if (!force && sameSet(presence, next)) return;
     presence = next; for (const listener of presenceListeners) listener();
   };
-  const summaries = (): NewChatDraftSummary[] => [...drafts.values()]
-    .filter(record => record.kind === "new-chat" && snapshotHasPersistableDraft(record.snapshot))
-    .sort((a, b) => b.updatedAt - a.updatedAt)
-    .map(({ snapshot: _snapshot, pendingBlobIds: _pendingBlobIds, ...record }) => ({ ...record, kind: "new-chat" }));
+  const summaries = (): NewChatDraftSummary[] => {
+    const rows = new Map<string, NewChatDraftSummary>();
+    for (const record of drafts.values()) {
+      if (record.kind === "session" || !snapshotHasPersistableDraft(record.snapshot)) continue;
+      const { snapshot, pendingBlobIds: _, ...metadata } = record;
+      if (record.kind === "new-chat") rows.set(record.key, { ...metadata, kind: "new-chat" });
+      else if (record.promptDraftId && !rows.has(record.promptDraftId)) {
+        // A first message can be the only surviving record after a restart.
+        rows.set(record.promptDraftId, { ...metadata, key: record.promptDraftId, kind: "new-chat",
+          titlePreview: draftTitlePreview(sanitizeDraftSnapshot(snapshot).text),
+          ...(record.promptSessionId !== record.promptDraftId && { boundSessionId: record.promptSessionId }) });
+      }
+    }
+    return [...rows.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+  };
   const publishNewChats = (): void => {
     if (titleTimer !== undefined) clearTimeout(titleTimer);
     titleTimer = undefined; newChats = summaries(); for (const listener of newChatListeners) listener();

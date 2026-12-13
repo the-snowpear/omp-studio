@@ -35,6 +35,7 @@ export const STUDIO_IMPLEMENTED_CAPABILITIES = [
 	"turn.retry",
 	"core.continue",
 	"session.execute",
+	"turn.submit",
 	"core.prompt",
 	"core.steer",
 	"core.followUp",

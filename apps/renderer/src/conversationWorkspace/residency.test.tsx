@@ -208,7 +208,7 @@ it("shows the selected archive and restores its draft on the first warm commit w
   } finally { await act(async () => gate.resolve()); }
 });
 
-it.each([false, true])("resumes editor focus lost to cold loading unless the user clicks elsewhere (click=%s)", async clickElsewhere => {
+it.each([false, true])("keeps the target editor usable during cold loading without stealing focus (click=%s)", async clickElsewhere => {
   const gate = Promise.withResolvers<void>();
   let blocked = false;
   const waitForHost = () => blocked ? gate.promise : Promise.resolve();
@@ -219,13 +219,15 @@ it.each([false, true])("resumes editor focus lost to cold loading unless the use
   editor.focus();
   blocked = true;
   fireEvent.click(row(1)!);
-  await waitFor(() => expect(editor.closest("[inert]")).not.toBeNull());
-  // jsdom does not deliver Chromium's focusout when a focused ancestor becomes inert.
+  await waitFor(() => expect(document.querySelector(".cw-main-conversation .cw-content-loading")).not.toBeNull());
+  expect(editor.closest("[inert]")).toBeNull();
   expect(document.activeElement).toBe(editor);
-  act(() => editor.blur());
-  if (clickElsewhere) fireEvent.pointerDown(document.body);
+  editor.textContent = "typed before Host was ready";
+  fireEvent.input(editor);
+  if (clickElsewhere) act(() => editor.blur());
   await act(async () => gate.resolve());
   await waitFor(() => expect(editor.closest("[inert]")).toBeNull());
+  expect(editor.textContent).toBe("typed before Host was ready");
   expect(document.activeElement).toBe(clickElsewhere ? document.body : editor);
 });
 
@@ -330,7 +332,7 @@ it("preserves sidebar scroll across a cold switch while the incoming conversatio
   await waitFor(() => expect(input.counts.opened).toBe(2));
   expect(isInaccessible(row(2)!)).toBe(false);
   expect(document.querySelector<HTMLElement>("#projectList")?.scrollTop).toBe(180);
-  expect(document.querySelector(".cw-main-conversation .convo-wrap")?.hasAttribute("inert")).toBe(true);
+  expect(document.querySelector(".cw-main-conversation .convo-wrap")?.hasAttribute("inert")).toBe(false);
   gate.resolve();
   await expectConversation(1);
   expect(document.querySelector<HTMLElement>("#projectList")?.scrollTop).toBe(180);

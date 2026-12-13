@@ -650,6 +650,8 @@ export interface HostSystemFileService {
 
 /** Host-owned system Git adapter. Repository paths and process details never cross this port. */
 export interface HostGitService {
+  head?(input: QueryInput<"git.repository.head">): Promise<QueryResult<"git.repository.head">>;
+  changesSummary?(input: QueryInput<"git.repository.changesSummary">): Promise<QueryResult<"git.repository.changesSummary">>;
   summary?(input: QueryInput<"git.repository.summary">): Promise<QueryResult<"git.repository.summary">>;
   toolchain(): GitToolchainReadModel | Promise<GitToolchainReadModel>;
   repository(input: { readonly workspaceId: WorkspaceId }): GitRepositoryReadModel | Promise<GitRepositoryReadModel>;

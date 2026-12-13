@@ -585,6 +585,27 @@ export class DesktopGitService implements HostGitService {
     return read;
   }
 
+  async head({ workspaceId }: { readonly workspaceId: WorkspaceId }) {
+    const cwd = this.#workspace(workspaceId).canonicalPath;
+    try {
+      // symbolic-ref works before the first commit and never scans the worktree.
+      const branch = (await this.#git(cwd, ["symbolic-ref", "--short", "HEAD"], { readOnly: true })).stdout.trim();
+      return { workspaceId, isRepository: true, detached: false, branch };
+    } catch {
+      try {
+        await this.#git(cwd, ["rev-parse", "--verify", "HEAD"], { readOnly: true });
+        return { workspaceId, isRepository: true, detached: true };
+      } catch (error) {
+        return { workspaceId, isRepository: false, detached: false, unavailableReason: displayError(error, cwd).message };
+      }
+    }
+  }
+
+  async changesSummary({ workspaceId }: { readonly workspaceId: WorkspaceId }) {
+    const { identity, parsed } = await this.#status(workspaceId, true);
+    return { workspaceId, ...await this.#uncommittedStats(identity, parsed.changes, parsed.unborn) };
+  }
+
   async summary(input: { readonly workspaceId: WorkspaceId }): Promise<import("@omp-studio/client-contract").QueryResult<"git.repository.summary">> {
     const existing = this.#summaryReads.get(input.workspaceId);
     if (existing) return existing;

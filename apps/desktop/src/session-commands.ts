@@ -48,6 +48,7 @@ const LIVE_TURN_OPERATION_KINDS = new Set<StudioOperation["kind"]>([
   // and the first state projection can advance the version between the Host
   // snapshot read and dispatch, so fencing it creates a false first-send
   // conflict. Runtime epoch and its own busy/lease guards remain authoritative.
+  "turn.submit",
   "core.prompt",
   "core.abort",
   "core.steer",

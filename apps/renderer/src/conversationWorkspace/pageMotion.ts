@@ -23,7 +23,7 @@ export function useWorkbenchPageMotion(page: boolean, phase: PagePhase) {
     const opacity = entering ? "0" : getComputedStyle(root).getPropertyValue("--cw-route-opacity").trim() || "1";
     animation.current?.cancel();
     animation.current = null;
-    root.toggleAttribute("data-workbench-transition", !page && (entering || leaving || returning));
+    root.setAttribute("data-workbench-transition", leaving ? "out" : "in");
     if (page || !(entering || leaving || returning) || motionReduced() || typeof root.animate !== "function") {
       root.removeAttribute("data-workbench-transition");
       return;

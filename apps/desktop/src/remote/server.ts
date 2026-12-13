@@ -77,6 +77,7 @@ export async function serveRemoteHost(host: RemoteHost, stateDirectory: string, 
       for (const context of contexts.values()) { context.off?.(); void context.transport.close(); }
       contexts.clear();
       if (attached === peer) {
+        host.composition.transport.pauseOutbox?.();
         attached = undefined;
         host.replaceMemoryCredentials?.([]);
       }

@@ -1,6 +1,6 @@
-import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { StudioClient, WorkspaceId, SessionId } from "@omp-studio/client-contract";
+import type { StudioClient, WorkspaceId } from "@omp-studio/client-contract";
 import { DockProvider, useDockEngine } from "../dock/DockContext";
 import { DockFloatingLayer } from "../dock/DockRegions";
 import { DockStore } from "../dock/store";
@@ -29,8 +29,7 @@ import type { ConversationHost, DocumentHosts } from "./hosts";
 import { snapCells } from "./snap";
 import { WindowSnapButton, SnapAssist, SnapDividers } from "../dock/SnapLayout";
 import { dragConversation } from "./drag";
-import { createDocumentConversationClient, openReadyConversation } from "./client";
-import { cachedProjectReads } from "./projectReads";
+import { createDocumentConversationClient, openReadyConversation, projectsSession } from "./client";
 import { WorkspaceEmpty } from "./WorkspaceEmpty";
 import { ToolWindowTabs, WindowTabAdd, WindowTabs } from "./Tabs";
 import { WorkspaceShellProvider, WorkbenchShellRegion } from "./PersistentWorkbenchShell";
@@ -39,17 +38,6 @@ import { partialSessionDeletionNotice } from "../workbench/sessionActions";
 import { useWorkbenchPageMotion } from "./pageMotion";
 import { sessionSwitchPerformance } from "../sessionSwitchPerformance";
 import "./workspace.css";
-
-/** Only a single main slot can lag. Metadata, layout changes and independent
- * windows remain one synchronous snapshot, including draft-to-session binding. */
-export function canDeferMainSwitch(next: ConversationWorkspaceLayout, previous: ConversationWorkspaceLayout): boolean {
-  return next.views.length === 1 && previous.views.length === 1
-    && next.views[0]!.placement === "main" && previous.views[0]!.placement === "main"
-    && next.views[0]!.documentId !== previous.views[0]!.documentId
-    && next.snap === previous.snap
-    && next.sidebarVisible === previous.sidebarVisible && next.sidebarWidth === previous.sidebarWidth
-    && next.panelWidth === previous.panelWidth && next.bottomHeight === previous.bottomHeight && next.railCollapsed === previous.railCollapsed;
-}
 
 /** A rectangle-only update belongs to its frame. Keep the shell's selection
  * stable, but always forward changes to ownership, visibility and snap layout. */
@@ -83,7 +71,6 @@ function useWorkspaceShell(store: ConversationWorkspaceStore) {
 
 export function ConversationWorkspace({ client, renderDocument }: { client: StudioClient; renderDocument: (client: StudioClient) => ReactNode }) {
   const { preview } = usePreviewMode();
-  const registry = useExecutionTargets();
   const visited = useRef({ real: !preview, demo: preview });
   if (preview) visited.current.demo = true; else visited.current.real = true;
   const [real] = useState(() => new ConversationWorkspaceStore(localStorage, false, !preview));
@@ -93,31 +80,13 @@ export function ConversationWorkspace({ client, renderDocument }: { client: Stud
   const realState = useWorkspaceShell(real);
   const demoState = useWorkspaceShell(demo);
   const selection = useMemo(() => ({ realState, demoState, realDocuments: real.mountedViews(), demoDocuments: demo.mountedViews(),
-    realGeometry: real.geometry,
-    realOnlyMain: real.manager.getSnapshot().records.every(record => record.placement === "main"),
   }), [real, demo, realState, demoState]);
-  const presented = useRef(selection);
-  const deferred = useDeferredValue(selection);
-  let body = selection;
-  const previous = presented.current;
-  if (!preview && selection !== deferred && selection.realOnlyMain && previous.realOnlyMain
-    && selection.realGeometry === previous.realGeometry && canDeferMainSwitch(realState, previous.realState)) {
-    const ref = selection.realDocuments[0]?.document.ref;
-    if (ref?.sessionId && ref.workspaceId) {
-      const target = ref.targetId === null ? client : registry.existingClient(ref.targetId);
-      const warm = target && cachedProjectReads(target, ref.workspaceId as WorkspaceId)?.hasPage(ref.sessionId as SessionId);
-      if (!warm) body = previous;
-    }
-  }
-  // A cold target may interrupt an urgent warm switch before its deferred copy catches up.
-  // Hold the body that actually committed, including its view and window geometry.
-  useLayoutEffect(() => { presented.current = body; }, [body]);
+  // The editor owner must change synchronously even when the transcript is cold.
   return <WorkspaceContents client={client} renderDocument={renderDocument} real={real} demo={demo} preview={preview}
-    visitedReal={visited.current.real} visitedDemo={visited.current.demo} selection={body} />;
+    visitedReal={visited.current.real} visitedDemo={visited.current.demo} selection={selection} />;
 }
 
-/** External-store notifications stay above this memo boundary. A newer selection
- * can interrupt body reconciliation while the sidebar paints its urgent state. */
+/** The editor and sidebar share the same committed selection. */
 const WorkspaceContents = memo(function WorkspaceContents({ client, renderDocument, real, demo, preview, visitedReal, visitedDemo, selection }: {
   client: StudioClient; renderDocument: (client: StudioClient) => ReactNode;
   real: ConversationWorkspaceStore; demo: ConversationWorkspaceStore; preview: boolean; visitedReal: boolean; visitedDemo: boolean;
@@ -275,9 +244,12 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
   const registryRef = useRef(registry); registryRef.current = registry;
   // Demo documents always borrow the target client. A kind change still retires
   // draft actions via ownerKey, but need not reconnect that identical transport.
-  const clientKey = store.demo ? JSON.stringify([record.id, record.ref.targetId]) : ownerKey;
+  // A Host-created draft acquires its own session projection without replacing the editor.
+  const clientKey = store.demo ? JSON.stringify([record.id, record.ref.targetId]) : JSON.stringify([ownerKey, record.ref.sessionId]);
   const client = useMemo(() => {
-    const { targetId } = record.ref;
+    const { targetId, sessionId } = record.ref;
+    const current = sessionId ? store.clientForConversation(record.ref) : undefined;
+    if (current && projectsSession(current, record.ref)) return current;
     return store.preparedDocumentClient(record.id) ?? createDocumentConversationClient(record.ref, {
       target: targetId === null ? initialClient : registryRef.current.existingClient(targetId),
       resolveTarget: () => store.demo || targetId === null ? initialClient : registryRef.current.readyClient(targetId),
@@ -288,7 +260,6 @@ function ConversationDocumentBody({ state, enabled, record, viewId, client: init
   const surface = useSyncExternalStore(useCallback(listener => { host.listeners.add(listener); return () => { host.listeners.delete(listener); }; }, [host]), () => host.surface);
   const selected = viewId ? state.views.find(view => view.id === viewId) : undefined;
   const current = useSyncExternalStore(store.subscribe, () => viewId ? store.getSnapshot().views.find(view => view.id === viewId) : undefined);
-  // A deferred main selection still owns the previous document until it commits.
   const view = current?.documentId === record.id ? current : selected;
   const active = enabled && record.id === state.activeDocumentId;
   useLayoutEffect(() => { if (active) sessionSwitchPerformance.mark("switch.commit"); }, [active, record.id]);
