@@ -1,7 +1,7 @@
 import { readWorkbench } from "../workbenchRead";
 import { Icon } from "../icons";
 import { AppSelect } from "../AppSelect";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useOwnerRef, useOwnerState, useSessionLifetime } from "../conversationWorkspace/SessionSurface";
 import type { StudioClient } from "@omp-studio/client-contract";
 import type {
@@ -34,11 +34,22 @@ export function ComposerSpeedControl({
   const [speed, setSpeed] = useOwnerState<SessionSpeedState>(scope);
   const [busy, setBusy] = useOwnerState(scope, false);
   const [menuOpen, setMenuOpen] = useOwnerState(scope, false);
+  const tool = useRef<HTMLDetailsElement>(null);
   const [error, setError] = useOwnerState<unknown>(scope);
   const [confirm, setConfirm] = useOwnerState<StudioSpeed>(scope);
   const generation = useOwnerRef(scope, 0);
   const lock = useOwnerRef(scope, false);
   const writes = useOwnerRef(scope, 0);
+  useEffect(() => {
+    const root = tool.current;
+    if (!menuOpen || !root) return;
+    const outside = (event: PointerEvent) => {
+      if (!root.contains(event.target as Node)) setMenuOpen(false);
+    };
+    root.ownerDocument.addEventListener("pointerdown", outside, true);
+    return () => root.ownerDocument.removeEventListener("pointerdown", outside, true);
+  }, [menuOpen, setMenuOpen]);
+
   useEffect(() => {
     const epoch = ++generation.current;
     lock.current = false;
@@ -209,7 +220,7 @@ export function ComposerSpeedControl({
   if (!toolbar) return panel;
   const title = zh ? "服务档位" : "Service speed";
   const selected = preview ? previewSelected ?? speed?.selected ?? "normal" : speed?.selected;
-  return <details className="composer-speed-tool" open={menuOpen} onToggle={event => setMenuOpen(event.currentTarget.open)} onKeyDown={event => {
+  return <details ref={tool} className="composer-speed-tool" open={menuOpen} onToggle={event => setMenuOpen(event.currentTarget.open)} onKeyDown={event => {
     if (event.key !== "Escape" || !event.currentTarget.open) return;
     event.stopPropagation();
     event.currentTarget.open = false;
@@ -219,6 +230,7 @@ export function ComposerSpeedControl({
       data-tip={selected ? title + " · " + labels[selected] : title}>
       <Icon name={selected === "slow" ? "clock" : "zap"} extra="sm" />
     </summary>
-    {menuOpen && <div className="rms-pop composer-speed-menu">{panel}</div>}
+    {/* AppSelect portals into its nearest dialog, keeping option presses inside the tool. */}
+    {menuOpen && <div className="menu composer-speed-menu" role="dialog" aria-label={title}>{panel}</div>}
   </details>;
 }
