@@ -262,20 +262,12 @@ it("follows upstream's repository-changed event and offers to continue or abort 
   await waitFor(() => expect(setup.commands.map(entry => [entry.repositoryPath, entry.operation])).toEqual([[unit.root, { kind: "abort", operation: "rebase" }]]));
 }, 10_000);
 
-it("goes from a blamed line to its commit, filtering the log to it when it is not loaded", async () => {
+it("goes from a blamed line of the uncommitted changes to its commit, filtering the log to it when it is not loaded", async () => {
   sizedViewport();
   const outside = "f".repeat(40);
   const request = stubBridge(path => ({ binary: false, truncated: false, lines: [{ number: 1, text: "old line", oid: outside, author: "Ann", authoredAt: "2026-01-01T00:00:00+08:00", summary: "ancient", path }] }));
-  render(zh(panel(gitClientFixture(ok).client)));
-  const [, current] = await waitFor(() => logRows());
-  fireEvent.click(current!);
-  const changed = await waitFor(() => {
-    const row = screen.getAllByRole("treeitem").find(element => element.textContent?.includes("package.json+1−1"));
-    if (row === undefined) throw new Error("the changed files have not been listed yet");
-    return row;
-  });
-  fireEvent.click(changed);
-  fireEvent.click(screen.getByRole("tab", { name: "归属" }));
+  render(zh(panel(gitClientFixture(ok, async () => workTree([modified])).client)));
+  fireEvent.click(await screen.findByRole("button", { name: "归属" }));
   fireEvent.click(await screen.findByRole("button", { name: "old line" }));
 
   // 右栏换成了那个提交，读的是它的详情。
@@ -288,7 +280,7 @@ it("resizes the panes from the handles between them, and remembers the sizes", a
   sizedViewport();
   stubBridge();
   // 上次拖成的大小记在本机，这次打开还是这样。
-  localStorage.setItem("omp.ideaGit.layout", JSON.stringify({ branches: 300, details: 500, stackedBranches: 120, stackedDetails: 260, changes: 160 }));
+  localStorage.setItem("omp.ideaGit.layout", JSON.stringify({ branches: 300, details: 500, stackedBranches: 120, stackedDetails: 260, message: 160 }));
   render(zh(panel(gitClientFixture(ok, async () => workTree([modified])).client)));
   await waitFor(() => expect(logRows()).toHaveLength(11));
   const body = document.querySelector<HTMLElement>(".idea-git-body")!;
@@ -307,21 +299,31 @@ it("resizes the panes from the handles between them, and remembers the sizes", a
   fireEvent.keyDown(details, { key: "Enter" });
   expect(body.style.getPropertyValue("--idea-git-branches")).toBe("220px");
   expect(body.style.getPropertyValue("--idea-git-details")).toBe("420px");
-  expect(JSON.parse(localStorage.getItem("omp.ideaGit.layout") ?? "{}")).toMatchObject({ branches: 220, details: 420, stackedBranches: 120, changes: 160 });
+  expect(JSON.parse(localStorage.getItem("omp.ideaGit.layout") ?? "{}")).toMatchObject({ branches: 220, details: 420, stackedBranches: 120, message: 160 });
   // 面板变窄、上下排时手柄是横着的：同一个手柄改的是高。
   handleShape(400, 6);
   fireEvent.keyDown(branches, { key: "Enter" });
   expect(body.style.getPropertyValue("--idea-git-stacked-branches")).toBe("160px");
   expect(body.style.getPropertyValue("--idea-git-branches")).toBe("220px");
 
-  // 选中一个提交：右栏里变更文件列表和文件视图之间还有一根。
+  // 选中一个提交：右栏里提交说明和变更文件之间还有一根。
   const [, current] = await waitFor(() => logRows());
   fireEvent.click(current!);
-  const list = await screen.findByRole("separator", { name: "调整变更文件列表的高度" });
-  expect(list.previousElementSibling?.classList.contains("idea-git-changes")).toBe(true);
-  expect(list.nextElementSibling?.classList.contains("idea-git-file")).toBe(true);
-  fireEvent.keyDown(list, { key: "Enter" });
-  expect(JSON.parse(localStorage.getItem("omp.ideaGit.layout") ?? "{}")).toMatchObject({ changes: 220 });
+  const message = await screen.findByRole("separator", { name: "调整提交说明的高度" });
+  expect(message.previousElementSibling?.classList.contains("idea-git-details-message")).toBe(true);
+  expect(message.nextElementSibling?.classList.contains("idea-git-changes")).toBe(true);
+  expect(document.querySelector<HTMLElement>(".idea-git-details")!.style.getPropertyValue("--idea-git-message")).toBe("160px");
+  fireEvent.keyDown(message, { key: "Enter" });
+  expect(JSON.parse(localStorage.getItem("omp.ideaGit.layout") ?? "{}")).toMatchObject({ message: 93 });
+
+  // 差异对话框默认并排；在里面换成统一查看器，也记在这里，下次打开还是统一。
+  fireEvent.click(screen.getAllByRole("treeitem").find(element => element.textContent?.includes("package.json"))!);
+  const diff = await screen.findByRole("dialog", { name: "差异" });
+  await waitFor(() => expect(document.querySelector(".idea-git-side")).not.toBeNull());
+  fireEvent.click(within(diff).getByRole("combobox", { name: "查看器" }));
+  fireEvent.click(screen.getByRole("option", { name: "统一查看器" }));
+  await waitFor(() => expect(document.querySelector(".idea-git-side")).toBeNull());
+  expect(JSON.parse(localStorage.getItem("omp.ideaGit.layout") ?? "{}")).toMatchObject({ viewer: "unified" });
 }, 10_000);
 
 it("marks the filter row as a demo and draws the buttons disabled in preview, with all three demo repositories", async () => {

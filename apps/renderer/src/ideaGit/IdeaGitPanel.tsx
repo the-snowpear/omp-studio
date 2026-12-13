@@ -271,8 +271,10 @@ export function IdeaGitPanel({ client, workspaceId, repositoryRoot, visible }: I
                 onChangesUnit={key => update({ changesUnit: key })}
                 target={changesTarget}
                 onTarget={root => { if (changesUnit !== undefined) update({ targets: new Map(ui.targets).set(changesUnit.key, root) }); }}
-                changesHeight={layout.changes}
-                onChangesHeight={px => resize({ changes: px })}
+                messageHeight={layout.message}
+                onMessageHeight={px => resize({ message: px })}
+                viewer={layout.viewer}
+                onViewer={viewer => resize({ viewer })}
                 visible={visible}
                 workTrees={workTrees}
                 actionsEnabled={!preview}

@@ -217,13 +217,13 @@
 | `apps/desktop/test/idea-git-*.test.ts` | Host 测试 |
 | `apps/renderer/src/ideaGit/IdeaGitMount.tsx` | 面板内容注册，内容懒加载 |
 | `apps/renderer/src/ideaGit/IdeaGitPanel.tsx`、`ideaGit.css` | 面板外壳：过滤栏（行尾是「刷新」，演示标记也在那里）、进行中的提示、三栏和它们之间的拖动手柄。没有头一行，也没有标题行；右栏一直显示，不提供收起 |
-| `apps/renderer/src/ideaGit/SplitHandle.tsx`、`layout.ts` | 两栏之间的拖动手柄：拖动、方向键、Enter 或双击回默认；上下排时同一根手柄改的是高度。各栏拖过之后的大小记在本机（`omp.ideaGit.layout`） |
+| `apps/renderer/src/ideaGit/SplitHandle.tsx`、`layout.ts` | 两栏之间的拖动手柄：拖动、方向键、Enter 或双击回默认；上下排时同一根手柄改的是高度。各栏拖过之后的大小、差异对话框用并排还是统一查看器都记在本机（`omp.ideaGit.layout`） |
 | `apps/renderer/src/ideaGit/useIdeaGitRepositories.ts`、`units.ts` | 发现：预览读演示数据，真实经桥找出日志单元；上游的仓库变化通知、手动刷新、面板可见时重做发现（面板自己的写操作做完时上游也会通知，面板不再自己重扫一遍），`changed` 通道只重读变了的单元的引用、并通知面板重读未提交的更改；发现之后让引擎盯住这些单元。`units.ts` 给当前仓库和显示用的名字 |
 | `apps/renderer/src/ideaGit/useIdeaGitWorkTrees.ts` | 各个仓库的上游读模型（`git.repository.get` 带 `repositoryPath`），给未提交的更改和写操作的对话框用 |
 | `apps/renderer/src/ideaGit/branches/{BranchesPane.tsx,branchTree.ts}` | 分支树；右键一行给出针对它的操作（本地分支可以推送到它的上游所在的远程），双击一行让提交日志只看它能到达的提交，并把这一行标出来。右键分组的标题给出不针对某个具体引用的操作（本地分支：新建分支、贮藏三项；远程分支：抓取、拉取、添加远程；标签：新建标签），右键某个远程那一行给出只对它的抓取、改地址、删除；一个远程都没有时「远程分支」这一组也留着 |
 | `apps/renderer/src/ideaGit/log/*` | 提交日志：按窗口累加（`useIdeaGitLog.ts`，合并时间线一个窗口），摊成提交行（`logRows.ts`），虚拟列表和提交图 |
-| `apps/renderer/src/ideaGit/details/*` | 提交说明、变更文件树、Diff，列表和文件视图之间能拖动；没有选中提交时放未提交的更改，一个单元里能写的不止一个 worktree 时在上面换操作目标 |
-| `apps/renderer/src/ideaGit/blame/BlameView.tsx` | 逐行归属视图。入口：提交里选中文件后的「归属」页签，未提交的更改每一行的「归属」 |
+| `apps/renderer/src/ideaGit/details/*` | 提交说明、变更文件树；点文件弹出对话框看 Diff，提交说明和变更文件之间能拖动；没有选中提交时放未提交的更改，一个单元里能写的不止一个 worktree 时在上面换操作目标。`DiffDialog.tsx` 的工具栏照 IDEA 的 Repository Diff：上一个、下一个差异，比较上一个、下一个文件，并排、统一两种查看器；`DiffView.tsx` 画两种视图，`diffModel.ts` 把统一差异整理成一处处的差异和并排的行，`wordDiff.ts` 按词比出改动过的字 |
+| `apps/renderer/src/ideaGit/blame/BlameView.tsx` | 逐行归属视图。入口：未提交的更改每一行的「归属」 |
 | `apps/renderer/src/ideaGit/filters/*` | 过滤栏和过滤状态。仓库过滤的弹层最上面是「全选」，跟着各个仓库的复选框走（全勾、全不勾、勾了一部分是不定）；按住 Ctrl 单击一个仓库只留它一个。一个都不勾时三栏都写「没有勾选仓库」 |
 | `apps/renderer/src/ideaGit/actions/*` | 写操作：操作定义（`operations.ts`）、对话框（可能落在几个仓库上时先选仓库；一个单元里能写的不止一个 worktree 时选操作目标）、流程（`useGitAction.ts`，逐个仓库执行、逐个汇报）。`gitExecute.ts` 是唯一调用上游写入口的文件。入口在具体的分支、标签、提交上，也在左栏分组的标题和某个远程那一行的右键菜单里 |
 | `apps/renderer/src/ideaGit/changes/*` | 未提交的更改：暂存、取消暂存、丢弃、提交（可 amend） |

@@ -4,8 +4,8 @@
 /* 面板没有头一行，也没有标题行：最上面就是过滤栏。演示标记在过滤栏的行尾、「刷新」的前面。 */
 .idea-git-demo { padding: 0 var(--sp-6); border-radius: var(--r-6); background: var(--amber-soft); color: var(--text-2); font-size: var(--fs-11); }
 
-/* 紧凑的一档：高 24px、12px 字，和同一行的小按钮、提交行一个尺度。过滤栏、分支栏和右栏顶上的下拉、对话框里选操作目标的下拉都用它。 */
-.idea-git-filters .input, .idea-git-filters .select, .idea-git-pane-head .select, .idea-git-uncommitted-head .select, .idea-git-dialog-repository > .select {
+/* 紧凑的一档：高 24px、12px 字，和同一行的小按钮、提交行一个尺度。过滤栏、分支栏和右栏顶上的下拉、对话框里选操作目标和选查看器的下拉都用它。 */
+.idea-git-filters .input, .idea-git-filters .select, .idea-git-pane-head .select, .idea-git-uncommitted-head .select, .idea-git-dialog-repository > .select, .idea-git-diff-toolbar .select {
   height: 24px;
   padding: 0 var(--sp-8);
   border-color: var(--border);
@@ -111,8 +111,8 @@
 .idea-git-log-foot { display: flex; align-items: center; justify-content: center; gap: var(--sp-8); padding: var(--sp-4) 0; color: var(--text-2); font-size: var(--fs-11); }
 .idea-git-log-stalled { display: flex; align-items: center; gap: var(--sp-8); }
 
-/* 右栏：选中提交的详情（details/）。上面是说明，中间是变更文件树，下面是差异；中间那条手柄拖动改列表的高。
-   变更文件树的最小高度写在 DetailsPane.tsx 的内联样式里，手柄从样式里读。行高 24px、20px 分别写在 ChangesTree.tsx、DiffView.tsx 里。 */
+/* 右栏：选中提交的详情（details/）。上面是提交号、作者和说明，下面是变更文件树；中间那条手柄拖动改说明的高，大小和最小值由 DetailsPane.tsx 经自定义属性给。
+   说明比给的高短时只占内容那么高。变更文件树的最小高度写在 DetailsPane.tsx 的内联样式里，手柄从样式里读。行高 24px 写在 ChangesTree.tsx 里。 */
 .idea-git-body > .idea-git-details { flex: 0 1 var(--idea-git-details); min-width: var(--idea-git-details-min); }
 .idea-git-details { display: flex; flex-direction: column; gap: var(--sp-6); min-height: 0; min-width: 0; font-size: var(--fs-12); }
 
@@ -128,8 +128,8 @@
 }
 .idea-git-details-head { display: flex; flex: none; flex-direction: column; gap: var(--sp-2); min-width: 0; }
 .idea-git-details-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); color: var(--text-2); white-space: nowrap; }
-.idea-git-details-message { margin: 0; max-height: 6.4em; overflow: auto; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-1); }
-.idea-git-changes { display: flex; flex: 0 1 auto; flex-direction: column; gap: var(--sp-2); min-height: 0; }
+.idea-git-details-message { flex: 0 1 var(--idea-git-message); min-height: var(--idea-git-message-min); max-height: max-content; margin: 0; overflow: auto; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-1); }
+.idea-git-changes { display: flex; flex: 1 1 0; flex-direction: column; gap: var(--sp-2); min-height: 0; }
 .idea-git-tree { flex: 1 1 auto; min-height: 0; overflow: auto; outline: none; }
 .idea-git-tree-body { position: relative; }
 .idea-git-tree-row {
@@ -157,8 +157,8 @@
 .idea-git-counts [data-sign="del"] { color: var(--red); }
 .idea-git-old-path { overflow: hidden; max-width: 180px; color: var(--text-3); text-overflow: ellipsis; }
 
-.idea-git-diff { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding-top: var(--sp-4); border-top: 1px solid var(--border-subtle); }
-.idea-git-diff-head { flex: none; padding-bottom: var(--sp-2); overflow: hidden; color: var(--text-2); font-size: var(--fs-11); text-overflow: ellipsis; white-space: nowrap; }
+/* 一个文件的差异（details/DiffView.tsx）：统一视图是一栏，并排视图是两栏加中间的分隔带。行高 20px 写在 DiffView.tsx 里。 */
+.idea-git-diff { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; min-width: 0; }
 .idea-git-diff-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; outline: none; }
 .idea-git-diff-body { position: relative; min-width: max-content; font-family: var(--font-mono); font-size: var(--fs-11); }
 .idea-git-diff-line { position: absolute; left: 0; display: flex; height: 20px; line-height: 20px; white-space: pre; }
@@ -168,6 +168,43 @@
 .idea-git-diff-no { flex: none; width: 44px; padding-inline-end: var(--sp-6); color: var(--text-3); text-align: end; user-select: none; }
 .idea-git-diff-mark { flex: none; width: 14px; color: var(--text-3); user-select: none; }
 .idea-git-diff-hunk { font-weight: 600; }
+/* 改动的行铺满一栏的宽，往右滚了也铺到视野的右边缘（滚过的距离记在栏的 --idea-git-scroll-left 上）；点一行是选中它所在的那处差异。 */
+.idea-git-diff-line { min-width: calc(100% + var(--idea-git-scroll-left, 0px)); }
+.idea-git-diff-text { flex: 1 1 auto; min-width: 0; }
+/* 和另一边比着改动过的词：在整行的底色上再深一层。 */
+.idea-git-diff-word { border-radius: var(--r-4); background: color-mix(in srgb, var(--green) 26%, transparent); }
+.idea-git-diff-word[data-kind="delete"] { background: color-mix(in srgb, var(--red) 26%, transparent); }
+/* 选中的那一处差异画一个框：左右两条线每一行都有，上下两条线只在头一行、末一行。 */
+.idea-git-diff-line[data-current]::after { content: ""; position: absolute; z-index: 2; inset: 0; pointer-events: none; border-inline: 1px solid var(--accent-border); }
+.idea-git-diff-line[data-current][data-edge~="top"]::after { border-top: 1px solid var(--accent-border); }
+.idea-git-diff-line[data-current][data-edge~="bottom"]::after { border-bottom: 1px solid var(--accent-border); }
+/* 并排视图（DiffView.tsx）：左边旧文件、右边新文件，一起上下滚，各自左右滚；行号贴在左边不跟着左右滚。
+   改动的行只给行号和文字上色，行本身不上色，行号才盖得住底下的字。 */
+.idea-git-side { display: flex; flex: 1 1 auto; min-height: 0; min-width: 0; }
+.idea-git-side-pane { flex: 1 1 0; min-width: 0; }
+.idea-git-side-pane .idea-git-diff-line[data-kind] { background: none; }
+.idea-git-side-pane .idea-git-diff-no { z-index: 1; padding-inline-start: var(--sp-8); background-color: var(--surface); position: sticky; left: 0; }
+.idea-git-side-pane .idea-git-diff-line[data-kind="add"] > .idea-git-diff-no { background-image: linear-gradient(var(--diff-add-bg), var(--diff-add-bg)); }
+.idea-git-side-pane .idea-git-diff-line[data-kind="delete"] > .idea-git-diff-no { background-image: linear-gradient(var(--diff-del-bg), var(--diff-del-bg)); }
+.idea-git-side-pane .idea-git-diff-line[data-kind="add"] > .idea-git-diff-text { background: var(--diff-add-bg); }
+.idea-git-side-pane .idea-git-diff-line[data-kind="delete"] > .idea-git-diff-text { background: var(--diff-del-bg); }
+/* 两段之间省略的没改动的行：一道线。 */
+.idea-git-side-gap { flex: 1 1 auto; align-self: center; height: 0; margin-inline: var(--sp-8); border-top: 1px solid var(--border); }
+/* 中间的分隔带：两边的改动用线连起来，纯删除、纯新增收成一个三角；选中的那一处填上底色。 */
+.idea-git-side-divider { position: relative; flex: none; width: 28px; overflow: hidden; border-inline: 1px solid var(--border-subtle); }
+.idea-git-side-links { position: absolute; inset: 0; width: 100%; height: 100%; }
+.idea-git-side-link { fill: none; stroke: var(--green); stroke-width: 1; cursor: pointer; pointer-events: stroke; }
+.idea-git-side-link[data-kind="deleted"] { stroke: var(--red); }
+.idea-git-side-link[data-current] { fill: color-mix(in srgb, var(--accent) 14%, transparent); stroke-width: 2; }
+/* 差异对话框里的工具栏（details/DiffDialog.tsx）：照 IDEA，左边是四个导航按钮和查看器，右边写有几处差异。 */
+.idea-git-diff-browser { position: relative; display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; min-width: 0; }
+.idea-git-diff-toolbar { display: flex; flex: none; align-items: center; gap: var(--sp-4); padding: var(--sp-4) 0 var(--sp-8); border-top: 1px solid var(--border-subtle); }
+.idea-git-diff-toolbar-sep { flex: none; width: 1px; height: 16px; margin-inline: var(--sp-4); background: var(--border); }
+.idea-git-diff-status { margin-inline-start: auto; padding-inline-end: var(--sp-4); color: var(--text-3); font-size: var(--fs-12); white-space: nowrap; }
+/* 到了文件的头尾：「再按一次转到下一个文件」。下一个贴在差异的下方，上一个贴在上方（IDEA 也是这样）。 */
+.idea-git-diff-hint { position: absolute; z-index: 3; margin: 0; padding: var(--sp-2) var(--sp-8); border: 1px solid var(--border); border-radius: var(--r-6); background: var(--surface); color: var(--text-1); font-size: var(--fs-12); pointer-events: none; transform: translateX(-50%); left: 50%; }
+.idea-git-diff-hint[data-side="next"] { bottom: var(--sp-16); }
+.idea-git-diff-hint[data-side="prev"] { top: var(--sp-16); }
 .idea-git-note { display: grid; place-items: center; flex: 1 1 auto; margin: 0; padding: var(--sp-8); color: var(--text-3); font-size: var(--fs-12); text-align: center; }
 
 /* 写操作（actions/、changes/）。对话框用的是上游的 modal 那套样式。 */
@@ -178,6 +215,11 @@
 .idea-git-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .modal.idea-git-dialog { width: 480px; max-width: calc(100vw - 32px); }
+/* 选中文件的差异放在对话框里看（details/DiffDialog.tsx）：比写操作的对话框大，差异在里面滚动。 */
+.create-project-modal.idea-git-diff-dialog { display: flex; flex-direction: column; width: min(1180px, calc(100vw - 48px)); height: min(720px, calc(100dvh - 48px)); }
+.idea-git-diff-dialog .create-project-head { flex: none; padding: var(--sp-16) var(--sp-20) var(--sp-12); }
+.idea-git-diff-dialog .create-project-head h2 { margin-top: 0; font-size: calc(18px * var(--text-font-scale)); }
+.idea-git-diff-dialog .create-project-body { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; padding: 0 var(--sp-20) var(--sp-16); }
 .idea-git-dialog-row { display: grid; grid-template-columns: 132px minmax(0, 1fr); align-items: center; gap: var(--sp-8); margin-bottom: var(--sp-8); }
 .idea-git-dialog-row:has(.idea-git-check) { grid-template-columns: minmax(0, 1fr); }
 .idea-git-dialog-row label { color: var(--text-2); font-size: var(--fs-12); }
@@ -203,10 +245,6 @@
 .idea-git-change-heading { margin: 0; padding-inline-start: var(--sp-6); color: var(--text-3); font-size: var(--fs-11); font-weight: 600; }
 
 /* 逐行归属（blame/BlameView.tsx）：行高 20px 写在 BlameView.tsx 里。标题和滚动区沿用差异的那套。 */
-.idea-git-file { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; min-width: 0; }
-.idea-git-file-tabs { display: flex; flex: none; align-items: center; gap: var(--sp-2); }
-.idea-git-file-tab { padding: 0 var(--sp-8); border: 0; border-radius: var(--r-6); background: none; color: var(--text-2); font: inherit; font-size: var(--fs-11); line-height: 20px; cursor: pointer; }
-.idea-git-file-tab[aria-selected="true"] { background: var(--surface-2); color: var(--text-1); font-weight: 600; }
 .idea-git-blame { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; min-width: 0; padding-top: var(--sp-4); border-top: 1px solid var(--border-subtle); }
 .idea-git-blame .icon-btn { flex: none; margin-inline-start: auto; }
 .idea-git-blame-line { position: absolute; left: 0; display: flex; height: 20px; line-height: 20px; white-space: pre; }

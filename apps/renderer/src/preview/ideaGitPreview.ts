@@ -443,6 +443,7 @@ export function getPreviewIdeaGitBlame(path: string, commitOid?: string): IdeaGi
   };
 }
 
+/** 三处差异：改了几行、只加了几行、只删了几行，差异对话框里上一个、下一个差异和三种连线都演示得到。 */
 const MODIFIED_DIFF = [
   "@@ -12,7 +12,9 @@ export function render(source: string) {",
   "   const cache = readCache();",
@@ -451,6 +452,16 @@ const MODIFIED_DIFF = [
   "+  if (entry === undefined) return fallback(source);",
   "+  return entry;",
   " }",
+  "@@ -31,4 +33,6 @@ export function clear(source: string) {",
+  "   const key = normalize(source);",
+  "+  if (key === undefined) return;",
+  "+  cache.set(key, undefined);",
+  "   return cache.delete(key);",
+  "@@ -48,3 +52,2 @@ export function stats() {",
+  "   const size = cache.size;",
+  "-  const hits = readCounter();",
+  "-  const misses = readCounter();",
+  "   return { size };",
 ].join("\n");
 const ADDED_DIFF = [
   "@@ -0,0 +1,4 @@",

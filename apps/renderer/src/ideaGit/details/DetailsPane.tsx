@@ -1,7 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type CSSProperties } from "react";
 import type { WorkspaceId } from "@omp-studio/client-contract";
 
-import type { IdeaGitChange, IdeaGitDiff, IdeaGitRepositoryUnit } from "../../../../desktop/src/idea-git-shared";
+import type { IdeaGitChange, IdeaGitRepositoryUnit } from "../../../../desktop/src/idea-git-shared";
 import { AppSelect } from "../../AppSelect";
 import type { MenuEntry } from "../../fileBrowser/FileBrowserChrome";
 import { Icon } from "../../icons";
@@ -14,19 +14,21 @@ import { BlameView } from "../blame/BlameView";
 import { ChangesPane } from "../changes/ChangesPane";
 import { commitDateLabel } from "../log/commitDate";
 import type { LogSelection } from "../log/logRows";
-import { CHANGES_DEFAULT, CHANGES_MIN, FILE_MIN } from "../layout";
+import { CHANGES_MIN, MESSAGE_DEFAULT, MESSAGE_MIN, type DiffViewerMode } from "../layout";
 import { SplitHandle } from "../SplitHandle";
 import { currentUnit, unitNames, worktreeName, writableWorktrees } from "../units";
 import type { IdeaGitWorkTrees } from "../useIdeaGitWorkTrees";
 import { ChangesTree } from "./ChangesTree";
-import { DiffView } from "./DiffView";
-import { readFailure, useIdeaGitBlame, useIdeaGitDetails, useIdeaGitDiff, type IdeaGitQueryRead } from "./useIdeaGitQuery";
+import { changeRows } from "./fileTree";
+import { DiffDialog } from "./DiffDialog";
+import { readFailure, useIdeaGitBlame, useIdeaGitDetails } from "./useIdeaGitQuery";
 
 const CLOCK_LOCALE = { zh: "zh-CN", en: "en-US" } as const;
 const NO_CHANGES: readonly IdeaGitChange[] = [];
 /** 针对选中的提交能做的操作；重置会丢提交，所以是危险操作。 */
 const COMMIT_ACTIONS: readonly ActionId[] = ["branchCreate", "tagCreate", "checkout", "reset", "cherryPick", "revert", "rebase"];
-const NO_DIFF: IdeaGitQueryRead<IdeaGitDiff> = { state: "idle", data: undefined, error: undefined };
+/** 变更文件树全部展开时的样子：对话框里比较上一个、下一个文件按这个顺序走。 */
+const OPEN: ReadonlySet<string> = new Set();
 
 export interface DetailsPaneProps {
   readonly client: ClientStateSource;
@@ -41,9 +43,12 @@ export interface DetailsPaneProps {
   /** 未提交的更改落在哪个 worktree 上（单元当前的操作目标，adrs/008）；缺省是单元自己的 `root`。 */
   readonly target: string | undefined;
   readonly onTarget: (root: string) => void;
-  /** 变更文件列表的高（px）；下面的文件视图占剩下的。 */
-  readonly changesHeight: number;
-  readonly onChangesHeight: (px: number) => void;
+  /** 选中提交说明的高（px）；下面的变更文件占剩下的。 */
+  readonly messageHeight: number;
+  readonly onMessageHeight: (px: number) => void;
+  /** 差异对话框用并排还是统一查看器；换了自己记着。 */
+  readonly viewer: DiffViewerMode;
+  readonly onViewer: (mode: DiffViewerMode) => void;
   readonly visible: boolean;
   /** 各个仓库的上游读模型。 */
   readonly workTrees: IdeaGitWorkTrees;
@@ -57,13 +62,8 @@ export interface DetailsPaneProps {
   readonly onShowChanges: () => void;
 }
 
-/** 选中的文件，和它在右栏下面用哪种方式看。 */
-interface Picked {
-  readonly oid: string;
-  readonly path: string;
-  readonly oldPath: string | undefined;
-  readonly view: "diff" | "blame";
-}
+/** 选中的变更文件，记着它属于哪个提交：差异按它读，换了提交就不再选中。 */
+type Picked = IdeaGitChange & { readonly oid: string };
 
 interface UncommittedProps {
   readonly client: ClientStateSource;
@@ -142,12 +142,12 @@ function UncommittedChanges({ client, workspaceId, unit, units, onChangesUnit, t
 }
 
 /**
- * [fork] 右栏：选中提交的说明、变更文件和针对它的操作；点文件在下面看差异或逐行归属，列表和文件视图之间能拖动。
- * 选中的提交是「单元 + 提交号」：详情、差异、归属都用那个单元的根目录去读（从哪个 worktree 读都一样），操作也只落在那个单元上。
+ * [fork] 右栏：选中提交的说明、变更文件和针对它的操作；点文件弹出对话框看它的差异，说明和变更文件之间能拖动。
+ * 选中的提交是「单元 + 提交号」：详情、差异都用那个单元的根目录去读（从哪个 worktree 读都一样），操作也只落在那个单元上。
  * 没有选中提交时是未提交的更改，每一行可以点「归属」。
- * 选中的文件记着是哪个提交的：换了提交就不再选中。
+ * 点开的文件记着是哪个提交的：换了提交，对话框就关掉。关掉之后树里还选着最后看的那个文件。
  */
-export function DetailsPane({ client, workspaceId, units, selection, changesUnit, onChangesUnit, target, onTarget, changesHeight, onChangesHeight, visible, workTrees, actionsEnabled, onChanged, onSelectCommit, onShowChanges }: DetailsPaneProps) {
+export function DetailsPane({ client, workspaceId, units, selection, changesUnit, onChangesUnit, target, onTarget, messageHeight, onMessageHeight, viewer, onViewer, visible, workTrees, actionsEnabled, onChanged, onSelectCommit, onShowChanges }: DetailsPaneProps) {
   const { t, resolvedLanguage } = useI18n();
   const actions = useActions();
   const names = useMemo(() => unitNames(units), [units]);
@@ -158,9 +158,11 @@ export function DetailsPane({ client, workspaceId, units, selection, changesUnit
   const repositoryRoot = selected?.root;
   const details = useIdeaGitDetails(repositoryRoot, oid, visible);
   const [picked, setPicked] = useState<Picked | undefined>(undefined);
-  const change = picked !== undefined && picked.oid === oid ? picked : undefined;
-  const diff = useIdeaGitDiff(repositoryRoot, oid, change?.view === "diff" ? change.path : undefined, change?.oldPath, visible);
-  const blame = useIdeaGitBlame(repositoryRoot, change?.view === "blame" ? change.path : undefined, oid, visible && change?.view === "blame");
+  const [viewing, setViewing] = useState<Picked | undefined>(undefined);
+  const pickedHere = picked !== undefined && picked.oid === oid ? picked : undefined;
+  const change = viewing !== undefined && viewing.oid === oid ? viewing : undefined;
+  // 这个提交的全部变更文件，按树的顺序：对话框里比较上一个、下一个文件在它们之间走。
+  const files = useMemo(() => (details.data === undefined ? NO_CHANGES : changeRows(details.data.changes, OPEN).flatMap(row => (row.change === undefined ? [] : [row.change]))), [details.data]);
   // 未提交的更改看哪个仓库：选了的那个，没有就当前仓库。
   const changes = (changesUnit === undefined ? undefined : units.find(unit => unit.key === changesUnit)) ?? currentUnit(units);
 
@@ -188,28 +190,31 @@ export function DetailsPane({ client, workspaceId, units, selection, changesUnit
   const when = data === undefined ? "" : commitDateLabel(data.authoredAt, CLOCK_LOCALE[resolvedLanguage]).title;
   // 提交行上的操作只落在提交所属的那个单元上。
   const commitActions: readonly MenuEntry[] = COMMIT_ACTIONS.map(id => ({ label: t(`forkExt.ideaGit.actions.${id}`), danger: id === "reset", run: () => { if (data !== undefined) actions?.open(id, data.oid, [{ unit: selected.key }]); } }));
-  const viewAs = (view: Picked["view"]) => change === undefined ? undefined : () => setPicked({ ...change, view });
   return (
-    <div className="idea-git-details">
+    // 提交说明的高和最小值交给样式：拖它下面的手柄改，拖到最小值就停。自定义属性不在 CSSProperties 的类型里。
+    <div className="idea-git-details" style={{ "--idea-git-message": `${messageHeight}px`, "--idea-git-message-min": `${MESSAGE_MIN}px` } as CSSProperties}>
       {data === undefined ? (
         <p className="idea-git-hint" role="status">
           {details.state === "failed" ? readFailure(t, details.error ?? "") : t("forkExt.ideaGit.reading")}
         </p>
       ) : (
-        <header className="idea-git-details-head">
-          {/* 参与的单元多于一个时写明这个提交属于哪个仓库。 */}
-          {units.length > 1 ? <div className="idea-git-details-repository"><Icon name="worktree" /><span className="idea-git-ellipsis" title={selected.path}>{names.get(selected.key) ?? selected.label}</span></div> : null}
-          <div className="idea-git-details-meta">
-            <span className="idea-git-hash">{data.oid.slice(0, 10)}</span>
-            <span title={data.authorEmail}>{data.author}</span>
-            <span title={`${when}（作者 ${data.author} <${data.authorEmail}>，提交者 ${data.committer} ${data.committedAt}）`}>{when}</span>
-            {actions === undefined ? null : <ActionMenu className="btn small ghost" label={t("forkExt.ideaGit.commitActions")} entries={commitActions} />}
-            <button type="button" className="btn small ghost" onClick={onShowChanges}>{t("forkExt.ideaGit.workTree")}</button>
-          </div>
+        <>
+          <header className="idea-git-details-head">
+            {/* 参与的单元多于一个时写明这个提交属于哪个仓库。 */}
+            {units.length > 1 ? <div className="idea-git-details-repository"><Icon name="worktree" /><span className="idea-git-ellipsis" title={selected.path}>{names.get(selected.key) ?? selected.label}</span></div> : null}
+            <div className="idea-git-details-meta">
+              <span className="idea-git-hash">{data.oid.slice(0, 10)}</span>
+              <span title={data.authorEmail}>{data.author}</span>
+              <span title={`${when}（作者 ${data.author} <${data.authorEmail}>，提交者 ${data.committer} ${data.committedAt}）`}>{when}</span>
+              {actions === undefined ? null : <ActionMenu className="btn small ghost" label={t("forkExt.ideaGit.commitActions")} entries={commitActions} />}
+              <button type="button" className="btn small ghost" onClick={onShowChanges}>{t("forkExt.ideaGit.workTree")}</button>
+            </div>
+          </header>
           <pre className="idea-git-details-message" title={data.message}>{data.message}</pre>
-        </header>
+          <SplitHandle axis="y" side="before" reset={{ y: MESSAGE_DEFAULT }} label={t("forkExt.ideaGit.resizeMessage")} onResize={onMessageHeight} />
+        </>
       )}
-      <section className="idea-git-changes" aria-label={t("forkExt.ideaGit.changes")} style={{ flexBasis: `${changesHeight}px`, minHeight: CHANGES_MIN }}>
+      <section className="idea-git-changes" aria-label={t("forkExt.ideaGit.changes")} style={{ minHeight: CHANGES_MIN }}>
         <h3 className="idea-git-section-title">
           {t("forkExt.ideaGit.changes")}
           {data === undefined ? null : <span className="idea-git-detail">{data.changes.length}</span>}
@@ -217,23 +222,25 @@ export function DetailsPane({ client, workspaceId, units, selection, changesUnit
         {data === undefined ? null : (
           <ChangesTree
             changes={data.changes.length > 0 ? data.changes : NO_CHANGES}
-            selected={change?.path}
-            onSelect={entry => setPicked({ oid: data.oid, path: entry.path, oldPath: entry.oldPath, view: "diff" })}
+            selected={pickedHere?.path}
+            onSelect={entry => { const next = { ...entry, oid: data.oid }; setPicked(next); setViewing(next); }}
           />
         )}
       </section>
-      <SplitHandle axis="y" side="before" reset={{ y: CHANGES_DEFAULT }} label={t("forkExt.ideaGit.resizeChanges")} onResize={onChangesHeight} />
-      <div className="idea-git-file" style={{ minHeight: FILE_MIN }}>
-        {change === undefined ? null : (
-          <div className="idea-git-file-tabs" role="tablist" aria-label={t("forkExt.ideaGit.fileView")}>
-            <button type="button" role="tab" className="idea-git-file-tab" aria-selected={change.view === "diff"} onClick={viewAs("diff")}>{t("forkExt.ideaGit.diffTab")}</button>
-            <button type="button" role="tab" className="idea-git-file-tab" aria-selected={change.view === "blame"} onClick={viewAs("blame")}>{t("forkExt.ideaGit.blame")}</button>
-          </div>
-        )}
-        {change === undefined || change.view === "diff"
-          ? <DiffView path={change?.path} oldPath={change?.oldPath} diff={change === undefined ? NO_DIFF : diff} />
-          : <BlameView path={change.path} blame={blame} onPickCommit={oid => onSelectCommit({ unit: selected.key, oid })} />}
-      </div>
+      {change === undefined ? null : (
+        <DiffDialog
+          repositoryRoot={repositoryRoot}
+          oid={change.oid}
+          file={change}
+          files={files}
+          // 在对话框里换了文件：树里选中的也跟着换，关掉之后选的就是最后看的那个。
+          onFile={next => { const moved = { ...next, oid: change.oid }; setPicked(moved); setViewing(moved); }}
+          viewer={viewer}
+          onViewer={onViewer}
+          visible={visible}
+          onClose={() => setViewing(undefined)}
+        />
+      )}
     </div>
   );
 }

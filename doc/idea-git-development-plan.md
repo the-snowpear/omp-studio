@@ -235,6 +235,42 @@
 - 交互只在浏览器的临时验收页里用假的桌面桥走过：右键菜单、双击筛选、推送对话框（换到另一个 worktree 上推送）、三根手柄的拖动、方向键、双击回默认、刷新后大小还在、面板变窄时的上下排和横向手柄、深色主题，以及同一页面上 `zh → en → zh`。头一行去掉之后又看过：过滤栏行尾的「刷新」（宽的一行、窄的上下排、中英文）、发现失败时只剩「刷新」的一行、演示标记排在「刷新」前面。八项操作挪到右键菜单之后看过：右键「本地分支」「远程分支」「标签」三个标题和 `origin` 那一行的菜单（中英文）、从「贮藏更改」和「修改远程地址」打开的对话框、没有远程的仓库（「远程分支」这一组还在，写着「还没有远程」）、预览模式下标题只是标题。仓库过滤加「全选」之后看过：全选是勾上、取消它全不选（三栏都写「没有勾选仓库」）、勾了一部分时全选是一道横线、按住 Ctrl 单击只留一个（中英文）。
 - 重启开发预览（启动器里的 `npm run build` 通过）之后，在真实应用里看过「运力预估账单重构」工作区的面板：没有标题行，过滤栏紧凑、没有「路径」，分支树和合并时间线带提交图都读得出来（200+ 个提交），Host 日志里没有 IdeaGit 报错。之后的头一行去掉、八项操作挪到右键菜单、仓库过滤加「全选」都是渲染层改动，开发服务器重载或热更新了真实应用，IdeaGit 标签页开着，渲染层没有报错；窗口当时不在最前面，没有截图。右键、双击、推送、拖动手柄、中英文切换和仓库过滤没有在真实窗口里操作。
 
+### M11 差异改到对话框里看（2026-12-13，负责人裁决）
+
+- 右栏去掉「差异」「归属」页签和下面的文件视图：点变更文件树里的文件，弹出对话框看它的差异（`details/DiffDialog.tsx`）。Esc、点对话框外面或「关闭」关掉；换了提交，对话框也关掉。
+- 右栏里提交说明和变更文件之间加一根拖动手柄：拖它改提交说明的高，说明比给的高短时只占内容那么高。大小记在 `omp.ideaGit.layout` 的 `message` 里，原来的 `changes` 不再读。
+- 选中提交的文件不再有逐行归属的入口；未提交的更改每一行的「归属」不变。M10 里「变更文件列表和文件视图之间也有一根」从此作废。
+
+结果（2026-12-13）：
+
+- `npx vitest run src/ideaGit src/i18n` 149 个全过；`npm run check -- --only renderer`、`npm run check -- --only arch` 通过。
+- 在浏览器的 `preview-app-harness.html?preview=1` 里用演示数据看过：右栏没有页签和文件视图；说明和变更文件之间的手柄拖动改说明的高（一行的说明只占一行，多行的说明拖到底全部露出），大小记到本机；点文件弹出差异对话框，Tab 在「关闭」和差异之间循环，Esc、点外面、「关闭」都关掉，全屏的标签组不跟着退出；英文是 `Resize the commit message`、`Changed files`、`Diff`；拖进右侧栏后的上下排里是同样的结构。
+- 没有验证：同一页面上 `zh → en → zh`（演示夹具里设置页选了 English 之后界面文案没有切换），以及真实应用里的操作。
+
+### M12 差异对话框照 IDEA 的 Repository Diff（2026-12-13，负责人裁决）
+
+先用 REA 清点 `lib/app-client.jar`（IC-252.28539.33，SHA-256 `2f9bfcc7…383c4b`），取出 `com/intellij/diff/**` 里导航相关的 370 个类，拿 IDEA 自带的 Fernflower 反编译后照着做。从反编译结果确认的行为：
+
+- **文件里走差异**（`PrevNextDifferenceIterableBase`、`SimpleDiffViewer`、`UnifiedDiffViewer`）：按插入点所在的行找上一处、下一处，头尾不绕回去。并排视图把这一处滚到离顶约三分之一视野的地方（上下各留两行，放不下时只留两行），统一视图把它的第一行放在中间。
+- **换文件**（`DiffRequestProcessor`、`CacheDiffRequestChainProcessor`）：`hasNextChange` 是 `index < size - 1`，不绕回；只有一个文件时不发布 `PREV_NEXT_FILE_ITERABLE`，两个按钮不出现。换过去的文件滚到第一处差异。
+- **差异走到文件头尾**（`DiffDifferenceNavigationAction`、`DiffNavigator`，开关 `GO_TO_NEXT_FILE_ON_NEXT_DIFFERENCE` 默认开）：第一次只提示「再按一次转到下一个文件」，再按一次才换；按「下一个差异」过去的看第一处，按「上一个差异」过去的看最后一处（`ScrollToPolicy`）。
+- **键位**（`keymaps/$default.xml`）：`F7`、`shift F7`、`alt shift LEFT/RIGHT`；macOS 换文件是 `control shift LEFT/RIGHT`。文案取自 `ActionsBundle`、`DiffBundle` 和本机装的中文语言包。
+- **查看器**（`DiffSettingsHolder.defaultPlaceSettings`）：Git 日志这一处默认 `SimpleDiffTool`（并排），`UnifiedDiffTool` 可选。
+
+做出来的：
+
+- 对话框工具栏：↑ 上一个差异、↓ 下一个差异、← 比较上一个文件、→ 比较下一个文件、查看器下拉（并排、统一），右边写「N 个差异」。提示按一下鼠标就没，「再按一次」留着。
+- 并排视图：没改动的行左右对齐，改动的行按位置配对，多出来的那一边空着；两栏一起上下滚、各自左右滚，行号贴在左边；中间的分隔带用线把两边的改动连起来（纯删除、纯新增是三角），点线、点行都是选中那一处。选中的一处画框。
+- 两种视图都按词高亮：配对的两行按词做最长公共子序列，汉字一字一词，行太长时整段算改动。
+- 在对话框里换了文件，树里选中的跟着换；关掉对话框后树里还选着最后看的那个文件（IDEA 也是这样）。
+- 查看器记在 `omp.ideaGit.layout` 的 `viewer` 里。演示差异改成三处（改了几行、只加、只删）。
+
+结果（2026-12-13）：
+
+- `npx vitest run src/ideaGit src/i18n` 160 个全过；`npm run check -- --only renderer`、`npm run check -- --only arch` 通过。
+- 在浏览器的 `preview-app-harness.html?preview=1` 里看过（浅色中文、深色英文）：并排、统一两种视图和按词高亮；三处差异之间走，走到头尾先提示、再按一次换文件；F7、Shift+F7、Alt+Shift+←/→；换查看器后记在本机；长差异打开时第一处落在约三分之一处，两栏一起滚，往右滚后行号不动、短行的底色铺到右边缘。
+- 没有验证：真实应用里的操作。行怎么对齐来自 git 的统一差异，没有照 IDEA 的差异算法重算。
+
 ## 每个里程碑结束前的检查
 
 - 动了桌面端：`npm run check -- --only desktop`，然后 `node --test apps/desktop/dist/test/idea-git-*.test.js`。
