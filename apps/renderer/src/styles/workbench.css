@@ -425,7 +425,8 @@
    settling frames and moves the incoming transcript during its fade-in.
    Visible interaction and live tool handoff keep their normal transitions. */
 .convo-body[data-phase="settling"] .tl-card,
-.convo-body[data-phase="settling"] .batch-chain { transition: none; }
+.convo-body[data-phase="settling"] .batch-chain,
+.convo-body[data-phase="settling"] .batch-sum-track { transition: none; }
 /* 淡入用 animation 而不是 transition：起点必须是 0，而正文这一帧才刚挂上，
    没有可插值的前值。transition:none 挡掉同一帧 opacity 0→1 顺带触发的过渡，
    否则动画收尾后还有一条过渡在跑，尾巴会二次变亮。 */
@@ -1441,6 +1442,24 @@
     opacity var(--dur) var(--ease-out),
     transform var(--dur) var(--ease-out),
     visibility 0s linear var(--dur-slow);
+}
+/* 摘要行的轨道：单卡链是 0fr，第二张卡到来时放开到 1fr，与链条同一条曲线长出来。
+   clip 而非 hidden，并留出外边距，摘要按钮的焦点环不会被裁掉。 */
+.batch-sum-track {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--dur-slow) var(--ease-out),
+    opacity var(--dur) var(--ease-out);
+}
+.batch-sum-track > .batch-sum-line {
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: var(--sp-4);
+}
+.ev-batch.is-single .batch-sum-track {
+  grid-template-rows: 0fr;
+  opacity: 0;
 }
 /* 链内左侧竖线：整条链连续不断，按模型响应（一轮）奇偶在浅灰 / 主色之间交替，只提示
    分轮，不计数。两色拉开明度差（浅灰压低、主色接近满色），换色处再落一个端点；端点

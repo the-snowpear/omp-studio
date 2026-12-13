@@ -16,6 +16,7 @@ import { compactRuleLabel, compactSummaryFoldable } from "./compactSummary";
 import type { AssistantSegment, TimelineRow } from "./conversationViewModel";
 import type { SubagentHubTarget, ThinkView, TurnFileChange } from "./toolMeta";
 import { UserMessageBody, type CopyRichMessage } from "./UserMessageBody";
+import { AssistantArrival, UserArrival } from "./messageMotion";
 import { afterConversationLayoutChange, beforeConversationLayoutChange } from "./conversationReflow";
 
 function formatTime(iso: string): string {
@@ -619,14 +620,14 @@ function AssistantRunViewInner({
   }
   if (process && orphanBranchActions.length === 0 && segments.length === 0 && errors.every((entry) => entry === null) && changes.every((entry) => entry === null) && plans.every((entry) => entry === null)) return null;
   return (
-    <div className={`ev ev-assistant${process ? " ev-process" : ""}`} data-item-id={first.row.itemId}>
-      {process ? null : (
-        <div className="ev-head">
-          <span className="who"><span className="role-badge a">π</span>OMP</span>
-          <span className="muted">{formatTime(first.row.createdAt)}</span>
-          <AssistantStatus status={last.row.status} />
-        </div>
-      )}
+    <AssistantArrival className={`ev ev-assistant${process ? " ev-process" : ""}`} itemId={first.row.itemId}>
+      {/* A live run shows its head from its first block: adding it when the
+          first message is saved pushed everything below it down. */}
+      <div className="ev-head">
+        <span className="who"><span className="role-badge a">π</span>OMP</span>
+        <span className="muted">{formatTime(first.row.createdAt)}</span>
+        <AssistantStatus status={last.row.status} />
+      </div>
       {renderAssistantSegments(segments, {
         ...(expandAll === true && !process ? { expandAll: true } : {}),
         /* liveTail 语义：轮次还在进行（streaming，或 item 已落盘但 turnOpen——
@@ -657,7 +658,7 @@ function AssistantRunViewInner({
           </button>
         </div>
       )}
-    </div>
+    </AssistantArrival>
   );
 }
 
@@ -809,7 +810,7 @@ export const ConversationItemView = memo(function ConversationItemView({
           }
         : undefined;
     return (
-      <div className="ev ev-user" data-item-id={row.itemId}>
+      <UserArrival className="ev ev-user" itemId={row.itemId}>
         <div className="ev-head">
           <span className="who"><span className="role-badge u">S</span>{resolvedLanguage === "zh" ? "你" : "You"}</span>
           <span>{formatTime(row.createdAt)}</span>
@@ -847,7 +848,7 @@ export const ConversationItemView = memo(function ConversationItemView({
             </button>
           </div>
         ) : null}
-      </div>
+      </UserArrival>
     );
   }
   if (row.type === "assistant") {

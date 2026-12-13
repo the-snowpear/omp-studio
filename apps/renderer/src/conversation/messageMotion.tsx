@@ -1,0 +1,413 @@
+import "./messageMotion.css";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from "react";
+import { MOTION_EASE, MOTION_MS, STAGGER_MS, motionReduced } from "../motion";
+import { timelineRowKey, type TimelineRow } from "./conversationViewModel";
+
+/*
+ * Message arrival choreography for the conversation transcript.
+ *
+ * Messages used to pop into the transcript fully formed. This module gives each
+ * kind its own arrival, and keeps all of it out of the shared row components:
+ *
+ * - Your message lifts out of the composer and travels on an arc to its bubble
+ *   (`armComposerLaunch` + `UserArrival`). The real bubble stays hidden while a
+ *   ghost flies, and is shown in the frame the ghost lands.
+ * - A reply arrives as a run: the avatar settles in on a spring, the name and
+ *   the first block rise after it (`AssistantArrival`, CSS only).
+ * - Streaming text inks in: the characters of each delta start faint and reach
+ *   full colour over `--dur-slow` (`useStreamingInk`, in streamingInk.ts).
+ *
+ * Only messages that arrive while you watch animate. The transcript is
+ * virtualized, so rows remount whenever they scroll back into view; the
+ * arrival registry (`useMessageArrivals`) remembers which rows are new, so a
+ * remount, a loaded page of history or a session switch never replays.
+ */
+
+// ---------- Arrival registry -------------------------------------------------
+
+/** How long a new row counts as arriving: its first mount must land inside it. */
+const FRESH_MS = 4000;
+/** More new rows than this in one update is history arriving, not a message. */
+const MAX_FRESH_PER_UPDATE = 3;
+
+type Arrivals = { readonly isFresh: (key: string) => boolean };
+const NEVER_FRESH: Arrivals = { isFresh: () => false };
+const ArrivalContext = createContext<Arrivals>(NEVER_FRESH);
+
+function liveRow(row: TimelineRow): boolean {
+  return (row.type === "user" && row.pending !== undefined) || (row.type === "assistant" && row.status === "streaming");
+}
+
+type Registry = { seen: Map<string, TimelineRow["type"]>; fresh: Map<string, number>; rows: readonly TimelineRow[] | null };
+
+/**
+ * Decides which rows are arriving. Pure bookkeeping on the row list, never on
+ * mounted DOM, so virtualization cannot make an old row look new.
+ *
+ * - The first list a transcript shows is history, except rows that are live
+ *   by definition (a Sending message, a streaming reply).
+ * - Later, a new row appended after the last known one arrives, unless it
+ *   replaces a row of its kind that left in the same update: the Sending row
+ *   that becomes your saved message, a streamed reply that is saved. That is
+ *   the same message continuing, and it has already arrived.
+ * - Rows inserted before the known ones (an older page) never arrive.
+ */
+export function updateArrivals(registry: Registry, rows: readonly TimelineRow[], now: number): void {
+  if (registry.rows === rows) return;
+  registry.rows = rows;
+  for (const [key, at] of registry.fresh) if (now - at > FRESH_MS) registry.fresh.delete(key);
+  const keys = rows.map(timelineRowKey);
+  const known = keys.some(key => registry.seen.has(key));
+  if (!known) {
+    registry.seen.clear();
+    rows.forEach((row, index) => {
+      registry.seen.set(keys[index]!, row.type);
+      if (liveRow(row)) registry.fresh.set(keys[index]!, now);
+    });
+    return;
+  }
+  let lastKnown = -1;
+  keys.forEach((key, index) => { if (registry.seen.has(key)) lastKnown = index; });
+  const current = new Set(keys);
+  const left = new Map<TimelineRow["type"], number>();
+  for (const [key, type] of registry.seen) if (!current.has(key)) left.set(type, (left.get(type) ?? 0) + 1);
+  const appended: number[] = [];
+  rows.forEach((row, index) => {
+    const key = keys[index]!;
+    if (registry.seen.has(key)) return;
+    if (index < lastKnown) return;
+    const replaced = left.get(row.type) ?? 0;
+    if (replaced > 0) { left.set(row.type, replaced - 1); return; }
+    appended.push(index);
+  });
+  if (appended.length <= MAX_FRESH_PER_UPDATE) for (const index of appended) registry.fresh.set(keys[index]!, now);
+  registry.seen.clear();
+  rows.forEach((row, index) => registry.seen.set(keys[index]!, row.type));
+}
+
+/** One registry per transcript. Call during render, before rows mount. */
+export function useMessageArrivals(rows: readonly TimelineRow[]): Arrivals {
+  const registry = useRef<Registry>({ seen: new Map(), fresh: new Map(), rows: null });
+  updateArrivals(registry.current, rows, Date.now());
+  return useMemo(() => ({ isFresh: (key: string) => {
+    const at = registry.current.fresh.get(key);
+    return at !== undefined && Date.now() - at <= FRESH_MS;
+  } }), []);
+}
+
+export function MessageArrivalProvider({ arrivals, children }: { arrivals: Arrivals; children: ReactNode }) {
+  return <ArrivalContext.Provider value={arrivals}>{children}</ArrivalContext.Provider>;
+}
+
+/**
+ * Whether this mount is the row's arrival. Read once: a row that keeps
+ * rendering while it streams keeps the answer it mounted with.
+ */
+function useArrival(key: string): boolean {
+  const arrivals = useContext(ArrivalContext);
+  const first = useRef<boolean | null>(null);
+  if (first.current === null) first.current = arrivals.isFresh(key);
+  return first.current;
+}
+
+// ---------- Your message: the flight from the composer ------------------------
+
+type Launch = {
+  readonly armedAt: number;
+  readonly host: HTMLElement;
+  readonly ghost: HTMLElement;
+  readonly lift: HTMLElement;
+  /** Where the first character of the draft sat, in viewport pixels. */
+  readonly textLeft: number;
+  readonly textTop: number;
+  claimed: boolean;
+};
+
+type Flight = {
+  readonly launch: Launch;
+  readonly scroller: HTMLElement;
+  readonly text: string;
+  target: HTMLElement;
+  /** The bubble's rect when the flight began: the path's far end follows it as it moves. */
+  readonly from: DOMRect;
+  readonly animations: Animation[];
+  readonly clock: Animation;
+  frame: number;
+  landed: boolean;
+};
+
+/** A launch nobody claims in this long was not a message (a slash command, a queued follow-up). */
+const CLAIM_WINDOW_MS = 1200;
+const launches: Launch[] = [];
+const flights = new Set<Flight>();
+
+const SKIP_ATTRIBUTES = ["id", "contenteditable", "data-placeholder", "aria-placeholder", "role", "tabindex", "aria-label", "aria-multiline"];
+
+function inert(node: HTMLElement): HTMLElement {
+  for (const element of [node, ...node.querySelectorAll<HTMLElement>("*")]) {
+    for (const name of SKIP_ATTRIBUTES) element.removeAttribute(name);
+  }
+  node.setAttribute("aria-hidden", "true");
+  return node;
+}
+
+/** Fixed-position boxes inside a contained or transformed ancestor measure from it, not the viewport. */
+function fixedOrigin(host: HTMLElement): { x: number; y: number } {
+  const probe = document.createElement("div");
+  probe.className = "msg-flight-probe";
+  host.appendChild(probe);
+  const rect = probe.getBoundingClientRect();
+  probe.remove();
+  return { x: rect.left, y: rect.top };
+}
+
+function place(element: HTMLElement, origin: { x: number; y: number }, rect: { left: number; top: number; width: number; height: number }) {
+  element.style.left = `${rect.left - origin.x}px`;
+  element.style.top = `${rect.top - origin.y}px`;
+  element.style.width = `${rect.width}px`;
+  element.style.height = `${rect.height}px`;
+}
+
+function dissolve(ghost: HTMLElement) {
+  if (motionReduced() || typeof ghost.animate !== "function") { ghost.remove(); return; }
+  const leave = ghost.animate([{ opacity: 1, translate: "0 0" }, { opacity: 0, translate: "0 calc(var(--shift-sm) * -1)" }], { duration: MOTION_MS.slow, easing: MOTION_EASE.in, fill: "forwards" });
+  void leave.finished.then(() => ghost.remove(), () => ghost.remove());
+}
+
+/**
+ * Call just before the composer is cleared for a send. Lifts a copy of the
+ * draft off the composer at the exact place it was typed, so clearing the
+ * editor never shows an empty frame; the Sending row that mounts next claims
+ * it and the copy flies to the bubble.
+ */
+export function armComposerLaunch(composer: HTMLElement | null): void {
+  if (composer === null || motionReduced() || typeof document === "undefined") return;
+  const editor = composer.querySelector<HTMLElement>(".chip-composer-editor");
+  if (editor === null || (editor.textContent ?? "").trim() === "") return;
+  const scroller = composer.closest(".convo-wrap, .workbench-main, main")?.querySelector<HTMLElement>(".convo-scroll") ?? document.querySelector<HTMLElement>(".convo-scroll");
+  let host: HTMLElement | null = composer.parentElement;
+  while (host !== null && scroller !== null && !host.contains(scroller)) host = host.parentElement;
+  host ??= composer.parentElement ?? document.body;
+  const style = getComputedStyle(editor);
+  const rect = editor.getBoundingClientRect();
+  const padLeft = Number.parseFloat(style.paddingLeft) || 0;
+  const padTop = Number.parseFloat(style.paddingTop) || 0;
+  const padRight = Number.parseFloat(style.paddingRight) || 0;
+  const textLeft = rect.left + padLeft;
+  const textTop = rect.top + padTop;
+  const ghost = document.createElement("div");
+  ghost.className = "msg-flight";
+  ghost.setAttribute("aria-hidden", "true");
+  const lift = inert(editor.cloneNode(true) as HTMLElement);
+  lift.className = "msg-flight-lift";
+  lift.style.fontFamily = style.fontFamily;
+  lift.style.fontSize = style.fontSize;
+  lift.style.fontWeight = style.fontWeight;
+  lift.style.lineHeight = style.lineHeight;
+  lift.style.letterSpacing = style.letterSpacing;
+  lift.style.color = style.color;
+  lift.style.whiteSpace = style.whiteSpace;
+  lift.style.width = `${Math.max(0, rect.width - padLeft - padRight)}px`;
+  ghost.appendChild(lift);
+  host.appendChild(ghost);
+  place(ghost, fixedOrigin(host), { left: textLeft, top: textTop, width: 0, height: 0 });
+  const launch: Launch = { armedAt: performance.now(), host, ghost, lift, textLeft, textTop, claimed: false };
+  launches.push(launch);
+  setTimeout(() => {
+    if (launch.claimed) return;
+    launches.splice(launches.indexOf(launch), 1);
+    dissolve(ghost);
+  }, CLAIM_WINDOW_MS);
+}
+
+function bubbleOf(row: HTMLElement): HTMLElement | null {
+  return row.querySelector<HTMLElement>(".ev-copy-host > .ev-body") ?? row.querySelector<HTMLElement>(".ev-body");
+}
+
+function visibleIn(scroller: HTMLElement, rect: DOMRect): boolean {
+  const view = scroller.getBoundingClientRect();
+  return rect.bottom > view.top + 1 && rect.top < view.bottom - 1 && rect.height > 0;
+}
+
+function land(flight: Flight) {
+  if (flight.landed) return;
+  flight.landed = true;
+  cancelAnimationFrame(flight.frame);
+  flights.delete(flight);
+  for (const row of flight.scroller.querySelectorAll<HTMLElement>(".ev-user[data-motion='flight']")) row.dataset.motion = "landed";
+  flight.launch.ghost.remove();
+}
+
+function startFlight(launch: Launch, row: HTMLElement, scroller: HTMLElement): boolean {
+  const bubble = bubbleOf(row);
+  if (bubble === null) return false;
+  const from = bubble.getBoundingClientRect();
+  if (!visibleIn(scroller, from)) return false;
+  const bubbleStyle = getComputedStyle(bubble);
+  const padLeft = Number.parseFloat(bubbleStyle.paddingLeft) || 0;
+  const padTop = Number.parseFloat(bubbleStyle.paddingTop) || 0;
+  const { ghost, lift } = launch;
+  // The skin is the bubble itself, rebuilt inside an `.ev-user` so every bubble
+  // rule (theme colours, chips, links) applies to the copy as it does to the row.
+  const skin = document.createElement("div");
+  skin.className = "ev-user msg-flight-skin";
+  const shell = inert(bubble.cloneNode(false) as HTMLElement);
+  const ink = document.createElement("div");
+  ink.className = "msg-flight-ink";
+  for (const child of bubble.childNodes) ink.appendChild(inert(child.cloneNode(true) as HTMLElement));
+  shell.appendChild(ink);
+  skin.appendChild(shell);
+  const xLayer = document.createElement("div");
+  xLayer.className = "msg-flight-x";
+  const yLayer = document.createElement("div");
+  yLayer.className = "msg-flight-y";
+  lift.style.left = `${padLeft}px`;
+  lift.style.top = `${padTop}px`;
+  yLayer.append(skin, lift);
+  xLayer.appendChild(yLayer);
+  ghost.replaceChildren(xLayer);
+  const origin = fixedOrigin(launch.host);
+  place(ghost, origin, from);
+  const dx = launch.textLeft - (from.left + padLeft);
+  const dy = launch.textTop - (from.top + padTop);
+  const duration = MOTION_MS.hero;
+  // Two axes, two curves: the rise leads and the sideways travel follows, so
+  // the message leaves the composer upward and swings into place on an arc.
+  const clock = yLayer.animate([{ translate: `0 ${dy}px` }, { translate: "0 0" }], { duration, easing: MOTION_EASE.nav, fill: "both" });
+  const animations = [
+    clock,
+    xLayer.animate([{ translate: `${dx}px 0` }, { translate: "0 0" }], { duration, easing: MOTION_EASE.emphasis, fill: "both" }),
+    // The bubble grows around the words on the way: fill and corner shadow.
+    shell.animate([
+      { backgroundColor: "transparent", boxShadow: "none", offset: 0 },
+      { backgroundColor: "transparent", boxShadow: "none", offset: 0.12 },
+      { backgroundColor: bubbleStyle.backgroundColor, boxShadow: "var(--shadow-sm, none)", offset: 0.7 },
+      { backgroundColor: bubbleStyle.backgroundColor, boxShadow: "none", offset: 1 },
+    ], { duration, easing: MOTION_EASE.standard, fill: "both" }),
+    // The draft's own lines hand over to the bubble's lines while it travels.
+    lift.animate([{ opacity: 1, offset: 0 }, { opacity: 1, offset: 0.1 }, { opacity: 0, offset: 0.46 }, { opacity: 0, offset: 1 }], { duration, easing: MOTION_EASE.standard, fill: "both" }),
+    ink.animate([{ opacity: 0, offset: 0 }, { opacity: 0, offset: 0.1 }, { opacity: 1, offset: 0.46 }, { opacity: 1, offset: 1 }], { duration, easing: MOTION_EASE.standard, fill: "both" }),
+  ];
+  launch.claimed = true;
+  launches.splice(launches.indexOf(launch), 1);
+  const flight: Flight = { launch, scroller, text: bubble.textContent ?? "", target: row, from, animations, clock, frame: 0, landed: false };
+  flights.add(flight);
+  // The bubble can move while the copy is in the air (the transcript glides up
+  // to make room, the Sending row becomes the saved one). The start of the path
+  // stays where the draft was; its end follows the bubble.
+  const follow = () => {
+    if (flight.landed) return;
+    const target = flight.target.isConnected ? bubbleOf(flight.target) : null;
+    if (target !== null) {
+      const now = target.getBoundingClientRect();
+      const progress = flight.clock.effect?.getComputedTiming().progress ?? 0;
+      const drift = { x: (now.left - flight.from.left) * progress, y: (now.top - flight.from.top) * progress };
+      place(ghost, fixedOrigin(launch.host), { left: flight.from.left + drift.x, top: flight.from.top + drift.y, width: now.width, height: now.height });
+    }
+    flight.frame = requestAnimationFrame(follow);
+  };
+  flight.frame = requestAnimationFrame(follow);
+  void clock.finished.then(() => land(flight), () => land(flight));
+  return true;
+}
+
+/**
+ * A user row mounted. Hides it while a flight carries its words in, starts
+ * that flight when a launch is waiting, and otherwise lets the bubble settle
+ * in place if the message is arriving (it came from elsewhere: another window,
+ * a queued follow-up).
+ */
+function userRowMounted(row: HTMLElement, fresh: boolean): void {
+  const scroller = row.closest<HTMLElement>(".convo-scroll");
+  if (scroller === null) { if (fresh) row.dataset.motion = "arrive"; return; }
+  const text = bubbleOf(row)?.textContent ?? "";
+  for (const flight of flights) {
+    if (flight.scroller !== scroller || flight.landed) continue;
+    // The Sending row was replaced by the saved message: same words, new node.
+    if (!flight.target.isConnected && flight.text === text) {
+      flight.target = row;
+      row.dataset.motion = "flight";
+      return;
+    }
+  }
+  if (!fresh) return;
+  const now = performance.now();
+  const launch = launches.find(candidate => !candidate.claimed && now - candidate.armedAt <= CLAIM_WINDOW_MS && candidate.host.contains(scroller));
+  if (launch !== undefined && !motionReduced()) {
+    row.dataset.motion = "flight";
+    if (startFlight(launch, row, scroller)) return;
+    // The bubble is out of view (you are reading further up): the draft just floats away.
+    launch.claimed = true;
+    launches.splice(launches.indexOf(launch), 1);
+    dissolve(launch.ghost);
+  }
+  row.dataset.motion = "arrive";
+}
+
+type RowProps = HTMLAttributes<HTMLDivElement> & { readonly itemId: string; readonly children: ReactNode };
+
+/** The outer element of a user message row, with its arrival. */
+export function UserArrival({ itemId, children, ...props }: RowProps) {
+  const fresh = useArrival(itemId);
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const row = ref.current;
+    if (row !== null) userRowMounted(row, fresh);
+    // Mount only: the flight owns the attribute from here.
+  }, []);
+  return <div ref={ref} data-item-id={itemId} {...props}>{children}</div>;
+}
+
+/** The avatar's spring plus the staggered rise of the name and first block. */
+const ARRIVE_SETTLE_MS = MOTION_MS.slower + STAGGER_MS * 2 + MOTION_MS.base;
+
+/** The outer element of an assistant run, with its arrival. */
+export function AssistantArrival({ itemId, children, ...props }: RowProps) {
+  const fresh = useArrival(itemId);
+  // `arrive` covers the head and the first block; after it the run is `live`,
+  // where only tool lines unfold. Blocks of a run can remount when the reply is
+  // saved (the copy controls wrap the body), and replaying their rise then
+  // would blank the text for a moment.
+  const [phase, setPhase] = useState<"arrive" | "live" | undefined>(() => (fresh && !motionReduced() ? "arrive" : undefined));
+  useEffect(() => {
+    if (phase !== "arrive") return;
+    const timer = window.setTimeout(() => setPhase("live"), ARRIVE_SETTLE_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase]);
+  return <div data-item-id={itemId} {...(phase === undefined ? {} : { "data-motion": phase })} {...props}>{children}</div>;
+}
+
+// ---------- Leaving the transcript -------------------------------------------
+
+/**
+ * Keeps the last value on screen while its slot folds away, so a line at the
+ * end of the transcript (the run's activity line) does not vanish in one frame
+ * and drop everything above it by its height when the run ends.
+ */
+export function LeavingSlot<T>({ value, className, children }: {
+  value: T | undefined;
+  className: string;
+  children: (value: T) => ReactNode;
+}) {
+  const last = useRef(value);
+  if (value !== undefined) last.current = value;
+  const [gone, setGone] = useState(value === undefined);
+  if (value !== undefined && gone) setGone(false);
+  const leaving = value === undefined && !gone;
+  useEffect(() => {
+    if (!leaving) return;
+    if (motionReduced()) {
+      setGone(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setGone(true), MOTION_MS.slow + MOTION_MS.fast);
+    return () => window.clearTimeout(timer);
+  }, [leaving]);
+  const shown = value ?? (gone ? undefined : last.current);
+  if (shown === undefined) return null;
+  return (
+    <div className={className} {...(leaving ? { "data-leaving": "" } : {})} aria-hidden={leaving || undefined}>
+      <div className="msg-leaving-inner">{children(shown)}</div>
+    </div>
+  );
+}
